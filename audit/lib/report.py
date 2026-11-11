@@ -38,6 +38,11 @@ DEDUPE_ALIASES = {
     "dyn-log-sensitive": "LOG-SENSITIVE",
     "dyn-ipc-extras": "IPC-EXPLICIT-INTENT",
     "dyn-ssl-trust": "NET-TRUST-ALL",
+    "dyn-priv-clipboard": "IPC-CLIPBOARD-LEAK",
+    "dyn-priv-package-query": "PRIV-APP-VISIBILITY",
+    # A crypto-bound biometric gate is the intended use, so it stays its own
+    # informational finding rather than merging into the defect rule.
+    "dyn-auth-biometric": "AUTH-BIOMETRIC-NO-CRYPTO",
 }
 
 TEMPLATE = """# Security Assessment Report — {pkg}

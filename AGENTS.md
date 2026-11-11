@@ -63,7 +63,16 @@ otherwise gets wrong (entry points, non-obvious behaviour, conventions).
   functions, never scored; staleness window comes from
   `config.json: report.stale_after_days` (default 30, mirrored in
   `common.load_config()` defaults).
-- `audit/frida/*.js` — hook scripts, order from `config.json: frida.hooks`.
+- `audit/frida/*.js` — hook scripts, order from `config.json: frida.hooks`
+  (mirror it in the fallback list inside `dynamic.run()`; there is exactly one
+  such list).  Hooks talk only through `_util.js`'s `__send()`.
+- `frida/10_privacy.js` reports clipboard reads, both
+  `BiometricPrompt.authenticate` overloads, `AccountManager.getAuthToken` and
+  `getInstalledPackages`.  Never emit a secret *value* — flags, lengths and
+  types only, as `08_logs.js` does.  Its rules live in `dynamic._collect_keys`'s
+  `h == "privacy"` branch and dedupe via `report.DEDUPE_ALIASES`; a
+  crypto-bound biometric gate (`DYN-AUTH-BIOMETRIC-BOUND`) is intentionally
+  *unaliased* because it is the intended use, not a defect.
 - `work/`, `reports/`, `.frida/`, `.mobsf/`, `apks/*` are git-ignored output;
   only the synthetic fixture APK + `.idsig` are tracked. Agents must not
   commit regenerated reports.

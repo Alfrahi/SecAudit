@@ -53,7 +53,8 @@
       "06_webview",
       "07_ipc",
       "08_logs",
-      "09_emulator"
+      "09_emulator",
+      "10_privacy"
     ],
     "spawn_timeout_sec": 60
   },
