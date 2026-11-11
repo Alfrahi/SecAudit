@@ -1,0 +1,489 @@
+"""Static analysis: apktool decode, jadx decompile, rule scanning."""
+from __future__ import annotations
+
+import re
+import shutil
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+from . import common as C
+from . import rules_code as RC
+from . import rules_manifest as RM
+
+NS = "{http://schemas.android.com/apk/res/android}"
+
+
+def _java_env() -> dict:
+    return C.java_env()
+
+
+def decode(apk: Path, outdir: Path) -> Path | None:
+    jar = C.tool("apktool")
+    if not Path(jar).exists():
+        C.die(f"apktool not found at {jar}")
+    java = C.java_bin()
+    cmd = [java, "-jar", str(jar), "d", "-f", "-o", str(outdir), str(apk)]
+    C.log(f"apktool decode -> {outdir}")
+    p = C.run(cmd, timeout=600, env=_java_env())
+    if p.returncode != 0:
+        C.warn(f"apktool failed: {(p.stderr or p.stdout)[-400:]}")
+        return None
+    return outdir
+
+
+def decompile(apk: Path, outdir: Path) -> Path | None:
+    jadx = C.tool("jadx")
+    if not Path(jadx).exists():
+        C.die(f"jadx not found at {jadx}")
+    cmd = [str(Path(jadx).resolve()), "--no-debug-info", "--deobf", "-q",
+           "-d", str(outdir), str(apk)]
+    C.log(f"jadx decompile -> {outdir}")
+    p = C.run(cmd, timeout=1200, env=_java_env())
+    # jadx returns a non-zero status even on success (warnings, dex quirks),
+    # so judge by the artefact, not the exit code.
+    if not outdir.exists() or not list(outdir.rglob("*.java")):
+        C.warn(f"jadx produced no sources (exit {p.returncode}): "
+               f"{(p.stderr or p.stdout or '')[-300:]}")
+        return None
+    return outdir
+
+
+# --------------------------------------------------------------------------
+# Manifest parsing
+# --------------------------------------------------------------------------
+
+def _attr(el, name):
+    return el.get(NS + name)
+
+
+def parse_manifest(manifest: Path) -> dict:
+    data: dict = {
+        "components": [],
+        "permissions_declared": [],
+        "uses_permissions": [],
+        "deeplinks": [],
+        "custom_perms": [],
+        "flags": {},
+        "unparsed": False,
+    }
+    try:
+        root = ET.parse(manifest).getroot()
+    except Exception as exc:
+        data["unparsed"] = True
+        data["error"] = str(exc)
+        return data
+
+    app = root.find("application")
+    if app is not None:
+        for flag in ("debuggable", "allowBackup", "usesCleartextTraffic",
+                     "networkSecurityConfig", "requestLegacyExternalStorage"):
+            v = _attr(app, flag)
+            if v is not None:
+                data["flags"][flag] = v
+
+    sdkel = root.find("uses-sdk")
+    if sdkel is not None:
+        data["sdk"] = {k: sdkel.get(NS + k) for k in ("minSdkVersion", "targetSdkVersion")}
+    else:
+        # Decoded manifests may omit uses-sdk; inventory badging fills this in.
+        data["sdk"] = {"minSdkVersion": None, "targetSdkVersion": None}
+
+    # Permission declarations are direct children of <manifest>.  Keep the
+    # protection level because MANIFEST-CUSTOM-PERM needs it to decide whether
+    # the permission is actually app-private (signature) or public (normal).
+    for el in root.findall("permission"):
+        name = _attr(el, "name")
+        if not name:
+            continue
+        data["permissions_declared"].append({
+            "name": name,
+            "protectionLevel": _attr(el, "protectionLevel") or "",
+            "label": _attr(el, "label") or "",
+            "description": _attr(el, "description") or "",
+        })
+    for tag in ("uses-permission", "uses-permission-sdk-23"):
+        for el in root.findall(tag):
+            name = _attr(el, "name")
+            if name and name not in data["uses_permissions"]:
+                data["uses_permissions"].append(name)
+
+    # components live under <application>, never directly under <manifest>
+    app = root.find("application")
+    comp_tags = ("activity", "activity-alias", "service", "receiver", "provider")
+    # NB: ElementPath has no "|" union operator, so filter explicitly.
+    comps = [el for el in (app if app is not None else root) if el.tag in comp_tags]
+    for el in comps:
+        exported_attr = _attr(el, "exported")
+        filters = el.findall("intent-filter")
+        exported = exported_attr == "true"
+        if exported_attr is None and filters:
+            exported = True
+        entry = {
+            "tag": el.tag,
+            "name": _attr(el, "name"),
+            "exported": exported,
+            "permission": _attr(el, "permission"),
+            "launchMode": _attr(el, "launchMode"),
+            "taskAffinity": _attr(el, "taskAffinity"),
+            "authorities": _attr(el, "authorities"),
+            "schemes": [(_attr(d, "scheme"), _attr(d, "host")) for f in filters
+                        for d in f.findall("data")],
+        }
+        data["components"].append(entry)
+        if exported:
+            data["deeplinks"].extend(
+                {"component": entry["name"], "type": el.tag, "scheme": s, "host": h}
+                for (s, h) in entry["schemes"] if s
+            )
+    data["custom_perms"] = data["permissions_declared"]
+    data["package_attr"] = root.get("package") or _attr(root, "package")
+    return data
+
+
+def _netcfg_attr(el, name):
+    """Resource XML uses un-namespaced attributes (unlike AndroidManifest)."""
+    value = el.get(name)
+    return value if value is not None else el.get(NS + name)
+
+
+def _netcfg_findings(resroot: Path) -> list[dict]:
+    out = []
+    files = sorted(resroot.glob("**/network_security_config*.xml")) if resroot.exists() else []
+    for f in files:
+        try:
+            root = ET.parse(f).getroot()
+        except Exception:
+            continue
+        base = root.find("base-config")
+        if base is not None and _netcfg_attr(base, "cleartextTrafficPermitted") == "true":
+            out.append({"file": str(f), "issue": "base-config cleartextTrafficPermitted=true"})
+        for dc in root.findall("domain-config"):
+            for pinset in dc.findall("pin-set"):
+                hosts = [d.text for d in dc.findall("domain")]
+                pins = [(_netcfg_attr(p, "digest"), _netcfg_attr(p, "expiration"))
+                        for wrapper in pinset.findall("pin") for p in [wrapper]]
+                if pins or pinset.findall("pin"):
+                    out.append({"file": str(f), "issue": "pin-set present",
+                                "host": ",".join(h for h in hosts if h), "tag": "pinning",
+                                "pins": len(pinset.findall("pin"))})
+            if _netcfg_attr(dc, "cleartextTrafficPermitted") == "true":
+                out.append({"file": str(f), "issue": "domain-config cleartextTrafficPermitted=true",
+                            "host": ",".join(d.text for d in dc.findall("domain") if d.text)})
+        if root.findall("debug-overrides"):
+            out.append({"file": str(f), "issue": "debug-overrides present"})
+        # <trust-anchors> is normally nested under <base-config> or a
+        # <domain-config>, so a direct findall() misses it entirely.
+        for tc in root.iter("trust-anchors"):
+            for c in tc.findall("certificates"):
+                sources = (_netcfg_attr(c, "src") or "").split("|")
+                if "user" in sources:
+                    out.append({"file": str(f), "issue": "trusts user-installed CAs"})
+    return out
+
+
+def manifest_findings(mf: dict, netcfg: list[dict], java_src: Path | None) -> list[RM.Finding]:
+    F: list[RM.Finding] = []
+    flags = mf.get("flags", {})
+    if flags.get("debuggable") == "true":
+        F.append(_mk("MANIFEST-DEBUGGABLE", "confirmed", 'android:debuggable="true"'))
+    if flags.get("allowBackup") == "true":
+        F.append(_mk("MANIFEST-ALLOWBACKUP", "confirmed", 'android:allowBackup="true"'))
+    if flags.get("usesCleartextTraffic") == "true":
+        F.append(_mk("MANIFEST-CLEARTEXT", "confirmed", 'android:usesCleartextTraffic="true"'))
+
+    exported = [c for c in mf["components"] if c["exported"]]
+    unguarded = [c for c in exported if not c["permission"]]
+    for c in unguarded:
+        F.append(_mk(
+            "MANIFEST-EXPORTED-NO-PERM",
+            "confirmed",
+            f'{c["tag"]} {c["name"]} is exported and declares no android:permission',
+            severity="high" if c["tag"] in ("provider", "service") else "medium",
+            location="AndroidManifest.xml",
+        ))
+    if exported:
+        F.append(_mk(
+            "MANIFEST-EXPORTED-COMPONENTS",
+            "confirmed",
+            "; ".join(f'{c["tag"]}:{c["name"]}{"(guarded)" if c["permission"] else ""}'
+                      for c in exported),
+            location="AndroidManifest.xml",
+            extra={"components": exported},
+        ))
+
+    deepl = [d for d in mf.get("deeplinks", [])]
+    if deepl:
+        F.append(_mk(
+            "MANIFEST-DEEPLINK",
+            "confirmed",
+            "; ".join(f'{d["component"]} <- {d["scheme"]}://{d["host"] or "*"}' for d in deepl),
+            location="AndroidManifest.xml",
+            extra={"deeplinks": deepl},
+        ))
+
+    if mf["components"]:
+        F.append(_mk(
+            "MANIFEST-TASKAFFINITY",
+            "potential",
+            "Components lacking taskAffinity or using standard launchMode: "
+            + "; ".join(f'{c["name"]}(mode={c["launchMode"]},affinity={c["taskAffinity"]})'
+                       for c in mf["components"]
+                       if not c["taskAffinity"] and c["tag"].startswith("activity"))
+            or "none",
+            location="AndroidManifest.xml",
+        ))
+
+    weak = [p for p in mf["custom_perms"]
+            if p and not (p.get("protectionLevel") or "").startswith("signature")]
+    if weak:
+        F.append(_mk(
+            "MANIFEST-CUSTOM-PERM",
+            "confirmed",
+            "; ".join(f'{p["name"]} protectionLevel={p["protectionLevel"] or "default(normal)"}'
+                      for p in weak),
+            location="AndroidManifest.xml",
+        ))
+
+    bad = [n for n in netcfg if n["issue"] != "pin-set present"]
+    pins = [n for n in netcfg if n["issue"] == "pin-set present"]
+    if bad:
+        F.append(_mk(
+            "MANIFEST-NETSEC-CFG",
+            "confirmed",
+            "; ".join(f'{n["issue"]} ({n["file"]})' for n in bad),
+            severity="high" if any("user" in n["issue"] or "cleartext" in n["issue"] for n in bad) else "medium",
+            location="res/xml/network_security_config.xml",
+        ))
+    if pins:
+        F.append(_mk(
+            "MANIFEST-PINNING",
+            "confirmed",
+            "; ".join(p.get("host") or "pinned" for p in pins),
+            location="res/xml/",
+            extra={"positive": True},
+        ))
+    elif java_src and not _has_code_pinning(java_src):
+        F.append(_mk("MANIFEST-NO-PINNING", "potential",
+                     "no pin-set in network_security_config and no CertificatePinner in code"))
+
+    sdk = mf.get("sdk", {})
+    try:
+        target = int(sdk.get("targetSdkVersion") or 0)
+    except ValueError:
+        target = 0
+    if target and target < 33:
+        F.append(_mk("MANIFEST-SDK", "confirmed", f"targetSdkVersion={target}"))
+
+    if java_src and not _has_flag_secure(java_src):
+        F.append(_mk("MANIFEST-FLAG-SECURE", "potential", "no FLAG_SECURE in decompiled sources"))
+    return F
+
+
+def _mk(rule_id, confidence, evidence, severity=None, **overrides):
+    """Build a Finding carrying the rule's CWE and remediation metadata."""
+    r = RM.MANIFEST_RULES[rule_id]
+    fields = {
+        "title": r["title"],
+        "severity": severity or r["severity"],
+        "masvs": r["masvs"],
+        "cwe": r.get("cwe", ""),
+        "description": r.get("description", ""),
+        "impact": r.get("impact", ""),
+        "remediation": r.get("remediation", ""),
+        "verify": r.get("verify", ""),
+    }
+    fields.update(overrides)
+    return RM.Finding(
+        rule_id=rule_id,
+        confidence=confidence,
+        evidence=evidence,
+        **fields,
+    )
+
+
+def _scan_files_for_any(patterns: tuple[str, ...], path: Path) -> bool:
+    if not path or not path.exists():
+        return False
+    targets = [path] if path.is_file() else [p for p in path.rglob("*") if p.is_file() and p.suffix in (".java", ".kt", ".smali")]
+    for f in targets:
+        try:
+            content = f.read_text(encoding="utf-8", errors="replace")
+            for pat in patterns:
+                if pat in content:
+                    return True
+        except Exception:
+            continue
+    return False
+
+
+def _has_code_pinning(src: Path) -> bool:
+    return _scan_files_for_any(
+        ("CertificatePinner", "pin-set", "TrustKit", "pinning", "sha256/", "sha1/"),
+        src,
+    )
+
+
+def _has_flag_secure(src: Path) -> bool:
+    return _scan_files_for_any(("FLAG_SECURE",), src)
+
+
+# --------------------------------------------------------------------------
+# Code scanning (jadx sources)
+# --------------------------------------------------------------------------
+
+def scan_code(src: Path) -> list[RM.Finding]:
+    if not src.exists():
+        return []
+    skip = C.CONFIG.get("scan", {}).get("skip_thirdparty_paths", [])
+    findings: list[RM.Finding] = []
+    files = sorted(p for p in src.rglob("*") if p.is_file() and p.suffix in (".java", ".kt"))
+    C.log(f"scanning {len(files)} decompiled sources with {len(RC.COMPILED)} rules")
+    hits: dict[str, list[dict]] = {}
+    for f in files:
+        rel = str(f.relative_to(src))
+        if RC.is_thirdparty(rel, extra=skip):
+            continue
+        try:
+            text = f.read_text(encoding="utf-8", errors="replace")
+        except Exception:
+            continue
+        for entry in RC.COMPILED:
+            glob_pat = entry.get("glob", "*")
+            if glob_pat not in ("*", f"*{f.suffix}", f.suffix.lstrip(".")) and f.name != glob_pat:
+                if not (glob_pat == "*.java" and f.suffix == ".kt"):
+                    continue
+            for m in entry["regex_c"].finditer(text):
+                start = text.rfind("\n", 0, m.start()) + 1
+                end = text.find("\n", m.end())
+                line_no = text.count("\n", 0, m.start()) + 1
+                snippet = (text[start:end if end > 0 else None] or "").strip()[:300]
+                hits.setdefault(entry["id"], []).append({
+                    "rule": entry, "file": rel, "line": line_no,
+                    "snippet": C.redact(snippet) if entry["id"].startswith("SECRET") else snippet,
+                    "match": C.redact(m.group(0))[:120] if entry["id"].startswith("SECRET") else m.group(0)[:120],
+                })
+    for rule_id, locs in hits.items():
+        rule = locs[0]["rule"]
+        positive = rule_id in RC.POSITIVE
+        # group by file to keep evidence readable
+        by_file: dict[str, list[dict]] = {}
+        for loc in locs:
+            by_file.setdefault(loc["file"], []).append(loc)
+        first_file, first_locs = next(iter(by_file.items()))
+        findings.append(RM.Finding(
+            rule_id=rule_id,
+            title=rule["title"],
+            severity="info" if positive else rule["severity"],
+            masvs=rule["masvs"],
+            confidence=rule["confidence"],
+            evidence=(f"{len(locs)} occurrence(s) across {len(by_file)} file(s); "
+                      f"impact: {rule.get('note', '')}"),
+            location=f"{first_file}:{first_locs[0]['line']}",
+            snippet=first_locs[0]["snippet"],
+            cwe=rule.get("cwe", ""),
+            description=rule.get("description") or rule.get("note", ""),
+            impact=rule.get("impact") or rule.get("note", ""),
+            remediation=rule.get("remediation") or RC.RULE_META.get(rule_id, {}).get("remediation", ""),
+            verify=rule.get("verify") or RC.RULE_META.get(rule_id, {}).get("verify", ""),
+            extra={
+                "occurrences": len(locs),
+                "locations": [{"file": l["file"], "line": l["line"], "snippet": l["snippet"]}
+                              for l in locs[:15]],
+                "positive": positive,
+            },
+        ))
+    return findings
+
+
+def _count_flag_sites(src: Path) -> int:
+    return sum(1 for _ in src.rglob("*")) if src.exists() else 0
+
+
+# --------------------------------------------------------------------------
+# Entry point
+# --------------------------------------------------------------------------
+
+def analyse_apk(apk: Path, skip_decompile: bool = False) -> dict:
+    base = C.workdir_for(apk)
+    stem_dir = C.work_dir() / C.slugify(apk.stem)
+    inv = C.read_json(base / "inventory.json") or C.read_json(stem_dir / "inventory.json") or {}
+    pkg = inv.get("package")
+    ap = None
+    if not pkg:
+        # decode first, learn package from the manifest, then populate inventory
+        ap = decode(apk, base / "apktool") or base / "apktool"
+        md0 = parse_manifest(ap / "AndroidManifest.xml")
+        pkg = md0.get("package_attr")
+        if pkg:
+            inv = {**inv, "package": pkg}
+            new_base = C.work_dir() / C.slugify(pkg)
+            if new_base != base:
+                new_base.mkdir(parents=True, exist_ok=True)
+                if ap and ap.exists() and not (new_base / "apktool").exists():
+                    try:
+                        shutil.move(str(ap), str(new_base / "apktool"))
+                        ap = new_base / "apktool"
+                    except Exception:
+                        ap = decode(apk, new_base / "apktool") or new_base / "apktool"
+                base = new_base
+    slug = C.slugify(pkg or apk.stem)
+    base = C.work_dir() / slug
+    base.mkdir(parents=True, exist_ok=True)
+    # full inventory (certs, badging) is required by the report stage
+    if not inv.get("cert"):
+        from . import inventory as INV
+
+        try:
+            full = INV.inventory(apk)
+            inv = full or inv
+        except Exception as exc:
+            C.warn(f"inventory unavailable: {exc}")
+    # mark this directory as belonging to this APK
+    (base / "apk.path").write_text(str(Path(apk).resolve()), encoding="utf-8")
+    if not ap or not (base / "apktool").exists():
+        ap = decode(apk, base / "apktool") or base / "apktool"
+    else:
+        ap = base / "apktool"
+    if stem_dir != base and stem_dir.exists():
+        try:
+            stem_dir.rmdir()
+        except OSError:
+            pass
+    md = parse_manifest(ap / "AndroidManifest.xml")
+    if not pkg:
+        pkg = md.get("package_attr") or f"unknown.{slug}"
+    # SDK fallback from aapt badging when decoded manifest omits uses-sdk
+    badging = (inv.get("badging") or {}).get("lines", {})
+    if md.get("sdk") and not md["sdk"].get("targetSdkVersion") and badging.get("targetSdkVersion"):
+        md["sdk"]["targetSdkVersion"] = badging["targetSdkVersion"][0]
+    if md.get("sdk") and not md["sdk"].get("minSdkVersion") and badging.get("sdkVersion"):
+        md["sdk"]["minSdkVersion"] = badging["sdkVersion"][0]
+    netcfg = _netcfg_findings(ap / "res" if (ap / "res").exists() else ap)
+    jd = base / "jadx"
+    findings: list[RM.Finding] = []
+    if not skip_decompile:
+        decompile(apk, jd)
+    src = jd / "sources"
+    findings += manifest_findings(md, netcfg, src if src.exists() else None)
+    findings += scan_code(src if src.exists() else jd)
+    # flat dicts
+    flat = [f.as_dict() for f in findings]
+    for f in flat:
+        f.update(f.pop("extra", {}) or {})
+    out = {
+        "package": pkg, "apk": str(apk), "hash": inv.get("sha256"),
+        "manifest": md, "netcfg": netcfg, "findings": flat,
+        "counts": _tally(flat),
+        "generated_at": C.now_iso(),
+    }
+    C.write_json(base / "static.json", out)
+    C.write_json(base / "inventory.json", {**inv, "package": pkg})
+    return out
+
+
+def _tally(flat: list[dict]) -> dict:
+    t: dict = {}
+    for f in flat:
+        sev = f.get("severity", "info")
+        t[sev] = t.get(sev, 0) + 1
+    return t

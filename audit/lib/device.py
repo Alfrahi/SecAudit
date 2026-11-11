@@ -1,0 +1,202 @@
+"""Device management: emulator-first, physical device as fallback.
+
+Policy (per operator instruction): use an emulator whenever the app runs on
+one.  Fall back to a USB device only when the app refuses to run in an
+emulator (emulator detection, Play Integrity hardware attestation, etc.).
+"""
+from __future__ import annotations
+
+import subprocess
+import time
+from pathlib import Path
+
+from . import common as C
+
+def adb(*args, serial: str | None = None, timeout: int = 120, check: bool = False):
+    cmd = ["adb"]
+    if serial:
+        cmd += ["-s", serial]
+    cmd += list(args)
+    p = C.run(cmd, timeout=timeout)
+    if check and p.returncode != 0:
+        C.die(f"adb {' '.join(args)} failed: {p.stderr[-300:]}")
+    return p
+
+
+def list_devices() -> list[dict]:
+    p = adb("devices", "-l")
+    out = []
+    for line in (p.stdout or "").splitlines()[1:]:
+        parts = line.split()
+        if len(parts) >= 2 and parts[1] == "device":
+            out.append({"serial": parts[0], "raw": line})
+    return out
+
+
+def _emulator_bin() -> str | None:
+    return C.find_sdk_tool("emulator")
+
+
+def emulator_avds() -> list[str]:
+    emu = _emulator_bin()
+    if not emu or not Path(emu).exists():
+        return []
+    p = C.run([str(emu), "-list-avds"], timeout=60)
+    return [l.strip() for l in (p.stdout or "").splitlines() if l.strip()]
+
+
+def is_emulator(serial: str) -> bool:
+    return serial.startswith("emulator-")
+
+
+def boot_emulator(avd: str, opts: list[str] | None = None, timeout: int = 300,
+                  headless: bool = False) -> str | None:
+    """Boot an AVD.
+
+    NOTE: on this host the emulator binary segfaults whenever it is started
+    with -no-window (headless), regardless of AVD.  Windowed boots work
+    reliably, so that is the default; pass headless=True at your own risk.
+    """
+    emu = _emulator_bin()
+    if not emu:
+        C.die("emulator binary not found")
+    extra = ["-no-snapshot-save", "-gpu", "guest", "-no-audio", "-memory", "4096"]
+    if headless:
+        extra.append("-no-window")
+    cmd = [str(emu), "-avd", avd, *(opts or extra)]
+    C.log(f"booting emulator: {avd} ({'headless' if headless else 'windowed'})")
+    env = dict(os_environ())
+    subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     start_new_session=True, cwd=str(C.ROOT), env=env)
+    serial = "emulator-5554"
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        p = adb("-s", serial, "shell", "getprop", "sys.boot_completed", timeout=30)
+        if "1" in (p.stdout or ""):
+            break
+        time.sleep(3)
+    else:
+        C.warn("emulator did not report boot completed")
+    time.sleep(3)
+    return serial
+
+
+def os_environ() -> dict:
+    import os
+
+    return dict(os.environ)
+
+
+def select_device(prefer_emulator: bool = True, avd: str = "Root") -> str | None:
+    devices = list_devices()
+    if devices:
+        if prefer_emulator:
+            for d in devices:
+                if is_emulator(d["serial"]):
+                    C.ok(f"using emulator {d['serial']}")
+                    return d["serial"]
+        for d in devices:
+            C.ok(f"using device {d['serial']}")
+            return d["serial"]
+    if prefer_emulator:
+        avds = emulator_avds()
+        want = avd if avd in avds else (avds[0] if avds else None)
+        if want:
+            return boot_emulator(want)
+    C.warn("no device/emulator available")
+    return None
+
+
+def root_state(serial: str) -> str:
+    p = adb("-s", serial, "shell", "id", timeout=60)
+    if "uid=0(" in (p.stdout or ""):
+        return "root"
+    p = adb("-s", serial, "shell", "su", "-c", "id", timeout=60)
+    if "uid=0(" in (p.stdout or ""):
+        return "su-root"
+    return "no-root"
+
+
+def run_root(serial: str, cmd: str, timeout: int = 120) -> str:
+    if root_state(serial) == "no-root":
+        p = adb("-s", serial, "shell", cmd, timeout=timeout)
+    else:
+        p = adb("-s", serial, "shell", "su", "-c", cmd, timeout=timeout)
+    return (p.stdout or "") + (p.stderr or "")
+
+
+def install_flags() -> list[str]:
+    """Read `adb install` flags from config.
+    """
+    import shlex
+
+    raw = C.CONFIG.get("device", {}).get("install_flags", "-r -t")
+    if isinstance(raw, str):
+        return shlex.split(raw)
+    if isinstance(raw, (list, tuple)):
+        return [str(v) for v in raw if str(v).strip()]
+    C.warn(f"invalid device.install_flags={raw!r}; using '-r -t'")
+    return ["-r", "-t"]
+
+
+def install(serial: str, apk: Path, downgrade: bool | None = None) -> bool:
+    # NOTE: --allow-downgrade is a `pm install` flag, not an `adb install` one;
+    # passing it here makes adb fail with a PackageManager stack trace.
+    flags = install_flags()
+    if downgrade is True and "-d" not in flags:
+        flags.append("-d")
+    elif downgrade is False and "-d" in flags:
+        flags = [f for f in flags if f != "-d"]
+    p = adb("-s", serial, "install", *flags, str(apk), timeout=300)
+    if p.returncode != 0 or "Success" not in (p.stdout or ""):
+        C.warn(f"adb install failed: {(p.stdout or p.stderr)[-300:]}")
+        return False
+    return True
+
+
+def pkg_installed(serial: str, pkg: str) -> bool:
+    p = adb("-s", serial, "shell", "pm", "path", pkg, timeout=60)
+    return "package:" in (p.stdout or "")
+
+
+def uninstall(serial: str, pkg: str) -> None:
+    adb("-s", serial, "uninstall", pkg, timeout=120)
+
+
+def clear_data(serial: str, pkg: str) -> None:
+    adb("-s", serial, "shell", "pm", "clear", pkg, timeout=120)
+
+
+def screen(serial: str, out: Path) -> bool:
+    p = C.run(["adb", "-s", serial, "exec-out", "screencap", "-p"], timeout=60, capture=True)
+    if p.stdout is None:
+        p = adb("-s", serial, "exec-out", "screencap", "-p")
+    # binary capture needs a raw run; use subprocess directly
+    import subprocess
+
+    with open(out, "wb") as fh:
+        r = subprocess.run(["adb", "-s", serial, "exec-out", "screencap", "-p"],
+                           stdout=fh, stderr=subprocess.DEVNULL, timeout=60)
+    return r.returncode == 0 and out.stat().st_size > 0
+
+
+def push_ca(serial: str, pem: Path, name: str = "9a5ba575.0") -> bool:
+    """Install a CA into the emulator system trust store (requires writable
+    system and root).  Only ever done on our own emulator."""
+    if root_state(serial) == "no-root":
+        C.warn("no root: cannot install system CA")
+        return False
+    run_root(serial, "mount -o rw,remount /")
+    for step in (f"push {pem} /system/etc/security/cacerts/{name}",
+                 f"chmod 644 /system/etc/security/cacerts/{name}",
+                 f"chown root:root /system/etc/security/cacerts/{name}"):
+        if step.startswith("push "):
+            p = adb("-s", serial, *step.split(), timeout=60)
+        else:
+            rc = run_root(serial, step)
+            p = type("R", (), {"returncode": 0})() if rc is not None else None
+        if hasattr(p, "returncode") and p.returncode != 0:
+            C.warn(f"CA install step failed: {step}")
+            return False
+    run_root(serial, "mount -o ro,remount /")
+    return True

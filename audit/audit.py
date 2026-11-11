@@ -1,0 +1,204 @@
+#!/usr/bin/env python3
+"""SecAudit - Android app security audit toolkit (defensive, client-side).
+
+Usage:
+  audit preflight                     # verify tools, device, MobSF, ZAP
+  audit inventory [--apk X]           # APK metadata + signer info
+  audit static    [--apk X]           # apktool + jadx + rule scan
+  audit sca       [--apk X]           # dependency-check (CVE)
+  audit mobsf     [--apk X]           # MobSF static analysis via API
+  audit dynamic   --apk X [--pkg P]   # Frida runtime instrumentation
+  audit zap start                     # start passive ZAP daemon
+  audit zap export [--out DIR]        # export passive ZAP alerts
+  audit report     [--apk X]           # render reports
+  audit all      [--apk X]            # full pipeline
+
+Scope guard: no module in this toolkit sends active traffic to any
+third-party service.  ZAP runs passive-only, and dynamic testing targets
+apps installed on local devices with accounts owned by the operator.
+"""
+from __future__ import annotations
+
+import argparse
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from lib import common as C  # noqa: E402
+
+
+def build_parser() -> argparse.ArgumentParser:
+    common_p = argparse.ArgumentParser(add_help=False)
+    common_p.add_argument("--config", help="path to config.json", default=None)
+    common_p.add_argument("--work-dir", help="override work directory path", default=None)
+    common_p.add_argument("--reports-dir", help="override reports directory path", default=None)
+
+    p = argparse.ArgumentParser(prog="audit", description="Android app security audit toolkit", parents=[common_p])
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    def add(name, help_text, apk=False, pkg=False):
+        s = sub.add_parser(name, help=help_text, parents=[common_p])
+        if apk:
+            s.add_argument("--apk", help="APK path (default: every APK in apks/)")
+            s.add_argument("--pkg", help="package name (dynamic only)")
+        return s
+
+    add("preflight", "verify environment (tools, device, MobSF, ZAP)")
+    add("inventory", "APK metadata + signer certificate", apk=True)
+    stat = add("static", "apktool decode + jadx decompile + rule scan", apk=True)
+    stat.add_argument("--no-decompile", action="store_true", help="reuse existing jadx output")
+    add("sca", "dependency-check known vulnerabilities", apk=True)
+    add("mobsf", "MobSF static analysis via REST API", apk=True)
+    dyn = add("dynamic", "Frida runtime instrumentation on device", apk=True)
+    dyn.add_argument("--duration", type=int, default=None,
+                     help="seconds to observe before detaching (default: prompt)")
+    dyn.add_argument("--spoof", action="store_true", help="report physical-device build props")
+    dyn.add_argument("--hide-root", action="store_true", help="make root checks report not-rooted")
+    dyn.add_argument("--unpin", action="store_true", help="permit TLS trust failures (observe traffic)")
+    dyn.add_argument("--proxy", action="store_true",
+                     help="mirror emulator traffic through passive ZAP")
+    zap = add("zap", "passive web proxy controller")
+    zap_sub = zap.add_subparsers(dest="zap_action", metavar="{start,export}")
+    zap_sub.add_parser("start", help="start the local ZAP daemon in safe/passive mode")
+    zap_export = zap_sub.add_parser("export", help="export passive alerts to JSON")
+    zap_export.add_argument("--out", help="output directory (default: work/zap)")
+    add("report", "render findings reports", apk=True)
+    allp = add("all", "full pipeline", apk=True)
+    allp.add_argument("--skip", action="append", default=[],
+                      choices=["inventory", "static", "sca", "mobsf", "dynamic", "report"],
+                      help="stage to skip (repeatable)")
+    allp.add_argument("--no-decompile", action="store_true", help="reuse existing jadx output")
+    return p
+
+
+def targets(args) -> list[Path]:
+    apk_arg = getattr(args, "apk", None)
+    if apk_arg:
+        apk = Path(apk_arg)
+        if not apk.exists():
+            C.die(f"APK not found: {apk}")
+        return [apk]
+    apks_dir = C.apks_dir()
+    if not apks_dir.exists():
+        return []
+    return sorted(p for p in apks_dir.glob("*.apk") if p.is_file())
+
+
+def slug_for(apk: Path) -> str:
+    invp = C.work_dir() / C.slugify(apk.stem) / "inventory.json"
+    inv = C.read_json(invp)
+    if inv and inv.get("package"):
+        return C.slugify(inv["package"])
+    return C.slugify(apk.stem)
+
+
+def main(argv=None) -> int:
+    args = build_parser().parse_args(argv)
+    C.load_config()
+    if args.config:
+        C.CONFIG.update(C.read_json(Path(args.config), {}))
+    if getattr(args, "work_dir", None):
+        C.CONFIG.setdefault("paths", {})["work"] = args.work_dir
+        import os
+        os.environ["SECAUDIT_WORK_DIR"] = args.work_dir
+    if getattr(args, "reports_dir", None):
+        C.CONFIG.setdefault("paths", {})["reports"] = args.reports_dir
+        import os
+        os.environ["SECAUDIT_REPORTS_DIR"] = args.reports_dir
+    C.log(f"SecAudit | command: {args.cmd}")
+
+    apks = list(targets(args))
+    if args.cmd in ("preflight", "zap"):
+        apks = []
+
+    if args.cmd not in ("preflight", "zap") and not apks:
+        C.warn(f"no APKs found in {C.apks_dir()} - drop .apk files there (or pass --apk)")
+        return 1
+
+    # ---- imports deferred so `preflight` works even with broken modules
+    if args.cmd == "preflight":
+        from lib import preflight
+
+        return preflight.run()
+
+    if args.cmd == "inventory":
+        from lib import inventory
+
+        out = []
+        for apk in apks:
+            data = inventory.inventory(apk)
+            out.append(data)
+            C.ok(f"{apk.name}: package={data.get('package')} sha256={data.get('sha256', '')[:16]}...")
+        return 0
+
+    if args.cmd == "static":
+        from lib import static as S
+
+        for apk in apks:
+            res = S.analyse_apk(apk, skip_decompile=getattr(args, "no_decompile", False))
+            C.ok(f"{res['package']}: {res['counts']}")
+        return 0
+
+    if args.cmd == "sca":
+        from lib import sca
+
+        return sca.run(apks)
+
+    if args.cmd == "mobsf":
+        from lib import mobsf as M
+
+        return M.run(apks)
+
+    if args.cmd == "dynamic":
+        from lib import dynamic as D
+
+        opts = {}
+        if getattr(args, "spoof", False):
+            opts["spoof"] = True
+        if getattr(args, "hide_root", False):
+            opts["hideRoot"] = True
+        if getattr(args, "unpin", False):
+            opts["unpin"] = True
+        return D.run(apks, pkg=getattr(args, "pkg", None),
+                     duration=getattr(args, "duration", None), opts=opts or None,
+                     via_proxy=getattr(args, "proxy", False))
+
+    if args.cmd == "zap":
+        from lib import zap as Z
+
+        action = getattr(args, "zap_action", None)
+        if action == "start":
+            return Z.start()
+        if action == "export":
+            out = Path(args.out) if getattr(args, "out", None) else C.work_dir() / "zap"
+            return 0 if Z.export(out) else 1
+        C.info("usage: audit zap {start|export} [--out DIR]")
+        return 1
+
+    if args.cmd == "report":
+        from lib import report as R
+
+        return R.run(apks)
+
+    if args.cmd == "all":
+        from lib import inventory, static as S, sca, mobsf as M, report as R
+
+        for apk in apks:
+            slug = C.slugify(apk.stem)
+            if "inventory" not in args.skip:
+                inventory.inventory(apk)
+            slug = slug_for(apk)
+            if "static" not in args.skip:
+                res = S.analyse_apk(apk, skip_decompile=args.no_decompile)
+                C.ok(f"{res['package']}: {res['counts']}")
+            if "sca" not in args.skip:
+                sca.run([apk])
+            if "mobsf" not in args.skip:
+                M.run([apk])
+        return R.run(apks)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

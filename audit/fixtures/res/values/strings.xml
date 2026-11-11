@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Vuln Fixture</string>
+    <string name="api_key">sk_live_51H8xQ2eZvKYlo2Cabcdef123456789</string>
+    <string name="base_url">http://api.sec-fixture.test/v1/</string>
+</resources>

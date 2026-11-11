@@ -1,0 +1,131 @@
+# ==============================================================================
+# SecAudit Git Ignore
+# ==============================================================================
+
+# ------------------------------------------------------------------------------
+# Python & Bytecode
+# ------------------------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+
+# ------------------------------------------------------------------------------
+# Virtual Environments & Packaging
+# ------------------------------------------------------------------------------
+.venv/
+env/
+envs/
+venv/
+*.egg-info/
+dist/
+build/
+
+# ------------------------------------------------------------------------------
+# Testing, Coverage & Type Checking
+# ------------------------------------------------------------------------------
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+.nox/
+.hypothesis/
+.mypy_cache/
+.pytype/
+
+# ------------------------------------------------------------------------------
+# IDEs & Editors
+# ------------------------------------------------------------------------------
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+*.bak
+*.orig
+.project
+.pydevproject
+.settings/
+.ipynb_checkpoints
+.python-version
+
+# ------------------------------------------------------------------------------
+# OS & Filesystem
+# ------------------------------------------------------------------------------
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ------------------------------------------------------------------------------
+# SecAudit Pipeline: Work Artifacts & Decompilation Output
+# ------------------------------------------------------------------------------
+# Ignore all intermediate files (apktool, jadx, json caches) but keep directory
+work/*
+!work/.gitkeep
+
+# ------------------------------------------------------------------------------
+# SecAudit Reports
+# ------------------------------------------------------------------------------
+# Ignore generated assessment reports (*.md, *.json, *.html, *.sarif, SUMMARY.md)
+reports/*
+!reports/.gitkeep
+
+# ------------------------------------------------------------------------------
+# Target APKs
+# ------------------------------------------------------------------------------
+# Ignore target client APKs, bundles, and signature metadata.
+# Retain the synthetic fixture APK for automated regression and smoke testing.
+apks/*
+!apks/.gitkeep
+!apks/sec-fixture-vuln.apk
+!apks/sec-fixture-vuln.apk.idsig
+
+# ------------------------------------------------------------------------------
+# Test Fixture Build Artifacts
+# ------------------------------------------------------------------------------
+audit/fixtures/build/
+*.keystore
+debug.keystore
+
+# ------------------------------------------------------------------------------
+# External Tools Caches & Databases
+# ------------------------------------------------------------------------------
+# Frida cached server binaries
+.frida/
+
+# MobSF container data
+.mobsf/
+
+# OWASP Dependency-Check CVE databases and cache (~250MB+)
+tools/dependency-check/data/*.mv.db*
+tools/dependency-check/data/*.db*
+tools/dependency-check/data/cache/
+tools/dependency-check/data/*.lock
+.dependency-check-data/
+
+# OWASP ZAP logs, sessions and runtime caches
+zap.log*
+tools/zap/*.log*
+tools/zap/zap.log*
+tools/zap/session/
+tools/zap/zapdb.log*
+.ZAP/
+
+# Decompiler temporary caches & exports
+.jadx/
+*.javaros
+*.frida-strings
+*.frida-jad
+*.apktool.yml
+
+# ------------------------------------------------------------------------------
+# General Logs & Temporary Files
+# ------------------------------------------------------------------------------
+*.log
+logs/
+*.tmp
+*.temp
+*.out
+*.err
+.env

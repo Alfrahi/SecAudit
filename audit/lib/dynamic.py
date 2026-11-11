@@ -1,0 +1,368 @@
+"""Dynamic analysis driver: Frida instrumentation on emulator/physical device.
+
+Passive by default.  Optional modes (documented in the report) let us observe
+traffic when an app refuses to run on an emulator.
+
+Never sends traffic to third-party services beyond what the app itself sends.
+With --proxy the emulator's traffic is additionally mirrored through a local
+ZAP instance running in PASSIVE mode (no scanning of any third party).
+"""
+from __future__ import annotations
+
+import json
+import sys
+import time
+from pathlib import Path
+
+from . import common as C
+from . import device as D
+
+HOOK_DIR = Path(__file__).resolve().parents[1] / "frida"
+# Frida 17 no longer auto-injects the Java bridge; frida-tools' REPL loads it
+# lazily from this file.  We embed it up-front so plain scripts get `Java`.
+BRIDGE = None
+import importlib.util
+
+
+def _find_bridge() -> Path | None:
+    try:
+        spec = importlib.util.find_spec("frida_tools")
+        if spec and spec.submodule_search_locations:
+            base = Path(list(spec.submodule_search_locations)[0])
+            cand = base / "bridges" / "java.js"
+            if cand.exists():
+                return cand
+    except Exception:
+        pass
+    for entry in sys.path:
+        cand = Path(entry) / "frida_tools" / "bridges" / "java.js"
+        if cand.exists():
+            return cand
+    return None
+
+
+BRIDGE = _find_bridge()
+
+
+def load_scripts(names: list[str], opts: dict | None = None) -> tuple[str, list[str]]:
+    parts, loaded = [], []
+    util = (HOOK_DIR / "_util.js").read_text()
+    parts.append(util)
+    # Options must exist before the hook scripts are evaluated.  The scripts
+    # capture __SEC at module load time, so appending it after them silently
+    # disabled --spoof/--hide-root/--unpin.
+    parts.append("globalThis.__SEC = " + json.dumps(opts or {}) + ";")
+    if BRIDGE and BRIDGE.exists():
+        parts.append("(function () {\n" + BRIDGE.read_text() +
+                     "\nObject.defineProperty(globalThis, 'Java', {value: bridge});\n})();")
+        loaded.append("java-bridge")
+    else:
+        parts.append("send({hook:'_util', data:{event:'java_bridge_missing'}});")
+    for n in names:
+        p = HOOK_DIR / f"{n}.js"
+        if p.exists():
+            parts.append(p.read_text())
+            loaded.append(n)
+        else:
+            C.warn(f"hook not found: {p}")
+    parts.append("\n// bootstrap (must run last)\n"
+                 "try { __boot(); } catch (e) { send({hook:'_util', data:{event:'boot_error', msg:String(e)}}); }\n")
+    return "\n;\n".join(parts), loaded
+
+
+def _events_to(findings: list[dict]):
+    def on_message(msg, data):
+        payload = msg.get("payload") if isinstance(msg, dict) else None
+        if payload and payload.get("hook"):
+            findings.append(payload)
+    return on_message
+
+
+def _platform_trust_manager(name: str) -> bool:
+    """True for the standard Android/OkHttp trust managers.
+
+    A custom X509TrustManager is not automatically vulnerable, but it is the
+    only case where an accepted chain is worth surfacing for review.  The
+    standard managers accepting a valid chain is expected behaviour.
+    """
+    return any(name.startswith(prefix) for prefix in (
+        "com.android.org.conscrypt", "com.android.okhttp", "okhttp3.internal",
+        "sun.security", "org.apache.harmony", "javax.net.ssl",
+    ))
+
+
+def _collect_keys(findings: list[dict]) -> dict:
+    """Turn raw hook events into structured dynamic findings."""
+    out: list[dict] = []
+    counts: dict[str, int] = {}
+    for ev in findings:
+        h = ev.get("hook")
+        d = ev.get("data") or {}
+        counts[h] = counts.get(h, 0) + 1
+        sev, title, evidence, masvs, rule = "info", h, "", "MASVS-CODE-1", "DYN-" + h
+        confidence = "likely"
+        if h == "crypto":
+            if d.get("transformation", "").find("ECB") >= 0:
+                sev, title, confidence = "high", "ECB cipher mode used at runtime", "confirmed"
+                masvs, rule = "MASVS-CRYPTO-1", "DYN-CRYPTO-ECB"
+                evidence = f'Cipher.getInstance("{d["transformation"]}")'
+            elif d.get("algorithm") in ("MD5", "SHA-1"):
+                sev, title, confidence = "medium", f"Legacy hash ({d['algorithm']}) used at runtime", "confirmed"
+                masvs, rule = "MASVS-CRYPTO-2", "DYN-CRYPTO-LEGACY"
+                evidence = f'MessageDigest.getInstance("{d["algorithm"]}")'
+            elif d.get("fromKeystore") is False and d.get("event", "").startswith("Cipher.init"):
+                sev, title, confidence = "high", "Key material not held in Android Keystore", "potential"
+                masvs, rule = "MASVS-CRYPTO-1", "DYN-CRYPTO-KEYSTORE"
+                evidence = f'key algorithm={d.get("key")}, class outside AndroidKeyStore'
+            else:
+                sev, title, confidence = "info", f"Crypto: {d.get('event', d.get('algorithm', ''))}", "confirmed"
+                evidence = json.dumps(d)[:300]
+        elif h == "storage":
+            if d.get("sensitive"):
+                sev, title, confidence = "medium", "Sensitive value stored at runtime", "likely"
+                masvs, rule = "MASVS-STORAGE-1", "DYN-STORE-SENSITIVE"
+                evidence = f"{d.get('event')} key={d.get('key')}"
+            elif d.get("in_external"):
+                sev, title, confidence = "medium", "Data written to external storage at runtime", "confirmed"
+                masvs, rule = "MASVS-STORAGE-1", "DYN-STORE-EXTERNAL"
+                evidence = f"{d.get('event')} path={d.get('path')}"
+            else:
+                title, confidence = f"Storage: {d.get('event')}", "confirmed"
+                evidence = str(d)
+        elif h == "network":
+            if d.get("cleartext"):
+                sev, title, confidence = "high", "Cleartext HTTP request at runtime", "confirmed"
+                masvs, rule = "MASVS-NETWORK-1", "DYN-NET-CLEARTEXT"
+                evidence = str(d.get("url"))
+            else:
+                sev, title, confidence = "info", f"Network: {d.get('event')}", "confirmed"
+                evidence = json.dumps(d)[:300]
+        elif h == "ssl":
+            ev_name = str(d.get("event", ""))
+            if "unpin_accept" in ev_name:
+                sev, title, confidence = "high", "TLS validation bypassed by unpin mode", "confirmed"
+                masvs, rule = "MASVS-NETWORK-2", "DYN-SSL-UNPIN"
+                evidence = f"chain_len={d.get('chain_len')} auth={d.get('auth')}"
+            elif "unpin_hostname" in ev_name:
+                sev, title, confidence = "high", "TLS hostname verification bypassed by unpin mode", "confirmed"
+                masvs, rule = "MASVS-NETWORK-2", "DYN-SSL-UNPIN"
+                evidence = "HttpsURLConnection.setDefaultHostnameVerifier hooked"
+            elif "SslErrorHandler.proceed" in ev_name:
+                sev, title, confidence = "critical", "WebView proceeds through SSL error", "confirmed"
+                masvs, rule = "MASVS-NETWORK-2", "DYN-WEB-SSL"
+                evidence = "SslErrorHandler.proceed() invoked"
+            elif "checkServerTrusted" in ev_name:
+                outcome = str(d.get("outcome", "observed"))
+                tm = str(d.get("trust_manager", ""))
+                if outcome == "accepted" and tm and not _platform_trust_manager(tm):
+                    sev, title, confidence = "medium", "Custom TrustManager accepted a certificate", "potential"
+                    masvs, rule = "MASVS-NETWORK-2", "DYN-SSL-CUSTOM-TM"
+                    evidence = f"trust_manager={tm} chain_len={d.get('chain_len')}"
+                else:
+                    sev, title, confidence = "info", f"TLS trust check {outcome}", "confirmed"
+                    masvs, rule = "MASVS-NETWORK-2", "DYN-SSL-OBS"
+                    evidence = (f"trust_manager={tm or 'unknown'} "
+                                f"chain_len={d.get('chain_len')} subject={d.get('subject')}")
+            elif "HostnameVerifier" in ev_name:
+                sev, title, confidence = "info", f"Hostname verification verdict={d.get('verdict')}", "confirmed"
+                masvs, rule = "MASVS-NETWORK-2", "DYN-SSL-OBS"
+                evidence = f"host={d.get('host')} peer_host={d.get('peer_host')}"
+            elif "SslError" in ev_name:
+                # Reaching onReceivedSslError is not itself a bypass; only a
+                # subsequent SslErrorHandler.proceed() is reported as critical.
+                sev, title, confidence = "info", f"WebView SSL error observed: {ev_name}", "confirmed"
+                masvs, rule = "MASVS-NETWORK-2", "DYN-SSL-OBS"
+                evidence = str(d.get("error"))
+            else:
+                title, confidence = f"TLS: {ev_name}", "confirmed"
+                evidence = json.dumps(d)[:200]
+        elif h == "root":
+            if d.get("event") in ("Runtime.exec", "ProcessBuilder.start"):
+                sev, title, confidence = "high", "Native command executed at runtime", "confirmed"
+                masvs, rule = "MASVS-PLATFORM-5", "DYN-EXEC"
+                evidence = str(d.get("cmd"))
+            elif d.get("event") == "detector_present":
+                sev, title, confidence = "info", f"Integrity detector: {d.get('library')}", "confirmed"
+                masvs, rule = "MASVS-RESILIENCE-1", "DYN-DETECTOR"
+                evidence = f"{d.get('class')} is present"
+            else:
+                title, confidence = f"Root: {d.get('event')}", "confirmed"
+                evidence = json.dumps(d)[:200]
+        elif h == "webview":
+            ev_name = str(d.get("event", ""))
+            if d.get("value") is True and "URL" in ev_name:
+                sev, title, confidence = "high", f"WebView {ev_name}=true at runtime", "confirmed"
+                masvs, rule = "MASVS-PLATFORM-1", "DYN-WEBVIEW"
+                evidence = ev_name
+            elif "JavaScriptInterface" in ev_name:
+                sev, title, confidence = "high", "JS bridge attached at runtime", "confirmed"
+                masvs, rule = "MASVS-PLATFORM-1", "DYN-WEBVIEW-BRIDGE"
+                evidence = f"bridge={d.get('bridge')}"
+            elif "loadUrl" in ev_name and d.get("cleartext"):
+                sev, title, confidence = "high", "WebView loads cleartext URL", "confirmed"
+                masvs, rule = "MASVS-NETWORK-1", "DYN-WEBVIEW-HTTP"
+                evidence = str(d.get("url"))
+            else:
+                title, confidence = f"WebView: {ev_name}", "confirmed"
+                evidence = json.dumps(d)[:200]
+        elif h == "ipc":
+            ev_name = str(d.get("event", ""))
+            if ev_name == "Activity.onCreate" and d.get("from_intent"):
+                fi = d["from_intent"]
+                if fi.get("extras"):
+                    sev, title, confidence = "medium", "Activity consumes Intent extras", "likely"
+                    masvs, rule = "MASVS-PLATFORM-3", "DYN-IPC-EXTRAS"
+                    evidence = json.dumps(fi["extras"])[:300]
+                else:
+                    title, confidence = "Activity entry (no extras)", "confirmed"
+                    evidence = json.dumps(fi)[:200]
+            elif ev_name == "discovered_components":
+                sev, title, confidence = "info", f"Discovered {d.get('count')} app components", "confirmed"
+                masvs, rule = "MASVS-PLATFORM-2", "DYN-IPC-COMPONENTS"
+                evidence = "enumerateLoadedClasses"
+            else:
+                title, confidence = f"IPC: {ev_name}", "confirmed"
+                evidence = json.dumps(d)[:200]
+        elif h == "logs":
+            noisy = str(d.get("tag", "")).lower()
+            if any(noisy.startswith(p) for p in ("cr_", "chromium", "egl", "opengl",
+                                                 "chatty", "inputdispatcher", "libc",
+                                                 "art", "zygote", "system")):
+                continue
+            if d.get("contains_sensitive"):
+                sev, title, confidence = "medium", f"Sensitive data in {d.get('level')} log", "likely"
+                masvs, rule = "MASVS-PRIVACY-1", "DYN-LOG-SENSITIVE"
+                evidence = f"tag={d.get('tag')} len={d.get('len')}"
+            else:
+                title = f"Log {d.get('level')} (tag={d.get('tag')})"
+                evidence = ""
+                continue
+        elif h == "emulator":
+            ev_name = str(d.get("event", ""))
+            # Older hook bundles emitted unpin telemetry on the emulator
+            # channel; classify it as a TLS bypass even if it arrives here.
+            if "unpin_accept" in ev_name:
+                sev, title, confidence = "high", "TLS validation bypassed by unpin mode", "confirmed"
+                masvs, rule = "MASVS-NETWORK-2", "DYN-SSL-UNPIN"
+                evidence = f"chain_len={d.get('chain_len')} auth={d.get('auth')}"
+            elif "unpin_hostname" in ev_name:
+                sev, title, confidence = "high", "TLS hostname verification bypassed by unpin mode", "confirmed"
+                masvs, rule = "MASVS-NETWORK-2", "DYN-SSL-UNPIN"
+                evidence = "HttpsURLConnection.setDefaultHostnameVerifier hooked"
+            else:
+                sev, title, confidence = "info", f"Environment control: {ev_name}", "confirmed"
+                evidence = json.dumps(d)[:200]
+        else:
+            continue
+        out.append({
+            "rule_id": rule, "title": title, "severity": sev, "masvs": masvs,
+            "confidence": confidence, "evidence": evidence, "location": "runtime",
+            "snippet": "", "source": "dynamic",
+        })
+    return {"findings": out, "counts": counts}
+
+
+def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
+        opts: dict | None = None, via_proxy: bool = False) -> int:
+    import frida  # type: ignore
+    from . import frida_setup as FS
+    from . import zap as Z
+
+    cfg = C.CONFIG
+    dev_cfg = cfg.get("device", {})
+    serial = D.select_device(
+        prefer_emulator=dev_cfg.get("preference", "emulator") == "emulator",
+        avd=dev_cfg.get("emulator_default", "Root"),
+    )
+    if not serial:
+        C.die("no device available")
+    if not FS.ensure_running(serial):
+        C.die("frida-server unavailable")
+
+    if via_proxy:
+        # Only ever passive: configure the proxy, then read what the app sends.
+        if Z.start() != 0:
+            C.warn("ZAP unavailable; continuing without the proxy")
+            via_proxy = False
+        else:
+            Z.config_passive()
+            Z.set_proxy_on_device(serial, port=int(cfg.get("zap", {}).get("port", 8090)))
+
+    if not apks:
+        C.warn(f"no APKs found in {C.apks_dir()}")
+        return 1
+
+    js, hooks = load_scripts(cfg.get("frida", {}).get(
+        "hooks", ["01_crypto", "02_storage", "03_network", "04_ssl",
+                  "05_root", "06_webview", "07_ipc", "08_logs", "09_emulator"]),
+        opts=opts)
+    C.log(f"loaded hooks: {', '.join(hooks)}")
+
+    dev = frida.get_device(serial, timeout=10)
+    for apk in apks:
+        base = C.workdir_for(apk)
+        inv = C.read_json(base / "inventory.json") or {}
+        package = pkg or inv.get("package") or f"unknown.{apk.stem}"
+        outdir = base / "dynamic"
+        outdir.mkdir(parents=True, exist_ok=True)
+
+        if not D.pkg_installed(serial, package):
+            C.log(f"installing {apk.name} on {serial}")
+            if not D.install(serial, apk):
+                C.warn("install failed, skipping")
+                continue
+        D.clear_data(serial, package)
+
+        # Spawn suspended, attach, install hooks, then resume.  Because the Java
+        # bridge is embedded in the script, the installers run as soon as ART is
+        # initialised - i.e. before Activity.onCreate, giving full coverage.
+        C.log(f"spawning {package} (suspended)")
+        D.adb("-s", serial, "shell", "am", "force-stop", package, timeout=60)
+        pid = dev.spawn([package])
+        session = dev.attach(pid)
+        script = session.create_script(js)
+        events: list[dict] = []
+        script.on("message", _events_to(events))
+        script.load()
+        dev.resume(pid)
+
+        for _ in range(90):
+            time.sleep(1)
+            probe = D.adb("-s", serial, "shell", "pidof", package, timeout=30)
+            if probe.stdout.strip():
+                pid = int(probe.stdout.strip().split()[0])
+                break
+        else:
+            C.warn(f"{package} never appeared; hooks may not have fired")
+
+        C.log(f"instrumented pid {pid} - exercising {package}")
+        if duration is None:
+            try:
+                if not sys.__stdin__.isatty():
+                    duration = 60
+                else:
+                    input("press Enter when finished with the app (or Ctrl-C to abort): ")
+            except (EOFError, KeyboardInterrupt):
+                C.warn("interrupted, detaching")
+                duration = 0
+        if duration:
+            time.sleep(min(duration, 1800))
+        events_after = len(events)
+        try:
+            session.detach()
+        except Exception:
+            pass
+
+        C.write_json(outdir / "events.json", events)
+        summary = _collect_keys(events)
+        C.write_json(outdir / "findings.json", summary)
+        total_ev = sum(summary["counts"].values())
+        C.ok(f"{package}: {len(summary['findings'])} dynamic finding(s), {total_ev} hook events")
+        if via_proxy:
+            Z.export(outdir / "zap")
+            Z.clear_proxy_on_device(serial)
+    return 0
+
+
+def counts(*_a, **_k):
+    raise NotImplementedError

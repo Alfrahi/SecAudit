@@ -1,0 +1,67 @@
+{
+  "project": {
+    "name": "Local Services Android App Audit",
+    "engagement": "",
+    "authorization_ref": ""
+  },
+  "_secrets": "API keys are read from .env / environment only (see .env.example); none are stored in this file.",
+  "paths": {
+    "apks": "apks",
+    "work": "work",
+    "reports": "reports"
+  },
+  "tools": {
+    "java_jdk21": "",
+    "apktool": "tools/apktool/apktool.jar",
+    "jadx": "tools/jadx/bin/jadx",
+    "jadx_gui": "tools/jadx/bin/jadx-gui",
+    "dependency_check": "tools/dependency-check/bin/dependency-check.sh",
+    "zap_sh": "tools/zap/zap.sh",
+    "apksigner": "",
+    "aapt2": "",
+    "android_sdk": "",
+    "sdkmanager": ""
+  },
+  "device": {
+    "preference": "emulator",
+    "emulator_default": "Root",
+    "emulator_noroot": "Default",
+    "boot_timeout_sec": 180,
+    "install_flags": "-r -t"
+  },
+  "mobsf": {
+    "container": "mobsf-audit",
+    "api_url": "http://127.0.0.1:8000",
+    "api_key_env": "MOBSF_API_KEY",
+    "enabled": true
+  },
+  "zap": {
+    "port": 8090,
+    "host": "127.0.0.1",
+    "mode": "safe",
+    "api_key_env": "ZAP_API_KEY",
+    "use_system_ca": true
+  },
+  "frida": {
+    "checksums": {},
+    "hooks": [
+      "01_crypto",
+      "02_storage",
+      "03_network",
+      "04_ssl",
+      "05_root",
+      "06_webview",
+      "07_ipc",
+      "08_logs",
+      "09_emulator"
+    ],
+    "spawn_timeout_sec": 60
+  },
+  "scan": {
+    "skip_thirdparty_paths": [
+      "com/google", "com/android", "androidx", "kotlin", "okhttp3/",
+      "com/squareup/okhttp", "retrofit2/", "com/google/gson", "io/realm/",
+      "com/facebook/react", "com/airbnb", "dagger/", "butterknife"
+    ]
+  }
+}
