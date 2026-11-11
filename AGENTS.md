@@ -65,11 +65,19 @@ otherwise gets wrong (entry points, non-obvious behaviour, conventions).
   `common.load_config()` defaults).
 - `audit/frida/*.js` — hook scripts, order from `config.json: frida.hooks`
   (mirror it in the fallback list inside `dynamic.run()`; there is exactly one
-  such list).  Hooks talk only through `_util.js`'s `__send()`.
+  such list).  Hooks talk only through `_util.js`'s `__send()`.  Two of its
+  helpers bite on device: `__safe(fn)` calls `fn()` **with no receiver**, so a
+  callback reading `this` must capture `var self = this` first (10_privacy.js
+  does; 02_storage.js never needs it because it only reads parameters), and it
+  ignores a second "default" argument, returning `null` on failure.
 - `frida/10_privacy.js` reports clipboard reads, both
   `BiometricPrompt.authenticate` overloads, `AccountManager.getAuthToken` and
   `getInstalledPackages`.  Never emit a secret *value* — flags, lengths and
-  types only, as `08_logs.js` does.  Its rules live in `dynamic._collect_keys`'s
+  types only, as `08_logs.js` does.  Java *field* reads come back as
+  `Java.Field{...}` proxies, so unwrap them (`.value`) before reporting.
+  These classes load later than the installer runs, so every hook goes through
+  a retrying `install(name, attempts, apply)` and reports `hook_unavailable`
+  instead of failing silently.  Its rules live in `dynamic._collect_keys`'s
   `h == "privacy"` branch and dedupe via `report.DEDUPE_ALIASES`; a
   crypto-bound biometric gate (`DYN-AUTH-BIOMETRIC-BOUND`) is intentionally
   *unaliased* because it is the intended use, not a defect.

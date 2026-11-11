@@ -157,6 +157,23 @@ The hook reports **flags, never secret values**: clipboard contents become a
 length and a keyword hit, tokens become an account/token type.  Hook order is
 `config.json: frida.hooks`, with the same list as the fallback in
 `dynamic.run()` — keep the two in sync.
+
+Three java-bridge realities, all confirmed on an emulator rather than assumed:
+
+* **`__safe(fn)` calls `fn()` with no receiver.** A callback that reads `this`
+  (for example `self.getPrimaryClip()`) throws and is swallowed as `null`, so
+  those hooks capture `var self = this` first.  Hooks that only read parameters
+  (02_storage.js) never hit this.
+* **Java *field* reads return a `Java.Field` proxy**, so `String()` on them
+  prints `Java.Field{holder: …}` rather than the value; unwrap with `.value`.
+* **These classes load later than the installer runs.** A plain `Java.use()`
+  fails silently for anything the app calls from its own code, so
+  `10_privacy.js` retries (`install(name, attempts, apply)`) and reports
+  `hook_unavailable` when a class never appears.  The practical consequence:
+  APIs called within the first ~50 ms of process start can still be missed, so
+  the app must be re-exercised after the hooks settle (`--duration` should
+  exceed that window; an app that only calls an API during a cold start needs a
+  second run).
 * **frida-server downloads.** Server binaries are fetched over HTTPS only and
   verified against the SHA-256 digest published by the GitHub release API (or
   `frida.checksums` / `SECAUDIT_FRIDA_SHA256`) before decompression.  A missing

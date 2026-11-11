@@ -572,6 +572,42 @@ class TestPrivacyHookScript(unittest.TestCase):
         self.assertIn("BiometricPrompt$CryptoObject", self.source)
         self.assertIn("crypto_object: !!crypto", self.source)
         self.assertIn("crypto_object: false", self.source)
+        # androidx apps use the Jetpack class, not the framework one.
+        self.assertIn("androidx.biometric.BiometricPrompt", self.source)
+
+    def test_privacy_hook_retries_until_the_class_is_loaded(self):
+        # A bare Java.use() runs before the app has loaded these framework
+        # classes and fails silently; the hook must retry and report failure.
+        self.assertIn("function install(name, attempts, apply)", self.source)
+        self.assertIn("hook_unavailable", self.source)
+        # every hooked call site goes through the retrying install()
+        for cls in ("android.content.ClipboardManager",
+                    "android.accounts.AccountManager",
+                    "android.app.ApplicationPackageManager",
+                    "android.hardware.biometrics.BiometricPrompt",
+                    "androidx.biometric.BiometricPrompt",
+                    "android.hardware.fingerprint.FingerprintManager"):
+            self.assertIn(f"install('{cls}'", self.source, cls)
+
+    def test_privacy_hook_preserves_this_inside_safe_callbacks(self):
+        # _util.__safe calls fn() with no receiver, so a callback that reads
+        # `this` (self.getPrimaryClip()) throws and silently yields null.
+        # Every such callback must capture `self` first - this is what the
+        # emulator run exposed as items=null / count=null.
+        self.assertIn("var self = this", self.source)
+        for forbidden in ("__safe(function () { return this.",
+                          "__deft(function () { return this."):
+            self.assertNotIn(forbidden, self.source, forbidden)
+        self.assertIn("function __deft(fn, dflt)", self.source)
+        # Java field reads return a Java.Field proxy, not a string.
+        self.assertIn("function __val(v)", self.source)
+        self.assertIn("__val(account.type)", self.source)
+
+    def test_privacy_hook_never_emits_a_secret_value(self):
+        for forbidden in ("String(account.name)", "getPrimaryClip().getItemAt",
+                          "String(this.getText())", "authTokenType.toString()"):
+            self.assertNotIn(forbidden, self.source, forbidden)
+        self.assertIn("__clip(", self.source)
 
     def test_privacy_hook_never_emits_a_secret_value(self):
         for forbidden in ("getPrimaryClip().getItemAt", "getAuthToken" + "Account",

@@ -3,154 +3,231 @@
  *
  * Observation only: every value that could itself be a secret is reported as
  * a flag or a type name, never its content (same policy as 08_logs.js).
+ *
+ * Two java-bridge realities this hook must handle, both learned on a device:
+ *  - `__safe(fn)` calls fn() with no receiver, so every callback that needs
+ *    `this` captures `self` first (hook bodies that only read parameters, like
+ *    02_storage.js, never hit this).
+ *  - Reads of Java *fields* return a `Java.Field` proxy, so `String()` on them
+ *    prints the proxy, not the value; `__val()` unwraps them.
+ *
+ * Unlike 08_logs.js, the classes hooked here are usually loaded by the app
+ * *later* than our installer runs (the app calls them from its own code), so a
+ * bare Java.use() would fail silently.  install() retries until the class is
+ * loaded and reports a class that never appears instead of swallowing it.
  */
 __register(function () {
+  // Unwrap a java-bridge field proxy to its JS value, safely.
+  function __val(v) {
+    try {
+      if (v && typeof v === 'object' && 'value' in v) return String(v.value);
+    } catch (e) {}
+    return v;
+  }
+
+  // _util.__safe(fn) ignores a second argument and returns null on failure;
+  // this form honours a default value.
+  function __deft(fn, dflt) {
+    var v = __safe(fn);
+    return (v === null || v === undefined) ? dflt : v;
+  }
+
+  function install(name, attempts, apply) {
+    var cls = __safe(function () { return Java.use(name); });
+    if (cls) {
+      try {
+        apply(cls);
+      } catch (e) {
+        __send('_util', { event: 'installer_error', cls: name, msg: String(e) });
+      }
+      return;
+    }
+    if (attempts <= 0) {
+      __send('_util', { event: 'hook_unavailable', cls: name });
+      return;
+    }
+    setTimeout(function () {
+      __perf(function () { install(name, attempts - 1, apply); });
+    }, 50);
+  }
+
   // ---------------- clipboard reads (write side is IPC-CLIPBOARD-LEAK) ------
-  try {
-    var CB = Java.use('android.content.ClipboardManager');
-    CB.getPrimaryClip.implementation = function () {
-      var n = __safe(function () {
-        var c = this.getPrimaryClip();
-        return c ? c.getItemCount() : 0;
-      }, 0);
-      var label = __safe(function () {
-        var c = this.getPrimaryClip();
-        return c ? String(c.getDescription().getLabel()) : '';
-      }, '');
-      __send('privacy', {
-        event: 'clipboard_read',
-        items: n,
-        label: __clip(label, 40),
-        sensitive: SENSITIVE.test(label)
-      });
-      return this.getPrimaryClip();
-    };
-  } catch (e) {}
-  try {
-    var CB2 = Java.use('android.content.ClipboardManager');
-    CB2.getText.implementation = function () {
-      var t = __safe(function () { return String(this.getText()); }, '');
-      __send('privacy', {
-        event: 'clipboard_read',
-        items: 1,
-        len: t.length,
-        // report the flag, never the value
-        sensitive: SENSITIVE.test(t)
-      });
-      return this.getText();
-    };
-  } catch (e) {}
+  install('android.content.ClipboardManager', 240, function (CB) {
+    try {
+      CB.getPrimaryClip.implementation = function () {
+        var self = this, items = 0, label = '';
+        items = __deft(function () {
+          var c = self.getPrimaryClip();
+          return c ? c.getItemCount() : 0;
+        }, 0);
+        label = __deft(function () {
+          var c = self.getPrimaryClip();
+          return (c && c.getDescription()) ? String(c.getDescription().getLabel()) : '';
+        }, '');
+        __send('privacy', {
+          event: 'clipboard_read',
+          items: items,
+          label: __clip(label, 40),
+          // report the flag, never the value
+          sensitive: SENSITIVE.test(String(label))
+        });
+        return self.getPrimaryClip();
+      };
+    } catch (e) {}
+    try {
+      CB.getText.implementation = function () {
+        var self = this, len = 0, text = '';
+        text = __deft(function () { return String(self.getText()); }, '');
+        len = __deft(function () { return String(self.getText()).length; }, 0);
+        __send('privacy', {
+          event: 'clipboard_read',
+          items: 1,
+          len: len,
+          sensitive: SENSITIVE.test(text)
+        });
+        return self.getText();
+      };
+    } catch (e) {}
+  });
 
   // ---------------- biometric gates -----------------------------------------
   // Both overloads: a crypto-bound call keeps the authentication bound to a
   // keystore key, an uncrypto-bound one only proves user presence.
-  function hookBiometric(className, withCrypto) {
+  install('android.hardware.biometrics.BiometricPrompt', 240, function (BP) {
     try {
-      var BP = Java.use(className);
-      if (withCrypto) {
-        BP.authenticate.overload('android.hardware.biometrics.BiometricPrompt$CryptoObject',
-                                 'android.os.CancellationSignal',
-                                 'java.util.concurrent.Executor',
-                                 'android.hardware.biometrics.BiometricPrompt$AuthenticationCallback')
-          .implementation = function (crypto, signal, executor, callback) {
-          __send('privacy', {
-            event: 'biometric_authenticate',
-            cls: className,
-            crypto_object: !!crypto,
-            auth_type: withCrypto ? 'biometric_only_or_credential' : 'biometric_only'
-          });
-          return this.authenticate(crypto, signal, executor, callback);
-        };
-      } else {
-        BP.authenticate.overload('android.os.CancellationSignal',
-                                 'java.util.concurrent.Executor',
-                                 'android.hardware.biometrics.BiometricPrompt$AuthenticationCallback')
-          .implementation = function (signal, executor, callback) {
-          __send('privacy', {
-            event: 'biometric_authenticate',
-            cls: className,
-            crypto_object: false,
-            auth_type: 'biometric_only'
-          });
-          return this.authenticate(signal, executor, callback);
-        };
-      }
+      BP.authenticate.overload(
+          'android.hardware.biometrics.BiometricPrompt$CryptoObject',
+          'android.os.CancellationSignal',
+          'java.util.concurrent.Executor',
+          'android.hardware.biometrics.BiometricPrompt$AuthenticationCallback')
+        .implementation = function (crypto, signal, executor, callback) {
+        __send('privacy', {
+          event: 'biometric_authenticate',
+          cls: 'android.hardware.biometrics.BiometricPrompt',
+          crypto_object: !!crypto,
+          auth_type: 'crypto_bound'
+        });
+        return this.authenticate(crypto, signal, executor, callback);
+      };
     } catch (e) {}
-  }
+    try {
+      BP.authenticate.overload(
+          'android.os.CancellationSignal',
+          'java.util.concurrent.Executor',
+          'android.hardware.biometrics.BiometricPrompt$AuthenticationCallback')
+        .implementation = function (signal, executor, callback) {
+        __send('privacy', {
+          event: 'biometric_authenticate',
+          cls: 'android.hardware.biometrics.BiometricPrompt',
+          crypto_object: false,
+          auth_type: 'presence_only'
+        });
+        return this.authenticate(signal, executor, callback);
+      };
+    } catch (e) {}
+  });
 
-  hookBiometric('android.biometric.BiometricPrompt', false);
-  hookBiometric('android.hardware.biometrics.BiometricPrompt', true);
-  hookBiometric('android.hardware.biometrics.BiometricPrompt', false);
+  // Apps using the Jetpack library hit a different class with the same shape.
+  install('androidx.biometric.BiometricPrompt', 240, function (BP) {
+    try {
+      BP.authenticate.overload(
+          'androidx.biometric.BiometricPrompt$CryptoObject',
+          'android.os.CancellationSignal',
+          'java.util.concurrent.Executor',
+          'androidx.biometric.BiometricPrompt$AuthenticationCallback')
+        .implementation = function (crypto, signal, executor, callback) {
+        __send('privacy', {
+          event: 'biometric_authenticate',
+          cls: 'androidx.biometric.BiometricPrompt',
+          crypto_object: !!crypto
+        });
+        return this.authenticate(crypto, signal, executor, callback);
+      };
+    } catch (e) {}
+  });
 
   // Legacy fingerprint API (API 23-27 devices).
-  try {
-    var FM = Java.use('android.hardware.fingerprint.FingerprintManager');
-    FM.authenticate.overload('android.hardware.fingerprint.FingerprintManager$CryptoObject',
-                             'android.os.CancellationSignal',
-                             'android.hardware.fingerprint.FingerprintManager$AuthenticationCallback')
-      .implementation = function (crypto, signal, callback) {
-      __send('privacy', {
-        event: 'biometric_authenticate',
-        cls: 'android.hardware.fingerprint.FingerprintManager',
-        crypto_object: !!crypto,
-        legacy: true,
-        auth_type: !!crypto ? 'crypto_bound' : 'presence_only'
-      });
-      return this.authenticate(crypto, signal, callback);
-    };
-  } catch (e) {}
+  install('android.hardware.fingerprint.FingerprintManager', 240, function (FM) {
+    try {
+      FM.authenticate.overload(
+          'android.hardware.fingerprint.FingerprintManager$CryptoObject',
+          'android.os.CancellationSignal',
+          'android.hardware.fingerprint.FingerprintManager$AuthenticationCallback')
+        .implementation = function (crypto, signal, callback) {
+        __send('privacy', {
+          event: 'biometric_authenticate',
+          cls: 'android.hardware.fingerprint.FingerprintManager',
+          crypto_object: !!crypto,
+          legacy: true
+        });
+        return this.authenticate(crypto, signal, callback);
+      };
+    } catch (e) {}
+  });
 
   // ---------------- AccountManager tokens -----------------------------------
-  try {
-    var AM = Java.use('android.accounts.AccountManager');
-    AM.getAuthToken.overload('android.accounts.Account',
-                             'java.lang.String',
-                             'android.os.Bundle',
-                             'android.app.Activity',
-                             'android.accounts.AccountManagerCallback',
-                             'android.os.Handler')
-      .implementation = function (account, authTokenType, bundle, activity, cb, handler) {
-      __send('privacy', {
-        event: 'account_token',
-        operation: 'getAuthToken',
-        account_type: __safe(function () { return String(account.type); }, ''),
-        token_type: __clip(authTokenType, 60)
-      });
-      return this.getAuthToken(account, authTokenType, bundle, activity, cb, handler);
-    };
-    AM.blockingGetAuthToken.overload('android.accounts.Account', 'java.lang.String', 'boolean')
-      .implementation = function (account, authTokenType, notify) {
-      __send('privacy', {
-        event: 'account_token',
-        operation: 'blockingGetAuthToken',
-        account_type: __safe(function () { return String(account.type); }, ''),
-        token_type: __clip(authTokenType, 60)
-      });
-      return this.blockingGetAuthToken(account, authTokenType, notify);
-    };
-  } catch (e) {}
+  install('android.accounts.AccountManager', 240, function (AM) {
+    try {
+      AM.getAuthToken.overload('android.accounts.Account',
+                               'java.lang.String',
+                               'android.os.Bundle',
+                               'android.app.Activity',
+                               'android.accounts.AccountManagerCallback',
+                               'android.os.Handler')
+        .implementation = function (account, authTokenType, bundle, activity, cb, handler) {
+        __send('privacy', {
+          event: 'account_token',
+          operation: 'getAuthToken',
+          // account/token *types* name the credential, never the value
+          account_type: __clip(__val(account.type), 60),
+          token_type: __clip(__val(authTokenType), 60)
+        });
+        return this.getAuthToken(account, authTokenType, bundle, activity, cb, handler);
+      };
+    } catch (e) {}
+    try {
+      AM.blockingGetAuthToken.overload('android.accounts.Account', 'java.lang.String', 'boolean')
+        .implementation = function (account, authTokenType, notify) {
+        __send('privacy', {
+          event: 'account_token',
+          operation: 'blockingGetAuthToken',
+          account_type: __clip(__val(account.type), 60),
+          token_type: __clip(__val(authTokenType), 60)
+        });
+        return this.blockingGetAuthToken(account, authTokenType, notify);
+      };
+    } catch (e) {}
+  });
 
   // ---------------- installed-app enumeration -------------------------------
-  try {
-    var PM = Java.use('android.app.ApplicationPackageManager');
-    PM.getInstalledPackages.overload('int').implementation = function (flags) {
-      var n = __safe(function () { return this.getInstalledPackages(flags).size(); }, -1);
-      __send('privacy', { event: 'installed_packages_query', operation: 'getInstalledPackages', count: n });
-      return this.getInstalledPackages(flags);
-    };
-    PM.getInstalledApplications.overload('int').implementation = function (flags) {
-      var n = __safe(function () { return this.getInstalledApplications(flags).size(); }, -1);
-      __send('privacy', { event: 'installed_packages_query', operation: 'getInstalledApplications', count: n });
-      return this.getInstalledApplications(flags);
-    };
-  } catch (e) {}
-  try {
-    var PM2 = Java.use('android.content.pm.PackageManager');
-    PM2.queryIntentActivities.overload('android.content.Intent', 'int')
-      .implementation = function (intent, flags) {
-      var n = __safe(function () { return this.queryIntentActivities(intent, flags).size(); }, -1);
-      __send('privacy', { event: 'installed_packages_query', operation: 'queryIntentActivities', count: n });
-      return this.queryIntentActivities(intent, flags);
-    };
-  } catch (e) {}
+  // The process's PackageManager instance is the concrete
+  // ApplicationPackageManager; the interface itself cannot be hooked.
+  install('android.app.ApplicationPackageManager', 240, function (PM) {
+    try {
+      PM.getInstalledPackages.overload('int').implementation = function (flags) {
+        var self = this;
+        __send('privacy', {
+          event: 'installed_packages_query',
+          operation: 'getInstalledPackages',
+          count: __deft(function () {
+            return self.getInstalledPackages(flags).size();
+          }, -1)
+        });
+        return self.getInstalledPackages(flags);
+      };
+    } catch (e) {}
+    try {
+      PM.getInstalledApplications.overload('int').implementation = function (flags) {
+        var self = this;
+        __send('privacy', {
+          event: 'installed_packages_query',
+          operation: 'getInstalledApplications',
+          count: __deft(function () {
+            return self.getInstalledApplications(flags).size();
+          }, -1)
+        });
+        return self.getInstalledApplications(flags);
+      };
+    } catch (e) {}
+  });
 });
