@@ -112,6 +112,11 @@ def P(rel: str) -> Path:
     return p if p.is_absolute() else ROOT / p
 
 
+def baseline_path() -> Path:
+    """Accepted-risk suppressions (tracked config, no secrets by policy)."""
+    return AUDIT / "baseline.json"
+
+
 def apks_dir() -> Path:
     return P(CONFIG.get("paths", {}).get("apks", "apks"))
 

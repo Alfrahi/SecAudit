@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 
 from . import common as C
+from . import rules_code as RC
 
 # Rules that describe a good defensive control, not a defect.  Component and
 # permission inventories are *not* controls even though they are informational.
@@ -45,7 +46,7 @@ TEMPLATE = """# Security Assessment Report — {pkg}
 **SHA-256:** `{sha}`
 **Assessed:** {ts}
 **Method:** OWASP MASVS v2 / MASTG static + dynamic (client-side only)
-
+{engagement}
 ## 1. Summary
 
 | Severity | Count |
@@ -54,30 +55,40 @@ TEMPLATE = """# Security Assessment Report — {pkg}
 
 **Risk score: {score}/100** — {rating}
 
-## 2. Positive controls
+## 2. Coverage by MASVS control
+
+{masvs_table}
+
+_No failures for a control means no defect was *detected*, not that the
+control was exhaustively verified; "positive" rows are controls observed in
+the app (for example `EncryptedSharedPreferences` in use)._
+
+## 3. Positive controls
 
 {positives}
 
-## 3. Findings
+## 4. Findings
 
 {findings}
 
-## 4. Methodology
+## 5. Methodology
 
 1. Inventory: certificate + manifest metadata (`audit inventory`).
 2. Static: apktool decode + jadx decompile + MASVS-aligned rule scan.
-3. Dependency scan: OWASP dependency-check against bundled libraries.
-4. Static cross-check: MobSF rule engine (Docker, REST API).
-5. Dynamic: Frida hooks on a local emulator — crypto, storage, network, TLS
+3. Native: ASCII strings of bundled `lib/<abi>/*.so` for endpoints and secrets.
+4. Dependency scan: OWASP dependency-check against bundled libraries.
+5. Static cross-check: MobSF rule engine (Docker, REST API).
+6. Dynamic: Frida hooks on a local emulator — crypto, storage, network, TLS
    trust, WebView, IPC, logging.
-6. Proxy: ZAP in **passive** mode only; no active scanning of third parties.
+7. Proxy: ZAP in **passive** mode only; no active scanning of third parties.
 
-## 5. Limitations
+## 6. Limitations
 
 - Client-side assessment: server-side behaviour was not attacked or probed.
 - Native libraries (`.so`) and non-Java frameworks (Flutter/React Native)
   yield partial coverage.
 - Runtime testing was performed with test accounts owned by the operator.
+{suppressed}
 """
 
 # Marginal penalty and maximum contribution per severity.  The cap/diminishing
@@ -118,6 +129,116 @@ def _engine_sources(finding: dict) -> set[str]:
         return sources
     dynamic = str(finding.get("rule_id") or "").lower().startswith("dyn-")
     return {"dynamic"} if dynamic else {"static"}
+
+
+def _engagement_block() -> str:
+    """Engagement metadata for the report header.
+
+    `project.*` in config.json is tracked configuration (names only, never
+    credentials), so an empty engagement simply omits the line instead of
+    inventing an authorization reference.
+    """
+    proj = C.CONFIG.get("project", {}) or {}
+    rows = [("Engagement", proj.get("name")),
+            ("Reference", proj.get("engagement")),
+            ("Authorization", proj.get("authorization_ref"))]
+    lines = [f"**{label}:** {str(value).strip()}"
+             for label, value in rows if value and str(value).strip()]
+    return ("\n" + "\n".join(lines) + "\n") if lines else ""
+
+
+def _active(findings: list[dict]) -> list[dict]:
+    """Findings that still count: everything not suppressed as an accepted risk."""
+    return [f for f in findings if not f.get("suppressed")]
+
+
+def _is_positive(f: dict) -> bool:
+    return bool(f.get("positive")) or f.get("rule_id") in POSITIVE_IDS
+
+
+def _masvs_table(findings: list[dict]) -> str:
+    """Findings grouped by MASVS control with the worst severity per control.
+
+    Controls whose only findings were suppressed are still listed, marked
+    `accepted risk`, so the table mirrors what was tested and decided.
+    """
+    active_by: dict[str, list[dict]] = {}
+    suppressed_by: dict[str, list[dict]] = {}
+    for f in findings:
+        if f.get("suppressed"):
+            suppressed_by.setdefault(str(f.get("masvs") or "unmapped"), []).append(f)
+        else:
+            active_by.setdefault(str(f.get("masvs") or "unmapped"), []).append(f)
+    controls = sorted(set(active_by) | set(suppressed_by))
+    if not controls:
+        header = "| Control | Findings | Worst severity | Result | Examples |"
+        return header + "\n|---|---|---|---|---|\n| unmapped | 0 | — | — | — |"
+    rows = ["| Control | Findings | Worst severity | Result | Examples |",
+            "|---|---|---|---|---|"]
+    for control in controls:
+        fs = active_by.get(control, [])
+        numsup = len(suppressed_by.get(control, []))
+        defects = [f for f in fs if not _is_positive(f)]
+        positives = [f for f in fs if _is_positive(f)]
+        everything = fs + suppressed_by.get(control, [])
+        worst = max((str(f.get("severity", "info")) for f in everything),
+                    key=lambda s: C.SEV_ORDER.get(s, 0))
+        if defects and C.SEV_ORDER.get(worst, 0) > C.SEV_ORDER.get("info"):
+            verdict = "fail"
+        elif defects:
+            verdict = "info"
+        elif positives:
+            verdict = "positive"
+        elif numsup:
+            verdict = "accepted risk"
+        else:
+            verdict = "info"
+        examples = "; ".join(sorted({str(f.get("title", "")) for f in defects})[:3]) or "—"
+        rows.append(f"| {control} | {len(defects)} | {C.SEV_LABEL.get(worst, worst)} "
+                    f"| {verdict} | {examples} |")
+    return "\n".join(rows)
+
+
+def load_baseline() -> list[dict]:
+    """Accepted-risk suppressions from audit/baseline.json.
+
+    The file is tracked configuration (rule ids, reasons, sign-off) and must
+    never carry credentials or host paths; anything unparsable is ignored so a
+    typo cannot silently disable the whole report.
+    """
+    data = C.read_json(C.baseline_path(), {}) or {}
+    entries = data.get("suppressions") if isinstance(data, dict) else None
+    if not isinstance(entries, list):
+        return []
+    return [e for e in entries if isinstance(e, dict) and e.get("rule_id")]
+
+
+def apply_baseline(findings: list[dict], package: str | None = None) -> list[dict]:
+    """Mark suppressed findings; they no longer affect score or summary tables."""
+    entries = load_baseline()
+    if not entries:
+        return findings
+    for f in findings:
+        for e in entries:
+            scope = str(e.get("package") or "").strip()
+            if scope and scope != (package or ""):
+                continue
+            if str(e.get("rule_id")) != str(f.get("rule_id")):
+                continue
+            f["suppressed"] = True
+            f["suppression"] = {
+                "reason": str(e.get("reason") or "accepted risk"),
+                "by": str(e.get("by") or ""),
+                "date": str(e.get("date") or ""),
+                "scope": scope or "all packages",
+            }
+            break
+    return findings
+
+
+def _worst_severity(findings: list[dict]) -> str:
+    return max((str(f.get("severity", "info")) for f in findings),
+               key=lambda s: C.SEV_ORDER.get(s, 0), default="info")
 
 
 def _merge_into(dst: dict, src: dict) -> None:
@@ -222,7 +343,9 @@ def _merge_duplicates(findings: list[dict]) -> list[dict]:
 def _score(findings: list[dict]) -> tuple[int, str]:
     counts: dict[str, int] = {}
     for f in _merge_duplicates(findings):
-        if f.get("positive"):
+        if f.get("positive") or f.get("suppressed"):
+            # Suppressed findings are accepted risks recorded in
+            # audit/baseline.json; they must not move the risk score.
             continue
         sev = str(f.get("severity", "info")).lower()
         if sev not in SEV_WEIGHT or sev == "info":
@@ -269,9 +392,21 @@ def _table(findings: list[dict]) -> str:
 
 
 def _block(f: dict, idx: int) -> str:
-    loc = f.get("location") or ""
+    # Everything that reaches a report passes through common.redact(): ZAP
+    # alerts embed the request URL (whose query string can carry ?token=...)
+    # and ZAP's own evidence text, and evidence lines are built by every
+    # engine.  Redaction is idempotent, so this is applied regardless of the
+    # rule, on top of static.py's scan-time snippet redaction.
+    loc = C.redact(str(f.get("location") or ""))
+    ev = C.redact(str(f.get("evidence") or ""))
     snip = (f.get("snippet") or "").strip()
     if snip:
+        # static.py redacts snippets at scan time; rules whose match can carry
+        # a live secret are redacted again at the render boundary so a future
+        # renderer (or an engine that bypasses scan-time redaction, e.g.
+        # MobSF/ZAP snippets) cannot leak them.
+        if f.get("rule_id") in RC.REDACT_RULES:
+            snip = C.redact(snip)
         snip = f"\n```text\n{snip[:600]}\n```"
     cve = f" (CVSS {f.get('cvss')})" if f.get("cvss") else ""
     files = f.get("files") or []
@@ -307,7 +442,7 @@ def _block(f: dict, idx: int) -> str:
 - **Confidence:** {f.get('confidence', 'potential')}
 - **Source:** {f.get('source', 'static')}
 - **Location:** `{loc}`
-- **Evidence:** {f.get('evidence', '')}{cve}{extra}{metadata}{snip}
+- **Evidence:** {ev}{cve}{extra}{metadata}{snip}
 """
 
 
@@ -339,21 +474,42 @@ def load_findings(slug: str) -> list[dict]:
                 "location": a.get("url", ""),
                 "snippet": "",
                 "source": "zap",
-                "cwes": [c.get("id") for c in (a.get("cweid") or [])] if isinstance(a.get("cweid"), list) else [],
+                "cwes": [c.get("id") if isinstance(c, dict) else c
+                         for c in (a.get("cweid") or [])]
+                        if isinstance(a.get("cweid"), list) else [],
             })
     uniq = _merge_duplicates(out)
+    pkg = str((C.read_json(C.work_dir() / slug / "inventory.json") or {}).get("package") or "")
+    apply_baseline(uniq, package=pkg or None)
     return sorted(uniq, key=lambda f: -C.SEV_ORDER.get(f.get("severity", "info"), 0))
 
 
 def render_app(apk: Path) -> Path:
     slug = C.workdir_for(apk).name
     findings = load_findings(slug)
+    active = _active(findings)
+    suppressed = [f for f in findings if f.get("suppressed")]
     inv = C.read_json(C.work_dir() / slug / "inventory.json") or {}
     score, rating = _score(findings)
-    pos = [f for f in findings if f.get("positive")
-           or f.get("rule_id") in POSITIVE_IDS]
-    pos_block = "\n".join(f"- {f['title']} — {f.get('evidence', '')}"
+    pos = [f for f in active if _is_positive(f)]
+    pos_block = "\n".join(f"- {f['title']} — {C.redact(str(f.get('evidence') or ''))}"
                           for f in pos[:10]) or "- none detected"
+    sev_table = _table(active)
+    if suppressed:
+        sev_table += f"\n| Suppressed (accepted risk) | {len(suppressed)} |"
+    sup_block = "\n".join(
+        f"- **{f['title']}** (`{f.get('rule_id')}`) — "
+        f"{(f.get('suppression') or {}).get('reason', 'accepted risk')}"
+        + (f" — signed off by {(f.get('suppression') or {}).get('by')}"
+           f" on {(f.get('suppression') or {}).get('date')}"
+           if (f.get('suppression') or {}).get("by") else "")
+        for f in suppressed)
+    sup_section = ""
+    if suppressed:
+        sup_section = ("\n## 7. Suppressed findings (accepted risk)\n\n"
+                       "Listed for completeness; excluded from the score and summary "
+                       "tables.  Edit `audit/baseline.json` to change the list.\n\n"
+                       + sup_block + "\n")
     ver = ""
     badging = (inv.get("badging") or {}).get("lines", {})
     pkg_line = (badging.get("package") or [""])[0]
@@ -364,9 +520,11 @@ def render_app(apk: Path) -> Path:
         ver = badging["versionName"][0]
     text = TEMPLATE.format(
         pkg=inv.get("package") or slug, version=ver, apk=str(apk),
-        sha=inv.get("sha256", "n/a"), ts=C.now_iso(), sev_table=_table(findings),
+        sha=inv.get("sha256", "n/a"), ts=C.now_iso(), sev_table=sev_table,
+        engagement=_engagement_block(), masvs_table=_masvs_table(findings),
         score=score, rating=rating, positives=pos_block,
-        findings="\n".join(_block(f, i) for i, f in enumerate(findings, 1)) or "None.",
+        findings="\n".join(_block(f, i) for i, f in enumerate(active, 1)) or "None.",
+        suppressed=sup_section,
     )
     out = C.reports_dir() / f"{slug}-report.md"
     out.write_text(text, encoding="utf-8")
@@ -375,7 +533,7 @@ def render_app(apk: Path) -> Path:
     return out
 
 
-def run(apks: list[Path]) -> int:
+def run(apks: list[Path], fail_on: str | None = None) -> int:
     if not apks:
         C.warn("no APKs to report on")
         return 1
@@ -386,11 +544,20 @@ def run(apks: list[Path]) -> int:
         C.ok(f"report -> {p}")
     summary = C.reports_dir() / "SUMMARY.md"
     rows = []
+    worst = "info"
     for apk in apks:
         slug = C.workdir_for(apk).name
-        inv = C.read_json(C.work_dir() / slug / "inventory.json") or {}
-        fs = load_findings(slug)
+        base = C.work_dir() / slug
+        # A proxy session that was never attributed to an app produces alerts
+        # no report will read; say so instead of silently dropping them.
+        orphan = C.work_dir() / "zap" / "zap_passive.json"
+        if orphan.exists() and not (base / "dynamic" / "zap" / "zap_passive.json").exists():
+            C.warn(f"passive ZAP alerts in {orphan} are not attributed to any app; "
+                   f"re-run `zap export --apk <apk>` to include them in reports")
+        inv = C.read_json(base / "inventory.json") or {}
+        fs = _active(load_findings(slug))
         score, rating = _score(fs)
+        worst = max((worst, _worst_severity(fs)), key=lambda s: C.SEV_ORDER.get(s, 0))
         crit = sum(1 for f in fs if f.get("severity") == "critical")
         high = sum(1 for f in fs if f.get("severity") == "high")
         med = sum(1 for f in fs if f.get("severity") == "medium")
@@ -402,4 +569,11 @@ def run(apks: list[Path]) -> int:
             f"Generated {C.now_iso()}. Client-side assessment only.\n")
     summary.write_text(body, encoding="utf-8")
     C.ok(f"summary -> {summary}")
+    if fail_on:
+        threshold = C.SEV_ORDER.get(str(fail_on).lower(), 0)
+        if threshold and C.SEV_ORDER.get(worst, 0) >= threshold:
+            C.err(f"findings at or above {fail_on} severity (worst: {worst}) - "
+                  f"failing as requested by --fail-on")
+            return 3
+        C.ok(f"--fail-on {fail_on}: worst severity across apps is {worst}")
     return 0

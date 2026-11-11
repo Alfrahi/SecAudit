@@ -21,7 +21,8 @@ apks/            drop the target APKs here
 audit/
   audit.py       CLI entry point
   config.json    tool paths, device policy, MobSF/ZAP settings
-  lib/           modules (static / sca / dynamic / mobsf / zap / report)
+  baseline.json  accepted risks excluded from the score (no secrets)
+  lib/           modules (static / sca / dynamic / mobsf / zap / report / clean)
   frida/         Frida hook scripts (01..09), injected lazily
   fixtures/      synthetic vulnerable APK + build script (pipeline smoke test)
   README.md      this file
@@ -51,19 +52,38 @@ tools/            apktool, dependency-check, jadx, zap, Docker (MobSF)
 |---|---|
 | `preflight` | Checks every tool, device, MobSF and ZAP |
 | `inventory [--apk X]` | SHA-256, signer cert, aapt badging, SDK levels |
-| `static [--apk X] [--no-decompile]` | apktool + jadx + 32 MASVS rules |
+| `static [--apk X] [--no-decompile]` | apktool + jadx + 58 MASVS rules (Java, native `.so`, smali fallback) |
 | `sca [--apk X]` | dependency-check (needs internet for the NVD feed) |
 | `mobsf [--apk X]` | MobSF upload/scan/report via REST API |
 | `dynamic --duration 30 [--spoof] [--hide-root] [--unpin]` | Frida hooks on device |
-| `zap start\|export` | Start passive proxy / dump findings |
-| `report [--apk X]` | Markdown + JSON per app, plus SUMMARY |
-| `all [--skip X]` | Everything except `dynamic` |
+| `zap start` / `zap export [--out DIR] [--apk X]` | Start passive proxy / dump findings |
+| `report [--apk X] [--fail-on SEV]` | Markdown + JSON per app, plus SUMMARY |
+| `clean [--apk X] [--yes]` | Reclaim work/ disk; keeps every JSON result |
+| `all [--skip X] [--with-dynamic]` | Everything except `dynamic` |
 
 `--spoof` / `--hide-root` / `--unpin` are **only** for apps that refuse to run
 in the emulator; they are recorded in the report as environment controls so the
 reader can judge the result.  `zap start` launches ZAP in `safe` mode (ZAP has
 no `passive` mode; passive scanning is enabled separately and active scanners
-are disabled), and `zap export` writes `work/zap/zap_passive.json`.
+are disabled), and `zap export` writes `work/zap/zap_passive.json`.  Alerts
+produced by a *manual* proxy session are attributed to an app with
+`zap export --apk <apk>`, which writes into `work/<package>/dynamic/zap/` so
+`report` merges them; the report warns when an unattributed export is found.
+
+`report --fail-on high` exits with status 3 when any surviving finding is at or
+above that severity (after cross-engine dedupe and baseline suppression), so a
+pipeline can gate on the result.  `all` never runs `dynamic` by itself because
+it needs a device; `all --with-dynamic [--duration 30] [--proxy]` opts in.
+
+## Static coverage
+
+`static` scans three surfaces: jadx-decompiled Java/Kotlin (the 48-rule code
+set, including SDK-gated rules such as `IPC-RECEIVER-UNEXPORTED` on
+targetSdk 34+), the ASCII strings of bundled `lib/<abi>/*.so` (endpoints and
+secret literals), and — when jadx yields no sources — apktool smali as a
+fallback so code coverage is never silently zero.  Rules whose regexes cross
+statement boundaries use a `min_target_sdk` gate decided by the decoded
+manifest's `targetSdkVersion`, not by guesswork.
 
 ## Dynamic analysis notes (important)
 
@@ -117,6 +137,38 @@ are disabled), and `zap export` writes `work/zap/zap_passive.json`.
   and positive controls do not reduce the score.
 * Every manifest/code finding carries `cwe`, `description`, `impact`,
   `remediation` and `verify` metadata in JSON and Markdown reports.
+* Reports include a coverage-by-MASVS-control table (worst severity and verdict
+  per control) and the engagement metadata from `config.json: project`.
+
+## Accepted risks (baseline)
+
+`audit/baseline.json` records risks the client formally accepted.  A suppressed
+`rule_id` is removed from the risk score and the severity tables but is still
+listed — with its reason and sign-off — in a dedicated report section, so
+nothing is hidden:
+
+```json
+{
+  "version": 1,
+  "suppressions": [
+    {"rule_id": "MANIFEST-LEGACY-STORAGE", "package": "com.example",
+     "reason": "accepted: only non-sensitive cache data", "by": "owner", "date": "2026-01-10"}
+  ]
+}
+```
+
+Omit `package` to suppress the rule for every audited app.  Like `config.json`,
+this file carries identifiers and sign-off information only — never credentials.
+
+## Disk usage
+
+`work/<package>/` holds the apktool tree, the jadx sources, SCA scratch and Frida
+events - hundreds of MB per app on real targets.  `audit clean [--apk X] --yes`
+deletes those intermediates (apktool, jadx, mobsf, dc-apk, jars, dc-jars, plus
+the `dynamic/events.json` scratch file) and keeps every result (`static.json`,
+`sca.json`, `mobsf.json`, `findings.all.json`, `dynamic/findings.json`,
+`dynamic/zap/`, `inventory.json`, the `apk.path` marker), so `report` keeps
+working and `static` re-decodes on demand.
 
 ## Secrets and host-specific paths
 

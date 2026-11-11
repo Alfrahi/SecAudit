@@ -254,6 +254,18 @@ MANIFEST_RULES = {
         verify="Decoded AndroidManifest.xml: inspect <uses-permission> entries.",
         slots=("dangerous_perms",),
     ),
+    "MANIFEST-APP-VISIBILITY": dict(
+        id="MANIFEST-APP-VISIBILITY",
+        title="App requests visibility into all installed packages",
+        severity="low",
+        masvs="MASVS-PRIVACY-2",
+        cwe="CWE-200",
+        description="The app declares android.permission.QUERY_ALL_PACKAGES, granting it a list of every installed application on the device.",
+        impact="Enumerating installed apps is a device fingerprinting primitive that also reveals other vendors' software; Play policy restricts the permission to narrow use cases.",
+        remediation="Replace QUERY_ALL_PACKAGES with a scoped <queries> element naming the packages or intent filters the feature actually needs.",
+        verify="Decoded AndroidManifest.xml: <uses-permission android:name=\"android.permission.QUERY_ALL_PACKAGES\">.",
+        slots=("visibility_perms",),
+    ),
     "MANIFEST-EXPLICIT-EXPORT": dict(
         id="MANIFEST-EXPLICIT-EXPORT",
         title="Component with intent-filter lacks explicit android:exported",

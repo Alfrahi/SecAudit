@@ -11,6 +11,7 @@ Usage:
   audit zap start                     # start passive ZAP daemon
   audit zap export [--out DIR]        # export passive ZAP alerts
   audit report     [--apk X]           # render reports
+  audit clean      [--apk X] [--yes]   # drop intermediate work/ artefacts
   audit all      [--apk X]            # full pipeline
 
 Scope guard: no module in this toolkit sends active traffic to any
@@ -63,12 +64,30 @@ def build_parser() -> argparse.ArgumentParser:
     zap_sub.add_parser("start", help="start the local ZAP daemon in safe/passive mode")
     zap_export = zap_sub.add_parser("export", help="export passive alerts to JSON")
     zap_export.add_argument("--out", help="output directory (default: work/zap)")
-    add("report", "render findings reports", apk=True)
+    zap_export.add_argument("--apk",
+                            help="attribute alerts to this APK's work directory "
+                                 "(default: the global work/zap directory)")
+    rep = add("report", "render findings reports", apk=True)
+    rep.add_argument("--fail-on", choices=["critical", "high", "medium", "low"],
+                     default=None,
+                     help="exit with status 3 if any finding is at or above this severity")
     allp = add("all", "full pipeline", apk=True)
     allp.add_argument("--skip", action="append", default=[],
                       choices=["inventory", "static", "sca", "mobsf", "dynamic", "report"],
                       help="stage to skip (repeatable)")
     allp.add_argument("--no-decompile", action="store_true", help="reuse existing jadx output")
+    allp.add_argument("--with-dynamic", action="store_true",
+                      help="also run the Frida dynamic stage (needs a device)")
+    allp.add_argument("--duration", type=int, default=None,
+                      help="seconds to observe before detaching with --with-dynamic (default: prompt)")
+    allp.add_argument("--proxy", action="store_true",
+                      help="with --with-dynamic: mirror emulator traffic through passive ZAP")
+    allp.add_argument("--spoof", action="store_true", help="with --with-dynamic: report physical-device build props")
+    allp.add_argument("--hide-root", action="store_true", help="with --with-dynamic: make root checks report not-rooted")
+    allp.add_argument("--unpin", action="store_true", help="with --with-dynamic: permit TLS trust failures (observe traffic)")
+    cl = add("clean", "reclaim disk from intermediate work/ artefacts (keeps JSON)", apk=True)
+    cl.add_argument("--yes", "-y", action="store_true",
+                    help="skip the confirmation prompt")
     return p
 
 
@@ -93,6 +112,21 @@ def slug_for(apk: Path) -> str:
     return C.slugify(apk.stem)
 
 
+def zap_export_target(args) -> Path:
+    """Where `zap export` writes.
+
+    With --apk the alerts are attributed to that application's work
+    directory so `report` can merge them; otherwise they land in the shared
+    work/zap directory, which no report reads.
+    """
+    if getattr(args, "out", None):
+        return Path(args.out)
+    apk = getattr(args, "apk", None)
+    if apk:
+        return C.workdir_for(Path(apk)) / "dynamic" / "zap"
+    return C.work_dir() / "zap"
+
+
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
     C.load_config()
@@ -112,7 +146,7 @@ def main(argv=None) -> int:
     if args.cmd in ("preflight", "zap"):
         apks = []
 
-    if args.cmd not in ("preflight", "zap") and not apks:
+    if args.cmd not in ("preflight", "zap", "clean") and not apks:
         C.warn(f"no APKs found in {C.apks_dir()} - drop .apk files there (or pass --apk)")
         return 1
 
@@ -171,21 +205,30 @@ def main(argv=None) -> int:
         if action == "start":
             return Z.start()
         if action == "export":
-            out = Path(args.out) if getattr(args, "out", None) else C.work_dir() / "zap"
+            out = zap_export_target(args)
+            if getattr(args, "apk", None):
+                C.info(f"attributing passive alerts to {C.workdir_for(Path(args.apk))}")
             return 0 if Z.export(out) else 1
-        C.info("usage: audit zap {start|export} [--out DIR]")
+        C.info("usage: audit zap {start|export} [--out DIR] [--apk APK]")
         return 1
+
+    if args.cmd == "clean":
+        from lib import clean as CL
+
+        return CL.run(apks, yes=getattr(args, "yes", False))
 
     if args.cmd == "report":
         from lib import report as R
 
-        return R.run(apks)
+        return R.run(apks, fail_on=getattr(args, "fail_on", None))
 
     if args.cmd == "all":
-        from lib import inventory, static as S, sca, mobsf as M, report as R
+        from lib import dynamic as D, inventory, mobsf as M, report as R, sca, static as S
 
+        if not getattr(args, "with_dynamic", False):
+            C.info("dynamic analysis is not run by `all` "
+                   "(needs a device; use `all --with-dynamic` or `dynamic --apk X`)")
         for apk in apks:
-            slug = C.slugify(apk.stem)
             if "inventory" not in args.skip:
                 inventory.inventory(apk)
             slug = slug_for(apk)
@@ -196,6 +239,17 @@ def main(argv=None) -> int:
                 sca.run([apk])
             if "mobsf" not in args.skip:
                 M.run([apk])
+            if getattr(args, "with_dynamic", False) and "dynamic" not in args.skip:
+                opts = {}
+                if getattr(args, "spoof", False):
+                    opts["spoof"] = True
+                if getattr(args, "hide_root", False):
+                    opts["hideRoot"] = True
+                if getattr(args, "unpin", False):
+                    opts["unpin"] = True
+                D.run([apk], duration=getattr(args, "duration", None),
+                      opts=opts or None,
+                      via_proxy=getattr(args, "proxy", False))
         return R.run(apks)
     return 0
 
