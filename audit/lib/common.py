@@ -95,6 +95,7 @@ def load_config() -> dict:
         "zap": {"port": 8090, "mode": "safe"},
         "frida": {"checksums": {}},
         "scan": {"skip_thirdparty_paths": []},
+        "report": {"stale_after_days": 30},
     }
     cfg = json.loads(json.dumps(defaults))
     if path.exists():

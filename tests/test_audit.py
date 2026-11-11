@@ -4,6 +4,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from subprocess import CompletedProcess
@@ -15,6 +16,7 @@ sys.path.insert(0, str(ROOT / "audit"))
 
 import audit as A  # noqa: E402
 from lib import common as C
+from lib import coverage as COV
 from lib import device as DEV
 from lib import dynamic as D
 from lib import frida_setup as FS
@@ -1623,6 +1625,119 @@ class TestReportBaselineAndCoverage(unittest.TestCase):
         self.assertEqual(len(zap), 1)
         self.assertEqual(zap[0]["severity"], "medium")
         self.assertEqual(zap[0].get("cwes"), [693])
+
+
+class TestStageCoverage(unittest.TestCase):
+    """Stage coverage must come from result files, not from assumptions."""
+
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.root = Path(self.td.name)
+        self.app = self.root / "com.example"
+
+    def tearDown(self):
+        self.td.cleanup()
+
+    def _result(self, rel, payload):
+        path = self.app / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        return path
+
+    def test_missing_stages_are_reported_as_not_run(self):
+        status = COV.stage_status(self.app)
+        self.assertEqual(COV.missing_stages(status), list(COV.STAGES))
+        self.assertFalse(any(entry["ran"] for entry in status.values()))
+        table = COV.coverage_table(status)
+        self.assertIn("**not run**", table)
+        self.assertIn("0/6", COV.inline_summary(status))
+
+    def test_present_result_is_ran_with_its_findings_count(self):
+        self._result("static.json", {"findings": [
+            {"rule_id": "A", "severity": "high"}, {"rule_id": "B", "severity": "low"}]})
+        self._result("inventory.json", {"package": "com.example"})
+        status = COV.stage_status(self.app)
+        self.assertTrue(status["static"]["ran"])
+        self.assertEqual(status["static"]["findings"], 2)
+        self.assertEqual(COV.ran_count(status), 2)
+        summary = COV.inline_summary(status)
+        self.assertTrue(summary.startswith("2/6"))
+        self.assertIn("sca, mobsf, dynamic, zap not run", summary)
+    def test_zap_stage_counts_alerts_not_findings(self):
+        self._result("dynamic/zap/zap_passive.json",
+                     {"alerts": [{"alert": "a"}, {"alert": "b"}, {"alert": "c"}]})
+        status = COV.stage_status(self.app)
+        self.assertTrue(status["zap"]["ran"])
+        self.assertEqual(status["zap"]["findings"], 3)
+
+    def test_inventory_result_has_no_findings_list(self):
+        self._result("inventory.json", {"package": "com.example", "sha256": "abc"})
+        status = COV.stage_status(self.app)
+        self.assertTrue(status["inventory"]["ran"])
+        self.assertEqual(status["inventory"]["findings"], 0)
+
+    def test_old_result_is_marked_stale(self):
+        path = self._result("static.json", {"findings": []})
+        old = time.time() - 90 * 86400
+        os.utime(path, (old, old))
+        status = COV.stage_status(self.app, stale_after_days=30)
+        self.assertTrue(status["static"]["stale"])
+        self.assertEqual(COV.stale_stages(status), ["static"])
+        self.assertIn("stale", COV.coverage_table(status))
+        # A wider window accepts the same result as current.
+        fresh = COV.stage_status(self.app, stale_after_days=365)
+        self.assertFalse(fresh["static"]["stale"])
+        self.assertEqual(COV.stale_stages(fresh), [])
+
+    def test_todays_result_is_not_stale_and_reads_as_today(self):
+        self._result("static.json", {"findings": []})
+        status = COV.stage_status(self.app)
+        self.assertEqual(status["static"]["age_days"], 0)
+        self.assertFalse(status["static"]["stale"])
+        self.assertIn("| today |", COV.coverage_table(status))
+
+    def test_table_describes_what_each_stage_covers(self):
+        self._result("static.json", {"findings": []})
+        table = COV.coverage_table(COV.stage_status(self.app))
+        self.assertIn("| Stage | Result | Age | Findings | Covers |", table)
+        self.assertIn("native .so rules", table)
+
+    def test_fail_on_gate_is_additive_over_incomplete_coverage(self):
+        work = self.root / "work"
+        pkg_dir = work / "com.example"
+        pkg_dir.mkdir(parents=True)
+        apk = self.root / "app.apk"
+        (pkg_dir / "apk.path").write_text(str(apk))
+        (pkg_dir / "inventory.json").write_text(json.dumps({"package": "com.example"}))
+        (pkg_dir / "static.json").write_text(json.dumps({"findings": [
+            {"rule_id": "HIGH-1", "title": "high issue", "severity": "high",
+             "confidence": "confirmed", "evidence": "e", "location": "l"}]}))
+        env = {"SECAUDIT_WORK_DIR": str(work),
+               "SECAUDIT_REPORTS_DIR": str(self.root / "reports")}
+        captured: list[str] = []
+        with mock.patch.dict(os.environ, env):
+            with mock.patch.object(C, "warn", side_effect=captured.append):
+                self.assertEqual(R.run([apk], fail_on="high"), 3)
+                self.assertEqual(R.run([apk], fail_on="critical"), 0)
+        self.assertTrue(any("gating on partial data" in m for m in captured))
+
+    def test_summary_lists_missing_stages(self):
+        work = self.root / "work"
+        pkg_dir = work / "com.example"
+        pkg_dir.mkdir(parents=True)
+        apk = self.root / "app.apk"
+        (pkg_dir / "apk.path").write_text(str(apk))
+        (pkg_dir / "inventory.json").write_text(json.dumps({"package": "com.example"}))
+        env = {"SECAUDIT_WORK_DIR": str(work),
+               "SECAUDIT_REPORTS_DIR": str(self.root / "reports")}
+        with mock.patch.dict(os.environ, env):
+            self.assertEqual(R.run([apk]), 0)
+        summary = (self.root / "reports" / "SUMMARY.md").read_text()
+        self.assertIn("| Coverage |", summary)
+        self.assertIn("`com.example`: not run: static, sca, mobsf, dynamic, zap", summary)
+        report = (self.root / "reports" / "com.example-report.md").read_text()
+        self.assertIn("### 1.1 Stage coverage", report)
+        self.assertIn("**not run**", report)
 
 
 if __name__ == "__main__":

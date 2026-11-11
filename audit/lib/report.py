@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 
 from . import common as C
+from . import coverage as COV
 from . import rules_code as RC
 
 # Rules that describe a good defensive control, not a defect.  Component and
@@ -54,6 +55,13 @@ TEMPLATE = """# Security Assessment Report — {pkg}
 {sev_table}
 
 **Risk score: {score}/100** — {rating}
+
+### 1.1 Stage coverage
+
+{coverage}
+
+_Stages marked **not run** (or stale) were not part of this result; absent
+evidence is not evidence of absence._
 
 ## 2. Coverage by MASVS control
 
@@ -150,6 +158,16 @@ def _engagement_block() -> str:
 def _active(findings: list[dict]) -> list[dict]:
     """Findings that still count: everything not suppressed as an accepted risk."""
     return [f for f in findings if not f.get("suppressed")]
+
+
+def _stale_after_days() -> int:
+    """Result age after which a stage is reported as stale (config: report)."""
+    cfg = C.CONFIG.get("report") or {}
+    try:
+        days = int(cfg.get("stale_after_days", 30))
+    except (TypeError, ValueError):
+        return 30
+    return days if days > 0 else 30
 
 
 def _is_positive(f: dict) -> bool:
@@ -518,11 +536,16 @@ def render_app(apk: Path) -> Path:
         ver = m.group(1)
     elif badging.get("versionName"):
         ver = badging["versionName"][0]
+    # Which engines produced this app's results, and how old they are.  The
+    # apktool/jadx trees are gone after `clean`, but every stage's result JSON
+    # survives it, so coverage stays truthful through the whole lifecycle.
+    status = COV.stage_status(C.work_dir() / slug, stale_after_days=_stale_after_days())
     text = TEMPLATE.format(
         pkg=inv.get("package") or slug, version=ver, apk=str(apk),
         sha=inv.get("sha256", "n/a"), ts=C.now_iso(), sev_table=sev_table,
         engagement=_engagement_block(), masvs_table=_masvs_table(findings),
         score=score, rating=rating, positives=pos_block,
+        coverage=COV.coverage_table(status),
         findings="\n".join(_block(f, i) for i, f in enumerate(active, 1)) or "None.",
         suppressed=sup_section,
     )
@@ -545,6 +568,8 @@ def run(apks: list[Path], fail_on: str | None = None) -> int:
     summary = C.reports_dir() / "SUMMARY.md"
     rows = []
     worst = "info"
+    coverage_status: dict[str, dict] = {}
+    stale_days = _stale_after_days()
     for apk in apks:
         slug = C.workdir_for(apk).name
         base = C.work_dir() / slug
@@ -561,15 +586,38 @@ def run(apks: list[Path], fail_on: str | None = None) -> int:
         crit = sum(1 for f in fs if f.get("severity") == "critical")
         high = sum(1 for f in fs if f.get("severity") == "high")
         med = sum(1 for f in fs if f.get("severity") == "medium")
+        status = COV.stage_status(base, stale_after_days=stale_days)
+        coverage_status[inv.get("package") or slug] = status
         rows.append(f"| {inv.get('package') or slug} | {score}/100 ({rating}) "
-                    f"| {crit} | {high} | {med} | {len(fs)} |")
+                    f"| {crit} | {high} | {med} | {len(fs)} "
+                    f"| {COV.inline_summary(status)} |")
+    notes = []
+    for name, status in coverage_status.items():
+        gaps = []
+        if COV.missing_stages(status):
+            gaps.append("not run: " + ", ".join(COV.missing_stages(status)))
+        if COV.stale_stages(status):
+            gaps.append(f"stale (older than {stale_days}d): "
+                        + ", ".join(COV.stale_stages(status)))
+        if gaps:
+            notes.append(f"- `{name}`: " + "; ".join(gaps))
+    notes_block = ""
+    if notes:
+        notes_block = ("\n### Stage coverage notes\n\n" + "\n".join(notes) + "\n")
     body = ("\n# Engagement Summary\n\n"
-            "| Application | Risk | Critical | High | Medium | Total |\n"
-            "|---|---|---|---|---|---|\n" + "\n".join(rows) + "\n\n"
+            "| Application | Risk | Critical | High | Medium | Total | Coverage |\n"
+            "|---|---|---|---|---|---|---|\n" + "\n".join(rows) + notes_block + "\n"
             f"Generated {C.now_iso()}. Client-side assessment only.\n")
     summary.write_text(body, encoding="utf-8")
     C.ok(f"summary -> {summary}")
     if fail_on:
+        incomplete = [name for name, status in coverage_status.items()
+                      if COV.missing_stages(status) or COV.stale_stages(status)]
+        if incomplete:
+            # Additive warning only: the gate still decides on severity, but a
+            # pipeline should not mistake a partial assessment for a complete one.
+            C.warn(f"stage coverage incomplete for {', '.join(incomplete)} - "
+                   f"gating on partial data")
         threshold = C.SEV_ORDER.get(str(fail_on).lower(), 0)
         if threshold and C.SEV_ORDER.get(worst, 0) >= threshold:
             C.err(f"findings at or above {fail_on} severity (worst: {worst}) - "

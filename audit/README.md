@@ -140,6 +140,20 @@ manifest's `targetSdkVersion`, not by guesswork.
 * Reports include a coverage-by-MASVS-control table (worst severity and verdict
   per control) and the engagement metadata from `config.json: project`.
 
+## Stage coverage (what actually ran)
+
+`report` never claims work that did not happen.  `audit/lib/coverage.py`
+derives a per-app **Stage coverage** table (§1.1 of every report) from the
+result JSON files themselves — `inventory.json`, `static.json`, `sca.json`,
+`mobsf.json`, `dynamic/findings.json`, `dynamic/zap/zap_passive.json` — all of
+which `clean` preserves, so coverage stays truthful after intermediates are
+reclaimed.  Each row shows whether the stage **ran**, the age of its result
+(**stale** when older than `config.json: report.stale_after_days`, default 30),
+the findings it contributed and the surfaces it speaks for.  `SUMMARY.md`
+carries a per-app coverage column plus a "Stage coverage notes" list, and
+`report --fail-on` prints an extra warning when gating on incomplete or stale
+results (additive only — the exit status still depends purely on severity).
+
 ## Accepted risks (baseline)
 
 `audit/baseline.json` records risks the client formally accepted.  A suppressed
