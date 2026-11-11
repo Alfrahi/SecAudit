@@ -734,5 +734,389 @@ class TestFridaDownloadHygiene(unittest.TestCase):
                              ".env must not be group/world readable")
 
 
+class TestExpandedStaticRules(unittest.TestCase):
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.src = Path(self.td.name)
+
+    def tearDown(self):
+        self.td.cleanup()
+
+    def test_manifest_legacy_storage_sdk_gated(self):
+        # targetSdk 29 -> medium
+        data_29 = {
+            "flags": {"requestLegacyExternalStorage": "true"},
+            "sdk": {"targetSdkVersion": "29"},
+            "components": [], "custom_perms": [], "uses_permissions": [],
+        }
+        findings_29 = S.manifest_findings(data_29, [], None)
+        leg_29 = [f for f in findings_29 if f.rule_id == "MANIFEST-LEGACY-STORAGE"]
+        self.assertEqual(len(leg_29), 1)
+        self.assertEqual(leg_29[0].severity, "medium")
+
+        # targetSdk 31 -> low (ignored on Android 11+)
+        data_31 = {
+            "flags": {"requestLegacyExternalStorage": "true"},
+            "sdk": {"targetSdkVersion": "31"},
+            "components": [], "custom_perms": [], "uses_permissions": [],
+        }
+        findings_31 = S.manifest_findings(data_31, [], None)
+        leg_31 = [f for f in findings_31 if f.rule_id == "MANIFEST-LEGACY-STORAGE"]
+        self.assertEqual(len(leg_31), 1)
+        self.assertEqual(leg_31[0].severity, "low")
+
+        # without flag -> no finding
+        data_safe = {
+            "flags": {},
+            "sdk": {"targetSdkVersion": "31"},
+            "components": [], "custom_perms": [], "uses_permissions": [],
+        }
+        self.assertFalse(any(f.rule_id == "MANIFEST-LEGACY-STORAGE" for f in S.manifest_findings(data_safe, [], None)))
+
+    def test_manifest_exported_provider_path(self):
+        # vulnerable: exported, grantUriPermissions=true, no permission
+        data_vuln = {
+            "flags": {},
+            "components": [{
+                "tag": "provider",
+                "name": "com.example.LeakyProvider",
+                "exported": True,
+                "grantUriPermissions": "true",
+            }],
+            "custom_perms": [], "uses_permissions": [],
+        }
+        findings_vuln = S.manifest_findings(data_vuln, [], None)
+        self.assertTrue(any(f.rule_id == "MANIFEST-EXPORTED-PROVIDER-PATH" for f in findings_vuln))
+
+        # safe: permission guarded
+        data_guarded = {
+            "flags": {},
+            "components": [{
+                "tag": "provider",
+                "name": "com.example.GuardedProvider",
+                "exported": True,
+                "permission": "com.example.SIGNATURE_PERM",
+                "grantUriPermissions": "true",
+            }],
+            "custom_perms": [], "uses_permissions": [],
+        }
+        self.assertFalse(any(f.rule_id == "MANIFEST-EXPORTED-PROVIDER-PATH" for f in S.manifest_findings(data_guarded, [], None)))
+
+    def test_manifest_dangerous_perms_tiered(self):
+        # high-risk SMS -> medium
+        data_high = {
+            "flags": {}, "components": [], "custom_perms": [],
+            "uses_permissions": ["android.permission.SEND_SMS"],
+        }
+        f_high = [f for f in S.manifest_findings(data_high, [], None) if f.rule_id == "MANIFEST-DANGEROUS-PERMS"]
+        self.assertEqual(len(f_high), 1)
+        self.assertEqual(f_high[0].severity, "medium")
+
+        # elevated audio / overlay -> low
+        data_elevated = {
+            "flags": {}, "components": [], "custom_perms": [],
+            "uses_permissions": ["android.permission.RECORD_AUDIO", "android.permission.SYSTEM_ALERT_WINDOW"],
+        }
+        f_elev = [f for f in S.manifest_findings(data_elevated, [], None) if f.rule_id == "MANIFEST-DANGEROUS-PERMS"]
+        self.assertEqual(len(f_elev), 1)
+        self.assertEqual(f_elev[0].severity, "low")
+
+        # standard permission -> no finding
+        data_safe = {
+            "flags": {}, "components": [], "custom_perms": [],
+            "uses_permissions": ["android.permission.INTERNET", "android.permission.ACCESS_NETWORK_STATE"],
+        }
+        self.assertFalse(any(f.rule_id == "MANIFEST-DANGEROUS-PERMS" for f in S.manifest_findings(data_safe, [], None)))
+
+    def test_manifest_explicit_export_sdk_gated(self):
+        # targetSdk 31+ without explicit android:exported -> fires with info severity
+        data_31 = {
+            "flags": {},
+            "sdk": {"targetSdkVersion": "31"},
+            "components": [{
+                "tag": "activity", "name": "com.example.ImplicitActivity",
+                "exported": True, "exported_attr": None, "has_filters": True,
+            }],
+            "custom_perms": [], "uses_permissions": [],
+        }
+        f_exp = [f for f in S.manifest_findings(data_31, [], None) if f.rule_id == "MANIFEST-EXPLICIT-EXPORT"]
+        self.assertEqual(len(f_exp), 1)
+        self.assertEqual(f_exp[0].severity, "info")
+
+        # targetSdk 30 without explicit android:exported -> does NOT fire (valid legacy platform default)
+        data_30 = {
+            "flags": {},
+            "sdk": {"targetSdkVersion": "30"},
+            "components": [{
+                "tag": "activity", "name": "com.example.ImplicitActivity",
+                "exported": True, "exported_attr": None, "has_filters": True,
+            }],
+            "custom_perms": [], "uses_permissions": [],
+        }
+        self.assertFalse(any(f.rule_id == "MANIFEST-EXPLICIT-EXPORT" for f in S.manifest_findings(data_30, [], None)))
+
+        # targetSdk 31 with explicit exported_attr="true" -> safe
+        data_explicit = {
+            "flags": {},
+            "sdk": {"targetSdkVersion": "31"},
+            "components": [{
+                "tag": "activity", "name": "com.example.ExplicitActivity",
+                "exported": True, "exported_attr": "true", "has_filters": True,
+            }],
+            "custom_perms": [], "uses_permissions": [],
+        }
+        self.assertFalse(any(f.rule_id == "MANIFEST-EXPLICIT-EXPORT" for f in S.manifest_findings(data_explicit, [], None)))
+
+    def test_code_intent_redirect_positive_and_negative(self):
+        (self.src / "Redirect.java").write_text(
+            'class Redirect { void f(Intent intent) { startActivity((Intent) intent.getParcelableExtra("target")); } }'
+        )
+        findings = S.scan_code(self.src)
+        self.assertTrue(any(f.rule_id == "IPC-INTENT-REDIRECT" for f in findings))
+
+        (self.src / "Redirect.java").write_text(
+            'class Redirect { void f() { startActivity(new Intent(this, MainActivity.class)); } }'
+        )
+        findings_safe = S.scan_code(self.src)
+        self.assertFalse(any(f.rule_id == "IPC-INTENT-REDIRECT" for f in findings_safe))
+
+    def test_code_clipboard_leak_positive_and_negative(self):
+        (self.src / "Clip.java").write_text(
+            'class Clip { void f(ClipboardManager cm, String userToken) { cm.setPrimaryClip(ClipData.newPlainText("token", userToken)); } }'
+        )
+        findings = S.scan_code(self.src)
+        self.assertTrue(any(f.rule_id == "IPC-CLIPBOARD-LEAK" for f in findings))
+
+        (self.src / "Clip.java").write_text(
+            'class Clip { void f(ClipboardManager cm) { cm.setPrimaryClip(ClipData.newPlainText("label", "non-sensitive normal text")); } }'
+        )
+        findings_safe = S.scan_code(self.src)
+        self.assertFalse(any(f.rule_id == "IPC-CLIPBOARD-LEAK" for f in findings_safe))
+
+    def test_code_hardcoded_key_positive_and_negative(self):
+        (self.src / "Key.java").write_text(
+            'class Key { void f() { SecretKeySpec key = new SecretKeySpec("1234567890abcdef".getBytes(), "AES"); } }'
+        )
+        findings = S.scan_code(self.src)
+        self.assertTrue(any(f.rule_id == "CRYPTO-HARDCODED-KEY" for f in findings))
+
+        (self.src / "Key.java").write_text(
+            'class Key { void f(KeyStore.SecretKeyEntry entry) { Key key = entry.getSecretKey(); } }'
+        )
+        findings_safe = S.scan_code(self.src)
+        self.assertFalse(any(f.rule_id == "CRYPTO-HARDCODED-KEY" for f in findings_safe))
+
+    def test_code_insecure_prng_with_comment_regression_and_seeded(self):
+        # unseeded nextBytes
+        (self.src / "Prng.java").write_text(
+            'class Prng { void f(byte[] iv) { new java.util.Random().nextBytes(iv); } }'
+        )
+        self.assertTrue(any(f.rule_id == "CRYPTO-INSECURE-PRNG" for f in S.scan_code(self.src)))
+
+        # seeded nextBytes
+        (self.src / "Prng.java").write_text(
+            'class Prng { void f(byte[] k) { new java.util.Random(42L).nextBytes(k); } }'
+        )
+        self.assertTrue(any(f.rule_id == "CRYPTO-INSECURE-PRNG" for f in S.scan_code(self.src)))
+
+        # multi-line two-statement form
+        (self.src / "Prng.java").write_text("""
+        class Prng {
+            void f() {
+                Random r = new Random();
+                byte[] b = new byte[16];
+                r.nextBytes(b);
+            }
+        }
+        """)
+        self.assertTrue(any(f.rule_id == "CRYPTO-INSECURE-PRNG" for f in S.scan_code(self.src)))
+
+        # Math.random for token
+        (self.src / "Prng.java").write_text(
+            'class Prng { void f() { String token = String.valueOf(Math.random()); } }'
+        )
+        self.assertTrue(any(f.rule_id == "CRYPTO-INSECURE-PRNG" for f in S.scan_code(self.src)))
+
+        # Math.random with non-security variables (roll, key) must NOT fire
+        (self.src / "Prng.java").write_text(
+            'class Prng { void f() { int roll = (int)(Math.random()*10); int key = (int)(Math.random()*10); } }'
+        )
+        self.assertFalse(any(f.rule_id == "CRYPTO-INSECURE-PRNG" for f in S.scan_code(self.src)))
+
+        # REGRESSION: comments like "active screen" must NOT trigger CRYPTO-INSECURE-PRNG
+        (self.src / "Prng.java").write_text(
+            'class Prng { void f() { Random r = new Random(); // active screen\n } }'
+        )
+        self.assertFalse(any(f.rule_id == "CRYPTO-INSECURE-PRNG" for f in S.scan_code(self.src)))
+
+        # safe SecureRandom
+        (self.src / "Prng.java").write_text(
+            'class Prng { void f(byte[] iv) { new java.security.SecureRandom().nextBytes(iv); } }'
+        )
+        self.assertFalse(any(f.rule_id == "CRYPTO-INSECURE-PRNG" for f in S.scan_code(self.src)))
+
+    def test_code_low_iterations_positive_and_negative(self):
+        (self.src / "Pbkdf.java").write_text(
+            'class Pbkdf { void f(char[] p, byte[] s) { new PBEKeySpec(p, s, 1000, 256); } }'
+        )
+        self.assertTrue(any(f.rule_id == "CRYPTO-LOW-ITERATIONS" for f in S.scan_code(self.src)))
+
+        (self.src / "Pbkdf.java").write_text(
+            'class Pbkdf { void f(char[] p, byte[] s) { new PBEKeySpec(p, s, 100000, 256); } }'
+        )
+        self.assertFalse(any(f.rule_id == "CRYPTO-LOW-ITERATIONS" for f in S.scan_code(self.src)))
+
+    def test_code_sqli_direct_and_assignment(self):
+        # direct in rawQuery call
+        (self.src / "Sql.java").write_text(
+            'class Sql { void f(SQLiteDatabase db, String user) { db.rawQuery("SELECT * FROM users WHERE name = " + user, null); } }'
+        )
+        self.assertTrue(any(f.rule_id == "STORE-SQLI" for f in S.scan_code(self.src)))
+
+        # variable assignment concatenation
+        (self.src / "Sql.java").write_text(
+            'class Sql { void f(SQLiteDatabase db, String u) { String q = "SELECT * FROM users WHERE n=\'" + u + "\'"; db.rawQuery(q, null); } }'
+        )
+        self.assertTrue(any(f.rule_id == "STORE-SQLI" for f in S.scan_code(self.src)))
+
+        # UI string concatenation (Update/Delete/Create text) must NOT trigger SQLi
+        (self.src / "Sql.java").write_text(
+            'class Sql { String f(int c) { String m = "Update " + c + " items"; String m2 = "Delete " + c + " items?"; return m; } }'
+        )
+        self.assertFalse(any(f.rule_id == "STORE-SQLI" for f in S.scan_code(self.src)))
+
+        # safe parameterized query
+        (self.src / "Sql.java").write_text(
+            'class Sql { void f(SQLiteDatabase db, String u) { db.rawQuery("SELECT * FROM users WHERE name = ?", new String[]{u}); } }'
+        )
+        self.assertFalse(any(f.rule_id == "STORE-SQLI" for f in S.scan_code(self.src)))
+
+    def test_code_temp_file_positive_and_negative(self):
+        (self.src / "Temp.java").write_text(
+            'class Temp { void f() throws Exception { File.createTempFile("cache", ".tmp"); } }'
+        )
+        self.assertTrue(any(f.rule_id == "STORE-TEMP-FILE" for f in S.scan_code(self.src)))
+
+        (self.src / "Temp.java").write_text(
+            'class Temp { void f(Context ctx) throws Exception { File.createTempFile("cache", ".tmp", ctx.getCacheDir()); } }'
+        )
+        self.assertFalse(any(f.rule_id == "STORE-TEMP-FILE" for f in S.scan_code(self.src)))
+
+    def test_code_webview_checks_positive_and_negative(self):
+        (self.src / "Web.java").write_text("""
+        class Web {
+            void f(WebView wv, WebSettings s, String url) {
+                Intent i = Intent.parseUri(url, Intent.URI_INTENT_SCHEME);
+                s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+                s.setSafeBrowsingEnabled(false);
+            }
+        }
+        """)
+        findings = S.scan_code(self.src)
+        rids = {f.rule_id for f in findings}
+        self.assertIn("WEB-INTENT-SCHEME", rids)
+        self.assertIn("WEB-MIXED-CONTENT", rids)
+        self.assertIn("WEB-SAFEBROWSING-DISABLED", rids)
+
+        (self.src / "Web.java").write_text("""
+        class Web {
+            void f(WebSettings s) {
+                s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+                s.setSafeBrowsingEnabled(true);
+            }
+        }
+        """)
+        findings_safe = S.scan_code(self.src)
+        rids_safe = {f.rule_id for f in findings_safe}
+        self.assertNotIn("WEB-INTENT-SCHEME", rids_safe)
+        self.assertNotIn("WEB-MIXED-CONTENT", rids_safe)
+        self.assertNotIn("WEB-SAFEBROWSING-DISABLED", rids_safe)
+
+    def test_code_targeted_secrets(self):
+        (self.src / "Secrets.java").write_text("""
+        class Secrets {
+            String g = "AIzaSyD-1234567890abcdefghijklmnopqrstu";
+            String a = "AKIAIOSFODNN7EXAMPLE";
+            String fb = "https://example-project-default-rtdb.firebaseio.com";
+            String sl = "https://hooks.slack.com/services/T00000000/B00000000/XXXXXXXXXXXXXXXXXXXXXXXX";
+            String jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghijklmnopqrstuvwxyz";
+            String st = "sk_live_9f2a7c41b6e3d5801abf";
+        }
+        """)
+        findings = S.scan_code(self.src)
+        rids = {f.rule_id for f in findings}
+        self.assertIn("SECRET-GOOGLE-API", rids)
+        self.assertIn("SECRET-AWS-KEY", rids)
+        self.assertIn("SECRET-FIREBASE-URL", rids)
+        self.assertIn("SECRET-SLACK-WEBHOOK", rids)
+        self.assertIn("SECRET-JWT-TOKEN", rids)
+        self.assertIn("SECRET-STRIPE-KEY", rids)
+
+    def test_code_tapjacking_positive_control_positive_and_negative(self):
+        (self.src / "Tap.java").write_text(
+            'class Tap { void f(View v) { v.setFilterTouchesWhenObscured(true); } }'
+        )
+        findings = S.scan_code(self.src)
+        tap = [f for f in findings if f.rule_id == "PLAT-TAPJACKING-PROTECTED"]
+        self.assertEqual(len(tap), 1)
+        self.assertEqual(tap[0].severity, "info")
+
+        (self.src / "Tap.java").write_text(
+            'class Tap { void f(View v) { v.setFilterTouchesWhenObscured(false); } }'
+        )
+        self.assertFalse(any(f.rule_id == "PLAT-TAPJACKING-PROTECTED" for f in S.scan_code(self.src)))
+
+    def test_sensitive_snippets_are_redacted(self):
+        # CRYPTO-HARDCODED-KEY must redact the key literal
+        (self.src / "SecretKey.java").write_text(
+            'class SecretKey { void f() { new SecretKeySpec("SUPERSECRETKEY12345".getBytes(), "AES"); } }'
+        )
+        findings = S.scan_code(self.src)
+        hardcoded = [f for f in findings if f.rule_id == "CRYPTO-HARDCODED-KEY"]
+        self.assertEqual(len(hardcoded), 1)
+        self.assertNotIn("SUPERSECRETKEY12345", hardcoded[0].snippet)
+        self.assertIn("[REDACTED]", hardcoded[0].snippet)
+
+        # STORE-PLAINTEXT must redact the password literal
+        (self.src / "Store.java").write_text(
+            'class Store { void f(SharedPreferences.Editor ed) { ed.putString("password", "MyTopSecretPassword123!"); } }'
+        )
+        findings_store = S.scan_code(self.src)
+        store = [f for f in findings_store if f.rule_id == "STORE-PLAINTEXT"]
+        self.assertEqual(len(store), 1)
+        self.assertNotIn("MyTopSecretPassword123!", store[0].snippet)
+        self.assertIn("[REDACTED]", store[0].snippet)
+
+        # CRYPTO-KEYSTORE must redact the SecretKeySpec key literal
+        (self.src / "Keystore.java").write_text(
+            'class Keystore { void f() { SecretKeySpec k = new SecretKeySpec("REALSECRETKEY123456".getBytes(), "AES"); } }'
+        )
+        findings_ks = S.scan_code(self.src)
+        ks = [f for f in findings_ks if f.rule_id == "CRYPTO-KEYSTORE"]
+        self.assertEqual(len(ks), 1)
+        self.assertNotIn("REALSECRETKEY123456", ks[0].snippet)
+        self.assertIn("[REDACTED]", ks[0].snippet)
+
+        # LOG-SENSITIVE must redact embedded sensitive tokens
+        (self.src / "LogTest.java").write_text(
+            'class LogTest { void f() { Log.d("T", "auth_token: " + "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0In0.abcdefghijklmn"); } }'
+        )
+        findings_log = S.scan_code(self.src)
+        log_f = [f for f in findings_log if f.rule_id == "LOG-SENSITIVE"]
+        self.assertEqual(len(log_f), 1)
+        self.assertNotIn("abcdefghijklmn", log_f[0].snippet)
+        self.assertIn("[REDACTED", log_f[0].snippet)
+
+        # NET-CLEARTEXT must redact embedded api_key
+        (self.src / "NetTest.java").write_text(
+            'class NetTest { String u = "http://api.example.com/v1?api_key=AIzaSyD-1234567890abcdefghijklmnopqrstu"; }'
+        )
+        findings_net = S.scan_code(self.src)
+        net_f = [f for f in findings_net if f.rule_id == "NET-CLEARTEXT"]
+        self.assertEqual(len(net_f), 1)
+        self.assertNotIn("1234567890abcdefghijklmnopqrstu", net_f[0].snippet)
+        self.assertIn("[REDACTED]", net_f[0].snippet)
+
+
 if __name__ == "__main__":
     unittest.main()

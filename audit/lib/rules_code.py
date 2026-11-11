@@ -286,7 +286,205 @@ RULES = [
         note="Unprotected broadcasts are visible to any receiver-declaring app.",
     ),
 
+    # ---------------- Additional IPC & Intent Security ----------------
+    dict(
+        id="IPC-INTENT-REDIRECT",
+        title="Intent redirection / reflection vulnerability",
+        severity="high",
+        masvs="MASVS-PLATFORM-3",
+        cwe="CWE-926",
+        glob="*.java",
+        confidence="likely",
+        regex=r'startActivity(?:ForResult)?\s*\(\s*(?:\([A-Za-z0-9_.]*Intent\)\s*)?(?:[A-Za-z0-9_.]+(?:\(\))?\s*\.\s*)?get(?:Parcelable|Serializable)Extra\s*\(',
+        note="Passing unvalidated Intent extras directly to startActivity allows caller apps to launch internal, unexported activities with the app's permissions.",
+    ),
+    dict(
+        id="IPC-CLIPBOARD-LEAK",
+        title="Sensitive data copied to system clipboard",
+        severity="medium",
+        masvs="MASVS-PRIVACY-1",
+        cwe="CWE-200",
+        glob="*.java",
+        confidence="likely",
+        regex=r'(?i)setPrimaryClip\s*\(\s*ClipData\s*\.\s*newPlainText\s*\(\s*[^,]+,\s*(?:[A-Za-z0-9_.]*(?:password|token|secret|pin|otp|cvv|key|auth)[A-Za-z0-9_.]*|"[^"]*(?:password|token|secret|pin|otp|cvv)[^"]*")',
+        note="Data copied to ClipboardManager is accessible to all foreground applications.",
+    ),
+
+    # ---------------- Additional Cryptography ----------------
+    dict(
+        id="CRYPTO-HARDCODED-KEY",
+        title="Hardcoded symmetric key in code",
+        severity="critical",
+        masvs="MASVS-CRYPTO-1",
+        cwe="CWE-321",
+        glob="*.java",
+        confidence="confirmed",
+        regex=r'new\s+SecretKeySpec\s*\(\s*(?:new\s+byte\s*\[\s*\]\s*\{[^}]{8,}\}|"[^"]{8,}"\s*\.\s*getBytes\s*\()',
+        note="Symmetric cryptographic keys hardcoded as byte arrays or string literals can be extracted by decompilation.",
+    ),
+    dict(
+        id="CRYPTO-INSECURE-PRNG",
+        title="Insecure PRNG used for security-sensitive operation",
+        severity="high",
+        masvs="MASVS-CRYPTO-1",
+        cwe="CWE-338",
+        glob="*.java",
+        confidence="likely",
+        regex=r'(?i)new\s+(?:java\.util\.)?Random\s*\([^)]*\)\s*\.\s*next(?:Bytes|Int|Long)\s*\(|Random\s+([A-Za-z0-9_]+)\s*=\s*new\s+(?:java\.util\.)?Random\s*\([^)]*\)[\s\S]{0,1000}?\b\1\s*\.\s*nextBytes\s*\(|\b(?:token|secret|session|nonce)\b[^\n;/]*?Math\s*\.\s*random\s*\(\s*\)|Math\s*\.\s*random\s*\(\s*\)[^\n;/]*?\b(?:token|secret|session|nonce)\b',
+        note="java.util.Random and unseeded/seeded PRNGs are predictable and must not be used for cryptographic keys, salts, IVs, or tokens.",
+    ),
+    dict(
+        id="CRYPTO-LOW-ITERATIONS",
+        title="Low PBKDF2 iteration count or weak key derivation",
+        severity="medium",
+        masvs="MASVS-CRYPTO-2",
+        cwe="CWE-916",
+        glob="*.java",
+        confidence="likely",
+        regex=r'new\s+PBEKeySpec\s*\(\s*[^,]+,\s*[^,]+,\s*(?:[1-9][0-9]{0,3})\s*,',
+        note="PBKDF2 iteration count below 10,000 is vulnerable to GPU-accelerated brute-force attacks.",
+    ),
+
+    # ---------------- Additional Storage & Database ----------------
+    dict(
+        id="STORE-SQLI",
+        title="SQL query constructed via string concatenation (SQLi risk)",
+        severity="high",
+        masvs="MASVS-STORAGE-1",
+        cwe="CWE-89",
+        glob="*.java",
+        confidence="likely",
+        regex=r'(?:rawQuery|execSQL)\s*\(\s*"(?:SELECT|INSERT|UPDATE|DELETE|DROP|ALTER|CREATE)\s+[^"\n]*"\s*\+|'
+              r'=\s*"\s*(?:SELECT\b[^"\n]*\bFROM|INSERT\s+INTO|UPDATE\s+\S+\s+SET|DELETE\s+FROM|CREATE\s+TABLE|DROP\s+TABLE|ALTER\s+TABLE)\b[^"\n]*"\s*\+',
+        note="Dynamic SQL queries built with string concatenation are susceptible to SQL injection.",
+    ),
+    dict(
+        id="STORE-TEMP-FILE",
+        title="Insecure temporary file creation in shared directory",
+        severity="medium",
+        masvs="MASVS-STORAGE-1",
+        cwe="CWE-377",
+        glob="*.java",
+        confidence="potential",
+        regex=r'File\s*\.\s*createTempFile\s*\(\s*"[^"]*",\s*"[^"]*"\s*\)',
+        note="createTempFile without a directory argument places files in the default shared temp directory.",
+    ),
+
+    # ---------------- Additional WebView ----------------
+    dict(
+        id="WEB-INTENT-SCHEME",
+        title="Unsanitized intent:// scheme handling in WebView",
+        severity="high",
+        masvs="MASVS-PLATFORM-1",
+        cwe="CWE-926",
+        glob="*.java",
+        confidence="likely",
+        regex=r'Intent\s*\.\s*parseUri\s*\(\s*[^,]+\s*,\s*(?:Intent\s*\.\s*)?URI_INTENT_SCHEME\s*\)',
+        note="Parsing URLs with URI_INTENT_SCHEME allows web content to launch arbitrary internal components unless sanitized.",
+    ),
+    dict(
+        id="WEB-MIXED-CONTENT",
+        title="WebView permits mixed HTTP/HTTPS content",
+        severity="high",
+        masvs="MASVS-NETWORK-1",
+        cwe="CWE-319",
+        glob="*.java",
+        confidence="likely",
+        regex=r'setMixedContentMode\s*\(\s*(?:WebSettings\s*\.\s*)?MIXED_CONTENT_ALWAYS_ALLOW\s*\)|setMixedContentMode\s*\(\s*0\s*\)',
+        note="Allowing mixed content permits active network attackers to inject malicious scripts into HTTPS pages.",
+    ),
+    dict(
+        id="WEB-SAFEBROWSING-DISABLED",
+        title="WebView Safe Browsing explicitly disabled",
+        severity="low",
+        masvs="MASVS-RESILIENCE-2",
+        cwe="CWE-16",
+        glob="*.java",
+        confidence="confirmed",
+        regex=r'setSafeBrowsingEnabled\s*\(\s*false\s*\)',
+        note="Disabling Safe Browsing removes built-in platform protection against known phishing and malware URLs.",
+    ),
+
+    # ---------------- Additional Targeted Secrets ----------------
+    dict(
+        id="SECRET-GOOGLE-API",
+        title="Hardcoded Google API key",
+        severity="high",
+        masvs="MASVS-STORAGE-2",
+        cwe="CWE-798",
+        glob="*.java",
+        confidence="likely",
+        regex=r'\bAIza[0-9A-Za-z\-_]{35}\b',
+        note="Hardcoded Google API key found in source code; verify restrictions in Google Cloud Console.",
+    ),
+    dict(
+        id="SECRET-AWS-KEY",
+        title="Hardcoded AWS Access Key ID",
+        severity="critical",
+        masvs="MASVS-STORAGE-2",
+        cwe="CWE-798",
+        glob="*.java",
+        confidence="confirmed",
+        regex=r'\bAKIA[0-9A-Z]{16}\b',
+        note="Hardcoded AWS Access Key ID found; permits unauthorized AWS API access.",
+    ),
+    dict(
+        id="SECRET-FIREBASE-URL",
+        title="Hardcoded Firebase Realtime Database URL",
+        severity="medium",
+        masvs="MASVS-STORAGE-2",
+        cwe="CWE-798",
+        glob="*.java",
+        confidence="likely",
+        regex=r'https://[a-zA-Z0-9-]+\.firebaseio\.com',
+        note="Firebase Database URL exposed; verify database rules enforce authentication and authorization.",
+    ),
+    dict(
+        id="SECRET-SLACK-WEBHOOK",
+        title="Hardcoded Slack Incoming Webhook URL",
+        severity="high",
+        masvs="MASVS-STORAGE-2",
+        cwe="CWE-798",
+        glob="*.java",
+        confidence="confirmed",
+        regex=r'https://hooks\.slack\.com/services/T[0-9A-Z_]+/B[0-9A-Z_]+/[0-9A-Za-z]+',
+        note="Slack webhook URL in code permits arbitrary message posting to internal communication channels.",
+    ),
+    dict(
+        id="SECRET-JWT-TOKEN",
+        title="Hardcoded JSON Web Token (JWT)",
+        severity="high",
+        masvs="MASVS-STORAGE-2",
+        cwe="CWE-798",
+        glob="*.java",
+        confidence="likely",
+        regex=r'\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]+\b',
+        note="Hardcoded JWT found in APK; may grant persistent session privileges or bypass authentication.",
+    ),
+    dict(
+        id="SECRET-STRIPE-KEY",
+        title="Hardcoded Stripe live secret key",
+        severity="critical",
+        masvs="MASVS-STORAGE-2",
+        cwe="CWE-798",
+        glob="*.java",
+        confidence="confirmed",
+        regex=r'\bsk_live_[0-9a-zA-Z]{16,}\b',
+        note="Stripe live secret key grants full access to merchant payment processing and customer records.",
+    ),
+
     # ---------------- Platform hygiene & positive controls ----------------
+    dict(
+        id="PLAT-TAPJACKING-PROTECTED",
+        title="Touch filtering enabled (tapjacking protection)",
+        severity="info",
+        masvs="MASVS-PLATFORM-3",
+        cwe="CWE-1021",
+        glob="*.java",
+        confidence="confirmed",
+        regex=r'setFilterTouchesWhenObscured\s*\(\s*true\s*\)',
+        note="Positive control: view filters touches when obscured by another window.",
+    ),
     dict(
         id="PLAT-ENCRYPTED-SP",
         title="EncryptedSharedPreferences used",
@@ -305,7 +503,22 @@ COMPILED = [
 ]
 
 # "Good" rules are informational controls; they are reported as strengths, not defects.
-POSITIVE = {"PLAT-ENCRYPTED-SP"}
+POSITIVE = {"PLAT-ENCRYPTED-SP", "PLAT-TAPJACKING-PROTECTED"}
+
+# Rules whose snippets/matches may expose raw sensitive keys/tokens and must be redacted.
+REDACT_RULES = {
+    "CRYPTO-HARDCODED-KEY",
+    "IPC-CLIPBOARD-LEAK",
+    "STORE-PLAINTEXT",
+    "SECRET-ASSIGN",
+    "SECRET-PRIVATEKEY",
+    "SECRET-GOOGLE-API",
+    "SECRET-AWS-KEY",
+    "SECRET-FIREBASE-URL",
+    "SECRET-SLACK-WEBHOOK",
+    "SECRET-JWT-TOKEN",
+    "SECRET-STRIPE-KEY",
+}
 
 # Remediation/verification guidance for report rendering.  `note` already
 # carries a short technical description; these fields give the reader an action
@@ -410,6 +623,74 @@ RULE_META = {
     "PLAT-ENCRYPTED-SP": {
         "remediation": "Positive control: keep using EncryptedSharedPreferences/MasterKey for sensitive preferences.",
         "verify": "Confirm sensitive keys are read/written through EncryptedSharedPreferences.",
+    },
+    "IPC-INTENT-REDIRECT": {
+        "remediation": "Validate the target component of incoming Intent extras against an allowlist before passing to startActivity/startService, or use explicit Intents.",
+        "verify": "Search for startActivity/startService calls that consume Intent extras without component sanitization.",
+    },
+    "IPC-CLIPBOARD-LEAK": {
+        "remediation": "Do not copy sensitive credentials or tokens to the clipboard; if necessary, set ClipDescription.EXTRA_IS_SENSITIVE on Android 13+.",
+        "verify": "Check setPrimaryClip invocations and confirm no sensitive data is passed.",
+    },
+    "CRYPTO-HARDCODED-KEY": {
+        "remediation": "Generate and store symmetric keys inside AndroidKeyStore with KeyGenParameterSpec; never embed key bytes in code.",
+        "verify": "Confirm SecretKeySpec is not initialized from byte arrays or string literals.",
+    },
+    "CRYPTO-INSECURE-PRNG": {
+        "remediation": "Use java.security.SecureRandom instead of java.util.Random for all security-sensitive random values.",
+        "verify": "Verify no java.util.Random instances generate keys, salts, IVs, or tokens.",
+    },
+    "CRYPTO-LOW-ITERATIONS": {
+        "remediation": "Increase PBKDF2 iteration count to at least 100,000 iterations to withstand offline brute-force attacks.",
+        "verify": "Check iteration parameter in PBEKeySpec constructors.",
+    },
+    "STORE-SQLI": {
+        "remediation": "Use parameterized queries with '?' placeholders and selectionArgs, or adopt Room persistence library.",
+        "verify": "Inspect rawQuery and execSQL calls to ensure no dynamic string concatenation.",
+    },
+    "STORE-TEMP-FILE": {
+        "remediation": "Pass context.getCacheDir() as the third argument to File.createTempFile to store temp files in app-private storage.",
+        "verify": "Confirm all createTempFile calls pass a private cache directory argument.",
+    },
+    "WEB-INTENT-SCHEME": {
+        "remediation": "Sanitize parsed Intents: add CATEGORY_BROWSABLE, setComponent(null), and setSelector(null) before launching.",
+        "verify": "Verify parseUri handlers in WebViewClient.shouldOverrideUrlLoading sanitize the resulting Intent.",
+    },
+    "WEB-MIXED-CONTENT": {
+        "remediation": "Configure WebSettings.setMixedContentMode(MIXED_CONTENT_NEVER_ALLOW) to block HTTP resources on HTTPS pages.",
+        "verify": "Search sources for setMixedContentMode calls and confirm value is MIXED_CONTENT_NEVER_ALLOW.",
+    },
+    "WEB-SAFEBROWSING-DISABLED": {
+        "remediation": "Enable Safe Browsing via WebSettings.setSafeBrowsingEnabled(true) or omit the call to keep the platform default.",
+        "verify": "Search sources for setSafeBrowsingEnabled(false).",
+    },
+    "SECRET-GOOGLE-API": {
+        "remediation": "Restrict the Google API key in Google Cloud Console by Android package name and SHA-1 signing certificate fingerprint.",
+        "verify": "Check Google Cloud Console credentials page to ensure application and API restrictions are active.",
+    },
+    "SECRET-AWS-KEY": {
+        "remediation": "Revoke the hardcoded AWS key in AWS IAM console immediately; use AWS Cognito Identity Pools for mobile clients.",
+        "verify": "Search sources to confirm no AKIA* strings exist and verify key revocation in AWS IAM.",
+    },
+    "SECRET-FIREBASE-URL": {
+        "remediation": "Review Firebase Realtime Database security rules to ensure they require authentication and proper authorization.",
+        "verify": "Confirm Firebase rules enforce .read and .write access checks.",
+    },
+    "SECRET-SLACK-WEBHOOK": {
+        "remediation": "Revoke the Slack webhook URL in Slack App management and relay messages through an authenticated app server.",
+        "verify": "Confirm the webhook URL has been revoked and replaced with a server-side proxy.",
+    },
+    "SECRET-JWT-TOKEN": {
+        "remediation": "Remove hardcoded JWT tokens from code; request dynamic tokens from your OAuth/OIDC authorization server.",
+        "verify": "Search sources for eyJ* tokens and verify tokens are obtained via runtime network authentication.",
+    },
+    "SECRET-STRIPE-KEY": {
+        "remediation": "Revoke the live secret key immediately in Stripe Dashboard; use only publishable keys (pk_live_...) in mobile apps.",
+        "verify": "Confirm no sk_live_* tokens exist in decompiled code.",
+    },
+    "PLAT-TAPJACKING-PROTECTED": {
+        "remediation": "Positive control: maintain touch filtering with setFilterTouchesWhenObscured(true) on sensitive views.",
+        "verify": "Confirm setFilterTouchesWhenObscured(true) is called on security-critical views.",
     },
 }
 
