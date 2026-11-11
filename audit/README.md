@@ -23,7 +23,7 @@ audit/
   config.json    tool paths, device policy, MobSF/ZAP settings
   baseline.json  accepted risks excluded from the score (no secrets)
   lib/           modules (static / sca / dynamic / mobsf / zap / report / clean)
-  frida/         Frida hook scripts (01..09), injected lazily
+  frida/         Frida hook scripts (01..10), injected lazily
   fixtures/      synthetic vulnerable APK + build script (pipeline smoke test)
   README.md      this file
 work/<package>/  per-app intermediate artefacts (apktool, jadx, findings)
@@ -135,6 +135,28 @@ that merely bundles a JNI library is reported as `native`, which the native
 * **frida-server staleness.** If the app disappears from frida's process list,
   kill and re-push frida-server — `ensure_running()` handles this automatically
   but a long-lived server can go stale.
+
+## Privacy and auth hooks (10_privacy.js)
+
+A tenth hook observes the privacy/authentication surface that static rules can
+only guess at: clipboard **reads**, `BiometricPrompt.authenticate` (both the
+crypto-bound and the presence-only overload), the legacy
+`FingerprintManager.authenticate`, `AccountManager.getAuthToken` and
+installed-app enumeration.  Findings land in `DYN-*` rules that merge with
+their static counterparts where they describe the same issue:
+
+| Event | Rule | Severity | Notes |
+|---|---|---|---|
+| `clipboard_read` | `DYN-PRIV-CLIPBOARD` | medium | complements the write-side `IPC-CLIPBOARD-LEAK` |
+| `biometric_authenticate` without `CryptoObject` | `DYN-AUTH-BIOMETRIC` | medium | merges into `AUTH-BIOMETRIC-NO-CRYPTO` |
+| `biometric_authenticate` with `CryptoObject` | `DYN-AUTH-BIOMETRIC-BOUND` | info | the intended use; deliberately not aliased |
+| `account_token` | `DYN-AUTH-TOKEN` | medium | token *type* and account type, never the value |
+| `installed_packages_query` | `DYN-PRIV-PACKAGE-QUERY` | info | merges into `PRIV-APP-VISIBILITY` (MASVS-PRIVACY-2), not the manifest permission rule |
+
+The hook reports **flags, never secret values**: clipboard contents become a
+length and a keyword hit, tokens become an account/token type.  Hook order is
+`config.json: frida.hooks`, with the same list as the fallback in
+`dynamic.run()` — keep the two in sync.
 * **frida-server downloads.** Server binaries are fetched over HTTPS only and
   verified against the SHA-256 digest published by the GitHub release API (or
   `frida.checksums` / `SECAUDIT_FRIDA_SHA256`) before decompression.  A missing

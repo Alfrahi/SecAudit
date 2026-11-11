@@ -237,6 +237,38 @@ def _collect_keys(findings: list[dict]) -> dict:
                 title = f"Log {d.get('level')} (tag={d.get('tag')})"
                 evidence = ""
                 continue
+        elif h == "privacy":
+            ev_name = str(d.get("event", ""))
+            if ev_name == "clipboard_read":
+                sev, title, confidence = "medium", "Clipboard contents read at runtime", "likely"
+                masvs, rule = "MASVS-PRIVACY-1", "DYN-PRIV-CLIPBOARD"
+                evidence = f"items={d.get('items', 1)} label_len={len(str(d.get('label', '') or ''))}"
+                if d.get("sensitive"):
+                    evidence += " label matched a sensitive keyword"
+            elif ev_name == "biometric_authenticate":
+                # A crypto-bound biometric gate is the intended use; presence-only
+                # gating means a successful authentication releases no key.
+                if d.get("crypto_object"):
+                    sev, title, confidence = "info", "Biometric gate bound to a CryptoObject", "confirmed"
+                    masvs, rule = "MASVS-AUTH-2", "DYN-AUTH-BIOMETRIC-BOUND"
+                    evidence = str(d.get("cls", ""))
+                else:
+                    sev, title, confidence = "medium", "BiometricPrompt used without a CryptoObject", "potential"
+                    masvs, rule = "MASVS-AUTH-2", "DYN-AUTH-BIOMETRIC"
+                    evidence = f"authenticate() without CryptoObject ({d.get('cls', '')})"
+            elif ev_name == "account_token":
+                sev, title, confidence = "medium", "Account token requested at runtime", "likely"
+                masvs, rule = "MASVS-AUTH-1", "DYN-AUTH-TOKEN"
+                # token_type names the account's token, never the token itself
+                evidence = (f"{d.get('operation')} type={d.get('token_type')} "
+                            f"account={d.get('account_type')}")
+            elif ev_name == "installed_packages_query":
+                sev, title, confidence = "info", "Installed applications enumerated at runtime", "likely"
+                masvs, rule = "MASVS-PRIVACY-2", "DYN-PRIV-PACKAGE-QUERY"
+                evidence = f"{d.get('operation')} returned {d.get('count')} entries"
+            else:
+                title, confidence = f"Privacy: {ev_name}", "confirmed"
+                evidence = json.dumps(d)[:200]
         elif h == "emulator":
             ev_name = str(d.get("event", ""))
             # Older hook bundles emitted unpin telemetry on the emulator
@@ -294,7 +326,8 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
 
     js, hooks = load_scripts(cfg.get("frida", {}).get(
         "hooks", ["01_crypto", "02_storage", "03_network", "04_ssl",
-                  "05_root", "06_webview", "07_ipc", "08_logs", "09_emulator"]),
+                  "05_root", "06_webview", "07_ipc", "08_logs",
+                  "09_emulator", "10_privacy"]),
         opts=opts)
     C.log(f"loaded hooks: {', '.join(hooks)}")
 

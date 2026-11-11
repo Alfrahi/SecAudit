@@ -467,6 +467,129 @@ class TestReportScoringAndDeduplication(unittest.TestCase):
         self.assertIn("Remediation", block)
 
 
+class TestPrivacyHookCollection(unittest.TestCase):
+    """The 10_privacy.js events must become honest, scored-worthy findings."""
+
+    def _collect(self, *events):
+        return D._collect_keys(list(events))
+
+    def test_clipboard_read_is_medium(self):
+        out = self._collect({"hook": "privacy",
+                             "data": {"event": "clipboard_read", "items": 1}})
+        self.assertEqual(len(out["findings"]), 1)
+        finding = out["findings"][0]
+        self.assertEqual(finding["rule_id"], "DYN-PRIV-CLIPBOARD")
+        self.assertEqual(finding["severity"], "medium")
+        self.assertEqual(finding["masvs"], "MASVS-PRIVACY-1")
+        self.assertEqual(finding["source"], "dynamic")
+
+    def test_unbound_biometric_gate_is_medium_and_merges_with_static(self):
+        out = self._collect({
+            "hook": "privacy",
+            "data": {"event": "biometric_authenticate", "crypto_object": False,
+                     "cls": "android.hardware.biometrics.BiometricPrompt"}})
+        finding = out["findings"][0]
+        self.assertEqual(finding["rule_id"], "DYN-AUTH-BIOMETRIC")
+        self.assertEqual(finding["severity"], "medium")
+        self.assertEqual(finding["masvs"], "MASVS-AUTH-2")
+        self.assertIn("BiometricPrompt", finding["evidence"])
+        merged = R._merge_duplicates([
+            {"rule_id": "DYN-AUTH-BIOMETRIC", "severity": "medium",
+             "confidence": "potential", "evidence": "e", "location": "runtime",
+             "source": "dynamic"},
+            {"rule_id": "AUTH-BIOMETRIC-NO-CRYPTO", "severity": "high",
+             "confidence": "potential", "evidence": "e2", "location": "A.java:1",
+             "source": "static"},
+        ])
+        self.assertEqual(len(merged), 1, "runtime + static observation merge")
+        self.assertEqual(merged[0]["severity"], "high")
+        self.assertEqual(merged[0]["source"], "dynamic+static")
+
+    def test_crypto_bound_biometric_gate_is_informational(self):
+        out = self._collect({
+            "hook": "privacy",
+            "data": {"event": "biometric_authenticate", "crypto_object": True,
+                     "cls": "android.hardware.biometrics.BiometricPrompt"}})
+        finding = out["findings"][0]
+        self.assertEqual(finding["rule_id"], "DYN-AUTH-BIOMETRIC-BOUND")
+        self.assertEqual(finding["severity"], "info")
+        self.assertNotIn("DYN-AUTH-BIOMETRIC", R.DEDUPE_ALIASES)
+
+    def test_account_token_is_reported_as_type_not_value(self):
+        out = self._collect({
+            "hook": "privacy",
+            "data": {"event": "account_token", "operation": "blockingGetAuthToken",
+                     "account_type": "com.google", "token_type": "oauth2:https://scope"}})
+        finding = out["findings"][0]
+        self.assertEqual(finding["rule_id"], "DYN-AUTH-TOKEN")
+        self.assertEqual(finding["severity"], "medium")
+        self.assertEqual(finding["masvs"], "MASVS-AUTH-1")
+        self.assertIn("com.google", finding["evidence"])
+        self.assertIn("oauth2:https://scope", finding["evidence"])
+
+    def test_installed_packages_query_is_info_and_merges_with_static(self):
+        out = self._collect({
+            "hook": "privacy",
+            "data": {"event": "installed_packages_query",
+                     "operation": "getInstalledPackages", "count": 218}})
+        finding = out["findings"][0]
+        self.assertEqual(finding["rule_id"], "DYN-PRIV-PACKAGE-QUERY")
+        self.assertEqual(finding["severity"], "info")
+        self.assertEqual(finding["masvs"], "MASVS-PRIVACY-2",
+                         "the control the static permission rule maps to")
+        merged = R._merge_duplicates([
+            {"rule_id": "DYN-PRIV-PACKAGE-QUERY", "severity": "info",
+             "confidence": "likely", "evidence": "e", "location": "runtime",
+             "source": "dynamic"},
+            {"rule_id": "PRIV-APP-VISIBILITY", "severity": "medium",
+             "confidence": "potential", "evidence": "e2", "location": "A.java:1",
+             "source": "static"},
+        ])
+        self.assertEqual(len(merged), 1)
+        self.assertEqual(merged[0]["rule_id"], "PRIV-APP-VISIBILITY")
+        self.assertEqual(merged[0]["severity"], "medium")
+        # The manifest-level permission rule is a different control and must
+        # not be folded in by this alias.
+        self.assertNotIn("MANIFEST-APP-VISIBILITY", R.DEDUPE_ALIASES.values())
+
+    def test_unknown_privacy_event_falls_back_to_informational(self):
+        out = self._collect({"hook": "privacy", "data": {"event": "something_new"}})
+        self.assertEqual(len(out["findings"]), 1)
+        self.assertEqual(out["findings"][0]["severity"], "info")
+        self.assertTrue(out["findings"][0]["title"].startswith("Privacy:"))
+
+
+class TestPrivacyHookScript(unittest.TestCase):
+    """The hook file itself must follow the _util.js contract."""
+
+    def setUp(self):
+        self.source = (ROOT / "audit" / "frida" / "10_privacy.js").read_text()
+
+    def test_privacy_hook_is_registered_and_configures_both_biometric_overloads(self):
+        self.assertIn("__register(function ()", self.source)
+        self.assertIn("__send('privacy'", self.source)
+        # Both authenticate overloads, so crypto_object is reported accurately.
+        self.assertIn("BiometricPrompt$CryptoObject", self.source)
+        self.assertIn("crypto_object: !!crypto", self.source)
+        self.assertIn("crypto_object: false", self.source)
+
+    def test_privacy_hook_never_emits_a_secret_value(self):
+        for forbidden in ("getPrimaryClip().getItemAt", "getAuthToken" + "Account",
+                          "String(account.name)"):
+            self.assertNotIn(forbidden, self.source)
+        self.assertIn("__clip(", self.source)
+
+    def test_privacy_hook_is_listed_in_config_and_dynamic_fallback(self):
+        cfg = json.loads((ROOT / "audit" / "config.json").read_text())
+        self.assertIn("10_privacy", cfg["frida"]["hooks"])
+        # config.json wins; the fallback list keeps behaving when it is absent
+        with mock.patch.dict(os.environ, {}, clear=True):
+            C.CONFIG = {"frida": {"hooks": ["01_crypto"]}}
+            js, loaded = D.load_scripts(["01_crypto", "10_privacy"])
+        self.assertIn("10_privacy", loaded)
+        self.assertIn("__boot()", js)
+
+
 class TestDynamicFindings(unittest.TestCase):
     def test_confidence_is_not_hardcoded_confirmed(self):
         events = [
