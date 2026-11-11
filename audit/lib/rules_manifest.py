@@ -302,6 +302,30 @@ MANIFEST_RULES = {
         verify="Decoded apktool tree contains the framework's markers (for example assets/flutter_assets, assets/index.android.bundle, lib/<abi>/libflutter.so).",
         slots=("framework",),
     ),
+    "MANIFEST-FILEPROVIDER-PATHS": dict(
+        id="MANIFEST-FILEPROVIDER-PATHS",
+        title="FileProvider configuration grants broad filesystem or external-storage access",
+        severity="high",
+        masvs="MASVS-PLATFORM-4",
+        cwe="CWE-22",
+        description="The FileProvider referenced from AndroidManifest.xml maps one or more broad storage subtrees in its res/xml/*.xml <paths> configuration (root-path, external-path, or a path that escapes its directory).",
+        impact="Any app holding a granted URI permission, or a URI-injection bug, can reach files far outside the intended shareable directory.",
+        remediation="Reduce the <paths> configuration to the narrowest <files-path>/<cache-path>/<external-path name=\"application specific\"> subtree actually shared; never use root-path and reject '..' or absolute paths.",
+        verify="Decoded AndroidManifest.xml provider meta-data FILE_PROVIDER_PATHS -> @xml/<name>, then inspect the matching res/xml/<name>.xml for root-path/external-path/escaping path values.",
+        slots=("fileprovider_paths",),
+    ),
+    "MANIFEST-PINNING": dict(
+        id="MANIFEST-PINNING",
+        title="Certificate pinning configured in network_security_config",
+        severity="info",
+        masvs="MASVS-NETWORK-2",
+        cwe="CWE-295",
+        description="At least one <domain-config> declares a <pin-set> with certificate pins, binding the app to specific CAs or keys.",
+        impact="Positive control: pinning raises the bar for on-path interception on pinned hosts. Note pins carry an expiration date that must be maintained.",
+        remediation="No action - this is a strength. Keep pin sets and their expiration dates maintained, and ship a backup pin.",
+        verify="Decoded res/xml/network_security_config.xml contains a <pin-set> under the relevant <domain-config>.",
+        slots=("pinning",),
+    ),
 }
 
 

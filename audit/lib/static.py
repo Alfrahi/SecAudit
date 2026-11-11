@@ -132,6 +132,12 @@ def parse_manifest(manifest: Path) -> dict:
             "schemes": [(_attr(d, "scheme"), _attr(d, "host")) for f in filters
                         for d in f.findall("data")],
         }
+        if el.tag == "provider":
+            # FileProvider declares its <paths> resource through meta-data, so
+            # the manifest must expose it for the paths rule to cross-reference
+            # which provider grants access to which directory tree.
+            entry["metadata"] = [{"name": _attr(m, "name"), "value": _attr(m, "value")}
+                                 for m in el.findall("meta-data")]
         data["components"].append(entry)
         if exported:
             data["deeplinks"].extend(
@@ -522,6 +528,99 @@ def _framework_finding(framework: dict | None) -> RM.Finding | None:
 
 
 # --------------------------------------------------------------------------
+# FileProvider <paths> resources
+# --------------------------------------------------------------------------
+
+# <root-path> maps the whole filesystem; <external-path> maps all shared
+# storage.  Both are broader than any app should share, and a path that is
+# absolute or walks out with ".." escapes its declared directory.
+_FP_BROAD_TAGS = ("root-path", "external-path")
+
+
+def _fp_attr(el, name: str) -> str:
+    """Attribute of a <paths> child element, tolerating a resource namespace."""
+    value = el.get(name)
+    return value if value is not None else (el.get(NS + name) or "")
+
+
+def _paths_findings(root: Path | None) -> list[dict]:
+    """FileProvider <paths> configurations that grant broad access.
+
+    Matches files by their root element (<paths>), not by a ``*_paths.xml``
+    filename glob, so a convention-led name is never trusted and an
+    unconventionally named file is never missed.
+    """
+    out: list[dict] = []
+    if not root or not Path(root).exists():
+        return out
+    for f in sorted(Path(root).glob("res/**/*.xml")):
+        try:
+            element = ET.parse(f).getroot()
+        except Exception:
+            continue
+        if element.tag.split("}")[-1] != "paths":
+            continue
+        rel = str(f.relative_to(root))
+        for child in element.findall("*"):
+            tag = child.tag.split("}")[-1]
+            path = _fp_attr(child, "path").strip()
+            if tag == "root-path":
+                severity, issue = "high", (f"{tag} maps the entire filesystem "
+                                           f"into the provider")
+            elif tag == "external-path":
+                severity, issue = "high" if path in ("", "/") else "medium", (
+                    f"{tag} maps shared external storage"
+                    + (" (whole volume)" if path in ("", "/") else ""))
+            elif path.startswith("/") or ".." in path:
+                severity, issue = "high", f"{tag} path escapes its declared directory"
+            else:
+                continue
+            out.append({"file": rel, "tag": tag, "path": path or "/",
+                        "issue": issue, "severity": severity})
+    return out
+
+
+def _provider_paths_refs(mf: dict) -> dict[str, str]:
+    """Map a provider's meta-data value (@xml/name) to its component name."""
+    refs: dict[str, str] = {}
+    for component in mf.get("components", []):
+        for meta in component.get("metadata") or []:
+            name = str(meta.get("name") or "")
+            if "FILE_PROVIDER_PATHS" in name:
+                refs[str(meta.get("value") or "")] = str(component.get("name") or "")
+    return refs
+
+
+def _paths_finding(root: Path | None, mf: dict) -> RM.Finding | None:
+    """One finding describing every broad grant found in <paths> resources.
+
+    Deliberately distinct from MANIFEST-EXPORTED-PROVIDER-PATH: that rule is
+    about the component declaration (exported + grantUriPermissions + no
+    guard), this one about the directory tree the provider exposes, whether or
+    not the component is exported.
+    """
+    entries = _paths_findings(root)
+    if not entries:
+        return None
+    refs = _provider_paths_refs(mf)
+    lines = []
+    for entry in entries:
+        provider = refs.get(f"@xml/{Path(entry['file']).stem}")
+        line = f"{entry['file']}: {entry['issue']} (path=\"{entry['path']}\")"
+        if provider:
+            line += f" — declared by {provider}"
+        lines.append(line)
+    return _mk(
+        "MANIFEST-FILEPROVIDER-PATHS",
+        "confirmed",
+        "; ".join(lines),
+        severity=C.max_sev([entry["severity"] for entry in entries]),
+        location=entries[0]["file"],
+        extra={"fileprovider_paths": entries},
+    )
+
+
+# --------------------------------------------------------------------------
 # Code scanning (jadx sources)
 # --------------------------------------------------------------------------
 
@@ -803,6 +902,9 @@ def analyse_apk(apk: Path, skip_decompile: bool = False) -> dict:
     framework_finding = _framework_finding(framework)
     if framework_finding:
         findings.append(framework_finding)
+    paths_finding = _paths_finding(ap, md)
+    if paths_finding:
+        findings.append(paths_finding)
     java_root = src if src.exists() else jd
     java_files = list(java_root.rglob("*.java")) if java_root.exists() else []
     if java_files:
