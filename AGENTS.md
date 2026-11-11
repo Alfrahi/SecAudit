@@ -41,8 +41,20 @@ otherwise gets wrong (entry points, non-obvious behaviour, conventions).
 - `audit/audit.py` — argparse CLI only; all logic in `audit/lib/*`.
 - `audit/lib/common.py` — config/env loading, paths, subprocess, logging,
   `redact()`. Everything goes through it.
+- `audit/lib/clean.py` — `clean` stage: deletes the reclaimable work/
+  intermediates (`RECLAIMABLE` + `DYNAMIC_SCRATCH`) and keeps every JSON
+  result, so `report` and `static --no-decompile` still work.  `dynamic/` is
+  deliberately *not* reclaimable — it holds `findings.json` and `zap/` results
+  that `report.load_findings()` reads. `run()` requires `--yes` off a TTY.
+- `audit/baseline.json` — accepted-risk suppressions (`rule_id`, optional
+  `package`, reason/by/date); applied by `report.apply_baseline()`, excluded
+  from `_score`/`_table`/`_masvs_table` but still rendered as their own report
+  section. Config only — never secrets.
 - `audit/lib/rules_code.py` + `rules_manifest.py` — pure rule data; `static.py`
-  executes them. `report.py` merges/scoring, `dynamic.py` frida,
+  executes them. `rules_code.py` holds three lists: `RULES` (Java/Kotlin),
+  `NATIVE_RULES` (strings of `lib/<abi>/*.so`) and `SMALI_RULES` (fallback when
+  jadx yields no sources; reuses canonical rule ids so it dedupes with jadx).
+  `report.py` merges/scoring, `dynamic.py` frida,
   `frida_setup.py` frida-server install, `device.py` adb, `zap.py` passive proxy.
 - `audit/frida/*.js` — hook scripts, order from `config.json: frida.hooks`.
 - `work/`, `reports/`, `.frida/`, `.mobsf/`, `apks/*` are git-ignored output;
@@ -55,7 +67,12 @@ otherwise gets wrong (entry points, non-obvious behaviour, conventions).
 
 1. Code rules: append a dict to `RULES` in `rules_code.py`
    (`id, title, severity, masvs, cwe, glob, confidence, regex, note`).
-   Regexes are compiled into `COMPILED` automatically.
+   Regexes are compiled into `COMPILED` automatically. A rule that only
+   describes a defect on newer platforms sets `min_target_sdk=N`;
+   `static.scan_code(src, target_sdk)` then gates it against the decoded
+   manifest's `targetSdkVersion` (unknown SDK ⇒ rule applies).  Binary-only
+   surfaces use `NATIVE_RULES` (`.so` strings) or `SMALI_RULES` (smali
+   fallback, canonical ids so they dedupe with jadx findings).
 2. Also add the id to `RULE_META` with `remediation` + `verify` — a test fails
    otherwise (`TestCodeRuleMetadata.test_every_code_rule_has_remediation_guidance`).
    Same test suite requires every rule to carry `impact` or `note`.

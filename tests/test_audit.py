@@ -1118,5 +1118,512 @@ class TestExpandedStaticRules(unittest.TestCase):
         self.assertIn("[REDACTED]", net_f[0].snippet)
 
 
+class TestNewRulesNativeAndFallback(unittest.TestCase):
+    """Rules added for crypto padding, WebView hardening, auth, privacy,
+    plus the native (.so) and smali fallback scanners."""
+
+    def setUp(self):
+        self.old_config = C.CONFIG
+        C.CONFIG = {"scan": {"skip_thirdparty_paths": []}}
+        self.td = tempfile.TemporaryDirectory()
+        self.src = Path(self.td.name)
+
+    def tearDown(self):
+        C.CONFIG = self.old_config
+        self.td.cleanup()
+
+    def _scan(self, text):
+        (self.src / "T.java").write_text(text)
+        return S.scan_code(self.src)
+
+    # ---------------- individual rules ----------------
+
+    def test_rsa_pkcs1_padding_flagged(self):
+        self.assertTrue(any(f.rule_id == "CRYPTO-RSA-PKCS1" for f in self._scan(
+            'class A { void f() throws Exception { Cipher.getInstance("RSA/ECB/PKCS1Padding"); } }')))
+        # OAEP is fine
+        self.assertFalse(any(f.rule_id == "CRYPTO-RSA-PKCS1" for f in self._scan(
+            'class A { void f() throws Exception { Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding"); } }')))
+
+    def test_webview_http_auth_proceed_flagged(self):
+        self.assertTrue(any(f.rule_id == "WEB-HTTPAUTH-PROCEED" for f in self._scan("""
+        class A extends WebViewClient {
+            public void onReceivedHttpAuthRequest(WebView view, HttpAuthHandler handler, String host, String realm) {
+                handler.proceed("user", "pass");
+            }
+        }
+        """)))
+        self.assertFalse(any(f.rule_id == "WEB-HTTPAUTH-PROCEED" for f in self._scan("""
+        class A extends WebViewClient {
+            public void onReceivedHttpAuthRequest(WebView view, HttpAuthHandler handler, String host, String realm) {
+                handler.cancel();
+            }
+        }
+        """)))
+
+    def test_webview_universal_file_access_flagged(self):
+        self.assertTrue(any(f.rule_id == "WEB-UNIVERSAL-FILE-ACCESS" for f in self._scan(
+            'class A { void f(WebSettings s) { s.setAllowUniversalAccessFromFileURLs(true); } }')))
+        self.assertFalse(any(f.rule_id == "WEB-UNIVERSAL-FILE-ACCESS" for f in self._scan(
+            'class A { void f(WebSettings s) { s.setAllowUniversalAccessFromFileURLs(false); } }')))
+
+    def test_biometric_without_crypto_object_flagged(self):
+        self.assertTrue(any(f.rule_id == "AUTH-BIOMETRIC-NO-CRYPTO" for f in self._scan("""
+        class A {
+            void f(BiometricPrompt p, BiometricPrompt.PromptInfo info) { p.authenticate(info); }
+        }
+        """)))
+        self.assertFalse(any(f.rule_id == "AUTH-BIOMETRIC-NO-CRYPTO" for f in self._scan("""
+        class A {
+            void f(BiometricPrompt p, BiometricPrompt.PromptInfo info) {
+                p.authenticate(new BiometricPrompt.CryptoObject(cipher), info);
+            }
+        }
+        """)))
+
+    def test_app_visibility_enumeration_flagged(self):
+        self.assertTrue(any(f.rule_id == "PRIV-APP-VISIBILITY" for f in self._scan(
+            'class A { void f(PackageManager pm) { pm.getInstalledPackages(0); } }')))
+        self.assertFalse(any(f.rule_id == "PRIV-APP-VISIBILITY" for f in self._scan(
+            'class A { void f(PackageManager pm) { pm.getPackageInfo("com.x", 0); } }')))
+
+    def test_register_receiver_requires_sdk_gate(self):
+        vulnerable = """
+        class A {
+            void f(Context c, BroadcastReceiver r, IntentFilter f) { c.registerReceiver(r, f); }
+        }
+        """
+        (self.src / "T.java").write_text(vulnerable)
+        self.assertTrue(any(f.rule_id == "IPC-RECEIVER-UNEXPORTED"
+                            for f in S.scan_code(self.src, target_sdk=34)))
+        # Explicit flag means the finding must not fire at any SDK level,
+        # for either flag value (NOT_EXPORTED *and* the valid EXPORTED form).
+        for flag in ("Context.RECEIVER_NOT_EXPORTED", "Context.RECEIVER_EXPORTED"):
+            (self.src / "T.java").write_text(f"""
+            class A {{
+                void f(Context c, BroadcastReceiver r, IntentFilter f) {{
+                    c.registerReceiver(r, f, {flag});
+                }}
+            }}
+            """)
+            self.assertFalse(any(f.rule_id == "IPC-RECEIVER-UNEXPORTED"
+                                 for f in S.scan_code(self.src, target_sdk=34)), flag)
+        (self.src / "T.java").write_text(vulnerable)
+        self.assertTrue(any(f.rule_id == "IPC-RECEIVER-UNEXPORTED"
+                            for f in S.scan_code(self.src, target_sdk=None)))
+
+    def test_new_code_rules_have_remediation_metadata(self):
+        ids = {"CRYPTO-RSA-PKCS1", "WEB-HTTPAUTH-PROCEED", "WEB-UNIVERSAL-FILE-ACCESS",
+               "AUTH-BIOMETRIC-NO-CRYPTO", "PRIV-APP-VISIBILITY", "IPC-RECEIVER-UNEXPORTED"}
+        for rid in ids:
+            self.assertTrue(RC.RULE_META.get(rid, {}).get("remediation"), rid)
+            self.assertTrue(RC.RULE_META.get(rid, {}).get("verify"), rid)
+
+    # ---------------- native library scanner ----------------
+
+    def test_native_scan_finds_endpoint_and_secret(self):
+        lib = self.src / "apktool" / "lib" / "arm64-v8a" / "libnative.so"
+        lib.parent.mkdir(parents=True)
+        lib.write_bytes(
+            b"\x7fELF\x02\x01\x01\x00" + b"\x00" * 8
+            + b"prefix http://api.example.test/v1/login suffix\x00"
+            + b"AKIAIOSFODNN7EXAMPLE\x00"
+            + b"libc.so\x00"
+            + b"harmless local string without endpoints\x00"
+        )
+        findings = S.scan_native(self.src / "apktool" / "lib")
+        rids = {f.rule_id for f in findings}
+        self.assertIn("NATIVE-CLEARTEXT", rids)
+        self.assertIn("NATIVE-SECRET", rids)
+        secret = [f for f in findings if f.rule_id == "NATIVE-SECRET"][0]
+        self.assertNotIn("AKIAIOSFODNN7EXAMPLE", secret.snippet)
+        self.assertIn("[REDACTED]", secret.snippet)
+        cleartext = [f for f in findings if f.rule_id == "NATIVE-CLEARTEXT"][0]
+        self.assertIn("api.example.test", cleartext.evidence + cleartext.snippet)
+
+    def test_native_scan_empty_directory(self):
+        (self.src / "apktool" / "lib").mkdir(parents=True)
+        self.assertEqual(S.scan_native(self.src / "apktool" / "lib"), [])
+
+    def test_native_secret_matches_every_keyword_casing(self):
+        lib = self.src / "apktool" / "lib" / "arm64-v8a" / "libnative.so"
+        lib.parent.mkdir(parents=True)
+        lib.write_bytes(
+            b"\x7fELF" + b"API_KEY=ABCDEFGHIJKLMNOP1234\x00"
+            + b"Token: abcdefghijklmnop1234\x00"
+            + b"password=abcdefghijklmnop1234\x00"
+            + b"akiaiosfodnn7example\x00"
+        )
+        findings = S.scan_native(self.src / "apktool" / "lib")
+        secret = [f for f in findings if f.rule_id == "NATIVE-SECRET"]
+        self.assertTrue(secret)
+        # All three keyword casings are detected; lowercase "akia..." is not,
+        # so blob text does not false-positive on the token shapes.
+        self.assertEqual(secret[0].extra["occurrences"], 3)
+
+    def test_native_cleartext_is_case_insensitive(self):
+        lib = self.src / "apktool" / "lib" / "x86_64" / "libnative.so"
+        lib.parent.mkdir(parents=True)
+        lib.write_bytes(b"\x7fELF" + b"prefix HTTP://API.EXAMPLE.TEST/v1 suffix\x00")
+        findings = S.scan_native(self.src / "apktool" / "lib")
+        self.assertTrue(any(f.rule_id == "NATIVE-CLEARTEXT" for f in findings))
+
+    def test_secret_shaped_rules_are_registered_for_redaction(self):
+        # AGENTS.md convention: rules whose match can carry a live secret must
+        # be listed in REDACT_RULES; the renderer honours that list.
+        known = {r["id"] for r in RC.RULES} | {r["id"] for r in RC.NATIVE_RULES}
+        for rid in sorted(known):
+            if "SECRET" in rid or rid == "NATIVE-SECRET":
+                self.assertIn(rid, RC.REDACT_RULES, rid)
+
+    def test_report_redacts_snippets_of_secret_rules(self):
+        block = R._block({
+            "rule_id": "NATIVE-SECRET", "title": "Secret literal", "severity": "high",
+            "masvs": "MASVS-STORAGE-2", "confidence": "potential",
+            "evidence": "e", "location": "lib/libnative.so",
+            "snippet": "api_key=SUPERSECRETVALUE1234567890",
+        }, 1)
+        self.assertNotIn("SUPERSECRETVALUE1234567890", block)
+        self.assertIn("[REDACTED]", block)
+
+    def test_report_redacts_evidence_and_location(self):
+        # Evidence is built by every engine, and ZAP's embeds the request URL -
+        # whose query string can carry a live token - so the render boundary
+        # redacts it too, for every rule, not just REDACT_RULES ones.
+        block = R._block({
+            "rule_id": "ZAP-X", "title": "Passive proxy alert", "severity": "medium",
+            "masvs": "MASVS-NETWORK-1", "confidence": "likely",
+            "evidence": "https://api.example.test/v1?token=abcdefghijklmnop1234 — header absent",
+            "location": "https://api.example.test/v1?token=abcdefghijklmnop1234",
+            "snippet": "",
+        }, 1)
+        self.assertNotIn("abcdefghijklmnop1234", block)
+        self.assertIn("[REDACTED]", block)
+        # Unmarked text must survive untouched.
+        plain = R._block({
+            "rule_id": "NET-CLEARTEXT", "title": "Cleartext", "severity": "medium",
+            "masvs": "MASVS-NETWORK-1", "confidence": "confirmed",
+            "evidence": "http://api.example.test/v1", "location": "A.java",
+            "snippet": "",
+        }, 1)
+        self.assertIn("http://api.example.test/v1", plain)
+
+    # ---------------- smali fallback ----------------
+
+    def test_smali_fallback_scan_and_noise_control(self):
+        app = self.src / "smali" / "com" / "app"
+        app.mkdir(parents=True)
+        (app / "MainActivity.smali").write_text("""
+.class public Lcom/app/MainActivity;
+.super Ljava/lang/Object;
+
+.method public f()V
+    const-string v0, "http://api.example.test/v1/login"
+    const-string v1, "http://schemas.android.com/apk/res/android"
+    const-string v2, "AES/ECB/PKCS5Padding"
+    const-string v3, "MD5"
+    invoke-static {v2}, Ljavax/crypto/Cipher;->getInstance(Ljava/lang/String;)Ljavax/crypto/Cipher;
+    invoke-virtual {p0, v3}, Ljava/security/MessageDigest;->getInstance(Ljava/lang/String;)Ljava/security/MessageDigest;
+    invoke-virtual {v0}, Ljava/lang/Runtime;->exec(Ljava/lang/String;)Ljava/lang/Process;
+    invoke-static {}, Landroid/os/Environment;->getExternalStorageDirectory()Ljava/io/File;
+    const-string v4, "www.w3.org/2000/svg"
+    return-void
+.end method
+""")
+        findings = S.scan_smali(self.src / "smali")
+        rids = {f.rule_id for f in findings}
+        self.assertIn("NET-CLEARTEXT", rids)
+        self.assertIn("CRYPTO-ECB", rids)
+        self.assertIn("CRYPTO-LEGACY", rids)
+        self.assertIn("IPC-EXEC", rids)
+        self.assertIn("STORE-EXTERNAL", rids)
+        # XML namespaces must not be reported as cleartext endpoints, and every
+        # smali finding must carry remediation/verify like the Java findings.
+        for f in findings:
+            self.assertNotIn("schemas.android.com", f.snippet)
+            self.assertNotIn("www.w3.org", f.snippet)
+            self.assertTrue(f.remediation, f.rule_id)
+            self.assertTrue(f.verify, f.rule_id)
+
+    def test_smali_modern_hash_algorithm_is_not_legacy(self):
+        # In smali the algorithm lives in a register, so MessageDigest must
+        # not be flagged on its own: SHA-256 is the modern default.
+        app = self.src / "smali" / "com" / "app"
+        app.mkdir(parents=True)
+        (app / "H.smali").write_text(
+            'const-string v3, "SHA-256"\n'
+            'invoke-virtual {v3}, Ljava/security/MessageDigest;->getInstance(Ljava/lang/String;)Ljava/security/MessageDigest;\n')
+        self.assertFalse(any(f.rule_id == "CRYPTO-LEGACY" for f in S.scan_smali(self.src / "smali")))
+        (app / "H.smali").write_text(
+            'const-string v3, "MD5"\n'
+            'invoke-virtual {v3}, Ljava/security/MessageDigest;->getInstance(Ljava/lang/String;)Ljava/security/MessageDigest;\n')
+        legacy = [f for f in S.scan_smali(self.src / "smali") if f.rule_id == "CRYPTO-LEGACY"]
+        self.assertEqual(len(legacy), 1)
+
+    def test_smali_skips_thirdparty(self):
+        glide = self.src / "smali" / "com" / "bumptech" / "glide"
+        glide.mkdir(parents=True)
+        (glide / "G.smali").write_text('const-string v0, "http://api.example.test/v1"')
+        self.assertEqual(S.scan_smali(self.src / "smali"), [])
+
+    # ---------------- manifest permission tier ----------------
+
+    def test_manifest_query_all_packages_is_reported(self):
+        data = {"flags": {}, "components": [], "custom_perms": [],
+                "uses_permissions": ["android.permission.QUERY_ALL_PACKAGES",
+                                     "android.permission.INTERNET"]}
+        findings = S.manifest_findings(data, [], None)
+        vis = [f for f in findings if f.rule_id == "MANIFEST-APP-VISIBILITY"]
+        self.assertEqual(len(vis), 1)
+        self.assertEqual(vis[0].severity, "low")
+        self.assertIn("QUERY_ALL_PACKAGES", vis[0].evidence)
+        # It must not be folded into the dangerous-permission rule, or a
+        # baseline entry for that rule would also suppress this one.
+        self.assertFalse(any(f.rule_id == "MANIFEST-DANGEROUS-PERMS" for f in findings))
+
+    def test_min_target_sdk_gating_preserves_default(self):
+        # Without a target SDK the rule still applies (defensive default).
+        (self.src / "T.java").write_text(
+            'class A { void f(Context c, BroadcastReceiver r, IntentFilter f) { c.registerReceiver(r, f); } }')
+        self.assertTrue(any(f.rule_id == "IPC-RECEIVER-UNEXPORTED" for f in S.scan_code(self.src)))
+
+
+class TestCleanAndZapTargets(unittest.TestCase):
+    def setUp(self):
+        self.old_config = C.CONFIG
+        self.td = tempfile.TemporaryDirectory()
+        self.root = Path(self.td.name)
+
+    def tearDown(self):
+        C.CONFIG = self.old_config
+        self.td.cleanup()
+
+    def test_zap_export_target_precedence(self):
+        args = A.build_parser().parse_args(["zap", "export", "--out", "/tmp/zed"])
+        self.assertEqual(A.zap_export_target(args), Path("/tmp/zed"))
+        args = A.build_parser().parse_args(["zap", "export"])
+        self.assertEqual(A.zap_export_target(args), C.work_dir() / "zap")
+
+    def test_zap_export_apk_uses_package_workdir(self):
+        work = self.root / "work"
+        pkg_dir = work / "com.example.app"
+        pkg_dir.mkdir(parents=True)
+        apk = self.root / "app.apk"
+        (pkg_dir / "apk.path").write_text(str(apk))
+        with mock.patch.dict(os.environ, {"SECAUDIT_WORK_DIR": str(work)}):
+            args = A.build_parser().parse_args(["zap", "export", "--apk", str(apk)])
+            self.assertEqual(A.zap_export_target(args), pkg_dir / "dynamic" / "zap")
+
+    def test_all_with_dynamic_accepts_duration_and_opts(self):
+        # The README documents `all --with-dynamic [--duration 30] [--proxy]`;
+        # the parser must accept everything the handler reads.
+        args = A.build_parser().parse_args(
+            ["all", "--with-dynamic", "--duration", "45", "--proxy", "--spoof",
+             "--hide-root", "--unpin"])
+        self.assertEqual(args.duration, 45)
+        self.assertTrue(args.with_dynamic and args.proxy)
+        self.assertTrue(args.spoof and args.hide_root and args.unpin)
+        args = A.build_parser().parse_args(["all", "--skip", "dynamic", "--with-dynamic"])
+        self.assertIn("dynamic", args.skip)
+
+    def test_clean_reclaims_only_intermediates(self):
+        from lib import clean as CL
+
+        pkg = self.root / "work" / "com.example"
+        (pkg / "apktool").mkdir(parents=True)
+        (pkg / "apktool" / "AndroidManifest.xml").write_text("x" * 1000)
+        (pkg / "jadx" / "sources").mkdir(parents=True)
+        (pkg / "jadx" / "sources" / "A.java").write_text("y" * 500)
+        (pkg / "dynamic" / "zap").mkdir(parents=True)
+        (pkg / "dynamic" / "events.json").write_text("z" * 1000)
+        (pkg / "dynamic" / "findings.json").write_text('{"findings": []}')
+        (pkg / "dynamic" / "zap" / "zap_passive.json").write_text("{}")
+        for sca_dir in ("dc-apk", "jars", "dc-jars"):
+            d = pkg / sca_dir
+            d.mkdir(parents=True)
+            (d / "scratch.bin").write_text("s" * 200)
+        (pkg / "mobsf").mkdir(parents=True)
+        (pkg / "mobsf" / "out").mkdir()
+        (pkg / "mobsf" / "out" / "f.txt").write_text("m" * 100)
+        (pkg / "static.json").write_text("{}")
+        (pkg / "apk.path").write_text("/nowhere/app.apk")
+        self.assertGreater(CL.size_of(pkg), 0)
+        freed = CL.clean_dir(pkg)
+        self.assertGreater(freed, 0)
+        # Every intermediate the SCA stage creates is reclaimed - the three
+        # scratch dirs are re-created by the next `sca` run.
+        for gone in ("apktool", "jadx", "mobsf", "dc-apk", "jars", "dc-jars"):
+            self.assertFalse((pkg / gone).exists(), gone)
+        # Dynamic/ZAP results are findings, not intermediates: they survive
+        self.assertTrue((pkg / "dynamic" / "findings.json").exists())
+        self.assertTrue((pkg / "dynamic" / "zap" / "zap_passive.json").exists())
+        # ...while the scratch the findings were derived from does not
+        self.assertFalse((pkg / "dynamic" / "events.json").exists())
+        # Results and the workdir marker survive so `report` still works
+        self.assertTrue((pkg / "static.json").exists())
+        self.assertTrue((pkg / "apk.path").exists())
+
+    def test_clean_requires_yes_when_not_interactive(self):
+        from lib import clean as CL
+
+        pkg = self.root / "work" / "com.example"
+        (pkg / "jadx").mkdir(parents=True)
+        (pkg / "jadx" / "A.java").write_text("z" * 64)
+        with mock.patch.dict(os.environ, {"SECAUDIT_WORK_DIR": str(self.root / "work")}):
+            self.assertEqual(CL.run([], yes=False), 1)
+            self.assertTrue((pkg / "jadx").exists())
+            self.assertEqual(CL.run([], yes=True), 0)
+            self.assertFalse((pkg / "jadx").exists())
+
+    def test_clean_all_targets_every_workdir(self):
+        from lib import clean as CL
+
+        for name in ("com.a", "com.b"):
+            (self.root / "work" / name / "apktool").mkdir(parents=True)
+            (self.root / "work" / name / "apktool" / "f").write_text("q" * 32)
+        with mock.patch.dict(os.environ, {"SECAUDIT_WORK_DIR": str(self.root / "work")}):
+            self.assertEqual(CL.run([], yes=True), 0)
+            for name in ("com.a", "com.b"):
+                self.assertFalse((self.root / "work" / name / "apktool").exists())
+
+
+class TestReportBaselineAndCoverage(unittest.TestCase):
+    def setUp(self):
+        self.old_config = C.CONFIG
+        self.td = tempfile.TemporaryDirectory()
+        self.root = Path(self.td.name)
+        self.baseline_file = self.root / "baseline.json"
+
+    def tearDown(self):
+        C.CONFIG = self.old_config
+        self.td.cleanup()
+
+    def test_masvs_table_verdicts(self):
+        findings = [
+            {"rule_id": "NET-TRUST-ALL", "title": "TLS trust-all", "severity": "critical",
+             "masvs": "MASVS-NETWORK-2", "evidence": "e"},
+            {"rule_id": "PLAT-ENCRYPTED-SP", "title": "Encrypted SP", "severity": "info",
+             "masvs": "MASVS-STORAGE-1", "positive": True, "evidence": "e"},
+            {"rule_id": "MANIFEST-SDK", "title": "old target sdk", "severity": "info",
+             "masvs": "MASVS-RESILIENCE-2", "evidence": "e"},
+        ]
+        table = R._masvs_table(findings)
+        self.assertIn("| MASVS-NETWORK-2 | 1 | Critical | fail |", table)
+        self.assertIn("| MASVS-STORAGE-1 | 0 | Informational | positive |", table)
+        self.assertIn("| MASVS-RESILIENCE-2 | 1 | Informational | info |", table)
+
+    def test_masvs_table_ignores_suppressed(self):
+        findings = [
+            {"rule_id": "X", "title": "t", "severity": "critical",
+             "masvs": "MASVS-NETWORK-2", "suppressed": True, "evidence": "e"},
+        ]
+        self.assertIn("| MASVS-NETWORK-2 | 0 | Critical | accepted risk |", R._masvs_table(findings))
+
+    def test_baseline_suppresses_and_removes_from_score(self):
+        self.baseline_file.write_text(json.dumps({"suppressions": [
+            {"rule_id": "RULE-X", "reason": "accepted by CISO", "by": "ana", "date": "2026-01-10"},
+        ]}))
+        findings = [{"rule_id": "RULE-X", "severity": "critical", "confidence": "confirmed",
+                     "evidence": "e", "location": "l"}]
+        with mock.patch.object(C, "baseline_path", return_value=self.baseline_file):
+            R.apply_baseline(findings)
+            self.assertTrue(findings[0]["suppressed"])
+            self.assertEqual(findings[0]["suppression"]["reason"], "accepted by CISO")
+            self.assertEqual(findings[0]["suppression"]["by"], "ana")
+            score, rating = R._score(findings)
+            self.assertEqual(score, 100)
+            self.assertEqual(rating, "no material findings")
+
+    def test_baseline_package_scope_is_enforced(self):
+        self.baseline_file.write_text(json.dumps({"suppressions": [
+            {"rule_id": "RULE-X", "reason": "r", "package": "com.other"},
+            {"rule_id": "RULE-Y", "reason": "r"},
+        ]}))
+        with mock.patch.object(C, "baseline_path", return_value=self.baseline_file):
+            unmatch = [{"rule_id": "RULE-X", "severity": "high", "evidence": "e"}]
+            R.apply_baseline(unmatch, package="com.example")
+            self.assertFalse(unmatch[0].get("suppressed"))
+            match = [{"rule_id": "RULE-X", "severity": "high", "evidence": "e"}]
+            R.apply_baseline(match, package="com.other")
+            self.assertTrue(match[0].get("suppressed"))
+            unscoped = [{"rule_id": "RULE-Y", "severity": "high", "evidence": "e"}]
+            R.apply_baseline(unscoped, package="com.example")
+            self.assertTrue(unscoped[0].get("suppressed"))
+
+    def test_baseline_garbage_is_ignored(self):
+        self.baseline_file.write_text("{ not json")
+        with mock.patch.object(C, "baseline_path", return_value=self.baseline_file):
+            findings = [{"rule_id": "RULE-X", "severity": "high", "evidence": "e"}]
+            R.apply_baseline(findings)
+            self.assertEqual(R.load_baseline(), [])
+            self.assertFalse(findings[0].get("suppressed"))
+
+    def test_engagement_block_tracks_config(self):
+        C.CONFIG = {"project": {"name": "Engagement Name", "engagement": "ref-1",
+                                "authorization_ref": "auth-2"}}
+        block = R._engagement_block()
+        self.assertIn("Engagement Name", block)
+        self.assertIn("ref-1", block)
+        self.assertIn("auth-2", block)
+        C.CONFIG = {"project": {}}
+        self.assertEqual(R._engagement_block(), "")
+
+    def test_report_run_fail_on_gate(self):
+        work = self.root / "work"
+        pkg_dir = work / "com.example"
+        pkg_dir.mkdir(parents=True)
+        apk = self.root / "app.apk"
+        (pkg_dir / "apk.path").write_text(str(apk))
+        (pkg_dir / "inventory.json").write_text(json.dumps({"package": "com.example"}))
+        (pkg_dir / "static.json").write_text(json.dumps({"findings": [
+            {"rule_id": "HIGH-1", "title": "high issue", "severity": "high",
+             "confidence": "confirmed", "evidence": "e", "location": "l"}]}))
+        env = {"SECAUDIT_WORK_DIR": str(work),
+               "SECAUDIT_REPORTS_DIR": str(self.root / "reports")}
+        with mock.patch.dict(os.environ, env):
+            self.assertEqual(R.run([apk], fail_on="high"), 3)
+            self.assertEqual(R.run([apk], fail_on="critical"), 0)
+
+    def test_report_warns_about_unattributed_zap_export(self):
+        work = self.root / "work"
+        pkg_dir = work / "com.example"
+        pkg_dir.mkdir(parents=True)
+        apk = self.root / "app.apk"
+        (pkg_dir / "apk.path").write_text(str(apk))
+        (pkg_dir / "inventory.json").write_text(json.dumps({"package": "com.example"}))
+        (work / "zap").mkdir(parents=True)
+        (work / "zap" / "zap_passive.json").write_text("{}")
+        env = {"SECAUDIT_WORK_DIR": str(work),
+               "SECAUDIT_REPORTS_DIR": str(self.root / "reports")}
+        captured: list[str] = []
+        with mock.patch.dict(os.environ, env):
+            with mock.patch.object(C, "warn", side_effect=captured.append):
+                self.assertEqual(R.run([apk]), 0)
+        self.assertTrue(any("zap export --apk" in m for m in captured))
+
+
+    def test_zap_alerts_with_integer_cweid_are_ingested(self):
+        # ZAP's API returns cweid as a list of ints; report.load_findings used
+        # to crash on that with AttributeError, so no ZAP export could ever
+        # be merged into a report.
+        work = self.root / "work"
+        pkg_dir = work / "com.example"
+        pkg_dir.mkdir(parents=True)
+        apk = self.root / "app.apk"
+        (pkg_dir / "apk.path").write_text(str(apk))
+        (pkg_dir / "inventory.json").write_text(json.dumps({"package": "com.example"}))
+        (pkg_dir / "dynamic" / "zap").mkdir(parents=True)
+        (pkg_dir / "dynamic" / "zap" / "zap_passive.json").write_text(json.dumps(
+            {"alerts": [{"alert": "X-Content-Type-Options Header Not Set", "risk": "medium",
+                         "url": "https://api.example.test/a", "evidence": "header absent",
+                         "cweid": [693]}]}))
+        with mock.patch.dict(os.environ, {"SECAUDIT_WORK_DIR": str(work)}):
+            findings = R.load_findings("com.example")
+        zap = [f for f in findings if f.get("source") == "zap"]
+        self.assertEqual(len(zap), 1)
+        self.assertEqual(zap[0]["severity"], "medium")
+        self.assertEqual(zap[0].get("cwes"), [693])
+
+
 if __name__ == "__main__":
     unittest.main()

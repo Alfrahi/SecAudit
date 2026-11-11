@@ -496,20 +496,200 @@ RULES = [
         regex=r'EncryptedSharedPreferences|MasterKey',
         note="Positive control: Jetpack Security crypto is present.",
     ),
+
+    # ---------------- Authentication & privacy ----------------
+    dict(
+        id="AUTH-BIOMETRIC-NO-CRYPTO",
+        title="BiometricPrompt used without a CryptoObject",
+        severity="medium",
+        masvs="MASVS-AUTH-2",
+        cwe="CWE-307",
+        glob="*.java",
+        confidence="potential",
+        # authenticate() that is not crypto-bound gates on biometric presence
+        # only; a succeeding authentication does not release a key.
+        regex=r'BiometricPrompt[\s\S]{0,800}?\.authenticate\s*\((?![^;]{0,400}?(?:CryptoObject|crypto))',
+        note="BiometricPrompt.authenticate without a CryptoObject only checks presence, not identity-bound key release.",
+    ),
+    dict(
+        id="PRIV-APP-VISIBILITY",
+        title="Installed-application enumeration",
+        severity="medium",
+        masvs="MASVS-PRIVACY-2",
+        cwe="CWE-200",
+        glob="*.java",
+        confidence="potential",
+        regex=r'\.(?:getInstalledPackages|getInstalledApplications)\s*\(',
+        note="Enumerating installed apps fingerprints the device and other vendors' software; avoid unless required.",
+    ),
+
+    # ---------------- Crypto padding & TLS authentication ----------------
+    dict(
+        id="CRYPTO-RSA-PKCS1",
+        title="RSA used with PKCS#1 v1.5 padding",
+        severity="high",
+        masvs="MASVS-CRYPTO-2",
+        cwe="CWE-327",
+        glob="*.java",
+        confidence="likely",
+        regex=r'Cipher\s*\.\s*getInstance\s*\(\s*"RSA/ECB/(?:PKCS1Padding|NoPadding)"',
+        note="PKCS#1 v1.5 padding is exposed to Bleichenbacher/padding-oracle attacks; use OAEPWithSHA-256AndMGF1Padding.",
+    ),
+    dict(
+        id="WEB-HTTPAUTH-PROCEED",
+        title="WebView HTTP authentication credentials supplied",
+        severity="high",
+        masvs="MASVS-NETWORK-2",
+        cwe="CWE-287",
+        glob="*.java",
+        confidence="likely",
+        regex=r'onReceivedHttpAuthRequest[\s\S]{0,400}?\.proceed\s*\(',
+        note="Proceeding with HTTP auth credentials in a WebView sends them to any realm the page claims.",
+    ),
+    dict(
+        id="WEB-UNIVERSAL-FILE-ACCESS",
+        title="WebView universal file access enabled",
+        severity="high",
+        masvs="MASVS-PLATFORM-1",
+        cwe="CWE-79",
+        glob="*.java",
+        confidence="likely",
+        regex=r'setAllowUniversalAccessFromFileURLs\s*\(\s*true\s*\)',
+        note="file:// content may then request any origin, letting local files be read by injected script.",
+    ),
+
+    # ---------------- Broadcast registration (targetSdk-gated) ----------------
+    dict(
+        id="IPC-RECEIVER-UNEXPORTED",
+        title="registerReceiver without RECEIVER_NOT_EXPORTED",
+        severity="medium",
+        masvs="MASVS-PLATFORM-2",
+        cwe="CWE-925",
+        glob="*.java",
+        confidence="potential",
+        # Only required on targetSdk 34+, so the rule is skipped when the
+        # manifest declares a lower targetSdkVersion (see static.scan_code).
+        min_target_sdk=34,
+        # RECEIVER_EXPORTED is also an explicit (valid) answer on 34+; only a
+        # missing flags argument is a defect.
+        regex=r'registerReceiver\s*\((?![^;]{0,500}?RECEIVER_(?:NOT_)?EXPORTED)',
+        note="On Android 14+ context-registered receivers must pass RECEIVER_NOT_EXPORTED or the app crashes; without it the receiver is also open to other apps.",
+    ),
 ]
 
 COMPILED = [
     dict(rule, regex_c=re.compile(rule["regex"], re.MULTILINE)) for rule in RULES
 ]
 
+# Rules applied to ASCII strings extracted from bundled native libraries.
+# .so files are not decompiled by jadx, so this is the only code-level
+# coverage native code receives.
+NATIVE_RULES = [
+    dict(
+        id="NATIVE-CLEARTEXT",
+        title="Cleartext HTTP endpoint in native code",
+        severity="medium",
+        masvs="MASVS-NETWORK-1",
+        cwe="CWE-319",
+        confidence="likely",
+        # Schemes and hosts are case-insensitive, so HTTP:// counts too.
+        flags=re.IGNORECASE | re.MULTILINE,
+        regex=r'(?:http|ws)://(?!localhost|127\.0\.0\.1|10\.0\.2\.2|schemas\.android\.com|www\.w3\.org|ns\.adobe\.com|java\.sun\.com|apache\.org|xmlpull\.org|www\.oauth\.net|purl\.org|xml\.org)[A-Za-z0-9._-]{4,}',
+        note="Plain HTTP inside a native library exposes traffic to interception on hostile networks.",
+    ),
+    dict(
+        id="NATIVE-SECRET",
+        title="Secret-shaped literal in native code",
+        severity="high",
+        masvs="MASVS-STORAGE-2",
+        cwe="CWE-798",
+        confidence="potential",
+        # Keyword forms (API_KEY=..., Token: ...) are matched case-insensitively
+        # because native strings use every casing; the known token shapes keep
+        # their exact casing via (?-i:...) so blob text does not false-positive.
+        flags=re.IGNORECASE | re.MULTILINE,
+        regex=r'\b(?-i:AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z\-_]{35}|sk_live_[0-9a-zA-Z]{16,})\b'
+                r'|(?:api[_-]?key|secret|token|password|passwd)\s*[:=]\s*[A-Za-z0-9._\-]{16,}',
+        note="Secrets compiled into a shared object survive obfuscation and are trivially extracted with `strings`.",
+    ),
+]
+NATIVE_COMPILED = [
+    dict(r, regex_c=re.compile(r["regex"], r.get("flags", re.MULTILINE)))
+    for r in NATIVE_RULES
+]
+
+# Fallback rules for apktool smali, used only when jadx produced no Java
+# sources.  They deliberately reuse the canonical rule ids so native and
+# smali observations dedupe with the jadx findings in report.py.  Smali
+# namespaces (schemas.android.com, w3.org, ...) are excluded explicitly.
+SMALI_RULES = [
+    dict(
+        id="NET-CLEARTEXT",
+        title="Cleartext HTTP endpoint in code",
+        severity="high",
+        masvs="MASVS-NETWORK-1",
+        cwe="CWE-319",
+        confidence="likely",
+        regex=r'const-string[^"]*"(?:http|ws)://(?!localhost|127\.0\.0\.1|10\.0\.2\.2|schemas\.android\.com|www\.w3\.org|ns\.adobe\.com|java\.sun\.com|apache\.org|xmlpull\.org|www\.oauth\.net|purl\.org|xml\.org)',
+        note="Plain HTTP exposes traffic to interception on hostile networks.",
+    ),
+    dict(
+        id="CRYPTO-ECB",
+        title="Weak cipher mode (ECB / no IV)",
+        severity="high",
+        masvs="MASVS-CRYPTO-1",
+        cwe="CWE-327",
+        confidence="likely",
+        regex=r'const-string[^"]*"[A-Za-z0-9]+/ECB/[A-Za-z0-9]+"|const-string[^"]*"[A-Za-z0-9]+/ECB"',
+        note="ECB leaks plaintext structure; identical blocks map to identical ciphertext.",
+    ),
+    dict(
+        id="CRYPTO-LEGACY",
+        title="Legacy/deprecated cipher or hash",
+        severity="medium",
+        masvs="MASVS-CRYPTO-2",
+        cwe="CWE-327",
+        confidence="likely",
+        # Smali keeps the algorithm in a register, so a bare
+        # MessageDigest;->getInstance alternative would flag SHA-256 too;
+        # only literal weak algorithms are reported.
+        regex=r'const-string[^"]*"(?:MD5|SHA-?1|DES|DESede|RC2|RC4)"',
+        note="MD5/SHA-1 and DES-family are unsuitable for passwords or integrity.",
+    ),
+    dict(
+        id="IPC-EXEC",
+        title="Shell command execution from app code",
+        severity="high",
+        masvs="MASVS-PLATFORM-2",
+        cwe="CWE-78",
+        confidence="potential",
+        regex=r'Ljava/lang/Runtime;->exec|Ljava/lang/ProcessBuilder;->start',
+        note="Runtime.exec / ProcessBuilder shells out from the app; review arguments for attacker-controlled input.",
+    ),
+    dict(
+        id="STORE-EXTERNAL",
+        title="External storage used for app data",
+        severity="medium",
+        masvs="MASVS-STORAGE-1",
+        cwe="CWE-522",
+        confidence="likely",
+        regex=r'getExternalStorageDirectory|getExternalStoragePublicDirectory|getExternalFilesDir',
+        note="Files on shared external storage are readable by other apps with storage permissions.",
+    ),
+]
+SMALI_COMPILED = [dict(r, regex_c=re.compile(r["regex"], re.MULTILINE)) for r in SMALI_RULES]
+
 # "Good" rules are informational controls; they are reported as strengths, not defects.
 POSITIVE = {"PLAT-ENCRYPTED-SP", "PLAT-TAPJACKING-PROTECTED"}
 
 # Rules whose snippets/matches may expose raw sensitive keys/tokens and must be redacted.
+# NB: redaction itself is universal in static.py; this set is the documented
+# convention for which rules *need* it and is enforced by a unit test.
 REDACT_RULES = {
     "CRYPTO-HARDCODED-KEY",
     "IPC-CLIPBOARD-LEAK",
     "STORE-PLAINTEXT",
+    "NATIVE-SECRET",
     "SECRET-ASSIGN",
     "SECRET-PRIVATEKEY",
     "SECRET-GOOGLE-API",
@@ -691,6 +871,38 @@ RULE_META = {
     "PLAT-TAPJACKING-PROTECTED": {
         "remediation": "Positive control: maintain touch filtering with setFilterTouchesWhenObscured(true) on sensitive views.",
         "verify": "Confirm setFilterTouchesWhenObscured(true) is called on security-critical views.",
+    },
+    "AUTH-BIOMETRIC-NO-CRYPTO": {
+        "remediation": "Pass a BiometricPrompt.CryptoObject to authenticate() so a successful prompt unlocks a Keystore key, and treat presence-only prompts as UI gates, not authentication.",
+        "verify": "Check each BiometricPrompt.authenticate call site for a CryptoObject bound to an AndroidKeyStore key.",
+    },
+    "PRIV-APP-VISIBILITY": {
+        "remediation": "Remove installed-app enumeration; if a feature needs it, declare a scoped <queries> element instead of QUERY_ALL_PACKAGES.",
+        "verify": "List getInstalledPackages/getInstalledApplications call sites and confirm the data is not used for fingerprinting.",
+    },
+    "CRYPTO-RSA-PKCS1": {
+        "remediation": "Switch the Cipher transformation to RSA/ECB/OAEPWithSHA-256AndMGF1Padding and rotate keys that were used with PKCS#1 v1.5.",
+        "verify": "Search Cipher.getInstance calls for RSA transformations using PKCS1Padding or NoPadding.",
+    },
+    "WEB-HTTPAUTH-PROCEED": {
+        "remediation": "Do not answer onReceivedHttpAuthRequest with proceed(); cancel the handler and complete authentication outside the WebView.",
+        "verify": "Inspect every onReceivedHttpAuthRequest implementation for handler.proceed() calls.",
+    },
+    "WEB-UNIVERSAL-FILE-ACCESS": {
+        "remediation": "Keep setAllowUniversalAccessFromFileURLs(false) (the default) and serve page assets over https.",
+        "verify": "Search WebSettings setup code for setAllowUniversalAccessFromFileURLs(true).",
+    },
+    "IPC-RECEIVER-UNEXPORTED": {
+        "remediation": "Pass Context.RECEIVER_NOT_EXPORTED (or RECEIVER_EXPORTED only when the receiver must receive external broadcasts) to every registerReceiver call.",
+        "verify": "List registerReceiver call sites and confirm the flags argument is explicit on targetSdk 34+.",
+    },
+    "NATIVE-CLEARTEXT": {
+        "remediation": "Move the endpoint to https:// and rebuild the native library; enforce TLS at the platform network stack.",
+        "verify": "Run `strings` on lib/<abi>/*.so and confirm no http:// endpoints remain.",
+    },
+    "NATIVE-SECRET": {
+        "remediation": "Remove the secret from native code, rotate the leaked value, and obtain credentials at runtime from your backend.",
+        "verify": "Run `strings` on lib/<abi>/*.so and triage each secret-shaped literal.",
     },
 }
 

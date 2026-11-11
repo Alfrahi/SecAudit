@@ -344,6 +344,21 @@ def manifest_findings(mf: dict, netcfg: list[dict], java_src: Path | None) -> li
             extra={"dangerous_permissions": req_elevated},
         ))
 
+    PRIVACY_PERMS = (
+        "android.permission.QUERY_ALL_PACKAGES",
+    )
+    req_privacy = [p for p in mf.get("uses_permissions", []) if p in PRIVACY_PERMS]
+    if req_privacy:
+        F.append(_mk(
+            "MANIFEST-APP-VISIBILITY",
+            "confirmed",
+            "Requested app-visibility permission: " + "; ".join(req_privacy),
+            severity="low",
+            impact="QUERY_ALL_PACKAGES lets the app enumerate every installed package - a device fingerprinting primitive that Play policy restricts.",
+            location="AndroidManifest.xml",
+            extra={"visibility_perms": req_privacy},
+        ))
+
     if target >= 31:
         implicit_exported = [
             c for c in mf.get("components", [])
@@ -414,7 +429,7 @@ def _has_flag_secure(src: Path) -> bool:
 # Code scanning (jadx sources)
 # --------------------------------------------------------------------------
 
-def scan_code(src: Path) -> list[RM.Finding]:
+def scan_code(src: Path, target_sdk: int | None = None) -> list[RM.Finding]:
     if not src.exists():
         return []
     skip = C.CONFIG.get("scan", {}).get("skip_thirdparty_paths", [])
@@ -431,6 +446,11 @@ def scan_code(src: Path) -> list[RM.Finding]:
         except Exception:
             continue
         for entry in RC.COMPILED:
+            min_sdk = entry.get("min_target_sdk")
+            if min_sdk and target_sdk and target_sdk < min_sdk:
+                # The rule only describes a defect on newer platforms; the
+                # manifest's targetSdkVersion makes that decision, not a guess.
+                continue
             glob_pat = entry.get("glob", "*")
             if glob_pat not in ("*", f"*{f.suffix}", f.suffix.lstrip(".")) and f.name != glob_pat:
                 if not (glob_pat == "*.java" and f.suffix == ".kt"):
@@ -480,6 +500,133 @@ def scan_code(src: Path) -> list[RM.Finding]:
 
 def _count_flag_sites(src: Path) -> int:
     return sum(1 for _ in src.rglob("*")) if src.exists() else 0
+
+
+def scan_smali(root: Path) -> list[RM.Finding]:
+    """Scan apktool smali output.
+
+    Only used when jadx produced no Java sources (decompilation failure or a
+    heavily protected APK).  Findings reuse the canonical rule ids so they
+    merge with - and never double-count against - jadx findings.
+    """
+    if not root.exists():
+        return []
+    files = sorted(p for p in root.rglob("*.smali") if p.is_file())
+    if not files:
+        return []
+    skip = C.CONFIG.get("scan", {}).get("skip_thirdparty_paths", [])
+    C.log(f"scanning {len(files)} smali files with {len(RC.SMALI_COMPILED)} rules")
+    hits: dict[str, list[dict]] = {}
+    for f in files:
+        rel = str(f.relative_to(root))
+        if RC.is_thirdparty(rel, extra=skip):
+            continue
+        try:
+            text = f.read_text(encoding="utf-8", errors="replace")
+        except Exception:
+            continue
+        for entry in RC.SMALI_COMPILED:
+            for m in entry["regex_c"].finditer(text):
+                start = text.rfind("\n", 0, m.start()) + 1
+                end = text.find("\n", m.end())
+                line_no = text.count("\n", 0, m.start()) + 1
+                snippet = (text[start:end if end > 0 else None] or "").strip()[:300]
+                hits.setdefault(entry["id"], []).append({
+                    "rule": entry, "file": rel, "line": line_no,
+                    "snippet": C.redact(snippet),
+                })
+    out: list[RM.Finding] = []
+    for rule_id, locs in hits.items():
+        rule = locs[0]["rule"]
+        meta = RC.RULE_META.get(rule_id, {})
+        by_file = {loc["file"]: loc for loc in locs}
+        first = next(iter(by_file.values()))
+        out.append(RM.Finding(
+            rule_id=rule_id,
+            title=rule["title"],
+            severity=rule["severity"],
+            masvs=rule["masvs"],
+            confidence=rule["confidence"],
+            evidence=(f"{len(locs)} occurrence(s) in smali; impact: {rule.get('note', '')}"),
+            location=f"{first['file']}:{first['line']}",
+            snippet=first["snippet"],
+            cwe=rule.get("cwe", ""),
+            description=rule.get("note", ""),
+            impact=rule.get("note", ""),
+            remediation=meta.get("remediation", ""),
+            verify=meta.get("verify", ""),
+            extra={
+                "occurrences": len(locs),
+                "locations": [{"file": l["file"], "line": l["line"], "snippet": l["snippet"]}
+                              for l in locs[:15]],
+                "engine": "smali",
+            },
+        ))
+    return out
+
+
+# Native libraries are neither decompiled nor covered by manifest rules; cap
+# the read so a huge .so cannot exhaust memory.
+_NATIVE_MAX_BYTES = 96 * 1024 * 1024
+
+
+def _ascii_strings(data: bytes, min_len: int = 8) -> list[str]:
+    """Printable ASCII runs, the same heuristic `strings(1)` applies."""
+    return [m.group().decode("ascii", "replace")
+            for m in re.finditer(rb"[\x20-\x7e]{%d,}" % min_len, data)]
+
+
+def scan_native(lib_dir: Path) -> list[RM.Finding]:
+    """Scan bundled native libraries for endpoints and secret literals."""
+    if not lib_dir or not lib_dir.exists():
+        return []
+    libs = sorted(p for p in lib_dir.rglob("*.so") if p.is_file())
+    if not libs:
+        return []
+    hits: dict[str, list[dict]] = {}
+    for lib in libs:
+        try:
+            if lib.stat().st_size > _NATIVE_MAX_BYTES:
+                C.warn(f"skipping {lib.name}: larger than {_NATIVE_MAX_BYTES} bytes")
+                continue
+            data = lib.read_bytes()
+        except OSError:
+            continue
+        rel = str(lib.relative_to(lib_dir.parent))
+        for s in _ascii_strings(data):
+            for entry in RC.NATIVE_COMPILED:
+                if entry["regex_c"].search(s):
+                    hits.setdefault(entry["id"], []).append({"lib": rel, "string": s})
+    out: list[RM.Finding] = []
+    for rule_id, locs in hits.items():
+        rule = next(r for r in RC.NATIVE_RULES if r["id"] == rule_id)
+        meta = RC.RULE_META.get(rule_id, {})
+        libs_hit = sorted({l["lib"] for l in locs})
+        first = C.redact(locs[0]["string"])[:300]
+        out.append(RM.Finding(
+            rule_id=rule_id,
+            title=rule["title"],
+            severity=rule["severity"],
+            masvs=rule["masvs"],
+            confidence=rule["confidence"],
+            evidence=(f"{len(locs)} literal(s) in {len(libs_hit)} library(ies); "
+                      f"impact: {rule.get('note', '')}"),
+            location=libs_hit[0],
+            snippet=first,
+            cwe=rule.get("cwe", ""),
+            description=rule.get("note", ""),
+            impact=rule.get("note", ""),
+            remediation=meta.get("remediation", ""),
+            verify=meta.get("verify", ""),
+            extra={
+                "occurrences": len(locs),
+                "libraries": libs_hit,
+                "locations": [{"file": l["lib"], "snippet": C.redact(l["string"])[:200]}
+                              for l in locs[:15]],
+                "engine": "native",
+            },
+        ))
+    return out
 
 
 # --------------------------------------------------------------------------
@@ -547,8 +694,25 @@ def analyse_apk(apk: Path, skip_decompile: bool = False) -> dict:
     if not skip_decompile:
         decompile(apk, jd)
     src = jd / "sources"
+    # targetSdkVersion gates platform-specific rules (e.g. RECEIVER_NOT_EXPORTED)
+    try:
+        target_sdk = int(str(md.get("sdk", {}).get("targetSdkVersion") or 0) or 0)
+    except ValueError:
+        target_sdk = 0
     findings += manifest_findings(md, netcfg, src if src.exists() else None)
-    findings += scan_code(src if src.exists() else jd)
+    java_root = src if src.exists() else jd
+    java_files = list(java_root.rglob("*.java")) if java_root.exists() else []
+    if java_files:
+        findings += scan_code(java_root, target_sdk=target_sdk or None)
+    else:
+        # jadx produced no Java sources (protected APK or decompile failure);
+        # fall back to apktool smali so code coverage is not silently lost.
+        C.warn(f"no decompiled Java sources under {java_root}; scanning smali instead")
+        smali_findings = scan_smali(ap)
+        findings += smali_findings
+        if not smali_findings:
+            C.warn("smali scan produced nothing either; code-level rules did not run")
+    findings += scan_native(ap / "lib")
     # flat dicts
     flat = [f.as_dict() for f in findings]
     for f in flat:

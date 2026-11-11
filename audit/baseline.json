@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "_doc": [
+    "Accepted-risk suppressions.",
+    "",
+    "Each entry under 'suppressions' removes one rule_id from the risk score",
+    "and the severity table; the finding is still listed in section 7 of the",
+    "report with its reason and sign-off. Use it for risks the client formally",
+    "accepted - never to hide an unfixed defect.",
+    "",
+    "Omit 'package' to suppress the rule for every audited app; set it to a",
+    "package name (e.g. 'com.secaudit.fixture') to scope the decision.",
+    "",
+    "This file is tracked configuration: rule ids, reasons and people only -",
+    "no credentials, no machine-specific absolute paths."
+  ],
+  "_example": {
+    "rule_id": "MANIFEST-LEGACY-STORAGE",
+    "package": "com.secaudit.fixture",
+    "reason": "Accepted risk: the app writes only non-sensitive cache data to external storage.",
+    "by": "security-lead",
+    "date": "2026-11-11"
+  },
+  "suppressions": []
+}
