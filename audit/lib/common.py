@@ -27,6 +27,15 @@ SEV_LABEL = {
 # Values that must never appear verbatim in reports.
 _redact_patterns = [
     (re.compile(r'(?i)\b((?:password|passwd|pwd|secret|api[_-]?key|token)\b\s*[:=]\s*["\']?)([^\s"\']{4,})(["\']?)'), r"\1[REDACTED]\3"),
+    (re.compile(r'(?i)(SecretKeySpec\s*\(\s*["\'])([^"\']+)(["\'])'), r"\1[REDACTED]\3"),
+    (re.compile(r'(?i)(SecretKeySpec\s*\(\s*new\s+byte\s*\[\s*\]\s*\{)([^}]+)(\})'), r"\1[REDACTED]\3"),
+    (re.compile(r'(?i)(\.putString\s*\(\s*["\'][^"\']*(?:token|password|pwd|secret|pin|otp|cvv|card|account)[^"\']*["\']\s*,\s*["\']?)([^)"\'\s]+)(["\']?\s*\))'), r"\1[REDACTED]\3"),
+    (re.compile(r'(?i)(setPrimaryClip\s*\(\s*ClipData\s*\.\s*newPlainText\s*\(\s*[^,]+,\s*["\']?)([^)"\'\s]+)(["\']?\s*\))'), r"\1[REDACTED]\3"),
+    (re.compile(r'\b(sk_live_[0-9a-zA-Z]{4})[0-9a-zA-Z]{12,}\b'), r"\1[REDACTED]"),
+    (re.compile(r'\b(AKIA)[0-9A-Z]{16}\b'), r"\1[REDACTED]"),
+    (re.compile(r'\b(AIza)[0-9A-Za-z\-_]{35}\b'), r"\1[REDACTED]"),
+    (re.compile(r'\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]+\b'), r"[REDACTED_JWT]"),
+    (re.compile(r'https://hooks\.slack\.com/services/T[0-9A-Z_]+/B[0-9A-Z_]+/[0-9A-Za-z]+'), r"https://hooks.slack.com/services/[REDACTED]"),
 ]
 
 

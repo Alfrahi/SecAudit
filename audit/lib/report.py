@@ -10,7 +10,7 @@ from . import common as C
 # Rules that describe a good defensive control, not a defect.  Component and
 # permission inventories are *not* controls even though they are informational.
 POSITIVE_IDS = {
-    "MANIFEST-PINNING", "PLAT-ENCRYPTED-SP", "DYN-DETECTOR",
+    "MANIFEST-PINNING", "PLAT-ENCRYPTED-SP", "DYN-DETECTOR", "PLAT-TAPJACKING-PROTECTED",
 }
 
 # Cross-engine duplicates.  MobSF keys are derived from its own rule names;

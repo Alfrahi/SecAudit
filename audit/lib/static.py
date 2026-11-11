@@ -122,7 +122,10 @@ def parse_manifest(manifest: Path) -> dict:
             "tag": el.tag,
             "name": _attr(el, "name"),
             "exported": exported,
+            "exported_attr": exported_attr,
+            "has_filters": bool(filters),
             "permission": _attr(el, "permission"),
+            "grantUriPermissions": _attr(el, "grantUriPermissions"),
             "launchMode": _attr(el, "launchMode"),
             "taskAffinity": _attr(el, "taskAffinity"),
             "authorities": _attr(el, "authorities"),
@@ -184,28 +187,50 @@ def _netcfg_findings(resroot: Path) -> list[dict]:
 def manifest_findings(mf: dict, netcfg: list[dict], java_src: Path | None) -> list[RM.Finding]:
     F: list[RM.Finding] = []
     flags = mf.get("flags", {})
+    sdk = mf.get("sdk", {})
+    try:
+        target = int(sdk.get("targetSdkVersion") or 0)
+    except ValueError:
+        target = 0
+
     if flags.get("debuggable") == "true":
         F.append(_mk("MANIFEST-DEBUGGABLE", "confirmed", 'android:debuggable="true"'))
     if flags.get("allowBackup") == "true":
         F.append(_mk("MANIFEST-ALLOWBACKUP", "confirmed", 'android:allowBackup="true"'))
     if flags.get("usesCleartextTraffic") == "true":
         F.append(_mk("MANIFEST-CLEARTEXT", "confirmed", 'android:usesCleartextTraffic="true"'))
+    if flags.get("requestLegacyExternalStorage") == "true":
+        if target and target >= 30:
+            F.append(_mk(
+                "MANIFEST-LEGACY-STORAGE",
+                "confirmed",
+                f'android:requestLegacyExternalStorage="true" is ignored on targetSdkVersion={target} (Scoped Storage enforced)',
+                severity="low",
+                impact="On Android 11+ (API 30+), Scoped Storage is enforced and requestLegacyExternalStorage is ignored by the OS.",
+            ))
+        else:
+            F.append(_mk(
+                "MANIFEST-LEGACY-STORAGE",
+                "confirmed",
+                f'android:requestLegacyExternalStorage="true" (targetSdkVersion={target or "legacy"})',
+                severity="medium",
+            ))
 
-    exported = [c for c in mf["components"] if c["exported"]]
-    unguarded = [c for c in exported if not c["permission"]]
+    exported = [c for c in mf.get("components", []) if c.get("exported")]
+    unguarded = [c for c in exported if not c.get("permission")]
     for c in unguarded:
         F.append(_mk(
             "MANIFEST-EXPORTED-NO-PERM",
             "confirmed",
-            f'{c["tag"]} {c["name"]} is exported and declares no android:permission',
-            severity="high" if c["tag"] in ("provider", "service") else "medium",
+            f'{c.get("tag", "component")} {c.get("name", "unknown")} is exported and declares no android:permission',
+            severity="high" if c.get("tag") in ("provider", "service") else "medium",
             location="AndroidManifest.xml",
         ))
     if exported:
         F.append(_mk(
             "MANIFEST-EXPORTED-COMPONENTS",
             "confirmed",
-            "; ".join(f'{c["tag"]}:{c["name"]}{"(guarded)" if c["permission"] else ""}'
+            "; ".join(f'{c.get("tag")}:{c.get("name")}{"(guarded)" if c.get("permission") else ""}'
                       for c in exported),
             location="AndroidManifest.xml",
             extra={"components": exported},
@@ -221,14 +246,14 @@ def manifest_findings(mf: dict, netcfg: list[dict], java_src: Path | None) -> li
             extra={"deeplinks": deepl},
         ))
 
-    if mf["components"]:
+    if mf.get("components"):
         F.append(_mk(
             "MANIFEST-TASKAFFINITY",
             "potential",
             "Components lacking taskAffinity or using standard launchMode: "
-            + "; ".join(f'{c["name"]}(mode={c["launchMode"]},affinity={c["taskAffinity"]})'
+            + "; ".join(f'{c.get("name")}(mode={c.get("launchMode")},affinity={c.get("taskAffinity")})'
                        for c in mf["components"]
-                       if not c["taskAffinity"] and c["tag"].startswith("activity"))
+                       if not c.get("taskAffinity") and c.get("tag", "").startswith("activity"))
             or "none",
             location="AndroidManifest.xml",
         ))
@@ -266,16 +291,74 @@ def manifest_findings(mf: dict, netcfg: list[dict], java_src: Path | None) -> li
         F.append(_mk("MANIFEST-NO-PINNING", "potential",
                      "no pin-set in network_security_config and no CertificatePinner in code"))
 
-    sdk = mf.get("sdk", {})
-    try:
-        target = int(sdk.get("targetSdkVersion") or 0)
-    except ValueError:
-        target = 0
     if target and target < 33:
         F.append(_mk("MANIFEST-SDK", "confirmed", f"targetSdkVersion={target}"))
 
     if java_src and not _has_flag_secure(java_src):
         F.append(_mk("MANIFEST-FLAG-SECURE", "potential", "no FLAG_SECURE in decompiled sources"))
+
+    bad_providers = [
+        c for c in mf.get("components", [])
+        if c.get("tag") == "provider" and c.get("exported") and c.get("grantUriPermissions") == "true" and not c.get("permission")
+    ]
+    for p in bad_providers:
+        F.append(_mk(
+            "MANIFEST-EXPORTED-PROVIDER-PATH",
+            "confirmed",
+            f'Provider {p.get("name", "unknown")} is exported with grantUriPermissions="true" and no permission guard',
+            location="AndroidManifest.xml",
+        ))
+
+    HIGH_RISK_PERMS = (
+        "android.permission.SEND_SMS",
+        "android.permission.RECEIVE_SMS",
+        "android.permission.READ_SMS",
+        "android.permission.READ_CALL_LOG",
+        "android.permission.WRITE_CALL_LOG",
+        "android.permission.PROCESS_OUTGOING_CALLS",
+        "android.permission.REQUEST_INSTALL_PACKAGES",
+    )
+    ELEVATED_PERMS = (
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.RECORD_AUDIO",
+    )
+    req_high = [p for p in mf.get("uses_permissions", []) if p in HIGH_RISK_PERMS]
+    if req_high:
+        F.append(_mk(
+            "MANIFEST-DANGEROUS-PERMS",
+            "confirmed",
+            "Requested high-risk permissions: " + "; ".join(req_high),
+            severity="medium",
+            location="AndroidManifest.xml",
+            extra={"dangerous_permissions": req_high},
+        ))
+    req_elevated = [p for p in mf.get("uses_permissions", []) if p in ELEVATED_PERMS]
+    if req_elevated:
+        F.append(_mk(
+            "MANIFEST-DANGEROUS-PERMS",
+            "confirmed",
+            "Requested elevated-privilege permissions: " + "; ".join(req_elevated),
+            severity="low",
+            impact="Permits system overlay display (SYSTEM_ALERT_WINDOW) or audio recording (RECORD_AUDIO); verify legitimate app functionality.",
+            location="AndroidManifest.xml",
+            extra={"dangerous_permissions": req_elevated},
+        ))
+
+    if target >= 31:
+        implicit_exported = [
+            c for c in mf.get("components", [])
+            if c.get("has_filters") and c.get("exported_attr") is None
+        ]
+        if implicit_exported:
+            F.append(_mk(
+                "MANIFEST-EXPLICIT-EXPORT",
+                "confirmed",
+                "Components declaring intent-filter without explicit android:exported: " +
+                "; ".join(f'{c.get("tag", "component")}:{c.get("name", "unknown")}' for c in implicit_exported),
+                location="AndroidManifest.xml",
+                extra={"components": implicit_exported},
+            ))
+
     return F
 
 
@@ -359,8 +442,8 @@ def scan_code(src: Path) -> list[RM.Finding]:
                 snippet = (text[start:end if end > 0 else None] or "").strip()[:300]
                 hits.setdefault(entry["id"], []).append({
                     "rule": entry, "file": rel, "line": line_no,
-                    "snippet": C.redact(snippet) if entry["id"].startswith("SECRET") else snippet,
-                    "match": C.redact(m.group(0))[:120] if entry["id"].startswith("SECRET") else m.group(0)[:120],
+                    "snippet": C.redact(snippet),
+                    "match": C.redact(m.group(0))[:120],
                 })
     for rule_id, locs in hits.items():
         rule = locs[0]["rule"]
