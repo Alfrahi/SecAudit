@@ -96,6 +96,18 @@ RULES = [
         regex=r'verify\s*\(\s*String[^)]*\)\s*\{\s*return\s+true\s*;',
         note="Hostname is not validated; any valid cert for any host is accepted.",
     ),
+    dict(
+        id="NET-TLS-VERSION",
+        title="Legacy TLS/SSL protocol version enabled",
+        severity="medium",
+        masvs="MASVS-NETWORK-2",
+        cwe="CWE-327",
+        glob="*.java",
+        confidence="potential",
+        regex=r'setEnabledProtocols\s*\([^;]{0,200}?["\'](?:SSL|SSLv2|SSLv3|TLSv1(?![0-9.])|TLSv1\.1)["\']'
+                r'|SSLContext\s*\.\s*getInstance\s*\(\s*["\'](?:SSL|SSLv2|SSLv3|TLSv1(?![0-9.])|TLSv1\.1)["\']',
+        note="SSLv2/v3 and TLS 1.0/1.1 are deprecated (RFC 8996); leaving them negotiable exposes the connection to downgrade and known-cipher attacks. Review whether they are kept only for a legacy endpoint.",
+    ),
 
 
     # ---------------- Storage ----------------
@@ -607,8 +619,13 @@ NATIVE_RULES = [
         # Keyword forms (API_KEY=..., Token: ...) are matched case-insensitively
         # because native strings use every casing; the known token shapes keep
         # their exact casing via (?-i:...) so blob text does not false-positive.
+        # The shapes cover GitHub (classic + fine-grained PATs), Slack, Stripe
+        # and Google AIza keys, each with its full suffix length so a bare
+        # prefix in documentation text cannot match.
         flags=re.IGNORECASE | re.MULTILINE,
-        regex=r'\b(?-i:AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z\-_]{35}|sk_live_[0-9a-zA-Z]{16,})\b'
+        regex=r'\b(?-i:AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z\-_]{30,}|sk_live_[0-9a-zA-Z]{16,}'
+                r'|gh[posur]_[0-9A-Za-z]{36}|github_pat_[0-9A-Za-z_]{22,}'
+                r'|xox[baprs]-[0-9A-Za-z\-]{10,})\b'
                 r'|(?:api[_-]?key|secret|token|password|passwd)\s*[:=]\s*[A-Za-z0-9._\-]{16,}',
         note="Secrets compiled into a shared object survive obfuscation and are trivially extracted with `strings`.",
     ),
@@ -735,6 +752,10 @@ RULE_META = {
     "NET-HOSTNAME": {
         "remediation": "Remove HostnameVerifier implementations that return true; use the default OkHttp/HttpURLConnection hostname verification.",
         "verify": "Confirm no verify(String, SSLSession) implementation unconditionally returns true.",
+    },
+    "NET-TLS-VERSION": {
+        "remediation": "Restrict sockets to TLS 1.2+ (SSLSocket.setEnabledProtocols / ConnectionSpec) and drop setEnabledProtocols/SSLContext entries naming SSL, SSLv3, TLSv1 or TLSv1.1.",
+        "verify": "Search sources for setEnabledProtocols and SSLContext.getInstance and list every protocol string they enable; confirm SSL/SSLv3/TLSv1/TLSv1.1 are gone.",
     },
     "STORE-PLAINTEXT": {
         "remediation": "Encrypt sensitive values with EncryptedSharedPreferences or AndroidKeyStore-backed encryption before putString/putInt.",

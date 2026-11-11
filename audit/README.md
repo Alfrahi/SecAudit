@@ -52,7 +52,7 @@ tools/            apktool, dependency-check, jadx, zap, Docker (MobSF)
 |---|---|
 | `preflight` | Checks every tool, device, MobSF and ZAP |
 | `inventory [--apk X]` | SHA-256, signer cert, aapt badging, SDK levels |
-| `static [--apk X] [--no-decompile]` | apktool + jadx + 58 MASVS rules (Java, native `.so`, smali fallback) |
+| `static [--apk X] [--no-decompile]` | apktool + jadx + 75 MASVS rules (Java, native `.so`, smali fallback) |
 | `sca [--apk X]` | dependency-check (needs internet for the NVD feed) |
 | `mobsf [--apk X]` | MobSF upload/scan/report via REST API |
 | `dynamic --duration 30 [--spoof] [--hide-root] [--unpin]` | Frida hooks on device |
@@ -77,13 +77,32 @@ it needs a device; `all --with-dynamic [--duration 30] [--proxy]` opts in.
 
 ## Static coverage
 
-`static` scans three surfaces: jadx-decompiled Java/Kotlin (the 48-rule code
+`static` scans three surfaces: jadx-decompiled Java/Kotlin (the 49-rule code
 set, including SDK-gated rules such as `IPC-RECEIVER-UNEXPORTED` on
 targetSdk 34+), the ASCII strings of bundled `lib/<abi>/*.so` (endpoints and
 secret literals), and — when jadx yields no sources — apktool smali as a
 fallback so code coverage is never silently zero.  Rules whose regexes cross
 statement boundaries use a `min_target_sdk` gate decided by the decoded
 manifest's `targetSdkVersion`, not by guesswork.
+
+Notable recent additions:
+
+* `NET-TLS-VERSION` — legacy protocol strings left negotiable by
+  `setEnabledProtocols(...)` or `SSLContext.getInstance(...)` (SSL, SSLv2/v3,
+  TLSv1, TLSv1.1).  Modern protocols (`"TLS"`, `TLSv1.2`, `TLSv1.3`) never
+  match, and the lookahead rejects `TLSv1.0`-style variants.
+* `MANIFEST-FILEPROVIDER-PATHS` — FileProvider `<paths>` resources
+  (matched by their root element, not the `*_paths.xml` filename) that grant
+  `root-path`/`external-path` access or a path that escapes its directory,
+  cross-referenced against the provider that declares
+  `FILE_PROVIDER_PATHS`.  This is about the granted directory tree and is
+  distinct from `MANIFEST-EXPORTED-PROVIDER-PATH`, which is about the
+  component declaration itself.
+* `NATIVE-SECRET` now recognises full GitHub (`ghp_`/`gho_`/`ghs_`/`ghu_`,
+  `github_pat_`), Slack (`xox[baprs]-`) and Google `AIza` token shapes in
+  addition to AWS/Stripe; every shape carries its full suffix length so a bare
+  prefix in documentation text cannot match.  These shapes also became
+  `common.redact()` patterns, so a detected token never reaches a report.
 
 ## Framework fingerprinting
 
@@ -218,6 +237,14 @@ Loaded keys: `MOBSF_API_KEY`, `ZAP_API_KEY`, `NVD_API_KEY`, and the optional
 `SECAUDIT_FRIDA_SHA256`.  Existing environment variables take precedence over
 `.env`.  Tool paths are project-relative or resolved from `PATH`, `JAVA_HOME`,
 `ANDROID_HOME`/`ANDROID_SDK_ROOT` and the standard SDK locations.
+
+Every text that reaches a report passes through `common.redact()`, whose
+patterns live in `audit/lib/common.py` (`_redact_patterns`) and cover
+assignment-style secrets, key specs, Stripe/AWS/Google/GitHub/Slack tokens and
+JWTs.  Prefix-bearing token shapes keep their prefix so the reader can tell
+*which* kind of credential leaked, never the secret itself — so a new
+detection rule whose matches can carry a secret must add its shape there
+**and** list the rule id in `rules_code.REDACT_RULES`.
 
 ## Fixture app
 

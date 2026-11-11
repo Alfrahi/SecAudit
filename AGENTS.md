@@ -85,10 +85,18 @@ otherwise gets wrong (entry points, non-obvious behaviour, conventions).
    Same test suite requires every rule to carry `impact` or `note`.
 3. If the match snippet can contain a secret value, add the id to
    `REDACT_RULES`; if the rule reports a *strength*, add it to `POSITIVE`
-   (severity is forced to `info`).
+   (severity is forced to `info`).  A *new secret shape* also needs a pattern
+   in `common._redact_patterns` (never a report-template change) — token
+   shapes keep their prefix so the report says which credential leaked
+   (`ghp_[REDACTED]`), never the value.
 4. Manifest/resource rules: `MANIFEST_RULES` in `rules_manifest.py` is pure
    data; the payload extraction and decision live in `static.py:
-   manifest_findings()`. Adding a rule means editing both.
+   manifest_findings()`. Adding a rule means editing both.  **Every id passed
+   to `static._mk()` must exist in `MANIFEST_RULES`** — `MANIFEST-PINNING` was
+   missing for a long time and any app with a `pin-set` crashed the whole
+   `static` stage with `KeyError`.  The payload for `<paths>` FileProvider
+   configuration lives in `static._paths_findings()` and is emitted from
+   `analyse_apk` (like the framework rule), not from `manifest_findings`.
 5. `static.analyse_apk()` additionally emits `MANIFEST-FRAMEWORK` from
    `static.detect_framework(ap)` — pure `info`, MASVS-RESILIENCE-1, naming a
    Flutter/React Native/Cordova/Capacitor/Unity/Xamarin runtime plus the

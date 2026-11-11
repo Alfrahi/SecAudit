@@ -38,6 +38,15 @@ class TestCommon(unittest.TestCase):
         redacted = C.redact(sample)
         self.assertNotIn("SuperSecretPassword123!", redacted)
 
+    def test_redact_masks_provider_api_tokens(self):
+        # NATIVE-SECRET's token shapes must never reach a report verbatim,
+        # which is why the patterns live in common._redact_patterns.
+        for token in ("ghp_" + "A" * 36, "github_pat_" + "B" * 22,
+                      "xoxb-" + "c" * 18, "AIza" + "D" * 30):
+            redacted = C.redact(token)
+            self.assertIn("[REDACTED]", redacted)
+            self.assertNotIn(token, redacted)
+
     def test_max_sev(self):
         self.assertEqual(C.max_sev(["info", "medium", "low"]), "medium")
         self.assertEqual(C.max_sev(["high", "critical", "medium"]), "critical")
@@ -1118,6 +1127,213 @@ class TestExpandedStaticRules(unittest.TestCase):
         self.assertEqual(len(net_f), 1)
         self.assertNotIn("1234567890abcdefghijklmnopqrstu", net_f[0].snippet)
         self.assertIn("[REDACTED]", net_f[0].snippet)
+
+
+class TestNewRulesPackage3(unittest.TestCase):
+    """Package 3 rules: native token shapes, TLS versions, FileProvider paths."""
+
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.root = Path(self.td.name)
+        self.src = self.root / "src"
+        self.src.mkdir()
+        self.old_config = C.CONFIG
+
+    def tearDown(self):
+        C.CONFIG = self.old_config
+        self.td.cleanup()
+
+    def _scan(self, text, target_sdk=None):
+        (self.src / "T.java").write_text(text, encoding="utf-8")
+        return S.scan_code(self.src, target_sdk=target_sdk)
+
+    # ---------------- NET-TLS-VERSION ----------------
+
+    def test_legacy_tls_versions_are_flagged(self):
+        vuln = """
+        class A {
+            void a() throws Exception {
+                SSLSocket s = (SSLSocket) SSLSocketFactory.getDefault().createSocket();
+                s.setEnabledProtocols(new String[]{"TLSv1", "TLSv1.2"});
+            }
+            void b() throws Exception {
+                SSLContext c = SSLContext.getInstance("SSLv3");
+            }
+            void c() throws Exception {
+                SSLSocket t = (SSLSocket) SSLSocketFactory.getDefault().createSocket();
+                t.setEnabledProtocols(new String[]{"SSL"});
+            }
+        }
+        """
+        findings = self._scan(vuln)
+        tls = [f for f in findings if f.rule_id == "NET-TLS-VERSION"]
+        self.assertEqual(len(tls), 1)
+        self.assertEqual(tls[0].severity, "medium")
+        self.assertEqual(tls[0].masvs, "MASVS-NETWORK-2")
+        self.assertTrue(tls[0].remediation)
+        self.assertTrue(tls[0].verify)
+
+    def test_modern_protocols_are_not_flagged(self):
+        safe = """
+        class A {
+            void a() throws Exception {
+                SSLSocket s = (SSLSocket) SSLSocketFactory.getDefault().createSocket();
+                s.setEnabledProtocols(new String[]{"TLSv1.2", "TLSv1.3"});
+            }
+            void b() throws Exception {
+                SSLContext c = SSLContext.getInstance("TLS");
+            }
+            void c() throws Exception {
+                SSLContext d = SSLContext.getInstance("TLSv1.3");
+            }
+        }
+        """
+        self.assertEqual([f for f in self._scan(safe) if f.rule_id == "NET-TLS-VERSION"], [])
+
+    # ---------------- NATIVE-SECRET token shapes ----------------
+
+    def _native(self, payload: bytes):
+        lib = self.root / "lib" / "arm64-v8a" / "libnative.so"
+        lib.parent.mkdir(parents=True)
+        lib.write_bytes(b"\x7fELF" + payload)
+        return S.scan_native(self.root / "lib")
+
+    def test_native_token_shapes_are_detected(self):
+        # \x00 separators keep each token in its own ASCII run, exactly as a
+        # real ELF would; otherwise the header bytes fuse them into one string.
+        findings = self._native(b"\x00ghp_" + b"A" * 36 + b"\x00"
+                                + b"github_pat_" + b"B" * 22 + b"\x00"
+                                + b"xoxb-1234567890abcdef\x00")
+        secret = [f for f in findings if f.rule_id == "NATIVE-SECRET"]
+        self.assertEqual(len(secret), 1, "one rule, one finding per library")
+        self.assertEqual(secret[0].extra["occurrences"], 3)
+        # Full shapes are redacted, so no raw token reaches the report.
+        self.assertIn("[REDACTED]", secret[0].snippet)
+        self.assertNotIn("AAAAAAAAAAAAAAAAAAAAAAAA", secret[0].snippet)
+
+    def test_native_aiza_key_uses_short_threshold(self):
+        # Widened from 35 to 30+ characters; still exact-cased so lowercase
+        # blob text does not match.
+        findings = self._native(b"\x00AIza" + b"C" * 30 + b"\x00aiza" + b"C" * 30 + b"\x00")
+        secret = [f for f in findings if f.rule_id == "NATIVE-SECRET"]
+        self.assertEqual(secret[0].extra["occurrences"], 1)
+
+    def test_native_bare_prefix_does_not_match(self):
+        findings = self._native(b"\x00ghp_ is the documented prefix for tokens\x00"
+                                + b"see ghp_ tokens in the README\x00")
+        self.assertEqual([f for f in findings if f.rule_id == "NATIVE-SECRET"], [])
+
+    def test_native_secret_is_in_redact_rules(self):
+        self.assertIn("NATIVE-SECRET", RC.REDACT_RULES)
+
+    # ---------------- MANIFEST-FILEPROVIDER-PATHS ----------------
+
+    def _tree(self, paths_xml, provider=None):
+        """Build an apktool tree with res/xml + a manifest mentioning it."""
+        res = self.root / "apktool" / "res" / "xml"
+        res.mkdir(parents=True, exist_ok=True)
+        (res / "file_paths.xml").write_text(paths_xml, encoding="utf-8")
+        manifest = ('<?xml version="1.0" encoding="utf-8"?>'
+                    '<manifest xmlns:android="http://schemas.android.com/apk/res/android" '
+                    'package="com.example"><application>'
+                    + (provider or
+                       '<provider android:name="androidx.core.content.FileProvider" '
+                       'android:authorities="com.example.provider" android:exported="true">'
+                       '<meta-data android:name="android.support.FILE_PROVIDER_PATHS" '
+                       'android:value="@xml/file_paths"/></provider>')
+                    + '</application></manifest>')
+        (self.root / "apktool" / "AndroidManifest.xml").write_text(manifest, encoding="utf-8")
+        return self.root / "apktool"
+
+    def _paths(self, root):
+        md = S.parse_manifest(root / "AndroidManifest.xml")
+        return S._paths_finding(root, md)
+
+    def test_root_path_is_high_and_cross_references_provider(self):
+        root = self._tree(
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<paths xmlns:android="http://schemas.android.com/apk/res/android">'
+            '<root-path path="." /></paths>')
+        finding = self._paths(root)
+        self.assertEqual(finding.severity, "high")
+        self.assertIn("root-path", finding.evidence)
+        self.assertIn("FileProvider", finding.evidence)
+        self.assertIn("fileprovider_paths", finding.as_dict()["extra"])
+        self.assertEqual(finding.masvs, "MASVS-PLATFORM-4")
+
+    def test_external_path_is_medium_and_scoped_is_not_flagged(self):
+        root = self._tree(
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<paths xmlns:android="http://schemas.android.com/apk/res/android">'
+            '<external-path name="shared" path="Pictures/" /></paths>')
+        finding = self._paths(root)
+        self.assertEqual(finding.severity, "medium")
+        scoped = self._tree(
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<paths xmlns:android="http://schemas.android.com/apk/res/android">'
+            '<files-path name="internal" path="images/" />'
+            '<cache-path name="cache" path="http/" /></paths>')
+        self.assertIsNone(self._paths(scoped))
+
+    def test_traversal_path_escapes_its_directory(self):
+        root = self._tree(
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<paths xmlns:android="http://schemas.android.com/apk/res/android">'
+            '<files-path name="images" path="../../databases/" /></paths>')
+        finding = self._paths(root)
+        self.assertEqual(finding.severity, "high")
+        self.assertIn("escapes", finding.evidence)
+
+    def test_paths_file_without_paths_root_is_ignored(self):
+        # Matching is by root element, never by the *_paths.xml filename.
+        root = self._tree(
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<resources><string name="app_name">not paths</string></resources>')
+        self.assertIsNone(self._paths(root))
+
+    def test_manifest_without_meta_data_still_reports(self):
+        root = self._tree(
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<paths xmlns:android="http://schemas.android.com/apk/res/android">'
+            '<root-path path="" /></paths>',
+            provider='<provider android:name="com.example.MyProvider" '
+                     'android:authorities="com.example.files" />')
+        finding = self._paths(root)
+        self.assertEqual(finding.severity, "high")
+        self.assertNotIn("declared by", finding.evidence)
+
+    def test_manifest_rules_entry_is_complete(self):
+        rule = RM.MANIFEST_RULES["MANIFEST-FILEPROVIDER-PATHS"]
+        for field in ("remediation", "verify", "impact", "description"):
+            self.assertTrue(rule.get(field), field)
+        self.assertIn("fileprovider_paths", RM.rule_slot_keys())
+        # Distinct from the component-declaration rule, not a duplicate of it.
+        exported = RM.MANIFEST_RULES["MANIFEST-EXPORTED-PROVIDER-PATH"]
+        self.assertNotEqual(rule["id"], exported["id"])
+
+    def test_pinning_config_no_longer_crashes_static(self):
+        # A <pin-set> used to raise KeyError('MANIFEST-PINNING') because the id
+        # was used by manifest_findings but missing from MANIFEST_RULES.
+        root = self.root / "apktool"
+        (root / "res" / "xml").mkdir(parents=True)
+        (root / "AndroidManifest.xml").write_text(
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<manifest xmlns:android="http://schemas.android.com/apk/res/android" '
+            'package="com.example"><uses-sdk android:targetSdkVersion="34"/>'
+            '<application/></manifest>', encoding="utf-8")
+        (root / "res" / "xml" / "network_security_config.xml").write_text(
+            '<?xml version="1.0" encoding="utf-8"?>'
+            '<network-security-config><domain-config>'
+            '<domain includeSubdomains="true">example.com</domain>'
+            '<pin-set expiration="2027-01-01">'
+            '<pin digest="SHA-256">AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=</pin>'
+            '</pin-set></domain-config></network-security-config>', encoding="utf-8")
+        findings = S.manifest_findings(S.parse_manifest(root / "AndroidManifest.xml"),
+                                       S._netcfg_findings(root / "res"), None)
+        pinning = [f for f in findings if f.rule_id == "MANIFEST-PINNING"]
+        self.assertEqual(len(pinning), 1)
+        self.assertEqual(pinning[0].severity, "info")
+        self.assertTrue(pinning[0].remediation)
 
 
 class TestNewRulesNativeAndFallback(unittest.TestCase):
