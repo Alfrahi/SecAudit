@@ -63,5 +63,8 @@
       "com/squareup/okhttp", "retrofit2/", "com/google/gson", "io/realm/",
       "com/facebook/react", "com/airbnb", "dagger/", "butterknife"
     ]
+  },
+  "report": {
+    "stale_after_days": 30
   }
 }

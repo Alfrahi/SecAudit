@@ -56,6 +56,13 @@ otherwise gets wrong (entry points, non-obvious behaviour, conventions).
   jadx yields no sources; reuses canonical rule ids so it dedupes with jadx).
   `report.py` merges/scoring, `dynamic.py` frida,
   `frida_setup.py` frida-server install, `device.py` adb, `zap.py` passive proxy.
+- `audit/lib/coverage.py` — stage-coverage data (`STAGE_ARTEFACTS`, `STAGES`,
+  `COUNTS_KEY`, `NO_COUNTS`, `STAGE_COVERS`) read from the result JSON files
+  under `work/<slug>/`, all of which `clean.py` preserves, so report §1.1 and
+  the SUMMARY column stay truthful after intermediates are reclaimed.  Pure
+  functions, never scored; staleness window comes from
+  `config.json: report.stale_after_days` (default 30, mirrored in
+  `common.load_config()` defaults).
 - `audit/frida/*.js` — hook scripts, order from `config.json: frida.hooks`.
 - `work/`, `reports/`, `.frida/`, `.mobsf/`, `apks/*` are git-ignored output;
   only the synthetic fixture APK + `.idsig` are tracked. Agents must not
