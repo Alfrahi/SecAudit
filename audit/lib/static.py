@@ -426,6 +426,102 @@ def _has_flag_secure(src: Path) -> bool:
 
 
 # --------------------------------------------------------------------------
+# Framework fingerprinting
+# --------------------------------------------------------------------------
+
+# Checked in this order: a runtime's own bytecode markers are more specific
+# than the plain "bundles a .so" case, so a Flutter app that also ships an
+# incidental library is still reported as Flutter.
+_FRAMEWORK_ORDER = ("flutter", "react-native", "unity", "xamarin", "cordova", "capacitor")
+
+# Asset/director markers inside the apktool tree, per runtime.
+_FRAMEWORK_ASSET_MARKERS = {
+    "flutter": ("assets/flutter_assets", "assets/flutter_assets/kernel_blob.bin"),
+    "react-native": ("assets/index.android.bundle",),
+    "unity": ("assets/bin/Data",),
+    "xamarin": ("assemblies", "assets/xamarin"),
+    "cordova": ("assets/www", "assets/cordova.js", "assets/cordova-js-src"),
+    "capacitor": ("assets/capacitor.config.json", "assets/public"),
+}
+
+# Native libraries that only a specific runtime ships.
+_FRAMEWORK_NATIVE_LIBS = {
+    "flutter": ("libflutter.so", "libapp.so"),
+    "react-native": ("libreactnativejni.so", "libreactnativeblob.so",
+                     "libhermes.so", "libjsc.so"),
+    "unity": ("libunity.so", "libil2cpp.so"),
+    "xamarin": ("libmonodroid.so", "libmonodroid_xamarin.so"),
+}
+
+# Language the app's real logic is written in - i.e. what Java rules cannot see.
+_FRAMEWORK_LANGUAGE = {
+    "flutter": "Dart",
+    "react-native": "JavaScript",
+    "cordova": "HTML/JavaScript",
+    "capacitor": "HTML/JavaScript",
+    "unity": "C#",
+    "xamarin": "C#",
+}
+
+
+def detect_framework(ap: Path | None) -> dict:
+    """Fingerprint the runtime framework of a decoded APK.
+
+    Cross-platform apps ship their application logic as Dart/JS/C# bytecode,
+    so Java-level rules only ever see the Android platform layer.  Rather
+    than implying full coverage, the result names the detected runtime and
+    the exact markers it was derived from; `analyse_apk` persists it in
+    static.json/inventory.json and the report uses it for its coverage note.
+
+    `opaque` is true only for those runtimes: a plain Java app that merely
+    bundles a JNI library is `native`, which the native rule scan covers
+    separately.
+    """
+    result = {"name": "java", "language": "Java/Kotlin", "opaque": False,
+              "evidence": [], "native_libraries": 0}
+    if not ap or not Path(ap).exists():
+        result["name"] = "unknown"
+        result["language"] = ""
+        return result
+    root = Path(ap)
+    lib_files = sorted(str(p.relative_to(root)) for p in root.glob("lib/**/*.so") if p.is_file())
+    result["native_libraries"] = len(lib_files)
+    by_name = {Path(f).name: f for f in lib_files}
+    for name in _FRAMEWORK_ORDER:
+        found = [m for m in _FRAMEWORK_ASSET_MARKERS.get(name, ()) if (root / m).exists()]
+        found += [by_name[m] for m in _FRAMEWORK_NATIVE_LIBS.get(name, ()) if m in by_name]
+        if not found:
+            continue
+        result.update({"name": name, "language": _FRAMEWORK_LANGUAGE.get(name, ""),
+                       "opaque": True, "evidence": found})
+        return result
+    if lib_files:
+        result["name"] = "native"
+        result["evidence"] = lib_files[:5]
+    return result
+
+
+def _framework_finding(framework: dict | None) -> RM.Finding | None:
+    """Coverage note for a cross-platform runtime; nothing to report otherwise.
+
+    Emitted from analyse_apk (not manifest_findings, which only ever sees the
+    manifest) so the 3-argument signature stays intact for direct callers.
+    """
+    if not framework or not framework.get("opaque"):
+        return None
+    name = str(framework.get("name") or "unknown")
+    markers = ", ".join(framework.get("evidence") or []) or "no marker"
+    return _mk(
+        "MANIFEST-FRAMEWORK",
+        "confirmed",
+        (f"{name} detected via {markers}; application logic is "
+         f"{framework.get('language') or name}, so code-level rules covered "
+         f"only the Android platform layer"),
+        location="apktool/",
+    )
+
+
+# --------------------------------------------------------------------------
 # Code scanning (jadx sources)
 # --------------------------------------------------------------------------
 
@@ -689,6 +785,10 @@ def analyse_apk(apk: Path, skip_decompile: bool = False) -> dict:
     if md.get("sdk") and not md["sdk"].get("minSdkVersion") and badging.get("sdkVersion"):
         md["sdk"]["minSdkVersion"] = badging["sdkVersion"][0]
     netcfg = _netcfg_findings(ap / "res" if (ap / "res").exists() else ap)
+    framework = detect_framework(ap)
+    C.log(f"framework: {framework['name']}"
+           + (f" ({framework['language']}, via {', '.join(framework['evidence'])})"
+              if framework.get("evidence") else ""))
     jd = base / "jadx"
     findings: list[RM.Finding] = []
     if not skip_decompile:
@@ -700,6 +800,9 @@ def analyse_apk(apk: Path, skip_decompile: bool = False) -> dict:
     except ValueError:
         target_sdk = 0
     findings += manifest_findings(md, netcfg, src if src.exists() else None)
+    framework_finding = _framework_finding(framework)
+    if framework_finding:
+        findings.append(framework_finding)
     java_root = src if src.exists() else jd
     java_files = list(java_root.rglob("*.java")) if java_root.exists() else []
     if java_files:
@@ -719,12 +822,13 @@ def analyse_apk(apk: Path, skip_decompile: bool = False) -> dict:
         f.update(f.pop("extra", {}) or {})
     out = {
         "package": pkg, "apk": str(apk), "hash": inv.get("sha256"),
+        "framework": framework,
         "manifest": md, "netcfg": netcfg, "findings": flat,
         "counts": _tally(flat),
         "generated_at": C.now_iso(),
     }
     C.write_json(base / "static.json", out)
-    C.write_json(base / "inventory.json", {**inv, "package": pkg})
+    C.write_json(base / "inventory.json", {**inv, "package": pkg, "framework": framework})
     return out
 
 

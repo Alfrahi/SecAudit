@@ -89,7 +89,18 @@ otherwise gets wrong (entry points, non-obvious behaviour, conventions).
 4. Manifest/resource rules: `MANIFEST_RULES` in `rules_manifest.py` is pure
    data; the payload extraction and decision live in `static.py:
    manifest_findings()`. Adding a rule means editing both.
-5. Rules that should stay quiet on library code need a `SKIP_PACKAGES` hit
+5. `static.analyse_apk()` additionally emits `MANIFEST-FRAMEWORK` from
+   `static.detect_framework(ap)` — pure `info`, MASVS-RESILIENCE-1, naming a
+   Flutter/React Native/Cordova/Capacitor/Unity/Xamarin runtime plus the
+   markers it was seen in (`assets/flutter_assets`, `index.android.bundle`,
+   `lib/<abi>/libflutter.so`, ...). It is deliberately *not* raised from
+   `manifest_findings()`, whose 3-arg signature direct callers depend on, and
+   fires only for opaque runtimes: a plain app that merely bundles a JNI `.so`
+   is `native`, not opaque. The fingerprint is written to `static.json` *and*
+   `inventory.json` (report reads inventory first, then static.json) so it
+   survives `clean`. It is a coverage statement, not a control — do not add it
+   to `report.POSITIVE_IDS`.
+6. Rules that should stay quiet on library code need a `SKIP_PACKAGES` hit
    (`rules_code.SKIP_PACKAGES`) or `scan.skip_thirdparty_paths` in config.
    Both `.java` and `.kt` are scanned (a `*.java` glob also matches `.kt`).
 

@@ -1390,6 +1390,115 @@ class TestNewRulesNativeAndFallback(unittest.TestCase):
         self.assertTrue(any(f.rule_id == "IPC-RECEIVER-UNEXPORTED" for f in S.scan_code(self.src)))
 
 
+class TestFrameworkDetection(unittest.TestCase):
+    """Framework fingerprinting must be evidence-based and never scored."""
+
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.root = Path(self.td.name)
+        self.tree = self.root / "apktool"
+
+    def tearDown(self):
+        self.td.cleanup()
+
+    def _marker(self, rel):
+        path = self.tree / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("", encoding="utf-8")
+
+    def test_flutter_is_detected_from_assets_and_library(self):
+        self._marker("assets/flutter_assets")
+        self._marker("lib/arm64-v8a/libflutter.so")
+        self._marker("AndroidManifest.xml")
+        fw = S.detect_framework(self.tree)
+        self.assertEqual(fw["name"], "flutter")
+        self.assertEqual(fw["language"], "Dart")
+        self.assertTrue(fw["opaque"])
+        self.assertIn("assets/flutter_assets", fw["evidence"])
+        self.assertIn("lib/arm64-v8a/libflutter.so", fw["evidence"])
+        finding = S._framework_finding(fw)
+        self.assertEqual(finding.rule_id, "MANIFEST-FRAMEWORK")
+        self.assertEqual(finding.severity, "info")
+        self.assertEqual(finding.confidence, "confirmed")
+
+    def test_react_native_bundle_is_detected(self):
+        self._marker("assets/index.android.bundle")
+        fw = S.detect_framework(self.tree)
+        self.assertEqual(fw["name"], "react-native")
+        self.assertEqual(fw["language"], "JavaScript")
+        self.assertTrue(fw["opaque"])
+
+    def test_capacitor_config_is_detected(self):
+        self._marker("assets/capacitor.config.json")
+        fw = S.detect_framework(self.tree)
+        self.assertEqual(fw["name"], "capacitor")
+        self.assertTrue(fw["opaque"])
+
+    def test_native_library_alone_is_not_opaque(self):
+        # A JNI library is covered by the native rule surface, so the app is
+        # not reported as an opaque runtime.
+        self._marker("lib/arm64-v8a/libfoo.so")
+        fw = S.detect_framework(self.tree)
+        self.assertEqual(fw["name"], "native")
+        self.assertFalse(fw["opaque"])
+        self.assertEqual(fw["native_libraries"], 1)
+        self.assertIsNone(S._framework_finding(fw))
+
+    def test_plain_java_app_has_no_framework(self):
+        self._marker("AndroidManifest.xml")
+        self._marker("smali/com/example/MainActivity.smali")
+        fw = S.detect_framework(self.tree)
+        self.assertEqual(fw["name"], "java")
+        self.assertFalse(fw["opaque"])
+        self.assertIsNone(S._framework_finding(fw))
+
+    def test_missing_tree_is_unknown(self):
+        fw = S.detect_framework(self.root / "nope")
+        self.assertEqual(fw["name"], "unknown")
+        self.assertFalse(fw["opaque"])
+        self.assertIsNone(S._framework_finding(fw))
+
+    def test_framework_is_recorded_in_manifest_rules(self):
+        rule = RM.MANIFEST_RULES["MANIFEST-FRAMEWORK"]
+        self.assertEqual(rule["severity"], "info")
+        self.assertEqual(rule["masvs"], "MASVS-RESILIENCE-1")
+        self.assertTrue(rule.get("remediation"))
+        self.assertTrue(rule.get("verify"))
+        self.assertIn("framework", RM.rule_slot_keys())
+
+    def test_framework_block_and_limitation_track_opacity(self):
+        flutter = {"name": "flutter", "language": "Dart", "opaque": True,
+                   "evidence": ["assets/flutter_assets"]}
+        self.assertIn("**Framework:** flutter", R._framework_block(flutter))
+        self.assertIn("application logic in Dart", R._framework_block(flutter))
+        self.assertIn("Dart bytecode", R._framework_limit(flutter))
+        for plain in ({"name": "java", "opaque": False},
+                      {"name": "native", "opaque": False},
+                      {"name": "unknown"}, {}):
+            self.assertEqual(R._framework_block(plain), "")
+            self.assertEqual(R._framework_limit(plain), "")
+
+    def test_report_reads_framework_from_static_json_fallback(self):
+        # `clean` may remove static.json but keeps inventory.json; the report
+        # must fall back to whichever survives instead of losing the note.
+        work = self.root / "work"
+        pkg_dir = work / "com.example"
+        pkg_dir.mkdir(parents=True)
+        apk = self.root / "app.apk"
+        (pkg_dir / "apk.path").write_text(str(apk))
+        (pkg_dir / "inventory.json").write_text(json.dumps({"package": "com.example"}))
+        (pkg_dir / "static.json").write_text(json.dumps({
+            "framework": {"name": "flutter", "language": "Dart", "opaque": True,
+                          "evidence": ["assets/flutter_assets"]}}))
+        env = {"SECAUDIT_WORK_DIR": str(work),
+               "SECAUDIT_REPORTS_DIR": str(self.root / "reports")}
+        with mock.patch.dict(os.environ, env):
+            self.assertEqual(R.run([apk]), 0)
+        report = (self.root / "reports" / "com.example-report.md").read_text()
+        self.assertIn("**Framework:** flutter", report)
+        self.assertIn("Dart bytecode", report)
+
+
 class TestCleanAndZapTargets(unittest.TestCase):
     def setUp(self):
         self.old_config = C.CONFIG
