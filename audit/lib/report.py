@@ -47,7 +47,7 @@ TEMPLATE = """# Security Assessment Report — {pkg}
 **SHA-256:** `{sha}`
 **Assessed:** {ts}
 **Method:** OWASP MASVS v2 / MASTG static + dynamic (client-side only)
-{engagement}
+{framework}{engagement}
 ## 1. Summary
 
 | Severity | Count |
@@ -96,8 +96,12 @@ the app (for example `EncryptedSharedPreferences` in use)._
 - Native libraries (`.so`) and non-Java frameworks (Flutter/React Native)
   yield partial coverage.
 - Runtime testing was performed with test accounts owned by the operator.
-{suppressed}
+{framework_limit}{suppressed}
 """
+
+# Frameworks whose application logic is not Java.  They are a coverage
+# statement, never a defect, and `info` severity keeps them out of the score.
+_OPAQUE_NAMES = {"flutter", "react-native", "cordova", "capacitor", "unity", "xamarin"}
 
 # Marginal penalty and maximum contribution per severity.  The cap/diminishing
 # curve prevents a long list of repeated low-value issues (or the same issue
@@ -168,6 +172,47 @@ def _stale_after_days() -> int:
     except (TypeError, ValueError):
         return 30
     return days if days > 0 else 30
+
+
+def _framework_of(inv: dict, slug: str) -> dict:
+    """Detected runtime framework, from inventory.json then static.json.
+
+    `analyse_apk` writes the fingerprint into both files; inventory is read
+    first because it survives `clean` even when static.json does not, and the
+    apktool tree it was derived from is gone by then.
+    """
+    framework = inv.get("framework")
+    if isinstance(framework, dict) and framework.get("name"):
+        return framework
+    static = C.read_json(C.work_dir() / slug / "static.json") or {}
+    fallback = static.get("framework")
+    return fallback if isinstance(fallback, dict) else {}
+
+
+def _framework_block(framework: dict) -> str:
+    """Header line naming the detected runtime and the markers behind it."""
+    if not framework or not framework.get("name"):
+        return ""
+    name = str(framework.get("name"))
+    if name in ("java", "unknown", "native"):
+        # Native is already covered by the native .so rule surface.
+        return ""
+    line = f"\n**Framework:** {name}"
+    if framework.get("language"):
+        line += f" (application logic in {framework['language']})"
+    markers = ", ".join(framework.get("evidence") or [])
+    if markers:
+        line += f" — detected via {markers}"
+    return line + "\n"
+
+
+def _framework_limit(framework: dict) -> str:
+    """Limitations bullet for runtimes Java-level rules cannot see into."""
+    if not framework or framework.get("name") not in _OPAQUE_NAMES:
+        return ""
+    return (f"\n- Application logic is "
+            f"{framework.get('language') or framework['name']} bytecode; "
+            f"code-level rules covered the Android platform layer only.")
 
 
 def _is_positive(f: dict) -> bool:
@@ -540,12 +585,15 @@ def render_app(apk: Path) -> Path:
     # apktool/jadx trees are gone after `clean`, but every stage's result JSON
     # survives it, so coverage stays truthful through the whole lifecycle.
     status = COV.stage_status(C.work_dir() / slug, stale_after_days=_stale_after_days())
+    framework = _framework_of(inv, slug)
     text = TEMPLATE.format(
         pkg=inv.get("package") or slug, version=ver, apk=str(apk),
         sha=inv.get("sha256", "n/a"), ts=C.now_iso(), sev_table=sev_table,
         engagement=_engagement_block(), masvs_table=_masvs_table(findings),
         score=score, rating=rating, positives=pos_block,
         coverage=COV.coverage_table(status),
+        framework=_framework_block(framework),
+        framework_limit=_framework_limit(framework),
         findings="\n".join(_block(f, i) for i, f in enumerate(active, 1)) or "None.",
         suppressed=sup_section,
     )

@@ -290,6 +290,18 @@ MANIFEST_RULES = {
         verify="Decoded AndroidManifest.xml: <application android:requestLegacyExternalStorage=\"true\">.",
         slots=("legacy_storage",),
     ),
+    "MANIFEST-FRAMEWORK": dict(
+        id="MANIFEST-FRAMEWORK",
+        title="Cross-platform runtime framework detected",
+        severity="info",
+        masvs="MASVS-RESILIENCE-1",
+        cwe="CWE-1107",
+        description="The app's UI logic runs inside a cross-platform runtime (Flutter, React Native, Cordova/Ionic, Capacitor, Unity, Xamarin) whose bytecode is not Java.",
+        impact="Informational coverage note: code-level rules scanned the Android platform layer only; the Dart/JS/C# application logic was not analysed.",
+        remediation="No action - this is a coverage statement. Complement the assessment with a review of the framework's own source and its Dart/JS/C# dependencies.",
+        verify="Decoded apktool tree contains the framework's markers (for example assets/flutter_assets, assets/index.android.bundle, lib/<abi>/libflutter.so).",
+        slots=("framework",),
+    ),
 }
 
 

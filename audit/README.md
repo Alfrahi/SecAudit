@@ -85,6 +85,24 @@ fallback so code coverage is never silently zero.  Rules whose regexes cross
 statement boundaries use a `min_target_sdk` gate decided by the decoded
 manifest's `targetSdkVersion`, not by guesswork.
 
+## Framework fingerprinting
+
+`static.detect_framework()` fingerprints the decoded tree for the runtimes
+whose application logic is **not Java** - Flutter, React Native, Unity,
+Xamarin, Cordova/Ionic and Capacitor - from markers such as
+`assets/flutter_assets/`, `assets/index.android.bundle`,
+`assets/capacitor.config.json` and `lib/<abi>/libflutter.so` (checked in
+specificity order, so an incidental JNI library never masquerades as a
+framework).  When a runtime is found, the report header names it together with
+the markers it was derived from, §6 Limitations states that code-level rules
+covered the Android platform layer only, and an informational
+`MANIFEST-FRAMEWORK` finding (MASVS-RESILIENCE-1, severity `info`) records the
+same statement in JSON - which keeps it out of the risk score.  A plain Java app
+that merely bundles a JNI library is reported as `native`, which the native
+`.so` rule surface already covers.  The fingerprint is persisted in
+`static.json` and `inventory.json`, so it survives `clean` and
+`--no-decompile` re-runs, and `report` falls back to whichever file survives.
+
 ## Dynamic analysis notes (important)
 
 * **Java bridge.** Frida 17 no longer injects the `Java` bridge into scripts.
