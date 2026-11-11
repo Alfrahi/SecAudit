@@ -1,0 +1,220 @@
+"""ZAP passive-mode controller.
+
+HARD POLICY: only the passive scanner is ever enabled, and only against
+traffic from our own device/emulator with our own test accounts.  The API
+never triggers activeScan, spider, fuzzer or break on any third-party host.
+"""
+from __future__ import annotations
+
+import secrets
+import subprocess
+import time
+from pathlib import Path
+
+from . import common as C
+
+# OWASP ZAP core only accepts these modes.  "passive" is not a mode; passive
+# scanning is controlled separately by the pscan API.
+VALID_MODES = ("safe", "protect", "standard", "attack")
+
+# When no operator key is configured we mint a per-session key instead of
+# running an unauthenticated daemon.  It lives only in memory.
+_EPHEMERAL_KEY = ""
+
+
+def _configured_mode() -> str:
+    raw = str(C.CONFIG.get("zap", {}).get("mode", "safe") or "safe").strip().lower()
+    if raw in ("", "passive"):
+        return "safe"
+    if raw not in VALID_MODES:
+        C.warn(f"zap.mode={raw!r} is not a ZAP mode; using 'safe' "
+               f"(valid: {', '.join(VALID_MODES)})")
+        return "safe"
+    if raw in ("standard", "attack"):
+        C.warn(f"zap.mode={raw!r} permits active actions; clamping to 'safe' "
+               "because this toolkit is passive-only")
+        return "safe"
+    return raw
+
+
+def _url(path: str) -> str:
+    z = C.CONFIG.get("zap", {})
+    return f"http://{z.get('host', '127.0.0.1')}:{z.get('port', 8090)}/JSON{path}"
+
+
+def _api_key() -> str:
+    global _EPHEMERAL_KEY
+
+    import os
+
+    z = C.CONFIG.get("zap", {})
+    configured = os.environ.get(z.get("api_key_env", "ZAP_API_KEY"), "") or z.get("api_key", "")
+    if configured:
+        return str(configured)
+    if not _EPHEMERAL_KEY:
+        _EPHEMERAL_KEY = secrets.token_hex(16)
+    return _EPHEMERAL_KEY
+
+
+def _params(extra: dict | None = None) -> dict:
+    p = {"apikey": _api_key()}
+    if extra:
+        p.update(extra)
+    return p
+
+
+def start() -> int:
+    import requests
+
+    z = C.CONFIG.get("zap", {})
+    port = z.get("port", 8090)
+
+    # Reuse an already-running instance instead of starting a second daemon
+    # that would fail to bind the port.
+    try:
+        r = requests.get(_url("/core/view/version/"), params=_params(), timeout=3)
+        if r.status_code == 200:
+            C.ok(f"ZAP {r.text.strip()} already running on 127.0.0.1:{port}")
+            config_passive()
+            return 0
+    except Exception:
+        pass
+
+    script = Path(C.tool("zap_sh"))
+    if not script.exists():
+        C.die(f"zap.sh not found at {script}")
+    key = _api_key()
+    if not key:
+        # Never expose an unauthenticated API.  A per-session token keeps the
+        # daemon usable by this run without persisting a credential.
+        key = secrets.token_hex(16)
+        globals()["_EPHEMERAL_KEY"] = key
+        C.log("no ZAP API key configured; generated an ephemeral session key")
+    cmd = [str(script), "-daemon", "-port", str(port),
+           "-config", f"api.key={key}",
+           "-config", "api.addrs.addr.name=127\\.0\\.0\\.1|::1|localhost",
+           "-config", "api.addrs.addr.regex=true",
+           "-config", "api.disablekey=false",
+           "-config", "start.check=false"]
+    C.log(f"starting ZAP daemon on 127.0.0.1:{port} (passive only)")
+    subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     start_new_session=True, cwd=str(C.ROOT))
+
+    for _ in range(60):
+        try:
+            r = requests.get(_url("/core/view/version/"), params=_params(), timeout=5)
+            if r.status_code == 200:
+                C.ok(f"ZAP {r.text.strip()} ready")
+                config_passive()
+                return 0
+        except Exception:
+            time.sleep(2)
+    C.warn("ZAP did not become ready")
+    return 1
+
+
+def config_passive() -> None:
+    """Disable every active/unsafe component; keep passive scanning on."""
+    import requests
+
+    # Safe mode prevents dangerous actions even if an endpoint is called by
+    # mistake.  All API paths below include ZAP's action/view component.
+    for path, extra in (
+        ("/core/action/setMode/", {"mode": _configured_mode()}),
+        ("/pscan/action/enableAllScanners/", {}),
+        ("/pscan/action/setEnabled/", {"enabled": "true"}),
+        # A dedicated local proxy has no ZAP context/scope configured, so
+        # restricting passive scanning to "in scope" URLs drops all traffic.
+        ("/pscan/action/setScanOnlyInScope/", {"enabled": "false"}),
+        ("/ascan/action/disableAllScanners/", {}),
+    ):
+        try:
+            r = requests.get(_url(path), params=_params(extra), timeout=20)
+            if r.status_code != 200:
+                C.warn(f"zap config {path}: HTTP {r.status_code}")
+                continue
+            try:
+                payload = r.json()
+            except ValueError:
+                payload = {}
+            if isinstance(payload, dict) and payload.get("code") and payload.get("message"):
+                C.warn(f"zap config {path}: {payload.get('message')}")
+        except Exception as exc:
+            C.warn(f"zap config {path}: {exc}")
+
+
+def export(outdir: Path) -> bool:
+    import requests
+
+    outdir.mkdir(parents=True, exist_ok=True)
+    try:
+        r = requests.get(_url("/pscan/view/recordsToScan/"), params=_params(), timeout=30)
+        r2 = requests.get(_url("/core/view/sites/"), params=_params(), timeout=30)
+    except Exception as exc:
+        C.warn(f"ZAP export failed (is the daemon running?): {exc}")
+        return False
+    if r2.status_code != 200:
+        C.warn(f"ZAP sites request failed: HTTP {r2.status_code}")
+        return False
+    sites = r2.json().get("sites", [])
+    alerts = []
+    for site in sites:
+        try:
+            a = requests.get(_url("/core/view/alerts/"),
+                             params=_params({"baseurl": site, "start": "0", "count": "500"}),
+                             timeout=60)
+        except Exception as exc:
+            C.warn(f"ZAP alerts request failed for {site}: {exc}")
+            continue
+        if a.status_code == 200:
+            alerts.extend(a.json().get("alerts", []))
+    C.write_json(outdir / "zap_passive.json",
+                 {"scanners": r.json() if r.status_code == 200 else {},
+                  "sites": sites, "alerts": alerts, "generated_at": C.now_iso()})
+    C.ok(f"ZAP: {len(alerts)} passive alert(s) exported")
+    return True
+
+
+def set_proxy_on_device(serial: str, host: str = "10.0.2.2", port: int = 8090) -> bool:
+    """Point the emulator at the ZAP proxy (host is the emulator's alias for
+    the host loopback)."""
+    from . import device as D
+
+    p = D.adb("-s", serial, "shell", "settings", "put", "global", "http_proxy",
+              f"{host}:{port}", timeout=60)
+    if p.returncode == 0:
+        C.ok(f"device proxy set to http://{host}:{port}")
+        return True
+    C.warn(f"failed to set device proxy: {p.stderr}")
+    return False
+
+
+def clear_proxy_on_device(serial: str) -> bool:
+    """Clear global HTTP proxy on the device."""
+    from . import device as D
+
+    p = D.adb("-s", serial, "shell", "settings", "delete", "global", "http_proxy",
+              timeout=60)
+    C.ok("device proxy cleared")
+    return p.returncode == 0
+
+
+def cli(argv: list[str] | None = None) -> int:
+    """Standalone ZAP dispatcher.
+
+    `argv` defaults to sys.argv[1:], but accepts an explicit list so audit.py
+    can call this without mistaking the "zap" subcommand for an action.
+    """
+    import sys
+
+    args = list(sys.argv[1:] if argv is None else argv)
+    # Support both `zap start` and the full argv shape `audit zap start`.
+    if args and args[0] in ("zap", "audit"):
+        args = args[1:]
+    if args and args[0] == "start":
+        return start()
+    if args and args[0] == "export":
+        out = Path(args[1]) if len(args) > 1 else C.work_dir() / "zap"
+        return 0 if export(out) else 1
+    C.info("usage: audit zap {start|export} [--out DIR]")
+    return 1

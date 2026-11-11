@@ -1,0 +1,433 @@
+"""Shared helpers: paths, config, shell execution, logging, redaction."""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+LIB = Path(__file__).resolve().parent
+AUDIT = Path(__file__).resolve().parents[1]
+CONFIG = {}
+
+SEV_ORDER = {"critical": 5, "high": 4, "medium": 3, "low": 2, "info": 1}
+SEV_LABEL = {
+    "critical": "Critical",
+    "high": "High",
+    "medium": "Medium",
+    "low": "Low",
+    "info": "Informational",
+}
+
+# Values that must never appear verbatim in reports.
+_redact_patterns = [
+    (re.compile(r'(?i)\b((?:password|passwd|pwd|secret|api[_-]?key|token)\b\s*[:=]\s*["\']?)([^\s"\']{4,})(["\']?)'), r"\1[REDACTED]\3"),
+]
+
+
+def die(msg: str, code: int = 2):
+    err(f"FATAL: {msg}")
+    sys.exit(code)
+
+
+def _deep_merge(base: dict, override: dict) -> dict:
+    """Merge nested config dictionaries without dropping defaults."""
+    for key, value in override.items():
+        if isinstance(value, dict) and isinstance(base.get(key), dict):
+            _deep_merge(base[key], value)
+        else:
+            base[key] = value
+    return base
+
+
+def load_env(path: Path | str | None = None) -> None:
+    """Load KEY=VALUE pairs from .env into os.environ.
+
+    API credentials live only in .env (git-ignored) or the process environment;
+    config.json carries names, never values.  Existing environment variables
+    win, and empty placeholder values are ignored.
+    """
+    env_path = Path(path) if path else ROOT / ".env"
+    if not env_path.exists():
+        return
+    try:
+        lines = env_path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError as exc:
+        warn(f"cannot read {env_path}: {exc}")
+        return
+    for line in lines:
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        key = key.strip()
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+            value = value[1:-1]
+        if key and value and key not in os.environ:
+            os.environ[key] = value
+
+
+def load_config() -> dict:
+    global CONFIG
+    load_env()
+    path = AUDIT / "config.json"
+    defaults = {
+        "paths": {"apks": "apks", "work": "work", "reports": "reports"},
+        "tools": {},
+        "device": {"preference": "emulator", "emulator_default": "Root",
+                   "install_flags": "-r -t"},
+        "mobsf": {"enabled": False, "api_key_env": "MOBSF_API_KEY"},
+        "zap": {"port": 8090, "mode": "safe"},
+        "frida": {"checksums": {}},
+        "scan": {"skip_thirdparty_paths": []},
+    }
+    cfg = json.loads(json.dumps(defaults))
+    if path.exists():
+        try:
+            _deep_merge(cfg, json.loads(path.read_text(encoding="utf-8")))
+        except (OSError, ValueError) as exc:
+            warn(f"cannot read {path}: {exc}; using defaults")
+    CONFIG = cfg
+    return cfg
+
+
+def P(rel: str) -> Path:
+    """Resolve a path relative to project root."""
+    p = Path(rel)
+    return p if p.is_absolute() else ROOT / p
+
+
+def apks_dir() -> Path:
+    return P(CONFIG.get("paths", {}).get("apks", "apks"))
+
+
+def _is_writable(path: Path) -> bool:
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+        test_file = path / ".write_test"
+        test_file.touch()
+        test_file.unlink()
+        return True
+    except (OSError, PermissionError):
+        return False
+
+
+def work_dir() -> Path:
+    env_path = os.environ.get("SECAUDIT_WORK_DIR")
+    if env_path:
+        d = Path(env_path)
+    else:
+        d = P(CONFIG.get("paths", {}).get("work", "work"))
+
+    if _is_writable(d):
+        return d
+
+    fallback = Path("/tmp/secaudit/work")
+    fallback.mkdir(parents=True, exist_ok=True)
+    if d.exists() and not (fallback / ".seeded").exists():
+        try:
+            for item in d.iterdir():
+                dest = fallback / item.name
+                if not dest.exists():
+                    if item.is_dir():
+                        shutil.copytree(str(item), str(dest))
+                    else:
+                        shutil.copy2(str(item), str(dest))
+            (fallback / ".seeded").touch()
+        except Exception:
+            pass
+    return fallback
+
+
+def reports_dir() -> Path:
+    env_path = os.environ.get("SECAUDIT_REPORTS_DIR")
+    if env_path:
+        d = Path(env_path)
+    else:
+        d = P(CONFIG.get("paths", {}).get("reports", "reports"))
+
+    if _is_writable(d):
+        return d
+
+    fallback = Path("/tmp/secaudit/reports")
+    fallback.mkdir(parents=True, exist_ok=True)
+    if d.exists() and not (fallback / ".seeded").exists():
+        try:
+            for item in d.iterdir():
+                dest = fallback / item.name
+                if not dest.exists():
+                    if item.is_dir():
+                        shutil.copytree(str(item), str(dest))
+                    else:
+                        shutil.copy2(str(item), str(dest))
+            (fallback / ".seeded").touch()
+        except Exception:
+            pass
+    return fallback
+
+
+def get_android_sdk() -> Path | None:
+    """Find Android SDK root directory."""
+    candidates = []
+    cfg_sdk = CONFIG.get("tools", {}).get("android_sdk")
+    if cfg_sdk:
+        candidates.append(Path(cfg_sdk))
+    for env_var in ("ANDROID_HOME", "ANDROID_SDK_ROOT"):
+        val = os.environ.get(env_var)
+        if val:
+            candidates.append(Path(val))
+    candidates.extend([
+        Path.home() / "Android" / "Sdk",
+        Path.home() / "Apps" / "Android" / "sdk",
+        Path("/opt/android-sdk"),
+        Path("/usr/lib/android-sdk"),
+    ])
+    for cand in candidates:
+        if cand.exists() and (cand / "build-tools").exists():
+            return cand
+    for cand in candidates:
+        if cand.exists():
+            return cand
+    return None
+
+
+def find_sdk_tool(tool_name: str) -> str | None:
+    """Find an Android SDK build-tools binary (e.g. apksigner, aapt, aapt2, zipalign, emulator)."""
+    cfg_val = CONFIG.get("tools", {}).get(tool_name)
+    if cfg_val and Path(cfg_val).exists():
+        return str(Path(cfg_val).resolve())
+
+    sys_path = which(tool_name)
+    if sys_path:
+        return sys_path
+
+    sdk = get_android_sdk()
+    if sdk:
+        bt = sdk / "build-tools"
+        if bt.exists():
+            matches = sorted(bt.glob(f"*/{tool_name}"), reverse=True)
+            if matches:
+                return str(matches[0])
+        for sub in ("platform-tools", "cmdline-tools/latest/bin", "emulator"):
+            cand = sdk / sub / tool_name
+            if cand.exists():
+                return str(cand)
+
+    return None
+
+
+def workdir_for(apk) -> Path:
+    """Canonical per-APK work directory.
+
+    Stage output lives in work/<package>  while `inventory` also leaves
+    work/<stem>/inventory.json with an `apk.path` marker.  We resolve by APK
+    path first, then by package slug, then by stem, so every stage lands in
+    the same directory regardless of how the package was discovered.
+    """
+    apk_p = str(Path(apk).resolve())
+    wd = work_dir()
+    if not wd.exists():
+        return wd / slugify(Path(apk).stem)
+
+    # 1. explicit apk.path markers
+    for d in sorted(wd.iterdir()):
+        marker = d / "apk.path"
+        if marker.exists():
+            if marker.read_text(errors="replace").strip() == apk_p:
+                return d
+
+    # 2. inventory in a stem dir telling us the package
+    stem = slugify(Path(apk).stem)
+    for cand in (wd / stem,):
+        inv = read_json(cand / "inventory.json")
+        if inv and inv.get("package"):
+            pkg_dir = wd / slugify(inv["package"])
+            if (pkg_dir / "static.json").exists() or (pkg_dir / "findings.all.json").exists():
+                return pkg_dir
+            if pkg_dir.exists():
+                return pkg_dir
+
+    # 3. a dir whose inventory package slug matches the stem
+    for d in sorted(wd.iterdir()):
+        inv = read_json(d / "inventory.json")
+        if inv and inv.get("package") and d.name == slugify(inv["package"]):
+            return d
+
+    # 4. stem dir if it holds anything
+    if (wd / stem).exists():
+        return wd / stem
+    return wd / stem
+
+
+def tool(name: str) -> str:
+    """Resolve a configured tool path.
+
+    Bare command names are looked up on PATH (so a committed config never has
+    to contain machine-specific absolute paths), while project-relative paths
+    are anchored at the repository root.
+    """
+    val = str(CONFIG.get("tools", {}).get(name, "") or name).strip()
+    if not val:
+        val = name
+    if os.path.isabs(val):
+        return val
+    if "/" in val or os.sep in val:
+        return str(ROOT / val)
+    return which(val) or val
+
+
+def java_bin() -> str:
+    """Locate a Java executable without hardcoding a distro-specific path."""
+    configured = str(CONFIG.get("tools", {}).get("java_jdk21", "") or "").strip()
+    candidates: list[str] = []
+    if configured:
+        candidates.append(tool("java_jdk21"))
+
+    java_home = os.environ.get("JAVA_HOME", "").strip()
+    if java_home:
+        candidates.append(str(Path(java_home) / "bin" / "java"))
+
+    # Prefer a supported JDK when several are installed; Java 21 is what the
+    # bundled apktool/dependency-check releases are tested against.
+    for base in (Path("/usr/lib/jvm"), Path("/usr/lib64/jvm")):
+        if not base.exists():
+            continue
+        for jdk in sorted(base.glob("java-21-*"), reverse=True):
+            candidates.append(str(jdk / "bin" / "java"))
+        for jdk in sorted(base.glob("java-*"), reverse=True):
+            candidates.append(str(jdk / "bin" / "java"))
+
+    found = which("java")
+    if found:
+        candidates.append(found)
+    for candidate in candidates:
+        if candidate and Path(candidate).is_file():
+            return str(Path(candidate))
+    return "java"
+
+
+def java_env() -> dict:
+    """Environment overlay with JAVA_HOME derived from the resolved Java."""
+    java = Path(java_bin())
+    if java.is_file() and java.parent.name == "bin":
+        return {"JAVA_HOME": str(java.parent.parent)}
+    return {}
+
+
+def venv_bin(name: str) -> str:
+    return str(ROOT / ".venv" / "bin" / name)
+
+
+def log(msg: str = ""):
+    print(f"[+] {msg}", flush=True)
+
+
+def ok(msg: str = ""):
+    print(f"[ok] {msg}", flush=True)
+
+
+def warn(msg: str = ""):
+    print(f"[!] {msg}", flush=True)
+
+
+def err(msg: str = ""):
+    print(f"[x] {msg}", file=sys.stderr, flush=True)
+
+
+def info(msg: str = ""):
+    print(f"[i] {msg}", flush=True)
+
+
+def run(cmd, cwd=None, timeout=None, check=False, env=None, capture=True) -> subprocess.CompletedProcess:
+    """Run a command. Returns CompletedProcess; raises on timeout when check=True."""
+    shell = isinstance(cmd, str)
+    e = dict(os.environ)
+    if env:
+        e.update(env)
+    try:
+        p = subprocess.run(
+            cmd,
+            shell=shell,
+            cwd=cwd,
+            timeout=timeout,
+            env=e,
+            stdout=subprocess.PIPE if capture else None,
+            stderr=subprocess.PIPE if capture else None,
+            text=True,
+            errors="replace",
+        )
+    except subprocess.TimeoutExpired as exc:
+        if check:
+            raise
+        warn(f"timeout ({timeout}s): {cmd if shell else ' '.join(map(str, cmd))}")
+        return subprocess.CompletedProcess(cmd, 124, "", f"timeout after {timeout}s")
+    if check and p.returncode != 0:
+        die(f"command failed ({p.returncode}): {cmd if shell else ' '.join(map(str, cmd))}\n{p.stderr[-2000:]}")
+    return p
+
+
+def read_json(path: Path, default=None):
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8", errors="replace"))
+    except Exception:
+        return default
+
+
+def write_json(path: Path, data) -> Path:
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2, default=str), encoding="utf-8")
+    return path
+
+
+def sha256_file(path: Path) -> str:
+    import hashlib
+
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def slugify(value: str) -> str:
+    return re.sub(r"[^A-Za-z0-9._-]+", "_", value).strip("_")
+
+
+def max_sev(findings: list[str]) -> str:
+    best = "info"
+    for f in findings:
+        s = str(f).lower()
+        if SEV_ORDER.get(s, 0) > SEV_ORDER.get(best, 0):
+            best = s
+    return best
+
+
+def redact(text: str) -> str:
+    """Mask obviously sensitive literals so they never land in a report."""
+    if not text:
+        return text
+    out = text
+    for pat, repl in _redact_patterns:
+        out = pat.sub(repl, out)
+    # Generic long tokens near bearer auth
+    out = re.sub(
+        r'(?i)\b(bearer\s+)[A-Za-z0-9_.\-]{10,}',
+        r'\1[REDACTED]',
+        out,
+    )
+    return out
+
+
+def now_iso() -> str:
+    return time.strftime("%Y-%m-%dT%H:%M:%S%z")
+
+
+def which(bin_name: str) -> str | None:
+    return shutil.which(bin_name)

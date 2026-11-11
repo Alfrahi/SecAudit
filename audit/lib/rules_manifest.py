@@ -1,0 +1,241 @@
+"""Manifest / configuration detection rules (MASVS aligned).
+
+Each rule is a small dataclass consumed by static.py.  Rules read values that
+have already been extracted from AndroidManifest.xml and resource XML files, so
+this module stays pure and unit-testable.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+MASVS = {
+    "debug": "MASVS-RESILIENCE-1",
+    "backup": "MASVS-STORAGE-1",
+    "cleartext": "MASVS-NETWORK-1",
+    "exported": "MASVS-PLATFORM-2",
+    "deeplink": "MASVS-PLATFORM-3",
+    "customperm": "MASVS-PLATFORM-4",
+    "uriperm": "MASVS-PLATFORM-4",
+    "webview": "MASVS-PLATFORM-1",
+    "crypto": "MASVS-CRYPTO-1",
+    "secret": "MASVS-STORAGE-2",
+    "logs": "MASVS-PRIVACY-1",
+    "sdk": "MASVS-RESILIENCE-2",
+    "ssl": "MASVS-NETWORK-2",
+    "ipc": "MASVS-PLATFORM-5",
+}
+
+
+@dataclass
+class Rule:
+    id: str
+    title: str
+    severity: str
+    masvs: str
+    cwe: str = ""
+    description: str = ""
+    impact: str = ""
+    remediation: str = ""
+    verify: str = ""
+    evidence_template: str = "{evidence}"
+
+
+@dataclass
+class Finding:
+    rule_id: str
+    title: str
+    severity: str
+    masvs: str
+    confidence: str
+    evidence: str
+    location: str = ""
+    snippet: str = ""
+    cwe: str = ""
+    description: str = ""
+    impact: str = ""
+    remediation: str = ""
+    verify: str = ""
+    source: str = "static"
+    extra: dict = field(default_factory=dict)
+
+    def as_dict(self):
+        return {
+            "rule_id": self.rule_id,
+            "title": self.title,
+            "severity": self.severity,
+            "masvs": self.masvs,
+            "confidence": self.confidence,
+            "evidence": self.evidence,
+            "location": self.location,
+            "snippet": self.snippet,
+            "cwe": self.cwe,
+            "description": self.description,
+            "impact": self.impact,
+            "remediation": self.remediation,
+            "verify": self.verify,
+            "source": self.source,
+            "extra": self.extra,
+        }
+
+
+# --------------------------------------------------------------------------
+# Manifest checks.  Each entry:
+#   id, title, severity, masvs, cwe, description, impact, remediation, verify
+# and a `matches(predicate_payload) -> list[Finding]` style decision is taken
+# by static.py, which extracts the payload from the manifest.
+# --------------------------------------------------------------------------
+
+MANIFEST_RULES = {
+    "MANIFEST-DEBUGGABLE": dict(
+        id="MANIFEST-DEBUGGABLE",
+        title="Application declares android:debuggable=true",
+        severity="high",
+        masvs="MASVS-RESILIENCE-1",
+        cwe="CWE-489",
+        description="A debuggable APK can be attached to by any app holding DEBUG_APPLICATION and exposes run-as, JDWP and relaxed hardening.",
+        impact="Trivial instrumentation with debuggers/Frida, relaxed self-integrity, and easier tampering.",
+        remediation="Ensure release builds set android:debuggable=false (default) and ship minified/obfuscated release variants.",
+        verify="`apktool d` decoded AndroidManifest.xml -> android:debuggable=\"true\".",
+        slots=("debuggable",),
+    ),
+    "MANIFEST-ALLOWBACKUP": dict(
+        id="MANIFEST-ALLOWBACKUP",
+        title="android:allowBackup=true (data extractable via backup transport)",
+        severity="medium",
+        masvs="MASVS-STORAGE-1",
+        cwe="CWE-530",
+        description="Backup-enabled apps can have their private data exported by a malicious backup transport on the device.",
+        impact="Extraction of tokens/sessions from app storage without root.",
+        remediation="Set android:allowBackup=false, or restrict it with androidx.androidx backup rules; exclude sensitive files explicitly.",
+        verify="Decoded AndroidManifest.xml carries android:allowBackup=\"true\".",
+        slots=("allowBackup",),
+    ),
+    "MANIFEST-CLEARTEXT": dict(
+        id="MANIFEST-CLEARTEXT",
+        title="android:usesCleartextTraffic=true",
+        severity="high",
+        masvs="MASVS-NETWORK-1",
+        cwe="CWE-319",
+        description="The app accepts plaintext HTTP for all destinations, exposing traffic to on-path interception.",
+        impact="Session cookies, tokens and PII readable on hostile networks; credential capture.",
+        remediation="Set usesCleartextTraffic=false and use a network_security_config with per-domain exceptions.",
+        verify="Decoded AndroidManifest.xml carries android:usesCleartextTraffic=\"true\".",
+        slots=("usesCleartext",),
+    ),
+    "MANIFEST-EXPORTED-NO-PERM": dict(
+        id="MANIFEST-EXPORTED-NO-PERM",
+        title="Exported component without permission guard",
+        severity="high",
+        masvs="MASVS-PLATFORM-2",
+        cwe="CWE-926",
+        description="Activities, services, receivers or providers marked exported are reachable by any third-party app.",
+        impact="Unauthorized component launch, intent spoofing, data leakage or privilege escalation on-device.",
+        remediation="Set android:exported=false where possible; otherwise guard with android:permission and validate all inputs.",
+        verify="Decoded AndroidManifest.xml: exported=\"true\" and no android:permission on the component.",
+        slots=("unguarded_exported",),
+    ),
+    "MANIFEST-EXPORTED-COMPONENTS": dict(
+        id="MANIFEST-EXPORTED-COMPONENTS",
+        title="Exported component inventory",
+        severity="info",
+        masvs="MASVS-PLATFORM-2",
+        cwe="CWE-926",
+        description="Full inventory of exported components and whether they are permission-guarded.",
+        impact="Inventory finding for triage of the dynamic component-probing stage.",
+        remediation="Review each entry and confirm it is intentional.",
+        verify="Decoded AndroidManifest.xml export analysis.",
+        slots=("exported_list",),
+    ),
+    "MANIFEST-DEEPLINK": dict(
+        id="MANIFEST-DEEPLINK",
+        title="Deep link / App Link handler on exported component",
+        severity="medium",
+        masvs="MASVS-PLATFORM-3",
+        cwe="CWE-939",
+        description="URL schemes handled by exported components are attacker-reachable from a browser or another app.",
+        impact="Parameter tampering, open redirect, forced WebView loads, prompt-injection into loaded content.",
+        remediation="Validate origin of the caller (Android App Links with autoVerify), whitelist hosts and sanitize every parameter.",
+        verify="Decoded AndroidManifest.xml <intent-filter> with <data android:scheme>.",
+        slots=("deeplinks",),
+    ),
+    "MANIFEST-TASKAFFINITY": dict(
+        id="MANIFEST-TASKAFFINITY",
+        title="Task hijacking exposure (taskAffinity/launchMode/reparenting)",
+        severity="medium",
+        masvs="MASVS-PLATFORM-3",
+        cwe="CWE-1021",
+        description="Missing taskAffinity or permissive launchMode makes the activity a target for StrandHogg-style task overlay.",
+        impact="Fake login overlays stealing credentials by hijacking the task stack.",
+        remediation="Set android:taskAffinity=\"\" on sensitive activities, use launchMode=singleInstance, and set FLAG_SECURE on screens showing credentials.",
+        verify="Decoded AndroidManifest.xml launchMode/taskAffinity analysis.",
+        slots=("taskhijack",),
+    ),
+    "MANIFEST-CUSTOM-PERM": dict(
+        id="MANIFEST-CUSTOM-PERM",
+        title="Custom permission with weak protection level",
+        severity="medium",
+        masvs="MASVS-PLATFORM-4",
+        cwe="CWE-732",
+        description="A custom permission declared with normal protectionLevel (or below) is granted automatically to any requesting app.",
+        impact="Signature- or app-private controls degrade into public controls.",
+        remediation="Use protectionLevel=\"signature\" (or signatureOrSystem) for anything protecting sensitive components or data.",
+        verify="Decoded AndroidManifest.xml <permission> declarations.",
+        slots=("weak_perms",),
+    ),
+    "MANIFEST-NETSEC-CFG": dict(
+        id="MANIFEST-NETSEC-CFG",
+        title="network_security_config weaknesses",
+        severity="medium",
+        masvs="MASVS-NETWORK-1",
+        cwe="CWE-16",
+        description="Cleartext domains, user-trust anchors, or missing certificate pinning in the app's network security config.",
+        impact="Some or all traffic remains interceptable despite a modern TLS configuration.",
+        remediation="cleartextTrafficPermitted=false globally, pin-set for critical hosts, and no user-trust anchors.",
+        verify="decoded res/xml/network_security_config*.xml",
+        slots=("netcfg",),
+    ),
+    "MANIFEST-NO-PINNING": dict(
+        id="MANIFEST-NO-PINNING",
+        title="No certificate pinning declared",
+        severity="info",
+        masvs="MASVS-NETWORK-2",
+        cwe="CWE-295",
+        description="No pin-set / CertificatePinner evidence found in config or code.",
+        impact="TLS interception with any CA cert would succeed where the client trusts it.",
+        remediation="Pin public keys for high-value hosts (with a backup pin) using the standard OkHttp CertificatePinner or network_security_config pin-set.",
+        verify="Absence of pin-set in res/xml/*.xml and CertificatePinner in decompiled code.",
+        slots=("no_pinning",),
+    ),
+    "MANIFEST-FLAG-SECURE": dict(
+        id="MANIFEST-FLAG-SECURE",
+        title="No FLAG_SECURE protection on activity",
+        severity="info",
+        masvs="MASVS-PRIVACY-1",
+        cwe="CWE-200",
+        description="No window FLAG_SECURE usage found in code.",
+        impact="Screenshots and screen-recording of sensitive screens are possible.",
+        remediation="Call getWindow().setFlags(FLAG_SECURE, FLAG_SECURE) on screens rendering credentials or financial data.",
+        verify="Absence of FLAG_SECURE in decompiled sources.",
+        slots=("no_flag_secure",),
+    ),
+    "MANIFEST-SDK": dict(
+        id="MANIFEST-SDK",
+        title="Weak SDK levels or missing latest-platform protections",
+        severity="low",
+        masvs="MASVS-RESILIENCE-2",
+        cwe="CWE-1104",
+        description="minSdk/targetSdk levels that leave the app on outdated platform hardening.",
+        impact="Legacy permission model, cleartext defaults, and unpatched platform behaviors.",
+        remediation="Raise targetSdk to a current level and retire support for legacy Android versions.",
+        verify="Decoded AndroidManifest.xml uses-sdk.",
+        slots=("sdk",),
+    ),
+}
+
+
+def rule_slot_keys() -> set:
+    """Every payload slot name referenced by MANIFEST_RULES."""
+    slots = set()
+    for rule in MANIFEST_RULES.values():
+        slots.update(rule.get("slots", ()))
+    return slots

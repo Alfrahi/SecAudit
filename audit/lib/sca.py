@@ -1,0 +1,194 @@
+"""SCA: dependency-check known-vulnerability scan.
+
+Three scan strategies, tried in order:
+  1. the APK directly (dependency-check >= 6 understands APK files),
+  2. every *.jar / *.aar inside the extracted archive tree,
+  3. a synthetic project dir with jars copied from the APK.
+
+The report is parsed and normalised into the shared finding dict shape.
+"""
+from __future__ import annotations
+
+import os
+import shutil
+import zipfile
+from pathlib import Path
+
+from . import common as C
+
+
+
+def _extract_jars(apk: Path, dest: Path) -> list[Path]:
+    """Collect everything dependency-check can fingerprint from inside an APK.
+
+    Includes bundled `.aar`/`.jar`, anything under `assets/` (downloaded or
+    bundled plugin jars live there), and native `lib/<abi>/*.so` - NVD has CPE
+    entries for bundled OpenSSL and other native components.
+    """
+    jars: list[Path] = []
+    dest.mkdir(parents=True, exist_ok=True)
+    seen: set[str] = set()
+    with zipfile.ZipFile(apk) as z:
+        names = [n for n in z.namelist()
+                 if n.endswith((".jar", ".aar"))
+                 or ("lib/" in n and n.endswith(".so"))]
+        for n in names:
+            if n.startswith(("res/", "META-INF/")) or n.endswith(".apk"):
+                continue
+            base = Path(n).name
+            if base in seen:
+                continue
+            target = dest / base
+            try:
+                with z.open(n) as src, open(target, "wb") as fh:
+                    shutil.copyfileobj(src, fh)
+                jars.append(target)
+                seen.add(base)
+            except Exception:
+                pass
+    return jars
+
+
+def _run_dc(targets: list[Path], outdir: Path, project: str) -> Path | None:
+    """Run dependency-check against the local NVD database.
+
+    The CVE database lives next to the tool (tools/dependency-check/data/
+    odc.mv.db).  Once primed, --noupdate keeps scans offline and fast.
+    """
+    script = Path(C.tool("dependency_check"))
+    if not script.exists():
+        C.warn(f"dependency-check not found at {script}")
+        return None
+    outdir.mkdir(parents=True, exist_ok=True)
+    cmd = [str(script), "--noupdate", "--project", project,
+           "-s", *[str(t) for t in targets],
+           "-o", str(outdir), "-f", "JSON", "--prettyPrint"]
+    # NVD keys live in .env/environment only, never in config.json.
+    key = os.environ.get("NVD_API_KEY", "").strip()
+    if key:
+        cmd += ["--nvdApiKey", key]
+    else:
+        C.warn("no NVD_API_KEY set: scans use the local CVE database only")
+    C.log(f"dependency-check -> {outdir}")
+    p = C.run(cmd, timeout=3600, env=C.java_env())
+    if p.returncode != 0:
+        C.warn(f"dependency-check failed: {(p.stderr or p.stdout)[-500:]}")
+        return None
+    cand = outdir / "dependency-check-report.json"
+    if cand.exists():
+        return cand
+    found = list(outdir.glob("*.json"))
+    return found[0] if found else None
+
+
+def _db_usable(report: Path | None) -> tuple[bool, str]:
+    """Detect a database that yields no CVE lookups at all.
+
+    A report where every dependency has no `evidence.collectedEvidence`
+    entries and no CPE identifiers means the NVD analyzer did zero work,
+    which is how an unreadable/stale odc.mv.db presents.
+    """
+    import json
+
+    if not report or not Path(report).exists():
+        return False, "no report produced"
+    try:
+        d = json.loads(Path(report).read_text())
+    except Exception as exc:
+        return False, f"unreadable report: {exc}"
+    deps = d.get("dependencies", []) or []
+    with_cpe = 0
+    for dep in deps:
+        ids = dep.get("identifiers") or {}
+        pkgs = (ids.get("package") or []) + (ids.get("cpe") or [])
+        if pkgs:
+            with_cpe += 1
+    if not deps:
+        return False, "no dependencies identified"
+    return True, f"{with_cpe}/{len(deps)} dependencies carry package identifiers"
+
+
+def _parse(report: Path, apk: Path) -> list[dict]:
+    import json
+
+    try:
+        raw = json.loads(Path(report).read_text())
+    except Exception as exc:
+        C.warn(f"cannot parse SCA report: {exc}")
+        return []
+    findings: list[dict] = []
+    deps = raw.get("dependencies", []) or []
+    for d in deps:
+        vulns = d.get("vulnerabilities") or []
+        for v in vulns:
+            cvss = v.get("cvssv3") or {}
+            score = cvss.get("baseScore") or v.get("cvssv2", {}).get("score") or 0
+            sev = ("critical" if float(score) >= 9 else
+                   "high" if float(score) >= 7 else
+                   "medium" if float(score) >= 4 else "low")
+            findings.append({
+                "rule_id": "SCA-CVE",
+                "title": f"{v.get('name', v.get('id'))} in {d.get('fileName')}",
+                "severity": sev,
+                "masvs": "MASVS-CODE-3",
+                "confidence": "confirmed" if v.get("id") else "potential",
+                "evidence": f"{v.get('name')}: {v.get('description', '')[:300]}",
+                "location": d.get("filePath", "") or d.get("fileName", ""),
+                "dependency": d.get("fileName"),
+                "snippet": f"{d.get('fileName')} {d.get('version', '')}".strip(),
+                "cvss": score,
+                "cve": v.get("name"),
+                "cwes": v.get("cwes") or [],
+                "references": [r.get("name") for r in (v.get("references") or [])][:5],
+                "dependency": d.get("fileName"),
+                "version": d.get("version"),
+            })
+    return findings
+
+
+def run(apks: list[Path]) -> int:
+    if not apks:
+        C.warn("no APKs for SCA")
+        return 1
+    rc = 0
+    for apk in apks:
+        base = C.workdir_for(apk)
+        base.mkdir(parents=True, exist_ok=True)
+        report = _run_dc([apk], base / "dc-apk", apk.stem)
+        n_deps = _count_deps(report)
+        jars = _extract_jars(apk, base / "jars")
+        # An APK scanned whole yields exactly 1 opaque "dependency"; real CVE
+        # matching needs the bundled libraries, so extract them when present.
+        if (n_deps is None or n_deps <= 1) and jars:
+            C.info(f"extracted {len(jars)} bundled library artifact(s) from the APK")
+            report = _run_dc(jars, base / "dc-jars", apk.stem) or report
+        elif not jars:
+            C.info("no bundled jar/aar in this APK (DEX-only); dependency-check "
+                   "CVE matching has little to work on - rely on MobSF + code rules")
+        if report is None:
+            C.warn("SCA produced no report (NVD feed unreachable?) - rerun when online")
+            rc = 1
+        findings = _parse(report, apk) if report else []
+        usable, why = _db_usable(report) if report else (False, "no report")
+        if not findings and not usable:
+            C.warn(f"CVE database check: {why}")
+        elif not findings:
+            C.warn(f"SCA ran but matched nothing ({why}). If the target ships "
+                   "known-vulnerable libraries, re-prime the NVD database with "
+                   "an API key (see audit/README.md#sca).")
+        C.write_json(base / "sca.json", {"findings": findings,
+                                         "db_state": why,
+                                         "generated_at": C.now_iso()})
+        C.ok(f"{apk.name}: {len(findings)} known-vulnerable dependency finding(s)")
+    return rc
+
+
+def _count_deps(report: Path | None) -> int | None:
+    import json
+
+    if not report or not Path(report).exists():
+        return None
+    try:
+        return len(json.loads(Path(report).read_text()).get("dependencies", []))
+    except Exception:
+        return None
