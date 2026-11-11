@@ -1,0 +1,125 @@
+# AGENTS.md — SecAudit
+
+`audit/README.md` is the authoritative product/tooling doc and is accurate;
+read it for *what* the pipeline does. This file only covers facts an agent
+otherwise gets wrong (entry points, non-obvious behaviour, conventions).
+
+## Running things
+
+- Always use the wrapper: `./sec-audit <cmd> ...` (it is `exec .venv/bin/python
+  audit/audit.py "$@"`). Never `python3 audit/audit.py` — `frida`, `frida_tools`,
+  `requests`, `cv2` only exist in `./.venv`.
+- No packaging at all: no `requirements.txt`, `pyproject.toml`, `setup.py`, CI,
+  lint, typecheck, pre-commit or Makefile. `./.venv` is the de facto lockfile.
+- Stage commands: `preflight`, `inventory`, `static [--no-decompile]`, `sca`,
+  `mobsf`, `dynamic [--duration N] [--spoof|--hide-root|--unpin|--proxy]`,
+  `zap start|export`, `report`, `all [--skip …]`.
+- Every stage without `--apk` targets **all** `apks/*.apk` (sorted); `dynamic`
+  prompts on stdin and defaults to 60s when stdin is not a TTY.
+- `--apk` is a filesystem path; stage output always lands in
+  `work/<slugified-package>/` (see below), not in a directory named after the
+  APK file.
+
+## Verification
+
+- Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
+  is `unittest.TestCase`, so pytest collects it unchanged). Single test:
+  `.venv/bin/python -m pytest tests/test_audit.py::TestZapProxy`.
+  The unittest equivalent also works: `.venv/bin/python -m unittest
+  tests.test_audit`. `discover -s tests -t .` fails ("Start directory is not
+  importable") — no `tests/__init__.py`.
+  Suite is fast (~0.3s), touches no device, no tool, no network, and has no
+  pytest config file. Run it after any change under `audit/`.
+- `./sec-audit preflight` is the environment self-check (tools, adb, docker,
+  frida, MobSF/ZAP reachability) and works even if a `lib/` module is broken,
+  because `audit.py` imports stage modules lazily — keep that property.
+- `python -m unittest discover -s tests -t .` fails ("Start directory is not
+  importable"); use the commands above.
+
+## Layout & boundaries
+
+- `audit/audit.py` — argparse CLI only; all logic in `audit/lib/*`.
+- `audit/lib/common.py` — config/env loading, paths, subprocess, logging,
+  `redact()`. Everything goes through it.
+- `audit/lib/rules_code.py` + `rules_manifest.py` — pure rule data; `static.py`
+  executes them. `report.py` merges/scoring, `dynamic.py` frida,
+  `frida_setup.py` frida-server install, `device.py` adb, `zap.py` passive proxy.
+- `audit/frida/*.js` — hook scripts, order from `config.json: frida.hooks`.
+- `work/`, `reports/`, `.frida/`, `.mobsf/`, `apks/*` are git-ignored output;
+  only the synthetic fixture APK + `.idsig` are tracked. Agents must not
+  commit regenerated reports.
+- `tools/` is ~600MB of vendored binaries (apktool, jadx, dependency-check,
+  the whole ZAP 2.17.0 distribution). Don't re-download or "clean" them.
+
+## Adding or changing a detection rule (the most common change)
+
+1. Code rules: append a dict to `RULES` in `rules_code.py`
+   (`id, title, severity, masvs, cwe, glob, confidence, regex, note`).
+   Regexes are compiled into `COMPILED` automatically.
+2. Also add the id to `RULE_META` with `remediation` + `verify` — a test fails
+   otherwise (`TestCodeRuleMetadata.test_every_code_rule_has_remediation_guidance`).
+   Same test suite requires every rule to carry `impact` or `note`.
+3. If the match snippet can contain a secret value, add the id to
+   `REDACT_RULES`; if the rule reports a *strength*, add it to `POSITIVE`
+   (severity is forced to `info`).
+4. Manifest/resource rules: `MANIFEST_RULES` in `rules_manifest.py` is pure
+   data; the payload extraction and decision live in `static.py:
+   manifest_findings()`. Adding a rule means editing both.
+5. Rules that should stay quiet on library code need a `SKIP_PACKAGES` hit
+   (`rules_code.SKIP_PACKAGES`) or `scan.skip_thirdparty_paths` in config.
+   Both `.java` and `.kt` are scanned (a `*.java` glob also matches `.kt`).
+
+## Runtime gotchas that will bite
+
+- jadx exits non-zero even on success — `static.decompile()` judges success by
+  whether `sources/**/*.java` exist. Do not "fix" that exit-code handling.
+- `static.analyse_apk()` may run twice (once to learn the package from the
+  decoded manifest) and **moves** `apktool/` output from
+  `work/<apk-stem>/` to `work/<package-slug>/`, deleting the stem dir. Stages
+  resolve the directory through `common.workdir_for()` (marker file `apk.path`
+  + inventory lookup), so always call that, never build paths by hand.
+- Frida 17 no longer auto-injects the `Java` bridge: `dynamic.load_scripts()`
+  concatenates, in order, `_util.js` → `globalThis.__SEC = <opts>` →
+  `frida_tools/bridges/java.js` → hook scripts → `__boot()`. Options must come
+  before the hooks (they read `__SEC` at load time) and `__boot()` must run
+  last. Reordering silently disables `--spoof/--hide-root/--unpin`.
+- Hook scripts communicate only through `_util.js`'s `__send()`; turning raw
+  events into findings is `dynamic._collect_keys()`. On Android 15 frida lists
+  processes by app *label*, so re-attach by PID from `adb shell pidof <pkg>`.
+- Emulator boots must stay windowed (headless `-no-window` SIGSEGVs this QEMU
+  build); AVDs `Root` (userdebug, `adb root`) and `Default` (root-detecting
+  apps) per `config.json: device`.
+- `zap.sh` runs in `safe` mode; passive scanning is enabled separately by
+  `zap.config_passive()`. ZAP has no real "passive" mode — don't rely on
+  config modes alone.
+- Unwritable `work/`/`reports/` silently fall back to `/tmp/secaudit/…`
+  (`common.work_dir()`), copying existing contents once.
+
+## Config, secrets and honesty rules
+
+- `audit/config.json` must stay free of API keys and machine-specific absolute
+  paths; credentials come only from `.env` (git-ignored, template
+  `.env.example`) or the environment, where existing env vars win.
+- Every text that reaches a report passes through `common.redact()`. New
+  secret-shaped patterns belong in `common._redact_patterns`, never in the
+  report templates.
+- Confidence vocabulary is fixed: `confirmed | likely | potential`; heuristic
+  matches (e.g. a key outside Keystore) must not be promoted to `confirmed`.
+- Cross-engine duplicates are canonicalised via `report.DEDUPE_ALIASES`
+  (e.g. `MOBSF-android_aes_ecb → CRYPTO-ECB`) before scoring; the risk score
+  uses per-severity caps so repetition cannot saturate it.
+
+## Fixture / end-to-end smoke test
+
+`apks/sec-fixture-vuln.apk` is a tracked deliberately-vulnerable APK built by
+`audit/fixtures/build_testapk.sh` (aapt2 + d8 + apksigner, no gradle). It
+hardcodes SDK build-tools `36.0.0`, platform `android-35` and JDK
+`/usr/lib64/jvm/java-21-openjdk-21`, so it only runs on machines with that
+SDK layout. `./sec-audit all` against it must still produce several
+critical/high findings and a non-zero score — a good check after rule changes.
+
+## Style
+
+`from __future__ import annotations` in every module; relative imports
+(`from . import common as C`); 4-space indent; module/function docstrings. No
+formatter or linter is configured — match the surrounding file.
