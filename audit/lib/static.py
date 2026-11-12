@@ -315,6 +315,19 @@ def manifest_findings(mf: dict, netcfg: list[dict], java_src: Path | None) -> li
             location="AndroidManifest.xml",
         ))
 
+    a11y = [c for c in mf.get("components", [])
+            if c.get("tag") == "service"
+            and (c.get("permission") or "") == "android.permission.BIND_ACCESSIBILITY_SERVICE"]
+    if a11y:
+        F.append(_mk(
+            "MANIFEST-ACCESSIBILITY-SERVICE",
+            "confirmed",
+            "AccessibilityService declared: "
+            + "; ".join(str(c.get("name") or "unknown") for c in a11y),
+            location="AndroidManifest.xml",
+            extra={"accessibility_services": [c.get("name") for c in a11y]},
+        ))
+
     HIGH_RISK_PERMS = (
         "android.permission.SEND_SMS",
         "android.permission.RECEIVE_SMS",
@@ -734,12 +747,14 @@ def scan_smali(root: Path) -> list[RM.Finding]:
     for rule_id, locs in hits.items():
         rule = locs[0]["rule"]
         meta = RC.RULE_META.get(rule_id, {})
+        positive = rule_id in RC.POSITIVE
         by_file = {loc["file"]: loc for loc in locs}
         first = next(iter(by_file.values()))
         out.append(RM.Finding(
             rule_id=rule_id,
             title=rule["title"],
-            severity=rule["severity"],
+            # same schema as scan_code: positive rules are info and flagged
+            severity="info" if positive else rule["severity"],
             masvs=rule["masvs"],
             confidence=rule["confidence"],
             evidence=(f"{len(locs)} occurrence(s) in smali; impact: {rule.get('note', '')}"),
@@ -755,6 +770,7 @@ def scan_smali(root: Path) -> list[RM.Finding]:
                 "locations": [{"file": l["file"], "line": l["line"], "snippet": l["snippet"]}
                               for l in locs[:15]],
                 "engine": "smali",
+                "positive": positive,
             },
         ))
     return out

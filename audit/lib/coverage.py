@@ -51,7 +51,7 @@ STAGE_COVERS = {
     "static": "code, manifest, resource and native .so rules",
     "sca": "bundled library CVEs",
     "mobsf": "second static engine cross-check",
-    "dynamic": "runtime crypto/storage/network/TLS/WebView/IPC/logs",
+    "dynamic": "runtime crypto/storage/network/TLS/WebView/IPC/logs/device privacy (IDs, SMS, location)",
     "zap": "passive proxy traffic alerts",
 }
 

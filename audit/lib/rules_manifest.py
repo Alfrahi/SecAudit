@@ -314,6 +314,18 @@ MANIFEST_RULES = {
         verify="Decoded AndroidManifest.xml provider meta-data FILE_PROVIDER_PATHS -> @xml/<name>, then inspect the matching res/xml/<name>.xml for root-path/external-path/escaping path values.",
         slots=("fileprovider_paths",),
     ),
+    "MANIFEST-ACCESSIBILITY-SERVICE": dict(
+        id="MANIFEST-ACCESSIBILITY-SERVICE",
+        title="App declares an AccessibilityService",
+        severity="high",
+        masvs="MASVS-PRIVACY-2",
+        cwe="CWE-200",
+        description="A <service> bound with android.permission.BIND_ACCESSIBILITY_SERVICE can read and interact with the UI of every other app on the device.",
+        impact="An accessibility service sees all screen content and accessibility events device-wide; a malicious or compromised build is a device-wide privacy breach and a prime malware pattern.",
+        remediation="Do not ship an AccessibilityService unless the product genuinely requires it; if it does, keep the implementation minimal, document the justification, and inform the user prominently at enablement time.",
+        verify="Decoded AndroidManifest.xml: <service android:permission=\"android.permission.BIND_ACCESSIBILITY_SERVICE\">.",
+        slots=("accessibility",),
+    ),
     "MANIFEST-PINNING": dict(
         id="MANIFEST-PINNING",
         title="Certificate pinning configured in network_security_config",

@@ -587,6 +587,118 @@ RULES = [
         regex=r'registerReceiver\s*\((?![^;]{0,500}?RECEIVER_(?:NOT_)?EXPORTED)',
         note="On Android 14+ context-registered receivers must pass RECEIVER_NOT_EXPORTED or the app crashes; without it the receiver is also open to other apps.",
     ),
+
+    # ---------------- Deserialization ----------------
+    dict(
+        id="CODE-DESERIALIZE",
+        title="Java native deserialization (ObjectInputStream.readObject)",
+        severity="high",
+        masvs="MASVS-RESILIENCE-2",
+        cwe="CWE-502",
+        glob="*.java",
+        confidence="potential",
+        # Construction or an actual readObject() call - a bare class-name
+        # mention (import, comment, field type) must not fire.
+        regex=r'new\s+ObjectInputStream\s*\(|\.readObject\s*\(\s*\)',
+        note="Deserializing attacker-influenced bytes enables gadget-chain RCE; use an allow-listing ObjectInputStream or avoid Java serialization entirely.",
+    ),
+
+    # ---------------- Privacy: device identifiers, SMS, location ----------------
+    dict(
+        id="PRIV-DEVICE-ID",
+        title="Persistent device identifier read (IMEI / phone number / SIM)",
+        severity="medium",
+        masvs="MASVS-PRIVACY-2",
+        cwe="CWE-200",
+        glob="*.java",
+        confidence="potential",
+        regex=r'\.(?:getDeviceId|getImei|getMeid|getLine1Number|getSubscriberId|getSimSerialNumber)\s*\(',
+        note="IMEI and phone number are persistent, non-resettable identifiers; Android 10+ restricts them and Play policy requires a declared justification.",
+    ),
+    dict(
+        id="PRIV-SMS",
+        title="SMS send or inbox access",
+        severity="high",
+        masvs="MASVS-PRIVACY-2",
+        cwe="CWE-200",
+        glob="*.java",
+        confidence="likely",
+        # send*Message exist only on SmsManager, so a bare call matches
+        # whether the instance came from getDefault() or a field/parameter.
+        regex=r'\.send(?:Text|MultipartText|Data)Message\s*\(|content://sms',
+        note="Sending SMS can exfiltrate OTPs or trigger premium-rate charges; querying content://sms exposes the user's message history to the app.",
+    ),
+    dict(
+        id="PRIV-LOCATION",
+        title="Location tracking requested",
+        severity="medium",
+        masvs="MASVS-PRIVACY-2",
+        cwe="CWE-200",
+        glob="*.java",
+        confidence="likely",
+        regex=r'\.(?:requestLocationUpdates|requestSingleUpdate|getLastKnownLocation)\s*\(',
+        note="Location collection must be consented, minimised and justified; background location needs a separate runtime permission on Android 10+.",
+    ),
+
+    # ---------------- Crypto hardening gaps ----------------
+    dict(
+        id="CRYPTO-WEAK-CIPHER",
+        title='Broken cipher requested by bare name ("DES"/"RC4"/...)',
+        severity="high",
+        masvs="MASVS-CRYPTO-2",
+        cwe="CWE-327",
+        glob="*.java",
+        confidence="likely",
+        # CRYPTO-LEGACY only catches the "ALG/mode/padding" form; a bare
+        # algorithm name silently defaults to ECB + PKCS5 padding.
+        regex=r'Cipher\s*\.\s*getInstance\s*\(\s*"(?:DES|DESede|RC2|RC4|ARCFOUR|Blowfish)"\s*[,)]',
+        note='A bare "DES" or "RC4" request defaults to ECB mode with PKCS5 padding; these ciphers are broken and must not protect data.',
+    ),
+    dict(
+        id="CRYPTO-KEYSTORE-NO-AUTH",
+        title="Keystore key created without user-authentication binding",
+        severity="medium",
+        masvs="MASVS-AUTH-2",
+        cwe="CWE-326",
+        glob="*.java",
+        confidence="potential",
+        # Heuristic, bounded to a single statement so ';' cannot be crossed:
+        # a Builder chain that never calls setUserAuthenticationRequired
+        # before its own .build().  Cross-statement builder styles (assign,
+        # then chain on the variable) are not matched - acceptable at
+        # "potential" confidence, and never a false positive on unrelated
+        # builders in later statements.
+        regex=r'KeyGenParameterSpec\s*\.\s*Builder\s*\((?![^;]{0,3000}?setUserAuthenticationRequired)[^;]{0,3000}?\.build\s*\(\s*\)',
+        note="A key without setUserAuthenticationRequired is usable by any code running as the app after a single device unlock; keys meant to be biometric-bound must set it.",
+    ),
+
+    # ---------------- Overlay / social-engineering surface ----------------
+    dict(
+        id="PLAT-OVERLAY-WINDOW",
+        title="System overlay window type used",
+        severity="medium",
+        masvs="MASVS-PLATFORM-3",
+        cwe="CWE-1021",
+        glob="*.java",
+        confidence="likely",
+        regex=r'\bTYPE_(?:APPLICATION_OVERLAY|SYSTEM_ALERT|SYSTEM_OVERLAY|PHONE|SYSTEM_ERROR)\b',
+        note="Overlay windows can cover the app's own UI to phish credentials (tapjacking); they need SYSTEM_ALERT_WINDOW and are restricted for normal apps on Android 10+.",
+    ),
+
+    # ---------------- Positive control: code-level pinning ----------------
+    dict(
+        id="NET-CERT-PINNING",
+        title="Certificate pinning in code (CertificatePinner)",
+        severity="info",
+        masvs="MASVS-NETWORK-2",
+        cwe="CWE-295",
+        glob="*.java",
+        confidence="confirmed",
+        # Actual use only: construction, the OkHttp setter, or a Builder
+        # chain - a bare import or Javadoc mention is not a control.
+        regex=r'new\s+CertificatePinner\b|\.certificatePinner\s*\(|CertificatePinner\s*\.\s*Builder\s*\(',
+        note="Positive control: an OkHttp CertificatePinner binds connections to expected public keys.",
+    ),
 ]
 
 COMPILED = [
@@ -669,9 +781,28 @@ SMALI_RULES = [
         confidence="likely",
         # Smali keeps the algorithm in a register, so a bare
         # MessageDigest;->getInstance alternative would flag SHA-256 too;
-        # only literal weak algorithms are reported.
-        regex=r'const-string[^"]*"(?:MD5|SHA-?1|DES|DESede|RC2|RC4)"',
-        note="MD5/SHA-1 and DES-family are unsuitable for passwords or integrity.",
+        # only literal weak hash algorithms are reported.  DES-family literals
+        # are deliberately NOT matched here: the jadx path needs a real
+        # Cipher.getInstance("DES") call and reports nothing for a bare
+        # string constant, so matching it here would make the fallback path
+        # over-report exactly when jadx failed.  Cipher-context weak-cipher
+        # literals are CRYPTO-WEAK-CIPHER's job (below).
+        regex=r'const-string[^"]*"(?:MD5|SHA-?1)"',
+        note="MD5/SHA-1 are unsuitable for passwords or integrity.",
+    ),
+    dict(
+        id="CRYPTO-WEAK-CIPHER",
+        title='Broken cipher requested by bare name ("DES"/"RC4"/...)',
+        severity="high",
+        masvs="MASVS-CRYPTO-2",
+        cwe="CWE-327",
+        confidence="likely",
+        # Only in cipher context: the literal must be followed shortly by a
+        # Cipher;->getInstance call, otherwise an unrelated string constant
+        # named "DES"/"RC4" (config key, protocol label) would be a HIGH.
+        regex=(r'const-string[^"]*"(?:DES|DESede|RC2|RC4|ARCFOUR|Blowfish)"'
+               r'(?=[\s\S]{0,200}?Ljavax/crypto/Cipher;->getInstance)'),
+        note='A bare "DES" or "RC4" request defaults to ECB mode with PKCS5 padding.',
     ),
     dict(
         id="IPC-EXEC",
@@ -693,11 +824,74 @@ SMALI_RULES = [
         regex=r'getExternalStorageDirectory|getExternalStoragePublicDirectory|getExternalFilesDir',
         note="Files on shared external storage are readable by other apps with storage permissions.",
     ),
+    dict(
+        id="CODE-DESERIALIZE",
+        title="Java native deserialization (ObjectInputStream.readObject)",
+        severity="high",
+        masvs="MASVS-RESILIENCE-2",
+        cwe="CWE-502",
+        confidence="potential",
+        regex=r'Ljava/io/ObjectInputStream;->readObject',
+        note="Deserializing attacker-influenced bytes enables gadget-chain RCE.",
+    ),
+    dict(
+        id="PRIV-DEVICE-ID",
+        title="Persistent device identifier read (IMEI / phone number / SIM)",
+        severity="medium",
+        masvs="MASVS-PRIVACY-2",
+        cwe="CWE-200",
+        confidence="potential",
+        regex=r'->(?:getDeviceId|getImei|getMeid|getLine1Number|getSubscriberId|getSimSerialNumber)\s*\(',
+        note="IMEI/phone-number reads are persistent identifiers restricted on Android 10+.",
+    ),
+    dict(
+        id="PRIV-SMS",
+        title="SMS send or inbox access",
+        severity="high",
+        masvs="MASVS-PRIVACY-2",
+        cwe="CWE-200",
+        confidence="likely",
+        regex=r'content://sms|->send(?:Text|MultipartText|Data)Message\s*\(',
+        note="SMS sending can exfiltrate OTPs; content://sms exposes the message history.",
+    ),
+    dict(
+        id="PRIV-LOCATION",
+        title="Location tracking requested",
+        severity="medium",
+        masvs="MASVS-PRIVACY-2",
+        cwe="CWE-200",
+        confidence="likely",
+        regex=r'->(?:requestLocationUpdates|requestSingleUpdate|getLastKnownLocation)\s*\(',
+        note="Location collection must be consented, minimised and justified.",
+    ),
+    dict(
+        id="PLAT-OVERLAY-WINDOW",
+        title="System overlay window type used",
+        severity="medium",
+        masvs="MASVS-PLATFORM-3",
+        cwe="CWE-1021",
+        confidence="likely",
+        # Same type list as the Java rule (incl. TYPE_SYSTEM_ERROR).
+        regex=r'\bTYPE_(?:APPLICATION_OVERLAY|SYSTEM_ALERT|SYSTEM_OVERLAY|PHONE|SYSTEM_ERROR)\b',
+        note="Overlay windows can phish credentials over the app's own UI (tapjacking).",
+    ),
+    dict(
+        id="NET-CERT-PINNING",
+        title="Certificate pinning in code (CertificatePinner)",
+        severity="info",
+        masvs="MASVS-NETWORK-2",
+        cwe="CWE-295",
+        confidence="confirmed",
+        # A type reference in app-owned smali means actual use (smali has no
+        # imports); okhttp3's own files are skipped as third-party.
+        regex=r'Lokhttp3/CertificatePinner[;$]',
+        note="Positive control: an OkHttp CertificatePinner binds connections to expected public keys.",
+    ),
 ]
 SMALI_COMPILED = [dict(r, regex_c=re.compile(r["regex"], re.MULTILINE)) for r in SMALI_RULES]
 
 # "Good" rules are informational controls; they are reported as strengths, not defects.
-POSITIVE = {"PLAT-ENCRYPTED-SP", "PLAT-TAPJACKING-PROTECTED"}
+POSITIVE = {"PLAT-ENCRYPTED-SP", "PLAT-TAPJACKING-PROTECTED", "NET-CERT-PINNING"}
 
 # Rules whose snippets/matches may expose raw sensitive keys/tokens and must be redacted.
 # NB: redaction itself is universal in static.py; this set is the documented
@@ -924,6 +1118,38 @@ RULE_META = {
     "NATIVE-SECRET": {
         "remediation": "Remove the secret from native code, rotate the leaked value, and obtain credentials at runtime from your backend.",
         "verify": "Run `strings` on lib/<abi>/*.so and triage each secret-shaped literal.",
+    },
+    "CODE-DESERIALIZE": {
+        "remediation": "Do not deserialize untrusted bytes; if serialization is unavoidable, use an ObjectInputStream subclass with an allow-listed resolveClass, or switch to a data format like JSON with schema validation.",
+        "verify": "Trace every ObjectInputStream source (Intent extras, files, network) and confirm the bytes are authenticated/trusted before readObject().",
+    },
+    "PRIV-DEVICE-ID": {
+        "remediation": "Use resettable identifiers (Advertising ID with user consent, or server-issued app-scoped IDs) instead of IMEI/phone number; on Android 10+ the platform already restricts these getters.",
+        "verify": "List every TelephonyManager identifier getter call site and confirm a Play-policy justification exists for each.",
+    },
+    "PRIV-SMS": {
+        "remediation": "Use the SMS Retriever API for OTP autofill and never read or send SMS for app flows; if SMS is genuinely required, scope content://sms queries to the app's own messages and declare the permission's purpose.",
+        "verify": "Search sources for SmsManager send calls and content://sms queries and confirm each has a documented, user-visible purpose.",
+    },
+    "PRIV-LOCATION": {
+        "remediation": "Request the coarsest location needed, only while the feature is in use, and never collect background location without a separate ACCESS_BACKGROUND_LOCATION grant and user consent.",
+        "verify": "Review every requestLocationUpdates/requestSingleUpdate call site for provider, accuracy and duration justification.",
+    },
+    "CRYPTO-WEAK-CIPHER": {
+        "remediation": "Replace DES/RC4/RC2/Blowfish with AES/GCM/NoPadding (or ChaCha20-Poly1305); a bare algorithm string defaults to ECB + PKCS5, so always pass the full transformation.",
+        "verify": "Search Cipher.getInstance calls for bare weak algorithm names and confirm only AES/GCM (or equivalent) transformations remain.",
+    },
+    "CRYPTO-KEYSTORE-NO-AUTH": {
+        "remediation": "Call setUserAuthenticationRequired(true) (and setInvalidatedByBiometricEnrollment where appropriate) on KeyGenParameterSpec.Builder for keys that must be unlocked by the user, and setUserAuthenticationParameters with a biometric-bound timeout on Android 11+.",
+        "verify": "Inspect every KeyGenParameterSpec.Builder chain and confirm keys guarding sensitive operations bind to user authentication.",
+    },
+    "PLAT-OVERLAY-WINDOW": {
+        "remediation": "Do not draw overlays over your own UI; if an overlay feature is required, request SYSTEM_ALERT_WINDOW explicitly, keep it non-interactive where possible, and detect obscured touches with setFilterTouchesWhenObscured(true).",
+        "verify": "Search sources for TYPE_APPLICATION_OVERLAY/TYPE_SYSTEM_ALERT usage and confirm the manifest permission and user consent flow.",
+    },
+    "NET-CERT-PINNING": {
+        "remediation": "Positive control: keep CertificatePinner configured for high-value hosts and maintain a backup pin.",
+        "verify": "Confirm CertificatePinner pins exist for production hosts and include a backup key.",
     },
 }
 

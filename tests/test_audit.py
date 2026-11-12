@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import re
 import sys
 import tempfile
 import time
@@ -2223,6 +2224,495 @@ class TestStageCoverage(unittest.TestCase):
         self.assertIn("### 1.1 Stage coverage", report)
         self.assertIn("**not run**", report)
 
+
+class TestDevicePrivacySurfaceRules(unittest.TestCase):
+    """New static/manifest/dynamic coverage: deserialization, device privacy,
+    weak bare ciphers, keystore auth binding, overlays, accessibility service."""
+
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.src = Path(self.td.name)
+
+    def tearDown(self):
+        self.td.cleanup()
+
+    def _scan(self, text, name="T.java"):
+        (self.src / name).write_text(text)
+        return S.scan_code(self.src)
+
+    def test_code_deserialize_positive_and_negative(self):
+        vuln = ('class D { Object f(InputStream in) throws Exception {\n'
+                '  ObjectInputStream ois = new ObjectInputStream(in);\n'
+                '  return ois.readObject(); } }')
+        self.assertTrue(any(f.rule_id == "CODE-DESERIALIZE" for f in self._scan(vuln)))
+        # a bare mention (field type / comment) must not fire
+        safe = 'class D { // uses ObjectInputStream internally\n Object f() { return null; } }'
+        self.assertFalse(any(f.rule_id == "CODE-DESERIALIZE" for f in self._scan(safe)))
+        # readObject() alone (variable already constructed) still fires
+        self.assertTrue(any(f.rule_id == "CODE-DESERIALIZE"
+                            for f in self._scan('class D { Object f(ObjectInputStream o) throws Exception { return o.readObject(); } }')))
+
+    def test_priv_device_id_positive_and_negative(self):
+        vuln = 'class T { String f(TelephonyManager tm) { return tm.getDeviceId(); } }'
+        self.assertTrue(any(f.rule_id == "PRIV-DEVICE-ID" for f in self._scan(vuln)))
+        vuln2 = 'class T { String f(TelephonyManager tm) { return tm.getLine1Number(); } }'
+        self.assertTrue(any(f.rule_id == "PRIV-DEVICE-ID" for f in self._scan(vuln2)))
+        safe = 'class T { String f(TelephonyManager tm) { return tm.getNetworkOperatorName(); } }'
+        self.assertFalse(any(f.rule_id == "PRIV-DEVICE-ID" for f in self._scan(safe)))
+
+    def test_priv_sms_positive_and_negative(self):
+        vuln = 'class T { void f(SmsManager sm, String d, String t) { sm.sendTextMessage(d, null, t, null, null); } }'
+        self.assertTrue(any(f.rule_id == "PRIV-SMS" for f in self._scan(vuln)))
+        vuln2 = 'class T { Cursor f(ContentResolver cr) { return cr.query(Uri.parse("content://sms/inbox"), null, null, null, null); } }'
+        self.assertTrue(any(f.rule_id == "PRIV-SMS" for f in self._scan(vuln2)))
+        safe = 'class T { void f(SmsManager sm) { String s = sm.toString(); } }'
+        self.assertFalse(any(f.rule_id == "PRIV-SMS" for f in self._scan(safe)))
+
+    def test_priv_location_positive_and_negative(self):
+        vuln = 'class T { void f(LocationManager lm) { lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 0, 0, listener); } }'
+        self.assertTrue(any(f.rule_id == "PRIV-LOCATION" for f in self._scan(vuln)))
+        safe = 'class T { void f(LocationManager lm) { boolean b = lm.isProviderEnabled(LocationManager.GPS_PROVIDER); } }'
+        self.assertFalse(any(f.rule_id == "PRIV-LOCATION" for f in self._scan(safe)))
+
+    def test_crypto_weak_cipher_bare_name_only(self):
+        # bare algorithm name defaults to ECB+PKCS5 -> fires
+        self.assertTrue(any(f.rule_id == "CRYPTO-WEAK-CIPHER"
+                            for f in self._scan('class C { void f() { Cipher.getInstance("DES"); } }')))
+        self.assertTrue(any(f.rule_id == "CRYPTO-WEAK-CIPHER"
+                            for f in self._scan('class C { void f() { Cipher.getInstance("RC4"); } }')))
+        # full transformation with mode/padding is CRYPTO-LEGACY territory, not this rule
+        findings = self._scan('class C { void f() { Cipher.getInstance("DESede/CBC/PKCS5Padding"); } }')
+        self.assertFalse(any(f.rule_id == "CRYPTO-WEAK-CIPHER" for f in findings))
+        self.assertTrue(any(f.rule_id == "CRYPTO-LEGACY" for f in findings))
+        # modern cipher must not fire
+        self.assertFalse(any(f.rule_id == "CRYPTO-WEAK-CIPHER"
+                             for f in self._scan('class C { void f() { Cipher.getInstance("AES/GCM/NoPadding"); } }')))
+        # MessageDigest MD5 is CRYPTO-LEGACY, not the cipher rule
+        findings = self._scan('class C { void f() { MessageDigest.getInstance("MD5"); } }')
+        self.assertFalse(any(f.rule_id == "CRYPTO-WEAK-CIPHER" for f in findings))
+
+    def test_keystore_no_auth_positive_and_negative(self):
+        vuln = ('class K { KeyGenParameterSpec f() { return new KeyGenParameterSpec.Builder("k", 3)\n'
+                '  .setKeySize(256).setBlockModes("GCM").build(); } }')
+        self.assertTrue(any(f.rule_id == "CRYPTO-KEYSTORE-NO-AUTH" for f in self._scan(vuln)))
+        safe = ('class K { KeyGenParameterSpec f() { return new KeyGenParameterSpec.Builder("k", 3)\n'
+                '  .setKeySize(256).setUserAuthenticationRequired(true).setBlockModes("GCM").build(); } }')
+        self.assertFalse(any(f.rule_id == "CRYPTO-KEYSTORE-NO-AUTH" for f in self._scan(safe)))
+
+    def test_overlay_window_types_positive_and_negative(self):
+        self.assertTrue(any(f.rule_id == "PLAT-OVERLAY-WINDOW"
+                            for f in self._scan('class W { int f() { return WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY; } }')))
+        self.assertTrue(any(f.rule_id == "PLAT-OVERLAY-WINDOW"
+                            for f in self._scan('class W { int f() { return WindowManager.LayoutParams.TYPE_SYSTEM_ALERT; } }')))
+        safe = 'class W { int f() { return WindowManager.LayoutParams.TYPE_APPLICATION; } }'
+        self.assertFalse(any(f.rule_id == "PLAT-OVERLAY-WINDOW" for f in self._scan(safe)))
+
+    def test_cert_pinning_is_a_positive_control(self):
+        findings = self._scan('class P { void f(OkHttpClient c) { c.newBuilder().certificatePinner(new CertificatePinner.Builder().add("api.example.com", "sha256/AAAA").build()); } }')
+        pin = [f for f in findings if f.rule_id == "NET-CERT-PINNING"]
+        self.assertEqual(len(pin), 1)
+        self.assertEqual(pin[0].severity, "info")
+        self.assertTrue(pin[0].extra.get("positive"))
+        self.assertIn("NET-CERT-PINNING", RC.POSITIVE)
+        self.assertIn("NET-CERT-PINNING", R.POSITIVE_IDS)
+        # a normal app without pinning produces no such finding
+        self.assertFalse(any(f.rule_id == "NET-CERT-PINNING"
+                             for f in self._scan('class P { void f() { new OkHttpClient(); } }')))
+
+    def test_smali_fallback_covers_new_rules(self):
+        app = self.src / "smali" / "com" / "app"
+        app.mkdir(parents=True)
+        (app / "A.smali").write_text(
+            '.method public f()V\n'
+            '    invoke-virtual {p0}, Ljava/io/ObjectInputStream;->readObject()Ljava/lang/Object;\n'
+            '    invoke-virtual {p0}, Landroid/telephony/TelephonyManager;->getDeviceId()Ljava/lang/String;\n'
+            '    invoke-virtual {p0}, Landroid/telephony/SmsManager;->sendTextMessage(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Landroid/app/PendingIntent;Landroid/app/PendingIntent;)V\n'
+            '    invoke-virtual {p0}, Landroid/location/LocationManager;->requestLocationUpdates(Ljava/lang/String;JFLandroid/location/LocationListener;)V\n'
+            '    const/4 v0, 0x7f0a0001  # TYPE_APPLICATION_OVERLAY\n'
+            '    return-void\n'
+            '.end method\n')
+        findings = S.scan_smali(self.src / "smali")
+        rids = {f.rule_id for f in findings}
+        for rid in ("CODE-DESERIALIZE", "PRIV-DEVICE-ID", "PRIV-SMS",
+                    "PRIV-LOCATION", "PLAT-OVERLAY-WINDOW"):
+            self.assertIn(rid, rids, rid)
+        # smali findings reuse canonical ids, so they carry remediation too
+        for f in findings:
+            self.assertTrue(f.remediation, f.rule_id)
+            self.assertTrue(f.verify, f.rule_id)
+
+    def test_manifest_accessibility_service_positive_and_negative(self):
+        data_vuln = {
+            "flags": {}, "custom_perms": [], "uses_permissions": [],
+            "components": [{
+                "tag": "service", "name": "com.example.MyA11yService",
+                "permission": "android.permission.BIND_ACCESSIBILITY_SERVICE",
+                "exported": True,
+            }],
+        }
+        findings = S.manifest_findings(data_vuln, [], None)
+        a11y = [f for f in findings if f.rule_id == "MANIFEST-ACCESSIBILITY-SERVICE"]
+        self.assertEqual(len(a11y), 1)
+        self.assertEqual(a11y[0].severity, "high")
+        self.assertIn("com.example.MyA11yService", a11y[0].evidence)
+
+        data_safe = {
+            "flags": {}, "custom_perms": [], "uses_permissions": [],
+            "components": [{
+                "tag": "service", "name": "com.example.SyncService",
+                "permission": "com.example.SIGNATURE",
+                "exported": False,
+            }],
+        }
+        self.assertFalse(any(f.rule_id == "MANIFEST-ACCESSIBILITY-SERVICE"
+                             for f in S.manifest_findings(data_safe, [], None)))
+        self.assertIn("accessibility", RM.rule_slot_keys())
+
+    def test_dynamic_deviceprivacy_collection(self):
+        events = [
+            {"hook": "deviceprivacy", "data": {"event": "device_id_read", "method": "getDeviceId"}},
+            {"hook": "deviceprivacy", "data": {"event": "sms_send", "method": "sendTextMessage", "dest_len": 11}},
+            {"hook": "deviceprivacy", "data": {"event": "location_request", "method": "requestLocationUpdates", "provider": "gps"}},
+            {"hook": "deviceprivacy", "data": {"event": "something_else"}},
+        ]
+        by_rule = {f["rule_id"]: f for f in D._collect_keys(events)["findings"]}
+        self.assertEqual(by_rule["DYN-PRIV-DEVICE-ID"]["severity"], "medium")
+        self.assertEqual(by_rule["DYN-PRIV-DEVICE-ID"]["confidence"], "confirmed")
+        self.assertIn("getDeviceId", by_rule["DYN-PRIV-DEVICE-ID"]["evidence"])
+        self.assertEqual(by_rule["DYN-PRIV-SMS"]["severity"], "high")
+        self.assertIn("dest_len=11", by_rule["DYN-PRIV-SMS"]["evidence"])
+        self.assertEqual(by_rule["DYN-PRIV-LOCATION"]["severity"], "medium")
+        self.assertIn("provider=gps", by_rule["DYN-PRIV-LOCATION"]["evidence"])
+        unknown = [f for f in D._collect_keys(events)["findings"]
+                   if f["rule_id"] == "DYN-deviceprivacy"]
+        self.assertEqual(unknown[0]["severity"], "info")
+
+    def test_dynamic_deviceprivacy_aliases_merge_with_static(self):
+        self.assertEqual(R._canonical_rule_id("dyn-priv-device-id"), "PRIV-DEVICE-ID")
+        self.assertEqual(R._canonical_rule_id("dyn-priv-sms"), "PRIV-SMS")
+        self.assertEqual(R._canonical_rule_id("dyn-priv-location"), "PRIV-LOCATION")
+
+    def test_hook_11_contract(self):
+        src = (ROOT / "audit" / "frida" / "11_deviceprivacy.js").read_text()
+        self.assertIn("__register(function ()", src)
+        self.assertIn("__send('deviceprivacy'", src)
+        self.assertIn("function install(name, attempts, apply)", src)
+        self.assertIn("hook_unavailable", src)
+        for cls in ("android.telephony.TelephonyManager",
+                    "android.telephony.SmsManager",
+                    "android.location.LocationManager"):
+            self.assertIn(f"install('{cls}'", src, cls)
+        # never reads message bodies or identifier values: only args[0] length
+        self.assertIn("String(args[0]).length", src)
+        self.assertNotIn("String(args[1])", src)
+        self.assertNotIn("String(args[2])", src)
+        # originals invoked via the captured overload, never this[m]()
+        self.assertIn("ov.apply(this, arguments)", src)
+        self.assertNotIn("return this.getDeviceId()", src)
+        # listed in config and in the dynamic.run() fallback (one mirrored list)
+        cfg = json.loads((ROOT / "audit" / "config.json").read_text())
+        self.assertIn("11_deviceprivacy", cfg["frida"]["hooks"])
+        dyn_src = (ROOT / "audit" / "lib" / "dynamic.py").read_text()
+        self.assertIn('"11_deviceprivacy"', dyn_src)
+        js, loaded = D.load_scripts(["11_deviceprivacy"])
+        self.assertIn("11_deviceprivacy", loaded)
+        self.assertIn("__boot()", js)
+
+class TestAuditFixesRound2(unittest.TestCase):
+    """Statement-bounded keystore rule, use-only pinning, _util coverage
+    gaps, occurrence collapsing, smali parity, metadata backfill."""
+
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.src = Path(self.td.name)
+
+    def tearDown(self):
+        self.td.cleanup()
+
+    def _scan(self, text, name="T.java"):
+        (self.src / name).write_text(text)
+        return S.scan_code(self.src)
+
+    def test_keystore_no_auth_is_statement_bounded(self):
+        # An unrelated .build() in a LATER statement must not complete the
+        # match: exactly one occurrence, from the keystore builder itself.
+        vuln = ('class K { Object f() {\n'
+                '  KeyGenParameterSpec k = new KeyGenParameterSpec.Builder("k", 3).setKeySize(256).build();\n'
+                '  return new AlertDialog.Builder(this).setTitle("t").build();\n'
+                '} }')
+        hit = [f for f in self._scan(vuln) if f.rule_id == "CRYPTO-KEYSTORE-NO-AUTH"]
+        self.assertEqual(len(hit), 1)
+        self.assertEqual(hit[0].extra["occurrences"], 1)
+
+        # A long chain (>1000 chars) that DOES set auth must not fire:
+        # the 3000-char statement bound still sees setUserAuthenticationRequired.
+        long_chain = ('class K { KeyGenParameterSpec f() { return new KeyGenParameterSpec.Builder("k", 3)'
+                      + '.setKeySize(256).setBlockModes("GCM")' * 40
+                      + '.setUserAuthenticationRequired(true).build(); } }')
+        self.assertGreater(len(long_chain), 1000)
+        self.assertFalse(any(f.rule_id == "CRYPTO-KEYSTORE-NO-AUTH" for f in self._scan(long_chain)))
+
+        # A defective builder in statement 1 must not be masked by a second,
+        # properly configured builder in statement 2 (no cross-statement bleed).
+        two = ('class K { void f() {\n'
+               '  KeyGenParameterSpec a = new KeyGenParameterSpec.Builder("a", 3).setKeySize(256).build();\n'
+               '  KeyGenParameterSpec b = new KeyGenParameterSpec.Builder("b", 3).setUserAuthenticationRequired(true).build();\n'
+               '} }')
+        hit = [f for f in self._scan(two) if f.rule_id == "CRYPTO-KEYSTORE-NO-AUTH"]
+        self.assertEqual(len(hit), 1)
+        self.assertEqual(hit[0].extra["occurrences"], 1)
+
+    def test_cert_pinning_requires_actual_use(self):
+        # import-only / Javadoc mention is not a control
+        self.assertFalse(any(f.rule_id == "NET-CERT-PINNING"
+                             for f in self._scan('import okhttp3.CertificatePinner;\n'
+                                                 'class P { /* TODO: add CertificatePinner */ void f() {} }')))
+        # real construction still fires
+        self.assertTrue(any(f.rule_id == "NET-CERT-PINNING"
+                            for f in self._scan('class P { void f() { new CertificatePinner.Builder().add("h", "sha256/AA==").build(); } }')))
+        # the OkHttp setter form fires too
+        self.assertTrue(any(f.rule_id == "NET-CERT-PINNING"
+                            for f in self._scan('class P { void f(OkHttpClient.Builder b, CertificatePinner p) { b.certificatePinner(p); } }')))
+
+    def test_util_events_surface_as_coverage_findings(self):
+        events = [
+            {"hook": "_util", "data": {"event": "hook_unavailable", "cls": "android.location.LocationManager"}},
+            {"hook": "_util", "data": {"event": "java_never_available"}},
+            {"hook": "_util", "data": {"event": "installer_error", "cls": "x.Y", "msg": "boom"}},
+            {"hook": "_util", "data": {"event": "bootstrap", "installers": 12}},
+            {"hook": "_util", "data": {"event": "installed", "count": 12}},
+        ]
+        fs = D._collect_keys(events)["findings"]
+        gaps = [f for f in fs if f["rule_id"] == "DYN-COVERAGE-GAP"]
+        self.assertEqual(len(gaps), 2)
+        self.assertTrue(all(f["severity"] == "info" for f in gaps))
+        self.assertIn("LocationManager", gaps[0]["evidence"])
+        errs = [f for f in fs if f["rule_id"] == "DYN-HOOK-ERROR"]
+        self.assertEqual(len(errs), 1)
+        self.assertEqual(errs[0]["severity"], "low")
+        # heartbeats are not findings
+        self.assertEqual(len(fs), 3)
+
+    def test_repeated_dynamic_events_collapse_to_one_finding(self):
+        events = [{"hook": "deviceprivacy",
+                   "data": {"event": "location_request", "method": "requestLocationUpdates",
+                            "provider": p}}
+                  for p in (["gps"] * 50)]
+        fs = D._collect_keys(events)["findings"]
+        self.assertEqual(len(fs), 1)
+        self.assertEqual(fs[0]["rule_id"], "DYN-PRIV-LOCATION")
+        self.assertEqual(fs[0]["occurrences"], 50)
+        self.assertIn("50 call(s) total", fs[0]["evidence"])
+        # strongest severity/confidence win across collapsed events
+        events = [
+            {"hook": "deviceprivacy", "data": {"event": "device_id_read", "method": "getDeviceId"}},
+            {"hook": "deviceprivacy", "data": {"event": "sms_send", "method": "sendTextMessage", "dest_len": 11}},
+        ]
+        by_rule = {f["rule_id"]: f for f in D._collect_keys(events)["findings"]}
+        self.assertEqual(by_rule["DYN-PRIV-SMS"]["severity"], "high")
+        self.assertEqual(by_rule["DYN-PRIV-DEVICE-ID"]["occurrences"], 1)
+
+    def test_dynamic_only_finding_gets_rule_metadata_backfill(self):
+        f = R._backfill_metadata({"rule_id": "DYN-PRIV-SMS", "title": "SMS sent at runtime",
+                                  "severity": "high", "evidence": "dest_len=11", "source": "dynamic"})
+        # the emitted id is untouched; metadata comes from canonical PRIV-SMS
+        self.assertEqual(f["rule_id"], "DYN-PRIV-SMS")
+        self.assertTrue(f["remediation"])
+        self.assertTrue(f["verify"])
+        self.assertTrue(f["impact"])
+        self.assertEqual(f["cwe"], "CWE-200")
+        block = R._block(f, 1)
+        self.assertIn("Remediation", block)
+        self.assertIn("Verification", block)
+        # manifest rules backfill too (canonical id without DYN- prefix)
+        g = R._backfill_metadata({"rule_id": "MANIFEST-DEBUGGABLE", "title": "t", "severity": "high",
+                                  "evidence": "e", "source": "static"})
+        self.assertTrue(g["remediation"])
+
+    def test_priv_rules_heuristic_scope_is_pinned(self):
+        # Regex-level heuristic, pinned explicitly: a commented-out call still
+        # matches, but confidence stays "potential" so a human triages it.
+        hit = [f for f in self._scan('class T { void f(TelephonyManager tm) { // tm.getDeviceId(); } }')
+               if f.rule_id == "PRIV-DEVICE-ID"]
+        self.assertEqual(len(hit), 1)
+        self.assertEqual(hit[0].confidence, "potential")
+        # a string constant for content://sms matches the same way
+        self.assertTrue(any(f.rule_id == "PRIV-SMS" for f in self._scan(
+            'class T { static final String SMS_URI = "content://sms/inbox"; }')))
+        # unrelated methods must not fire
+        self.assertFalse(any(f.rule_id == "PRIV-DEVICE-ID" for f in self._scan(
+            'class T { String f(TelephonyManager tm) { return tm.getNetworkOperator(); } }')))
+        self.assertFalse(any(f.rule_id == "PRIV-LOCATION" for f in self._scan(
+            'class T { void f(LocationManager lm) { lm.removeUpdates(listener); } }')))
+
+    def test_hook_11_null_destination_reports_minus_one(self):
+        src = (ROOT / "audit" / "frida" / "11_deviceprivacy.js").read_text()
+        self.assertIn("args[0] === null || args[0] === undefined", src)
+        self.assertIn("? -1 : String(args[0]).length", src)
+
+    def test_smali_parity_with_java_rules(self):
+        # The smali fallback must report the same canonical ids at the same
+        # severities as the jadx path, so a jadx failure cannot downgrade
+        # or miss a rule.
+        app = self.src / "smali" / "com" / "app"
+        app.mkdir(parents=True)
+        (app / "A.smali").write_text(
+            '.method public f()V\n'
+            '    const-string v0, "DES"\n'
+            '    const-string v1, "MD5"\n'
+            '    const-string v2, "SHA-256"\n'
+            '    invoke-static {v0}, Ljavax/crypto/Cipher;->getInstance(Ljava/lang/String;)Ljavax/crypto/Cipher;\n'
+            '    new-instance v3, Lokhttp3/CertificatePinner$Builder;\n'
+            '    const/4 v4, 0x7f0a0002  # TYPE_SYSTEM_ERROR\n'
+            '    return-void\n'
+            '.end method\n')
+        findings = S.scan_smali(self.src / "smali")
+        by_id = {f.rule_id: f for f in findings}
+        # bare weak cipher literal -> the high-severity canonical rule, not LEGACY
+        self.assertIn("CRYPTO-WEAK-CIPHER", by_id)
+        self.assertEqual(by_id["CRYPTO-WEAK-CIPHER"].severity, "high")
+        self.assertNotIn("DES", by_id.get("CRYPTO-LEGACY", type("x", (), {"snippet": ""})).snippet)
+        # MD5 stays CRYPTO-LEGACY; SHA-256 stays silent
+        self.assertIn("CRYPTO-LEGACY", by_id)
+        self.assertEqual(by_id["CRYPTO-LEGACY"].severity, "medium")
+        self.assertNotIn("SHA-256", by_id.get("CRYPTO-LEGACY").snippet)
+        # pinning reference in app-owned smali -> positive canonical id
+        self.assertIn("NET-CERT-PINNING", by_id)
+        self.assertEqual(by_id["NET-CERT-PINNING"].severity, "info")
+        self.assertIn("NET-CERT-PINNING", R.POSITIVE_IDS)
+        # overlay smali twin covers TYPE_SYSTEM_ERROR like the Java rule
+        self.assertIn("PLAT-OVERLAY-WINDOW", by_id)
+        for f in findings:
+            self.assertTrue(f.remediation, f.rule_id)
+            self.assertTrue(f.verify, f.rule_id)
+        # every smali rule id has a Java-twin with the same severity
+        java_sev = {r["id"]: r["severity"] for r in RC.RULES}
+        for r in RC.SMALI_RULES:
+            self.assertIn(r["id"], java_sev, r["id"])
+            self.assertEqual(r["severity"], java_sev[r["id"]], r["id"])
+
+    def test_smali_weak_cipher_requires_cipher_context(self):
+        # Parity with the jadx path: a bare "DES"/"RC4" string constant is
+        # NOT a finding on either surface (jadx needs a real
+        # Cipher.getInstance("DES") call); only a cipher-context literal is.
+        app = self.src / "smali2" / "com" / "app"
+        app.mkdir(parents=True)
+        (app / "B.smali").write_text(
+            '.method public f()V\n'
+            '    const-string v0, "DES"\n'          # unrelated constant (config key)
+            '    const-string v1, "protocol label RC4"\n'
+            '    return-void\n'
+            '.end method\n')
+        self.assertEqual(S.scan_smali(self.src / "smali2"), [])
+        # jadx side of the same input agrees: no finding at all
+        java_findings = self._scan('class T { static final String MODE = "DES"; }')
+        self.assertFalse(any(f.rule_id in ("CRYPTO-WEAK-CIPHER", "CRYPTO-LEGACY")
+                             for f in java_findings))
+        # but the same literal feeding Cipher.getInstance IS the high rule
+        (app / "C.smali").write_text(
+            '.method public f()V\n'
+            '    const-string v0, "RC4"\n'
+            '    invoke-static {v0}, Ljavax/crypto/Cipher;->getInstance(Ljava/lang/String;)Ljavax/crypto/Cipher;\n'
+            '    return-void\n'
+            '.end method\n')
+        findings = S.scan_smali(self.src / "smali2")
+        weak = [f for f in findings if f.rule_id == "CRYPTO-WEAK-CIPHER"]
+        self.assertEqual(len(weak), 1)
+        self.assertEqual(weak[0].severity, "high")
+        # cipher-context literals must not double-report as LEGACY
+        self.assertFalse(any(f.rule_id == "CRYPTO-LEGACY" for f in findings))
+
+    def test_collapse_preserves_distinct_evidence(self):
+        # 3 distinct cleartext URLs collapse to one finding but keep the
+        # other hosts in a capped roll-up
+        events = [{"hook": "network", "data": {"event": "URL", "url": u, "cleartext": True}}
+                  for u in ("http://api.example.com/a", "http://cdn.example.com/b",
+                            "http://telemetry.example.net/c")]
+        fs = D._collect_keys(events)["findings"]
+        self.assertEqual(len(fs), 1)
+        self.assertEqual(fs[0]["occurrences"], 3)
+        self.assertIn("api.example.com", fs[0]["evidence"])
+        self.assertIn("also:", fs[0]["evidence"])
+        self.assertIn("cdn.example.com", fs[0]["evidence"])
+        self.assertIn("telemetry.example.net", fs[0]["evidence"])
+        # a sensitive clipboard read is not hidden by a non-sensitive first one
+        events = [
+            {"hook": "privacy", "data": {"event": "clipboard_read", "items": 1, "label": "note"}},
+            {"hook": "privacy", "data": {"event": "clipboard_read", "items": 1, "label": "password copy", "sensitive": True}},
+        ]
+        fs = D._collect_keys(events)["findings"]
+        self.assertEqual(len(fs), 1)
+        self.assertEqual(fs[0]["occurrences"], 2)
+        self.assertIn("sensitive keyword", fs[0]["evidence"])
+        # identical repeats collapse without an "also:" roll-up
+        events = [{"hook": "deviceprivacy", "data": {"event": "location_request",
+                   "method": "getLastKnownLocation", "provider": "gps"}}] * 5
+        fs = D._collect_keys(events)["findings"]
+        self.assertEqual(len(fs), 1)
+        self.assertEqual(fs[0]["occurrences"], 5)
+        self.assertNotIn("also:", fs[0]["evidence"])
+        # distinct providers under the same method are preserved
+        events = [{"hook": "deviceprivacy", "data": {"event": "location_request",
+                   "method": "requestLocationUpdates", "provider": p}}
+                  for p in ("gps", "network")]
+        fs = D._collect_keys(events)["findings"]
+        self.assertEqual(len(fs), 1)
+        self.assertIn("provider=network", fs[0]["evidence"])
+        # the roll-up cap is pinned: base + 3 alts are listed, the 4th and 5th
+        # distinct URLs are counted but marked as truncated ("+N more")
+        events = [{"hook": "network", "data": {"event": "URL", "url": f"http://h{i}.example.com/", "cleartext": True}}
+                  for i in range(5)]
+        fs = D._collect_keys(events)["findings"]
+        self.assertEqual(len(fs), 1)
+        self.assertEqual(fs[0]["occurrences"], 5)
+        self.assertIn("h0.example.com", fs[0]["evidence"])
+        for i in (1, 2, 3):
+            self.assertIn(f"h{i}.example.com", fs[0]["evidence"])
+        self.assertNotIn("h4.example.com", fs[0]["evidence"])
+        self.assertIn("+1 more", fs[0]["evidence"])
+
+    def test_block_renders_runtime_method(self):
+        # a dynamic finding canonicalised onto a static rule id keeps the
+        # hooked method visible in the rendered block
+        f = {"rule_id": "PRIV-SMS", "title": "SMS sent at runtime via sendTextMessage",
+             "severity": "high", "masvs": "MASVS-PRIVACY-2", "confidence": "confirmed",
+             "evidence": "dest_len=11; 2 call(s) total", "location": "runtime",
+             "source": "dynamic", "method": "sendTextMessage", "also_reported_as": ["DYN-PRIV-SMS"]}
+        block = R._block(f, 1)
+        self.assertIn("[runtime call: sendTextMessage]", block)
+
+    def test_engine_local_ids_get_generic_remediation(self):
+        for rid in ("DYN-COVERAGE-GAP", "DYN-HOOK-ERROR", "DYN-SSL-OBS"):
+            f = R._backfill_metadata({"rule_id": rid, "title": "t", "severity": "info",
+                                      "evidence": "e", "source": "dynamic"})
+            self.assertTrue(f["remediation"], rid)
+            self.assertTrue(f["verify"], rid)
+            self.assertIn("Remediation", R._block(f, 1))
+
+    def test_smali_positive_findings_carry_positive_flag(self):
+        app = self.src / "smali3" / "com" / "app"
+        app.mkdir(parents=True)
+        (app / "P.smali").write_text(
+            '.method public f()V\n'
+            '    new-instance v0, Lokhttp3/CertificatePinner$Builder;\n'
+            '    return-void\n'
+            '.end method\n')
+        findings = S.scan_smali(self.src / "smali3")
+        pin = [f for f in findings if f.rule_id == "NET-CERT-PINNING"]
+        self.assertEqual(len(pin), 1)
+        self.assertEqual(pin[0].severity, "info")
+        self.assertTrue(pin[0].extra.get("positive"))
+        self.assertTrue(R._is_positive(pin[0].as_dict()))
+
+    def test_readme_rule_counts_match_modules(self):
+        readme = (ROOT / "audit" / "README.md").read_text()
+        total = len(RC.RULES) + len(RC.NATIVE_RULES) + len(RC.SMALI_RULES)
+        m = re.search(r"jadx \+ (\d+) MASVS rules", readme)
+        self.assertIsNotNone(m)
+        self.assertEqual(int(m.group(1)), total)
+        m = re.search(r"the (\d+)-rule code\n?set", readme)
+        self.assertIsNotNone(m)
+        self.assertEqual(int(m.group(1)), len(RC.RULES))
 
 if __name__ == "__main__":
     unittest.main()

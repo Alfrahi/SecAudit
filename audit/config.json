@@ -54,7 +54,8 @@
       "07_ipc",
       "08_logs",
       "09_emulator",
-      "10_privacy"
+      "10_privacy",
+      "11_deviceprivacy"
     ],
     "spawn_timeout_sec": 60
   },
