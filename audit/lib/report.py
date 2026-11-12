@@ -8,11 +8,13 @@ from pathlib import Path
 from . import common as C
 from . import coverage as COV
 from . import rules_code as RC
+from . import rules_manifest as RM
 
 # Rules that describe a good defensive control, not a defect.  Component and
 # permission inventories are *not* controls even though they are informational.
 POSITIVE_IDS = {
     "MANIFEST-PINNING", "PLAT-ENCRYPTED-SP", "DYN-DETECTOR", "PLAT-TAPJACKING-PROTECTED",
+    "NET-CERT-PINNING",
 }
 
 # Cross-engine duplicates.  MobSF keys are derived from its own rule names;
@@ -40,6 +42,9 @@ DEDUPE_ALIASES = {
     "dyn-ssl-trust": "NET-TRUST-ALL",
     "dyn-priv-clipboard": "IPC-CLIPBOARD-LEAK",
     "dyn-priv-package-query": "PRIV-APP-VISIBILITY",
+    "dyn-priv-device-id": "PRIV-DEVICE-ID",
+    "dyn-priv-sms": "PRIV-SMS",
+    "dyn-priv-location": "PRIV-LOCATION",
     # A crypto-bound biometric gate is the intended use, so it stays its own
     # informational finding rather than merging into the defect rule.
     "dyn-auth-biometric": "AUTH-BIOMETRIC-NO-CRYPTO",
@@ -467,6 +472,11 @@ def _block(f: dict, idx: int) -> str:
     # rule, on top of static.py's scan-time snippet redaction.
     loc = C.redact(str(f.get("location") or ""))
     ev = C.redact(str(f.get("evidence") or ""))
+    # Dynamic findings carry the hooked method/class; keep it visible even
+    # after the finding was canonicalised onto a static rule id.
+    detail = f.get("method") or f.get("cls")
+    if detail:
+        ev += f" [runtime call: {C.redact(str(detail))}]"
     snip = (f.get("snippet") or "").strip()
     if snip:
         # static.py redacts snippets at scan time; rules whose match can carry
@@ -514,6 +524,45 @@ def _block(f: dict, idx: int) -> str:
 """
 
 
+_CODE_RULES_BY_ID = {r["id"]: r for r in RC.RULES}
+
+
+def _backfill_metadata(f: dict) -> dict:
+    """Fill missing rule metadata from the rule tables, keyed by canonical id.
+
+    Dynamic and ZAP findings carry no remediation/verify of their own; a
+    dynamic-only observation of a rule that also exists statically (e.g.
+    DYN-PRIV-SMS -> PRIV-SMS) must still render Impact/Remediation/Verify.
+    Code rules keep their prose in the RULES dicts (note/cwe), manifest rules
+    in MANIFEST_RULES; RULE_META only carries remediation/verify.
+    """
+    rid = _canonical_rule_id(str(f.get("rule_id") or ""))
+    meta = RC.RULE_META.get(rid) or RM.MANIFEST_RULES.get(rid) or {}
+    rule = _CODE_RULES_BY_ID.get(rid) or {}
+    note = rule.get("note") or ""
+    fallbacks = {
+        "description": meta.get("description") or note,
+        "impact": meta.get("impact") or note,
+        "remediation": meta.get("remediation") or "",
+        "verify": meta.get("verify") or "",
+        "cwe": meta.get("cwe") or rule.get("cwe") or "",
+    }
+    for key, val in fallbacks.items():
+        if val and not str(f.get(key) or "").strip():
+            f[key] = val
+    # Engine-local ids (DYN-*, ZAP-*) have no rule-table entry; give them a
+    # generic action instead of rendering an empty Remediation/Verification.
+    raw = str(f.get("rule_id") or "")
+    if raw.upper().startswith(("DYN-", "ZAP-")):
+        if not str(f.get("remediation") or "").strip():
+            f["remediation"] = ("Re-run the dynamic/proxy stage so this surface is actually "
+                                "observed; until then treat the absence of evidence as a coverage gap, not a pass.")
+        if not str(f.get("verify") or "").strip():
+            f["verify"] = ("Confirm the corresponding hook installs and fires (no DYN-COVERAGE-GAP/"
+                           "DYN-HOOK-ERROR) and that the event appears in dynamic/events.json.")
+    return f
+
+
 def load_findings(slug: str) -> list[dict]:
     base = C.work_dir() / slug
     out: list[dict] = []
@@ -546,6 +595,7 @@ def load_findings(slug: str) -> list[dict]:
                          for c in (a.get("cweid") or [])]
                         if isinstance(a.get("cweid"), list) else [],
             })
+    out = [_backfill_metadata(f) for f in out]
     uniq = _merge_duplicates(out)
     pkg = str((C.read_json(C.work_dir() / slug / "inventory.json") or {}).get("package") or "")
     apply_baseline(uniq, package=pkg or None)

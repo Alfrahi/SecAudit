@@ -23,7 +23,7 @@ audit/
   config.json    tool paths, device policy, MobSF/ZAP settings
   baseline.json  accepted risks excluded from the score (no secrets)
   lib/           modules (static / sca / dynamic / mobsf / zap / report / clean)
-  frida/         Frida hook scripts (01..10), injected lazily
+  frida/         Frida hook scripts (01..11), injected lazily
   fixtures/      synthetic vulnerable APK + build script (pipeline smoke test)
   README.md      this file
 work/<package>/  per-app intermediate artefacts (apktool, jadx, findings)
@@ -52,7 +52,7 @@ tools/            apktool, dependency-check, jadx, zap, Docker (MobSF)
 |---|---|
 | `preflight` | Checks every tool, device, MobSF and ZAP |
 | `inventory [--apk X]` | SHA-256, signer cert, aapt badging, SDK levels |
-| `static [--apk X] [--no-decompile]` | apktool + jadx + 75 MASVS rules (Java, native `.so`, smali fallback) |
+| `static [--apk X] [--no-decompile]` | apktool + jadx + 71 MASVS rules (Java, native `.so`, smali fallback) |
 | `sca [--apk X]` | dependency-check (needs internet for the NVD feed) |
 | `mobsf [--apk X]` | MobSF upload/scan/report via REST API |
 | `dynamic --duration 30 [--spoof] [--hide-root] [--unpin]` | Frida hooks on device |
@@ -77,7 +77,7 @@ it needs a device; `all --with-dynamic [--duration 30] [--proxy]` opts in.
 
 ## Static coverage
 
-`static` scans three surfaces: jadx-decompiled Java/Kotlin (the 49-rule code
+`static` scans three surfaces: jadx-decompiled Java/Kotlin (the 57-rule code
 set, including SDK-gated rules such as `IPC-RECEIVER-UNEXPORTED` on
 targetSdk 34+), the ASCII strings of bundled `lib/<abi>/*.so` (endpoints and
 secret literals), and — when jadx yields no sources — apktool smali as a
@@ -179,6 +179,37 @@ Three java-bridge realities, all confirmed on an emulator rather than assumed:
   `frida.checksums` / `SECAUDIT_FRIDA_SHA256`) before decompression.  A missing
   checksum aborts the download; the tool never remounts `/` just to start
   frida-server from `/data/local/tmp`.
+
+## Device privacy hooks (11_deviceprivacy.js)
+
+An eleventh hook observes the device-privacy surface that static rules only
+pattern-match: `TelephonyManager` identifier getters, `SmsManager` sends and
+`LocationManager` requests.  Like `10_privacy.js` it reports **flags, never
+values** — the method name for identifier reads, the destination *length* for
+SMS (the body is never read), the provider name for location requests — and
+every class goes through the retrying `install(name, attempts, apply)`:
+
+| Event | Rule | Severity | Merges into |
+|---|---|---|---|
+| `device_id_read` | `DYN-PRIV-DEVICE-ID` | medium | `PRIV-DEVICE-ID` |
+| `sms_send` | `DYN-PRIV-SMS` | high | `PRIV-SMS` |
+| `location_request` | `DYN-PRIV-LOCATION` | medium | `PRIV-LOCATION` |
+
+Repeated runtime events of the same rule are collapsed into one finding with
+an `occurrences` count (mirroring the static scanner), so a polled location
+API does not flood the score.  `_util` events are surfaced too: a hook whose
+class never loads becomes an informational `DYN-COVERAGE-GAP`, and installer
+failures a low `DYN-HOOK-ERROR` — a failed hook is visible in the report, not
+silently dropped.
+
+The static counterparts cover the same issues in decompiled code:
+`CODE-DESERIALIZE` (`ObjectInputStream.readObject`), `PRIV-DEVICE-ID`,
+`PRIV-SMS`, `PRIV-LOCATION`, `CRYPTO-WEAK-CIPHER` (bare `"DES"`/`"RC4"` cipher
+names, which default to ECB+PKCS5), `CRYPTO-KEYSTORE-NO-AUTH` (a
+`KeyGenParameterSpec.Builder` chain without `setUserAuthenticationRequired`),
+`PLAT-OVERLAY-WINDOW` (overlay window types) and the positive control
+`NET-CERT-PINNING`.  On the manifest side, `MANIFEST-ACCESSIBILITY-SERVICE`
+flags any `<service>` bound with `BIND_ACCESSIBILITY_SERVICE`.
 
 ## Emulator notes
 

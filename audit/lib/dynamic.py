@@ -10,6 +10,7 @@ ZAP instance running in PASSIVE mode (no scanning of any third party).
 from __future__ import annotations
 
 import json
+import re
 import sys
 import time
 from pathlib import Path
@@ -269,6 +270,40 @@ def _collect_keys(findings: list[dict]) -> dict:
             else:
                 title, confidence = f"Privacy: {ev_name}", "confirmed"
                 evidence = json.dumps(d)[:200]
+        elif h == "deviceprivacy":
+            ev_name = str(d.get("event", ""))
+            if ev_name == "device_id_read":
+                sev, title, confidence = "medium", f"Device identifier read at runtime ({d.get('method')})", "confirmed"
+                masvs, rule = "MASVS-PRIVACY-2", "DYN-PRIV-DEVICE-ID"
+                evidence = f"TelephonyManager.{d.get('method')}()"
+            elif ev_name == "sms_send":
+                sev, title, confidence = "high", f"SMS sent at runtime via {d.get('method')}", "confirmed"
+                masvs, rule = "MASVS-PRIVACY-2", "DYN-PRIV-SMS"
+                # destination reported as a length; the body is never read
+                evidence = f"dest_len={d.get('dest_len')}"
+            elif ev_name == "location_request":
+                sev, title, confidence = "medium", f"Location requested at runtime ({d.get('method')})", "likely"
+                masvs, rule = "MASVS-PRIVACY-2", "DYN-PRIV-LOCATION"
+                evidence = f"provider={d.get('provider') or 'unknown'}"
+            else:
+                title, confidence = f"DevicePrivacy: {ev_name}", "confirmed"
+                evidence = json.dumps(d)[:200]
+        elif h == "_util":
+            # Bootstrap/installed heartbeats are not findings; a hook that
+            # never installed is a coverage gap and must be visible, not
+            # silently dropped ("absent evidence is not evidence of absence").
+            ev_name = str(d.get("event", ""))
+            if ev_name in ("hook_unavailable", "java_never_available"):
+                sev, title, confidence = "info", f"Hook unavailable: {d.get('cls') or ev_name}", "confirmed"
+                masvs, rule = "MASVS-CODE-1", "DYN-COVERAGE-GAP"
+                evidence = (f"class {d.get('cls')} never loaded after retries; its hooks did not run"
+                            if d.get("cls") else "Java bridge never became available")
+            elif ev_name in ("installer_error", "perform_error", "boot_error", "java_bridge_missing"):
+                sev, title, confidence = "low", f"Hook installer error ({ev_name})", "confirmed"
+                masvs, rule = "MASVS-CODE-1", "DYN-HOOK-ERROR"
+                evidence = C.redact(json.dumps(d)[:200])
+            else:
+                continue
         elif h == "emulator":
             ev_name = str(d.get("event", ""))
             # Older hook bundles emitted unpin telemetry on the emulator
@@ -286,12 +321,79 @@ def _collect_keys(findings: list[dict]) -> dict:
                 evidence = json.dumps(d)[:200]
         else:
             continue
-        out.append({
+        rec = {
             "rule_id": rule, "title": title, "severity": sev, "masvs": masvs,
             "confidence": confidence, "evidence": evidence, "location": "runtime",
             "snippet": "", "source": "dynamic",
-        })
-    return {"findings": out, "counts": counts}
+        }
+        # Discriminator for occurrence collapsing: the hooked method (or the
+        # class for _util events) keeps distinct calls/classes as distinct
+        # findings instead of merging them into one.
+        for k in ("method", "cls"):
+            if d.get(k):
+                rec[k] = str(d[k])
+        out.append(rec)
+    return {"findings": _collapse_repeats(out), "counts": counts}
+
+
+_CONF_RANK = {"confirmed": 3, "likely": 2, "potential": 1, "info": 0}
+
+
+def _collapse_repeats(findings: list[dict]) -> list[dict]:
+    """Group runtime findings by (rule, method/cls), mirroring scan_code.
+
+    High-frequency hooks (location polls, clipboard reads, TLS observations)
+    would otherwise emit one finding per event and flood the score.  The
+    first occurrence is kept, strongest severity/confidence wins, and the
+    evidence gains an occurrence count - plus a capped, redacted roll-up of
+    the *distinct* other observations ("; also: ..."), so collapsing never
+    hides a second host, provider or sensitive flag.
+    """
+    out: list[dict] = []
+    by_key: dict[tuple, dict] = {}
+    for f in findings:
+        key = (str(f.get("rule_id") or ""), str(f.get("method") or f.get("cls") or ""))
+        cur = by_key.get(key)
+        if cur is None:
+            g = dict(f)
+            g["occurrences"] = 1
+            g["_base"] = str(f.get("evidence") or "")
+            g["_seen"] = {_norm_ev(g["_base"])}
+            g["_alts"] = []
+            g["_more"] = 0
+            by_key[key] = g
+            out.append(g)
+            continue
+        cur["occurrences"] = cur.get("occurrences", 1) + 1
+        if C.SEV_ORDER.get(f.get("severity", "info"), 0) > C.SEV_ORDER.get(cur.get("severity", "info"), 0):
+            cur["severity"] = f["severity"]
+        if _CONF_RANK.get(f.get("confidence", ""), 0) > _CONF_RANK.get(cur.get("confidence", ""), 0):
+            cur["confidence"] = f["confidence"]
+        ev = str(f.get("evidence") or "")
+        if _norm_ev(ev) not in cur["_seen"]:
+            cur["_seen"].add(_norm_ev(ev))
+            if len(cur["_alts"]) < 3:
+                cur["_alts"].append(ev)
+            else:
+                # the roll-up is capped; count the dropped ones so the
+                # evidence says the enumeration is incomplete
+                cur["_more"] += 1
+        text = f"{cur['_base']}; {cur['occurrences']} call(s) total"
+        if cur["_alts"]:
+            text += "; also: " + "; ".join(a[:80] for a in cur["_alts"])
+        if cur["_more"]:
+            text += f"; +{cur['_more']} more"
+        cur["evidence"] = C.redact(text)
+    for g in out:
+        g.pop("_base", None)
+        g.pop("_seen", None)
+        g.pop("_alts", None)
+        g.pop("_more", None)
+    return out
+
+
+def _norm_ev(text: str) -> str:
+    return re.sub(r"\s+", " ", text).strip().lower()[:120]
 
 
 def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
@@ -327,7 +429,7 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
     js, hooks = load_scripts(cfg.get("frida", {}).get(
         "hooks", ["01_crypto", "02_storage", "03_network", "04_ssl",
                   "05_root", "06_webview", "07_ipc", "08_logs",
-                  "09_emulator", "10_privacy"]),
+                  "09_emulator", "10_privacy", "11_deviceprivacy"]),
         opts=opts)
     C.log(f"loaded hooks: {', '.join(hooks)}")
 
