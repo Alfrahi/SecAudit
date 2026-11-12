@@ -4,15 +4,21 @@
 Usage:
   audit preflight                     # verify tools, device, MobSF, ZAP
   audit inventory [--apk X]           # APK metadata + signer info
-  audit static    [--apk X]           # apktool + jadx + rule scan
+  audit static    [--apk X] [--no-decompile]  # apktool + jadx + rule scan
   audit sca       [--apk X]           # dependency-check (CVE)
   audit mobsf     [--apk X]           # MobSF static analysis via API
-  audit dynamic   --apk X [--pkg P]   # Frida runtime instrumentation
+  audit dynamic   [--apk X] [--pkg P] [--duration N]
+              [--spoof] [--hide-root] [--unpin] [--proxy]
   audit zap start                     # start passive ZAP daemon
-  audit zap export [--out DIR]        # export passive ZAP alerts
-  audit report     [--apk X]           # render reports
-  audit clean      [--apk X] [--yes]   # drop intermediate work/ artefacts
-  audit all      [--apk X]            # full pipeline
+  audit zap export [--out DIR] [--apk X]   # export passive alerts
+  audit report    [--apk X] [--fail-on SEV]   # render reports
+  audit clean     [--apk X] [--yes]   # drop intermediate work/ artefacts
+  audit all       [--apk X] [--skip X ...] [--no-decompile]
+              [--with-dynamic] [--duration N] [--proxy]
+              [--spoof] [--hide-root] [--unpin]
+
+Every command accepts --config / --work-dir / --reports-dir; without --apk it
+targets every apks/*.apk (sorted).  Full reference: audit/README.md.
 
 Scope guard: no module in this toolkit sends active traffic to any
 third-party service.  ZAP runs passive-only, and dynamic testing targets

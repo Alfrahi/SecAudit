@@ -28,8 +28,8 @@ otherwise gets wrong (entry points, non-obvious behaviour, conventions).
   The unittest equivalent also works: `.venv/bin/python -m unittest
   tests.test_audit`. `discover -s tests -t .` fails ("Start directory is not
   importable") — no `tests/__init__.py`.
-  Suite is fast (~0.3s), touches no device, no tool, no network, and has no
-  pytest config file. Run it after any change under `audit/`.
+  Suite is fast (181 tests, ~0.5s), touches no device, no tool, no network, and
+  has no pytest config file. Run it after any change under `audit/`.
 - `./sec-audit preflight` is the environment self-check (tools, adb, docker,
   frida, MobSF/ZAP reachability) and works even if a `lib/` module is broken,
   because `audit.py` imports stage modules lazily — keep that property.
