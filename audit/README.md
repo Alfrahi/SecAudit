@@ -1,52 +1,121 @@
 # SecAudit — Android App Security Audit Toolkit
 
-Defensive, client-side security assessment of Android apps (local shops,
+Defensive, **client-side** security assessment of Android apps (local shops,
 e-wallets, official portals) using OWASP **MASVS v2 / MASTG** criteria.
 
 Everything runs locally. **No active traffic is ever sent to any third-party
 service.** ZAP runs passive-only, and dynamic testing uses apps installed on
-your own emulator with test accounts you own.
+your own emulator with test accounts you own. Server-side behaviour is never
+attacked or probed.
 
 ```bash
 ./sec-audit preflight               # verify environment
-./sec-audit all                     # full pipeline
+./sec-audit all                     # full pipeline (no dynamic)
 ./sec-audit report                  # render reports
 ./sec-audit dynamic --duration 30   # Frida runtime analysis
 ```
 
-## Layout
+## Contents
+
+1. [Quick start](#quick-start)
+2. [Repository layout](#repository-layout)
+3. [Tools](#tools)
+4. [Commands](#commands)
+5. [Configuration reference](#configuration-reference)
+6. [Secrets, .env and redaction](#secrets-env-and-redaction)
+7. [Stage reference](#stage-reference)
+8. [Static analysis](#static-analysis)
+9. [Rule catalogue](#rule-catalogue)
+10. [Framework fingerprinting](#framework-fingerprinting)
+11. [Dynamic analysis](#dynamic-analysis)
+12. [Frida hook catalogue](#frida-hook-catalogue)
+13. [Privacy hooks (10_privacy.js)](#privacy-hooks-10_privacyjs)
+14. [Device privacy hooks (11_deviceprivacy.js)](#device-privacy-hooks-11_deviceprivacyjs)
+15. [SCA (dependency-check)](#sca-dependency-check)
+16. [ZAP passive proxy](#zap-passive-proxy)
+17. [Reports](#reports)
+18. [Stage coverage](#stage-coverage)
+19. [Dedupe and scoring](#dedupe-and-scoring)
+20. [Accepted risks (baseline)](#accepted-risks-baseline)
+21. [Emulator notes](#emulator-notes)
+22. [Confidence & honesty policy](#confidence--honesty-policy)
+23. [Disk usage](#disk-usage)
+24. [Fixture app](#fixture-app)
+25. [Tests](#tests)
+26. [Troubleshooting](#troubleshooting)
+27. [Adding a rule](#adding-a-rule)
+
+## Quick start
+
+```bash
+# one-time
+cp .env.example .env            # add MOBSF_API_KEY / ZAP_API_KEY / NVD_API_KEY
+./sec-audit preflight           # java, adb, docker, apktool, jadx, frida, AVDs, MobSF, ZAP
+
+# audit
+cp /path/to/target.apk apks/    # or pass --apk /path/to/target.apk
+./sec-audit all                 # inventory → static → sca → mobsf → report
+./sec-audit report --fail-on high    # gate a pipeline on severity
+```
+
+Targets: every command defaults to **all** `apks/*.apk` (sorted); `--apk X`
+restricts it to one file. `dynamic` additionally prompts for a duration (30–60s
+is a good start) and defaults to 60s when stdin is not a TTY.
+
+Requirements are vendored in `tools/` (~600MB, do not delete) except for a JDK,
+the Android SDK/emulator and Docker, which come from the host and are
+auto-detected (`JAVA_HOME`, `ANDROID_HOME`/`ANDROID_SDK_ROOT`, standard SDK
+paths, `PATH`).
+
+## Repository layout
 
 ```
-apks/            drop the target APKs here
+sec-audit                    CLI wrapper (exec .venv/bin/python audit/audit.py)
 audit/
-  audit.py       CLI entry point
-  config.json    tool paths, device policy, MobSF/ZAP settings
-  baseline.json  accepted risks excluded from the score (no secrets)
-  lib/           modules (static / sca / dynamic / mobsf / zap / report / clean)
-  frida/         Frida hook scripts (01..11), injected lazily
-  fixtures/      synthetic vulnerable APK + build script (pipeline smoke test)
-  README.md      this file
-work/<package>/  per-app intermediate artefacts (apktool, jadx, findings)
-reports/          rendered reports (SUMMARY.md + per-app markdown/JSON)
-.frida/           cached frida-server binaries
+  audit.py         CLI entry point (argparse only; stage logic lives in lib/)
+  config.json      tool paths, device policy, MobSF/ZAP settings, scan/report policy
+  baseline.json    accepted risks excluded from the score (no secrets)
+  lib/            stage modules (see "Stage reference")
+  frida/           hook scripts _util.js + 01_crypto .. 11_deviceprivacy
+  fixtures/        synthetic vulnerable APK sources + build_testapk.sh
+  README.md        this file
+apks/              drop the target APKs here
+work/<package>/    per-app intermediate artefacts (apktool, jadx, findings)
+reports/           rendered reports (SUMMARY.md + <slug>-report.md + <slug>-findings.json)
+.frida/            cached frida-server binaries
 .dependency-check-data/   OWASP dependency-check CVE cache
-.mobsf/           MobSF container data
-tools/            apktool, dependency-check, jadx, zap, Docker (MobSF)
+.mobsf/            MobSF container data
+.env               git-ignored credentials (template: .env.example)
+tools/             apktool, dependency-check, jadx, zap, Docker (MobSF) - vendored
+tests/             unittest suite (also collected by pytest)
 ```
+
+`work/`, `reports/`, `.frida/`, `.mobsf/`, `apks/*` are git-ignored output; only
+the synthetic fixture APK is tracked. Agents must not commit regenerated reports.
+
+Note the work directory is named after the **package**, not the APK file:
+`static.analyse_apk()` may run twice (once to learn the package from the decoded
+manifest) and moves `work/<apk-stem>/` to `work/<package-slug>/`, deleting the
+stem dir. Always resolve it through `common.workdir_for()`, never by hand.
 
 ## Tools
 
-| Tool | Where | Used for |
-|---|---|---|
-| apktool 3.0.3 | `tools/apktool` | manifest + resources decode |
-| jadx 1.5.6 | `tools/jadx` | Java decompilation |
-| OWASP dependency-check 13 | `tools/dependency-check` | CVE matching for bundled libs |
-| MobSF 4.6.2 | Docker `127.0.0.1:8000` | second static engine + component inventory |
-| Frida 17.26.2 | `.venv` + `.frida/frida-server` | runtime instrumentation |
-| ZAP 2.17.0 | `tools/zap` | **passive** traffic inspection |
-| Android SDK / emulator | auto-detected (`ANDROID_HOME`, `ANDROID_SDK_ROOT`, standard SDK paths) | devices |
+| Tool | Version | Where | Used for |
+|---|---|---|---|
+| apktool | 3.0.3 | `tools/apktool/apktool.jar` | manifest + resources decode |
+| jadx | 1.5.6 | `tools/jadx/bin/jadx` | Java decompilation |
+| OWASP dependency-check | 13 | `tools/dependency-check` | CVE matching for bundled libs |
+| MobSF | 4.6.2 | Docker `127.0.0.1:8000` | second static engine + component inventory |
+| Frida | 17.26.2 | `.venv` + `.frida/frida-server` | runtime instrumentation |
+| ZAP | 2.17.0 | `tools/zap/zap.sh` | **passive** traffic inspection |
+| Android SDK / emulator | host | auto-detected (`ANDROID_HOME`, `ANDROID_SDK_ROOT`, standard SDK paths) | devices |
+| Docker | host | `PATH` | MobSF container |
 
 ## Commands
+
+Global options (accepted by every sub-command): `--config PATH` (extra
+config file merged over `audit/config.json`), `--work-dir DIR`,
+`--reports-dir DIR`.
 
 | Command | Purpose |
 |---|---|
@@ -55,136 +124,484 @@ tools/            apktool, dependency-check, jadx, zap, Docker (MobSF)
 | `static [--apk X] [--no-decompile]` | apktool + jadx + 71 MASVS rules (Java, native `.so`, smali fallback) |
 | `sca [--apk X]` | dependency-check (needs internet for the NVD feed) |
 | `mobsf [--apk X]` | MobSF upload/scan/report via REST API |
-| `dynamic --duration 30 [--spoof] [--hide-root] [--unpin]` | Frida hooks on device |
+| `dynamic [--apk X] [--pkg P] [--duration N] [--spoof] [--hide-root] [--unpin] [--proxy]` | Frida hooks on device |
 | `zap start` / `zap export [--out DIR] [--apk X]` | Start passive proxy / dump findings |
 | `report [--apk X] [--fail-on SEV]` | Markdown + JSON per app, plus SUMMARY |
 | `clean [--apk X] [--yes]` | Reclaim work/ disk; keeps every JSON result |
-| `all [--skip X] [--with-dynamic]` | Everything except `dynamic` |
+| `all [--apk X] [--skip X] [--no-decompile] [--with-dynamic] ...` | Everything except `dynamic` |
+
+Exit statuses: `0` success, `1` nothing to do / no APKs found / stage failure,
+`3` only from `report --fail-on SEV`.
 
 `--spoof` / `--hide-root` / `--unpin` are **only** for apps that refuse to run
 in the emulator; they are recorded in the report as environment controls so the
-reader can judge the result.  `zap start` launches ZAP in `safe` mode (ZAP has
-no `passive` mode; passive scanning is enabled separately and active scanners
-are disabled), and `zap export` writes `work/zap/zap_passive.json`.  Alerts
-produced by a *manual* proxy session are attributed to an app with
-`zap export --apk <apk>`, which writes into `work/<package>/dynamic/zap/` so
-`report` merges them; the report warns when an unattributed export is found.
+reader can judge the result. `--proxy` mirrors the emulator's traffic through
+the local passive ZAP (`dynamic --proxy`, or `all --with-dynamic --proxy`).
+
+`zap start` launches ZAP in `safe` mode (ZAP has no `passive` mode; passive
+scanning is enabled separately and active scanners are disabled), and
+`zap export` writes `work/zap/zap_passive.json`. Alerts produced by a *manual*
+proxy session are attributed to an app with `zap export --apk <apk>`, which
+writes into `work/<package>/dynamic/zap/` so `report` merges them; the report
+warns when an unattributed export is found.
 
 `report --fail-on high` exits with status 3 when any surviving finding is at or
 above that severity (after cross-engine dedupe and baseline suppression), so a
-pipeline can gate on the result.  `all` never runs `dynamic` by itself because
+pipeline can gate on the result. `all` never runs `dynamic` by itself because
 it needs a device; `all --with-dynamic [--duration 30] [--proxy]` opts in.
 
-## Static coverage
+`clean` requires `--yes` when stdout is not a TTY.
+
+## Configuration reference
+
+`audit/config.json` is tracked configuration only — **never** API keys or
+machine-specific absolute paths.
+
+```jsonc
+{
+  "project": { "name": "...", "engagement": "", "authorization_ref": "" },
+
+  "paths": { "apks": "apks", "work": "work", "reports": "reports" },
+
+  "tools": {
+    "java_jdk21": "",            // "" = resolve from JAVA_HOME / PATH
+    "apktool": "tools/apktool/apktool.jar",
+    "jadx": "tools/jadx/bin/jadx",
+    "jadx_gui": "tools/jadx/bin/jadx-gui",
+    "dependency_check": "tools/dependency-check/bin/dependency-check.sh",
+    "zap_sh": "tools/zap/zap.sh",
+    "apksigner": "", "aapt2": "", "android_sdk": "", "sdkmanager": ""
+  },
+
+  "device": {
+    "preference": "emulator",     // physical device only as a fallback
+    "emulator_default": "Root",   // userdebug: adb root works
+    "emulator_noroot": "Default", // for apps that detect root
+    "boot_timeout_sec": 180,
+    "install_flags": "-r -t"
+  },
+
+  "mobsf":  { "container": "mobsf-audit", "api_url": "http://127.0.0.1:8000",
+              "api_key_env": "MOBSF_API_KEY", "enabled": true },
+
+  "zap":    { "port": 8090, "host": "127.0.0.1", "mode": "safe",
+              "api_key_env": "ZAP_API_KEY", "use_system_ca": true },
+
+  "frida":  { "checksums": {},    // optional pinned frida-server SHA-256s
+              "hooks": ["01_crypto", "02_storage", "03_network", "04_ssl",
+                        "05_root", "06_webview", "07_ipc", "08_logs",
+                        "09_emulator", "10_privacy", "11_deviceprivacy"],
+              "spawn_timeout_sec": 60 },
+
+  "scan":   { "skip_thirdparty_paths": ["com/google", "com/android", "androidx",
+              "kotlin", "okhttp3/", "com/squareup/okhttp", "retrofit2/",
+              "com/google/gson", "io/realm/", "com/facebook/react", "dagger/",
+              "butterknife"] },
+
+  "report": { "stale_after_days": 30 }
+}
+```
+
+Two mirror-relationships must be kept in sync when editing:
+
+* `frida.hooks` above and the fallback list inside `dynamic.run()` (there is
+  exactly one such list).
+* A new rule id in `rules_code.py` / `rules_manifest.py` and its `RULE_META`
+  entry with `remediation` + `verify` (a test fails otherwise), plus
+  `REDACT_RULES` when matches can contain a secret.
+
+`zap.mode` is clamped: anything other than a real ZAP mode falls back to
+`safe`, and a mode that permits active actions is refused — the toolkit is
+passive-only by policy.
+
+## Secrets, .env and redaction
+
+`config.json` intentionally contains no API keys and no machine-specific
+absolute paths. All credentials are read from `.env` (git-ignored) or the
+process environment at startup; the tracked `.env.example` carries only
+placeholders:
+
+```bash
+cp .env.example .env
+$EDITOR .env        # add MOBSF_API_KEY, ZAP_API_KEY, NVD_API_KEY, ...
+```
+
+Loaded keys: `MOBSF_API_KEY`, `ZAP_API_KEY`, `NVD_API_KEY`, and the optional
+`SECAUDIT_FRIDA_SHA256`. Existing environment variables take precedence over
+`.env`. Tool paths are project-relative or resolved from `PATH`, `JAVA_HOME`,
+`ANDROID_HOME`/`ANDROID_SDK_ROOT` and the standard SDK locations.
+
+Every text that reaches a report passes through `common.redact()`, whose
+patterns live in `audit/lib/common.py` (`_redact_patterns`) and cover
+assignment-style secrets, key specs, Stripe/AWS/Google/GitHub/Slack tokens and
+JWTs. Prefix-bearing token shapes keep their prefix so the reader can tell
+*which* kind of credential leaked, never the secret itself — so a new
+detection rule whose matches can carry a secret must add its shape there
+**and** list the rule id in `rules_code.REDACT_RULES`.
+
+## Stage reference
+
+`audit.py` is argparse only; stage logic is in `audit/lib/`. Modules are
+imported **lazily** so `preflight` keeps working even when another module is
+broken — keep that property.
+
+| Stage | Module | Reads | Writes to `work/<package>/` |
+|---|---|---|---|
+| `preflight` | `preflight.py` | tools, adb, docker, frida, AVDs, MobSF/ZAP reachability | — |
+| `inventory` | `inventory.py` | APK bytes, apksigner, aapt badging | `inventory.json` |
+| `static` | `static.py`, `rules_code.py`, `rules_manifest.py` | apktool tree, jadx sources, `lib/<abi>/*.so` | `static.json` + `apktool/`, `jadx/`, `apk.path` |
+| `sca` | `sca.py` | APK / extracted jars & resources | `sca.json` + `dc-apk/`, `jars/`, `dc-jars/` |
+| `mobsf` | `mobsf.py` | APK upload via REST API | `mobsf.json` |
+| `dynamic` | `dynamic.py`, `frida_setup.py`, `device.py`, `zap.py` | device + injected hooks | `dynamic/findings.json`, `dynamic/events.json`, `dynamic/zap/` |
+| `report` | `report.py`, `coverage.py` | every result JSON above | `reports/<slug>-report.md`, `reports/<slug>-findings.json`, `findings.all.json` |
+| `clean` | `clean.py` | `work/<package>/` | deletes reclaimables, keeps every JSON |
+
+`audit/lib/common.py` provides config/env loading, paths, subprocess, logging
+and `redact()` — everything goes through it. If `work/` or `reports/` is
+unwritable they silently fall back to `/tmp/secaudit/…` (copying existing
+contents once).
+
+`preflight` reports PASS/FAIL per check — java (JDK 21), apktool, aapt,
+apksigner, adb, docker, the `apks/` directory and APKs present, emulator AVDs,
+connected adb devices, the frida venv binary and python module, the MobSF API
+and the ZAP API.
+
+## Static analysis
 
 `static` scans three surfaces: jadx-decompiled Java/Kotlin (the 57-rule code
-set, including SDK-gated rules such as `IPC-RECEIVER-UNEXPORTED` on
-targetSdk 34+), the ASCII strings of bundled `lib/<abi>/*.so` (endpoints and
-secret literals), and — when jadx yields no sources — apktool smali as a
-fallback so code coverage is never silently zero.  Rules whose regexes cross
-statement boundaries use a `min_target_sdk` gate decided by the decoded
-manifest's `targetSdkVersion`, not by guesswork.
+set — a `*.java` glob also matches `.kt` — including SDK-gated rules such as
+`IPC-RECEIVER-UNEXPORTED` on targetSdk 34+, whose regexes cross statement
+boundaries and are gated by `min_target_sdk` against the decoded manifest's
+`targetSdkVersion` rather than by guesswork; an unknown SDK means the rule
+applies), the ASCII strings of bundled `lib/<abi>/*.so` (2 native rules for
+cleartext endpoints and secret literals), and — when jadx yields no sources —
+apktool smali (12 rules, reusing canonical ids so they dedupe with jadx
+findings) so code coverage is never silently zero.
+
+Plus 21 manifest/resource rules over the decoded `AndroidManifest.xml` and
+resource XML — 92 rule entries in total, 80 distinct rule ids.
+
+Library noise is suppressed twice: `rules_code.SKIP_PACKAGES` (regex hits on
+22 known library packages) and `config.json: scan.skip_thirdparty_paths`.
+
+`static --no-decompile` reuses an existing jadx tree (useful inside an active
+work directory); it still re-decodes the manifest with apktool. jadx exits
+non-zero even on success — `static.decompile()` judges success by whether
+`sources/**/*.java` exist, so do not "fix" the exit-code handling.
+
+`analyse_apk()` also emits `MANIFEST-FRAMEWORK` from `detect_framework()`, and
+writes the fingerprint to both `static.json` and `inventory.json` so it
+survives `clean` and `--no-decompile` re-runs (report reads inventory first,
+then falls back to static.json).
+
+## Rule catalogue
+
+Every rule ships with `cwe`, `description`, `impact`, `remediation` and `verify`
+metadata in JSON and Markdown reports. Severity is the rule's default; the
+report keeps the strongest severity/confidence when engines merge.
+
+### Native `.so` rules (2)
+
+| Rule | Title | Severity | MASVS | CWE | Confidence |
+|---|---|---|---|---|---|
+| `NATIVE-CLEARTEXT` | Cleartext HTTP endpoint in native code | medium | MASVS-NETWORK-1 | CWE-319 | likely |
+| `NATIVE-SECRET` | Secret-shaped literal in native code | high | MASVS-STORAGE-2 | CWE-798 | potential |
+
+### Smali fallback rules (12)
+
+Applied only when jadx produces no sources; ids are canonical so they dedupe
+with the equivalent Java findings in this catalogue.
+
+| Rule | Severity | MASVS | CWE | Confidence |
+|---|---|---|---|---|
+| `NET-CLEARTEXT` | high | MASVS-NETWORK-1 | CWE-319 | likely |
+| `CRYPTO-ECB` | high | MASVS-CRYPTO-1 | CWE-327 | likely |
+| `CRYPTO-LEGACY` | medium | MASVS-CRYPTO-2 | CWE-327 | likely |
+| `CRYPTO-WEAK-CIPHER` | high | MASVS-CRYPTO-2 | CWE-327 | likely |
+| `IPC-EXEC` | high | MASVS-PLATFORM-2 | CWE-78 | potential |
+| `STORE-EXTERNAL` | medium | MASVS-STORAGE-1 | CWE-522 | likely |
+| `CODE-DESERIALIZE` | high | MASVS-RESILIENCE-2 | CWE-502 | potential |
+| `PRIV-DEVICE-ID` | medium | MASVS-PRIVACY-2 | CWE-200 | potential |
+| `PRIV-SMS` | high | MASVS-PRIVACY-2 | CWE-200 | likely |
+| `PRIV-LOCATION` | medium | MASVS-PRIVACY-2 | CWE-200 | potential |
+| `PLAT-OVERLAY-WINDOW` | medium | MASVS-PLATFORM-3 | CWE-1021 | likely |
+| `NET-CERT-PINNING` | info | MASVS-NETWORK-2 | CWE-295 | confirmed |
+
+### Code rules — Java/Kotlin (57)
+
+`RULES` in `audit/lib/rules_code.py`. Three `info` rows are **positive
+controls** (`POSITIVE`): `NET-CERT-PINNING`, `PLAT-ENCRYPTED-SP` and
+`PLAT-TAPJACKING-PROTECTED` describe a defensive control in use, never a
+defect, and do not reduce the score.
+
+| Rule | Title | Severity | MASVS | CWE | Confidence |
+|---|---|---|---|---|---|
+| `CRYPTO-ECB` | Weak cipher mode (ECB / no IV) | high | MASVS-CRYPTO-1 | CWE-327 | likely |
+| `CRYPTO-NOIV` | Symmetric cipher used without an IV | low | MASVS-CRYPTO-1 | CWE-329 | potential |
+| `CRYPTO-LEGACY` | Legacy/deprecated cipher or hash | medium | MASVS-CRYPTO-2 | CWE-327 | likely |
+| `CRYPTO-STATICIV` | Hardcoded IV / salt in crypto setup | high | MASVS-CRYPTO-2 | CWE-1204 | potential |
+| `CRYPTO-KEYSTORE` | Key material stored outside Android Keystore | high | MASVS-CRYPTO-1 | CWE-922 | potential |
+| `CRYPTO-HARDCODED-KEY` | Hardcoded symmetric key in code | critical | MASVS-CRYPTO-1 | CWE-321 | confirmed |
+| `CRYPTO-INSECURE-PRNG` | Insecure PRNG used for security-sensitive operation | high | MASVS-CRYPTO-1 | CWE-338 | likely |
+| `CRYPTO-LOW-ITERATIONS` | Low PBKDF2 iteration count or weak key derivation | medium | MASVS-CRYPTO-2 | CWE-916 | likely |
+| `CRYPTO-RSA-PKCS1` | RSA used with PKCS#1 v1.5 padding | high | MASVS-CRYPTO-2 | CWE-327 | likely |
+| `CRYPTO-WEAK-CIPHER` | Broken cipher requested by bare name ("DES"/"RC4"/…), which defaults to ECB+PKCS5 | high | MASVS-CRYPTO-2 | CWE-327 | likely |
+| `NET-CLEARTEXT` | Cleartext HTTP endpoint in code | high | MASVS-NETWORK-1 | CWE-319 | likely |
+| `NET-TRUST-ALL` | TLS trust manager accepts any certificate | critical | MASVS-NETWORK-2 | CWE-295 | likely |
+| `NET-HOSTNAME` | Hostname verifier unconditionally returns true | critical | MASVS-NETWORK-2 | CWE-297 | likely |
+| `NET-TLS-VERSION` | Legacy TLS/SSL protocol version enabled | medium | MASVS-NETWORK-2 | CWE-327 | potential |
+| `NET-CERT-PINNING` | Certificate pinning in code (CertificatePinner) | info | MASVS-NETWORK-2 | CWE-295 | confirmed |
+
+| `STORE-PLAINTEXT` | Sensitive value written to SharedPreferences without encryption | medium | MASVS-STORAGE-1 | CWE-312 | likely |
+| `STORE-EXTERNAL` | Data written to external storage | medium | MASVS-STORAGE-1 | CWE-312 | likely |
+| `STORE-MODE` | World-readable/writable SharedPreferences mode | high | MASVS-STORAGE-1 | CWE-732 | likely |
+| `STORE-SQLI` | SQL query constructed via string concatenation (SQLi risk) | high | MASVS-STORAGE-1 | CWE-89 | likely |
+| `STORE-TEMP-FILE` | Insecure temporary file creation in shared directory | medium | MASVS-STORAGE-1 | CWE-377 | potential |
+| `PLAT-ENCRYPTED-SP` | EncryptedSharedPreferences used | info | MASVS-STORAGE-1 | CWE-312 | confirmed |
+| `LOG-SENSITIVE` | Possibly sensitive data written to logcat | medium | MASVS-PRIVACY-1 | CWE-532 | potential |
+| `LOG-TOKEN-DUMP` | Entire object/token dumped to log | low | MASVS-PRIVACY-1 | CWE-532 | potential |
+| `PRIV-BROADCAST` | Sensitive data broadcast without permission | medium | MASVS-PRIVACY-1 | CWE-927 | potential |
+| `IPC-CLIPBOARD-LEAK` | Sensitive data copied to system clipboard | medium | MASVS-PRIVACY-1 | CWE-200 | likely |
+| `PRIV-APP-VISIBILITY` | Installed-application enumeration | medium | MASVS-PRIVACY-2 | CWE-200 | potential |
+| `PRIV-DEVICE-ID` | Persistent device identifier read (IMEI / phone number / SIM) | medium | MASVS-PRIVACY-2 | CWE-200 | potential |
+| `PRIV-SMS` | SMS send or inbox access | high | MASVS-PRIVACY-2 | CWE-200 | likely |
+| `PRIV-LOCATION` | Location tracking requested | medium | MASVS-PRIVACY-2 | CWE-200 | likely |
+
+| `WEB-JS-BRIDGE` | JavaScript bridge exposed to WebView | high | MASVS-PLATFORM-1 | CWE-749 | likely |
+| `WEB-JS-ENABLED` | JavaScript enabled in WebView | low | MASVS-PLATFORM-1 | CWE-749 | info |
+| `WEB-FILE-ACCESS` | WebView file/universal access from file URLs enabled | high | MASVS-PLATFORM-1 | CWE-79 | likely |
+| `WEB-UNIVERSAL-FILE-ACCESS` | WebView universal file access enabled | high | MASVS-PLATFORM-1 | CWE-79 | likely |
+| `WEB-SSL-ERROR` | WebView proceeds through TLS errors | critical | MASVS-NETWORK-2 | CWE-295 | likely |
+| `WEB-INTENT-SCHEME` | Unsanitized `intent://` scheme handling in WebView | high | MASVS-PLATFORM-1 | CWE-926 | likely |
+| `WEB-MIXED-CONTENT` | WebView permits mixed HTTP/HTTPS content | high | MASVS-NETWORK-1 | CWE-319 | likely |
+| `WEB-SAFEBROWSING-DISABLED` | WebView Safe Browsing explicitly disabled | low | MASVS-RESILIENCE-2 | CWE-16 | confirmed |
+| `WEB-HTTPAUTH-PROCEED` | WebView HTTP authentication credentials supplied | high | MASVS-NETWORK-2 | CWE-287 | likely |
+| `IPC-EXEC` | Runtime command execution | high | MASVS-PLATFORM-5 | CWE-78 | potential |
+| `IPC-EXPLICIT-INTENT` | Untrusted Intent extra consumed without validation | medium | MASVS-PLATFORM-3 | CWE-20 | potential |
+| `IPC-PENDING-MUTABLE` | Mutable PendingIntent created | medium | MASVS-PLATFORM-3 | CWE-1022 | potential |
+| `IPC-INTENT-REDIRECT` | Intent redirection / reflection vulnerability | high | MASVS-PLATFORM-3 | CWE-926 | likely |
+| `IPC-DYNAMIC-LOAD` | Dynamic code loading (DexClassLoader) | high | MASVS-RESILIENCE-2 | CWE-470 | likely |
+| `IPC-RECEIVER-UNEXPORTED` | `registerReceiver` without `RECEIVER_NOT_EXPORTED` (targetSdk 34+) | medium | MASVS-PLATFORM-2 | CWE-925 | potential |
+| `PLAT-OVERLAY-WINDOW` | System overlay window type used | medium | MASVS-PLATFORM-3 | CWE-1021 | likely |
+| `PLAT-TAPJACKING-PROTECTED` | Touch filtering enabled (tapjacking protection) | info | MASVS-PLATFORM-3 | CWE-1021 | confirmed |
+| `CODE-DESERIALIZE` | Java native deserialization (`ObjectInputStream.readObject`) | high | MASVS-RESILIENCE-2 | CWE-502 | potential |
+| `AUTH-BIOMETRIC-NO-CRYPTO` | BiometricPrompt used without a CryptoObject | medium | MASVS-AUTH-2 | CWE-307 | potential |
+| `CRYPTO-KEYSTORE-NO-AUTH` | Keystore key created without user-authentication binding | medium | MASVS-AUTH-2 | CWE-326 | potential |
+| `SECRET-ASSIGN` | Hardcoded credential-shaped literal | high | MASVS-STORAGE-2 | CWE-798 | potential |
+| `SECRET-PRIVATEKEY` | PEM private key literal | critical | MASVS-STORAGE-2 | CWE-798 | confirmed |
+| `SECRET-GOOGLE-API` | Hardcoded Google API key | high | MASVS-STORAGE-2 | CWE-798 | likely |
+| `SECRET-AWS-KEY` | Hardcoded AWS Access Key ID | critical | MASVS-STORAGE-2 | CWE-798 | confirmed |
+| `SECRET-FIREBASE-URL` | Hardcoded Firebase Realtime Database URL | medium | MASVS-STORAGE-2 | CWE-798 | likely |
+| `SECRET-SLACK-WEBHOOK` | Hardcoded Slack Incoming Webhook URL | high | MASVS-STORAGE-2 | CWE-798 | confirmed |
+| `SECRET-JWT-TOKEN` | Hardcoded JSON Web Token (JWT) | high | MASVS-STORAGE-2 | CWE-798 | likely |
+| `SECRET-STRIPE-KEY` | Hardcoded Stripe live secret key | critical | MASVS-STORAGE-2 | CWE-798 | confirmed |
+
+### Manifest / resource rules (21)
+
+`MANIFEST_RULES` in `audit/lib/rules_manifest.py` is pure data; payload
+extraction and the decision live in `static.manifest_findings()`. Every id
+passed to `static._mk()` must exist here — a missing id raises `KeyError`
+(`MANIFEST-PINNING` was missing for a long time and crashed the whole stage).
+
+| Rule | Title | Severity | MASVS | CWE |
+|---|---|---|---|---|
+| `MANIFEST-DEBUGGABLE` | Application declares `android:debuggable=true` | high | MASVS-RESILIENCE-1 | CWE-489 |
+| `MANIFEST-ALLOWBACKUP` | `android:allowBackup=true` (data extractable via backup transport) | medium | MASVS-STORAGE-1 | CWE-530 |
+| `MANIFEST-CLEARTEXT` | `android:usesCleartextTraffic=true` | high | MASVS-NETWORK-1 | CWE-319 |
+| `MANIFEST-NETSEC-CFG` | `network_security_config` weaknesses | medium | MASVS-NETWORK-1 | CWE-16 |
+| `MANIFEST-EXPORTED-NO-PERM` | Exported component without permission guard | high | MASVS-PLATFORM-2 | CWE-926 |
+| `MANIFEST-EXPORTED-COMPONENTS` | Exported component inventory | info | MASVS-PLATFORM-2 | CWE-926 |
+| `MANIFEST-EXPLICIT-EXPORT` | Component with intent-filter lacks explicit `android:exported` | info | MASVS-PLATFORM-2 | CWE-926 |
+| `MANIFEST-DEEPLINK` | Deep link / App Link handler on exported component | medium | MASVS-PLATFORM-3 | CWE-939 |
+| `MANIFEST-TASKAFFINITY` | Task hijacking exposure (taskAffinity/launchMode/reparenting) | medium | MASVS-PLATFORM-3 | CWE-1021 |
+| `MANIFEST-CUSTOM-PERM` | Custom permission with weak protection level | medium | MASVS-PLATFORM-4 | CWE-732 |
+| `MANIFEST-EXPORTED-PROVIDER-PATH` | Exported ContentProvider allows unrestricted URI permission grants | high | MASVS-PLATFORM-4 | CWE-732 |
+| `MANIFEST-FILEPROVIDER-PATHS` | FileProvider configuration grants broad filesystem or external-storage access | high | MASVS-PLATFORM-4 | CWE-22 |
+| `MANIFEST-DANGEROUS-PERMS` | High-risk dangerous permission requested | medium | MASVS-PLATFORM-4 | CWE-250 |
+| `MANIFEST-APP-VISIBILITY` | App requests visibility into all installed packages | low | MASVS-PRIVACY-2 | CWE-200 |
+| `MANIFEST-FLAG-SECURE` | No `FLAG_SECURE` protection on activity | info | MASVS-PRIVACY-1 | CWE-200 |
+| `MANIFEST-ACCESSIBILITY-SERVICE` | App declares an AccessibilityService | high | MASVS-PRIVACY-2 | CWE-200 |
+| `MANIFEST-LEGACY-STORAGE` | `android:requestLegacyExternalStorage=true` (Scoped Storage opt-out) | medium | MASVS-STORAGE-1 | CWE-530 |
+| `MANIFEST-SDK` | Weak SDK levels or missing latest-platform protections | low | MASVS-RESILIENCE-2 | CWE-1104 |
+| `MANIFEST-FRAMEWORK` | Cross-platform runtime framework detected | info | MASVS-RESILIENCE-1 | CWE-1107 |
+| `MANIFEST-NO-PINNING` | No certificate pinning declared | info | MASVS-NETWORK-2 | CWE-295 |
+| `MANIFEST-PINNING` | Certificate pinning configured in `network_security_config` | info | MASVS-NETWORK-2 | CWE-295 |
 
 Notable recent additions:
 
 * `NET-TLS-VERSION` — legacy protocol strings left negotiable by
   `setEnabledProtocols(...)` or `SSLContext.getInstance(...)` (SSL, SSLv2/v3,
-  TLSv1, TLSv1.1).  Modern protocols (`"TLS"`, `TLSv1.2`, `TLSv1.3`) never
+  TLSv1, TLSv1.1). Modern protocols (`"TLS"`, `TLSv1.2`, `TLSv1.3`) never
   match, and the lookahead rejects `TLSv1.0`-style variants.
 * `MANIFEST-FILEPROVIDER-PATHS` — FileProvider `<paths>` resources
   (matched by their root element, not the `*_paths.xml` filename) that grant
   `root-path`/`external-path` access or a path that escapes its directory,
   cross-referenced against the provider that declares
-  `FILE_PROVIDER_PATHS`.  This is about the granted directory tree and is
+  `FILE_PROVIDER_PATHS`. This is about the granted directory tree and is
   distinct from `MANIFEST-EXPORTED-PROVIDER-PATH`, which is about the
   component declaration itself.
 * `NATIVE-SECRET` now recognises full GitHub (`ghp_`/`gho_`/`ghs_`/`ghu_`,
   `github_pat_`), Slack (`xox[baprs]-`) and Google `AIza` token shapes in
   addition to AWS/Stripe; every shape carries its full suffix length so a bare
-  prefix in documentation text cannot match.  These shapes also became
+  prefix in documentation text cannot match. These shapes also became
   `common.redact()` patterns, so a detected token never reaches a report.
 
 ## Framework fingerprinting
 
 `static.detect_framework()` fingerprints the decoded tree for the runtimes
-whose application logic is **not Java** - Flutter, React Native, Unity,
-Xamarin, Cordova/Ionic and Capacitor - from markers such as
+whose application logic is **not Java** — Flutter, React Native, Unity,
+Xamarin, Cordova/Ionic and Capacitor — from markers such as
 `assets/flutter_assets/`, `assets/index.android.bundle`,
 `assets/capacitor.config.json` and `lib/<abi>/libflutter.so` (checked in
 specificity order, so an incidental JNI library never masquerades as a
-framework).  When a runtime is found, the report header names it together with
+framework). When a runtime is found, the report header names it together with
 the markers it was derived from, §6 Limitations states that code-level rules
 covered the Android platform layer only, and an informational
 `MANIFEST-FRAMEWORK` finding (MASVS-RESILIENCE-1, severity `info`) records the
-same statement in JSON - which keeps it out of the risk score.  A plain Java app
+same statement in JSON — which keeps it out of the risk score. A plain Java app
 that merely bundles a JNI library is reported as `native`, which the native
-`.so` rule surface already covers.  The fingerprint is persisted in
+`.so` rule surface already covers. The fingerprint is persisted in
 `static.json` and `inventory.json`, so it survives `clean` and
 `--no-decompile` re-runs, and `report` falls back to whichever file survives.
 
-## Dynamic analysis notes (important)
+It is a coverage statement, not a control — deliberately not a positive control
+(`POSITIVE_IDS`).
 
-* **Java bridge.** Frida 17 no longer injects the `Java` bridge into scripts.
-  The toolkit embeds `frida_tools/bridges/java.js` so hooks work.  If you
+## Dynamic analysis
+
+Frida hooks run in a *suspended spawn*, so `Activity.onCreate` starts fully
+instrumented and the application is installed and launched on your own
+emulator/device. Nothing is ever sent to a third party beyond what the app
+itself sends.
+
+### Java bridge realities
+
+* Frida 17 no longer injects the `Java` bridge into scripts. `dynamic.load_scripts()`
+  concatenates, in order: `_util.js` → `globalThis.__SEC = <opts>` →
+  `frida_tools/bridges/java.js` → hook scripts → `__boot()`. Options must come
+  before the hooks (they read `__SEC` at load time) and `__boot()` must run last;
+  reordering silently disables `--spoof`/`--hide-root`/`--unpin`. If you
   reinstall Frida and hooks stop firing, check that this file still resolves.
-* **Attach strategy.** Hooks are installed in a *suspended spawn* and only fire
-  once ART is up, so `Activity.onCreate` runs fully instrumented.
-* **Process naming.** On Android 15, `frida` enumerates processes by app *label*
-  (e.g. "Vuln Fixture"), not package name.  Always attach by PID from
-  `adb shell pidof <package>`.
-* **frida-server staleness.** If the app disappears from frida's process list,
-  kill and re-push frida-server — `ensure_running()` handles this automatically
-  but a long-lived server can go stale.
+* **`__safe(fn)` calls `fn()` with no receiver.** A callback that reads `this`
+  (for example `self.getPrimaryClip()`) throws and is swallowed as `null`, so
+  those hooks capture `var self = this` first (`10_privacy.js` does).
+  Hooks that only read parameters (02_storage.js) never hit this.
+* **Java *field* reads return a `Java.Field` proxy**, so `String()` on them
+  prints `Java.Field{holder: …}` rather than the value; unwrap with `.value`.
+* **Classes load later than the installer runs.** A plain `Java.use()` fails
+  silently, so the privacy/device-privacy hooks retry
+  (`install(name, attempts, apply)`, 240 attempts) and report
+  `hook_unavailable` instead of failing quietly.
 
-## Privacy and auth hooks (10_privacy.js)
+### Process naming
+
+On Android 15, `frida` enumerates processes by app *label* (e.g. "Vuln
+Fixture"), not package name. Always attach by PID from
+`adb shell pidof <package>` — the toolkit does this itself.
+
+### frida-server
+
+Server binaries are fetched over HTTPS only and verified against the SHA-256
+digest published by the GitHub release API (or `frida.checksums` /
+`SECAUDIT_FRIDA_SHA256`) before decompression. A missing checksum aborts the
+download: an unverified root-level binary is worse than no dynamic analysis. A
+long-lived server can go stale — `ensure_running()` re-pushes it, but if the
+app disappears from frida's process list, kill and re-push manually.
+
+### Timing
+
+APIs called within the first ~50 ms of process start can still be missed, so
+the app must be re-exercised after the hooks settle (`--duration` should exceed
+that window; an app that only calls an API during a cold start needs a second
+run). `09_emulator.js` reports every spoof as an event so the report can show
+exactly which environment control was active.
+
+### DYN rules
+
+`dynamic._collect_keys()` turns raw hook events into findings. Repeated
+runtime events of the same rule collapse into one finding with an `occurrences`
+count, so a polled location API does not flood the score.
+
+| Rule | Title | Severity | MASVS | Confidence | Event |
+|---|---|---|---|---|---|
+| `DYN-CRYPTO-ECB` | ECB cipher mode used at runtime | high | MASVS-CRYPTO-1 | confirmed | `Cipher.getInstance("…/ECB/…")` |
+| `DYN-CRYPTO-LEGACY` | Legacy hash (MD5/SHA-1) used at runtime | medium | MASVS-CRYPTO-2 | confirmed | `MessageDigest.getInstance` |
+| `DYN-CRYPTO-KEYSTORE` | Key material not held in Android Keystore | high | MASVS-CRYPTO-1 | potential | `Cipher.init` with non-Keystore key |
+| `DYN-STORE-SENSITIVE` | Sensitive value stored at runtime | medium | MASVS-STORAGE-1 | likely | SharedPreferences / MMKV writes |
+| `DYN-STORE-EXTERNAL` | Data written to external storage at runtime | medium | MASVS-STORAGE-1 | confirmed | `FileOutputStream` on external path |
+| `DYN-NET-CLEARTEXT` | Cleartext HTTP request at runtime | high | MASVS-NETWORK-1 | confirmed | URL/OkHttp with `http://` |
+| `DYN-SSL-UNPIN` | TLS validation or hostname verification bypassed by unpin mode | high | MASVS-NETWORK-2 | confirmed | `unpin_accept`, `unpin_hostname` |
+| `DYN-SSL-CUSTOM-TM` | Custom TrustManager accepted a certificate | medium | MASVS-NETWORK-2 | potential | `checkServerTrusted` accepted |
+| `DYN-SSL-OBS` | TLS trust check / hostname verdict observed | info | MASVS-NETWORK-2 | confirmed | trust checks, hostname verifier, WebView SSL errors |
+| `DYN-WEB-SSL` | WebView proceeds through SSL error | critical | MASVS-NETWORK-2 | confirmed | `SslErrorHandler.proceed()` |
+| `DYN-WEBVIEW` | WebView setting enabled at runtime | high | MASVS-PLATFORM-1 | confirmed | file access / universal access flags |
+| `DYN-WEBVIEW-BRIDGE` | JS bridge attached at runtime | high | MASVS-PLATFORM-1 | confirmed | `addJavascriptInterface` |
+| `DYN-WEBVIEW-HTTP` | WebView loads cleartext URL | high | MASVS-NETWORK-1 | confirmed | `loadUrl` with `http://` |
+| `DYN-EXEC` | Native command executed at runtime | high | MASVS-PLATFORM-5 | confirmed | `Runtime.exec`, `ProcessBuilder.start` |
+| `DYN-DETECTOR` | Integrity detector present | info | MASVS-RESILIENCE-1 | confirmed | RootBeer / native detector class loaded |
+| `DYN-IPC-EXTRAS` | Activity consumes Intent extras | medium | MASVS-PLATFORM-3 | likely | `Activity.onCreate` with extras |
+| `DYN-IPC-COMPONENTS` | Discovered app components | info | MASVS-PLATFORM-2 | confirmed | `enumerateLoadedClasses` |
+| `DYN-LOG-SENSITIVE` | Sensitive data in log | medium | MASVS-PRIVACY-1 | likely | `android.util.Log` with sensitive pattern |
+| `DYN-COVERAGE-GAP` | Hook unavailable (class never loaded) | info | MASVS-CODE-1 | confirmed | `hook_unavailable` |
+| `DYN-HOOK-ERROR` | Hook installer error | low | MASVS-CODE-1 | confirmed | installer/perform/boot errors |
+
+Noisy logcat tags (`cr_`, `chromium`, `egl`, `opengl`, `chatty`,
+`inputdispatcher`, `libc`, `art`, `zygote`, `system`) are filtered out, and a
+non-sensitive log line is dropped entirely rather than reported as noise.
+
+## Frida hook catalogue
+
+Order comes from `config.json: frida.hooks`, mirrored by the fallback list in
+`dynamic.run()`. Hooks communicate only through `_util.js`'s `__send()`; turning
+events into findings is `dynamic._collect_keys()`.
+
+| Hook | Classes hooked | Events |
+|---|---|---|
+| `01_crypto.js` | `javax.crypto.Cipher`, `SecretKeySpec`, `MessageDigest`, `String` | transformations, IVs, algorithms, keystore-backed keys |
+| `02_storage.js` | `SharedPreferences$Editor`(Impl), `FileOutputStream`, Tencent MMKV | sensitivity, external paths, MMKV writes |
+| `03_network.js` | `java.net.URL`, OkHttp `RealCall`, `HttpURLConnectionImpl`, `SSLSocketFactory` | cleartext URLs, hosts |
+| `04_ssl.js` | `X509TrustManager`, `HostnameVerifier`, Conscrypt `TrustManagerImpl`, `HttpsURLConnection`, WebView `SslErrorHandler`/`WebViewClient` | trust outcomes, pinning violations, SSL error handling |
+| `05_root.js` | `Runtime`, `ProcessBuilder`, and a detector inventory (RootBeer / RootBeerNative / SuperSU / Magisk / SafetyNet / Play Integrity) | `su`-style command execution, detector *presence* and verdicts (observation, not evasion) |
+| `06_webview.js` | `WebView`, `WebSettings`, `WebViewClient` | JS enabled, file access, JS bridges, loaded URLs |
+| `07_ipc.js` | `PendingIntent`, `ContentResolver`, activity lifecycle | Intent extras, component discovery |
+| `08_logs.js` | `android.util.Log` | level, tag, length and a sensitive-keyword hit — never the message body |
+| `09_emulator.js` | `android.os.Build`, `Build$VERSION`, `SystemProperties`, `System`, `File`, `Unsafe`, X509/HttpsURLConnection + `RootBeerNative` (for `--unpin`/`--hide-root`) | every spoof / hide-root action actually performed |
+| `10_privacy.js` | `ClipboardManager`, `BiometricPrompt` (+androidx), legacy `FingerprintManager`, `AccountManager`, `ApplicationPackageManager` | privacy/auth events (below) |
+| `11_deviceprivacy.js` | `TelephonyManager`, `SmsManager`, `LocationManager` | device-privacy events (below) |
+
+## Privacy hooks (`10_privacy.js`)
 
 A tenth hook observes the privacy/authentication surface that static rules can
 only guess at: clipboard **reads**, `BiometricPrompt.authenticate` (both the
 crypto-bound and the presence-only overload), the legacy
 `FingerprintManager.authenticate`, `AccountManager.getAuthToken` and
-installed-app enumeration.  Findings land in `DYN-*` rules that merge with
+installed-app enumeration. Findings land in `DYN-*` rules that merge with
 their static counterparts where they describe the same issue:
 
 | Event | Rule | Severity | Notes |
 |---|---|---|---|
 | `clipboard_read` | `DYN-PRIV-CLIPBOARD` | medium | complements the write-side `IPC-CLIPBOARD-LEAK` |
 | `biometric_authenticate` without `CryptoObject` | `DYN-AUTH-BIOMETRIC` | medium | merges into `AUTH-BIOMETRIC-NO-CRYPTO` |
-| `biometric_authenticate` with `CryptoObject` | `DYN-AUTH-BIOMETRIC-BOUND` | info | the intended use; deliberately not aliased |
-| `account_token` | `DYN-AUTH-TOKEN` | medium | token *type* and account type, never the value |
+| `biometric_authenticate` with `CryptoObject` | `DYN-AUTH-BIOMETRIC-BOUND` | info | the intended use; deliberately **not** aliased |
+| `account_token` | `DYN-AUTH-TOKEN` | medium | MASVS-AUTH-1; token *type* and account type, never the value |
 | `installed_packages_query` | `DYN-PRIV-PACKAGE-QUERY` | info | merges into `PRIV-APP-VISIBILITY` (MASVS-PRIVACY-2), not the manifest permission rule |
 
 The hook reports **flags, never secret values**: clipboard contents become a
-length and a keyword hit, tokens become an account/token type.  Hook order is
+length and a keyword hit, tokens become an account/token type. Hook order is
 `config.json: frida.hooks`, with the same list as the fallback in
 `dynamic.run()` — keep the two in sync.
 
-Three java-bridge realities, all confirmed on an emulator rather than assumed:
+The classes are late-loading (see above), so every hook goes through a retrying
+`install(name, attempts, apply)` and reports `hook_unavailable` when a class
+never appears — and a hook whose class never loads becomes an informational
+`DYN-COVERAGE-GAP`, installer failures a low `DYN-HOOK-ERROR`. A failed hook is
+visible in the report, not silently dropped.
 
-* **`__safe(fn)` calls `fn()` with no receiver.** A callback that reads `this`
-  (for example `self.getPrimaryClip()`) throws and is swallowed as `null`, so
-  those hooks capture `var self = this` first.  Hooks that only read parameters
-  (02_storage.js) never hit this.
-* **Java *field* reads return a `Java.Field` proxy**, so `String()` on them
-  prints `Java.Field{holder: …}` rather than the value; unwrap with `.value`.
-* **These classes load later than the installer runs.** A plain `Java.use()`
-  fails silently for anything the app calls from its own code, so
-  `10_privacy.js` retries (`install(name, attempts, apply)`) and reports
-  `hook_unavailable` when a class never appears.  The practical consequence:
-  APIs called within the first ~50 ms of process start can still be missed, so
-  the app must be re-exercised after the hooks settle (`--duration` should
-  exceed that window; an app that only calls an API during a cold start needs a
-  second run).
-* **frida-server downloads.** Server binaries are fetched over HTTPS only and
-  verified against the SHA-256 digest published by the GitHub release API (or
-  `frida.checksums` / `SECAUDIT_FRIDA_SHA256`) before decompression.  A missing
-  checksum aborts the download; the tool never remounts `/` just to start
-  frida-server from `/data/local/tmp`.
-
-## Device privacy hooks (11_deviceprivacy.js)
+## Device privacy hooks (`11_deviceprivacy.js`)
 
 An eleventh hook observes the device-privacy surface that static rules only
 pattern-match: `TelephonyManager` identifier getters, `SmsManager` sends and
-`LocationManager` requests.  Like `10_privacy.js` it reports **flags, never
+`LocationManager` requests. Like `10_privacy.js` it reports **flags, never
 values** — the method name for identifier reads, the destination *length* for
 SMS (the body is never read), the provider name for location requests — and
 every class goes through the retrying `install(name, attempts, apply)`:
@@ -197,10 +614,7 @@ every class goes through the retrying `install(name, attempts, apply)`:
 
 Repeated runtime events of the same rule are collapsed into one finding with
 an `occurrences` count (mirroring the static scanner), so a polled location
-API does not flood the score.  `_util` events are surfaced too: a hook whose
-class never loads becomes an informational `DYN-COVERAGE-GAP`, and installer
-failures a low `DYN-HOOK-ERROR` — a failed hook is visible in the report, not
-silently dropped.
+API does not flood the score.
 
 The static counterparts cover the same issues in decompiled code:
 `CODE-DESERIALIZE` (`ObjectInputStream.readObject`), `PRIV-DEVICE-ID`,
@@ -208,131 +622,8 @@ The static counterparts cover the same issues in decompiled code:
 names, which default to ECB+PKCS5), `CRYPTO-KEYSTORE-NO-AUTH` (a
 `KeyGenParameterSpec.Builder` chain without `setUserAuthenticationRequired`),
 `PLAT-OVERLAY-WINDOW` (overlay window types) and the positive control
-`NET-CERT-PINNING`.  On the manifest side, `MANIFEST-ACCESSIBILITY-SERVICE`
+`NET-CERT-PINNING`. On the manifest side, `MANIFEST-ACCESSIBILITY-SERVICE`
 flags any `<service>` bound with `BIND_ACCESSIBILITY_SERVICE`.
-
-## Emulator notes
-
-* Headless (`-no-window`) boots **crash** this emulator build (SIGSEGV in QEMU,
-  with or without SELinux `user_execheap`).  Boots with a window are reliable,
-  so the toolkit always boots windowed.  If you want headless, containerise the
-  emulator or use Xvfb.
-* `Root` AVD = `adb root` works (userdebug image), used for Frida + storage
-  inspection.  `Default` AVD for apps that detect root.
-* Physical devices are only used when the target refuses to run in an emulator
-  (Play Integrity hardware attestation etc.).
-
-## Confidence & honesty policy
-
-* Every finding carries a `confidence` field: `confirmed` (proved by evidence in
-  code or a runtime event), `likely`, or `potential` (pattern match needing
-  review).  Dynamic findings are graded per event type; a heuristic such as
-  "key outside Keystore" is not automatically `confirmed`.
-* Pattern matches (e.g. `SECRET-ASSIGN`) are meant to be triaged by a human;
-  they are labelled `potential` and the values are redacted.
-* Opaque frameworks (Flutter, React Native, native `.so`) are only partially
-  covered; MobSF plus Frida network/crypto hooks are the best partial coverage.
-
-## Reports, duplicates and scoring
-
-* Findings from different engines are canonicalised before scoring.  Known
-  MobSF keys map onto the equivalent local rule (for example
-  `MOBSF-android_aes_ecb` -> `CRYPTO-ECB`), and duplicates keep the strongest
-  severity/confidence plus a `sources` list.
-* The risk score uses per-severity caps with diminishing returns, so a long list
-  of repeated findings cannot saturate it to 0.  Informational inventory items
-  and positive controls do not reduce the score.
-* Every manifest/code finding carries `cwe`, `description`, `impact`,
-  `remediation` and `verify` metadata in JSON and Markdown reports.
-* Reports include a coverage-by-MASVS-control table (worst severity and verdict
-  per control) and the engagement metadata from `config.json: project`.
-
-## Stage coverage (what actually ran)
-
-`report` never claims work that did not happen.  `audit/lib/coverage.py`
-derives a per-app **Stage coverage** table (§1.1 of every report) from the
-result JSON files themselves — `inventory.json`, `static.json`, `sca.json`,
-`mobsf.json`, `dynamic/findings.json`, `dynamic/zap/zap_passive.json` — all of
-which `clean` preserves, so coverage stays truthful after intermediates are
-reclaimed.  Each row shows whether the stage **ran**, the age of its result
-(**stale** when older than `config.json: report.stale_after_days`, default 30),
-the findings it contributed and the surfaces it speaks for.  `SUMMARY.md`
-carries a per-app coverage column plus a "Stage coverage notes" list, and
-`report --fail-on` prints an extra warning when gating on incomplete or stale
-results (additive only — the exit status still depends purely on severity).
-
-## Accepted risks (baseline)
-
-`audit/baseline.json` records risks the client formally accepted.  A suppressed
-`rule_id` is removed from the risk score and the severity tables but is still
-listed — with its reason and sign-off — in a dedicated report section, so
-nothing is hidden:
-
-```json
-{
-  "version": 1,
-  "suppressions": [
-    {"rule_id": "MANIFEST-LEGACY-STORAGE", "package": "com.example",
-     "reason": "accepted: only non-sensitive cache data", "by": "owner", "date": "2026-01-10"}
-  ]
-}
-```
-
-Omit `package` to suppress the rule for every audited app.  Like `config.json`,
-this file carries identifiers and sign-off information only — never credentials.
-
-## Disk usage
-
-`work/<package>/` holds the apktool tree, the jadx sources, SCA scratch and Frida
-events - hundreds of MB per app on real targets.  `audit clean [--apk X] --yes`
-deletes those intermediates (apktool, jadx, mobsf, dc-apk, jars, dc-jars, plus
-the `dynamic/events.json` scratch file) and keeps every result (`static.json`,
-`sca.json`, `mobsf.json`, `findings.all.json`, `dynamic/findings.json`,
-`dynamic/zap/`, `inventory.json`, the `apk.path` marker), so `report` keeps
-working and `static` re-decodes on demand.
-
-## Secrets and host-specific paths
-
-`config.json` intentionally contains no API keys and no machine-specific
-absolute paths.  All credentials are read from `.env` (git-ignored) or the
-process environment at startup; the tracked `.env.example` carries only
-placeholders:
-
-```bash
-cp .env.example .env
-$EDITOR .env        # add MOBSF_API_KEY, ZAP_API_KEY, NVD_API_KEY, ...
-```
-
-Loaded keys: `MOBSF_API_KEY`, `ZAP_API_KEY`, `NVD_API_KEY`, and the optional
-`SECAUDIT_FRIDA_SHA256`.  Existing environment variables take precedence over
-`.env`.  Tool paths are project-relative or resolved from `PATH`, `JAVA_HOME`,
-`ANDROID_HOME`/`ANDROID_SDK_ROOT` and the standard SDK locations.
-
-Every text that reaches a report passes through `common.redact()`, whose
-patterns live in `audit/lib/common.py` (`_redact_patterns`) and cover
-assignment-style secrets, key specs, Stripe/AWS/Google/GitHub/Slack tokens and
-JWTs.  Prefix-bearing token shapes keep their prefix so the reader can tell
-*which* kind of credential leaked, never the secret itself — so a new
-detection rule whose matches can carry a secret must add its shape there
-**and** list the rule id in `rules_code.REDACT_RULES`.
-
-## Fixture app
-
-`audit/fixtures/build_testapk.sh` builds a deliberately vulnerable APK
-(no gradle, no Studio; aapt2 + d8 + apksigner only) into `apks/`:
-
-* debuggable, allowBackup, cleartext traffic, user-CA trust anchors
-* exported activity/service/receiver/provider + deep link
-* ECB and static-IV crypto, MD5, key material from a string literal
-* plaintext SharedPreferences, external-storage writes, token in logcat
-* WebView JS bridge + file access + `onReceivedSslError.proceed()`
-* DexClassLoader, `Runtime.exec("su")`, trust-all TLS, unvalidated Intent extras
-* plus `assets/commons-collections-3.2.1.jar` so the SCA stage has a real target
-
-`./sec-audit all` on it should yield several critical/high findings and a
-non-zero risk score.  Exact counts vary with MobSF availability because
-cross-engine duplicates are merged before scoring - a good smoke test after
-any change.
 
 ## SCA (dependency-check)
 
@@ -347,9 +638,12 @@ tools/dependency-check/bin/dependency-check.sh --updateonly --nvdApiKey "$NVD_AP
 
 * Re-run after a long gap; the incremental download takes about a minute.
 * The toolkit reads the key only from `NVD_API_KEY` in `.env`/environment (no secret on disk or in config).
+* Three scan strategies are tried in order: the APK directly (dependency-check
+  >= 6 understands APK files), every `*.jar`/`*.aar` inside the extracted
+  archive tree, then a synthetic project dir with those jars copied in.
 * **Verifying a primed database:** a stale `odc.mv.db` copied from elsewhere makes
   the NVD analyzer do zero work while still printing "Analysis Complete". Scan a
-  known-vulnerable jar as a smoke test - `commons-collections-3.2.1.jar` must
+  known-vulnerable jar as a smoke test — `commons-collections-3.2.1.jar` must
   report `CVE-2015-6420` (CVSS 9.8):
   ```bash
   curl -sO https://repo1.maven.org/maven2/commons-collections/commons-collections/3.2.1/commons-collections-3.2.1.jar
@@ -360,3 +654,220 @@ tools/dependency-check/bin/dependency-check.sh --updateonly --nvdApiKey "$NVD_AP
   `.aar`/`.jar`, ships plugin jars under `assets/`, or includes native
   `lib/<abi>/*.so` (NVD has CPE entries for bundled OpenSSL and friends). The
   test fixture bundles such a jar on purpose.
+
+## ZAP passive proxy
+
+`zap start` launches the ZAP daemon on `127.0.0.1:8090`. **Policy: only the
+passive scanner is ever enabled, and only against traffic from our own
+device/emulator with our own test accounts.** The API never triggers
+`activeScan`, `spider`, `fuzzer` or break on any third-party host.
+
+`zap.mode` is clamped to `safe` (ZAP has no `passive` mode; a value that
+permits active actions is refused). `config_passive()` enables passive
+scanning, disables the active components, and keeps "scan only in scope"
+compatible with mirrored traffic so passive scanning is not silently scoped to
+nothing. The API key comes from `ZAP_API_KEY`; when unset, `zap start`
+generates an ephemeral token and binds loopback only.
+
+ZAP has no real passive-only *mode* — the guard is in `config_passive()`, so do
+not rely on configuration modes alone.
+
+`dynamic --proxy` / `all --with-dynamic --proxy` sets the device proxy to the
+emulator host (`10.0.2.2:8090`), mirrors traffic through the passive instance,
+and removes the proxy afterwards. `zap export [--apk X]` writes
+`zap_passive.json` (global `work/zap/` when unattributed, the app's
+`work/<package>/dynamic/zap/` when `--apk` is given, so `report` merges it).
+
+## Reports
+
+`report` renders, per app: `reports/<slug>-report.md`,
+`reports/<slug>-findings.json`, plus `work/<package>/findings.all.json` and a
+cross-app `reports/SUMMARY.md` (score, critical/high/medium counts, total,
+coverage, and "Stage coverage notes").
+
+Per-app report anatomy:
+
+| § | Section | Content |
+|---|---|---|
+| — | Header | package, version, APK path, SHA-256, timestamp, framework line, engagement metadata |
+| 1 | Summary | severity counts, **risk score/100** + rating, §1.1 stage coverage |
+| 2 | Coverage by MASVS control | findings, worst severity, verdict and examples per control |
+| 3 | Positive controls | controls observed in the app (`EncryptedSharedPreferences`, `CertificatePinner`, …) |
+| 4 | Findings | numbered blocks: rule, severity, confidence, CWE, evidence, impact, remediation, verify |
+| 5 | Methodology | what ran and how |
+| 6 | Limitations | plus the framework coverage statement when applicable |
+| 7 | Suppressed findings (accepted risk) | baseline entries with reason and sign-off — still listed, just not scored |
+
+MobSF findings whose ids were not canonicalised (e.g. `MSTG-CRYPTO-3`) survive
+into §2 with their original control id; `DYN-*`/`ZAP-*` ids have no rule-table
+entry and receive generated impact/remediation/verify text pointing at the
+underlying hook and `dynamic/events.json`.
+
+## Stage coverage
+
+`report` never claims work that did not happen. `audit/lib/coverage.py`
+derives a per-app **Stage coverage** table (§1.1 of every report) from the
+result JSON files themselves — `inventory.json`, `static.json`, `sca.json`,
+`mobsf.json`, `dynamic/findings.json`, `dynamic/zap/zap_passive.json` — all of
+which `clean` preserves, so coverage stays truthful after intermediates are
+reclaimed. Each row shows whether the stage **ran**, the age of its result
+(**stale** when older than `config.json: report.stale_after_days`, default 30),
+the findings it contributed and the surfaces it speaks for. `SUMMARY.md`
+carries a per-app coverage column plus a "Stage coverage notes" list, and
+`report --fail-on` prints an extra warning when gating on incomplete or stale
+results (additive only — the exit status still depends purely on severity).
+
+Absent evidence is not evidence of absence; the table is prose only and never
+feeds scoring, the severity table or the MASVS coverage table.
+
+## Dedupe and scoring
+
+* Findings from different engines are canonicalised before scoring via
+  `report.DEDUPE_ALIASES` (for example `MOBSF-android_aes_ecb` →
+  `CRYPTO-ECB`, `dyn-priv-clipboard` → `IPC-CLIPBOARD-LEAK`), and duplicates
+  keep the strongest severity/confidence plus a `sources` list.
+* The risk score uses per-severity caps with diminishing returns
+  (`SEV_WEIGHT`/`SEV_CAP`), so a long list of repeated findings cannot saturate
+  it to 0; the score never drops below 5. Informational inventory items,
+  positive controls and suppressed findings do not reduce the score.
+* Every manifest/code finding carries `cwe`, `description`, `impact`,
+  `remediation` and `verify` metadata in JSON and Markdown reports.
+
+## Accepted risks (baseline)
+
+`audit/baseline.json` records risks the client formally accepted. A suppressed
+`rule_id` is removed from the risk score and the severity tables but is still
+listed — with its reason and sign-off — in a dedicated report section, so
+nothing is hidden:
+
+```json
+{
+  "version": 1,
+  "suppressions": [
+    {"rule_id": "MANIFEST-LEGACY-STORAGE", "package": "com.example",
+     "reason": "accepted: only non-sensitive cache data", "by": "owner", "date": "2026-01-10"}
+  ]
+}
+```
+
+Omit `package` to suppress the rule for every audited app. Like `config.json`,
+this file carries identifiers and sign-off information only — never credentials.
+
+## Emulator notes
+
+* Headless (`-no-window`) boots **crash** this emulator build (SIGSEGV in QEMU,
+  with or without SELinux `user_execheap`). Boots with a window are reliable,
+  so the toolkit always boots windowed. If you want headless, containerise the
+  emulator or use Xvfb.
+* `Root` AVD = `adb root` works (userdebug image), used for Frida + storage
+  inspection. `Default` AVD for apps that detect root. `boot_timeout_sec` is 180.
+* Physical devices are only used when the target refuses to run in an emulator
+  (Play Integrity hardware attestation etc.) — `device.py` prefers the emulator
+  by policy and falls back to a USB device.
+
+## Confidence & honesty policy
+
+* Every finding carries a `confidence` field: `confirmed` (proved by evidence in
+  code or a runtime event), `likely`, or `potential` (pattern match needing
+  review). Dynamic findings are graded per event type; a heuristic such as
+  "key outside Keystore" is not automatically `confirmed`.
+* Pattern matches (e.g. `SECRET-ASSIGN`) are meant to be triaged by a human;
+  they are labelled `potential` and the values are redacted.
+* Opaque frameworks (Flutter, React Native, native `.so`) are only partially
+  covered; MobSF plus Frida network/crypto hooks are the best partial coverage.
+
+## Disk usage
+
+`work/<package>/` holds the apktool tree, the jadx sources, SCA scratch and Frida
+events — hundreds of MB per app on real targets. `clean [--apk X] --yes`
+deletes those intermediates (`apktool`, `jadx`, `mobsf`, `dc-apk`, `jars`,
+`dc-jars`, plus the `dynamic/events.json` scratch file) and keeps every result
+(`static.json`, `sca.json`, `mobsf.json`, `findings.all.json`,
+`dynamic/findings.json`, `dynamic/zap/`, `inventory.json`, the `apk.path`
+marker), so `report` keeps working and `static` re-decodes on demand.
+`dynamic/` is deliberately **not** reclaimable — it holds `findings.json` and
+`zap/` results that `report.load_findings()` reads.
+
+## Fixture app
+
+`audit/fixtures/build_testapk.sh` builds a deliberately vulnerable APK
+(no gradle, no Studio; aapt2 + d8 + apksigner only) into `apks/`:
+
+* debuggable, allowBackup, cleartext traffic, user-CA trust anchors
+* exported activity/service/receiver/provider + deep link
+* ECB and static-IV crypto, MD5, key material from a string literal
+* plaintext SharedPreferences, external-storage writes, token in logcat
+* WebView JS bridge + file access + `onReceivedSslError.proceed()`
+* the whole device-privacy / overlay / deserialization surface
+* DexClassLoader, `Runtime.exec("su")`, trust-all TLS, unvalidated Intent extras
+* plus `assets/commons-collections-3.2.1.jar` so the SCA stage has a real target
+
+`./sec-audit all` on it should yield several critical/high findings and a
+non-zero risk score. Exact counts vary with MobSF availability because
+cross-engine duplicates are merged before scoring — a good smoke test after
+any rule change. The APK is signed with a debug keystore built by the script,
+and it hardcodes SDK build-tools `36.0.0`, platform `android-35` and JDK
+`/usr/lib64/jvm/java-21-openjdk-21`, so it only rebuilds on machines with that
+SDK layout.
+
+## Tests
+
+```bash
+.venv/bin/python -m pytest -q              # 181 tests, ~0.5s, no device/network
+.venv/bin/python -m pytest tests/test_audit.py::TestReportScoringAndDeduplication
+.venv/bin/python -m unittest tests.test_audit    # equivalent
+```
+
+The suite is `unittest.TestCase` (pytest collects it unchanged), touches no
+device, no tool and no network, and there is no pytest config file.
+`python -m unittest discover -s tests -t .` fails ("Start directory is not
+importable") — there is no `tests/__init__.py`.
+
+Notable invariants it guards: every rule has remediation/verify metadata and an
+impact-or-note; `MANIFEST-PINNING` exists; cross-engine aliases merge without
+double-penalising the score; the privacy hooks never emit a secret value; hooks
+are listed in config *and* in `dynamic.run()`'s fallback.
+
+## Troubleshooting
+
+| Symptom | Cause / fix |
+|---|---|
+| `preflight` fails on `MobSF API` / `ZAP API` | Docker container or daemon not running — `docker start mobsf-audit` / `./sec-audit zap start` |
+| Static stage crashes with `KeyError: 'MANIFEST-…'` | A rule id passed to `static._mk()` is missing from `MANIFEST_RULES` |
+| Code findings cite the wrong app directory | `static.analyse_apk()` may rename `work/<apk-stem>/` to `work/<package>/`; resolve via `common.workdir_for()` |
+| Hooks silently never fire | Frida 17 needs the embedded `java.js` bridge; check `dynamic.load_scripts()` order and `hook_unavailable`/`DYN-COVERAGE-GAP` in the report |
+| App disappears from `frida-ps` | Stale frida-server — re-push it (`ensure_running()` normally does) |
+| App not visible in frida at all | Android 15 lists processes by app **label**; attach by `adb shell pidof <pkg>` |
+| `sca` finds nothing | NVD cache empty/stale — re-run `--updateonly`; verify with the `commons-collections` smoke test |
+| jadx "failed" (non-zero exit) | jadx exits non-zero even on success; success = `sources/**/*.java` exist |
+| Emulator SIGSEGVs at boot | Headless `-no-window`; boot with a window (or Xvfb) |
+| Results land in `/tmp/secaudit/…` | `work/`/`reports/` unwritable — fix permissions |
+| Report warns about unattributed ZAP alerts | `zap export --apk <apk>` after a manual session |
+| NVD/dependency-check slow or blocked | Set `NVD_API_KEY` in `.env` (free key) |
+
+## Adding a rule
+
+1. Code rules: append a dict to `RULES` in `rules_code.py`
+   (`id, title, severity, masvs, cwe, glob, confidence, regex, note`). Regexes
+   compile into `COMPILED` automatically; `min_target_sdk=N` gates a rule
+   against the decoded manifest's `targetSdkVersion` (unknown SDK ⇒ applies).
+   Binary-only surfaces use `NATIVE_RULES` or `SMALI_RULES` (canonical ids so
+   they dedupe with jadx findings).
+2. Add the id to `RULE_META` with `remediation` + `verify` — a test fails
+   otherwise — and make sure it carries `impact` or `note`.
+3. If the match snippet can contain a secret value, add the id to
+   `REDACT_RULES` (and the shape to `common._redact_patterns`, never a report
+   template change); if the rule reports a *strength*, add it to `POSITIVE`
+   (severity forced to `info`).
+4. Manifest/resource rules: edit both `MANIFEST_RULES` in `rules_manifest.py`
+   (data) and `static.manifest_findings()` (payload + decision). `<paths>`
+   FileProvider payloads live in `static._paths_findings()`.
+5. `static.analyse_apk()` emits `MANIFEST-FRAMEWORK` from
+   `static.detect_framework(ap)` — a coverage statement, not a control; keep it
+   out of positive controls.
+6. Rules that should stay quiet on library code need a `SKIP_PACKAGES` hit or
+   `scan.skip_thirdparty_paths` in config. Both `.java` and `.kt` are scanned.
+
+Run the test suite afterwards, and `./sec-audit all` against the fixture as an
+end-to-end check.
+
