@@ -776,6 +776,151 @@ class TestToolingHygiene(unittest.TestCase):
             self.assertEqual(headers["Authorization"], "fallback_token")
 
 
+class TestMobsfService(unittest.TestCase):
+    """`mobsf start|stop|status` (a.k.a. `start mobsf|zap`)."""
+
+    def setUp(self):
+        self.old_config = C.CONFIG
+        self.td = tempfile.TemporaryDirectory()
+        self.data = Path(self.td.name) / ".mobsf"
+        C.CONFIG = {"mobsf": {"container": "mobsf-audit",
+                              "image": "opensecurity/mobile-security-framework-mobsf:latest",
+                              "api_url": "http://127.0.0.1:8000",
+                              "api_key_env": "TEST_MOBSF_KEY",
+                              "data_dir": str(self.data),
+                              "startup_timeout_sec": 4,
+                              "enabled": True}}
+
+    def tearDown(self):
+        C.CONFIG = self.old_config
+        self.td.cleanup()
+
+    def _fake_docker(self, inspect="true"):
+        """Record docker commands; `inspect` decides the container state."""
+        calls = []
+
+        def fake_run(cmd, **kwargs):
+            calls.append(list(cmd))
+            if cmd[:2] == ["docker", "inspect"]:
+                out = "" if inspect == "missing" else inspect
+                return CompletedProcess(cmd, 0 if out else 1, out, "")
+            return CompletedProcess(cmd, 0, "", "")
+
+        return calls, fake_run
+
+    def test_parser_accepts_both_service_command_shapes(self):
+        parser = A.build_parser()
+        self.assertEqual(parser.parse_args(["start", "mobsf"]).service, "mobsf")
+        self.assertEqual(parser.parse_args(["start", "zap"]).service, "zap")
+        self.assertEqual(parser.parse_args(["mobsf", "start"]).mobsf_action, "start")
+        self.assertEqual(parser.parse_args(["mobsf", "stop"]).mobsf_action, "stop")
+        self.assertEqual(parser.parse_args(["mobsf", "status"]).mobsf_action, "status")
+
+    def test_start_creates_container_from_the_predefined_image(self):
+        from lib import mobsf as M
+
+        calls, fake_run = self._fake_docker(inspect="missing")
+        with mock.patch.object(C, "run", fake_run), \
+             mock.patch.object(M, "_api_status", return_value=200), \
+             mock.patch.dict(os.environ, {"TEST_MOBSF_KEY": "container_token"}):
+            self.assertEqual(M.start(), 0)
+        run = [c for c in calls if c[:2] == ["docker", "run"]]
+        self.assertEqual(len(run), 1)
+        cmd = run[0]
+        self.assertIn("--name", cmd)
+        self.assertEqual(cmd[cmd.index("--name") + 1], "mobsf-audit")
+        self.assertIn("opensecurity/mobile-security-framework-mobsf:latest", cmd)
+        # the key the container gets is the key our API calls use
+        env = [a for a in cmd if a.startswith("MOBSF_API_KEY=")]
+        self.assertEqual(len(env), 1)
+        self.assertEqual(env[0].split("=", 1)[1], "container_token")
+        self.assertIn("127.0.0.1:8000:8000", cmd)
+
+    def test_generated_key_is_private_and_reused_by_a_later_run(self):
+        from lib import mobsf as M
+
+        with mock.patch.dict(os.environ, {}, clear=True):
+            calls, fake_run = self._fake_docker(inspect="missing")
+            with mock.patch.object(C, "run", fake_run), \
+                 mock.patch.object(M, "_api_status", return_value=200):
+                self.assertEqual(M.start(), 0)
+            kf = M.key_file()
+            self.assertTrue(kf.is_file())
+            self.assertEqual(kf.stat().st_mode & 0o077, 0,
+                             "generated MobSF key must be private")
+            generated = kf.read_text().strip()
+            self.assertEqual(len(generated), 32)
+            url, headers = M._api()
+            self.assertEqual(headers["Authorization"], generated)
+        env = [c for c in calls if c[:2] == ["docker", "run"]][0]
+        self.assertIn(f"MOBSF_API_KEY={generated}", env)
+
+    def test_running_container_is_reused_not_recreated(self):
+        from lib import mobsf as M
+
+        calls, fake_run = self._fake_docker(inspect="true")
+        with mock.patch.object(C, "run", fake_run), \
+             mock.patch.object(M, "_api_status", return_value=200), \
+             mock.patch.dict(os.environ, {"TEST_MOBSF_KEY": "container_token"}):
+            self.assertEqual(M.start(), 0)
+        self.assertEqual([c for c in calls if c[1] in ("run", "start")], [])
+
+    def test_running_container_with_a_foreign_key_is_reported_not_overwritten(self):
+        from lib import mobsf as M
+
+        calls, fake_run = self._fake_docker(inspect="true")
+        with mock.patch.object(C, "run", fake_run), \
+             mock.patch.object(M, "_api_status", return_value=401), \
+             mock.patch.dict(os.environ, {"TEST_MOBSF_KEY": "our_token"}):
+            self.assertEqual(M.start(), 1)
+        # nothing recreated: the operator must decide to drop the container
+        self.assertEqual([c for c in calls if c[1] in ("run", "start")], [])
+
+    def test_data_directory_mount_is_opt_in(self):
+        from lib import mobsf as M
+
+        for overwrite, expected in (("false", False), ("true", True)):
+            C.CONFIG["mobsf"]["mount_data_dir"] = overwrite
+            calls, fake_run = self._fake_docker(inspect="missing")
+            with mock.patch.object(C, "run", fake_run), \
+                 mock.patch.object(M, "_api_status", return_value=200), \
+                 mock.patch.dict(os.environ, {"TEST_MOBSF_KEY": "t"}):
+                M.start()
+            cmd = [c for c in calls if c[:2] == ["docker", "run"]][0]
+            self.assertEqual("-v" in cmd, expected)
+            if expected:
+                self.assertIn(f"{self.data}:/home/mobsf/.MobSF", cmd)
+
+    def test_stop_and_status_work_without_creating_anything(self):
+        from lib import mobsf as M
+
+        calls, fake_run = self._fake_docker(inspect="true")
+        with mock.patch.object(C, "run", fake_run), \
+             mock.patch.dict(os.environ, {"TEST_MOBSF_KEY": "t"}):
+            self.assertEqual(M.stop(), 0)
+            self.assertIn(["docker", "stop", "mobsf-audit"], calls)
+        self.assertEqual([c for c in calls if c[1] == "run"], [])
+
+        calls, fake_run = self._fake_docker(inspect="missing")
+        with mock.patch.object(C, "run", fake_run), \
+             mock.patch.object(M, "_api_status", return_value=0), \
+             mock.patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(M.stop(), 0)  # nothing to stop
+            self.assertEqual(M.status(), 1)
+        self.assertEqual([c for c in calls if c[1] == "run"], [])
+
+    def test_stage_fails_loudly_when_the_api_is_down(self):
+        from lib import mobsf as M
+
+        with mock.patch.object(M, "_api_status", return_value=0), \
+             mock.patch.dict(os.environ, {"TEST_MOBSF_KEY": "t"}):
+            self.assertEqual(M.run([]), 1)
+
+    def test_generated_key_directory_is_git_ignored(self):
+        raw = (ROOT / ".gitignore").read_text()
+        self.assertIn(".mobsf/", raw)
+
+
 class TestCodeRuleMetadata(unittest.TestCase):
     def setUp(self):
         self.old_config = C.CONFIG

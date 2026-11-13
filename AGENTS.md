@@ -14,6 +14,10 @@ otherwise gets wrong (entry points, non-obvious behaviour, conventions).
 - Stage commands: `preflight`, `inventory`, `static [--no-decompile]`, `sca`,
   `mobsf`, `dynamic [--duration N] [--spoof|--hide-root|--unpin|--proxy]`,
   `zap start|export`, `report`, `all [--skip …]`.
+- Service commands: `mobsf start|stop|status` and its top-level alias
+  `start mobsf|zap` (identical code paths; `zap start` also still works).
+  `mobsf start` creates the container from everything pre-defined in
+  `config.json: mobsf` — no hand-written `docker run` anywhere.
 - Every stage without `--apk` targets **all** `apks/*.apk` (sorted); `dynamic`
   prompts on stdin and defaults to 60s when stdin is not a TTY.
 - `--apk` is a filesystem path; stage output always lands in
@@ -152,6 +156,16 @@ otherwise gets wrong (entry points, non-obvious behaviour, conventions).
 - `zap.sh` runs in `safe` mode; passive scanning is enabled separately by
   `zap.config_passive()`. ZAP has no real "passive" mode — don't rely on
   config modes alone.
+- `mobsf.py` owns the container, not just the API: `_api_key()` resolves
+  `MOBSF_API_KEY` (env/.env) → `mobsf.api_key` → the generated
+  `mobsf.data_dir/api-key` (0600, git-ignored) that `start()` writes, because
+  the stage runs in a different process than `start`.  The same key is passed
+  to the container as `-e MOBSF_API_KEY=` (MobSF prefers the env var over a
+  `~/.Mobsf/secret` file), so a hand-made container yields a permanent 401 —
+  the code reports it with a `docker rm -f` + restart hint instead of looping.
+  Container is published loopback-only; `startup_timeout_sec` (180s) governs
+  the readiness wait; `mount_data_dir` is opt-in because the container runs as
+  uid 9901 and cannot write a host-owned bind mount.
 - Unwritable `work/`/`reports/` silently fall back to `/tmp/secaudit/…`
   (`common.work_dir()`), copying existing contents once.
 
