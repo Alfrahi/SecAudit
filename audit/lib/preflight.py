@@ -77,16 +77,14 @@ def run() -> int:
     # MobSF
     mob = C.CONFIG.get("mobsf", {})
     if mob.get("enabled"):
-        import os
-        import requests
-
-        api_key = os.environ.get(mob.get("api_key_env", "MOBSF_API_KEY"), "") or mob.get("api_key", "")
         try:
-            r = requests.get(f"{mob.get('api_url')}/api/v1/scans",
-                             headers={"Authorization": api_key},
-                             params={"page": 1, "page_size": 1}, timeout=10)
-            check("MobSF API", r.status_code == 200,
-                  f"{mob.get('api_url')} -> {r.status_code}")
+            from . import mobsf as M
+
+            code = M._api_status()
+            hint = "" if code == 200 else " (start with: audit mobsf start)"
+            check("MobSF API", code == 200,
+                  f"{mob.get('api_url')} -> "
+                  f"{'HTTP ' + str(code) if code else 'unreachable'}{hint}")
         except Exception as exc:
             check("MobSF API", False, str(exc))
 

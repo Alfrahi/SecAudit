@@ -6,7 +6,9 @@ Usage:
   audit inventory [--apk X]           # APK metadata + signer info
   audit static    [--apk X] [--no-decompile]  # apktool + jadx + rule scan
   audit sca       [--apk X]           # dependency-check (CVE)
+  audit mobsf     start|stop|status   # manage the local MobSF container
   audit mobsf     [--apk X]           # MobSF static analysis via API
+  audit start     {mobsf,zap}         # alias for `<service> start`
   audit dynamic   [--apk X] [--pkg P] [--duration N]
               [--spoof] [--hide-root] [--unpin] [--proxy]
   audit zap start                     # start passive ZAP daemon
@@ -56,7 +58,11 @@ def build_parser() -> argparse.ArgumentParser:
     stat = add("static", "apktool decode + jadx decompile + rule scan", apk=True)
     stat.add_argument("--no-decompile", action="store_true", help="reuse existing jadx output")
     add("sca", "dependency-check known vulnerabilities", apk=True)
-    add("mobsf", "MobSF static analysis via REST API", apk=True)
+    mob = add("mobsf", "MobSF static analysis via REST API", apk=True)
+    mob_sub = mob.add_subparsers(dest="mobsf_action", metavar="{start,stop,status}")
+    mob_sub.add_parser("start", help="create/start the local MobSF container")
+    mob_sub.add_parser("stop", help="stop the MobSF container (keeps it for reuse)")
+    mob_sub.add_parser("status", help="show MobSF container and API state")
     dyn = add("dynamic", "Frida runtime instrumentation on device", apk=True)
     dyn.add_argument("--duration", type=int, default=None,
                      help="seconds to observe before detaching (default: prompt)")
@@ -73,6 +79,9 @@ def build_parser() -> argparse.ArgumentParser:
     zap_export.add_argument("--apk",
                             help="attribute alerts to this APK's work directory "
                                  "(default: the global work/zap directory)")
+    st = add("start", "start a local service (same as '<service> start')")
+    st.add_argument("service", choices=["mobsf", "zap"],
+                    help="service to start: mobsf or zap")
     rep = add("report", "render findings reports", apk=True)
     rep.add_argument("--fail-on", choices=["critical", "high", "medium", "low"],
                      default=None,
@@ -149,10 +158,22 @@ def main(argv=None) -> int:
     C.log(f"SecAudit | command: {args.cmd}")
 
     apks = list(targets(args))
-    if args.cmd in ("preflight", "zap"):
+    # `start <service>`, `mobsf {start,stop,status}` and `zap ...` run without APKs
+    service = None
+    service_action = "start"
+    if args.cmd == "start":
+        apks = []
+        service = args.service
+    elif args.cmd == "zap":
+        apks = []
+    elif args.cmd == "mobsf" and getattr(args, "mobsf_action", None):
+        apks = []
+        service = "mobsf"
+        service_action = args.mobsf_action
+    elif args.cmd == "preflight":
         apks = []
 
-    if args.cmd not in ("preflight", "zap", "clean") and not apks:
+    if args.cmd not in ("preflight", "zap", "clean", "start") and not apks and not service:
         C.warn(f"no APKs found in {C.apks_dir()} - drop .apk files there (or pass --apk)")
         return 1
 
@@ -161,6 +182,19 @@ def main(argv=None) -> int:
         from lib import preflight
 
         return preflight.run()
+
+    if service:
+        if service == "zap":
+            from lib import zap as Z
+
+            return Z.start()
+        from lib import mobsf as M
+
+        if service_action == "stop":
+            return M.stop()
+        if service_action == "status":
+            return M.status()
+        return M.start()
 
     if args.cmd == "inventory":
         from lib import inventory
