@@ -86,6 +86,11 @@ def build_parser() -> argparse.ArgumentParser:
     rep.add_argument("--fail-on", choices=["critical", "high", "medium", "low"],
                      default=None,
                      help="exit with status 3 if any finding is at or above this severity")
+    rep.add_argument("--fail-on-confidence", choices=["confirmed", "likely", "potential"],
+                     default=None,
+                     help="minimum confidence required for --fail-on to trigger (default: likely, or potential with --include-potential)")
+    rep.add_argument("--include-potential", action="store_true",
+                     help="weight potential findings as 1.0 and include them in primary findings")
     allp = add("all", "full pipeline", apk=True)
     allp.add_argument("--skip", action="append", default=[],
                       choices=["inventory", "static", "sca", "mobsf", "dynamic", "report"],
@@ -100,6 +105,14 @@ def build_parser() -> argparse.ArgumentParser:
     allp.add_argument("--spoof", action="store_true", help="with --with-dynamic: report physical-device build props")
     allp.add_argument("--hide-root", action="store_true", help="with --with-dynamic: make root checks report not-rooted")
     allp.add_argument("--unpin", action="store_true", help="with --with-dynamic: permit TLS trust failures (observe traffic)")
+    allp.add_argument("--fail-on", choices=["critical", "high", "medium", "low"],
+                      default=None,
+                      help="exit with status 3 if any finding is at or above this severity")
+    allp.add_argument("--fail-on-confidence", choices=["confirmed", "likely", "potential"],
+                      default=None,
+                      help="minimum confidence required for --fail-on to trigger (default: likely, or potential with --include-potential)")
+    allp.add_argument("--include-potential", action="store_true",
+                      help="weight potential findings as 1.0 and include them in primary findings")
     cl = add("clean", "reclaim disk from intermediate work/ artefacts (keeps JSON)", apk=True)
     cl.add_argument("--yes", "-y", action="store_true",
                     help="skip the confirmation prompt")
@@ -264,7 +277,12 @@ def main(argv=None) -> int:
     if args.cmd == "report":
         from lib import report as R
 
-        return R.run(apks, fail_on=getattr(args, "fail_on", None))
+        return R.run(
+            apks,
+            fail_on=getattr(args, "fail_on", None),
+            fail_on_confidence=getattr(args, "fail_on_confidence", None),
+            include_potential=getattr(args, "include_potential", False),
+        )
 
     if args.cmd == "all":
         from lib import dynamic as D, inventory, mobsf as M, report as R, sca, static as S
@@ -294,7 +312,14 @@ def main(argv=None) -> int:
                 D.run([apk], duration=getattr(args, "duration", None),
                       opts=opts or None,
                       via_proxy=getattr(args, "proxy", False))
-        return R.run(apks)
+        if "report" in args.skip:
+            return 0
+        return R.run(
+            apks,
+            fail_on=getattr(args, "fail_on", None),
+            fail_on_confidence=getattr(args, "fail_on_confidence", None),
+            include_potential=getattr(args, "include_potential", False),
+        )
     return 0
 
 

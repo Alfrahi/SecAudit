@@ -184,6 +184,7 @@ KNOWN_CONFIG_SCHEMA = {
     },
     "report": {
         "stale_after_days": (int,),
+        "confidence_weights": (dict,),
     },
 }
 
@@ -241,6 +242,25 @@ def validate_config(cfg: dict) -> list[str]:
                 f"invalid zap.mode '{mode}'; expected one of safe|protect|standard|attack"
             )
 
+    rep = cfg.get("report")
+    if isinstance(rep, dict) and "confidence_weights" in rep:
+        cw = rep["confidence_weights"]
+        if isinstance(cw, dict):
+            for band, w_val in cw.items():
+                if band not in ("confirmed", "likely", "potential"):
+                    warnings.append(
+                        f"unknown confidence level '{band}' in report.confidence_weights; "
+                        "expected confirmed|likely|potential"
+                    )
+                elif isinstance(w_val, bool) or not isinstance(w_val, (int, float)):
+                    warnings.append(
+                        f"report.confidence_weights.{band} expected float/int, got {type(w_val).__name__}"
+                    )
+                elif not (0.0 <= float(w_val) <= 1.0):
+                    warnings.append(
+                        f"report.confidence_weights.{band} must be between 0.0 and 1.0, got {w_val}"
+                    )
+
     for w in warnings:
         warn(f"config schema warning: {w}")
 
@@ -263,7 +283,10 @@ def load_config(path: Path | str | None = None) -> dict:
         "zap": {"port": 8090, "mode": "safe"},
         "frida": {"checksums": {}},
         "scan": {"skip_thirdparty_paths": []},
-        "report": {"stale_after_days": 30},
+        "report": {
+            "stale_after_days": 30,
+            "confidence_weights": {"confirmed": 1.0, "likely": 0.75, "potential": 0.35},
+        },
     }
     cfg = json.loads(json.dumps(defaults))
     if cfg_path.exists():

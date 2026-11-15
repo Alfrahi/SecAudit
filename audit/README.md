@@ -130,7 +130,7 @@ config file merged over `audit/config.json`), `--work-dir DIR`,
 | `start mobsf|zap` | Alias for `<service> start` (same code path) |
 | `dynamic [--apk X] [--pkg P] [--duration N] [--spoof] [--hide-root] [--unpin] [--proxy]` | Frida hooks on device |
 | `zap start` / `zap export [--out DIR] [--apk X]` | Start passive proxy / dump findings |
-| `report [--apk X] [--fail-on SEV]` | Markdown + JSON per app, plus SUMMARY |
+| `report [--apk X] [--fail-on SEV] [--fail-on-confidence CONF] [--include-potential]` | Markdown + JSON per app, plus SUMMARY |
 | `clean [--apk X] [--yes]` | Reclaim work/ disk; keeps every JSON result |
 | `all [--apk X] [--skip X] [--no-decompile] [--with-dynamic] ...` | Everything except `dynamic` |
 
@@ -204,10 +204,17 @@ docker rm -f mobsf-audit && ./sec-audit mobsf start
 skips the MobSF stage.
 
 
-`report --fail-on high` exits with status 3 when any surviving finding is at or
-above that severity (after cross-engine dedupe and baseline suppression), so a
-pipeline can gate on the result. `all` never runs `dynamic` by itself because
-it needs a device; `all --with-dynamic [--duration 30] [--proxy]` opts in.
+`report --fail-on high` exits with status 3 when any surviving finding at or
+above that severity (after cross-engine dedupe and baseline suppression) meets
+the minimum confidence threshold (`--fail-on-confidence`, defaulting to `likely`).
+Heuristic `potential` findings alone cannot fail the build unless
+`--fail-on-confidence potential` is selected (or `--include-potential` is used
+without an explicit `--fail-on-confidence` threshold; an explicit `--fail-on-confidence`
+always takes precedence).
+`all` also accepts `--fail-on`, `--fail-on-confidence`, and `--include-potential`.
+`all` runs the pipeline through reporting (`--skip report` skips report rendering).
+`all` never runs `dynamic` by itself because it needs a device;
+`all --with-dynamic [--duration 30] [--proxy]` opts in.
 
 `clean` requires `--yes` when stdout is not a TTY.
 
@@ -261,7 +268,10 @@ machine-specific absolute paths.
               "com/google/gson", "io/realm/", "com/facebook/react", "dagger/",
               "butterknife"] },
 
-  "report": { "stale_after_days": 30 }
+  "report": {
+    "stale_after_days": 30,
+    "confidence_weights": { "confirmed": 1.0, "likely": 0.75, "potential": 0.35 }
+  }
 }
 ```
 
@@ -756,8 +766,8 @@ and removes the proxy afterwards. `zap export [--apk X]` writes
 
 `report` renders, per app: `reports/<slug>-report.md`,
 `reports/<slug>-findings.json`, plus `work/<package>/findings.all.json` and a
-cross-app `reports/SUMMARY.md` (score, critical/high/medium counts, total,
-coverage, and "Stage coverage notes").
+cross-app `reports/SUMMARY.md` (score, primary critical/high/medium counts, total with
+`(+N leads)` notation, coverage, and "Stage coverage notes").
 
 Per-app report anatomy:
 
@@ -771,6 +781,7 @@ Per-app report anatomy:
 | 5 | Methodology | what ran and how |
 | 6 | Limitations | plus the framework coverage statement when applicable |
 | 7 | Suppressed findings (accepted risk) | baseline entries with reason and sign-off — still listed, just not scored |
+| App. B | Analyst triage (unverified leads) | heuristic potential leads carrying reduced score weight (0.35) and segregated from build gates |
 
 MobSF findings whose ids were not canonicalised (e.g. `MSTG-CRYPTO-3`) survive
 into §2 with their original control id; `DYN-*`/`ZAP-*` ids have no rule-table
@@ -800,10 +811,24 @@ feeds scoring, the severity table or the MASVS coverage table.
   `report.DEDUPE_ALIASES` (for example `MOBSF-android_aes_ecb` →
   `CRYPTO-ECB`, `dyn-priv-clipboard` → `IPC-CLIPBOARD-LEAK`), and duplicates
   keep the strongest severity/confidence plus a `sources` list.
-* The risk score uses per-severity caps with diminishing returns
-  (`SEV_WEIGHT`/`SEV_CAP`), so a long list of repeated findings cannot saturate
-  it to 0; the score never drops below 5. Informational inventory items,
-  positive controls and suppressed findings do not reduce the score.
+* The risk score uses confidence-aware evidence weighting: `confirmed` carries
+  1.0 weight, `likely` carries 0.75 weight, and `potential` heuristic leads
+  carry 0.35 weight (configurable via `report.confidence_weights` in `config.json`).
+  The penalty curve applies per-severity caps with diminishing returns
+  (`SEV_WEIGHT`/`SEV_CAP`), so repeated findings cannot saturate the score to 0;
+  the score never drops below 5.
+* Severity clamps (`critical >= 2` → critical ≤ 29, `critical == 1` → poor ≤ 54,
+  `high >= 1` → acceptable/poor ≤ 74) are evaluated against confirmed and likely
+  findings only (`confident` bucket). A `potential` finding alone never triggers
+  a severity clamp.
+* Reports partition verified findings into Section 4 ("Findings") while heuristic
+  `potential` leads are segregated into Appendix B ("Analyst triage (unverified leads)")
+  with an explicit count and policy statement.
+* `--include-potential` sets weights to 1.0 across all confidences and folds
+  heuristic leads into primary findings and severity clamps (escape hatch for
+  aggressive scoring).
+* Informational inventory items, positive controls and suppressed findings do
+  not reduce the score.
 * Every manifest/code finding carries `cwe`, `description`, `impact`,
   `remediation` and `verify` metadata in JSON and Markdown reports.
 
@@ -845,6 +870,18 @@ this file carries identifiers and sign-off information only — never credential
   code or a runtime event), `likely`, or `potential` (pattern match needing
   review). Dynamic findings are graded per event type; a heuristic such as
   "key outside Keystore" is not automatically `confirmed`.
+* The scoring engine weights findings by confidence band: `confirmed` at 1.0,
+  `likely` at 0.75, and `potential` at 0.35. Heuristic leads contribute to the
+  numeric score with reduced weight, but can never trigger severity clamps
+  (such as pulling a score down to `poor` or `critical`) on their own.
+* Reports partition verified findings into Section 4 ("Findings") while heuristic
+  `potential` leads are segregated into Appendix B ("Analyst triage (unverified leads)")
+  with an explicit count and policy statement.
+* Build gating (`report --fail-on SEV`, `all --fail-on SEV`) filters by
+  `--fail-on-confidence` (defaulting to `likely`). A `potential` heuristic finding
+  alone cannot fail a build unless explicitly requested.
+* `--include-potential` provides an escape hatch that sets all confidence weights
+  to 1.0 and folds heuristic leads into primary findings and build gating.
 * Pattern matches (e.g. `SECRET-ASSIGN`) are meant to be triaged by a human;
   they are labelled `potential` and the values are redacted.
 * Opaque frameworks (Flutter, React Native, native `.so`) are only partially

@@ -71,6 +71,11 @@
     ]
   },
   "report": {
-    "stale_after_days": 30
+    "stale_after_days": 30,
+    "confidence_weights": {
+      "confirmed": 1.0,
+      "likely": 0.75,
+      "potential": 0.35
+    }
   }
 }

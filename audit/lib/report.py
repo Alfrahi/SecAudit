@@ -58,6 +58,8 @@ TEMPLATE = """# Security Assessment Report — {pkg}
 **Assessed:** {ts}
 **Method:** OWASP MASVS v2 / MASTG static + dynamic (client-side only)
 {framework}{engagement}
+_{honesty_note}_
+
 ## 1. Summary
 
 | Severity | Count |
@@ -106,7 +108,7 @@ the app (for example `EncryptedSharedPreferences` in use)._
 - Native libraries (`.so`) and non-Java frameworks (Flutter/React Native)
   yield partial coverage.
 - Runtime testing was performed with test accounts owned by the operator.
-{framework_limit}{suppressed}
+{framework_limit}{suppressed}{appendix_b}
 """
 
 # Frameworks whose application logic is not Java.  They are a coverage
@@ -121,6 +123,7 @@ SEV_WEIGHT = {"critical": 40.0, "high": 18.0, "medium": 6.0, "low": 2.0, "info":
 SEV_CAP = {"critical": 80.0, "high": 50.0, "medium": 25.0, "low": 10.0, "info": 0.0}
 SCORE_FLOOR = 5
 CONF_RANK = {"confirmed": 3, "likely": 2, "potential": 1, "info": 0}
+CONF_WEIGHT = {"confirmed": 1.0, "likely": 0.75, "potential": 0.35}
 
 
 def _canonical_rule_id(rule_id: str | None) -> str:
@@ -413,8 +416,57 @@ def _merge_duplicates(findings: list[dict]) -> list[dict]:
     return merged
 
 
-def _score(findings: list[dict]) -> tuple[int, str]:
+def _active_weights(include_potential: bool = False) -> dict[str, float]:
+    """Active evidence weighting per confidence band.
+
+    When include_potential is True, all bands are weighted at 1.0 (unweighted).
+    Otherwise, reads report.confidence_weights from config with fallback to CONF_WEIGHT.
+    Guarded against partial dicts, non-numeric values, and out-of-range floats.
+    """
+    if include_potential:
+        return {"confirmed": 1.0, "likely": 1.0, "potential": 1.0}
+    weights = dict(CONF_WEIGHT)
+    cfg_weights = (C.CONFIG.get("report") or {}).get("confidence_weights")
+    if isinstance(cfg_weights, dict):
+        for k in ("confirmed", "likely", "potential"):
+            if k in cfg_weights:
+                val = cfg_weights[k]
+                num = None
+                if isinstance(val, (int, float)) and not isinstance(val, bool):
+                    num = float(val)
+                elif isinstance(val, str):
+                    try:
+                        num = float(val)
+                    except (ValueError, TypeError):
+                        pass
+                if num is not None:
+                    weights[k] = min(1.0, max(0.0, num))
+    return weights
+
+
+def _is_lead(f: dict) -> bool:
+    """True if a finding is an unverified potential defect lead for analyst triage.
+
+    Excludes positive defensive controls and informational-only inventory rows.
+    """
+    if _is_positive(f):
+        return False
+    sev = str(f.get("severity", "info")).lower()
+    if sev not in SEV_WEIGHT or sev == "info":
+        return False
+    conf = str(f.get("confidence", "potential")).lower()
+    return CONF_RANK.get(conf, 1) == 1
+
+
+def _score(findings: list[dict], min_confidence: str = "potential",
+           include_potential: bool = False) -> tuple[int, str]:
     counts: dict[str, int] = {}
+    weighted: dict[str, float] = {}
+    confident: dict[str, int] = {}
+
+    weights = _active_weights(include_potential=include_potential)
+    min_rank = CONF_RANK.get(str(min_confidence).lower(), 1)
+
     for f in _merge_duplicates(findings):
         if f.get("positive") or f.get("suppressed"):
             # Suppressed findings are accepted risks recorded in
@@ -423,12 +475,22 @@ def _score(findings: list[dict]) -> tuple[int, str]:
         sev = str(f.get("severity", "info")).lower()
         if sev not in SEV_WEIGHT or sev == "info":
             continue
+        conf = str(f.get("confidence", "potential")).lower()
+        if CONF_RANK.get(conf, 1) < min_rank:
+            continue
+
         counts[sev] = counts.get(sev, 0) + 1
-    if not counts:
+        w = weights.get(conf, weights.get("potential", 0.35))
+        weighted[sev] = weighted.get(sev, 0.0) + w
+
+        if include_potential or conf in ("confirmed", "likely"):
+            confident[sev] = confident.get(sev, 0) + 1
+
+    if not weighted or not any(v > 0 for v in weighted.values()):
         return 100, "no material findings"
 
     penalty = 0.0
-    for sev, count in counts.items():
+    for sev, count in weighted.items():
         weight = SEV_WEIGHT[sev]
         cap = SEV_CAP[sev]
         # Diminishing returns: the first issue of a class matters most, while
@@ -440,8 +502,8 @@ def _score(findings: list[dict]) -> tuple[int, str]:
 
     # Severity clamps: the numeric curve must never let a critical issue look
     # acceptable (or two criticals look merely poor).
-    critical = counts.get("critical", 0)
-    high = counts.get("high", 0)
+    critical = confident.get("critical", 0)
+    high = confident.get("high", 0)
     if critical >= 2 or score < 30:
         score = min(score, 29)
         rating = "critical"
@@ -452,6 +514,45 @@ def _score(findings: list[dict]) -> tuple[int, str]:
         score = min(score, 74)
         rating = "acceptable" if score >= 55 else "poor"
     return score, rating
+
+
+def _format_weight(val: float) -> str:
+    """Format confidence weight, preserving one decimal place for whole numbers (e.g. 1.0)."""
+    return f"{val:.1f}" if val.is_integer() else f"{val:g}"
+
+
+def _honesty_note(potential_count: int, weights: dict[str, float], include_potential: bool = False) -> str:
+    if include_potential:
+        return "Risk score unweighted (--include-potential active; potential leads weighted 1.0)."
+    return (
+        f"Risk score weights evidence (confirmed {_format_weight(weights['confirmed'])} / "
+        f"likely {_format_weight(weights['likely'])} / potential {_format_weight(weights['potential'])}); "
+        f"{potential_count} potential lead(s) are itemised in Appendix B and cannot gate the build."
+    )
+
+
+def _appendix_b(potential_leads: list[dict], weights: dict[str, float], include_potential: bool = False) -> str:
+    """Render Appendix B listing heuristic potential leads segregated from primary findings."""
+    pot_w = weights.get("potential", 0.35)
+    policy = (
+        f"Potential findings represent heuristic leads that carry reduced weight ({_format_weight(pot_w)}) "
+        "in the risk score and cannot gate the build."
+    )
+    if include_potential:
+        return (
+            "\n## Appendix B — Analyst triage (unverified leads)\n\n"
+            "**Count:** 0 (all leads included in primary findings via `--include-potential`)\n\n"
+            f"_{policy}_\n\n"
+            "None.\n"
+        )
+    count = len(potential_leads)
+    blocks = "\n".join(_block(f, i) for i, f in enumerate(potential_leads, 1)) if potential_leads else "None.\n"
+    return (
+        f"\n## Appendix B — Analyst triage (unverified leads)\n\n"
+        f"**Count:** {count}\n\n"
+        f"_{policy}_\n\n"
+        f"{blocks}"
+    )
 
 
 def _table(findings: list[dict]) -> str:
@@ -602,17 +703,28 @@ def load_findings(slug: str) -> list[dict]:
     return sorted(uniq, key=lambda f: -C.SEV_ORDER.get(f.get("severity", "info"), 0))
 
 
-def render_app(apk: Path) -> Path:
+def render_app(apk: Path, include_potential: bool = False) -> Path:
     slug = C.workdir_for(apk).name
     findings = load_findings(slug)
     active = _active(findings)
     suppressed = [f for f in findings if f.get("suppressed")]
     inv = C.read_json(C.work_dir() / slug / "inventory.json") or {}
-    score, rating = _score(findings)
+    score, rating = _score(findings, include_potential=include_potential)
     pos = [f for f in active if _is_positive(f)]
     pos_block = "\n".join(f"- {f['title']} — {C.redact(str(f.get('evidence') or ''))}"
                           for f in pos[:10]) or "- none detected"
-    sev_table = _table(active)
+    weights = _active_weights(include_potential=include_potential)
+    if include_potential:
+        primary = active
+        potential_leads: list[dict] = []
+    else:
+        primary = [f for f in active if not _is_lead(f)]
+        potential_leads = [f for f in active if _is_lead(f)]
+    honesty_note = _honesty_note(len(potential_leads), weights=weights, include_potential=include_potential)
+
+    sev_table = _table(primary)
+    if potential_leads:
+        sev_table += f"\n| Heuristic leads (Appendix B) | {len(potential_leads)} |"
     if suppressed:
         sev_table += f"\n| Suppressed (accepted risk) | {len(suppressed)} |"
     sup_block = "\n".join(
@@ -628,6 +740,7 @@ def render_app(apk: Path) -> Path:
                        "Listed for completeness; excluded from the score and summary "
                        "tables.  Edit `audit/baseline.json` to change the list.\n\n"
                        + sup_block + "\n")
+
     ver = ""
     badging = (inv.get("badging") or {}).get("lines", {})
     pkg_line = (badging.get("package") or [""])[0]
@@ -641,6 +754,7 @@ def render_app(apk: Path) -> Path:
     # survives it, so coverage stays truthful through the whole lifecycle.
     status = COV.stage_status(C.work_dir() / slug, stale_after_days=_stale_after_days())
     framework = _framework_of(inv, slug)
+    appendix_b = _appendix_b(potential_leads, weights=weights, include_potential=include_potential)
     text = TEMPLATE.format(
         pkg=inv.get("package") or slug, version=ver, apk=str(apk),
         sha=inv.get("sha256", "n/a"), ts=C.now_iso(), sev_table=sev_table,
@@ -649,8 +763,10 @@ def render_app(apk: Path) -> Path:
         coverage=COV.coverage_table(status),
         framework=_framework_block(framework),
         framework_limit=_framework_limit(framework),
-        findings="\n".join(_block(f, i) for i, f in enumerate(active, 1)) or "None.",
+        findings="\n".join(_block(f, i) for i, f in enumerate(primary, 1)) or "None.",
         suppressed=sup_section,
+        honesty_note=honesty_note,
+        appendix_b=appendix_b,
     )
     out = C.reports_dir() / f"{slug}-report.md"
     out.write_text(text, encoding="utf-8")
@@ -659,20 +775,29 @@ def render_app(apk: Path) -> Path:
     return out
 
 
-def run(apks: list[Path], fail_on: str | None = None) -> int:
+def run(apks: list[Path], fail_on: str | None = None,
+        fail_on_confidence: str | None = None,
+        include_potential: bool = False) -> int:
     if not apks:
         C.warn("no APKs to report on")
         return 1
     made = []
     for apk in apks:
-        p = render_app(apk)
+        p = render_app(apk, include_potential=include_potential)
         made.append(p)
         C.ok(f"report -> {p}")
     summary = C.reports_dir() / "SUMMARY.md"
     rows = []
-    worst = "info"
+    worst_eligible = "info"
     coverage_status: dict[str, dict] = {}
     stale_days = _stale_after_days()
+    if fail_on_confidence is not None:
+        effective_conf = str(fail_on_confidence).lower()
+    elif include_potential:
+        effective_conf = "potential"
+    else:
+        effective_conf = "likely"
+    min_conf_rank = CONF_RANK.get(effective_conf, 2)
     for apk in apks:
         slug = C.workdir_for(apk).name
         base = C.work_dir() / slug
@@ -684,15 +809,19 @@ def run(apks: list[Path], fail_on: str | None = None) -> int:
                    f"re-run `zap export --apk <apk>` to include them in reports")
         inv = C.read_json(base / "inventory.json") or {}
         fs = _active(load_findings(slug))
-        score, rating = _score(fs)
-        worst = max((worst, _worst_severity(fs)), key=lambda s: C.SEV_ORDER.get(s, 0))
-        crit = sum(1 for f in fs if f.get("severity") == "critical")
-        high = sum(1 for f in fs if f.get("severity") == "high")
-        med = sum(1 for f in fs if f.get("severity") == "medium")
+        score, rating = _score(fs, include_potential=include_potential)
+        primary_fs = fs if include_potential else [f for f in fs if not _is_lead(f)]
+        lead_fs = [] if include_potential else [f for f in fs if _is_lead(f)]
+        eligible = [f for f in fs if CONF_RANK.get(str(f.get("confidence", "potential")).lower(), 1) >= min_conf_rank]
+        worst_eligible = max((worst_eligible, _worst_severity(eligible)), key=lambda s: C.SEV_ORDER.get(s, 0))
+        crit = sum(1 for f in primary_fs if f.get("severity") == "critical")
+        high = sum(1 for f in primary_fs if f.get("severity") == "high")
+        med = sum(1 for f in primary_fs if f.get("severity") == "medium")
+        total_str = str(len(primary_fs)) if not lead_fs else f"{len(primary_fs)} (+{len(lead_fs)} leads)"
         status = COV.stage_status(base, stale_after_days=stale_days)
         coverage_status[inv.get("package") or slug] = status
         rows.append(f"| {inv.get('package') or slug} | {score}/100 ({rating}) "
-                    f"| {crit} | {high} | {med} | {len(fs)} "
+                    f"| {crit} | {high} | {med} | {total_str} "
                     f"| {COV.inline_summary(status)} |")
     notes = []
     for name, status in coverage_status.items():
@@ -722,9 +851,9 @@ def run(apks: list[Path], fail_on: str | None = None) -> int:
             C.warn(f"stage coverage incomplete for {', '.join(incomplete)} - "
                    f"gating on partial data")
         threshold = C.SEV_ORDER.get(str(fail_on).lower(), 0)
-        if threshold and C.SEV_ORDER.get(worst, 0) >= threshold:
-            C.err(f"findings at or above {fail_on} severity (worst: {worst}) - "
+        if threshold and C.SEV_ORDER.get(worst_eligible, 0) >= threshold:
+            C.err(f"findings at or above {fail_on} severity with {effective_conf}+ confidence (worst: {worst_eligible}) - "
                   f"failing as requested by --fail-on")
             return 3
-        C.ok(f"--fail-on {fail_on}: worst severity across apps is {worst}")
+        C.ok(f"--fail-on {fail_on} (confidence: {effective_conf}): worst eligible severity across apps is {worst_eligible}")
     return 0
