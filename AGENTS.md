@@ -27,9 +27,10 @@ otherwise gets wrong (entry points, non-obvious behaviour, conventions).
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 225 passed,
-  2 skipped, 1 xfailed (~0.5s), touches no device, tool, or network.
-  Fixture smoke test: `SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k TestFixtureSmoke`.
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 239 passed,
+  3 skipped, 1 xfailed (~0.7s), touches no device, tool, or network.
+  Fixture smoke tests: `SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke`
+  (runs both vulnerable `TestFixtureSmoke` and clean `TestCleanFixtureSmoke`).
   Live device test: `.venv/bin/python -m pytest -q -k TestDeviceSmoke --requires-device`.
   Single test: `.venv/bin/python -m pytest tests/test_audit.py::TestZapProxy`.
   The unittest equivalent also works: `.venv/bin/python -m unittest tests.test_audit`.
@@ -185,12 +186,16 @@ otherwise gets wrong (entry points, non-obvious behaviour, conventions).
 
 ## Fixture / end-to-end smoke test
 
-`apks/sec-fixture-vuln.apk` is a tracked deliberately-vulnerable APK built by
-`audit/fixtures/build_testapk.sh` (aapt2 + d8 + apksigner, no gradle). It
-hardcodes SDK build-tools `36.0.0`, platform `android-35` and JDK
-`/usr/lib64/jvm/java-21-openjdk-21`, so it only runs on machines with that
-SDK layout. `./sec-audit all` against it must still produce several
-critical/high findings and a non-zero score — a good check after rule changes.
+Synthetic test fixtures live under `apks/` and are built by
+`audit/fixtures/build_testapk.sh [vuln|clean|all]` (aapt2 + d8 + apksigner, no gradle):
+- `apks/sec-fixture-vuln.apk`: deliberately vulnerable APK exercising core rule detections.
+  `./sec-audit all` against it produces critical/high findings and a critical score.
+- `apks/sec-fixture-clean.apk`: well-written baseline APK verifying scanner precision
+  and absence of high/critical alerts on clean patterns.
+Build tools, platform jar (`platforms/android-*/android.jar`), and JDK (`javac`, `keytool`)
+are resolved dynamically from the environment (`ANDROID_HOME`, `JAVA_HOME`, `PATH`), with a
+shared debug keystore (`audit/fixtures/debug.keystore`) ensuring reproducible builds.
+Analyst volume and precision summaries can be inspected with `./scripts/precision_report.py`.
 
 ## Style
 

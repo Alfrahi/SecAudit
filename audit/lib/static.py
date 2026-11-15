@@ -252,15 +252,17 @@ def manifest_findings(mf: dict, netcfg: list[dict], java_src: Path | None) -> li
             extra={"deeplinks": deepl},
         ))
 
-    if mf.get("components"):
+    lacking_affinity = [
+        f'{c.get("name")}(mode={c.get("launchMode")},affinity={c.get("taskAffinity")})'
+        for c in mf.get("components", [])
+        if c.get("taskAffinity") is None and c.get("tag", "").startswith("activity")
+    ]
+    if lacking_affinity:
         F.append(_mk(
             "MANIFEST-TASKAFFINITY",
             "potential",
             "Components lacking taskAffinity or using standard launchMode: "
-            + "; ".join(f'{c.get("name")}(mode={c.get("launchMode")},affinity={c.get("taskAffinity")})'
-                       for c in mf["components"]
-                       if not c.get("taskAffinity") and c.get("tag", "").startswith("activity"))
-            or "none",
+            + "; ".join(lacking_affinity),
             location="AndroidManifest.xml",
         ))
 

@@ -25,6 +25,7 @@ from lib import inventory as INV
 from lib import report as R
 from lib import rules_code as RC
 from lib import rules_manifest as RM
+from lib import precision as P
 from lib import static as S
 from lib import zap as Z
 
@@ -3630,6 +3631,202 @@ class TestFixtureSmoke(unittest.TestCase):
         score, rating = R._score(findings)
         self.assertGreater(score, 0, "score must be non-zero")
         self.assertEqual(rating, "critical", f"fixture must rate critical, got {rating}")
+
+
+class TestCleanFixtureSmoke(unittest.TestCase):
+    """End-to-end integration smoke test against apks/sec-fixture-clean.apk.
+
+    Asserts that the static analysis pipeline against a clean, properly-configured
+    fixture APK produces minimal findings, zero high or critical severity alerts,
+    and a healthy risk rating.
+
+    Opt-in via SECAUDIT_SMOKE=1 to keep the fast unit test suite under ~1 second.
+    """
+
+    FIXTURE_PATH = ROOT / "apks" / "sec-fixture-clean.apk"
+
+    def setUp(self):
+        self.old_config = C.CONFIG
+        C.load_config()
+
+    def tearDown(self):
+        C.CONFIG = self.old_config
+
+    @unittest.skipUnless(
+        os.environ.get("SECAUDIT_SMOKE") == "1",
+        "opt-in integration smoke test; run with SECAUDIT_SMOKE=1",
+    )
+    def test_clean_fixture_static_analysis_end_to_end(self):
+        self.assertTrue(self.FIXTURE_PATH.is_file(), f"missing {self.FIXTURE_PATH}")
+        res = S.analyse_apk(self.FIXTURE_PATH)
+        self.assertIsInstance(res, dict)
+        self.assertEqual(res.get("package"), "com.secaudit.fixture.clean")
+
+        findings = res.get("findings", [])
+
+        # Zero high or critical severity findings
+        high_or_critical = [
+            f for f in findings
+            if f.get("severity") in ("high", "critical")
+        ]
+        self.assertEqual(
+            len(high_or_critical),
+            0,
+            f"clean fixture must produce 0 high+ findings, got: {high_or_critical}",
+        )
+
+        # Baseline defect findings must not exceed 2 medium issues
+        actionable_defects = [
+            f for f in findings
+            if not f.get("positive") and f.get("severity") in ("medium", "high", "critical")
+        ]
+        self.assertLessEqual(
+            len(actionable_defects),
+            2,
+            f"expected <= 2 medium+ defect findings, got {len(actionable_defects)}: {actionable_defects}",
+        )
+
+        by_id = {f.get("rule_id"): f for f in findings if f.get("rule_id")}
+        self.assertNotIn("MANIFEST-TASKAFFINITY", by_id, "clean fixture with explicit taskAffinity must not trip task affinity alert")
+        self.assertIn("MANIFEST-EXPORTED-NO-PERM", by_id, "launcher activity exported alert expected prior to launcher filter partitioning")
+
+        # Non-failing score and rating
+        score, rating = R._score(findings)
+        self.assertGreaterEqual(score, 75, f"expected clean fixture score >= 75, got {score}")
+        self.assertEqual(rating, "good", f"expected clean fixture rating 'good', got {rating}")
+
+
+class TestPrecisionAnalysis(unittest.TestCase):
+    """Unit tests for the precision and findings distribution reporting helper."""
+
+    def test_summarise_synthetic_findings(self):
+        findings_by_app = {
+            "com.example.app_a": [
+                {"rule_id": "NET-CLEARTEXT", "severity": "high"},
+                {"rule_id": "CRYPTO-ECB", "severity": "high"},
+                {"rule_id": "MANIFEST-EXPORTED-NO-PERM", "severity": "medium"},
+            ],
+            "com.example.app_b": [
+                {"rule_id": "NET-CLEARTEXT", "severity": "high"},
+                {"rule_id": "STORE-PLAINTEXT", "severity": "medium"},
+            ],
+            "com.example.app_c": [],
+        }
+
+        summary = P.summarise_findings(findings_by_app)
+        self.assertEqual(summary["total_apps"], 3)
+        self.assertEqual(summary["total_findings"], 5)
+        self.assertAlmostEqual(summary["findings_per_app"]["mean"], 1.67, places=2)
+        self.assertEqual(summary["by_severity"]["high"], 3)
+        self.assertEqual(summary["by_severity"]["medium"], 2)
+        self.assertEqual(summary["by_severity"]["low"], 0)
+        self.assertEqual(summary["by_rule"]["NET-CLEARTEXT"], 2)
+        self.assertEqual(summary["apps_per_rule"]["NET-CLEARTEXT"], 2)
+        self.assertEqual(summary["top_rules"][0]["rule_id"], "NET-CLEARTEXT")
+        self.assertEqual(summary["top_rules"][0]["count"], 2)
+
+    def test_format_precision_table_output(self):
+        findings_by_app = {
+            "com.example.alpha": [
+                {"rule_id": "CRYPTO-KEYSTORE", "severity": "high"},
+                {"rule_id": "MANIFEST-DEBUGGABLE", "severity": "high"},
+            ],
+        }
+        summary = P.summarise_findings(findings_by_app)
+        table = P.format_precision_table(summary)
+        self.assertIn("Static Analysis Precision & Distribution Summary", table)
+        self.assertIn("**Applications Evaluated:** 1", table)
+        self.assertIn("**Total Findings:** 2", table)
+        self.assertIn("com.example.alpha", table)
+        self.assertIn("CRYPTO-KEYSTORE", table)
+        self.assertIn("### Findings by Rule", table)
+
+    def test_empty_findings_distribution(self):
+        summary = P.summarise_findings({})
+        self.assertEqual(summary["total_apps"], 0)
+        self.assertEqual(summary["total_findings"], 0)
+        self.assertEqual(summary["findings_per_app"]["mean"], 0.0)
+        table = P.format_precision_table(summary)
+        self.assertIn("**Applications Evaluated:** 0", table)
+
+
+class TestWorkdirResolution(unittest.TestCase):
+    """Regression tests for canonical work directory resolution."""
+
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.wd = Path(self.td.name)
+        self.old_work_dir = os.environ.get("SECAUDIT_WORK_DIR")
+        os.environ["SECAUDIT_WORK_DIR"] = str(self.wd)
+
+    def tearDown(self):
+        if self.old_work_dir is not None:
+            os.environ["SECAUDIT_WORK_DIR"] = self.old_work_dir
+        else:
+            os.environ.pop("SECAUDIT_WORK_DIR", None)
+        self.td.cleanup()
+
+    def test_apk_path_marker_precedence(self):
+        apk_a = self.wd / "app_alpha.apk"
+        apk_a.write_bytes(b"dummy_a")
+        app_dir = self.wd / "com.example.alpha"
+        app_dir.mkdir(parents=True)
+        (app_dir / "apk.path").write_text(str(apk_a.resolve()), encoding="utf-8")
+
+        resolved = C.workdir_for(apk_a)
+        self.assertEqual(resolved, app_dir)
+
+    def test_cross_fixture_workdir_isolation(self):
+        app_a_dir = self.wd / "com.example.alpha"
+        app_a_dir.mkdir(parents=True)
+        C.write_json(app_a_dir / "inventory.json", {"package": "com.example.alpha"})
+
+        apk_b = self.wd / "beta_app.apk"
+        apk_b.write_bytes(b"dummy_b")
+
+        resolved_b = C.workdir_for(apk_b)
+        self.assertNotEqual(resolved_b, app_a_dir)
+        self.assertEqual(resolved_b, self.wd / "beta_app")
+
+    def test_stem_fallback(self):
+        apk = self.wd / "custom_target.apk"
+        apk.write_bytes(b"dummy")
+        resolved = C.workdir_for(apk)
+        self.assertEqual(resolved, self.wd / "custom_target")
+
+
+class TestSdkToolPortabilityResolution(unittest.TestCase):
+    """Verify Android SDK build tool and platform jar discovery portability."""
+
+    def test_sdk_tool_discovery_with_custom_sdk_path(self):
+        with tempfile.TemporaryDirectory() as tmp_sdk:
+            sdk_path = Path(tmp_sdk)
+            bt_dir = sdk_path / "build-tools" / "35.0.0"
+            bt_dir.mkdir(parents=True)
+            fake_tool = bt_dir / "portable_test_tool"
+            fake_tool.write_text("#!/bin/sh\nexit 0\n")
+            fake_tool.chmod(0o755)
+
+            plat_dir = sdk_path / "platforms" / "android-35"
+            plat_dir.mkdir(parents=True)
+            fake_jar = plat_dir / "android.jar"
+            fake_jar.write_bytes(b"PK")
+
+            with mock.patch.dict(os.environ, {"ANDROID_HOME": str(sdk_path), "ANDROID_SDK_ROOT": str(sdk_path)}):
+                with mock.patch.dict(C.CONFIG, {"tools": {}}):
+                    found_tool = C.find_sdk_tool("portable_test_tool")
+                    self.assertEqual(found_tool, str(fake_tool))
+
+                    platforms = sorted(sdk_path.glob("platforms/android-*/android.jar"))
+                    self.assertTrue(len(platforms) > 0)
+                    self.assertEqual(platforms[-1], fake_jar)
+
+    def test_java_bin_resolution(self):
+        java_exe = C.java_bin()
+        self.assertTrue(Path(java_exe).exists(), f"Resolved java executable does not exist: {java_exe}")
+        java_dir = Path(java_exe).parent
+        has_javac = (java_dir / "javac").exists() or C.which("javac") is not None
+        self.assertTrue(has_javac, "javac must be discoverable alongside java or on system PATH")
 
 
 class TestDeviceSmoke(unittest.TestCase):
