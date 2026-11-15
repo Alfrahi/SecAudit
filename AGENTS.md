@@ -28,7 +28,7 @@ otherwise gets wrong (entry points, non-obvious behaviour, conventions).
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 253 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 264 passed,
   3 skipped, 1 xfailed (~0.7s), touches no device, tool, or network.
   Fixture smoke tests: `SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke`
   (runs both vulnerable `TestFixtureSmoke` and clean `TestCleanFixtureSmoke`).
