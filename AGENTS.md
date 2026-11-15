@@ -13,7 +13,8 @@ otherwise gets wrong (entry points, non-obvious behaviour, conventions).
   GitHub Actions CI runs unit tests, script syntax, and the fixture smoke test.
 - Stage commands: `preflight`, `inventory`, `static [--no-decompile]`, `sca`,
   `mobsf`, `dynamic [--duration N] [--spoof|--hide-root|--unpin|--proxy]`,
-  `zap start|export`, `report`, `all [--skip …]`.
+  `zap start|export`, `report [--fail-on SEV] [--fail-on-confidence CONF] [--include-potential]`,
+  `all [--fail-on SEV] [--fail-on-confidence CONF] [--include-potential] [--skip …]` (honors `--skip report`).
 - Service commands: `mobsf start|stop|status` and its top-level alias
   `start mobsf|zap` (identical code paths; `zap start` also still works).
   `mobsf start` creates the container from everything pre-defined in
@@ -27,7 +28,7 @@ otherwise gets wrong (entry points, non-obvious behaviour, conventions).
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 239 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 253 passed,
   3 skipped, 1 xfailed (~0.7s), touches no device, tool, or network.
   Fixture smoke tests: `SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke`
   (runs both vulnerable `TestFixtureSmoke` and clean `TestCleanFixtureSmoke`).

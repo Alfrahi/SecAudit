@@ -1,6 +1,7 @@
 """Unit tests for SecAudit core library modules."""
 import hashlib
 import json
+import math
 import os
 import re
 import sys
@@ -568,6 +569,181 @@ class TestReportScoringAndDeduplication(unittest.TestCase):
         }, 1)
         self.assertIn("CWE-489", block)
         self.assertIn("Remediation", block)
+
+    def test_confidence_weighted_scoring_monotonicity(self):
+        """Higher confidence findings produce strictly greater risk penalty."""
+        base_medium = {"rule_id": "TEST-MED", "severity": "medium",
+                       "evidence": "ev", "location": "A.java"}
+        score_pot, _ = R._score([{**base_medium, "confidence": "potential"}])
+        score_lik, _ = R._score([{**base_medium, "confidence": "likely"}])
+        score_conf, _ = R._score([{**base_medium, "confidence": "confirmed"}])
+
+        self.assertGreater(score_pot, score_lik)
+        self.assertGreater(score_lik, score_conf)
+
+    def test_potential_critical_finding_does_not_clamp_score(self):
+        """Potential findings are heuristic leads and do not trigger severity clamps."""
+        findings = [{"rule_id": "CRIT-POTENTIAL", "severity": "critical",
+                     "confidence": "potential", "evidence": "heuristic issue",
+                     "location": "A.java"}]
+        score, rating = R._score(findings)
+        self.assertGreater(score, 54)
+        self.assertNotIn(rating, ("poor", "critical"))
+
+    def test_likely_or_confirmed_critical_finding_clamps_score(self):
+        """Confirmed or likely critical findings trigger the poor severity clamp."""
+        likely_findings = [{"rule_id": "CRIT-LIKELY", "severity": "critical",
+                            "confidence": "likely", "evidence": "likely issue",
+                            "location": "A.java"}]
+        score_lik, rating_lik = R._score(likely_findings)
+        self.assertLessEqual(score_lik, 54)
+        self.assertEqual(rating_lik, "poor")
+
+        conf_findings = [{"rule_id": "CRIT-CONF", "severity": "critical",
+                          "confidence": "confirmed", "evidence": "confirmed issue",
+                          "location": "A.java"}]
+        score_conf, rating_conf = R._score(conf_findings)
+        self.assertLessEqual(score_conf, 54)
+        self.assertEqual(rating_conf, "poor")
+
+    def test_two_confident_critical_findings_clamp_to_critical_rating(self):
+        """Two critical findings with confirmed or likely confidence clamp to critical."""
+        findings = [
+            {"rule_id": "CRIT-1", "severity": "critical", "confidence": "confirmed",
+             "evidence": "issue 1", "location": "A.java"},
+            {"rule_id": "CRIT-2", "severity": "critical", "confidence": "likely",
+             "evidence": "issue 2", "location": "B.java"},
+        ]
+        score, rating = R._score(findings)
+        self.assertLessEqual(score, 29)
+        self.assertEqual(rating, "critical")
+
+    def test_include_potential_flag_reproduces_unweighted_score(self):
+        """Passing include_potential weights all bands at 1.0 and includes potential in clamps."""
+        findings = [{"rule_id": "CRIT-POTENTIAL", "severity": "critical",
+                     "confidence": "potential", "evidence": "heuristic issue",
+                     "location": "A.java"}]
+        score, rating = R._score(findings, include_potential=True)
+        self.assertLessEqual(score, 54)
+        self.assertEqual(rating, "poor")
+
+        # Numeric equality with pre-change legacy calculation
+        legacy_penalty = 80.0 * (1.0 - math.exp(-(1.0 * 40.0) / 80.0))
+        legacy_score = max(5, min(100, round(100 - legacy_penalty)))
+        legacy_clamped = min(legacy_score, 54)
+        self.assertEqual(score, legacy_clamped)
+
+    def test_confidence_weights_config_override(self):
+        """Custom confidence weights configured in report.confidence_weights are respected."""
+        base_finding = [{"rule_id": "TEST-LIKELY", "severity": "medium",
+                         "confidence": "likely", "evidence": "ev", "location": "A.java"}]
+        score_default, _ = R._score(base_finding)
+
+        custom_cfg = {"report": {"confidence_weights": {"confirmed": 1.0, "likely": 0.1, "potential": 0.05}}}
+        with mock.patch.dict(C.CONFIG, custom_cfg):
+            score_custom, _ = R._score(base_finding)
+            # Lighter likely weight means less penalty, resulting in a higher health score
+            self.assertGreater(score_custom, score_default)
+
+    def test_active_weights_clamps_out_of_range(self):
+        """Out-of-range weights are safely clamped to [0.0, 1.0]."""
+        custom_cfg = {"report": {"confidence_weights": {"confirmed": 1.5, "likely": -0.2, "potential": 0.5}}}
+        with mock.patch.dict(C.CONFIG, custom_cfg):
+            weights = R._active_weights()
+            self.assertEqual(weights["confirmed"], 1.0)
+            self.assertEqual(weights["likely"], 0.0)
+            self.assertEqual(weights["potential"], 0.5)
+
+    def test_min_confidence_filters_lower_confidence_findings(self):
+        """Passing min_confidence excludes findings below that confidence threshold from score."""
+        findings = [
+            {"rule_id": "F-LIKELY", "severity": "medium", "confidence": "likely", "evidence": "e"},
+            {"rule_id": "F-POTENTIAL", "severity": "medium", "confidence": "potential", "evidence": "e"},
+        ]
+        score_all, _ = R._score(findings, min_confidence="potential")
+        score_filtered, _ = R._score(findings, min_confidence="likely")
+        # Excluding the potential finding produces a higher score (less penalty)
+        self.assertGreater(score_filtered, score_all)
+
+    def test_lead_predicate_keeps_info_findings_in_primary(self):
+        """Informational inventory and positive controls are not misclassified as potential leads."""
+        self.assertFalse(R._is_lead({"rule_id": "PLAT-ENCRYPTED-SP", "severity": "info", "confidence": "likely"}))
+        self.assertFalse(R._is_lead({"rule_id": "MANIFEST-NO-PINNING", "severity": "info", "confidence": "likely"}))
+        self.assertFalse(R._is_lead({"rule_id": "WEB-JS-ENABLED", "severity": "low", "confidence": "info"}))
+        self.assertTrue(R._is_lead({"rule_id": "CRYPTO-NOIV", "severity": "low", "confidence": "potential"}))
+
+    def test_appendix_b_lists_unverified_leads_and_excludes_them_from_primary(self):
+        """Report separates confirmed/likely primary findings from unverified potential leads in Appendix B."""
+        temp_dir = tempfile.TemporaryDirectory()
+        try:
+            root = Path(temp_dir.name)
+            work = root / "work"
+            reports = root / "reports"
+            slug_dir = work / "com.example.app"
+            slug_dir.mkdir(parents=True)
+            reports.mkdir(parents=True)
+            apk = root / "app.apk"
+            (slug_dir / "apk.path").write_text(str(apk))
+            (slug_dir / "inventory.json").write_text(json.dumps({"package": "com.example.app"}))
+            static_findings = [
+                {"rule_id": "CONF-1", "title": "Confirmed Vulnerability",
+                 "severity": "high", "confidence": "confirmed",
+                 "evidence": "proven issue", "location": "A.java", "source": "static"},
+                {"rule_id": "INFO-1", "title": "Informational Component",
+                 "severity": "info", "confidence": "likely",
+                 "evidence": "component info", "location": "Manifest.xml", "source": "static"},
+                {"rule_id": "LEAD-1", "title": "Potential Heuristic Lead 1",
+                 "severity": "medium", "confidence": "potential",
+                 "evidence": "heuristic 1", "location": "B.java", "source": "static"},
+                {"rule_id": "LEAD-2", "title": "Potential Heuristic Lead 2",
+                 "severity": "low", "confidence": "potential",
+                 "evidence": "heuristic 2", "location": "C.java", "source": "static"},
+            ]
+            (slug_dir / "static.json").write_text(json.dumps({"findings": static_findings}))
+
+            with mock.patch.dict(os.environ, {
+                "SECAUDIT_WORK_DIR": str(work),
+                "SECAUDIT_REPORTS_DIR": str(reports),
+            }):
+                out_path = R.render_app(apk)
+                self.assertTrue(out_path.exists())
+                report_text = out_path.read_text(encoding="utf-8")
+
+                # Header honesty note mentions count of potential leads (byte-faithful to plan)
+                self.assertIn("Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); 2 potential lead(s) are itemised in Appendix B and cannot gate the build.", report_text)
+
+                # Section 1 severity table contains confirmed defect and lead row
+                self.assertIn("| High | 1 |", report_text)
+                self.assertIn("| Heuristic leads (Appendix B) | 2 |", report_text)
+
+                # Section 4 contains confirmed and info findings, and excludes potential leads
+                findings_section = report_text.split("## 4. Findings")[1].split("## 5. Methodology")[0]
+                self.assertIn("Confirmed Vulnerability", findings_section)
+                self.assertIn("Informational Component", findings_section)
+                self.assertNotIn("Potential Heuristic Lead 1", findings_section)
+                self.assertNotIn("Potential Heuristic Lead 2", findings_section)
+
+                # Appendix B section contains both potential leads and correct count
+                self.assertIn("## Appendix B — Analyst triage (unverified leads)", report_text)
+                appendix_section = report_text.split("## Appendix B — Analyst triage (unverified leads)")[1]
+                self.assertIn("**Count:** 2", appendix_section)
+                self.assertIn("Potential Heuristic Lead 1", appendix_section)
+                self.assertIn("Potential Heuristic Lead 2", appendix_section)
+                self.assertNotIn("Confirmed Vulnerability", appendix_section)
+                self.assertNotIn("Informational Component", appendix_section)
+
+                # Test rendering with include_potential=True
+                out_unweighted = R.render_app(apk, include_potential=True)
+                unweighted_text = out_unweighted.read_text(encoding="utf-8")
+                self.assertIn("Risk score unweighted (--include-potential active; potential leads weighted 1.0).", unweighted_text)
+                findings_unweighted = unweighted_text.split("## 4. Findings")[1].split("## 5. Methodology")[0]
+                self.assertIn("Confirmed Vulnerability", findings_unweighted)
+                self.assertIn("Potential Heuristic Lead 1", findings_unweighted)
+                self.assertIn("Potential Heuristic Lead 2", findings_unweighted)
+                appendix_unweighted = unweighted_text.split("## Appendix B — Analyst triage (unverified leads)")[1]
+                self.assertIn("**Count:** 0", appendix_unweighted)
+        finally:
+            temp_dir.cleanup()
 
 
 class TestPrivacyHookCollection(unittest.TestCase):
@@ -1263,6 +1439,15 @@ class TestConfigSchemaValidation(unittest.TestCase):
         with mock.patch.object(C, "warn") as mock_warn:
             warnings = C.validate_config(cfg)
             self.assertTrue(any("invalid zap.mode" in w for w in warnings))
+            mock_warn.assert_called()
+
+    def test_invalid_confidence_weights_warn(self):
+        cfg = {"report": {"confidence_weights": {"confirmed": 1.0, "likely": "not_a_num", "invalid_band": 0.5, "potential": -0.2}}}
+        with mock.patch.object(C, "warn") as mock_warn:
+            warnings = C.validate_config(cfg)
+            self.assertTrue(any("unknown confidence level 'invalid_band'" in w for w in warnings))
+            self.assertTrue(any("expected float/int, got str" in w for w in warnings))
+            self.assertTrue(any("must be between 0.0 and 1.0" in w for w in warnings))
             mock_warn.assert_called()
 
 
@@ -2576,6 +2761,22 @@ class TestCleanAndZapTargets(unittest.TestCase):
         args = A.build_parser().parse_args(["all", "--skip", "dynamic", "--with-dynamic"])
         self.assertIn("dynamic", args.skip)
 
+    def test_report_and_all_parsers_accept_confidence_and_potential_flags(self):
+        """CLI parsers for report and all commands accept confidence threshold and potential flags."""
+        args_rep = A.build_parser().parse_args([
+            "report", "--fail-on", "high", "--fail-on-confidence", "confirmed", "--include-potential"
+        ])
+        self.assertEqual(args_rep.fail_on, "high")
+        self.assertEqual(args_rep.fail_on_confidence, "confirmed")
+        self.assertTrue(args_rep.include_potential)
+
+        args_all = A.build_parser().parse_args([
+            "all", "--fail-on", "medium", "--fail-on-confidence", "potential", "--include-potential"
+        ])
+        self.assertEqual(args_all.fail_on, "medium")
+        self.assertEqual(args_all.fail_on_confidence, "potential")
+        self.assertTrue(args_all.include_potential)
+
     def test_clean_reclaims_only_intermediates(self):
         from lib import clean as CL
 
@@ -2733,6 +2934,46 @@ class TestReportBaselineAndCoverage(unittest.TestCase):
         with mock.patch.dict(os.environ, env):
             self.assertEqual(R.run([apk], fail_on="high"), 3)
             self.assertEqual(R.run([apk], fail_on="critical"), 0)
+
+    def test_report_run_fail_on_confidence_threshold(self):
+        """Build gating only fails on findings meeting the minimum confidence threshold."""
+        work = self.root / "work"
+        pkg_dir = work / "com.example.potential"
+        pkg_dir.mkdir(parents=True)
+        apk = self.root / "potential_app.apk"
+        (pkg_dir / "apk.path").write_text(str(apk))
+        (pkg_dir / "inventory.json").write_text(json.dumps({"package": "com.example.potential"}))
+        (pkg_dir / "static.json").write_text(json.dumps({"findings": [
+            {"rule_id": "POT-HIGH", "title": "Potential High Finding", "severity": "high",
+             "confidence": "potential", "evidence": "heuristic high", "location": "P.java"}]}))
+        env = {"SECAUDIT_WORK_DIR": str(work),
+               "SECAUDIT_REPORTS_DIR": str(self.root / "reports")}
+        with mock.patch.dict(os.environ, env):
+            # Default fail-on-confidence is "likely", so a potential high does NOT fail the build
+            self.assertEqual(R.run([apk], fail_on="high"), 0)
+            # Explicitly requiring potential confidence DOES fail the build
+            self.assertEqual(R.run([apk], fail_on="high", fail_on_confidence="potential"), 3)
+            # Confirmed requirement does NOT fail
+            self.assertEqual(R.run([apk], fail_on="high", fail_on_confidence="confirmed"), 0)
+
+    def test_fail_on_confidence_honored_when_include_potential_active(self):
+        """Explicitly passed fail_on_confidence is honored even when include_potential is true."""
+        work = self.root / "work"
+        pkg_dir = work / "com.example.potential"
+        pkg_dir.mkdir(parents=True)
+        apk = self.root / "potential_app.apk"
+        (pkg_dir / "apk.path").write_text(str(apk))
+        (pkg_dir / "inventory.json").write_text(json.dumps({"package": "com.example.potential"}))
+        (pkg_dir / "static.json").write_text(json.dumps({"findings": [
+            {"rule_id": "POT-HIGH", "title": "Potential High Finding", "severity": "high",
+             "confidence": "potential", "evidence": "heuristic high", "location": "P.java"}]}))
+        env = {"SECAUDIT_WORK_DIR": str(work),
+               "SECAUDIT_REPORTS_DIR": str(self.root / "reports")}
+        with mock.patch.dict(os.environ, env):
+            # include_potential alone enables potential findings to trigger the gate
+            self.assertEqual(R.run([apk], fail_on="high", include_potential=True), 3)
+            # explicit fail_on_confidence="confirmed" overrides include_potential for the gate
+            self.assertEqual(R.run([apk], fail_on="high", fail_on_confidence="confirmed", include_potential=True), 0)
 
     def test_report_warns_about_unattributed_zap_export(self):
         work = self.root / "work"
