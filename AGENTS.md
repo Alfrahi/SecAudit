@@ -8,9 +8,9 @@ otherwise gets wrong (entry points, non-obvious behaviour, conventions).
 
 - Always use the wrapper: `./sec-audit <cmd> ...` (it is `exec .venv/bin/python
   audit/audit.py "$@"`). Never `python3 audit/audit.py` — `frida`, `frida_tools`,
-  `requests`, `cv2` only exist in `./.venv`.
-- No packaging at all: no `requirements.txt`, `pyproject.toml`, `setup.py`, CI,
-  lint, typecheck, pre-commit or Makefile. `./.venv` is the de facto lockfile.
+  `requests` only exist in `./.venv`.
+- Pinned dependencies in `requirements.txt` and `pyproject.toml` mirror `./.venv`;
+  GitHub Actions CI runs unit tests, script syntax, and the fixture smoke test.
 - Stage commands: `preflight`, `inventory`, `static [--no-decompile]`, `sca`,
   `mobsf`, `dynamic [--duration N] [--spoof|--hide-root|--unpin|--proxy]`,
   `zap start|export`, `report`, `all [--skip …]`.
@@ -27,13 +27,13 @@ otherwise gets wrong (entry points, non-obvious behaviour, conventions).
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Single test:
-  `.venv/bin/python -m pytest tests/test_audit.py::TestZapProxy`.
-  The unittest equivalent also works: `.venv/bin/python -m unittest
-  tests.test_audit`. `discover -s tests -t .` fails ("Start directory is not
-  importable") — no `tests/__init__.py`.
-  Suite is fast (181 tests, ~0.5s), touches no device, no tool, no network, and
-  has no pytest config file. Run it after any change under `audit/`.
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 225 passed,
+  2 skipped, 1 xfailed (~0.5s), touches no device, tool, or network.
+  Fixture smoke test: `SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k TestFixtureSmoke`.
+  Live device test: `.venv/bin/python -m pytest -q -k TestDeviceSmoke --requires-device`.
+  Single test: `.venv/bin/python -m pytest tests/test_audit.py::TestZapProxy`.
+  The unittest equivalent also works: `.venv/bin/python -m unittest tests.test_audit`.
+  Run the suite after any change under `audit/`.
 - `./sec-audit preflight` is the environment self-check (tools, adb, docker,
   frida, MobSF/ZAP reachability) and works even if a `lib/` module is broken,
   because `audit.py` imports stage modules lazily — keep that property.
@@ -157,9 +157,9 @@ otherwise gets wrong (entry points, non-obvious behaviour, conventions).
   `zap.config_passive()`. ZAP has no real "passive" mode — don't rely on
   config modes alone.
 - `mobsf.py` owns the container, not just the API: `_api_key()` resolves
-  `MOBSF_API_KEY` (env/.env) → `mobsf.api_key` → the generated
-  `mobsf.data_dir/api-key` (0600, git-ignored) that `start()` writes, because
-  the stage runs in a different process than `start`.  The same key is passed
+  `MOBSF_API_KEY` (env/.env) → the generated `mobsf.data_dir/api-key` (0600,
+  git-ignored) that `start()` writes, because the stage runs in a different
+  process than `start`.  The same key is passed
   to the container as `-e MOBSF_API_KEY=` (MobSF prefers the env var over a
   `~/.Mobsf/secret` file), so a hand-made container yields a permanent 401 —
   the code reports it with a `docker rm -f` + restart hint instead of looping.

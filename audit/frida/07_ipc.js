@@ -1,15 +1,24 @@
-/* 07_ipc.js - exported component entry points and Intent consumption. */
+/* 07_ipc.js - exported component entry points and Intent consumption.
+ *
+ * The app's own activity classes are enumerated 2.5s after boot and can be
+ * (re)loaded after that, so each activity hook goes through the retrying
+ * __install() from _util.js: a bare Java.use() inside the
+ * enumeration discarded failures with an empty catch, losing the very
+ * `from_intent` extras DYN-IPC-EXTRAS is derived from.
+ */
 __register(function () {
   function hookActivity(name) {
-    try {
-      var A = Java.use(name);
+    __install(name, 240, function (A) {
       if (!A.onCreate) return;
       A.onCreate.overload('android.os.Bundle').implementation = function (b) {
+        // __safe() invokes its callback with no receiver, so a callback
+        // reading `this` must capture the instance first (see AGENTS.md).
+        var self = this;
         __send('ipc', {
           event: 'Activity.onCreate',
           component: name,
           from_intent: __safe(function () {
-            var i = this.getIntent();
+            var i = self.getIntent();
             if (!i) return null;
             return {
               action: i.getAction(),
@@ -26,7 +35,7 @@ __register(function () {
                 return out;
               }, null),
               caller: __safe(function () {
-                var a = this.getCallingActivity();
+                var a = self.getCallingActivity();
                 return a ? String(a.getClassName()) : '';
               }, '')
             };
@@ -34,11 +43,22 @@ __register(function () {
         });
         return this.onCreate(b);
       };
-    } catch (e) {}
+    });
   }
 
   // Discover every activity/service/receiver in the app's package.
   // Deferred so classes loaded by the (re)launch are visible.
+  //
+  // Known limitation (verified on a device, Android 15): an activity class
+  // must be hooked *after the app itself has loaded it*.  Issuing the hook
+  // while the process is still suspended makes the bridge force-load a
+  // duplicate Class object, so the replacement never runs and nothing is
+  // reported - a silent coverage gap that hook_unavailable cannot detect.
+  // Consequently the FIRST activity a process creates (usually the launch
+  // activity, whose onCreate finishes before the enumeration below) is not
+  // observed; hooks in place by then cover every later launch, including
+  // the ones that carry attacker-controlled extras.  Do NOT "fix" this by
+  // hooking the launch activity early - measured: it does not work.
   setTimeout(function () {
     try {
       var pkgCls = [];
@@ -61,19 +81,17 @@ __register(function () {
   }, 2500);
 
   // Content providers opened by the app
-  try {
-    var CR = Java.use('android.content.ContentResolver');
+  __install('android.content.ContentResolver', 240, function (CR) {
     CR.query.overload('android.net.Uri', '[Ljava.lang.String;', 'java.lang.String',
                       '[Ljava.lang.String;', 'java.lang.String')
       .implementation = function (uri, proj, sel, args, sort) {
         __send('ipc', { event: 'ContentResolver.query', uri: __clip(String(uri), 160) });
         return this.query(uri, proj, sel, args, sort);
       };
-  } catch (e) {}
+  });
 
   // PendingIntent creation
-  try {
-    var PI = Java.use('android.app.PendingIntent');
+  __install('android.app.PendingIntent', 240, function (PI) {
     PI.getActivity.overload('android.content.Context', 'int', 'android.content.Intent', 'int')
       .implementation = function (ctx, req, intent, flags) {
         __send('ipc', {
@@ -84,5 +102,5 @@ __register(function () {
         });
         return this.getActivity(ctx, req, intent, flags);
       };
-  } catch (e) {}
+  });
 });

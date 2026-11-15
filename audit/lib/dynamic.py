@@ -19,6 +19,44 @@ from . import common as C
 from . import device as D
 
 HOOK_DIR = Path(__file__).resolve().parents[1] / "frida"
+
+
+def _hook_opts(opts: dict | None) -> dict:
+    """Frida script options for one APK: the CLI flags, copied per target."""
+    return dict(opts or {})
+
+
+def _launchable_activity(inv: dict) -> str | None:
+    """The manifest's launchable-activity, as recorded by the inventory stage.
+
+    `badging.lines` maps each `aapt dump badging` prefix to its remainders, so
+    the value is `name='...'` *without* the `launchable-activity:` prefix.
+    """
+    lines = ((inv.get("badging") or {}).get("lines") or {})
+    values = lines.get("launchable-activity") or []
+    for line in values if isinstance(values, list) else [values]:
+        m = re.search(r"name='([^']+)'", str(line))
+        if m:
+            return m.group(1)
+    return None
+
+
+def _launch_app(serial: str, package: str, activity: str | None) -> None:
+    """Ensure the launch activity is running if process resume did not start it."""
+    time.sleep(0.5)
+    chk = D.adb("-s", serial, "shell", "dumpsys", "activity", "activities", timeout=30)
+    if any(package in line and ("ResumedActivity" in line or "topResumedActivity" in line)
+           for line in (chk.stdout or "").splitlines()):
+        return
+    if activity:
+        D.adb("-s", serial, "shell", "am", "start", "-n",
+              f"{package}/{activity}", timeout=60)
+    else:
+        # No launch activity in the inventory: let ActivityPicker decide.
+        D.adb("-s", serial, "shell", "monkey", "-p", package,
+              "-c", "android.intent.category.LAUNCHER", "1", timeout=60)
+
+
 # Frida 17 no longer auto-injects the Java bridge; frida-tools' REPL loads it
 # lazily from this file.  We embed it up-front so plain scripts get `Java`.
 BRIDGE = None
@@ -76,6 +114,16 @@ def _events_to(findings: list[dict]):
         payload = msg.get("payload") if isinstance(msg, dict) else None
         if payload and payload.get("hook"):
             findings.append(payload)
+        elif isinstance(msg, dict) and msg.get("type") == "error":
+            # Frida delivers script syntax errors, load() failures and agent
+            # exceptions as `error` messages with no payload; dropping them
+            # silently hid a broken hook from the report.  Route
+            # them onto the _util channel, where they classify as
+            # DYN-HOOK-ERROR, redacted and clipped like every other error.
+            findings.append({"hook": "_util", "ts": 0, "data": {
+                "event": "frida_error",
+                "msg": C.redact(str(msg.get("description", ""))[:200]),
+            }})
     return on_message
 
 
@@ -89,6 +137,7 @@ def _platform_trust_manager(name: str) -> bool:
     return any(name.startswith(prefix) for prefix in (
         "com.android.org.conscrypt", "com.android.okhttp", "okhttp3.internal",
         "sun.security", "org.apache.harmony", "javax.net.ssl",
+        "android.security.net.config",
     ))
 
 
@@ -154,8 +203,13 @@ def _collect_keys(findings: list[dict]) -> dict:
                 evidence = "SslErrorHandler.proceed() invoked"
             elif "checkServerTrusted" in ev_name:
                 outcome = str(d.get("outcome", "observed"))
-                tm = str(d.get("trust_manager", ""))
-                if outcome == "accepted" and tm and not _platform_trust_manager(tm):
+                tm = str(d.get("trust_manager", "") or "")
+                # A *missing* identity is unknown, not custom: when a hook's
+                # `this` was lost the value comes back as "undefined", and
+                # calling that a custom TrustManager fired a false positive on
+                # every accepted chain.
+                tm_known = bool(tm) and tm not in ("undefined", "null")
+                if outcome == "accepted" and tm_known and not _platform_trust_manager(tm):
                     sev, title, confidence = "medium", "Custom TrustManager accepted a certificate", "potential"
                     masvs, rule = "MASVS-NETWORK-2", "DYN-SSL-CUSTOM-TM"
                     evidence = f"trust_manager={tm} chain_len={d.get('chain_len')}"
@@ -298,8 +352,9 @@ def _collect_keys(findings: list[dict]) -> dict:
                 masvs, rule = "MASVS-CODE-1", "DYN-COVERAGE-GAP"
                 evidence = (f"class {d.get('cls')} never loaded after retries; its hooks did not run"
                             if d.get("cls") else "Java bridge never became available")
-            elif ev_name in ("installer_error", "perform_error", "boot_error", "java_bridge_missing"):
-                sev, title, confidence = "low", f"Hook installer error ({ev_name})", "confirmed"
+            elif ev_name in ("installer_error", "perform_error", "boot_error",
+                     "java_bridge_missing", "frida_error"):
+                sev, title, confidence = "low", f"Hook error ({ev_name})", "confirmed"
                 masvs, rule = "MASVS-CODE-1", "DYN-HOOK-ERROR"
                 evidence = C.redact(json.dumps(d)[:200])
             else:
@@ -426,13 +481,6 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
         C.warn(f"no APKs found in {C.apks_dir()}")
         return 1
 
-    js, hooks = load_scripts(cfg.get("frida", {}).get(
-        "hooks", ["01_crypto", "02_storage", "03_network", "04_ssl",
-                  "05_root", "06_webview", "07_ipc", "08_logs",
-                  "09_emulator", "10_privacy", "11_deviceprivacy"]),
-        opts=opts)
-    C.log(f"loaded hooks: {', '.join(hooks)}")
-
     dev = frida.get_device(serial, timeout=10)
     for apk in apks:
         base = C.workdir_for(apk)
@@ -440,6 +488,13 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
         package = pkg or inv.get("package") or f"unknown.{apk.stem}"
         outdir = base / "dynamic"
         outdir.mkdir(parents=True, exist_ok=True)
+
+        js, hooks = load_scripts(cfg.get("frida", {}).get(
+            "hooks", ["01_crypto", "02_storage", "03_network", "04_ssl",
+                      "05_root", "06_webview", "07_ipc", "08_logs",
+                      "09_emulator", "10_privacy", "11_deviceprivacy"]),
+            opts=_hook_opts(opts))
+        C.log(f"loaded hooks: {', '.join(hooks)}")
 
         if not D.pkg_installed(serial, package):
             C.log(f"installing {apk.name} on {serial}")
@@ -453,6 +508,7 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
         # initialised - i.e. before Activity.onCreate, giving full coverage.
         C.log(f"spawning {package} (suspended)")
         D.adb("-s", serial, "shell", "am", "force-stop", package, timeout=60)
+        activity = _launchable_activity(inv)
         pid = dev.spawn([package])
         session = dev.attach(pid)
         script = session.create_script(js)
@@ -460,6 +516,8 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
         script.on("message", _events_to(events))
         script.load()
         dev.resume(pid)
+        # Deliver the launch intent if the activity was not started during spawn
+        _launch_app(serial, package, activity)
 
         for _ in range(90):
             time.sleep(1)

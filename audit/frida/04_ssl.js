@@ -8,60 +8,96 @@
  *
  * IMPORTANT: observations are emitted *after* the real platform method runs.
  * A baseline trust check that throws must not be reported as "accepted".
+ *
+ * Every class hook goes through the retrying __install() from _util.js:
+ * the classes an app's TLS stack touches appear on first use,
+ * which can be after our installer runs, and a class that never loads must
+ * surface as hook_unavailable rather than vanish.
  */
 __register(function () {
-  try {
-    var X509TM = Java.use('javax.net.ssl.X509TrustManager');
-    X509TM.checkServerTrusted.implementation = function (chain, auth) {
-      var info = {
-        event: 'checkServerTrusted',
-        chain_len: __safe(function () { return chain.length; }, 0),
-        subject: __clip(__safe(function () {
-          return chain.length > 0 ? chain[0].getSubjectDN().getName() : '';
-        }, ''), 120),
-        trust_manager: __clip(__safe(function () { return String(this.$className); }, ''), 160)
-      };
-      try {
-        var result = this.checkServerTrusted(chain, auth);
-        info.outcome = 'accepted';
-        __send('ssl', info);
-        return result;
-      } catch (e) {
-        info.outcome = 'rejected';
-        info.error = __clip(__safe(function () { return String(e); }, ''), 160);
-        __send('ssl', info);
-        throw e;
-      }
-    };
-  } catch (e) {}
-
-  try {
-    var HV = Java.use('javax.net.ssl.HostnameVerifier');
-    HV.verify.overload('java.lang.String', 'javax.net.ssl.SSLSession').implementation
-      = function (host, session) {
-        var info = {
-          event: 'HostnameVerifier.verify',
-          host: host,
-          peer_host: __clip(__safe(function () { return String(session.getPeerHost()); }, ''), 160)
+  function hookTrustManager(TM, className) {
+    if (!TM || !TM.checkServerTrusted) {
+      __send('_util', { event: 'installer_error', cls: className || 'TrustManager', msg: 'checkServerTrusted method not found' });
+      return;
+    }
+    var overloads = TM.checkServerTrusted.overloads;
+    for (var i = 0; i < overloads.length; i++) {
+      (function (ov) {
+        ov.implementation = function () {
+          var self = this;
+          var chain = arguments[0];
+          var info = {
+            event: 'checkServerTrusted',
+            chain_len: __safe(function () { return chain ? chain.length : 0; }, 0),
+            subject: __clip(__safe(function () {
+              return chain && chain.length > 0 ? chain[0].getSubjectDN().getName() : '';
+            }, ''), 120),
+            trust_manager: __clip(__safe(function () {
+              return (self && self.$className) ? String(self.$className) : (className || '');
+            }, className || ''), 160)
+          };
+          try {
+            var result = ov.apply(this, arguments);
+            info.outcome = 'accepted';
+            __send('ssl', info);
+            return result;
+          } catch (e) {
+            info.outcome = 'rejected';
+            info.error = __clip(__safe(function () { return String(e); }, ''), 160);
+            __send('ssl', info);
+            throw e;
+          }
         };
-        try {
-          var r = this.verify(host, session);
-          info.verdict = !!r;
-          info.outcome = r ? 'accepted' : 'rejected';
-          __send('ssl', info);
-          return r;
-        } catch (e) {
-          info.verdict = false;
-          info.outcome = 'rejected';
-          info.error = __clip(__safe(function () { return String(e); }, ''), 160);
-          __send('ssl', info);
-          throw e;
-        }
-      };
-  } catch (e) {}
+      })(overloads[i]);
+    }
+  }
 
-  try {
-    var WVC = Java.use('android.webkit.WebViewClient');
+  function hookHostnameVerifier(HV) {
+    if (!HV || !HV.verify) {
+      __send('_util', { event: 'installer_error', cls: 'HostnameVerifier', msg: 'verify method not found' });
+      return;
+    }
+    var overloads = HV.verify.overloads;
+    for (var i = 0; i < overloads.length; i++) {
+      (function (ov) {
+        ov.implementation = function () {
+          var host = arguments[0];
+          var session = arguments.length > 1 ? arguments[1] : null;
+          var info = {
+            event: 'HostnameVerifier.verify',
+            host: String(host),
+            peer_host: __clip(__safe(function () {
+              if (session && session.getPeerHost) return String(session.getPeerHost());
+              return '';
+            }, ''), 160)
+          };
+          try {
+            var r = ov.apply(this, arguments);
+            info.verdict = !!r;
+            info.outcome = r ? 'accepted' : 'rejected';
+            __send('ssl', info);
+            return r;
+          } catch (e) {
+            info.verdict = false;
+            info.outcome = 'rejected';
+            info.error = __clip(__safe(function () { return String(e); }, ''), 160);
+            __send('ssl', info);
+            throw e;
+          }
+        };
+      })(overloads[i]);
+    }
+  }
+
+  __install('javax.net.ssl.X509TrustManager', 240, function (TM) {
+    hookTrustManager(TM, null);
+  }, true);
+
+  __install('javax.net.ssl.HostnameVerifier', 240, function (HV) {
+    hookHostnameVerifier(HV);
+  }, true);
+
+  __install('android.webkit.WebViewClient', 240, function (WVC) {
     WVC.onReceivedSslError.implementation = function (view, handler, error) {
       __send('ssl', {
         event: 'WebViewClient.onReceivedSslError',
@@ -71,12 +107,11 @@ __register(function () {
       });
       return this.onReceivedSslError(view, handler, error);
     };
-  } catch (e) {}
+  });
 
   // The only reliable signal that a WebView accepted an invalid certificate
   // is an explicit call to SslErrorHandler.proceed().
-  try {
-    var SEH = Java.use('android.webkit.SslErrorHandler');
+  __install('android.webkit.SslErrorHandler', 240, function (SEH) {
     SEH.proceed.implementation = function () {
       __send('ssl', { event: 'SslErrorHandler.proceed' });
       return this.proceed();
@@ -85,23 +120,21 @@ __register(function () {
       __send('ssl', { event: 'SslErrorHandler.cancel' });
       return this.cancel();
     };
-  } catch (e) {}
+  });
 
-  try {
-    var SH = Java.use('javax.net.ssl.HttpsURLConnection');
+  __install('javax.net.ssl.HttpsURLConnection', 240, function (SH) {
     SH.setDefaultSSLSocketFactory.implementation = function (f) {
       __send('ssl', { event: 'setDefaultSSLSocketFactory', factory: f ? f.getClass().getName() : '' });
       return this.setDefaultSSLSocketFactory(f);
     };
-  } catch (e) {}
+  });
 
-  try {
-    var Pix = Java.use('com.android.org.conscrypt.TrustManagerImpl');
+  __install('com.android.org.conscrypt.TrustManagerImpl', 240, function (Pix) {
     Pix.verifyChain.implementation = function (ucerts, authType, ocspData) {
       __send('ssl', { event: 'Conscrypt.TrustManagerImpl.verifyChain',
         authType: authType,
         chain_len: __safe(function () { return ucerts.length; }, 0) });
       return this.verifyChain(ucerts, authType, ocspData);
     };
-  } catch (e) {}
+  }, true);
 });

@@ -146,7 +146,11 @@ def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
     C.load_config()
     if args.config:
-        C.CONFIG.update(C.read_json(Path(args.config), {}))
+        custom_cfg = C.read_json(Path(args.config), {})
+        if not isinstance(custom_cfg, dict):
+            C.die(f"configuration file {args.config} must contain a JSON object, got {type(custom_cfg).__name__}")
+        C._deep_merge(C.CONFIG, custom_cfg)
+        C.validate_config(C.CONFIG)
     if getattr(args, "work_dir", None):
         C.CONFIG.setdefault("paths", {})["work"] = args.work_dir
         import os

@@ -47,7 +47,19 @@ RULES = [
         cwe="CWE-1204",
         glob="*.java",
         confidence="potential",
-        regex=r'new\s+byte\s*\[\s*\]\s*\{[^}]{16,}\s*\}\s*;.*?(?:IvParameterSpec|Arrays\.copyOf)',
+        # Bare array initialisers (`byte[] iv = {1, 2, ...}`) are as dangerous
+        # as `new byte[]{...}`, so the `new byte[]` prefix is optional; the
+        # use site (IvParameterSpec/Arrays.copyOf) is bound to the declared byte array variable.
+        regex=(
+            r'byte\s*\[\s*\]\s+(\w+)\s*=\s*(?:new\s+byte\s*\[\s*\]\s*)?\{[^}]{16,}\}'
+            r'[\s\S]{0,400}?(?:IvParameterSpec\s*\(\s*\1\b|Arrays\.copyOf\s*\(\s*\1\b)'
+            r'|(\w+)\s*=\s*new\s+byte\s*\[\s*\]\s*\{[^}]{16,}\}'
+            r'[\s\S]{0,400}?(?:IvParameterSpec\s*\(\s*\2\b|Arrays\.copyOf\s*\(\s*\2\b)'
+            # jadx inlines `new IvParameterSpec(iv)` into
+            # `new IvParameterSpec(new byte[]{...})`, so the literal ends
+            # up *inside* the call; a literal IV there is always hardcoded.
+            r'|IvParameterSpec\s*\(\s*(?:new\s+byte\s*\[\s*\]\s*)?\{[^}]{16,}\}'
+        ),
         note="Static IV/salt defeats semantic security; must be random per record.",
     ),
     dict(
@@ -93,7 +105,15 @@ RULES = [
         cwe="CWE-297",
         glob="*.java",
         confidence="likely",
-        regex=r'verify\s*\(\s*String[^)]*\)\s*\{\s*return\s+true\s*;',
+        # `final`/annotated parameters break the naive `verify(String` anchor,
+        # and Kotlin types the parameter the other way round
+        # (`verify(hostname: String, ...)` with a `: Boolean` return type),
+        # so both shapes are matched explicitly.  The body window is bounded
+        # and requires `return true` (semicolon optional: Kotlin omits it).
+        regex=(r'verify\s*\(\s*(?:(?:final|@\w+)\s+)*(?:java\.lang\.)?String[^)]*SSLSession[^)]*\)'
+               r'[^{}]{0,80}\{[^{}]{0,300}?return\s+true\b'
+               r'|verify\s*\(\s*\w+\s*:\s*(?:java\.lang\.)?String[^)]*SSLSession[^)]*\)'
+               r'[^{}]{0,80}\{[^{}]{0,300}?return\s+true\b'),
         note="Hostname is not validated; any valid cert for any host is accepted.",
     ),
     dict(
@@ -211,7 +231,15 @@ RULES = [
         cwe="CWE-295",
         glob="*.java",
         confidence="likely",
-        regex=r'class\s+\w*WebViewClient[\s\S]{0,2000}?onReceivedSslError[\s\S]{0,200}?\.proceed\s*\(\s*\)',
+        # Anchor on the callback itself, not on a declared class name: the
+        # dominant idiom is the anonymous `new WebViewClient() {...}` client
+        # (and every Kotlin `object : WebViewClient()`), which has no class
+        # declaration to match.  The window bounds the match to the callback
+        # body and binds the SslErrorHandler parameter identifier so an unrelated `.proceed()` elsewhere cannot trigger it.
+        regex=(r'onReceivedSslError\s*\([^)]*(?:(?:final|@\w+)\s+)*(?:[A-Za-z0-9_.]+\.)?SslErrorHandler\s+(\w+)[^)]*\)'
+               r'(?:(?!@Override|public|private|protected|fun|\bclass\b)[\s\S]){0,400}?\b\1\s*\.\s*proceed\s*\('
+               r'|onReceivedSslError\s*\([^)]*(\w+)\s*:\s*(?:[A-Za-z0-9_.]+\.)?SslErrorHandler\??[^)]*\)'
+               r'(?:(?!@Override|public|private|protected|fun|\bclass\b)[\s\S]){0,400}?\b\2\s*\??\.\s*proceed\s*\('),
         note="Ignoring certificate errors permits silent MITM.",
     ),
 
@@ -235,7 +263,13 @@ RULES = [
         cwe="CWE-20",
         glob="*.java",
         confidence="potential",
-        regex=r'get(?:Intent\(\)|StringExtra\(\s*"|getParcelableExtra|getSerializableExtra)\s*\(\s*"?[A-Za-z_]*"?',
+        # The old alternation prefixed `get` to alternatives that already
+        # contain `get` and then required another `(` immediately after, so
+        # no realistic code matched at all.  Match the consumption call
+        # itself: `.get<Type>Extra(`, or `getIntent()` chained into one.
+        regex=(r'\.get(?:String|CharSequence|Int|Long|Boolean|Float|Double|Parcelable'
+               r'|Serializable|Bundle)Extra\s*\('
+               r'|getIntent\s*\(\s*\)\s*\.\s*get(?:Extras|\w*Extra)\s*\('),
         note="Intent extras from exported components are attacker-controlled.",
     ),
     dict(

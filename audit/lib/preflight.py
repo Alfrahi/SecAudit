@@ -38,7 +38,9 @@ def _resolve_tools() -> None:
 
 
 def run() -> int:
-    C.load_config()
+    CHECKS.clear()
+    if not C.CONFIG:
+        C.load_config()
     print(f"=== SecAudit preflight ({C.now_iso()}) ===\n")
 
     _java_ok()
@@ -91,15 +93,18 @@ def run() -> int:
     # ZAP
     zap_cfg = C.CONFIG.get("zap", {})
     try:
-        import os
         import requests
+        from . import zap as Z
 
-        zap_key = os.environ.get(zap_cfg.get("api_key_env", "ZAP_API_KEY"), "") or zap_cfg.get("api_key", "")
+        zap_key = Z._api_key()
         r = requests.get(f"http://{zap_cfg.get('host', '127.0.0.1')}:{zap_cfg.get('port', 8090)}/JSON/core/view/version/",
                          params={"apikey": zap_key}, timeout=10)
         check("ZAP API", r.status_code == 200, r.text[:40])
-    except Exception:
-        check("ZAP API", False, "not running (start with: audit zap start)")
+    except (Exception, SystemExit) as exc:
+        if isinstance(exc, SystemExit):
+            check("ZAP API", False, "invalid API key")
+        else:
+            check("ZAP API", False, "not running (start with: audit zap start)")
 
     print()
     for name, status, detail in CHECKS:

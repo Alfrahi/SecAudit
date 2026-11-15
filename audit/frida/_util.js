@@ -23,6 +23,38 @@ function __safe(fn) {
   try { return fn(); } catch (e) { return null; }
 }
 
+/*
+ * Retry a class hook until ART has loaded the class.
+ *
+ * The app normally loads a hooked class *after* our installer has run (the
+ * app calls it from its own code), so a bare `Java.use()` fails silently and
+ * the hook never runs - "absent evidence" must not look like "absent
+ * behaviour".  This lives in _util.js so every hook shares one retry budget
+ * and one failure report (`hook_unavailable`).  Optional library hooks pass
+ * `optional=true` to suppress unavailable reporting when absent.
+ */
+function __install(name, attempts, apply) {
+  var optional = arguments[3];
+  var cls = __safe(function () { return Java.use(name); });
+  if (cls) {
+    try {
+      apply(cls);
+    } catch (e) {
+      __send('_util', { event: 'installer_error', cls: name, msg: String(e) });
+    }
+    return;
+  }
+  if (attempts <= 0) {
+    if (!optional) {
+      __send('_util', { event: 'hook_unavailable', cls: name });
+    }
+    return;
+  }
+  setTimeout(function () {
+    __perf(function () { __install(name, attempts - 1, apply, optional); });
+  }, 50);
+}
+
 // Force Java.perform context without nesting (Frida friendly)
 function __perf(fn) {
   if (typeof Java !== 'undefined' && Java.perform) {

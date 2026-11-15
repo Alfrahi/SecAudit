@@ -25,8 +25,44 @@ SEV_LABEL = {
 }
 
 # Values that must never appear verbatim in reports.
+_KEY_NAMES = (
+    r"(?:[A-Za-z0-9_]*?[_-])?"
+    r"(?:password|passwd|pwd|db[_-]?password|secrets?|secret[_-]?key|"
+    r"api[_-]?key|apikey|token|auth[_-]?token|access[_-]?token|"
+    r"refresh[_-]?token|client[_-]?secret|bearer|private[_-]?key|encryption[_-]?key)"
+)
+
 _redact_patterns = [
-    (re.compile(r'(?i)\b((?:password|passwd|pwd|secret|api[_-]?key|token)\b\s*[:=]\s*["\']?)([^\s"\']{4,})(["\']?)'), r"\1[REDACTED]\3"),
+    # Quoted with double-quotes: "..."
+    (
+        re.compile(
+            r'(?i)(?:^|(?<=[^A-Za-z0-9]))('
+            + r'["\']?' + _KEY_NAMES + r'["\']?\s*[:=]\s*")'
+            + r'((?:\\.|[^"\\]){4,})(")'
+        ),
+        r"\1[REDACTED]\3",
+    ),
+    # Quoted with single-quotes: '...'
+    (
+        re.compile(
+            r"(?i)(?:^|(?<=[^A-Za-z0-9]))("
+            + r'["\']?' + _KEY_NAMES + r"[\"']?\s*[:=]\s*')"
+            + r"((?:\\.|[^'\\]){4,})(')"
+        ),
+        r"\1[REDACTED]\3",
+    ),
+    # Unquoted assignment: KEY = value
+    (
+        re.compile(
+            r'(?i)(?:^|(?<=[^A-Za-z0-9]))('
+            + _KEY_NAMES + r'\s*[:=]\s*)'
+            + r'([^\s"\'{]{4,})'
+        ),
+        r"\1[REDACTED]",
+    ),
+    # PEM private-key bodies have no assignment structure to anchor on; the
+    # whole base64 block would otherwise reach a report verbatim.
+    (re.compile(r'(-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----)[\s\S]*?(-----END [A-Z0-9 ]*PRIVATE KEY-----)'), r'\1[REDACTED]\2'),
     (re.compile(r'(?i)(SecretKeySpec\s*\(\s*["\'])([^"\']+)(["\'])'), r"\1[REDACTED]\3"),
     (re.compile(r'(?i)(SecretKeySpec\s*\(\s*new\s+byte\s*\[\s*\]\s*\{)([^}]+)(\})'), r"\1[REDACTED]\3"),
     (re.compile(r'(?i)(\.putString\s*\(\s*["\'][^"\']*(?:token|password|pwd|secret|pin|otp|cvv|card|account)[^"\']*["\']\s*,\s*["\']?)([^)"\'\s]+)(["\']?\s*\))'), r"\1[REDACTED]\3"),
@@ -50,6 +86,8 @@ def die(msg: str, code: int = 2):
 
 def _deep_merge(base: dict, override: dict) -> dict:
     """Merge nested config dictionaries without dropping defaults."""
+    if not isinstance(override, dict):
+        return base
     for key, value in override.items():
         if isinstance(value, dict) and isinstance(base.get(key), dict):
             _deep_merge(base[key], value)
@@ -86,10 +124,133 @@ def load_env(path: Path | str | None = None) -> None:
             os.environ[key] = value
 
 
-def load_config() -> dict:
+KNOWN_CONFIG_SCHEMA = {
+    "project": {
+        "name": (str,),
+        "engagement": (str,),
+        "authorization_ref": (str,),
+    },
+    "_secrets": (str,),
+    "paths": {
+        "apks": (str,),
+        "work": (str,),
+        "reports": (str,),
+    },
+    "tools": {
+        "java_jdk21": (str,),
+        "apktool": (str,),
+        "jadx": (str,),
+        "jadx_gui": (str,),
+        "dependency_check": (str,),
+        "zap_sh": (str,),
+        "apksigner": (str,),
+        "aapt": (str,),
+        "aapt2": (str,),
+        "emulator": (str,),
+        "android_sdk": (str,),
+        "sdkmanager": (str,),
+    },
+    "device": {
+        "preference": (str,),
+        "emulator_default": (str,),
+        "emulator_noroot": (str,),
+        "boot_timeout_sec": (int,),
+        "install_flags": (str,),
+    },
+    "mobsf": {
+        "container": (str,),
+        "image": (str,),
+        "api_url": (str,),
+        "api_key_env": (str,),
+        "data_dir": (str,),
+        "mount_data_dir": (bool,),
+        "startup_timeout_sec": (int,),
+        "enabled": (bool,),
+    },
+    "zap": {
+        "port": (int,),
+        "host": (str,),
+        "mode": (str,),
+        "api_key_env": (str,),
+        "use_system_ca": (bool,),
+    },
+    "frida": {
+        "checksums": (dict,),
+        "hooks": (list,),
+        "spawn_timeout_sec": (int,),
+    },
+    "scan": {
+        "skip_thirdparty_paths": (list,),
+    },
+    "report": {
+        "stale_after_days": (int,),
+    },
+}
+
+
+def validate_config(cfg: dict) -> list[str]:
+    """Warn-only schema validator for SecAudit configuration.
+
+    Checks for unknown sections, unexpected keys, and invalid types.
+    Emits C.warn() for every issue found and returns the list of warnings.
+    Never raises an exception or aborts execution.
+    """
+    warnings: list[str] = []
+    if not isinstance(cfg, dict):
+        msg = "root configuration must be a dictionary"
+        warn(f"config schema warning: {msg}")
+        return [msg]
+
+    for section, sec_val in cfg.items():
+        if section not in KNOWN_CONFIG_SCHEMA:
+            warnings.append(f"unknown top-level section: '{section}'")
+            continue
+
+        schema_spec = KNOWN_CONFIG_SCHEMA[section]
+        if schema_spec is None or isinstance(schema_spec, tuple):
+            expected = schema_spec or (str,)
+            if not isinstance(sec_val, expected):
+                warnings.append(
+                    f"'{section}' expected {expected[0].__name__}, got {type(sec_val).__name__}"
+                )
+            continue
+
+        if not isinstance(sec_val, dict):
+            warnings.append(f"section '{section}' must be an object/dict")
+            continue
+
+        for key, val in sec_val.items():
+            if key not in schema_spec:
+                warnings.append(f"unknown key in '{section}': '{key}'")
+            else:
+                expected_types = schema_spec[key]
+                if isinstance(val, bool) and int in expected_types and bool not in expected_types:
+                    warnings.append(
+                        f"'{section}.{key}' expected int, got bool"
+                    )
+                elif not isinstance(val, expected_types):
+                    warnings.append(
+                        f"'{section}.{key}' expected {expected_types[0].__name__}, got {type(val).__name__}"
+                    )
+
+    zap = cfg.get("zap")
+    if isinstance(zap, dict) and "mode" in zap:
+        mode = zap["mode"]
+        if mode not in ("safe", "protect", "standard", "attack"):
+            warnings.append(
+                f"invalid zap.mode '{mode}'; expected one of safe|protect|standard|attack"
+            )
+
+    for w in warnings:
+        warn(f"config schema warning: {w}")
+
+    return warnings
+
+
+def load_config(path: Path | str | None = None) -> dict:
     global CONFIG
     load_env()
-    path = AUDIT / "config.json"
+    cfg_path = Path(path) if path else AUDIT / "config.json"
     defaults = {
         "paths": {"apks": "apks", "work": "work", "reports": "reports"},
         "tools": {},
@@ -105,11 +266,12 @@ def load_config() -> dict:
         "report": {"stale_after_days": 30},
     }
     cfg = json.loads(json.dumps(defaults))
-    if path.exists():
+    if cfg_path.exists():
         try:
-            _deep_merge(cfg, json.loads(path.read_text(encoding="utf-8")))
+            _deep_merge(cfg, json.loads(cfg_path.read_text(encoding="utf-8")))
         except (OSError, ValueError) as exc:
-            warn(f"cannot read {path}: {exc}; using defaults")
+            warn(f"cannot read {cfg_path}: {exc}; using defaults")
+    validate_config(cfg)
     CONFIG = cfg
     return cfg
 

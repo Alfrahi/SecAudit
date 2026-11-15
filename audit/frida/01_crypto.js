@@ -1,7 +1,13 @@
-/* 01_crypto.js - cipher/hash/key material observation. */
+/* 01_crypto.js - cipher/hash/key material observation.
+ *
+ * The app usually loads these classes on first use, i.e. *after* our
+ * installer has run, so every class hook goes through the retrying
+ * __install() from _util.js: a bare Java.use() in a try/catch would fail
+ * silently and a never-loaded class reports hook_unavailable
+ * (DYN-COVERAGE-GAP) instead of disappearing.
+ */
 __register(function () {
-  try {
-    var Cipher = Java.use('javax.crypto.Cipher');
+  __install('javax.crypto.Cipher', 240, function (Cipher) {
     Cipher.getInstance.overload('java.lang.String').implementation = function (t) {
       __send('crypto', { event: 'Cipher.getInstance', transformation: t });
       return this.getInstance(t);
@@ -41,10 +47,9 @@ __register(function () {
       });
       return out;
     };
-  } catch (e) { __send('crypto', { event: 'error', msg: String(e) }); }
+  });
 
-  try {
-    var SKKS = Java.use('javax.crypto.spec.SecretKeySpec');
+  __install('javax.crypto.spec.SecretKeySpec', 240, function (SKKS) {
     SKKS.$init.overload('[B', 'java.lang.String').implementation = function (b, a) {
       __send('crypto', {
         event: 'SecretKeySpec',
@@ -55,13 +60,21 @@ __register(function () {
       });
       return this.$init(b, a);
     };
-  } catch (e) {}
+  });
 
-  try {
-    var MD = Java.use('java.security.MessageDigest');
-    MD.getInstance.implementation = function (alg) {
+  __install('java.security.MessageDigest', 240, function (MD) {
+    // getInstance() is overloaded ((String) and (String, String)); without
+    // an explicit overload the bridge refuses the replacement, which was
+    // reported as DYN-HOOK-ERROR on Android 15 and silently dropped before.
+    MD.getInstance.overload('java.lang.String').implementation = function (alg) {
       __send('crypto', { event: 'MessageDigest.getInstance', algorithm: alg });
       return this.getInstance(alg);
     };
-  } catch (e) {}
+    MD.getInstance.overload('java.lang.String', 'java.lang.String').implementation =
+      function (alg, provider) {
+        __send('crypto', { event: 'MessageDigest.getInstance',
+                           algorithm: alg, provider: provider });
+        return this.getInstance(alg, provider);
+      };
+  });
 });

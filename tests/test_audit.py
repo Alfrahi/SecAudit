@@ -40,13 +40,60 @@ class TestCommon(unittest.TestCase):
         self.assertNotIn("SuperSecretPassword123!", redacted)
 
     def test_redact_masks_provider_api_tokens(self):
-        # NATIVE-SECRET's token shapes must never reach a report verbatim,
+        # Native secret token shapes must never reach a report verbatim,
         # which is why the patterns live in common._redact_patterns.
         for token in ("ghp_" + "A" * 36, "github_pat_" + "B" * 22,
                       "xoxb-" + "c" * 18, "AIza" + "D" * 30):
             redacted = C.redact(token)
             self.assertIn("[REDACTED]", redacted)
             self.assertNotIn(token, redacted)
+
+    def test_redact_masks_json_style_and_pem_secrets(self):
+        """JSON key/value pairs, prefixed credentials, and PEM bodies are masked."""
+        json_cases = [
+            '{"api_key": "abcdef1234567890abcdef"}',
+            "{'password': 'hunter2hunter2'}",
+            'config: {"access_token": "eyJhbGciOiJIUzI1NiJ9"}',
+            '{"client_secret": "abcdef1234567890"}',
+            '  refresh_token: "abcdef1234567890abcdef"',
+            '{"password": "it\'s-a-secret-value"}',
+            '{"client_secret": "abc\\"def123456"}',
+            'MOBSF_API_KEY=my_super_secret_mobsf_key',
+            'ZAP_API_KEY = "zap-secret-token"',
+            'NVD_API_KEY: \'nvd-token-123\'',
+            'db_password = "it\'s-secret"',
+            'secret_key = "abc\\"def123"',
+            '{"db_password": "secret_db_pass"}',
+            '{"secret_key": "secret_key_val"}',
+            'password = "abc\'def-pass"',
+            r'password = C:\secrets\path123',
+            'token=abc,def123',
+            'api_key: abc;def123',
+        ]
+        for sample in json_cases:
+            out = C.redact(sample)
+            self.assertIn("[REDACTED]", out, f"not redacted: {sample!r}")
+            self.assertNotIn("secret_key_val", out)
+            self.assertNotIn("my_super_secret", out)
+            self.assertNotIn("zap-secret-token", out)
+            self.assertNotIn("nvd-token-123", out)
+            self.assertNotIn(r"C:\secrets\path123", out)
+            self.assertNotIn("def123", out)
+        pem = ("-----BEGIN RSA PRIVATE KEY-----\n"
+               "MIIEowIBAAKCAQEAxyz1234567890\n"
+               "-----END RSA PRIVATE KEY-----")
+        out = C.redact(pem)
+        self.assertIn("[REDACTED]", out)
+        self.assertNotIn("MIIEowIBAAKCAQEAxyz1234567890", out)
+        # the key type survives so a reader still knows what leaked
+        self.assertIn("-----BEGIN RSA PRIVATE KEY-----", out)
+
+    def test_redact_leaves_non_secret_json_alone(self):
+        """Over-redaction is a real cost: ordinary keys keep their values."""
+        for sample in ('{"app_name": "My Cool Application"}',
+                       '{"count": 42, "enabled": true}',
+                       '{"url": "https://example.com/api"}'):
+            self.assertEqual(C.redact(sample), sample)
 
     def test_max_sev(self):
         self.assertEqual(C.max_sev(["info", "medium", "low"]), "medium")
@@ -56,6 +103,46 @@ class TestCommon(unittest.TestCase):
         # Even if Android SDK is absent, find_sdk_tool should return None or string, not crash
         tool = C.find_sdk_tool("nonexistent_binary_xyz")
         self.assertIsNone(tool)
+
+
+class TestScaCommandBuilder(unittest.TestCase):
+    """dependency-check's `-s/--scan` is a *repeatable* option.
+
+    Giving several values to one flag makes the CLI consume only the last
+    one and treat the rest as positional arguments, silently scanning
+    N-1 of the N bundled libraries a stage just extracted.
+    """
+
+    def _command_for(self, targets):
+        from lib import sca as SCA
+
+        seen = {}
+
+        def fake_run(cmd, **kwargs):
+            seen["cmd"] = list(cmd)
+            return CompletedProcess(cmd, 0, "", "")
+
+        with tempfile.TemporaryDirectory() as td:
+            script = Path(td) / "dependency-check.sh"
+            script.write_text("#!/bin/sh\nexit 0\n")
+            with mock.patch.object(C, "tool", return_value=str(script)), \
+                 mock.patch.object(C, "run", fake_run):
+                SCA._run_dc(targets, Path(td) / "out", "proj")
+        return seen.get("cmd", [])
+
+    def test_each_target_gets_its_own_scan_flag(self):
+        targets = [Path("a.jar"), Path("b.jar"), Path("c.jar")]
+        cmd = self._command_for(targets)
+        scan_idx = [i for i, a in enumerate(cmd) if a == "-s"]
+        # one flag per target, never one flag holding all of them
+        self.assertEqual(len(scan_idx), len(targets))
+        values = [cmd[i + 1] for i in scan_idx]
+        self.assertEqual(values, [str(t) for t in targets])
+
+    def test_single_target_still_works(self):
+        cmd = self._command_for([Path("solo.jar")])
+        self.assertEqual(cmd.count("-s"), 1)
+        self.assertEqual(cmd[cmd.index("-s") + 1], "solo.jar")
 
 
 class TestStaticPinningAndSecureFlag(unittest.TestCase):
@@ -275,8 +362,10 @@ class TestZapCommandLine(unittest.TestCase):
              mock.patch.dict(os.environ, {"ZAP_TEST_KEY": "secret_zap_token"}):
             Z.start()
         self.assertTrue(cmd_run)
-        self.assertIn("api.key=secret_zap_token", cmd_run[0])
-        self.assertIn("api.disablekey=false", cmd_run[0])
+        self.assertIn("-configfile", cmd_run[0])
+        props = Z.config_file().read_text()
+        self.assertIn("api.key=secret_zap_token", props)
+        self.assertIn("api.disablekey=false", props)
 
     def test_start_without_key_generates_ephemeral_token_and_loopback_bind(self):
         cmd_run = []
@@ -301,15 +390,27 @@ class TestZapCommandLine(unittest.TestCase):
             Z.start()
         self.assertTrue(cmd_run)
         cmd = cmd_run[0]
-        self.assertNotIn("api.addrs.addr.name=.*", cmd)
-        addr = [arg for arg in cmd if arg.startswith("api.addrs.addr.name=")]
-        self.assertEqual(len(addr), 1)
-        self.assertIn("127\\.0\\.0\\.1|::1|localhost", addr[0])
-        self.assertIn("api.addrs.addr.regex=true", cmd)
-        self.assertIn("api.disablekey=false", cmd)
-        key = [arg for arg in cmd if arg.startswith("api.key=")]
-        self.assertEqual(len(key), 1)
-        self.assertEqual(len(key[0].split("=", 1)[1]), 32)
+        self.assertIn("-configfile", cmd)
+        props = Z.config_file().read_text()
+        self.assertIn("127\\.0\\.0\\.1|::1|localhost", props)
+        self.assertIn("api.addrs.addr.regex=true", props)
+        self.assertIn("api.disablekey=false", props)
+        key_lines = [l for l in props.splitlines() if l.startswith("api.key=")]
+        self.assertEqual(len(key_lines), 1)
+        self.assertEqual(len(key_lines[0].split("=", 1)[1]), 32)
+
+    def test_start_with_invalid_key_containing_newline_aborts(self):
+        class FakePath:
+            def exists(self): return True
+            def __str__(self): return "/bin/zap.sh"
+
+        C.CONFIG = {"tools": {"zap_sh": "/bin/zap.sh"},
+                    "zap": {"port": 8090, "api_key_env": "ZAP_TEST_BAD_KEY"}}
+        with mock.patch.object(Z, "Path", return_value=FakePath()), \
+             mock.patch("requests.get", side_effect=Exception("not running")), \
+             mock.patch.dict(os.environ, {"ZAP_TEST_BAD_KEY": "injected\napi.addrs.addr.name=.*"}):
+            with self.assertRaises(SystemExit):
+                Z.start()
 
 
 class TestManifestPermissionsAndNetcfg(unittest.TestCase):
@@ -579,8 +680,13 @@ class TestPrivacyHookScript(unittest.TestCase):
     def test_privacy_hook_retries_until_the_class_is_loaded(self):
         # A bare Java.use() runs before the app has loaded these framework
         # classes and fails silently; the hook must retry and report failure.
+        # NOTE: this file deliberately keeps its OWN copy of the retry loop.
+        # Delegating it to _util.__install() was measured on a device to
+        # silence every hook in the bundle (0 events instead of 51), so the
+        # shared helper is used by 01-08 only.  Do not "unify" these.
         self.assertIn("function install(name, attempts, apply)", self.source)
         self.assertIn("hook_unavailable", self.source)
+        self.assertIn("setTimeout(function () {", self.source)
         # every hooked call site goes through the retrying install()
         for cls in ("android.content.ClipboardManager",
                     "android.accounts.AccountManager",
@@ -685,6 +791,249 @@ class TestDynamicFindings(unittest.TestCase):
         self.assertLess(script.index("globalThis.__SEC"), script.index("function __opts"))
 
 
+class TestSslTrustManagerIdentity(unittest.TestCase):
+    """A *missing* trust-manager identity is unknown, not custom.
+
+    When a hook's `this` was lost, the class name came back as the string
+    "undefined", which the classifier treated as a custom TrustManager and
+    flagged on every accepted chain - a false positive opposite in direction
+    to the `DYN-IPC-EXTRAS` false negative it shipped with.
+    """
+
+    def _rule_for(self, tm, outcome="accepted"):
+        events = [{"hook": "ssl", "data": {
+            "event": "checkServerTrusted", "outcome": outcome,
+            "trust_manager": tm, "chain_len": 2, "subject": "CN=test",
+        }}]
+        return D._collect_keys(events)["findings"][0]["rule_id"]
+
+    def test_platform_trust_manager_acceptance_is_only_observed(self):
+        for tm in ("com.android.org.conscrypt.TrustManagerImpl",
+                   "com.android.okhttp.internal.io.RealTrustManager",
+                   "android.security.net.config.RootTrustManager"):
+            self.assertEqual(self._rule_for(tm), "DYN-SSL-OBS", tm)
+            self.assertTrue(D._platform_trust_manager(tm))
+
+    def test_custom_trust_manager_acceptance_is_flagged(self):
+        self.assertEqual(self._rule_for("com.example.MyTrustManager"),
+                         "DYN-SSL-CUSTOM-TM")
+
+    def test_unknown_trust_manager_is_not_a_custom_one(self):
+        for tm in (None, "", "undefined", "null"):
+            self.assertEqual(self._rule_for(tm), "DYN-SSL-OBS", f"tm={tm!r}")
+
+    def test_rejected_chain_is_never_flagged_even_for_custom_manager(self):
+        self.assertEqual(self._rule_for("com.example.MyTrustManager", "rejected"),
+                         "DYN-SSL-OBS")
+
+    def test_ssl_hooks_install_on_standard_interfaces(self):
+        """Standard TLS interfaces must be hooked to observe custom implementations."""
+        hook_path = Path(__file__).resolve().parents[1] / "audit" / "frida" / "04_ssl.js"
+        content = hook_path.read_text(encoding="utf-8")
+        self.assertIn("__install('javax.net.ssl.X509TrustManager'", content)
+        self.assertIn("__install('javax.net.ssl.HostnameVerifier'", content)
+        self.assertIn("hookTrustManager(TM, null)", content)
+
+    def test_activity_consuming_extras_fires_dyn_ipc_extras(self):
+        # With the receiver captured (07_ipc.js), `from_intent` carries the
+        # extras; without it __safe() returned null and this rule was dead.
+        events = [{"hook": "ipc", "data": {
+            "event": "Activity.onCreate",
+            "component": "com.example.MainActivity",
+            "from_intent": {"action": "android.intent.action.VIEW",
+                            "extras": [{"key": "callback", "sensitive": False}]},
+        }}]
+        findings = D._collect_keys(events)["findings"]
+        self.assertEqual([f["rule_id"] for f in findings], ["DYN-IPC-EXTRAS"])
+        self.assertEqual(findings[0]["severity"], "medium")
+
+    def test_null_from_intent_neither_crashes_nor_fabricates(self):
+        events = [{"hook": "ipc", "data": {
+            "event": "Activity.onCreate",
+            "component": "com.example.MainActivity",
+            "from_intent": None,
+        }}]
+        findings = D._collect_keys(events)["findings"]
+        self.assertNotIn("DYN-IPC-EXTRAS", {f["rule_id"] for f in findings})
+
+
+class TestHookThisCaptureContract(unittest.TestCase):
+    """`__safe()` calls its callback with no receiver, so any hook
+    callback reading `this` must capture the instance first.  This test
+    caught the five unhooked call sites (04/07 in the audit, plus 03/05/09
+    found while fixing it).
+    """
+
+    def test_no_hook_reads_this_inside_a_safe_callback_without_self(self):
+        offenders = []
+        for path in sorted((ROOT / "audit" / "frida").glob("*.js")):
+            src = path.read_text(errors="replace")
+            for m in re.finditer(r"__safe\s*\(", src):
+                start = m.end()
+                depth = 1
+                end = start
+                while end < len(src) and depth > 0:
+                    if src[end] == "(":
+                        depth += 1
+                    elif src[end] == ")":
+                        depth -= 1
+                    end += 1
+                safe_body = src[start:end - 1]
+                if "this." in safe_body:
+                    offenders.append(f"{path.name}: {safe_body[:60].strip()}")
+        self.assertEqual(offenders, [],
+                         "capture `var self = this` before the callback: "
+                         + "; ".join(offenders))
+
+    def test_every_hook_script_parses_as_javascript(self):
+        import shutil
+        import subprocess
+
+        node_bin = shutil.which("node")
+        for path in sorted((ROOT / "audit" / "frida").glob("*.js")):
+            src = path.read_text(errors="replace")
+            self.assertIn("__send(", src, path.name)
+            if node_bin:
+                res = subprocess.run([node_bin, "--check", str(path)],
+                                     capture_output=True, text=True)
+                self.assertEqual(res.returncode, 0, f"syntax error in {path.name}: {res.stderr}")
+
+
+class TestFridaScriptErrorsSurface(unittest.TestCase):
+    """Frida `error` messages carry no payload, so a syntax error or
+    an agent exception used to vanish instead of becoming a finding."""
+
+    def test_error_message_becomes_a_hook_error_finding(self):
+        findings: list[dict] = []
+        on_message = D._events_to(findings)
+        on_message({"type": "error",
+                    "description": "SyntaxError: unexpected token at 04_ssl.js:22"}, None)
+        collected = D._collect_keys(findings)["findings"]
+        self.assertEqual(len(collected), 1)
+        self.assertEqual(collected[0]["rule_id"], "DYN-HOOK-ERROR")
+        self.assertEqual(collected[0]["severity"], "low")
+        self.assertIn("SyntaxError", collected[0]["evidence"])
+
+    def test_error_description_is_redacted_and_clipped(self):
+        findings: list[dict] = []
+        on_message = D._events_to(findings)
+        on_message({"type": "error",
+                    "description": "boom password=SuperSecret123 " + "x" * 500}, None)
+        evidence = D._collect_keys(findings)["findings"][0]["evidence"]
+        self.assertNotIn("SuperSecret123", evidence)
+        self.assertLess(len(evidence), 400)
+
+    def test_payload_messages_still_pass_through_unchanged(self):
+        findings: list[dict] = []
+        on_message = D._events_to(findings)
+        on_message({"type": "send",
+                    "payload": {"hook": "ssl", "data": {"event": "SslErrorHandler.proceed"}}}, None)
+        self.assertEqual([f["hook"] for f in findings], ["ssl"])
+        self.assertEqual(D._collect_keys(findings)["findings"][0]["rule_id"],
+                         "DYN-WEB-SSL")
+
+    def test_non_error_message_without_payload_is_ignored(self):
+        findings: list[dict] = []
+        on_message = D._events_to(findings)
+        on_message({"type": "log", "level": "info", "text": "hello"}, None)
+        self.assertEqual(findings, [])
+
+
+class TestHookInstallContract(unittest.TestCase):
+    """Every install-time `Java.use()` must retry via `__install()`.
+
+    A bare `Java.use()` runs while the app has usually not loaded the class
+    yet; the old `try { } catch {}` swallowed the failure and the hook never
+    ran, which is indistinguishable from "the behaviour is absent".  Hooks
+    01-08 now go through `__install(name, attempts, apply)` from _util.js.
+    09_emulator and 10/11 are exempt: 09 hooks only process-loaded framework
+    classes (plus a library whose absence must be silence, not a coverage
+    gap), and 10/11 predate the helper.
+    """
+
+    # deliberately exempt, each documented in its own file:
+    #  09_emulator: only process-loaded framework classes, plus one library
+    #    whose absence must stay silent rather than become a coverage gap.
+    #  10_privacy / 11_deviceprivacy: keep their own retry loop.  Routing
+    #    them through the shared __install() was measured on a device to
+    #    silence the whole bundle (0 hook events instead of 51), so the
+    #    shared helper covers 01-08 only.
+    EXEMPT = {"09_emulator.js", "10_privacy.js", "11_deviceprivacy.js"}
+
+    def setUp(self):
+        self.hook_dir = ROOT / "audit" / "frida"
+
+    def test_hooks_01_to_08_install_every_class_through_install(self):
+        for path in sorted(self.hook_dir.glob("*.js")):
+            if path.name in self.EXEMPT:
+                continue
+            src = path.read_text(errors="replace")
+            self.assertIn("__install(", src, path.name)
+            offenders = [ln.strip() for ln in src.splitlines()
+                         if "= Java.use(" in ln]
+            # 05_root.js keeps exactly one: the documented detector presence
+            # probe, whose absence is the answer (not a retryable hook).
+            allowed = {"var cls = Java.use(detectors[name]);"}
+            self.assertEqual([o for o in offenders if o not in allowed], [],
+                             f"{path.name}: install-time Java.use bypasses the retry")
+
+    def test_install_helper_reports_failure_instead_of_returning_silently(self):
+        util = (self.hook_dir / "_util.js").read_text()
+        self.assertIn("function __install(name, attempts, apply)", util)
+        self.assertIn("hook_unavailable", util)
+        self.assertIn("installer_error", util)
+        # it must actually retry, not give up on the first failure
+        self.assertIn("setTimeout", util)
+
+    def test_hook_opts_are_copied_not_shared(self):
+        # a multi-APK run reuses one opts dict per target; mutating it in one
+        # iteration would silently change the flags for the next APK
+        opts = {"spoof": True}
+        self.assertEqual(D._hook_opts(opts), opts)
+        D._hook_opts(opts)["spoof"] = False
+        self.assertEqual(opts, {"spoof": True})
+        self.assertEqual(D._hook_opts(None), {})
+
+    def test_no_hook_tries_to_hook_an_app_class_before_the_app_has_loaded_it(self):
+        """An app class must only be hooked once the app itself loaded it.
+
+        Measured on a device (Android 15): issuing the hook while the process
+        is still suspended makes the bridge force-load a duplicate Class
+        object, so the replacement never runs and nothing reports the gap.
+        07_ipc.js documents this next to the enumeration that avoids it.
+        """
+        src = (self.hook_dir / "07_ipc.js").read_text()
+        self.assertIn("Known limitation", src)
+        self.assertIn("hookActivity(", src)
+        # the launch activity is not special-cased through the options
+        self.assertNotIn("launchActivity", src)
+
+    def test_launchable_activity_is_parsed_from_the_inventory_badging(self):
+        inv = {"badging": {"lines": {
+            "launchable-activity": ["name='com.example.MainActivity'  label=''"],
+        }}}
+        self.assertEqual(D._launchable_activity(inv), "com.example.MainActivity")
+
+    def test_launchable_activity_absent_for_an_inventory_without_one(self):
+        for inv in ({}, {"badging": {}}, {"badging": {"lines": {}}},
+                    {"badging": {"lines": {"package": ["name='a'"]}}}):
+            self.assertIsNone(D._launchable_activity(inv), inv)
+
+    def test_spawned_process_is_told_to_launch(self):
+        """Ensure the launch intent is delivered when resume does not start the activity,
+        while checking resumed activity state to prevent duplicate launches.
+        """
+        src = (ROOT / "audit" / "lib" / "dynamic.py").read_text()
+        self.assertIn("def _launch_app(", src)
+        i = src.index("def _launch_app(")
+        body = src[i:i + 1200]
+        self.assertIn("dumpsys", body)
+        self.assertIn("am", body)
+        self.assertIn("start", body)
+        self.assertIn("monkey", body)  # fallback when the inventory has none
+        self.assertIn("_launch_app(serial, package,", src)
+
+
 class TestToolingHygiene(unittest.TestCase):
     def setUp(self):
         self.old_config = C.CONFIG
@@ -761,19 +1110,159 @@ class TestToolingHygiene(unittest.TestCase):
             self.assertFalse(FS._verify_sha256(path, "0" * 64))
 
     def test_mobsf_api_key_env_and_fallback(self):
+        """MobSF API key resolves from environment or key file;
+        config.json api_key fallback is deliberately absent (no secrets in config)."""
         from lib import mobsf as M
 
-        C.CONFIG = {"mobsf": {"api_url": "http://127.0.0.1:8000",
-                              "api_key_env": "TEST_MOBSF_KEY",
-                              "api_key": "fallback_token"}}
-        with mock.patch.dict(os.environ, {"TEST_MOBSF_KEY": "env_token"}):
-            url, headers = M._api()
-            self.assertEqual(headers["Authorization"], "env_token")
+        with tempfile.TemporaryDirectory() as td:
+            kf = Path(td) / "api-key"
+            C.CONFIG = {"mobsf": {"api_url": "http://127.0.0.1:8000",
+                                  "api_key_env": "TEST_MOBSF_KEY",
+                                  "api_key": "ignored_config_token",
+                                  "data_dir": td}}
+            with mock.patch.dict(os.environ, {"TEST_MOBSF_KEY": "env_token"}):
+                url, headers = M._api()
+                self.assertEqual(headers["Authorization"], "env_token")
 
-        with mock.patch.dict(os.environ, {}, clear=True):
-            os.environ.pop("TEST_MOBSF_KEY", None)
-            url, headers = M._api()
-            self.assertEqual(headers["Authorization"], "fallback_token")
+            # Without env var and without key file: empty (config fallback is absent)
+            with mock.patch.dict(os.environ, {}, clear=True):
+                os.environ.pop("TEST_MOBSF_KEY", None)
+                url, headers = M._api()
+                self.assertEqual(headers["Authorization"], "")
+
+                # With key file present: generated key is used
+                kf.write_text("file_token\n")
+                url, headers = M._api()
+                self.assertEqual(headers["Authorization"], "file_token")
+
+    def test_zap_api_key_ignores_config_key(self):
+        """ZAP API key resolves from env or ephemeral token, ignoring config.json."""
+        from lib import zap as Z
+
+        with tempfile.TemporaryDirectory() as td:
+            kf = Path(td) / "api-key"
+            with mock.patch.object(Z, "key_file", return_value=kf):
+                C.CONFIG = {"zap": {"api_key_env": "TEST_ZAP_KEY", "api_key": "ignored_zap_token"}}
+                with mock.patch.dict(os.environ, {"TEST_ZAP_KEY": "env_zap_key"}):
+                    self.assertEqual(Z._api_key(), "env_zap_key")
+
+                with mock.patch.dict(os.environ, {}, clear=True):
+                    os.environ.pop("TEST_ZAP_KEY", None)
+                    Z._EPHEMERAL_KEY = ""
+                    key = Z._api_key()
+                    self.assertNotEqual(key, "ignored_zap_token")
+                    self.assertTrue(len(key) >= 16)
+
+                    kf.write_text("zap_file_token\n")
+                    self.assertEqual(Z._api_key(), "zap_file_token")
+
+                    # Whitespace-only environment variable falls through to key file
+                    with mock.patch.dict(os.environ, {"TEST_ZAP_KEY": "   "}):
+                        self.assertEqual(Z._api_key(), "zap_file_token")
+
+                    # Invalid characters abort
+                    with mock.patch.dict(os.environ, {"TEST_ZAP_KEY": "bad key with spaces"}):
+                        with self.assertRaises(SystemExit):
+                            Z._api_key()
+
+    def test_preflight_honours_custom_config(self):
+        """preflight.run() preserves C.CONFIG instead of resetting to defaults."""
+        from lib import preflight
+
+        old_cfg = C.CONFIG
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                custom_apk_dir = Path(td) / "custom_apks"
+                custom_apk_dir.mkdir()
+                (custom_apk_dir / "test.apk").write_text("fake apk")
+
+                C.CONFIG = {"paths": {"apks": str(custom_apk_dir)}}
+                with mock.patch("requests.get") as mock_get, \
+                     mock.patch.object(preflight.D, "list_devices", return_value=[]), \
+                     mock.patch.object(preflight.D, "emulator_avds", return_value=[]):
+                    mock_resp = mock.MagicMock()
+                    mock_resp.status_code = 200
+                    mock_resp.text = '{"version":"2.17.0"}'
+                    mock_get.return_value = mock_resp
+                    preflight.run()
+                self.assertEqual(C.CONFIG.get("paths", {}).get("apks"), str(custom_apk_dir))
+                checks_dict = {name: (status, detail) for name, status, detail in preflight.CHECKS}
+                self.assertIn("apks/ directory", checks_dict)
+                self.assertEqual(checks_dict["apks/ directory"][0], "PASS")
+                self.assertIn(str(custom_apk_dir), checks_dict["apks/ directory"][1])
+        finally:
+            C.CONFIG = old_cfg
+
+    def test_preflight_handles_invalid_zap_key(self):
+        """preflight.run() records FAIL on invalid ZAP API key instead of crashing."""
+        from lib import preflight
+
+        old_cfg = C.CONFIG
+        try:
+            C.load_config()
+            zap_cfg = C.CONFIG.get("zap", {})
+            env_var = zap_cfg.get("api_key_env", "ZAP_API_KEY")
+            with mock.patch.dict(os.environ, {env_var: "invalid key with spaces"}):
+                with mock.patch.object(preflight.D, "list_devices", return_value=[]), \
+                     mock.patch.object(preflight.D, "emulator_avds", return_value=[]):
+                    code = preflight.run()
+            self.assertEqual(code, 1)
+            checks_dict = {name: (status, detail) for name, status, detail in preflight.CHECKS}
+            self.assertIn("ZAP API", checks_dict)
+            self.assertEqual(checks_dict["ZAP API"][0], "FAIL")
+            self.assertIn("invalid", checks_dict["ZAP API"][1].lower())
+        finally:
+            C.CONFIG = old_cfg
+
+
+class TestConfigSchemaValidation(unittest.TestCase):
+    """Warn-only schema validation on config loading."""
+
+    def test_default_config_has_zero_warnings(self):
+        cfg = C.load_config()
+        warnings = C.validate_config(cfg)
+        self.assertEqual(warnings, [])
+
+    def test_unknown_top_level_section_warns(self):
+        cfg = {"unknown_section": {"foo": "bar"}}
+        with mock.patch.object(C, "warn") as mock_warn:
+            warnings = C.validate_config(cfg)
+            self.assertTrue(any("unknown top-level section: 'unknown_section'" in w for w in warnings))
+            mock_warn.assert_called()
+
+    def test_unknown_subkey_warns(self):
+        cfg = {"mobsf": {"enabled": True, "api_key": "secret", "typo_key": 123}}
+        with mock.patch.object(C, "warn") as mock_warn:
+            warnings = C.validate_config(cfg)
+            self.assertTrue(any("unknown key in 'mobsf': 'api_key'" in w for w in warnings))
+            self.assertTrue(any("unknown key in 'mobsf': 'typo_key'" in w for w in warnings))
+            mock_warn.assert_called()
+
+    def test_invalid_type_warns(self):
+        cfg = {"mobsf": {"enabled": "not_a_bool"}}
+        with mock.patch.object(C, "warn") as mock_warn:
+            warnings = C.validate_config(cfg)
+            self.assertTrue(any("expected bool, got str" in w for w in warnings))
+            mock_warn.assert_called()
+
+    def test_bool_for_int_warns(self):
+        cfg = {"device": {"boot_timeout_sec": True}}
+        with mock.patch.object(C, "warn") as mock_warn:
+            warnings = C.validate_config(cfg)
+            self.assertTrue(any("expected int, got bool" in w for w in warnings))
+            mock_warn.assert_called()
+
+    def test_deep_merge_non_dict_override_handled_safely(self):
+        base = {"paths": {"apks": "apks"}}
+        merged = C._deep_merge(base, [1, 2, 3])
+        self.assertEqual(merged, base)
+
+    def test_invalid_zap_mode_warns(self):
+        cfg = {"zap": {"mode": "extreme_attack"}}
+        with mock.patch.object(C, "warn") as mock_warn:
+            warnings = C.validate_config(cfg)
+            self.assertTrue(any("invalid zap.mode" in w for w in warnings))
+            mock_warn.assert_called()
 
 
 class TestMobsfService(unittest.TestCase):
@@ -919,6 +1408,14 @@ class TestMobsfService(unittest.TestCase):
     def test_generated_key_directory_is_git_ignored(self):
         raw = (ROOT / ".gitignore").read_text()
         self.assertIn(".mobsf/", raw)
+
+    def test_write_key_warns_when_data_dir_not_git_ignored(self):
+        from lib import mobsf as M
+        with tempfile.TemporaryDirectory(dir=str(C.ROOT)) as td:
+            with mock.patch.object(C, "warn") as mock_warn:
+                with mock.patch.object(M, "key_file", return_value=Path(td) / "api-key"):
+                    M._write_key("token123")
+            self.assertTrue(any("not git-ignored" in str(arg) for call in mock_warn.call_args_list for arg in call[0]))
 
 
 class TestCodeRuleMetadata(unittest.TestCase):
@@ -1639,6 +2136,26 @@ class TestNewRulesPackage3(unittest.TestCase):
         self.assertEqual(len(pinning), 1)
         self.assertEqual(pinning[0].severity, "info")
         self.assertTrue(pinning[0].remediation)
+
+    def test_every_mk_callsite_id_exists_in_manifest_rules(self):
+        """`static._mk()` used to KeyError on an id missing from
+        MANIFEST_RULES, aborting the static stage for every APK. Assert the
+        two lists cannot drift again."""
+        src = (ROOT / "audit" / "lib" / "static.py").read_text(errors="replace")
+        used = set(re.findall(r'_mk\(\s*["\']([A-Z][A-Z-]*)["\']', src))
+        self.assertTrue(used, "no _mk() call sites found - did the signature change?")
+        unknown = sorted(used - set(RM.MANIFEST_RULES))
+        self.assertEqual(unknown, [],
+                         f"_mk() ids missing from MANIFEST_RULES: {unknown}")
+        # every used id resolves through the guarded lookup
+        for rid in sorted(used):
+            self.assertIsNotNone(RM.lookup(rid))
+
+    def test_lookup_names_the_missing_id(self):
+        # A missing id must fail loudly *and* name itself, not deep in a scan.
+        with self.assertRaises(KeyError) as ctx:
+            RM.lookup("MANIFEST-DOES-NOT-EXIST")
+        self.assertIn("MANIFEST-DOES-NOT-EXIST", str(ctx.exception))
 
 
 class TestNewRulesNativeAndFallback(unittest.TestCase):
@@ -2858,6 +3375,307 @@ class TestAuditFixesRound2(unittest.TestCase):
         m = re.search(r"the (\d+)-rule code\n?set", readme)
         self.assertIsNotNone(m)
         self.assertEqual(int(m.group(1)), len(RC.RULES))
+
+
+class TestRuleCorpus(unittest.TestCase):
+    """Per-rule positive/negative samples.
+
+    The four defective rules shipped because nothing asserted what a rule
+    must *not* match.  Every entry here is a sample the rule classified
+    wrongly before it was repaired; a regression in either direction now fails
+    the suite.
+    """
+
+    # rule_id -> (must match, must not match)
+    CORPUS = {
+        # Anchored on a declared class name, so the dominant
+        # anonymous-inner-class idiom and every Kotlin client were missed.
+        "WEB-SSL-ERROR": (
+            [
+                'class MyWebViewClient extends WebViewClient {'
+                ' @Override public void onReceivedSslError(WebView v, SslErrorHandler h,'
+                ' SslError e) { h.proceed(); } }',
+                'wv.setWebViewClient(new WebViewClient() { @Override public void'
+                ' onReceivedSslError(WebView v, SslErrorHandler h, SslError e)'
+                ' { h.proceed(); } });',
+                'webViewClient = object : WebViewClient() { override fun'
+                ' onReceivedSslError(view: WebView?, handler: SslErrorHandler?,'
+                ' error: SslError?) { handler?.proceed() } }',
+                'public void onReceivedSslError(WebView view, SslErrorHandler handler,'
+                ' SslError error) {\n    handler.proceed();\n}',
+            ],
+            [
+                'public void onReceivedSslError(WebView v, SslErrorHandler h,'
+                ' SslError e) { h.cancel(); }',
+                'class MyClient extends WebViewClient { public void'
+                ' onPageStarted(WebView v, String url, Bitmap fav) {} }',
+                'handler.proceed("user", "pass"); // http auth, not an SSL error',
+                'public void onReceivedSslError(WebView v, SslErrorHandler h, SslError e) { h.cancel(); }\n'
+                'public void otherMethod(SomeHandler handler) { handler.proceed(); }',
+            ],
+        ),
+        # Required `new byte[]` on one line and could not cross
+        # the newline between the array and its use.
+        "CRYPTO-STATICIV": (
+            [
+                'byte[] iv = new byte[]{1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16};'
+                ' c.init(0, new IvParameterSpec(iv));',
+                'byte[] iv = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};\n'
+                '    c.init(Cipher.ENCRYPT_MODE, key, new IvParameterSpec(iv));',
+                'iv = new byte[]{1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16};\n'
+                'IvParameterSpec spec = new IvParameterSpec(iv);',
+                # jadx inlines `new IvParameterSpec(iv)` into
+                # `new IvParameterSpec(new byte[]{...})` (seen on the fixture)
+                'cipher.init(1, new SecretKeySpec(k, "AES"),'
+                ' new IvParameterSpec(new byte[]{1, 2, 3, 4, 5, 6, 7, 8,'
+                ' 9, 10, 11, 12, 13, 14, 15, 16}));',
+            ],
+            [
+                # not an IV: a key, or an array with no IvParameterSpec use
+                'byte[] key = new byte[]{1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16};'
+                ' SecretKeySpec k = new SecretKeySpec(key, "AES");',
+                'byte[] nonce = new byte[]{1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16};'
+                ' Cipher.getInstance("AES/GCM/NoPadding");',
+                # random IV at the use site is not static
+                'cipher.init(1, key, new IvParameterSpec(SecureRandom.nextBytes(new byte[16])));',
+                'int[] table = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};\n'
+                'int[] copy = Arrays.copyOf(table, table.length);',
+                'byte[] hardcodedKey = new byte[]{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};\n'
+                'byte[] randomIv = new byte[16];\n'
+                'new SecureRandom().nextBytes(randomIv);\n'
+                'IvParameterSpec ivSpec = new IvParameterSpec(randomIv);',
+            ],
+        ),
+        # The alternation prefixed `get` to alternatives that
+        # already contained `get`, so no realistic code matched at all.
+        "IPC-EXPLICIT-INTENT": (
+            [
+                'i.getStringExtra("callback")',
+                'getIntent().getStringExtra("callback")',
+                'i.getParcelableExtra("extra")',
+                'i.getSerializableExtra("data")',
+                'val cb = intent.getStringExtra("callback")',
+                '((Intent) getIntent().getParcelableExtra("intent"))',
+                'Bundle b = getIntent().getExtras();',
+            ],
+            [
+                # bare getIntent() consumes nothing: no extra is read, so a
+                # finding would be noise on every activity of every app
+                'Intent i = getIntent();',
+                'i.getAction()',
+                'editor.putString("key", value)',
+                'setResult(RESULT_OK, new Intent());',
+            ],
+        ),
+        # `final`/annotated parameters and the Kotlin `name: String` form were all missed.
+        "NET-HOSTNAME": (
+            [
+                'public boolean verify(String hostname, SSLSession session)'
+                ' { return true; }',
+                'public boolean verify(final String hostname, SSLSession session)'
+                ' { return true; }',
+                'public boolean verify(@Nullable String hostname, SSLSession session)'
+                ' { return true; }',
+                'override fun verify(hostname: String, session: SSLSession): Boolean'
+                ' { return true }',
+            ],
+            [
+                'public boolean verify(String hostname, SSLSession session)'
+                ' { return hostname.equals(expected); }',
+                'override fun verify(hostname: String, session: SSLSession): Boolean'
+                ' = hostname.equals("api.example.com")',
+                'HostnameVerifier hv = HttpsURLConnection.getDefaultHostnameVerifier();',
+                'fun verify(data: String, key: String): Boolean { return true }',
+            ],
+        ),
+        # The second branch matches colon-separated map/JSON
+        # literals.  Recorded as a known false positive pending precision
+        # improvements - the rule stays `potential` and its benign forms
+        # must keep staying silent.
+        "SECRET-ASSIGN": (
+            [
+                # the rule matches credential-shaped keys in colon-form
+                # (JSON / map / properties) literals
+                '{"api_key": "abcdef1234567890"}',
+                '{"client_secret": "abcdef1234567890"}',
+                '{"password": "hunter2hunter2"}',
+            ],
+            [
+                # benign colon- and comma-separated literals that must not
+                # become a credential allegation
+                'headers.put("content_type", "application_octet_stream")',
+                'String name = "My Cool Application Name Goes Here";',
+                '{"app_name": "My Cool Application X"}',
+            ],
+        ),
+    }
+
+    def setUp(self):
+        self.old_config = C.CONFIG
+        C.CONFIG = {"scan": {"skip_thirdparty_paths": []}}
+        self.td = tempfile.TemporaryDirectory()
+        self.src = Path(self.td.name)
+
+    def tearDown(self):
+        C.CONFIG = self.old_config
+        self.td.cleanup()
+
+    def _ids(self, rule_id, text):
+        (self.src / "C.java").write_text(text)
+        return {f.rule_id for f in S.scan_code(self.src) if f.rule_id == rule_id}
+
+    def test_corpus_rule_ids_exist(self):
+        for rule_id in self.CORPUS:
+            self.assertIn(rule_id, {r["id"] for r in RC.RULES}, rule_id)
+
+    def test_positive_samples_fire(self):
+        for rule_id, (positives, _) in self.CORPUS.items():
+            for sample in positives:
+                self.assertIn(rule_id, self._ids(rule_id, sample),
+                              f"{rule_id} did not fire on: {sample!r}")
+
+    def test_negative_samples_stay_silent(self):
+        for rule_id, (_, negatives) in self.CORPUS.items():
+            for sample in negatives:
+                self.assertNotIn(rule_id, self._ids(rule_id, sample),
+                                 f"{rule_id} false positive on: {sample!r}")
+
+    @unittest.expectedFailure
+    def test_secret_assign_map_literal_known_false_positive(self):
+        """Map literal false positive: `{"content_type": "application_octet_stream"}`
+        matches the colon-separated second branch.  Kept as a known, documented
+        false positive until the pattern is narrowed."""
+        self.assertNotIn(
+            "SECRET-ASSIGN",
+            self._ids("SECRET-ASSIGN",
+                      'Map<String, String> c = {"content_type": "application_octet_stream"};'))
+
+
+class TestFixtureSmoke(unittest.TestCase):
+    """End-to-end integration smoke test against apks/sec-fixture-vuln.apk.
+
+    Asserts that the static analysis pipeline against the tracked fixture APK
+    reproducibly detects the core vulnerability rule set, keeps negative controls
+    silent, and computes a critical non-zero risk score.
+
+    Opt-in via SECAUDIT_SMOKE=1 to keep the fast unit test suite under ~1 second.
+    """
+
+    FIXTURE_PATH = ROOT / "apks" / "sec-fixture-vuln.apk"
+
+    def setUp(self):
+        self.old_config = C.CONFIG
+        C.load_config()
+
+    def tearDown(self):
+        C.CONFIG = self.old_config
+
+    @unittest.skipUnless(
+        os.environ.get("SECAUDIT_SMOKE") == "1",
+        "opt-in integration smoke test; run with SECAUDIT_SMOKE=1",
+    )
+    def test_fixture_static_analysis_end_to_end(self):
+        self.assertTrue(self.FIXTURE_PATH.is_file(), f"missing {self.FIXTURE_PATH}")
+        res = S.analyse_apk(self.FIXTURE_PATH)
+        self.assertIsInstance(res, dict)
+        self.assertEqual(res.get("package"), "com.secaudit.fixture")
+
+        findings = res.get("findings", [])
+        self.assertTrue(len(findings) > 0, "expected non-empty findings")
+
+        by_id = {f.get("rule_id"): f for f in findings if f.get("rule_id")}
+
+        # Repaired critical & high rules must fire:
+        self.assertIn("WEB-SSL-ERROR", by_id, "WEB-SSL-ERROR must fire on fixture")
+        self.assertEqual(by_id["WEB-SSL-ERROR"].get("severity"), "critical")
+
+        self.assertIn("CRYPTO-STATICIV", by_id, "CRYPTO-STATICIV must fire on fixture")
+        self.assertEqual(by_id["CRYPTO-STATICIV"].get("severity"), "high")
+
+        self.assertIn("IPC-EXPLICIT-INTENT", by_id, "IPC-EXPLICIT-INTENT must fire on fixture")
+        self.assertEqual(by_id["IPC-EXPLICIT-INTENT"].get("severity"), "medium")
+
+        # Negative assurance: NET-HOSTNAME has no HostnameVerifier in the fixture
+        self.assertNotIn("NET-HOSTNAME", by_id, "NET-HOSTNAME must stay silent on fixture")
+
+        # Core expected vulnerabilities
+        expected_rules = {
+            "CRYPTO-ECB",
+            "CRYPTO-HARDCODED-KEY",
+            "CRYPTO-KEYSTORE",
+            "CRYPTO-LEGACY",
+            "CRYPTO-NOIV",
+            "IPC-DYNAMIC-LOAD",
+            "IPC-EXEC",
+            "LOG-SENSITIVE",
+            "MANIFEST-ALLOWBACKUP",
+            "MANIFEST-CLEARTEXT",
+            "MANIFEST-DEBUGGABLE",
+            "NET-CLEARTEXT",
+            "NET-TRUST-ALL",
+            "PRIV-BROADCAST",
+            "SECRET-JWT-TOKEN",
+            "SECRET-STRIPE-KEY",
+            "STORE-EXTERNAL",
+            "STORE-PLAINTEXT",
+            "WEB-FILE-ACCESS",
+            "WEB-JS-BRIDGE",
+            "WEB-JS-ENABLED",
+            "WEB-UNIVERSAL-FILE-ACCESS",
+        }
+        for exp in expected_rules:
+            self.assertIn(exp, by_id, f"expected fixture rule {exp} not found")
+
+        # Risk score calculation
+        score, rating = R._score(findings)
+        self.assertGreater(score, 0, "score must be non-zero")
+        self.assertEqual(rating, "critical", f"fixture must rate critical, got {rating}")
+
+
+class TestDeviceSmoke(unittest.TestCase):
+    """Device-backed dynamic analysis smoke test.
+
+    Verifies runtime instrumentation with Frida on a live Android emulator or device.
+    Skipped without --requires-device (or SECAUDIT_DEVICE=1).
+    """
+
+    FIXTURE_PATH = ROOT / "apks" / "sec-fixture-vuln.apk"
+
+    def setUp(self):
+        self.old_config = C.CONFIG
+        C.load_config()
+
+    def tearDown(self):
+        C.CONFIG = self.old_config
+
+    @unittest.skipUnless(
+        os.environ.get("SECAUDIT_DEVICE") == "1" or "--requires-device" in sys.argv,
+        "requires live Android device or emulator; run with --requires-device or SECAUDIT_DEVICE=1",
+    )
+    def test_fixture_dynamic_analysis_on_device(self):
+        self.assertTrue(self.FIXTURE_PATH.is_file(), f"missing {self.FIXTURE_PATH}")
+        ret = D.run([self.FIXTURE_PATH], duration=12)
+        self.assertEqual(ret, 0, "dynamic stage failed")
+
+        base = C.workdir_for(self.FIXTURE_PATH)
+        findings_file = base / "dynamic" / "findings.json"
+        events_file = base / "dynamic" / "events.json"
+
+        self.assertTrue(findings_file.is_file(), f"missing {findings_file}")
+        self.assertTrue(events_file.is_file(), f"missing {events_file}")
+
+        findings_data = C.read_json(findings_file) or {}
+        events_data = C.read_json(events_file) or []
+
+        findings = findings_data.get("findings", [])
+        self.assertGreaterEqual(len(findings), 7, f"expected >= 7 dynamic findings, got {len(findings)}")
+        self.assertGreaterEqual(len(events_data), 15, f"expected >= 15 events, got {len(events_data)}")
+
+        titles = [f.get("title", "") for f in findings]
+        self.assertTrue(any("Sensitive data in DEBUG log" in t for t in titles), "debug log sensitive data finding missing")
+        self.assertTrue(any("Sensitive value stored" in t for t in titles), "sensitive value storage finding missing")
+        self.assertTrue(any("external storage" in t for t in titles), "external storage finding missing")
+
 
 if __name__ == "__main__":
     unittest.main()
