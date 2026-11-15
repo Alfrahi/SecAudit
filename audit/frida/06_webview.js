@@ -1,17 +1,21 @@
-/* 06_webview.js - WebView configuration and loaded origins. */
+/* 06_webview.js - WebView configuration and loaded origins.
+ *
+ * WebView classes are loaded when the app first creates its WebView, which
+ * is usually *after* our installer runs, so each class hook goes through
+ * the retrying __install() from _util.js: a bare Java.use() here
+ * silently observed nothing on exactly the apps that matter most.
+ */
 __register(function () {
-  try {
-    var WV = Java.use('android.webkit.WebView');
+  __install('android.webkit.WebView', 240, function (WV) {
     WV.loadUrl.overload('java.lang.String').implementation = function (u) {
       __send('webview', { event: 'WebView.loadUrl', url: __clip(u, 240),
         cleartext: /^http:/.test(String(u)),
         file_url: /^file:/.test(String(u)) });
       return this.loadUrl(u);
     };
-  } catch (e) {}
+  });
 
-  try {
-    var WS = Java.use('android.webkit.WebSettings');
+  __install('android.webkit.WebSettings', 240, function (WS) {
     var js = WS.setJavaScriptEnabled;
     WS.setJavaScriptEnabled.implementation = function (b) {
       __send('webview', { event: 'WebSettings.setJavaScriptEnabled', value: !!b });
@@ -32,19 +36,17 @@ __register(function () {
       __send('webview', { event: 'setAllowFileAccess', value: !!b });
       return fa.call(this, b);
     };
-  } catch (e) {}
+  });
 
-  try {
-    var WJA = Java.use('android.webkit.WebView');
+  __install('android.webkit.WebView', 240, function (WJA) {
     WJA.addJavascriptInterface.implementation = function (obj, name) {
       __send('webview', { event: 'addJavascriptInterface', bridge: name,
         class: __safe(function () { return obj.getClass().getName(); }, '') });
       return this.addJavascriptInterface(obj, name);
     };
-  } catch (e) {}
+  });
 
-  try {
-    var SUR = Java.use('android.webkit.WebViewClient');
+  __install('android.webkit.WebViewClient', 240, function (SUR) {
     SUR.shouldOverrideUrlLoading.overload('android.webkit.WebView', 'android.webkit.WebResourceRequest')
       .implementation = function (v, req) {
         __send('webview', {
@@ -53,5 +55,5 @@ __register(function () {
         });
         return this.shouldOverrideUrlLoading(v, req);
       };
-  } catch (e) {}
+  });
 });

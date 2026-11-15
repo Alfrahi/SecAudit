@@ -33,6 +33,7 @@ __register(function () {
   }
 
   function install(name, attempts, apply) {
+    var optional = arguments[3];
     var cls = __safe(function () { return Java.use(name); });
     if (cls) {
       try {
@@ -43,11 +44,13 @@ __register(function () {
       return;
     }
     if (attempts <= 0) {
-      __send('_util', { event: 'hook_unavailable', cls: name });
+      if (!optional) {
+        __send('_util', { event: 'hook_unavailable', cls: name });
+      }
       return;
     }
     setTimeout(function () {
-      __perf(function () { install(name, attempts - 1, apply); });
+      __perf(function () { install(name, attempts - 1, apply, optional); });
     }, 50);
   }
 
@@ -144,7 +147,7 @@ __register(function () {
         return this.authenticate(crypto, signal, executor, callback);
       };
     } catch (e) {}
-  });
+  }, true);
 
   // Legacy fingerprint API (API 23-27 devices).
   install('android.hardware.fingerprint.FingerprintManager', 240, function (FM) {

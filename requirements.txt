@@ -1,0 +1,12 @@
+certifi==2026.10.23
+charset-normalizer==3.5.2
+colorama==0.4.6
+frida==17.26.2
+frida-tools==14.13.1
+idna==3.20
+prompt_toolkit==3.0.53
+Pygments==2.21.0
+requests==2.34.2
+urllib3==2.8.0
+wcwidth==0.9.4
+websockets==13.1

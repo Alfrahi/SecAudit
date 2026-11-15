@@ -1,7 +1,12 @@
-/* 02_storage.js - local storage observation (no secret values are logged). */
+/* 02_storage.js - local storage observation (no secret values are logged).
+ *
+ * Storage classes are loaded when the app first touches them, which can be
+ * after our installer runs, so each hook goes through the retrying
+ * __install() from _util.js. Optional library hooks pass optional=true
+ * and stay silent when absent.
+ */
 __register(function () {
-  try {
-    var SP = Java.use('android.app.SharedPreferencesImpl$EditorImpl');
+  __install('android.app.SharedPreferencesImpl$EditorImpl', 240, function (SP) {
     SP.putString.implementation = function (k, v) {
       __send('storage', {
         event: 'SharedPreferences.putString',
@@ -11,22 +16,9 @@ __register(function () {
       });
       return this.putString(k, v);
     };
-  } catch (e) {}
+  });
 
-  try {
-    var SP2 = Java.use('android.app.SharedPreferences$Editor');
-    SP2.putString.implementation = function (k, v) {
-      __send('storage', {
-        event: 'SharedPreferences.putString(iface)',
-        key: k, sensitive: SENSITIVE.test(String(k)),
-        value_len: __safe(function () { return String(v).length; }, 0)
-      });
-      return this.putString(k, v);
-    };
-  } catch (e) {}
-
-  try {
-    var FOS = Java.use('java.io.FileOutputStream');
+  __install('java.io.FileOutputStream', 240, function (FOS) {
     FOS.$init.overload('java.lang.String').implementation = function (path) {
       __send('storage', {
         event: 'FileOutputStream',
@@ -35,10 +27,9 @@ __register(function () {
       });
       return this.$init(path);
     };
-  } catch (e) {}
+  });
 
-  try {
-    var FOS3 = Java.use('java.io.FileOutputStream');
+  __install('java.io.FileOutputStream', 240, function (FOS3) {
     FOS3.$init.overload('java.io.File', 'boolean').implementation = function (f, b) {
       __send('storage', {
         event: 'FileOutputStream(File)',
@@ -47,15 +38,14 @@ __register(function () {
       });
       return this.$init(f, b);
     };
-  } catch (e) {}
+  });
 
-  try {
-    var DB = Java.use('com.tencent.mmkv.v2.MMKV');
+  __install('com.tencent.mmkv.MMKV', 240, function (DB) {
     DB.putString.implementation = function (k, v) {
       __send('storage', { event: 'MMKV.putString', key: k,
         sensitive: SENSITIVE.test(String(k)),
         value_len: __safe(function () { return String(v).length; }, 0) });
       return this.putString(k, v);
     };
-  } catch (e) {}
+  }, true);
 });

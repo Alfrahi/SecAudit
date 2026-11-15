@@ -105,6 +105,7 @@ tools/dependency-check/data/*.lock
 .dependency-check-data/
 
 # OWASP ZAP logs, sessions and runtime caches
+.zap/
 zap.log*
 tools/zap/*.log*
 tools/zap/zap.log*

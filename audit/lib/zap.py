@@ -6,6 +6,8 @@ never triggers activeScan, spider, fuzzer or break on any third-party host.
 """
 from __future__ import annotations
 
+import os
+import re
 import secrets
 import subprocess
 import time
@@ -16,6 +18,7 @@ from . import common as C
 # OWASP ZAP core only accepts these modes.  "passive" is not a mode; passive
 # scanning is controlled separately by the pscan API.
 VALID_MODES = ("safe", "protect", "standard", "attack")
+VALID_KEY_RE = re.compile(r"^[0-9A-Za-z_\-]+$")
 
 # When no operator key is configured we mint a per-session key instead of
 # running an unauthenticated daemon.  It lives only in memory.
@@ -42,15 +45,46 @@ def _url(path: str) -> str:
     return f"http://{z.get('host', '127.0.0.1')}:{z.get('port', 8090)}/JSON{path}"
 
 
+def key_file() -> Path:
+    """Where a generated REST API key is kept for cross-process reuse."""
+    return C.ROOT / ".zap" / "api-key"
+
+
+def config_file() -> Path:
+    """Where ZAP daemon configuration properties are stored."""
+    return C.ROOT / ".zap" / "zap.properties"
+
+
+def _write_key(key: str) -> None:
+    kf = key_file()
+    kf.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(kf, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(key + "\n")
+    except Exception:
+        pass
+
+
 def _api_key() -> str:
     global _EPHEMERAL_KEY
 
-    import os
-
     z = C.CONFIG.get("zap", {})
-    configured = os.environ.get(z.get("api_key_env", "ZAP_API_KEY"), "") or z.get("api_key", "")
+    configured = (os.environ.get(z.get("api_key_env", "ZAP_API_KEY"), "") or "").strip()
     if configured:
-        return str(configured)
+        if not VALID_KEY_RE.fullmatch(configured):
+            C.die("invalid ZAP API key: key must contain only alphanumeric characters, underscores, and hyphens")
+        return configured
+    kf = key_file()
+    try:
+        if kf.is_file():
+            stored = kf.read_text(errors="replace").strip()
+            if stored:
+                if not VALID_KEY_RE.fullmatch(stored):
+                    C.die("invalid ZAP API key in key file: key must contain only alphanumeric characters, underscores, and hyphens")
+                return stored
+    except OSError:
+        pass
     if not _EPHEMERAL_KEY:
         _EPHEMERAL_KEY = secrets.token_hex(16)
     return _EPHEMERAL_KEY
@@ -83,19 +117,39 @@ def start() -> int:
     script = Path(C.tool("zap_sh"))
     if not script.exists():
         C.die(f"zap.sh not found at {script}")
-    key = _api_key()
+    key = os.environ.get(z.get("api_key_env", "ZAP_API_KEY"), "").strip()
+    if key and not VALID_KEY_RE.fullmatch(key):
+        C.die("invalid ZAP API key: key must contain only alphanumeric characters, underscores, and hyphens")
     if not key:
-        # Never expose an unauthenticated API.  A per-session token keeps the
-        # daemon usable by this run without persisting a credential.
-        key = secrets.token_hex(16)
-        globals()["_EPHEMERAL_KEY"] = key
-        C.log("no ZAP API key configured; generated an ephemeral session key")
+        kf = key_file()
+        if kf.is_file():
+            key = kf.read_text(errors="replace").strip()
+            if key and not VALID_KEY_RE.fullmatch(key):
+                C.die("invalid ZAP API key in key file: key must contain only alphanumeric characters, underscores, and hyphens")
+        if not key:
+            key = secrets.token_hex(16)
+            _write_key(key)
+            globals()["_EPHEMERAL_KEY"] = key
+            C.log(f"no ZAP API key configured; generated a local session key ({key_file()})")
+    cfg_file = config_file()
+    cfg_file.parent.mkdir(parents=True, exist_ok=True)
+    # Both environment and generated keys are written to the 0600 config file
+    # (.zap/zap.properties) because -configfile is the only argv-safe channel.
+    cfg_props = (
+        f"api.key={key}\n"
+        "api.addrs.addr.name=127\\.0\\.0\\.1|::1|localhost\n"
+        "api.addrs.addr.regex=true\n"
+        "api.disablekey=false\n"
+        "start.check=false\n"
+    )
+    fd = os.open(cfg_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(cfg_props)
+    except Exception:
+        pass
     cmd = [str(script), "-daemon", "-port", str(port),
-           "-config", f"api.key={key}",
-           "-config", "api.addrs.addr.name=127\\.0\\.0\\.1|::1|localhost",
-           "-config", "api.addrs.addr.regex=true",
-           "-config", "api.disablekey=false",
-           "-config", "start.check=false"]
+           "-configfile", str(cfg_file)]
     C.log(f"starting ZAP daemon on 127.0.0.1:{port} (passive only)")
     subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                      start_new_session=True, cwd=str(C.ROOT))

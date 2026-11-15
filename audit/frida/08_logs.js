@@ -1,10 +1,15 @@
-/* 08_logs.js - logcat leakage observation (values masked by key-name). */
+/* 08_logs.js - logcat leakage observation (values masked by key-name).
+ *
+ * android.util.Log is a framework class loaded with the app process, so the
+ * retrying __install() from _util.js resolves on its first
+ * attempt; going through it uniformly means a future class that is NOT
+ * already loaded still gets a coverage gap instead of silence.
+ */
 __register(function () {
   var LEVELS = { v: 'VERBOSE', d: 'DEBUG', i: 'INFO', w: 'WARN', e: 'ERROR', wtf: 'ASSERT' };
 
   ['d', 'e', 'i', 'w', 'v', 'wtf'].forEach(function (lvl) {
-    try {
-      var L = Java.use('android.util.Log');
+    __install('android.util.Log', 240, function (L) {
       var key = 'android.util.Log.' + lvl;
       var fn = L[lvl];
       if (!fn) return;
@@ -20,6 +25,6 @@ __register(function () {
           });
           return fn.call(this, tag, msg);
         };
-    } catch (e) {}
+    });
   });
 });

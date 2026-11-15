@@ -398,7 +398,7 @@ def manifest_findings(mf: dict, netcfg: list[dict], java_src: Path | None) -> li
 
 def _mk(rule_id, confidence, evidence, severity=None, **overrides):
     """Build a Finding carrying the rule's CWE and remediation metadata."""
-    r = RM.MANIFEST_RULES[rule_id]
+    r = RM.lookup(rule_id)
     fields = {
         "title": r["title"],
         "severity": severity or r["severity"],

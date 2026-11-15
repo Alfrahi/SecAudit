@@ -1,7 +1,12 @@
-/* 03_network.js - outbound request observation (passive, our own client only). */
+/* 03_network.js - outbound request observation (passive, our own client only).
+ *
+ * Network classes are usually loaded by the app's own first request, i.e.
+ * after our installer runs, so each class hook goes through the retrying
+ * __install() from _util.js. Optional library hooks pass optional=true
+ * and stay silent when absent.
+ */
 __register(function () {
-  try {
-    var URL = Java.use('java.net.URL');
+  __install('java.net.URL', 240, function (URL) {
     URL.$init.overload('java.lang.String').implementation = function (spec) {
       __send('network', {
         event: 'URL',
@@ -11,28 +16,36 @@ __register(function () {
       });
       return this.$init(spec);
     };
-  } catch (e) {}
+  });
 
-  try {
-    var HUC = Java.use('com.android.okhttp.internal.huc.HttpURLConnectionImpl');
+  __install('com.android.okhttp.internal.huc.HttpURLConnectionImpl', 240, function (HUC) {
     HUC.connect.implementation = function () {
+      // __safe() invokes its callback with no receiver: capture the instance
+      // (AGENTS.md) or this.getURL() throws and the event loses its URL.
+      var self = this;
+      var url = __safe(function () { return String(self.getURL()); }, '');
       __send('network', {
         event: 'HttpURLConnection.connect',
-        url: __clip(__safe(function () { return this.getURL().toString(); }, ''), 240)
+        url: __clip(url, 240),
+        cleartext: /^http:/.test(url)
       });
       return this.connect();
     };
-  } catch (e) {}
+  });
 
   // OkHttp: observe requests/URLs/TLS, never bodies
-  try {
-    var RealCall = Java.use('okhttp3.internal.connection.RealCall');
+  __install('okhttp3.internal.connection.RealCall', 240, function (RealCall) {
     RealCall.execute.implementation = function () {
-      var req = __safe(function () { return this.request(); }, null);
+      var self = this;
+      var req = __safe(function () { return self.request(); }, null);
+      var url = __safe(function () { return String(req.url()); }, '');
       __send('network', {
         event: 'OkHttp.execute',
         method: __safe(function () { return req.method(); }, ''),
-        url: __clip(__safe(function () { return String(req.url()); }, ''), 240),
+        url: __clip(url, 240),
+        // Without this flag even a cleartext OkHttp request was demoted to an
+        // informational note, because only the java.net.URL hook set it.
+        cleartext: /^http:/.test(url),
         headers: __safe(function () {
           var names = req.headers().names();
           var arr = [];
@@ -43,15 +56,29 @@ __register(function () {
       });
       return this.execute();
     };
-  } catch (e) {}
+
+    // Async path: `enqueue()` is the call most modern OkHttp clients make.
+    // Without it, every asynchronous request bypassed this hook entirely.
+    RealCall.enqueue.implementation = function (cb) {
+      var self = this;
+      var req = __safe(function () { return self.request(); }, null);
+      var url = __safe(function () { return String(req.url()); }, '');
+      __send('network', {
+        event: 'OkHttp.enqueue',
+        method: __safe(function () { return req.method(); }, ''),
+        url: __clip(url, 240),
+        cleartext: /^http:/.test(url)
+      });
+      return this.enqueue(cb);
+    };
+  }, true);
 
   // Any custom TLS socket factory that bypasses validation
-  try {
-    var SSLCF = Java.use('javax.net.ssl.SSLSocketFactory');
+  __install('javax.net.ssl.SSLSocketFactory', 240, function (SSLCF) {
     SSLCF.createSocket.overload('java.net.Socket', 'java.lang.String', 'int', 'boolean')
       .implementation = function (s, h, p, a) {
         __send('network', { event: 'SSLSocketFactory.createSocket', host: h });
         return this.createSocket(s, h, p, a);
-      };
-  } catch (e) {}
+    };
+  });
 });

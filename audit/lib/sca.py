@@ -61,8 +61,14 @@ def _run_dc(targets: list[Path], outdir: Path, project: str) -> Path | None:
         return None
     outdir.mkdir(parents=True, exist_ok=True)
     cmd = [str(script), "--noupdate", "--project", project,
-           "-s", *[str(t) for t in targets],
            "-o", str(outdir), "-f", "JSON", "--prettyPrint"]
+    # `-s, --scan` is a *repeatable* option ("this option can be specified
+    # multiple times" -- `dependency-check.sh --help`).  Handing several
+    # values to one flag makes the CLI consume only the last one and treat the
+    # rest as positional arguments, silently scanning N-1 of N libraries, so
+    # every target gets its own `-s`.
+    for t in targets:
+        cmd += ["-s", str(t)]
     # NVD keys live in .env/environment only, never in config.json.
     key = os.environ.get("NVD_API_KEY", "").strip()
     if key:

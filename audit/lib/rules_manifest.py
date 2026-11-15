@@ -341,6 +341,24 @@ MANIFEST_RULES = {
 }
 
 
+def lookup(rule_id: str) -> dict:
+    """Resolve a manifest rule id to its definition.
+
+    Raises KeyError with a message naming the id instead of failing deep
+    inside a scan: every id passed to `static._mk()` must exist in
+    MANIFEST_RULES, and a missing one used to abort the whole static stage
+    (the historical `MANIFEST-PINNING` KeyError).
+    """
+    try:
+        return MANIFEST_RULES[rule_id]
+    except KeyError:
+        raise KeyError(
+            f"unknown manifest rule id {rule_id!r} - add it to "
+            f"rules_manifest.MANIFEST_RULES or fix the caller "
+            f"(known ids: {', '.join(sorted(MANIFEST_RULES))})"
+        ) from None
+
+
 def rule_slot_keys() -> set:
     """Every payload slot name referenced by MANIFEST_RULES."""
     slots = set()

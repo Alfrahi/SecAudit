@@ -7,6 +7,20 @@
  *   --hide-root   make root-detection calls report "not rooted"
  *   --unpin       allow TLS trust failures to pass so traffic can be observed
  * The driver sets globalThis.__SEC before injecting the scripts.
+ *
+ * This file deliberately does NOT use the retrying __install() helper that
+ * the other hooks do, for two opposite reasons:
+ *   - every framework class it hooks (android.os.Build, Build$VERSION,
+ *     java.lang.System, SystemProperties, java.io.File, X509TrustManager,
+ *     HttpsURLConnection) is loaded with the app process, so the retry can
+ *     only ever resolve on its first attempt;
+ *   - the only library class, RootBeer under --hide-root, is absent from the
+ *     vast majority of apps, and a 12-second retry per absent class would
+ *     emit a hook_unavailable/DYN-COVERAGE-GAP finding per app that is
+ *     simply clean, burying the real gaps.
+ * In the spoof case there is a third reason: __spoofBuild() must replace the
+ * Build.* fields *before* it reports its 'mode' event, so the spoof cannot
+ * be deferred behind an async retry.
  */
 var PHYS = globalThis.__SEC_PHYS || {
   MODEL: 'Redmi Note 8 Pro', MANUFACTURER: 'Xiaomi', BRAND: 'Xiaomi',
@@ -156,7 +170,9 @@ function __hideQemuPaths() {
                  '/dev/socket/baseband_genyd', '/init.qemu.rc',
                  '/system/bin/qemu-props'];
     F.exists.implementation = function () {
-      var p = __safe(function () { return this.getAbsolutePath(); }, '');
+      // __safe() invokes its callback with no receiver (AGENTS.md)
+      var self = this;
+      var p = __safe(function () { return self.getAbsolutePath(); }, '');
       if (paths.indexOf(p) !== -1) {
         __send('emulator', { event: 'hide_path', path: p });
         return false;

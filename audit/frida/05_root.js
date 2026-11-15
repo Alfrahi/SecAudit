@@ -1,4 +1,11 @@
-/* 05_root.js - root/emulator-detection inventory (detection, not evasion). */
+/* 05_root.js - root/emulator-detection inventory (detection, not evasion).
+ *
+ * Framework classes (ProcessBuilder, Runtime) go through the retrying
+ * __install() from _util.js.  The third-party detector check below runs as
+ * a single synchronous pass at bootstrap; detector libraries not yet loaded
+ * at bootstrap are not retried to avoid emitting spurious missing-class
+ * warnings for libraries absent from the vast majority of apps.
+ */
 __register(function () {
   var detectors = {
     RootBeer: 'com.scottyab.rootbeer.RootBeer',
@@ -48,19 +55,19 @@ __register(function () {
   }
 
   // ProcessBuilder / su usage is a strong "the app runs something as root" signal
-  try {
-    var PB = Java.use('java.lang.ProcessBuilder');
+  __install('java.lang.ProcessBuilder', 240, function (PB) {
     PB.start.implementation = function () {
+      // __safe() invokes its callback with no receiver (AGENTS.md)
+      var self = this;
       __send('root', {
         event: 'ProcessBuilder.start',
-        cmd: __clip(__safe(function () { return this.command().toString(); }, ''), 120)
+        cmd: __clip(__safe(function () { return self.command().toString(); }, ''), 120)
       });
       return this.start();
     };
-  } catch (e) {}
+  });
 
-  try {
-    var RT = Java.use('java.lang.Runtime');
+  __install('java.lang.Runtime', 240, function (RT) {
     RT.exec.overload('java.lang.String').implementation = function (cmd) {
       __send('root', { event: 'Runtime.exec', cmd: __clip(cmd, 120) });
       return this.exec(cmd);
@@ -70,5 +77,5 @@ __register(function () {
         cmd: __clip(__safe(function () { return String(argv.join(' ')); }, ''), 120) });
       return this.exec(argv);
     };
-  } catch (e) {}
+  });
 });
