@@ -92,7 +92,8 @@ tests/             unittest suite (also collected by pytest)
 ```
 
 `work/`, `reports/`, `.frida/`, `.mobsf/`, `apks/*` are git-ignored output; only
-the synthetic fixture APK is tracked. Agents must not commit regenerated reports.
+the synthetic fixture APKs (`sec-fixture-vuln.apk` and `sec-fixture-clean.apk`) are
+tracked. Agents must not commit regenerated reports.
 
 Note the work directory is named after the **package**, not the APK file:
 `static.analyse_apk()` may run twice (once to learn the package from the decoded
@@ -861,34 +862,45 @@ marker), so `report` keeps working and `static` re-decodes on demand.
 `dynamic/` is deliberately **not** reclaimable — it holds `findings.json` and
 `zap/` results that `report.load_findings()` reads.
 
-## Fixture app
+## Fixture apps
 
-`audit/fixtures/build_testapk.sh` builds a deliberately vulnerable APK
-(no gradle, no Studio; aapt2 + d8 + apksigner only) into `apks/`:
+`audit/fixtures/build_testapk.sh [vuln|clean|all]` builds synthetic APKs
+(no gradle, no Studio; aapt2 + d8 + apksigner only) into `apks/`. Tools and JDK are
+resolved dynamically from the environment (`ANDROID_HOME`, `JAVA_HOME`, `PATH`), with a
+shared debug keystore (`audit/fixtures/debug.keystore`) ensuring reproducible builds.
 
-* debuggable, allowBackup, cleartext traffic, user-CA trust anchors
-* exported activity/service/receiver/provider + deep link
-* ECB and static-IV crypto, MD5, key material from a string literal
-* plaintext SharedPreferences, external-storage writes, token in logcat
-* WebView JS bridge + file access + `onReceivedSslError.proceed()`
-* the whole device-privacy / overlay / deserialization surface
-* DexClassLoader, `Runtime.exec("su")`, trust-all TLS, unvalidated Intent extras
-* plus `assets/commons-collections-3.2.1.jar` so the SCA stage has a real target
+1. **Vulnerable fixture (`sec-fixture-vuln.apk`):**
+   * debuggable, allowBackup, cleartext traffic, user-CA trust anchors
+   * exported activity/service/receiver/provider + deep link
+   * ECB and static-IV crypto, MD5, key material from a string literal
+   * plaintext SharedPreferences, external-storage writes, token in logcat
+   * WebView JS bridge + file access + `onReceivedSslError.proceed()`
+   * device-privacy / overlay / deserialization surfaces
+   * DexClassLoader, `Runtime.exec("su")`, trust-all TLS, unvalidated Intent extras
+   * `assets/commons-collections-3.2.1.jar` for SCA evaluation
 
-`./sec-audit all` on it should yield several critical/high findings and a
-non-zero risk score. Exact counts vary with MobSF availability because
-cross-engine duplicates are merged before scoring — a good smoke test after
-any rule change. The APK is signed with a debug keystore built by the script,
-and it hardcodes SDK build-tools `36.0.0`, platform `android-35` and JDK
-`/usr/lib64/jvm/java-21-openjdk-21`, so it only rebuilds on machines with that
-SDK layout.
+   `./sec-audit all` against it produces critical and high severity findings with a critical score.
+
+2. **Clean baseline fixture (`sec-fixture-clean.apk`):**
+   * non-debuggable, backup disabled, strict cleartext blocking
+   * network security configuration with certificate pinning (<pin-set>)
+   * Android KeyStore with AES/GCM and randomized IV parameter specifications
+   * HTTPS-only endpoints, secure SQLite usage, and restricted WebViews
+   * unexported services and launcher-only registration
+
+   Verifies scanner precision and confirms absence of high/critical alerts on compliant code.
+
+Analyst volume and rule distribution summaries can be run across scanned targets with:
+```bash
+./scripts/precision_report.py                # or .venv/bin/python -m audit.lib.precision
+```
 
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q              # fast suite (~228 tests, ~0.5s, no device/network)
-.venv/bin/python -m pytest tests/test_audit.py::TestReportScoringAndDeduplication
-.venv/bin/python -m unittest tests.test_audit    # equivalent
+.venv/bin/python -m pytest -q                # fast suite (239 tests, ~0.7s, no device/network)
+SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
+.venv/bin/python -m unittest tests.test_audit
 ```
 
 The suite is `unittest.TestCase` (pytest collects it unchanged), touches no

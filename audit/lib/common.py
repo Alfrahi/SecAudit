@@ -440,7 +440,7 @@ def workdir_for(apk) -> Path:
     # 3. a dir whose inventory package slug matches the stem
     for d in sorted(wd.iterdir()):
         inv = read_json(d / "inventory.json")
-        if inv and inv.get("package") and d.name == slugify(inv["package"]):
+        if inv and inv.get("package") and (slugify(inv["package"]) == stem or d.name == stem):
             return d
 
     # 4. stem dir if it holds anything

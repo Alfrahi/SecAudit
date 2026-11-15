@@ -75,11 +75,13 @@ reports/*
 # Target APKs
 # ------------------------------------------------------------------------------
 # Ignore target client APKs, bundles, and signature metadata.
-# Retain the synthetic fixture APK for automated regression and smoke testing.
+# Retain synthetic fixture APKs for automated regression and smoke testing.
 apks/*
 !apks/.gitkeep
 !apks/sec-fixture-vuln.apk
 !apks/sec-fixture-vuln.apk.idsig
+!apks/sec-fixture-clean.apk
+!apks/sec-fixture-clean.apk.idsig
 
 # ------------------------------------------------------------------------------
 # Test Fixture Build Artifacts
