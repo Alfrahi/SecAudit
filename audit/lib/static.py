@@ -118,12 +118,25 @@ def parse_manifest(manifest: Path) -> dict:
         exported = exported_attr == "true"
         if exported_attr is None and filters:
             exported = True
+        intent_filters = []
+        for f in filters:
+            actions = [_attr(a, "name") for a in f.findall("action") if _attr(a, "name")]
+            categories = [_attr(cat, "name") for cat in f.findall("category") if _attr(cat, "name")]
+            data_els = f.findall("data")
+            schemes = [(_attr(d, "scheme"), _attr(d, "host")) for d in data_els]
+            intent_filters.append({
+                "actions": actions,
+                "categories": categories,
+                "schemes": schemes,
+                "has_data": bool(data_els),
+            })
         entry = {
             "tag": el.tag,
             "name": _attr(el, "name"),
             "exported": exported,
             "exported_attr": exported_attr,
             "has_filters": bool(filters),
+            "intent_filters": intent_filters,
             "permission": _attr(el, "permission"),
             "grantUriPermissions": _attr(el, "grantUriPermissions"),
             "launchMode": _attr(el, "launchMode"),
@@ -190,6 +203,49 @@ def _netcfg_findings(resroot: Path) -> list[dict]:
     return out
 
 
+_LAUNCHER_ACTIONS = frozenset({"android.intent.action.MAIN"})
+_LAUNCHER_CATEGORIES = frozenset({
+    "android.intent.category.LAUNCHER",
+    "android.intent.category.LEANBACK_LAUNCHER",
+    "android.intent.category.CAR_LAUNCHER",
+    "android.intent.category.DEFAULT",
+    "android.intent.category.INFO",
+    "android.intent.category.MONKEY",
+    "android.intent.category.MULTIWINDOW_LAUNCHER",
+    "android.intent.category.LOCAL_INTERCEPTOR",
+})
+_LAUNCHER_TARGET_CATEGORIES = frozenset({
+    "android.intent.category.LAUNCHER",
+    "android.intent.category.LEANBACK_LAUNCHER",
+    "android.intent.category.CAR_LAUNCHER",
+})
+
+
+def is_launcher_filter(filt: dict) -> bool:
+    """Identify intent filters serving strictly as application entry points."""
+    actions = set(filt.get("actions", []))
+    if actions != _LAUNCHER_ACTIONS:
+        return False
+    categories = set(filt.get("categories", []))
+    if not (categories & _LAUNCHER_TARGET_CATEGORIES):
+        return False
+    if not categories.issubset(_LAUNCHER_CATEGORIES):
+        return False
+    if filt.get("has_data"):
+        return False
+    schemes = filt.get("schemes", [])
+    if any(s for s, _ in schemes):
+        return False
+    return True
+
+
+def is_launcher_exempt(comp: dict) -> bool:
+    """Check if component is an activity or alias legitimately exported for app entry."""
+    if comp.get("tag") not in ("activity", "activity-alias"):
+        return False
+    return any(is_launcher_filter(f) for f in comp.get("intent_filters", []))
+
+
 def manifest_findings(mf: dict, netcfg: list[dict], java_src: Path | None) -> list[RM.Finding]:
     F: list[RM.Finding] = []
     flags = mf.get("flags", {})
@@ -223,7 +279,10 @@ def manifest_findings(mf: dict, netcfg: list[dict], java_src: Path | None) -> li
             ))
 
     exported = [c for c in mf.get("components", []) if c.get("exported")]
-    unguarded = [c for c in exported if not c.get("permission")]
+    unguarded = [
+        c for c in exported
+        if not c.get("permission") and not is_launcher_exempt(c)
+    ]
     for c in unguarded:
         F.append(_mk(
             "MANIFEST-EXPORTED-NO-PERM",
@@ -233,13 +292,28 @@ def manifest_findings(mf: dict, netcfg: list[dict], java_src: Path | None) -> li
             location="AndroidManifest.xml",
         ))
     if exported:
+        launcher_exempt = [
+            c.get("name") for c in exported
+            if is_launcher_exempt(c) and c.get("name")
+        ]
+
+        def _comp_status(c: dict) -> str:
+            if c.get("permission"):
+                return "(guarded)"
+            if is_launcher_exempt(c):
+                return "(launcher-exempt)"
+            return ""
+
         F.append(_mk(
             "MANIFEST-EXPORTED-COMPONENTS",
             "confirmed",
-            "; ".join(f'{c.get("tag")}:{c.get("name")}{"(guarded)" if c.get("permission") else ""}'
+            "; ".join(f'{c.get("tag")}:{c.get("name")}{_comp_status(c)}'
                       for c in exported),
             location="AndroidManifest.xml",
-            extra={"components": exported},
+            extra={
+                "components": exported,
+                "launcher_exempt": launcher_exempt,
+            },
         ))
 
     deepl = [d for d in mf.get("deeplinks", [])]

@@ -2117,6 +2117,311 @@ class TestExpandedStaticRules(unittest.TestCase):
         self.assertIn("[REDACTED]", net_f[0].snippet)
 
 
+class TestManifestExportedPartition(unittest.TestCase):
+    """Verify component intent-filter partitioning and launcher activity exemptions."""
+
+    def test_parse_manifest_captures_intent_filters(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "AndroidManifest.xml"
+            path.write_text(
+                '<?xml version="1.0" encoding="utf-8"?>\n'
+                '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.example">\n'
+                '    <application>\n'
+                '        <activity android:name=".MainActivity" android:exported="true">\n'
+                '            <intent-filter>\n'
+                '                <action android:name="android.intent.action.MAIN" />\n'
+                '                <category android:name="android.intent.category.LAUNCHER" />\n'
+                '            </intent-filter>\n'
+                '            <intent-filter>\n'
+                '                <action android:name="android.intent.action.VIEW" />\n'
+                '                <category android:name="android.intent.category.DEFAULT" />\n'
+                '                <category android:name="android.intent.category.BROWSABLE" />\n'
+                '                <data android:scheme="secureaudit" android:host="login" />\n'
+                '            </intent-filter>\n'
+                '        </activity>\n'
+                '    </application>\n'
+                '</manifest>\n',
+                encoding="utf-8",
+            )
+            data = S.parse_manifest(path)
+        comp = data["components"][0]
+        self.assertEqual(len(comp["intent_filters"]), 2)
+        filter_launcher = comp["intent_filters"][0]
+        self.assertEqual(filter_launcher["actions"], ["android.intent.action.MAIN"])
+        self.assertEqual(filter_launcher["categories"], ["android.intent.category.LAUNCHER"])
+        self.assertEqual(filter_launcher["schemes"], [])
+        self.assertFalse(filter_launcher["has_data"])
+        filter_deeplink = comp["intent_filters"][1]
+        self.assertEqual(filter_deeplink["actions"], ["android.intent.action.VIEW"])
+        self.assertIn("android.intent.category.BROWSABLE", filter_deeplink["categories"])
+        self.assertEqual(filter_deeplink["schemes"], [("secureaudit", "login")])
+        self.assertTrue(filter_deeplink["has_data"])
+
+    def test_launcher_only_activity_is_exempt(self):
+        data = {
+            "flags": {},
+            "components": [{
+                "tag": "activity",
+                "name": "com.example.MainActivity",
+                "exported": True,
+                "intent_filters": [{
+                    "actions": ["android.intent.action.MAIN"],
+                    "categories": ["android.intent.category.LAUNCHER"],
+                    "schemes": [],
+                    "has_data": False,
+                }],
+            }],
+            "deeplinks": [],
+            "custom_perms": [],
+        }
+        findings = S.manifest_findings(data, [], None)
+        self.assertFalse(any(f.rule_id == "MANIFEST-EXPORTED-NO-PERM" for f in findings))
+        comp_findings = [f for f in findings if f.rule_id == "MANIFEST-EXPORTED-COMPONENTS"]
+        self.assertEqual(len(comp_findings), 1)
+        self.assertIn("launcher-exempt", comp_findings[0].evidence)
+        self.assertIn("com.example.MainActivity", comp_findings[0].extra.get("launcher_exempt", []))
+
+    def test_launcher_with_deeplink_exempts_launcher_registration_and_reports_deeplink(self):
+        data = {
+            "flags": {},
+            "components": [{
+                "tag": "activity",
+                "name": "com.example.MainActivity",
+                "exported": True,
+                "intent_filters": [
+                    {
+                        "actions": ["android.intent.action.MAIN"],
+                        "categories": ["android.intent.category.LAUNCHER"],
+                        "schemes": [],
+                        "has_data": False,
+                    },
+                    {
+                        "actions": ["android.intent.action.VIEW"],
+                        "categories": ["android.intent.category.DEFAULT", "android.intent.category.BROWSABLE"],
+                        "schemes": [("secureaudit", "login")],
+                        "has_data": True,
+                    },
+                ],
+            }],
+            "deeplinks": [{
+                "component": "com.example.MainActivity",
+                "type": "activity",
+                "scheme": "secureaudit",
+                "host": "login",
+            }],
+            "custom_perms": [],
+        }
+        findings = S.manifest_findings(data, [], None)
+        self.assertFalse(any(f.rule_id == "MANIFEST-EXPORTED-NO-PERM" for f in findings))
+        deeplink_findings = [f for f in findings if f.rule_id == "MANIFEST-DEEPLINK"]
+        self.assertEqual(len(deeplink_findings), 1)
+        self.assertIn("secureaudit://login", deeplink_findings[0].evidence)
+        comp_findings = [f for f in findings if f.rule_id == "MANIFEST-EXPORTED-COMPONENTS"]
+        self.assertEqual(len(comp_findings), 1)
+        self.assertIn("com.example.MainActivity", comp_findings[0].extra.get("launcher_exempt", []))
+
+    def test_plain_exported_component_with_non_launcher_filter_fires_unguarded(self):
+        data = {
+            "flags": {},
+            "components": [{
+                "tag": "receiver",
+                "name": "com.example.BootReceiver",
+                "exported": True,
+                "intent_filters": [{
+                    "actions": ["android.intent.action.BOOT_COMPLETED"],
+                    "categories": [],
+                    "schemes": [],
+                    "has_data": False,
+                }],
+            }],
+            "deeplinks": [],
+            "custom_perms": [],
+        }
+        findings = S.manifest_findings(data, [], None)
+        no_perm = [f for f in findings if f.rule_id == "MANIFEST-EXPORTED-NO-PERM"]
+        self.assertEqual(len(no_perm), 1)
+        self.assertIn("com.example.BootReceiver", no_perm[0].evidence)
+
+    def test_activity_alias_launcher_is_exempt(self):
+        data = {
+            "flags": {},
+            "components": [{
+                "tag": "activity-alias",
+                "name": "com.example.AliasMainActivity",
+                "exported": True,
+                "intent_filters": [{
+                    "actions": ["android.intent.action.MAIN"],
+                    "categories": ["android.intent.category.LAUNCHER"],
+                    "schemes": [],
+                    "has_data": False,
+                }],
+            }],
+            "deeplinks": [],
+            "custom_perms": [],
+        }
+        findings = S.manifest_findings(data, [], None)
+        self.assertFalse(any(f.rule_id == "MANIFEST-EXPORTED-NO-PERM" for f in findings))
+        comp_findings = [f for f in findings if f.rule_id == "MANIFEST-EXPORTED-COMPONENTS"]
+        self.assertEqual(len(comp_findings), 1)
+        self.assertIn("com.example.AliasMainActivity", comp_findings[0].extra.get("launcher_exempt", []))
+
+    def test_main_action_without_launcher_category_is_not_exempt(self):
+        data = {
+            "flags": {},
+            "components": [{
+                "tag": "activity",
+                "name": "com.example.InternalActivity",
+                "exported": True,
+                "intent_filters": [{
+                    "actions": ["android.intent.action.MAIN"],
+                    "categories": ["android.intent.category.DEFAULT"],
+                    "schemes": [],
+                    "has_data": False,
+                }],
+            }],
+            "deeplinks": [],
+            "custom_perms": [],
+        }
+        findings = S.manifest_findings(data, [], None)
+        no_perm = [f for f in findings if f.rule_id == "MANIFEST-EXPORTED-NO-PERM"]
+        self.assertEqual(len(no_perm), 1)
+        self.assertIn("com.example.InternalActivity", no_perm[0].evidence)
+        comp_findings = [f for f in findings if f.rule_id == "MANIFEST-EXPORTED-COMPONENTS"]
+        self.assertEqual(len(comp_findings), 1)
+        self.assertNotIn("com.example.InternalActivity", comp_findings[0].extra.get("launcher_exempt", []))
+
+    def test_exported_component_without_intent_filters_is_not_exempt(self):
+        data = {
+            "flags": {},
+            "components": [{
+                "tag": "activity",
+                "name": "com.example.SecretActivity",
+                "exported": True,
+                "intent_filters": [],
+            }],
+            "deeplinks": [],
+            "custom_perms": [],
+        }
+        findings = S.manifest_findings(data, [], None)
+        no_perm = [f for f in findings if f.rule_id == "MANIFEST-EXPORTED-NO-PERM"]
+        self.assertEqual(len(no_perm), 1)
+        self.assertIn("com.example.SecretActivity", no_perm[0].evidence)
+
+    def test_launcher_with_permitted_companion_categories_is_exempt(self):
+        data = {
+            "flags": {},
+            "components": [{
+                "tag": "activity",
+                "name": "com.example.MainActivity",
+                "exported": True,
+                "intent_filters": [{
+                    "actions": ["android.intent.action.MAIN"],
+                    "categories": [
+                        "android.intent.category.LAUNCHER",
+                        "android.intent.category.DEFAULT",
+                        "android.intent.category.LOCAL_INTERCEPTOR",
+                        "android.intent.category.MULTIWINDOW_LAUNCHER",
+                        "android.intent.category.MONKEY",
+                        "android.intent.category.INFO",
+                    ],
+                    "schemes": [],
+                    "has_data": False,
+                }],
+            }],
+            "deeplinks": [],
+            "custom_perms": [],
+        }
+        findings = S.manifest_findings(data, [], None)
+        self.assertFalse(any(f.rule_id == "MANIFEST-EXPORTED-NO-PERM" for f in findings))
+        comp_findings = [f for f in findings if f.rule_id == "MANIFEST-EXPORTED-COMPONENTS"]
+        self.assertEqual(len(comp_findings), 1)
+        self.assertIn("com.example.MainActivity", comp_findings[0].extra.get("launcher_exempt", []))
+
+    def test_specialized_platform_launchers_are_exempt(self):
+        for launcher_category in (
+            "android.intent.category.LEANBACK_LAUNCHER",
+            "android.intent.category.CAR_LAUNCHER",
+        ):
+            with self.subTest(category=launcher_category):
+                data = {
+                    "flags": {},
+                    "components": [{
+                        "tag": "activity",
+                        "name": f"com.example.{launcher_category.split('.')[-1]}Activity",
+                        "exported": True,
+                        "intent_filters": [{
+                            "actions": ["android.intent.action.MAIN"],
+                            "categories": [launcher_category],
+                            "schemes": [],
+                            "has_data": False,
+                        }],
+                    }],
+                    "deeplinks": [],
+                    "custom_perms": [],
+                }
+                findings = S.manifest_findings(data, [], None)
+                self.assertFalse(any(f.rule_id == "MANIFEST-EXPORTED-NO-PERM" for f in findings))
+
+    def test_launcher_filter_with_data_is_not_exempt(self):
+        # Intent filter declaring data specification or scheme cannot be a pure launcher filter
+        data = {
+            "flags": {},
+            "components": [{
+                "tag": "activity",
+                "name": "com.example.DataMainActivity",
+                "exported": True,
+                "intent_filters": [{
+                    "actions": ["android.intent.action.MAIN"],
+                    "categories": ["android.intent.category.LAUNCHER"],
+                    "schemes": [("custom", "host")],
+                    "has_data": True,
+                }],
+            }],
+            "deeplinks": [],
+            "custom_perms": [],
+        }
+        findings = S.manifest_findings(data, [], None)
+        no_perm = [f for f in findings if f.rule_id == "MANIFEST-EXPORTED-NO-PERM"]
+        self.assertEqual(len(no_perm), 1)
+        self.assertIn("com.example.DataMainActivity", no_perm[0].evidence)
+
+    def test_service_or_receiver_with_launcher_filter_is_not_exempt(self):
+        # Only activities and activity-aliases can be legitimate application entry points
+        data = {
+            "flags": {},
+            "components": [
+                {
+                    "tag": "service",
+                    "name": "com.example.LauncherService",
+                    "exported": True,
+                    "intent_filters": [{
+                        "actions": ["android.intent.action.MAIN"],
+                        "categories": ["android.intent.category.LAUNCHER"],
+                        "schemes": [],
+                        "has_data": False,
+                    }],
+                },
+                {
+                    "tag": "receiver",
+                    "name": "com.example.LauncherReceiver",
+                    "exported": True,
+                    "intent_filters": [{
+                        "actions": ["android.intent.action.MAIN"],
+                        "categories": ["android.intent.category.LAUNCHER"],
+                        "schemes": [],
+                        "has_data": False,
+                    }],
+                },
+            ],
+            "deeplinks": [],
+            "custom_perms": [],
+        }
+        findings = S.manifest_findings(data, [], None)
+        no_perm_names = [f.evidence for f in findings if f.rule_id == "MANIFEST-EXPORTED-NO-PERM"]
+        self.assertTrue(any("com.example.LauncherService" in ev for ev in no_perm_names))
+        self.assertTrue(any("com.example.LauncherReceiver" in ev for ev in no_perm_names))
+
+
 class TestNewRulesPackage3(unittest.TestCase):
     """Package 3 rules: native token shapes, TLS versions, FileProvider paths."""
 
@@ -3868,6 +4173,43 @@ class TestFixtureSmoke(unittest.TestCase):
         for exp in expected_rules:
             self.assertIn(exp, by_id, f"expected fixture rule {exp} not found")
 
+        # Launcher activity is exempt from unguarded export alerts, while non-launcher components are flagged
+        no_perm_evidences = [
+            f.get("evidence", "") for f in findings
+            if f.get("rule_id") == "MANIFEST-EXPORTED-NO-PERM"
+        ]
+        self.assertFalse(
+            any(".MainActivity" in ev for ev in no_perm_evidences),
+            "launcher MainActivity must be exempt from MANIFEST-EXPORTED-NO-PERM",
+        )
+        self.assertTrue(
+            any(".SecretActivity" in ev for ev in no_perm_evidences),
+            "unguarded SecretActivity must trigger MANIFEST-EXPORTED-NO-PERM",
+        )
+        self.assertTrue(
+            any(".SyncService" in ev for ev in no_perm_evidences),
+            "unguarded SyncService must trigger MANIFEST-EXPORTED-NO-PERM",
+        )
+        self.assertTrue(
+            any(".BootReceiver" in ev for ev in no_perm_evidences),
+            "unguarded BootReceiver must trigger MANIFEST-EXPORTED-NO-PERM",
+        )
+        self.assertTrue(
+            any(".LeakyProvider" in ev for ev in no_perm_evidences),
+            "unguarded LeakyProvider must trigger MANIFEST-EXPORTED-NO-PERM",
+        )
+        # Deep link on MainActivity is still reported
+        self.assertIn("MANIFEST-DEEPLINK", by_id, "MANIFEST-DEEPLINK must be reported for MainActivity")
+        self.assertIn("secureaudit://login", by_id["MANIFEST-DEEPLINK"].get("evidence", ""))
+
+        # Medium-severity count is pinned: launcher NO-PERM is exempt, while deep link remains
+        medium_findings = [f for f in findings if f.get("severity") == "medium"]
+        self.assertEqual(
+            len(medium_findings),
+            11,
+            f"expected exactly 11 medium findings on fixture, got {len(medium_findings)}: {medium_findings}",
+        )
+
         # Risk score calculation
         score, rating = R._score(findings)
         self.assertGreater(score, 0, "score must be non-zero")
@@ -3929,7 +4271,11 @@ class TestCleanFixtureSmoke(unittest.TestCase):
 
         by_id = {f.get("rule_id"): f for f in findings if f.get("rule_id")}
         self.assertNotIn("MANIFEST-TASKAFFINITY", by_id, "clean fixture with explicit taskAffinity must not trip task affinity alert")
-        self.assertIn("MANIFEST-EXPORTED-NO-PERM", by_id, "launcher activity exported alert expected prior to launcher filter partitioning")
+        self.assertNotIn("MANIFEST-EXPORTED-NO-PERM", by_id, "clean fixture launcher activity must be exempt from exported alert")
+        comp_finding = by_id.get("MANIFEST-EXPORTED-COMPONENTS")
+        self.assertIsNotNone(comp_finding, "clean fixture must include component inventory")
+        self.assertIn(".MainActivity", comp_finding.get("launcher_exempt", []))
+        self.assertIn("launcher-exempt", comp_finding.get("evidence", ""))
 
         # Non-failing score and rating
         score, rating = R._score(findings)
