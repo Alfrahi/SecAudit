@@ -181,6 +181,9 @@ KNOWN_CONFIG_SCHEMA = {
     },
     "scan": {
         "skip_thirdparty_paths": (list,),
+        "thirdparty_weight": (int, float),
+        "include_sdk_scan": (bool,),
+        "sdk_findings_cap": (int,),
     },
     "report": {
         "stale_after_days": (int,),
@@ -234,6 +237,36 @@ def validate_config(cfg: dict) -> list[str]:
                         f"'{section}.{key}' expected {expected_types[0].__name__}, got {type(val).__name__}"
                     )
 
+    scan = cfg.get("scan")
+    if isinstance(scan, dict):
+        skip_paths = scan.get("skip_thirdparty_paths")
+        if isinstance(skip_paths, list):
+            for entry in skip_paths:
+                if isinstance(entry, str) and not entry.endswith("/"):
+                    warnings.append(
+                        f"scan.skip_thirdparty_paths entry '{entry}' must end in '/' (segment boundary)"
+                    )
+        tp_weight = scan.get("thirdparty_weight")
+        if tp_weight is not None:
+            if isinstance(tp_weight, bool) or not isinstance(tp_weight, (int, float)):
+                warnings.append(
+                    f"scan.thirdparty_weight expected float/int, got {type(tp_weight).__name__}"
+                )
+            elif not (0.0 <= float(tp_weight) <= 1.0):
+                warnings.append(
+                    f"scan.thirdparty_weight must be between 0.0 and 1.0, got {tp_weight}"
+                )
+        cap = scan.get("sdk_findings_cap")
+        if cap is not None:
+            if isinstance(cap, bool) or not isinstance(cap, int):
+                warnings.append(
+                    f"scan.sdk_findings_cap expected int, got {type(cap).__name__}"
+                )
+            elif cap < 1:
+                warnings.append(
+                    f"scan.sdk_findings_cap must be at least 1, got {cap}"
+                )
+
     zap = cfg.get("zap")
     if isinstance(zap, dict) and "mode" in zap:
         mode = zap["mode"]
@@ -282,7 +315,12 @@ def load_config(path: Path | str | None = None) -> dict:
                   "data_dir": ".mobsf", "startup_timeout_sec": 180},
         "zap": {"port": 8090, "mode": "safe"},
         "frida": {"checksums": {}},
-        "scan": {"skip_thirdparty_paths": []},
+        "scan": {
+            "skip_thirdparty_paths": [],
+            "thirdparty_weight": 0.5,
+            "include_sdk_scan": False,
+            "sdk_findings_cap": 20,
+        },
         "report": {
             "stale_after_days": 30,
             "confidence_weights": {"confirmed": 1.0, "likely": 0.75, "potential": 0.35},

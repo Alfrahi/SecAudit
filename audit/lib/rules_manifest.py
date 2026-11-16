@@ -58,6 +58,8 @@ class Finding:
     source: str = "static"
     reachability: str = ""
     reachability_annotation: str = ""
+    origin: str = "app"
+    sdk_package: str = ""
     extra: dict = field(default_factory=dict)
 
     def as_dict(self):
@@ -76,12 +78,15 @@ class Finding:
             "remediation": self.remediation,
             "verify": self.verify,
             "source": self.source,
+            "origin": self.origin,
             "extra": self.extra,
         }
         if self.reachability:
             d["reachability"] = self.reachability
         if self.reachability_annotation:
             d["reachability_annotation"] = self.reachability_annotation
+        if self.sdk_package:
+            d["sdk_package"] = self.sdk_package
         return d
 
 
