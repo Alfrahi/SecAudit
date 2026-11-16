@@ -48,13 +48,13 @@ RULES = [
     dict(
         id="CRYPTO-NOIV",
         title="Symmetric cipher used without an IV",
-        severity="low",
+        severity="info",
         masvs="MASVS-CRYPTO-1",
         cwe="CWE-329",
         glob="*.java",
         confidence="potential",
         regex=r'Cipher\s*\.\s*getInstance\s*\(\s*"[A-Z]+/(?:CBC|CTR|GCM|CFB|OFB)',
-        note="Verify IvParameterSpec is supplied for every encryption call.",
+        note="CBC/CTR/GCM/CFB/OFB transformation in use; confirm every Cipher.init supplies an IvParameterSpec/GCMParameterSpec.",
     ),
     dict(
         id="CRYPTO-LEGACY",
@@ -65,7 +65,7 @@ RULES = [
         glob="*.java",
         confidence="likely",
         regex=r'MessageDigest\s*\.\s*getInstance\s*\(\s*"(?:MD5|SHA-?1)"\s*\)|getInstance\s*\(\s*"(?:DES|DESede|RC2|RC4|Blowfish)/',
-        note="MD5/SHA-1 and DES-family are unsuitable for passwords or integrity.",
+        note="MD5/SHA-1 and DES-family are unsuitable for passwords or integrity; non-security contexts (cache keys, filenames, download hashes) are downgraded to info.",
     ),
     dict(
         id="CRYPTO-STATICIV",
@@ -167,8 +167,8 @@ RULES = [
         cwe="CWE-312",
         glob="*.java",
         confidence="likely",
-        regex=r'\.putString\(\s*"(?:[^"]*(?:token|password|pwd|secret|pin|otp|cvv|card|account)[^"]*)"',
-        note="Plaintext credentials/PII in app-private storage; readable when backup or root is available.",
+        regex=r'\.putString\(\s*"((?!(?:[^"]*[._])?(?:is_|has_|last_|next_|ts_|timestamp_|count_|total_|num_|first_|prev_)[^"]*?(?:token|password|pwd|secret|pin|otp|cvv|card|account))[^"]*(?:token|password|pwd|secret|pin|otp|cvv|card|account)[^"]*)"',
+        note="Plaintext credentials/PII in app-private storage; readable when backup or root is available (putBoolean/putLong and metric keys are out of scope by construction).",
     ),
     dict(
         id="STORE-EXTERNAL",
@@ -850,7 +850,7 @@ SMALI_RULES = [
         # over-report exactly when jadx failed.  Cipher-context weak-cipher
         # literals are CRYPTO-WEAK-CIPHER's job (below).
         regex=r'const-string[^"]*"(?:MD5|SHA-?1)"',
-        note="MD5/SHA-1 are unsuitable for passwords or integrity.",
+        note="MD5/SHA-1 and DES-family are unsuitable for passwords or integrity; non-security contexts (cache keys, filenames, download hashes) are downgraded to info.",
     ),
     dict(
         id="CRYPTO-WEAK-CIPHER",

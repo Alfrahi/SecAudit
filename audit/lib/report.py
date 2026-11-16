@@ -447,12 +447,14 @@ def _active_weights(include_potential: bool = False) -> dict[str, float]:
 def _is_lead(f: dict) -> bool:
     """True if a finding is an unverified potential defect lead for analyst triage.
 
-    Excludes positive defensive controls and informational-only inventory rows.
+    Excludes positive defensive controls. All potential findings (including
+    informational confirmation leads such as absence of pinning or flag secure,
+    and demoted transformation checks) are segregated into Appendix B.
     """
     if _is_positive(f):
         return False
     sev = str(f.get("severity", "info")).lower()
-    if sev not in SEV_WEIGHT or sev == "info":
+    if sev not in SEV_WEIGHT:
         return False
     conf = str(f.get("confidence", "potential")).lower()
     return CONF_RANK.get(conf, 1) == 1
