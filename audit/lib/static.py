@@ -890,10 +890,6 @@ def scan_code(src: Path, target_sdk: int | None = None) -> list[RM.Finding]:
     return findings
 
 
-def _count_flag_sites(src: Path) -> int:
-    return sum(1 for _ in src.rglob("*")) if src.exists() else 0
-
-
 def scan_smali(root: Path) -> list[RM.Finding]:
     """Scan apktool smali output.
 

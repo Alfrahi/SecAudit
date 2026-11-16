@@ -935,15 +935,16 @@ Analyst volume and rule distribution summaries can be run across scanned targets
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (239 tests, ~0.7s, no device/network)
+.venv/bin/python -m pytest -q                # fast suite (271 tests, ~0.7s, no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
+.venv/bin/python -m unittest discover -s tests -t .
 ```
 
 The suite is `unittest.TestCase` (pytest collects it unchanged), touches no
 device, no tool and no network, and there is no pytest config file.
-`python -m unittest discover -s tests -t .` fails ("Start directory is not
-importable") — there is no `tests/__init__.py`.
+Both direct module loading (`tests.test_audit`) and discovery (`discover -s tests -t .`)
+are supported.
 
 Notable invariants it guards: every rule has remediation/verify metadata and an
 impact-or-note; `MANIFEST-PINNING` exists; cross-engine aliases merge without

@@ -146,6 +146,39 @@ class TestScaCommandBuilder(unittest.TestCase):
         self.assertEqual(cmd.count("-s"), 1)
         self.assertEqual(cmd[cmd.index("-s") + 1], "solo.jar")
 
+    def test_sca_report_parsing_structure(self):
+        from lib import sca as SCA
+
+        with tempfile.TemporaryDirectory() as td:
+            rep = Path(td) / "dependency-check-report.json"
+            rep.write_text(json.dumps({
+                "dependencies": [
+                    {
+                        "fileName": "vuln-lib-1.0.jar",
+                        "filePath": "/path/vuln-lib-1.0.jar",
+                        "version": "1.0",
+                        "vulnerabilities": [
+                            {
+                                "name": "CVE-2023-1234",
+                                "description": "Sample vulnerability",
+                                "cvssv3": {"baseScore": 8.5},
+                                "cwes": ["CWE-79"],
+                                "references": [{"name": "https://example.com/ref"}],
+                            }
+                        ],
+                    }
+                ]
+            }), encoding="utf-8")
+            findings = SCA._parse(rep, Path("app.apk"))
+            self.assertEqual(len(findings), 1)
+            f = findings[0]
+            self.assertEqual(f["rule_id"], "SCA-CVE")
+            self.assertEqual(f["severity"], "high")
+            self.assertEqual(f["dependency"], "vuln-lib-1.0.jar")
+            self.assertEqual(f["version"], "1.0")
+            self.assertEqual(f["cve"], "CVE-2023-1234")
+            self.assertEqual(f["cvss"], 8.5)
+
 
 class TestStaticPinningAndSecureFlag(unittest.TestCase):
     def setUp(self):
@@ -3129,7 +3162,8 @@ class TestCleanAndZapTargets(unittest.TestCase):
         pkg = self.root / "work" / "com.example"
         (pkg / "jadx").mkdir(parents=True)
         (pkg / "jadx" / "A.java").write_text("z" * 64)
-        with mock.patch.dict(os.environ, {"SECAUDIT_WORK_DIR": str(self.root / "work")}):
+        with mock.patch.dict(os.environ, {"SECAUDIT_WORK_DIR": str(self.root / "work")}), \
+             mock.patch.object(sys.__stdin__, "isatty", return_value=False):
             self.assertEqual(CL.run([], yes=False), 1)
             self.assertTrue((pkg / "jadx").exists())
             self.assertEqual(CL.run([], yes=True), 0)

@@ -555,7 +555,3 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
             Z.export(outdir / "zap")
             Z.clear_proxy_on_device(serial)
     return 0
-
-
-def counts(*_a, **_k):
-    raise NotImplementedError

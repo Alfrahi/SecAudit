@@ -146,7 +146,6 @@ def _parse(report: Path, apk: Path) -> list[dict]:
                 "cve": v.get("name"),
                 "cwes": v.get("cwes") or [],
                 "references": [r.get("name") for r in (v.get("references") or [])][:5],
-                "dependency": d.get("fileName"),
                 "version": d.get("version"),
             })
     return findings
