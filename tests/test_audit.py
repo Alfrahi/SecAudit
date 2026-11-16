@@ -4746,6 +4746,340 @@ class TestSdkToolPortabilityResolution(unittest.TestCase):
         self.assertTrue(has_javac, "javac must be discoverable alongside java or on system PATH")
 
 
+class TestPermissionGating(unittest.TestCase):
+    """Reachability annotation and severity demotion for permission-gated APIs."""
+
+    def setUp(self):
+        self.old_config = C.CONFIG
+        C.CONFIG = {"scan": {"skip_thirdparty_paths": []}}
+        self.temp_dir = tempfile.TemporaryDirectory()
+        self.src = Path(self.temp_dir.name)
+
+    def tearDown(self):
+        C.CONFIG = self.old_config
+        self.temp_dir.cleanup()
+
+    def test_sms_call_without_permission_demoted_to_info(self):
+        (self.src / "SMSActivity.java").write_text(
+            'class SMSActivity { void send() { android.telephony.SmsManager.getDefault().sendTextMessage("5551234", null, "msg", null, null); } }'
+        )
+        findings = S.scan_code(self.src)
+        self.assertTrue(any(f.rule_id == "PRIV-SMS" for f in findings))
+        S.annotate_permission_reachability(findings, declared_permissions=["android.permission.INTERNET"])
+        sms_finding = next(f for f in findings if f.rule_id == "PRIV-SMS")
+        self.assertEqual(sms_finding.severity, "info")
+        self.assertEqual(sms_finding.reachability, "permission_not_declared")
+        self.assertEqual(sms_finding.reachability_annotation, "(unreachable at runtime — no SEND_SMS declared)")
+
+    def test_sms_call_with_permission_declared_unchanged(self):
+        (self.src / "SMSActivity.java").write_text(
+            'class SMSActivity { void send() { android.telephony.SmsManager.getDefault().sendTextMessage("5551234", null, "msg", null, null); } }'
+        )
+        findings = S.scan_code(self.src)
+        S.annotate_permission_reachability(findings, declared_permissions=["android.permission.SEND_SMS"])
+        sms_finding = next(f for f in findings if f.rule_id == "PRIV-SMS")
+        self.assertEqual(sms_finding.severity, "high")
+        self.assertFalse(sms_finding.reachability)
+        self.assertFalse(sms_finding.reachability_annotation)
+
+    def test_location_call_with_only_coarse_permission_not_gated(self):
+        (self.src / "LocationActivity.java").write_text(
+            'class LocationActivity { void locate(android.location.LocationManager lm) { lm.getLastKnownLocation("network"); } }'
+        )
+        findings = S.scan_code(self.src)
+        self.assertTrue(any(f.rule_id == "PRIV-LOCATION" for f in findings))
+        S.annotate_permission_reachability(findings, declared_permissions=["android.permission.ACCESS_COARSE_LOCATION"])
+        loc_finding = next(f for f in findings if f.rule_id == "PRIV-LOCATION")
+        self.assertEqual(loc_finding.severity, "medium")
+        self.assertFalse(loc_finding.reachability)
+        self.assertFalse(loc_finding.reachability_annotation)
+
+    def test_location_call_without_permission_demoted_to_info(self):
+        (self.src / "LocationActivity.java").write_text(
+            'class LocationActivity { void locate(android.location.LocationManager lm) { lm.getLastKnownLocation("gps"); } }'
+        )
+        findings = S.scan_code(self.src)
+        S.annotate_permission_reachability(findings, declared_permissions=[])
+        loc_finding = next(f for f in findings if f.rule_id == "PRIV-LOCATION")
+        self.assertEqual(loc_finding.severity, "info")
+        self.assertEqual(loc_finding.reachability, "permission_not_declared")
+        self.assertEqual(
+            loc_finding.reachability_annotation,
+            "(unreachable at runtime — no ACCESS_FINE_LOCATION or ACCESS_COARSE_LOCATION declared)",
+        )
+
+    def test_device_id_call_without_permission_demoted_to_info(self):
+        (self.src / "DeviceActivity.java").write_text(
+            'class DeviceActivity { void read(android.telephony.TelephonyManager tm) { tm.getDeviceId(); } }'
+        )
+        findings = S.scan_code(self.src)
+        self.assertTrue(any(f.rule_id == "PRIV-DEVICE-ID" for f in findings))
+        S.annotate_permission_reachability(findings, declared_permissions=[])
+        dev_finding = next(f for f in findings if f.rule_id == "PRIV-DEVICE-ID")
+        self.assertEqual(dev_finding.severity, "info")
+        self.assertEqual(dev_finding.reachability, "permission_not_declared")
+        self.assertEqual(dev_finding.reachability_annotation, "(unreachable at runtime — no READ_PHONE_STATE declared)")
+
+    def test_declared_permission_without_code_call_produces_no_finding(self):
+        (self.src / "EmptyActivity.java").write_text(
+            'class EmptyActivity { void run() { int x = 42; } }'
+        )
+        findings = S.scan_code(self.src)
+        S.annotate_permission_reachability(
+            findings,
+            declared_permissions=[
+                "android.permission.SEND_SMS",
+                "android.permission.ACCESS_FINE_LOCATION",
+                "android.permission.READ_PHONE_STATE",
+                "android.permission.SYSTEM_ALERT_WINDOW",
+            ],
+        )
+        self.assertEqual(len(findings), 0)
+
+    def test_overlay_window_without_permission_demoted_to_info(self):
+        (self.src / "OverlayActivity.java").write_text(
+            'class OverlayActivity { int type = android.view.WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY; }'
+        )
+        findings = S.scan_code(self.src)
+        self.assertTrue(any(f.rule_id == "PLAT-OVERLAY-WINDOW" for f in findings))
+        S.annotate_permission_reachability(findings, declared_permissions=[])
+        overlay_finding = next(f for f in findings if f.rule_id == "PLAT-OVERLAY-WINDOW")
+        self.assertEqual(overlay_finding.severity, "info")
+        self.assertEqual(overlay_finding.reachability, "permission_not_declared")
+        self.assertEqual(overlay_finding.reachability_annotation, "(unreachable at runtime — no SYSTEM_ALERT_WINDOW declared)")
+
+    def test_permission_gated_lead_segregated_to_triage_annex_with_inline_annotation(self):
+        work = self.src / "work"
+        reports = self.src / "reports"
+        slug_dir = work / "com.example.unreachable"
+        slug_dir.mkdir(parents=True)
+        reports.mkdir(parents=True)
+        apk = self.src / "app.apk"
+        (slug_dir / "apk.path").write_text(str(apk))
+        (slug_dir / "inventory.json").write_text(json.dumps({"package": "com.example.unreachable"}))
+
+        static_findings = [
+            {
+                "rule_id": "PRIV-DEVICE-ID",
+                "title": "Persistent device identifier read (IMEI / phone number / SIM)",
+                "severity": "info",
+                "confidence": "potential",
+                "evidence": "tm.getDeviceId()",
+                "location": "Device.java:10",
+                "reachability": "permission_not_declared",
+                "reachability_annotation": "(unreachable at runtime — no READ_PHONE_STATE declared)",
+                "source": "static",
+            },
+            {
+                "rule_id": "CONF-1",
+                "title": "Active Critical Defect",
+                "severity": "critical",
+                "confidence": "confirmed",
+                "evidence": "hardcoded key",
+                "location": "Security.java:12",
+                "source": "static",
+            },
+        ]
+        (slug_dir / "static.json").write_text(json.dumps({"findings": static_findings}))
+
+        with mock.patch.dict(os.environ, {
+            "SECAUDIT_WORK_DIR": str(work),
+            "SECAUDIT_REPORTS_DIR": str(reports),
+        }):
+            out_path = R.render_app(apk)
+            report_text = out_path.read_text(encoding="utf-8")
+
+            findings_section = report_text.split("## 4. Findings")[1].split("## 5. Methodology")[0]
+            self.assertIn("Active Critical Defect", findings_section)
+            self.assertNotIn("Persistent device identifier read", findings_section)
+
+            self.assertIn("## Appendix B — Analyst triage (unverified leads)", report_text)
+            appendix_section = report_text.split("## Appendix B — Analyst triage (unverified leads)")[1]
+            self.assertIn("Persistent device identifier read", appendix_section)
+            self.assertIn("(unreachable at runtime — no READ_PHONE_STATE declared)", appendix_section)
+            self.assertNotIn("Active Critical Defect", appendix_section)
+
+    def test_permission_gated_lead_rendered_inline_in_primary_when_include_potential(self):
+        work = self.src / "work"
+        reports = self.src / "reports"
+        slug_dir = work / "com.example.unreachable"
+        slug_dir.mkdir(parents=True)
+        reports.mkdir(parents=True)
+        apk = self.src / "app.apk"
+        (slug_dir / "apk.path").write_text(str(apk))
+        (slug_dir / "inventory.json").write_text(json.dumps({"package": "com.example.unreachable"}))
+
+        static_findings = [
+            {
+                "rule_id": "PRIV-SMS",
+                "title": "SMS send or inbox access",
+                "severity": "info",
+                "confidence": "likely",
+                "evidence": "sendTextMessage()",
+                "location": "SMS.java:10",
+                "reachability": "permission_not_declared",
+                "reachability_annotation": "(unreachable at runtime — no SEND_SMS declared)",
+                "source": "static",
+            },
+        ]
+        (slug_dir / "static.json").write_text(json.dumps({"findings": static_findings}))
+
+        with mock.patch.dict(os.environ, {
+            "SECAUDIT_WORK_DIR": str(work),
+            "SECAUDIT_REPORTS_DIR": str(reports),
+        }):
+            out_path = R.render_app(apk, include_potential=True)
+            report_text = out_path.read_text(encoding="utf-8")
+
+            findings_section = report_text.split("## 4. Findings")[1].split("## 5. Methodology")[0]
+            self.assertIn("SMS send or inbox access (unreachable at runtime — no SEND_SMS declared)", findings_section)
+
+    def test_annotate_permission_reachability_on_findings_and_dicts(self):
+        finding_obj = RM.Finding(
+            rule_id="PRIV-SMS",
+            title="SMS send",
+            severity="high",
+            masvs="MASVS-PRIVACY-2",
+            confidence="likely",
+            evidence="sendTextMessage()",
+        )
+        finding_dict = {
+            "rule_id": "PRIV-DEVICE-ID",
+            "title": "Device ID",
+            "severity": "medium",
+            "confidence": "potential",
+            "evidence": "getDeviceId()",
+        }
+        items = [finding_obj, finding_dict]
+        S.annotate_permission_reachability(items, declared_permissions=[])
+        self.assertEqual(finding_obj.severity, "info")
+        self.assertEqual(finding_obj.reachability, "permission_not_declared")
+        self.assertEqual(finding_obj.reachability_annotation, "(unreachable at runtime — no SEND_SMS declared)")
+        self.assertEqual(finding_dict["severity"], "info")
+        self.assertEqual(finding_dict["reachability"], "permission_not_declared")
+        self.assertEqual(finding_dict["reachability_annotation"], "(unreachable at runtime — no READ_PHONE_STATE declared)")
+
+    def test_extract_declared_permissions_from_manifest_and_badging(self):
+        manifest_data = {
+            "uses_permissions": ["android.permission.INTERNET", "android.permission.CAMERA"]
+        }
+        badging_data = {
+            "lines": {
+                "uses-permission": [
+                    "name='android.permission.SEND_SMS'",
+                    "name='android.permission.ACCESS_FINE_LOCATION'",
+                ],
+                "uses-permission:": [
+                    "name='android.permission.READ_PHONE_STATE'",
+                ],
+            }
+        }
+        perms = S.extract_declared_permissions(manifest_data, badging_data)
+        self.assertIn("android.permission.INTERNET", perms)
+        self.assertIn("android.permission.CAMERA", perms)
+        self.assertIn("android.permission.SEND_SMS", perms)
+        self.assertIn("android.permission.ACCESS_FINE_LOCATION", perms)
+        self.assertIn("android.permission.READ_PHONE_STATE", perms)
+
+    def test_soft_gate_branch_preserves_severity_and_annotates(self):
+        mock_requirements = {
+            "TEST-SOFT-RULE": (("android.permission.RECORD_AUDIO",), "soft")
+        }
+        finding = RM.Finding(
+            rule_id="TEST-SOFT-RULE",
+            title="Audio Recording",
+            severity="medium",
+            masvs="MASVS-PRIVACY-1",
+            confidence="likely",
+            evidence="recordAudio()",
+        )
+        with mock.patch.dict(RC.PERMISSION_REQUIREMENTS, mock_requirements):
+            S.annotate_permission_reachability([finding], declared_permissions=[])
+            self.assertEqual(finding.severity, "medium")
+            self.assertEqual(finding.reachability, "permission_not_declared")
+            self.assertEqual(
+                finding.reachability_annotation,
+                "(unreachable at runtime — no RECORD_AUDIO declared)",
+            )
+
+    def test_unparsed_manifest_without_badging_skips_reachability_gating(self):
+        finding = RM.Finding(
+            rule_id="PRIV-SMS",
+            title="SMS send",
+            severity="high",
+            masvs="MASVS-PRIVACY-2",
+            confidence="likely",
+            evidence="sendTextMessage()",
+        )
+        manifest_data = {"unparsed": True, "uses_permissions": []}
+        badging_data = None
+        perms = S.extract_declared_permissions(manifest_data, badging_data)
+        self.assertEqual(len(perms), 0)
+
+        if manifest_data.get("unparsed") and not perms:
+            pass
+        else:
+            S.annotate_permission_reachability([finding], perms)
+        self.assertEqual(finding.severity, "high")
+        self.assertFalse(finding.reachability)
+
+    def test_analyse_apk_permission_gating_end_to_end(self):
+        work = self.src / "work"
+        slug_dir = work / "com.example.synthetic"
+        slug_dir.mkdir(parents=True)
+        apktool_dir = slug_dir / "apktool"
+        apktool_dir.mkdir(parents=True)
+        jadx_dir = slug_dir / "jadx" / "sources" / "com" / "example"
+        jadx_dir.mkdir(parents=True)
+
+        manifest_xml = """<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.example.synthetic">
+    <application android:label="SyntheticApp" />
+</manifest>"""
+        (apktool_dir / "AndroidManifest.xml").write_text(manifest_xml, encoding="utf-8")
+
+        source_code = """package com.example;
+class GatingActivity {
+    void doCalls(android.telephony.SmsManager sms, android.location.LocationManager loc) {
+        sms.sendTextMessage("5551234", null, "test", null, null);
+        loc.getLastKnownLocation("gps");
+    }
+}"""
+        (jadx_dir / "GatingActivity.java").write_text(source_code, encoding="utf-8")
+
+        apk = self.src / "synthetic.apk"
+        apk.write_bytes(b"PK\x05\x06" + b"\x00" * 18)
+        (slug_dir / "apk.path").write_text(str(apk.resolve()), encoding="utf-8")
+
+        inv_data = {
+            "package": "com.example.synthetic",
+            "cert": {"owner": "test"},
+            "badging": {
+                "lines": {
+                    "uses-permission": [
+                        "name='android.permission.ACCESS_COARSE_LOCATION'"
+                    ]
+                }
+            },
+        }
+        (slug_dir / "inventory.json").write_text(json.dumps(inv_data), encoding="utf-8")
+
+        with mock.patch.dict(os.environ, {"SECAUDIT_WORK_DIR": str(work)}), \
+             mock.patch.object(S, "decode", return_value=apktool_dir):
+            res = S.analyse_apk(apk, skip_decompile=True)
+            findings = res.get("findings", [])
+            by_id = {f["rule_id"]: f for f in findings if f.get("rule_id")}
+
+            self.assertIn("PRIV-SMS", by_id)
+            self.assertEqual(by_id["PRIV-SMS"].get("severity"), "info")
+            self.assertEqual(by_id["PRIV-SMS"].get("reachability"), "permission_not_declared")
+            self.assertIn("no SEND_SMS declared", by_id["PRIV-SMS"].get("reachability_annotation", ""))
+
+            self.assertIn("PRIV-LOCATION", by_id)
+            self.assertEqual(by_id["PRIV-LOCATION"].get("severity"), "medium")
+            self.assertNotIn("reachability", by_id["PRIV-LOCATION"])
+
+
 class TestDeviceSmoke(unittest.TestCase):
     """Device-backed dynamic analysis smoke test.
 

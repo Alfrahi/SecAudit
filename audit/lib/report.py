@@ -357,6 +357,9 @@ def _merge_into(dst: dict, src: dict) -> None:
     aliases.update(src.get("also_reported_as") or [])
     if aliases:
         dst["also_reported_as"] = sorted(aliases)
+    for k in ("reachability", "reachability_annotation"):
+        if not dst.get(k) and src.get(k):
+            dst[k] = src[k]
 
 
 def _merge_duplicates(findings: list[dict]) -> list[dict]:
@@ -450,12 +453,16 @@ def _is_lead(f: dict) -> bool:
     Excludes positive defensive controls. All potential findings (including
     informational confirmation leads such as absence of pinning or flag secure,
     and demoted transformation checks) are segregated into Appendix B.
+    Findings flagged as unreachable at runtime due to undeclared permissions
+    are also segregated into Appendix B as analyst triage leads.
     """
     if _is_positive(f):
         return False
     sev = str(f.get("severity", "info")).lower()
     if sev not in SEV_WEIGHT:
         return False
+    if f.get("reachability") == "permission_not_declared" and sev == "info":
+        return True
     conf = str(f.get("confidence", "potential")).lower()
     return CONF_RANK.get(conf, 1) == 1
 
@@ -615,7 +622,17 @@ def _block(f: dict, idx: int) -> str:
         if value:
             lines.append(f"- **{label}:** {value}")
     metadata = ("\n" + "\n".join(lines)) if lines else ""
-    return f"""### {idx}. {f['title']}
+    reach = f.get("reachability_annotation")
+    if not reach and f.get("reachability") == "permission_not_declared":
+        rid = _canonical_rule_id(str(f.get("rule_id") or ""))
+        req = RC.PERMISSION_REQUIREMENTS.get(rid)
+        if req:
+            req_perms, _ = req
+            short_names = " or ".join(p.split(".")[-1] for p in req_perms)
+            reach = f"(unreachable at runtime — no {short_names} declared)"
+    reach_suffix = f" {reach}" if reach else ""
+    title = f"{f['title']}{reach_suffix}"
+    return f"""### {idx}. {title}
 
 - **ID:** {f.get('rule_id')}
 - **Severity:** {C.SEV_LABEL.get(f.get('severity', 'info'), f.get('severity'))}

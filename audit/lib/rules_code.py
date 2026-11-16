@@ -1215,6 +1215,29 @@ RULE_META = {
     },
 }
 
+# Permission requirements for sensitive API calls.
+# Format: rule_id -> (tuple_of_required_permissions, gate_type)
+# gate_type "hard": platform throws SecurityException if no required permission is declared.
+# gate_type "soft": permission improves access or capability but does not gate execution.
+PERMISSION_REQUIREMENTS: dict[str, tuple[tuple[str, ...], str]] = {
+    "PRIV-SMS": (
+        ("android.permission.SEND_SMS",),
+        "hard",
+    ),
+    "PRIV-LOCATION": (
+        ("android.permission.ACCESS_FINE_LOCATION", "android.permission.ACCESS_COARSE_LOCATION"),
+        "hard",
+    ),
+    "PRIV-DEVICE-ID": (
+        ("android.permission.READ_PHONE_STATE",),
+        "hard",
+    ),
+    "PLAT-OVERLAY-WINDOW": (
+        ("android.permission.SYSTEM_ALERT_WINDOW",),
+        "hard",
+    ),
+}
+
 # Hard skip list for third-party packages found in app code.
 SKIP_PACKAGES = (
     "com/google", "com/android", "androidx/", "kotlin/", "okhttp3/",

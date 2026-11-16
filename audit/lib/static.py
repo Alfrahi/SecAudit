@@ -1040,6 +1040,56 @@ def scan_native(lib_dir: Path) -> list[RM.Finding]:
     return out
 
 
+def annotate_permission_reachability(
+    findings: list[RM.Finding] | list[dict],
+    declared_permissions: set[str] | list[str] | None,
+) -> list[RM.Finding] | list[dict]:
+    """Annotate findings whose sensitive API calls require permissions not declared by the app.
+
+    For hard-gated requirements (where the Android platform throws SecurityException when
+    the required permission is missing), demote the finding severity to info and record
+    the reachability state and explanation. For soft-gated requirements, preserve severity
+    and attach the reachability annotation.
+    """
+    declared = set(declared_permissions or [])
+    for f in findings:
+        if isinstance(f, dict):
+            rule_id = f.get("rule_id")
+            if rule_id in RC.PERMISSION_REQUIREMENTS:
+                req_perms, gate_type = RC.PERMISSION_REQUIREMENTS[rule_id]
+                if not any(p in declared for p in req_perms):
+                    short_names = " or ".join(p.split(".")[-1] for p in req_perms)
+                    f["reachability"] = "permission_not_declared"
+                    f["reachability_annotation"] = f"(unreachable at runtime — no {short_names} declared)"
+                    if gate_type == "hard":
+                        f["severity"] = "info"
+        elif isinstance(f, RM.Finding):
+            rule_id = f.rule_id
+            if rule_id in RC.PERMISSION_REQUIREMENTS:
+                req_perms, gate_type = RC.PERMISSION_REQUIREMENTS[rule_id]
+                if not any(p in declared for p in req_perms):
+                    short_names = " or ".join(p.split(".")[-1] for p in req_perms)
+                    f.reachability = "permission_not_declared"
+                    f.reachability_annotation = f"(unreachable at runtime — no {short_names} declared)"
+                    if gate_type == "hard":
+                        f.severity = "info"
+    return findings
+
+
+def extract_declared_permissions(manifest_data: dict, badging_data: dict | None = None) -> set[str]:
+    """Collect declared permissions from decoded manifest data and aapt badging lines."""
+    declared = set(manifest_data.get("uses_permissions") or [])
+    if badging_data:
+        badging_lines = badging_data.get("lines", badging_data)
+        if isinstance(badging_lines, dict):
+            for key in ("uses-permission", "uses-permission:"):
+                for line in (badging_lines.get(key) or []):
+                    m = re.search(r"name='([^']+)'", line)
+                    if m:
+                        declared.add(m.group(1))
+    return declared
+
+
 # --------------------------------------------------------------------------
 # Entry point
 # --------------------------------------------------------------------------
@@ -1134,6 +1184,11 @@ def analyse_apk(apk: Path, skip_decompile: bool = False) -> dict:
         if not smali_findings:
             C.warn("smali scan produced nothing either; code-level rules did not run")
     findings += scan_native(ap / "lib")
+    declared_perms = extract_declared_permissions(md, inv.get("badging"))
+    if md.get("unparsed") and not declared_perms:
+        C.warn("manifest unparsed and no badging permissions available; skipping permission reachability gating")
+    else:
+        annotate_permission_reachability(findings, declared_perms)
     # flat dicts
     flat = [f.as_dict() for f in findings]
     for f in flat:
