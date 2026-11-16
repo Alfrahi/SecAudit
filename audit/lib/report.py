@@ -90,7 +90,7 @@ the app (for example `EncryptedSharedPreferences` in use)._
 ## 4. Findings
 
 {findings}
-
+{third_party}
 ## 5. Methodology
 
 1. Inventory: certificate + manifest metadata (`audit inventory`).
@@ -108,7 +108,7 @@ the app (for example `EncryptedSharedPreferences` in use)._
 - Native libraries (`.so`) and non-Java frameworks (Flutter/React Native)
   yield partial coverage.
 - Runtime testing was performed with test accounts owned by the operator.
-{framework_limit}{suppressed}{appendix_b}
+{framework_limit}{third_party_limit}{suppressed}{appendix_b}
 """
 
 # Frameworks whose application logic is not Java.  They are a coverage
@@ -360,6 +360,13 @@ def _merge_into(dst: dict, src: dict) -> None:
     for k in ("reachability", "reachability_annotation"):
         if not dst.get(k) and src.get(k):
             dst[k] = src[k]
+    if src.get("origin") == "app" and dst.get("origin") == "sdk":
+        dst["origin"] = "app"
+        dst["sdk_package"] = ""
+    elif not dst.get("origin") and src.get("origin"):
+        dst["origin"] = src["origin"]
+    if not dst.get("sdk_package") and src.get("sdk_package"):
+        dst["sdk_package"] = src["sdk_package"]
 
 
 def _merge_duplicates(findings: list[dict]) -> list[dict]:
@@ -467,6 +474,24 @@ def _is_lead(f: dict) -> bool:
     return CONF_RANK.get(conf, 1) == 1
 
 
+def _thirdparty_weight() -> float:
+    val = C.CONFIG.get("scan", {}).get("thirdparty_weight", 0.5)
+    try:
+        num = float(val)
+        return min(1.0, max(0.0, num))
+    except (ValueError, TypeError):
+        return 0.5
+
+
+def _sdk_findings_cap() -> int:
+    val = C.CONFIG.get("scan", {}).get("sdk_findings_cap", 20)
+    try:
+        num = int(val)
+        return max(1, num)
+    except (ValueError, TypeError):
+        return 20
+
+
 def _score(findings: list[dict], min_confidence: str = "potential",
            include_potential: bool = False) -> tuple[int, str]:
     counts: dict[str, int] = {}
@@ -475,11 +500,16 @@ def _score(findings: list[dict], min_confidence: str = "potential",
 
     weights = _active_weights(include_potential=include_potential)
     min_rank = CONF_RANK.get(str(min_confidence).lower(), 1)
+    tp_weight = _thirdparty_weight()
 
     for f in _merge_duplicates(findings):
         if f.get("positive") or f.get("suppressed"):
             # Suppressed findings are accepted risks recorded in
             # audit/baseline.json; they must not move the risk score.
+            continue
+        origin = f.get("origin", "app") or "app"
+        if origin == "platform":
+            # Platform code is excluded from the score.
             continue
         sev = str(f.get("severity", "info")).lower()
         if sev not in SEV_WEIGHT or sev == "info":
@@ -490,10 +520,13 @@ def _score(findings: list[dict], min_confidence: str = "potential",
 
         counts[sev] = counts.get(sev, 0) + 1
         w = weights.get(conf, weights.get("potential", 0.35))
+        if origin == "sdk":
+            w *= tp_weight
         weighted[sev] = weighted.get(sev, 0.0) + w
 
         if include_potential or conf in ("confirmed", "likely"):
-            confident[sev] = confident.get(sev, 0) + 1
+            if origin == "app" or sev == "critical":
+                confident[sev] = confident.get(sev, 0) + 1
 
     if not weighted or not any(v > 0 for v in weighted.values()):
         return 100, "no material findings"
@@ -561,6 +594,59 @@ def _appendix_b(potential_leads: list[dict], weights: dict[str, float], include_
         f"**Count:** {count}\n\n"
         f"_{policy}_\n\n"
         f"{blocks}"
+    )
+
+
+def _thirdparty_section(sdk_findings: list[dict], cap: int | None = None,
+                        weight: float | None = None) -> str:
+    """Render the Third-Party Dependencies section grouped by package."""
+    if not sdk_findings:
+        return ""
+    if cap is None:
+        cap = _sdk_findings_cap()
+    if weight is None:
+        weight = _thirdparty_weight()
+
+    by_pkg: dict[str, list[dict]] = {}
+    for f in sdk_findings:
+        pkg_name = f.get("sdk_package") or "unclassified-sdk"
+        by_pkg.setdefault(pkg_name, []).append(f)
+
+    pkg_blocks: list[str] = []
+    idx = 1
+    for raw_pkg in sorted(by_pkg.keys()):
+        p_findings = by_pkg[raw_pkg]
+        total = len(p_findings)
+        itemised = p_findings[:cap]
+        omitted = max(0, total - cap)
+        pkg_name = C.redact(raw_pkg)
+
+        sev_counts: dict[str, int] = {}
+        for f in p_findings:
+            s = f.get("severity", "info")
+            sev_counts[s] = sev_counts.get(s, 0) + 1
+        sev_summary = ", ".join(
+            f"{count} {sev}" for sev, count in sorted(
+                sev_counts.items(), key=lambda x: -C.SEV_ORDER.get(x[0], 0)
+            )
+        )
+
+        blocks = "\n".join(_block(f, idx + i) for i, f in enumerate(itemised))
+        idx += len(itemised)
+        cap_note = f"\n_{omitted} findings in {pkg_name} not itemised (cap {cap})._\n" if omitted > 0 else ""
+        pkg_blocks.append(
+            f"### {pkg_name} ({total} finding(s) — {sev_summary})\n\n"
+            f"{blocks}"
+            f"{cap_note}"
+        )
+
+    w_str = _format_weight(weight)
+    return (
+        "\n## 4.1 Third-Party Dependencies\n\n"
+        f"_Third-party SDK findings are weighted at {w_str} in the risk score "
+        f"and capped at {cap} findings per package._\n\n"
+        + "\n\n".join(pkg_blocks)
+        + "\n"
     )
 
 
@@ -733,17 +819,21 @@ def render_app(apk: Path, include_potential: bool = False) -> Path:
     pos_block = "\n".join(f"- {f['title']} — {C.redact(str(f.get('evidence') or ''))}"
                           for f in pos[:10]) or "- none detected"
     weights = _active_weights(include_potential=include_potential)
+    sdk_findings = [f for f in active if f.get("origin") == "sdk"]
+    app_findings = [f for f in active if f.get("origin") != "sdk"]
     if include_potential:
-        primary = active
+        primary = app_findings
         potential_leads: list[dict] = []
     else:
-        primary = [f for f in active if not _is_lead(f)]
-        potential_leads = [f for f in active if _is_lead(f)]
+        primary = [f for f in app_findings if not _is_lead(f)]
+        potential_leads = [f for f in app_findings if _is_lead(f)]
     honesty_note = _honesty_note(len(potential_leads), weights=weights, include_potential=include_potential)
 
     sev_table = _table(primary)
     if potential_leads:
         sev_table += f"\n| Heuristic leads (Appendix B) | {len(potential_leads)} |"
+    if sdk_findings:
+        sev_table += f"\n| Third-party SDK findings | {len(sdk_findings)} |"
     if suppressed:
         sev_table += f"\n| Suppressed (accepted risk) | {len(suppressed)} |"
     sup_block = "\n".join(
@@ -774,15 +864,24 @@ def render_app(apk: Path, include_potential: bool = False) -> Path:
     status = COV.stage_status(C.work_dir() / slug, stale_after_days=_stale_after_days())
     framework = _framework_of(inv, slug)
     appendix_b = _appendix_b(potential_leads, weights=weights, include_potential=include_potential)
+    tp_weight = _thirdparty_weight()
+    tp_cap = _sdk_findings_cap()
+    tp_section = _thirdparty_section(sdk_findings, cap=tp_cap, weight=tp_weight)
+    tp_limit = ""
+    if sdk_findings:
+        tp_limit = (f"- Third-party SDK findings are weighted at {_format_weight(tp_weight)} "
+                    f"and itemisation is capped at {tp_cap} findings per package.\n")
     text = TEMPLATE.format(
         pkg=inv.get("package") or slug, version=ver, apk=str(apk),
         sha=inv.get("sha256", "n/a"), ts=C.now_iso(), sev_table=sev_table,
-        engagement=_engagement_block(), masvs_table=_masvs_table(findings),
+        engagement=_engagement_block(), masvs_table=_masvs_table(app_findings),
         score=score, rating=rating, positives=pos_block,
         coverage=COV.coverage_table(status),
         framework=_framework_block(framework),
         framework_limit=_framework_limit(framework),
         findings="\n".join(_block(f, i) for i, f in enumerate(primary, 1)) or "None.",
+        third_party=tp_section,
+        third_party_limit=tp_limit,
         suppressed=sup_section,
         honesty_note=honesty_note,
         appendix_b=appendix_b,
@@ -829,14 +928,26 @@ def run(apks: list[Path], fail_on: str | None = None,
         inv = C.read_json(base / "inventory.json") or {}
         fs = _active(load_findings(slug))
         score, rating = _score(fs, include_potential=include_potential)
-        primary_fs = fs if include_potential else [f for f in fs if not _is_lead(f)]
-        lead_fs = [] if include_potential else [f for f in fs if _is_lead(f)]
-        eligible = [f for f in fs if CONF_RANK.get(str(f.get("confidence", "potential")).lower(), 1) >= min_conf_rank]
+        app_fs = [f for f in fs if f.get("origin") != "sdk"]
+        sdk_fs = [f for f in fs if f.get("origin") == "sdk"]
+        primary_fs = app_fs if include_potential else [f for f in app_fs if not _is_lead(f)]
+        lead_fs = [] if include_potential else [f for f in app_fs if _is_lead(f)]
+        eligible = [
+            f for f in fs
+            if f.get("origin") != "platform"
+            and CONF_RANK.get(str(f.get("confidence", "potential")).lower(), 1) >= min_conf_rank
+        ]
         worst_eligible = max((worst_eligible, _worst_severity(eligible)), key=lambda s: C.SEV_ORDER.get(s, 0))
-        crit = sum(1 for f in primary_fs if f.get("severity") == "critical")
-        high = sum(1 for f in primary_fs if f.get("severity") == "high")
-        med = sum(1 for f in primary_fs if f.get("severity") == "medium")
-        total_str = str(len(primary_fs)) if not lead_fs else f"{len(primary_fs)} (+{len(lead_fs)} leads)"
+        substantive = primary_fs + sdk_fs
+        crit = sum(1 for f in substantive if f.get("severity") == "critical")
+        high = sum(1 for f in substantive if f.get("severity") == "high")
+        med = sum(1 for f in substantive if f.get("severity") == "medium")
+        total_parts = [str(len(primary_fs))]
+        if lead_fs:
+            total_parts.append(f"+{len(lead_fs)} leads")
+        if sdk_fs:
+            total_parts.append(f"+{len(sdk_fs)} sdk")
+        total_str = f"{len(primary_fs)} ({', '.join(total_parts[1:])})" if len(total_parts) > 1 else str(len(primary_fs))
         status = COV.stage_status(base, stale_after_days=stale_days)
         coverage_status[inv.get("package") or slug] = status
         rows.append(f"| {inv.get('package') or slug} | {score}/100 ({rating}) "

@@ -65,10 +65,13 @@
   },
   "scan": {
     "skip_thirdparty_paths": [
-      "com/google", "com/android", "androidx", "kotlin", "okhttp3/",
-      "com/squareup/okhttp", "retrofit2/", "com/google/gson", "io/realm/",
-      "com/facebook/react", "com/airbnb", "dagger/", "butterknife"
-    ]
+      "com/google/", "com/android/", "androidx/", "kotlin/", "okhttp3/",
+      "com/squareup/okhttp/", "retrofit2/", "com/google/gson/", "io/realm/",
+      "com/facebook/react/", "com/airbnb/", "dagger/", "butterknife/"
+    ],
+    "thirdparty_weight": 0.5,
+    "include_sdk_scan": false,
+    "sdk_findings_cap": 20
   },
   "report": {
     "stale_after_days": 30,

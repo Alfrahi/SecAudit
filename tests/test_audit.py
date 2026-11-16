@@ -4,6 +4,7 @@ import json
 import math
 import os
 import re
+import shutil
 import sys
 import tempfile
 import time
@@ -5078,6 +5079,365 @@ class GatingActivity {
             self.assertIn("PRIV-LOCATION", by_id)
             self.assertEqual(by_id["PRIV-LOCATION"].get("severity"), "medium")
             self.assertNotIn("reachability", by_id["PRIV-LOCATION"])
+
+
+class TestThirdPartyPartitioning(unittest.TestCase):
+    """First-party vs third-party source partitioning and segment boundary classification."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="test_thirdparty_"))
+        self.src = self.tmp / "sources"
+        self.src.mkdir(parents=True)
+        self.old_config = C.CONFIG
+        C.load_config()
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+        shutil.rmtree(C.work_dir() / "test-tp-app", ignore_errors=True)
+        (C.reports_dir() / "test-tp-app-report.md").unlink(missing_ok=True)
+        (C.reports_dir() / "test-tp-app-findings.json").unlink(missing_ok=True)
+        C.CONFIG = self.old_config
+
+    def test_prefix_classification_app_vs_sdk_and_shadowing_regression(self):
+        # Package prefix shadowing regression: com/googleplex must classify as app, not Google SDK
+        self.assertEqual(RC.classify_path("com/googleplex/App.java"), ("app", ""))
+        self.assertEqual(RC.classify_path("com/googleplex/ui/MainActivity.kt"), ("app", ""))
+
+        # Well-known SDK prefixes
+        self.assertEqual(RC.classify_path("com/google/firebase/Foo.java"), ("sdk", "com.google.firebase"))
+        self.assertEqual(RC.classify_path("com/google/android/gms/common/GoogleApiAvailability.java"), ("sdk", "com.google.android.gms"))
+        self.assertEqual(RC.classify_path("okhttp3/OkHttpClient.java"), ("sdk", "okhttp3"))
+        self.assertEqual(RC.classify_path("com/squareup/okhttp/Request.java"), ("sdk", "com.squareup.okhttp"))
+        self.assertEqual(RC.classify_path("com/bumptech/glide/Glide.java"), ("sdk", "com.bumptech.glide"))
+
+        # Platform runtimes: only rooted platform package paths match
+        self.assertEqual(RC.classify_path("androidx/appcompat/app/AppCompatActivity.java"), ("platform", "androidx"))
+        self.assertEqual(RC.classify_path("kotlin/jvm/internal/Intrinsics.java"), ("platform", "kotlin"))
+        self.assertEqual(RC.classify_path("android/os/Bundle.java"), ("platform", "android"))
+        self.assertEqual(RC.classify_path("com/android/internal/util/FastXmlSerializer.java"), ("platform", "com.android"))
+
+        # Paths containing platform names as sub-packages must not be misclassified as platform
+        self.assertEqual(RC.classify_path("com/other/android/util/Foo.java"), ("app", ""))
+        self.assertEqual(RC.classify_path("com/example/java/Foo.java"), ("app", ""))
+        self.assertEqual(RC.classify_path("com/example/okhttp3/Foo.java"), ("app", ""))
+
+        # App's own package matching
+        self.assertEqual(
+            RC.classify_path("com/mybank/wallet/ui/MainActivity.java", app_package="com.mybank.wallet"),
+            ("app", ""),
+        )
+        # Even if app code has an inner segment resembling an SDK name
+        self.assertEqual(
+            RC.classify_path("com/mybank/wallet/google/Helper.java", app_package="com.mybank.wallet"),
+            ("app", ""),
+        )
+
+    def test_shallow_package_naming_does_not_include_filename(self):
+        # Shallow SDK classes must derive package from directory, not include the file name
+        self.assertEqual(RC.classify_path("com/google/Foo.java"), ("sdk", "com.google"))
+        self.assertEqual(RC.classify_path("com/facebook/Helper.kt"), ("sdk", "com.facebook"))
+        self.assertEqual(RC.classify_path("okhttp3/OkHttpClient.java"), ("sdk", "okhttp3"))
+
+    def test_is_thirdparty_segment_boundary_matching(self):
+        # Prefix without trailing slash must not substring-match longer names
+        self.assertFalse(RC.is_thirdparty("com/googleplex/App.java"))
+        self.assertTrue(RC.is_thirdparty("com/google/firebase/Foo.java"))
+        self.assertTrue(RC.is_thirdparty("com/google/android/gms/common/GoogleApiAvailability.java"))
+        self.assertTrue(RC.is_thirdparty("okhttp3/OkHttpClient.java"))
+        self.assertFalse(RC.is_thirdparty("com/androidmyapp/MainActivity.java"))
+
+        # App package override
+        self.assertFalse(
+            RC.is_thirdparty("com/google/myapp/MainActivity.java", app_package="com.google.myapp")
+        )
+
+        # Extra configuration paths with segment boundary
+        self.assertTrue(RC.is_thirdparty("com/custom/sdk/Api.java", extra=["com/custom/sdk/"]))
+        self.assertFalse(RC.is_thirdparty("com/custom/sdkextra/Api.java", extra=["com/custom/sdk/"]))
+
+        # Unification check: is_thirdparty agrees with classify_path
+        corpus = [
+            "com/googleplex/App.java",
+            "com/google/firebase/Foo.java",
+            "com/google/android/gms/common/GoogleApiAvailability.java",
+            "androidx/appcompat/app/AppCompatActivity.java",
+            "com/other/android/util/Foo.java",
+            "okhttp3/OkHttpClient.java",
+        ]
+        for p in corpus:
+            expected = RC.classify_path(p)[0] in ("sdk", "platform")
+            self.assertEqual(RC.is_thirdparty(p), expected, f"divergence for {p}")
+
+    def test_scan_code_default_skips_sdk_sources(self):
+        # App file
+        app_dir = self.src / "com" / "myapp"
+        app_dir.mkdir(parents=True)
+        (app_dir / "MainActivity.java").write_text(
+            'class MainActivity { void run() { Runtime.getRuntime().exec("sh"); } }'
+        )
+        # SDK files
+        fb_dir = self.src / "com" / "google" / "firebase"
+        fb_dir.mkdir(parents=True)
+        (fb_dir / "Foo.java").write_text(
+            'class Foo { void run() { Runtime.getRuntime().exec("su"); } }'
+        )
+        ok_dir = self.src / "okhttp3"
+        ok_dir.mkdir(parents=True)
+        (ok_dir / "OkHttpClient.java").write_text(
+            'class OkHttpClient { void init() { javax.crypto.Cipher.getInstance("AES/ECB/PKCS5Padding"); } }'
+        )
+
+        # Default scan: include_sdk_sources=False
+        findings = S.scan_code(self.src, app_package="com.myapp", include_sdk_sources=False)
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].origin, "app")
+        self.assertIn("MainActivity.java", findings[0].location)
+
+    def test_scan_code_opt_in_scans_sdk_sources_tagged(self):
+        app_dir = self.src / "com" / "myapp"
+        app_dir.mkdir(parents=True)
+        (app_dir / "MainActivity.java").write_text(
+            'class MainActivity { void run() { Runtime.getRuntime().exec("sh"); } }'
+        )
+        fb_dir = self.src / "com" / "google" / "firebase"
+        fb_dir.mkdir(parents=True)
+        (fb_dir / "Foo.java").write_text(
+            'class Foo { void run() { Runtime.getRuntime().exec("su"); } }'
+        )
+
+        # Opt-in scan: include_sdk_sources=True
+        findings = S.scan_code(self.src, app_package="com.myapp", include_sdk_sources=True)
+        self.assertEqual(len(findings), 2)
+        by_origin = {f.origin: f for f in findings}
+        self.assertIn("app", by_origin)
+        self.assertIn("sdk", by_origin)
+        self.assertEqual(by_origin["sdk"].sdk_package, "com.google.firebase")
+        self.assertIn("Foo.java", by_origin["sdk"].location)
+
+    def test_config_opt_in_without_cli_flag(self):
+        fb_dir = self.src / "com" / "google" / "firebase"
+        fb_dir.mkdir(parents=True)
+        (fb_dir / "Foo.java").write_text(
+            'class Foo { void run() { Runtime.getRuntime().exec("su"); } }'
+        )
+        # Without include_sdk_sources passed (None), config drives the scan
+        with mock.patch.dict(C.CONFIG["scan"], {"include_sdk_scan": True}):
+            findings = S.scan_code(self.src, app_package="com.myapp", include_sdk_sources=None)
+            self.assertEqual(len(findings), 1)
+            self.assertEqual(findings[0].origin, "sdk")
+
+        with mock.patch.dict(C.CONFIG["scan"], {"include_sdk_scan": False}):
+            findings_off = S.scan_code(self.src, app_package="com.myapp", include_sdk_sources=None)
+            self.assertEqual(len(findings_off), 0)
+
+    def test_score_weighting_for_sdk_findings(self):
+        # A single high finding in app code
+        app_finding = {
+            "rule_id": "CODE-EXEC",
+            "title": "Command execution via Runtime.exec",
+            "severity": "high",
+            "confidence": "likely",
+            "origin": "app",
+        }
+        # A single high finding in SDK code
+        sdk_finding = {
+            "rule_id": "CODE-EXEC",
+            "title": "Command execution via Runtime.exec",
+            "severity": "high",
+            "confidence": "likely",
+            "origin": "sdk",
+            "sdk_package": "com.google.firebase",
+        }
+
+        # Compare score with weight 1.0 vs 0.5
+        with mock.patch.dict(C.CONFIG["scan"], {"thirdparty_weight": 1.0}):
+            score_full, _ = R._score([sdk_finding])
+        with mock.patch.dict(C.CONFIG["scan"], {"thirdparty_weight": 0.5}):
+            score_half, _ = R._score([sdk_finding])
+            score_app, _ = R._score([app_finding])
+            self.assertGreater(score_half, score_full)
+            self.assertGreater(score_half, score_app)
+
+        # Platform code is completely excluded from the score
+        platform_finding = {
+            "rule_id": "CODE-EXEC",
+            "title": "Command execution",
+            "severity": "high",
+            "confidence": "likely",
+            "origin": "platform",
+        }
+        score_plat, _ = R._score([platform_finding])
+        self.assertEqual(score_plat, 100)
+
+    def test_sdk_critical_clamps_score(self):
+        critical_sdk = {
+            "rule_id": "CRYPTO-HARDCODED-KEY",
+            "title": "Hardcoded encryption key",
+            "severity": "critical",
+            "confidence": "confirmed",
+            "origin": "sdk",
+            "sdk_package": "com.google.firebase",
+        }
+        score, rating = R._score([critical_sdk])
+        # Confirmed critical in SDK must clamp the rating to poor or critical, never good
+        self.assertLessEqual(score, 54)
+        self.assertIn(rating, ("poor", "critical"))
+
+    def test_report_thirdparty_dependencies_section_and_default_absence(self):
+        findings_app_only = [
+            {
+                "rule_id": "CODE-EXEC",
+                "title": "Command execution",
+                "severity": "high",
+                "confidence": "likely",
+                "evidence": "Runtime.getRuntime().exec() call site",
+                "location": "com/myapp/MainActivity.java:10",
+                "origin": "app",
+            }
+        ]
+        work_dir = C.work_dir() / "test-tp-app"
+        work_dir.mkdir(parents=True, exist_ok=True)
+        C.write_json(work_dir / "static.json", {"findings": findings_app_only})
+        C.write_json(work_dir / "inventory.json", {"package": "com.myapp"})
+
+        fake_apk = self.tmp / "test-tp-app.apk"
+        fake_apk.touch()
+        (work_dir / "apk.path").write_text(str(fake_apk))
+
+        # Default report has zero SDK rows and no Third-Party Dependencies section
+        rep_path = R.render_app(fake_apk)
+        rep_content = rep_path.read_text(encoding="utf-8")
+        self.assertNotIn("## 4.1 Third-Party Dependencies", rep_content)
+        self.assertNotIn("Third-party SDK findings", rep_content)
+
+        # Now add an SDK finding
+        findings_with_sdk = findings_app_only + [
+            {
+                "rule_id": "CODE-EXEC",
+                "title": "Command execution in SDK",
+                "severity": "high",
+                "confidence": "likely",
+                "evidence": "Runtime.getRuntime().exec() in SDK",
+                "location": "com/google/firebase/Foo.java:25",
+                "origin": "sdk",
+                "sdk_package": "com.google.firebase",
+            }
+        ]
+        C.write_json(work_dir / "static.json", {"findings": findings_with_sdk})
+        rep_path2 = R.render_app(fake_apk)
+        rep_content2 = rep_path2.read_text(encoding="utf-8")
+
+        self.assertIn("## 4.1 Third-Party Dependencies", rep_content2)
+        self.assertIn("### com.google.firebase", rep_content2)
+        self.assertIn("Command execution in SDK", rep_content2)
+        self.assertIn("| Third-party SDK findings | 1 |", rep_content2)
+        self.assertIn("Third-party SDK findings are weighted at", rep_content2)
+
+    def test_sdk_finding_cap_and_suppression_note(self):
+        # Generate 5 findings in an SDK and cap at 2
+        sdk_findings = [
+            {
+                "rule_id": f"RULE-{i}",
+                "title": f"SDK Issue {i}",
+                "severity": "medium",
+                "confidence": "likely",
+                "evidence": f"evidence {i}",
+                "location": f"com/example/sdk/Class{i}.java:1",
+                "origin": "sdk",
+                "sdk_package": "com.example.sdk",
+            }
+            for i in range(1, 6)
+        ]
+        section = R._thirdparty_section(sdk_findings, cap=2, weight=0.5)
+        self.assertIn("### com.example.sdk (5 finding(s)", section)
+        self.assertIn("SDK Issue 1", section)
+        self.assertIn("SDK Issue 2", section)
+        self.assertNotIn("SDK Issue 3", section)
+        self.assertIn("3 findings in com.example.sdk not itemised (cap 2).", section)
+
+    def test_config_validation_for_skip_thirdparty_paths(self):
+        # Entry missing trailing slash
+        cfg_invalid = {
+            "scan": {
+                "skip_thirdparty_paths": ["com/google", "okhttp3/"],
+                "thirdparty_weight": 1.5,
+                "sdk_findings_cap": 0,
+            }
+        }
+        warnings = C.validate_config(cfg_invalid)
+        self.assertTrue(any("must end in '/' (segment boundary)" in w for w in warnings))
+        self.assertTrue(any("must be between 0.0 and 1.0" in w for w in warnings))
+        self.assertTrue(any("must be at least 1" in w for w in warnings))
+
+        # Valid config
+        cfg_valid = {
+            "scan": {
+                "skip_thirdparty_paths": ["com/google/", "okhttp3/"],
+                "thirdparty_weight": 0.5,
+                "sdk_findings_cap": 20,
+            }
+        }
+        warnings_valid = C.validate_config(cfg_valid)
+        self.assertEqual(warnings_valid, [])
+
+    def test_cli_parser_include_sdk_sources_flag(self):
+        import audit as A
+
+        p = A.build_parser()
+        # When omitted, default is None (permitting config fallback)
+        args_default = p.parse_args(["static"])
+        self.assertIsNone(args_default.include_sdk_sources)
+
+        args_stat = p.parse_args(["static", "--include-sdk-sources"])
+        self.assertTrue(args_stat.include_sdk_sources)
+
+        args_all = p.parse_args(["all", "--include-sdk-sources"])
+        self.assertTrue(args_all.include_sdk_sources)
+
+    def test_cross_engine_merge_origin_precedence(self):
+        dst = {"rule_id": "DUMMY-RULE", "origin": "sdk", "sdk_package": "com.google.firebase"}
+        src = {"rule_id": "DUMMY-RULE", "origin": "app"}
+        R._merge_into(dst, src)
+        self.assertEqual(dst["origin"], "app")
+        self.assertEqual(dst["sdk_package"], "")
+
+    def test_end_to_end_sdk_scanning_scoring_and_report_integration(self):
+        app_dir = self.src / "com" / "myapp"
+        app_dir.mkdir(parents=True)
+        (app_dir / "MainActivity.java").write_text(
+            'class MainActivity { void run() { Runtime.getRuntime().exec("sh"); } }'
+        )
+        fb_dir = self.src / "com" / "google" / "firebase"
+        fb_dir.mkdir(parents=True)
+        (fb_dir / "Foo.java").write_text(
+            'class Foo { void run() { Runtime.getRuntime().exec("su"); } }'
+        )
+
+        findings = S.scan_code(self.src, app_package="com.myapp", include_sdk_sources=True)
+        work_dir = C.work_dir() / "test-tp-app"
+        work_dir.mkdir(parents=True, exist_ok=True)
+        flat = [f.as_dict() for f in findings]
+        for f in flat:
+            f.update(f.pop("extra", {}) or {})
+        C.write_json(work_dir / "static.json", {"findings": flat, "include_sdk_scan": True})
+        C.write_json(work_dir / "inventory.json", {"package": "com.myapp"})
+
+        fake_apk = self.tmp / "test-tp-app.apk"
+        fake_apk.touch()
+        (work_dir / "apk.path").write_text(str(fake_apk))
+
+        rep_path = R.render_app(fake_apk)
+        rep_content = rep_path.read_text(encoding="utf-8")
+        self.assertIn("## 4.1 Third-Party Dependencies", rep_content)
+        self.assertIn("### com.google.firebase", rep_content)
+
+        # Confirm score comparison
+        sdk_only = [f for f in flat if f.get("origin") == "sdk"]
+        with mock.patch.dict(C.CONFIG["scan"], {"thirdparty_weight": 0.5}):
+            score_half, _ = R._score(sdk_only)
+        with mock.patch.dict(C.CONFIG["scan"], {"thirdparty_weight": 1.0}):
+            score_full, _ = R._score(sdk_only)
+        self.assertGreater(score_half, score_full)
 
 
 class TestDeviceSmoke(unittest.TestCase):

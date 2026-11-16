@@ -1239,8 +1239,9 @@ PERMISSION_REQUIREMENTS: dict[str, tuple[tuple[str, ...], str]] = {
 }
 
 # Hard skip list for third-party packages found in app code.
+# All entries end with '/' to enforce segment-boundary matching.
 SKIP_PACKAGES = (
-    "com/google", "com/android", "androidx/", "kotlin/", "okhttp3/",
+    "com/google/", "com/android/", "androidx/", "kotlin/", "okhttp3/",
     "com/squareup/okhttp/", "retrofit2/", "com/google/gson/", "io/realm/",
     "com/facebook/react/", "com/airbnb/", "dagger/", "butterknife/",
     "com/bumptech/glide/", "org/greenrobot/", "com/crashlytics/",
@@ -1248,10 +1249,119 @@ SKIP_PACKAGES = (
     "com/yahoo/", "org/apache/", "com/squareup/picasso/",
 )
 
+# Android platform and language runtime package path prefixes.
+# These represent underlying framework code excluded from app analysis.
+PLATFORM_PREFIXES: tuple[str, ...] = (
+    "androidx/",
+    "kotlin/",
+    "kotlinx/",
+    "com/android/",
+    "android/",
+    "java/",
+    "javax/",
+)
 
-def is_thirdparty(path: str, extra: list[str] | tuple[str, ...] | None = None) -> bool:
-    if any(pkg in path for pkg in SKIP_PACKAGES):
-        return True
-    if extra and any(pkg in path for pkg in extra):
-        return True
-    return False
+# Ordered, documented well-known third-party library package path prefixes.
+# All entries end with '/' to enforce segment-boundary matching.
+THIRDPARTY_PREFIXES: tuple[str, ...] = (
+    # Networking & HTTP clients
+    "okhttp3/",
+    "com/squareup/okhttp/",
+    "retrofit2/",
+    "com/squareup/picasso/",
+    # Google & Firebase SDKs
+    "com/google/firebase/crashlytics/",
+    "com/google/firebase/",
+    "com/google/android/gms/",
+    "com/google/gson/",
+    "com/google/",
+    # Analytics, Diagnostics & Tracking
+    "com/crashlytics/",
+    "com/flurry/",
+    "com/mixpanel/",
+    "com/adjust/sdk/",
+    "com/appsflyer/",
+    "io/sentry/",
+    # Frameworks, UI & Utilities
+    "com/bumptech/glide/",
+    "com/airbnb/",
+    "com/facebook/react/",
+    "com/facebook/",
+    "dagger/",
+    "butterknife/",
+    "io/realm/",
+    "org/greenrobot/",
+    "rx/",
+    "io/reactivex/",
+    "com/yahoo/",
+    "org/apache/",
+)
+
+
+def _matches_prefix_boundary(path: str, prefixes: tuple[str, ...] | list[str]) -> str | None:
+    """Check if package path starts with any prefix at segment boundary."""
+    norm_path = path.lstrip("/")
+    for prefix in prefixes:
+        p = prefix.lstrip("/")
+        if not p.endswith("/"):
+            p = f"{p}/"
+        if norm_path.startswith(p):
+            return p
+    return None
+
+
+def is_thirdparty(path: str, extra: list[str] | tuple[str, ...] | None = None,
+                   app_package: str | None = None) -> bool:
+    """Return True if path classifies as third-party SDK or platform code."""
+    origin, _ = classify_path(path, app_package=app_package or "", extra=extra)
+    return origin in ("sdk", "platform")
+
+
+def classify_path(path: str, app_package: str = "",
+                  extra: list[str] | tuple[str, ...] | None = None) -> tuple[str, str]:
+    """Classify a source path into ('app' | 'sdk' | 'platform', package_identifier).
+
+    1. Checks if path starts with the app's own package prefix -> ('app', '')
+    2. Checks if path matches platform runtime prefixes -> ('platform', platform_name)
+    3. Checks if path matches third-party / SDK prefixes -> ('sdk', sdk_package)
+    4. Fallback -> ('app', '')
+    """
+    norm_path = path.lstrip("/")
+    norm_path = re.sub(r"^(?:(?:jadx/)?sources/|smali(?:_classes\d+)?/)", "", norm_path)
+
+    if app_package:
+        app_prefix = app_package.replace(".", "/").strip("/") + "/"
+        if norm_path.startswith(app_prefix):
+            return "app", ""
+
+    plat_match = _matches_prefix_boundary(norm_path, PLATFORM_PREFIXES)
+    if plat_match:
+        return "platform", plat_match.strip("/").replace("/", ".")
+
+    all_tp: list[str] = list(THIRDPARTY_PREFIXES)
+    for p in SKIP_PACKAGES:
+        if p not in all_tp:
+            all_tp.append(p)
+    if extra:
+        for p in extra:
+            if p not in all_tp:
+                all_tp.append(p)
+
+    tp_match = _matches_prefix_boundary(norm_path, all_tp)
+    if tp_match:
+        dir_path = norm_path.rsplit("/", 1)[0] if "/" in norm_path else ""
+        dir_parts = dir_path.split("/") if dir_path else []
+        tp_parts = tp_match.strip("/").split("/")
+        if len(tp_parts) >= 3:
+            sdk_pkg = ".".join(tp_parts)
+        elif len(dir_parts) >= 3 and dir_parts[0] in ("com", "org", "io", "net"):
+            sdk_pkg = ".".join(dir_parts[:3])
+        elif len(dir_parts) >= 2 and dir_parts[0] in ("com", "org", "io", "net"):
+            sdk_pkg = ".".join(dir_parts[:2])
+        elif dir_parts:
+            sdk_pkg = dir_parts[0]
+        else:
+            sdk_pkg = tp_match.strip("/").replace("/", ".")
+        return "sdk", sdk_pkg
+
+    return "app", ""

@@ -785,17 +785,24 @@ def _is_store_plaintext_metric_val(arg: str) -> bool:
     return False
 
 
-def scan_code(src: Path, target_sdk: int | None = None) -> list[RM.Finding]:
+def scan_code(src: Path, target_sdk: int | None = None,
+              app_package: str = "",
+              include_sdk_sources: bool | None = None) -> list[RM.Finding]:
     if not src.exists():
         return []
+    if include_sdk_sources is None:
+        include_sdk_sources = bool(C.CONFIG.get("scan", {}).get("include_sdk_scan", False))
     skip = C.CONFIG.get("scan", {}).get("skip_thirdparty_paths", [])
     findings: list[RM.Finding] = []
     files = sorted(p for p in src.rglob("*") if p.is_file() and p.suffix in (".java", ".kt"))
     C.log(f"scanning {len(files)} decompiled sources with {len(RC.COMPILED)} rules")
-    hits: dict[tuple[str, str], list[dict]] = {}
+    hits: dict[tuple[str, str, str, str], list[dict]] = {}
     for f in files:
         rel = str(f.relative_to(src))
-        if RC.is_thirdparty(rel, extra=skip):
+        origin, sdk_pkg = RC.classify_path(rel, app_package=app_package, extra=skip)
+        if origin == "platform":
+            continue
+        if origin == "sdk" and not include_sdk_sources:
             continue
         try:
             text = f.read_text(encoding="utf-8", errors="replace")
@@ -841,15 +848,17 @@ def scan_code(src: Path, target_sdk: int | None = None) -> list[RM.Finding]:
                 end = text.find("\n", m.end())
                 line_no = text.count("\n", 0, m.start()) + 1
                 snippet = (text[start:end if end > 0 else None] or "").strip()[:300]
-                hits.setdefault((rule_id, context_bucket), []).append({
+                hits.setdefault((rule_id, context_bucket, origin, sdk_pkg), []).append({
                     "rule": entry, "file": rel, "line": line_no,
                     "snippet": C.redact(snippet),
                     "match": C.redact(m.group(0))[:120],
                     "severity": sev,
                     "context_bucket": context_bucket,
                     "key": C.redact(key) if key else None,
+                    "origin": origin,
+                    "sdk_package": sdk_pkg,
                 })
-    for (rule_id, context_bucket), locs in hits.items():
+    for (rule_id, context_bucket, origin, sdk_pkg), locs in hits.items():
         rule = locs[0]["rule"]
         positive = rule_id in RC.POSITIVE
         sev = "info" if positive else locs[0].get("severity", rule["severity"])
@@ -863,7 +872,10 @@ def scan_code(src: Path, target_sdk: int | None = None) -> list[RM.Finding]:
             "locations": [{"file": l["file"], "line": l["line"], "snippet": l["snippet"]}
                           for l in locs[:15]],
             "positive": positive,
+            "origin": origin,
         }
+        if sdk_pkg:
+            extra["sdk_package"] = sdk_pkg
         if context_bucket:
             extra["context"] = context_bucket
         if rule_id == "STORE-PLAINTEXT":
@@ -885,12 +897,15 @@ def scan_code(src: Path, target_sdk: int | None = None) -> list[RM.Finding]:
             impact=rule.get("impact") or rule.get("note", ""),
             remediation=rule.get("remediation") or RC.RULE_META.get(rule_id, {}).get("remediation", ""),
             verify=rule.get("verify") or RC.RULE_META.get(rule_id, {}).get("verify", ""),
+            origin=origin,
+            sdk_package=sdk_pkg,
             extra=extra,
         ))
     return findings
 
 
-def scan_smali(root: Path) -> list[RM.Finding]:
+def scan_smali(root: Path, app_package: str = "",
+               include_sdk_sources: bool | None = None) -> list[RM.Finding]:
     """Scan apktool smali output.
 
     Only used when jadx produced no Java sources (decompilation failure or a
@@ -902,12 +917,17 @@ def scan_smali(root: Path) -> list[RM.Finding]:
     files = sorted(p for p in root.rglob("*.smali") if p.is_file())
     if not files:
         return []
+    if include_sdk_sources is None:
+        include_sdk_sources = bool(C.CONFIG.get("scan", {}).get("include_sdk_scan", False))
     skip = C.CONFIG.get("scan", {}).get("skip_thirdparty_paths", [])
     C.log(f"scanning {len(files)} smali files with {len(RC.SMALI_COMPILED)} rules")
-    hits: dict[tuple[str, str], list[dict]] = {}
+    hits: dict[tuple[str, str, str, str], list[dict]] = {}
     for f in files:
         rel = str(f.relative_to(root))
-        if RC.is_thirdparty(rel, extra=skip):
+        origin, sdk_pkg = RC.classify_path(rel, app_package=app_package, extra=skip)
+        if origin == "platform":
+            continue
+        if origin == "sdk" and not include_sdk_sources:
             continue
         try:
             text = f.read_text(encoding="utf-8", errors="replace")
@@ -933,14 +953,16 @@ def scan_smali(root: Path) -> list[RM.Finding]:
                 end = text.find("\n", m.end())
                 line_no = text.count("\n", 0, m.start()) + 1
                 snippet = (text[start:end if end > 0 else None] or "").strip()[:300]
-                hits.setdefault((rule_id, context_bucket), []).append({
+                hits.setdefault((rule_id, context_bucket, origin, sdk_pkg), []).append({
                     "rule": entry, "file": rel, "line": line_no,
                     "snippet": C.redact(snippet),
                     "severity": sev,
                     "context_bucket": context_bucket,
+                    "origin": origin,
+                    "sdk_package": sdk_pkg,
                 })
     out: list[RM.Finding] = []
-    for (rule_id, context_bucket), locs in hits.items():
+    for (rule_id, context_bucket, origin, sdk_pkg), locs in hits.items():
         rule = locs[0]["rule"]
         meta = RC.RULE_META.get(rule_id, {})
         positive = rule_id in RC.POSITIVE
@@ -953,7 +975,10 @@ def scan_smali(root: Path) -> list[RM.Finding]:
                           for l in locs[:15]],
             "engine": "smali",
             "positive": positive,
+            "origin": origin,
         }
+        if sdk_pkg:
+            extra["sdk_package"] = sdk_pkg
         if context_bucket:
             extra["context"] = context_bucket
         out.append(RM.Finding(
@@ -971,6 +996,8 @@ def scan_smali(root: Path) -> list[RM.Finding]:
             impact=rule.get("note", ""),
             remediation=meta.get("remediation", ""),
             verify=meta.get("verify", ""),
+            origin=origin,
+            sdk_package=sdk_pkg,
             extra=extra,
         ))
     return out
@@ -1094,7 +1121,8 @@ def extract_declared_permissions(manifest_data: dict, badging_data: dict | None 
 # Entry point
 # --------------------------------------------------------------------------
 
-def analyse_apk(apk: Path, skip_decompile: bool = False) -> dict:
+def analyse_apk(apk: Path, skip_decompile: bool = False,
+                include_sdk_sources: bool | None = None) -> dict:
     base = C.workdir_for(apk)
     stem_dir = C.work_dir() / C.slugify(apk.stem)
     inv = C.read_json(base / "inventory.json") or C.read_json(stem_dir / "inventory.json") or {}
@@ -1173,13 +1201,26 @@ def analyse_apk(apk: Path, skip_decompile: bool = False) -> dict:
         findings.append(paths_finding)
     java_root = src if src.exists() else jd
     java_files = list(java_root.rglob("*.java")) if java_root.exists() else []
+    if include_sdk_sources is None:
+        effective_sdk_scan = bool(C.CONFIG.get("scan", {}).get("include_sdk_scan", False))
+    else:
+        effective_sdk_scan = bool(include_sdk_sources)
     if java_files:
-        findings += scan_code(java_root, target_sdk=target_sdk or None)
+        findings += scan_code(
+            java_root,
+            target_sdk=target_sdk or None,
+            app_package=pkg or "",
+            include_sdk_sources=effective_sdk_scan,
+        )
     else:
         # jadx produced no Java sources (protected APK or decompile failure);
         # fall back to apktool smali so code coverage is not silently lost.
         C.warn(f"no decompiled Java sources under {java_root}; scanning smali instead")
-        smali_findings = scan_smali(ap)
+        smali_findings = scan_smali(
+            ap,
+            app_package=pkg or "",
+            include_sdk_sources=effective_sdk_scan,
+        )
         findings += smali_findings
         if not smali_findings:
             C.warn("smali scan produced nothing either; code-level rules did not run")
@@ -1196,6 +1237,7 @@ def analyse_apk(apk: Path, skip_decompile: bool = False) -> dict:
     out = {
         "package": pkg, "apk": str(apk), "hash": inv.get("sha256"),
         "framework": framework,
+        "include_sdk_scan": effective_sdk_scan,
         "manifest": md, "netcfg": netcfg, "findings": flat,
         "counts": _tally(flat),
         "generated_at": C.now_iso(),

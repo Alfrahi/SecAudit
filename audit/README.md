@@ -263,10 +263,12 @@ machine-specific absolute paths.
                         "09_emulator", "10_privacy", "11_deviceprivacy"],
               "spawn_timeout_sec": 60 },
 
-  "scan":   { "skip_thirdparty_paths": ["com/google", "com/android", "androidx",
-              "kotlin", "okhttp3/", "com/squareup/okhttp", "retrofit2/",
-              "com/google/gson", "io/realm/", "com/facebook/react", "dagger/",
-              "butterknife"] },
+  "scan":   { "skip_thirdparty_paths": ["com/google/", "com/android/", "androidx/",
+              "kotlin/", "okhttp3/", "com/squareup/okhttp/", "retrofit2/",
+              "com/google/gson/", "io/realm/", "com/facebook/react/", "dagger/",
+              "butterknife/"],
+              "thirdparty_weight": 0.5, "include_sdk_scan": false,
+              "sdk_findings_cap": 20 },
 
   "report": {
     "stale_after_days": 30,
@@ -354,8 +356,12 @@ findings) so code coverage is never silently zero.
 Plus 21 manifest/resource rules over the decoded `AndroidManifest.xml` and
 resource XML — 92 rule entries in total, 80 distinct rule ids.
 
-Library noise is suppressed twice: `rules_code.SKIP_PACKAGES` (regex hits on
-22 known library packages) and `config.json: scan.skip_thirdparty_paths`.
+Library noise is suppressed at segment boundaries: `rules_code.SKIP_PACKAGES`
+(22 known library package prefixes ending in `/`), `THIRDPARTY_PREFIXES`, and
+`config.json: scan.skip_thirdparty_paths`. By default third-party sources are skipped;
+`--include-sdk-sources` (or `scan.include_sdk_scan: true`) enables scanning of SDK sources
+with findings partitioned into a dedicated report section, weighted (`scan.thirdparty_weight`,
+default 0.5), and capped (`scan.sdk_findings_cap`, default 20/sdk).
 
 `static --no-decompile` reuses an existing jadx tree (useful inside an active
 work directory); it still re-decodes the manifest with apktool. jadx exits
@@ -935,7 +941,7 @@ Analyst volume and rule distribution summaries can be run across scanned targets
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (285 tests, ~0.8s, no device/network)
+.venv/bin/python -m pytest -q                # fast suite (299 tests, ~0.8s, no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .

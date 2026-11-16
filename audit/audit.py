@@ -57,6 +57,8 @@ def build_parser() -> argparse.ArgumentParser:
     add("inventory", "APK metadata + signer certificate", apk=True)
     stat = add("static", "apktool decode + jadx decompile + rule scan", apk=True)
     stat.add_argument("--no-decompile", action="store_true", help="reuse existing jadx output")
+    stat.add_argument("--include-sdk-sources", action="store_true", default=None,
+                      help="scan third-party SDK sources (tagged origin: sdk)")
     add("sca", "dependency-check known vulnerabilities", apk=True)
     mob = add("mobsf", "MobSF static analysis via REST API", apk=True)
     mob_sub = mob.add_subparsers(dest="mobsf_action", metavar="{start,stop,status}")
@@ -96,6 +98,8 @@ def build_parser() -> argparse.ArgumentParser:
                       choices=["inventory", "static", "sca", "mobsf", "dynamic", "report"],
                       help="stage to skip (repeatable)")
     allp.add_argument("--no-decompile", action="store_true", help="reuse existing jadx output")
+    allp.add_argument("--include-sdk-sources", action="store_true", default=None,
+                      help="scan third-party SDK sources in static stage")
     allp.add_argument("--with-dynamic", action="store_true",
                       help="also run the Frida dynamic stage (needs a device)")
     allp.add_argument("--duration", type=int, default=None,
@@ -227,7 +231,11 @@ def main(argv=None) -> int:
         from lib import static as S
 
         for apk in apks:
-            res = S.analyse_apk(apk, skip_decompile=getattr(args, "no_decompile", False))
+            res = S.analyse_apk(
+                apk,
+                skip_decompile=getattr(args, "no_decompile", False),
+                include_sdk_sources=getattr(args, "include_sdk_sources", None),
+            )
             C.ok(f"{res['package']}: {res['counts']}")
         return 0
 
@@ -295,7 +303,11 @@ def main(argv=None) -> int:
                 inventory.inventory(apk)
             slug = slug_for(apk)
             if "static" not in args.skip:
-                res = S.analyse_apk(apk, skip_decompile=args.no_decompile)
+                res = S.analyse_apk(
+                    apk,
+                    skip_decompile=args.no_decompile,
+                    include_sdk_sources=getattr(args, "include_sdk_sources", None),
+                )
                 C.ok(f"{res['package']}: {res['counts']}")
             if "sca" not in args.skip:
                 sca.run([apk])
