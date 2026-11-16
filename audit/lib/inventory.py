@@ -22,12 +22,6 @@ def keytool_bin() -> str | None:
     return C.which("keytool")
 
 
-def glob_or_none(pattern: str) -> list[str]:
-    import glob as _g
-
-    return sorted(_g.glob(pattern))
-
-
 def _parse_badging(text: str) -> dict:
     out: dict = {}
     for line in text.splitlines():
@@ -159,11 +153,3 @@ def _package_of(data: dict) -> str | None:
         if m:
             return m.group(1)
     return None
-
-
-def collect_all() -> list[Path]:
-    d = C.apks_dir()
-    if not d.exists():
-        C.die(f"APK directory not found: {d}")
-    found = sorted([p for p in d.iterdir() if p.is_file() and p.suffix.lower() == ".apk"])
-    return found

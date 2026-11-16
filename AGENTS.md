@@ -28,19 +28,18 @@ otherwise gets wrong (entry points, non-obvious behaviour, conventions).
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 270 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 271 passed,
   3 skipped, 1 xfailed (~0.7s), touches no device, tool, or network.
   Fixture smoke tests: `SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke`
   (runs both vulnerable `TestFixtureSmoke` and clean `TestCleanFixtureSmoke`).
   Live device test: `.venv/bin/python -m pytest -q -k TestDeviceSmoke --requires-device`.
   Single test: `.venv/bin/python -m pytest tests/test_audit.py::TestZapProxy`.
-  The unittest equivalent also works: `.venv/bin/python -m unittest tests.test_audit`.
+  The unittest equivalents also work: `.venv/bin/python -m unittest tests.test_audit`
+  or `.venv/bin/python -m unittest discover -s tests -t .`.
   Run the suite after any change under `audit/`.
 - `./sec-audit preflight` is the environment self-check (tools, adb, docker,
   frida, MobSF/ZAP reachability) and works even if a `lib/` module is broken,
   because `audit.py` imports stage modules lazily — keep that property.
-- `python -m unittest discover -s tests -t .` fails ("Start directory is not
-  importable"); use the commands above.
 
 ## Layout & boundaries
 
