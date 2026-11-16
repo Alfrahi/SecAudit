@@ -60,6 +60,28 @@ _redact_patterns = [
         ),
         r"\1[REDACTED]",
     ),
+    # XML resource element content: <tag ... name="KEY" ...>value</tag>
+    (
+        re.compile(
+            r'(?i)(<[A-Za-z0-9_.-]+[^>]*?\bname=["\']'
+            + _KEY_NAMES
+            + r'["\'][^>]*>)'
+            + r'([^<]{4,})'
+            + r'(</[A-Za-z0-9_.-]+>)'
+        ),
+        r"\1[REDACTED]\3",
+    ),
+    # XML resource attribute: <tag ... name="KEY" ... value="val" .../>
+    (
+        re.compile(
+            r'(?i)(<[A-Za-z0-9_.-]+[^>]*?\b(?:android:)?name=["\']'
+            + _KEY_NAMES
+            + r'["\'][^>]*?\b(?:android:)?value=["\'])'
+            + r'([^"\']{4,})'
+            + r'(["\'])'
+        ),
+        r"\1[REDACTED]\3",
+    ),
     # PEM private-key bodies have no assignment structure to anchor on; the
     # whole base64 block would otherwise reach a report verbatim.
     (re.compile(r'(-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----)[\s\S]*?(-----END [A-Z0-9 ]*PRIVATE KEY-----)'), r'\1[REDACTED]\2'),
@@ -68,6 +90,7 @@ _redact_patterns = [
     (re.compile(r'(?i)(\.putString\s*\(\s*["\'][^"\']*(?:token|password|pwd|secret|pin|otp|cvv|card|account)[^"\']*["\']\s*,\s*["\']?)([^)"\'\s]+)(["\']?\s*\))'), r"\1[REDACTED]\3"),
     (re.compile(r'(?i)(setPrimaryClip\s*\(\s*ClipData\s*\.\s*newPlainText\s*\(\s*[^,]+,\s*["\']?)([^)"\'\s]+)(["\']?\s*\))'), r"\1[REDACTED]\3"),
     (re.compile(r'\b(sk_live_[0-9a-zA-Z]{4})[0-9a-zA-Z]{12,}\b'), r"\1[REDACTED]"),
+    (re.compile(r'\b(pk_live_[0-9a-zA-Z]{4})[0-9a-zA-Z]{12,}\b'), r"\1[REDACTED]"),
     (re.compile(r'\b(AKIA)[0-9A-Z]{16}\b'), r"\1[REDACTED]"),
     # Provider API tokens keep their prefix so the reader can tell *which*
     # kind of credential leaked, never the secret itself.
@@ -184,6 +207,7 @@ KNOWN_CONFIG_SCHEMA = {
         "thirdparty_weight": (int, float),
         "include_sdk_scan": (bool,),
         "sdk_findings_cap": (int,),
+        "secrets": (dict,),
     },
     "report": {
         "stale_after_days": (int,),
@@ -266,6 +290,48 @@ def validate_config(cfg: dict) -> list[str]:
                 warnings.append(
                     f"scan.sdk_findings_cap must be at least 1, got {cap}"
                 )
+        sec = scan.get("secrets")
+        if isinstance(sec, dict):
+            min_ent = sec.get("min_entropy")
+            if min_ent is not None:
+                if isinstance(min_ent, bool) or not isinstance(min_ent, (int, float)):
+                    warnings.append(
+                        f"scan.secrets.min_entropy expected float/int, got {type(min_ent).__name__}"
+                    )
+                elif min_ent < 0.0:
+                    warnings.append(
+                        f"scan.secrets.min_entropy must be non-negative, got {min_ent}"
+                    )
+            min_len = sec.get("min_length")
+            if min_len is not None:
+                if isinstance(min_len, bool) or not isinstance(min_len, int):
+                    warnings.append(
+                        f"scan.secrets.min_length expected int, got {type(min_len).__name__}"
+                    )
+                elif min_len < 1:
+                    warnings.append(
+                        f"scan.secrets.min_length must be at least 1, got {min_len}"
+                    )
+            file_max = sec.get("resource_file_max_bytes")
+            if file_max is not None:
+                if isinstance(file_max, bool) or not isinstance(file_max, int):
+                    warnings.append(
+                        f"scan.secrets.resource_file_max_bytes expected int, got {type(file_max).__name__}"
+                    )
+                elif file_max < 1:
+                    warnings.append(
+                        f"scan.secrets.resource_file_max_bytes must be at least 1, got {file_max}"
+                    )
+            total_max = sec.get("resource_total_max_bytes")
+            if total_max is not None:
+                if isinstance(total_max, bool) or not isinstance(total_max, int):
+                    warnings.append(
+                        f"scan.secrets.resource_total_max_bytes expected int, got {type(total_max).__name__}"
+                    )
+                elif total_max < 1:
+                    warnings.append(
+                        f"scan.secrets.resource_total_max_bytes must be at least 1, got {total_max}"
+                    )
 
     zap = cfg.get("zap")
     if isinstance(zap, dict) and "mode" in zap:
@@ -320,6 +386,12 @@ def load_config(path: Path | str | None = None) -> dict:
             "thirdparty_weight": 0.5,
             "include_sdk_scan": False,
             "sdk_findings_cap": 20,
+            "secrets": {
+                "min_entropy": 3.5,
+                "min_length": 16,
+                "resource_file_max_bytes": 2097152,
+                "resource_total_max_bytes": 20971520,
+            },
         },
         "report": {
             "stale_after_days": 30,

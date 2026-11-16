@@ -332,8 +332,8 @@ RULES = [
         cwe="CWE-798",
         glob="*.java",
         confidence="potential",
-        regex=r'(?i)"\s*(?:[A-Za-z0-9_.-]*\s*)?(?:api[_-]?key|apikey|secret|secret[_-]?key|client[_-]?secret|access[_-]?token|auth[_-]?token|refresh[_-]?token|password|passwd|pwd|bearer|private[_-]?key|encryption[_-]?key)\s*"\s*[,:]?\s*"?\s*[:=]\s*"([^"]{8,})"|"[^"]{12,}"\s*[,:]?\s*[:=]\s*"(?:[A-Za-z0-9_\-]{16,})"',
-        note="High false-positive rate: requires manual triage to separate public config from real secrets.",
+        regex=r'(?i)\\?"\s*([A-Za-z0-9_.-]*?(?:api[_-]?key|apikey|secret|secret[_-]?key|client[_-]?secret|access[_-]?token|auth[_-]?token|refresh[_-]?token|password|passwd|pwd|bearer|private[_-]?key|encryption[_-]?key)(?:[_-][A-Za-z0-9_.-]*|(?![A-Za-z])))\s*\\?"\s*[,:]?\s*\\?"?\s*[:=]\s*\\?"([^"\\\\]{8,})\\?"',
+        note="Credential-shaped literal assigned to a sensitive key name; verify whether key is restricted or public configuration.",
     ),
     dict(
         id="SECRET-PRIVATEKEY",
@@ -483,13 +483,13 @@ RULES = [
     dict(
         id="SECRET-GOOGLE-API",
         title="Hardcoded Google API key",
-        severity="high",
+        severity="info",
         masvs="MASVS-STORAGE-2",
         cwe="CWE-798",
         glob="*.java",
         confidence="likely",
         regex=r'\bAIza[0-9A-Za-z\-_]{35}\b',
-        note="Hardcoded Google API key found in source code; verify restrictions in Google Cloud Console.",
+        note="Hardcoded Google API key found in source code; public client key, verify restrictions in Google Cloud Console.",
     ),
     dict(
         id="SECRET-AWS-KEY",
@@ -953,7 +953,16 @@ SMALI_RULES = [
 SMALI_COMPILED = [dict(r, regex_c=re.compile(r["regex"], re.MULTILINE)) for r in SMALI_RULES]
 
 # "Good" rules are informational controls; they are reported as strengths, not defects.
-POSITIVE = {"PLAT-ENCRYPTED-SP", "PLAT-TAPJACKING-PROTECTED", "NET-CERT-PINNING"}
+POSITIVE = {"PLAT-ENCRYPTED-SP", "PLAT-TAPJACKING-PROTECTED", "NET-CERT-PINNING", "SECRET-GOOGLE-API"}
+
+# Public client identifiers and configuration patterns for classification
+SECRET_PUBLIC_PATTERNS = {
+    "google_api_key": r'\bAIza[0-9A-Za-z\-_]{35}\b',
+    "stripe_publishable": r'\bpk_live_[0-9a-zA-Z]{16,}\b',
+    "firebase_app_id": r'\b1:[0-9]+:android:[0-9a-f]+\b',
+    "sentry_dsn": r'\bhttps://[a-f0-9]+@(?:o[0-9]+\.)?ingest\.sentry\.io/[0-9]+\b|\bhttps://[a-f0-9]{20,32}@(?:[^/]+\.)?sentry\.io/[0-9]+\b',
+    "debug_keystore": r'\b([0-9A-Fa-f]{2}:){19,31}[0-9A-Fa-f]{2}\b',
+}
 
 # Rules whose snippets/matches may expose raw sensitive keys/tokens and must be redacted.
 # NB: redaction itself is universal in static.py; this set is the documented

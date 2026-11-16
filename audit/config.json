@@ -71,7 +71,13 @@
     ],
     "thirdparty_weight": 0.5,
     "include_sdk_scan": false,
-    "sdk_findings_cap": 20
+    "sdk_findings_cap": 20,
+    "secrets": {
+      "min_entropy": 3.5,
+      "min_length": 16,
+      "resource_file_max_bytes": 2097152,
+      "resource_total_max_bytes": 20971520
+    }
   },
   "report": {
     "stale_after_days": 30,

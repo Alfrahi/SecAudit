@@ -14,7 +14,7 @@ from . import rules_manifest as RM
 # permission inventories are *not* controls even though they are informational.
 POSITIVE_IDS = {
     "MANIFEST-PINNING", "PLAT-ENCRYPTED-SP", "DYN-DETECTOR", "PLAT-TAPJACKING-PROTECTED",
-    "NET-CERT-PINNING",
+    "NET-CERT-PINNING", "SECRET-GOOGLE-API",
 }
 
 # Cross-engine duplicates.  MobSF keys are derived from its own rule names;
@@ -83,7 +83,7 @@ _No failures for a control means no defect was *detected*, not that the
 control was exhaustively verified; "positive" rows are controls observed in
 the app (for example `EncryptedSharedPreferences` in use)._
 
-## 3. Positive controls
+## 3. Positive controls / public configuration
 
 {positives}
 
