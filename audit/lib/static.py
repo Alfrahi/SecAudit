@@ -713,6 +713,78 @@ def _paths_finding(root: Path | None, mf: dict) -> RM.Finding | None:
 # Code scanning (jadx sources)
 # --------------------------------------------------------------------------
 
+CRYPTO_LEGACY_NON_SECURITY_KEYWORDS = (
+    "cache", "etag", "gravatar", "filename", "dedupe", "download",
+    "thumbnail", "hashcode", "cachekey", "avatar", "glide", "picasso", "coil",
+)
+
+
+def _extract_second_arg(text_after_key: str) -> str | None:
+    """Extract second argument expression from method call after comma."""
+    m = re.match(r'\s*,\s*', text_after_key)
+    if not m:
+        return None
+    rest = text_after_key[m.end():]
+    depth = 0
+    in_quote = False
+    quote_char = ''
+    arg_chars = []
+    i = 0
+    n = len(rest)
+    while i < n:
+        ch = rest[i]
+        if in_quote:
+            arg_chars.append(ch)
+            if ch == '\\' and i + 1 < n:
+                i += 1
+                arg_chars.append(rest[i])
+            elif ch == quote_char:
+                in_quote = False
+        else:
+            if ch in ('"', "'"):
+                in_quote = True
+                quote_char = ch
+                arg_chars.append(ch)
+            elif ch == '(':
+                depth += 1
+                arg_chars.append(ch)
+            elif ch == ')':
+                if depth == 0:
+                    break
+                depth -= 1
+                arg_chars.append(ch)
+            elif ch in (';', '\n') and depth == 0:
+                break
+            else:
+                arg_chars.append(ch)
+        i += 1
+    return "".join(arg_chars).strip()
+
+
+def _is_store_plaintext_metric_val(arg: str) -> bool:
+    """Check if value expression is metric writing or simple numeric rather than credential."""
+    if not arg:
+        return False
+    if re.search(r'\bString\.valueOf\s*\(', arg):
+        return True
+    if re.search(r'\bgetTime\s*\(\s*\)', arg):
+        return True
+    if re.search(r'\b(?:System\.currentTimeMillis|System\.nanoTime)\s*\(', arg):
+        return True
+    if re.search(r'\b(?:Integer|Long|Double|Float)\.toString\s*\(', arg):
+        return True
+    if re.fullmatch(r'["\']?(?:true|false)["\']?', arg, re.IGNORECASE):
+        return True
+    if re.fullmatch(r'["\']?\s*-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\s*["\']?', arg):
+        return True
+    if re.fullmatch(r'(?:-?\d+(?:\.\d+)?\s*\+\s*["\']\s*["\']|["\']\s*["\']\s*\+\s*-?\d+(?:\.\d+)?)', arg):
+        return True
+    if re.search(r'["\']\s*\+\s*|\+\s*["\']', arg):
+        if any(term in arg.lower() for term in ("gettime", "currenttimemillis", "system.", "date", "time", "count")):
+            return True
+    return False
+
+
 def scan_code(src: Path, target_sdk: int | None = None) -> list[RM.Finding]:
     if not src.exists():
         return []
@@ -720,7 +792,7 @@ def scan_code(src: Path, target_sdk: int | None = None) -> list[RM.Finding]:
     findings: list[RM.Finding] = []
     files = sorted(p for p in src.rglob("*") if p.is_file() and p.suffix in (".java", ".kt"))
     C.log(f"scanning {len(files)} decompiled sources with {len(RC.COMPILED)} rules")
-    hits: dict[str, list[dict]] = {}
+    hits: dict[tuple[str, str], list[dict]] = {}
     for f in files:
         rel = str(f.relative_to(src))
         if RC.is_thirdparty(rel, extra=skip):
@@ -740,27 +812,68 @@ def scan_code(src: Path, target_sdk: int | None = None) -> list[RM.Finding]:
                 if not (glob_pat == "*.java" and f.suffix == ".kt"):
                     continue
             for m in entry["regex_c"].finditer(text):
+                rule_id = entry["id"]
+                sev = entry["severity"]
+                context_bucket = ""
+                key = None
+
+                if rule_id == "STORE-PLAINTEXT":
+                    key = m.group(1) if m.lastindex and m.lastindex >= 1 else None
+                    if not key:
+                        q_m = re.search(r'"([^"]*)"', m.group(0))
+                        key = q_m.group(1) if q_m else ""
+                    arg2 = _extract_second_arg(text[m.end():m.end() + 1000])
+                    if arg2 and _is_store_plaintext_metric_val(arg2):
+                        continue
+
+                elif rule_id == "CRYPTO-LEGACY":
+                    w_start = max(0, m.start() - 300)
+                    w_end = min(len(text), m.end() + 300)
+                    window = text[w_start:w_end].lower()
+                    if any(kw in window for kw in CRYPTO_LEGACY_NON_SECURITY_KEYWORDS):
+                        context_bucket = "non_security_likely"
+                        sev = "info"
+                    else:
+                        context_bucket = "unclassified"
+                        sev = "medium"
+
                 start = text.rfind("\n", 0, m.start()) + 1
                 end = text.find("\n", m.end())
                 line_no = text.count("\n", 0, m.start()) + 1
                 snippet = (text[start:end if end > 0 else None] or "").strip()[:300]
-                hits.setdefault(entry["id"], []).append({
+                hits.setdefault((rule_id, context_bucket), []).append({
                     "rule": entry, "file": rel, "line": line_no,
                     "snippet": C.redact(snippet),
                     "match": C.redact(m.group(0))[:120],
+                    "severity": sev,
+                    "context_bucket": context_bucket,
+                    "key": C.redact(key) if key else None,
                 })
-    for rule_id, locs in hits.items():
+    for (rule_id, context_bucket), locs in hits.items():
         rule = locs[0]["rule"]
         positive = rule_id in RC.POSITIVE
+        sev = "info" if positive else locs[0].get("severity", rule["severity"])
         # group by file to keep evidence readable
         by_file: dict[str, list[dict]] = {}
         for loc in locs:
             by_file.setdefault(loc["file"], []).append(loc)
         first_file, first_locs = next(iter(by_file.items()))
+        extra = {
+            "occurrences": len(locs),
+            "locations": [{"file": l["file"], "line": l["line"], "snippet": l["snippet"]}
+                          for l in locs[:15]],
+            "positive": positive,
+        }
+        if context_bucket:
+            extra["context"] = context_bucket
+        if rule_id == "STORE-PLAINTEXT":
+            k = locs[0].get("key")
+            if k:
+                extra["key"] = k
         findings.append(RM.Finding(
             rule_id=rule_id,
             title=rule["title"],
-            severity="info" if positive else rule["severity"],
+            severity=sev,
             masvs=rule["masvs"],
             confidence=rule["confidence"],
             evidence=(f"{len(locs)} occurrence(s) across {len(by_file)} file(s); "
@@ -772,12 +885,7 @@ def scan_code(src: Path, target_sdk: int | None = None) -> list[RM.Finding]:
             impact=rule.get("impact") or rule.get("note", ""),
             remediation=rule.get("remediation") or RC.RULE_META.get(rule_id, {}).get("remediation", ""),
             verify=rule.get("verify") or RC.RULE_META.get(rule_id, {}).get("verify", ""),
-            extra={
-                "occurrences": len(locs),
-                "locations": [{"file": l["file"], "line": l["line"], "snippet": l["snippet"]}
-                              for l in locs[:15]],
-                "positive": positive,
-            },
+            extra=extra,
         ))
     return findings
 
@@ -800,7 +908,7 @@ def scan_smali(root: Path) -> list[RM.Finding]:
         return []
     skip = C.CONFIG.get("scan", {}).get("skip_thirdparty_paths", [])
     C.log(f"scanning {len(files)} smali files with {len(RC.SMALI_COMPILED)} rules")
-    hits: dict[str, list[dict]] = {}
+    hits: dict[tuple[str, str], list[dict]] = {}
     for f in files:
         rel = str(f.relative_to(root))
         if RC.is_thirdparty(rel, extra=skip):
@@ -811,26 +919,52 @@ def scan_smali(root: Path) -> list[RM.Finding]:
             continue
         for entry in RC.SMALI_COMPILED:
             for m in entry["regex_c"].finditer(text):
+                rule_id = entry["id"]
+                sev = entry["severity"]
+                context_bucket = ""
+                if rule_id == "CRYPTO-LEGACY":
+                    w_start = max(0, m.start() - 300)
+                    w_end = min(len(text), m.end() + 300)
+                    window = text[w_start:w_end].lower()
+                    if any(kw in window for kw in CRYPTO_LEGACY_NON_SECURITY_KEYWORDS):
+                        context_bucket = "non_security_likely"
+                        sev = "info"
+                    else:
+                        context_bucket = "unclassified"
+                        sev = "medium"
+
                 start = text.rfind("\n", 0, m.start()) + 1
                 end = text.find("\n", m.end())
                 line_no = text.count("\n", 0, m.start()) + 1
                 snippet = (text[start:end if end > 0 else None] or "").strip()[:300]
-                hits.setdefault(entry["id"], []).append({
+                hits.setdefault((rule_id, context_bucket), []).append({
                     "rule": entry, "file": rel, "line": line_no,
                     "snippet": C.redact(snippet),
+                    "severity": sev,
+                    "context_bucket": context_bucket,
                 })
     out: list[RM.Finding] = []
-    for rule_id, locs in hits.items():
+    for (rule_id, context_bucket), locs in hits.items():
         rule = locs[0]["rule"]
         meta = RC.RULE_META.get(rule_id, {})
         positive = rule_id in RC.POSITIVE
+        sev = "info" if positive else locs[0].get("severity", rule["severity"])
         by_file = {loc["file"]: loc for loc in locs}
         first = next(iter(by_file.values()))
+        extra = {
+            "occurrences": len(locs),
+            "locations": [{"file": l["file"], "line": l["line"], "snippet": l["snippet"]}
+                          for l in locs[:15]],
+            "engine": "smali",
+            "positive": positive,
+        }
+        if context_bucket:
+            extra["context"] = context_bucket
         out.append(RM.Finding(
             rule_id=rule_id,
             title=rule["title"],
             # same schema as scan_code: positive rules are info and flagged
-            severity="info" if positive else rule["severity"],
+            severity=sev,
             masvs=rule["masvs"],
             confidence=rule["confidence"],
             evidence=(f"{len(locs)} occurrence(s) in smali; impact: {rule.get('note', '')}"),
@@ -841,13 +975,7 @@ def scan_smali(root: Path) -> list[RM.Finding]:
             impact=rule.get("note", ""),
             remediation=meta.get("remediation", ""),
             verify=meta.get("verify", ""),
-            extra={
-                "occurrences": len(locs),
-                "locations": [{"file": l["file"], "line": l["line"], "snippet": l["snippet"]}
-                              for l in locs[:15]],
-                "engine": "smali",
-                "positive": positive,
-            },
+            extra=extra,
         ))
     return out
 

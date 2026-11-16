@@ -665,12 +665,16 @@ class TestReportScoringAndDeduplication(unittest.TestCase):
         # Excluding the potential finding produces a higher score (less penalty)
         self.assertGreater(score_filtered, score_all)
 
-    def test_lead_predicate_keeps_info_findings_in_primary(self):
-        """Informational inventory and positive controls are not misclassified as potential leads."""
+    def test_lead_predicate_segregates_potential_leads(self):
+        """Positive controls and confirmed/likely findings stay in primary, while potential leads move to triage."""
         self.assertFalse(R._is_lead({"rule_id": "PLAT-ENCRYPTED-SP", "severity": "info", "confidence": "likely"}))
-        self.assertFalse(R._is_lead({"rule_id": "MANIFEST-NO-PINNING", "severity": "info", "confidence": "likely"}))
+        self.assertFalse(R._is_lead({"rule_id": "PLAT-ENCRYPTED-SP", "severity": "info", "positive": True, "confidence": "confirmed"}))
         self.assertFalse(R._is_lead({"rule_id": "WEB-JS-ENABLED", "severity": "low", "confidence": "info"}))
-        self.assertTrue(R._is_lead({"rule_id": "CRYPTO-NOIV", "severity": "low", "confidence": "potential"}))
+        self.assertFalse(R._is_lead({"rule_id": "MANIFEST-FRAMEWORK", "severity": "info", "confidence": "likely"}))
+        # Potential leads (including informational confirmation leads) are segregated into Appendix B
+        self.assertTrue(R._is_lead({"rule_id": "CRYPTO-NOIV", "severity": "info", "confidence": "potential"}))
+        self.assertTrue(R._is_lead({"rule_id": "MANIFEST-NO-PINNING", "severity": "info", "confidence": "potential"}))
+        self.assertTrue(R._is_lead({"rule_id": "MANIFEST-FLAG-SECURE", "severity": "info", "confidence": "potential"}))
 
     def test_appendix_b_lists_unverified_leads_and_excludes_them_from_primary(self):
         """Report separates confirmed/likely primary findings from unverified potential leads in Appendix B."""
@@ -4079,6 +4083,52 @@ class TestRuleCorpus(unittest.TestCase):
                 'String emu = "http://10.0.2.2:8080/api";',
             ],
         ),
+        # Symmetric cipher mode requiring an initialization vector
+        "CRYPTO-NOIV": (
+            [
+                'Cipher c = Cipher.getInstance("AES/CBC/PKCS5Padding");',
+                'Cipher c = Cipher.getInstance("AES/GCM/NoPadding");',
+                'Cipher c = Cipher.getInstance("AES/CTR/NoPadding");',
+            ],
+            [
+                'Cipher c = Cipher.getInstance("AES/ECB/PKCS5Padding");',
+                'Cipher c = Cipher.getInstance("AES");',
+                'KeyGenerator kg = KeyGenerator.getInstance("AES");',
+            ],
+        ),
+        # Deprecated hashing or legacy ciphers in security contexts
+        "CRYPTO-LEGACY": (
+            [
+                'MessageDigest md = MessageDigest.getInstance("MD5");',
+                'MessageDigest md = MessageDigest.getInstance("SHA-1");',
+                'MessageDigest md = MessageDigest.getInstance("SHA1");',
+                'Cipher c = Cipher.getInstance("DES/CBC/PKCS5Padding");',
+                'Cipher c = Cipher.getInstance("DESede/CBC/PKCS5Padding");',
+            ],
+            [
+                'MessageDigest md = MessageDigest.getInstance("SHA-256");',
+                'MessageDigest md = MessageDigest.getInstance("SHA-512");',
+                'Cipher c = Cipher.getInstance("AES/GCM/NoPadding");',
+                'KeyGenerator kg = KeyGenerator.getInstance("HmacSHA256");',
+            ],
+        ),
+        # Sensitive values written to SharedPreferences, excluding metric/state keys and metric values.
+        "STORE-PLAINTEXT": (
+            [
+                'editor.putString("auth_token", token);',
+                'prefs.edit().putString("password", pwd).apply();',
+                'editor.putString("user_pin", pin);',
+            ],
+            [
+                'editor.putString("has_account_synced", "true");',
+                'editor.putString("last_token_refresh_time", String.valueOf(now));',
+                'editor.putString("user_last_token", val);',
+                'editor.putString("is_token_valid", "true");',
+                'editor.putString("count_tokens", "10");',
+                'editor.putString("auth_token_metric", String.valueOf(now));',
+                'editor.putString("last_token_refresh_time", date.getTime() + "");',
+            ],
+        ),
     }
 
     def setUp(self):
@@ -4189,6 +4239,154 @@ class TestRuleParity(unittest.TestCase):
             (app / "Vuln.smali").unlink()
             clean_findings = S.scan_smali(src / "smali")
             self.assertNotIn("NET-CLEARTEXT", {f.rule_id for f in clean_findings})
+
+
+class TestRuleRefinements(unittest.TestCase):
+    """Verifies precision refinements for cryptographic and storage rules."""
+
+    def setUp(self):
+        self.old_config = C.CONFIG
+        C.CONFIG = {"scan": {"skip_thirdparty_paths": []}}
+        self.td = tempfile.TemporaryDirectory()
+        self.src = Path(self.td.name)
+
+    def tearDown(self):
+        C.CONFIG = self.old_config
+        self.td.cleanup()
+
+    def test_crypto_noiv_demoted_to_info_lead(self):
+        """Symmetric cipher transformation without IV check is reported as an informational lead."""
+        code = (
+            'class C {\n'
+            '    void f(byte[] data, SecretKey key) throws Exception {\n'
+            '        Cipher c = Cipher.getInstance("AES/CBC/PKCS5Padding");\n'
+            '        c.init(Cipher.ENCRYPT_MODE, key);\n'
+            '        c.doFinal(data);\n'
+            '    }\n'
+            '}\n'
+        )
+        (self.src / "C.java").write_text(code)
+        findings = S.scan_code(self.src)
+        noiv = [f for f in findings if f.rule_id == "CRYPTO-NOIV"]
+        self.assertEqual(len(noiv), 1)
+        self.assertEqual(noiv[0].severity, "info")
+        self.assertEqual(noiv[0].confidence, "potential")
+        self.assertTrue(R._is_lead({"rule_id": "CRYPTO-NOIV", "severity": "info", "confidence": "potential"}))
+
+        # Explicit IvParameterSpec initialization does not produce low+ findings, but keeps the info lead
+        code_iv = (
+            'class C2 {\n'
+            '    void f(byte[] data, SecretKey key, byte[] iv) throws Exception {\n'
+            '        Cipher c = Cipher.getInstance("AES/CBC/PKCS5Padding");\n'
+            '        c.init(Cipher.ENCRYPT_MODE, key, new IvParameterSpec(iv));\n'
+            '        c.doFinal(data);\n'
+            '    }\n'
+            '}\n'
+        )
+        (self.src / "C2.java").write_text(code_iv)
+        findings_iv = S.scan_code(self.src)
+        non_info = [f for f in findings_iv if f.severity in ("low", "medium", "high", "critical")]
+        self.assertEqual(len(non_info), 0)
+        self.assertIn("CRYPTO-NOIV", {f.rule_id for f in findings_iv})
+
+        # Informational potential leads carry zero weight in risk scoring
+        score, rating = R._score([{"rule_id": "CRYPTO-NOIV", "severity": "info", "confidence": "potential"}])
+        self.assertEqual(score, 100)
+        self.assertEqual(rating, "no material findings")
+
+    def test_crypto_legacy_context_downgrade_and_partitioning(self):
+        """MD5/SHA-1 in non-security contexts downgrades to info while auth context remains medium."""
+        # Non-security context: cache key or gravatar URL
+        code_cache = (
+            'class CacheUtil {\n'
+            '    String getCacheKey(String url) throws Exception {\n'
+            '        MessageDigest md = MessageDigest.getInstance("MD5");\n'
+            '        return "cache_" + bytesToHex(md.digest(url.getBytes()));\n'
+            '    }\n'
+            '    String getGravatar(String email) throws Exception {\n'
+            '        MessageDigest md = MessageDigest.getInstance("MD5");\n'
+            '        return "https://gravatar.com/avatar/" + bytesToHex(md.digest(email.getBytes()));\n'
+            '    }\n'
+            '}\n'
+        )
+        (self.src / "CacheUtil.java").write_text(code_cache)
+        findings = S.scan_code(self.src)
+        legacy = [f for f in findings if f.rule_id == "CRYPTO-LEGACY"]
+        self.assertEqual(len(legacy), 1)
+        self.assertEqual(legacy[0].severity, "info")
+        self.assertEqual(legacy[0].extra.get("context"), "non_security_likely")
+        self.assertEqual(legacy[0].extra.get("occurrences"), 2)
+
+        # Security/auth context: password hashing stays medium
+        code_auth = (
+            'class AuthUtil {\n'
+            '    byte[] hashPassword(String password) throws Exception {\n'
+            '        MessageDigest md = MessageDigest.getInstance("MD5");\n'
+            '        return md.digest(password.getBytes());\n'
+            '    }\n'
+            '}\n'
+        )
+        (self.src / "AuthUtil.java").write_text(code_auth)
+        findings = S.scan_code(self.src)
+        legacy_auth = [f for f in findings if f.rule_id == "CRYPTO-LEGACY" and f.severity == "medium"]
+        legacy_info = [f for f in findings if f.rule_id == "CRYPTO-LEGACY" and f.severity == "info"]
+        self.assertEqual(len(legacy_auth), 1)
+        self.assertEqual(legacy_auth[0].extra.get("context"), "unclassified")
+        self.assertEqual(len(legacy_info), 1)
+        self.assertEqual(legacy_info[0].extra.get("context"), "non_security_likely")
+
+    def test_smali_crypto_legacy_context_downgrade(self):
+        """Smali CRYPTO-LEGACY downgrades to info in non-security contexts."""
+        smali_root = self.src / "smali"
+        app = smali_root / "com" / "app"
+        app.mkdir(parents=True)
+        (app / "Cache.smali").write_text(
+            '.class public Lcom/app/Cache;\n'
+            '.super Ljava/lang/Object;\n'
+            '.method public getCacheKey(Ljava/lang/String;)Ljava/lang/String;\n'
+            '    .registers 2\n'
+            '    const-string v0, "MD5"\n'
+            '    return-object v0\n'
+            '.end method\n'
+        )
+        (app / "Auth.smali").write_text(
+            '.class public Lcom/app/Auth;\n'
+            '.super Ljava/lang/Object;\n'
+            '.method public hashPassword(Ljava/lang/String;)Ljava/lang/String;\n'
+            '    .registers 2\n'
+            '    const-string v0, "MD5"\n'
+            '    return-object v0\n'
+            '.end method\n'
+        )
+        findings = S.scan_smali(smali_root)
+        legacy = [f for f in findings if f.rule_id == "CRYPTO-LEGACY"]
+        self.assertEqual(len(legacy), 2)
+        info_lead = next(f for f in legacy if f.severity == "info")
+        med_finding = next(f for f in legacy if f.severity == "medium")
+        self.assertEqual(info_lead.extra.get("context"), "non_security_likely")
+        self.assertEqual(med_finding.extra.get("context"), "unclassified")
+
+    def test_store_plaintext_key_and_metric_value_handling(self):
+        """STORE-PLAINTEXT captures key argument, handles escaped quotes, and skips metric writes."""
+        code = (
+            'class Storage {\n'
+            '    void save(SharedPreferences.Editor ed, String token, long now, String val) {\n'
+            '        ed.putString("auth_token", token);\n'
+            '        ed.putString("last_token_refresh_time", String.valueOf(now));\n'
+            '        ed.putString("user_last_token", val);\n'
+            '        ed.putString("token_metric_count", 10 + "");\n'
+            '        ed.putString("has_account_synced", "true");\n'
+            '        ed.putString("user_pin", "pin \\"1234\\"");\n'
+            '    }\n'
+            '}\n'
+        )
+        (self.src / "Storage.java").write_text(code)
+        findings = S.scan_code(self.src)
+        store = [f for f in findings if f.rule_id == "STORE-PLAINTEXT"]
+        self.assertEqual(len(store), 1)
+        self.assertEqual(store[0].severity, "medium")
+        self.assertEqual(store[0].extra.get("key"), "auth_token")
+        self.assertEqual(store[0].extra.get("occurrences"), 2)
 
 
 class TestFixtureSmoke(unittest.TestCase):
@@ -4351,30 +4549,34 @@ class TestCleanFixtureSmoke(unittest.TestCase):
             f"clean fixture must produce 0 high+ findings, got: {high_or_critical}",
         )
 
-        # Baseline defect findings must not exceed 2 medium issues
+        # Baseline defect findings must produce zero medium+ issues
         actionable_defects = [
             f for f in findings
             if not f.get("positive") and f.get("severity") in ("medium", "high", "critical")
         ]
-        self.assertLessEqual(
+        self.assertEqual(
             len(actionable_defects),
-            2,
-            f"expected <= 2 medium+ defect findings, got {len(actionable_defects)}: {actionable_defects}",
+            0,
+            f"expected 0 medium+ defect findings, got {len(actionable_defects)}: {actionable_defects}",
         )
 
         by_id = {f.get("rule_id"): f for f in findings if f.get("rule_id")}
         self.assertNotIn("NET-CLEARTEXT", by_id, "clean fixture must produce zero NET-CLEARTEXT findings")
+        self.assertNotIn("STORE-PLAINTEXT", by_id, "clean fixture must produce zero STORE-PLAINTEXT findings")
         self.assertNotIn("MANIFEST-TASKAFFINITY", by_id, "clean fixture with explicit taskAffinity must not trip task affinity alert")
         self.assertNotIn("MANIFEST-EXPORTED-NO-PERM", by_id, "clean fixture launcher activity must be exempt from exported alert")
         comp_finding = by_id.get("MANIFEST-EXPORTED-COMPONENTS")
         self.assertIsNotNone(comp_finding, "clean fixture must include component inventory")
         self.assertIn(".MainActivity", comp_finding.get("launcher_exempt", []))
         self.assertIn("launcher-exempt", comp_finding.get("evidence", ""))
+        self.assertIn("CRYPTO-NOIV", by_id, "clean fixture includes CRYPTO-NOIV as informational lead")
+        self.assertEqual(by_id["CRYPTO-NOIV"].get("severity"), "info")
+        self.assertEqual(by_id["CRYPTO-NOIV"].get("confidence"), "potential")
 
         # Non-failing score and rating
         score, rating = R._score(findings)
-        self.assertGreaterEqual(score, 75, f"expected clean fixture score >= 75, got {score}")
-        self.assertEqual(rating, "good", f"expected clean fixture rating 'good', got {rating}")
+        self.assertEqual(score, 100, f"expected clean fixture score 100, got {score}")
+        self.assertEqual(rating, "no material findings", f"expected clean fixture rating 'no material findings', got {rating}")
 
 
 class TestPrecisionAnalysis(unittest.TestCase):
