@@ -3,6 +3,34 @@ from __future__ import annotations
 
 import re
 
+# Shared denylist of non-network hosts, schema namespaces, and local addresses
+# for cleartext HTTP endpoint detection in Java/Kotlin sources and smali fallback.
+NON_NETWORK_HTTP_HOSTS: tuple[str, ...] = (
+    "schemas.android.com",
+    "www.w3.org",
+    "xml.org",
+    "ns.adobe.com",
+    "java.sun.com",
+    "apache.org",
+    "xmlpull.org",
+    "www.oauth.net",
+    "purl.org",
+    "json-schema.org",
+    "example.com",
+    "schemas.xmlsoap.org",
+    "www.springframework.org",
+)
+
+NET_CLEARTEXT_DENYLIST: tuple[str, ...] = (
+    "localhost",
+    r"127\.0\.0\.1",
+    r"10\.0\.2\.2",
+    r"@string/",
+    r"\?attr/",
+) + tuple(h.replace(".", r"\.") for h in NON_NETWORK_HTTP_HOSTS)
+
+_NET_CLEARTEXT_LOOKAHEAD = f"(?!{'|'.join(NET_CLEARTEXT_DENYLIST)})"
+
 # Each rule: id, title, severity, masvs, cwe, regex, glob, confidence, notes
 RULES = [
     # ---------------- Cryptography ----------------
@@ -83,7 +111,7 @@ RULES = [
         cwe="CWE-319",
         glob="*.java",
         confidence="likely",
-        regex=r'"(?:http|ws)://(?!localhost|127\.0\.0\.1|10\.0\.2\.2)[A-Za-z0-9._-]{3,}[^"]*"',
+        regex=rf'"(?:http|ws)://{_NET_CLEARTEXT_LOOKAHEAD}[A-Za-z0-9._-]{{3,}}[^"]*"',
         note="Plain HTTP exposes traffic to interception on hostile networks.",
     ),
     dict(
@@ -793,7 +821,7 @@ SMALI_RULES = [
         masvs="MASVS-NETWORK-1",
         cwe="CWE-319",
         confidence="likely",
-        regex=r'const-string[^"]*"(?:http|ws)://(?!localhost|127\.0\.0\.1|10\.0\.2\.2|schemas\.android\.com|www\.w3\.org|ns\.adobe\.com|java\.sun\.com|apache\.org|xmlpull\.org|www\.oauth\.net|purl\.org|xml\.org)',
+        regex=rf'const-string[^"]*"(?:http|ws)://{_NET_CLEARTEXT_LOOKAHEAD}',
         note="Plain HTTP exposes traffic to interception on hostile networks.",
     ),
     dict(
