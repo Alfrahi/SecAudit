@@ -4055,6 +4055,30 @@ class TestRuleCorpus(unittest.TestCase):
                 '{"app_name": "My Cool Application X"}',
             ],
         ),
+        # Cleartext HTTP/WS endpoints in code, excluding local loopback,
+        # non-network XML/schema namespaces, and resource references.
+        "NET-CLEARTEXT": (
+            [
+                'String url = "http://api.example.org/x";',
+                'String url = "http://10.1.1.5:8080";',
+                'String url = "ws://socket.host/x";',
+                'val endpoint = "http://api.example.org/x"',
+                'const-string v0, "http://api.example.org/x"',
+            ],
+            [
+                'String ns = "http://schemas.android.com/apk/res/android";',
+                'String svg = "http://www.w3.org/2000/svg";',
+                'String feat = "http://xml.org/sax/features/x";',
+                'String dc = "http://purl.org/dc/elements/1.1/";',
+                'String schema = "http://example.com/schema";',
+                'String res = "@string/base_url";',
+                'String res = "http://@string/base_url";',
+                'String attr = "http://?attr/base_url";',
+                'String local = "http://localhost:8080/api";',
+                'String loopback = "http://127.0.0.1:8080/api";',
+                'String emu = "http://10.0.2.2:8080/api";',
+            ],
+        ),
     }
 
     def setUp(self):
@@ -4096,6 +4120,75 @@ class TestRuleCorpus(unittest.TestCase):
             "SECRET-ASSIGN",
             self._ids("SECRET-ASSIGN",
                       'Map<String, String> c = {"content_type": "application_octet_stream"};'))
+
+
+class TestRuleParity(unittest.TestCase):
+    """Parity tests between Java/Kotlin and smali fallback rule implementations."""
+
+    def test_net_cleartext_denylists_are_byte_identical(self):
+        java_rule = next(r for r in RC.RULES if r["id"] == "NET-CLEARTEXT")
+        smali_rule = next(r for r in RC.SMALI_RULES if r["id"] == "NET-CLEARTEXT")
+        m_java = re.search(r"\(\?!([^)]+)\)", java_rule["regex"])
+        m_smali = re.search(r"\(\?!([^)]+)\)", smali_rule["regex"])
+        self.assertIsNotNone(m_java, "Java NET-CLEARTEXT regex must include negative lookahead")
+        self.assertIsNotNone(m_smali, "Smali NET-CLEARTEXT regex must include negative lookahead")
+        self.assertEqual(
+            m_java.group(1),
+            m_smali.group(1),
+            "Java and Smali NET-CLEARTEXT denylists must be byte-identical",
+        )
+        self.assertEqual(
+            m_java.group(1),
+            "|".join(RC.NET_CLEARTEXT_DENYLIST),
+            "NET-CLEARTEXT denylist must match NET_CLEARTEXT_DENYLIST constant",
+        )
+        for host in RC.NON_NETWORK_HTTP_HOSTS:
+            self.assertIn(
+                host.replace(".", r"\."),
+                m_java.group(1),
+                f"host {host} must be excluded in NET-CLEARTEXT denylist",
+            )
+        for item in ("localhost", r"127\.0\.0\.1", r"10\.0\.2\.2", r"@string/", r"\?attr/"):
+            self.assertIn(item, m_java.group(1), f"prefix {item} must be in NET-CLEARTEXT denylist")
+
+    def test_smali_cleartext_positives_and_negatives(self):
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td)
+            app = src / "smali" / "com" / "app"
+            app.mkdir(parents=True)
+            # Positive smali const-strings
+            (app / "Vuln.smali").write_text(
+                '.method public f()V\n'
+                '    const-string v0, "http://api.example.org/x"\n'
+                '    const-string v1, "http://10.1.1.5:8080"\n'
+                '    const-string v2, "ws://socket.host/x"\n'
+                '    return-void\n'
+                '.end method\n'
+            )
+            findings = S.scan_smali(src / "smali")
+            by_id = {f.rule_id: f for f in findings}
+            self.assertIn("NET-CLEARTEXT", by_id)
+
+            # Negative smali const-strings
+            (app / "Clean.smali").write_text(
+                '.method public f()V\n'
+                '    const-string v0, "http://schemas.android.com/apk/res/android"\n'
+                '    const-string v1, "http://www.w3.org/2000/svg"\n'
+                '    const-string v2, "http://xml.org/sax/features/x"\n'
+                '    const-string v3, "http://purl.org/dc/elements/1.1/"\n'
+                '    const-string v4, "http://example.com/schema"\n'
+                '    const-string v5, "http://@string/base_url"\n'
+                '    const-string v6, "http://?attr/base_url"\n'
+                '    const-string v7, "http://localhost:8080"\n'
+                '    const-string v8, "http://127.0.0.1:8080"\n'
+                '    const-string v9, "http://10.0.2.2:8080"\n'
+                '    return-void\n'
+                '.end method\n'
+            )
+            # Scan only Clean.smali
+            (app / "Vuln.smali").unlink()
+            clean_findings = S.scan_smali(src / "smali")
+            self.assertNotIn("NET-CLEARTEXT", {f.rule_id for f in clean_findings})
 
 
 class TestFixtureSmoke(unittest.TestCase):
@@ -4270,6 +4363,7 @@ class TestCleanFixtureSmoke(unittest.TestCase):
         )
 
         by_id = {f.get("rule_id"): f for f in findings if f.get("rule_id")}
+        self.assertNotIn("NET-CLEARTEXT", by_id, "clean fixture must produce zero NET-CLEARTEXT findings")
         self.assertNotIn("MANIFEST-TASKAFFINITY", by_id, "clean fixture with explicit taskAffinity must not trip task affinity alert")
         self.assertNotIn("MANIFEST-EXPORTED-NO-PERM", by_id, "clean fixture launcher activity must be exempt from exported alert")
         comp_finding = by_id.get("MANIFEST-EXPORTED-COMPONENTS")
