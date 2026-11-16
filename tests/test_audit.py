@@ -28,6 +28,7 @@ from lib import report as R
 from lib import rules_code as RC
 from lib import rules_manifest as RM
 from lib import precision as P
+from lib import secrets as SEC
 from lib import static as S
 from lib import zap as Z
 
@@ -1471,6 +1472,24 @@ class TestConfigSchemaValidation(unittest.TestCase):
         base = {"paths": {"apks": "apks"}}
         merged = C._deep_merge(base, [1, 2, 3])
         self.assertEqual(merged, base)
+
+    def test_secrets_schema_validation_warnings(self):
+        cfg = {
+            "scan": {
+                "secrets": {
+                    "min_entropy": -1.0,
+                    "min_length": 0,
+                    "resource_file_max_bytes": -5,
+                    "resource_total_max_bytes": "huge",
+                }
+            }
+        }
+        with mock.patch.object(C, "warn"):
+            warnings = C.validate_config(cfg)
+            self.assertTrue(any("scan.secrets.min_entropy must be non-negative" in w for w in warnings))
+            self.assertTrue(any("scan.secrets.min_length must be at least 1" in w for w in warnings))
+            self.assertTrue(any("scan.secrets.resource_file_max_bytes must be at least 1" in w for w in warnings))
+            self.assertTrue(any("scan.secrets.resource_total_max_bytes expected int" in w for w in warnings))
 
     def test_invalid_zap_mode_warns(self):
         cfg = {"zap": {"mode": "extreme_attack"}}
@@ -4084,7 +4103,9 @@ class TestRuleCorpus(unittest.TestCase):
                 # (JSON / map / properties) literals
                 '{"api_key": "abcdef1234567890"}',
                 '{"client_secret": "abcdef1234567890"}',
-                '{"password": "hunter2hunter2"}',
+                '{"password": "hunter2_secret_token_1234"}',
+                '{"googleApiKey": "abcdef1234567890"}',
+                '{"dbPassword": "hunter2_secret_token_1234"}',
             ],
             [
                 # benign colon- and comma-separated literals that must not
@@ -4092,6 +4113,7 @@ class TestRuleCorpus(unittest.TestCase):
                 'headers.put("content_type", "application_octet_stream")',
                 'String name = "My Cool Application Name Goes Here";',
                 '{"app_name": "My Cool Application X"}',
+                '{"secretary": "abcdef1234567890"}',
             ],
         ),
         # Cleartext HTTP/WS endpoints in code, excluding local loopback,
@@ -4196,11 +4218,9 @@ class TestRuleCorpus(unittest.TestCase):
                 self.assertNotIn(rule_id, self._ids(rule_id, sample),
                                  f"{rule_id} false positive on: {sample!r}")
 
-    @unittest.expectedFailure
     def test_secret_assign_map_literal_known_false_positive(self):
-        """Map literal false positive: `{"content_type": "application_octet_stream"}`
-        matches the colon-separated second branch.  Kept as a known, documented
-        false positive until the pattern is narrowed."""
+        """Map literal: `{"content_type": "application_octet_stream"}` does not trigger
+        SECRET-ASSIGN when narrowed and classified by the secret engine."""
         self.assertNotIn(
             "SECRET-ASSIGN",
             self._ids("SECRET-ASSIGN",
@@ -4487,6 +4507,7 @@ class TestFixtureSmoke(unittest.TestCase):
             "NET-CLEARTEXT",
             "NET-TRUST-ALL",
             "PRIV-BROADCAST",
+            "SECRET-ASSIGN",
             "SECRET-JWT-TOKEN",
             "SECRET-STRIPE-KEY",
             "STORE-EXTERNAL",
@@ -4498,6 +4519,9 @@ class TestFixtureSmoke(unittest.TestCase):
         }
         for exp in expected_rules:
             self.assertIn(exp, by_id, f"expected fixture rule {exp} not found")
+
+        self.assertEqual(by_id["SECRET-ASSIGN"].get("surface"), "resource")
+        self.assertIn("assets/config.json", by_id["SECRET-ASSIGN"].get("location", ""))
 
         # Launcher activity is exempt from unguarded export alerts, while non-launcher components are flagged
         no_perm_evidences = [
@@ -5438,6 +5462,377 @@ class TestThirdPartyPartitioning(unittest.TestCase):
         with mock.patch.dict(C.CONFIG["scan"], {"thirdparty_weight": 1.0}):
             score_full, _ = R._score(sdk_only)
         self.assertGreater(score_half, score_full)
+
+
+class TestSecretEngine(unittest.TestCase):
+    """Unit tests for the Shannon entropy and secret classification engine."""
+
+    def setUp(self):
+        self.old_config = C.CONFIG
+        C.load_config()
+
+    def tearDown(self):
+        C.CONFIG = self.old_config
+
+    def test_entropy_computation(self):
+        # Empty string
+        self.assertEqual(SEC.entropy(""), 0.0)
+        # Uniform single character
+        self.assertEqual(SEC.entropy("aaaaaa"), 0.0)
+        # Two characters in equal frequency
+        self.assertAlmostEqual(SEC.entropy("abababab"), 1.0, places=4)
+        # 16 distinct characters: log2(16) == 4.0
+        self.assertAlmostEqual(SEC.entropy("abcdef0123456789"), 4.0, places=4)
+        # Low entropy repetition
+        self.assertLess(SEC.entropy("1111222233334444"), 2.5)
+
+    def test_allowlist_classification(self):
+        # Google API key
+        k, sev, conf, reason = SEC.classify("AIzaSyD-1234567890abcdefghijklmnopqrstu")
+        self.assertEqual(k, "public_client_key")
+        self.assertEqual(sev, "info")
+        self.assertIn("Google API key", reason)
+
+        # Firebase Mobile App ID
+        k, sev, conf, reason = SEC.classify("1:1234567890:android:abcdef1234567890")
+        self.assertEqual(k, "public_client_key")
+        self.assertEqual(sev, "info")
+        self.assertIn("Firebase", reason)
+
+        # Sentry DSN
+        k, sev, conf, reason = SEC.classify("https://abcdef1234567890@o1234.ingest.sentry.io/123456")
+        self.assertEqual(k, "public_client_key")
+        self.assertEqual(sev, "info")
+
+        # Bugsnag / Mixpanel public token with key hint
+        k, sev, conf, reason = SEC.classify("a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4", key_hint="bugsnag_api_key")
+        self.assertEqual(k, "public_client_key")
+        self.assertEqual(sev, "info")
+
+        # Debug keystore fingerprint
+        k, sev, conf, reason = SEC.classify("20:04:E2:0F:7B:3A:45:32:41:96:37:A6:49:EE:41:BD:39:1A:1F:B5")
+        self.assertEqual(k, "public_client_key")
+        self.assertEqual(sev, "info")
+
+        # example.com reference
+        k, sev, conf, reason = SEC.classify("https://api.example.com/v1/keys/1234567890abcdef")
+        self.assertEqual(k, "non_secret")
+        self.assertEqual(sev, "info")
+
+    def test_structural_formats_validation(self):
+        # Stripe live secret key
+        k, sev, conf, _ = SEC.classify("sk_live_9f2a7c41b6e3d5801abf9a8b7c6d5e4f")
+        self.assertEqual(k, "credential")
+        self.assertEqual(sev, "critical")
+        self.assertEqual(conf, "confirmed")
+
+        # Stripe live publishable key
+        k, sev, conf, _ = SEC.classify("pk_live_9f2a7c41b6e3d5801abf9a8b7c6d5e4f")
+        self.assertEqual(k, "public_client_key")
+        self.assertEqual(sev, "info")
+
+        # AWS Access Key ID
+        k, sev, conf, _ = SEC.classify("AKIAIOSFODNN7EXAMPLE")
+        self.assertEqual(k, "credential")
+        self.assertEqual(sev, "critical")
+        self.assertEqual(conf, "confirmed")
+
+        # GitHub personal access tokens
+        k, sev, conf, _ = SEC.classify("ghp_123456789012345678901234567890123456")
+        self.assertEqual(k, "credential")
+        self.assertEqual(sev, "critical")
+        self.assertEqual(conf, "confirmed")
+
+        k, sev, conf, _ = SEC.classify("github_pat_11AABCDEF01234567890_abcdefghijklmnopqrstuvwxyz")
+        self.assertEqual(k, "credential")
+        self.assertEqual(sev, "critical")
+
+        # Slack webhook and token
+        k, sev, conf, _ = SEC.classify("https://hooks.slack.com/services/T00000000/B00000000/XXXXXXXXXXXXXXXXXXXXXXXX")
+        self.assertEqual(k, "credential")
+        self.assertEqual(sev, "high")
+
+        k, sev, conf, _ = SEC.classify("xoxb-1234567890-123456789012-abcdefghijklmnopqrstuvwx")
+        self.assertEqual(k, "credential")
+        self.assertEqual(sev, "high")
+
+        # Valid JWT triple segment
+        jwt_token = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
+        k, sev, conf, _ = SEC.classify(jwt_token)
+        self.assertEqual(k, "credential")
+        self.assertEqual(sev, "high")
+        self.assertEqual(conf, "likely")
+
+        # PEM private key header
+        k, sev, conf, _ = SEC.classify("-----BEGIN RSA PRIVATE KEY----- MIIEowIBAAKCAQEA...")
+        self.assertEqual(k, "credential")
+        self.assertEqual(sev, "critical")
+
+    def test_benign_map_literals_classify_as_non_secret(self):
+        # putString with content_type must be classified as non_secret
+        k, sev, conf, _ = SEC.classify("application_octet_stream", key_hint="content_type")
+        self.assertEqual(k, "non_secret")
+
+        k, sev, conf, _ = SEC.classify("My Cool Application Name", key_hint="app_name")
+        self.assertEqual(k, "non_secret")
+
+    def test_putstring_content_type_in_code_stays_silent(self):
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td)
+            (src / "AppConfig.java").write_text("""
+            class AppConfig {
+                void setup(android.content.SharedPreferences.Editor editor) {
+                    editor.putString("content_type", "application_octet_stream");
+                }
+            }
+            """)
+            findings = S.scan_code(src)
+            secret_findings = [f for f in findings if f.rule_id == "SECRET-ASSIGN"]
+            self.assertEqual(len(secret_findings), 0)
+
+    def test_unclassified_entropy_and_length_boundaries(self):
+        # Keyword present with high entropy and sufficient length -> credential
+        k, sev, conf, _ = SEC.classify("abcdef1234567890", key_hint="client_secret")
+        self.assertEqual(k, "credential")
+        self.assertEqual(sev, "high")
+
+        # Keyword present with low entropy -> non_secret
+        k, sev, conf, _ = SEC.classify("1111111122222222", key_hint="client_secret")
+        self.assertEqual(k, "non_secret")
+
+        # Keyword present with length < 16 -> non_secret
+        k, sev, conf, _ = SEC.classify("short_secret", key_hint="client_secret")
+        self.assertEqual(k, "non_secret")
+
+        # No keyword and no validated format -> non_secret
+        k, sev, conf, _ = SEC.classify("abcdef1234567890", key_hint="normal_field")
+        self.assertEqual(k, "non_secret")
+
+        # Value contains whitespace -> non_secret
+        k, sev, conf, _ = SEC.classify("token value with spaces", key_hint="access_token")
+        self.assertEqual(k, "non_secret")
+
+        # Key contains keyword as substring without boundary -> non_secret
+        k, sev, conf, _ = SEC.classify("abcdef1234567890", key_hint="secretary")
+        self.assertEqual(k, "non_secret")
+
+    def test_compound_camelcase_key_names_detected(self):
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td)
+            (src / "CompoundKeys.java").write_text("""
+            class CompoundKeys {
+                String k1 = "{\\"googleApiKey\\": \\"abcdef1234567890\\"}";
+                String k2 = "{\\"myApiKey\\": \\"abcdef1234567890\\"}";
+                String k3 = "{\\"dbPassword\\": \\"hunter2_secret_token_1234\\"}";
+                String k4 = "{\\"awsSecretKey\\": \\"abcdef1234567890\\"}";
+            }
+            """)
+            findings = S.scan_code(src)
+            secret_findings = [f for f in findings if f.rule_id == "SECRET-ASSIGN"]
+            self.assertEqual(len(secret_findings), 1)
+            self.assertEqual(secret_findings[0].extra.get("occurrences"), 4)
+
+    def test_confidence_propagation_in_code_findings(self):
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td)
+            (src / "LiveKey.java").write_text("""
+            class LiveKey {
+                String k = "{\\"api_key\\": \\"sk_live_9f2a7c41b6e3d5801abf9a8b7c6d5e4f\\"}";
+            }
+            """)
+            findings = S.scan_code(src)
+            assign_f = next(f for f in findings if f.rule_id == "SECRET-ASSIGN")
+            self.assertEqual(assign_f.confidence, "confirmed")
+
+    def test_defensive_config_reading(self):
+        with mock.patch.dict(C.CONFIG["scan"], {"secrets": {"min_entropy": "invalid", "min_length": "invalid"}}):
+            ent, length, f_max, t_max = S._get_secrets_config()
+            self.assertEqual(ent, 3.5)
+            self.assertEqual(length, 16)
+            self.assertEqual(f_max, 2 * 1024 * 1024)
+            self.assertEqual(t_max, 20 * 1024 * 1024)
+
+
+class TestResourceSecretScan(unittest.TestCase):
+    """Integration tests for non-Java resource and asset secret scanning."""
+
+    def setUp(self):
+        self.old_config = C.CONFIG
+        C.load_config()
+        self.td = tempfile.TemporaryDirectory()
+        self.root = Path(self.td.name)
+
+    def tearDown(self):
+        C.CONFIG = self.old_config
+        self.td.cleanup()
+
+    def test_secret_in_strings_xml_and_assets_config(self):
+        # 1. Populate strings.xml
+        res_values = self.root / "res" / "values"
+        res_values.mkdir(parents=True)
+        strings_xml = res_values / "strings.xml"
+        strings_xml.write_text("""<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">TestApp</string>
+    <string name="stripe_live_key">sk_live_9f2a7c41b6e3d5801abf9a8b7c6d5e4f</string>
+    <string name="google_api_key">AIzaSyD-1234567890abcdefghijklmnopqrstu</string>
+</resources>
+""")
+
+        # 2. Populate assets/config.json
+        assets_dir = self.root / "assets"
+        assets_dir.mkdir(parents=True)
+        config_json = assets_dir / "config.json"
+        config_json.write_text(json.dumps({
+            "env": "production",
+            "client_secret": "abcdef1234567890abcdef",
+            "database_url": "https://api.example.com/db"
+        }))
+
+        # 3. Populate binary asset that should be skipped
+        binary_file = assets_dir / "data.jar"
+        binary_file.write_bytes(b"PK\x03\x04" + b"\x00" * 100)
+
+        findings = S.scan_resources(self.root)
+        self.assertGreaterEqual(len(findings), 3)
+
+        by_rule = {f.rule_id: f for f in findings}
+        self.assertIn("SECRET-STRIPE-KEY", by_rule)
+        self.assertIn("SECRET-GOOGLE-API", by_rule)
+        self.assertIn("SECRET-ASSIGN", by_rule)
+
+        # Check surface attribute and source
+        stripe_f = by_rule["SECRET-STRIPE-KEY"]
+        self.assertEqual(stripe_f.source, "static")
+        self.assertEqual(stripe_f.extra.get("surface"), "resource")
+        self.assertIn("res/values/strings.xml", stripe_f.location)
+
+        # Check Google API key is treated as public client key (info, positive)
+        g_f = by_rule["SECRET-GOOGLE-API"]
+        self.assertEqual(g_f.severity, "info")
+        self.assertTrue(g_f.extra.get("positive"))
+
+        # Check asset config finding
+        assign_f = by_rule["SECRET-ASSIGN"]
+        self.assertEqual(assign_f.source, "static")
+        self.assertEqual(assign_f.extra.get("surface"), "resource")
+        self.assertIn("assets/config.json", assign_f.location)
+
+        # Redaction verification: neither raw secret should appear in snippets
+        self.assertNotIn("sk_live_9f2a7c41b6e3d5801abf9a8b7c6d5e4f", stripe_f.snippet)
+        self.assertNotIn("abcdef1234567890abcdef", assign_f.snippet)
+
+    def test_binary_asset_skipped_without_error(self):
+        assets_dir = self.root / "assets"
+        assets_dir.mkdir(parents=True)
+        (assets_dir / "native.so").write_bytes(b"\x7fELF" + b"\x00" * 50)
+        (assets_dir / "image.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 50)
+        (assets_dir / "corrupt.bin").write_bytes(b"\x00\x01\x02\x03\xff")
+
+        findings = S.scan_resources(self.root)
+        self.assertEqual(findings, [])
+
+    def test_xml_entropy_secret_redaction(self):
+        res_values = self.root / "res" / "values"
+        res_values.mkdir(parents=True)
+        strings_xml = res_values / "strings.xml"
+        raw_secret = "Zx9Qk2Lm8Vb3Nc7Yt5Wq1"
+        strings_xml.write_text(f"""<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="client_secret">{raw_secret}</string>
+</resources>
+""")
+        findings = S.scan_resources(self.root)
+        self.assertEqual(len(findings), 1)
+        f = findings[0]
+        self.assertEqual(f.rule_id, "SECRET-ASSIGN")
+        self.assertNotIn(raw_secret, f.snippet)
+        self.assertIn("[REDACTED]", f.snippet)
+        # Direct pattern redaction check
+        redacted = C.redact(f'<string name="client_secret">{raw_secret}</string>')
+        self.assertNotIn(raw_secret, redacted)
+        self.assertIn("[REDACTED]", redacted)
+
+    def test_total_resource_scan_cap_stops_across_all_directories(self):
+        assets_dir = self.root / "assets"
+        assets_dir.mkdir(parents=True)
+        (assets_dir / "config.json").write_text('{"api_key": "' + 'a' * 200 + '"}')
+
+        raw_dir = self.root / "res" / "raw"
+        raw_dir.mkdir(parents=True)
+        (raw_dir / "secrets.txt").write_text('api_key=abcdef1234567890')
+
+        with mock.patch.dict(C.CONFIG["scan"], {"secrets": {"resource_total_max_bytes": 150}}):
+            findings = S.scan_resources(self.root)
+            raw_locations = [f.location for f in findings if "res/raw" in f.location]
+            self.assertEqual(raw_locations, [])
+
+    def test_locale_deduplication(self):
+        res_values = self.root / "res" / "values"
+        res_values.mkdir(parents=True)
+        (res_values / "strings.xml").write_text("""<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="api_secret">abcdef1234567890abcdef</string>
+</resources>
+""")
+        res_fr = self.root / "res" / "values-fr"
+        res_fr.mkdir(parents=True)
+        (res_fr / "strings.xml").write_text("""<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="api_secret">abcdef1234567890abcdef</string>
+</resources>
+""")
+        findings = S.scan_resources(self.root)
+        self.assertEqual(len(findings), 1)
+
+    def test_resource_scan_file_size_cap_respected(self):
+        assets_dir = self.root / "assets"
+        assets_dir.mkdir(parents=True)
+        large_json = assets_dir / "large.json"
+        # Write 3 MB file exceeding default 2 MB per-file cap
+        large_json.write_text('{"api_key": "' + 'x' * (3 * 1024 * 1024) + '"}')
+
+        findings = S.scan_resources(self.root)
+        self.assertEqual(findings, [])
+
+    def test_comment_continuation_lines_in_assets_skipped(self):
+        assets_dir = self.root / "assets"
+        assets_dir.mkdir(parents=True)
+        (assets_dir / "sample.properties").write_text("""/*
+ * api_key=abcdef1234567890abcdef
+ * secret_token=abcdef1234567890abcdef
+ */
+""")
+        findings = S.scan_resources(self.root)
+        self.assertEqual(findings, [])
+
+    def test_resource_variant_scanned_when_absent_in_base(self):
+        res_v21 = self.root / "res" / "values-v21"
+        res_v21.mkdir(parents=True)
+        (res_v21 / "strings.xml").write_text("""<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="v21_secret">abcdef1234567890abcdef</string>
+</resources>
+""")
+        findings = S.scan_resources(self.root)
+        self.assertEqual(len(findings), 1)
+        self.assertIn("values-v21", findings[0].location)
+
+    def test_publishable_stripe_key_title_and_positive(self):
+        res_values = self.root / "res" / "values"
+        res_values.mkdir(parents=True)
+        (res_values / "strings.xml").write_text("""<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="stripe_publishable">pk_live_9f2a7c41b6e3d5801abf9a8b7c6d5e4f</string>
+</resources>
+""")
+        findings = S.scan_resources(self.root)
+        self.assertEqual(len(findings), 1)
+        f = findings[0]
+        self.assertEqual(f.rule_id, "SECRET-STRIPE-KEY")
+        self.assertEqual(f.title, "Stripe publishable client key")
+        self.assertEqual(f.severity, "info")
+        self.assertTrue(f.extra.get("positive"))
 
 
 class TestDeviceSmoke(unittest.TestCase):

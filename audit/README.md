@@ -268,7 +268,10 @@ machine-specific absolute paths.
               "com/google/gson/", "io/realm/", "com/facebook/react/", "dagger/",
               "butterknife/"],
               "thirdparty_weight": 0.5, "include_sdk_scan": false,
-              "sdk_findings_cap": 20 },
+              "sdk_findings_cap": 20,
+              "secrets": { "min_entropy": 3.5, "min_length": 16,
+                           "resource_file_max_bytes": 2097152,
+                           "resource_total_max_bytes": 20971520 } },
 
   "report": {
     "stale_after_days": 30,
@@ -324,7 +327,7 @@ broken — keep that property.
 |---|---|---|---|
 | `preflight` | `preflight.py` | tools, adb, docker, frida, AVDs, MobSF/ZAP reachability | — |
 | `inventory` | `inventory.py` | APK bytes, apksigner, aapt badging | `inventory.json` |
-| `static` | `static.py`, `rules_code.py`, `rules_manifest.py` | apktool tree, jadx sources, `lib/<abi>/*.so` | `static.json` + `apktool/`, `jadx/`, `apk.path` |
+| `static` | `static.py`, `rules_code.py`, `rules_manifest.py`, `secrets.py` | apktool tree, jadx sources, res/assets, `lib/<abi>/*.so` | `static.json` + `apktool/`, `jadx/`, `apk.path` |
 | `sca` | `sca.py` | APK / extracted jars & resources | `sca.json` + `dc-apk/`, `jars/`, `dc-jars/` |
 | `mobsf` | `mobsf.py` | APK upload via REST API (+ `mobsf start/stop/status` manage the container) | `mobsf.json` |
 | `dynamic` | `dynamic.py`, `frida_setup.py`, `device.py`, `zap.py` | device + injected hooks | `dynamic/findings.json`, `dynamic/events.json`, `dynamic/zap/` |
@@ -408,10 +411,10 @@ with the equivalent Java findings in this catalogue.
 
 ### Code rules — Java/Kotlin (57)
 
-`RULES` in `audit/lib/rules_code.py`. Three `info` rows are **positive
-controls** (`POSITIVE`): `NET-CERT-PINNING`, `PLAT-ENCRYPTED-SP` and
-`PLAT-TAPJACKING-PROTECTED` describe a defensive control in use, never a
-defect, and do not reduce the score.
+`RULES` in `audit/lib/rules_code.py`. Four `info` rows are **positive
+controls** (`POSITIVE`): `NET-CERT-PINNING`, `PLAT-ENCRYPTED-SP`,
+`PLAT-TAPJACKING-PROTECTED` and `SECRET-GOOGLE-API` describe a defensive control
+or public client configuration in use, never a defect, and do not reduce the score.
 
 | Rule | Title | Severity | MASVS | CWE | Confidence |
 |---|---|---|---|---|---|
@@ -468,7 +471,7 @@ defect, and do not reduce the score.
 | `CRYPTO-KEYSTORE-NO-AUTH` | Keystore key created without user-authentication binding | medium | MASVS-AUTH-2 | CWE-326 | potential |
 | `SECRET-ASSIGN` | Hardcoded credential-shaped literal | high | MASVS-STORAGE-2 | CWE-798 | potential |
 | `SECRET-PRIVATEKEY` | PEM private key literal | critical | MASVS-STORAGE-2 | CWE-798 | confirmed |
-| `SECRET-GOOGLE-API` | Hardcoded Google API key | high | MASVS-STORAGE-2 | CWE-798 | likely |
+| `SECRET-GOOGLE-API` | Hardcoded Google API key | info | MASVS-STORAGE-2 | CWE-798 | likely |
 | `SECRET-AWS-KEY` | Hardcoded AWS Access Key ID | critical | MASVS-STORAGE-2 | CWE-798 | confirmed |
 | `SECRET-FIREBASE-URL` | Hardcoded Firebase Realtime Database URL | medium | MASVS-STORAGE-2 | CWE-798 | likely |
 | `SECRET-SLACK-WEBHOOK` | Hardcoded Slack Incoming Webhook URL | high | MASVS-STORAGE-2 | CWE-798 | confirmed |
@@ -941,7 +944,7 @@ Analyst volume and rule distribution summaries can be run across scanned targets
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (299 tests, ~0.8s, no device/network)
+.venv/bin/python -m pytest -q                # fast suite (319 tests, ~0.8s, no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .
