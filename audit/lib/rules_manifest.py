@@ -56,10 +56,12 @@ class Finding:
     remediation: str = ""
     verify: str = ""
     source: str = "static"
+    reachability: str = ""
+    reachability_annotation: str = ""
     extra: dict = field(default_factory=dict)
 
     def as_dict(self):
-        return {
+        d = {
             "rule_id": self.rule_id,
             "title": self.title,
             "severity": self.severity,
@@ -76,6 +78,11 @@ class Finding:
             "source": self.source,
             "extra": self.extra,
         }
+        if self.reachability:
+            d["reachability"] = self.reachability
+        if self.reachability_annotation:
+            d["reachability_annotation"] = self.reachability_annotation
+        return d
 
 
 # --------------------------------------------------------------------------
