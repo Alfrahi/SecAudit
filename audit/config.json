@@ -46,6 +46,15 @@
     "api_key_env": "ZAP_API_KEY",
     "use_system_ca": true
   },
+  "sca": {
+    "osv": {
+      "enabled": false,
+      "url": "https://api.osv.dev/v1/querybatch",
+      "timeout_sec": 10,
+      "max_response_bytes": 5242880,
+      "max_details": 50
+    }
+  },
   "frida": {
     "checksums": {},
     "hooks": [

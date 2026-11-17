@@ -1,5 +1,6 @@
 """Unit tests for SecAudit core library modules."""
 import hashlib
+import io
 import json
 import math
 import os
@@ -9,6 +10,7 @@ import sys
 import tempfile
 import time
 import unittest
+import zipfile
 from pathlib import Path
 from subprocess import CompletedProcess
 from unittest import mock
@@ -6579,6 +6581,625 @@ class TestDeviceSmoke(unittest.TestCase):
         self.assertTrue(any("Sensitive data in DEBUG log" in t for t in titles), "debug log sensitive data finding missing")
         self.assertTrue(any("Sensitive value stored" in t for t in titles), "sensitive value storage finding missing")
         self.assertTrue(any("external storage" in t for t in titles), "external storage finding missing")
+
+
+class TestOsvClient(unittest.TestCase):
+    """OSV batch API client, identity extraction, and duplicate merging."""
+
+    def setUp(self):
+        self.old_config = C.CONFIG
+        C.load_config()
+
+    def tearDown(self):
+        C.CONFIG = self.old_config
+
+    def test_identity_extraction_jar_and_aar_and_so(self):
+        import io
+        import zipfile
+        from lib import osv
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            jar_path = td_path / "test-lib.jar"
+            with zipfile.ZipFile(jar_path, "w") as z:
+                z.writestr(
+                    "META-INF/maven/com.example/test-lib/pom.properties",
+                    "# Maven properties\ngroupId=com.example\nartifactId=test-lib\nversion=1.2.3\n",
+                )
+                z.writestr("com/example/Test.class", b"bytecode")
+
+            ident = osv.extract_identity(jar_path)
+            self.assertEqual(ident["fileName"], "test-lib.jar")
+            self.assertEqual(ident["group"], "com.example")
+            self.assertEqual(ident["artifact"], "test-lib")
+            self.assertEqual(ident["version"], "1.2.3")
+            self.assertEqual(ident["identifiers"], ["pkg:maven/com.example/test-lib@1.2.3"])
+            self.assertEqual(len(ident["sha1"]), 40)
+
+            # Test AAR with nested classes.jar
+            inner_buf = io.BytesIO()
+            with zipfile.ZipFile(inner_buf, "w") as cz:
+                cz.writestr(
+                    "META-INF/maven/com.nested/nested-aar/pom.properties",
+                    "groupId=com.nested\nartifactId=nested-aar\nversion=2.0.0\n",
+                )
+            aar_path = td_path / "nested.aar"
+            with zipfile.ZipFile(aar_path, "w") as z:
+                z.writestr("classes.jar", inner_buf.getvalue())
+
+            aar_ident = osv.extract_identity(aar_path)
+            self.assertEqual(aar_ident["fileName"], "nested.aar")
+            self.assertEqual(aar_ident["group"], "com.nested")
+            self.assertEqual(aar_ident["artifact"], "nested-aar")
+            self.assertEqual(aar_ident["version"], "2.0.0")
+            self.assertEqual(aar_ident["identifiers"], ["pkg:maven/com.nested/nested-aar@2.0.0"])
+
+            # Test native .so file
+            so_path = td_path / "libnative.so"
+            so_path.write_bytes(b"\x7fELFfake")
+            so_ident = osv.extract_identity(so_path)
+            self.assertEqual(so_ident["fileName"], "libnative.so")
+            self.assertIsNone(so_ident["group"])
+            self.assertIsNone(so_ident["artifact"])
+            self.assertIsNone(so_ident["version"])
+            self.assertEqual(so_ident["identifiers"], [])
+            self.assertEqual(len(so_ident["sha1"]), 40)
+
+    def test_osv_exact_match_confirmed_finding(self):
+        from lib import osv
+
+        cfg = {
+            "enabled": True,
+            "url": "https://api.osv.dev/v1/querybatch",
+            "timeout_sec": 5,
+            "max_response_bytes": 1048576,
+        }
+        dep = {
+            "fileName": "guava-28.0-android.jar",
+            "group": "com.google.guava",
+            "artifact": "guava",
+            "version": "28.0-android",
+            "sha1": "0123456789abcdef0123456789abcdef01234567",
+            "identifiers": ["pkg:maven/com.google.guava/guava@28.0-android"],
+        }
+        mock_resp_data = {
+            "results": [
+                {
+                    "vulns": [
+                        {
+                            "id": "GHSA-5mg8-w6cv-5jm7",
+                            "summary": "Insecure temporary directory use in Guava",
+                            "aliases": ["CVE-2020-8908"],
+                            "database_specific": {
+                                "severity": "MODERATE",
+                                "cwes": ["CWE-379"],
+                            },
+                            "references": [
+                                {"type": "WEB", "url": "https://nvd.nist.gov/vuln/detail/CVE-2020-8908"}
+                            ],
+                        }
+                    ]
+                }
+            ]
+        }
+
+        mock_resp = mock.MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.content = json.dumps(mock_resp_data).encode("utf-8")
+        mock_resp.headers = {"Content-Length": str(len(mock_resp.content))}
+
+        with mock.patch("requests.post", return_value=mock_resp) as mock_post:
+            findings = osv.query_batch([dep], cfg=cfg)
+            self.assertEqual(len(findings), 1)
+            f = findings[0]
+            self.assertEqual(f["rule_id"], "SCA-OSV")
+            self.assertEqual(f["confidence"], "confirmed")
+            self.assertEqual(f["severity"], "medium")
+            self.assertEqual(f["cve"], "CVE-2020-8908")
+            self.assertIn("CVE-2020-8908", f["aliases"])
+            self.assertEqual(f["dependency"], "guava-28.0-android.jar")
+            self.assertEqual(f["version"], "28.0-android")
+            self.assertEqual(f["source"], "osv")
+
+            # Check request query payload
+            mock_post.assert_called_once()
+            called_kwargs = mock_post.call_args[1]
+            self.assertEqual(called_kwargs["json"], {
+                "queries": [
+                    {
+                        "package": {"ecosystem": "Maven", "name": "com.google.guava:guava"},
+                        "version": "28.0-android",
+                    }
+                ]
+            })
+
+    def test_osv_non_package_artifacts_skipped_from_batch_query(self):
+        from lib import osv
+
+        cfg = {
+            "enabled": True,
+            "url": "https://api.osv.dev/v1/querybatch",
+            "timeout_sec": 5,
+            "max_response_bytes": 1048576,
+        }
+        dep = {
+            "fileName": "libcrypto.so",
+            "group": None,
+            "artifact": None,
+            "version": None,
+            "sha1": "abcdef0123456789abcdef0123456789abcdef01",
+            "identifiers": [],
+        }
+        queries, query_deps = osv.build_queries([dep])
+        self.assertEqual(queries, [])
+        self.assertEqual(query_deps, [])
+        with mock.patch("requests.post") as mock_post:
+            findings = osv.query_batch([dep], cfg=cfg)
+            self.assertEqual(findings, [])
+            mock_post.assert_not_called()
+
+    def test_osv_querybatch_id_only_shape_enriches_via_vuln_detail(self):
+        from lib import osv
+
+        cfg = {
+            "enabled": True,
+            "url": "https://api.osv.dev/v1/querybatch",
+            "timeout_sec": 5,
+            "max_response_bytes": 1048576,
+        }
+        dep = {
+            "fileName": "guava-28.0-android.jar",
+            "group": "com.google.guava",
+            "artifact": "guava",
+            "version": "28.0-android",
+            "sha1": "0123456789abcdef0123456789abcdef01234567",
+            "identifiers": ["pkg:maven/com.google.guava/guava@28.0-android"],
+        }
+        # Real OSV querybatch response shape: ID and modified timestamp only
+        batch_resp_data = {
+            "results": [
+                {
+                    "vulns": [
+                        {
+                            "id": "GHSA-5mg8-w23w-74h3",
+                            "modified": "2023-01-01T00:00:00Z",
+                        }
+                    ]
+                }
+            ]
+        }
+        # Detail response from /v1/vulns/GHSA-5mg8-w23w-74h3
+        detail_resp_data = {
+            "id": "GHSA-5mg8-w23w-74h3",
+            "summary": "Insecure temporary directory use in Guava",
+            "aliases": ["CVE-2020-8908"],
+            "database_specific": {
+                "severity": "MODERATE",
+                "cwes": ["CWE-379"],
+            },
+            "references": [
+                {"type": "WEB", "url": "https://nvd.nist.gov/vuln/detail/CVE-2020-8908"}
+            ],
+        }
+
+        mock_batch_resp = mock.MagicMock()
+        mock_batch_resp.status_code = 200
+        mock_batch_resp.content = json.dumps(batch_resp_data).encode("utf-8")
+        mock_batch_resp.headers = {"Content-Length": str(len(mock_batch_resp.content))}
+
+        mock_detail_resp = mock.MagicMock()
+        mock_detail_resp.status_code = 200
+        mock_detail_resp.content = json.dumps(detail_resp_data).encode("utf-8")
+        mock_detail_resp.headers = {"Content-Length": str(len(mock_detail_resp.content))}
+
+        with mock.patch("requests.post", return_value=mock_batch_resp) as mock_post:
+            with mock.patch("requests.get", return_value=mock_detail_resp) as mock_get:
+                findings = osv.query_batch([dep], cfg=cfg)
+                self.assertEqual(len(findings), 1)
+                f = findings[0]
+                self.assertEqual(f["rule_id"], "SCA-OSV")
+                self.assertEqual(f["confidence"], "confirmed")
+                self.assertEqual(f["severity"], "medium")
+                self.assertEqual(f["cve"], "CVE-2020-8908")
+                self.assertIn("CVE-2020-8908", f["aliases"])
+                self.assertIn("GHSA-5mg8-w23w-74h3", f["aliases"])
+                self.assertEqual(f["dependency"], "guava-28.0-android.jar")
+                self.assertEqual(f["source"], "osv")
+
+                mock_post.assert_called_once()
+                mock_get.assert_called_once_with(
+                    "https://api.osv.dev/v1/vulns/GHSA-5mg8-w23w-74h3",
+                    headers={"User-Agent": "sec-audit/1.0"},
+                    timeout=5,
+                    stream=True,
+                    allow_redirects=False,
+                )
+
+                # Now test deduplication against dependency-check finding
+                dc_finding = {
+                    "rule_id": "SCA-CVE",
+                    "title": "CVE-2020-8908 in guava-28.0-android.jar",
+                    "severity": "low",
+                    "masvs": "MASVS-CODE-3",
+                    "confidence": "potential",
+                    "evidence": "CVE-2020-8908: temp directory creation",
+                    "location": "guava-28.0-android.jar",
+                    "dependency": "guava-28.0-android.jar",
+                    "version": "28.0-android",
+                    "cve": "CVE-2020-8908",
+                    "aliases": ["CVE-2020-8908"],
+                    "source": "sca",
+                }
+                merged = R._merge_duplicates([dc_finding, f])
+                self.assertEqual(len(merged), 1, "real-shape enriched OSV finding must deduplicate with SCA-CVE")
+                self.assertEqual(merged[0]["rule_id"], "SCA-CVE")
+                self.assertEqual(merged[0]["confidence"], "confirmed")
+                self.assertEqual(merged[0]["severity"], "medium")
+                self.assertEqual(merged[0]["source"], "osv+sca")
+                self.assertIn("SCA-OSV", merged[0]["also_reported_as"])
+
+    def test_osv_alias_dedupe_with_dependency_check(self):
+        dc_finding = {
+            "rule_id": "SCA-CVE",
+            "title": "CVE-2020-8908 in guava-28.0-android.jar",
+            "severity": "low",
+            "masvs": "MASVS-CODE-3",
+            "confidence": "potential",
+            "evidence": "CVE-2020-8908: temp directory creation vulnerability",
+            "location": "guava-28.0-android.jar",
+            "dependency": "guava-28.0-android.jar",
+            "version": "28.0-android",
+            "cve": "CVE-2020-8908",
+            "aliases": ["CVE-2020-8908"],
+            "source": "sca",
+        }
+        osv_finding = {
+            "rule_id": "SCA-OSV",
+            "title": "CVE-2020-8908 in guava-28.0-android.jar",
+            "severity": "medium",
+            "masvs": "MASVS-CODE-3",
+            "confidence": "confirmed",
+            "evidence": "GHSA-5mg8-w6cv-5jm7: Insecure temporary directory use in Guava",
+            "location": "guava-28.0-android.jar",
+            "dependency": "guava-28.0-android.jar",
+            "version": "28.0-android",
+            "cve": "CVE-2020-8908",
+            "aliases": ["CVE-2020-8908", "GHSA-5mg8-w6cv-5jm7"],
+            "osv_id": "GHSA-5mg8-w6cv-5jm7",
+            "source": "osv",
+        }
+
+        merged = R._merge_duplicates([dc_finding, osv_finding])
+        self.assertEqual(len(merged), 1, "expected duplicate CVE to fold into exactly one finding")
+        f = merged[0]
+        self.assertEqual(f["rule_id"], "SCA-CVE")
+        self.assertEqual(f["confidence"], "confirmed", "confirmed OSV confidence must elevate potential DC finding")
+        self.assertEqual(f["severity"], "medium", "stronger severity must be retained")
+        self.assertIn("SCA-OSV", f.get("also_reported_as", []))
+        self.assertEqual(f["source"], "osv+sca")
+        self.assertIn("GHSA-5mg8-w6cv-5jm7", f.get("aliases", []))
+
+    def test_osv_disabled_and_offline_degradation(self):
+        from lib import osv, sca
+
+        dep = {"fileName": "foo.jar", "group": "com.foo", "artifact": "foo", "version": "1.0", "sha1": "1122334455"}
+        with mock.patch("requests.post") as mock_post:
+            findings = osv.query_batch([dep], cfg={"enabled": False})
+            self.assertEqual(findings, [])
+            mock_post.assert_not_called()
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            dummy_apk = td_path / "test.apk"
+            jar_buf = io.BytesIO()
+            with zipfile.ZipFile(jar_buf, "w") as jz:
+                jz.writestr("META-INF/maven/com.foo/bar/pom.properties", "groupId=com.foo\nartifactId=bar\nversion=1.0\n")
+            with zipfile.ZipFile(dummy_apk, "w") as z:
+                z.writestr("AndroidManifest.xml", b"fake manifest")
+                z.writestr("assets/bundled.jar", jar_buf.getvalue())
+
+            old_work = C.CONFIG["paths"]["work"]
+            C.CONFIG["paths"]["work"] = str(td_path / "work")
+            C.CONFIG["sca"] = {"osv": {"enabled": True, "url": "https://api.osv.dev/v1/querybatch"}}
+            try:
+                import requests
+
+                with mock.patch("requests.post", side_effect=requests.ConnectionError("Network unreachable")):
+                    with mock.patch("lib.sca._run_dc", return_value=None):
+                        sca.run([dummy_apk])
+                        sca_json_path = td_path / "work" / dummy_apk.stem / "sca.json"
+                        self.assertTrue(sca_json_path.is_file())
+                        data = C.read_json(sca_json_path)
+                        self.assertIn("osv: failed", data["db_state"])
+            finally:
+                C.CONFIG["paths"]["work"] = old_work
+
+    def test_osv_response_size_cap_and_https_enforcement(self):
+        from lib import osv
+
+        cfg = {
+            "enabled": True,
+            "url": "http://insecure.api.osv.dev/v1/querybatch",
+            "timeout_sec": 5,
+            "max_response_bytes": 100,
+        }
+        dep = {"fileName": "foo.jar", "group": "g", "artifact": "a", "version": "1.0", "sha1": "1234"}
+
+        with self.assertRaises(ValueError) as ctx:
+            osv.query_batch([dep], cfg=cfg)
+        self.assertIn("refusing non-HTTPS", str(ctx.exception))
+
+        cfg["url"] = "https://api.osv.dev/v1/querybatch"
+        mock_resp = mock.MagicMock()
+        mock_resp.status_code = 200
+        mock_resp.headers = {"Content-Length": "200"}
+        mock_resp.content = b"x" * 200
+        with mock.patch("requests.post", return_value=mock_resp):
+            with self.assertRaises(ValueError) as ctx:
+                osv.query_batch([dep], cfg=cfg)
+            self.assertIn("exceeded max size", str(ctx.exception))
+
+    def test_cvss_vector_score_calculation(self):
+        from lib import osv
+
+        # High/critical network vector
+        v_crit = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+        score_crit = osv.parse_cvss_vector(v_crit)
+        self.assertEqual(score_crit, 9.8)
+
+        # Low local vector
+        v_low = "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:L/I:N/A:N"
+        score_low = osv.parse_cvss_vector(v_low)
+        self.assertEqual(score_low, 3.3)
+
+        # Test parsing in osv finding result
+        raw_vuln = {
+            "id": "GHSA-test-cvss",
+            "summary": "CVSS vector test vulnerability",
+            "severity": [{"type": "CVSS_V3", "score": v_crit}],
+        }
+        dep = {"fileName": "foo.jar", "version": "1.0"}
+        findings = osv.parse_osv_results({"results": [{"vulns": [raw_vuln]}]}, [dep])
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0]["cvss"], 9.8)
+        self.assertEqual(findings[0]["severity"], "critical")
+
+    def test_osv_http_error_handling_fails_honestly(self):
+        from lib import osv
+
+        cfg = {
+            "enabled": True,
+            "url": "https://api.osv.dev/v1/querybatch",
+            "timeout_sec": 5,
+            "max_response_bytes": 1000,
+        }
+        dep = {"fileName": "foo.jar", "group": "g", "artifact": "a", "version": "1.0", "sha1": "1234"}
+
+        mock_err_resp = mock.MagicMock()
+        mock_err_resp.status_code = 500
+        mock_err_resp.text = '{"code": 13, "message": "internal server error"}'
+        mock_err_resp.headers = {"Content-Length": str(len(mock_err_resp.text))}
+
+        with mock.patch("requests.post", return_value=mock_err_resp):
+            with self.assertRaises(RuntimeError) as ctx:
+                osv.query_batch([dep], cfg=cfg)
+            self.assertIn("OSV request failed", str(ctx.exception))
+            self.assertIn("500", str(ctx.exception))
+
+    def test_osv_detail_fetch_failure_logs_warning_and_records_stats(self):
+        from lib import osv
+
+        cfg = {
+            "enabled": True,
+            "url": "https://api.osv.dev/v1/querybatch",
+            "timeout_sec": 5,
+            "max_response_bytes": 10000,
+            "max_details": 10,
+        }
+        dep = {"fileName": "bar.jar", "group": "org.example", "artifact": "bar", "version": "1.0.0"}
+
+        batch_resp = mock.MagicMock()
+        batch_resp.status_code = 200
+        batch_resp.text = json.dumps({
+            "results": [{"vulns": [{"id": "GHSA-stub-fail", "modified": "2026-01-01T00:00:00Z"}]}]
+        })
+        batch_resp.headers = {"Content-Length": str(len(batch_resp.text))}
+
+        stats = {}
+        with mock.patch("requests.post", return_value=batch_resp):
+            with mock.patch("lib.osv._fetch_vuln_detail", return_value=None):
+                with mock.patch("lib.common.warn") as mock_warn:
+                    findings = osv.query_batch([dep], cfg=cfg, stats=stats)
+
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0]["cve"], "GHSA-stub-fail")
+        self.assertEqual(findings[0]["severity"], "medium")
+        self.assertIn("defaulted to medium", findings[0].get("note", ""))
+        self.assertEqual(stats["details_failed"], 1)
+        self.assertEqual(stats["details_fetched"], 0)
+        self.assertEqual(stats["vuln_ids_count"], 1)
+        mock_warn.assert_any_call("OSV detail fetch failed for advisory 'GHSA-stub-fail'")
+
+
+class TestSbomEmission(unittest.TestCase):
+    """Unconditional SBOM emission in sca.json and report rendering."""
+
+    def setUp(self):
+        self.old_config = C.CONFIG
+        C.load_config()
+
+    def tearDown(self):
+        C.CONFIG = self.old_config
+
+    def test_clean_scan_emits_dependencies_unconditionally(self):
+        from lib import sca
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            dummy_apk = td_path / "dexonly.apk"
+            with zipfile.ZipFile(dummy_apk, "w") as z:
+                z.writestr("classes.dex", b"dexcode")
+                z.writestr("AndroidManifest.xml", b"manifest")
+
+            old_work = C.CONFIG["paths"]["work"]
+            old_reports = C.CONFIG["paths"]["reports"]
+            C.CONFIG["paths"]["work"] = str(td_path / "work")
+            C.CONFIG["paths"]["reports"] = str(td_path / "reports")
+            try:
+                with mock.patch("lib.sca._run_dc", return_value=None):
+                    sca.run([dummy_apk])
+
+                sca_json_path = td_path / "work" / dummy_apk.stem / "sca.json"
+                self.assertTrue(sca_json_path.is_file())
+                sca_data = C.read_json(sca_json_path)
+                self.assertIn("dependencies", sca_data)
+                self.assertEqual(sca_data["dependencies"], [])
+                self.assertIn("osv: not run (offline/disabled)", sca_data["db_state"])
+
+                # Render app report and verify SBOM section
+                (td_path / "work" / dummy_apk.stem / "apk.path").write_text(str(dummy_apk))
+                rep_path = R.render_app(dummy_apk)
+                rep_content = rep_path.read_text(encoding="utf-8")
+                self.assertIn("## Software Bill of Materials (SBOM)", rep_content)
+                self.assertIn("No bundled libraries identified (DEX-only application).", rep_content)
+                self.assertIn("Coverage note (SCA): osv: not run (offline/disabled).", rep_content)
+
+                # Summary report test
+                R.run([dummy_apk])
+                summary_text = (td_path / "reports" / "SUMMARY.md").read_text(encoding="utf-8")
+                self.assertIn("osv: not run (offline/disabled)", summary_text)
+            finally:
+                C.CONFIG["paths"]["work"] = old_work
+                C.CONFIG["paths"]["reports"] = old_reports
+
+    def test_sbom_renders_library_table_when_dependencies_present(self):
+        dependencies = [
+            {
+                "fileName": "okhttp-3.12.0.jar",
+                "group": "com.squareup.okhttp3",
+                "artifact": "okhttp",
+                "version": "3.12.0",
+                "sha1": "0123456789abcdef0123456789abcdef01234567",
+                "identifiers": ["pkg:maven/com.squareup.okhttp3/okhttp@3.12.0"],
+            }
+        ]
+        rendered = R._sbom_section(dependencies)
+        self.assertIn("## Software Bill of Materials (SBOM)", rendered)
+        self.assertIn("| Library | Version | Coordinates | SHA-1 | Identifiers |", rendered)
+        self.assertIn("`okhttp-3.12.0.jar`", rendered)
+        self.assertIn("com.squareup.okhttp3:okhttp", rendered)
+        self.assertIn("3.12.0", rendered)
+        self.assertIn("`0123456789abcdef0123456789abcdef01234567`", rendered)
+        self.assertIn("pkg:maven/com.squareup.okhttp3/okhttp@3.12.0", rendered)
+
+    def test_multi_abi_artifact_extraction(self):
+        from lib import sca
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            apk_path = td_path / "multiabi.apk"
+            with zipfile.ZipFile(apk_path, "w") as z:
+                z.writestr("lib/arm64-v8a/libfoo.so", b"arm64 bytes")
+                z.writestr("lib/armeabi-v7a/libfoo.so", b"armv7 bytes")
+
+            dest = td_path / "extracted"
+            jars = sca._extract_jars(apk_path, dest)
+            self.assertEqual(len(jars), 2)
+            names = {p.name for p in jars}
+            self.assertIn("arm64-v8a_libfoo.so", names)
+            self.assertIn("armeabi-v7a_libfoo.so", names)
+
+            deps = sca.collect_dependencies(jars)
+            self.assertEqual(len(deps), 2)
+            sha1s = {d["sha1"] for d in deps}
+            self.assertEqual(len(sha1s), 2, "distinct ABIs must produce distinct SHA-1 checksums")
+
+    def test_sbom_unscanned_app_honest_message(self):
+        # When SCA did not run, must not claim DEX-only
+        unscanned_text = R._sbom_section([], sca_ran=False)
+        self.assertIn("## Software Bill of Materials (SBOM)", unscanned_text)
+        self.assertIn("SCA stage was not run; bundled library inventory not assessed.", unscanned_text)
+        self.assertNotIn("DEX-only", unscanned_text)
+
+        # When SCA did run and found no libraries, DEX-only statement is honest
+        scanned_empty_text = R._sbom_section([], sca_ran=True)
+        self.assertIn("No bundled libraries identified (DEX-only application).", scanned_empty_text)
+
+    def test_sbom_sanitization_and_redaction(self):
+        hostile_dep = {
+            "fileName": "malicious|name.jar",
+            "group": "com.evil\nbreak",
+            "artifact": "inject|column",
+            "version": "1.0",
+            "sha1": "abcdef0123456789abcdef0123456789abcdef01",
+            "identifiers": ["pkg:maven/secret|id"],
+        }
+        rendered = R._sbom_section([hostile_dep], sca_ran=True)
+        # Pipes inside cells must be escaped so table structure is not disrupted
+        self.assertIn(r"`malicious\|name.jar`", rendered)
+        self.assertIn(r"com.evil break:inject\|column", rendered)
+        self.assertNotIn("\nbreak", rendered)
+
+    def test_osv_failed_renders_in_report_and_summary_coverage_notes(self):
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            dummy_apk = td_path / "failed_osv.apk"
+            with zipfile.ZipFile(dummy_apk, "w") as z:
+                z.writestr("classes.dex", b"dexcode")
+
+            old_work = C.CONFIG["paths"]["work"]
+            old_reports = C.CONFIG["paths"]["reports"]
+            C.CONFIG["paths"]["work"] = str(td_path / "work")
+            C.CONFIG["paths"]["reports"] = str(td_path / "reports")
+            try:
+                app_work = td_path / "work" / dummy_apk.stem
+                app_work.mkdir(parents=True, exist_ok=True)
+                (app_work / "apk.path").write_text(str(dummy_apk))
+                C.write_json(app_work / "sca.json", {
+                    "findings": [],
+                    "dependencies": [],
+                    "db_state": "nvd db missing; osv: failed (HTTP 500: internal error)",
+                })
+
+                rep_path = R.render_app(dummy_apk)
+                rep_content = rep_path.read_text(encoding="utf-8")
+                self.assertIn("Coverage note (SCA): osv: failed (HTTP 500: internal error).", rep_content)
+
+                R.run([dummy_apk])
+                summary_text = (td_path / "reports" / "SUMMARY.md").read_text(encoding="utf-8")
+                self.assertIn("osv: failed (HTTP 500: internal error)", summary_text)
+            finally:
+                C.CONFIG["paths"]["work"] = old_work
+                C.CONFIG["paths"]["reports"] = old_reports
+
+    def test_sbom_legacy_sca_json_without_dependencies_renders_honest_message(self):
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            dummy_apk = td_path / "legacy.apk"
+            with zipfile.ZipFile(dummy_apk, "w") as z:
+                z.writestr("classes.dex", b"dexcode")
+
+            old_work = C.CONFIG["paths"]["work"]
+            old_reports = C.CONFIG["paths"]["reports"]
+            C.CONFIG["paths"]["work"] = str(td_path / "work")
+            C.CONFIG["paths"]["reports"] = str(td_path / "reports")
+            try:
+                app_work = td_path / "work" / dummy_apk.stem
+                app_work.mkdir(parents=True, exist_ok=True)
+                (app_work / "apk.path").write_text(str(dummy_apk))
+                # Legacy sca.json predating dependencies key
+                C.write_json(app_work / "sca.json", {
+                    "findings": [],
+                    "db_state": "nvd db ok",
+                })
+
+                rep_path = R.render_app(dummy_apk)
+                rep_content = rep_path.read_text(encoding="utf-8")
+                self.assertIn("SCA stage was not run; bundled library inventory not assessed.", rep_content)
+                self.assertNotIn("DEX-only application", rep_content)
+            finally:
+                C.CONFIG["paths"]["work"] = old_work
+                C.CONFIG["paths"]["reports"] = old_reports
 
 
 if __name__ == "__main__":
