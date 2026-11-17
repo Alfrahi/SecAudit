@@ -47,6 +47,16 @@ public class VulnApp {
         return c.doFinal(plain.getBytes());
     }
 
+    public byte[] encryptRandomIv(String plain) throws Exception {
+        Cipher c = Cipher.getInstance("AES/CBC/PKCS5Padding");
+        byte[] iv = new byte[16];
+        new java.security.SecureRandom().nextBytes(iv);
+        c.init(Cipher.ENCRYPT_MODE,
+                new SecretKeySpec(API_KEY.substring(0, 16).getBytes(), "AES"),
+                new IvParameterSpec(iv));
+        return c.doFinal(plain.getBytes());
+    }
+
     public byte[] legacyDigest(String password) throws Exception {
         MessageDigest md = MessageDigest.getInstance("MD5");
         return md.digest(password.getBytes());
@@ -99,6 +109,40 @@ public class VulnApp {
                 handler.proceed();
             }
         });
+    }
+
+    public void triggerSslErrorProceed() {
+        triggerSslErrorProceed(null);
+    }
+
+    public void triggerSslErrorProceed(WebView wv) {
+        try {
+            android.webkit.SslErrorHandler handler = null;
+            java.lang.reflect.Constructor<?>[] ctors =
+                android.webkit.SslErrorHandler.class.getDeclaredConstructors();
+            for (java.lang.reflect.Constructor<?> ctor : ctors) {
+                try {
+                    ctor.setAccessible(true);
+                    Class<?>[] ptypes = ctor.getParameterTypes();
+                    Object[] args = new Object[ptypes.length];
+                    handler = (android.webkit.SslErrorHandler) ctor.newInstance(args);
+                    if (handler != null) break;
+                } catch (Throwable ignored) {
+                }
+            }
+            if (handler != null) {
+                if (wv != null && wv.getWebViewClient() != null) {
+                    try {
+                        wv.getWebViewClient().onReceivedSslError(wv, handler, null);
+                    } catch (Throwable ignored) {
+                        handler.proceed();
+                    }
+                } else {
+                    handler.proceed();
+                }
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     public class Bridge {

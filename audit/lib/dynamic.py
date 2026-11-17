@@ -181,9 +181,14 @@ def _collect_keys(findings: list[dict]) -> dict:
                 evidence = str(d)
         elif h == "network":
             if d.get("cleartext"):
-                sev, title, confidence = "high", "Cleartext HTTP request at runtime", "confirmed"
-                masvs, rule = "MASVS-NETWORK-1", "DYN-NET-CLEARTEXT"
-                evidence = str(d.get("url"))
+                if d.get("host_class") == "allowlisted":
+                    sev, title, confidence = "info", f"Network: cleartext to allowlisted host ({d.get('host', '')})", "confirmed"
+                    masvs, rule = "MASVS-NETWORK-1", "DYN-NET-OBS"
+                    evidence = str(d.get("url"))
+                else:
+                    sev, title, confidence = "high", "Cleartext HTTP request at runtime", "confirmed"
+                    masvs, rule = "MASVS-NETWORK-1", "DYN-NET-CLEARTEXT"
+                    evidence = str(d.get("url"))
             else:
                 sev, title, confidence = "info", f"Network: {d.get('event')}", "confirmed"
                 evidence = json.dumps(d)[:300]
@@ -254,9 +259,14 @@ def _collect_keys(findings: list[dict]) -> dict:
                 masvs, rule = "MASVS-PLATFORM-1", "DYN-WEBVIEW-BRIDGE"
                 evidence = f"bridge={d.get('bridge')}"
             elif "loadUrl" in ev_name and d.get("cleartext"):
-                sev, title, confidence = "high", "WebView loads cleartext URL", "confirmed"
-                masvs, rule = "MASVS-NETWORK-1", "DYN-WEBVIEW-HTTP"
-                evidence = str(d.get("url"))
+                if d.get("host_class") == "allowlisted":
+                    sev, title, confidence = "info", f"WebView: cleartext to allowlisted host ({d.get('host', '')})", "confirmed"
+                    masvs, rule = "MASVS-NETWORK-1", "DYN-WEB-OBS"
+                    evidence = str(d.get("url"))
+                else:
+                    sev, title, confidence = "high", "WebView loads cleartext URL", "confirmed"
+                    masvs, rule = "MASVS-NETWORK-1", "DYN-WEBVIEW-HTTP"
+                    evidence = str(d.get("url"))
             else:
                 title, confidence = f"WebView: {ev_name}", "confirmed"
                 evidence = json.dumps(d)[:200]
@@ -451,6 +461,129 @@ def _norm_ev(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip().lower()[:120]
 
 
+def collect_observations(events: list[dict]) -> list[dict]:
+    """Derive control evidence observations from raw dynamic hook events.
+
+    Observations record whether a defensive control or defect was observed at
+    runtime on an instrumented execution path. Output is keyed by canonical
+    rule id, aggregated across occurrences without leaking secret bytes.
+    """
+    aggregated: dict[tuple[str, str, str], dict] = {}
+
+    for ev in events:
+        if not isinstance(ev, dict):
+            continue
+        h = ev.get("hook")
+        d = ev.get("data") or {}
+        ts = ev.get("ts") or 0
+
+        rule_id = None
+        obs_state = None
+        evidence = None
+
+        if h == "crypto":
+            ev_name = str(d.get("event", ""))
+            param_cls = str(d.get("param_class", "") or "")
+            iv_len = d.get("iv_len")
+            iv_all_zero = d.get("iv_all_zero")
+
+            if ev_name == "Cipher.init+params" or d.get("has_params") is True:
+                if "IvParameterSpec" in param_cls:
+                    if isinstance(iv_len, int) and iv_len > 0 and iv_all_zero is False:
+                        rule_id = "CRYPTO-NOIV"
+                        obs_state = "refuted_by_observation"
+                        evidence = f"Cipher.init+params with IvParameterSpec({iv_len})"
+                    elif iv_all_zero is True and isinstance(iv_len, int):
+                        rule_id = "CRYPTO-STATICIV"
+                        obs_state = "corroborated"
+                        evidence = f"Cipher.init+params with all-zero IvParameterSpec({iv_len})"
+                elif "GCMParameterSpec" in param_cls:
+                    if isinstance(iv_len, int) and iv_len > 0 and iv_all_zero is False:
+                        rule_id = "CRYPTO-NOIV"
+                        obs_state = "refuted_by_observation"
+                        evidence = f"Cipher.init+params with GCMParameterSpec({iv_len})"
+            elif ev_name.startswith("Cipher.getInstance"):
+                trans = str(d.get("transformation", ""))
+                if "ECB" in trans:
+                    rule_id = "CRYPTO-ECB"
+                    obs_state = "corroborated"
+                    evidence = f'Cipher.getInstance("{trans}")'
+            elif ev_name.startswith("MessageDigest.getInstance"):
+                alg = str(d.get("algorithm", ""))
+                if alg in ("MD5", "SHA-1", "SHA1"):
+                    rule_id = "CRYPTO-LEGACY"
+                    obs_state = "corroborated"
+                    evidence = f'MessageDigest.getInstance("{alg}")'
+
+        elif h == "ssl":
+            ev_name = str(d.get("event", ""))
+            action = str(d.get("action", "")).lower()
+
+            if ev_name == "SslErrorHandler.proceed":
+                rule_id = "WEB-SSL-ERROR"
+                obs_state = "corroborated"
+                evidence = "SslErrorHandler.proceed() invoked"
+            elif ev_name == "SslErrorHandler.cancel":
+                rule_id = "WEB-SSL-ERROR"
+                obs_state = "refuted_by_observation"
+                evidence = "SslErrorHandler.cancel() invoked on SSL error"
+            elif "checkServerTrusted" in ev_name:
+                outcome = str(d.get("outcome", ""))
+                tm = str(d.get("trust_manager", "") or "")
+                tm_known = bool(tm) and tm not in ("undefined", "null")
+                if outcome == "accepted" and tm_known and not _platform_trust_manager(tm):
+                    rule_id = "NET-TRUST-ALL"
+                    obs_state = "corroborated"
+                    evidence = f"Custom TrustManager accepted certificate: {tm}"
+                elif (outcome == "rejected" or d.get("verified") is False) and tm_known and not _platform_trust_manager(tm):
+                    rule_id = "NET-TRUST-ALL"
+                    obs_state = "refuted_by_observation"
+                    evidence = f"Custom TrustManager rejected invalid certificate: {tm}"
+            elif "HostnameVerifier" in ev_name:
+                verdict = d.get("verdict")
+                host = str(d.get("host", ""))
+                peer_host = str(d.get("peer_host", ""))
+                if verdict is True and host and peer_host and host != peer_host:
+                    rule_id = "NET-TRUST-ALL"
+                    obs_state = "corroborated"
+                    evidence = f"HostnameVerifier accepted mismatched host ({host} vs {peer_host})"
+
+        elif h == "network":
+            if d.get("cleartext"):
+                host_class = str(d.get("host_class", ""))
+                if host_class != "allowlisted":
+                    rule_id = "NET-CLEARTEXT"
+                    obs_state = "corroborated"
+                    host = d.get("host") or d.get("url") or "cleartext endpoint"
+                    evidence = f"Cleartext HTTP request to {host}"
+
+        elif h == "webview":
+            ev_name = str(d.get("event", ""))
+            if "loadUrl" in ev_name and d.get("cleartext"):
+                host_class = str(d.get("host_class", ""))
+                if host_class != "allowlisted":
+                    rule_id = "NET-CLEARTEXT"
+                    obs_state = "corroborated"
+                    host = d.get("host") or d.get("url") or "cleartext endpoint"
+                    evidence = f"Cleartext HTTP request loaded in WebView: {host}"
+
+        if rule_id and obs_state and evidence:
+            redacted_ev = C.redact(evidence)
+            key = (rule_id, obs_state, redacted_ev)
+            if key not in aggregated:
+                aggregated[key] = {
+                    "rule_id": rule_id,
+                    "observation": obs_state,
+                    "evidence": redacted_ev,
+                    "first_seen": ts,
+                    "count": 1,
+                }
+            else:
+                aggregated[key]["count"] += 1
+
+    return list(aggregated.values())
+
+
 def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
         opts: dict | None = None, via_proxy: bool = False) -> int:
     import frida  # type: ignore
@@ -549,6 +682,8 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
         C.write_json(outdir / "events.json", events)
         summary = _collect_keys(events)
         C.write_json(outdir / "findings.json", summary)
+        observations = collect_observations(events)
+        C.write_json(outdir / "observations.json", observations)
         total_ev = sum(summary["counts"].values())
         C.ok(f"{package}: {len(summary['findings'])} dynamic finding(s), {total_ev} hook events")
         if via_proxy:

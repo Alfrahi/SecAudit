@@ -40,6 +40,7 @@ DEDUPE_ALIASES = {
     "dyn-log-sensitive": "LOG-SENSITIVE",
     "dyn-ipc-extras": "IPC-EXPLICIT-INTENT",
     "dyn-ssl-trust": "NET-TRUST-ALL",
+    "dyn-web-ssl": "WEB-SSL-ERROR",
     "dyn-priv-clipboard": "IPC-CLIPBOARD-LEAK",
     "dyn-priv-package-query": "PRIV-APP-VISIBILITY",
     "dyn-priv-device-id": "PRIV-DEVICE-ID",
@@ -108,7 +109,7 @@ the app (for example `EncryptedSharedPreferences` in use)._
 - Native libraries (`.so`) and non-Java frameworks (Flutter/React Native)
   yield partial coverage.
 - Runtime testing was performed with test accounts owned by the operator.
-{framework_limit}{third_party_limit}{suppressed}{appendix_b}
+{framework_limit}{third_party_limit}{suppressed}{arbitration_section}{appendix_b}
 """
 
 # Frameworks whose application logic is not Java.  They are a coverage
@@ -454,6 +455,11 @@ def _active_weights(include_potential: bool = False) -> dict[str, float]:
     return weights
 
 
+def _is_refuted(f: dict) -> bool:
+    """True if a finding has been refuted by runtime evidence arbitration."""
+    return (f.get("arbitration") or {}).get("state") == "refuted_by_observation"
+
+
 def _is_lead(f: dict) -> bool:
     """True if a finding is an unverified potential defect lead for analyst triage.
 
@@ -465,6 +471,8 @@ def _is_lead(f: dict) -> bool:
     """
     if _is_positive(f):
         return False
+    if _is_refuted(f):
+        return False
     sev = str(f.get("severity", "info")).lower()
     if sev not in SEV_WEIGHT:
         return False
@@ -472,6 +480,21 @@ def _is_lead(f: dict) -> bool:
         return True
     conf = str(f.get("confidence", "potential")).lower()
     return CONF_RANK.get(conf, 1) == 1
+
+
+def partition_app_findings(
+    app_findings: list[dict],
+    include_potential: bool = False,
+) -> tuple[list[dict], list[dict], list[dict]]:
+    """Partition non-SDK findings into (primary, potential_leads, refuted)."""
+    refuted = [f for f in app_findings if _is_refuted(f)]
+    if include_potential:
+        primary = [f for f in app_findings if not _is_refuted(f)]
+        leads: list[dict] = []
+    else:
+        primary = [f for f in app_findings if not _is_lead(f) and not _is_refuted(f)]
+        leads = [f for f in app_findings if _is_lead(f) and not _is_refuted(f)]
+    return primary, leads, refuted
 
 
 def _thirdparty_weight() -> float:
@@ -650,6 +673,111 @@ def _thirdparty_section(sdk_findings: list[dict], cap: int | None = None,
     )
 
 
+SEV_DOWNGRADE = {
+    "critical": "high",
+    "high": "medium",
+    "medium": "low",
+    "low": "info",
+    "info": "info",
+}
+
+NO_CONFIRM_ON_INFO_RULES: set[str] = {
+    "CRYPTO-LEGACY",
+}
+
+
+def apply_arbitration(findings: list[dict], observations: list[dict] | None = None) -> list[dict]:
+    """Merge dynamic control observations onto findings by canonical rule ID.
+
+    Three-state evidence arbitration:
+    - corroborated: dynamic observed the defect -> keep severity, elevate confidence to confirmed
+    - refuted_by_observation: dynamic observed the defensive control -> downgrade 1 band and annotate
+    - unverified: no dynamic observation on that rule -> unchanged
+
+    Never removes findings; respects report.dynamic_arbitration config flag.
+    """
+    cfg = C.CONFIG.get("report") or {}
+    if not cfg.get("dynamic_arbitration", True):
+        return findings
+
+    if observations is None:
+        return findings
+
+    obs_by_rule: dict[str, list[dict]] = {}
+    for obs in observations:
+        if not isinstance(obs, dict):
+            continue
+        rid = _canonical_rule_id(obs.get("rule_id", ""))
+        obs_by_rule.setdefault(rid, []).append(obs)
+
+    for f in findings:
+        if f.get("arbitration"):
+            continue
+        cid = _canonical_rule_id(f.get("rule_id", ""))
+        rule_obs = obs_by_rule.get(cid)
+        if not rule_obs:
+            continue
+
+        corroborated_obs = [o for o in rule_obs if o.get("observation") == "corroborated"]
+        refuted_obs = [o for o in rule_obs if o.get("observation") in ("refuted_by_observation", "refuted")]
+
+        if corroborated_obs:
+            best_obs = corroborated_obs[0]
+            if cid in NO_CONFIRM_ON_INFO_RULES and str(f.get("severity", "info")).lower() == "info":
+                pass
+            else:
+                f["confidence"] = "confirmed"
+            f["arbitration"] = {
+                "state": "corroborated",
+                "evidence": best_obs.get("evidence", ""),
+                "count": sum(o.get("count", 1) for o in corroborated_obs),
+                "observation": best_obs,
+            }
+        elif refuted_obs:
+            best_obs = refuted_obs[0]
+            orig_sev = str(f.get("severity", "info")).lower()
+            new_sev = SEV_DOWNGRADE.get(orig_sev, orig_sev)
+            f["severity"] = new_sev
+            f["arbitration"] = {
+                "state": "refuted_by_observation",
+                "original_severity": orig_sev,
+                "downgraded_severity": new_sev,
+                "evidence": best_obs.get("evidence", ""),
+                "count": sum(o.get("count", 1) for o in refuted_obs),
+                "observation": best_obs,
+            }
+
+    return findings
+
+
+def _arbitration_section(refuted: list[dict]) -> str:
+    """Render the Evidence arbitration section for findings downgraded by dynamic observation."""
+    if not refuted:
+        return ""
+    lines = [
+        "\n## Evidence arbitration\n",
+        "Findings downgraded based on defensive controls observed on instrumented execution paths. "
+        "One execution path cannot clear another path; findings are downgraded and annotated, never removed.\n",
+    ]
+    for f in refuted:
+        arb = f.get("arbitration") or {}
+        orig = arb.get("original_severity", f.get("severity"))
+        curr = f.get("severity")
+        loc = C.redact(str(f.get("location") or "unknown"))
+        snip = (f.get("snippet") or "").strip().split("\n")[0]
+        static_desc = snip or f.get("evidence") or f.get("title")
+        static_desc = C.redact(str(static_desc))
+        count = arb.get("count", 1)
+        dyn_ev = C.redact(str(arb.get("evidence") or "defensive control observed"))
+        status_desc = f"downgraded {orig} → {curr}" if orig != curr else f"refuted at {curr} severity"
+        lines.append(
+            f"- **{f['title']}** (`{f.get('rule_id')}`) — {status_desc}\n"
+            f"  - static: {static_desc} at `{loc}`\n"
+            f"  - dynamic: {dyn_ev} observed {count}×\n"
+        )
+    return "\n".join(lines)
+
+
 def _table(findings: list[dict]) -> str:
     counts: dict[str, int] = {}
     for f in findings:
@@ -707,6 +835,12 @@ def _block(f: dict, idx: int) -> str:
         value = cwe if key is None else f.get(key)
         if value:
             lines.append(f"- **{label}:** {value}")
+    arb = f.get("arbitration") or {}
+    arb_state = arb.get("state")
+    if arb_state == "corroborated":
+        lines.append(f"- **Arbitration:** Corroborated by runtime observation ({C.redact(str(arb.get('evidence')))})")
+    elif arb_state == "refuted_by_observation":
+        lines.append(f"- **Arbitration:** Downgraded from {arb.get('original_severity')} based on runtime observation ({C.redact(str(arb.get('evidence')))})")
     metadata = ("\n" + "\n".join(lines)) if lines else ""
     reach = f.get("reachability_annotation")
     if not reach and f.get("reachability") == "permission_not_declared":
@@ -803,6 +937,12 @@ def load_findings(slug: str) -> list[dict]:
             })
     out = [_backfill_metadata(f) for f in out]
     uniq = _merge_duplicates(out)
+    obs_file = base / "dynamic" / "observations.json"
+    observations = C.read_json(obs_file) if obs_file.exists() else None
+    if isinstance(observations, dict):
+        observations = observations.get("observations", [])
+    if isinstance(observations, list):
+        apply_arbitration(uniq, observations)
     pkg = str((C.read_json(C.work_dir() / slug / "inventory.json") or {}).get("package") or "")
     apply_baseline(uniq, package=pkg or None)
     return sorted(uniq, key=lambda f: -C.SEV_ORDER.get(f.get("severity", "info"), 0))
@@ -821,12 +961,7 @@ def render_app(apk: Path, include_potential: bool = False) -> Path:
     weights = _active_weights(include_potential=include_potential)
     sdk_findings = [f for f in active if f.get("origin") == "sdk"]
     app_findings = [f for f in active if f.get("origin") != "sdk"]
-    if include_potential:
-        primary = app_findings
-        potential_leads: list[dict] = []
-    else:
-        primary = [f for f in app_findings if not _is_lead(f)]
-        potential_leads = [f for f in app_findings if _is_lead(f)]
+    primary, potential_leads, refuted = partition_app_findings(app_findings, include_potential=include_potential)
     honesty_note = _honesty_note(len(potential_leads), weights=weights, include_potential=include_potential)
 
     sev_table = _table(primary)
@@ -836,6 +971,8 @@ def render_app(apk: Path, include_potential: bool = False) -> Path:
         sev_table += f"\n| Third-party SDK findings | {len(sdk_findings)} |"
     if suppressed:
         sev_table += f"\n| Suppressed (accepted risk) | {len(suppressed)} |"
+    if refuted:
+        sev_table += f"\n| Evidence arbitration (downgraded) | {len(refuted)} |"
     sup_block = "\n".join(
         f"- **{f['title']}** (`{f.get('rule_id')}`) — "
         f"{(f.get('suppression') or {}).get('reason', 'accepted risk')}"
@@ -871,6 +1008,7 @@ def render_app(apk: Path, include_potential: bool = False) -> Path:
     if sdk_findings:
         tp_limit = (f"- Third-party SDK findings are weighted at {_format_weight(tp_weight)} "
                     f"and itemisation is capped at {tp_cap} findings per package.\n")
+    arbitration_section = _arbitration_section(refuted)
     text = TEMPLATE.format(
         pkg=inv.get("package") or slug, version=ver, apk=str(apk),
         sha=inv.get("sha256", "n/a"), ts=C.now_iso(), sev_table=sev_table,
@@ -883,6 +1021,7 @@ def render_app(apk: Path, include_potential: bool = False) -> Path:
         third_party=tp_section,
         third_party_limit=tp_limit,
         suppressed=sup_section,
+        arbitration_section=arbitration_section,
         honesty_note=honesty_note,
         appendix_b=appendix_b,
     )
@@ -930,8 +1069,7 @@ def run(apks: list[Path], fail_on: str | None = None,
         score, rating = _score(fs, include_potential=include_potential)
         app_fs = [f for f in fs if f.get("origin") != "sdk"]
         sdk_fs = [f for f in fs if f.get("origin") == "sdk"]
-        primary_fs = app_fs if include_potential else [f for f in app_fs if not _is_lead(f)]
-        lead_fs = [] if include_potential else [f for f in app_fs if _is_lead(f)]
+        primary_fs, lead_fs, refuted_fs = partition_app_findings(app_fs, include_potential=include_potential)
         eligible = [
             f for f in fs
             if f.get("origin") != "platform"
@@ -947,6 +1085,8 @@ def run(apks: list[Path], fail_on: str | None = None,
             total_parts.append(f"+{len(lead_fs)} leads")
         if sdk_fs:
             total_parts.append(f"+{len(sdk_fs)} sdk")
+        if refuted_fs:
+            total_parts.append(f"+{len(refuted_fs)} arbitrated")
         total_str = f"{len(primary_fs)} ({', '.join(total_parts[1:])})" if len(total_parts) > 1 else str(len(primary_fs))
         status = COV.stage_status(base, stale_after_days=stale_days)
         coverage_status[inv.get("package") or slug] = status

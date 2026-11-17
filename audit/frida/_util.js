@@ -78,6 +78,33 @@ function __maskKey(v) {
   return String(v).replace(/^.{6}/, '[REDACTED]');
 }
 
+var ALLOWLISTED_HOSTS = ['localhost', '127.0.0.1', '10.0.2.2', 'schemas.android.com', 'www.w3.org', 'schemas.xmlsoap.org'];
+
+function __stripQuery(u) {
+  if (!u) return '';
+  var s = String(u);
+  var q = s.indexOf('?');
+  return q !== -1 ? s.substring(0, q) : s;
+}
+
+function __extractHost(u) {
+  if (!u) return '';
+  var s = String(u);
+  var m = s.match(/^[a-z]+:\/\/([^/:]+)/i);
+  return m ? m[1] : '';
+}
+
+function __hostClass(h) {
+  if (!h) return 'unknown';
+  var lh = h.toLowerCase();
+  for (var i = 0; i < ALLOWLISTED_HOSTS.length; i++) {
+    if (lh === ALLOWLISTED_HOSTS[i] || lh.endsWith('.' + ALLOWLISTED_HOSTS[i])) {
+      return 'allowlisted';
+    }
+  }
+  return 'standard';
+}
+
 function __javaReady(fn) {
   return function () { __perf(fn); };
 }

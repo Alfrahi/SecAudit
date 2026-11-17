@@ -5835,6 +5835,698 @@ class TestResourceSecretScan(unittest.TestCase):
         self.assertTrue(f.extra.get("positive"))
 
 
+class TestEvidenceArbitration(unittest.TestCase):
+    """Dynamic evidence arbitration verification.
+
+    Three-state evidence arbitration model:
+    - corroborated: dynamic observation observed the defect directly
+    - refuted_by_observation: dynamic observation observed the defensive control
+    - unverified: no dynamic observation recorded for the canonical rule
+    """
+
+    def setUp(self):
+        self.old_config = json.loads(json.dumps(C.CONFIG))
+        C.load_config()
+
+    def tearDown(self):
+        C.CONFIG = self.old_config
+
+    def test_corroborated_elevates_confidence_and_preserves_score_role(self):
+        findings = [
+            {
+                "rule_id": "WEB-SSL-ERROR",
+                "title": "WebView proceeds through TLS errors",
+                "severity": "critical",
+                "confidence": "likely",
+                "source": "static",
+                "location": "com/example/App.java:42",
+            }
+        ]
+        observations = [
+            {
+                "rule_id": "WEB-SSL-ERROR",
+                "observation": "corroborated",
+                "evidence": "SslErrorHandler.proceed() invoked",
+                "first_seen": 1000,
+                "count": 2,
+            }
+        ]
+        res = R.apply_arbitration(findings, observations)
+        self.assertEqual(len(res), 1)
+        f = res[0]
+        self.assertEqual(f["severity"], "critical")
+        self.assertEqual(f["confidence"], "confirmed")
+        self.assertIn("arbitration", f)
+        self.assertEqual(f["arbitration"]["state"], "corroborated")
+        self.assertEqual(f["arbitration"]["count"], 2)
+
+        score, rating = R._score(res)
+        self.assertLessEqual(score, 54)
+        self.assertEqual(rating, "poor")
+
+    def test_refuted_downgrades_one_severity_band(self):
+        bands = [
+            ("critical", "high"),
+            ("high", "medium"),
+            ("medium", "low"),
+            ("low", "info"),
+            ("info", "info"),
+        ]
+        for initial_sev, expected_sev in bands:
+            findings = [
+                {
+                    "rule_id": f"TEST-RULE-{initial_sev.upper()}",
+                    "title": f"Test finding {initial_sev}",
+                    "severity": initial_sev,
+                    "confidence": "likely",
+                    "source": "static",
+                    "location": "Test.java:10",
+                }
+            ]
+            observations = [
+                {
+                    "rule_id": f"TEST-RULE-{initial_sev.upper()}",
+                    "observation": "refuted_by_observation",
+                    "evidence": "defensive control observed",
+                    "first_seen": 1000,
+                    "count": 1,
+                }
+            ]
+            res = R.apply_arbitration(findings, observations)
+            self.assertEqual(
+                res[0]["severity"],
+                expected_sev,
+                f"expected {initial_sev} to downgrade to {expected_sev}",
+            )
+            self.assertEqual(res[0]["arbitration"]["state"], "refuted_by_observation")
+            self.assertEqual(res[0]["arbitration"]["original_severity"], initial_sev)
+            self.assertEqual(res[0]["arbitration"]["downgraded_severity"], expected_sev)
+
+    def test_refuted_finding_improves_risk_score(self):
+        finding_baseline = [
+            {
+                "rule_id": "STORE-EXTERNAL",
+                "title": "Data written to external storage",
+                "severity": "high",
+                "confidence": "likely",
+                "source": "static",
+                "location": "Storage.java:20",
+            }
+        ]
+        score_before, _ = R._score(finding_baseline)
+
+        observations = [
+            {
+                "rule_id": "STORE-EXTERNAL",
+                "observation": "refuted_by_observation",
+                "evidence": "app-private internal storage path observed",
+                "first_seen": 1000,
+                "count": 3,
+            }
+        ]
+        findings_arbitrated = R.apply_arbitration(finding_baseline, observations)
+        score_after, _ = R._score(findings_arbitrated)
+        self.assertGreater(score_after, score_before)
+
+    def test_refuted_appears_in_arbitration_section(self):
+        refuted_finding = {
+            "rule_id": "CRYPTO-NOIV",
+            "title": "Symmetric cipher used without an IV",
+            "severity": "info",
+            "confidence": "potential",
+            "source": "static",
+            "location": "CipherHelper.java:42",
+            "snippet": 'Cipher.getInstance("AES/CBC/PKCS5Padding");',
+            "arbitration": {
+                "state": "refuted_by_observation",
+                "original_severity": "low",
+                "downgraded_severity": "info",
+                "evidence": "Cipher.init+params with IvParameterSpec(16)",
+                "count": 3,
+            },
+        }
+        rendered = R._arbitration_section([refuted_finding])
+        self.assertIn("## Evidence arbitration", rendered)
+        self.assertIn("One execution path cannot clear another path", rendered)
+        self.assertIn("Symmetric cipher used without an IV", rendered)
+        self.assertIn("CRYPTO-NOIV", rendered)
+        self.assertIn("downgraded low → info", rendered)
+        self.assertIn("CipherHelper.java:42", rendered)
+        self.assertIn("Cipher.init+params with IvParameterSpec(16) observed 3×", rendered)
+
+    def test_refuted_finding_excluded_from_potential_leads(self):
+        refuted_lead = {
+            "rule_id": "CRYPTO-NOIV",
+            "title": "Symmetric cipher used without an IV",
+            "severity": "info",
+            "confidence": "potential",
+            "source": "static",
+            "arbitration": {
+                "state": "refuted_by_observation",
+                "original_severity": "info",
+                "downgraded_severity": "info",
+                "evidence": "Cipher.init+params with IvParameterSpec(16)",
+                "count": 1,
+            },
+        }
+        self.assertFalse(R._is_lead(refuted_lead))
+
+    def test_unverified_finding_untouched(self):
+        finding = {
+            "rule_id": "NET-CLEARTEXT",
+            "title": "Cleartext HTTP endpoint in code",
+            "severity": "high",
+            "confidence": "likely",
+            "source": "static",
+            "location": "Network.java:15",
+        }
+        observations = [
+            {
+                "rule_id": "OTHER-RULE",
+                "observation": "corroborated",
+                "evidence": "unrelated",
+                "first_seen": 1000,
+                "count": 1,
+            }
+        ]
+        res = R.apply_arbitration([finding], observations)
+        self.assertEqual(res[0]["severity"], "high")
+        self.assertEqual(res[0]["confidence"], "likely")
+        self.assertNotIn("arbitration", res[0])
+
+    def test_arbitration_disabled_by_config(self):
+        C.CONFIG["report"]["dynamic_arbitration"] = False
+        finding = {
+            "rule_id": "STORE-EXTERNAL",
+            "title": "Data written to external storage",
+            "severity": "high",
+            "confidence": "likely",
+            "source": "static",
+        }
+        observations = [
+            {
+                "rule_id": "STORE-EXTERNAL",
+                "observation": "refuted_by_observation",
+                "evidence": "internal storage used",
+                "first_seen": 1000,
+                "count": 1,
+            }
+        ]
+        res = R.apply_arbitration([finding], observations)
+        self.assertEqual(res[0]["severity"], "high")
+        self.assertNotIn("arbitration", res[0])
+        section = R._arbitration_section([])
+        self.assertEqual(section, "")
+
+    def test_no_secret_bytes_in_observations_json_leak_test(self):
+        events = [
+            {
+                "hook": "crypto",
+                "ts": 1700000000,
+                "data": {
+                    "event": "Cipher.init+params",
+                    "param_class": "javax.crypto.spec.IvParameterSpec",
+                    "iv_len": 16,
+                    "iv_all_zero": False,
+                    "raw_secret_key_bytes": "super_secret_master_key_value_12345678",
+                },
+            },
+            {
+                "hook": "network",
+                "ts": 1700000001,
+                "data": {
+                    "cleartext": True,
+                    "url": "http://api.internal.com/v1/auth?token=ghp_secret_token_1234567890abcdef",
+                    "host": "api.internal.com",
+                    "host_class": "standard",
+                },
+            },
+        ]
+        obs = D.collect_observations(events)
+        serialized = json.dumps(obs)
+        self.assertNotIn("super_secret_master_key_value", serialized)
+        self.assertNotIn("ghp_secret_token_1234567890abcdef", serialized)
+        self.assertIn("Cipher.init+params with IvParameterSpec(16)", serialized)
+        self.assertIn("Cleartext HTTP request to api.internal.com", serialized)
+
+    def test_collect_observations_crypto_iv_and_ssl_proceed(self):
+        events = [
+            {
+                "hook": "crypto",
+                "ts": 100,
+                "data": {
+                    "event": "Cipher.init+params",
+                    "param_class": "javax.crypto.spec.IvParameterSpec",
+                    "iv_len": 16,
+                    "iv_all_zero": False,
+                },
+            },
+            {
+                "hook": "crypto",
+                "ts": 110,
+                "data": {
+                    "event": "Cipher.init+params",
+                    "param_class": "javax.crypto.spec.IvParameterSpec",
+                    "iv_len": 16,
+                    "iv_all_zero": False,
+                },
+            },
+            {
+                "hook": "ssl",
+                "ts": 120,
+                "data": {
+                    "event": "SslErrorHandler.proceed",
+                    "action": "proceed",
+                },
+            },
+            {
+                "hook": "ssl",
+                "ts": 130,
+                "data": {
+                    "event": "SslErrorHandler.cancel",
+                    "action": "cancel",
+                },
+            },
+        ]
+        obs = D.collect_observations(events)
+        by_key = {(o["rule_id"], o["observation"]): o for o in obs}
+
+        self.assertIn(("CRYPTO-NOIV", "refuted_by_observation"), by_key)
+        self.assertEqual(by_key[("CRYPTO-NOIV", "refuted_by_observation")]["count"], 2)
+
+        self.assertIn(("WEB-SSL-ERROR", "corroborated"), by_key)
+        self.assertEqual(by_key[("WEB-SSL-ERROR", "corroborated")]["count"], 1)
+
+        self.assertIn(("WEB-SSL-ERROR", "refuted_by_observation"), by_key)
+        self.assertEqual(by_key[("WEB-SSL-ERROR", "refuted_by_observation")]["count"], 1)
+
+    def test_corroborated_precedence_over_refuted(self):
+        findings = [
+            {
+                "rule_id": "WEB-SSL-ERROR",
+                "title": "WebView proceeds through TLS errors",
+                "severity": "critical",
+                "confidence": "likely",
+                "source": "static",
+            }
+        ]
+        observations = [
+            {
+                "rule_id": "WEB-SSL-ERROR",
+                "observation": "refuted_by_observation",
+                "evidence": "SslErrorHandler.cancel() invoked on SSL error",
+                "count": 1,
+            },
+            {
+                "rule_id": "WEB-SSL-ERROR",
+                "observation": "corroborated",
+                "evidence": "SslErrorHandler.proceed() invoked",
+                "count": 1,
+            },
+        ]
+        res = R.apply_arbitration(findings, observations)
+        self.assertEqual(res[0]["severity"], "critical")
+        self.assertEqual(res[0]["confidence"], "confirmed")
+        self.assertEqual(res[0]["arbitration"]["state"], "corroborated")
+
+    def test_acceptance_fixture_rules_arbitration(self):
+        findings = [
+            {
+                "rule_id": "CRYPTO-NOIV",
+                "title": "Symmetric cipher used without an IV",
+                "severity": "info",
+                "confidence": "potential",
+                "source": "static",
+                "location": "com/secaudit/fixture/VulnApp.java:42",
+            },
+            {
+                "rule_id": "WEB-SSL-ERROR",
+                "title": "WebView proceeds through TLS errors",
+                "severity": "critical",
+                "confidence": "likely",
+                "source": "static",
+                "location": "com/secaudit/fixture/VulnApp.java:99",
+            },
+        ]
+        observations = [
+            {
+                "rule_id": "CRYPTO-NOIV",
+                "observation": "refuted_by_observation",
+                "evidence": "Cipher.init+params with IvParameterSpec(16)",
+                "first_seen": 1000,
+                "count": 1,
+            },
+            {
+                "rule_id": "WEB-SSL-ERROR",
+                "observation": "corroborated",
+                "evidence": "SslErrorHandler.proceed() invoked",
+                "first_seen": 1001,
+                "count": 1,
+            },
+        ]
+        arbitrated = R.apply_arbitration(findings, observations)
+        by_id = {f["rule_id"]: f for f in arbitrated}
+
+        self.assertEqual(by_id["CRYPTO-NOIV"]["arbitration"]["state"], "refuted_by_observation")
+        self.assertEqual(by_id["CRYPTO-NOIV"]["arbitration"]["evidence"], "Cipher.init+params with IvParameterSpec(16)")
+
+        self.assertEqual(by_id["WEB-SSL-ERROR"]["arbitration"]["state"], "corroborated")
+        self.assertEqual(by_id["WEB-SSL-ERROR"]["confidence"], "confirmed")
+
+    def test_apply_arbitration_is_idempotent(self):
+        findings = [
+            {
+                "rule_id": "STORE-EXTERNAL",
+                "title": "Data written to external storage",
+                "severity": "high",
+                "confidence": "likely",
+                "source": "static",
+            }
+        ]
+        observations = [
+            {
+                "rule_id": "STORE-EXTERNAL",
+                "observation": "refuted_by_observation",
+                "evidence": "internal app storage",
+                "first_seen": 1000,
+                "count": 1,
+            }
+        ]
+        first_pass = R.apply_arbitration(findings, observations)
+        self.assertEqual(first_pass[0]["severity"], "medium")
+        second_pass = R.apply_arbitration(first_pass, observations)
+        self.assertEqual(second_pass[0]["severity"], "medium")
+
+    def test_load_findings_merges_observations_from_disk(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            tmp_path = Path(td)
+            old_work = C.CONFIG["paths"]["work"]
+            C.CONFIG["paths"]["work"] = str(tmp_path)
+            try:
+                pkg_dir = tmp_path / "com.example.testapp"
+                pkg_dir.mkdir(parents=True)
+                (pkg_dir / "static.json").write_text(json.dumps({
+                    "findings": [
+                        {
+                            "rule_id": "CRYPTO-NOIV",
+                            "title": "Symmetric cipher used without an IV",
+                            "severity": "info",
+                            "confidence": "potential",
+                            "source": "static",
+                        }
+                    ]
+                }))
+                dyn_dir = pkg_dir / "dynamic"
+                dyn_dir.mkdir(parents=True)
+                (dyn_dir / "observations.json").write_text(json.dumps([
+                    {
+                        "rule_id": "CRYPTO-NOIV",
+                        "observation": "refuted_by_observation",
+                        "evidence": "Cipher.init+params with IvParameterSpec(16)",
+                        "first_seen": 1000,
+                        "count": 1,
+                    }
+                ]))
+                loaded = R.load_findings("com.example.testapp")
+                self.assertEqual(len(loaded), 1)
+                self.assertIn("arbitration", loaded[0])
+                self.assertEqual(loaded[0]["arbitration"]["state"], "refuted_by_observation")
+            finally:
+                C.CONFIG["paths"]["work"] = old_work
+
+    def test_collect_observations_network_and_webview_branches(self):
+        events = [
+            {
+                "hook": "network",
+                "ts": 100,
+                "data": {
+                    "cleartext": True,
+                    "host": "untrusted.example.com",
+                    "host_class": "standard",
+                },
+            },
+            {
+                "hook": "network",
+                "ts": 101,
+                "data": {
+                    "cleartext": True,
+                    "host": "localhost",
+                    "host_class": "allowlisted",
+                },
+            },
+            {
+                "hook": "webview",
+                "ts": 102,
+                "data": {
+                    "event": "WebView.loadUrl",
+                    "cleartext": True,
+                    "host": "webview-untrusted.example.com",
+                    "host_class": "standard",
+                },
+            },
+            {
+                "hook": "webview",
+                "ts": 103,
+                "data": {
+                    "event": "WebView.loadUrl",
+                    "cleartext": True,
+                    "host": "schemas.android.com",
+                    "host_class": "allowlisted",
+                },
+            },
+        ]
+        obs = D.collect_observations(events)
+        ev_list = [o["evidence"] for o in obs if o["rule_id"] == "NET-CLEARTEXT"]
+        self.assertEqual(len(ev_list), 2)
+        self.assertTrue(any("untrusted.example.com" in e for e in ev_list))
+        self.assertTrue(any("webview-untrusted.example.com" in e for e in ev_list))
+        self.assertFalse(any("localhost" in e for e in ev_list))
+        self.assertFalse(any("schemas.android.com" in e for e in ev_list))
+
+    def test_collect_observations_trust_and_hostname_branches(self):
+        events = [
+            {
+                "hook": "ssl",
+                "ts": 200,
+                "data": {
+                    "event": "checkServerTrusted",
+                    "outcome": "accepted",
+                    "trust_manager": "com.custom.InsecureTrustManager",
+                },
+            },
+            {
+                "hook": "ssl",
+                "ts": 201,
+                "data": {
+                    "event": "checkServerTrusted",
+                    "outcome": "rejected",
+                    "trust_manager": "com.custom.StrictTrustManager",
+                    "verified": False,
+                },
+            },
+            {
+                "hook": "ssl",
+                "ts": 202,
+                "data": {
+                    "event": "HostnameVerifier.verify",
+                    "verdict": True,
+                    "host": "mismatch.com",
+                    "peer_host": "expected.com",
+                },
+            },
+        ]
+        obs = D.collect_observations(events)
+        by_obs = {(o["rule_id"], o["observation"]): o for o in obs}
+        self.assertIn(("NET-TRUST-ALL", "corroborated"), by_obs)
+        self.assertIn(("NET-TRUST-ALL", "refuted_by_observation"), by_obs)
+
+    def test_crypto_legacy_non_security_context_preserves_info_severity(self):
+        finding = {
+            "rule_id": "CRYPTO-LEGACY",
+            "title": "Legacy/deprecated cipher or hash",
+            "severity": "info",
+            "confidence": "likely",
+            "source": "static",
+        }
+        observations = [
+            {
+                "rule_id": "CRYPTO-LEGACY",
+                "observation": "corroborated",
+                "evidence": 'MessageDigest.getInstance("MD5")',
+                "first_seen": 1000,
+                "count": 5,
+            }
+        ]
+        res = R.apply_arbitration([finding], observations)
+        self.assertEqual(res[0]["severity"], "info")
+        self.assertEqual(res[0]["confidence"], "likely")
+        self.assertIn("arbitration", res[0])
+
+    def test_refuted_finding_excluded_from_primary_body_and_annex(self):
+        findings = [
+            {
+                "rule_id": "CRYPTO-NOIV",
+                "title": "Symmetric cipher used without an IV",
+                "severity": "info",
+                "confidence": "potential",
+                "source": "static",
+                "origin": "app",
+                "location": "Test.java:10",
+                "arbitration": {
+                    "state": "refuted_by_observation",
+                    "original_severity": "info",
+                    "downgraded_severity": "info",
+                    "evidence": "Cipher.init+params with IvParameterSpec(16)",
+                    "count": 1,
+                },
+            },
+            {
+                "rule_id": "NET-CLEARTEXT",
+                "title": "Cleartext HTTP endpoint in code",
+                "severity": "high",
+                "confidence": "likely",
+                "source": "static",
+                "origin": "app",
+                "location": "Test.java:20",
+            },
+        ]
+        app_findings = [f for f in findings if f.get("origin") != "sdk"]
+        primary, potential_leads, refuted = R.partition_app_findings(app_findings)
+
+        self.assertEqual(len(primary), 1)
+        self.assertEqual(primary[0]["rule_id"], "NET-CLEARTEXT")
+        self.assertEqual(len(potential_leads), 0)
+        self.assertEqual(len(refuted), 1)
+        self.assertEqual(refuted[0]["rule_id"], "CRYPTO-NOIV")
+
+    def test_collect_observations_ssl_cancel_not_double_counted(self):
+        events = [
+            {
+                "hook": "ssl",
+                "ts": 100,
+                "data": {
+                    "event": "SslErrorHandler.cancel",
+                    "action": "cancel",
+                },
+            },
+            {
+                "hook": "ssl",
+                "ts": 101,
+                "data": {
+                    "event": "WebViewClient.onReceivedSslError",
+                    "action": "cancel",
+                },
+            },
+        ]
+        obs = D.collect_observations(events)
+        cancel_obs = [o for o in obs if o["rule_id"] == "WEB-SSL-ERROR" and o["observation"] == "refuted_by_observation"]
+        self.assertEqual(len(cancel_obs), 1)
+        self.assertEqual(cancel_obs[0]["count"], 1)
+
+    def test_engagement_summary_and_report_exclude_refuted_consistently(self):
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            old_work = C.CONFIG.get("paths", {}).get("work")
+            old_reports = C.CONFIG.get("paths", {}).get("reports")
+            C.CONFIG.setdefault("paths", {})["work"] = str(td_path)
+            C.CONFIG.setdefault("paths", {})["reports"] = str(td_path / "reports")
+            try:
+                slug = "com.example.testapp"
+                app_dir = td_path / slug
+                app_dir.mkdir(parents=True)
+                (app_dir / "inventory.json").write_text(json.dumps({"package": "com.example.testapp"}))
+                (app_dir / "static.json").write_text(json.dumps({
+                    "findings": [
+                        {
+                            "rule_id": "CRYPTO-NOIV",
+                            "title": "Symmetric cipher used without an IV",
+                            "severity": "info",
+                            "confidence": "potential",
+                            "source": "static",
+                            "location": "Test.java:10",
+                            "origin": "app",
+                        },
+                        {
+                            "rule_id": "NET-CLEARTEXT",
+                            "title": "Cleartext HTTP endpoint in code",
+                            "severity": "high",
+                            "confidence": "likely",
+                            "source": "static",
+                            "location": "Test.java:20",
+                            "origin": "app",
+                        },
+                    ]
+                }))
+                dyn_dir = app_dir / "dynamic"
+                dyn_dir.mkdir(parents=True)
+                (dyn_dir / "observations.json").write_text(json.dumps({
+                    "observations": [
+                        {
+                            "rule_id": "CRYPTO-NOIV",
+                            "observation": "refuted_by_observation",
+                            "evidence": "Cipher.init+params with IvParameterSpec(16)",
+                            "first_seen": 100,
+                            "count": 1,
+                        }
+                    ]
+                }))
+                dummy_apk = td_path / "testapp.apk"
+                dummy_apk.write_text("fake")
+                (app_dir / "apk.path").write_text(str(dummy_apk))
+
+                findings = R.load_findings(slug)
+                active = R._active(findings)
+                app_fs = [f for f in active if f.get("origin") != "sdk"]
+                primary, leads, refuted = R.partition_app_findings(app_fs)
+                self.assertEqual(len(primary), 1)
+                self.assertEqual(len(refuted), 1)
+
+                rep_path = R.render_app(dummy_apk)
+                content = rep_path.read_text(encoding="utf-8")
+                self.assertIn("## Evidence arbitration", content)
+                self.assertIn("Symmetric cipher used without an IV", content)
+                findings_sec = content[content.find("## 4. Findings"):content.find("## Evidence arbitration")]
+                self.assertNotIn("Symmetric cipher used without an IV", findings_sec)
+                self.assertIn("Cleartext HTTP endpoint in code", findings_sec)
+
+                ret = R.run([dummy_apk])
+                self.assertEqual(ret, 0)
+                summary_file = td_path / "reports" / "SUMMARY.md"
+                self.assertTrue(summary_file.is_file())
+                summary_text = summary_file.read_text(encoding="utf-8")
+                self.assertIn("1 (+1 arbitrated)", summary_text)
+            finally:
+                if old_work:
+                    C.CONFIG["paths"]["work"] = old_work
+                if old_reports:
+                    C.CONFIG["paths"]["reports"] = old_reports
+
+    def test_dedupe_aliases_folds_dyn_web_ssl_into_web_ssl_error(self):
+        findings = [
+            {
+                "rule_id": "WEB-SSL-ERROR",
+                "title": "WebView proceeds through TLS errors",
+                "severity": "critical",
+                "confidence": "likely",
+                "source": "static",
+                "location": "WebView.java:42",
+            },
+            {
+                "rule_id": "DYN-WEB-SSL",
+                "title": "WebView proceeds through SSL error",
+                "severity": "critical",
+                "confidence": "confirmed",
+                "source": "dynamic",
+                "location": "runtime",
+            },
+        ]
+        merged = R._merge_duplicates(findings)
+        self.assertEqual(len(merged), 1)
+        self.assertEqual(merged[0]["rule_id"], "WEB-SSL-ERROR")
+        self.assertEqual(R._sources(merged[0]), {"static", "dynamic"})
+
+
 class TestDeviceSmoke(unittest.TestCase):
     """Device-backed dynamic analysis smoke test.
 
@@ -5863,16 +6555,25 @@ class TestDeviceSmoke(unittest.TestCase):
         base = C.workdir_for(self.FIXTURE_PATH)
         findings_file = base / "dynamic" / "findings.json"
         events_file = base / "dynamic" / "events.json"
+        obs_file = base / "dynamic" / "observations.json"
 
         self.assertTrue(findings_file.is_file(), f"missing {findings_file}")
         self.assertTrue(events_file.is_file(), f"missing {events_file}")
+        self.assertTrue(obs_file.is_file(), f"missing {obs_file}")
 
         findings_data = C.read_json(findings_file) or {}
         events_data = C.read_json(events_file) or []
+        obs_data = C.read_json(obs_file) or []
 
         findings = findings_data.get("findings", [])
         self.assertGreaterEqual(len(findings), 7, f"expected >= 7 dynamic findings, got {len(findings)}")
         self.assertGreaterEqual(len(events_data), 15, f"expected >= 15 events, got {len(events_data)}")
+
+        obs_by_rule = {o.get("rule_id"): o.get("observation") for o in obs_data}
+        self.assertIn("CRYPTO-NOIV", obs_by_rule)
+        self.assertEqual(obs_by_rule["CRYPTO-NOIV"], "refuted_by_observation")
+        self.assertIn("WEB-SSL-ERROR", obs_by_rule)
+        self.assertEqual(obs_by_rule["WEB-SSL-ERROR"], "corroborated")
 
         titles = [f.get("title", "") for f in findings]
         self.assertTrue(any("Sensitive data in DEBUG log" in t for t in titles), "debug log sensitive data finding missing")

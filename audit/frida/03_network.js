@@ -8,11 +8,15 @@
 __register(function () {
   __install('java.net.URL', 240, function (URL) {
     URL.$init.overload('java.lang.String').implementation = function (spec) {
+      var cleanUrl = __stripQuery(spec);
+      var host = __extractHost(cleanUrl);
       __send('network', {
         event: 'URL',
-        url: __clip(spec, 240),
-        cleartext: /^http:/.test(String(spec)),
-        scheme: __safe(function () { return String(spec).split(':')[0]; }, '')
+        url: __clip(cleanUrl, 240),
+        host: host,
+        host_class: __hostClass(host),
+        cleartext: /^http:/.test(String(cleanUrl)),
+        scheme: __safe(function () { return String(cleanUrl).split(':')[0]; }, '')
       });
       return this.$init(spec);
     };
@@ -23,11 +27,15 @@ __register(function () {
       // __safe() invokes its callback with no receiver: capture the instance
       // (AGENTS.md) or this.getURL() throws and the event loses its URL.
       var self = this;
-      var url = __safe(function () { return String(self.getURL()); }, '');
+      var rawUrl = __safe(function () { return String(self.getURL()); }, '');
+      var cleanUrl = __stripQuery(rawUrl);
+      var host = __extractHost(cleanUrl);
       __send('network', {
         event: 'HttpURLConnection.connect',
-        url: __clip(url, 240),
-        cleartext: /^http:/.test(url)
+        url: __clip(cleanUrl, 240),
+        host: host,
+        host_class: __hostClass(host),
+        cleartext: /^http:/.test(cleanUrl)
       });
       return this.connect();
     };
@@ -38,21 +46,26 @@ __register(function () {
     RealCall.execute.implementation = function () {
       var self = this;
       var req = __safe(function () { return self.request(); }, null);
-      var url = __safe(function () { return String(req.url()); }, '');
+      var rawUrl = req ? (__safe(function () { return String(req.url()); }, '') || '') : '';
+      var cleanUrl = __stripQuery(rawUrl);
+      var host = __extractHost(cleanUrl);
       __send('network', {
         event: 'OkHttp.execute',
-        method: __safe(function () { return req.method(); }, ''),
-        url: __clip(url, 240),
+        method: req ? (__safe(function () { return req.method(); }, '') || '') : '',
+        url: __clip(cleanUrl, 240),
+        host: host,
+        host_class: __hostClass(host),
         // Without this flag even a cleartext OkHttp request was demoted to an
         // informational note, because only the java.net.URL hook set it.
-        cleartext: /^http:/.test(url),
+        cleartext: /^http:/.test(cleanUrl),
         headers: __safe(function () {
+          if (!req || !req.headers) return [];
           var names = req.headers().names();
           var arr = [];
           for (var i = 0; i < names.size(); i++) { arr.push(String(names.get(i))); }
           return arr; // names only, values withheld
         }, []),
-        has_authorization: __safe(function () { return !!req.headers().get('Authorization'); }, false)
+        has_authorization: __safe(function () { return req && req.headers ? !!req.headers().get('Authorization') : false; }, false)
       });
       return this.execute();
     };
@@ -62,12 +75,16 @@ __register(function () {
     RealCall.enqueue.implementation = function (cb) {
       var self = this;
       var req = __safe(function () { return self.request(); }, null);
-      var url = __safe(function () { return String(req.url()); }, '');
+      var rawUrl = req ? (__safe(function () { return String(req.url()); }, '') || '') : '';
+      var cleanUrl = __stripQuery(rawUrl);
+      var host = __extractHost(cleanUrl);
       __send('network', {
         event: 'OkHttp.enqueue',
-        method: __safe(function () { return req.method(); }, ''),
-        url: __clip(url, 240),
-        cleartext: /^http:/.test(url)
+        method: req ? (__safe(function () { return req.method(); }, '') || '') : '',
+        url: __clip(cleanUrl, 240),
+        host: host,
+        host_class: __hostClass(host),
+        cleartext: /^http:/.test(cleanUrl)
       });
       return this.enqueue(cb);
     };
@@ -77,7 +94,11 @@ __register(function () {
   __install('javax.net.ssl.SSLSocketFactory', 240, function (SSLCF) {
     SSLCF.createSocket.overload('java.net.Socket', 'java.lang.String', 'int', 'boolean')
       .implementation = function (s, h, p, a) {
-        __send('network', { event: 'SSLSocketFactory.createSocket', host: h });
+        __send('network', {
+          event: 'SSLSocketFactory.createSocket',
+          host: h,
+          host_class: __hostClass(h)
+        });
         return this.createSocket(s, h, p, a);
     };
   });

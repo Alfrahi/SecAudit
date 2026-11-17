@@ -8,9 +8,16 @@
 __register(function () {
   __install('android.webkit.WebView', 240, function (WV) {
     WV.loadUrl.overload('java.lang.String').implementation = function (u) {
-      __send('webview', { event: 'WebView.loadUrl', url: __clip(u, 240),
-        cleartext: /^http:/.test(String(u)),
-        file_url: /^file:/.test(String(u)) });
+      var cleanUrl = __stripQuery(u);
+      var host = __extractHost(cleanUrl);
+      __send('webview', {
+        event: 'WebView.loadUrl',
+        url: __clip(cleanUrl, 240),
+        host: host,
+        host_class: __hostClass(host),
+        cleartext: /^http:/.test(String(cleanUrl)),
+        file_url: /^file:/.test(String(cleanUrl))
+      });
       return this.loadUrl(u);
     };
   });
@@ -49,9 +56,14 @@ __register(function () {
   __install('android.webkit.WebViewClient', 240, function (SUR) {
     SUR.shouldOverrideUrlLoading.overload('android.webkit.WebView', 'android.webkit.WebResourceRequest')
       .implementation = function (v, req) {
+        var rawUrl = __safe(function () { return String(req.getUrl()); }) || '';
+        var cleanUrl = __stripQuery(rawUrl);
+        var host = __extractHost(cleanUrl);
         __send('webview', {
           event: 'shouldOverrideUrlLoading',
-          url: __clip(__safe(function () { return String(req.getUrl()); }, ''), 240)
+          url: __clip(cleanUrl, 240),
+          host: host,
+          host_class: __hostClass(host)
         });
         return this.shouldOverrideUrlLoading(v, req);
       };

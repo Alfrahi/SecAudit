@@ -20,21 +20,66 @@ __register(function () {
         keylen: __safe(function () { return k.getEncoded() ? k.getEncoded().length : 0; }, 0),
         fromKeystore: __safe(function () {
           return String(k.getClass().getName()).indexOf('AndroidKeyStore') !== -1;
-        }, false)
+        }, false),
+        has_params: false
       });
       return this.init(m, k);
     };
     Cipher.init.overload('int', 'java.security.Key', 'java.security.spec.AlgorithmParameterSpec')
       .implementation = function (m, k, p) {
-        __send('crypto', {
+        var paramClass = __safe(function () {
+          if (!p) return '';
+          if (p.$className) return String(p.$className);
+          return String(p.getClass().getName());
+        }) || '';
+        var payload = {
           event: 'Cipher.init+params',
           mode: m === 1 ? 'ENCRYPT' : 'DECRYPT',
           key: __safe(function () { return k.getAlgorithm(); }, 'n/a'),
           fromKeystore: __safe(function () {
-            return String(k.getClass().getName()).indexOf('AndroidKeyStore') !== -1;
+            var kn = (k && k.$className) ? k.$className : (k ? k.getClass().getName() : '');
+            return String(kn).indexOf('AndroidKeyStore') !== -1;
           }, false),
-          params: __clip(__safe(function () { return p.toString(); }, ''), 120)
-        });
+          params: __clip(__safe(function () { return p ? p.toString() : ''; }, ''), 120),
+          has_params: true,
+          param_class: paramClass
+        };
+        if (paramClass && (paramClass.indexOf('IvParameterSpec') !== -1 || paramClass.indexOf('GCMParameterSpec') !== -1)) {
+          var ivInfo = __safe(function () {
+            var ivBytes = null;
+            if (p.getIV) {
+              try { ivBytes = p.getIV(); } catch (e0) {}
+            }
+            if (!ivBytes) {
+              try {
+                if (paramClass.indexOf('IvParameterSpec') !== -1) {
+                  ivBytes = Java.cast(p, Java.use('javax.crypto.spec.IvParameterSpec')).getIV();
+                } else if (paramClass.indexOf('GCMParameterSpec') !== -1) {
+                  ivBytes = Java.cast(p, Java.use('javax.crypto.spec.GCMParameterSpec')).getIV();
+                }
+              } catch (e1) {
+                try {
+                  var fld = p.getClass().getDeclaredField('iv');
+                  fld.setAccessible(true);
+                  ivBytes = fld.get(p);
+                } catch (e2) {}
+              }
+            }
+            if (ivBytes && ivBytes.length !== undefined) {
+              var allZero = true;
+              for (var i = 0; i < ivBytes.length; i++) {
+                if (ivBytes[i] !== 0) { allZero = false; break; }
+              }
+              return { len: ivBytes.length, all_zero: allZero };
+            }
+            return null;
+          });
+          if (ivInfo) {
+            payload.iv_len = ivInfo.len;
+            payload.iv_all_zero = ivInfo.all_zero;
+          }
+        }
+        __send('crypto', payload);
         return this.init(m, k, p);
       };
     Cipher.doFinal.overload('[B').implementation = function (input) {
