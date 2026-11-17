@@ -101,8 +101,10 @@ def run() -> int:
                          params={"apikey": zap_key}, timeout=10)
         check("ZAP API", r.status_code == 200, r.text[:40])
     except (Exception, SystemExit) as exc:
-        if isinstance(exc, SystemExit):
+        if "invalid" in str(exc).lower():
             check("ZAP API", False, "invalid API key")
+        elif isinstance(exc, C.StageUnavailable):
+            check("ZAP API", False, str(exc))
         else:
             check("ZAP API", False, "not running (start with: audit zap start)")
 

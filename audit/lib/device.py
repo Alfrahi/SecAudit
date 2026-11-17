@@ -19,7 +19,7 @@ def adb(*args, serial: str | None = None, timeout: int = 120, check: bool = Fals
     cmd += list(args)
     p = C.run(cmd, timeout=timeout)
     if check and p.returncode != 0:
-        C.die(f"adb {' '.join(args)} failed: {p.stderr[-300:]}")
+        raise C.StageUnavailable(f"adb {' '.join(args)} failed: {p.stderr[-300:]}")
     return p
 
 
@@ -59,7 +59,7 @@ def boot_emulator(avd: str, opts: list[str] | None = None, timeout: int = 300,
     """
     emu = _emulator_bin()
     if not emu:
-        C.die("emulator binary not found")
+        raise C.StageUnavailable("emulator binary not found")
     extra = ["-no-snapshot-save", "-gpu", "guest", "-no-audio", "-memory", "4096"]
     if headless:
         extra.append("-no-window")
@@ -117,12 +117,10 @@ def root_state(serial: str) -> str:
     return "no-root"
 
 
-def run_root(serial: str, cmd: str, timeout: int = 120) -> str:
+def run_root(serial: str, cmd: str, timeout: int = 120) -> subprocess.CompletedProcess:
     if root_state(serial) == "no-root":
-        p = adb("-s", serial, "shell", cmd, timeout=timeout)
-    else:
-        p = adb("-s", serial, "shell", "su", "-c", cmd, timeout=timeout)
-    return (p.stdout or "") + (p.stderr or "")
+        return adb("-s", serial, "shell", cmd, timeout=timeout)
+    return adb("-s", serial, "shell", "su", "-c", cmd, timeout=timeout)
 
 
 def install_flags() -> list[str]:
@@ -168,16 +166,26 @@ def clear_data(serial: str, pkg: str) -> None:
 
 
 def screen(serial: str, out: Path) -> bool:
-    p = C.run(["adb", "-s", serial, "exec-out", "screencap", "-p"], timeout=60, capture=True)
-    if p.stdout is None:
-        p = adb("-s", serial, "exec-out", "screencap", "-p")
-    # binary capture needs a raw run; use subprocess directly
-    import subprocess
-
-    with open(out, "wb") as fh:
-        r = subprocess.run(["adb", "-s", serial, "exec-out", "screencap", "-p"],
-                           stdout=fh, stderr=subprocess.DEVNULL, timeout=60)
-    return r.returncode == 0 and out.stat().st_size > 0
+    out = Path(out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with open(out, "wb") as fh:
+            r = subprocess.run(
+                ["adb", "-s", serial, "exec-out", "screencap", "-p"],
+                stdout=fh,
+                stderr=subprocess.DEVNULL,
+                timeout=60,
+            )
+        if r.returncode != 0:
+            C.warn(f"screencap failed with exit code {r.returncode}")
+            return False
+        if not out.exists() or out.stat().st_size == 0:
+            C.warn("screencap output file is empty")
+            return False
+        return True
+    except Exception as exc:
+        C.warn(f"screencap failed: {exc}")
+        return False
 
 
 def push_ca(serial: str, pem: Path, name: str = "9a5ba575.0") -> bool:
@@ -186,17 +194,22 @@ def push_ca(serial: str, pem: Path, name: str = "9a5ba575.0") -> bool:
     if root_state(serial) == "no-root":
         C.warn("no root: cannot install system CA")
         return False
-    run_root(serial, "mount -o rw,remount /")
+    remount_rw = run_root(serial, "mount -o rw,remount /")
+    if remount_rw.returncode != 0:
+        C.warn("CA install step failed: mount -o rw,remount /")
+        return False
     for step in (f"push {pem} /system/etc/security/cacerts/{name}",
                  f"chmod 644 /system/etc/security/cacerts/{name}",
                  f"chown root:root /system/etc/security/cacerts/{name}"):
         if step.startswith("push "):
             p = adb("-s", serial, *step.split(), timeout=60)
         else:
-            rc = run_root(serial, step)
-            p = type("R", (), {"returncode": 0})() if rc is not None else None
-        if hasattr(p, "returncode") and p.returncode != 0:
+            p = run_root(serial, step)
+        if p.returncode != 0:
             C.warn(f"CA install step failed: {step}")
             return False
-    run_root(serial, "mount -o ro,remount /")
+    remount_ro = run_root(serial, "mount -o ro,remount /")
+    if remount_ro.returncode != 0:
+        C.warn("CA install step failed: mount -o ro,remount /")
+        return False
     return True

@@ -141,7 +141,7 @@ def inventory(apk: Path) -> dict:
     outdir = C.work_dir() / slug
     outdir.mkdir(parents=True, exist_ok=True)
     C.write_json(outdir / "inventory.json", data)
-    (outdir / "apk.path").write_text(str(apk), encoding="utf-8")
+    (outdir / "apk.path").write_text(str(Path(apk).resolve()), encoding="utf-8")
     return data
 
 

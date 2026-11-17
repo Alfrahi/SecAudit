@@ -42,6 +42,7 @@ def build_parser() -> argparse.ArgumentParser:
     common_p.add_argument("--config", help="path to config.json", default=None)
     common_p.add_argument("--work-dir", help="override work directory path", default=None)
     common_p.add_argument("--reports-dir", help="override reports directory path", default=None)
+    common_p.add_argument("--strict", action="store_true", help="exit with status 2 if any stage cannot run")
 
     p = argparse.ArgumentParser(prog="audit", description="Android app security audit toolkit", parents=[common_p])
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -136,14 +137,6 @@ def targets(args) -> list[Path]:
     return sorted(p for p in apks_dir.glob("*.apk") if p.is_file())
 
 
-def slug_for(apk: Path) -> str:
-    invp = C.work_dir() / C.slugify(apk.stem) / "inventory.json"
-    inv = C.read_json(invp)
-    if inv and inv.get("package"):
-        return C.slugify(inv["package"])
-    return C.slugify(apk.stem)
-
-
 def zap_export_target(args) -> Path:
     """Where `zap export` writes.
 
@@ -208,46 +201,94 @@ def main(argv=None) -> int:
         if service == "zap":
             from lib import zap as Z
 
-            return Z.start()
+            try:
+                return Z.start()
+            except C.StageUnavailable as exc:
+                C.err(f"zap: {exc}")
+                if getattr(args, "strict", False):
+                    return 2
+                return 0
         from lib import mobsf as M
 
-        if service_action == "stop":
-            return M.stop()
-        if service_action == "status":
-            return M.status()
-        return M.start()
+        try:
+            if service_action == "stop":
+                return M.stop()
+            if service_action == "status":
+                return M.status()
+            return M.start()
+        except C.StageUnavailable as exc:
+            C.err(f"mobsf: {exc}")
+            if getattr(args, "strict", False):
+                return 2
+            return 0
 
     if args.cmd == "inventory":
         from lib import inventory
 
         out = []
         for apk in apks:
-            data = inventory.inventory(apk)
-            out.append(data)
-            C.ok(f"{apk.name}: package={data.get('package')} sha256={data.get('sha256', '')[:16]}...")
+            try:
+                data = inventory.inventory(apk)
+                out.append(data)
+                C.clear_stage_status(C.workdir_for(apk), "inventory")
+                C.ok(f"{apk.name}: package={data.get('package')} sha256={data.get('sha256', '')[:16]}...")
+            except C.StageUnavailable as exc:
+                C.err(f"inventory: {exc}")
+                C.record_stage_status(C.workdir_for(apk), "inventory", "not_run", str(exc))
+                if getattr(args, "strict", False):
+                    return 2
         return 0
 
     if args.cmd == "static":
         from lib import static as S
 
         for apk in apks:
-            res = S.analyse_apk(
-                apk,
-                skip_decompile=getattr(args, "no_decompile", False),
-                include_sdk_sources=getattr(args, "include_sdk_sources", None),
-            )
-            C.ok(f"{res['package']}: {res['counts']}")
+            try:
+                res = S.analyse_apk(
+                    apk,
+                    skip_decompile=getattr(args, "no_decompile", False),
+                    include_sdk_sources=getattr(args, "include_sdk_sources", None),
+                )
+                C.clear_stage_status(C.workdir_for(apk), "static")
+                C.ok(f"{res['package']}: {res['counts']}")
+            except C.StageUnavailable as exc:
+                C.err(f"static: {exc}")
+                C.record_stage_status(C.workdir_for(apk), "static", "not_run", str(exc))
+                if getattr(args, "strict", False):
+                    return 2
         return 0
 
     if args.cmd == "sca":
         from lib import sca
 
-        return sca.run(apks)
+        try:
+            rc = sca.run(apks)
+            for apk in apks:
+                C.clear_stage_status(C.workdir_for(apk), "sca")
+            return rc
+        except C.StageUnavailable as exc:
+            C.err(f"sca: {exc}")
+            for apk in apks:
+                C.record_stage_status(C.workdir_for(apk), "sca", "not_run", str(exc))
+            if getattr(args, "strict", False):
+                return 2
+            return 0
 
     if args.cmd == "mobsf":
         from lib import mobsf as M
 
-        return M.run(apks)
+        try:
+            rc = M.run(apks)
+            for apk in apks:
+                C.clear_stage_status(C.workdir_for(apk), "mobsf")
+            return rc
+        except C.StageUnavailable as exc:
+            C.err(f"mobsf: {exc}")
+            for apk in apks:
+                C.record_stage_status(C.workdir_for(apk), "mobsf", "not_run", str(exc))
+            if getattr(args, "strict", False):
+                return 2
+            return 0
 
     if args.cmd == "dynamic":
         from lib import dynamic as D
@@ -259,21 +300,44 @@ def main(argv=None) -> int:
             opts["hideRoot"] = True
         if getattr(args, "unpin", False):
             opts["unpin"] = True
-        return D.run(apks, pkg=getattr(args, "pkg", None),
-                     duration=getattr(args, "duration", None), opts=opts or None,
-                     via_proxy=getattr(args, "proxy", False))
+        try:
+            rc = D.run(apks, pkg=getattr(args, "pkg", None),
+                       duration=getattr(args, "duration", None), opts=opts or None,
+                       via_proxy=getattr(args, "proxy", False))
+            for apk in apks:
+                C.clear_stage_status(C.workdir_for(apk), "dynamic")
+            return rc
+        except C.StageUnavailable as exc:
+            C.err(f"dynamic: {exc}")
+            for apk in apks:
+                C.record_stage_status(C.workdir_for(apk), "dynamic", "not_run", str(exc))
+            if getattr(args, "strict", False):
+                return 2
+            return 0
 
     if args.cmd == "zap":
         from lib import zap as Z
 
         action = getattr(args, "zap_action", None)
         if action == "start":
-            return Z.start()
+            try:
+                return Z.start()
+            except C.StageUnavailable as exc:
+                C.err(f"zap: {exc}")
+                if getattr(args, "strict", False):
+                    return 2
+                return 0
         if action == "export":
             out = zap_export_target(args)
             if getattr(args, "apk", None):
                 C.info(f"attributing passive alerts to {C.workdir_for(Path(args.apk))}")
-            return 0 if Z.export(out) else 1
+            try:
+                return 0 if Z.export(out) else 1
+            except C.StageUnavailable as exc:
+                C.err(f"zap: {exc}")
+                if getattr(args, "strict", False):
+                    return 2
+                return 0
         C.info("usage: audit zap {start|export} [--out DIR] [--apk APK]")
         return 1
 
@@ -285,12 +349,18 @@ def main(argv=None) -> int:
     if args.cmd == "report":
         from lib import report as R
 
-        return R.run(
-            apks,
-            fail_on=getattr(args, "fail_on", None),
-            fail_on_confidence=getattr(args, "fail_on_confidence", None),
-            include_potential=getattr(args, "include_potential", False),
-        )
+        try:
+            return R.run(
+                apks,
+                fail_on=getattr(args, "fail_on", None),
+                fail_on_confidence=getattr(args, "fail_on_confidence", None),
+                include_potential=getattr(args, "include_potential", False),
+            )
+        except C.StageUnavailable as exc:
+            C.err(f"report: {exc}")
+            if getattr(args, "strict", False):
+                return 2
+            return 0
 
     if args.cmd == "all":
         from lib import dynamic as D, inventory, mobsf as M, report as R, sca, static as S
@@ -300,19 +370,46 @@ def main(argv=None) -> int:
                    "(needs a device; use `all --with-dynamic` or `dynamic --apk X`)")
         for apk in apks:
             if "inventory" not in args.skip:
-                inventory.inventory(apk)
-            slug = slug_for(apk)
+                try:
+                    inventory.inventory(apk)
+                    C.clear_stage_status(C.workdir_for(apk), "inventory")
+                except C.StageUnavailable as exc:
+                    C.err(f"inventory: {exc}")
+                    C.record_stage_status(C.workdir_for(apk), "inventory", "not_run", str(exc))
+                    if getattr(args, "strict", False):
+                        return 2
             if "static" not in args.skip:
-                res = S.analyse_apk(
-                    apk,
-                    skip_decompile=args.no_decompile,
-                    include_sdk_sources=getattr(args, "include_sdk_sources", None),
-                )
-                C.ok(f"{res['package']}: {res['counts']}")
+                try:
+                    res = S.analyse_apk(
+                        apk,
+                        skip_decompile=args.no_decompile,
+                        include_sdk_sources=getattr(args, "include_sdk_sources", None),
+                    )
+                    C.clear_stage_status(C.workdir_for(apk), "static")
+                    C.ok(f"{res['package']}: {res['counts']}")
+                except C.StageUnavailable as exc:
+                    C.err(f"static: {exc}")
+                    C.record_stage_status(C.workdir_for(apk), "static", "not_run", str(exc))
+                    if getattr(args, "strict", False):
+                        return 2
             if "sca" not in args.skip:
-                sca.run([apk])
+                try:
+                    sca.run([apk])
+                    C.clear_stage_status(C.workdir_for(apk), "sca")
+                except C.StageUnavailable as exc:
+                    C.err(f"sca: {exc}")
+                    C.record_stage_status(C.workdir_for(apk), "sca", "not_run", str(exc))
+                    if getattr(args, "strict", False):
+                        return 2
             if "mobsf" not in args.skip:
-                M.run([apk])
+                try:
+                    M.run([apk])
+                    C.clear_stage_status(C.workdir_for(apk), "mobsf")
+                except C.StageUnavailable as exc:
+                    C.err(f"mobsf: {exc}")
+                    C.record_stage_status(C.workdir_for(apk), "mobsf", "not_run", str(exc))
+                    if getattr(args, "strict", False):
+                        return 2
             if getattr(args, "with_dynamic", False) and "dynamic" not in args.skip:
                 opts = {}
                 if getattr(args, "spoof", False):
@@ -321,17 +418,30 @@ def main(argv=None) -> int:
                     opts["hideRoot"] = True
                 if getattr(args, "unpin", False):
                     opts["unpin"] = True
-                D.run([apk], duration=getattr(args, "duration", None),
-                      opts=opts or None,
-                      via_proxy=getattr(args, "proxy", False))
+                try:
+                    D.run([apk], duration=getattr(args, "duration", None),
+                          opts=opts or None,
+                          via_proxy=getattr(args, "proxy", False))
+                    C.clear_stage_status(C.workdir_for(apk), "dynamic")
+                except C.StageUnavailable as exc:
+                    C.err(f"dynamic: {exc}")
+                    C.record_stage_status(C.workdir_for(apk), "dynamic", "not_run", str(exc))
+                    if getattr(args, "strict", False):
+                        return 2
         if "report" in args.skip:
             return 0
-        return R.run(
-            apks,
-            fail_on=getattr(args, "fail_on", None),
-            fail_on_confidence=getattr(args, "fail_on_confidence", None),
-            include_potential=getattr(args, "include_potential", False),
-        )
+        try:
+            return R.run(
+                apks,
+                fail_on=getattr(args, "fail_on", None),
+                fail_on_confidence=getattr(args, "fail_on_confidence", None),
+                include_potential=getattr(args, "include_potential", False),
+            )
+        except C.StageUnavailable as exc:
+            C.err(f"report: {exc}")
+            if getattr(args, "strict", False):
+                return 2
+            return 0
     return 0
 
 

@@ -1123,18 +1123,21 @@ def render_app(apk: Path, include_potential: bool = False) -> Path:
     sbom_section = _sbom_section(dependencies, sca_ran=has_dependencies)
     db_state = str(sca_data.get("db_state") or "") if has_sca else ""
     coverage_notes = ""
+    for s in status.values():
+        if not s.get("ran") and s.get("reason"):
+            coverage_notes += f"\n\n_Coverage note ({s['stage']}): not run: {s['stage']} ({s['reason']})._"
     if "osv: not run" in db_state:
         m = re.search(r"osv:\s*not run(?:\s*\([^)]*\))?", db_state)
         reason = m.group(0) if m else "osv: not run (offline/disabled)"
-        coverage_notes = f"\n\n_Coverage note (SCA): {reason}._"
+        coverage_notes += f"\n\n_Coverage note (SCA): {reason}._"
     elif "osv: failed" in db_state:
         m = re.search(r"osv:\s*failed(?:\s*\([^)]*\))?", db_state)
         reason = m.group(0) if m else "osv: failed"
-        coverage_notes = f"\n\n_Coverage note (SCA): {reason}._"
+        coverage_notes += f"\n\n_Coverage note (SCA): {reason}._"
     elif "osv: queried" in db_state:
         m = re.search(r"osv:\s*queried(?:\s*\([^)]*\))?", db_state)
         reason = m.group(0) if m else "osv: queried"
-        coverage_notes = f"\n\n_Coverage note (SCA): {reason}._"
+        coverage_notes += f"\n\n_Coverage note (SCA): {reason}._"
     text = TEMPLATE.format(
         pkg=inv.get("package") or slug, version=ver, apk=str(apk),
         sha=inv.get("sha256", "n/a"), ts=C.now_iso(), sev_table=sev_table,
@@ -1228,7 +1231,7 @@ def run(apks: list[Path], fail_on: str | None = None,
     for name, status in coverage_status.items():
         gaps = []
         if COV.missing_stages(status):
-            gaps.append("not run: " + ", ".join(COV.missing_stages(status)))
+            gaps.append("not run: " + ", ".join(COV.missing_stages(status, with_reasons=True)))
         if COV.stale_stages(status):
             gaps.append(f"stale (older than {stale_days}d): "
                         + ", ".join(COV.stale_stages(status)))
