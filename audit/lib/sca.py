@@ -36,17 +36,58 @@ def _extract_jars(apk: Path, dest: Path) -> list[Path]:
             if n.startswith(("res/", "META-INF/")) or n.endswith(".apk"):
                 continue
             base = Path(n).name
-            if base in seen:
+            if "lib/" in n:
+                abi = Path(n).parent.name
+                file_target_name = f"{abi}_{base}" if abi else base
+            else:
+                file_target_name = base
+
+            if file_target_name in seen:
                 continue
-            target = dest / base
+            target = dest / file_target_name
             try:
                 with z.open(n) as src, open(target, "wb") as fh:
                     shutil.copyfileobj(src, fh)
                 jars.append(target)
-                seen.add(base)
+                seen.add(file_target_name)
             except Exception:
                 pass
     return jars
+
+
+def collect_dependencies(jars: list[Path], dc_report: Path | None = None) -> list[dict]:
+    """Build unconditional SBOM dependencies list from extracted artifacts and DC report."""
+    from . import osv
+
+    deps: list[dict] = []
+    by_name: dict[str, dict] = {}
+
+    for j in jars:
+        ident = osv.extract_identity(j)
+        by_name[ident["fileName"]] = ident
+        deps.append(ident)
+
+    if dc_report and Path(dc_report).exists():
+        import json
+
+        try:
+            raw = json.loads(Path(dc_report).read_text(encoding="utf-8"))
+            for d in raw.get("dependencies", []):
+                fn = d.get("fileName")
+                if fn in by_name:
+                    target = by_name[fn]
+                    dc_ids = d.get("identifiers") or {}
+                    pkgs = (dc_ids.get("package") or []) + (dc_ids.get("cpe") or [])
+                    for p in pkgs:
+                        pid = p.get("id") or p.get("name")
+                        if pid and pid not in target["identifiers"]:
+                            target["identifiers"].append(pid)
+                    if not target.get("version") and d.get("version"):
+                        target["version"] = d["version"]
+        except Exception:
+            pass
+
+    return deps
 
 
 def _run_dc(targets: list[Path], outdir: Path, project: str) -> Path | None:
@@ -144,9 +185,11 @@ def _parse(report: Path, apk: Path) -> list[dict]:
                 "snippet": f"{d.get('fileName')} {d.get('version', '')}".strip(),
                 "cvss": score,
                 "cve": v.get("name"),
+                "aliases": [v.get("name")] if v.get("name") else [],
                 "cwes": v.get("cwes") or [],
                 "references": [r.get("name") for r in (v.get("references") or [])][:5],
                 "version": d.get("version"),
+                "source": "sca",
             })
     return findings
 
@@ -181,8 +224,38 @@ def run(apks: list[Path]) -> int:
             C.warn(f"SCA ran but matched nothing ({why}). If the target ships "
                    "known-vulnerable libraries, re-prime the NVD database with "
                    "an API key (see audit/README.md#sca).")
+
+        dependencies = collect_dependencies(jars, report)
+
+        osv_cfg = (C.CONFIG.get("sca") or {}).get("osv") or {}
+        osv_enabled = bool(osv_cfg.get("enabled", False))
+        if osv_enabled:
+            try:
+                from . import osv
+                osv_stats: dict = {}
+                osv_findings = osv.query_batch(dependencies, cfg=osv_cfg, stats=osv_stats)
+                findings.extend(osv_findings)
+                failed_details = osv_stats.get("details_failed", 0)
+                if osv_stats.get("queries_count", 0) == 0:
+                    osv_status = "osv: not run (no coordinate-bearing dependencies)"
+                    C.info("OSV enrichment: no bundled libraries with Maven coordinates to query")
+                elif failed_details:
+                    osv_status = f"osv: queried ({len(osv_findings)} finding(s), {failed_details} detail(s) failed)"
+                    C.info(f"OSV enrichment: {len(osv_findings)} finding(s) ({failed_details} detail(s) failed)")
+                else:
+                    osv_status = f"osv: queried ({len(osv_findings)} finding(s))"
+                    C.info(f"OSV enrichment: {len(osv_findings)} finding(s)")
+            except Exception as exc:
+                C.warn(f"OSV query failed: {exc}")
+                osv_status = f"osv: failed ({exc})"
+        else:
+            osv_status = "osv: not run (offline/disabled)"
+
+        combined_state = f"{why}; {osv_status}"
+
         C.write_json(base / "sca.json", {"findings": findings,
-                                         "db_state": why,
+                                         "dependencies": dependencies,
+                                         "db_state": combined_state,
                                          "generated_at": C.now_iso()})
         C.ok(f"{apk.name}: {len(findings)} known-vulnerable dependency finding(s)")
     return rc

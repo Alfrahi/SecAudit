@@ -49,6 +49,7 @@ DEDUPE_ALIASES = {
     # A crypto-bound biometric gate is the intended use, so it stays its own
     # informational finding rather than merging into the defect rule.
     "dyn-auth-biometric": "AUTH-BIOMETRIC-NO-CRYPTO",
+    "sca-osv": "SCA-CVE",
 }
 
 TEMPLATE = """# Security Assessment Report — {pkg}
@@ -74,7 +75,7 @@ _{honesty_note}_
 {coverage}
 
 _Stages marked **not run** (or stale) were not part of this result; absent
-evidence is not evidence of absence._
+evidence is not evidence of absence._{coverage_notes}
 
 ## 2. Coverage by MASVS control
 
@@ -109,7 +110,7 @@ the app (for example `EncryptedSharedPreferences` in use)._
 - Native libraries (`.so`) and non-Java frameworks (Flutter/React Native)
   yield partial coverage.
 - Runtime testing was performed with test accounts owned by the operator.
-{framework_limit}{third_party_limit}{suppressed}{arbitration_section}{appendix_b}
+{framework_limit}{third_party_limit}{suppressed}{arbitration_section}{sbom_section}{appendix_b}
 """
 
 # Frameworks whose application logic is not Java.  They are a coverage
@@ -324,9 +325,28 @@ def _merge_into(dst: dict, src: dict) -> None:
         dst["severity"] = src["severity"]
     if CONF_RANK.get(src.get("confidence", ""), 0) > CONF_RANK.get(dst.get("confidence", ""), 0):
         dst["confidence"] = src["confidence"]
-    for key in ("cwe", "description", "impact", "remediation", "verify"):
+    for key in ("cwe", "description", "impact", "remediation", "verify", "version", "osv_id"):
         if not dst.get(key) and src.get(key):
             dst[key] = src[key]
+    if src.get("cvss") is not None:
+        if dst.get("cvss") is None or float(src["cvss"]) > float(dst["cvss"]):
+            dst["cvss"] = src["cvss"]
+    aliases_set = set(dst.get("aliases") or [])
+    aliases_set.update(src.get("aliases") or [])
+    if aliases_set:
+        dst["aliases"] = sorted(aliases_set)
+    cwes_list = list(dst.get("cwes") or [])
+    for c in (src.get("cwes") or []):
+        if c not in cwes_list:
+            cwes_list.append(c)
+    if cwes_list:
+        dst["cwes"] = cwes_list
+    refs_list = list(dst.get("references") or [])
+    for r in (src.get("references") or []):
+        if r not in refs_list:
+            refs_list.append(r)
+    if refs_list:
+        dst["references"] = refs_list[:10]
     if not dst.get("evidence") and src.get("evidence"):
         dst["evidence"] = src["evidence"]
     for key in ("location", "snippet", "cvss", "cve", "dependency"):
@@ -370,6 +390,23 @@ def _merge_into(dst: dict, src: dict) -> None:
         dst["sdk_package"] = src["sdk_package"]
 
 
+def _cve_aliases(f: dict) -> set[str]:
+    """Collect all CVE identifiers and vulnerability aliases from a finding."""
+    aliases = set()
+    for key in ("cve", "osv_id"):
+        val = str(f.get(key) or "").strip().upper()
+        if val:
+            aliases.add(val)
+    for a in (f.get("aliases") or []):
+        if isinstance(a, str) and a.strip():
+            aliases.add(a.strip().upper())
+    for text_field in ("title", "evidence", "snippet"):
+        text = str(f.get(text_field) or "")
+        for m in re.finditer(r"CVE-\d{4}-\d+", text, re.IGNORECASE):
+            aliases.add(m.group(0).upper())
+    return aliases
+
+
 def _merge_duplicates(findings: list[dict]) -> list[dict]:
     """Canonicalise rule IDs and merge cross-engine duplicates.
 
@@ -396,7 +433,29 @@ def _merge_duplicates(findings: list[dict]) -> list[dict]:
             _merge_into(exact[key], f)
             continue
         rule_hits = by_rule.setdefault(canonical, [])
-        if "mobsf" in _sources(f):
+        if canonical == "SCA-CVE":
+            match = None
+            f_aliases = _cve_aliases(f)
+            f_dep = _norm(f.get("dependency") or f.get("location") or "")
+            f_ver = _norm(f.get("version") or "")
+            if f_aliases:
+                for candidate in rule_hits:
+                    c_aliases = _cve_aliases(candidate)
+                    if f_aliases & c_aliases:
+                        c_dep = _norm(candidate.get("dependency") or candidate.get("location") or "")
+                        c_ver = _norm(candidate.get("version") or "")
+                        f_base = Path(f_dep).name if f_dep else ""
+                        c_base = Path(c_dep).name if c_dep else ""
+                        dep_matches = not f_dep or not c_dep or f_dep == c_dep or (f_base and c_base and f_base == c_base)
+                        ver_matches = not f_ver or not c_ver or f_ver == c_ver
+                        if dep_matches and ver_matches:
+                            match = candidate
+                            break
+            if match is not None:
+                _merge_into(match, f)
+                exact[key] = match
+                continue
+        elif "mobsf" in _sources(f):
             # Prefer folding engine duplicates into the local static/dynamic
             # finding rather than creating a second entry.
             match = next((m for m in rule_hits if "mobsf" not in _sources(m)), None)
@@ -778,6 +837,45 @@ def _arbitration_section(refuted: list[dict]) -> str:
     return "\n".join(lines)
 
 
+def _clean_cell(val: str | None) -> str:
+    if val is None:
+        return "n/a"
+    s = C.redact(str(val).strip())
+    s = s.replace("\r", "").replace("\n", " ").replace("|", "\\|").replace("`", "'")
+    return s or "n/a"
+
+
+def _sbom_section(dependencies: list[dict], sca_ran: bool = True) -> str:
+    """Render the Software Bill of Materials (SBOM) section."""
+    if not sca_ran:
+        return (
+            "\n## Software Bill of Materials (SBOM)\n\n"
+            "SCA stage was not run; bundled library inventory not assessed.\n"
+        )
+    if not dependencies:
+        return (
+            "\n## Software Bill of Materials (SBOM)\n\n"
+            "No bundled libraries identified (DEX-only application).\n"
+        )
+    rows = []
+    for d in dependencies:
+        fn = _clean_cell(d.get("fileName"))
+        ver = _clean_cell(d.get("version"))
+        group = d.get("group")
+        artifact = d.get("artifact")
+        coord = _clean_cell(f"{group}:{artifact}" if (group and artifact) else None)
+        sha1 = _clean_cell(d.get("sha1"))
+        ids = d.get("identifiers") or []
+        ids_str = _clean_cell(", ".join(str(i) for i in ids) if ids else None)
+        rows.append(f"| `{fn}` | {ver} | {coord} | `{sha1}` | {ids_str} |")
+    header = (
+        "\n## Software Bill of Materials (SBOM)\n\n"
+        "| Library | Version | Coordinates | SHA-1 | Identifiers |\n"
+        "|---|---|---|---|---|\n"
+    )
+    return header + "\n".join(rows) + "\n"
+
+
 def _table(findings: list[dict]) -> str:
     counts: dict[str, int] = {}
     for f in findings:
@@ -852,6 +950,7 @@ def _block(f: dict, idx: int) -> str:
             reach = f"(unreachable at runtime — no {short_names} declared)"
     reach_suffix = f" {reach}" if reach else ""
     title = f"{f['title']}{reach_suffix}"
+    note_line = f"\n- **Note:** {C.redact(str(f['note']))}" if f.get("note") else ""
     return f"""### {idx}. {title}
 
 - **ID:** {f.get('rule_id')}
@@ -860,7 +959,7 @@ def _block(f: dict, idx: int) -> str:
 - **Confidence:** {f.get('confidence', 'potential')}
 - **Source:** {f.get('source', 'static')}
 - **Location:** `{loc}`
-- **Evidence:** {ev}{cve}{extra}{metadata}{snip}
+- **Evidence:** {ev}{cve}{extra}{metadata}{snip}{note_line}
 """
 
 
@@ -900,6 +999,13 @@ def _backfill_metadata(f: dict) -> dict:
         if not str(f.get("verify") or "").strip():
             f["verify"] = ("Confirm the corresponding hook installs and fires (no DYN-COVERAGE-GAP/"
                            "DYN-HOOK-ERROR) and that the event appears in dynamic/events.json.")
+    elif raw.upper().startswith("SCA-"):
+        if not str(f.get("remediation") or "").strip():
+            f["remediation"] = ("Upgrade the vulnerable dependency to a patched version or "
+                                "replace it with an actively maintained alternative.")
+        if not str(f.get("verify") or "").strip():
+            f["verify"] = ("Confirm the dependency version in the build configuration (build.gradle) "
+                           "is updated and rerun the SCA scan.")
     return f
 
 
@@ -1009,12 +1115,33 @@ def render_app(apk: Path, include_potential: bool = False) -> Path:
         tp_limit = (f"- Third-party SDK findings are weighted at {_format_weight(tp_weight)} "
                     f"and itemisation is capped at {tp_cap} findings per package.\n")
     arbitration_section = _arbitration_section(refuted)
+    sca_file = C.work_dir() / slug / "sca.json"
+    sca_data = C.read_json(sca_file)
+    has_sca = bool(sca_file.exists() and isinstance(sca_data, dict))
+    has_dependencies = bool(has_sca and "dependencies" in sca_data)
+    dependencies = (sca_data.get("dependencies") or []) if has_dependencies else []
+    sbom_section = _sbom_section(dependencies, sca_ran=has_dependencies)
+    db_state = str(sca_data.get("db_state") or "") if has_sca else ""
+    coverage_notes = ""
+    if "osv: not run" in db_state:
+        m = re.search(r"osv:\s*not run(?:\s*\([^)]*\))?", db_state)
+        reason = m.group(0) if m else "osv: not run (offline/disabled)"
+        coverage_notes = f"\n\n_Coverage note (SCA): {reason}._"
+    elif "osv: failed" in db_state:
+        m = re.search(r"osv:\s*failed(?:\s*\([^)]*\))?", db_state)
+        reason = m.group(0) if m else "osv: failed"
+        coverage_notes = f"\n\n_Coverage note (SCA): {reason}._"
+    elif "osv: queried" in db_state:
+        m = re.search(r"osv:\s*queried(?:\s*\([^)]*\))?", db_state)
+        reason = m.group(0) if m else "osv: queried"
+        coverage_notes = f"\n\n_Coverage note (SCA): {reason}._"
     text = TEMPLATE.format(
         pkg=inv.get("package") or slug, version=ver, apk=str(apk),
         sha=inv.get("sha256", "n/a"), ts=C.now_iso(), sev_table=sev_table,
         engagement=_engagement_block(), masvs_table=_masvs_table(app_findings),
         score=score, rating=rating, positives=pos_block,
         coverage=COV.coverage_table(status),
+        coverage_notes=coverage_notes,
         framework=_framework_block(framework),
         framework_limit=_framework_limit(framework),
         findings="\n".join(_block(f, i) for i, f in enumerate(primary, 1)) or "None.",
@@ -1022,6 +1149,7 @@ def render_app(apk: Path, include_potential: bool = False) -> Path:
         third_party_limit=tp_limit,
         suppressed=sup_section,
         arbitration_section=arbitration_section,
+        sbom_section=sbom_section,
         honesty_note=honesty_note,
         appendix_b=appendix_b,
     )
@@ -1047,6 +1175,7 @@ def run(apks: list[Path], fail_on: str | None = None,
     rows = []
     worst_eligible = "info"
     coverage_status: dict[str, dict] = {}
+    app_bases: dict[str, Path] = {}
     stale_days = _stale_after_days()
     if fail_on_confidence is not None:
         effective_conf = str(fail_on_confidence).lower()
@@ -1089,8 +1218,10 @@ def run(apks: list[Path], fail_on: str | None = None,
             total_parts.append(f"+{len(refuted_fs)} arbitrated")
         total_str = f"{len(primary_fs)} ({', '.join(total_parts[1:])})" if len(total_parts) > 1 else str(len(primary_fs))
         status = COV.stage_status(base, stale_after_days=stale_days)
-        coverage_status[inv.get("package") or slug] = status
-        rows.append(f"| {inv.get('package') or slug} | {score}/100 ({rating}) "
+        app_key = inv.get("package") or slug
+        coverage_status[app_key] = status
+        app_bases[app_key] = base
+        rows.append(f"| {app_key} | {score}/100 ({rating}) "
                     f"| {crit} | {high} | {med} | {total_str} "
                     f"| {COV.inline_summary(status)} |")
     notes = []
@@ -1101,6 +1232,18 @@ def run(apks: list[Path], fail_on: str | None = None,
         if COV.stale_stages(status):
             gaps.append(f"stale (older than {stale_days}d): "
                         + ", ".join(COV.stale_stages(status)))
+        app_base = app_bases.get(name)
+        if app_base:
+            sca_data = C.read_json(app_base / "sca.json") or {}
+            db_state = str(sca_data.get("db_state") or "")
+            if "osv: not run" in db_state:
+                m = re.search(r"osv:\s*not run(?:\s*\([^)]*\))?", db_state)
+                reason = m.group(0) if m else "osv: not run (offline/disabled)"
+                gaps.append(reason)
+            elif "osv: failed" in db_state:
+                m = re.search(r"osv:\s*failed(?:\s*\([^)]*\))?", db_state)
+                reason = m.group(0) if m else "osv: failed"
+                gaps.append(reason)
         if gaps:
             notes.append(f"- `{name}`: " + "; ".join(gaps))
     notes_block = ""

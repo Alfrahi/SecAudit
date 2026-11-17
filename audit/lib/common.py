@@ -197,6 +197,9 @@ KNOWN_CONFIG_SCHEMA = {
         "api_key_env": (str,),
         "use_system_ca": (bool,),
     },
+    "sca": {
+        "osv": (dict,),
+    },
     "frida": {
         "checksums": (dict,),
         "hooks": (list,),
@@ -342,6 +345,38 @@ def validate_config(cfg: dict) -> list[str]:
                 f"invalid zap.mode '{mode}'; expected one of safe|protect|standard|attack"
             )
 
+    sca = cfg.get("sca")
+    if isinstance(sca, dict):
+        osv = sca.get("osv")
+        if isinstance(osv, dict):
+            enabled = osv.get("enabled")
+            if enabled is not None and not isinstance(enabled, bool):
+                warnings.append(f"sca.osv.enabled expected bool, got {type(enabled).__name__}")
+            url = osv.get("url")
+            if url is not None:
+                if not isinstance(url, str):
+                    warnings.append(f"sca.osv.url expected str, got {type(url).__name__}")
+                elif not url.startswith("https://"):
+                    warnings.append(f"sca.osv.url must be an HTTPS URL, got '{url}'")
+            timeout = osv.get("timeout_sec")
+            if timeout is not None:
+                if isinstance(timeout, bool) or not isinstance(timeout, int):
+                    warnings.append(f"sca.osv.timeout_sec expected int, got {type(timeout).__name__}")
+                elif timeout < 1:
+                    warnings.append(f"sca.osv.timeout_sec must be at least 1, got {timeout}")
+            max_b = osv.get("max_response_bytes")
+            if max_b is not None:
+                if isinstance(max_b, bool) or not isinstance(max_b, int):
+                    warnings.append(f"sca.osv.max_response_bytes expected int, got {type(max_b).__name__}")
+                elif max_b < 1:
+                    warnings.append(f"sca.osv.max_response_bytes must be at least 1, got {max_b}")
+            max_d = osv.get("max_details")
+            if max_d is not None:
+                if isinstance(max_d, bool) or not isinstance(max_d, int):
+                    warnings.append(f"sca.osv.max_details expected int, got {type(max_d).__name__}")
+                elif max_d < 1:
+                    warnings.append(f"sca.osv.max_details must be at least 1, got {max_d}")
+
     rep = cfg.get("report")
     if isinstance(rep, dict):
         if "confidence_weights" in rep:
@@ -388,6 +423,15 @@ def load_config(path: Path | str | None = None) -> dict:
                   "image": "opensecurity/mobile-security-framework-mobsf:latest",
                   "data_dir": ".mobsf", "startup_timeout_sec": 180},
         "zap": {"port": 8090, "mode": "safe"},
+        "sca": {
+            "osv": {
+                "enabled": False,
+                "url": "https://api.osv.dev/v1/querybatch",
+                "timeout_sec": 10,
+                "max_response_bytes": 5242880,
+                "max_details": 50,
+            }
+        },
         "frida": {"checksums": {}},
         "scan": {
             "skip_thirdparty_paths": [],

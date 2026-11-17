@@ -747,6 +747,19 @@ tools/dependency-check/bin/dependency-check.sh --updateonly --nvdApiKey "$NVD_AP
   `.aar`/`.jar`, ships plugin jars under `assets/`, or includes native
   `lib/<abi>/*.so` (NVD has CPE entries for bundled OpenSSL and friends). The
   test fixture bundles such a jar on purpose.
+* **Unconditional SBOM:** `sca.json` gains a `dependencies` inventory list
+  (`fileName`, `group`, `artifact`, `version`, `sha1`, `identifiers`) written
+  unconditionally on every scan, rendered in the report under "## Software Bill of
+  Materials (SBOM)" (stating "No bundled libraries identified (DEX-only application)"
+  when none are present).
+* **OSV enrichment (opt-in):** Online exact-version querying via the Open Source
+  Vulnerabilities batch API (`https://api.osv.dev/v1/querybatch`) is configurable via
+  `config.json: sca.osv.enabled` (default `false`). Findings are confirmed on
+  exact match and deduplicate with `SCA-CVE` findings (reported canonically under
+  `SCA-CVE` with `also_reported_as: ["SCA-OSV"]`). For shaded JARs containing multiple
+  `pom.properties`, coordinates are resolved deterministically from the first sorted entry;
+  all dependencies are inventoried in the SBOM. When disabled or offline, coverage
+  notes document the degradation.
 
 ## ZAP passive proxy
 
@@ -944,7 +957,7 @@ Analyst volume and rule distribution summaries can be run across scanned targets
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (339 tests, ~0.8s, no device/network)
+.venv/bin/python -m pytest -q                # fast suite (356 tests, ~0.8s, no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .
