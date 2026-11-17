@@ -212,16 +212,28 @@ def export(outdir: Path) -> bool:
         return False
     sites = r2.json().get("sites", [])
     alerts = []
+    page_size = 500
+    max_pages = 50
     for site in sites:
-        try:
-            a = requests.get(_url("/core/view/alerts/"),
-                             params=_params({"baseurl": site, "start": "0", "count": "500"}),
-                             timeout=60)
-        except Exception as exc:
-            C.warn(f"ZAP alerts request failed for {site}: {exc}")
-            continue
-        if a.status_code == 200:
-            alerts.extend(a.json().get("alerts", []))
+        start = 0
+        for _ in range(max_pages):
+            try:
+                a = requests.get(
+                    _url("/core/view/alerts/"),
+                    params=_params({"baseurl": site, "start": str(start), "count": str(page_size)}),
+                    timeout=60,
+                )
+            except Exception as exc:
+                C.warn(f"ZAP alerts request failed for {site} (start={start}): {exc}")
+                break
+            if a.status_code != 200:
+                C.warn(f"ZAP alerts request returned HTTP {a.status_code} for {site}")
+                break
+            batch = a.json().get("alerts", [])
+            alerts.extend(batch)
+            if len(batch) < page_size:
+                break
+            start += page_size
     C.write_json(outdir / "zap_passive.json",
                  {"scanners": r.json() if r.status_code == 200 else {},
                   "sites": sites, "alerts": alerts, "generated_at": C.now_iso()})
@@ -268,7 +280,17 @@ def cli(argv: list[str] | None = None) -> int:
     if args and args[0] == "start":
         return start()
     if args and args[0] == "export":
-        out = Path(args[1]) if len(args) > 1 else C.work_dir() / "zap"
+        if len(args) > 1:
+            out = Path(args[1])
+        else:
+            candidates = [p for p in sorted(C.work_dir().iterdir()) if p.is_dir() and (p / "dynamic").is_dir()] if C.work_dir().is_dir() else []
+            if len(candidates) == 1:
+                out = candidates[0] / "dynamic" / "zap"
+            elif len(candidates) > 1:
+                names = ", ".join(c.name for c in candidates)
+                C.die(f"cannot auto-attribute ZAP export: multiple targets with dynamic runs found ({names}); specify an output directory")
+            else:
+                C.die("cannot auto-attribute ZAP export: no target with dynamic runs found; specify an output directory")
         return 0 if export(out) else 1
     C.info("usage: audit zap {start|export} [--out DIR]")
     return 1
