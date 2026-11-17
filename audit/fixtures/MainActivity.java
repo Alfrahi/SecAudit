@@ -16,5 +16,10 @@ public class MainActivity extends Activity {
         new VulnApp().logSession(VulnApp.AUTH_TOKEN);
         new VulnApp().broadcastToken(this, VulnApp.AUTH_TOKEN);
         new VulnApp().saveToken(this, VulnApp.AUTH_TOKEN, "1234");
+        try {
+            new VulnApp().encryptRandomIv("correct_iv_arbitration");
+        } catch (Throwable ignored) {
+        }
+        new VulnApp().triggerSslErrorProceed(wv);
     }
 }

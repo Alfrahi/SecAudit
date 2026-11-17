@@ -39,10 +39,12 @@ __register(function () {
           try {
             var result = ov.apply(this, arguments);
             info.outcome = 'accepted';
+            info.verified = true;
             __send('ssl', info);
             return result;
           } catch (e) {
             info.outcome = 'rejected';
+            info.verified = false;
             info.error = __clip(__safe(function () { return String(e); }, ''), 160);
             __send('ssl', info);
             throw e;
@@ -75,11 +77,13 @@ __register(function () {
             var r = ov.apply(this, arguments);
             info.verdict = !!r;
             info.outcome = r ? 'accepted' : 'rejected';
+            info.verified = !!r;
             __send('ssl', info);
             return r;
           } catch (e) {
             info.verdict = false;
             info.outcome = 'rejected';
+            info.verified = false;
             info.error = __clip(__safe(function () { return String(e); }, ''), 160);
             __send('ssl', info);
             throw e;
@@ -97,28 +101,35 @@ __register(function () {
     hookHostnameVerifier(HV);
   }, true);
 
-  __install('android.webkit.WebViewClient', 240, function (WVC) {
-    WVC.onReceivedSslError.implementation = function (view, handler, error) {
-      __send('ssl', {
-        event: 'WebViewClient.onReceivedSslError',
-        error: __clip(__safe(function () { return String(error.toString()); }, ''), 120),
-        handler: __clip(__safe(function () { return String(handler.getClass().getName()); }, ''), 160)
-        // The decision is recorded on SslErrorHandler.proceed/cancel below;
-      });
-      return this.onReceivedSslError(view, handler, error);
-    };
-  });
+  var lastSslAction = 'unknown';
 
   // The only reliable signal that a WebView accepted an invalid certificate
   // is an explicit call to SslErrorHandler.proceed().
   __install('android.webkit.SslErrorHandler', 240, function (SEH) {
     SEH.proceed.implementation = function () {
-      __send('ssl', { event: 'SslErrorHandler.proceed' });
+      lastSslAction = 'proceed';
+      __send('ssl', { event: 'SslErrorHandler.proceed', action: 'proceed' });
       return this.proceed();
     };
     SEH.cancel.implementation = function () {
-      __send('ssl', { event: 'SslErrorHandler.cancel' });
+      lastSslAction = 'cancel';
+      __send('ssl', { event: 'SslErrorHandler.cancel', action: 'cancel' });
       return this.cancel();
+    };
+  });
+
+  __install('android.webkit.WebViewClient', 240, function (WVC) {
+    WVC.onReceivedSslError.implementation = function (view, handler, error) {
+      lastSslAction = 'unknown';
+      var ret = this.onReceivedSslError(view, handler, error);
+      var actionTaken = lastSslAction;
+      __send('ssl', {
+        event: 'WebViewClient.onReceivedSslError',
+        action: actionTaken,
+        error: __clip(__safe(function () { return String(error.toString()); }, ''), 120),
+        handler: __clip(__safe(function () { return String(handler.getClass().getName()); }, ''), 160)
+      });
+      return ret;
     };
   });
 
@@ -131,10 +142,22 @@ __register(function () {
 
   __install('com.android.org.conscrypt.TrustManagerImpl', 240, function (Pix) {
     Pix.verifyChain.implementation = function (ucerts, authType, ocspData) {
-      __send('ssl', { event: 'Conscrypt.TrustManagerImpl.verifyChain',
+      var info = {
+        event: 'Conscrypt.TrustManagerImpl.verifyChain',
         authType: authType,
-        chain_len: __safe(function () { return ucerts.length; }, 0) });
-      return this.verifyChain(ucerts, authType, ocspData);
+        chain_len: __safe(function () { return ucerts ? ucerts.length : 0; }, 0)
+      };
+      try {
+        var res = this.verifyChain(ucerts, authType, ocspData);
+        info.verified = true;
+        __send('ssl', info);
+        return res;
+      } catch (e) {
+        info.verified = false;
+        info.error = __clip(__safe(function () { return String(e); }, ''), 160);
+        __send('ssl', info);
+        throw e;
+      }
     };
   }, true);
 });

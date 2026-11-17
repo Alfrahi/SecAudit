@@ -85,6 +85,7 @@
       "confirmed": 1.0,
       "likely": 0.75,
       "potential": 0.35
-    }
+    },
+    "dynamic_arbitration": true
   }
 }
