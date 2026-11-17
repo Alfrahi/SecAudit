@@ -6,6 +6,7 @@ import math
 import os
 import re
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
@@ -448,7 +449,7 @@ class TestZapCommandLine(unittest.TestCase):
         with mock.patch.object(Z, "Path", return_value=FakePath()), \
              mock.patch("requests.get", side_effect=Exception("not running")), \
              mock.patch.dict(os.environ, {"ZAP_TEST_BAD_KEY": "injected\napi.addrs.addr.name=.*"}):
-            with self.assertRaises(SystemExit):
+            with self.assertRaises((SystemExit, C.StageUnavailable)):
                 Z.start()
 
 
@@ -1380,7 +1381,7 @@ class TestToolingHygiene(unittest.TestCase):
 
                     # Invalid characters abort
                     with mock.patch.dict(os.environ, {"TEST_ZAP_KEY": "bad key with spaces"}):
-                        with self.assertRaises(SystemExit):
+                        with self.assertRaises((SystemExit, C.StageUnavailable)):
                             Z._api_key()
 
     def test_preflight_honours_custom_config(self):
@@ -7200,6 +7201,211 @@ class TestSbomEmission(unittest.TestCase):
             finally:
                 C.CONFIG["paths"]["work"] = old_work
                 C.CONFIG["paths"]["reports"] = old_reports
+
+
+class TestStageNotRun(unittest.TestCase):
+    """Tests for stage-level not_run results when prerequisites are missing."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="secaudit-test-notrun-"))
+        self.old_config = dict(C.CONFIG)
+        self.old_env = dict(os.environ)
+        os.environ["SECAUDIT_WORK_DIR"] = str(self.root / "work")
+        os.environ["SECAUDIT_REPORTS_DIR"] = str(self.root / "reports")
+        C.load_config()
+
+    def tearDown(self):
+        os.environ.clear()
+        os.environ.update(self.old_env)
+        C.CONFIG.clear()
+        C.CONFIG.update(self.old_config)
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def test_static_decode_unavailable_records_not_run_and_continues(self):
+        from lib import static as S
+
+        apk = self.root / "sample.apk"
+        with zipfile.ZipFile(apk, "w") as z:
+            z.writestr("classes.dex", b"dummy")
+
+        def fake_decode(*args, **kwargs):
+            raise C.StageUnavailable("apktool missing")
+
+        with mock.patch.object(S, "decode", side_effect=fake_decode):
+            ret = A.main(["all", "--apk", str(apk), "--skip", "dynamic", "--skip", "mobsf", "--skip", "sca"])
+            self.assertEqual(ret, 0)
+
+            base = C.workdir_for(apk)
+            status_file = base / "static.status.json"
+            self.assertTrue(status_file.is_file())
+            status_data = C.read_json(status_file)
+            self.assertEqual(status_data.get("status"), "not_run")
+            self.assertEqual(status_data.get("reason"), "apktool missing")
+
+            summary_file = self.root / "reports" / "SUMMARY.md"
+            self.assertTrue(summary_file.is_file())
+            summary_content = summary_file.read_text(encoding="utf-8")
+            self.assertIn("not run: static (apktool missing)", summary_content)
+
+            ret_strict = A.main(["static", "--apk", str(apk), "--strict"])
+            self.assertEqual(ret_strict, 2)
+
+    def test_all_flow_records_marker_in_resolved_package_dir_when_stem_differs(self):
+        from lib import inventory as INV, static as S
+
+        apk = self.root / "my-custom-stem.apk"
+        with zipfile.ZipFile(apk, "w") as z:
+            z.writestr("classes.dex", b"dummy")
+
+        def fake_inventory(target_apk):
+            pkg = "com.mycompany.discoveredpkg"
+            outdir = C.work_dir() / C.slugify(pkg)
+            outdir.mkdir(parents=True, exist_ok=True)
+            data = {"package": pkg, "sha256": "abcdef123456"}
+            C.write_json(outdir / "inventory.json", data)
+            (outdir / "apk.path").write_text(str(Path(target_apk).resolve()), encoding="utf-8")
+            return data
+
+        def fake_decode(*args, **kwargs):
+            raise C.StageUnavailable("apktool missing")
+
+        with mock.patch.object(INV, "inventory", side_effect=fake_inventory), \
+             mock.patch.object(S, "decode", side_effect=fake_decode):
+            ret = A.main(["all", "--apk", str(apk), "--skip", "dynamic", "--skip", "mobsf", "--skip", "sca"])
+            self.assertEqual(ret, 0)
+
+            resolved_dir = C.workdir_for(apk)
+            self.assertEqual(resolved_dir.name, "com.mycompany.discoveredpkg")
+
+            package_marker = resolved_dir / "static.status.json"
+            self.assertTrue(package_marker.is_file())
+            status_data = C.read_json(package_marker)
+            self.assertEqual(status_data.get("status"), "not_run")
+            self.assertEqual(status_data.get("reason"), "apktool missing")
+
+            stem_dir = C.work_dir() / C.slugify(apk.stem)
+            self.assertFalse((stem_dir / "static.status.json").exists())
+
+            summary_file = self.root / "reports" / "SUMMARY.md"
+            self.assertTrue(summary_file.is_file())
+            summary_content = summary_file.read_text(encoding="utf-8")
+            self.assertIn("not run: static (apktool missing)", summary_content)
+
+    def test_stage_unavailable_is_runtime_error_and_does_not_inherit_system_exit(self):
+        self.assertTrue(issubclass(C.StageUnavailable, RuntimeError))
+        self.assertFalse(issubclass(C.StageUnavailable, SystemExit))
+        exc = C.StageUnavailable("tool missing")
+        self.assertIsInstance(exc, Exception)
+        self.assertNotIsInstance(exc, SystemExit)
+
+
+class TestWorkdirResolverSingle(unittest.TestCase):
+    """Tests verifying single workdir resolution across path variants."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="secaudit-test-resolver-"))
+        self.old_config = dict(C.CONFIG)
+        C.CONFIG["paths"] = {
+            "work": str(self.root / "work"),
+            "reports": str(self.root / "reports"),
+        }
+        self.apk = self.root / "test-app.apk"
+        with zipfile.ZipFile(self.apk, "w") as z:
+            z.writestr("classes.dex", b"dummy")
+
+    def tearDown(self):
+        C.CONFIG.clear()
+        C.CONFIG.update(self.old_config)
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def test_relative_symlink_absolute_resolve_to_same_workdir(self):
+        from lib import inventory
+
+        symlink_apk = self.root / "symlink-app.apk"
+        symlink_apk.symlink_to(self.apk)
+
+        cwd = Path.cwd()
+        rel_apk = self.apk.relative_to(cwd) if self.apk.is_relative_to(cwd) else Path(os.path.relpath(self.apk, cwd))
+        inventory.inventory(rel_apk)
+
+        resolved_workdir = C.workdir_for(self.apk)
+        marker = resolved_workdir / "apk.path"
+        self.assertTrue(marker.exists())
+        self.assertEqual(marker.read_text(encoding="utf-8").strip(), str(self.apk.resolve()))
+
+        dir_rel = C.workdir_for(rel_apk)
+        dir_sym = C.workdir_for(symlink_apk)
+        dir_abs = C.workdir_for(self.apk.resolve())
+        self.assertEqual(dir_rel, resolved_workdir)
+        self.assertEqual(dir_sym, resolved_workdir)
+        self.assertEqual(dir_abs, resolved_workdir)
+
+
+class TestDeviceLayer(unittest.TestCase):
+    """Tests for device management layer correctness."""
+
+    def test_run_root_returns_completed_process(self):
+        from lib import device as D
+
+        fake_res = subprocess.CompletedProcess(args=["adb"], returncode=0, stdout="uid=0(root)", stderr="")
+        with mock.patch.object(D, "adb", return_value=fake_res), \
+             mock.patch.object(D, "root_state", return_value="root"):
+            p = D.run_root("emulator-5554", "id")
+            self.assertIsInstance(p, subprocess.CompletedProcess)
+            self.assertEqual(p.returncode, 0)
+            self.assertEqual(p.stdout, "uid=0(root)")
+
+    def test_push_ca_chmod_failure_returns_false_and_warns(self):
+        from lib import device as D
+
+        captured_warnings = []
+        with tempfile.NamedTemporaryFile() as tf:
+            pem_path = Path(tf.name)
+
+            def fake_run_root(serial, cmd, timeout=120):
+                if "chmod" in cmd:
+                    return subprocess.CompletedProcess(args=[cmd], returncode=1, stdout="", stderr="Permission denied")
+                return subprocess.CompletedProcess(args=[cmd], returncode=0, stdout="", stderr="")
+
+            fake_adb = subprocess.CompletedProcess(args=["adb"], returncode=0, stdout="", stderr="")
+
+            with mock.patch.object(D, "root_state", return_value="root"), \
+                 mock.patch.object(D, "run_root", side_effect=fake_run_root), \
+                 mock.patch.object(D, "adb", return_value=fake_adb), \
+                 mock.patch.object(C, "warn", side_effect=captured_warnings.append):
+                success = D.push_ca("emulator-5554", pem_path)
+                self.assertFalse(success)
+                self.assertTrue(any("CA install step failed" in w and "chmod" in w for w in captured_warnings))
+
+    def test_screen_runs_screencap_once_and_handles_failure(self):
+        from lib import device as D
+
+        with tempfile.TemporaryDirectory() as td:
+            out_file = Path(td) / "screenshot.png"
+            screencap_calls = []
+
+            def fake_subprocess_run(cmd, *args, **kwargs):
+                screencap_calls.append(cmd)
+                return subprocess.CompletedProcess(args=cmd, returncode=1)
+
+            with mock.patch("lib.device.subprocess.run", side_effect=fake_subprocess_run):
+                ok = D.screen("emulator-5554", out_file)
+                self.assertFalse(ok)
+                self.assertEqual(len(screencap_calls), 1)
+
+            screencap_calls.clear()
+
+            def fake_subprocess_run_ok(cmd, *args, **kwargs):
+                screencap_calls.append(cmd)
+                stdout = kwargs.get("stdout")
+                if stdout:
+                    stdout.write(b"PNG-DATA")
+                return subprocess.CompletedProcess(args=cmd, returncode=0)
+
+            with mock.patch("lib.device.subprocess.run", side_effect=fake_subprocess_run_ok):
+                ok = D.screen("emulator-5554", out_file)
+                self.assertTrue(ok)
+                self.assertEqual(len(screencap_calls), 1)
 
 
 if __name__ == "__main__":

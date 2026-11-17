@@ -22,7 +22,7 @@ def _java_env() -> dict:
 def decode(apk: Path, outdir: Path) -> Path | None:
     jar = C.tool("apktool")
     if not Path(jar).exists():
-        C.die(f"apktool not found at {jar}")
+        raise C.StageUnavailable(f"apktool not found at {jar}")
     java = C.java_bin()
     cmd = [java, "-jar", str(jar), "d", "-f", "-o", str(outdir), str(apk)]
     C.log(f"apktool decode -> {outdir}")
@@ -36,7 +36,7 @@ def decode(apk: Path, outdir: Path) -> Path | None:
 def decompile(apk: Path, outdir: Path) -> Path | None:
     jadx = C.tool("jadx")
     if not Path(jadx).exists():
-        C.die(f"jadx not found at {jadx}")
+        raise C.StageUnavailable(f"jadx not found at {jadx}")
     cmd = [str(Path(jadx).resolve()), "--no-debug-info", "--deobf", "-q",
            "-d", str(outdir), str(apk)]
     C.log(f"jadx decompile -> {outdir}")

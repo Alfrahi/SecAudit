@@ -79,11 +79,30 @@ def stage_status(base: Path, stale_after_days: int = 30) -> dict:
     now = time.time()
     out: dict[str, dict] = {}
     for stage in STAGES:
+        marker = base / f"{stage}.status.json"
+        marker_data = C.read_json(marker) if marker.exists() else None
+
         path = base / STAGE_ARTEFACTS[stage]
+        ran = path.exists()
+        status_val = "ok" if ran else "not_run"
+        reason = None
+
+        if marker_data and isinstance(marker_data, dict):
+            m_status = marker_data.get("status")
+            if m_status in ("not_run", "partial"):
+                if not ran or marker.stat().st_mtime >= path.stat().st_mtime:
+                    ran = False if m_status == "not_run" else ran
+                    status_val = m_status
+                    reason = marker_data.get("reason")
+            elif m_status == "ok":
+                status_val = "ok" if ran else "not_run"
+
         entry = {
             "stage": stage,
-            "file": str(path) if path.exists() else None,
-            "ran": path.exists(),
+            "file": str(path) if path.exists() else (str(marker) if marker.exists() else None),
+            "status": status_val,
+            "reason": reason,
+            "ran": ran,
             "age_days": None,
             "stale": False,
             "findings": 0,
@@ -100,9 +119,16 @@ def stage_status(base: Path, stale_after_days: int = 30) -> dict:
     return out
 
 
-def missing_stages(status: dict) -> list[str]:
+def missing_stages(status: dict, with_reasons: bool = False) -> list[str]:
     """Stages whose result artefact does not exist (never ran / cleaned away)."""
-    return [s["stage"] for s in status.values() if not s.get("ran")]
+    out = []
+    for s in status.values():
+        if not s.get("ran"):
+            if with_reasons and s.get("reason"):
+                out.append(f"{s['stage']} ({s['reason']})")
+            else:
+                out.append(s["stage"])
+    return out
 
 
 def stale_stages(status: dict) -> list[str]:
@@ -123,7 +149,13 @@ def _age_label(entry: dict) -> str:
 
 def _result_label(entry: dict) -> str:
     if not entry.get("ran"):
+        if entry.get("reason"):
+            return f"not run ({entry['reason']})"
         return "**not run**"
+    if entry.get("status") == "partial":
+        if entry.get("reason"):
+            return f"partial ({entry['reason']})"
+        return "partial"
     if entry.get("stale"):
         return f"stale ({_age_label(entry)})"
     return "ran"

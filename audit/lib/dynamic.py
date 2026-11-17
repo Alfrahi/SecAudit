@@ -597,15 +597,22 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
         avd=dev_cfg.get("emulator_default", "Root"),
     )
     if not serial:
-        C.die("no device available")
+        raise C.StageUnavailable("no device available")
     if not FS.ensure_running(serial):
-        C.die("frida-server unavailable")
+        raise C.StageUnavailable("frida-server unavailable")
 
     if via_proxy:
         # Only ever passive: configure the proxy, then read what the app sends.
-        if Z.start() != 0:
-            C.warn("ZAP unavailable; continuing without the proxy")
+        try:
+            rc = Z.start()
+        except C.StageUnavailable as exc:
+            C.warn(f"ZAP unavailable ({exc}); continuing without the proxy")
             via_proxy = False
+            rc = 1
+        if rc != 0:
+            if via_proxy:
+                C.warn("ZAP unavailable; continuing without the proxy")
+                via_proxy = False
         else:
             Z.config_passive()
             Z.set_proxy_on_device(serial, port=int(cfg.get("zap", {}).get("port", 8090)))

@@ -73,7 +73,7 @@ def _api_key() -> str:
     configured = (os.environ.get(z.get("api_key_env", "ZAP_API_KEY"), "") or "").strip()
     if configured:
         if not VALID_KEY_RE.fullmatch(configured):
-            C.die("invalid ZAP API key: key must contain only alphanumeric characters, underscores, and hyphens")
+            raise C.StageUnavailable("invalid ZAP API key: key must contain only alphanumeric characters, underscores, and hyphens")
         return configured
     kf = key_file()
     try:
@@ -81,7 +81,7 @@ def _api_key() -> str:
             stored = kf.read_text(errors="replace").strip()
             if stored:
                 if not VALID_KEY_RE.fullmatch(stored):
-                    C.die("invalid ZAP API key in key file: key must contain only alphanumeric characters, underscores, and hyphens")
+                    raise C.StageUnavailable("invalid ZAP API key in key file: key must contain only alphanumeric characters, underscores, and hyphens")
                 return stored
     except OSError:
         pass
@@ -116,16 +116,16 @@ def start() -> int:
 
     script = Path(C.tool("zap_sh"))
     if not script.exists():
-        C.die(f"zap.sh not found at {script}")
+        raise C.StageUnavailable(f"zap.sh not found at {script}")
     key = os.environ.get(z.get("api_key_env", "ZAP_API_KEY"), "").strip()
     if key and not VALID_KEY_RE.fullmatch(key):
-        C.die("invalid ZAP API key: key must contain only alphanumeric characters, underscores, and hyphens")
+        raise C.StageUnavailable("invalid ZAP API key: key must contain only alphanumeric characters, underscores, and hyphens")
     if not key:
         kf = key_file()
         if kf.is_file():
             key = kf.read_text(errors="replace").strip()
             if key and not VALID_KEY_RE.fullmatch(key):
-                C.die("invalid ZAP API key in key file: key must contain only alphanumeric characters, underscores, and hyphens")
+                raise C.StageUnavailable("invalid ZAP API key in key file: key must contain only alphanumeric characters, underscores, and hyphens")
         if not key:
             key = secrets.token_hex(16)
             _write_key(key)

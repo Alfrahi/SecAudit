@@ -268,8 +268,8 @@ def container_name() -> str:
 
 def _docker_required() -> None:
     if not C.which("docker"):
-        C.die("docker not found on PATH - the MobSF container cannot be "
-              "started (preflight checks this)")
+        raise C.StageUnavailable("docker not found on PATH - the MobSF container cannot be "
+                                 "started (preflight checks this)")
 
 
 def start() -> int:

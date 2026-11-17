@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import time
+from dataclasses import dataclass, field
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -105,6 +106,48 @@ _redact_patterns = [
 def die(msg: str, code: int = 2):
     err(f"FATAL: {msg}")
     sys.exit(code)
+
+
+class StageUnavailable(RuntimeError):
+    """Raised when a pipeline stage cannot run due to missing prerequisites."""
+    pass
+
+
+@dataclass
+class StageResult:
+    status: str = "ok"
+    reason: str | None = None
+    artefacts: list[str] = field(default_factory=list)
+
+    def to_dict(self) -> dict:
+        return {
+            "status": self.status,
+            "reason": self.reason,
+            "artefacts": list(self.artefacts),
+        }
+
+
+def record_stage_status(
+    workdir: Path | str,
+    stage: str,
+    status: str,
+    reason: str | None = None,
+    artefacts: list[str] | None = None,
+) -> Path:
+    """Write a per-stage status marker into the work directory."""
+    wd = Path(workdir)
+    wd.mkdir(parents=True, exist_ok=True)
+    marker = wd / f"{stage}.status.json"
+    result = StageResult(status=status, reason=reason, artefacts=artefacts or [])
+    write_json(marker, result.to_dict())
+    return marker
+
+
+def clear_stage_status(workdir: Path | str, stage: str) -> None:
+    """Remove a per-stage status marker if present."""
+    wd = Path(workdir)
+    marker = wd / f"{stage}.status.json"
+    marker.unlink(missing_ok=True)
 
 
 def _deep_merge(base: dict, override: dict) -> dict:
