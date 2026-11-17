@@ -20,6 +20,20 @@ from . import device as D
 
 HOOK_DIR = Path(__file__).resolve().parents[1] / "frida"
 
+DEFAULT_HOOKS: list[str] = [
+    "01_crypto",
+    "02_storage",
+    "03_network",
+    "04_ssl",
+    "05_root",
+    "06_webview",
+    "07_ipc",
+    "08_logs",
+    "09_emulator",
+    "10_privacy",
+    "11_deviceprivacy",
+]
+
 
 def _hook_opts(opts: dict | None) -> dict:
     """Frida script options for one APK: the CLI flags, copied per target."""
@@ -629,11 +643,10 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
         outdir = base / "dynamic"
         outdir.mkdir(parents=True, exist_ok=True)
 
-        js, hooks = load_scripts(cfg.get("frida", {}).get(
-            "hooks", ["01_crypto", "02_storage", "03_network", "04_ssl",
-                      "05_root", "06_webview", "07_ipc", "08_logs",
-                      "09_emulator", "10_privacy", "11_deviceprivacy"]),
-            opts=_hook_opts(opts))
+        js, hooks = load_scripts(
+            cfg.get("frida", {}).get("hooks", DEFAULT_HOOKS),
+            opts=_hook_opts(opts),
+        )
         C.log(f"loaded hooks: {', '.join(hooks)}")
 
         if not D.pkg_installed(serial, package):

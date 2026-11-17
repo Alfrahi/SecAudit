@@ -114,9 +114,9 @@ def _download(url: str, dest: Path) -> None:
         shutil.copyfileobj(response, fh)
 
 
-def _download_text(url: str, timeout: int = 30) -> str:
+def _download_text(url: str, timeout: int = 30, max_bytes: int = 65536) -> str:
     with _https_open(url, timeout=timeout) as response:
-        return response.read().decode("utf-8", errors="replace")
+        return response.read(max_bytes).decode("utf-8", errors="replace")
 
 
 def _verify_sha256(path: Path, expected: str | None) -> bool:
@@ -157,7 +157,15 @@ def _published_sha256(asset: str, version: str) -> str | None:
 
 
 def _expected_sha256(asset: str, version: str) -> str | None:
-    return _configured_sha256(asset) or _published_sha256(asset, version)
+    configured = _configured_sha256(asset)
+    if configured:
+        return configured
+    published = _published_sha256(asset, version)
+    if published:
+        C.warn(f"frida-server SHA-256 for {asset} was fetched over the network; "
+               "pin it via config.json: frida.checksums or SECAUDIT_FRIDA_SHA256")
+        return published
+    return None
 
 
 def server_path(serial: str, version: str | None = None) -> Path | None:

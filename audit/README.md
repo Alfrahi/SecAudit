@@ -143,11 +143,10 @@ reader can judge the result. `--proxy` mirrors the emulator's traffic through
 the local passive ZAP (`dynamic --proxy`, or `all --with-dynamic --proxy`).
 
 `zap start` launches ZAP in `safe` mode (ZAP has no `passive` mode; passive
-scanning is enabled separately and active scanners are disabled), and
-`zap export` writes `work/zap/zap_passive.json`. Alerts produced by a *manual*
-proxy session are attributed to an app with `zap export --apk <apk>`, which
-writes into `work/<package>/dynamic/zap/` so `report` merges them; the report
-warns when an unattributed export is found.
+scanning is enabled separately and active scanners are disabled). `zap export`
+auto-attributes alerts to the single target with a dynamic run under
+`work/<package>/dynamic/zap/` (or explicitly via `zap export --apk <apk>` or `--out <dir>`),
+so `report` merges them; ambiguous or unattributed exports exit with an error.
 
 ## Local services (MobSF container, ZAP daemon)
 
@@ -336,8 +335,8 @@ broken — keep that property.
 
 `audit/lib/common.py` provides config/env loading, paths, subprocess, logging
 and `redact()` — everything goes through it. If `work/` or `reports/` is
-unwritable they silently fall back to `/tmp/secaudit/…` (copying existing
-contents once).
+unwritable, fallback directories are created with `mkdtemp` (mode `0700`, owner only)
+under the system temporary directory and a warning is logged with the resolved path.
 
 `preflight` reports PASS/FAIL per check — java (JDK 21), apktool, aapt,
 apksigner, adb, docker, the `apks/` directory and APKs present, emulator AVDs,
@@ -597,9 +596,13 @@ Fixture"), not package name. Always attach by PID from
 Server binaries are fetched over HTTPS only and verified against the SHA-256
 digest published by the GitHub release API (or `frida.checksums` /
 `SECAUDIT_FRIDA_SHA256`) before decompression. A missing checksum aborts the
-download: an unverified root-level binary is worse than no dynamic analysis. A
-long-lived server can go stale — `ensure_running()` re-pushes it, but if the
-app disappears from frida's process list, kill and re-push manually.
+download: an unverified root-level binary is worse than no dynamic analysis.
+For high-assurance deployments, pin the SHA-256 checksums in `config.json`
+under `frida.checksums` (mapping asset names to hex digests) or via the
+`SECAUDIT_FRIDA_SHA256` environment variable; if unpinned, the digest is fetched
+over the network and a warning is logged. A long-lived server can go stale —
+`ensure_running()` re-pushes it, but if the app disappears from frida's process
+list, kill and re-push manually.
 
 ### Timing
 
@@ -781,8 +784,8 @@ not rely on configuration modes alone.
 `dynamic --proxy` / `all --with-dynamic --proxy` sets the device proxy to the
 emulator host (`10.0.2.2:8090`), mirrors traffic through the passive instance,
 and removes the proxy afterwards. `zap export [--apk X]` writes
-`zap_passive.json` (global `work/zap/` when unattributed, the app's
-`work/<package>/dynamic/zap/` when `--apk` is given, so `report` merges it).
+`zap_passive.json` into the application's `work/<package>/dynamic/zap/` (auto-attributed
+when exactly one dynamic target exists, or explicitly via `--apk`/`--out`, so `report` merges it).
 
 ## Reports
 
@@ -986,8 +989,8 @@ are listed in config *and* in `dynamic.run()`'s fallback.
 | `sca` finds nothing | NVD cache empty/stale — re-run `--updateonly`; verify with the `commons-collections` smoke test |
 | jadx "failed" (non-zero exit) | jadx exits non-zero even on success; success = `sources/**/*.java` exist |
 | Emulator SIGSEGVs at boot | Headless `-no-window`; boot with a window (or Xvfb) |
-| Results land in `/tmp/secaudit/…` | `work/`/`reports/` unwritable — fix permissions |
-| Report warns about unattributed ZAP alerts | `zap export --apk <apk>` after a manual session |
+| Results land in `/tmp/secaudit-…/` | `work/`/`reports/` unwritable — fallback directory created with mode 0700 |
+| Report warns about unattributed ZAP alerts | Multiple/no dynamic targets when exporting alerts — pass `--apk <apk>` or `--out <dir>` |
 | NVD/dependency-check slow or blocked | Set `NVD_API_KEY` in `.env` (free key) |
 
 ## Adding a rule

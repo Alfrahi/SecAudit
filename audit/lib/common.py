@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -452,6 +453,21 @@ def validate_config(cfg: dict) -> list[str]:
     return warnings
 
 
+DEFAULT_FRIDA_HOOKS: list[str] = [
+    "01_crypto",
+    "02_storage",
+    "03_network",
+    "04_ssl",
+    "05_root",
+    "06_webview",
+    "07_ipc",
+    "08_logs",
+    "09_emulator",
+    "10_privacy",
+    "11_deviceprivacy",
+]
+
+
 def load_config(path: Path | str | None = None) -> dict:
     global CONFIG
     load_env()
@@ -475,7 +491,7 @@ def load_config(path: Path | str | None = None) -> dict:
                 "max_details": 50,
             }
         },
-        "frida": {"checksums": {}},
+        "frida": {"checksums": {}, "hooks": list(DEFAULT_FRIDA_HOOKS)},
         "scan": {
             "skip_thirdparty_paths": [],
             "thirdparty_weight": 0.5,
@@ -531,21 +547,37 @@ def _is_writable(path: Path) -> bool:
         return False
 
 
-def work_dir() -> Path:
-    env_path = os.environ.get("SECAUDIT_WORK_DIR")
-    if env_path:
-        d = Path(env_path)
-    else:
-        d = P(CONFIG.get("paths", {}).get("work", "work"))
+_FALLBACK_DIRS: dict[str, Path] = {}
 
-    if _is_writable(d):
-        return d
 
-    fallback = Path("/tmp/secaudit/work")
-    fallback.mkdir(parents=True, exist_ok=True)
-    if d.exists() and not (fallback / ".seeded").exists():
+def _check_dir_ownership(path: Path) -> None:
+    if path.exists() and hasattr(os, "getuid"):
+        uid = os.getuid()
+        if uid != 0:
+            try:
+                stat_info = path.stat()
+                if stat_info.st_uid != uid:
+                    die(f"refusing to use foreign-owned directory: {path} "
+                        f"(owned by UID {stat_info.st_uid}, current UID {uid})")
+            except OSError:
+                pass
+
+
+def _resolve_fallback_dir(kind: str, original: Path) -> Path:
+    if kind in _FALLBACK_DIRS:
+        return _FALLBACK_DIRS[kind]
+
+    tmp = tempfile.gettempdir()
+    fallback = Path(tempfile.mkdtemp(prefix=f"secaudit-{kind}-", dir=tmp))
+    try:
+        os.chmod(fallback, 0o700)
+    except OSError:
+        pass
+    warn(f"unwritable {kind} directory '{original}', falling back to '{fallback}' (mode 0700)")
+
+    if original.exists() and not (fallback / ".seeded").exists():
         try:
-            for item in d.iterdir():
+            for item in original.iterdir():
                 dest = fallback / item.name
                 if not dest.exists():
                     if item.is_dir():
@@ -555,7 +587,25 @@ def work_dir() -> Path:
             (fallback / ".seeded").touch()
         except Exception:
             pass
+
+    _FALLBACK_DIRS[kind] = fallback
     return fallback
+
+
+def work_dir() -> Path:
+    env_path = os.environ.get("SECAUDIT_WORK_DIR")
+    if env_path:
+        d = Path(env_path)
+    else:
+        d = P(CONFIG.get("paths", {}).get("work", "work"))
+
+    if d.exists():
+        _check_dir_ownership(d)
+
+    if _is_writable(d):
+        return d
+
+    return _resolve_fallback_dir("work", d)
 
 
 def reports_dir() -> Path:
@@ -565,24 +615,13 @@ def reports_dir() -> Path:
     else:
         d = P(CONFIG.get("paths", {}).get("reports", "reports"))
 
+    if d.exists():
+        _check_dir_ownership(d)
+
     if _is_writable(d):
         return d
 
-    fallback = Path("/tmp/secaudit/reports")
-    fallback.mkdir(parents=True, exist_ok=True)
-    if d.exists() and not (fallback / ".seeded").exists():
-        try:
-            for item in d.iterdir():
-                dest = fallback / item.name
-                if not dest.exists():
-                    if item.is_dir():
-                        shutil.copytree(str(item), str(dest))
-                    else:
-                        shutil.copy2(str(item), str(dest))
-            (fallback / ".seeded").touch()
-        except Exception:
-            pass
-    return fallback
+    return _resolve_fallback_dir("reports", d)
 
 
 def get_android_sdk() -> Path | None:
@@ -810,7 +849,15 @@ def sha256_file(path: Path) -> str:
 
 
 def slugify(value: str) -> str:
-    return re.sub(r"[^A-Za-z0-9._-]+", "_", value).strip("_")
+    parts = []
+    for raw in value.replace("\\", "/").split("/"):
+        p = re.sub(r"[^A-Za-z0-9._-]+", "_", raw).strip("._")
+        if p and p not in (".", ".."):
+            parts.append(p)
+    s = "_".join(parts)
+    if not s or s in (".", ".."):
+        return "_"
+    return s
 
 
 def max_sev(findings: list[str]) -> str:

@@ -18,6 +18,19 @@ from . import common as C
 
 
 
+MAX_ENTRY_BYTES = 64 * 1024 * 1024
+MAX_TOTAL_BYTES = 512 * 1024 * 1024
+MAX_ENTRY_COUNT = 500
+
+
+class _EntryCapExceeded(Exception):
+    pass
+
+
+class _TotalCapExceeded(Exception):
+    pass
+
+
 def _extract_jars(apk: Path, dest: Path) -> list[Path]:
     """Collect everything dependency-check can fingerprint from inside an APK.
 
@@ -28,11 +41,15 @@ def _extract_jars(apk: Path, dest: Path) -> list[Path]:
     jars: list[Path] = []
     dest.mkdir(parents=True, exist_ok=True)
     seen: set[str] = set()
+    total_bytes = 0
     with zipfile.ZipFile(apk) as z:
         names = [n for n in z.namelist()
                  if n.endswith((".jar", ".aar"))
                  or ("lib/" in n and n.endswith(".so"))]
         for n in names:
+            if len(jars) >= MAX_ENTRY_COUNT:
+                C.warn(f"SCA extraction cap reached: maximum {MAX_ENTRY_COUNT} entries")
+                break
             if n.startswith(("res/", "META-INF/")) or n.endswith(".apk"):
                 continue
             base = Path(n).name
@@ -46,12 +63,47 @@ def _extract_jars(apk: Path, dest: Path) -> list[Path]:
                 continue
             target = dest / file_target_name
             try:
+                info = z.getinfo(n)
+                if info.file_size > MAX_ENTRY_BYTES:
+                    C.warn(f"skipping {n}: entry size {info.file_size} exceeds {MAX_ENTRY_BYTES} bytes cap")
+                    continue
+                if total_bytes + info.file_size > MAX_TOTAL_BYTES:
+                    C.warn(f"SCA extraction cap reached: total size would exceed {MAX_TOTAL_BYTES} bytes")
+                    break
+
+                entry_bytes = 0
                 with z.open(n) as src, open(target, "wb") as fh:
-                    shutil.copyfileobj(src, fh)
+                    while chunk := src.read(65536):
+                        entry_bytes += len(chunk)
+                        if entry_bytes > MAX_ENTRY_BYTES:
+                            raise _EntryCapExceeded(f"entry {n} exceeded per-entry size cap during extraction")
+                        if total_bytes + entry_bytes > MAX_TOTAL_BYTES:
+                            raise _TotalCapExceeded("total SCA extraction exceeded size cap during extraction")
+                        fh.write(chunk)
+                total_bytes += entry_bytes
                 jars.append(target)
                 seen.add(file_target_name)
+            except _TotalCapExceeded as exc:
+                if target.exists():
+                    try:
+                        target.unlink()
+                    except OSError:
+                        pass
+                C.warn(f"SCA extraction stopped: {exc}")
+                break
+            except _EntryCapExceeded as exc:
+                if target.exists():
+                    try:
+                        target.unlink()
+                    except OSError:
+                        pass
+                C.warn(f"SCA extraction skipped entry: {exc}")
             except Exception:
-                pass
+                if target.exists():
+                    try:
+                        target.unlink()
+                    except OSError:
+                        pass
     return jars
 
 

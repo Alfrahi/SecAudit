@@ -270,6 +270,29 @@ class TestInventoryCert(unittest.TestCase):
             self.assertIn("SecAudit Fixture", "".join(info.get("signer_dn", [])))
             self.assertFalse(info.get("v1_only"))
 
+    def test_keytool_fallback_chunk_straddle(self):
+        magic = b"APK Sig Block 42"
+        offset = 65536 - 8
+        payload = b"X" * offset + magic + b"Y" * 1000
+
+        with tempfile.TemporaryDirectory() as td:
+            apk_path = Path(td) / "straddle.apk"
+            apk_path.write_bytes(payload)
+
+            fake_keytool = CompletedProcess(
+                args=["keytool"],
+                returncode=0,
+                stdout="Owner: CN=Test\nValid from: 2026\nSHA256: AA:BB:CC\n",
+                stderr="",
+            )
+
+            with mock.patch("lib.inventory.apksigner_bin", return_value=None), \
+                 mock.patch("lib.inventory.keytool_bin", return_value="/bin/keytool"), \
+                 mock.patch.object(C, "run", return_value=fake_keytool):
+                info = INV._cert_info(apk_path)
+                self.assertFalse(info.get("v1_only"))
+                self.assertIn("v2+ (APK Sig Block)", info.get("schemes", []))
+
 
 class TestManifestParsing(unittest.TestCase):
     def test_parse_manifest(self):
@@ -3101,8 +3124,38 @@ class TestCleanAndZapTargets(unittest.TestCase):
     def test_zap_export_target_precedence(self):
         args = A.build_parser().parse_args(["zap", "export", "--out", "/tmp/zed"])
         self.assertEqual(A.zap_export_target(args), Path("/tmp/zed"))
-        args = A.build_parser().parse_args(["zap", "export"])
-        self.assertEqual(A.zap_export_target(args), C.work_dir() / "zap")
+
+    def test_zap_export_target_out_wins_over_apk(self):
+        apk = self.root / "app.apk"
+        args = A.build_parser().parse_args(["zap", "export", "--out", "/tmp/zed", "--apk", str(apk)])
+        self.assertEqual(A.zap_export_target(args), Path("/tmp/zed"))
+
+    def test_zap_export_target_auto_attribution_single(self):
+        work = self.root / "work"
+        (work / "com.app.one" / "dynamic").mkdir(parents=True)
+        (work / "com.app.two").mkdir(parents=True)
+        with mock.patch.dict(os.environ, {"SECAUDIT_WORK_DIR": str(work)}):
+            args = A.build_parser().parse_args(["zap", "export"])
+            self.assertEqual(A.zap_export_target(args), work / "com.app.one" / "dynamic" / "zap")
+
+    def test_zap_export_target_auto_attribution_ambiguous(self):
+        work = self.root / "work"
+        (work / "com.app.one" / "dynamic").mkdir(parents=True)
+        (work / "com.app.two" / "dynamic").mkdir(parents=True)
+        with mock.patch.dict(os.environ, {"SECAUDIT_WORK_DIR": str(work)}):
+            args = A.build_parser().parse_args(["zap", "export"])
+            with self.assertRaises(SystemExit) as cm:
+                A.zap_export_target(args)
+            self.assertEqual(cm.exception.code, 2)
+
+    def test_zap_export_target_auto_attribution_none(self):
+        work = self.root / "work"
+        (work / "com.app.one").mkdir(parents=True)
+        with mock.patch.dict(os.environ, {"SECAUDIT_WORK_DIR": str(work)}):
+            args = A.build_parser().parse_args(["zap", "export"])
+            with self.assertRaises(SystemExit) as cm:
+                A.zap_export_target(args)
+            self.assertEqual(cm.exception.code, 2)
 
     def test_zap_export_apk_uses_package_workdir(self):
         work = self.root / "work"
@@ -7406,6 +7459,383 @@ class TestDeviceLayer(unittest.TestCase):
                 ok = D.screen("emulator-5554", out_file)
                 self.assertTrue(ok)
                 self.assertEqual(len(screencap_calls), 1)
+
+
+class TestWorkDirFallback(unittest.TestCase):
+    def setUp(self):
+        self.old_config = C.CONFIG
+        self.old_work = os.environ.get("SECAUDIT_WORK_DIR")
+        self.old_reports = os.environ.get("SECAUDIT_REPORTS_DIR")
+        self.old_fallback = dict(C._FALLBACK_DIRS)
+        C._FALLBACK_DIRS.clear()
+
+    def tearDown(self):
+        C.CONFIG = self.old_config
+        if self.old_work is not None:
+            os.environ["SECAUDIT_WORK_DIR"] = self.old_work
+        else:
+            os.environ.pop("SECAUDIT_WORK_DIR", None)
+        if self.old_reports is not None:
+            os.environ["SECAUDIT_REPORTS_DIR"] = self.old_reports
+        else:
+            os.environ.pop("SECAUDIT_REPORTS_DIR", None)
+        C._FALLBACK_DIRS.clear()
+        C._FALLBACK_DIRS.update(self.old_fallback)
+
+    def test_fallback_mode_0700_and_logging(self):
+        with tempfile.TemporaryDirectory() as td:
+            unwritable = Path(td) / "unwritable_work"
+            os.environ["SECAUDIT_WORK_DIR"] = str(unwritable)
+            captured_warnings = []
+            with mock.patch.object(C, "_is_writable", return_value=False), \
+                 mock.patch.object(C, "warn", side_effect=captured_warnings.append):
+                fb = C.work_dir()
+                self.assertTrue(fb.exists())
+                mode = fb.stat().st_mode & 0o777
+                self.assertEqual(mode, 0o700)
+                self.assertTrue(any("unwritable work directory" in w and "mode 0700" in w for w in captured_warnings))
+
+    def test_foreign_owned_preexisting_dir_refused(self):
+        with tempfile.TemporaryDirectory() as td:
+            foreign_dir = Path(td) / "foreign_work"
+            foreign_dir.mkdir()
+            os.environ["SECAUDIT_WORK_DIR"] = str(foreign_dir)
+
+            class FakeStat:
+                st_uid = (os.getuid() + 1000) if hasattr(os, "getuid") else 9999
+                st_mode = 0o755
+
+            with mock.patch("pathlib.Path.stat", return_value=FakeStat()):
+                with self.assertRaises(SystemExit) as cm:
+                    C.work_dir()
+                self.assertEqual(cm.exception.code, 2)
+
+    def test_root_permitted_on_foreign_dir(self):
+        with tempfile.TemporaryDirectory() as td:
+            foreign_dir = Path(td) / "foreign_work"
+            foreign_dir.mkdir()
+            os.environ["SECAUDIT_WORK_DIR"] = str(foreign_dir)
+
+            class FakeStat:
+                st_uid = 1000
+                st_mode = 0o755
+
+            with mock.patch("pathlib.Path.stat", return_value=FakeStat()), \
+                 mock.patch("os.getuid", return_value=0), \
+                 mock.patch.object(C, "_is_writable", return_value=True):
+                wd = C.work_dir()
+                self.assertEqual(wd, foreign_dir)
+
+
+class TestZapPagination(unittest.TestCase):
+    def test_paginated_export(self):
+        from lib import zap as Z
+
+        pages_requested = []
+
+        class FakeResponse:
+            def __init__(self, alerts, status_code=200):
+                self._alerts = alerts
+                self.status_code = status_code
+
+            def json(self):
+                return {"alerts": self._alerts, "sites": ["https://example.com"], "scanners": []}
+
+        def fake_get(url, params=None, timeout=None):
+            if "/core/view/sites/" in url:
+                return FakeResponse([])
+            if "/pscan/view/recordsToScan/" in url:
+                return FakeResponse([])
+            if "/core/view/alerts/" in url:
+                start = int(params.get("start", 0))
+                pages_requested.append(start)
+                if start == 0:
+                    return FakeResponse([{"alert": f"Alert-{i}"} for i in range(500)])
+                elif start == 500:
+                    return FakeResponse([{"alert": f"Alert-{i}"} for i in range(500, 1000)])
+                elif start == 1000:
+                    return FakeResponse([{"alert": f"Alert-{i}"} for i in range(1000, 1500)])
+                elif start == 1500:
+                    return FakeResponse([{"alert": f"Alert-{i}"} for i in range(1500, 1620)])
+            return FakeResponse([])
+
+        with tempfile.TemporaryDirectory() as td:
+            outdir = Path(td) / "zap_out"
+            with mock.patch("requests.get", side_effect=fake_get):
+                ok = Z.export(outdir)
+                self.assertTrue(ok)
+                self.assertEqual(pages_requested, [0, 500, 1000, 1500])
+                data = C.read_json(outdir / "zap_passive.json")
+                self.assertEqual(len(data.get("alerts", [])), 1620)
+
+
+class TestScaExtractionCaps(unittest.TestCase):
+    def test_entry_count_cap(self):
+        from lib import sca as SCA
+
+        with tempfile.TemporaryDirectory() as td:
+            apk_path = Path(td) / "many_entries.apk"
+            with zipfile.ZipFile(apk_path, "w") as z:
+                for i in range(520):
+                    z.writestr(f"assets/lib_{i}.jar", b"PK\x05\x06" + b"\x00" * 18)
+
+            dest = Path(td) / "extracted"
+            captured_warnings = []
+            with mock.patch.object(C, "warn", side_effect=captured_warnings.append):
+                extracted = SCA._extract_jars(apk_path, dest)
+                self.assertEqual(len(extracted), SCA.MAX_ENTRY_COUNT)
+                self.assertTrue(any("maximum 500 entries" in w for w in captured_warnings))
+
+    def test_per_entry_size_cap(self):
+        from lib import sca as SCA
+
+        with tempfile.TemporaryDirectory() as td:
+            apk_path = Path(td) / "oversized_entry.apk"
+            with zipfile.ZipFile(apk_path, "w") as z:
+                z.writestr("assets/big.jar", b"X" * 60)
+                z.writestr("assets/small.jar", b"Y" * 20)
+
+            dest = Path(td) / "extracted"
+            captured_warnings = []
+            with mock.patch.object(SCA, "MAX_ENTRY_BYTES", 50), \
+                 mock.patch.object(C, "warn", side_effect=captured_warnings.append):
+                extracted = SCA._extract_jars(apk_path, dest)
+                self.assertEqual([p.name for p in extracted], ["small.jar"])
+                self.assertTrue(any("exceeds" in w and "cap" in w for w in captured_warnings))
+
+    def test_total_size_cap(self):
+        from lib import sca as SCA
+
+        with tempfile.TemporaryDirectory() as td:
+            apk_path = Path(td) / "oversized_total.apk"
+            with zipfile.ZipFile(apk_path, "w") as z:
+                z.writestr("assets/lib1.jar", b"A" * 25)
+                z.writestr("assets/lib2.jar", b"B" * 25)
+
+            dest = Path(td) / "extracted"
+            captured_warnings = []
+            with mock.patch.object(SCA, "MAX_ENTRY_BYTES", 50), \
+                 mock.patch.object(SCA, "MAX_TOTAL_BYTES", 40), \
+                 mock.patch.object(C, "warn", side_effect=captured_warnings.append):
+                extracted = SCA._extract_jars(apk_path, dest)
+                self.assertEqual([p.name for p in extracted], ["lib1.jar"])
+                self.assertTrue(any("total size" in w for w in captured_warnings))
+
+
+class TestFridaDigestProvenance(unittest.TestCase):
+    def setUp(self):
+        self.old_config = C.CONFIG
+        self.old_env = os.environ.get("SECAUDIT_FRIDA_SHA256")
+
+    def tearDown(self):
+        C.CONFIG = self.old_config
+        if self.old_env is not None:
+            os.environ["SECAUDIT_FRIDA_SHA256"] = self.old_env
+        else:
+            os.environ.pop("SECAUDIT_FRIDA_SHA256", None)
+
+    def test_configured_digest_bypasses_network(self):
+        from lib import frida_setup as FS
+
+        pinned_digest = "a" * 64
+        C.CONFIG = {"frida": {"checksums": {"frida-server-17.0.0-android-x86_64.xz": pinned_digest}}}
+
+        with mock.patch.object(FS, "_published_sha256") as mock_pub:
+            digest = FS._expected_sha256("frida-server-17.0.0-android-x86_64.xz", "17.0.0")
+            self.assertEqual(digest, pinned_digest)
+            mock_pub.assert_not_called()
+
+    def test_network_sourced_digest_emits_warning(self):
+        from lib import frida_setup as FS
+
+        C.CONFIG = {"frida": {"checksums": {}}}
+        os.environ.pop("SECAUDIT_FRIDA_SHA256", None)
+        published_digest = "b" * 64
+
+        captured_warnings = []
+        with mock.patch.object(FS, "_published_sha256", return_value=published_digest), \
+             mock.patch.object(C, "warn", side_effect=captured_warnings.append):
+            digest = FS._expected_sha256("frida-server-17.0.0-android-x86_64.xz", "17.0.0")
+            self.assertEqual(digest, published_digest)
+            self.assertTrue(any("fetched over the network" in w for w in captured_warnings))
+
+    def test_download_text_bounds_response_size(self):
+        from lib import frida_setup as FS
+
+        large_payload = b"X" * 100000
+
+        class FakeResponse:
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                pass
+            def read(self, max_bytes=None):
+                if max_bytes is not None:
+                    return large_payload[:max_bytes]
+                return large_payload
+
+        with mock.patch.object(FS, "_https_open", return_value=FakeResponse()):
+            res = FS._download_text("https://api.github.com/test", max_bytes=65536)
+            self.assertEqual(len(res), 65536)
+
+
+class TestSlugify(unittest.TestCase):
+    def test_special_and_edge_cases(self):
+        self.assertEqual(C.slugify(""), "_")
+        self.assertEqual(C.slugify("."), "_")
+        self.assertEqual(C.slugify(".."), "_")
+        self.assertEqual(C.slugify("..."), "_")
+        self.assertEqual(C.slugify(".hidden"), "hidden")
+        self.assertEqual(C.slugify("./x"), "x")
+        self.assertEqual(C.slugify("../../x"), "x")
+        self.assertEqual(C.slugify("com.example.app"), "com.example.app")
+        self.assertEqual(C.slugify("My Test App"), "My_Test_App")
+        self.assertEqual(C.slugify("foo/bar/baz"), "foo_bar_baz")
+        self.assertEqual(C.slugify("___"), "_")
+
+
+class TestMirrorLists(unittest.TestCase):
+    def setUp(self):
+        self.old_config = C.CONFIG
+
+    def tearDown(self):
+        C.CONFIG = self.old_config
+
+    def test_hook_list_identity(self):
+        from lib import dynamic as D
+
+        cfg = C.load_config()
+        config_hooks = cfg.get("frida", {}).get("hooks", [])
+        self.assertEqual(config_hooks, C.DEFAULT_FRIDA_HOOKS)
+        self.assertEqual(D.DEFAULT_HOOKS, C.DEFAULT_FRIDA_HOOKS)
+        self.assertEqual(D.DEFAULT_HOOKS, config_hooks)
+
+        frida_dir = C.AUDIT / "frida"
+        on_disk = sorted(p.stem for p in frida_dir.glob("*.js") if p.name != "_util.js")
+        self.assertEqual(sorted(C.DEFAULT_FRIDA_HOOKS), on_disk)
+        self.assertEqual(sorted(D.DEFAULT_HOOKS), on_disk)
+
+    def test_stage_artefacts_read_by_report(self):
+        from lib import coverage as COV
+        from lib import report as R
+        import inspect
+
+        source = inspect.getsource(R.load_findings)
+        for stage, rel_path in COV.STAGE_ARTEFACTS.items():
+            if stage == "inventory":
+                continue
+            fname = Path(rel_path).name
+            self.assertIn(fname, source, f"{fname} should be referenced in load_findings")
+
+        render_source = inspect.getsource(R.render_app)
+        self.assertIn("inventory.json", render_source)
+
+    def test_clean_preserves_all_report_artefacts(self):
+        from lib import clean as CL
+        from lib import coverage as COV
+
+        preserved = set(COV.STAGE_ARTEFACTS.values()) | {"apk.path", "findings.all.json"}
+        for art in preserved:
+            parts = Path(art).parts
+            top_dir = parts[0] if len(parts) > 1 else None
+            fname = parts[-1]
+            if top_dir:
+                self.assertNotIn(top_dir, CL.RECLAIMABLE, f"{top_dir} should not be reclaimable")
+            self.assertNotIn(fname, CL.DYNAMIC_SCRATCH, f"{fname} should not be dynamic scratch")
+
+        with tempfile.TemporaryDirectory() as td:
+            pkg_dir = Path(td) / "com.example.test"
+            pkg_dir.mkdir(parents=True)
+            for art in preserved:
+                fpath = pkg_dir / art
+                fpath.parent.mkdir(parents=True, exist_ok=True)
+                fpath.write_text("{}", encoding="utf-8")
+
+            (pkg_dir / "apktool").mkdir()
+            (pkg_dir / "apktool" / "temp.txt").write_text("reclaim me")
+            (pkg_dir / "dynamic" / "events.json").write_text("scratch")
+
+            CL.clean_dir(pkg_dir)
+
+            for art in preserved:
+                self.assertTrue((pkg_dir / art).exists(), f"clean deleted {art}")
+            self.assertFalse((pkg_dir / "apktool").exists())
+            self.assertFalse((pkg_dir / "dynamic" / "events.json").exists())
+
+    def test_redact_rules_and_positive_exist_in_catalogue(self):
+        from lib import rules_code as RC
+        from lib import rules_manifest as RM
+        from lib import report as R
+
+        catalogue = (
+            {r["id"] for r in RC.RULES}
+            | {r["id"] for r in RC.NATIVE_RULES}
+            | {r["id"] for r in RC.SMALI_RULES}
+            | set(RM.MANIFEST_RULES.keys())
+            | set(RC.RULE_META.keys())
+        )
+        for rid in RC.REDACT_RULES:
+            self.assertIn(rid, catalogue, f"REDACT_RULES entry {rid} not in catalogue")
+        for rid in RC.POSITIVE:
+            self.assertIn(rid, catalogue, f"POSITIVE entry {rid} not in catalogue")
+        for rid in R.POSITIVE_IDS:
+            if not rid.startswith("DYN-"):
+                self.assertIn(rid, catalogue, f"POSITIVE_IDS entry {rid} not in catalogue")
+
+    def test_java_and_smali_cleartext_denylists_identical(self):
+        from lib import rules_code as RC
+
+        java_rule = next(r for r in RC.RULES if r["id"] == "NET-CLEARTEXT")
+        smali_rule = next(r for r in RC.SMALI_RULES if r["id"] == "NET-CLEARTEXT")
+
+        self.assertIn(RC._NET_CLEARTEXT_LOOKAHEAD, java_rule["regex"])
+        self.assertIn(RC._NET_CLEARTEXT_LOOKAHEAD, smali_rule["regex"])
+
+    def test_baseline_edge_cases(self):
+        from lib import report as R
+
+        with tempfile.TemporaryDirectory() as td:
+            bpath = Path(td) / "baseline.json"
+            with mock.patch.object(C, "baseline_path", return_value=bpath):
+                self.assertEqual(R.load_baseline(), [])
+
+            bpath.write_text('["not a dict"]', encoding="utf-8")
+            with mock.patch.object(C, "baseline_path", return_value=bpath):
+                self.assertEqual(R.load_baseline(), [])
+
+            bpath.write_text('{"suppressions": "invalid"}', encoding="utf-8")
+            with mock.patch.object(C, "baseline_path", return_value=bpath):
+                self.assertEqual(R.load_baseline(), [])
+
+            data = {
+                "version": 1,
+                "suppressions": [
+                    {"rule_id": "CRYPTO-ECB", "package": "com.scoped.app", "reason": "legacy testing"},
+                    {"rule_id": "NET-CLEARTEXT", "reason": "internal network only"},
+                    "invalid-entry",
+                    {"missing_rule_id": True},
+                ]
+            }
+            C.write_json(bpath, data)
+            with mock.patch.object(C, "baseline_path", return_value=bpath):
+                entries = R.load_baseline()
+                self.assertEqual(len(entries), 2)
+
+                findings = [
+                    {"rule_id": "CRYPTO-ECB", "title": "ECB Mode"},
+                    {"rule_id": "NET-CLEARTEXT", "title": "Cleartext"},
+                    {"rule_id": "UNKNOWN-RULE", "title": "Unknown"},
+                ]
+
+                R.apply_baseline(findings, package="com.other.app")
+                self.assertFalse(findings[0].get("suppressed", False))
+                self.assertTrue(findings[1].get("suppressed", False))
+                self.assertFalse(findings[2].get("suppressed", False))
+
+                findings[0].pop("suppressed", None)
+                findings[0].pop("suppression", None)
+                R.apply_baseline(findings, package="com.scoped.app")
+                self.assertTrue(findings[0].get("suppressed", False))
 
 
 if __name__ == "__main__":

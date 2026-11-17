@@ -75,8 +75,14 @@ def _cert_info(apk: Path) -> dict:
             # Detect APK Signing Block v2/v3 magic bytes
             has_sig_block = False
             try:
+                magic = b"APK Sig Block 42"
                 with open(apk, "rb") as fh:
-                    has_sig_block = b"APK Sig Block 42" in fh.read()
+                    overlap = b""
+                    while chunk := fh.read(65536):
+                        if magic in (overlap + chunk):
+                            has_sig_block = True
+                            break
+                        overlap = chunk[-len(magic):]
             except Exception:
                 pass
             schemes = ["v1 (JAR)"]

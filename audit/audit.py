@@ -78,10 +78,9 @@ def build_parser() -> argparse.ArgumentParser:
     zap_sub = zap.add_subparsers(dest="zap_action", metavar="{start,export}")
     zap_sub.add_parser("start", help="start the local ZAP daemon in safe/passive mode")
     zap_export = zap_sub.add_parser("export", help="export passive alerts to JSON")
-    zap_export.add_argument("--out", help="output directory (default: work/zap)")
+    zap_export.add_argument("--out", help="output directory (default: auto-attributed <workdir>/dynamic/zap)")
     zap_export.add_argument("--apk",
-                            help="attribute alerts to this APK's work directory "
-                                 "(default: the global work/zap directory)")
+                            help="attribute alerts to this APK's work directory")
     st = add("start", "start a local service (same as '<service> start')")
     st.add_argument("service", choices=["mobsf", "zap"],
                     help="service to start: mobsf or zap")
@@ -138,18 +137,35 @@ def targets(args) -> list[Path]:
 
 
 def zap_export_target(args) -> Path:
-    """Where `zap export` writes.
+    """Determine destination directory for ZAP export.
 
-    With --apk the alerts are attributed to that application's work
-    directory so `report` can merge them; otherwise they land in the shared
-    work/zap directory, which no report reads.
+    An explicit --out overrides all other options. If --apk is given,
+    alerts are attributed to that application's work directory.
+    Otherwise, auto-attributes if exactly one application work directory
+    contains a dynamic/ subdirectory. If ambiguous or none exist, exits
+    with an error listing candidates.
     """
     if getattr(args, "out", None):
         return Path(args.out)
     apk = getattr(args, "apk", None)
     if apk:
         return C.workdir_for(Path(apk)) / "dynamic" / "zap"
-    return C.work_dir() / "zap"
+
+    work_dir = C.work_dir()
+    candidates = []
+    if work_dir.is_dir():
+        for p in sorted(work_dir.iterdir()):
+            if p.is_dir() and (p / "dynamic").is_dir():
+                candidates.append(p)
+
+    if len(candidates) == 1:
+        C.info(f"auto-attributing ZAP alerts to {candidates[0].name}")
+        return candidates[0] / "dynamic" / "zap"
+    elif len(candidates) > 1:
+        names = ", ".join(c.name for c in candidates)
+        C.die(f"cannot auto-attribute ZAP export: multiple targets with dynamic runs found ({names}); specify --apk <path> or --out <dir>")
+    else:
+        C.die("cannot auto-attribute ZAP export: no target with a dynamic run found; specify --apk <path> or --out <dir>")
 
 
 def main(argv=None) -> int:
