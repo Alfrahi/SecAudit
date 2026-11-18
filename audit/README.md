@@ -967,10 +967,12 @@ Analyst volume and rule distribution summaries can be run across scanned targets
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (356 tests, ~0.8s, no device/network)
+.venv/bin/python -m pytest -q                # fast suite (419 passed, 3 skipped, ~2.2s, no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .
+.venv/bin/coverage run -m pytest -q && .venv/bin/coverage report  # suite coverage measurement (~75% statement coverage across audit/)
+./scripts/check_rule_corpus.py              # verify detection rule positive/negative test corpus
 ```
 
 The suite is `unittest.TestCase` (pytest collects it unchanged), touches no

@@ -246,13 +246,14 @@ def _parse(report: Path, apk: Path) -> list[dict]:
     return findings
 
 
-def run(apks: list[Path]) -> int:
+def run(apks: list[Path], cfg: C.Config | dict | None = None) -> int:
     if not apks:
         C.warn("no APKs for SCA")
         return 1
+    c = C.as_config(cfg)
     rc = 0
     for apk in apks:
-        base = C.workdir_for(apk)
+        base = C.workdir_for(apk, cfg=c)
         base.mkdir(parents=True, exist_ok=True)
         report = _run_dc([apk], base / "dc-apk", apk.stem)
         n_deps = _count_deps(report)
@@ -279,7 +280,7 @@ def run(apks: list[Path]) -> int:
 
         dependencies = collect_dependencies(jars, report)
 
-        osv_cfg = (C.CONFIG.get("sca") or {}).get("osv") or {}
+        osv_cfg = (c.get("sca") or {}).get("osv") or {}
         osv_enabled = bool(osv_cfg.get("enabled", False))
         if osv_enabled:
             try:

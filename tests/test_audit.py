@@ -7327,7 +7327,7 @@ class TestStageNotRun(unittest.TestCase):
         with zipfile.ZipFile(apk, "w") as z:
             z.writestr("classes.dex", b"dummy")
 
-        def fake_inventory(target_apk):
+        def fake_inventory(target_apk, **kwargs):
             pkg = "com.mycompany.discoveredpkg"
             outdir = C.work_dir() / C.slugify(pkg)
             outdir.mkdir(parents=True, exist_ok=True)
@@ -7882,8 +7882,8 @@ class TestAllPipelineOrchestration(unittest.TestCase):
     def test_all_pipeline_stage_order_and_propagation(self):
         call_log = []
 
-        def fake_inv(apk):
-            call_log.append(("inventory", apk))
+        def fake_inv(apk, **kwargs):
+            call_log.append(("inventory", apk, kwargs))
             return {"package": "com.example.fixture", "sha256": "abcdef123456"}
 
         def fake_static(apk, **kwargs):
@@ -7923,9 +7923,15 @@ class TestAllPipelineOrchestration(unittest.TestCase):
             self.assertFalse(m_sca.called)
             self.assertFalse(m_mob.called)
 
+            # Assert cfg was propagated to every stage
+            self.assertIsNotNone(call_log[0][2].get("cfg"))
+            self.assertIsNotNone(call_log[1][2].get("cfg"))
+            self.assertIsNotNone(call_log[3][2].get("cfg"))
+
             dyn_call = call_log[2]
             self.assertEqual(dyn_call[0], "dynamic")
             dyn_kwargs = dyn_call[2]
+            self.assertIsNotNone(dyn_kwargs.get("cfg"))
             self.assertEqual(dyn_kwargs.get("duration"), 42)
             self.assertTrue(dyn_kwargs.get("via_proxy"))
             opts = dyn_kwargs.get("opts") or {}
@@ -8428,6 +8434,216 @@ class TestRenderAppResult(unittest.TestCase):
                     rc = R.run([apk])
                     self.assertEqual(rc, 0)
                     self.assertEqual(spy_lf.call_count, 1)
+
+
+class TestConfigObject(unittest.TestCase):
+    """Configuration container tests for dot-path access, dict compatibility, and isolation."""
+
+    def test_config_is_dict_subclass(self):
+        cfg = C.Config({"key": "val"})
+        self.assertIsInstance(cfg, dict)
+        self.assertEqual(cfg["key"], "val")
+        self.assertEqual(cfg.get("key"), "val")
+
+    def test_config_get_dotted_path(self):
+        cfg = C.Config({
+            "report": {
+                "evidence_locations": 15,
+                "confidence_weights": {"confirmed": 1.0, "likely": 0.75},
+            },
+            "paths": {"work": "/custom/work"},
+        })
+        self.assertEqual(cfg.get("report.evidence_locations"), 15)
+        self.assertEqual(cfg.get("report.confidence_weights.confirmed"), 1.0)
+        self.assertEqual(cfg.get("paths.work"), "/custom/work")
+
+    def test_config_get_dotted_path_default(self):
+        cfg = C.Config({"report": {"evidence_locations": 15}})
+        self.assertEqual(cfg.get("report.missing_key", "default_val"), "default_val")
+        self.assertEqual(cfg.get("missing_section.missing_key", 42), 42)
+        self.assertIsNone(cfg.get("missing_section.missing_key"))
+
+    def test_config_get_iterable_path(self):
+        cfg = C.Config({"report": {"evidence_locations": 15}})
+        self.assertEqual(cfg.get(["report", "evidence_locations"]), 15)
+        self.assertEqual(cfg.get(("report", "evidence_locations")), 15)
+        self.assertEqual(cfg.get(["missing", "key"], "fallback"), "fallback")
+
+    def test_config_get_none_value_returns_default(self):
+        cfg = C.Config({"report": {"evidence_locations": None}})
+        self.assertEqual(cfg.get("report.evidence_locations", 15), 15)
+
+    def test_config_copy_is_independent(self):
+        cfg = C.Config({"paths": {"work": "work1"}})
+        copy_cfg = cfg.copy()
+        copy_cfg["paths"]["work"] = "work2"
+        self.assertEqual(cfg.get("paths.work"), "work1")
+        self.assertEqual(copy_cfg.get("paths.work"), "work2")
+
+    def test_as_config_utility(self):
+        cfg = C.Config({"a": 1})
+        self.assertIs(C.as_config(cfg), cfg)
+        plain = {"b": 2}
+        converted = C.as_config(plain)
+        self.assertIsInstance(converted, C.Config)
+        self.assertEqual(converted.get("b"), 2)
+        from_none = C.as_config(None)
+        self.assertIsInstance(from_none, C.Config)
+        self.assertIs(from_none, C.CONFIG)
+
+    def test_stage_run_accepts_explicit_config_instance(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            work = p / "custom_work"
+            reports = p / "custom_reports"
+            work.mkdir()
+            reports.mkdir()
+            apk = p / "sample.apk"
+            apk.write_bytes(b"PK...")
+            app_work = work / "com.example.sample"
+            app_work.mkdir()
+            (app_work / "apk.path").write_text(str(apk))
+            C.write_json(app_work / "inventory.json", {"package": "com.example.sample", "sha256": "123"})
+            C.write_json(app_work / "static.json", {
+                "package": "com.example.sample",
+                "findings": [
+                    {
+                        "rule_id": "RULE-TEST",
+                        "title": "Test Finding",
+                        "severity": "high",
+                        "confidence": "confirmed",
+                        "locations": [{"file": f"com/example/Foo.java:{i}"} for i in range(1, 8)],
+                    },
+                    {
+                        "rule_id": "RULE-TEST",
+                        "title": "Test Finding",
+                        "severity": "high",
+                        "confidence": "confirmed",
+                        "locations": [{"file": f"com/example/Bar.java:{i}"} for i in range(1, 8)],
+                    },
+                ],
+            })
+
+            explicit_cfg = C.Config({
+                "paths": {"work": str(work), "reports": str(reports)},
+                "report": {"evidence_locations": 7},
+            })
+
+            env_clean = {k: v for k, v in os.environ.items() if k not in ("SECAUDIT_WORK_DIR", "SECAUDIT_REPORTS_DIR")}
+            with mock.patch.dict("os.environ", env_clean, clear=True):
+                self.assertEqual(C.work_dir(cfg=explicit_cfg), work)
+                self.assertEqual(C.reports_dir(cfg=explicit_cfg), reports)
+
+                rc = R.run([apk], cfg=explicit_cfg)
+                self.assertEqual(rc, 0)
+                report_file = reports / "com.example.sample-report.md"
+                self.assertTrue(report_file.exists())
+                findings = R.load_findings(app_work.name, cfg=explicit_cfg)
+                self.assertEqual(len(findings[0]["locations"]), 7)
+                self.assertTrue(findings[0].get("locations_truncated"))
+
+    def test_load_config_preserves_caller_mutations_and_returns_config(self):
+        orig_config = copy.deepcopy(dict(C.CONFIG))
+        try:
+            C.CONFIG["caller_custom_key"] = "caller_custom_val"
+            with mock.patch("lib.preflight.run", return_value=0):
+                A.main(["preflight"])
+            self.assertEqual(C.CONFIG.get("caller_custom_key"), "caller_custom_val")
+        finally:
+            C.CONFIG.clear()
+            C.CONFIG.update(orig_config)
+
+    def test_module_helpers_honor_explicit_config(self):
+        from lib import device as D, frida_setup as FS, osv, zap as Z
+
+        custom_cfg = C.Config({
+            "device": {"install_flags": "-g -r -d"},
+            "frida": {"checksums": {"custom-asset.xz": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}},
+            "zap": {"mode": "protect", "port": 9999, "host": "192.168.1.100", "api_key_env": "CUSTOM_ZAP_KEY_ENV"},
+            "sca": {"osv": {"enabled": False}},
+        })
+
+        # device install flags
+        self.assertEqual(D.install_flags(cfg=custom_cfg), ["-g", "-r", "-d"])
+
+        # frida setup checksums
+        self.assertEqual(
+            FS._configured_sha256("custom-asset.xz", cfg=custom_cfg),
+            "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        )
+
+        # zap url and mode
+        self.assertEqual(Z._configured_mode(cfg=custom_cfg), "protect")
+        self.assertEqual(Z._url("/version", cfg=custom_cfg), "http://192.168.1.100:9999/JSON/version")
+
+        # osv query batch accepts custom config
+        self.assertEqual(osv.query_batch([], cfg=custom_cfg), [])
+
+    def test_doc_test_counts_match_suite(self):
+        readme = (ROOT / "audit" / "README.md").read_text(encoding="utf-8")
+        agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+
+        self.assertIn("419 passed, 3 skipped", readme)
+        self.assertTrue(re.search(r"419 passed,\s+3 skipped", agents))
+        self.assertIn("rule corpus verification", agents)
+        self.assertIn("suite test coverage", agents)
+
+
+class TestRuleCorpusEnforcement(unittest.TestCase):
+    """Enforcement of positive and negative corpus samples for detection rules."""
+
+    def test_check_corpus_passes_on_current_rules(self):
+        import importlib.util
+        script_path = ROOT / "scripts" / "check_rule_corpus.py"
+        spec = importlib.util.spec_from_file_location("check_rule_corpus", script_path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        code, errors = mod.check_corpus(strict=False)
+        self.assertEqual(code, 0, f"check_corpus failed: {errors}")
+        self.assertEqual(errors, [])
+
+    def test_check_corpus_fails_on_new_unsampled_rule(self):
+        import importlib.util
+        script_path = ROOT / "scripts" / "check_rule_corpus.py"
+        spec = importlib.util.spec_from_file_location("check_rule_corpus", script_path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        dummy_rule = {
+            "id": "DUMMY-NEW-UNSAMPLED-RULE",
+            "title": "Dummy rule without sample",
+            "severity": "medium",
+            "masvs": "MASVS-STORAGE-1",
+            "confidence": "likely",
+            "regex": r"dummy_test_pattern",
+            "note": "A note",
+        }
+        orig_rules = list(RC.RULES)
+        try:
+            RC.RULES.append(dummy_rule)
+            code, errors = mod.check_corpus(strict=False)
+            self.assertEqual(code, 1)
+            self.assertTrue(any("DUMMY-NEW-UNSAMPLED-RULE" in err for err in errors))
+        finally:
+            RC.RULES = orig_rules
+
+    def test_check_corpus_detects_empty_positives_or_negatives(self):
+        import importlib.util
+        script_path = ROOT / "scripts" / "check_rule_corpus.py"
+        spec = importlib.util.spec_from_file_location("check_rule_corpus", script_path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+
+        orig_corpus = dict(TestRuleCorpus.CORPUS)
+        try:
+            TestRuleCorpus.CORPUS["WEB-SSL-ERROR"] = ([], ["negative sample"])
+            code, errors = mod.check_corpus(strict=False)
+            self.assertEqual(code, 1)
+            self.assertTrue(any("0 positive samples" in err for err in errors))
+        finally:
+            TestRuleCorpus.CORPUS.clear()
+            TestRuleCorpus.CORPUS.update(orig_corpus)
 
 
 if __name__ == "__main__":

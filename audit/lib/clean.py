@@ -77,20 +77,22 @@ def size_of(workdir: Path) -> int:
                   if (workdir / "dynamic" / name).is_file()))
 
 
-def targets(apks: list[Path]) -> list[Path]:
+def targets(apks: list[Path], cfg: C.Config | dict | None = None) -> list[Path]:
     """Package directories to clean: given APKs, else everything under work/."""
-    wd = C.work_dir()
+    c = C.as_config(cfg)
+    wd = C.work_dir(cfg=c)
     if apks:
-        return [d for d in (C.workdir_for(apk) for apk in apks) if d.is_dir()]
+        return [d for d in (C.workdir_for(apk, cfg=c) for apk in apks) if d.is_dir()]
     if not wd.exists():
         return []
     return [d for d in sorted(wd.iterdir()) if d.is_dir()]
 
 
-def run(apks: list[Path], yes: bool = False) -> int:
-    dirs = targets(apks)
+def run(apks: list[Path], yes: bool = False, cfg: C.Config | dict | None = None) -> int:
+    c = C.as_config(cfg)
+    dirs = targets(apks, cfg=c)
     if not dirs:
-        C.info(f"nothing to clean under {C.work_dir()}")
+        C.info(f"nothing to clean under {C.work_dir(cfg=c)}")
         return 0
     reclaimable = [d for d in dirs if size_of(d)]
     if not reclaimable:
@@ -106,5 +108,5 @@ def run(apks: list[Path], yes: bool = False) -> int:
     freed = 0
     for d in reclaimable:
         freed += clean_dir(d)
-    C.ok(f"reclaimed {freed / 1e6:.1f} MB under {C.work_dir()}")
+    C.ok(f"reclaimed {freed / 1e6:.1f} MB under {C.work_dir(cfg=c)}")
     return 0

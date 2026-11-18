@@ -160,14 +160,14 @@ def _engine_sources(finding: dict) -> set[str]:
     return {"dynamic"} if dynamic else {"static"}
 
 
-def _engagement_block() -> str:
+def _engagement_block(cfg: C.Config | dict | None = None) -> str:
     """Engagement metadata for the report header.
 
     `project.*` in config.json is tracked configuration (names only, never
     credentials), so an empty engagement simply omits the line instead of
     inventing an authorization reference.
     """
-    proj = C.CONFIG.get("project", {}) or {}
+    proj = C.as_config(cfg).get("project", {}) or {}
     rows = [("Engagement", proj.get("name")),
             ("Reference", proj.get("engagement")),
             ("Authorization", proj.get("authorization_ref"))]
@@ -181,11 +181,11 @@ def _active(findings: list[dict]) -> list[dict]:
     return [f for f in findings if not f.get("suppressed")]
 
 
-def _stale_after_days() -> int:
+def _stale_after_days(cfg: C.Config | dict | None = None) -> int:
     """Result age after which a stage is reported as stale (config: report)."""
-    cfg = C.CONFIG.get("report") or {}
+    cfg_report = C.as_config(cfg).get("report") or {}
     try:
-        days = int(cfg.get("stale_after_days", 30))
+        days = int(cfg_report.get("stale_after_days", 30))
     except (TypeError, ValueError):
         return 30
     return days if days > 0 else 30
@@ -321,15 +321,15 @@ def _worst_severity(findings: list[dict]) -> str:
                key=lambda s: C.SEV_ORDER.get(s, 0), default="info")
 
 
-def _evidence_locations_cap() -> int:
+def _evidence_locations_cap(cfg: C.Config | dict | None = None) -> int:
     try:
-        val = int((C.CONFIG.get("report") or {}).get("evidence_locations", 15))
+        val = int(C.as_config(cfg).get("report.evidence_locations", 15))
         return val if val > 0 else 15
     except (ValueError, TypeError):
         return 15
 
 
-def _merge_into(dst: dict, src: dict) -> None:
+def _merge_into(dst: dict, src: dict, cfg: C.Config | dict | None = None) -> None:
     """Merge a duplicate finding into dst, keeping the strongest attributes."""
     if C.SEV_ORDER.get(src.get("severity", "info"), 0) > C.SEV_ORDER.get(dst.get("severity", "info"), 0):
         dst["severity"] = src["severity"]
@@ -382,7 +382,7 @@ def _merge_into(dst: dict, src: dict) -> None:
                 for known_file in known)
             if not covered:
                 locs.append({"file": primary})
-    cap = _evidence_locations_cap()
+    cap = _evidence_locations_cap(cfg=cfg)
     if len(locs) > cap:
         dst["locations"] = locs[:cap]
         dst["locations_truncated"] = True
@@ -437,7 +437,7 @@ def _cve_aliases(f: dict) -> set[str]:
     return aliases
 
 
-def _merge_duplicates(findings: list[dict]) -> list[dict]:
+def _merge_duplicates(findings: list[dict], cfg: C.Config | dict | None = None) -> list[dict]:
     """Canonicalise rule IDs and merge cross-engine duplicates.
 
     Findings from the same engine with different evidence are preserved (for
@@ -460,7 +460,7 @@ def _merge_duplicates(findings: list[dict]) -> list[dict]:
             f["source"] = next(iter(_engine_sources(original)))
         key = (canonical, _norm(f.get("evidence", ""))[:120], _norm(f.get("location", "")))
         if key in exact:
-            _merge_into(exact[key], f)
+            _merge_into(exact[key], f, cfg=cfg)
             continue
         rule_hits = by_rule.setdefault(canonical, [])
         if canonical == "SCA-CVE":
@@ -482,7 +482,7 @@ def _merge_duplicates(findings: list[dict]) -> list[dict]:
                             match = candidate
                             break
             if match is not None:
-                _merge_into(match, f)
+                _merge_into(match, f, cfg=cfg)
                 exact[key] = match
                 continue
         elif "mobsf" in _sources(f):
@@ -490,7 +490,7 @@ def _merge_duplicates(findings: list[dict]) -> list[dict]:
             # finding rather than creating a second entry.
             match = next((m for m in rule_hits if "mobsf" not in _sources(m)), None)
             if match is not None:
-                _merge_into(match, f)
+                _merge_into(match, f, cfg=cfg)
                 exact[key] = match
                 continue
         else:
@@ -507,7 +507,7 @@ def _merge_duplicates(findings: list[dict]) -> list[dict]:
                         match = candidate
                         break
             if match is not None:
-                _merge_into(match, f)
+                _merge_into(match, f, cfg=cfg)
                 exact[key] = match
                 continue
         merged.append(f)
@@ -516,7 +516,7 @@ def _merge_duplicates(findings: list[dict]) -> list[dict]:
     return merged
 
 
-def _active_weights(include_potential: bool = False) -> dict[str, float]:
+def _active_weights(include_potential: bool = False, cfg: C.Config | dict | None = None) -> dict[str, float]:
     """Active evidence weighting per confidence band.
 
     When include_potential is True, all bands are weighted at 1.0 (unweighted).
@@ -526,7 +526,7 @@ def _active_weights(include_potential: bool = False) -> dict[str, float]:
     if include_potential:
         return {"confirmed": 1.0, "likely": 1.0, "potential": 1.0}
     weights = dict(CONF_WEIGHT)
-    cfg_weights = (C.CONFIG.get("report") or {}).get("confidence_weights")
+    cfg_weights = (C.as_config(cfg).get("report") or {}).get("confidence_weights")
     if isinstance(cfg_weights, dict):
         for k in ("confirmed", "likely", "potential"):
             if k in cfg_weights:
@@ -586,8 +586,8 @@ def partition_app_findings(
     return primary, leads, refuted
 
 
-def _thirdparty_weight() -> float:
-    val = C.CONFIG.get("scan", {}).get("thirdparty_weight", 0.5)
+def _thirdparty_weight(cfg: C.Config | dict | None = None) -> float:
+    val = C.as_config(cfg).get("scan.thirdparty_weight", 0.5)
     try:
         num = float(val)
         return min(1.0, max(0.0, num))
@@ -595,8 +595,8 @@ def _thirdparty_weight() -> float:
         return 0.5
 
 
-def _sdk_findings_cap() -> int:
-    val = C.CONFIG.get("scan", {}).get("sdk_findings_cap", 20)
+def _sdk_findings_cap(cfg: C.Config | dict | None = None) -> int:
+    val = C.as_config(cfg).get("scan.sdk_findings_cap", 20)
     try:
         num = int(val)
         return max(1, num)
@@ -605,16 +605,17 @@ def _sdk_findings_cap() -> int:
 
 
 def _score(findings: list[dict], min_confidence: str = "potential",
-           include_potential: bool = False) -> tuple[int, str]:
+           include_potential: bool = False,
+           cfg: C.Config | dict | None = None) -> tuple[int, str]:
     counts: dict[str, int] = {}
     weighted: dict[str, float] = {}
     confident: dict[str, int] = {}
 
-    weights = _active_weights(include_potential=include_potential)
+    weights = _active_weights(include_potential=include_potential, cfg=cfg)
     min_rank = CONF_RANK.get(str(min_confidence).lower(), 1)
-    tp_weight = _thirdparty_weight()
+    tp_weight = _thirdparty_weight(cfg=cfg)
 
-    for f in _merge_duplicates(findings):
+    for f in _merge_duplicates(findings, cfg=cfg):
         if f.get("positive") or f.get("suppressed"):
             # Suppressed findings are accepted risks recorded in
             # audit/baseline.json; they must not move the risk score.
@@ -775,7 +776,8 @@ NO_CONFIRM_ON_INFO_RULES: set[str] = {
 }
 
 
-def apply_arbitration(findings: list[dict], observations: list[dict] | None = None) -> list[dict]:
+def apply_arbitration(findings: list[dict], observations: list[dict] | None = None,
+                      cfg: C.Config | dict | None = None) -> list[dict]:
     """Merge dynamic control observations onto findings by canonical rule ID.
 
     Three-state evidence arbitration:
@@ -785,8 +787,8 @@ def apply_arbitration(findings: list[dict], observations: list[dict] | None = No
 
     Never removes findings; respects report.dynamic_arbitration config flag.
     """
-    cfg = C.CONFIG.get("report") or {}
-    if not cfg.get("dynamic_arbitration", True):
+    cfg_report = C.as_config(cfg).get("report") or {}
+    if not cfg_report.get("dynamic_arbitration", True):
         return findings
 
     if observations is None:
@@ -1039,8 +1041,9 @@ def _backfill_metadata(f: dict) -> dict:
     return f
 
 
-def load_findings(slug: str) -> list[dict]:
-    base = C.work_dir() / slug
+def load_findings(slug: str, cfg: C.Config | dict | None = None) -> list[dict]:
+    c = C.as_config(cfg)
+    base = C.work_dir(cfg=c) / slug
     out: list[dict] = []
     for name in ("static.json", "sca.json", "mobsf.json"):
         d = C.read_json(base / name)
@@ -1072,14 +1075,14 @@ def load_findings(slug: str) -> list[dict]:
                         if isinstance(a.get("cweid"), list) else [],
             })
     out = [_backfill_metadata(f) for f in out]
-    uniq = _merge_duplicates(out)
+    uniq = _merge_duplicates(out, cfg=c)
     obs_file = base / "dynamic" / "observations.json"
     observations = C.read_json(obs_file) if obs_file.exists() else None
     if isinstance(observations, dict):
         observations = observations.get("observations", [])
     if isinstance(observations, list):
-        apply_arbitration(uniq, observations)
-    pkg = str((C.read_json(C.work_dir() / slug / "inventory.json") or {}).get("package") or "")
+        apply_arbitration(uniq, observations, cfg=c)
+    pkg = str((C.read_json(C.work_dir(cfg=c) / slug / "inventory.json") or {}).get("package") or "")
     apply_baseline(uniq, package=pkg or None)
     return sorted(uniq, key=lambda f: -C.SEV_ORDER.get(f.get("severity", "info"), 0))
 
@@ -1090,17 +1093,19 @@ class RenderResult(NamedTuple):
     findings: list[dict]
 
 
-def render_app(apk: Path, include_potential: bool = False) -> RenderResult:
-    slug = C.workdir_for(apk).name
-    findings = load_findings(slug)
+def render_app(apk: Path, include_potential: bool = False,
+               cfg: C.Config | dict | None = None) -> RenderResult:
+    c = C.as_config(cfg)
+    slug = C.workdir_for(apk, cfg=c).name
+    findings = load_findings(slug, cfg=c)
     active = _active(findings)
     suppressed = [f for f in findings if f.get("suppressed")]
-    inv = C.read_json(C.work_dir() / slug / "inventory.json") or {}
-    score, rating = _score(findings, include_potential=include_potential)
+    inv = C.read_json(C.work_dir(cfg=c) / slug / "inventory.json") or {}
+    score, rating = _score(findings, include_potential=include_potential, cfg=c)
     pos = [f for f in active if _is_positive(f)]
     pos_block = "\n".join(f"- {f['title']} — {C.redact(str(f.get('evidence') or ''))}"
                           for f in pos[:10]) or "- none detected"
-    weights = _active_weights(include_potential=include_potential)
+    weights = _active_weights(include_potential=include_potential, cfg=c)
     sdk_findings = [f for f in active if f.get("origin") == "sdk"]
     app_findings = [f for f in active if f.get("origin") != "sdk"]
     primary, potential_leads, refuted = partition_app_findings(app_findings, include_potential=include_potential)
@@ -1177,7 +1182,7 @@ def render_app(apk: Path, include_potential: bool = False) -> RenderResult:
     text = TEMPLATE.format(
         pkg=inv.get("package") or slug, version=ver, apk=str(apk),
         sha=inv.get("sha256", "n/a"), ts=C.now_iso(), sev_table=sev_table,
-        engagement=_engagement_block(), masvs_table=_masvs_table(app_findings),
+        engagement=_engagement_block(cfg=c), masvs_table=_masvs_table(app_findings),
         score=score, rating=rating, positives=pos_block,
         coverage=COV.coverage_table(status),
         coverage_notes=coverage_notes,
@@ -1192,10 +1197,10 @@ def render_app(apk: Path, include_potential: bool = False) -> RenderResult:
         honesty_note=honesty_note,
         appendix_b=appendix_b,
     )
-    out = C.reports_dir() / f"{slug}-report.md"
+    out = C.reports_dir(cfg=c) / f"{slug}-report.md"
     out.write_text(text, encoding="utf-8")
-    C.write_json(C.reports_dir() / f"{slug}-findings.json", findings)
-    C.write_json(C.work_dir() / slug / "findings.all.json", findings)
+    C.write_json(C.reports_dir(cfg=c) / f"{slug}-findings.json", findings)
+    C.write_json(C.work_dir(cfg=c) / slug / "findings.all.json", findings)
     return RenderResult(out, findings)
 
 
@@ -1235,16 +1240,18 @@ def _parse_existing_summary(text: str) -> tuple[dict[str, str], dict[str, str]]:
 
 def run(apks: list[Path], fail_on: str | None = None,
         fail_on_confidence: str | None = None,
-        include_potential: bool = False) -> int:
+        include_potential: bool = False,
+        cfg: C.Config | dict | None = None) -> int:
     if not apks:
         C.warn("no APKs to report on")
         return 1
+    c = C.as_config(cfg)
     rendered: list[tuple[Path, Path, list[dict]]] = []
     for apk in apks:
-        res = render_app(apk, include_potential=include_potential)
+        res = render_app(apk, include_potential=include_potential, cfg=c)
         rendered.append((apk, res.path, res.findings))
         C.ok(f"report -> {res.path}")
-    summary = C.reports_dir() / "SUMMARY.md"
+    summary = C.reports_dir(cfg=c) / "SUMMARY.md"
     existing_rows: dict[str, str] = {}
     existing_notes: dict[str, str] = {}
     if summary.exists():
@@ -1257,7 +1264,7 @@ def run(apks: list[Path], fail_on: str | None = None,
     worst_eligible = "info"
     coverage_status: dict[str, dict] = {}
     app_bases: dict[str, Path] = {}
-    stale_days = _stale_after_days()
+    stale_days = _stale_after_days(cfg=c)
     if fail_on_confidence is not None:
         effective_conf = str(fail_on_confidence).lower()
     elif include_potential:
@@ -1266,11 +1273,11 @@ def run(apks: list[Path], fail_on: str | None = None,
         effective_conf = "likely"
     min_conf_rank = CONF_RANK.get(effective_conf, 2)
     for apk, _, findings in rendered:
-        slug = C.workdir_for(apk).name
-        base = C.work_dir() / slug
+        slug = C.workdir_for(apk, cfg=c).name
+        base = C.work_dir(cfg=c) / slug
         # A proxy session that was never attributed to an app produces alerts
         # no report will read; say so instead of silently dropping them.
-        orphan = C.work_dir() / "zap" / "zap_passive.json"
+        orphan = C.work_dir(cfg=c) / "zap" / "zap_passive.json"
         if orphan.exists() and not (base / "dynamic" / "zap" / "zap_passive.json").exists():
             C.warn(f"passive ZAP alerts in {orphan} are not attributed to any app; "
                    f"re-run `zap export --apk <apk>` to include them in reports")

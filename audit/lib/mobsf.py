@@ -25,8 +25,8 @@ DEFAULT_IMAGE = "opensecurity/mobile-security-framework-mobsf:latest"
 DEFAULT_API_URL = "http://127.0.0.1:8000"
 
 
-def _cfg() -> dict:
-    return C.CONFIG.get("mobsf", {}) or {}
+def _cfg(cfg: C.Config | dict | None = None) -> dict:
+    return C.as_config(cfg).get("mobsf", {}) or {}
 
 
 def key_file() -> Path:
@@ -164,15 +164,15 @@ def _report(hash_: str, url: str, headers: dict) -> dict | None:
     return r.json()
 
 
-def _evidence_locations_cap() -> int:
+def _evidence_locations_cap(cfg: C.Config | dict | None = None) -> int:
     try:
-        val = int((C.CONFIG.get("report") or {}).get("evidence_locations", 15))
+        val = int(C.as_config(cfg).get("report.evidence_locations", 15))
         return val if val > 0 else 15
     except (ValueError, TypeError):
         return 15
 
 
-def _normalise(rep: dict) -> list[dict]:
+def _normalise(rep: dict, cfg: C.Config | dict | None = None) -> list[dict]:
     """Flatten MobSF's report into finding dicts.
 
     MobSF emits code_analysis as {rule_key: {files: {path: lines},
@@ -213,7 +213,7 @@ def _normalise(rep: dict) -> list[dict]:
                         for p, lines in sorted(files.items())]
             else:
                 locs = [{"file": str(f), "line": 0, "snippet": ""} for f in files]
-            cap = _evidence_locations_cap()
+            cap = _evidence_locations_cap(cfg=cfg)
             f_dict = {
                 "rule_id": f"MOBSF-{rule_key}",
                 "title": rule_key.replace("_", " ").strip().capitalize(),
@@ -415,14 +415,15 @@ def status() -> int:
     return 1
 
 
-def run(apks: list[Path]) -> int:
-    cfg = _cfg()
-    if not cfg.get("enabled"):
+def run(apks: list[Path], cfg: C.Config | dict | None = None) -> int:
+    c = C.as_config(cfg)
+    cfg_dict = _cfg(c)
+    if not cfg_dict.get("enabled"):
         C.info("MobSF disabled in config")
         return 0
     url, headers = _api()
     if not headers.get("Authorization"):
-        env_name = cfg.get("api_key_env", "MOBSF_API_KEY")
+        env_name = cfg_dict.get("api_key_env", "MOBSF_API_KEY")
         C.warn(f"MobSF is enabled but no API key is configured; set "
                f"{env_name} in .env or run ./sec-audit mobsf start")
         return 1
@@ -444,11 +445,11 @@ def run(apks: list[Path]) -> int:
         if not _scan(h, url, headers):
             continue
         rep = _report(h, url, headers)
-        base = C.workdir_for(apk)
+        base = C.workdir_for(apk, cfg=c)
         base.mkdir(parents=True, exist_ok=True)
         if rep:
             C.write_json(base / "mobsf_raw.json", rep)
-            findings = _normalise(rep)
+            findings = _normalise(rep, cfg=c)
             C.write_json(base / "mobsf.json",
                          {"hash": h, "findings": findings, "generated_at": C.now_iso()})
             C.ok(f"{apk.name}: {len(findings)} MobSF finding(s)")

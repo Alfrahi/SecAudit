@@ -124,9 +124,9 @@ def _verify_sha256(path: Path, expected: str | None) -> bool:
     return bool(expected) and C.sha256_file(path).lower() == expected
 
 
-def _configured_sha256(asset: str) -> str | None:
-    cfg = C.CONFIG.get("frida", {})
-    checksums = cfg.get("checksums") or {}
+def _configured_sha256(asset: str, cfg: C.Config | dict | None = None) -> str | None:
+    frida_cfg = C.as_config(cfg).get("frida", {})
+    checksums = frida_cfg.get("checksums") or {}
     raw = checksums.get(asset) if isinstance(checksums, dict) else None
     return _normalise_sha(raw or os.environ.get("SECAUDIT_FRIDA_SHA256"))
 
@@ -156,8 +156,8 @@ def _published_sha256(asset: str, version: str) -> str | None:
     return None
 
 
-def _expected_sha256(asset: str, version: str) -> str | None:
-    configured = _configured_sha256(asset)
+def _expected_sha256(asset: str, version: str, cfg: C.Config | dict | None = None) -> str | None:
+    configured = _configured_sha256(asset, cfg=cfg)
     if configured:
         return configured
     published = _published_sha256(asset, version)
@@ -168,7 +168,7 @@ def _expected_sha256(asset: str, version: str) -> str | None:
     return None
 
 
-def server_path(serial: str, version: str | None = None) -> Path | None:
+def server_path(serial: str, version: str | None = None, cfg: C.Config | dict | None = None) -> Path | None:
     abi = _normalise_abi(C.run(
         ["adb", "-s", serial, "shell", "getprop", "ro.product.cpu.abi"],
         timeout=60).stdout.strip() or "x86_64")
@@ -188,7 +188,7 @@ def server_path(serial: str, version: str | None = None) -> Path | None:
                 pass
 
     CACHE.mkdir(parents=True, exist_ok=True)
-    expected = _expected_sha256(asset, ver)
+    expected = _expected_sha256(asset, ver, cfg=cfg)
     if not expected:
         C.warn(f"no SHA-256 digest available for {asset}; refusing to download "
                "an unverified frida-server. Configure frida.checksums in "
@@ -237,8 +237,8 @@ def _installed_version() -> str:
         return "17.26.2"
 
 
-def ensure_running(serial: str, version: str | None = None) -> bool:
-    bin_ = server_path(serial, version)
+def ensure_running(serial: str, version: str | None = None, cfg: C.Config | dict | None = None) -> bool:
+    bin_ = server_path(serial, version, cfg=cfg)
     if not bin_:
         return False
     # already running?

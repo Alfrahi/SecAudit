@@ -101,8 +101,9 @@ def _cert_info(apk: Path) -> dict:
     return {"error": "neither apksigner nor keytool found"}
 
 
-def inventory(apk: Path) -> dict:
+def inventory(apk: Path, cfg: C.Config | dict | None = None) -> dict:
     apk = Path(apk)
+    c = C.as_config(cfg)
     data = {
         "file": str(apk),
         "name": apk.name,
@@ -119,9 +120,10 @@ def inventory(apk: Path) -> dict:
             data["badging_error"] = (p.stderr or p.stdout or "")[-300:]
     if not data.get("badging"):
         stem_slug = C.slugify(apk.stem)
+        wd = C.work_dir(cfg=c)
         for cand in (
-            C.work_dir() / stem_slug / "apktool" / "AndroidManifest.xml",
-            *C.work_dir().glob("*/apktool/AndroidManifest.xml"),
+            wd / stem_slug / "apktool" / "AndroidManifest.xml",
+            *wd.glob("*/apktool/AndroidManifest.xml"),
         ):
             if cand.exists():
                 try:
@@ -144,7 +146,7 @@ def inventory(apk: Path) -> dict:
     pkg = _package_of(data)
     data["package"] = pkg
     slug = C.slugify(pkg or apk.stem)
-    outdir = C.work_dir() / slug
+    outdir = C.work_dir(cfg=c) / slug
     outdir.mkdir(parents=True, exist_ok=True)
     C.write_json(outdir / "inventory.json", data)
     (outdir / "apk.path").write_text(str(Path(apk).resolve()), encoding="utf-8")

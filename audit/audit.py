@@ -136,7 +136,7 @@ def targets(args) -> list[Path]:
     return sorted(p for p in apks_dir.glob("*.apk") if p.is_file())
 
 
-def zap_export_target(args) -> Path:
+def zap_export_target(args, cfg: C.Config | dict | None = None) -> Path:
     """Determine destination directory for ZAP export.
 
     An explicit --out overrides all other options. If --apk is given,
@@ -149,9 +149,9 @@ def zap_export_target(args) -> Path:
         return Path(args.out)
     apk = getattr(args, "apk", None)
     if apk:
-        return C.workdir_for(Path(apk)) / "dynamic" / "zap"
+        return C.workdir_for(Path(apk), cfg=cfg) / "dynamic" / "zap"
 
-    work_dir = C.work_dir()
+    work_dir = C.work_dir(cfg=cfg)
     candidates = []
     if work_dir.is_dir():
         for p in sorted(work_dir.iterdir()):
@@ -170,21 +170,26 @@ def zap_export_target(args) -> Path:
 
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
-    C.load_config()
+    prior_config = dict(C.CONFIG)
+    cfg = C.load_config()
+    for k, v in prior_config.items():
+        if k not in cfg:
+            cfg[k] = v
     if args.config:
         custom_cfg = C.read_json(Path(args.config), {})
         if not isinstance(custom_cfg, dict):
             C.die(f"configuration file {args.config} must contain a JSON object, got {type(custom_cfg).__name__}")
-        C._deep_merge(C.CONFIG, custom_cfg)
-        C.validate_config(C.CONFIG)
+        C._deep_merge(cfg, custom_cfg)
+        C.validate_config(cfg)
     if getattr(args, "work_dir", None):
-        C.CONFIG.setdefault("paths", {})["work"] = args.work_dir
+        cfg.setdefault("paths", {})["work"] = args.work_dir
         import os
         os.environ["SECAUDIT_WORK_DIR"] = args.work_dir
     if getattr(args, "reports_dir", None):
-        C.CONFIG.setdefault("paths", {})["reports"] = args.reports_dir
+        cfg.setdefault("paths", {})["reports"] = args.reports_dir
         import os
         os.environ["SECAUDIT_REPORTS_DIR"] = args.reports_dir
+    C.CONFIG = cfg
     C.log(f"SecAudit | command: {args.cmd}")
 
     apks = list(targets(args))
@@ -211,7 +216,7 @@ def main(argv=None) -> int:
     if args.cmd == "preflight":
         from lib import preflight
 
-        return preflight.run()
+        return preflight.run(cfg=cfg)
 
     if service:
         if service == "zap":
@@ -244,13 +249,13 @@ def main(argv=None) -> int:
         out = []
         for apk in apks:
             try:
-                data = inventory.inventory(apk)
+                data = inventory.inventory(apk, cfg=cfg)
                 out.append(data)
-                C.clear_stage_status(C.workdir_for(apk), "inventory")
+                C.clear_stage_status(C.workdir_for(apk, cfg=cfg), "inventory")
                 C.ok(f"{apk.name}: package={data.get('package')} sha256={data.get('sha256', '')[:16]}...")
             except C.StageUnavailable as exc:
                 C.err(f"inventory: {exc}")
-                C.record_stage_status(C.workdir_for(apk), "inventory", "not_run", str(exc))
+                C.record_stage_status(C.workdir_for(apk, cfg=cfg), "inventory", "not_run", str(exc))
                 if getattr(args, "strict", False):
                     return 2
         return 0
@@ -264,6 +269,7 @@ def main(argv=None) -> int:
                     apk,
                     skip_decompile=getattr(args, "no_decompile", False),
                     include_sdk_sources=getattr(args, "include_sdk_sources", None),
+                    cfg=cfg,
                 )
                 C.clear_stage_status(C.workdir_for(apk), "static")
                 C.ok(f"{res['package']}: {res['counts']}")
@@ -278,7 +284,7 @@ def main(argv=None) -> int:
         from lib import sca
 
         try:
-            rc = sca.run(apks)
+            rc = sca.run(apks, cfg=cfg)
             for apk in apks:
                 C.clear_stage_status(C.workdir_for(apk), "sca")
             return rc
@@ -294,7 +300,7 @@ def main(argv=None) -> int:
         from lib import mobsf as M
 
         try:
-            rc = M.run(apks)
+            rc = M.run(apks, cfg=cfg)
             for apk in apks:
                 C.clear_stage_status(C.workdir_for(apk), "mobsf")
             return rc
@@ -319,7 +325,7 @@ def main(argv=None) -> int:
         try:
             rc = D.run(apks, pkg=getattr(args, "pkg", None),
                        duration=getattr(args, "duration", None), opts=opts or None,
-                       via_proxy=getattr(args, "proxy", False))
+                       via_proxy=getattr(args, "proxy", False), cfg=cfg)
             for apk in apks:
                 C.clear_stage_status(C.workdir_for(apk), "dynamic")
             return rc
@@ -337,18 +343,18 @@ def main(argv=None) -> int:
         action = getattr(args, "zap_action", None)
         if action == "start":
             try:
-                return Z.start()
+                return Z.start(cfg=cfg)
             except C.StageUnavailable as exc:
                 C.err(f"zap: {exc}")
                 if getattr(args, "strict", False):
                     return 2
                 return 0
         if action == "export":
-            out = zap_export_target(args)
+            out = zap_export_target(args, cfg=cfg)
             if getattr(args, "apk", None):
-                C.info(f"attributing passive alerts to {C.workdir_for(Path(args.apk))}")
+                C.info(f"attributing passive alerts to {C.workdir_for(Path(args.apk), cfg=cfg)}")
             try:
-                return 0 if Z.export(out) else 1
+                return 0 if Z.export(out, cfg=cfg) else 1
             except C.StageUnavailable as exc:
                 C.err(f"zap: {exc}")
                 if getattr(args, "strict", False):
@@ -360,7 +366,7 @@ def main(argv=None) -> int:
     if args.cmd == "clean":
         from lib import clean as CL
 
-        return CL.run(apks, yes=getattr(args, "yes", False))
+        return CL.run(apks, yes=getattr(args, "yes", False), cfg=cfg)
 
     if args.cmd == "report":
         from lib import report as R
@@ -371,6 +377,7 @@ def main(argv=None) -> int:
                 fail_on=getattr(args, "fail_on", None),
                 fail_on_confidence=getattr(args, "fail_on_confidence", None),
                 include_potential=getattr(args, "include_potential", False),
+                cfg=cfg,
             )
         except C.StageUnavailable as exc:
             C.err(f"report: {exc}")
@@ -387,11 +394,11 @@ def main(argv=None) -> int:
         for apk in apks:
             if "inventory" not in args.skip:
                 try:
-                    inventory.inventory(apk)
-                    C.clear_stage_status(C.workdir_for(apk), "inventory")
+                    inventory.inventory(apk, cfg=cfg)
+                    C.clear_stage_status(C.workdir_for(apk, cfg=cfg), "inventory")
                 except C.StageUnavailable as exc:
                     C.err(f"inventory: {exc}")
-                    C.record_stage_status(C.workdir_for(apk), "inventory", "not_run", str(exc))
+                    C.record_stage_status(C.workdir_for(apk, cfg=cfg), "inventory", "not_run", str(exc))
                     if getattr(args, "strict", False):
                         return 2
             if "static" not in args.skip:
@@ -400,30 +407,31 @@ def main(argv=None) -> int:
                         apk,
                         skip_decompile=args.no_decompile,
                         include_sdk_sources=getattr(args, "include_sdk_sources", None),
+                        cfg=cfg,
                     )
-                    C.clear_stage_status(C.workdir_for(apk), "static")
+                    C.clear_stage_status(C.workdir_for(apk, cfg=cfg), "static")
                     C.ok(f"{res['package']}: {res['counts']}")
                 except C.StageUnavailable as exc:
                     C.err(f"static: {exc}")
-                    C.record_stage_status(C.workdir_for(apk), "static", "not_run", str(exc))
+                    C.record_stage_status(C.workdir_for(apk, cfg=cfg), "static", "not_run", str(exc))
                     if getattr(args, "strict", False):
                         return 2
             if "sca" not in args.skip:
                 try:
-                    sca.run([apk])
-                    C.clear_stage_status(C.workdir_for(apk), "sca")
+                    sca.run([apk], cfg=cfg)
+                    C.clear_stage_status(C.workdir_for(apk, cfg=cfg), "sca")
                 except C.StageUnavailable as exc:
                     C.err(f"sca: {exc}")
-                    C.record_stage_status(C.workdir_for(apk), "sca", "not_run", str(exc))
+                    C.record_stage_status(C.workdir_for(apk, cfg=cfg), "sca", "not_run", str(exc))
                     if getattr(args, "strict", False):
                         return 2
             if "mobsf" not in args.skip:
                 try:
-                    M.run([apk])
-                    C.clear_stage_status(C.workdir_for(apk), "mobsf")
+                    M.run([apk], cfg=cfg)
+                    C.clear_stage_status(C.workdir_for(apk, cfg=cfg), "mobsf")
                 except C.StageUnavailable as exc:
                     C.err(f"mobsf: {exc}")
-                    C.record_stage_status(C.workdir_for(apk), "mobsf", "not_run", str(exc))
+                    C.record_stage_status(C.workdir_for(apk, cfg=cfg), "mobsf", "not_run", str(exc))
                     if getattr(args, "strict", False):
                         return 2
             if getattr(args, "with_dynamic", False) and "dynamic" not in args.skip:
@@ -437,11 +445,12 @@ def main(argv=None) -> int:
                 try:
                     D.run([apk], duration=getattr(args, "duration", None),
                           opts=opts or None,
-                          via_proxy=getattr(args, "proxy", False))
-                    C.clear_stage_status(C.workdir_for(apk), "dynamic")
+                          via_proxy=getattr(args, "proxy", False),
+                          cfg=cfg)
+                    C.clear_stage_status(C.workdir_for(apk, cfg=cfg), "dynamic")
                 except C.StageUnavailable as exc:
                     C.err(f"dynamic: {exc}")
-                    C.record_stage_status(C.workdir_for(apk), "dynamic", "not_run", str(exc))
+                    C.record_stage_status(C.workdir_for(apk, cfg=cfg), "dynamic", "not_run", str(exc))
                     if getattr(args, "strict", False):
                         return 2
         if "report" in args.skip:
@@ -452,6 +461,7 @@ def main(argv=None) -> int:
                 fail_on=getattr(args, "fail_on", None),
                 fail_on_confidence=getattr(args, "fail_on_confidence", None),
                 include_potential=getattr(args, "include_potential", False),
+                cfg=cfg,
             )
         except C.StageUnavailable as exc:
             C.err(f"report: {exc}")
