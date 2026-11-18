@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+import threading
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -85,6 +86,11 @@ def build_parser() -> argparse.ArgumentParser:
     st.add_argument("service", choices=["mobsf", "zap"],
                     help="service to start: mobsf or zap")
     rep = add("report", "render findings reports", apk=True)
+    rep.add_argument("--format", choices=["markdown", "json", "sarif", "html"],
+                     default="markdown",
+                     help="report format: markdown, json, sarif, html (default: markdown)")
+    rep.add_argument("--fail-on-coverage", action="store_true",
+                     help="exit with status 4 if any stage is not_run or stale")
     rep.add_argument("--fail-on", choices=["critical", "high", "medium", "low"],
                      default=None,
                      help="exit with status 3 if any finding is at or above this severity")
@@ -94,6 +100,13 @@ def build_parser() -> argparse.ArgumentParser:
     rep.add_argument("--include-potential", action="store_true",
                      help="weight potential findings as 1.0 and include them in primary findings")
     allp = add("all", "full pipeline", apk=True)
+    allp.add_argument("--format", choices=["markdown", "json", "sarif", "html"],
+                      default="markdown",
+                      help="report format: markdown, json, sarif, html (default: markdown)")
+    allp.add_argument("--fail-on-coverage", action="store_true",
+                      help="exit with status 4 if any stage is not_run or stale")
+    allp.add_argument("--jobs", "-j", type=int, default=1,
+                      help="maximum parallel APK jobs for independent stages (default: 1)")
     allp.add_argument("--skip", action="append", default=[],
                       choices=["inventory", "static", "sca", "mobsf", "dynamic", "report"],
                       help="stage to skip (repeatable)")
@@ -377,6 +390,8 @@ def main(argv=None) -> int:
                 fail_on=getattr(args, "fail_on", None),
                 fail_on_confidence=getattr(args, "fail_on_confidence", None),
                 include_potential=getattr(args, "include_potential", False),
+                fail_on_coverage=getattr(args, "fail_on_coverage", False),
+                fmt=getattr(args, "format", "markdown"),
                 cfg=cfg,
             )
         except C.StageUnavailable as exc:
@@ -391,7 +406,12 @@ def main(argv=None) -> int:
         if not getattr(args, "with_dynamic", False):
             C.info("dynamic analysis is not run by `all` "
                    "(needs a device; use `all --with-dynamic` or `dynamic --apk X`)")
-        for apk in apks:
+
+        jobs = max(1, getattr(args, "jobs", 1))
+        mobsf_lock = threading.Lock()
+        dynamic_lock = threading.Lock()
+
+        def _run_single_apk(apk: Path) -> int | None:
             if "inventory" not in args.skip:
                 try:
                     inventory.inventory(apk, cfg=cfg)
@@ -426,14 +446,15 @@ def main(argv=None) -> int:
                     if getattr(args, "strict", False):
                         return 2
             if "mobsf" not in args.skip:
-                try:
-                    M.run([apk], cfg=cfg)
-                    C.clear_stage_status(C.workdir_for(apk, cfg=cfg), "mobsf")
-                except C.StageUnavailable as exc:
-                    C.err(f"mobsf: {exc}")
-                    C.record_stage_status(C.workdir_for(apk, cfg=cfg), "mobsf", "not_run", str(exc))
-                    if getattr(args, "strict", False):
-                        return 2
+                with mobsf_lock:
+                    try:
+                        M.run([apk], cfg=cfg)
+                        C.clear_stage_status(C.workdir_for(apk, cfg=cfg), "mobsf")
+                    except C.StageUnavailable as exc:
+                        C.err(f"mobsf: {exc}")
+                        C.record_stage_status(C.workdir_for(apk, cfg=cfg), "mobsf", "not_run", str(exc))
+                        if getattr(args, "strict", False):
+                            return 2
             if getattr(args, "with_dynamic", False) and "dynamic" not in args.skip:
                 opts = {}
                 if getattr(args, "spoof", False):
@@ -442,17 +463,34 @@ def main(argv=None) -> int:
                     opts["hideRoot"] = True
                 if getattr(args, "unpin", False):
                     opts["unpin"] = True
-                try:
-                    D.run([apk], duration=getattr(args, "duration", None),
-                          opts=opts or None,
-                          via_proxy=getattr(args, "proxy", False),
-                          cfg=cfg)
-                    C.clear_stage_status(C.workdir_for(apk, cfg=cfg), "dynamic")
-                except C.StageUnavailable as exc:
-                    C.err(f"dynamic: {exc}")
-                    C.record_stage_status(C.workdir_for(apk, cfg=cfg), "dynamic", "not_run", str(exc))
-                    if getattr(args, "strict", False):
-                        return 2
+                with dynamic_lock:
+                    try:
+                        D.run([apk], duration=getattr(args, "duration", None),
+                              opts=opts or None,
+                              via_proxy=getattr(args, "proxy", False),
+                              cfg=cfg)
+                        C.clear_stage_status(C.workdir_for(apk, cfg=cfg), "dynamic")
+                    except C.StageUnavailable as exc:
+                        C.err(f"dynamic: {exc}")
+                        C.record_stage_status(C.workdir_for(apk, cfg=cfg), "dynamic", "not_run", str(exc))
+                        if getattr(args, "strict", False):
+                            return 2
+            return None
+
+        if jobs > 1 and len(apks) > 1:
+            from concurrent.futures import ThreadPoolExecutor, as_completed
+            with ThreadPoolExecutor(max_workers=jobs) as pool:
+                futures = {pool.submit(_run_single_apk, apk): apk for apk in apks}
+                for fut in as_completed(futures):
+                    res = fut.result()
+                    if res is not None and res != 0 and getattr(args, "strict", False):
+                        return res
+        else:
+            for apk in apks:
+                res = _run_single_apk(apk)
+                if res is not None and res != 0 and getattr(args, "strict", False):
+                    return res
+
         if "report" in args.skip:
             return 0
         try:
@@ -461,6 +499,8 @@ def main(argv=None) -> int:
                 fail_on=getattr(args, "fail_on", None),
                 fail_on_confidence=getattr(args, "fail_on_confidence", None),
                 include_potential=getattr(args, "include_potential", False),
+                fail_on_coverage=getattr(args, "fail_on_coverage", False),
+                fmt=getattr(args, "format", "markdown"),
                 cfg=cfg,
             )
         except C.StageUnavailable as exc:

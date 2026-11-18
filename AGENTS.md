@@ -13,8 +13,8 @@ otherwise gets wrong (entry points, non-obvious behaviour, conventions).
   GitHub Actions CI runs unit tests, script syntax, rule corpus verification, suite test coverage, and the fixture smoke test.
 - Stage commands: `preflight`, `inventory`, `static [--no-decompile]`, `sca`,
   `mobsf`, `dynamic [--duration N] [--spoof|--hide-root|--unpin|--proxy]`,
-  `zap start|export`, `report [--fail-on SEV] [--fail-on-confidence CONF] [--include-potential]`,
-  `all [--fail-on SEV] [--fail-on-confidence CONF] [--include-potential] [--skip …]` (honors `--skip report`).
+  `zap start|export`, `report [--format FMT] [--fail-on SEV] [--fail-on-confidence CONF] [--fail-on-coverage] [--include-potential]`,
+  `all [--jobs N] [--format FMT] [--fail-on SEV] [--fail-on-confidence CONF] [--fail-on-coverage] [--include-potential] [--skip …]` (honors `--skip report`).
 - Service commands: `mobsf start|stop|status` and its top-level alias
   `start mobsf|zap` (identical code paths; `zap start` also still works).
   `mobsf start` creates the container from everything pre-defined in
@@ -28,10 +28,10 @@ otherwise gets wrong (entry points, non-obvious behaviour, conventions).
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 419 passed,
-  3 skipped (~2.2s), touches no device, tool, or network.
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 454 passed,
+  5 skipped (~2.8s), touches no device, tool, or network.
   Fixture smoke tests: `SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke`
-  (runs both vulnerable `TestFixtureSmoke` and clean `TestCleanFixtureSmoke`).
+  (runs vulnerable `TestFixtureSmoke`, clean `TestCleanFixtureSmoke`, v1-only `TestV1OnlyFixtureSmoke`, and obfuscated `TestObfuscatedFixtureSmoke`).
   Live device test: `.venv/bin/python -m pytest -q -k TestDeviceSmoke --requires-device`.
   Single test: `.venv/bin/python -m pytest tests/test_audit.py::TestZapProxy`.
   The unittest equivalents also work: `.venv/bin/python -m unittest tests.test_audit`
@@ -69,7 +69,7 @@ otherwise gets wrong (entry points, non-obvious behaviour, conventions).
   `config.json: report.stale_after_days` (default 30, mirrored in
   `common.load_config()` defaults).
 - `audit/frida/*.js` — hook scripts, order from `config.json: frida.hooks`
-  (mirror it in the fallback list inside `dynamic.run()`; there is exactly one
+  (mirror it in `DEFAULT_HOOKS` inside `dynamic.py`; there is exactly one
   such list).  Hooks talk only through `_util.js`'s `__send()`.  Two of its
   helpers bite on device: `__safe(fn)` calls `fn()` **with no receiver**, so a
   callback reading `this` must capture `var self = this` first (10_privacy.js

@@ -61,6 +61,7 @@ class Finding:
     origin: str = "app"
     sdk_package: str = ""
     locations_truncated: bool = False
+    positive: bool = False
     extra: dict = field(default_factory=dict)
 
     def as_dict(self):
@@ -82,6 +83,8 @@ class Finding:
             "origin": self.origin,
             "extra": self.extra,
         }
+        if self.positive or self.extra.get("positive"):
+            d["positive"] = True
         d["locations_truncated"] = bool(self.locations_truncated or self.extra.get("locations_truncated"))
         if self.reachability:
             d["reachability"] = self.reachability
@@ -351,6 +354,91 @@ MANIFEST_RULES = {
         remediation="No action - this is a strength. Keep pin sets and their expiration dates maintained, and ship a backup pin.",
         verify="Decoded res/xml/network_security_config.xml contains a <pin-set> under the relevant <domain-config>.",
         slots=("pinning",),
+    ),
+    "MANIFEST-V1-ONLY-SIGNING": dict(
+        id="MANIFEST-V1-ONLY-SIGNING",
+        title="APK signed with legacy v1 JAR scheme only",
+        severity="medium",
+        masvs="MASVS-RESILIENCE-1",
+        cwe="CWE-345",
+        description="The APK is signed only with the legacy v1 JAR signing scheme without APK Signature Scheme v2/v3 protection. v1 signatures do not protect ZIP metadata and are vulnerable to Janus (CVE-2017-13156) and APK tampering.",
+        impact="An attacker can modify APK archive contents or exploit Janus vulnerability to execute code without invalidating the v1 signature on older platforms.",
+        remediation="Sign release builds with apksigner using both v2 and v3 signing schemes (--v2-signing-enabled true --v3-signing-enabled true).",
+        verify="Run `apksigner verify --verbose <apk>` and confirm 'Verified using v2 scheme: true' or 'v3 scheme: true'.",
+        slots=("signing_scheme",),
+    ),
+    "MANIFEST-SIGNING-MODERN": dict(
+        id="MANIFEST-SIGNING-MODERN",
+        title="APK signed with modern signature schemes (v2/v3+)",
+        severity="info",
+        masvs="MASVS-RESILIENCE-1",
+        cwe="CWE-345",
+        positive=True,
+        description="The APK is signed with modern APK Signature Scheme v2/v3, protecting both archive contents and ZIP metadata against modification.",
+        impact="Positive control: APK is protected by full-archive cryptographic signing schemes against tampering and Janus attacks.",
+        remediation="Maintain modern APK signature scheme v2 and v3/v4 signing in build and release pipelines.",
+        verify="Run `apksigner verify --verbose <apk>` and confirm v2/v3/v4 schemes are verified.",
+        slots=("signing_scheme",),
+    ),
+    "MANIFEST-AUTOVERIFY": dict(
+        id="MANIFEST-AUTOVERIFY",
+        title="App Link intent-filter without autoVerify",
+        severity="info",
+        masvs="MASVS-PLATFORM-3",
+        cwe="CWE-939",
+        description="An HTTP/HTTPS intent filter handles web URLs but does not declare android:autoVerify=\"true\". Without autoVerify, the system prompts the user with a disambiguation dialog rather than verifying the Digital Asset Links association, leaving the deep link vulnerable to interception by other apps. Remote verification is out of scope.",
+        impact="Another app declaring the same web domain scheme can intercept sensitive links or deceive the user via intent disambiguation.",
+        remediation="Add android:autoVerify=\"true\" to the <intent-filter> and publish a valid assetlinks.json file at https://<domain>/.well-known/assetlinks.json.",
+        verify="Inspect decoded AndroidManifest.xml: confirm all http/https <intent-filter> elements carry android:autoVerify=\"true\".",
+        slots=("autoverify",),
+    ),
+    "MANIFEST-BACKUP-RULES": dict(
+        id="MANIFEST-BACKUP-RULES",
+        title="Backup / data extraction configuration rules",
+        severity="info",
+        masvs="MASVS-STORAGE-1",
+        cwe="CWE-530",
+        description="The application defines custom backup inclusion and exclusion rules (fullBackupContent or dataExtractionRules) specifying which storage domains are backed up.",
+        impact="Informational control finding: custom backup rules restrict or specify which private databases, files, and shared preferences can be extracted via backup or device transfer.",
+        remediation="Ensure sensitive files, keystores, and database files are explicitly excluded under <exclude domain=\"...\" />.",
+        verify="Inspect res/xml/ referenced by android:fullBackupContent or android:dataExtractionRules in AndroidManifest.xml.",
+        slots=("backup_rules",),
+    ),
+    "MANIFEST-SHARED-USER-ID": dict(
+        id="MANIFEST-SHARED-USER-ID",
+        title="Application declares android:sharedUserId",
+        severity="medium",
+        masvs="MASVS-PLATFORM-4",
+        cwe="CWE-732",
+        description="Declaring android:sharedUserId allows the app to share its Linux UID with other applications signed by the same certificate, granting direct file-level access and bypassing process isolation. Deprecated since Android 10.",
+        impact="Any other app with the same sharedUserId and signature runs with identical Linux UID permissions, eliminating OS sandbox isolation.",
+        remediation="Remove android:sharedUserId and use explicit inter-process communication (IPC) with signature-level permissions.",
+        verify="Decoded AndroidManifest.xml carries android:sharedUserId on <manifest>.",
+        slots=("shared_user_id",),
+    ),
+    "NET-PIN-STRENGTH": dict(
+        id="NET-PIN-STRENGTH",
+        title="Certificate pinning configuration strength analysis",
+        severity="low",
+        masvs="MASVS-NETWORK-2",
+        cwe="CWE-295",
+        description="Evaluation of certificate pin-set in network_security_config for cryptographic strength, expiration maintenance, and backup pin presence.",
+        impact="Weak pin digests (SHA-1) reduce collision resistance; missing backup pins risk service outage during key rotation; missing expiration prevents fallback.",
+        remediation="Use SHA-256 digests for pins, configure at least two pins per domain (primary + backup), and specify an expiration date.",
+        verify="Inspect <pin-set> elements in res/xml/network_security_config*.xml.",
+        slots=("pin_strength",),
+    ),
+    "MANIFEST-INSTALL-PACKAGES": dict(
+        id="MANIFEST-INSTALL-PACKAGES",
+        title="App requests package install permission (REQUEST_INSTALL_PACKAGES)",
+        severity="medium",
+        masvs="MASVS-PLATFORM-4",
+        cwe="CWE-250",
+        description="The app declares android.permission.REQUEST_INSTALL_PACKAGES, allowing it to prompt the user to install arbitrary APK packages on the device.",
+        impact="Apps requesting this permission can sideload arbitrary code or updates outside the app store, representing a major privilege escalation and malware distribution mechanism.",
+        remediation="Remove REQUEST_INSTALL_PACKAGES unless the app is an approved app store; distribute updates through official app stores or managed enterprise channels.",
+        verify="Decoded AndroidManifest.xml: <uses-permission android:name=\"android.permission.REQUEST_INSTALL_PACKAGES\">.",
+        slots=("install_packages",),
     ),
 }
 

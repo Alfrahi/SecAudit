@@ -82,11 +82,14 @@ apks/*
 !apks/sec-fixture-vuln.apk.idsig
 !apks/sec-fixture-clean.apk
 !apks/sec-fixture-clean.apk.idsig
+!apks/sec-fixture-v1only.apk
+!apks/sec-fixture-obfuscated.apk
 
 # ------------------------------------------------------------------------------
 # Test Fixture Build Artifacts
 # ------------------------------------------------------------------------------
 audit/fixtures/build/
+!audit/fixtures/jni/*.so
 *.keystore
 debug.keystore
 
@@ -131,4 +134,5 @@ logs/
 *.temp
 *.out
 *.err
+.opencode/
 .env
