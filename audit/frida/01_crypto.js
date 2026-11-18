@@ -122,4 +122,29 @@ __register(function () {
         return this.getInstance(alg, provider);
       };
   });
+
+  __install('android.security.keystore.KeyGenParameterSpec$Builder', 240, function (KGPB) {
+    if (KGPB.setUserAuthenticationRequired) {
+      try {
+        KGPB.setUserAuthenticationRequired.overload('boolean').implementation = function (req) {
+          __send('crypto', {
+            event: 'KeyGenParameterSpec.Builder',
+            user_auth: !!req
+          });
+          return this.setUserAuthenticationRequired(req);
+        };
+      } catch (e1) {}
+    }
+    if (KGPB.setInvalidatedByBiometricEnrollment) {
+      try {
+        KGPB.setInvalidatedByBiometricEnrollment.overload('boolean').implementation = function (inv) {
+          __send('crypto', {
+            event: 'KeyGenParameterSpec.Builder',
+            biometric_invalidation: !!inv
+          });
+          return this.setInvalidatedByBiometricEnrollment(inv);
+        };
+      } catch (e2) {}
+    }
+  });
 });

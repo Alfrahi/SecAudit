@@ -267,35 +267,3 @@ def clear_proxy_on_device(serial: str) -> bool:
     C.ok("device proxy cleared")
     return p.returncode == 0
 
-
-def cli(argv: list[str] | None = None, cfg: C.Config | dict | None = None) -> int:
-    """Standalone ZAP dispatcher.
-
-    `argv` defaults to sys.argv[1:], but accepts an explicit list so audit.py
-    can call this without mistaking the "zap" subcommand for an action.
-    """
-    import sys
-
-    c = C.as_config(cfg)
-    args = list(sys.argv[1:] if argv is None else argv)
-    # Support both `zap start` and the full argv shape `audit zap start`.
-    if args and args[0] in ("zap", "audit"):
-        args = args[1:]
-    if args and args[0] == "start":
-        return start() if cfg is None else start(cfg=c)
-    if args and args[0] == "export":
-        if len(args) > 1:
-            out = Path(args[1])
-        else:
-            work = C.work_dir() if cfg is None else C.work_dir(cfg=c)
-            candidates = [p for p in sorted(work.iterdir()) if p.is_dir() and (p / "dynamic").is_dir()] if work.is_dir() else []
-            if len(candidates) == 1:
-                out = candidates[0] / "dynamic" / "zap"
-            elif len(candidates) > 1:
-                names = ", ".join(c.name for c in candidates)
-                C.die(f"cannot auto-attribute ZAP export: multiple targets with dynamic runs found ({names}); specify an output directory")
-            else:
-                C.die("cannot auto-attribute ZAP export: no target with dynamic runs found; specify an output directory")
-        return 0 if (export(out) if cfg is None else export(out, cfg=c)) else 1
-    C.info("usage: audit zap {start|export} [--out DIR]")
-    return 1

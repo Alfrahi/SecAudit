@@ -104,7 +104,7 @@ def load_scripts(names: list[str], opts: dict | None = None) -> tuple[str, list[
     # Options must exist before the hook scripts are evaluated.  The scripts
     # capture __SEC at module load time, so appending it after them silently
     # disabled --spoof/--hide-root/--unpin.
-    parts.append("globalThis.__SEC = " + json.dumps(opts or {}) + ";")
+    parts.append("globalThis.__SEC = " + json.dumps(opts or {}) + ";\nfunction __opts() { return (typeof globalThis.__SEC === 'object' && globalThis.__SEC) || {}; }")
     if BRIDGE and BRIDGE.exists():
         parts.append("(function () {\n" + BRIDGE.read_text() +
                      "\nObject.defineProperty(globalThis, 'Java', {value: bridge});\n})();")
@@ -155,10 +155,12 @@ def _platform_trust_manager(name: str) -> bool:
     ))
 
 
-def _collect_keys(findings: list[dict]) -> dict:
+def _collect_keys(findings: list[dict], cfg: dict | None = None) -> dict:
     """Turn raw hook events into structured dynamic findings."""
     out: list[dict] = []
     counts: dict[str, int] = {}
+    config_dict = cfg if cfg is not None else (C.CONFIG if C.CONFIG else {})
+    surface_unmatched = bool(config_dict.get("dynamic", {}).get("surface_unmatched_events", False))
     for ev in findings:
         h = ev.get("hook")
         d = ev.get("data") or {}
@@ -178,6 +180,10 @@ def _collect_keys(findings: list[dict]) -> dict:
                 sev, title, confidence = "high", "Key material not held in Android Keystore", "potential"
                 masvs, rule = "MASVS-CRYPTO-1", "DYN-CRYPTO-KEYSTORE"
                 evidence = f'key algorithm={d.get("key")}, class outside AndroidKeyStore'
+            elif d.get("event") == "KeyGenParameterSpec.Builder":
+                sev, title, confidence = "info", "KeyGenParameterSpec authentication binding configured", "confirmed"
+                masvs, rule = "MASVS-CRYPTO-1", "DYN-CRYPTO-KEY-BINDING"
+                evidence = f"user_auth={d.get('user_auth')} biometric_invalidation={d.get('biometric_invalidation')}"
             else:
                 sev, title, confidence = "info", f"Crypto: {d.get('event', d.get('algorithm', ''))}", "confirmed"
                 evidence = json.dumps(d)[:300]
@@ -247,10 +253,23 @@ def _collect_keys(findings: list[dict]) -> dict:
                 sev, title, confidence = "info", f"WebView SSL error observed: {ev_name}", "confirmed"
                 masvs, rule = "MASVS-NETWORK-2", "DYN-SSL-OBS"
                 evidence = str(d.get("error"))
+            elif "unpin_okhttp" in ev_name:
+                sev, title, confidence = "high", "TLS validation bypassed by unpin mode (OkHttp)", "confirmed"
+                masvs, rule = "MASVS-NETWORK-2", "DYN-SSL-UNPIN"
+                evidence = f"host={d.get('host')}"
+            elif "pinning_active" in ev_name:
+                if d.get("pins_count") == 0:
+                    continue
+                sev, title, confidence = "info", "Certificate pinning validated at runtime", "confirmed"
+                masvs, rule = "MASVS-NETWORK-2", "DYN-SSL-PINNING-ACTIVE"
+                evidence = f"host={d.get('host')}"
+            elif ev_name == "conscrypt_hooked":
+                continue
             else:
                 title, confidence = f"TLS: {ev_name}", "confirmed"
                 evidence = json.dumps(d)[:200]
         elif h == "root":
+            ev_name = str(d.get("event", ""))
             if d.get("event") in ("Runtime.exec", "ProcessBuilder.start"):
                 sev, title, confidence = "high", "Native command executed at runtime", "confirmed"
                 masvs, rule = "MASVS-PLATFORM-5", "DYN-EXEC"
@@ -259,8 +278,17 @@ def _collect_keys(findings: list[dict]) -> dict:
                 sev, title, confidence = "info", f"Integrity detector: {d.get('library')}", "confirmed"
                 masvs, rule = "MASVS-RESILIENCE-1", "DYN-DETECTOR"
                 evidence = f"{d.get('class')} is present"
+            elif (ev_name in ("RootBeer.isRooted", "RootBeerNative.checkForMagiskBinary") or
+                  (ev_name.startswith("RootBeer") and "result" in d)):
+                if surface_unmatched:
+                    sev, title, confidence = "info", f"Integrity detector verdict: {ev_name}", "confirmed"
+                    masvs, rule = "MASVS-RESILIENCE-1", "DYN-DETECTOR-VERDICT"
+                    evidence = f"result={d.get('result')}"
+                else:
+                    title, confidence = f"Root: {ev_name}", "confirmed"
+                    evidence = json.dumps(d)[:200]
             else:
-                title, confidence = f"Root: {d.get('event')}", "confirmed"
+                title, confidence = f"Root: {ev_name}", "confirmed"
                 evidence = json.dumps(d)[:200]
         elif h == "webview":
             ev_name = str(d.get("event", ""))
@@ -268,10 +296,12 @@ def _collect_keys(findings: list[dict]) -> dict:
                 sev, title, confidence = "high", f"WebView {ev_name}=true at runtime", "confirmed"
                 masvs, rule = "MASVS-PLATFORM-1", "DYN-WEBVIEW"
                 evidence = ev_name
-            elif "JavaScriptInterface" in ev_name:
+            elif "javascriptinterface" in ev_name.lower():
                 sev, title, confidence = "high", "JS bridge attached at runtime", "confirmed"
                 masvs, rule = "MASVS-PLATFORM-1", "DYN-WEBVIEW-BRIDGE"
-                evidence = f"bridge={d.get('bridge')}"
+                methods_list = d.get("methods", [])
+                methods_str = f" methods={','.join(methods_list)}" if methods_list else ""
+                evidence = f"bridge={d.get('bridge')}{methods_str}"
             elif "loadUrl" in ev_name and d.get("cleartext"):
                 if d.get("host_class") == "allowlisted":
                     sev, title, confidence = "info", f"WebView: cleartext to allowlisted host ({d.get('host', '')})", "confirmed"
@@ -281,6 +311,18 @@ def _collect_keys(findings: list[dict]) -> dict:
                     sev, title, confidence = "high", "WebView loads cleartext URL", "confirmed"
                     masvs, rule = "MASVS-NETWORK-1", "DYN-WEBVIEW-HTTP"
                     evidence = str(d.get("url"))
+            elif ev_name == "shouldOverrideUrlLoading" and (d.get("action") == "intent_redirect" or d.get("intent_scheme") or str(d.get("url", "")).startswith("intent:")):
+                sev, title, confidence = "medium", "WebView handles intent: scheme redirect", "confirmed"
+                masvs, rule = "MASVS-PLATFORM-1", "DYN-WEB-INTENT-REDIRECT"
+                evidence = str(d.get("url"))
+            elif surface_unmatched and (ev_name.startswith("WebSettings.") or "setAllow" in ev_name or "setJavaScriptEnabled" in ev_name):
+                sev, title, confidence = "info", f"WebView setting: {ev_name}={d.get('value')}", "confirmed"
+                masvs, rule = "MASVS-PLATFORM-1", "DYN-WEBVIEW-SETTINGS"
+                evidence = f"{ev_name}={d.get('value')}"
+            elif surface_unmatched and "loadUrl" in ev_name:
+                sev, title, confidence = "info", "WebView loaded URL at runtime", "confirmed"
+                masvs, rule = "MASVS-PLATFORM-1", "DYN-WEBVIEW-LOAD"
+                evidence = str(d.get("url"))
             else:
                 title, confidence = f"WebView: {ev_name}", "confirmed"
                 evidence = json.dumps(d)[:200]
@@ -299,6 +341,22 @@ def _collect_keys(findings: list[dict]) -> dict:
                 sev, title, confidence = "info", f"Discovered {d.get('count')} app components", "confirmed"
                 masvs, rule = "MASVS-PLATFORM-2", "DYN-IPC-COMPONENTS"
                 evidence = "enumerateLoadedClasses"
+            elif ev_name == "PendingIntent.getActivity":
+                if surface_unmatched:
+                    sev, title, confidence = "info", "PendingIntent created at runtime", "confirmed"
+                    masvs, rule = "MASVS-PLATFORM-3", "DYN-IPC-PENDING"
+                    evidence = f"flags={d.get('flags')} mutable={d.get('mutable')} target={d.get('target')}"
+                else:
+                    title, confidence = f"IPC: {ev_name}", "confirmed"
+                    evidence = json.dumps(d)[:200]
+            elif ev_name == "ContentResolver.query":
+                if surface_unmatched:
+                    sev, title, confidence = "info", "ContentResolver query executed at runtime", "confirmed"
+                    masvs, rule = "MASVS-PLATFORM-2", "DYN-CONTENT-RESOLVER"
+                    evidence = f"uri={d.get('uri')}"
+                else:
+                    title, confidence = f"IPC: {ev_name}", "confirmed"
+                    evidence = json.dumps(d)[:200]
             else:
                 title, confidence = f"IPC: {ev_name}", "confirmed"
                 evidence = json.dumps(d)[:200]
@@ -405,6 +463,8 @@ def _collect_keys(findings: list[dict]) -> dict:
             "confidence": confidence, "evidence": evidence, "location": "runtime",
             "snippet": "", "source": "dynamic",
         }
+        if d.get("methods"):
+            rec["extra"] = {"methods": d.get("methods")}
         # Discriminator for occurrence collapsing: the hooked method (or the
         # class for _util events) keeps distinct calls/classes as distinct
         # findings instead of merging them into one.
@@ -701,7 +761,7 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
             pass
 
         C.write_json(outdir / "events.json", events)
-        summary = _collect_keys(events)
+        summary = _collect_keys(events, cfg=c)
         C.write_json(outdir / "findings.json", summary)
         observations = collect_observations(events)
         C.write_json(outdir / "observations.json", observations)

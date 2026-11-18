@@ -32,10 +32,6 @@ var PHYS = globalThis.__SEC_PHYS || {
   VERSION_CODENAME: 'REL'
 };
 
-function __opts() {
-  return (typeof globalThis.__SEC === 'object' && globalThis.__SEC) || {};
-}
-
 function __propMap() {
   return {
     'ro.product.model': PHYS.MODEL,

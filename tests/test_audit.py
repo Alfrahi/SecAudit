@@ -348,13 +348,13 @@ class TestZapCommandLine(unittest.TestCase):
 
     def test_cli_ignores_the_zap_dispatch_token(self):
         with mock.patch.object(Z, "start", return_value=7) as start:
-            self.assertEqual(Z.cli(["zap", "start"]), 7)
-            start.assert_called_once_with()
+            self.assertEqual(A.main(["zap", "start"]), 7)
+            start.assert_called_once()
 
     def test_cli_export_uses_optional_directory(self):
         with mock.patch.object(Z, "export", return_value=True) as export:
-            self.assertEqual(Z.cli(["export", "/tmp/out"]), 0)
-            export.assert_called_once_with(Path("/tmp/out"))
+            self.assertEqual(A.main(["zap", "export", "--out", "/tmp/out"]), 0)
+            export.assert_called_once_with(Path("/tmp/out"), cfg=mock.ANY)
 
     def test_passive_mode_is_not_sent_to_zap(self):
         C.CONFIG = {"zap": {"mode": "passive"}}
@@ -1458,6 +1458,29 @@ class TestToolingHygiene(unittest.TestCase):
         finally:
             C.CONFIG = old_cfg
 
+    def test_preflight_tool_versions_manifest_and_mismatch_warning(self):
+        from lib import preflight
+
+        manifest_file = C.AUDIT / "tool_versions.json"
+        self.assertTrue(manifest_file.exists(), "audit/tool_versions.json must exist")
+        manifest = C.read_json(manifest_file)
+        self.assertIsInstance(manifest, dict)
+        for expected_key in ("apktool", "jadx", "dependency-check", "zap"):
+            self.assertIn(expected_key, manifest)
+
+        with mock.patch("lib.preflight.detect_tool_version", return_value="99.99.99"), \
+             mock.patch.object(preflight.D, "list_devices", return_value=[]), \
+             mock.patch.object(preflight.D, "emulator_avds", return_value=[]), \
+             mock.patch("requests.get", side_effect=Exception("skip network")):
+            warnings = []
+            with mock.patch.object(C, "warn", side_effect=warnings.append):
+                preflight.run()
+            self.assertTrue(
+                any("tool version mismatch for apktool" in w for w in warnings),
+                f"Expected mismatch warning, got: {warnings}",
+            )
+
+
 
 class TestConfigSchemaValidation(unittest.TestCase):
     """Warn-only schema validation on config loading."""
@@ -1549,6 +1572,28 @@ class TestConfigSchemaValidation(unittest.TestCase):
                     f"Expected warning for {invalid_val!r}",
                 )
                 mock_warn.assert_called()
+
+    def test_inert_config_keys_warn(self):
+        inert_samples = [
+            ("device", "emulator_noroot", "Default"),
+            ("device", "boot_timeout_sec", 180),
+            ("frida", "spawn_timeout_sec", 60),
+            ("tools", "jadx_gui", "tools/jadx/bin/jadx-gui"),
+            ("tools", "sdkmanager", ""),
+            ("mobsf", "container", "mobsf-audit"),
+            ("zap", "use_system_ca", True),
+        ]
+        for sec, key, val in inert_samples:
+            cfg = {sec: {key: val}}
+            with mock.patch.object(C, "warn") as mock_warn:
+                warnings = C.validate_config(cfg)
+                expected_sub = f"'{sec}.{key}' is documented but inert"
+                self.assertTrue(
+                    any(expected_sub in w for w in warnings),
+                    f"Expected inert warning for {sec}.{key}, got: {warnings}",
+                )
+                mock_warn.assert_called()
+
 
 
 class TestMobsfService(unittest.TestCase):
@@ -4259,6 +4304,158 @@ class TestRuleCorpus(unittest.TestCase):
                 'editor.putString("last_token_refresh_time", date.getTime() + "");',
             ],
         ),
+        "IPC-PROVIDER-OPENFILE": (
+            [
+                'public ParcelFileDescriptor openFile(Uri uri, String mode) { File file = new File("/data/data/com.app/files", uri.getLastPathSegment()); return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY); }',
+            ],
+            [
+                'public ParcelFileDescriptor openFile(Uri uri, String mode) { File file = new File(baseDir, uri.getLastPathSegment()); if (!file.getCanonicalPath().startsWith(baseDir.getCanonicalPath())) throw new SecurityException(); return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY); }',
+            ],
+        ),
+        "CODE-ZIP-SLIP": (
+            [
+                'ZipEntry entry = zip.getNextEntry(); String name = entry.getName(); File dest = new File(outDir, name);',
+            ],
+            [
+                'ZipEntry entry = zip.getNextEntry(); File dest = new File(outDir, entry.getName()); if (!dest.toPath().normalize().startsWith(outDir.toPath())) throw new IOException();',
+            ],
+        ),
+        "CRYPTO-TIMING-COMPARE": (
+            [
+                'boolean valid = computedSignature.equals(providedSignature);',
+                'boolean valid = java.util.Arrays.equals(computedSignature, providedSignature);',
+            ],
+            [
+                'boolean valid = MessageDigest.isEqual(computedSignature.getBytes(), providedSignature.getBytes());',
+                'if (signatures[0] == null) { return false; }',
+            ],
+        ),
+        "WEB-INTENT-REDIRECT": (
+            [
+                'public boolean shouldOverrideUrlLoading(WebView view, String url) { Intent intent = Intent.parseUri(url, Intent.URI_INTENT_SCHEME); startActivity(intent); return true; }',
+            ],
+            [
+                'public boolean shouldOverrideUrlLoading(WebView view, String url) { if (url.startsWith("https://trusted.com")) { return false; } return true; }',
+            ],
+        ),
+        "IPC-PENDING-BUILDER": (
+            [
+                'int flags = PendingIntent.FLAG_UPDATE_CURRENT; PendingIntent pi = PendingIntent.getActivity(ctx, 0, intent, flags);',
+            ],
+            [
+                'int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE; PendingIntent pi = PendingIntent.getActivity(ctx, 0, intent, flags);',
+            ],
+        ),
+        "KT-STATIC-IV": (
+            [
+                'val iv = byteArrayOf(0x01, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f, 0x10)',
+            ],
+            [
+                'val iv = ByteArray(16).apply { SecureRandom().nextBytes(this) }',
+            ],
+        ),
+        "KT-WEBVIEW-CLIENT": (
+            [
+                'val client = object : WebViewClient() { override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler?, error: SslError?) { handler?.proceed() } }',
+            ],
+            [
+                'val client = object : WebViewClient() { override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler?, error: SslError?) { handler?.cancel() } }',
+            ],
+        ),
+        "KT-CLEARTEXT": (
+            [
+                'suspend fun fetchProfile(): String = withContext(Dispatchers.IO) { URL("http://api.internal.org/data").readText() }',
+            ],
+            [
+                'suspend fun fetchProfile(): String = withContext(Dispatchers.IO) { URL("https://api.internal.org/data").readText() }',
+            ],
+        ),
+        "KT-COMPANION-SECRET": (
+            [
+                'companion object { const val API_SECRET_TOKEN = "sk_live_998877665544332211" }',
+            ],
+            [
+                'companion object { const val API_BASE_URL = "https://api.example.com/v1" }',
+            ],
+        ),
+        "STORE-ENCRYPTED-DB": (
+            [
+                'import net.sqlcipher.database.SQLiteDatabase; public void init() { SQLiteDatabase.loadLibs(context); }',
+            ],
+            [
+                'import android.database.sqlite.SQLiteDatabase; public void init() { SQLiteDatabase db = helper.getWritableDatabase(); }',
+            ],
+        ),
+        "STORE-PLAINTEXT-DB": (
+            [
+                'SQLiteDatabase db = openOrCreateDatabase("user_credentials.db", MODE_PRIVATE, null);',
+            ],
+            [
+                'SQLiteDatabase db = openOrCreateDatabase("app_cache.db", MODE_PRIVATE, null);',
+                'import net.sqlcipher.database.SQLiteDatabase; public void test() { SQLiteDatabase db = openOrCreateDatabase("user_credentials.db", MODE_PRIVATE, null); }',
+            ],
+        ),
+        "WEB-SAVE-PASSWORD": (
+            [
+                'webSettings.setSavePassword(true);',
+            ],
+            [
+                'webSettings.setSavePassword(false);',
+            ],
+        ),
+        "WEB-ASSET-LOADER": (
+            [
+                'WebViewAssetLoader assetLoader = new WebViewAssetLoader.Builder().addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this)).build();',
+            ],
+            [
+                'webSettings.setAllowFileAccess(true);',
+            ],
+        ),
+        "WEB-RENDER-CRASH": (
+            [
+                'public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) { return true; }',
+            ],
+            [
+                'public boolean shouldOverrideUrlLoading(WebView view, String url) { return false; }',
+            ],
+        ),
+        "CRYPTO-ATTESTATION-CHALLENGE": (
+            [
+                'builder.setAttestationChallenge("static_challenge".getBytes());',
+                'builder.setAttestationChallenge("static_challenge".getBytes(java.nio.charset.StandardCharsets.UTF_8));',
+                'builder.setAttestationChallenge(new byte[32]);',
+            ],
+            [
+                'builder.setAttestationChallenge(serverChallengeNonce);',
+            ],
+        ),
+        "CRYPTO-KEY-PROTECTION": (
+            [
+                'KeyProtection kp = new KeyProtection.Builder(KeyProperties.PURPOSE_DECRYPT).setBlockModes(KeyProperties.BLOCK_MODE_GCM).build();',
+                'KeyProtection kp = new KeyProtection.Builder(KeyProperties.PURPOSE_DECRYPT).setUserAuthenticationRequired(false).build();',
+            ],
+            [
+                'KeyProtection kp = new KeyProtection.Builder(KeyProperties.PURPOSE_DECRYPT).setUserAuthenticationRequired(true).build();',
+            ],
+        ),
+        "CRYPTO-BIOMETRIC-INVALIDATION": (
+            [
+                'builder.setInvalidatedByBiometricEnrollment(false);',
+            ],
+            [
+                'builder.setInvalidatedByBiometricEnrollment(true);',
+            ],
+        ),
+        "PRIV-BROADCAST": (
+            [
+                'context.sendBroadcast(intent);',
+                'context.sendOrderedBroadcast(intent, null);',
+                'context.sendStickyBroadcast(intent);',
+            ],
+            [
+                'LocalBroadcastManager.getInstance(context).sendBroadcast(intent);',
+            ],
+        ),
     }
 
     def setUp(self):
@@ -4272,7 +4469,10 @@ class TestRuleCorpus(unittest.TestCase):
         self.td.cleanup()
 
     def _ids(self, rule_id, text):
-        (self.src / "C.java").write_text(text)
+        for f in self.src.glob("*"):
+            f.unlink()
+        ext = ".kt" if rule_id.startswith("KT-") else ".java"
+        (self.src / f"C{ext}").write_text(text)
         return {f.rule_id for f in S.scan_code(self.src) if f.rule_id == rule_id}
 
     def test_corpus_rule_ids_exist(self):
@@ -4577,6 +4777,7 @@ class TestFixtureSmoke(unittest.TestCase):
             "MANIFEST-ALLOWBACKUP",
             "MANIFEST-CLEARTEXT",
             "MANIFEST-DEBUGGABLE",
+            "MANIFEST-SIGNING-MODERN",
             "NET-CLEARTEXT",
             "NET-TRUST-ALL",
             "PRIV-BROADCAST",
@@ -4690,6 +4891,13 @@ class TestCleanFixtureSmoke(unittest.TestCase):
             len(actionable_defects),
             0,
             f"expected 0 medium+ defect findings, got {len(actionable_defects)}: {actionable_defects}",
+        )
+
+        non_positive = [f for f in findings if not f.get("positive")]
+        self.assertLessEqual(
+            len(non_positive),
+            2,
+            f"clean fixture must produce at most 2 non-positive findings, got {len(non_positive)}: {non_positive}",
         )
 
         by_id = {f.get("rule_id"): f for f in findings if f.get("rule_id")}
@@ -8583,8 +8791,8 @@ class TestConfigObject(unittest.TestCase):
         readme = (ROOT / "audit" / "README.md").read_text(encoding="utf-8")
         agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
 
-        self.assertIn("419 passed, 3 skipped", readme)
-        self.assertTrue(re.search(r"419 passed,\s+3 skipped", agents))
+        self.assertIn("454 passed, 5 skipped", readme)
+        self.assertTrue(re.search(r"454 passed,\s+5 skipped", agents))
         self.assertIn("rule corpus verification", agents)
         self.assertIn("suite test coverage", agents)
 
@@ -8644,6 +8852,842 @@ class TestRuleCorpusEnforcement(unittest.TestCase):
         finally:
             TestRuleCorpus.CORPUS.clear()
             TestRuleCorpus.CORPUS.update(orig_corpus)
+
+
+class TestDetectionBreadthPhase4(unittest.TestCase):
+    """Detection breadth regression suite."""
+
+    def setUp(self):
+        self.old_config = C.CONFIG
+        C.load_config()
+
+    def tearDown(self):
+        C.CONFIG = self.old_config
+
+    def test_native_library_scans(self):
+        """Verify native binary scanning detects cryptographic primitives and controls."""
+        findings = S.scan_native(ROOT / "audit" / "fixtures" / "jni")
+        by_id = {f.rule_id: f for f in findings}
+        self.assertIn("NATIVE-CRYPTO-ECB", by_id)
+        self.assertIn("NATIVE-CRYPTO-WEAK", by_id)
+        self.assertIn("NATIVE-CRYPTO-STATIC-IV", by_id)
+        self.assertIn("NATIVE-CLEARTEXT-IP", by_id)
+        self.assertIn("NATIVE-CERT-PINNING", by_id)
+        self.assertIn("NATIVE-KEYSTORE", by_id)
+        self.assertEqual(by_id["NATIVE-CERT-PINNING"].severity, "info")
+        self.assertTrue(by_id["NATIVE-CERT-PINNING"].positive)
+        self.assertEqual(by_id["NATIVE-KEYSTORE"].severity, "info")
+        self.assertFalse(by_id["NATIVE-KEYSTORE"].positive)
+
+    def test_signing_scheme_detection(self):
+        """Verify signature scheme detection on v1 only versus modern schemes."""
+        f_v1 = S._signing_scheme_finding({"cert": {"v1_only": True, "schemes": ["v1"]}})
+        self.assertIsNotNone(f_v1)
+        self.assertEqual(f_v1.rule_id, "MANIFEST-V1-ONLY-SIGNING")
+        self.assertEqual(f_v1.severity, "medium")
+        self.assertFalse(f_v1.positive)
+
+        f_v2 = S._signing_scheme_finding({"cert": {"v1_only": False, "schemes": ["v1", "v2", "v3"]}})
+        self.assertIsNotNone(f_v2)
+        self.assertEqual(f_v2.rule_id, "MANIFEST-SIGNING-MODERN")
+        self.assertEqual(f_v2.severity, "info")
+        self.assertTrue(f_v2.positive)
+        self.assertIn("modern signature schemes", f_v2.evidence)
+
+    def test_app_link_autoverify_detection(self):
+        """Verify app link auto-verify detection on unverified web intent filters."""
+        manifest_info = {
+            "package": "com.example.test",
+            "custom_perms": [],
+            "components": [
+                {
+                    "name": "com.example.test.MainActivity",
+                    "tag": "activity",
+                    "intent_filters": [
+                        {
+                            "auto_verify": False,
+                            "schemes": [("https", "example.com")],
+                        }
+                    ],
+                }
+            ],
+            "application_tags": {},
+            "network_security_config": None,
+        }
+        findings = S.manifest_findings(manifest_info, [], None)
+        by_id = {f.rule_id: f for f in findings}
+        self.assertIn("MANIFEST-AUTOVERIFY", by_id)
+        self.assertEqual(by_id["MANIFEST-AUTOVERIFY"].severity, "info")
+        self.assertEqual(by_id["MANIFEST-AUTOVERIFY"].confidence, "likely")
+
+    def test_backup_rules_parsing(self):
+        """Verify backup extraction rules XML parsing and annotation."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            xml_dir = root / "res" / "xml"
+            xml_dir.mkdir(parents=True)
+            (xml_dir / "backup_rules.xml").write_text(
+                '<full-backup-content><include domain="file" path="."/>'
+                '<exclude domain="sharedpref" path="secret.xml"/></full-backup-content>'
+            )
+            finding = S._backup_rules_finding(root, {"flags": {"fullBackupContent": "@xml/backup_rules"}})
+            self.assertIsNotNone(finding)
+            self.assertEqual(finding.rule_id, "MANIFEST-BACKUP-RULES")
+            self.assertIn("file:.", finding.evidence)
+            self.assertIn("sharedpref:secret.xml", finding.evidence)
+
+    def test_shared_user_id_and_install_packages(self):
+        """Verify shared user identifier and package install permission detections."""
+        manifest_info = {
+            "package": "com.example.test",
+            "shared_user_id": "android.uid.shared",
+            "uses_permissions": ["android.permission.REQUEST_INSTALL_PACKAGES"],
+            "custom_perms": [],
+            "components": [],
+            "application_tags": {},
+            "network_security_config": None,
+        }
+        findings = S.manifest_findings(manifest_info, [], None)
+        by_id = {f.rule_id: f for f in findings}
+        self.assertIn("MANIFEST-SHARED-USER-ID", by_id)
+        self.assertEqual(by_id["MANIFEST-SHARED-USER-ID"].severity, "medium")
+        self.assertIn("MANIFEST-INSTALL-PACKAGES", by_id)
+        self.assertEqual(by_id["MANIFEST-INSTALL-PACKAGES"].severity, "medium")
+
+    def test_pin_strength_evaluation(self):
+        """Verify pinning strength rules for weak digest and missing expiration."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            xml_dir = root / "res" / "xml"
+            xml_dir.mkdir(parents=True)
+            (xml_dir / "network_security_config.xml").write_text(
+                '<?xml version="1.0" encoding="utf-8"?>\n'
+                '<network-security-config>\n'
+                '    <domain-config>\n'
+                '        <domain includeSubdomains="true">api.example.com</domain>\n'
+                '        <pin-set>\n'
+                '            <pin digest="SHA-1">47DEQpj8HBSa+/TImW+5JCeuQeR=</pin>\n'
+                '        </pin-set>\n'
+                '    </domain-config>\n'
+                '</network-security-config>'
+            )
+            net_issues = S._netcfg_findings(root)
+            manifest_info = {
+                "package": "com.example.test",
+                "custom_perms": [],
+                "components": [],
+                "application_tags": {},
+                "network_security_config": "@xml/network_security_config",
+            }
+            findings = S.manifest_findings(manifest_info, net_issues, None)
+            by_id = {f.rule_id: f for f in findings}
+            self.assertIn("NET-PIN-STRENGTH", by_id)
+            self.assertIn("uses weak SHA-1 digest", by_id["NET-PIN-STRENGTH"].evidence)
+            self.assertIn("missing backup pin", by_id["NET-PIN-STRENGTH"].evidence)
+            self.assertIn("lacks expiration date", by_id["NET-PIN-STRENGTH"].evidence)
+
+    def test_dynamic_breadth_and_unpin_okhttp(self):
+        """Verify dynamic event mappings and okhttp unpinning events."""
+        events = [
+            {"hook": "ssl", "data": {"event": "unpin_okhttp", "host": "example.com"}},
+            {"hook": "ssl", "data": {"event": "pinning_active", "host": "example.com"}},
+            {"hook": "webview", "data": {"event": "shouldOverrideUrlLoading", "action": "intent_redirect", "url": "intent://test"}},
+            {"hook": "webview", "data": {"event": "WebSettings.setJavaScriptEnabled", "value": True}},
+            {"hook": "webview", "data": {"event": "WebView.loadUrl", "url": "https://example.com"}},
+            {"hook": "ipc", "data": {"event": "PendingIntent.getActivity", "flags": 0, "mutable": True}},
+            {"hook": "ipc", "data": {"event": "ContentResolver.query", "uri": "content://test"}},
+            {"hook": "root", "data": {"event": "RootBeer.isRooted", "result": True}},
+        ]
+        cfg_unmatched = {"dynamic": {"surface_unmatched_events": True}}
+        dyn_findings = {f["rule_id"]: f for f in D._collect_keys(events, cfg=cfg_unmatched)["findings"]}
+        self.assertIn("DYN-SSL-UNPIN", dyn_findings)
+        self.assertEqual(dyn_findings["DYN-SSL-UNPIN"]["severity"], "high")
+        self.assertIn("DYN-SSL-PINNING-ACTIVE", dyn_findings)
+        self.assertEqual(dyn_findings["DYN-SSL-PINNING-ACTIVE"]["severity"], "info")
+        self.assertIn("DYN-WEB-INTENT-REDIRECT", dyn_findings)
+        self.assertIn("DYN-WEBVIEW-SETTINGS", dyn_findings)
+        self.assertIn("DYN-WEBVIEW-LOAD", dyn_findings)
+        self.assertIn("DYN-IPC-PENDING", dyn_findings)
+        self.assertIn("DYN-CONTENT-RESOLVER", dyn_findings)
+        self.assertIn("DYN-DETECTOR-VERDICT", dyn_findings)
+
+    def test_dynamic_surface_unmatched_events_disabled_by_default(self):
+        """Verify unmatched dynamic events remain unmapped when feature flag is disabled."""
+        events = [
+            {"hook": "webview", "data": {"event": "WebSettings.setJavaScriptEnabled", "value": True}},
+            {"hook": "webview", "data": {"event": "WebView.loadUrl", "url": "https://example.com"}},
+            {"hook": "ipc", "data": {"event": "PendingIntent.getActivity", "flags": 0, "mutable": True}},
+            {"hook": "ipc", "data": {"event": "ContentResolver.query", "uri": "content://test"}},
+            {"hook": "root", "data": {"event": "RootBeer.isRooted", "result": True}},
+        ]
+        dyn_findings = {f["rule_id"]: f for f in D._collect_keys(events)["findings"]}
+        self.assertNotIn("DYN-WEBVIEW-SETTINGS", dyn_findings)
+        self.assertNotIn("DYN-WEBVIEW-LOAD", dyn_findings)
+        self.assertNotIn("DYN-IPC-PENDING", dyn_findings)
+        self.assertNotIn("DYN-CONTENT-RESOLVER", dyn_findings)
+        self.assertNotIn("DYN-DETECTOR-VERDICT", dyn_findings)
+
+    def test_native_regex_fixes(self):
+        """Verify native cipher and cleartext regex detection patterns."""
+        rule_map = {r["id"]: r for r in RC.NATIVE_RULES}
+        ip_rule = rule_map["NATIVE-CLEARTEXT-IP"]
+        self.assertEqual(ip_rule.get("confidence"), "potential")
+        self.assertRegex("http://10.0.0.5/api", ip_rule["regex"])
+        self.assertRegex("http://192.168.0.1/status", ip_rule["regex"])
+        self.assertNotRegex("http://127.0.0.1/local", ip_rule["regex"])
+        self.assertNotRegex("http://10.0.2.2/emu", ip_rule["regex"])
+
+        weak_rule = rule_map["NATIVE-CRYPTO-WEAK"]
+        self.assertRegex("EVP_des_cbc", weak_rule["regex"])
+        self.assertRegex("EVP_des_ede3_cbc", weak_rule["regex"])
+
+    def test_timing_compare_cwe(self):
+        """Verify constant-time digest comparison assigns correct CWE."""
+        rule_map = {r["id"]: r for r in RC.RULES}
+        self.assertEqual(rule_map["CRYPTO-TIMING-COMPARE"].get("cwe"), "CWE-208")
+
+    def test_pending_intent_builder_and_immutable(self):
+        """Verify pending intent builder does not merge into mutable alias."""
+        self.assertNotIn("ipc-pending-builder", R.DEDUPE_ALIASES)
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td)
+            (src / "Safe.java").write_text(
+                'public void test() {\n'
+                '    PendingIntent.getActivity(ctx, 0, intent, PendingIntent.FLAG_IMMUTABLE | flags);\n'
+                '}'
+            )
+            findings = [f.rule_id for f in S.scan_code(src)]
+            self.assertNotIn("IPC-PENDING-BUILDER", findings)
+            self.assertNotIn("IPC-PENDING-MUTABLE", findings)
+
+    def test_sqlcipher_suppression(self):
+        """Verify plaintext database alert stays silent when SQLCipher is imported."""
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td)
+            (src / "Encrypted.java").write_text(
+                'import net.sqlcipher.database.SQLiteDatabase;\n'
+                'public class Encrypted {\n'
+                '    public void run() {\n'
+                '        SQLiteDatabase.loadLibs(context);\n'
+                '        SQLiteDatabase db = openOrCreateDatabase("user_credentials.db", MODE_PRIVATE, null);\n'
+                '    }\n'
+                '}'
+            )
+            findings = [f.rule_id for f in S.scan_code(src)]
+            self.assertNotIn("STORE-PLAINTEXT-DB", findings)
+            self.assertIn("STORE-ENCRYPTED-DB", findings)
+
+    def test_dynamic_ssl_pinning_active_empty_pinner_suppressed(self):
+        """Verify empty certificate pinner does not emit active pinning."""
+        events_empty = [
+            {"hook": "ssl", "data": {"event": "pinning_active", "host": "example.com", "pins_count": 0}}
+        ]
+        res_empty = D._collect_keys(events_empty)["findings"]
+        self.assertNotIn("DYN-SSL-PINNING-ACTIVE", [f["rule_id"] for f in res_empty])
+
+        events_active = [
+            {"hook": "ssl", "data": {"event": "pinning_active", "host": "example.com", "pins_count": 2}}
+        ]
+        res_active = D._collect_keys(events_active)["findings"]
+        self.assertIn("DYN-SSL-PINNING-ACTIVE", [f["rule_id"] for f in res_active])
+
+    def test_dynamic_js_bridge_methods(self):
+        """Verify JavaScript interface method names are exposed in dynamic finding."""
+        events = [
+            {
+                "hook": "webview",
+                "data": {
+                    "event": "addJavascriptInterface",
+                    "bridge": "NativeHost",
+                    "class": "com.example.Host",
+                    "methods": ["login", "getToken"]
+                }
+            }
+        ]
+        findings = D._collect_keys(events)["findings"]
+        by_id = {f["rule_id"]: f for f in findings}
+        self.assertIn("DYN-WEBVIEW-BRIDGE", by_id)
+        self.assertIn("methods=login,getToken", by_id["DYN-WEBVIEW-BRIDGE"]["evidence"])
+        self.assertEqual(by_id["DYN-WEBVIEW-BRIDGE"].get("extra", {}).get("methods"), ["login", "getToken"])
+
+    def test_dynamic_keygen_crypto_binding(self):
+        """Verify dynamic keygen specification emits cryptographic binding."""
+        events = [
+            {
+                "hook": "crypto",
+                "data": {
+                    "event": "KeyGenParameterSpec.Builder",
+                    "alias": "MasterKey",
+                    "purposes": 3,
+                    "auth_required": True,
+                    "user_presence": True
+                }
+            }
+        ]
+        findings = D._collect_keys(events)["findings"]
+        by_id = {f["rule_id"]: f for f in findings}
+        self.assertIn("DYN-CRYPTO-KEY-BINDING", by_id)
+        self.assertEqual(by_id["DYN-CRYPTO-KEY-BINDING"]["severity"], "info")
+
+    def test_dynamic_run_threads_cfg(self):
+        """Verify dynamic run passes custom config to collection routine."""
+        events = [
+            {"hook": "webview", "data": {"event": "WebSettings.setJavaScriptEnabled", "value": True}},
+        ]
+        custom_cfg = {"dynamic": {"surface_unmatched_events": True}}
+        summary = D._collect_keys(events, cfg=custom_cfg)
+        self.assertIn("DYN-WEBVIEW-SETTINGS", [f["rule_id"] for f in summary["findings"]])
+
+    def test_redact_rules_includes_attestation(self):
+        """Verify attestation challenge is included in redaction set."""
+        self.assertIn("CRYPTO-ATTESTATION-CHALLENGE", RC.REDACT_RULES)
+
+    def test_stale_apk_path_invalidates_inventory(self):
+        """Verify differing APK path invalidates cached artifacts and refreshes inventory."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            work = root / "work"
+            slug_dir = work / "com.example.test"
+            slug_dir.mkdir(parents=True)
+
+            old_apk = root / "old.apk"
+            old_apk.write_bytes(b"old")
+            (slug_dir / "apk.path").write_text(str(old_apk.resolve()), encoding="utf-8")
+            (slug_dir / "inventory.json").write_text(
+                json.dumps({"package": "com.example.test", "cert": {"v1_only": True}}),
+                encoding="utf-8",
+            )
+            (slug_dir / "apktool").mkdir()
+            (slug_dir / "apktool" / "stale.txt").write_text("old", encoding="utf-8")
+
+            new_apk = root / "new.apk"
+            new_apk.write_bytes(b"new")
+
+            manifest_xml = (
+                '<?xml version="1.0" encoding="utf-8"?>\n'
+                '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.example.test">\n'
+                '    <application android:label="TestApp" />\n'
+                '</manifest>'
+            )
+            apktool_fresh = root / "fresh_apktool"
+            apktool_fresh.mkdir()
+            (apktool_fresh / "AndroidManifest.xml").write_text(manifest_xml, encoding="utf-8")
+
+            new_inv = {"package": "com.example.test", "cert": {"v1_only": False, "v2": True}, "badging": {}}
+
+            with mock.patch.object(S, "decode", return_value=apktool_fresh), \
+                 mock.patch.object(INV, "inventory", return_value=new_inv):
+                res = S.analyse_apk(new_apk, cfg={"paths": {"work": str(work)}}, skip_decompile=True)
+
+            self.assertFalse((slug_dir / "apktool" / "stale.txt").exists())
+            self.assertEqual((slug_dir / "apk.path").read_text(encoding="utf-8").strip(), str(new_apk.resolve()))
+            inv_on_disk = json.loads((slug_dir / "inventory.json").read_text(encoding="utf-8"))
+            self.assertFalse(inv_on_disk["cert"]["v1_only"])
+            self.assertTrue(inv_on_disk["cert"]["v2"])
+
+    def test_custom_named_network_security_config(self):
+        """Verify custom-named network security config resource evaluates pin strength."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            xml_dir = root / "res" / "xml"
+            xml_dir.mkdir(parents=True)
+            (xml_dir / "security.xml").write_text(
+                '<?xml version="1.0" encoding="utf-8"?>\n'
+                '<network-security-config>\n'
+                '    <domain-config>\n'
+                '        <domain includeSubdomains="true">api.example.com</domain>\n'
+                '        <pin-set>\n'
+                '            <pin digest="SHA-1">47DEQpj8HBSa+/TImW+5JCeuQeR=</pin>\n'
+                '        </pin-set>\n'
+                '    </domain-config>\n'
+                '</network-security-config>'
+            )
+            net_issues = S._netcfg_findings(root)
+            self.assertTrue(any(iss.get("tag") == "pin_strength" for iss in net_issues))
+            manifest_info = {
+                "package": "com.example.test",
+                "custom_perms": [],
+                "components": [],
+                "application_tags": {},
+                "network_security_config": "@xml/security",
+            }
+            findings = S.manifest_findings(manifest_info, net_issues, None)
+            by_id = {f.rule_id: f for f in findings}
+            self.assertIn("NET-PIN-STRENGTH", by_id)
+
+    def test_kotlin_source_heuristic(self):
+        """Verify Kotlin decompiled sources trigger language rules while plain sources do not."""
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td)
+            (src / "KotlinDecompiled.java").write_text(
+                '/* JADX INFO: compiled from: KotlinSample.kt */\n'
+                '@kotlin.Metadata(d1 = {"Companion"})\n'
+                'public final class KotlinDecompiled {\n'
+                '    private final byte[] insecureIv = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};\n'
+                '}\n'
+            )
+            (src / "PlainJava.java").write_text(
+                'public class PlainJava {\n'
+                '    private final byte[] insecureIv = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};\n'
+                '}\n'
+            )
+            findings_kt = [f.rule_id for f in S.scan_code(src) if "KotlinDecompiled" in f.location]
+            findings_java = [f.rule_id for f in S.scan_code(src) if "PlainJava" in f.location]
+            self.assertIn("KT-STATIC-IV", findings_kt)
+            self.assertNotIn("KT-STATIC-IV", findings_java)
+
+    def test_conscrypt_hooked_event_skipped_in_dynamic_findings(self):
+        """Verify attachment logging event is omitted from runtime findings."""
+        events = [
+            {"hook": "ssl", "data": {"event": "conscrypt_hooked", "signature": "testSig"}}
+        ]
+        res = D._collect_keys(events)["findings"]
+        self.assertEqual(len(res), 0)
+
+    def test_netsec_cfg_pin_strength_does_not_duplicate_medium(self):
+        """Verify pin maintenance gap raises pin strength rule without duplicating network config alert."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            xml_dir = root / "res" / "xml"
+            xml_dir.mkdir(parents=True)
+            (xml_dir / "network_security_config.xml").write_text(
+                '<?xml version="1.0" encoding="utf-8"?>\n'
+                '<network-security-config>\n'
+                '    <domain-config>\n'
+                '        <domain includeSubdomains="true">api.example.com</domain>\n'
+                '        <pin-set>\n'
+                '            <pin digest="SHA-256">AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=</pin>\n'
+                '            <pin digest="SHA-256">BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=</pin>\n'
+                '        </pin-set>\n'
+                '    </domain-config>\n'
+                '</network-security-config>',
+                encoding="utf-8",
+            )
+            net_issues = S._netcfg_findings(root)
+            manifest_info = {
+                "package": "com.example.test",
+                "custom_perms": [],
+                "components": [],
+                "application_tags": {},
+                "network_security_config": "@xml/network_security_config",
+            }
+            findings = S.manifest_findings(manifest_info, net_issues, None)
+            by_id = {f.rule_id: f for f in findings}
+            self.assertIn("NET-PIN-STRENGTH", by_id)
+            self.assertEqual(by_id["NET-PIN-STRENGTH"].severity, "low")
+            self.assertNotIn("MANIFEST-NETSEC-CFG", by_id)
+
+    def test_timing_compare_mixed_safe_and_unsafe_calls(self):
+        """Verify unsafe signature comparison is detected even when safe comparison exists in same source."""
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td)
+            (src / "MixedTiming.java").write_text(
+                'package com.example;\n'
+                'public class MixedTiming {\n'
+                '    public boolean verify(byte[] computedSignature, byte[] providedSignature) {\n'
+                '        boolean safe = java.security.MessageDigest.isEqual(computedSignature, providedSignature);\n'
+                '        boolean unsafe = computedSignature.equals(providedSignature);\n'
+                '        return safe && unsafe;\n'
+                '    }\n'
+                '}\n',
+                encoding="utf-8",
+            )
+            findings = [f for f in S.scan_code(src) if f.rule_id == "CRYPTO-TIMING-COMPARE"]
+            self.assertEqual(len(findings), 1)
+
+    def test_pending_intent_mixed_safe_and_unsafe_calls(self):
+        """Verify mutable PendingIntent is flagged even when immutable PendingIntent is in same method."""
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td)
+            (src / "MixedPending.java").write_text(
+                'package com.example;\n'
+                'public class MixedPending {\n'
+                '    public void setup(android.content.Context ctx, android.content.Intent i1, android.content.Intent i2, int flags) {\n'
+                '        android.app.PendingIntent pi1 = android.app.PendingIntent.getActivity(ctx, 0, i1, flags);\n'
+                '        android.app.PendingIntent pi2 = android.app.PendingIntent.getActivity(ctx, 1, i2, android.app.PendingIntent.FLAG_IMMUTABLE);\n'
+                '    }\n'
+                '}\n',
+                encoding="utf-8",
+            )
+            findings = [f for f in S.scan_code(src) if f.rule_id in ("IPC-PENDING-BUILDER", "IPC-PENDING-MUTABLE")]
+            self.assertGreaterEqual(len(findings), 1)
+
+    def test_pending_intent_inline_intent_suppression(self):
+        """Verify inline Intent construction with immutable flag is not falsely flagged while unsafe call is detected."""
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td)
+            (src / "InlinePendingSafe.java").write_text(
+                'package com.example;\n'
+                'public class InlinePendingSafe {\n'
+                '    public void setup(android.content.Context ctx, int flags) {\n'
+                '        android.app.PendingIntent pi1 = android.app.PendingIntent.getActivity(ctx, 0, new android.content.Intent(ctx, Object.class), android.app.PendingIntent.FLAG_IMMUTABLE);\n'
+                '        android.app.PendingIntent pi2 = android.app.PendingIntent.getActivity(ctx, 0, new android.content.Intent(ctx, Object.class), android.app.PendingIntent.FLAG_IMMUTABLE | flags);\n'
+                '    }\n'
+                '}\n',
+                encoding="utf-8",
+            )
+            safe_findings = [f for f in S.scan_code(src) if f.rule_id in ("IPC-PENDING-BUILDER", "IPC-PENDING-MUTABLE") and "InlinePendingSafe" in f.location]
+            self.assertEqual(len(safe_findings), 0)
+
+            (src / "EscapedIntentSafe.java").write_text(
+                'package com.example;\n'
+                'public class EscapedIntentSafe {\n'
+                '    public void setup(android.content.Context ctx, int flags) {\n'
+                '        android.app.PendingIntent pi = android.app.PendingIntent.getActivity(ctx, 0, new android.content.Intent(ctx, Object.class).putExtra("k", "a\\"b"), android.app.PendingIntent.FLAG_IMMUTABLE);\n'
+                '    }\n'
+                '}\n',
+                encoding="utf-8",
+            )
+            escaped_findings = [f for f in S.scan_code(src) if f.rule_id in ("IPC-PENDING-BUILDER", "IPC-PENDING-MUTABLE") and "EscapedIntentSafe" in f.location]
+            self.assertEqual(len(escaped_findings), 0)
+
+            (src / "InlinePendingUnsafe.java").write_text(
+                'package com.example;\n'
+                'public class InlinePendingUnsafe {\n'
+                '    public void setup(android.content.Context ctx, int flags) {\n'
+                '        android.app.PendingIntent pi = android.app.PendingIntent.getActivity(ctx, 0, new android.content.Intent(ctx, Object.class), flags);\n'
+                '    }\n'
+                '}\n',
+                encoding="utf-8",
+            )
+            unsafe_findings = [f for f in S.scan_code(src) if f.rule_id in ("IPC-PENDING-BUILDER", "IPC-PENDING-MUTABLE") and "InlinePendingUnsafe" in f.location]
+            self.assertGreaterEqual(len(unsafe_findings), 1)
+
+    def test_key_protection_requires_true(self):
+        """Verify KeyProtection explicitly setting user authentication to false is flagged."""
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td)
+            (src / "KeyAuth.java").write_text(
+                'package com.example;\n'
+                'import android.security.keystore.KeyProtection;\n'
+                'public class KeyAuth {\n'
+                '    public void init() {\n'
+                '        KeyProtection kp = new KeyProtection.Builder(1)\n'
+                '            .setUserAuthenticationRequired(false)\n'
+                '            .build();\n'
+                '    }\n'
+                '}\n',
+                encoding="utf-8",
+            )
+            findings = [f for f in S.scan_code(src) if f.rule_id == "CRYPTO-KEY-PROTECTION"]
+            self.assertEqual(len(findings), 1)
+
+    def test_also_reported_as_rendered_in_markdown(self):
+        """Verify alias tracking survives merging and renders in finding presentation block."""
+        finding = {
+            "rule_id": "CRYPTO-STATICIV",
+            "title": "Static IV",
+            "severity": "medium",
+            "masvs": "MASVS-CRYPTO-2",
+            "confidence": "potential",
+            "source": "static",
+            "location": "Test.kt:1",
+            "evidence": "byte[] iv = {1, 2, 3}",
+            "also_reported_as": ["KT-STATIC-IV"],
+        }
+        md = R._block(finding, 1)
+        self.assertIn("- **ID:** CRYPTO-STATICIV", md)
+        self.assertIn("- **Also Reported As:** KT-STATIC-IV", md)
+
+
+class TestV1OnlyFixtureSmoke(unittest.TestCase):
+    """Integration smoke test against apks/sec-fixture-v1only.apk.
+
+    Opt-in via SECAUDIT_SMOKE=1 to keep the fast unit test suite under ~2.2 seconds.
+    """
+
+    FIXTURE_PATH = ROOT / "apks" / "sec-fixture-v1only.apk"
+
+    def setUp(self):
+        self.old_config = C.CONFIG
+        C.load_config()
+
+    def tearDown(self):
+        C.CONFIG = self.old_config
+
+    @unittest.skipUnless(
+        os.environ.get("SECAUDIT_SMOKE") == "1",
+        "opt-in integration smoke test; run with SECAUDIT_SMOKE=1",
+    )
+    def test_v1only_fixture_static_analysis_end_to_end(self):
+        self.assertTrue(self.FIXTURE_PATH.is_file(), f"missing {self.FIXTURE_PATH}")
+        res = S.analyse_apk(self.FIXTURE_PATH)
+        findings = res.get("findings", [])
+        by_id = {f.get("rule_id"): f for f in findings if f.get("rule_id")}
+
+        self.assertIn("MANIFEST-V1-ONLY-SIGNING", by_id)
+        self.assertEqual(by_id["MANIFEST-V1-ONLY-SIGNING"].get("severity"), "medium")
+        self.assertFalse(by_id["MANIFEST-V1-ONLY-SIGNING"].get("positive"))
+
+        for native_rule in (
+            "NATIVE-CRYPTO-ECB",
+            "NATIVE-CRYPTO-WEAK",
+            "NATIVE-CRYPTO-STATIC-IV",
+            "NATIVE-CLEARTEXT-IP",
+            "NATIVE-CERT-PINNING",
+            "NATIVE-KEYSTORE",
+        ):
+            self.assertIn(native_rule, by_id)
+
+        for kt_rule in (
+            "KT-STATIC-IV",
+            "KT-WEBVIEW-CLIENT",
+            "KT-CLEARTEXT",
+            "KT-COMPANION-SECRET",
+        ):
+            self.assertIn(kt_rule, by_id)
+
+
+class TestReportRenderers(unittest.TestCase):
+    """Report renderer interface and multi-format output tests."""
+
+    def setUp(self):
+        self.old_config = C.CONFIG
+        C.load_config()
+        self.td = tempfile.TemporaryDirectory()
+        self.p = Path(self.td.name)
+
+    def tearDown(self):
+        C.CONFIG = self.old_config
+        self.td.cleanup()
+
+    def test_render_dispatch_and_formats(self):
+        findings = [
+            {
+                "rule_id": "TEST-RULE-1",
+                "title": "Sample Finding",
+                "severity": "high",
+                "confidence": "likely",
+                "evidence": "http://example.com/api",
+                "location": "com/example/Foo.java:42",
+                "description": "Sample description",
+                "remediation": "Sample remediation",
+            }
+        ]
+        context = {"pkg": "com.example.app", "sev_table": "| High | 1 |"}
+
+        # Markdown
+        md = R.render(findings, fmt="markdown", context=context)
+        self.assertIn("com.example.app", md)
+
+        # JSON
+        json_str = R.render(findings, fmt="json", context=context)
+        parsed = json.loads(json_str)
+        self.assertEqual(parsed["metadata"]["pkg"], "com.example.app")
+        self.assertEqual(len(parsed["findings"]), 1)
+
+        # HTML
+        html_str = R.render(findings, fmt="html", context=context)
+        self.assertIn("<!DOCTYPE html>", html_str)
+        self.assertIn("com.example.app", html_str)
+
+        # SARIF
+        sarif_str = R.render(findings, fmt="sarif", context=context)
+        sarif_doc = json.loads(sarif_str)
+        self.assertEqual(sarif_doc["version"], "2.1.0")
+        self.assertEqual(sarif_doc["runs"][0]["tool"]["driver"]["name"], "SecAudit")
+        self.assertEqual(len(sarif_doc["runs"][0]["results"]), 1)
+        res0 = sarif_doc["runs"][0]["results"][0]
+        self.assertEqual(res0["ruleId"], "TEST-RULE-1")
+        self.assertEqual(res0["level"], "error")
+        self.assertEqual(res0["locations"][0]["physicalLocation"]["artifactLocation"]["uri"], "com/example/Foo.java")
+        self.assertEqual(res0["locations"][0]["physicalLocation"]["region"]["startLine"], 42)
+        self.assertIn("primaryLocationHash", res0["partialFingerprints"])
+
+        # Unknown format raises ValueError
+        with self.assertRaises(ValueError):
+            R.render(findings, fmt="unsupported_format")
+
+    def test_sarif_schema_validation(self):
+        import jsonschema
+
+        sarif_schema = {
+            "type": "object",
+            "required": ["$schema", "version", "runs"],
+            "properties": {
+                "$schema": {"type": "string"},
+                "version": {"const": "2.1.0"},
+                "runs": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "required": ["tool", "results"],
+                        "properties": {
+                            "tool": {
+                                "type": "object",
+                                "required": ["driver"],
+                                "properties": {
+                                    "driver": {
+                                        "type": "object",
+                                        "required": ["name", "rules"],
+                                        "properties": {
+                                            "name": {"type": "string"},
+                                            "rules": {
+                                                "type": "array",
+                                                "items": {
+                                                    "type": "object",
+                                                    "required": ["id", "name", "shortDescription"],
+                                                },
+                                            },
+                                        },
+                                    },
+                                },
+                            },
+                            "results": {
+                                "type": "array",
+                                "items": {
+                                    "type": "object",
+                                    "required": ["ruleId", "level", "message", "locations", "partialFingerprints"],
+                                    "properties": {
+                                        "ruleId": {"type": "string"},
+                                        "level": {"enum": ["error", "warning", "note", "none"]},
+                                        "message": {"type": "object", "required": ["text"]},
+                                        "locations": {"type": "array"},
+                                        "partialFingerprints": {"type": "object", "required": ["primaryLocationHash"]},
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
+        }
+
+        findings = [
+            {"rule_id": "RULE-A", "title": "Critical A", "severity": "critical", "location": "A.java:10"},
+            {"rule_id": "RULE-B", "title": "High B", "severity": "high", "location": "B.java:20"},
+            {"rule_id": "RULE-C", "title": "Medium C", "severity": "medium", "location": "C.java:30"},
+            {"rule_id": "RULE-D", "title": "Low D", "severity": "low", "location": "D.java:40"},
+            {"rule_id": "RULE-E", "title": "Info E", "severity": "info", "location": "E.java:50"},
+        ]
+        sarif_str = R.render_sarif(findings)
+        doc = json.loads(sarif_str)
+        jsonschema.validate(instance=doc, schema=sarif_schema)
+
+    def test_render_app_supports_format_extensions(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            work = p / "work"
+            reports = p / "reports"
+            work.mkdir()
+            reports.mkdir()
+            app_dir = work / "com.example.app"
+            app_dir.mkdir()
+            apk = p / "app.apk"
+            apk.write_bytes(b"PK")
+            (app_dir / "apk.path").write_text(str(apk))
+            C.write_json(app_dir / "inventory.json", {"package": "com.example.app", "sha256": "abc"})
+            C.write_json(app_dir / "static.json", {"package": "com.example.app", "findings": []})
+
+            cfg = C.Config({"paths": {"work": str(work), "reports": str(reports)}})
+            for fmt, ext in (("markdown", "md"), ("json", "json"), ("sarif", "sarif"), ("html", "html")):
+                res = R.render_app(apk, cfg=cfg, fmt=fmt)
+                self.assertTrue(res.path.name.endswith(f".{ext}"))
+                self.assertTrue(res.path.exists())
+
+
+class TestCoverageGating(unittest.TestCase):
+    """--fail-on-coverage and exit code 4 tests."""
+
+    def test_fail_on_coverage_triggers_exit_4(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            work = p / "work"
+            reports = p / "reports"
+            work.mkdir()
+            reports.mkdir()
+            app_dir = work / "com.example.app"
+            app_dir.mkdir()
+            apk = p / "app.apk"
+            apk.write_bytes(b"PK")
+            (app_dir / "apk.path").write_text(str(apk))
+            C.write_json(app_dir / "inventory.json", {"package": "com.example.app", "sha256": "abc"})
+            C.record_stage_status(app_dir, "inventory", "not_run", "tool missing")
+            cfg = C.Config({"paths": {"work": str(work), "reports": str(reports)}})
+
+            with mock.patch("lib.report.render_app") as mock_render:
+                mock_render.return_value = R.RenderResult(reports / "com.example.app-report.md", [])
+                code = R.run([apk], fail_on_coverage=True, cfg=cfg)
+                self.assertEqual(code, 4)
+
+    def test_fail_on_coverage_passes_when_all_stages_complete(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            work = p / "work"
+            reports = p / "reports"
+            work.mkdir()
+            reports.mkdir()
+            app_dir = work / "com.example.app"
+            app_dir.mkdir()
+            apk = p / "app.apk"
+            apk.write_bytes(b"PK")
+            (app_dir / "apk.path").write_text(str(apk))
+            C.write_json(app_dir / "inventory.json", {"package": "com.example.app", "sha256": "abc"})
+            C.write_json(app_dir / "static.json", {"package": "com.example.app", "findings": []})
+            C.write_json(app_dir / "sca.json", {"package": "com.example.app", "findings": []})
+            C.write_json(app_dir / "mobsf.json", {"package": "com.example.app", "findings": []})
+            (app_dir / "dynamic" / "zap").mkdir(parents=True)
+            C.write_json(app_dir / "dynamic" / "findings.json", {"package": "com.example.app", "findings": []})
+            C.write_json(app_dir / "dynamic" / "zap" / "zap_passive.json", {"alerts": []})
+
+            cfg = C.Config({"paths": {"work": str(work), "reports": str(reports)}})
+            with mock.patch("lib.report.render_app") as mock_render:
+                mock_render.return_value = R.RenderResult(reports / "com.example.app-report.md", [])
+                code = R.run([apk], fail_on_coverage=True, cfg=cfg)
+                self.assertEqual(code, 0)
+
+
+class TestParallelJobs(unittest.TestCase):
+    """Parallel APK execution via --jobs flag."""
+
+    def test_all_pipeline_parallel_jobs_dispatches_cleanly(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            apk1 = p / "app1.apk"
+            apk2 = p / "app2.apk"
+            apk1.write_bytes(b"PK")
+            apk2.write_bytes(b"PK")
+
+            with mock.patch("lib.inventory.inventory") as mock_inv, \
+                 mock.patch("lib.static.analyse_apk", return_value={"package": "pkg", "counts": {}}) as mock_static, \
+                 mock.patch("lib.sca.run") as mock_sca, \
+                 mock.patch("lib.mobsf.run") as mock_mobsf, \
+                 mock.patch("lib.report.run", return_value=0) as mock_report:
+                rc = A.main(["all", "--apk", str(apk1), "--jobs", "2", "--skip", "dynamic"])
+                self.assertEqual(rc, 0)
+                mock_inv.assert_called_once()
+                mock_static.assert_called_once()
+                mock_sca.assert_called_once()
+                mock_mobsf.assert_called_once()
+                mock_report.assert_called_once()
+
+
+class TestObfuscatedFixtureSmoke(unittest.TestCase):
+    """Integration smoke test against apks/sec-fixture-obfuscated.apk.
+
+    Opt-in via SECAUDIT_SMOKE=1 to keep the fast unit test suite under ~2.2 seconds.
+    """
+
+    FIXTURE_PATH = ROOT / "apks" / "sec-fixture-obfuscated.apk"
+
+    def setUp(self):
+        self.old_config = C.CONFIG
+        C.load_config()
+
+    def tearDown(self):
+        C.CONFIG = self.old_config
+
+    @unittest.skipUnless(
+        os.environ.get("SECAUDIT_SMOKE") == "1",
+        "opt-in integration smoke test; run with SECAUDIT_SMOKE=1",
+    )
+    def test_obfuscated_fixture_smali_fallback_end_to_end(self):
+        self.assertTrue(self.FIXTURE_PATH.is_file(), f"missing {self.FIXTURE_PATH}")
+        res = S.analyse_apk(self.FIXTURE_PATH)
+        findings = res.get("findings", [])
+        smali_findings = [f for f in findings if f.get("extra", {}).get("engine") == "smali" or f.get("engine") == "smali"]
+        self.assertTrue(len(smali_findings) > 0, "Smali fallback must produce findings for obfuscated fixture")
+
 
 
 if __name__ == "__main__":

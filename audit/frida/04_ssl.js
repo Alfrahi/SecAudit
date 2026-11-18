@@ -141,23 +141,107 @@ __register(function () {
   });
 
   __install('com.android.org.conscrypt.TrustManagerImpl', 240, function (Pix) {
-    Pix.verifyChain.implementation = function (ucerts, authType, ocspData) {
-      var info = {
-        event: 'Conscrypt.TrustManagerImpl.verifyChain',
-        authType: authType,
-        chain_len: __safe(function () { return ucerts ? ucerts.length : 0; }, 0)
-      };
-      try {
-        var res = this.verifyChain(ucerts, authType, ocspData);
-        info.verified = true;
-        __send('ssl', info);
-        return res;
-      } catch (e) {
-        info.verified = false;
-        info.error = __clip(__safe(function () { return String(e); }, ''), 160);
-        __send('ssl', info);
-        throw e;
+    if (Pix.verifyChain && Pix.verifyChain.overloads && Pix.verifyChain.overloads.length) {
+      var knownSignatures = [
+        ['[Ljava.security.cert.X509Certificate;', 'java.lang.String', 'java.lang.String'],
+        ['[Ljava.security.cert.X509Certificate;', 'java.lang.String', 'java.lang.String', 'boolean'],
+        ['[Ljava.security.cert.X509Certificate;', 'javax.net.ssl.SSLSession', 'java.lang.String', 'boolean']
+      ];
+      var hookedCount = 0;
+      for (var k = 0; k < knownSignatures.length; k++) {
+        var sig = knownSignatures[k];
+        try {
+          var methodOv = Pix.verifyChain.overload.apply(Pix.verifyChain, sig);
+          if (methodOv) {
+            (function (ov, sigStr) {
+              ov.implementation = function () {
+                var args = arguments;
+                var info = {
+                  event: 'Conscrypt.TrustManagerImpl.verifyChain',
+                  signature: sigStr,
+                  args_count: args.length
+                };
+                try {
+                  var res = ov.apply(this, args);
+                  info.verified = true;
+                  __send('ssl', info);
+                  return res;
+                } catch (e) {
+                  info.verified = false;
+                  info.error = __clip(__safe(function () { return String(e); }, ''), 160);
+                  __send('ssl', info);
+                  throw e;
+                }
+              };
+            })(methodOv, sig.join(','));
+            hookedCount++;
+            __send('ssl', { event: 'conscrypt_hooked', signature: sig.join(',') });
+          }
+        } catch (ignored) {}
       }
-    };
+      if (hookedCount === 0) {
+        Pix.verifyChain.overloads.forEach(function (ov, idx) {
+          ov.implementation = function () {
+            var args = arguments;
+            var info = {
+              event: 'Conscrypt.TrustManagerImpl.verifyChain',
+              overload_index: idx,
+              args_count: args.length
+            };
+            try {
+              var res = ov.apply(this, args);
+              info.verified = true;
+              __send('ssl', info);
+              return res;
+            } catch (e) {
+              info.verified = false;
+              info.error = __clip(__safe(function () { return String(e); }, ''), 160);
+              __send('ssl', info);
+              throw e;
+            }
+          };
+        });
+      }
+    }
+  }, true);
+
+  __install('okhttp3.CertificatePinner', 240, function (CP) {
+    if (CP.check && CP.check.overloads && CP.check.overloads.length) {
+      CP.check.overloads.forEach(function (ov) {
+        ov.implementation = function (host, peerCerts) {
+          var opts = __opts() || {};
+          if (opts.unpin) {
+            __send('ssl', {
+              event: 'unpin_okhttp',
+              host: __clip(String(host || ''), 120)
+            });
+            return;
+          }
+          try {
+            var res = ov.apply(this, arguments);
+            var pinsCount = -1;
+            try {
+              if (this.pins && this.pins.value) {
+                pinsCount = this.pins.value.size ? this.pins.value.size() : -1;
+              } else if (this.getPins && typeof this.getPins === 'function') {
+                pinsCount = this.getPins().size();
+              } else if (this.findMatchingPins && typeof this.findMatchingPins === 'function') {
+                pinsCount = this.findMatchingPins(host).size();
+              }
+            } catch (ignored) {}
+            if (pinsCount !== 0) {
+              __send('ssl', {
+                event: 'pinning_active',
+                host: __clip(String(host || ''), 120),
+                pins_count: pinsCount
+              });
+            }
+            return res;
+          } catch (e) {
+            throw e;
+          }
+        };
+      });
+    }
   }, true);
 });

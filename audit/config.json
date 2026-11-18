@@ -14,23 +14,18 @@
     "java_jdk21": "",
     "apktool": "tools/apktool/apktool.jar",
     "jadx": "tools/jadx/bin/jadx",
-    "jadx_gui": "tools/jadx/bin/jadx-gui",
     "dependency_check": "tools/dependency-check/bin/dependency-check.sh",
     "zap_sh": "tools/zap/zap.sh",
     "apksigner": "",
     "aapt2": "",
-    "android_sdk": "",
-    "sdkmanager": ""
+    "android_sdk": ""
   },
   "device": {
     "preference": "emulator",
     "emulator_default": "Root",
-    "emulator_noroot": "Default",
-    "boot_timeout_sec": 180,
     "install_flags": "-r -t"
   },
   "mobsf": {
-    "container": "mobsf-audit",
     "image": "opensecurity/mobile-security-framework-mobsf:latest",
     "api_url": "http://127.0.0.1:8000",
     "api_key_env": "MOBSF_API_KEY",
@@ -43,8 +38,7 @@
     "port": 8090,
     "host": "127.0.0.1",
     "mode": "safe",
-    "api_key_env": "ZAP_API_KEY",
-    "use_system_ca": true
+    "api_key_env": "ZAP_API_KEY"
   },
   "sca": {
     "osv": {
@@ -69,8 +63,7 @@
       "09_emulator",
       "10_privacy",
       "11_deviceprivacy"
-    ],
-    "spawn_timeout_sec": 60
+    ]
   },
   "scan": {
     "skip_thirdparty_paths": [
@@ -87,6 +80,9 @@
       "resource_file_max_bytes": 2097152,
       "resource_total_max_bytes": 20971520
     }
+  },
+  "dynamic": {
+    "surface_unmatched_events": false
   },
   "report": {
     "stale_after_days": 30,

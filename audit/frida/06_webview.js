@@ -47,25 +47,68 @@ __register(function () {
 
   __install('android.webkit.WebView', 240, function (WJA) {
     WJA.addJavascriptInterface.implementation = function (obj, name) {
-      __send('webview', { event: 'addJavascriptInterface', bridge: name,
-        class: __safe(function () { return obj.getClass().getName(); }, '') });
+      var exposedMethods = [];
+      __safe(function () {
+        if (obj) {
+          var methods = obj.getClass().getMethods();
+          for (var i = 0; i < methods.length; i++) {
+            var annotations = methods[i].getAnnotations();
+            for (var j = 0; j < annotations.length; j++) {
+              if (annotations[j].annotationType().getName() === 'android.webkit.JavascriptInterface') {
+                exposedMethods.push(methods[i].getName());
+                break;
+              }
+            }
+          }
+        }
+      });
+      __send('webview', {
+        event: 'addJavascriptInterface',
+        bridge: name,
+        class: __safe(function () { return obj.getClass().getName(); }, ''),
+        methods: exposedMethods
+      });
       return this.addJavascriptInterface(obj, name);
     };
   });
 
   __install('android.webkit.WebViewClient', 240, function (SUR) {
-    SUR.shouldOverrideUrlLoading.overload('android.webkit.WebView', 'android.webkit.WebResourceRequest')
-      .implementation = function (v, req) {
-        var rawUrl = __safe(function () { return String(req.getUrl()); }) || '';
-        var cleanUrl = __stripQuery(rawUrl);
-        var host = __extractHost(cleanUrl);
-        __send('webview', {
-          event: 'shouldOverrideUrlLoading',
-          url: __clip(cleanUrl, 240),
-          host: host,
-          host_class: __hostClass(host)
-        });
-        return this.shouldOverrideUrlLoading(v, req);
-      };
+    if (SUR.shouldOverrideUrlLoading) {
+      try {
+        SUR.shouldOverrideUrlLoading.overload('android.webkit.WebView', 'android.webkit.WebResourceRequest')
+          .implementation = function (v, req) {
+            var rawUrl = __safe(function () { return String(req.getUrl()); }) || '';
+            var cleanUrl = __stripQuery(rawUrl);
+            var host = __extractHost(cleanUrl);
+            var isIntent = cleanUrl.indexOf('intent:') === 0;
+            __send('webview', {
+              event: 'shouldOverrideUrlLoading',
+              url: __clip(cleanUrl, 240),
+              host: host,
+              host_class: __hostClass(host),
+              intent_scheme: isIntent,
+              action: isIntent ? 'intent_redirect' : 'override'
+            });
+            return this.shouldOverrideUrlLoading(v, req);
+          };
+      } catch (e1) {}
+      try {
+        SUR.shouldOverrideUrlLoading.overload('android.webkit.WebView', 'java.lang.String')
+          .implementation = function (v, urlStr) {
+            var cleanUrl = __stripQuery(String(urlStr || ''));
+            var host = __extractHost(cleanUrl);
+            var isIntent = cleanUrl.indexOf('intent:') === 0;
+            __send('webview', {
+              event: 'shouldOverrideUrlLoading',
+              url: __clip(cleanUrl, 240),
+              host: host,
+              host_class: __hostClass(host),
+              intent_scheme: isIntent,
+              action: isIntent ? 'intent_redirect' : 'override'
+            });
+            return this.shouldOverrideUrlLoading(v, urlStr);
+          };
+      } catch (e2) {}
+    }
   });
 });

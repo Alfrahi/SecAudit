@@ -75,12 +75,16 @@ def as_config(cfg: Config | dict | None = None) -> Config:
 
     Falls back to the module-level CONFIG shim if None is provided.
     """
+    global CONFIG
     if cfg is None:
-        cfg = CONFIG
+        if not isinstance(CONFIG, Config):
+            CONFIG = Config(CONFIG)
+        return CONFIG
     if isinstance(cfg, Config):
         return cfg
     if isinstance(cfg, dict):
         return Config(cfg)
+    return Config()
     return Config()
 
 SEV_ORDER = {"critical": 5, "high": 4, "medium": 3, "low": 2, "info": 1}
@@ -322,12 +326,26 @@ KNOWN_CONFIG_SCHEMA = {
         "sdk_findings_cap": (int,),
         "secrets": (dict,),
     },
+    "dynamic": {
+        "surface_unmatched_events": (bool,),
+    },
     "report": {
         "stale_after_days": (int,),
         "confidence_weights": (dict,),
         "dynamic_arbitration": (bool,),
         "evidence_locations": (int,),
     },
+}
+
+
+INERT_CONFIG_KEYS: set[tuple[str, str]] = {
+    ("device", "emulator_noroot"),
+    ("device", "boot_timeout_sec"),
+    ("frida", "spawn_timeout_sec"),
+    ("tools", "jadx_gui"),
+    ("tools", "sdkmanager"),
+    ("mobsf", "container"),
+    ("zap", "use_system_ca"),
 }
 
 
@@ -363,6 +381,8 @@ def validate_config(cfg: dict) -> list[str]:
             continue
 
         for key, val in sec_val.items():
+            if (section, key) in INERT_CONFIG_KEYS:
+                warnings.append(f"'{section}.{key}' is documented but inert (has no effect)")
             if key not in schema_spec:
                 warnings.append(f"unknown key in '{section}': '{key}'")
             else:
@@ -551,7 +571,6 @@ def load_config(path: Path | str | None = None) -> Config:
         "device": {"preference": "emulator", "emulator_default": "Root",
                    "install_flags": "-r -t"},
         "mobsf": {"enabled": False, "api_key_env": "MOBSF_API_KEY",
-                  "container": "mobsf-audit",
                   "image": "opensecurity/mobile-security-framework-mobsf:latest",
                   "data_dir": ".mobsf", "startup_timeout_sec": 180},
         "zap": {"port": 8090, "mode": "safe"},
@@ -576,6 +595,9 @@ def load_config(path: Path | str | None = None) -> Config:
                 "resource_file_max_bytes": 2097152,
                 "resource_total_max_bytes": 20971520,
             },
+        },
+        "dynamic": {
+            "surface_unmatched_events": False,
         },
         "report": {
             "stale_after_days": 30,
@@ -762,6 +784,10 @@ def workdir_for(apk, cfg: Config | dict | None = None) -> Path:
     work/<stem>/inventory.json with an `apk.path` marker.  We resolve by APK
     path first, then by package slug, then by stem, so every stage lands in
     the same directory regardless of how the package was discovered.
+
+    Directory resolution is marker-based (relying on `apk.path` and package
+    inventory rather than caller-supplied paths), containing any path
+    traversal segments and ensuring hermetic directory identity.
     """
     apk_p = str(Path(apk).resolve())
     wd = work_dir(cfg=cfg)

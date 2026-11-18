@@ -121,21 +121,21 @@ config file merged over `audit/config.json`), `--work-dir DIR`,
 
 | Command | Purpose |
 |---|---|
-| `preflight` | Checks every tool, device, MobSF and ZAP |
+| `preflight` | Checks every tool, device, MobSF and ZAP (and compares versions against tool_versions.json) |
 | `inventory [--apk X]` | SHA-256, signer cert, aapt badging, SDK levels |
-| `static [--apk X] [--no-decompile]` | apktool + jadx + 71 MASVS rules (Java, native `.so`, smali fallback) |
+| `static [--apk X] [--no-decompile]` | apktool + jadx + 95 MASVS rules (Java, native `.so`, smali fallback) |
 | `sca [--apk X]` | dependency-check (needs internet for the NVD feed) |
 | `mobsf start|stop|status` | Manage the local MobSF container (create/stop/inspect) |
 | `mobsf [--apk X]` | MobSF upload/scan/report via REST API |
 | `start mobsf|zap` | Alias for `<service> start` (same code path) |
 | `dynamic [--apk X] [--pkg P] [--duration N] [--spoof] [--hide-root] [--unpin] [--proxy]` | Frida hooks on device |
 | `zap start` / `zap export [--out DIR] [--apk X]` | Start passive proxy / dump findings |
-| `report [--apk X] [--fail-on SEV] [--fail-on-confidence CONF] [--include-potential]` | Markdown + JSON per app, plus SUMMARY |
+| `report [--apk X] [--format FMT] [--fail-on SEV] [--fail-on-confidence CONF] [--fail-on-coverage] [--include-potential]` | Render reports (markdown, json, sarif, html) per app, plus SUMMARY |
 | `clean [--apk X] [--yes]` | Reclaim work/ disk; keeps every JSON result |
-| `all [--apk X] [--skip X] [--no-decompile] [--with-dynamic] ...` | Everything except `dynamic` |
+| `all [--apk X] [--jobs N] [--format FMT] [--fail-on-coverage] [--skip X] [--no-decompile] [--with-dynamic] ...` | Everything except `dynamic` (parallelised across APKs via --jobs) |
 
 Exit statuses: `0` success, `1` nothing to do / no APKs found / stage failure,
-`3` only from `report --fail-on SEV`.
+`3` only from `report --fail-on SEV`, `4` from `--fail-on-coverage` when stages are missing or stale.
 
 `--spoof` / `--hide-root` / `--unpin` are **only** for apps that refuse to run
 in the emulator; they are recorded in the report as environment controls so the
@@ -272,6 +272,8 @@ machine-specific absolute paths.
                            "resource_file_max_bytes": 2097152,
                            "resource_total_max_bytes": 20971520 } },
 
+  "dynamic": { "surface_unmatched_events": false },
+
   "report": {
     "stale_after_days": 30,
     "confidence_weights": { "confirmed": 1.0, "likely": 0.75, "potential": 0.35 },
@@ -347,18 +349,18 @@ and the ZAP API.
 
 ## Static analysis
 
-`static` scans three surfaces: jadx-decompiled Java/Kotlin (the 57-rule code
+`static` scans three surfaces: jadx-decompiled Java/Kotlin (the 74-rule code
 set — a `*.java` glob also matches `.kt` — including SDK-gated rules such as
 `IPC-RECEIVER-UNEXPORTED` on targetSdk 34+, whose regexes cross statement
 boundaries and are gated by `min_target_sdk` against the decoded manifest's
 `targetSdkVersion` rather than by guesswork; an unknown SDK means the rule
-applies), the ASCII strings of bundled `lib/<abi>/*.so` (2 native rules for
-cleartext endpoints and secret literals), and — when jadx yields no sources —
-apktool smali (12 rules, reusing canonical ids so they dedupe with jadx
+applies), the ASCII strings of bundled `lib/<abi>/*.so` (8 native rules for
+cleartext endpoints, cryptography, and secrets), and — when jadx yields no sources —
+apktool smali (13 rules, reusing canonical ids so they dedupe with jadx
 findings) so code coverage is never silently zero.
 
-Plus 21 manifest/resource rules over the decoded `AndroidManifest.xml` and
-resource XML — 92 rule entries in total, 80 distinct rule ids.
+Plus 28 manifest/resource rules over the decoded `AndroidManifest.xml` and
+resource XML — 123 rule entries in total, 110 distinct rule ids.
 
 Library noise is suppressed at segment boundaries: `rules_code.SKIP_PACKAGES`
 (22 known library package prefixes ending in `/`), `THIRDPARTY_PREFIXES`, and
@@ -383,14 +385,14 @@ Every rule ships with `cwe`, `description`, `impact`, `remediation` and `verify`
 metadata in JSON and Markdown reports. Severity is the rule's default; the
 report keeps the strongest severity/confidence when engines merge.
 
-### Native `.so` rules (2)
+### Native `.so` rules (8)
 
 | Rule | Title | Severity | MASVS | CWE | Confidence |
 |---|---|---|---|---|---|
 | `NATIVE-CLEARTEXT` | Cleartext HTTP endpoint in native code | medium | MASVS-NETWORK-1 | CWE-319 | likely |
 | `NATIVE-SECRET` | Secret-shaped literal in native code | high | MASVS-STORAGE-2 | CWE-798 | potential |
 
-### Smali fallback rules (12)
+### Smali fallback rules (13)
 
 Applied only when jadx produces no sources; ids are canonical so they dedupe
 with the equivalent Java findings in this catalogue.
@@ -410,12 +412,12 @@ with the equivalent Java findings in this catalogue.
 | `PLAT-OVERLAY-WINDOW` | medium | MASVS-PLATFORM-3 | CWE-1021 | likely |
 | `NET-CERT-PINNING` | info | MASVS-NETWORK-2 | CWE-295 | confirmed |
 
-### Code rules — Java/Kotlin (57)
+### Code rules — Java/Kotlin (74)
 
-`RULES` in `audit/lib/rules_code.py`. Four `info` rows are **positive
-controls** (`POSITIVE`): `NET-CERT-PINNING`, `PLAT-ENCRYPTED-SP`,
-`PLAT-TAPJACKING-PROTECTED` and `SECRET-GOOGLE-API` describe a defensive control
-or public client configuration in use, never a defect, and do not reduce the score.
+`RULES` in `audit/lib/rules_code.py`. Informational rows describing defensive
+controls or public configuration (such as certificate pinning, encrypted storage,
+modern signature schemes, or tapjacking protection) are marked positive (`POSITIVE`)
+and do not reduce the score.
 
 | Rule | Title | Severity | MASVS | CWE | Confidence |
 |---|---|---|---|---|---|
@@ -479,7 +481,7 @@ or public client configuration in use, never a defect, and do not reduce the sco
 | `SECRET-JWT-TOKEN` | Hardcoded JSON Web Token (JWT) | high | MASVS-STORAGE-2 | CWE-798 | likely |
 | `SECRET-STRIPE-KEY` | Hardcoded Stripe live secret key | critical | MASVS-STORAGE-2 | CWE-798 | confirmed |
 
-### Manifest / resource rules (21)
+### Manifest / resource rules (28)
 
 `MANIFEST_RULES` in `audit/lib/rules_manifest.py` is pure data; payload
 extraction and the decision live in `static.manifest_findings()`. Every id
@@ -864,6 +866,12 @@ feeds scoring, the severity table or the MASVS coverage table.
 * Every manifest/code finding carries `cwe`, `description`, `impact`,
   `remediation` and `verify` metadata in JSON and Markdown reports.
 
+## Evidence arbitration
+
+Findings observed on instrumented dynamic paths are corroborated or refuted:
+* Corroborated observations maintain severity and are promoted to `confirmed` confidence.
+* Refuted observations (where defensive controls are verified on the active execution path) are downgraded by one severity level and annotated with runtime evidence in a dedicated report section, never deleted outright.
+
 ## Accepted risks (baseline)
 
 `audit/baseline.json` records risks the client formally accepted. A suppressed
@@ -967,7 +975,7 @@ Analyst volume and rule distribution summaries can be run across scanned targets
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (419 passed, 3 skipped, ~2.2s, no device/network)
+.venv/bin/python -m pytest -q                # fast suite (454 passed, 5 skipped, ~2.8s, no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .

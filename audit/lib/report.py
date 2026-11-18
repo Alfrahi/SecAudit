@@ -1,6 +1,9 @@
 """Report rendering: per-app markdown + machine-readable JSON + cross-app summary."""
 from __future__ import annotations
 
+import hashlib
+import html
+import json
 import math
 import os
 import re
@@ -16,7 +19,9 @@ from . import rules_manifest as RM
 # permission inventories are *not* controls even though they are informational.
 POSITIVE_IDS = {
     "MANIFEST-PINNING", "PLAT-ENCRYPTED-SP", "DYN-DETECTOR", "PLAT-TAPJACKING-PROTECTED",
-    "NET-CERT-PINNING", "SECRET-GOOGLE-API",
+    "NET-CERT-PINNING", "SECRET-GOOGLE-API", "NATIVE-CERT-PINNING", "STORE-ENCRYPTED-DB",
+    "WEB-ASSET-LOADER", "WEB-RENDER-CRASH", "DYN-SSL-PINNING-ACTIVE",
+    "MANIFEST-SIGNING-MODERN",
 }
 
 # Cross-engine duplicates.  MobSF keys are derived from its own rule names;
@@ -48,6 +53,12 @@ DEDUPE_ALIASES = {
     "dyn-priv-device-id": "PRIV-DEVICE-ID",
     "dyn-priv-sms": "PRIV-SMS",
     "dyn-priv-location": "PRIV-LOCATION",
+    "native-cleartext-ip": "NATIVE-CLEARTEXT",
+    "kt-cleartext": "NET-CLEARTEXT",
+    "kt-webview-client": "WEB-SSL-ERROR",
+    "kt-static-iv": "CRYPTO-STATICIV",
+    "kt-companion-secret": "SECRET-ASSIGN",
+    "dyn-web-intent-redirect": "WEB-INTENT-REDIRECT",
     # A crypto-bound biometric gate is the intended use, so it stays its own
     # informational finding rather than merging into the defect rule.
     "dyn-auth-biometric": "AUTH-BIOMETRIC-NO-CRYPTO",
@@ -983,9 +994,10 @@ def _block(f: dict, idx: int) -> str:
     reach_suffix = f" {reach}" if reach else ""
     title = f"{f['title']}{reach_suffix}"
     note_line = f"\n- **Note:** {C.redact(str(f['note']))}" if f.get("note") else ""
+    alias_line = f"\n- **Also Reported As:** {', '.join(f['also_reported_as'])}" if f.get("also_reported_as") else ""
     return f"""### {idx}. {title}
 
-- **ID:** {f.get('rule_id')}
+- **ID:** {f.get('rule_id')}{alias_line}
 - **Severity:** {C.SEV_LABEL.get(f.get('severity', 'info'), f.get('severity'))}
 - **MASVS:** {f.get('masvs')}
 - **Confidence:** {f.get('confidence', 'potential')}
@@ -1093,8 +1105,290 @@ class RenderResult(NamedTuple):
     findings: list[dict]
 
 
+class _SafeDict(dict):
+    def __missing__(self, key: str) -> str:
+        return ""
+
+
+def render_markdown(findings: list[dict], context: dict | None = None) -> str:
+    """Render findings into Markdown report format."""
+    if context:
+        return TEMPLATE.format_map(_SafeDict(context))
+    lines = ["# SecAudit Report", "", f"Total findings: {len(findings)}", ""]
+    for i, f in enumerate(findings, 1):
+        lines.append(_block(f, i))
+    return "\n".join(lines)
+
+
+def render_json(findings: list[dict], context: dict | None = None) -> str:
+    """Render findings and metadata into machine-readable JSON format."""
+    ctx = {k: v for k, v in (context or {}).items()
+           if isinstance(v, (str, int, float, bool, list, dict))}
+    return json.dumps({"metadata": ctx, "findings": findings}, indent=2, default=str)
+
+
+def render_sarif(findings: list[dict], context: dict | None = None) -> str:
+    """Render findings into SARIF 2.1.0 JSON format."""
+    sev_map = {
+        "critical": "error",
+        "high": "error",
+        "medium": "warning",
+        "low": "note",
+        "info": "note",
+    }
+    sarif_rules: dict[str, dict] = {}
+    sarif_results: list[dict] = []
+
+    for f in findings:
+        rule_id = str(f.get("rule_id", "UNKNOWN"))
+        title = str(f.get("title", rule_id))
+        desc = str(f.get("description") or f.get("impact") or title)
+        remediation = str(f.get("remediation") or "")
+        sev = str(f.get("severity", "info")).lower()
+        level = sev_map.get(sev, "note")
+
+        if rule_id not in sarif_rules:
+            rule_entry: dict = {
+                "id": rule_id,
+                "name": re.sub(r"[^A-Za-z0-9_]+", "_", title).strip("_"),
+                "shortDescription": {"text": title},
+                "fullDescription": {"text": desc},
+                "defaultConfiguration": {"level": level},
+                "properties": {
+                    "security-severity": "9.0" if sev == "critical" else "7.0" if sev == "high" else "4.0" if sev == "medium" else "2.0",
+                },
+            }
+            if remediation:
+                rule_entry["help"] = {"text": remediation}
+            sarif_rules[rule_id] = rule_entry
+
+        locations = []
+        raw_locs = f.get("locations") or []
+        if not raw_locs and f.get("location"):
+            raw_locs = [{"file": f.get("location")}]
+
+        for loc in raw_locs:
+            if isinstance(loc, dict):
+                file_str = str(loc.get("file", ""))
+                line_val = loc.get("line")
+            else:
+                file_str = str(loc)
+                line_val = None
+
+            if ":" in file_str and not line_val:
+                parts = file_str.rsplit(":", 1)
+                if parts[1].isdigit():
+                    file_str, line_val = parts[0], int(parts[1])
+
+            artifact_loc = {"uri": file_str or "unknown"}
+            region: dict = {}
+            if line_val:
+                try:
+                    line_int = int(line_val)
+                    if line_int > 0:
+                        region["startLine"] = line_int
+                except (ValueError, TypeError):
+                    pass
+
+            loc_entry: dict = {
+                "physicalLocation": {
+                    "artifactLocation": artifact_loc,
+                }
+            }
+            if region:
+                loc_entry["physicalLocation"]["region"] = region
+            locations.append(loc_entry)
+
+        if not locations:
+            locations = [{
+                "physicalLocation": {
+                    "artifactLocation": {"uri": "unknown"}
+                }
+            }]
+
+        first_loc = locations[0]["physicalLocation"]
+        loc_uri = first_loc["artifactLocation"]["uri"]
+        loc_line = first_loc.get("region", {}).get("startLine", 1)
+        fp_hash = hashlib.sha256(f"{rule_id}:{loc_uri}:{loc_line}".encode()).hexdigest()
+
+        result_entry = {
+            "ruleId": rule_id,
+            "level": level,
+            "message": {
+                "text": f"{title}: {f.get('evidence', '')}" if f.get("evidence") else title
+            },
+            "locations": locations,
+            "partialFingerprints": {
+                "primaryLocationHash": fp_hash,
+            },
+        }
+        sarif_results.append(result_entry)
+
+    sarif_doc = {
+        "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/master/Schemata/sarif-schema-2.1.0.json",
+        "version": "2.1.0",
+        "runs": [
+            {
+                "tool": {
+                    "driver": {
+                        "name": "SecAudit",
+                        "version": "1.0.0",
+                        "informationUri": "https://github.com/0Dev/SecAudit",
+                        "rules": list(sarif_rules.values()),
+                    }
+                },
+                "results": sarif_results,
+            }
+        ],
+    }
+    return json.dumps(sarif_doc, indent=2)
+
+
+def _markdown_to_html(text: str) -> str:
+    lines = text.splitlines()
+    out = []
+    in_code = False
+    code_lines = []
+    in_table = False
+    table_header = True
+    in_list = False
+
+    def close_blocks():
+        nonlocal in_table, in_list, table_header
+        res = []
+        if in_table:
+            res.append("</table>")
+            in_table = False
+            table_header = True
+        if in_list:
+            res.append("</ul>")
+            in_list = False
+        return res
+
+    for line in lines:
+        s = line.strip()
+        if s.startswith("```"):
+            if in_code:
+                out.append("<pre><code>" + html.escape("\n".join(code_lines)) + "</code></pre>")
+                code_lines = []
+                in_code = False
+            else:
+                out.extend(close_blocks())
+                in_code = True
+            continue
+        if in_code:
+            code_lines.append(line)
+            continue
+
+        if s.startswith("|") and s.endswith("|"):
+            if not in_table:
+                out.extend(close_blocks())
+                out.append("<table>")
+                in_table = True
+                table_header = True
+            cells = [c.strip() for c in s[1:-1].split("|")]
+            if all(re.match(r"^:?-+:?$", c) for c in cells):
+                table_header = False
+                continue
+            tag = "th" if table_header else "td"
+            row = "".join(f"<{tag}>" + html.escape(c) + f"</{tag}>" for c in cells)
+            out.append(f"<tr>{row}</tr>")
+            continue
+        elif in_table:
+            out.extend(close_blocks())
+
+        if s.startswith("- "):
+            if not in_list:
+                out.extend(close_blocks())
+                out.append("<ul>")
+                in_list = True
+            item = html.escape(s[2:])
+            item = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", item)
+            item = re.sub(r"`([^`]+)`", r"<code>\1</code>", item)
+            out.append(f"<li>{item}</li>")
+            continue
+        elif in_list:
+            out.extend(close_blocks())
+
+        if s.startswith("#"):
+            out.extend(close_blocks())
+            m = re.match(r"^(#+)\s*(.*)$", s)
+            if m:
+                level = min(6, len(m.group(1)))
+                htext = html.escape(m.group(2))
+                out.append(f"<h{level}>{htext}</h{level}>")
+                continue
+
+        if s.startswith(">"):
+            out.extend(close_blocks())
+            btext = html.escape(s[1:].strip())
+            out.append(f"<blockquote>{btext}</blockquote>")
+            continue
+
+        if not s:
+            out.extend(close_blocks())
+            continue
+
+        out.extend(close_blocks())
+        p = html.escape(s)
+        p = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", p)
+        p = re.sub(r"`([^`]+)`", r"<code>\1</code>", p)
+        out.append(f"<p>{p}</p>")
+
+    out.extend(close_blocks())
+    return "\n".join(out)
+
+
+def render_html(findings: list[dict], context: dict | None = None) -> str:
+    """Render findings into self-contained HTML report format."""
+    md_text = render_markdown(findings, context=context)
+    title = (context or {}).get("pkg", "SecAudit Report")
+    body_html = _markdown_to_html(md_text)
+    return (
+        "<!DOCTYPE html>\n"
+        "<html lang=\"en\">\n"
+        "<head>\n"
+        "<meta charset=\"utf-8\">\n"
+        "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">\n"
+        f"<title>SecAudit Report - {html.escape(str(title))}</title>\n"
+        "<style>\n"
+        "body { font-family: -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; color: #24292e; max-width: 960px; margin: 40px auto; padding: 0 20px; }\n"
+        "h1, h2, h3, h4 { border-bottom: 1px solid #eaecef; padding-bottom: 0.3em; margin-top: 24px; margin-bottom: 16px; }\n"
+        "table { border-collapse: collapse; width: 100%; margin: 16px 0; }\n"
+        "th, td { border: 1px solid #dfe2e5; padding: 6px 13px; text-align: left; }\n"
+        "th { background-color: #f6f8fa; font-weight: 600; }\n"
+        "tr:nth-child(2n) { background-color: #f8f8f8; }\n"
+        "code { background-color: rgba(27,31,35,0.05); border-radius: 3px; padding: 0.2em 0.4em; font-family: monospace; font-size: 85%; }\n"
+        "pre { background-color: #f6f8fa; border-radius: 3px; padding: 16px; overflow: auto; line-height: 1.45; }\n"
+        "pre code { background-color: transparent; padding: 0; }\n"
+        "blockquote { margin: 0; padding: 0 1em; color: #6a737d; border-left: 0.25em solid #dfe2e5; }\n"
+        "ul { padding-left: 2em; }\n"
+        "</style>\n"
+        "</head>\n"
+        "<body>\n"
+        f"{body_html}\n"
+        "</body>\n"
+        "</html>\n"
+    )
+
+
+def render(findings: list[dict], fmt: str = "markdown", context: dict | None = None) -> str:
+    """Render findings behind a unified format dispatch."""
+    fmt_norm = str(fmt).lower().strip()
+    if fmt_norm in ("markdown", "md"):
+        return render_markdown(findings, context=context)
+    elif fmt_norm == "json":
+        return render_json(findings, context=context)
+    elif fmt_norm == "sarif":
+        return render_sarif(findings, context=context)
+    elif fmt_norm == "html":
+        return render_html(findings, context=context)
+    raise ValueError(f"unsupported report format: '{fmt}' (supported: markdown, json, sarif, html)")
+
+
 def render_app(apk: Path, include_potential: bool = False,
-               cfg: C.Config | dict | None = None) -> RenderResult:
+               cfg: C.Config | dict | None = None,
+               fmt: str = "markdown") -> RenderResult:
     c = C.as_config(cfg)
     slug = C.workdir_for(apk, cfg=c).name
     findings = load_findings(slug, cfg=c)
@@ -1179,25 +1473,36 @@ def render_app(apk: Path, include_potential: bool = False,
         m = re.search(r"osv:\s*queried(?:\s*\([^)]*\))?", db_state)
         reason = m.group(0) if m else "osv: queried"
         coverage_notes += f"\n\n_Coverage note (SCA): {reason}._"
-    text = TEMPLATE.format(
-        pkg=inv.get("package") or slug, version=ver, apk=str(apk),
-        sha=inv.get("sha256", "n/a"), ts=C.now_iso(), sev_table=sev_table,
-        engagement=_engagement_block(cfg=c), masvs_table=_masvs_table(app_findings),
-        score=score, rating=rating, positives=pos_block,
-        coverage=COV.coverage_table(status),
-        coverage_notes=coverage_notes,
-        framework=_framework_block(framework),
-        framework_limit=_framework_limit(framework),
-        findings="\n".join(_block(f, i) for i, f in enumerate(primary, 1)) or "None.",
-        third_party=tp_section,
-        third_party_limit=tp_limit,
-        suppressed=sup_section,
-        arbitration_section=arbitration_section,
-        sbom_section=sbom_section,
-        honesty_note=honesty_note,
-        appendix_b=appendix_b,
-    )
-    out = C.reports_dir(cfg=c) / f"{slug}-report.md"
+
+    context = {
+        "pkg": inv.get("package") or slug,
+        "version": ver,
+        "apk": str(apk),
+        "sha": inv.get("sha256", "n/a"),
+        "ts": C.now_iso(),
+        "sev_table": sev_table,
+        "engagement": _engagement_block(cfg=c),
+        "masvs_table": _masvs_table(app_findings),
+        "score": score,
+        "rating": rating,
+        "positives": pos_block,
+        "coverage": COV.coverage_table(status),
+        "coverage_notes": coverage_notes,
+        "framework": _framework_block(framework),
+        "framework_limit": _framework_limit(framework),
+        "findings": "\n".join(_block(f, i) for i, f in enumerate(primary, 1)) or "None.",
+        "third_party": tp_section,
+        "third_party_limit": tp_limit,
+        "suppressed": sup_section,
+        "arbitration_section": arbitration_section,
+        "sbom_section": sbom_section,
+        "honesty_note": honesty_note,
+        "appendix_b": appendix_b,
+    }
+    text = render(findings, fmt=fmt, context=context)
+    ext_map = {"markdown": "md", "md": "md", "json": "json", "sarif": "sarif", "html": "html"}
+    ext = ext_map.get(fmt.lower(), "md")
+    out = C.reports_dir(cfg=c) / f"{slug}-report.{ext}"
     out.write_text(text, encoding="utf-8")
     C.write_json(C.reports_dir(cfg=c) / f"{slug}-findings.json", findings)
     C.write_json(C.work_dir(cfg=c) / slug / "findings.all.json", findings)
@@ -1241,6 +1546,8 @@ def _parse_existing_summary(text: str) -> tuple[dict[str, str], dict[str, str]]:
 def run(apks: list[Path], fail_on: str | None = None,
         fail_on_confidence: str | None = None,
         include_potential: bool = False,
+        fail_on_coverage: bool = False,
+        fmt: str = "markdown",
         cfg: C.Config | dict | None = None) -> int:
     if not apks:
         C.warn("no APKs to report on")
@@ -1248,7 +1555,7 @@ def run(apks: list[Path], fail_on: str | None = None,
     c = C.as_config(cfg)
     rendered: list[tuple[Path, Path, list[dict]]] = []
     for apk in apks:
-        res = render_app(apk, include_potential=include_potential, cfg=c)
+        res = render_app(apk, include_potential=include_potential, cfg=c, fmt=fmt)
         rendered.append((apk, res.path, res.findings))
         C.ok(f"report -> {res.path}")
     summary = C.reports_dir(cfg=c) / "SUMMARY.md"
@@ -1353,6 +1660,14 @@ def run(apks: list[Path], fail_on: str | None = None,
             f"Generated {C.now_iso()}. Client-side assessment only.\n")
     summary.write_text(body, encoding="utf-8")
     C.ok(f"summary -> {summary}")
+    if fail_on_coverage:
+        incomplete = [name for name, status in coverage_status.items()
+                      if COV.missing_stages(status) or COV.stale_stages(status)]
+        if incomplete:
+            C.err(f"stage coverage incomplete or stale for {', '.join(incomplete)} - "
+                  f"failing as requested by --fail-on-coverage")
+            return 4
+        C.ok("--fail-on-coverage: stage coverage is complete and fresh across all apps")
     if fail_on:
         incomplete = [name for name, status in coverage_status.items()
                       if COV.missing_stages(status) or COV.stale_stages(status)]

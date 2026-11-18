@@ -1,6 +1,7 @@
 """Preflight: verify every dependency before an audit starts."""
 from __future__ import annotations
 
+import re
 import subprocess
 from pathlib import Path
 
@@ -8,6 +9,38 @@ from . import common as C
 from . import device as D
 
 CHECKS: list[tuple[str, str]] = []
+
+
+def detect_tool_version(tool_name: str, path: Path | str, cfg: C.Config | dict | None = None) -> str | None:
+    """Detect version string of a vendored or system tool."""
+    p = Path(path)
+    if not p.exists():
+        return None
+    try:
+        if tool_name == "apktool":
+            java = C.java_bin()
+            res = C.run([java, "-jar", str(p), "--version"], timeout=15)
+            if res.returncode == 0 and res.stdout.strip():
+                return res.stdout.strip().splitlines()[-1].strip()
+        elif tool_name == "jadx":
+            res = C.run([str(p.resolve()), "--version"], timeout=15)
+            if res.returncode == 0 and res.stdout.strip():
+                return res.stdout.strip().splitlines()[-1].strip()
+        elif tool_name == "dependency-check":
+            res = C.run([str(p.resolve()), "--version"], timeout=15)
+            m = re.search(r"version\s+([0-9]+\.[0-9]+(?:\.[0-9]+)?)", (res.stdout or "") + (res.stderr or ""))
+            if m:
+                return m.group(1)
+        elif tool_name == "zap":
+            zap_dir = p.parent if p.is_file() else p
+            jars = list(zap_dir.glob("zap-*.jar"))
+            if jars:
+                m = re.search(r"zap-(\d+\.\d+\.\d+)\.jar", jars[0].name)
+                if m:
+                    return m.group(1)
+    except Exception:
+        pass
+    return None
 
 
 def check(name: str, ok: bool, detail: str = "") -> bool:
@@ -43,12 +76,29 @@ def run(cfg: C.Config | dict | None = None) -> int:
     print(f"=== SecAudit preflight ({C.now_iso()}) ===\n")
 
     _java_ok()
-    for label, path in (
-        ("apktool", C.tool("apktool", cfg=c)),
-        ("jadx", C.tool("jadx", cfg=c)),
-        ("dependency-check", C.tool("dependency_check", cfg=c)),
+    manifest_path = C.AUDIT / "tool_versions.json"
+    manifest = C.read_json(manifest_path) if manifest_path.exists() else {}
+    if not isinstance(manifest, dict):
+        manifest = {}
+
+    for label, path, key in (
+        ("apktool", C.tool("apktool", cfg=c), "apktool"),
+        ("jadx", C.tool("jadx", cfg=c), "jadx"),
+        ("dependency-check", C.tool("dependency_check", cfg=c), "dependency-check"),
+        ("zap", C.tool("zap_sh", cfg=c), "zap"),
     ):
-        check(label, Path(path).exists(), path)
+        exists = bool(path and Path(path).exists())
+        detail = str(path)
+        if exists:
+            detected = detect_tool_version(key, path, cfg=c)
+            expected = manifest.get(key)
+            if detected:
+                if expected and detected != expected:
+                    C.warn(f"tool version mismatch for {label}: expected {expected}, detected {detected}")
+                    detail = f"{path} (v{detected}, expected v{expected})"
+                else:
+                    detail = f"{path} (v{detected})"
+        check(label, exists, detail)
     _resolve_tools()
 
     check("adb", C.which("adb") is not None, C.which("adb") or "")

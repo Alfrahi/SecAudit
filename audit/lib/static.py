@@ -43,7 +43,8 @@ def decompile(apk: Path, outdir: Path) -> Path | None:
     p = C.run(cmd, timeout=1200, env=_java_env())
     # jadx returns a non-zero status even on success (warnings, dex quirks),
     # so judge by the artefact, not the exit code.
-    if not outdir.exists() or not list(outdir.rglob("*.java")):
+    sources = [p for p in outdir.rglob("*.java") if not (p.name == "R.java" or p.name.startswith("R$") or p.name == "BuildConfig.java")]
+    if not outdir.exists() or not sources:
         C.warn(f"jadx produced no sources (exit {p.returncode}): "
                f"{(p.stderr or p.stdout or '')[-300:]}")
         return None
@@ -75,10 +76,13 @@ def parse_manifest(manifest: Path) -> dict:
         data["error"] = str(exc)
         return data
 
+    data["shared_user_id"] = _attr(root, "sharedUserId")
+
     app = root.find("application")
     if app is not None:
         for flag in ("debuggable", "allowBackup", "usesCleartextTraffic",
-                     "networkSecurityConfig", "requestLegacyExternalStorage"):
+                     "networkSecurityConfig", "requestLegacyExternalStorage",
+                     "fullBackupContent", "dataExtractionRules"):
             v = _attr(app, flag)
             if v is not None:
                 data["flags"][flag] = v
@@ -131,6 +135,7 @@ def parse_manifest(manifest: Path) -> dict:
                 "categories": categories,
                 "schemes": schemes,
                 "has_data": bool(data_els),
+                "auto_verify": _attr(f, "autoVerify") == "true",
             })
         entry = {
             "tag": el.tag,
@@ -172,7 +177,19 @@ def _netcfg_attr(el, name):
 
 def _netcfg_findings(resroot: Path) -> list[dict]:
     out = []
-    files = sorted(resroot.glob("**/network_security_config*.xml")) if resroot.exists() else []
+    files = []
+    if resroot.exists():
+        for p in sorted(resroot.rglob("*.xml")):
+            if "network_security_config" in p.name:
+                files.append(p)
+            elif p.parent.name == "xml":
+                try:
+                    r = ET.parse(p).getroot()
+                    if r.tag == "network-security-config":
+                        files.append(p)
+                except Exception:
+                    pass
+    files = sorted(set(files))
     for f in files:
         try:
             root = ET.parse(f).getroot()
@@ -183,13 +200,32 @@ def _netcfg_findings(resroot: Path) -> list[dict]:
             out.append({"file": str(f), "issue": "base-config cleartextTrafficPermitted=true"})
         for dc in root.findall("domain-config"):
             for pinset in dc.findall("pin-set"):
-                hosts = [d.text for d in dc.findall("domain")]
-                pins = [(_netcfg_attr(p, "digest"), _netcfg_attr(p, "expiration"))
-                        for wrapper in pinset.findall("pin") for p in [wrapper]]
+                hosts = [d.text for d in dc.findall("domain") if d.text]
+                expiration = _netcfg_attr(pinset, "expiration")
+                pins = [(_netcfg_attr(p, "digest") or "", _netcfg_attr(p, "expiration"))
+                        for p in pinset.findall("pin")]
                 if pins or pinset.findall("pin"):
                     out.append({"file": str(f), "issue": "pin-set present",
-                                "host": ",".join(h for h in hosts if h), "tag": "pinning",
-                                "pins": len(pinset.findall("pin"))})
+                                "host": ",".join(hosts), "tag": "pinning",
+                                "pins": len(pins)})
+                    weaknesses = []
+                    pin_digests = [d.upper() for (d, _) in pins if d]
+                    if any(d in ("SHA-1", "SHA1") for d in pin_digests):
+                        weaknesses.append("uses weak SHA-1 digest")
+                    if len(pins) < 2:
+                        weaknesses.append("missing backup pin (fewer than 2 pins)")
+                    if not expiration:
+                        weaknesses.append("pin-set lacks expiration date")
+                    if weaknesses:
+                        sev = "medium" if any(d in ("SHA-1", "SHA1") for d in pin_digests) else "low"
+                        out.append({
+                            "file": str(f),
+                            "issue": f"pin-set weakness ({'; '.join(weaknesses)})",
+                            "host": ",".join(hosts),
+                            "tag": "pin_strength",
+                            "severity": sev,
+                            "weaknesses": weaknesses,
+                        })
             if _netcfg_attr(dc, "cleartextTrafficPermitted") == "true":
                 out.append({"file": str(f), "issue": "domain-config cleartextTrafficPermitted=true",
                             "host": ",".join(d.text for d in dc.findall("domain") if d.text)})
@@ -261,6 +297,14 @@ def manifest_findings(mf: dict, netcfg: list[dict], java_src: Path | None) -> li
         F.append(_mk("MANIFEST-DEBUGGABLE", "confirmed", 'android:debuggable="true"'))
     if flags.get("allowBackup") == "true":
         F.append(_mk("MANIFEST-ALLOWBACKUP", "confirmed", 'android:allowBackup="true"'))
+    if mf.get("shared_user_id"):
+        F.append(_mk(
+            "MANIFEST-SHARED-USER-ID",
+            "confirmed",
+            f'android:sharedUserId="{mf["shared_user_id"]}" declared on <manifest>',
+            location="AndroidManifest.xml",
+            extra={"shared_user_id": mf["shared_user_id"]},
+        ))
     if flags.get("usesCleartextTraffic") == "true":
         F.append(_mk("MANIFEST-CLEARTEXT", "confirmed", 'android:usesCleartextTraffic="true"'))
     if flags.get("requestLegacyExternalStorage") == "true":
@@ -328,6 +372,31 @@ def manifest_findings(mf: dict, netcfg: list[dict], java_src: Path | None) -> li
             extra={"deeplinks": deepl},
         ))
 
+    unverified_applinks = []
+    for comp in mf.get("components", []):
+        for f in comp.get("intent_filters", []):
+            schemes = [s for (s, _) in f.get("schemes", []) if s in ("http", "https")]
+            if schemes and not f.get("auto_verify"):
+                hosts = [h for (_, h) in f.get("schemes", []) if h]
+                unverified_applinks.append({
+                    "component": comp.get("name", "unknown"),
+                    "actions": f.get("actions", []),
+                    "schemes": schemes,
+                    "hosts": hosts,
+                })
+    if unverified_applinks:
+        evidence = "; ".join(
+            f"{a['component']} handles {','.join(a['schemes'])}://{','.join(a['hosts']) or '*'} without autoVerify"
+            for a in unverified_applinks
+        )
+        F.append(_mk(
+            "MANIFEST-AUTOVERIFY",
+            "likely",
+            evidence,
+            location="AndroidManifest.xml",
+            extra={"unverified_applinks": unverified_applinks},
+        ))
+
     lacking_affinity = [
         f'{c.get("name")}(mode={c.get("launchMode")},affinity={c.get("taskAffinity")})'
         for c in mf.get("components", [])
@@ -353,7 +422,7 @@ def manifest_findings(mf: dict, netcfg: list[dict], java_src: Path | None) -> li
             location="AndroidManifest.xml",
         ))
 
-    bad = [n for n in netcfg if n["issue"] != "pin-set present"]
+    bad = [n for n in netcfg if n["issue"] != "pin-set present" and n.get("tag") != "pin_strength"]
     pins = [n for n in netcfg if n["issue"] == "pin-set present"]
     if bad:
         F.append(_mk(
@@ -361,7 +430,7 @@ def manifest_findings(mf: dict, netcfg: list[dict], java_src: Path | None) -> li
             "confirmed",
             "; ".join(f'{n["issue"]} ({n["file"]})' for n in bad),
             severity="high" if any("user" in n["issue"] or "cleartext" in n["issue"] for n in bad) else "medium",
-            location="res/xml/network_security_config.xml",
+            location=bad[0].get("file", "res/xml/network_security_config.xml"),
         ))
     if pins:
         F.append(_mk(
@@ -374,6 +443,17 @@ def manifest_findings(mf: dict, netcfg: list[dict], java_src: Path | None) -> li
     elif java_src and not _has_code_pinning(java_src):
         F.append(_mk("MANIFEST-NO-PINNING", "potential",
                      "no pin-set in network_security_config and no CertificatePinner in code"))
+
+    pin_strengths = [n for n in netcfg if n.get("tag") == "pin_strength"]
+    for ps in pin_strengths:
+        F.append(_mk(
+            "NET-PIN-STRENGTH",
+            "confirmed",
+            f"{ps['file']}: host(s) [{ps.get('host', '*')}] {ps['issue']}",
+            severity=ps.get("severity", "low"),
+            location=ps.get("file", "res/xml/network_security_config.xml"),
+            extra={"pin_strength": ps},
+        ))
 
     if target and target < 33:
         F.append(_mk("MANIFEST-SDK", "confirmed", f"targetSdkVersion={target}"))
@@ -413,7 +493,6 @@ def manifest_findings(mf: dict, netcfg: list[dict], java_src: Path | None) -> li
         "android.permission.READ_CALL_LOG",
         "android.permission.WRITE_CALL_LOG",
         "android.permission.PROCESS_OUTGOING_CALLS",
-        "android.permission.REQUEST_INSTALL_PACKAGES",
     )
     ELEVATED_PERMS = (
         "android.permission.SYSTEM_ALERT_WINDOW",
@@ -428,6 +507,13 @@ def manifest_findings(mf: dict, netcfg: list[dict], java_src: Path | None) -> li
             severity="medium",
             location="AndroidManifest.xml",
             extra={"dangerous_permissions": req_high},
+        ))
+    if "android.permission.REQUEST_INSTALL_PACKAGES" in mf.get("uses_permissions", []):
+        F.append(_mk(
+            "MANIFEST-INSTALL-PACKAGES",
+            "confirmed",
+            "Application requests android.permission.REQUEST_INSTALL_PACKAGES",
+            location="AndroidManifest.xml",
         ))
     req_elevated = [p for p in mf.get("uses_permissions", []) if p in ELEVATED_PERMS]
     if req_elevated:
@@ -711,6 +797,92 @@ def _paths_finding(root: Path | None, mf: dict) -> RM.Finding | None:
     )
 
 
+def _backup_rules_finding(root: Path | None, mf: dict) -> RM.Finding | None:
+    if not root or not Path(root).exists():
+        return None
+    flags = mf.get("flags", {})
+    candidates = []
+    for k in ("fullBackupContent", "dataExtractionRules"):
+        v = flags.get(k)
+        if v and v.startswith("@xml/"):
+            candidates.append((k, v.split("/")[-1].replace(".xml", "")))
+    if not candidates:
+        return None
+    res_dir = Path(root) / "res"
+    if not res_dir.exists():
+        res_dir = Path(root)
+    reports = []
+    first_file = ""
+    parsed_rules = []
+    for attr_name, xml_stem in candidates:
+        matches = list(res_dir.glob(f"**/{xml_stem}.xml"))
+        for xml_file in matches:
+            try:
+                tree = ET.parse(xml_file)
+                elem = tree.getroot()
+            except Exception:
+                continue
+            rel_file = str(xml_file.relative_to(root))
+            if not first_file:
+                first_file = rel_file
+            includes = []
+            excludes = []
+            for tag in elem.iter():
+                clean_tag = tag.tag.split("}")[-1]
+                if clean_tag in ("include", "exclude"):
+                    dom = tag.get("domain") or tag.get(NS + "domain") or "all"
+                    pth = tag.get("path") or tag.get(NS + "path") or "/"
+                    target_list = includes if clean_tag == "include" else excludes
+                    target_list.append(f"{dom}:{pth}")
+            summary = (f"{rel_file} ({attr_name}): {len(includes)} includes [{', '.join(includes[:5])}], "
+                       f"{len(excludes)} excludes [{', '.join(excludes[:5])}]")
+            reports.append(summary)
+            parsed_rules.append({
+                "file": rel_file,
+                "attribute": attr_name,
+                "includes": includes,
+                "excludes": excludes,
+            })
+    if not reports:
+        return None
+    return _mk(
+        "MANIFEST-BACKUP-RULES",
+        "confirmed",
+        "; ".join(reports),
+        severity="info",
+        location=first_file or "res/xml/",
+        extra={"backup_rules": parsed_rules},
+    )
+
+
+def _signing_scheme_finding(inv: dict) -> RM.Finding | None:
+    cert = inv.get("cert") or {}
+    if not cert:
+        return None
+    schemes = cert.get("schemes") or []
+    all_schemes = " ".join(schemes).lower()
+    if cert.get("v1_only"):
+        return _mk(
+            "MANIFEST-V1-ONLY-SIGNING",
+            "confirmed",
+            f"APK is signed with legacy v1 JAR scheme only; missing v2/v3 signature schemes (schemes: {', '.join(schemes) or 'v1'})",
+            severity="medium",
+            location="APK signature",
+            extra={"schemes": schemes, "v1_only": True},
+        )
+    if any(s in all_schemes for s in ("v2", "v3", "v4")):
+        return _mk(
+            "MANIFEST-SIGNING-MODERN",
+            "confirmed",
+            f"APK is signed with modern signature schemes: {', '.join(schemes)}",
+            severity="info",
+            location="APK signature",
+            positive=True,
+            extra={"positive": True, "schemes": schemes, "v1_only": False},
+        )
+    return None
+
+
 # --------------------------------------------------------------------------
 # Code scanning (jadx sources)
 # --------------------------------------------------------------------------
@@ -795,6 +967,37 @@ def _is_store_plaintext_metric_val(arg: str) -> bool:
     return False
 
 
+def _matching_paren(text: str, start: int) -> int:
+    depth = 0
+    in_quote = False
+    quote_char = None
+    escaped = False
+    for i in range(start, min(len(text), start + 800)):
+        ch = text[i]
+        if in_quote:
+            if escaped:
+                escaped = False
+                continue
+            if ch == "\\":
+                escaped = True
+                continue
+            if ch == quote_char:
+                in_quote = False
+        else:
+            if ch in ('"', "'"):
+                in_quote = True
+                quote_char = ch
+            elif ch == "(":
+                depth += 1
+            elif ch == ")":
+                depth -= 1
+                if depth == 0:
+                    return i
+            elif ch == ";":
+                break
+    return -1
+
+
 def scan_code(src: Path, target_sdk: int | None = None,
               app_package: str = "",
               include_sdk_sources: bool | None = None,
@@ -827,7 +1030,11 @@ def scan_code(src: Path, target_sdk: int | None = None,
                 # manifest's targetSdkVersion makes that decision, not a guess.
                 continue
             glob_pat = entry.get("glob", "*")
-            if glob_pat not in ("*", f"*{f.suffix}", f.suffix.lstrip(".")) and f.name != glob_pat:
+            if glob_pat == "*.kt":
+                is_kt_source = (f.suffix == ".kt") or ("compiled from: " in text and ".kt" in text) or ("@kotlin.Metadata" in text or "@Metadata" in text)
+                if not is_kt_source:
+                    continue
+            elif glob_pat not in ("*", f"*{f.suffix}", f.suffix.lstrip(".")) and f.name != glob_pat:
                 if not (glob_pat == "*.java" and f.suffix == ".kt"):
                     continue
             for m in entry["regex_c"].finditer(text):
@@ -871,6 +1078,48 @@ def scan_code(src: Path, target_sdk: int | None = None,
                     else:
                         sev = c_sev
                         context_bucket = "credential"
+
+                elif rule_id == "IPC-PROVIDER-OPENFILE":
+                    w_end = min(len(text), m.end() + 400)
+                    window = text[m.start():w_end]
+                    if any(safe in window for safe in ("canonicalPath", "getCanonicalPath", "normalize", "startsWith")):
+                        continue
+
+                elif rule_id == "CODE-ZIP-SLIP":
+                    w_end = min(len(text), m.end() + 400)
+                    window = text[m.start():w_end]
+                    if any(safe in window for safe in ("canonicalPath", "getCanonicalPath", "normalize", "startsWith")):
+                        continue
+
+                elif rule_id == "CRYPTO-TIMING-COMPARE":
+                    after_match = text[m.end():min(len(text), m.end() + 30)]
+                    if re.match(r'\s*(?:==|!=)\s*null\b', after_match):
+                        continue
+
+                elif rule_id == "PRIV-BROADCAST":
+                    w_start = max(0, m.start() - 120)
+                    window = text[w_start:m.start()]
+                    if "LocalBroadcastManager" in window:
+                        continue
+
+                elif rule_id in ("IPC-PENDING-BUILDER", "IPC-PENDING-MUTABLE"):
+                    open_p = text.find("(", m.start())
+                    close_p = _matching_paren(text, open_p) if open_p != -1 else -1
+                    call_expr = text[m.start():close_p + 1] if close_p != -1 else m.group(0)
+                    if "FLAG_IMMUTABLE" in call_expr:
+                        continue
+                    flags_arg = call_expr.rsplit(",", 1)[-1].rstrip(");").strip()
+                    if re.match(r'^[a-zA-Z_][a-zA-Z0-9_]*$', flags_arg):
+                        prior = text[max(0, m.start() - 500):m.start()]
+                        if re.search(r'\b' + re.escape(flags_arg) + r'\s*(?:\|=|=)[^;]*FLAG_IMMUTABLE', prior):
+                            continue
+
+                elif rule_id == "STORE-PLAINTEXT-DB":
+                    w_start = max(0, m.start() - 300)
+                    w_end = min(len(text), m.end() + 300)
+                    window = text[w_start:w_end]
+                    if any(sqlc in window or sqlc in text for sqlc in ("net.sqlcipher", "SQLiteDatabase.loadLibs", "SQLCipher")):
+                        continue
 
                 start = text.rfind("\n", 0, m.start()) + 1
                 end = text.find("\n", m.end())
@@ -1097,6 +1346,7 @@ def scan_native(lib_dir: Path, cfg: C.Config | dict | None = None) -> list[RM.Fi
             impact=rule.get("note", ""),
             remediation=meta.get("remediation", ""),
             verify=meta.get("verify", ""),
+            positive=(rule_id in RC.POSITIVE),
             locations_truncated=(len(locs) > cap),
             extra={
                 "occurrences": len(locs),
@@ -1537,6 +1787,15 @@ def analyse_apk(apk: Path, skip_decompile: bool = False,
     slug = C.slugify(pkg or apk.stem)
     base = C.work_dir(cfg=c) / slug
     base.mkdir(parents=True, exist_ok=True)
+    if (base / "apk.path").exists():
+        prev_path = (base / "apk.path").read_text(encoding="utf-8", errors="replace").strip()
+        if prev_path != str(Path(apk).resolve()):
+            shutil.rmtree(base / "apktool", ignore_errors=True)
+            shutil.rmtree(base / "jadx", ignore_errors=True)
+            (base / "inventory.json").unlink(missing_ok=True)
+            inv = {}
+            ap = None
+    (base / "apk.path").write_text(str(Path(apk).resolve()), encoding="utf-8")
     # full inventory (certs, badging) is required by the report stage
     if not inv.get("cert"):
         from . import inventory as INV
@@ -1546,8 +1805,6 @@ def analyse_apk(apk: Path, skip_decompile: bool = False,
             inv = full or inv
         except Exception as exc:
             C.warn(f"inventory unavailable: {exc}")
-    # mark this directory as belonging to this APK
-    (base / "apk.path").write_text(str(Path(apk).resolve()), encoding="utf-8")
     if not ap or not (base / "apktool").exists():
         ap = decode(apk, base / "apktool") or base / "apktool"
     else:
@@ -1588,8 +1845,18 @@ def analyse_apk(apk: Path, skip_decompile: bool = False,
     paths_finding = _paths_finding(ap, md)
     if paths_finding:
         findings.append(paths_finding)
+    backup_finding = _backup_rules_finding(ap, md)
+    if backup_finding:
+        findings.append(backup_finding)
+        for f in findings:
+            if f.rule_id == "MANIFEST-ALLOWBACKUP":
+                f.evidence += f" (custom backup rules defined in {backup_finding.location})"
+                f.extra["backup_rules_configured"] = True
+    signing_finding = _signing_scheme_finding(inv)
+    if signing_finding:
+        findings.append(signing_finding)
     java_root = src if src.exists() else jd
-    java_files = list(java_root.rglob("*.java")) if java_root.exists() else []
+    java_files = [p for p in java_root.rglob("*.java") if not (p.name == "R.java" or p.name.startswith("R$") or p.name == "BuildConfig.java")] if java_root.exists() else []
     if include_sdk_sources is None:
         effective_sdk_scan = bool(c.get("scan.include_sdk_scan", False))
     else:
