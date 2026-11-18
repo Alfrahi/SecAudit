@@ -1,4 +1,5 @@
 """Unit tests for SecAudit core library modules."""
+import copy
 import hashlib
 import io
 import json
@@ -31,6 +32,7 @@ from lib import report as R
 from lib import rules_code as RC
 from lib import rules_manifest as RM
 from lib import precision as P
+from lib import mobsf as M
 from lib import secrets as SEC
 from lib import static as S
 from lib import zap as Z
@@ -770,7 +772,7 @@ class TestReportScoringAndDeduplication(unittest.TestCase):
                 "SECAUDIT_WORK_DIR": str(work),
                 "SECAUDIT_REPORTS_DIR": str(reports),
             }):
-                out_path = R.render_app(apk)
+                out_path = R.render_app(apk).path
                 self.assertTrue(out_path.exists())
                 report_text = out_path.read_text(encoding="utf-8")
 
@@ -798,7 +800,7 @@ class TestReportScoringAndDeduplication(unittest.TestCase):
                 self.assertNotIn("Informational Component", appendix_section)
 
                 # Test rendering with include_potential=True
-                out_unweighted = R.render_app(apk, include_potential=True)
+                out_unweighted = R.render_app(apk, include_potential=True).path
                 unweighted_text = out_unweighted.read_text(encoding="utf-8")
                 self.assertIn("Risk score unweighted (--include-potential active; potential leads weighted 1.0).", unweighted_text)
                 findings_unweighted = unweighted_text.split("## 4. Findings")[1].split("## 5. Methodology")[0]
@@ -1532,6 +1534,21 @@ class TestConfigSchemaValidation(unittest.TestCase):
             self.assertTrue(any("expected float/int, got str" in w for w in warnings))
             self.assertTrue(any("must be between 0.0 and 1.0" in w for w in warnings))
             mock_warn.assert_called()
+
+    def test_evidence_locations_schema_validation(self):
+        cfg = {"report": {"evidence_locations": 20}}
+        warnings = C.validate_config(cfg)
+        self.assertEqual(warnings, [])
+
+        for invalid_val in ("fifteen", True, False, 0, -5):
+            cfg = {"report": {"evidence_locations": invalid_val}}
+            with mock.patch.object(C, "warn") as mock_warn:
+                warnings = C.validate_config(cfg)
+                self.assertTrue(
+                    any("report.evidence_locations expected positive integer" in w for w in warnings),
+                    f"Expected warning for {invalid_val!r}",
+                )
+                mock_warn.assert_called()
 
 
 class TestMobsfService(unittest.TestCase):
@@ -4967,7 +4984,7 @@ class TestPermissionGating(unittest.TestCase):
             "SECAUDIT_WORK_DIR": str(work),
             "SECAUDIT_REPORTS_DIR": str(reports),
         }):
-            out_path = R.render_app(apk)
+            out_path = R.render_app(apk).path
             report_text = out_path.read_text(encoding="utf-8")
 
             findings_section = report_text.split("## 4. Findings")[1].split("## 5. Methodology")[0]
@@ -5009,7 +5026,7 @@ class TestPermissionGating(unittest.TestCase):
             "SECAUDIT_WORK_DIR": str(work),
             "SECAUDIT_REPORTS_DIR": str(reports),
         }):
-            out_path = R.render_app(apk, include_potential=True)
+            out_path = R.render_app(apk, include_potential=True).path
             report_text = out_path.read_text(encoding="utf-8")
 
             findings_section = report_text.split("## 4. Findings")[1].split("## 5. Methodology")[0]
@@ -5385,7 +5402,7 @@ class TestThirdPartyPartitioning(unittest.TestCase):
         (work_dir / "apk.path").write_text(str(fake_apk))
 
         # Default report has zero SDK rows and no Third-Party Dependencies section
-        rep_path = R.render_app(fake_apk)
+        rep_path = R.render_app(fake_apk).path
         rep_content = rep_path.read_text(encoding="utf-8")
         self.assertNotIn("## 4.1 Third-Party Dependencies", rep_content)
         self.assertNotIn("Third-party SDK findings", rep_content)
@@ -5404,7 +5421,7 @@ class TestThirdPartyPartitioning(unittest.TestCase):
             }
         ]
         C.write_json(work_dir / "static.json", {"findings": findings_with_sdk})
-        rep_path2 = R.render_app(fake_apk)
+        rep_path2 = R.render_app(fake_apk).path
         rep_content2 = rep_path2.read_text(encoding="utf-8")
 
         self.assertIn("## 4.1 Third-Party Dependencies", rep_content2)
@@ -5506,7 +5523,7 @@ class TestThirdPartyPartitioning(unittest.TestCase):
         fake_apk.touch()
         (work_dir / "apk.path").write_text(str(fake_apk))
 
-        rep_path = R.render_app(fake_apk)
+        rep_path = R.render_app(fake_apk).path
         rep_content = rep_path.read_text(encoding="utf-8")
         self.assertIn("## 4.1 Third-Party Dependencies", rep_content)
         self.assertIn("### com.google.firebase", rep_content)
@@ -6538,7 +6555,7 @@ class TestEvidenceArbitration(unittest.TestCase):
                 self.assertEqual(len(primary), 1)
                 self.assertEqual(len(refuted), 1)
 
-                rep_path = R.render_app(dummy_apk)
+                rep_path = R.render_app(dummy_apk).path
                 content = rep_path.read_text(encoding="utf-8")
                 self.assertIn("## Evidence arbitration", content)
                 self.assertIn("Symmetric cipher used without an IV", content)
@@ -7112,7 +7129,7 @@ class TestSbomEmission(unittest.TestCase):
 
                 # Render app report and verify SBOM section
                 (td_path / "work" / dummy_apk.stem / "apk.path").write_text(str(dummy_apk))
-                rep_path = R.render_app(dummy_apk)
+                rep_path = R.render_app(dummy_apk).path
                 rep_content = rep_path.read_text(encoding="utf-8")
                 self.assertIn("## Software Bill of Materials (SBOM)", rep_content)
                 self.assertIn("No bundled libraries identified (DEX-only application).", rep_content)
@@ -7215,7 +7232,7 @@ class TestSbomEmission(unittest.TestCase):
                     "db_state": "nvd db missing; osv: failed (HTTP 500: internal error)",
                 })
 
-                rep_path = R.render_app(dummy_apk)
+                rep_path = R.render_app(dummy_apk).path
                 rep_content = rep_path.read_text(encoding="utf-8")
                 self.assertIn("Coverage note (SCA): osv: failed (HTTP 500: internal error).", rep_content)
 
@@ -7247,7 +7264,7 @@ class TestSbomEmission(unittest.TestCase):
                     "db_state": "nvd db ok",
                 })
 
-                rep_path = R.render_app(dummy_apk)
+                rep_path = R.render_app(dummy_apk).path
                 rep_content = rep_path.read_text(encoding="utf-8")
                 self.assertIn("SCA stage was not run; bundled library inventory not assessed.", rep_content)
                 self.assertNotIn("DEX-only application", rep_content)
@@ -7836,6 +7853,581 @@ class TestMirrorLists(unittest.TestCase):
                 findings[0].pop("suppression", None)
                 R.apply_baseline(findings, package="com.scoped.app")
                 self.assertTrue(findings[0].get("suppressed", False))
+
+
+class TestAllPipelineOrchestration(unittest.TestCase):
+    def setUp(self):
+        C.load_config()
+        self.fixture_apk = ROOT / "apks" / "sec-fixture-vuln.apk"
+        self._orig_config = copy.deepcopy(C.CONFIG)
+        self.td = tempfile.TemporaryDirectory()
+        self.work_dir = Path(self.td.name) / "work"
+        self.reports_dir = Path(self.td.name) / "reports"
+        self.work_dir.mkdir(parents=True, exist_ok=True)
+        self.reports_dir.mkdir(parents=True, exist_ok=True)
+        C.CONFIG.setdefault("paths", {})["work"] = str(self.work_dir)
+        C.CONFIG.setdefault("paths", {})["reports"] = str(self.reports_dir)
+        self._env_patch = mock.patch.dict("os.environ", {
+            "SECAUDIT_WORK_DIR": str(self.work_dir),
+            "SECAUDIT_REPORTS_DIR": str(self.reports_dir),
+        })
+        self._env_patch.start()
+
+    def tearDown(self):
+        self._env_patch.stop()
+        self.td.cleanup()
+        C.CONFIG.clear()
+        C.CONFIG.update(self._orig_config)
+
+    def test_all_pipeline_stage_order_and_propagation(self):
+        call_log = []
+
+        def fake_inv(apk):
+            call_log.append(("inventory", apk))
+            return {"package": "com.example.fixture", "sha256": "abcdef123456"}
+
+        def fake_static(apk, **kwargs):
+            call_log.append(("static", apk, kwargs))
+            return {"package": "com.example.fixture", "counts": {"high": 1}}
+
+        def fake_dyn(apks, **kwargs):
+            call_log.append(("dynamic", apks, kwargs))
+
+        def fake_rep(apks, **kwargs):
+            call_log.append(("report", apks, kwargs))
+            return 0
+
+        with mock.patch("lib.inventory.inventory", side_effect=fake_inv), \
+             mock.patch("lib.static.analyse_apk", side_effect=fake_static), \
+             mock.patch("lib.sca.run") as m_sca, \
+             mock.patch("lib.mobsf.run") as m_mob, \
+             mock.patch("lib.dynamic.run", side_effect=fake_dyn), \
+             mock.patch("lib.report.run", side_effect=fake_rep):
+
+            rc = A.main([
+                "all",
+                "--apk", str(self.fixture_apk),
+                "--skip", "sca",
+                "--skip", "mobsf",
+                "--with-dynamic",
+                "--duration", "42",
+                "--spoof",
+                "--hide-root",
+                "--unpin",
+                "--proxy",
+            ])
+
+            self.assertEqual(rc, 0)
+            stages = [c[0] for c in call_log]
+            self.assertEqual(stages, ["inventory", "static", "dynamic", "report"])
+            self.assertFalse(m_sca.called)
+            self.assertFalse(m_mob.called)
+
+            dyn_call = call_log[2]
+            self.assertEqual(dyn_call[0], "dynamic")
+            dyn_kwargs = dyn_call[2]
+            self.assertEqual(dyn_kwargs.get("duration"), 42)
+            self.assertTrue(dyn_kwargs.get("via_proxy"))
+            opts = dyn_kwargs.get("opts") or {}
+            self.assertTrue(opts.get("spoof"))
+            self.assertTrue(opts.get("hideRoot"))
+            self.assertTrue(opts.get("unpin"))
+
+            self.assertEqual(call_log[-1][0], "report")
+
+    def test_report_fail_on_exit_code_propagation(self):
+        with mock.patch("lib.inventory.inventory", return_value={"package": "com.test", "sha256": "123"}), \
+             mock.patch("lib.static.analyse_apk", return_value={"package": "com.test", "counts": {}}), \
+             mock.patch("lib.report.run", return_value=3) as m_rep:
+
+            rc = A.main([
+                "all",
+                "--apk", str(self.fixture_apk),
+                "--skip", "sca",
+                "--skip", "mobsf",
+                "--fail-on", "high",
+            ])
+
+            self.assertEqual(rc, 3)
+            self.assertEqual(m_rep.call_args[1].get("fail_on"), "high")
+
+    def test_skip_report(self):
+        with mock.patch("lib.inventory.inventory", return_value={"package": "com.test", "sha256": "123"}), \
+             mock.patch("lib.static.analyse_apk", return_value={"package": "com.test", "counts": {}}), \
+             mock.patch("lib.report.run") as m_rep:
+
+            rc = A.main([
+                "all",
+                "--apk", str(self.fixture_apk),
+                "--skip", "sca",
+                "--skip", "mobsf",
+                "--skip", "report",
+            ])
+
+            self.assertEqual(rc, 0)
+            self.assertFalse(m_rep.called)
+
+    def test_strict_exit_code_on_stage_failure(self):
+        with mock.patch("lib.inventory.inventory", return_value={"package": "com.test", "sha256": "123"}), \
+             mock.patch("lib.static.analyse_apk", side_effect=C.StageUnavailable("static stage failure")), \
+             mock.patch("lib.report.run") as m_rep:
+
+            rc = A.main([
+                "all",
+                "--apk", str(self.fixture_apk),
+                "--strict",
+                "--skip", "sca",
+                "--skip", "mobsf",
+            ])
+
+            self.assertEqual(rc, 2)
+            self.assertFalse(m_rep.called)
+
+
+class TestReportSummaryScope(unittest.TestCase):
+    def setUp(self):
+        C.load_config()
+        self._orig_config = copy.deepcopy(C.CONFIG)
+
+    def tearDown(self):
+        C.CONFIG.clear()
+        C.CONFIG.update(self._orig_config)
+
+    def test_sequential_single_app_runs_merge_summary_rows(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            work = p / "work"
+            reports = p / "reports"
+            work.mkdir()
+            reports.mkdir()
+
+            app1_work = work / "com.app1"
+            app1_work.mkdir()
+            apk1 = p / "app1.apk"
+            apk1.write_bytes(b"PK...")
+            (app1_work / "apk.path").write_text(str(apk1))
+            C.write_json(app1_work / "inventory.json", {"package": "com.app1", "sha256": "111"})
+            C.write_json(app1_work / "static.json", {"package": "com.app1", "findings": []})
+
+            app2_work = work / "com.app2"
+            app2_work.mkdir()
+            apk2 = p / "app2.apk"
+            apk2.write_bytes(b"PK...")
+            (app2_work / "apk.path").write_text(str(apk2))
+            C.write_json(app2_work / "inventory.json", {"package": "com.app2", "sha256": "222"})
+            C.write_json(app2_work / "static.json", {"package": "com.app2", "findings": []})
+
+            with mock.patch.dict("os.environ", {"SECAUDIT_WORK_DIR": str(work), "SECAUDIT_REPORTS_DIR": str(reports)}):
+                C.CONFIG.setdefault("paths", {})["work"] = str(work)
+                C.CONFIG.setdefault("paths", {})["reports"] = str(reports)
+
+                R.run([apk1])
+                s1 = (reports / "SUMMARY.md").read_text(encoding="utf-8")
+                self.assertIn("com.app1", s1)
+                self.assertNotIn("com.app2", s1)
+
+                R.run([apk2])
+                s2 = (reports / "SUMMARY.md").read_text(encoding="utf-8")
+                self.assertIn("com.app1", s2)
+                self.assertIn("com.app2", s2)
+
+    def test_re_running_app_updates_row_in_place(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            work = p / "work"
+            reports = p / "reports"
+            work.mkdir()
+            reports.mkdir()
+
+            app1_work = work / "com.app1"
+            app1_work.mkdir()
+            apk1 = p / "app1.apk"
+            apk1.write_bytes(b"PK...")
+            (app1_work / "apk.path").write_text(str(apk1))
+            C.write_json(app1_work / "inventory.json", {"package": "com.app1", "sha256": "111"})
+            C.write_json(app1_work / "static.json", {"package": "com.app1", "findings": []})
+
+            app2_work = work / "com.app2"
+            app2_work.mkdir()
+            apk2 = p / "app2.apk"
+            apk2.write_bytes(b"PK...")
+            (app2_work / "apk.path").write_text(str(apk2))
+            C.write_json(app2_work / "inventory.json", {"package": "com.app2", "sha256": "222"})
+            C.write_json(app2_work / "static.json", {"package": "com.app2", "findings": []})
+
+            with mock.patch.dict("os.environ", {"SECAUDIT_WORK_DIR": str(work), "SECAUDIT_REPORTS_DIR": str(reports)}):
+                C.CONFIG.setdefault("paths", {})["work"] = str(work)
+                C.CONFIG.setdefault("paths", {})["reports"] = str(reports)
+
+                R.run([apk1])
+                R.run([apk2])
+
+                updated_findings = [{
+                    "rule_id": "TEST-CRIT",
+                    "title": "Critical Defect",
+                    "severity": "critical",
+                    "confidence": "confirmed",
+                    "source": "static",
+                    "origin": "app",
+                }]
+                C.write_json(app1_work / "static.json", {"package": "com.app1", "findings": updated_findings})
+
+                R.run([apk1])
+                s3 = (reports / "SUMMARY.md").read_text(encoding="utf-8")
+                self.assertIn("com.app1", s3)
+                self.assertIn("com.app2", s3)
+                self.assertIn("critical", s3.lower())
+
+    def test_coverage_notes_merge_and_stale_removal(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            work = p / "work"
+            reports = p / "reports"
+            work.mkdir()
+            reports.mkdir()
+
+            app1_work = work / "com.app1"
+            app1_work.mkdir()
+            apk1 = p / "app1.apk"
+            apk1.write_bytes(b"PK...")
+            (app1_work / "apk.path").write_text(str(apk1))
+            C.write_json(app1_work / "inventory.json", {"package": "com.app1", "sha256": "111"})
+            C.write_json(app1_work / "static.json", {"package": "com.app1", "findings": []})
+            C.record_stage_status(app1_work, "dynamic", "not_run", "no device")
+
+            app2_work = work / "com.app2"
+            app2_work.mkdir()
+            apk2 = p / "app2.apk"
+            apk2.write_bytes(b"PK...")
+            (app2_work / "apk.path").write_text(str(apk2))
+            C.write_json(app2_work / "inventory.json", {"package": "com.app2", "sha256": "222"})
+            C.write_json(app2_work / "static.json", {"package": "com.app2", "findings": []})
+
+            with mock.patch.dict("os.environ", {"SECAUDIT_WORK_DIR": str(work), "SECAUDIT_REPORTS_DIR": str(reports)}):
+                C.CONFIG.setdefault("paths", {})["work"] = str(work)
+                C.CONFIG.setdefault("paths", {})["reports"] = str(reports)
+
+                # 1. Run app1: coverage note for app1 should be present
+                R.run([apk1])
+                s1 = (reports / "SUMMARY.md").read_text(encoding="utf-8")
+                self.assertIn("### Stage coverage notes", s1)
+                self.assertIn("`com.app1`: not run: ", s1)
+                self.assertIn("dynamic (no device)", s1)
+
+                # 2. Run app2: app1 note should still be preserved
+                R.run([apk2])
+                s2 = (reports / "SUMMARY.md").read_text(encoding="utf-8")
+                self.assertIn("com.app1", s2)
+                self.assertIn("com.app2", s2)
+                self.assertIn("`com.app1`: not run: ", s2)
+
+                # 3. Simulate all stages ran for app1
+                for st in ("inventory", "static", "sca", "mobsf", "dynamic"):
+                    C.record_stage_status(app1_work, st, "ok")
+                clean_status = {st: {"stage": st, "ran": True} for st in COV.STAGES}
+                with mock.patch("lib.coverage.stage_status", return_value=clean_status):
+                    R.run([apk1])
+                s3 = (reports / "SUMMARY.md").read_text(encoding="utf-8")
+                self.assertIn("com.app1", s3)
+                notes_part = s3.split("### Stage coverage notes")[-1] if "### Stage coverage notes" in s3 else ""
+                self.assertNotIn("`com.app1`", notes_part)
+
+    def test_unreadable_existing_summary_handled_gracefully(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            work = p / "work"
+            reports = p / "reports"
+            work.mkdir()
+            reports.mkdir()
+
+            app1_work = work / "com.app1"
+            app1_work.mkdir()
+            apk1 = p / "app1.apk"
+            apk1.write_bytes(b"PK...")
+            (app1_work / "apk.path").write_text(str(apk1))
+            C.write_json(app1_work / "inventory.json", {"package": "com.app1", "sha256": "111"})
+            C.write_json(app1_work / "static.json", {"package": "com.app1", "findings": []})
+
+            summary = reports / "SUMMARY.md"
+            summary.write_text("Malformed content without table\n### Stage coverage notes\nmalformed note line\n", encoding="utf-8")
+
+            with mock.patch.dict("os.environ", {"SECAUDIT_WORK_DIR": str(work), "SECAUDIT_REPORTS_DIR": str(reports)}):
+                C.CONFIG.setdefault("paths", {})["work"] = str(work)
+                C.CONFIG.setdefault("paths", {})["reports"] = str(reports)
+
+                rc = R.run([apk1])
+                self.assertEqual(rc, 0)
+                content = summary.read_text(encoding="utf-8")
+                self.assertIn("| Application |", content)
+                self.assertIn("com.app1", content)
+
+
+class TestEvidenceSampling(unittest.TestCase):
+    def setUp(self):
+        C.load_config()
+        self._orig_config = copy.deepcopy(C.CONFIG)
+
+    def tearDown(self):
+        C.CONFIG.clear()
+        C.CONFIG.update(self._orig_config)
+
+    def test_scan_code_sampling_default_cap(self):
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "src"
+            src.mkdir()
+            lines = ["public class TestLog { public void logAll() {"]
+            for i in range(20):
+                lines.append(f'    Log.d("TAG", "secret token value {i}");')
+            lines.append("}}")
+            (src / "TestLog.java").write_text("\n".join(lines), encoding="utf-8")
+
+            findings = S.scan_code(src, app_package="com.example")
+            matched = [f for f in findings if f.rule_id == "LOG-SENSITIVE"]
+            self.assertEqual(len(matched), 1)
+            f = matched[0]
+            self.assertEqual(f.extra["occurrences"], 20)
+            self.assertEqual(len(f.extra["locations"]), 15)
+            self.assertTrue(f.extra["locations_truncated"])
+            self.assertTrue(f.as_dict()["locations_truncated"])
+
+    def test_scan_code_sampling_configured_cap(self):
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "src"
+            src.mkdir()
+            lines = ["public class TestLog { public void logAll() {"]
+            for i in range(20):
+                lines.append(f'    Log.d("TAG", "secret token value {i}");')
+            lines.append("}}")
+            (src / "TestLog.java").write_text("\n".join(lines), encoding="utf-8")
+
+            C.CONFIG.setdefault("report", {})["evidence_locations"] = 5
+            findings = S.scan_code(src, app_package="com.example")
+            matched = [f for f in findings if f.rule_id == "LOG-SENSITIVE"]
+            self.assertEqual(len(matched), 1)
+            f = matched[0]
+            self.assertEqual(len(f.extra["locations"]), 5)
+            self.assertTrue(f.extra["locations_truncated"])
+            self.assertTrue(f.as_dict()["locations_truncated"])
+
+    def test_scan_code_sampling_below_cap(self):
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "src"
+            src.mkdir()
+            lines = [
+                'public class TestLog { public void logFew() {',
+                '    Log.d("TAG", "secret token 1");',
+                '    Log.d("TAG", "secret token 2");',
+                '    Log.d("TAG", "secret token 3");',
+                '}}',
+            ]
+            (src / "TestLog.java").write_text("\n".join(lines), encoding="utf-8")
+
+            C.CONFIG.setdefault("report", {})["evidence_locations"] = 15
+            findings = S.scan_code(src, app_package="com.example")
+            matched = [f for f in findings if f.rule_id == "LOG-SENSITIVE"]
+            self.assertEqual(len(matched), 1)
+            f = matched[0]
+            self.assertEqual(f.extra["occurrences"], 3)
+            self.assertEqual(len(f.extra["locations"]), 3)
+            self.assertFalse(f.extra["locations_truncated"])
+            self.assertFalse(f.as_dict().get("locations_truncated", False))
+
+    def test_scan_smali_sampling_cap(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "smali"
+            root.mkdir()
+            lines = [".class public Lcom/example/TestSmali;", ".super Ljava/lang/Object;"]
+            for i in range(20):
+                lines.append(f'    const-string v0, "http://api{i}.example.org/v1"')
+            (root / "Test.smali").write_text("\n".join(lines), encoding="utf-8")
+
+            findings = S.scan_smali(root, app_package="com.example")
+            matched = [f for f in findings if f.rule_id == "NET-CLEARTEXT"]
+            self.assertEqual(len(matched), 1)
+            f = matched[0]
+            self.assertEqual(f.extra["occurrences"], 20)
+            self.assertEqual(len(f.extra["locations"]), 15)
+            self.assertTrue(f.extra["locations_truncated"])
+            self.assertTrue(f.as_dict()["locations_truncated"])
+
+    def test_scan_native_sampling_cap(self):
+        with tempfile.TemporaryDirectory() as td:
+            lib_dir = Path(td) / "lib" / "arm64-v8a"
+            lib_dir.mkdir(parents=True)
+            so_bytes = bytearray(b"\x7fELF")
+            for i in range(20):
+                so_bytes.extend(f"http://native{i}.example.org/test\x00".encode("ascii"))
+            (lib_dir / "libtest.so").write_bytes(bytes(so_bytes))
+
+            findings = S.scan_native(lib_dir)
+            matched = [f for f in findings if f.rule_id == "NATIVE-CLEARTEXT"]
+            self.assertEqual(len(matched), 1)
+            f = matched[0]
+            self.assertEqual(f.extra["occurrences"], 20)
+            self.assertEqual(len(f.extra["locations"]), 15)
+            self.assertTrue(f.extra["locations_truncated"])
+            self.assertTrue(f.as_dict()["locations_truncated"])
+
+    def test_merge_duplicates_evidence_re_capping(self):
+        dst = {
+            "rule_id": "DUMMY-RULE-1",
+            "title": "Test Finding",
+            "severity": "medium",
+            "confidence": "likely",
+            "locations": [{"file": f"File{i}.java", "line": i} for i in range(10)],
+            "locations_truncated": False,
+        }
+        src = {
+            "rule_id": "DUMMY-RULE-1",
+            "title": "Test Finding",
+            "severity": "medium",
+            "confidence": "likely",
+            "locations": [{"file": f"Other{i}.java", "line": i} for i in range(10)],
+            "locations_truncated": False,
+        }
+        R._merge_into(dst, src)
+        self.assertEqual(len(dst["locations"]), 15)
+        self.assertTrue(dst["locations_truncated"])
+        self.assertTrue(dst.get("extra", {}).get("locations_truncated"))
+
+    def test_mobsf_note_survives_merge_into_static(self):
+        dst = {
+            "rule_id": "MOBSF-custom_check",
+            "title": "Custom Check",
+            "severity": "medium",
+            "confidence": "likely",
+            "source": "static",
+            "note": "existing static note",
+        }
+        src = {
+            "rule_id": "MOBSF-custom_check",
+            "title": "Custom Check",
+            "severity": "medium",
+            "confidence": "likely",
+            "source": "mobsf",
+            "note": "unrecognised MobSF severity 'extreme_hazard' mapped to medium",
+        }
+        R._merge_into(dst, src)
+        self.assertIn("existing static note", dst["note"])
+        self.assertIn("unrecognised MobSF severity 'extreme_hazard' mapped to medium", dst["note"])
+
+
+class TestMobsfSeverityMapping(unittest.TestCase):
+    def test_unknown_severity_mapped_to_medium_with_note(self):
+        rep = {
+            "code_analysis": {
+                "findings": {
+                    "unrecognised_rule": {
+                        "metadata": {
+                            "severity": "extreme_hazard",
+                            "description": "Unusual severity description",
+                        },
+                        "files": {"File.java": "1,2"},
+                    }
+                }
+            }
+        }
+        findings = M._normalise(rep)
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0]["severity"], "medium")
+        self.assertIn("note", findings[0])
+        self.assertIn("mapped to medium", findings[0]["note"])
+        self.assertIn("extreme_hazard", findings[0]["note"])
+
+    def test_known_severities_preserved_without_unmapped_note(self):
+        cases = [
+            ("critical", "critical"),
+            ("high", "high"),
+            ("warning", "medium"),
+            ("medium", "medium"),
+            ("low", "low"),
+            ("info", "info"),
+            ("good", "info"),
+            ("secure", "info"),
+        ]
+        for raw_sev, expected in cases:
+            rep = {
+                "code_analysis": {
+                    "findings": {
+                        f"rule_{raw_sev}": {
+                            "metadata": {
+                                "severity": raw_sev,
+                                "description": f"Finding for {raw_sev}",
+                            },
+                            "files": {"File.java": "10"},
+                        }
+                    }
+                }
+            }
+            findings = M._normalise(rep)
+            self.assertEqual(findings[0]["severity"], expected, f"Failed for raw severity {raw_sev}")
+            self.assertNotIn("mapped to medium", findings[0].get("note", ""))
+
+
+class TestRenderAppResult(unittest.TestCase):
+    def setUp(self):
+        C.load_config()
+        self._orig_config = copy.deepcopy(C.CONFIG)
+
+    def tearDown(self):
+        C.CONFIG.clear()
+        C.CONFIG.update(self._orig_config)
+
+    def test_render_app_returns_render_result_and_properties(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            work = p / "work"
+            reports = p / "reports"
+            work.mkdir()
+            reports.mkdir()
+
+            app_work = work / "com.test"
+            app_work.mkdir()
+            apk = p / "test.apk"
+            apk.write_bytes(b"PK...")
+            (app_work / "apk.path").write_text(str(apk))
+            C.write_json(app_work / "inventory.json", {"package": "com.test", "sha256": "abc"})
+            C.write_json(app_work / "static.json", {"package": "com.test", "findings": []})
+
+            with mock.patch.dict("os.environ", {"SECAUDIT_WORK_DIR": str(work), "SECAUDIT_REPORTS_DIR": str(reports)}):
+                C.CONFIG.setdefault("paths", {})["work"] = str(work)
+                C.CONFIG.setdefault("paths", {})["reports"] = str(reports)
+
+                res = R.render_app(apk)
+                self.assertIsInstance(res, tuple)
+                self.assertEqual(res.path, res[0])
+                self.assertEqual(res.findings, res[1])
+                self.assertTrue(res.path.exists())
+                self.assertTrue(len(res.path.read_text(encoding="utf-8")) > 0)
+
+                rep_path, findings = R.render_app(apk)
+                self.assertEqual(rep_path, res.path)
+                self.assertEqual(findings, res.findings)
+
+    def test_run_reuses_findings_without_second_load(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            work = p / "work"
+            reports = p / "reports"
+            work.mkdir()
+            reports.mkdir()
+
+            app_work = work / "com.test"
+            app_work.mkdir()
+            apk = p / "test.apk"
+            apk.write_bytes(b"PK...")
+            (app_work / "apk.path").write_text(str(apk))
+            C.write_json(app_work / "inventory.json", {"package": "com.test", "sha256": "abc"})
+            C.write_json(app_work / "static.json", {"package": "com.test", "findings": []})
+
+            with mock.patch.dict("os.environ", {"SECAUDIT_WORK_DIR": str(work), "SECAUDIT_REPORTS_DIR": str(reports)}):
+                C.CONFIG.setdefault("paths", {})["work"] = str(work)
+                C.CONFIG.setdefault("paths", {})["reports"] = str(reports)
+
+                with mock.patch.object(R, "load_findings", wraps=R.load_findings) as spy_lf:
+                    rc = R.run([apk])
+                    self.assertEqual(rc, 0)
+                    self.assertEqual(spy_lf.call_count, 1)
 
 
 if __name__ == "__main__":

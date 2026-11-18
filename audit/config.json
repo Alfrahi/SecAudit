@@ -95,6 +95,7 @@
       "likely": 0.75,
       "potential": 0.35
     },
-    "dynamic_arbitration": true
+    "dynamic_arbitration": true,
+    "evidence_locations": 15
   }
 }

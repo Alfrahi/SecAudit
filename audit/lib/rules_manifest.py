@@ -60,6 +60,7 @@ class Finding:
     reachability_annotation: str = ""
     origin: str = "app"
     sdk_package: str = ""
+    locations_truncated: bool = False
     extra: dict = field(default_factory=dict)
 
     def as_dict(self):
@@ -81,6 +82,7 @@ class Finding:
             "origin": self.origin,
             "extra": self.extra,
         }
+        d["locations_truncated"] = bool(self.locations_truncated or self.extra.get("locations_truncated"))
         if self.reachability:
             d["reachability"] = self.reachability
         if self.reachability_annotation:

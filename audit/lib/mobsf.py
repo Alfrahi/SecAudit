@@ -164,6 +164,14 @@ def _report(hash_: str, url: str, headers: dict) -> dict | None:
     return r.json()
 
 
+def _evidence_locations_cap() -> int:
+    try:
+        val = int((C.CONFIG.get("report") or {}).get("evidence_locations", 15))
+        return val if val > 0 else 15
+    except (ValueError, TypeError):
+        return 15
+
+
 def _normalise(rep: dict) -> list[dict]:
     """Flatten MobSF's report into finding dicts.
 
@@ -172,7 +180,16 @@ def _normalise(rep: dict) -> list[dict]:
     identifiers so the report can be cross-referenced with our own rules.
     """
     out: list[dict] = []
-    sev_rank = {"high": "high", "warning": "medium", "info": "info", "good": "info"}
+    sev_rank = {
+        "critical": "critical",
+        "high": "high",
+        "warning": "medium",
+        "medium": "medium",
+        "low": "low",
+        "info": "info",
+        "good": "info",
+        "secure": "info",
+    }
 
     def _bucket(bucket):
         if not isinstance(bucket, dict):
@@ -183,15 +200,21 @@ def _normalise(rep: dict) -> list[dict]:
             meta = item.get("metadata") or {}
             if not meta:
                 continue
-            sev = sev_rank.get(str(meta.get("severity", "info")).lower(),
-                               str(meta.get("severity", "info")).lower())
+            raw_sev = str(meta.get("severity", "info")).lower()
+            note = ""
+            if raw_sev in sev_rank:
+                sev = sev_rank[raw_sev]
+            else:
+                sev = "medium"
+                note = f"unrecognised MobSF severity '{raw_sev}' mapped to medium"
             files = item.get("files") or {}
             if isinstance(files, dict):
                 locs = [{"file": p, "line": 0, "snippet": f"lines {lines}"}
                         for p, lines in sorted(files.items())]
             else:
                 locs = [{"file": str(f), "line": 0, "snippet": ""} for f in files]
-            out.append({
+            cap = _evidence_locations_cap()
+            f_dict = {
                 "rule_id": f"MOBSF-{rule_key}",
                 "title": rule_key.replace("_", " ").strip().capitalize(),
                 "severity": sev,
@@ -200,12 +223,16 @@ def _normalise(rep: dict) -> list[dict]:
                 "evidence": meta.get("description", "")[:400],
                 "location": (locs[0]["file"] if locs else ""),
                 "snippet": (locs[0]["snippet"] if locs else ""),
-                "locations": locs[:10],
+                "locations": locs[:cap],
+                "locations_truncated": len(locs) > cap,
                 "cwe": (meta.get("cwe") or "").split(":")[0],
                 "cvss": meta.get("cvss"),
                 "ref": meta.get("ref", ""),
                 "source": "mobsf",
-            })
+            }
+            if note:
+                f_dict["note"] = note
+            out.append(f_dict)
 
     ca = rep.get("code_analysis")
     if isinstance(ca, dict):

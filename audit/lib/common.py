@@ -260,6 +260,7 @@ KNOWN_CONFIG_SCHEMA = {
         "stale_after_days": (int,),
         "confidence_weights": (dict,),
         "dynamic_arbitration": (bool,),
+        "evidence_locations": (int,),
     },
 }
 
@@ -446,6 +447,12 @@ def validate_config(cfg: dict) -> list[str]:
                 warnings.append(
                     f"report.dynamic_arbitration expected bool, got {type(da).__name__}"
                 )
+        if "evidence_locations" in rep:
+            el = rep["evidence_locations"]
+            if isinstance(el, bool) or not isinstance(el, int) or el <= 0:
+                warnings.append(
+                    f"report.evidence_locations expected positive integer, got {el!r}"
+                )
 
     for w in warnings:
         warn(f"config schema warning: {w}")
@@ -508,6 +515,7 @@ def load_config(path: Path | str | None = None) -> dict:
             "stale_after_days": 30,
             "confidence_weights": {"confirmed": 1.0, "likely": 0.75, "potential": 0.35},
             "dynamic_arbitration": True,
+            "evidence_locations": 15,
         },
     }
     cfg = json.loads(json.dumps(defaults))
