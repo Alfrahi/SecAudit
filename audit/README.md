@@ -274,7 +274,9 @@ machine-specific absolute paths.
 
   "report": {
     "stale_after_days": 30,
-    "confidence_weights": { "confirmed": 1.0, "likely": 0.75, "potential": 0.35 }
+    "confidence_weights": { "confirmed": 1.0, "likely": 0.75, "potential": 0.35 },
+    "dynamic_arbitration": true,
+    "evidence_locations": 15
   }
 }
 ```
@@ -792,7 +794,8 @@ when exactly one dynamic target exists, or explicitly via `--apk`/`--out`, so `r
 `report` renders, per app: `reports/<slug>-report.md`,
 `reports/<slug>-findings.json`, plus `work/<package>/findings.all.json` and a
 cross-app `reports/SUMMARY.md` (score, primary critical/high/medium counts, total with
-`(+N leads)` notation, coverage, and "Stage coverage notes").
+`(+N leads)` notation, coverage, and "Stage coverage notes", merging earlier application
+rows and notes across sequential runs).
 
 Per-app report anatomy:
 
@@ -808,10 +811,14 @@ Per-app report anatomy:
 | 7 | Suppressed findings (accepted risk) | baseline entries with reason and sign-off — still listed, just not scored |
 | App. B | Analyst triage (unverified leads) | heuristic potential leads carrying reduced score weight (0.35) and segregated from build gates |
 
-MobSF findings whose ids were not canonicalised (e.g. `MSTG-CRYPTO-3`) survive
-into §2 with their original control id; `DYN-*`/`ZAP-*` ids have no rule-table
-entry and receive generated impact/remediation/verify text pointing at the
-underlying hook and `dynamic/events.json`.
+Finding evidence locations are sampled up to `report.evidence_locations` (default 15),
+recording `locations_truncated: true` in the finding JSON when hits exceed the cap.
+
+MobSF severities are canonicalised (`warning`/`good`/`secure` mapped to standard levels,
+and unrecognised severities mapped to `medium` with an explanatory note). Findings whose
+ids were not canonicalised (e.g. `MSTG-CRYPTO-3`) survive into §2 with their original
+control id; `DYN-*`/`ZAP-*` ids have no rule-table entry and receive generated
+impact/remediation/verify text pointing at the underlying hook and `dynamic/events.json`.
 
 ## Stage coverage
 

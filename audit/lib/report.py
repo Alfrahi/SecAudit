@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import math
+import os
 import re
 from pathlib import Path
+from typing import NamedTuple
 
 from . import common as C
 from . import coverage as COV
@@ -319,6 +321,14 @@ def _worst_severity(findings: list[dict]) -> str:
                key=lambda s: C.SEV_ORDER.get(s, 0), default="info")
 
 
+def _evidence_locations_cap() -> int:
+    try:
+        val = int((C.CONFIG.get("report") or {}).get("evidence_locations", 15))
+        return val if val > 0 else 15
+    except (ValueError, TypeError):
+        return 15
+
+
 def _merge_into(dst: dict, src: dict) -> None:
     """Merge a duplicate finding into dst, keeping the strongest attributes."""
     if C.SEV_ORDER.get(src.get("severity", "info"), 0) > C.SEV_ORDER.get(dst.get("severity", "info"), 0):
@@ -328,6 +338,12 @@ def _merge_into(dst: dict, src: dict) -> None:
     for key in ("cwe", "description", "impact", "remediation", "verify", "version", "osv_id"):
         if not dst.get(key) and src.get(key):
             dst[key] = src[key]
+    if src.get("note"):
+        if dst.get("note"):
+            if src["note"] not in dst["note"]:
+                dst["note"] = f"{dst['note']}; {src['note']}"
+        else:
+            dst["note"] = src["note"]
     if src.get("cvss") is not None:
         if dst.get("cvss") is None or float(src["cvss"]) > float(dst["cvss"]):
             dst["cvss"] = src["cvss"]
@@ -366,8 +382,22 @@ def _merge_into(dst: dict, src: dict) -> None:
                 for known_file in known)
             if not covered:
                 locs.append({"file": primary})
-    if locs:
+    cap = _evidence_locations_cap()
+    if len(locs) > cap:
+        dst["locations"] = locs[:cap]
+        dst["locations_truncated"] = True
+        dst.setdefault("extra", {})["locations_truncated"] = True
+    elif locs:
         dst["locations"] = locs
+        is_trunc = bool(
+            dst.get("locations_truncated")
+            or dst.get("extra", {}).get("locations_truncated")
+            or src.get("locations_truncated")
+            or src.get("extra", {}).get("locations_truncated")
+        )
+        dst["locations_truncated"] = is_trunc
+        if is_trunc:
+            dst.setdefault("extra", {})["locations_truncated"] = True
     sources = sorted(_sources(dst) | _sources(src))
     if sources:
         dst["sources"] = sources
@@ -1054,7 +1084,13 @@ def load_findings(slug: str) -> list[dict]:
     return sorted(uniq, key=lambda f: -C.SEV_ORDER.get(f.get("severity", "info"), 0))
 
 
-def render_app(apk: Path, include_potential: bool = False) -> Path:
+class RenderResult(NamedTuple):
+    """Result of render_app: (report_path, findings)."""
+    path: Path
+    findings: list[dict]
+
+
+def render_app(apk: Path, include_potential: bool = False) -> RenderResult:
     slug = C.workdir_for(apk).name
     findings = load_findings(slug)
     active = _active(findings)
@@ -1160,7 +1196,41 @@ def render_app(apk: Path, include_potential: bool = False) -> Path:
     out.write_text(text, encoding="utf-8")
     C.write_json(C.reports_dir() / f"{slug}-findings.json", findings)
     C.write_json(C.work_dir() / slug / "findings.all.json", findings)
-    return out
+    return RenderResult(out, findings)
+
+
+def _parse_existing_summary(text: str) -> tuple[dict[str, str], dict[str, str]]:
+    """Extract existing application rows and coverage notes from SUMMARY.md."""
+    rows: dict[str, str] = {}
+    notes: dict[str, str] = {}
+    in_table = False
+    in_notes = False
+    for line in text.splitlines():
+        line_s = line.strip()
+        if line_s.startswith("| Application |") or line_s.startswith("|---|"):
+            in_table = True
+            continue
+        if in_table and line_s.startswith("|"):
+            parts = [p.strip() for p in line_s.split("|")[1:-1]]
+            if parts and parts[0]:
+                app_name = parts[0]
+                rows[app_name] = line_s
+            continue
+        elif in_table and not line_s.startswith("|"):
+            in_table = False
+
+        if line_s.startswith("### Stage coverage notes"):
+            in_notes = True
+            continue
+        if in_notes:
+            if line_s.startswith("Generated ") or line_s.startswith("#"):
+                in_notes = False
+                continue
+            m = re.match(r"^-\s*`([^`]+)`:\s*(.*)$", line_s)
+            if m:
+                app_name = m.group(1)
+                notes[app_name] = line_s
+    return rows, notes
 
 
 def run(apks: list[Path], fail_on: str | None = None,
@@ -1169,13 +1239,21 @@ def run(apks: list[Path], fail_on: str | None = None,
     if not apks:
         C.warn("no APKs to report on")
         return 1
-    made = []
+    rendered: list[tuple[Path, Path, list[dict]]] = []
     for apk in apks:
-        p = render_app(apk, include_potential=include_potential)
-        made.append(p)
-        C.ok(f"report -> {p}")
+        res = render_app(apk, include_potential=include_potential)
+        rendered.append((apk, res.path, res.findings))
+        C.ok(f"report -> {res.path}")
     summary = C.reports_dir() / "SUMMARY.md"
-    rows = []
+    existing_rows: dict[str, str] = {}
+    existing_notes: dict[str, str] = {}
+    if summary.exists():
+        try:
+            existing_rows, existing_notes = _parse_existing_summary(summary.read_text(encoding="utf-8"))
+        except Exception as exc:
+            C.warn(f"cannot read existing {summary}: {exc}")
+    current_rows: dict[str, str] = {}
+    current_notes: dict[str, str] = {}
     worst_eligible = "info"
     coverage_status: dict[str, dict] = {}
     app_bases: dict[str, Path] = {}
@@ -1187,7 +1265,7 @@ def run(apks: list[Path], fail_on: str | None = None,
     else:
         effective_conf = "likely"
     min_conf_rank = CONF_RANK.get(effective_conf, 2)
-    for apk in apks:
+    for apk, _, findings in rendered:
         slug = C.workdir_for(apk).name
         base = C.work_dir() / slug
         # A proxy session that was never attributed to an app produces alerts
@@ -1197,7 +1275,7 @@ def run(apks: list[Path], fail_on: str | None = None,
             C.warn(f"passive ZAP alerts in {orphan} are not attributed to any app; "
                    f"re-run `zap export --apk <apk>` to include them in reports")
         inv = C.read_json(base / "inventory.json") or {}
-        fs = _active(load_findings(slug))
+        fs = _active(findings)
         score, rating = _score(fs, include_potential=include_potential)
         app_fs = [f for f in fs if f.get("origin") != "sdk"]
         sdk_fs = [f for f in fs if f.get("origin") == "sdk"]
@@ -1221,13 +1299,12 @@ def run(apks: list[Path], fail_on: str | None = None,
             total_parts.append(f"+{len(refuted_fs)} arbitrated")
         total_str = f"{len(primary_fs)} ({', '.join(total_parts[1:])})" if len(total_parts) > 1 else str(len(primary_fs))
         status = COV.stage_status(base, stale_after_days=stale_days)
-        app_key = inv.get("package") or slug
+        app_key = C.redact(inv.get("package") or slug)
         coverage_status[app_key] = status
         app_bases[app_key] = base
-        rows.append(f"| {app_key} | {score}/100 ({rating}) "
-                    f"| {crit} | {high} | {med} | {total_str} "
-                    f"| {COV.inline_summary(status)} |")
-    notes = []
+        current_rows[app_key] = (f"| {app_key} | {score}/100 ({rating}) "
+                                 f"| {crit} | {high} | {med} | {total_str} "
+                                 f"| {COV.inline_summary(status)} |")
     for name, status in coverage_status.items():
         gaps = []
         if COV.missing_stages(status):
@@ -1248,13 +1325,24 @@ def run(apks: list[Path], fail_on: str | None = None,
                 reason = m.group(0) if m else "osv: failed"
                 gaps.append(reason)
         if gaps:
-            notes.append(f"- `{name}`: " + "; ".join(gaps))
+            current_notes[name] = f"- `{name}`: " + "; ".join(gaps)
+
+    merged_rows = dict(existing_rows)
+    merged_rows.update(current_rows)
+
+    merged_notes = dict(existing_notes)
+    for name in current_rows:
+        if name in current_notes:
+            merged_notes[name] = current_notes[name]
+        else:
+            merged_notes.pop(name, None)
+
     notes_block = ""
-    if notes:
-        notes_block = ("\n### Stage coverage notes\n\n" + "\n".join(notes) + "\n")
+    if merged_notes:
+        notes_block = ("\n### Stage coverage notes\n\n" + "\n".join(merged_notes.values()) + "\n")
     body = ("\n# Engagement Summary\n\n"
             "| Application | Risk | Critical | High | Medium | Total | Coverage |\n"
-            "|---|---|---|---|---|---|---|\n" + "\n".join(rows) + notes_block + "\n"
+            "|---|---|---|---|---|---|---|\n" + "\n".join(merged_rows.values()) + notes_block + "\n"
             f"Generated {C.now_iso()}. Client-side assessment only.\n")
     summary.write_text(body, encoding="utf-8")
     C.ok(f"summary -> {summary}")

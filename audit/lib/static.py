@@ -721,6 +721,14 @@ CRYPTO_LEGACY_NON_SECURITY_KEYWORDS = (
 )
 
 
+def _evidence_locations_cap() -> int:
+    try:
+        val = int((C.CONFIG.get("report") or {}).get("evidence_locations", 15))
+        return val if val > 0 else 15
+    except (ValueError, TypeError):
+        return 15
+
+
 def _extract_second_arg(text_after_key: str) -> str | None:
     """Extract second argument expression from method call after comma."""
     m = re.match(r'\s*,\s*', text_after_key)
@@ -887,10 +895,12 @@ def scan_code(src: Path, target_sdk: int | None = None,
         for loc in locs:
             by_file.setdefault(loc["file"], []).append(loc)
         first_file, first_locs = next(iter(by_file.items()))
+        cap = _evidence_locations_cap()
         extra = {
             "occurrences": len(locs),
             "locations": [{"file": l["file"], "line": l["line"], "snippet": l["snippet"]}
-                          for l in locs[:15]],
+                          for l in locs[:cap]],
+            "locations_truncated": len(locs) > cap,
             "positive": positive,
             "origin": origin,
         }
@@ -920,6 +930,7 @@ def scan_code(src: Path, target_sdk: int | None = None,
             verify=rule.get("verify") or RC.RULE_META.get(rule_id, {}).get("verify", ""),
             origin=origin,
             sdk_package=sdk_pkg,
+            locations_truncated=(len(locs) > cap),
             extra=extra,
         ))
     return findings
@@ -990,10 +1001,12 @@ def scan_smali(root: Path, app_package: str = "",
         sev = "info" if positive else locs[0].get("severity", rule["severity"])
         by_file = {loc["file"]: loc for loc in locs}
         first = next(iter(by_file.values()))
+        cap = _evidence_locations_cap()
         extra = {
             "occurrences": len(locs),
             "locations": [{"file": l["file"], "line": l["line"], "snippet": l["snippet"]}
-                          for l in locs[:15]],
+                          for l in locs[:cap]],
+            "locations_truncated": len(locs) > cap,
             "engine": "smali",
             "positive": positive,
             "origin": origin,
@@ -1019,6 +1032,7 @@ def scan_smali(root: Path, app_package: str = "",
             verify=meta.get("verify", ""),
             origin=origin,
             sdk_package=sdk_pkg,
+            locations_truncated=(len(locs) > cap),
             extra=extra,
         ))
     return out
@@ -1062,6 +1076,7 @@ def scan_native(lib_dir: Path) -> list[RM.Finding]:
         meta = RC.RULE_META.get(rule_id, {})
         libs_hit = sorted({l["lib"] for l in locs})
         first = C.redact(locs[0]["string"])[:300]
+        cap = _evidence_locations_cap()
         out.append(RM.Finding(
             rule_id=rule_id,
             title=rule["title"],
@@ -1077,11 +1092,13 @@ def scan_native(lib_dir: Path) -> list[RM.Finding]:
             impact=rule.get("note", ""),
             remediation=meta.get("remediation", ""),
             verify=meta.get("verify", ""),
+            locations_truncated=(len(locs) > cap),
             extra={
                 "occurrences": len(locs),
                 "libraries": libs_hit,
                 "locations": [{"file": l["lib"], "snippet": C.redact(l["string"])[:200]}
-                              for l in locs[:15]],
+                              for l in locs[:cap]],
+                "locations_truncated": len(locs) > cap,
                 "engine": "native",
             },
         ))
