@@ -37,17 +37,16 @@ def _resolve_tools() -> None:
         check("apksigner", bool(kt), f"fallback: {kt}" if kt else "not found")
 
 
-def run() -> int:
+def run(cfg: C.Config | dict | None = None) -> int:
     CHECKS.clear()
-    if not C.CONFIG:
-        C.load_config()
+    c = C.as_config(cfg if cfg is not None else (C.CONFIG if C.CONFIG else C.load_config()))
     print(f"=== SecAudit preflight ({C.now_iso()}) ===\n")
 
     _java_ok()
     for label, path in (
-        ("apktool", C.tool("apktool")),
-        ("jadx", C.tool("jadx")),
-        ("dependency-check", C.tool("dependency_check")),
+        ("apktool", C.tool("apktool", cfg=c)),
+        ("jadx", C.tool("jadx", cfg=c)),
+        ("dependency-check", C.tool("dependency_check", cfg=c)),
     ):
         check(label, Path(path).exists(), path)
     _resolve_tools()
@@ -56,8 +55,9 @@ def run() -> int:
     check("docker", C.which("docker") is not None, C.which("docker") or "")
 
     # APK directory
-    apks = sorted(C.apks_dir().glob("*.apk")) if C.apks_dir().exists() else []
-    check("apks/ directory", bool(C.apks_dir().exists()), str(C.apks_dir()))
+    apks_dir = C.apks_dir(cfg=c)
+    apks = sorted(apks_dir.glob("*.apk")) if apks_dir.exists() else []
+    check("apks/ directory", bool(apks_dir.exists()), str(apks_dir))
     check("APKs present", bool(apks), f"{len(apks)} apk(s)")
 
     # device / emulator
@@ -77,7 +77,7 @@ def run() -> int:
         check("frida python module", False, str(exc))
 
     # MobSF
-    mob = C.CONFIG.get("mobsf", {})
+    mob = c.get("mobsf", {})
     if mob.get("enabled"):
         try:
             from . import mobsf as M
@@ -91,7 +91,7 @@ def run() -> int:
             check("MobSF API", False, str(exc))
 
     # ZAP
-    zap_cfg = C.CONFIG.get("zap", {})
+    zap_cfg = c.get("zap", {})
     try:
         import requests
         from . import zap as Z

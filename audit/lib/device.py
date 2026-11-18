@@ -123,12 +123,12 @@ def run_root(serial: str, cmd: str, timeout: int = 120) -> subprocess.CompletedP
     return adb("-s", serial, "shell", "su", "-c", cmd, timeout=timeout)
 
 
-def install_flags() -> list[str]:
+def install_flags(cfg: C.Config | dict | None = None) -> list[str]:
     """Read `adb install` flags from config.
     """
     import shlex
 
-    raw = C.CONFIG.get("device", {}).get("install_flags", "-r -t")
+    raw = C.as_config(cfg).get("device", {}).get("install_flags", "-r -t")
     if isinstance(raw, str):
         return shlex.split(raw)
     if isinstance(raw, (list, tuple)):
@@ -137,10 +137,11 @@ def install_flags() -> list[str]:
     return ["-r", "-t"]
 
 
-def install(serial: str, apk: Path, downgrade: bool | None = None) -> bool:
+def install(serial: str, apk: Path, downgrade: bool | None = None,
+            cfg: C.Config | dict | None = None) -> bool:
     # NOTE: --allow-downgrade is a `pm install` flag, not an `adb install` one;
     # passing it here makes adb fail with a PackageManager stack trace.
-    flags = install_flags()
+    flags = install_flags(cfg=cfg)
     if downgrade is True and "-d" not in flags:
         flags.append("-d")
     elif downgrade is False and "-d" in flags:

@@ -10,7 +10,7 @@ otherwise gets wrong (entry points, non-obvious behaviour, conventions).
   audit/audit.py "$@"`). Never `python3 audit/audit.py` — `frida`, `frida_tools`,
   `requests` only exist in `./.venv`.
 - Pinned dependencies in `requirements.txt` and `pyproject.toml` mirror `./.venv`;
-  GitHub Actions CI runs unit tests, script syntax, and the fixture smoke test.
+  GitHub Actions CI runs unit tests, script syntax, rule corpus verification, suite test coverage, and the fixture smoke test.
 - Stage commands: `preflight`, `inventory`, `static [--no-decompile]`, `sca`,
   `mobsf`, `dynamic [--duration N] [--spoof|--hide-root|--unpin|--proxy]`,
   `zap start|export`, `report [--fail-on SEV] [--fail-on-confidence CONF] [--include-potential]`,
@@ -28,8 +28,8 @@ otherwise gets wrong (entry points, non-obvious behaviour, conventions).
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 356 passed,
-  3 skipped (~0.8s), touches no device, tool, or network.
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 419 passed,
+  3 skipped (~2.2s), touches no device, tool, or network.
   Fixture smoke tests: `SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke`
   (runs both vulnerable `TestFixtureSmoke` and clean `TestCleanFixtureSmoke`).
   Live device test: `.venv/bin/python -m pytest -q -k TestDeviceSmoke --requires-device`.

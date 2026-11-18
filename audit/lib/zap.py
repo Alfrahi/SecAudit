@@ -25,8 +25,8 @@ VALID_KEY_RE = re.compile(r"^[0-9A-Za-z_\-]+$")
 _EPHEMERAL_KEY = ""
 
 
-def _configured_mode() -> str:
-    raw = str(C.CONFIG.get("zap", {}).get("mode", "safe") or "safe").strip().lower()
+def _configured_mode(cfg: C.Config | dict | None = None) -> str:
+    raw = str(C.as_config(cfg).get("zap", {}).get("mode", "safe") or "safe").strip().lower()
     if raw in ("", "passive"):
         return "safe"
     if raw not in VALID_MODES:
@@ -40,8 +40,8 @@ def _configured_mode() -> str:
     return raw
 
 
-def _url(path: str) -> str:
-    z = C.CONFIG.get("zap", {})
+def _url(path: str, cfg: C.Config | dict | None = None) -> str:
+    z = C.as_config(cfg).get("zap", {})
     return f"http://{z.get('host', '127.0.0.1')}:{z.get('port', 8090)}/JSON{path}"
 
 
@@ -66,10 +66,10 @@ def _write_key(key: str) -> None:
         pass
 
 
-def _api_key() -> str:
+def _api_key(cfg: C.Config | dict | None = None) -> str:
     global _EPHEMERAL_KEY
 
-    z = C.CONFIG.get("zap", {})
+    z = C.as_config(cfg).get("zap", {})
     configured = (os.environ.get(z.get("api_key_env", "ZAP_API_KEY"), "") or "").strip()
     if configured:
         if not VALID_KEY_RE.fullmatch(configured):
@@ -90,31 +90,32 @@ def _api_key() -> str:
     return _EPHEMERAL_KEY
 
 
-def _params(extra: dict | None = None) -> dict:
-    p = {"apikey": _api_key()}
+def _params(extra: dict | None = None, cfg: C.Config | dict | None = None) -> dict:
+    p = {"apikey": _api_key(cfg=cfg)}
     if extra:
         p.update(extra)
     return p
 
 
-def start() -> int:
+def start(cfg: C.Config | dict | None = None) -> int:
     import requests
 
-    z = C.CONFIG.get("zap", {})
+    c = C.as_config(cfg)
+    z = c.get("zap", {})
     port = z.get("port", 8090)
 
     # Reuse an already-running instance instead of starting a second daemon
     # that would fail to bind the port.
     try:
-        r = requests.get(_url("/core/view/version/"), params=_params(), timeout=3)
+        r = requests.get(_url("/core/view/version/", cfg=c), params=_params(cfg=c), timeout=3)
         if r.status_code == 200:
             C.ok(f"ZAP {r.text.strip()} already running on 127.0.0.1:{port}")
-            config_passive()
+            config_passive(cfg=c)
             return 0
     except Exception:
         pass
 
-    script = Path(C.tool("zap_sh"))
+    script = Path(C.tool("zap_sh", cfg=c))
     if not script.exists():
         raise C.StageUnavailable(f"zap.sh not found at {script}")
     key = os.environ.get(z.get("api_key_env", "ZAP_API_KEY"), "").strip()
@@ -156,10 +157,10 @@ def start() -> int:
 
     for _ in range(60):
         try:
-            r = requests.get(_url("/core/view/version/"), params=_params(), timeout=5)
+            r = requests.get(_url("/core/view/version/", cfg=c), params=_params(cfg=c), timeout=5)
             if r.status_code == 200:
                 C.ok(f"ZAP {r.text.strip()} ready")
-                config_passive()
+                config_passive(cfg=c)
                 return 0
         except Exception:
             time.sleep(2)
@@ -167,14 +168,15 @@ def start() -> int:
     return 1
 
 
-def config_passive() -> None:
+def config_passive(cfg: C.Config | dict | None = None) -> None:
     """Disable every active/unsafe component; keep passive scanning on."""
     import requests
 
+    c = C.as_config(cfg)
     # Safe mode prevents dangerous actions even if an endpoint is called by
     # mistake.  All API paths below include ZAP's action/view component.
     for path, extra in (
-        ("/core/action/setMode/", {"mode": _configured_mode()}),
+        ("/core/action/setMode/", {"mode": _configured_mode(cfg=c)}),
         ("/pscan/action/enableAllScanners/", {}),
         ("/pscan/action/setEnabled/", {"enabled": "true"}),
         # A dedicated local proxy has no ZAP context/scope configured, so
@@ -183,7 +185,7 @@ def config_passive() -> None:
         ("/ascan/action/disableAllScanners/", {}),
     ):
         try:
-            r = requests.get(_url(path), params=_params(extra), timeout=20)
+            r = requests.get(_url(path, cfg=c), params=_params(extra, cfg=c), timeout=20)
             if r.status_code != 200:
                 C.warn(f"zap config {path}: HTTP {r.status_code}")
                 continue
@@ -197,13 +199,14 @@ def config_passive() -> None:
             C.warn(f"zap config {path}: {exc}")
 
 
-def export(outdir: Path) -> bool:
+def export(outdir: Path, cfg: C.Config | dict | None = None) -> bool:
     import requests
 
+    c = C.as_config(cfg)
     outdir.mkdir(parents=True, exist_ok=True)
     try:
-        r = requests.get(_url("/pscan/view/recordsToScan/"), params=_params(), timeout=30)
-        r2 = requests.get(_url("/core/view/sites/"), params=_params(), timeout=30)
+        r = requests.get(_url("/pscan/view/recordsToScan/", cfg=c), params=_params(cfg=c), timeout=30)
+        r2 = requests.get(_url("/core/view/sites/", cfg=c), params=_params(cfg=c), timeout=30)
     except Exception as exc:
         C.warn(f"ZAP export failed (is the daemon running?): {exc}")
         return False
@@ -219,8 +222,8 @@ def export(outdir: Path) -> bool:
         for _ in range(max_pages):
             try:
                 a = requests.get(
-                    _url("/core/view/alerts/"),
-                    params=_params({"baseurl": site, "start": str(start), "count": str(page_size)}),
+                    _url("/core/view/alerts/", cfg=c),
+                    params=_params({"baseurl": site, "start": str(start), "count": str(page_size)}, cfg=c),
                     timeout=60,
                 )
             except Exception as exc:
@@ -265,7 +268,7 @@ def clear_proxy_on_device(serial: str) -> bool:
     return p.returncode == 0
 
 
-def cli(argv: list[str] | None = None) -> int:
+def cli(argv: list[str] | None = None, cfg: C.Config | dict | None = None) -> int:
     """Standalone ZAP dispatcher.
 
     `argv` defaults to sys.argv[1:], but accepts an explicit list so audit.py
@@ -273,17 +276,19 @@ def cli(argv: list[str] | None = None) -> int:
     """
     import sys
 
+    c = C.as_config(cfg)
     args = list(sys.argv[1:] if argv is None else argv)
     # Support both `zap start` and the full argv shape `audit zap start`.
     if args and args[0] in ("zap", "audit"):
         args = args[1:]
     if args and args[0] == "start":
-        return start()
+        return start() if cfg is None else start(cfg=c)
     if args and args[0] == "export":
         if len(args) > 1:
             out = Path(args[1])
         else:
-            candidates = [p for p in sorted(C.work_dir().iterdir()) if p.is_dir() and (p / "dynamic").is_dir()] if C.work_dir().is_dir() else []
+            work = C.work_dir() if cfg is None else C.work_dir(cfg=c)
+            candidates = [p for p in sorted(work.iterdir()) if p.is_dir() and (p / "dynamic").is_dir()] if work.is_dir() else []
             if len(candidates) == 1:
                 out = candidates[0] / "dynamic" / "zap"
             elif len(candidates) > 1:
@@ -291,6 +296,6 @@ def cli(argv: list[str] | None = None) -> int:
                 C.die(f"cannot auto-attribute ZAP export: multiple targets with dynamic runs found ({names}); specify an output directory")
             else:
                 C.die("cannot auto-attribute ZAP export: no target with dynamic runs found; specify an output directory")
-        return 0 if export(out) else 1
+        return 0 if (export(out) if cfg is None else export(out, cfg=c)) else 1
     C.info("usage: audit zap {start|export} [--out DIR]")
     return 1

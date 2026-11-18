@@ -15,7 +15,73 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 LIB = Path(__file__).resolve().parent
 AUDIT = Path(__file__).resolve().parents[1]
-CONFIG = {}
+
+
+class Config(dict):
+    """Configuration container supporting direct key and dot-path retrieval.
+
+    Subclasses dict to maintain compatibility with dict operations
+    and the module-level CONFIG shim, while enabling path-based access such as
+    `cfg.get("report.evidence_locations", 15)`.
+
+    Semantic note: when a key or path exists but resolves to `None`, `get()`
+    treats it as unset and returns `default` rather than `None`.
+    """
+
+    def get(self, key_or_path, default=None):
+        try:
+            if dict.__contains__(self, key_or_path):
+                val = dict.get(self, key_or_path, default)
+                return val if val is not None else default
+        except TypeError:
+            pass
+
+        if isinstance(key_or_path, str) and "." in key_or_path:
+            parts = key_or_path.split(".")
+            curr = self
+            for part in parts:
+                if isinstance(curr, dict) and part in curr:
+                    curr = curr[part]
+                else:
+                    return default
+            return curr if curr is not None else default
+
+        if isinstance(key_or_path, (list, tuple)):
+            curr = self
+            for part in key_or_path:
+                if isinstance(curr, dict) and part in curr:
+                    curr = curr[part]
+                else:
+                    return default
+            return curr if curr is not None else default
+
+        try:
+            return dict.get(self, key_or_path, default)
+        except TypeError:
+            return default
+
+    def copy(self) -> Config:
+        import copy
+        return Config(copy.deepcopy(dict(self)))
+
+
+# DEPRECATED: Module-level CONFIG retained as a backward-compatible shim.
+# Prefer passing an explicit Config instance (cfg=) to stage and helper functions.
+CONFIG: Config = Config()
+
+
+def as_config(cfg: Config | dict | None = None) -> Config:
+    """Ensure a configuration object is an instance of Config.
+
+    Falls back to the module-level CONFIG shim if None is provided.
+    """
+    if cfg is None:
+        cfg = CONFIG
+    if isinstance(cfg, Config):
+        return cfg
+    if isinstance(cfg, dict):
+        return Config(cfg)
+    return Config()
 
 SEV_ORDER = {"critical": 5, "high": 4, "medium": 3, "low": 2, "info": 1}
 SEV_LABEL = {
@@ -475,7 +541,7 @@ DEFAULT_FRIDA_HOOKS: list[str] = [
 ]
 
 
-def load_config(path: Path | str | None = None) -> dict:
+def load_config(path: Path | str | None = None) -> Config:
     global CONFIG
     load_env()
     cfg_path = Path(path) if path else AUDIT / "config.json"
@@ -518,14 +584,16 @@ def load_config(path: Path | str | None = None) -> dict:
             "evidence_locations": 15,
         },
     }
-    cfg = json.loads(json.dumps(defaults))
+    cfg = Config(json.loads(json.dumps(defaults)))
     if cfg_path.exists():
         try:
             _deep_merge(cfg, json.loads(cfg_path.read_text(encoding="utf-8")))
         except (OSError, ValueError) as exc:
             warn(f"cannot read {cfg_path}: {exc}; using defaults")
     validate_config(cfg)
-    CONFIG = cfg
+    global CONFIG
+    CONFIG.clear()
+    CONFIG.update(cfg)
     return cfg
 
 
@@ -540,8 +608,9 @@ def baseline_path() -> Path:
     return AUDIT / "baseline.json"
 
 
-def apks_dir() -> Path:
-    return P(CONFIG.get("paths", {}).get("apks", "apks"))
+def apks_dir(cfg: Config | dict | None = None) -> Path:
+    c = as_config(cfg)
+    return P(c.get("paths.apks", "apks"))
 
 
 def _is_writable(path: Path) -> bool:
@@ -600,12 +669,13 @@ def _resolve_fallback_dir(kind: str, original: Path) -> Path:
     return fallback
 
 
-def work_dir() -> Path:
+def work_dir(cfg: Config | dict | None = None) -> Path:
     env_path = os.environ.get("SECAUDIT_WORK_DIR")
     if env_path:
         d = Path(env_path)
     else:
-        d = P(CONFIG.get("paths", {}).get("work", "work"))
+        c = as_config(cfg)
+        d = P(c.get("paths.work", "work"))
 
     if d.exists():
         _check_dir_ownership(d)
@@ -616,12 +686,13 @@ def work_dir() -> Path:
     return _resolve_fallback_dir("work", d)
 
 
-def reports_dir() -> Path:
+def reports_dir(cfg: Config | dict | None = None) -> Path:
     env_path = os.environ.get("SECAUDIT_REPORTS_DIR")
     if env_path:
         d = Path(env_path)
     else:
-        d = P(CONFIG.get("paths", {}).get("reports", "reports"))
+        c = as_config(cfg)
+        d = P(c.get("paths.reports", "reports"))
 
     if d.exists():
         _check_dir_ownership(d)
@@ -632,10 +703,11 @@ def reports_dir() -> Path:
     return _resolve_fallback_dir("reports", d)
 
 
-def get_android_sdk() -> Path | None:
+def get_android_sdk(cfg: Config | dict | None = None) -> Path | None:
     """Find Android SDK root directory."""
     candidates = []
-    cfg_sdk = CONFIG.get("tools", {}).get("android_sdk")
+    c = as_config(cfg)
+    cfg_sdk = c.get("tools.android_sdk")
     if cfg_sdk:
         candidates.append(Path(cfg_sdk))
     for env_var in ("ANDROID_HOME", "ANDROID_SDK_ROOT"):
@@ -657,9 +729,10 @@ def get_android_sdk() -> Path | None:
     return None
 
 
-def find_sdk_tool(tool_name: str) -> str | None:
+def find_sdk_tool(tool_name: str, cfg: Config | dict | None = None) -> str | None:
     """Find an Android SDK build-tools binary (e.g. apksigner, aapt, aapt2, zipalign, emulator)."""
-    cfg_val = CONFIG.get("tools", {}).get(tool_name)
+    c = as_config(cfg)
+    cfg_val = c.get(f"tools.{tool_name}")
     if cfg_val and Path(cfg_val).exists():
         return str(Path(cfg_val).resolve())
 
@@ -667,7 +740,7 @@ def find_sdk_tool(tool_name: str) -> str | None:
     if sys_path:
         return sys_path
 
-    sdk = get_android_sdk()
+    sdk = get_android_sdk(cfg=c)
     if sdk:
         bt = sdk / "build-tools"
         if bt.exists():
@@ -682,7 +755,7 @@ def find_sdk_tool(tool_name: str) -> str | None:
     return None
 
 
-def workdir_for(apk) -> Path:
+def workdir_for(apk, cfg: Config | dict | None = None) -> Path:
     """Canonical per-APK work directory.
 
     Stage output lives in work/<package>  while `inventory` also leaves
@@ -691,7 +764,7 @@ def workdir_for(apk) -> Path:
     the same directory regardless of how the package was discovered.
     """
     apk_p = str(Path(apk).resolve())
-    wd = work_dir()
+    wd = work_dir(cfg=cfg)
     if not wd.exists():
         return wd / slugify(Path(apk).stem)
 
@@ -725,14 +798,15 @@ def workdir_for(apk) -> Path:
     return wd / stem
 
 
-def tool(name: str) -> str:
+def tool(name: str, cfg: Config | dict | None = None) -> str:
     """Resolve a configured tool path.
 
     Bare command names are looked up on PATH (so a committed config never has
     to contain machine-specific absolute paths), while project-relative paths
     are anchored at the repository root.
     """
-    val = str(CONFIG.get("tools", {}).get(name, "") or name).strip()
+    c = as_config(cfg)
+    val = str(c.get(f"tools.{name}", "") or name).strip()
     if not val:
         val = name
     if os.path.isabs(val):
@@ -742,12 +816,13 @@ def tool(name: str) -> str:
     return which(val) or val
 
 
-def java_bin() -> str:
+def java_bin(cfg: Config | dict | None = None) -> str:
     """Locate a Java executable without hardcoding a distro-specific path."""
-    configured = str(CONFIG.get("tools", {}).get("java_jdk21", "") or "").strip()
+    c = as_config(cfg)
+    configured = str(c.get("tools.java_jdk21", "") or "").strip()
     candidates: list[str] = []
     if configured:
-        candidates.append(tool("java_jdk21"))
+        candidates.append(tool("java_jdk21", cfg=c))
 
     java_home = os.environ.get("JAVA_HOME", "").strip()
     if java_home:

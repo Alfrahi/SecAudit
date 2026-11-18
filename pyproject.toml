@@ -26,7 +26,24 @@ test = [
     "pluggy==1.7.0",
     "pytest==9.2.0",
 ]
+dev = [
+    "coverage==7.17.3",
+    "iniconfig==2.3.1",
+    "packaging==26.3",
+    "pluggy==1.7.0",
+    "pytest==9.2.0",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 python_files = ["test_*.py"]
+
+[tool.coverage.run]
+source = ["audit"]
+omit = [
+    "audit/fixtures/*",
+]
+
+[tool.coverage.report]
+show_missing = true
+fail_under = 0

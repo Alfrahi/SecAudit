@@ -456,6 +456,8 @@ def query_batch(
     """Execute OSV batch query for dependencies, enrich with details, and return findings."""
     if cfg is None:
         cfg = (C.CONFIG.get("sca") or {}).get("osv") or {}
+    elif isinstance(cfg, (dict, C.Config)) and "sca" in cfg:
+        cfg = (cfg.get("sca") or {}).get("osv") or {}
 
     if stats is not None:
         stats.clear()

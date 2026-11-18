@@ -721,9 +721,9 @@ CRYPTO_LEGACY_NON_SECURITY_KEYWORDS = (
 )
 
 
-def _evidence_locations_cap() -> int:
+def _evidence_locations_cap(cfg: C.Config | dict | None = None) -> int:
     try:
-        val = int((C.CONFIG.get("report") or {}).get("evidence_locations", 15))
+        val = int(C.as_config(cfg).get("report.evidence_locations", 15))
         return val if val > 0 else 15
     except (ValueError, TypeError):
         return 15
@@ -797,12 +797,14 @@ def _is_store_plaintext_metric_val(arg: str) -> bool:
 
 def scan_code(src: Path, target_sdk: int | None = None,
               app_package: str = "",
-              include_sdk_sources: bool | None = None) -> list[RM.Finding]:
+              include_sdk_sources: bool | None = None,
+              cfg: C.Config | dict | None = None) -> list[RM.Finding]:
     if not src.exists():
         return []
+    c = C.as_config(cfg)
     if include_sdk_sources is None:
-        include_sdk_sources = bool(C.CONFIG.get("scan", {}).get("include_sdk_scan", False))
-    skip = C.CONFIG.get("scan", {}).get("skip_thirdparty_paths", [])
+        include_sdk_sources = bool(c.get("scan.include_sdk_scan", False))
+    skip = c.get("scan.skip_thirdparty_paths", [])
     findings: list[RM.Finding] = []
     files = sorted(p for p in src.rglob("*") if p.is_file() and p.suffix in (".java", ".kt"))
     C.log(f"scanning {len(files)} decompiled sources with {len(RC.COMPILED)} rules")
@@ -895,7 +897,7 @@ def scan_code(src: Path, target_sdk: int | None = None,
         for loc in locs:
             by_file.setdefault(loc["file"], []).append(loc)
         first_file, first_locs = next(iter(by_file.items()))
-        cap = _evidence_locations_cap()
+        cap = _evidence_locations_cap(cfg=c)
         extra = {
             "occurrences": len(locs),
             "locations": [{"file": l["file"], "line": l["line"], "snippet": l["snippet"]}
@@ -937,7 +939,8 @@ def scan_code(src: Path, target_sdk: int | None = None,
 
 
 def scan_smali(root: Path, app_package: str = "",
-               include_sdk_sources: bool | None = None) -> list[RM.Finding]:
+               include_sdk_sources: bool | None = None,
+               cfg: C.Config | dict | None = None) -> list[RM.Finding]:
     """Scan apktool smali output.
 
     Only used when jadx produced no Java sources (decompilation failure or a
@@ -949,9 +952,10 @@ def scan_smali(root: Path, app_package: str = "",
     files = sorted(p for p in root.rglob("*.smali") if p.is_file())
     if not files:
         return []
+    c = C.as_config(cfg)
     if include_sdk_sources is None:
-        include_sdk_sources = bool(C.CONFIG.get("scan", {}).get("include_sdk_scan", False))
-    skip = C.CONFIG.get("scan", {}).get("skip_thirdparty_paths", [])
+        include_sdk_sources = bool(c.get("scan.include_sdk_scan", False))
+    skip = c.get("scan.skip_thirdparty_paths", [])
     C.log(f"scanning {len(files)} smali files with {len(RC.SMALI_COMPILED)} rules")
     hits: dict[tuple[str, str, str, str], list[dict]] = {}
     for f in files:
@@ -1001,7 +1005,7 @@ def scan_smali(root: Path, app_package: str = "",
         sev = "info" if positive else locs[0].get("severity", rule["severity"])
         by_file = {loc["file"]: loc for loc in locs}
         first = next(iter(by_file.values()))
-        cap = _evidence_locations_cap()
+        cap = _evidence_locations_cap(cfg=c)
         extra = {
             "occurrences": len(locs),
             "locations": [{"file": l["file"], "line": l["line"], "snippet": l["snippet"]}
@@ -1049,10 +1053,11 @@ def _ascii_strings(data: bytes, min_len: int = 8) -> list[str]:
             for m in re.finditer(rb"[\x20-\x7e]{%d,}" % min_len, data)]
 
 
-def scan_native(lib_dir: Path) -> list[RM.Finding]:
+def scan_native(lib_dir: Path, cfg: C.Config | dict | None = None) -> list[RM.Finding]:
     """Scan bundled native libraries for endpoints and secret literals."""
     if not lib_dir or not lib_dir.exists():
         return []
+    c = C.as_config(cfg)
     libs = sorted(p for p in lib_dir.rglob("*.so") if p.is_file())
     if not libs:
         return []
@@ -1076,7 +1081,7 @@ def scan_native(lib_dir: Path) -> list[RM.Finding]:
         meta = RC.RULE_META.get(rule_id, {})
         libs_hit = sorted({l["lib"] for l in locs})
         first = C.redact(locs[0]["string"])[:300]
-        cap = _evidence_locations_cap()
+        cap = _evidence_locations_cap(cfg=c)
         out.append(RM.Finding(
             rule_id=rule_id,
             title=rule["title"],
@@ -1114,8 +1119,9 @@ _BINARY_RESOURCE_EXTS = {
 }
 
 
-def _get_secrets_config() -> tuple[float, int, int, int]:
-    scan_cfg = C.CONFIG.get("scan") if isinstance(C.CONFIG, dict) else {}
+def _get_secrets_config(cfg: C.Config | dict | None = None) -> tuple[float, int, int, int]:
+    c = C.as_config(cfg)
+    scan_cfg = c.get("scan") if isinstance(c, dict) else {}
     sec_cfg = scan_cfg.get("secrets") if isinstance(scan_cfg, dict) else {}
     if not isinstance(sec_cfg, dict):
         sec_cfg = {}
@@ -1339,7 +1345,7 @@ def _scan_text_lines(lines: list[str], fpath: Path, rel_path: str,
                     ))
 
 
-def scan_resources(ap_root: Path) -> list[RM.Finding]:
+def scan_resources(ap_root: Path, cfg: C.Config | dict | None = None) -> list[RM.Finding]:
     """Scan assets, raw resources, and XML values for hardcoded credentials.
 
     Skips binary files, archives, and files exceeding size thresholds.
@@ -1352,7 +1358,8 @@ def scan_resources(ap_root: Path) -> list[RM.Finding]:
     if not ap_root or not ap_root.exists():
         return []
 
-    min_ent, min_len, max_file_bytes, max_total_bytes = _get_secrets_config()
+    c = C.as_config(cfg)
+    min_ent, min_len, max_file_bytes, max_total_bytes = _get_secrets_config(cfg=c)
 
     findings: list[RM.Finding] = []
     seen: set[tuple[str, str]] = set()
@@ -1502,9 +1509,11 @@ def extract_declared_permissions(manifest_data: dict, badging_data: dict | None 
 # --------------------------------------------------------------------------
 
 def analyse_apk(apk: Path, skip_decompile: bool = False,
-                include_sdk_sources: bool | None = None) -> dict:
-    base = C.workdir_for(apk)
-    stem_dir = C.work_dir() / C.slugify(apk.stem)
+                include_sdk_sources: bool | None = None,
+                cfg: C.Config | dict | None = None) -> dict:
+    c = C.as_config(cfg)
+    base = C.workdir_for(apk, cfg=c)
+    stem_dir = C.work_dir(cfg=c) / C.slugify(apk.stem)
     inv = C.read_json(base / "inventory.json") or C.read_json(stem_dir / "inventory.json") or {}
     pkg = inv.get("package")
     ap = None
@@ -1515,7 +1524,7 @@ def analyse_apk(apk: Path, skip_decompile: bool = False,
         pkg = md0.get("package_attr")
         if pkg:
             inv = {**inv, "package": pkg}
-            new_base = C.work_dir() / C.slugify(pkg)
+            new_base = C.work_dir(cfg=c) / C.slugify(pkg)
             if new_base != base:
                 new_base.mkdir(parents=True, exist_ok=True)
                 if ap and ap.exists() and not (new_base / "apktool").exists():
@@ -1526,14 +1535,14 @@ def analyse_apk(apk: Path, skip_decompile: bool = False,
                         ap = decode(apk, new_base / "apktool") or new_base / "apktool"
                 base = new_base
     slug = C.slugify(pkg or apk.stem)
-    base = C.work_dir() / slug
+    base = C.work_dir(cfg=c) / slug
     base.mkdir(parents=True, exist_ok=True)
     # full inventory (certs, badging) is required by the report stage
     if not inv.get("cert"):
         from . import inventory as INV
 
         try:
-            full = INV.inventory(apk)
+            full = INV.inventory(apk, cfg=c)
             inv = full or inv
         except Exception as exc:
             C.warn(f"inventory unavailable: {exc}")
@@ -1582,7 +1591,7 @@ def analyse_apk(apk: Path, skip_decompile: bool = False,
     java_root = src if src.exists() else jd
     java_files = list(java_root.rglob("*.java")) if java_root.exists() else []
     if include_sdk_sources is None:
-        effective_sdk_scan = bool(C.CONFIG.get("scan", {}).get("include_sdk_scan", False))
+        effective_sdk_scan = bool(c.get("scan.include_sdk_scan", False))
     else:
         effective_sdk_scan = bool(include_sdk_sources)
     if java_files:
@@ -1591,6 +1600,7 @@ def analyse_apk(apk: Path, skip_decompile: bool = False,
             target_sdk=target_sdk or None,
             app_package=pkg or "",
             include_sdk_sources=effective_sdk_scan,
+            cfg=c,
         )
     else:
         # jadx produced no Java sources (protected APK or decompile failure);
@@ -1600,12 +1610,13 @@ def analyse_apk(apk: Path, skip_decompile: bool = False,
             ap,
             app_package=pkg or "",
             include_sdk_sources=effective_sdk_scan,
+            cfg=c,
         )
         findings += smali_findings
         if not smali_findings:
             C.warn("smali scan produced nothing either; code-level rules did not run")
-    findings += scan_native(ap / "lib")
-    findings += scan_resources(ap)
+    findings += scan_native(ap / "lib", cfg=c)
+    findings += scan_resources(ap, cfg=c)
     declared_perms = extract_declared_permissions(md, inv.get("badging"))
     if md.get("unparsed") and not declared_perms:
         C.warn("manifest unparsed and no badging permissions available; skipping permission reachability gating")

@@ -599,26 +599,27 @@ def collect_observations(events: list[dict]) -> list[dict]:
 
 
 def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
-        opts: dict | None = None, via_proxy: bool = False) -> int:
+        opts: dict | None = None, via_proxy: bool = False,
+        cfg: C.Config | dict | None = None) -> int:
     import frida  # type: ignore
     from . import frida_setup as FS
     from . import zap as Z
 
-    cfg = C.CONFIG
-    dev_cfg = cfg.get("device", {})
+    c = C.as_config(cfg)
+    dev_cfg = c.get("device", {})
     serial = D.select_device(
         prefer_emulator=dev_cfg.get("preference", "emulator") == "emulator",
         avd=dev_cfg.get("emulator_default", "Root"),
     )
     if not serial:
         raise C.StageUnavailable("no device available")
-    if not FS.ensure_running(serial):
+    if not FS.ensure_running(serial, cfg=c):
         raise C.StageUnavailable("frida-server unavailable")
 
     if via_proxy:
         # Only ever passive: configure the proxy, then read what the app sends.
         try:
-            rc = Z.start()
+            rc = Z.start(cfg=c)
         except C.StageUnavailable as exc:
             C.warn(f"ZAP unavailable ({exc}); continuing without the proxy")
             via_proxy = False
@@ -628,30 +629,30 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                 C.warn("ZAP unavailable; continuing without the proxy")
                 via_proxy = False
         else:
-            Z.config_passive()
-            Z.set_proxy_on_device(serial, port=int(cfg.get("zap", {}).get("port", 8090)))
+            Z.config_passive(cfg=c)
+            Z.set_proxy_on_device(serial, port=int(c.get("zap.port", 8090)))
 
     if not apks:
-        C.warn(f"no APKs found in {C.apks_dir()}")
+        C.warn(f"no APKs found in {C.apks_dir(cfg=c)}")
         return 1
 
     dev = frida.get_device(serial, timeout=10)
     for apk in apks:
-        base = C.workdir_for(apk)
+        base = C.workdir_for(apk, cfg=c)
         inv = C.read_json(base / "inventory.json") or {}
         package = pkg or inv.get("package") or f"unknown.{apk.stem}"
         outdir = base / "dynamic"
         outdir.mkdir(parents=True, exist_ok=True)
 
         js, hooks = load_scripts(
-            cfg.get("frida", {}).get("hooks", DEFAULT_HOOKS),
+            c.get("frida.hooks", DEFAULT_HOOKS),
             opts=_hook_opts(opts),
         )
         C.log(f"loaded hooks: {', '.join(hooks)}")
 
         if not D.pkg_installed(serial, package):
             C.log(f"installing {apk.name} on {serial}")
-            if not D.install(serial, apk):
+            if not D.install(serial, apk, cfg=c):
                 C.warn("install failed, skipping")
                 continue
         D.clear_data(serial, package)
@@ -707,6 +708,6 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
         total_ev = sum(summary["counts"].values())
         C.ok(f"{package}: {len(summary['findings'])} dynamic finding(s), {total_ev} hook events")
         if via_proxy:
-            Z.export(outdir / "zap")
+            Z.export(outdir / "zap", cfg=c)
             Z.clear_proxy_on_device(serial)
     return 0
