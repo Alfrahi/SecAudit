@@ -85,7 +85,6 @@ def as_config(cfg: Config | dict | None = None) -> Config:
     if isinstance(cfg, dict):
         return Config(cfg)
     return Config()
-    return Config()
 
 SEV_ORDER = {"critical": 5, "high": 4, "medium": 3, "low": 2, "info": 1}
 SEV_LABEL = {
@@ -344,7 +343,6 @@ INERT_CONFIG_KEYS: set[tuple[str, str]] = {
     ("frida", "spawn_timeout_sec"),
     ("tools", "jadx_gui"),
     ("tools", "sdkmanager"),
-    ("mobsf", "container"),
     ("zap", "use_system_ca"),
 }
 

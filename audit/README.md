@@ -135,7 +135,7 @@ config file merged over `audit/config.json`), `--work-dir DIR`,
 | `all [--apk X] [--jobs N] [--format FMT] [--fail-on-coverage] [--skip X] [--no-decompile] [--with-dynamic] ...` | Everything except `dynamic` (parallelised across APKs via --jobs) |
 
 Exit statuses: `0` success, `1` nothing to do / no APKs found / stage failure,
-`3` only from `report --fail-on SEV`, `4` from `--fail-on-coverage` when stages are missing or stale.
+`3` only from `report --fail-on SEV`, `4` from `--fail-on-coverage` when stages are missing or stale (evaluated before `--fail-on`).
 
 `--spoof` / `--hide-root` / `--unpin` are **only** for apps that refuse to run
 in the emulator; they are recorded in the report as environment controls so the
@@ -232,17 +232,14 @@ machine-specific absolute paths.
     "java_jdk21": "",            // "" = resolve from JAVA_HOME / PATH
     "apktool": "tools/apktool/apktool.jar",
     "jadx": "tools/jadx/bin/jadx",
-    "jadx_gui": "tools/jadx/bin/jadx-gui",
     "dependency_check": "tools/dependency-check/bin/dependency-check.sh",
     "zap_sh": "tools/zap/zap.sh",
-    "apksigner": "", "aapt2": "", "android_sdk": "", "sdkmanager": ""
+    "apksigner": "", "aapt2": "", "android_sdk": ""
   },
 
   "device": {
     "preference": "emulator",     // physical device only as a fallback
     "emulator_default": "Root",   // userdebug: adb root works
-    "emulator_noroot": "Default", // for apps that detect root
-    "boot_timeout_sec": 180,
     "install_flags": "-r -t"
   },
 
@@ -254,13 +251,12 @@ machine-specific absolute paths.
               "enabled": true },
 
   "zap":    { "port": 8090, "host": "127.0.0.1", "mode": "safe",
-              "api_key_env": "ZAP_API_KEY", "use_system_ca": true },
+              "api_key_env": "ZAP_API_KEY" },
 
   "frida":  { "checksums": {},    // optional pinned frida-server SHA-256s
               "hooks": ["01_crypto", "02_storage", "03_network", "04_ssl",
                         "05_root", "06_webview", "07_ipc", "08_logs",
-                        "09_emulator", "10_privacy", "11_deviceprivacy"],
-              "spawn_timeout_sec": 60 },
+                        "09_emulator", "10_privacy", "11_deviceprivacy"] },
 
   "scan":   { "skip_thirdparty_paths": ["com/google/", "com/android/", "androidx/",
               "kotlin/", "okhttp3/", "com/squareup/okhttp/", "retrofit2/",
@@ -285,7 +281,7 @@ machine-specific absolute paths.
 
 Two mirror-relationships must be kept in sync when editing:
 
-* `frida.hooks` above and the fallback list inside `dynamic.run()` (there is
+* `frida.hooks` above and `DEFAULT_HOOKS` inside `dynamic.py` (there is
   exactly one such list).
 * A new rule id in `rules_code.py` / `rules_manifest.py` and its `RULE_META`
   entry with `remediation` + `verify` (a test fails otherwise), plus
@@ -334,7 +330,7 @@ broken — keep that property.
 | `sca` | `sca.py` | APK / extracted jars & resources | `sca.json` + `dc-apk/`, `jars/`, `dc-jars/` |
 | `mobsf` | `mobsf.py` | APK upload via REST API (+ `mobsf start/stop/status` manage the container) | `mobsf.json` |
 | `dynamic` | `dynamic.py`, `frida_setup.py`, `device.py`, `zap.py` | device + injected hooks | `dynamic/findings.json`, `dynamic/events.json`, `dynamic/zap/` |
-| `report` | `report.py`, `coverage.py` | every result JSON above | `reports/<slug>-report.md`, `reports/<slug>-findings.json`, `findings.all.json` |
+| `report` | `report.py`, `coverage.py` | every result JSON above | `reports/<slug>-report.{md,json,sarif,html}`, `reports/<slug>-findings.json`, `findings.all.json` |
 | `clean` | `clean.py` | `work/<package>/` | deletes reclaimables, keeps every JSON |
 
 `audit/lib/common.py` provides config/env loading, paths, subprocess, logging
@@ -793,7 +789,7 @@ when exactly one dynamic target exists, or explicitly via `--apk`/`--out`, so `r
 
 ## Reports
 
-`report` renders, per app: `reports/<slug>-report.md`,
+`report` renders, per app: `reports/<slug>-report.{md,json,sarif,html}` (format selected via `--format`),
 `reports/<slug>-findings.json`, plus `work/<package>/findings.all.json` and a
 cross-app `reports/SUMMARY.md` (score, primary critical/high/medium counts, total with
 `(+N leads)` notation, coverage, and "Stage coverage notes", merging earlier application
@@ -899,7 +895,7 @@ this file carries identifiers and sign-off information only — never credential
   so the toolkit always boots windowed. If you want headless, containerise the
   emulator or use Xvfb.
 * `Root` AVD = `adb root` works (userdebug image), used for Frida + storage
-  inspection. `Default` AVD for apps that detect root. `boot_timeout_sec` is 180.
+  inspection. `Default` AVD for apps that detect root.
 * Physical devices are only used when the target refuses to run in an emulator
   (Play Integrity hardware attestation etc.) — `device.py` prefers the emulator
   by policy and falls back to a USB device.
@@ -975,7 +971,7 @@ Analyst volume and rule distribution summaries can be run across scanned targets
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (454 passed, 5 skipped, ~2.8s, no device/network)
+.venv/bin/python -m pytest -q                # fast suite (460 passed, 5 skipped, ~2.9s, no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .

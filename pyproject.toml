@@ -11,6 +11,7 @@ dependencies = [
     "frida==17.26.2",
     "frida-tools==14.13.1",
     "idna==3.20",
+    "jsonschema==4.26.0",
     "prompt_toolkit==3.0.53",
     "Pygments==2.21.0",
     "requests==2.34.2",
@@ -22,6 +23,7 @@ dependencies = [
 [project.optional-dependencies]
 test = [
     "iniconfig==2.3.1",
+    "jsonschema==4.26.0",
     "packaging==26.3",
     "pluggy==1.7.0",
     "pytest==9.2.0",
@@ -29,6 +31,7 @@ test = [
 dev = [
     "coverage==7.17.3",
     "iniconfig==2.3.1",
+    "jsonschema==4.26.0",
     "packaging==26.3",
     "pluggy==1.7.0",
     "pytest==9.2.0",

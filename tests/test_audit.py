@@ -1580,7 +1580,6 @@ class TestConfigSchemaValidation(unittest.TestCase):
             ("frida", "spawn_timeout_sec", 60),
             ("tools", "jadx_gui", "tools/jadx/bin/jadx-gui"),
             ("tools", "sdkmanager", ""),
-            ("mobsf", "container", "mobsf-audit"),
             ("zap", "use_system_ca", True),
         ]
         for sec, key, val in inert_samples:
@@ -1593,6 +1592,11 @@ class TestConfigSchemaValidation(unittest.TestCase):
                     f"Expected inert warning for {sec}.{key}, got: {warnings}",
                 )
                 mock_warn.assert_called()
+
+        # mobsf.container is an active config key and should not warn as inert
+        with mock.patch.object(C, "warn") as mock_warn:
+            warnings = C.validate_config({"mobsf": {"container": "custom-container"}})
+            self.assertFalse(any("is documented but inert" in w for w in warnings))
 
 
 
@@ -8791,8 +8795,8 @@ class TestConfigObject(unittest.TestCase):
         readme = (ROOT / "audit" / "README.md").read_text(encoding="utf-8")
         agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
 
-        self.assertIn("454 passed, 5 skipped", readme)
-        self.assertTrue(re.search(r"454 passed,\s+5 skipped", agents))
+        self.assertIn("460 passed, 5 skipped", readme)
+        self.assertTrue(re.search(r"460 passed,\s+5 skipped", agents))
         self.assertIn("rule corpus verification", agents)
         self.assertIn("suite test coverage", agents)
 
@@ -9499,59 +9503,14 @@ class TestReportRenderers(unittest.TestCase):
             R.render(findings, fmt="unsupported_format")
 
     def test_sarif_schema_validation(self):
-        import jsonschema
+        try:
+            import jsonschema
+        except ImportError:
+            self.skipTest("jsonschema not installed")
 
-        sarif_schema = {
-            "type": "object",
-            "required": ["$schema", "version", "runs"],
-            "properties": {
-                "$schema": {"type": "string"},
-                "version": {"const": "2.1.0"},
-                "runs": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "required": ["tool", "results"],
-                        "properties": {
-                            "tool": {
-                                "type": "object",
-                                "required": ["driver"],
-                                "properties": {
-                                    "driver": {
-                                        "type": "object",
-                                        "required": ["name", "rules"],
-                                        "properties": {
-                                            "name": {"type": "string"},
-                                            "rules": {
-                                                "type": "array",
-                                                "items": {
-                                                    "type": "object",
-                                                    "required": ["id", "name", "shortDescription"],
-                                                },
-                                            },
-                                        },
-                                    },
-                                },
-                            },
-                            "results": {
-                                "type": "array",
-                                "items": {
-                                    "type": "object",
-                                    "required": ["ruleId", "level", "message", "locations", "partialFingerprints"],
-                                    "properties": {
-                                        "ruleId": {"type": "string"},
-                                        "level": {"enum": ["error", "warning", "note", "none"]},
-                                        "message": {"type": "object", "required": ["text"]},
-                                        "locations": {"type": "array"},
-                                        "partialFingerprints": {"type": "object", "required": ["primaryLocationHash"]},
-                                    },
-                                },
-                            },
-                        },
-                    },
-                },
-            },
-        }
+        schema_path = ROOT / "audit" / "schemas" / "sarif-schema-2.1.0.json"
+        self.assertTrue(schema_path.exists(), f"Vendored official SARIF 2.1.0 schema missing at {schema_path}")
+        sarif_schema = C.read_json(schema_path)
 
         findings = [
             {"rule_id": "RULE-A", "title": "Critical A", "severity": "critical", "location": "A.java:10"},
@@ -9563,6 +9522,128 @@ class TestReportRenderers(unittest.TestCase):
         sarif_str = R.render_sarif(findings)
         doc = json.loads(sarif_str)
         jsonschema.validate(instance=doc, schema=sarif_schema)
+
+    def test_report_formats_redact_secrets(self):
+        token = "ghp_123456789012345678901234567890123456"
+        zap_url = f"https://example.com/callback?token={token}"
+        findings = [{
+            "rule_id": "TEST-REDACT",
+            "title": f"Proxy Alert with secret {token}",
+            "severity": "high",
+            "confidence": "likely",
+            "evidence": f"Request URL: {zap_url}",
+            "location": zap_url,
+            "snippet": f"token = '{token}'",
+        }]
+        for fmt in ("markdown", "html", "json", "sarif"):
+            rendered = R.render(findings, fmt=fmt)
+            self.assertNotIn(token, rendered, f"Secret token leaked in {fmt} format")
+            self.assertIn("[REDACTED]", rendered, f"Redaction marker missing in {fmt} format")
+
+        # End-to-end render_app test with suppressed finding, lead, and ZAP alert containing secret
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            work = p / "work"
+            reports = p / "reports"
+            work.mkdir()
+            reports.mkdir()
+            app_dir = work / "com.example.app"
+            app_dir.mkdir()
+            apk = p / "app.apk"
+            apk.write_bytes(b"PK")
+            (app_dir / "apk.path").write_text(str(apk))
+            C.write_json(app_dir / "inventory.json", {"package": "com.example.app", "sha256": "abc"})
+
+            active_findings = [
+                {"rule_id": "ACTIVE-FINDING", "title": f"Active {token}", "severity": "high", "confidence": "confirmed",
+                 "evidence": f"URL {zap_url}", "location": zap_url, "snippet": f"sec={token}"},
+                {"rule_id": "SUPPRESSED-FINDING", "title": f"Suppressed {token}", "severity": "critical", "confidence": "confirmed",
+                 "suppressed": True, "suppression": {"reason": f"accepted {token}", "by": "owner", "date": "2026-01-01"},
+                 "evidence": f"secret {token}", "location": zap_url},
+                {"rule_id": "LEAD-FINDING", "title": f"Lead {token}", "severity": "low", "confidence": "potential",
+                 "evidence": f"lead {token}", "location": zap_url, "note": f"check {token}"},
+            ]
+            C.write_json(app_dir / "static.json", {"package": "com.example.app", "findings": active_findings})
+
+            zap_dir = app_dir / "dynamic" / "zap"
+            zap_dir.mkdir(parents=True)
+            C.write_json(zap_dir / "zap_passive.json", {"alerts": [
+                {"alert": f"Alert {token}", "risk": "Medium", "url": zap_url, "evidence": f"param {token}"}
+            ]})
+
+            cfg = C.Config({"paths": {"work": str(work), "reports": str(reports)}})
+            for fmt, ext in (("markdown", "md"), ("html", "html"), ("json", "json"), ("sarif", "sarif")):
+                res = R.render_app(apk, cfg=cfg, fmt=fmt)
+                content = res.path.read_text(encoding="utf-8")
+                self.assertNotIn(token, content, f"Secret token leaked in render_app output for {fmt}")
+
+            # Inspect JSON report structure specifically
+            json_report = json.loads((reports / "com.example.app-report.json").read_text(encoding="utf-8"))
+            self.assertNotIn("suppressed_findings", json_report.get("metadata", {}))
+            self.assertNotIn("potential_leads", json_report.get("metadata", {}))
+            meta_str = json.dumps(json_report.get("metadata", {}))
+            self.assertNotIn(token, meta_str)
+            suppressed_str = json.dumps(json_report.get("suppressed", []))
+            self.assertNotIn(token, suppressed_str)
+            leads_str = json.dumps(json_report.get("leads", []))
+            self.assertNotIn(token, leads_str)
+            findings_str = json.dumps(json_report.get("findings", []))
+            self.assertNotIn(token, findings_str)
+
+            # Also check exported reports/<slug>-findings.json
+            exp_findings = (reports / "com.example.app-findings.json").read_text(encoding="utf-8")
+            self.assertNotIn(token, exp_findings)
+
+    def test_json_and_sarif_curated_findings_and_include_potential(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            work = p / "work"
+            reports = p / "reports"
+            work.mkdir()
+            reports.mkdir()
+            app_dir = work / "com.example.app"
+            app_dir.mkdir()
+            apk = p / "app.apk"
+            apk.write_bytes(b"PK")
+            (app_dir / "apk.path").write_text(str(apk))
+            C.write_json(app_dir / "inventory.json", {"package": "com.example.app", "sha256": "abc"})
+            findings = [
+                {"rule_id": "ACTIVE-HIGH", "title": "Active High", "severity": "high", "confidence": "confirmed", "location": "A.java:1"},
+                {"rule_id": "SUPPRESSED-CRIT", "title": "Suppressed Crit", "severity": "critical", "confidence": "confirmed", "suppressed": True, "location": "B.java:2"},
+                {"rule_id": "LEAD-LOW", "title": "Lead Low", "severity": "low", "confidence": "potential", "location": "C.java:3"},
+            ]
+            C.write_json(app_dir / "static.json", {"package": "com.example.app", "findings": findings})
+
+            cfg = C.Config({"paths": {"work": str(work), "reports": str(reports)}})
+            # Default (include_potential=False): suppressed and lead excluded from primary findings
+            res_json = R.render_app(apk, cfg=cfg, fmt="json", include_potential=False)
+            json_doc = json.loads(res_json.path.read_text())
+            primary_ids = [f["rule_id"] for f in json_doc["findings"]]
+            self.assertIn("ACTIVE-HIGH", primary_ids)
+            self.assertNotIn("SUPPRESSED-CRIT", primary_ids)
+            self.assertNotIn("LEAD-LOW", primary_ids)
+
+            res_sarif = R.render_app(apk, cfg=cfg, fmt="sarif", include_potential=False)
+            sarif_doc = json.loads(res_sarif.path.read_text())
+            sarif_ids = [r["ruleId"] for r in sarif_doc["runs"][0]["results"]]
+            self.assertIn("ACTIVE-HIGH", sarif_ids)
+            self.assertNotIn("SUPPRESSED-CRIT", sarif_ids)
+            self.assertNotIn("LEAD-LOW", sarif_ids)
+
+            # With include_potential=True: lead is included in primary findings, suppressed remains excluded
+            res_json_pot = R.render_app(apk, cfg=cfg, fmt="json", include_potential=True)
+            json_pot_doc = json.loads(res_json_pot.path.read_text())
+            primary_pot_ids = [f["rule_id"] for f in json_pot_doc["findings"]]
+            self.assertIn("ACTIVE-HIGH", primary_pot_ids)
+            self.assertIn("LEAD-LOW", primary_pot_ids)
+            self.assertNotIn("SUPPRESSED-CRIT", primary_pot_ids)
+
+            res_sarif_pot = R.render_app(apk, cfg=cfg, fmt="sarif", include_potential=True)
+            sarif_pot_doc = json.loads(res_sarif_pot.path.read_text())
+            sarif_pot_ids = [r["ruleId"] for r in sarif_pot_doc["runs"][0]["results"]]
+            self.assertIn("ACTIVE-HIGH", sarif_pot_ids)
+            self.assertIn("LEAD-LOW", sarif_pot_ids)
+            self.assertNotIn("SUPPRESSED-CRIT", sarif_pot_ids)
 
     def test_render_app_supports_format_extensions(self):
         with tempfile.TemporaryDirectory() as td:
@@ -9636,6 +9717,25 @@ class TestCoverageGating(unittest.TestCase):
                 code = R.run([apk], fail_on_coverage=True, cfg=cfg)
                 self.assertEqual(code, 0)
 
+    def test_fail_on_coverage_with_fail_on_precedence(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            work = p / "work"
+            reports = p / "reports"
+            work.mkdir()
+            reports.mkdir()
+            app_dir = work / "com.example.app"
+            app_dir.mkdir()
+            apk = p / "app.apk"
+            apk.write_bytes(b"PK")
+            (app_dir / "apk.path").write_text(str(apk))
+            C.write_json(app_dir / "inventory.json", {"package": "com.example.app", "sha256": "abc"})
+            # Static stage not run -> coverage incomplete
+            cfg = C.Config({"paths": {"work": str(work), "reports": str(reports)}})
+            code = R.run([apk], fail_on="critical", fail_on_coverage=True, cfg=cfg)
+            # Coverage gate returns exit 4 before fail_on evaluation
+            self.assertEqual(code, 4)
+
 
 class TestParallelJobs(unittest.TestCase):
     """Parallel APK execution via --jobs flag."""
@@ -9643,23 +9743,135 @@ class TestParallelJobs(unittest.TestCase):
     def test_all_pipeline_parallel_jobs_dispatches_cleanly(self):
         with tempfile.TemporaryDirectory() as td:
             p = Path(td)
-            apk1 = p / "app1.apk"
-            apk2 = p / "app2.apk"
+            apk_dir = p / "apks"
+            apk_dir.mkdir()
+            apk1 = apk_dir / "app1.apk"
+            apk2 = apk_dir / "app2.apk"
             apk1.write_bytes(b"PK")
             apk2.write_bytes(b"PK")
+
+            cfg_file = p / "config.json"
+            cfg_file.write_text(json.dumps({"paths": {"apks": str(apk_dir), "work": str(p / "work"), "reports": str(p / "reports")}}))
 
             with mock.patch("lib.inventory.inventory") as mock_inv, \
                  mock.patch("lib.static.analyse_apk", return_value={"package": "pkg", "counts": {}}) as mock_static, \
                  mock.patch("lib.sca.run") as mock_sca, \
                  mock.patch("lib.mobsf.run") as mock_mobsf, \
                  mock.patch("lib.report.run", return_value=0) as mock_report:
-                rc = A.main(["all", "--apk", str(apk1), "--jobs", "2", "--skip", "dynamic"])
+                rc = A.main(["all", "--config", str(cfg_file), "--jobs", "2", "--skip", "dynamic"])
                 self.assertEqual(rc, 0)
-                mock_inv.assert_called_once()
-                mock_static.assert_called_once()
-                mock_sca.assert_called_once()
-                mock_mobsf.assert_called_once()
+                self.assertEqual(mock_inv.call_count, 2)
+                self.assertEqual(mock_static.call_count, 2)
+                self.assertEqual(mock_sca.call_count, 2)
+                self.assertEqual(mock_mobsf.call_count, 2)
                 mock_report.assert_called_once()
+
+    def test_parallel_jobs_serialises_shared_services(self):
+        import threading
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            apk_dir = p / "apks"
+            apk_dir.mkdir()
+            apk1 = apk_dir / "app1.apk"
+            apk2 = apk_dir / "app2.apk"
+            apk1.write_bytes(b"PK")
+            apk2.write_bytes(b"PK")
+
+            cfg_file = p / "config.json"
+            cfg_file.write_text(json.dumps({"paths": {"apks": str(apk_dir), "work": str(p / "work"), "reports": str(p / "reports")}}))
+
+            active_services = 0
+            max_active = 0
+            lock = threading.Lock()
+
+            def _mobsf_action(*args, **kwargs):
+                nonlocal active_services, max_active
+                with lock:
+                    active_services += 1
+                    if active_services > max_active:
+                        max_active = active_services
+                time.sleep(0.02)
+                with lock:
+                    active_services -= 1
+
+            def _dynamic_action(*args, **kwargs):
+                nonlocal active_services, max_active
+                with lock:
+                    active_services += 1
+                    if active_services > max_active:
+                        max_active = active_services
+                time.sleep(0.02)
+                with lock:
+                    active_services -= 1
+
+            with mock.patch("lib.inventory.inventory"), \
+                 mock.patch("lib.static.analyse_apk", return_value={"package": "pkg", "counts": {}}), \
+                 mock.patch("lib.sca.run"), \
+                 mock.patch("lib.mobsf.run", side_effect=_mobsf_action), \
+                 mock.patch("lib.dynamic.run", side_effect=_dynamic_action), \
+                 mock.patch("lib.report.run", return_value=0):
+                rc = A.main(["all", "--config", str(cfg_file), "--jobs", "2", "--with-dynamic"])
+                self.assertEqual(rc, 0)
+                self.assertEqual(max_active, 1, "MobSF and dynamic must be mutually serialised")
+
+    def test_parallel_jobs_strict_error_propagation(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            apk_dir = p / "apks"
+            apk_dir.mkdir()
+            apk1 = apk_dir / "app1.apk"
+            apk2 = apk_dir / "app2.apk"
+            apk1.write_bytes(b"PK")
+            apk2.write_bytes(b"PK")
+
+            cfg_file = p / "config.json"
+            cfg_file.write_text(json.dumps({"paths": {"apks": str(apk_dir), "work": str(p / "work"), "reports": str(p / "reports")}}))
+
+            with mock.patch("lib.inventory.inventory", side_effect=C.StageUnavailable("tool missing")):
+                rc = A.main(["all", "--config", str(cfg_file), "--jobs", "2", "--strict"])
+                self.assertEqual(rc, 2)
+
+    def test_parallel_jobs_runs_stages_concurrently(self):
+        import threading
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            apk_dir = p / "apks"
+            apk_dir.mkdir()
+            apk1 = apk_dir / "app1.apk"
+            apk2 = apk_dir / "app2.apk"
+            apk1.write_bytes(b"PK")
+            apk2.write_bytes(b"PK")
+
+            cfg_file = p / "config.json"
+            cfg_file.write_text(json.dumps({"paths": {"apks": str(apk_dir), "work": str(p / "work"), "reports": str(p / "reports")}}))
+
+            concurrent_workers = 0
+            max_concurrent = 0
+            lock = threading.Lock()
+            barrier = threading.Barrier(2)
+
+            def _static_action(*args, **kwargs):
+                nonlocal concurrent_workers, max_concurrent
+                with lock:
+                    concurrent_workers += 1
+                    if concurrent_workers > max_concurrent:
+                        max_concurrent = concurrent_workers
+                try:
+                    barrier.wait(timeout=2.0)
+                except threading.BrokenBarrierError:
+                    pass
+                with lock:
+                    concurrent_workers -= 1
+                return {"package": "pkg", "counts": {}}
+
+            with mock.patch("lib.inventory.inventory"), \
+                 mock.patch("lib.static.analyse_apk", side_effect=_static_action), \
+                 mock.patch("lib.sca.run"), \
+                 mock.patch("lib.mobsf.run"), \
+                 mock.patch("lib.report.run", return_value=0):
+                rc = A.main(["all", "--config", str(cfg_file), "--jobs", "2", "--skip", "dynamic"])
+                self.assertEqual(rc, 0)
+                self.assertEqual(max_concurrent, 2, "Unsynchronized stages must run in parallel")
 
 
 class TestObfuscatedFixtureSmoke(unittest.TestCase):
