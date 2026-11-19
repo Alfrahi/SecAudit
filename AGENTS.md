@@ -28,8 +28,8 @@ otherwise gets wrong (entry points, non-obvious behaviour, conventions).
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 454 passed,
-  5 skipped (~2.8s), touches no device, tool, or network.
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 460 passed,
+  5 skipped (~2.9s), touches no device, tool, or network.
   Fixture smoke tests: `SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke`
   (runs vulnerable `TestFixtureSmoke`, clean `TestCleanFixtureSmoke`, v1-only `TestV1OnlyFixtureSmoke`, and obfuscated `TestObfuscatedFixtureSmoke`).
   Live device test: `.venv/bin/python -m pytest -q -k TestDeviceSmoke --requires-device`.

@@ -408,8 +408,7 @@ def main(argv=None) -> int:
                    "(needs a device; use `all --with-dynamic` or `dynamic --apk X`)")
 
         jobs = max(1, getattr(args, "jobs", 1))
-        mobsf_lock = threading.Lock()
-        dynamic_lock = threading.Lock()
+        service_lock = threading.Lock()
 
         def _run_single_apk(apk: Path) -> int | None:
             if "inventory" not in args.skip:
@@ -446,7 +445,7 @@ def main(argv=None) -> int:
                     if getattr(args, "strict", False):
                         return 2
             if "mobsf" not in args.skip:
-                with mobsf_lock:
+                with service_lock:
                     try:
                         M.run([apk], cfg=cfg)
                         C.clear_stage_status(C.workdir_for(apk, cfg=cfg), "mobsf")
@@ -463,7 +462,7 @@ def main(argv=None) -> int:
                     opts["hideRoot"] = True
                 if getattr(args, "unpin", False):
                     opts["unpin"] = True
-                with dynamic_lock:
+                with service_lock:
                     try:
                         D.run([apk], duration=getattr(args, "duration", None),
                               opts=opts or None,

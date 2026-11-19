@@ -284,7 +284,7 @@ def _masvs_table(findings: list[dict]) -> str:
             verdict = "accepted risk"
         else:
             verdict = "info"
-        examples = "; ".join(sorted({str(f.get("title", "")) for f in defects})[:3]) or "—"
+        examples = "; ".join(sorted({C.redact(str(f.get("title", ""))) for f in defects})[:3]) or "—"
         rows.append(f"| {control} | {len(defects)} | {C.SEV_LABEL.get(worst, worst)} "
                     f"| {verdict} | {examples} |")
     return "\n".join(rows)
@@ -935,8 +935,9 @@ def _block(f: dict, idx: int) -> str:
     # and ZAP's own evidence text, and evidence lines are built by every
     # engine.  Redaction is idempotent, so this is applied regardless of the
     # rule, on top of static.py's scan-time snippet redaction.
-    loc = C.redact(str(f.get("location") or ""))
-    ev = C.redact(str(f.get("evidence") or ""))
+    f = redact_finding(f)
+    loc = str(f.get("location") or "")
+    ev = str(f.get("evidence") or "")
     # Dynamic findings carry the hooked method/class; keep it visible even
     # after the finding was canonicalised onto a static rule id.
     detail = f.get("method") or f.get("cls")
@@ -944,12 +945,7 @@ def _block(f: dict, idx: int) -> str:
         ev += f" [runtime call: {C.redact(str(detail))}]"
     snip = (f.get("snippet") or "").strip()
     if snip:
-        # static.py redacts snippets at scan time; rules whose match can carry
-        # a live secret are redacted again at the render boundary so a future
-        # renderer (or an engine that bypasses scan-time redaction, e.g.
-        # MobSF/ZAP snippets) cannot leak them.
-        if f.get("rule_id") in RC.REDACT_RULES:
-            snip = C.redact(snip)
+        snip = C.redact(snip)
         snip = f"\n```text\n{snip[:600]}\n```"
     cve = f" (CVSS {f.get('cvss')})" if f.get("cvss") else ""
     files = f.get("files") or []
@@ -1071,15 +1067,17 @@ def load_findings(slug: str, cfg: C.Config | dict | None = None) -> list[dict]:
     if zapd:
         for a in zapd.get("alerts", []):
             risk = str(a.get("risk", "")).lower()
+            alert_name = C.redact(str(a.get("alert") or "passive"))
+            clean_rule_name = re.sub(r"[^A-Za-z0-9]+", "-", alert_name)[:24].strip("-")
             out.append({
-                "rule_id": f"ZAP-{(a.get('alert') or 'passive')[:24]}".upper().replace(" ", "-"),
-                "title": f"Passive proxy alert: {a.get('alert')}",
+                "rule_id": f"ZAP-{clean_rule_name}".upper(),
+                "title": f"Passive proxy alert: {alert_name}",
                 "severity": ("high" if risk in ("high", "critical") else
                              "medium" if risk == "medium" else "low"),
                 "masvs": "MASVS-NETWORK-1",
                 "confidence": "likely",
-                "evidence": f"{a.get('url', '')} — {a.get('evidence', '')}"[:400],
-                "location": a.get("url", ""),
+                "evidence": C.redact(f"{a.get('url', '')} — {a.get('evidence', '')}"[:400]),
+                "location": C.redact(str(a.get("url", ""))),
                 "snippet": "",
                 "source": "zap",
                 "cwes": [c.get("id") if isinstance(c, dict) else c
@@ -1107,7 +1105,22 @@ class RenderResult(NamedTuple):
 
 class _SafeDict(dict):
     def __missing__(self, key: str) -> str:
+        C.warn(f"report template missing expected context key: '{key}'")
         return ""
+
+
+def redact_finding(f: dict) -> dict:
+    """Return a deep copy of finding with all string values redacted."""
+    def _redact_val(v):
+        if isinstance(v, str):
+            return C.redact(v)
+        if isinstance(v, list):
+            return [_redact_val(x) for x in v]
+        if isinstance(v, dict):
+            return {k: _redact_val(val) for k, val in v.items()}
+        return v
+
+    return _redact_val(dict(f))
 
 
 def render_markdown(findings: list[dict], context: dict | None = None) -> str:
@@ -1122,9 +1135,21 @@ def render_markdown(findings: list[dict], context: dict | None = None) -> str:
 
 def render_json(findings: list[dict], context: dict | None = None) -> str:
     """Render findings and metadata into machine-readable JSON format."""
-    ctx = {k: v for k, v in (context or {}).items()
-           if isinstance(v, (str, int, float, bool, list, dict))}
-    return json.dumps({"metadata": ctx, "findings": findings}, indent=2, default=str)
+    raw_ctx = context or {}
+    ctx = {k: v for k, v in raw_ctx.items()
+           if k not in ("suppressed_findings", "potential_leads")
+           and isinstance(v, (str, int, float, bool, list, dict))}
+    redacted_ctx = redact_finding(ctx)
+    redacted_findings = [redact_finding(f) for f in findings]
+    doc: dict[str, Any] = {
+        "metadata": redacted_ctx,
+        "findings": redacted_findings,
+    }
+    if "suppressed_findings" in raw_ctx and isinstance(raw_ctx["suppressed_findings"], list):
+        doc["suppressed"] = [redact_finding(f) for f in raw_ctx["suppressed_findings"]]
+    if "potential_leads" in raw_ctx and isinstance(raw_ctx["potential_leads"], list):
+        doc["leads"] = [redact_finding(f) for f in raw_ctx["potential_leads"]]
+    return json.dumps(doc, indent=2, default=str)
 
 
 def render_sarif(findings: list[dict], context: dict | None = None) -> str:
@@ -1139,7 +1164,8 @@ def render_sarif(findings: list[dict], context: dict | None = None) -> str:
     sarif_rules: dict[str, dict] = {}
     sarif_results: list[dict] = []
 
-    for f in findings:
+    for raw_f in findings:
+        f = redact_finding(raw_f)
         rule_id = str(f.get("rule_id", "UNKNOWN"))
         title = str(f.get("title", rule_id))
         desc = str(f.get("description") or f.get("impact") or title)
@@ -1225,7 +1251,7 @@ def render_sarif(findings: list[dict], context: dict | None = None) -> str:
         sarif_results.append(result_entry)
 
     sarif_doc = {
-        "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/master/Schemata/sarif-schema-2.1.0.json",
+        "$schema": "https://docs.oasis-open.org/sarif/sarif/v2.1.0/cos02/schemas/sarif-schema-2.1.0.json",
         "version": "2.1.0",
         "runs": [
             {
@@ -1391,7 +1417,7 @@ def render_app(apk: Path, include_potential: bool = False,
                fmt: str = "markdown") -> RenderResult:
     c = C.as_config(cfg)
     slug = C.workdir_for(apk, cfg=c).name
-    findings = load_findings(slug, cfg=c)
+    findings = [redact_finding(f) for f in load_findings(slug, cfg=c)]
     active = _active(findings)
     suppressed = [f for f in findings if f.get("suppressed")]
     inv = C.read_json(C.work_dir(cfg=c) / slug / "inventory.json") or {}
@@ -1494,17 +1520,20 @@ def render_app(apk: Path, include_potential: bool = False,
         "third_party": tp_section,
         "third_party_limit": tp_limit,
         "suppressed": sup_section,
+        "suppressed_findings": [redact_finding(f) for f in suppressed],
+        "potential_leads": [redact_finding(f) for f in potential_leads],
         "arbitration_section": arbitration_section,
         "sbom_section": sbom_section,
         "honesty_note": honesty_note,
         "appendix_b": appendix_b,
     }
-    text = render(findings, fmt=fmt, context=context)
+    curated_findings = primary
+    text = render(curated_findings, fmt=fmt, context=context)
     ext_map = {"markdown": "md", "md": "md", "json": "json", "sarif": "sarif", "html": "html"}
     ext = ext_map.get(fmt.lower(), "md")
     out = C.reports_dir(cfg=c) / f"{slug}-report.{ext}"
     out.write_text(text, encoding="utf-8")
-    C.write_json(C.reports_dir(cfg=c) / f"{slug}-findings.json", findings)
+    C.write_json(C.reports_dir(cfg=c) / f"{slug}-findings.json", [redact_finding(f) for f in findings])
     C.write_json(C.work_dir(cfg=c) / slug / "findings.all.json", findings)
     return RenderResult(out, findings)
 
