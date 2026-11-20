@@ -1764,6 +1764,22 @@ def analyse_apk(apk: Path, skip_decompile: bool = False,
     c = C.as_config(cfg)
     base = C.workdir_for(apk, cfg=c)
     stem_dir = C.work_dir(cfg=c) / C.slugify(apk.stem)
+    # A directory last used for a *different* APK must not lend us its
+    # inventory or package name: wipe the stale artefacts and fall back to the
+    # stem dir so the package is re-learned from this APK's own manifest (and
+    # results land under the new package's slug, not the previous one's).
+    if (base / "apk.path").exists():
+        prev_path = (base / "apk.path").read_text(encoding="utf-8", errors="replace").strip()
+        if prev_path != str(Path(apk).resolve()):
+            shutil.rmtree(base / "apktool", ignore_errors=True)
+            shutil.rmtree(base / "jadx", ignore_errors=True)
+            (base / "inventory.json").unlink(missing_ok=True)
+            # drop the stale marker too: leaving it behind keeps the directory
+            # non-empty (so the stem-dir rmdir at the end fails) and lets a
+            # later run resolve this directory through the old APK's marker.
+            (base / "apk.path").unlink(missing_ok=True)
+            if base != stem_dir:
+                base = stem_dir
     inv = C.read_json(base / "inventory.json") or C.read_json(stem_dir / "inventory.json") or {}
     pkg = inv.get("package")
     ap = None
@@ -1794,6 +1810,10 @@ def analyse_apk(apk: Path, skip_decompile: bool = False,
             shutil.rmtree(base / "jadx", ignore_errors=True)
             (base / "inventory.json").unlink(missing_ok=True)
             inv = {}
+            # The inventory-derived package belongs to the previous APK too;
+            # without this reset the fresh manifest's package is ignored below
+            # and this run's results are mis-attributed to the old package.
+            pkg = None
             ap = None
     (base / "apk.path").write_text(str(Path(apk).resolve()), encoding="utf-8")
     # full inventory (certs, badging) is required by the report stage

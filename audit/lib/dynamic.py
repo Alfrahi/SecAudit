@@ -658,6 +658,16 @@ def collect_observations(events: list[dict]) -> list[dict]:
     return list(aggregated.values())
 
 
+def _persist(outdir: Path, events: list[dict], cfg: C.Config | dict | None = None) -> dict:
+    """Write the dynamic stage's result JSONs and return the finding summary."""
+    C.write_json(outdir / "events.json", events)
+    summary = _collect_keys(events, cfg=cfg)
+    C.write_json(outdir / "findings.json", summary)
+    observations = collect_observations(events)
+    C.write_json(outdir / "observations.json", observations)
+    return summary
+
+
 def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
         opts: dict | None = None, via_proxy: bool = False,
         cfg: C.Config | dict | None = None) -> int:
@@ -700,7 +710,13 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
     for apk in apks:
         base = C.workdir_for(apk, cfg=c)
         inv = C.read_json(base / "inventory.json") or {}
-        package = pkg or inv.get("package") or f"unknown.{apk.stem}"
+        package = pkg or inv.get("package")
+        if not package:
+            # No inventory yet: read the package straight from the APK instead
+            # of spawning "unknown.<stem>", which frida cannot resolve.
+            from . import inventory as INV
+
+            package = INV.package_of(apk, cfg=c) or f"unknown.{apk.stem}"
         outdir = base / "dynamic"
         outdir.mkdir(parents=True, exist_ok=True)
 
@@ -743,28 +759,40 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
             C.warn(f"{package} never appeared; hooks may not have fired")
 
         C.log(f"instrumented pid {pid} - exercising {package}")
-        if duration is None:
+        # Per-target wait: an interrupt on one target must not zero the
+        # requested duration for the remaining targets.
+        wait = duration
+        if wait is None:
             try:
                 if not sys.__stdin__.isatty():
-                    duration = 60
+                    wait = 60
                 else:
                     input("press Enter when finished with the app (or Ctrl-C to abort): ")
             except (EOFError, KeyboardInterrupt):
                 C.warn("interrupted, detaching")
-                duration = 0
-        if duration:
-            time.sleep(min(duration, 1800))
-        events_after = len(events)
+                wait = 0
+        try:
+            if wait:
+                time.sleep(min(wait, 1800))
+        except KeyboardInterrupt:
+            # Ctrl-C during the observation window must still detach and write
+            # the collected events/findings, not discard them.
+            C.warn("interrupted, detaching")
         try:
             session.detach()
+        except KeyboardInterrupt:
+            C.warn("interrupted during detach; saving results")
         except Exception:
             pass
 
-        C.write_json(outdir / "events.json", events)
-        summary = _collect_keys(events, cfg=c)
-        C.write_json(outdir / "findings.json", summary)
-        observations = collect_observations(events)
-        C.write_json(outdir / "observations.json", observations)
+        # Persist what was collected even when interrupted mid-save: report
+        # reads findings.json/observations.json, and a missing file makes the
+        # whole dynamic stage look not-run.
+        try:
+            summary = _persist(outdir, events, cfg=c)
+        except KeyboardInterrupt:
+            C.warn("interrupted while saving; retrying once")
+            summary = _persist(outdir, events, cfg=c)
         total_ev = sum(summary["counts"].values())
         C.ok(f"{package}: {len(summary['findings'])} dynamic finding(s), {total_ev} hook events")
         if via_proxy:

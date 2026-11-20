@@ -97,6 +97,39 @@ class TestCommon(unittest.TestCase):
         # the key type survives so a reader still knows what leaked
         self.assertIn("-----BEGIN RSA PRIVATE KEY-----", out)
 
+    def test_redact_masks_escaped_json_secrets(self):
+        """Credentials inside escaped JSON (a Java/Kotlin string literal) are
+        masked too - the backslashes must not break the key anchor, and the
+        surrounding structure must survive so the evidence stays readable."""
+        wrapper = 'String k = "{\\"api_key\\": \\"top-secret-value\\"}";'
+        out = C.redact(wrapper)
+        self.assertIn("[REDACTED]", out)
+        self.assertNotIn("top-secret-value", out)
+        # structural evidence preserved (closing escaped quote and brace kept)
+        self.assertIn('\\"[REDACTED]\\"}";', out)
+        for sample in (
+            'String b = "{\\\\"api_key\\\\": \\\\"top-secret-value\\\\"}";',
+            'String s = "password=\\"hunter2secret\\"";',
+            "val t = '{\"access_token\": \"tok_live_9988776655\"}'",
+            ('password = "abc"'),
+            ('{"api key":"top-secret-value"}'),
+        ):
+            red = C.redact(sample)
+            self.assertIn("[REDACTED]", red, f"not redacted: {sample!r}")
+        self.assertNotIn("hunter2secret", C.redact('String s = "password=\\"hunter2secret\\"";'))
+        # values containing escaped quotes are still fully masked
+        self.assertNotIn("def123456",
+                         C.redact('{"client_secret": "abc\\"def123456"}'))
+        # an unescaped string whose value holds an escaped quote must not be
+        # split at the escaped quote (the strict pattern requires an escaped
+        # opening quote; the greedy pattern masks the whole value)
+        for sample in ('password = "abc\\" def123456"',
+                       'password = "abc\\", def123456"',
+                       'String k = "{\\"api_key\\": \\"abc\\\\\\" def123456\\"}";'):
+            out = C.redact(sample)
+            self.assertIn("[REDACTED]", out, f"not redacted: {sample!r}")
+            self.assertNotIn("def123456", out)
+
     def test_redact_leaves_non_secret_json_alone(self):
         """Over-redaction is a real cost: ordinary keys keep their values."""
         for sample in ('{"app_name": "My Cool Application"}',
@@ -296,6 +329,25 @@ class TestInventoryCert(unittest.TestCase):
                 self.assertIn("v2+ (APK Sig Block)", info.get("schemes", []))
 
 
+class TestBadgingScalarParsing(unittest.TestCase):
+    def test_sdk_version_scalars_are_unquoted(self):
+        """aapt emits quoted scalals (targetSdkVersion:'34'); static.py int()s
+        them, so the quotes must be stripped while name='...' lines stay
+        verbatim for the regex consumers."""
+        parsed = INV._parse_badging(
+            "package: name='com.example' versionCode='7'\n"
+            "targetSdkVersion:'34'\n"
+            "sdkVersion:'21'\n"
+            "uses-permission: name='android.permission.INTERNET'\n"
+        )
+        self.assertEqual(parsed["lines"]["targetSdkVersion"], ["34"])
+        self.assertEqual(parsed["lines"]["sdkVersion"], ["21"])
+        self.assertEqual(int(parsed["lines"]["targetSdkVersion"][0]), 34)
+        self.assertIn("name='com.example'", parsed["lines"]["package"][0])
+        self.assertEqual(parsed["lines"]["uses-permission"],
+                         ["name='android.permission.INTERNET'"])
+
+
 class TestManifestParsing(unittest.TestCase):
     def test_parse_manifest(self):
         manifest_path = ROOT / "audit" / "fixtures" / "AndroidManifest.xml"
@@ -476,6 +528,23 @@ class TestZapCommandLine(unittest.TestCase):
              mock.patch.dict(os.environ, {"ZAP_TEST_BAD_KEY": "injected\napi.addrs.addr.name=.*"}):
             with self.assertRaises((SystemExit, C.StageUnavailable)):
                 Z.start()
+
+
+class TestPkgScoping(unittest.TestCase):
+    def test_pkg_only_accepted_by_dynamic_and_all(self):
+        p = A.build_parser()
+        for cmd in ("inventory", "static", "sca", "mobsf", "report"):
+            with self.assertRaises(SystemExit):
+                p.parse_args([cmd, "--pkg", "com.example.x"])
+        for cmd in ("dynamic", "all"):
+            args = p.parse_args([cmd, "--pkg", "com.example.x"])
+            self.assertEqual(args.pkg, "com.example.x")
+
+    def test_pkg_requires_single_target(self):
+        # apks/ ships several fixtures: one global override cannot apply to
+        # them all without cross-app data clears and mis-attributed results.
+        self.assertEqual(A.main(["dynamic", "--pkg", "com.example.x"]), 2)
+        self.assertEqual(A.main(["all", "--pkg", "com.example.x", "--skip", "dynamic"]), 2)
 
 
 class TestManifestPermissionsAndNetcfg(unittest.TestCase):
@@ -975,6 +1044,19 @@ class TestPrivacyHookScript(unittest.TestCase):
             js, loaded = D.load_scripts(["01_crypto", "10_privacy"])
         self.assertIn("10_privacy", loaded)
         self.assertIn("__boot()", js)
+
+
+class TestDynamicPersist(unittest.TestCase):
+    def test_persist_writes_every_result_file(self):
+        """report.load_findings() reads all three files, so _persist must write
+        them (and return the summary) even when there is nothing to report."""
+        with tempfile.TemporaryDirectory() as td:
+            outdir = Path(td)
+            summary = D._persist(outdir, [])
+            for name in ("events.json", "findings.json", "observations.json"):
+                self.assertTrue((outdir / name).exists(), name)
+            self.assertIn("findings", summary)
+            self.assertIn("counts", summary)
 
 
 class TestDynamicFindings(unittest.TestCase):
@@ -1628,6 +1710,10 @@ class TestMobsfService(unittest.TestCase):
             if cmd[:2] == ["docker", "inspect"]:
                 out = "" if inspect == "missing" else inspect
                 return CompletedProcess(cmd, 0 if out else 1, out, "")
+            if cmd[:2] == ["docker", "port"]:
+                # a container created by the current code publishes the
+                # api_url host port on the image's listen port (8000)
+                return CompletedProcess(cmd, 0, "8000/tcp -> 127.0.0.1:8000\n", "")
             return CompletedProcess(cmd, 0, "", "")
 
         return calls, fake_run
@@ -1751,6 +1837,50 @@ class TestMobsfService(unittest.TestCase):
                 with mock.patch.object(M, "key_file", return_value=Path(td) / "api-key"):
                     M._write_key("token123")
             self.assertTrue(any("not git-ignored" in str(arg) for call in mock_warn.call_args_list for arg in call[0]))
+
+
+class TestMobsfPortMapping(unittest.TestCase):
+    def test_host_port_follows_api_url_container_port_is_fixed(self):
+        with mock.patch.object(M, "_cfg", return_value={"api_url": "http://127.0.0.1:8080"}):
+            self.assertEqual(M._port(), 8080)
+        self.assertEqual(M.CONTAINER_LISTEN_PORT, 8000)
+
+    def test_published_ok_matches_expected_mapping(self):
+        good = CompletedProcess(["docker", "port"], 0,
+                                stdout="8000/tcp -> 127.0.0.1:8080\n", stderr="")
+        stale = CompletedProcess(["docker", "port"], 0,
+                                 stdout="8080/tcp -> 127.0.0.1:8000\n", stderr="")
+        with mock.patch.object(C, "run", return_value=good):
+            self.assertTrue(M._published_ok("mobsf-audit", 8080))
+            self.assertFalse(M._published_ok("mobsf-audit", 8000))
+        with mock.patch.object(C, "run", return_value=stale):
+            self.assertFalse(M._published_ok("mobsf-audit", 8080))
+
+    def test_start_recreates_container_with_stale_mapping(self):
+        calls: list = []
+
+        def fake_run(cmd, **kwargs):
+            calls.append(list(cmd))
+            if cmd[:2] == ["docker", "port"]:
+                # pre-fix mapping: wrong container port, correct host port
+                return CompletedProcess(cmd, 0, stdout="8080/tcp -> 127.0.0.1:8000\n",
+                                        stderr="")
+            return CompletedProcess(cmd, 0, stdout="", stderr="")
+
+        with mock.patch.object(M, "_cfg", return_value={
+                    "enabled": True, "api_url": "http://127.0.0.1:8000",
+                    "startup_timeout_sec": 4}), \
+                mock.patch.object(M, "_container_state", return_value="running"), \
+                mock.patch.object(M, "_api_key", return_value=("test-key", "test")), \
+                mock.patch.object(M, "_api_status", return_value=200), \
+                mock.patch.object(C, "which", return_value="/usr/bin/docker"), \
+                mock.patch.object(C, "run", side_effect=fake_run):
+            rc = M.start()
+        self.assertEqual(rc, 0)
+        self.assertIn("docker rm -f mobsf-audit", [" ".join(c) for c in calls])
+        run_cmd = [c for c in calls if c[:2] == ["docker", "run"]]
+        self.assertTrue(run_cmd, "expected a docker run with the corrected mapping")
+        self.assertIn(f"127.0.0.1:8000:{M.CONTAINER_LISTEN_PORT}", run_cmd[0])
 
 
 class TestCodeRuleMetadata(unittest.TestCase):
@@ -9188,6 +9318,53 @@ class TestDetectionBreadthPhase4(unittest.TestCase):
             inv_on_disk = json.loads((slug_dir / "inventory.json").read_text(encoding="utf-8"))
             self.assertFalse(inv_on_disk["cert"]["v1_only"])
             self.assertTrue(inv_on_disk["cert"]["v2"])
+
+    def test_apk_path_mismatch_with_changed_package_uses_new_package_dir(self):
+        """A stale directory belongs to the *previous* APK: after the mismatch
+        wipe, results must land under the new package's own slug directory,
+        not under the old one."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            work = root / "work"
+            stale_dir = work / "com.old"
+            stale_dir.mkdir(parents=True)
+
+            old_apk = root / "old.apk"
+            old_apk.write_bytes(b"old")
+            (stale_dir / "apk.path").write_text(str(old_apk.resolve()), encoding="utf-8")
+            (stale_dir / "inventory.json").write_text(
+                json.dumps({"package": "com.old", "cert": {"v1_only": True}}),
+                encoding="utf-8",
+            )
+
+            # same stem as the stale slug directory
+            new_apk = root / "com.old.apk"
+            new_apk.write_bytes(b"new")
+
+            manifest_xml = (
+                '<?xml version="1.0" encoding="utf-8"?>\n'
+                '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.new">\n'
+                '    <application android:label="TestApp" />\n'
+                '</manifest>'
+            )
+            apktool_fresh = root / "fresh_apktool"
+            apktool_fresh.mkdir()
+            (apktool_fresh / "AndroidManifest.xml").write_text(manifest_xml, encoding="utf-8")
+
+            new_inv = {"package": "com.new", "cert": {"v1_only": False}, "badging": {}}
+
+            with mock.patch.object(S, "decode", return_value=apktool_fresh), \
+                 mock.patch.object(INV, "inventory", return_value=new_inv):
+                res = S.analyse_apk(new_apk, cfg={"paths": {"work": str(work)}},
+                                    skip_decompile=True)
+
+            self.assertEqual(res["package"], "com.new")
+            self.assertTrue((work / "com.new" / "static.json").exists())
+            self.assertFalse((work / "com.old" / "static.json").exists())
+            self.assertEqual(
+                C.workdir_for(new_apk, cfg={"paths": {"work": str(work)}}),
+                work / "com.new",
+            )
 
     def test_custom_named_network_security_config(self):
         """Verify custom-named network security config resource evaluates pin strength."""

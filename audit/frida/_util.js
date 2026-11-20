@@ -73,10 +73,9 @@ function __clip(v, n) {
 }
 
 var SENSITIVE = /token|password|passwd|pwd|secret|pin|otp|cvv|pan|key|auth|bearer|credential|session|cookie/i;
-function __maskKey(v) {
-  if (!v) return '[REDACTED]';
-  return String(v).replace(/^.{6}/, '[REDACTED]');
-}
+// NOTE: hooks never emit a secret *value* - only flags, lengths and types
+// (see AGENTS.md).  There is deliberately no value-masking helper here: if a
+// hook ever needs to reference a credential shape, report a flag/length instead.
 
 var ALLOWLISTED_HOSTS = ['localhost', '127.0.0.1', '10.0.2.2', 'schemas.android.com', 'www.w3.org', 'schemas.xmlsoap.org'];
 

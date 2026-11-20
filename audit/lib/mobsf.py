@@ -23,6 +23,9 @@ from . import common as C
 DEFAULT_CONTAINER = "mobsf-audit"
 DEFAULT_IMAGE = "opensecurity/mobile-security-framework-mobsf:latest"
 DEFAULT_API_URL = "http://127.0.0.1:8000"
+# Port the MobSF image listens on *inside* the container; the host side of the
+# published mapping is the port from `mobsf.api_url`.
+CONTAINER_LISTEN_PORT = 8000
 
 
 def _cfg(cfg: C.Config | dict | None = None) -> dict:
@@ -109,14 +112,18 @@ def _api_status() -> int:
 
 
 def _port() -> int:
-    """Container/host port implied by `mobsf.api_url`."""
+    """Host port implied by `mobsf.api_url` (published loopback-only).
+
+    This is only the host side of `-p`; the container itself always listens on
+    CONTAINER_LISTEN_PORT.
+    """
     from urllib.parse import urlsplit
 
     raw = str(_cfg().get("api_url", DEFAULT_API_URL)).strip()
     try:
-        return int(urlsplit(raw).port or 8000)
+        return int(urlsplit(raw).port or CONTAINER_LISTEN_PORT)
     except ValueError:
-        return 8000
+        return CONTAINER_LISTEN_PORT
 
 
 def _container_state(name: str) -> str:
@@ -299,12 +306,30 @@ def _docker_required() -> None:
                                  "started (preflight checks this)")
 
 
+def _published_ok(name: str, host_port: int) -> bool:
+    """Whether the container publishes 127.0.0.1:<host_port>:<container port>.
+
+    Docker keeps the original `-p` mapping across `docker start`, so a
+    container created by an older version (or before an `api_url` port change)
+    keeps a mapping the MobSF image cannot answer on; `start()` recreates it.
+    """
+    p = C.run(["docker", "port", name], timeout=60)
+    if p.returncode != 0:
+        return False
+    want = f"127.0.0.1:{host_port}"
+    for line in (p.stdout or "").splitlines():
+        line = line.strip()
+        if line.startswith(f"{CONTAINER_LISTEN_PORT}/tcp") and line.endswith("-> " + want):
+            return True
+    return False
+
+
 def start() -> int:
     """Create (or restart) the local MobSF container and wait for its API."""
     cfg = _cfg()
-    if not cfg.get("enabled", True):
-        C.info("MobSF disabled in config (mobsf.enabled is false)")
-        return 0
+    # Not gated on `mobsf.enabled`: start/stop/status are explicit lifecycle
+    # commands (an operator may want the container up while skipping the scan
+    # stage).  Only run() consults `enabled`.
     _docker_required()
 
     name = container_name()
@@ -321,6 +346,11 @@ def start() -> int:
               f"({key_file()})")
 
     state = _container_state(name)
+    if state in ("running", "stopped") and not _published_ok(name, port):
+        C.warn(f"container {name} publishes the wrong port (expected "
+               f"127.0.0.1:{port}:{CONTAINER_LISTEN_PORT}); recreating it")
+        C.run(["docker", "rm", "-f", name], timeout=120)
+        state = "absent"
     if state == "running":
         code = _api_status()
         if code == 200:
@@ -341,7 +371,7 @@ def start() -> int:
             return 1
     else:
         cmd = ["docker", "run", "-d", "--name", name,
-               "-p", f"127.0.0.1:{port}:{port}",
+               "-p", f"127.0.0.1:{port}:{CONTAINER_LISTEN_PORT}",
                "-e", f"MOBSF_API_KEY={key}"]
         if str(cfg.get("mount_data_dir", "")).lower() in ("1", "true", "yes"):
             data = C.P(str(cfg.get("data_dir", ".mobsf") or ".mobsf"))
@@ -418,7 +448,7 @@ def status() -> int:
 def run(apks: list[Path], cfg: C.Config | dict | None = None) -> int:
     c = C.as_config(cfg)
     cfg_dict = _cfg(c)
-    if not cfg_dict.get("enabled"):
+    if not cfg_dict.get("enabled", False):
         C.info("MobSF disabled in config")
         return 0
     url, headers = _api()

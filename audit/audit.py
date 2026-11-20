@@ -52,7 +52,10 @@ def build_parser() -> argparse.ArgumentParser:
         s = sub.add_parser(name, help=help_text, parents=[common_p])
         if apk:
             s.add_argument("--apk", help="APK path (default: every APK in apks/)")
-            s.add_argument("--pkg", help="package name (dynamic only)")
+        if pkg:
+            # Only dynamic consumes the package override; other apk stages
+            # resolve the package from the APK itself.
+            s.add_argument("--pkg", help="package name override (dynamic only)")
         return s
 
     add("preflight", "verify environment (tools, device, MobSF, ZAP)")
@@ -67,7 +70,7 @@ def build_parser() -> argparse.ArgumentParser:
     mob_sub.add_parser("start", help="create/start the local MobSF container")
     mob_sub.add_parser("stop", help="stop the MobSF container (keeps it for reuse)")
     mob_sub.add_parser("status", help="show MobSF container and API state")
-    dyn = add("dynamic", "Frida runtime instrumentation on device", apk=True)
+    dyn = add("dynamic", "Frida runtime instrumentation on device", apk=True, pkg=True)
     dyn.add_argument("--duration", type=int, default=None,
                      help="seconds to observe before detaching (default: prompt)")
     dyn.add_argument("--spoof", action="store_true", help="report physical-device build props")
@@ -99,7 +102,7 @@ def build_parser() -> argparse.ArgumentParser:
                      help="minimum confidence required for --fail-on to trigger (default: likely, or potential with --include-potential)")
     rep.add_argument("--include-potential", action="store_true",
                      help="weight potential findings as 1.0 and include them in primary findings")
-    allp = add("all", "full pipeline", apk=True)
+    allp = add("all", "full pipeline", apk=True, pkg=True)
     allp.add_argument("--format", choices=["markdown", "json", "sarif", "html"],
                       default="markdown",
                       help="report format: markdown, json, sarif, html (default: markdown)")
@@ -224,6 +227,12 @@ def main(argv=None) -> int:
     if args.cmd not in ("preflight", "zap", "clean", "start") and not apks and not service:
         C.warn(f"no APKs found in {C.apks_dir()} - drop .apk files there (or pass --apk)")
         return 1
+
+    # One package override cannot be applied to several targets: each APK has
+    # its own package and its own work directory, so --pkg needs a single APK.
+    if args.cmd in ("dynamic", "all") and len(apks) > 1 and getattr(args, "pkg", None):
+        C.err("--pkg requires a single target: re-run with --apk (or drop --pkg)")
+        return 2
 
     # ---- imports deferred so `preflight` works even with broken modules
     if args.cmd == "preflight":
@@ -464,7 +473,8 @@ def main(argv=None) -> int:
                     opts["unpin"] = True
                 with service_lock:
                     try:
-                        D.run([apk], duration=getattr(args, "duration", None),
+                        D.run([apk], pkg=getattr(args, "pkg", None),
+                              duration=getattr(args, "duration", None),
                               opts=opts or None,
                               via_proxy=getattr(args, "proxy", False),
                               cfg=cfg)

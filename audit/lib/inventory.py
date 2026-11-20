@@ -11,8 +11,8 @@ def apksigner_bin() -> str | None:
     return C.find_sdk_tool("apksigner")
 
 
-def aapt_bin() -> str | None:
-    return C.find_sdk_tool("aapt") or C.find_sdk_tool("aapt2")
+def aapt_bin(cfg: C.Config | dict | None = None) -> str | None:
+    return C.find_sdk_tool("aapt", cfg=cfg) or C.find_sdk_tool("aapt2", cfg=cfg)
 
 
 def keytool_bin() -> str | None:
@@ -30,7 +30,13 @@ def _parse_badging(text: str) -> dict:
                                 "targetSdkVersion", "uses-feature", "application:")):
             continue
         key = line.split(":", 1)[0]
-        out.setdefault(key, []).append(line.split(":", 1)[1].strip())
+        val = line.split(":", 1)[1].strip()
+        # aapt quotes scalar values (targetSdkVersion:'34').  Keep package and
+        # uses-permission lines verbatim (consumers regex out name='...'), but
+        # store the SDK/version scalars unquoted so int() consumers work.
+        if key in ("sdkVersion", "targetSdkVersion", "versionName", "versionCode"):
+            val = val.strip("'\"")
+        out.setdefault(key, []).append(val)
     # first occurrence fields
     firsts: dict = {}
     for key in ("package", "launchable-activity", "application-label", "native-code",
@@ -111,7 +117,7 @@ def inventory(apk: Path, cfg: C.Config | dict | None = None) -> dict:
         "sha256": C.sha256_file(apk),
         "generated_at": C.now_iso(),
     }
-    aapt = aapt_bin()
+    aapt = aapt_bin(c)
     if aapt:
         p = C.run([aapt, "dump", "badging", str(apk)], timeout=120)
         if p.returncode == 0:
@@ -161,3 +167,19 @@ def _package_of(data: dict) -> str | None:
         if m:
             return m.group(1)
     return None
+
+
+def package_of(apk: Path, cfg: C.Config | dict | None = None) -> str | None:
+    """Read the package name straight from the APK via aapt badging.
+
+    Used when no inventory.json exists yet (e.g. a standalone `dynamic` run on
+    a fresh work dir) so the stage never falls back to "unknown.<stem>".
+    """
+    aapt = aapt_bin(cfg)
+    if not aapt:
+        return None
+    p = C.run([aapt, "dump", "badging", str(apk)], timeout=120)
+    if p.returncode != 0:
+        return None
+    m = re.search(r"^package: name='([^']+)'", p.stdout or "", re.M)
+    return m.group(1) if m else None
