@@ -169,14 +169,19 @@ if it does not exist does it `docker run -d` with the settings below.
 |---|---|---|
 | `container` | container name (also what `stop`/`status` target) | `mobsf-audit` |
 | `image` | image pulled/created from | `opensecurity/mobile-security-framework-mobsf:latest` |
-| `api_url` | where the stage sends requests | `http://127.0.0.1:8000` |
+| `api_url` | where the stage sends requests (host side of the published port) | `http://127.0.0.1:8000` |
 | `api_key_env` | env var holding the REST API key | `MOBSF_API_KEY` |
 | `data_dir` | git-ignored dir for the generated key | `.mobsf` |
 | `mount_data_dir` | also bind-mount `data_dir` into `/home/mobsf/.MobSF` | `false` |
 | `startup_timeout_sec` | how long to wait for the API after starting | `180` |
-| `enabled` | stage on/off (matching the default in `common.load_config()`) | `true` |
+| `enabled` | gates the `mobsf` scan stage only — `start`/`stop`/`status` always work (missing key: `common.load_config()` default) | `false` |
 
-The container is published on **loopback only** (`127.0.0.1:8000:8000`) and
+The tracked `audit/config.json` sets `"enabled": true`, so a fresh checkout runs
+the stage; the `false` default above is what applies when the key is missing.
+
+The container is published on **loopback only** (`127.0.0.1:<api_url port>:8000` —
+the host side comes from `api_url`, the MobSF image listens on 8000 inside the
+container) and
 receives the API key via `-e MOBSF_API_KEY=…`, which MobSF reads ahead of any
 key it may generate itself.
 

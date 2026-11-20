@@ -163,7 +163,12 @@ def start(cfg: C.Config | dict | None = None) -> int:
                 config_passive(cfg=c)
                 return 0
         except Exception:
-            time.sleep(2)
+            pass
+        # Sleep on every iteration: while the port is closed the request raises
+        # (caught above), but a reachable daemon that is not ready yet answers
+        # non-200 without raising - without this sleep those 60 polls would
+        # busy-spin in well under a second and give up on a healthy ZAP.
+        time.sleep(2)
     C.warn("ZAP did not become ready")
     return 1
 

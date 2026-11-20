@@ -97,37 +97,69 @@ SEV_LABEL = {
 
 # Values that must never appear verbatim in reports.
 _KEY_NAMES = (
-    r"(?:[A-Za-z0-9_]*?[_-])?"
-    r"(?:password|passwd|pwd|db[_-]?password|secrets?|secret[_-]?key|"
-    r"api[_-]?key|apikey|token|auth[_-]?token|access[_-]?token|"
-    r"refresh[_-]?token|client[_-]?secret|bearer|private[_-]?key|encryption[_-]?key)"
+    r"(?:[A-Za-z0-9_]*?[ _-])?"
+    r"(?:password|passwd|pwd|db[ _-]?password|secrets?|secret[ _-]?key|"
+    r"api[ _-]?key|apikey|token|auth[ _-]?token|access[ _-]?token|"
+    r"refresh[ _-]?token|client[ _-]?secret|bearer|private[ _-]?key|encryption[ _-]?key)"
 )
 
+# The `\\*` (any backslash depth) around quotes/separators lets the anchored
+# patterns also match inside escaped JSON embedded in a Java/Kotlin string
+# literal (String k = "{\"api_key\": \"secret\"}") - without it the backslashes
+# break the anchor and the raw credential reaches the report unredacted.  The
+# two "strict" patterns run first: they forbid escaped quotes inside the value,
+# so the terminating quote is unambiguous and the surrounding JSON structure
+# survives redaction.  The greedy pair after them still redacts values that
+# *do* contain escaped quotes (no structure preservation there, but no leak).
 _redact_patterns = [
-    # Quoted with double-quotes: "..."
+    # Escaped-JSON wrapper, value without escaped quotes: "..."
+    # Guards on the closing delimiter: the opening quote must be explicitly
+    # escaped (\\+), the closing quote must NOT be preceded by an escape
+    # backslash (so an interior \\\" cannot terminate the value), and the
+    # match must end at JSON structure.  Anything else falls through to the
+    # greedy pattern, which masks the whole value.
     (
         re.compile(
             r'(?i)(?:^|(?<=[^A-Za-z0-9]))('
-            + r'["\']?' + _KEY_NAMES + r'["\']?\s*[:=]\s*")'
-            + r'((?:\\.|[^"\\]){4,})(")'
+            + r'\\+["\']?' + _KEY_NAMES + r'\\*["\']?\s*\\*[:=]\\*\s*\\+")'
+            + r'((?:\\(?!")|[^"\\]){1,})((?<!\\)\\+")(?=[\s]*[}\],;:)\x27\x22]|$)'
         ),
         r"\1[REDACTED]\3",
     ),
-    # Quoted with single-quotes: '...'
+    # Escaped-JSON wrapper, value without escaped quotes: '...'
     (
         re.compile(
             r"(?i)(?:^|(?<=[^A-Za-z0-9]))("
-            + r'["\']?' + _KEY_NAMES + r"[\"']?\s*[:=]\s*')"
-            + r"((?:\\.|[^'\\]){4,})(')"
+            + r'\\+["\']?' + _KEY_NAMES + r'\\*["\']?\s*\\*[:=]\\*\s*\\+\')'
+            + r"((?:\\(?!')|[^'\\]){1,})((?<!\\)\\+')(?=[\s]*[}\],;:)\x27\x22]|$)"
         ),
         r"\1[REDACTED]\3",
     ),
-    # Unquoted assignment: KEY = value
+    # Quoted with double-quotes: "..." (value may contain \" escapes; never
+    # re-matches an already-redacted value, which keeps structure intact)
     (
         re.compile(
             r'(?i)(?:^|(?<=[^A-Za-z0-9]))('
-            + _KEY_NAMES + r'\s*[:=]\s*)'
-            + r'([^\s"\'{]{4,})'
+            + r'\\*["\']?' + _KEY_NAMES + r'\\*["\']?\s*\\*[:=]\\*\s*\\*")'
+            + r'((?!\[REDACTED\])(?:\\.|[^"\\]){1,})(\\*")'
+        ),
+        r"\1[REDACTED]\3",
+    ),
+    # Quoted with single-quotes: '...' (value may contain \' escapes)
+    (
+        re.compile(
+            r"(?i)(?:^|(?<=[^A-Za-z0-9]))("
+            + r'\\*["\']?' + _KEY_NAMES + r'\\*["\']?\s*\\*[:=]\\*\s*\\*\')'
+            + r"((?!\[REDACTED\])(?:\\.|[^'\\]){1,})(\\*')"
+        ),
+        r"\1[REDACTED]\3",
+    ),
+    # Unquoted assignment: KEY = value (value may be a \"...\" escaped literal)
+    (
+        re.compile(
+            r'(?i)(?:^|(?<=[^A-Za-z0-9]))('
+            + _KEY_NAMES + r'\s*\\*[:=]\\*\s*)'
+            + r'((?:\\.|[^\s"\'{]){1,})'
         ),
         r"\1[REDACTED]",
     ),

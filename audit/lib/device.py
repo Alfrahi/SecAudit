@@ -66,17 +66,33 @@ def boot_emulator(avd: str, opts: list[str] | None = None, timeout: int = 300,
     cmd = [str(emu), "-avd", avd, *(opts or extra)]
     C.log(f"booting emulator: {avd} ({'headless' if headless else 'windowed'})")
     env = dict(os_environ())
+    # Snapshot before launching: a serial that registers between Popen and the
+    # first poll would look "not fresh" and we would probe the wrong device.
+    before = {d["serial"] for d in list_devices()}
     subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                      start_new_session=True, cwd=str(C.ROOT), env=env)
-    serial = "emulator-5554"
+    # adb only hands out emulator-5554 when the port is free; if another
+    # emulator already holds it the new one gets 5556+.  Watch for the serial
+    # the freshly booted emulator actually received instead of assuming 5554.
+    serial = None
     deadline = time.time() + timeout
+    booted = False
     while time.time() < deadline:
-        p = adb("-s", serial, "shell", "getprop", "sys.boot_completed", timeout=30)
-        if "1" in (p.stdout or ""):
-            break
+        fresh = [d["serial"] for d in list_devices()
+                 if is_emulator(d["serial"]) and d["serial"] not in before]
+        if fresh:
+            serial = fresh[0]
+        elif serial is None and "emulator-5554" not in before:
+            serial = "emulator-5554"
+        if serial:
+            p = adb("-s", serial, "shell", "getprop", "sys.boot_completed", timeout=30)
+            if "1" in (p.stdout or ""):
+                booted = True
+                break
         time.sleep(3)
-    else:
+    if not booted:
         C.warn("emulator did not report boot completed")
+        return None
     time.sleep(3)
     return serial
 
@@ -102,7 +118,10 @@ def select_device(prefer_emulator: bool = True, avd: str = "Root") -> str | None
         avds = emulator_avds()
         want = avd if avd in avds else (avds[0] if avds else None)
         if want:
-            return boot_emulator(want)
+            serial = boot_emulator(want)
+            if serial:
+                return serial
+            C.warn("emulator boot failed")
     C.warn("no device/emulator available")
     return None
 

@@ -176,7 +176,8 @@ def _run_dc(targets: list[Path], outdir: Path, project: str) -> Path | None:
     cand = outdir / "dependency-check-report.json"
     if cand.exists():
         return cand
-    found = list(outdir.glob("*.json"))
+    # Deterministic pick if several JSON reports exist (glob order is arbitrary).
+    found = sorted(outdir.glob("*.json"))
     return found[0] if found else None
 
 
