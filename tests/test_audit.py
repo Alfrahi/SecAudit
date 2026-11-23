@@ -8925,8 +8925,8 @@ class TestConfigObject(unittest.TestCase):
         readme = (ROOT / "audit" / "README.md").read_text(encoding="utf-8")
         agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
 
-        self.assertIn("460 passed, 5 skipped", readme)
-        self.assertTrue(re.search(r"460 passed,\s+5 skipped", agents))
+        self.assertIn("511 passed, 5 skipped", readme)
+        self.assertTrue(re.search(r"511 passed,\s+5 skipped", agents))
         self.assertIn("rule corpus verification", agents)
         self.assertIn("suite test coverage", agents)
 

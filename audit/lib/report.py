@@ -1534,6 +1534,8 @@ def render_app(apk: Path, include_potential: bool = False,
     out = C.reports_dir(cfg=c) / f"{slug}-report.{ext}"
     out.write_text(text, encoding="utf-8")
     C.write_json(C.reports_dir(cfg=c) / f"{slug}-findings.json", [redact_finding(f) for f in findings])
+    # `findings` was already redacted when loaded (see render_app above), so the
+    # work artefact is inside the same redaction boundary without a second pass.
     C.write_json(C.work_dir(cfg=c) / slug / "findings.all.json", findings)
     return RenderResult(out, findings)
 
