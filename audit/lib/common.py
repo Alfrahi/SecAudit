@@ -103,6 +103,37 @@ _KEY_NAMES = (
     r"refresh[ _-]?token|client[ _-]?secret|bearer|private[ _-]?key|encryption[ _-]?key)"
 )
 
+# Key names that mark a SharedPreferences (or similar) write as secret-bearing.
+# It starts from _KEY_NAMES so the two lists cannot drift, and adds the
+# sink-specific names that are too broad for the generic assignment patterns.
+_SINK_KEY_NAMES = (
+    _KEY_NAMES[:-1]
+    + r"|pin|otp|cvv|card|account|credential|passcode|jwt|session|cookie|signature|salt)"
+)
+
+# One argument of a Java/Kotlin call, parsed shallowly: quoted literals are
+# opaque units (commas/parentheses/spaces inside them are safe), parentheses
+# nest a couple of levels, and everything else is a plain character.  This lets
+# the sink patterns mask a whole expression - `new String("secret")`,
+# `"a" + "b"`, `token + suffix` - instead of stopping at the first space or
+# quote, which is exactly how multi-word and concatenated secrets escaped.
+_SINK_EXPR_ATOM = (
+    r'(?:[^()"\'\\]|\\[\s\S]|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\')'
+)
+
+
+def _sink_expr(depth: int, lazy: bool = False) -> str:
+    """Build a regex fragment matching one sink argument.
+
+    ``depth`` is how many levels of nested calls are accepted.  A lazy match is
+    used for the first clipboard argument so the argument separator is found
+    before the value, not inside a label expression.
+    """
+    inner = _SINK_EXPR_ATOM
+    for _ in range(depth):
+        inner = r"(?:" + _SINK_EXPR_ATOM + r"|\((?:" + inner + r")*\))"
+    return r"(?:" + inner + r")" + ("+?" if lazy else "+")
+
 # The `\\*` (any backslash depth) around quotes/separators lets the anchored
 # patterns also match inside escaped JSON embedded in a Java/Kotlin string
 # literal (String k = "{\"api_key\": \"secret\"}") - without it the backslashes
@@ -190,8 +221,37 @@ _redact_patterns = [
     (re.compile(r'(-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----)[\s\S]*?(-----END [A-Z0-9 ]*PRIVATE KEY-----)'), r'\1[REDACTED]\2'),
     (re.compile(r'(?i)(SecretKeySpec\s*\(\s*["\'])([^"\']+)(["\'])'), r"\1[REDACTED]\3"),
     (re.compile(r'(?i)(SecretKeySpec\s*\(\s*new\s+byte\s*\[\s*\]\s*\{)([^}]+)(\})'), r"\1[REDACTED]\3"),
-    (re.compile(r'(?i)(\.putString\s*\(\s*["\'][^"\']*(?:token|password|pwd|secret|pin|otp|cvv|card|account)[^"\']*["\']\s*,\s*["\']?)([^)"\'\s]+)(["\']?\s*\))'), r"\1[REDACTED]\3"),
-    (re.compile(r'(?i)(setPrimaryClip\s*\(\s*ClipData\s*\.\s*newPlainText\s*\(\s*[^,]+,\s*["\']?)([^)"\'\s]+)(["\']?\s*\))'), r"\1[REDACTED]\3"),
+    # SharedPreferences writes: mask the *whole* value argument.  The key is
+    # still the anchor, but the value may be a quoted multi-word literal, a
+    # concatenation, or a helper call with nested parentheses - so bind to the
+    # balanced expression and the call's closing parenthesis rather than to the
+    # first quote/space.  The receiver is optional (the lookbehind accepts the
+    # start of a snippet as well as `editor.`), because truncated evidence can
+    # begin at the method name.
+    (
+        re.compile(
+            r"(?i)((?<![A-Za-z0-9_$])"
+            r"(?:putStringSet|putString|putInt|putLong|putFloat|putBoolean|putBytes)"
+            r"\s*\(\s*[\"'][^\"']*" + _SINK_KEY_NAMES + r"[^\"']*[\"']\s*,\s*)"
+            r"(" + _sink_expr(2) + r")"
+            r"(\s*\))"
+        ),
+        r"\1[REDACTED]\3",
+    ),
+    # Clipboard copies: mask everything after the label argument.  The label is
+    # matched lazily as an opaque first argument, so a comma inside a quoted
+    # label (`newPlainText("a,b", "secret")`) or a nested host call no longer
+    # splits at the wrong comma and leaves the copied value in the clear.
+    (
+        re.compile(
+            r"(?i)((?<![A-Za-z0-9_$])ClipData\s*\.\s*"
+            r"(?:newPlainText|newHtmlText|newUri|newRawUri|newIntent)\s*\(\s*"
+            + _sink_expr(1, lazy=True) + r"\s*,\s*)"
+            r"(" + _sink_expr(2) + r")"
+            r"(\s*\))"
+        ),
+        r"\1[REDACTED]\3",
+    ),
     (re.compile(r'\b(sk_live_[0-9a-zA-Z]{4})[0-9a-zA-Z]{12,}\b'), r"\1[REDACTED]"),
     (re.compile(r'\b(pk_live_[0-9a-zA-Z]{4})[0-9a-zA-Z]{12,}\b'), r"\1[REDACTED]"),
     (re.compile(r'\b(AKIA)[0-9A-Z]{16}\b'), r"\1[REDACTED]"),
@@ -202,6 +262,18 @@ _redact_patterns = [
     (re.compile(r'\b(xox[baprs]-)[0-9A-Za-z\-]{16,}'), r"\1[REDACTED]"),
     (re.compile(r'\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]+\b'), r"[REDACTED_JWT]"),
     (re.compile(r'https://hooks\.slack\.com/services/T[0-9A-Z_]+/B[0-9A-Z_]+/[0-9A-Za-z]+'), r"https://hooks.slack.com/services/[REDACTED]"),
+    # Bearer/Basic credentials.  The token class deliberately excludes
+    # whitespace and newlines: an earlier "multi-word" variant consumed the
+    # prose (and following lines) after the word "Bearer", corrupting evidence.
+    # Base64 padding/specials are included so the whole credential is masked,
+    # not just the part before the first '+' or '/'.
+    (re.compile(r'(?i)\b(bearer[ \t]+)[A-Za-z0-9_.+/=%\-~]{8,}'), r'\1[REDACTED]'),
+    (
+        re.compile(
+            r'(?i)\b(basic[ \t]+)(?=[A-Za-z0-9+/=]*[0-9+/=])[A-Za-z0-9+/=]{12,}'
+        ),
+        r'\1[REDACTED]',
+    ),
 ]
 
 
@@ -1015,12 +1087,6 @@ def redact(text: str) -> str:
     out = text
     for pat, repl in _redact_patterns:
         out = pat.sub(repl, out)
-    # Generic long tokens near bearer auth
-    out = re.sub(
-        r'(?i)\b(bearer\s+)[A-Za-z0-9_.\-]{10,}',
-        r'\1[REDACTED]',
-        out,
-    )
     return out
 
 

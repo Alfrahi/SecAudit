@@ -171,6 +171,19 @@ def _report(hash_: str, url: str, headers: dict) -> dict | None:
     return r.json()
 
 
+def _redact_payload(value):
+    """Deep-copy MobSF's raw JSON report with every string run through
+    `common.redact()` before it is written to a work artefact."""
+    if isinstance(value, str):
+        return C.redact(value)
+    if isinstance(value, list):
+        return [_redact_payload(v) for v in value]
+    if isinstance(value, dict):
+        # Keys are MobSF's rule/metadata names; only values can carry secrets.
+        return {k: _redact_payload(v) for k, v in value.items()}
+    return value
+
+
 def _evidence_locations_cap(cfg: C.Config | dict | None = None) -> int:
     try:
         val = int(C.as_config(cfg).get("report.evidence_locations", 15))
@@ -478,9 +491,15 @@ def run(apks: list[Path], cfg: C.Config | dict | None = None) -> int:
         base = C.workdir_for(apk, cfg=c)
         base.mkdir(parents=True, exist_ok=True)
         if rep:
-            C.write_json(base / "mobsf_raw.json", rep)
+            # The raw report is evidence, so it must sit inside the same
+            # redaction boundary as `mobsf.json` and every rendered report.
+            C.write_json(base / "mobsf_raw.json", _redact_payload(rep))
             findings = _normalise(rep, cfg=c)
+            # `mobsf.json` is a persisted work artefact (clean keeps it), so it
+            # must sit in the same redaction boundary as mobsf_raw.json - not
+            # only be redacted later at report-render time.
             C.write_json(base / "mobsf.json",
-                         {"hash": h, "findings": findings, "generated_at": C.now_iso()})
+                         {"hash": h, "findings": _redact_payload(findings),
+                          "generated_at": C.now_iso()})
             C.ok(f"{apk.name}: {len(findings)} MobSF finding(s)")
     return 0
