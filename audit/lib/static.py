@@ -26,9 +26,9 @@ def decode(apk: Path, outdir: Path) -> Path | None:
     java = C.java_bin()
     cmd = [java, "-jar", str(jar), "d", "-f", "-o", str(outdir), str(apk)]
     C.log(f"apktool decode -> {outdir}")
-    p = C.run(cmd, timeout=600, env=_java_env())
+    p = C.run(cmd, timeout=600, env=_java_env(), progress_label="apktool decode")
     if p.returncode != 0:
-        C.warn(f"apktool failed: {(p.stderr or p.stdout)[-400:]}")
+        C.warn(f"apktool failed: {(p.stderr or p.stdout or '')[-400:]}")
         return None
     return outdir
 
@@ -40,7 +40,7 @@ def decompile(apk: Path, outdir: Path) -> Path | None:
     cmd = [str(Path(jadx).resolve()), "--no-debug-info", "--deobf", "-q",
            "-d", str(outdir), str(apk)]
     C.log(f"jadx decompile -> {outdir}")
-    p = C.run(cmd, timeout=1200, env=_java_env())
+    p = C.run(cmd, timeout=1200, env=_java_env(), progress_label="jadx decompile")
     # jadx returns a non-zero status even on success (warnings, dex quirks),
     # so judge by the artefact, not the exit code.
     sources = [p for p in outdir.rglob("*.java") if not (p.name == "R.java" or p.name.startswith("R$") or p.name == "BuildConfig.java")]
