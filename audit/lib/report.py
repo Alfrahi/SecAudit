@@ -667,15 +667,22 @@ def _score(findings: list[dict], min_confidence: str = "potential",
               "acceptable" if score < 75 else "good")
 
     # Severity clamps: the numeric curve must never let a critical issue look
-    # acceptable (or two criticals look merely poor).
+    # acceptable (or two criticals look merely poor).  A score below 30 without
+    # a critical finding in the confident bucket is labelled "critical (score)"
+    # so the rating never asserts a critical defect that was not detected.  That
+    # label describes the score, not a finding, so --fail-on continues to gate
+    # on detected finding severity.
     critical = confident.get("critical", 0)
     high = confident.get("high", 0)
-    if critical >= 2 or score < 30:
+    if critical >= 2 or (critical == 1 and score < 30):
         score = min(score, 29)
         rating = "critical"
     elif critical == 1:
         score = min(score, 54)
         rating = "poor"
+    elif score < 30:
+        score = min(score, 29)
+        rating = "critical (score)"
     elif high >= 1:
         score = min(score, 74)
         rating = "acceptable" if score >= 55 else "poor"
