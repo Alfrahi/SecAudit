@@ -1144,6 +1144,38 @@ class TestReportScoringAndDeduplication(unittest.TestCase):
         self.assertIn(rating, ("poor", "critical"))
         self.assertLessEqual(score, 54)
 
+    def test_zero_critical_low_score_uses_score_qualified_rating(self):
+        # The high and medium caps (50 + 25) exhaust the penalty without any
+        # critical finding, leaving the weighted score below 30.
+        findings = (
+            [{"rule_id": f"HIGH-{i}", "severity": "high",
+              "confidence": "confirmed", "evidence": f"high {i}",
+              "location": f"High{i}.java"} for i in range(100)]
+            + [{"rule_id": f"MED-{i}", "severity": "medium",
+                "confidence": "confirmed", "evidence": f"medium {i}",
+                "location": f"Medium{i}.java"} for i in range(100)]
+        )
+        score, rating = R._score(findings)
+        self.assertLess(score, 30)
+        self.assertEqual(rating, "critical (score)")
+        self.assertFalse(any(f["severity"] == "critical" for f in findings))
+
+    def test_single_critical_low_score_keeps_plain_critical_rating(self):
+        findings = (
+            [{"rule_id": "CRIT-1", "severity": "critical",
+              "confidence": "confirmed", "evidence": "critical issue",
+              "location": "Critical.java"}]
+            + [{"rule_id": f"HIGH-{i}", "severity": "high",
+                "confidence": "confirmed", "evidence": f"high {i}",
+                "location": f"High{i}.java"} for i in range(100)]
+            + [{"rule_id": f"MED-{i}", "severity": "medium",
+                "confidence": "confirmed", "evidence": f"medium {i}",
+                "location": f"Medium{i}.java"} for i in range(100)]
+        )
+        score, rating = R._score(findings)
+        self.assertLess(score, 30)
+        self.assertEqual(rating, "critical")
+
     def test_static_and_dynamic_crypto_ecb_merge_into_one_finding(self):
         findings = [
             {"rule_id": "CRYPTO-ECB", "severity": "high",
@@ -10226,6 +10258,43 @@ class TestReportRenderers(unittest.TestCase):
         # Unknown format raises ValueError
         with self.assertRaises(ValueError):
             R.render(findings, fmt="unsupported_format")
+
+    def test_report_labels_low_score_without_critical_findings(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            work = p / "work"
+            reports = p / "reports"
+            work.mkdir()
+            reports.mkdir()
+            app_dir = work / "com.example.scored"
+            app_dir.mkdir()
+            apk = p / "scored.apk"
+            apk.write_bytes(b"PK")
+            (app_dir / "apk.path").write_text(str(apk))
+            C.write_json(app_dir / "inventory.json",
+                         {"package": "com.example.scored", "sha256": "abc"})
+            # The high and medium caps (50 + 25) drive the weighted score
+            # below 30 while the report contains no critical finding.
+            findings = (
+                [{"rule_id": f"HIGH-{i}", "title": f"High {i}",
+                  "severity": "high", "confidence": "confirmed",
+                  "evidence": f"high {i}", "location": f"H{i}.java"}
+                 for i in range(100)]
+                + [{"rule_id": f"MED-{i}", "title": f"Medium {i}",
+                    "severity": "medium", "confidence": "confirmed",
+                    "evidence": f"medium {i}", "location": f"M{i}.java"}
+                   for i in range(100)]
+            )
+            C.write_json(app_dir / "static.json",
+                         {"package": "com.example.scored", "findings": findings})
+            score, rating = R._score(findings)
+            self.assertLess(score, 30)
+            self.assertEqual(rating, "critical (score)")
+            cfg = C.Config({"paths": {"work": str(work), "reports": str(reports)}})
+            res = R.render_app(apk, cfg=cfg, fmt="markdown")
+            text = res.path.read_text(encoding="utf-8")
+            self.assertIn(f"**Risk score: {score}/100** — {rating}", text)
+            self.assertNotIn(f"**Risk score: {score}/100** — critical\n", text)
 
     def test_sarif_schema_validation(self):
         try:

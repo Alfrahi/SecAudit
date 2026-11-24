@@ -865,6 +865,10 @@ feeds scoring, the severity table or the MASVS coverage table.
   `high >= 1` → acceptable/poor ≤ 74) are evaluated against confirmed and likely
   findings only (`confident` bucket). A `potential` finding alone never triggers
   a severity clamp.
+* A weighted score below 30 carries the rating `critical (score)` when the
+  confident bucket contains no critical finding; plain `critical` is reserved
+  for reports with critical findings. The qualified label describes the score,
+  not a detected finding, so `--fail-on` continues to gate on finding severity.
 * Reports partition verified findings into Section 4 ("Findings") while heuristic
   `potential` leads are segregated into Appendix B ("Analyst triage (unverified leads)")
   with an explicit count and policy statement.
