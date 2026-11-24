@@ -33,7 +33,7 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 573 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 576 passed,
   5 skipped (~4s), touches no device, tool, or network. (The count is asserted
   against the real suite by the doc-count test, so update it whenever tests are
   added or removed.)
