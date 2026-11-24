@@ -10,6 +10,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -273,6 +274,14 @@ _redact_patterns = [
     (
         re.compile(
             r'(?i)\b(basic[ \t]+)(?=[A-Za-z0-9+/=]*[0-9+/=])[A-Za-z0-9+/=]{12,}'
+        ),
+        r'\1[REDACTED]',
+    ),
+    # Space- or '='-separated CLI credential flags (e.g. --nvdApiKey <key>)
+    (
+        re.compile(
+            r'(?i)((?:^|\s)--?[A-Za-z0-9_-]*(?:api[ _-]?key|apikey|token|secret|password|passwd|pwd)(?:=|\s+))'
+            r'(?:(["\'])(?:\\.|(?!\2)[^\\])+\2|(?!--)[^\s"\']+)'
         ),
         r'\1[REDACTED]',
     ),
@@ -1075,13 +1084,35 @@ def info(msg: str = "", *, module: str = "") -> None:
     _emit_log("i", msg, module=module)
 
 
-def run(cmd, cwd=None, timeout=None, check=False, env=None, capture=True) -> subprocess.CompletedProcess:
+def _coerce_output(val) -> str:
+    """Normalise CapturedProcess/TimeoutExpired stdout or stderr to text."""
+    if val is None:
+        return ""
+    if isinstance(val, bytes):
+        return val.decode("utf-8", errors="replace")
+    return str(val)
+
+
+def run(
+    cmd,
+    cwd=None,
+    timeout=None,
+    check=False,
+    env=None,
+    capture=True,
+    progress_interval: float | None = None,
+    progress_label: str | None = None,
+) -> subprocess.CompletedProcess:
     """Run a command. Returns CompletedProcess; raises on timeout when check=True.
 
     Only the argv-list form is accepted.  A command string would be handed to
     a shell, so any untrusted value that reaches it (APK names, package ids,
     hosts from the app under test) could be interpreted as shell syntax.  A
     shell is genuinely needed only rarely; pass ["sh", "-c", ...] explicitly.
+
+    When ``progress_interval`` is positive (or omitted on commands with
+    ``timeout >= 60`` where it defaults to 30s), emits periodic ``info()``
+    progress heartbeats while waiting.
     """
     if isinstance(cmd, str):
         raise TypeError("run() requires a list of argv entries, not a string; "
@@ -1090,6 +1121,30 @@ def run(cmd, cwd=None, timeout=None, check=False, env=None, capture=True) -> sub
     e = dict(os.environ)
     if env:
         e.update(env)
+
+    if progress_interval is None:
+        interval = 30.0 if (timeout is not None and timeout >= 60) else None
+    elif progress_interval > 0:
+        interval = float(progress_interval)
+    else:
+        interval = None
+
+    stop_event: threading.Event | None = None
+    hb_thread: threading.Thread | None = None
+    if interval is not None:
+        label = progress_label or (Path(str(cmd[0])).name if cmd else "command")
+        started = time.monotonic()
+        stop_event = threading.Event()
+
+        def _heartbeat() -> None:
+            while not stop_event.wait(interval):
+                elapsed = max(1, int(round(time.monotonic() - started)))
+                budget = f"/{int(timeout)}s" if timeout else ""
+                info(f"still running: {label} ({elapsed}s{budget} elapsed)")
+
+        hb_thread = threading.Thread(target=_heartbeat, daemon=True)
+        hb_thread.start()
+
     try:
         p = subprocess.run(
             cmd,
@@ -1105,10 +1160,23 @@ def run(cmd, cwd=None, timeout=None, check=False, env=None, capture=True) -> sub
     except subprocess.TimeoutExpired as exc:
         if check:
             raise
-        warn(f"timeout ({timeout}s): {shown}")
-        return subprocess.CompletedProcess(cmd, 124, "", f"timeout after {timeout}s")
+        warn(f"timeout ({timeout}s): {redact(shown)}")
+        raw_out = getattr(exc, "output", None)
+        if raw_out is None:
+            raw_out = getattr(exc, "stdout", None)
+        out_str = redact(_coerce_output(raw_out))
+        err_tail = redact(_coerce_output(getattr(exc, "stderr", None)).strip())
+        timeout_msg = f"timeout after {timeout}s"
+        err_str = f"{err_tail}\n{timeout_msg}" if err_tail else timeout_msg
+        return subprocess.CompletedProcess(cmd, 124, out_str, err_str)
+    finally:
+        if stop_event is not None:
+            stop_event.set()
+        if hb_thread is not None:
+            hb_thread.join(timeout=1.0)
+
     if check and p.returncode != 0:
-        die(f"command failed ({p.returncode}): {shown}\n{p.stderr[-2000:]}")
+        die(f"command failed ({p.returncode}): {redact(shown)}\n{redact((p.stderr or '')[-2000:])}")
     return p
 
 

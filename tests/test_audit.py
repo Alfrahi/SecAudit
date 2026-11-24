@@ -11649,5 +11649,165 @@ class TestTempDirCleanup(unittest.TestCase):
         self.assertEqual(len(registered), 1)
 
 
+class TestTimeoutProgressHandling(unittest.TestCase):
+    """Long-running subprocess calls report periodic progress and retain timeout output."""
+
+    def test_progress_heartbeats_emitted_during_slow_command(self):
+        import threading as real_threading
+
+        two_ticks = real_threading.Event()
+        msgs: list[str] = []
+
+        def fake_info(msg="", **kwargs):
+            msgs.append(msg)
+            if len(msgs) >= 2:
+                two_ticks.set()
+
+        def slow_run(cmd, **kwargs):
+            two_ticks.wait(timeout=2.0)
+            return CompletedProcess(cmd, 0, "ok", "")
+
+        with mock.patch("lib.common.subprocess.run", side_effect=slow_run), \
+             mock.patch.object(C, "info", side_effect=fake_info):
+            res = C.run(["jadx", "app.apk"], timeout=120, progress_interval=0.01, progress_label="jadx decompile")
+
+        self.assertEqual(res.returncode, 0)
+        self.assertGreaterEqual(len(msgs), 2)
+        self.assertTrue(all("still running: jadx decompile" in m and "/120s elapsed" in m for m in msgs))
+
+    def test_default_heartbeat_activated_for_long_timeout(self):
+        waits: list[float] = []
+
+        class FakeEvent:
+            def wait(self, interval):
+                waits.append(interval)
+                return True
+
+            def set(self):
+                pass
+
+        class FakeThread:
+            def __init__(self, target=None, daemon=False):
+                self._target = target
+
+            def start(self):
+                if self._target:
+                    self._target()
+
+            def join(self, timeout=None):
+                pass
+
+        fake_threading = type("FakeThreading", (), {"Event": FakeEvent, "Thread": FakeThread})()
+        with mock.patch("lib.common.subprocess.run", return_value=CompletedProcess(["jadx"], 0, "", "")), \
+             mock.patch.object(C, "threading", fake_threading):
+            C.run(["jadx", "app.apk"], timeout=600)
+
+        self.assertEqual(waits, [30.0])
+
+    def test_progress_disabled_when_interval_zero_or_short_timeout(self):
+        msgs: list[str] = []
+        created: list = []
+
+        class SpyThreading:
+            Event = staticmethod(lambda: None)
+
+            @staticmethod
+            def Thread(*args, **kwargs):
+                created.append((args, kwargs))
+                raise AssertionError("Thread should not be created")
+
+        with mock.patch("lib.common.subprocess.run", return_value=CompletedProcess(["echo"], 0, "", "")), \
+             mock.patch.object(C, "info", side_effect=msgs.append), \
+             mock.patch.object(C, "threading", SpyThreading()):
+            C.run(["echo", "a"], timeout=10)
+            C.run(["echo", "b"], timeout=120, progress_interval=0)
+        self.assertEqual(created, [])
+        self.assertEqual(msgs, [])
+
+    def test_timeout_preserves_partial_stdout_and_stderr(self):
+        exc = subprocess.TimeoutExpired(
+            ["apktool", "d"],
+            timeout=10,
+            output=b"decoded 12 classes\n",
+            stderr=b"WARN: slow smali\n",
+        )
+        warns: list[str] = []
+        with mock.patch("lib.common.subprocess.run", side_effect=exc), \
+             mock.patch.object(C, "warn", side_effect=warns.append):
+            res = C.run(["apktool", "d"], timeout=10, check=False)
+
+        self.assertEqual(res.returncode, 124)
+        self.assertEqual(res.stdout, "decoded 12 classes\n")
+        self.assertIn("WARN: slow smali", res.stderr)
+        self.assertIn("timeout after 10s", res.stderr)
+        self.assertEqual(len(warns), 1)
+        self.assertIn("timeout (10s)", warns[0])
+
+    def test_timeout_with_check_true_reraises_and_stops_heartbeat(self):
+        exc = subprocess.TimeoutExpired(["jadx"], timeout=120)
+        with mock.patch("lib.common.subprocess.run", side_effect=exc):
+            with self.assertRaises(subprocess.TimeoutExpired):
+                C.run(["jadx"], timeout=120, check=True, progress_interval=0.05)
+
+    def test_capture_false_nonzero_and_heartbeat_do_not_crash(self):
+        with mock.patch("lib.common.subprocess.run", return_value=CompletedProcess(["tool"], 1, None, None)), \
+             mock.patch.object(C, "err") as m_err:
+            with self.assertRaises(SystemExit) as cm:
+                C.run(["tool", "--nvdApiKey", "super-secret-nvd-key"], capture=False, check=True, progress_interval=0.05)
+        self.assertEqual(cm.exception.code, 2)
+        err_msg = m_err.call_args[0][0]
+        self.assertNotIn("super-secret-nvd-key", err_msg)
+        self.assertIn("--nvdApiKey [REDACTED]", err_msg)
+
+    def test_cli_flag_and_stderr_secrets_redacted_on_failure_and_timeout(self):
+        exc = subprocess.TimeoutExpired(
+            ["dc", "--nvdApiKey", "nvd-secret-1234"],
+            timeout=5,
+            output=b"api_key=leaky_stdout_secret",
+            stderr=b"token=leaky_stderr_secret",
+        )
+        warns: list[str] = []
+        with mock.patch("lib.common.subprocess.run", side_effect=exc), \
+             mock.patch.object(C, "warn", side_effect=warns.append):
+            res = C.run(["dc", "--nvdApiKey", "nvd-secret-1234"], timeout=5, check=False)
+        self.assertNotIn("nvd-secret-1234", warns[0])
+        self.assertIn("--nvdApiKey [REDACTED]", warns[0])
+        self.assertNotIn("leaky_stdout_secret", res.stdout)
+        self.assertNotIn("leaky_stderr_secret", res.stderr)
+
+        with mock.patch("lib.common.subprocess.run", return_value=CompletedProcess(["dc"], 1, "", "password=stderr_pw")), \
+             mock.patch.object(C, "err") as m_err:
+            with self.assertRaises(SystemExit):
+                C.run(["dc", "--nvdApiKey=inline-secret"], check=True)
+        err_msg = m_err.call_args[0][0]
+        self.assertNotIn("inline-secret", err_msg)
+        self.assertNotIn("stderr_pw", err_msg)
+
+    def test_static_and_sca_pass_progress_labels(self):
+        from lib import sca as SCA
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            apk = root / "app.apk"
+            apk.write_bytes(b"PK")
+            tool_bin = root / "tool"
+            tool_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+
+            seen_labels: list[str | None] = []
+
+            def fake_run(cmd, **kwargs):
+                seen_labels.append(kwargs.get("progress_label"))
+                return CompletedProcess(cmd, 0, "", "")
+
+            with mock.patch.object(C, "tool", return_value=str(tool_bin)), \
+                 mock.patch.object(C, "java_bin", return_value="java"), \
+                 mock.patch.object(C, "run", side_effect=fake_run):
+                S.decode(apk, root / "ap")
+                S.decompile(apk, root / "jd")
+                SCA._run_dc([apk], root / "dc", "proj")
+
+        self.assertEqual(seen_labels, ["apktool decode", "jadx decompile", "dependency-check"])
+
+
 if __name__ == "__main__":
     unittest.main()

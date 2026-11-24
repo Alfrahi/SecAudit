@@ -169,7 +169,7 @@ def _run_dc(targets: list[Path], outdir: Path, project: str) -> Path | None:
     else:
         C.warn("no NVD_API_KEY set: scans use the local CVE database only")
     C.log(f"dependency-check -> {outdir}")
-    p = C.run(cmd, timeout=3600, env=C.java_env())
+    p = C.run(cmd, timeout=3600, env=C.java_env(), progress_label="dependency-check")
     if p.returncode != 0:
         C.warn(f"dependency-check failed: {(p.stderr or p.stdout)[-500:]}")
         return None
