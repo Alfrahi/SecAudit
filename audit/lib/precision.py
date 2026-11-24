@@ -254,12 +254,12 @@ def main(argv: list[str] | None = None) -> int:
         paths = sorted(apks_dir.glob("*.apk"))
 
     if not paths:
-        print("No target APKs or work directories found.", file=sys.stderr)
+        C.err("no target APKs or work directories found", module="precision")
         return 1
 
     summary = run_precision_analysis(paths, skip_decompile=not args.full_decompile)
     if summary.get("total_apps", 0) == 0 and args.targets:
-        print("None of the specified target paths could be analyzed.", file=sys.stderr)
+        C.err("none of the specified target paths could be analyzed", module="precision")
         return 1
 
     table = format_precision_table(summary)

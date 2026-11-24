@@ -11397,5 +11397,70 @@ class TestCliInputValidation(unittest.TestCase):
         A._validate_cli_args(argparse.Namespace(apk=None, duration=None, jobs=None, config=None))
 
 
+class TestConsistentLogging(unittest.TestCase):
+    """Consistent structured logging format across levels and modules."""
+
+    def test_all_levels_emit_expected_tags_and_streams(self):
+        out = io.StringIO()
+        err = io.StringIO()
+        with mock.patch.dict(os.environ, {"SECAUDIT_LOG_TS": ""}), \
+             mock.patch("sys.stdout", out), \
+             mock.patch("sys.stderr", err):
+            C.log("starting")
+            C.ok("done")
+            C.warn("careful")
+            C.info("note")
+            C.err("boom")
+        self.assertEqual(
+            out.getvalue().splitlines(),
+            ["[+] starting", "[ok] done", "[!] careful", "[i] note"],
+        )
+        self.assertEqual(err.getvalue().splitlines(), ["[x] boom"])
+
+    def test_module_prefix_formatting(self):
+        out = io.StringIO()
+        err = io.StringIO()
+        with mock.patch.dict(os.environ, {"SECAUDIT_LOG_TS": ""}), \
+             mock.patch("sys.stdout", out), \
+             mock.patch("sys.stderr", err):
+            C.log("running", module="static")
+            C.err("failed", module="mobsf")
+        self.assertEqual(out.getvalue().strip(), "[+] static: running")
+        self.assertEqual(err.getvalue().strip(), "[x] mobsf: failed")
+
+    def test_optional_timestamp_prefix(self):
+        for truthy in ("1", "true", "yes", "on", "TRUE", "Yes"):
+            out = io.StringIO()
+            with mock.patch.dict(os.environ, {"SECAUDIT_LOG_TS": truthy}), \
+                 mock.patch("sys.stdout", out):
+                C.info("timed", module="static")
+            self.assertRegex(out.getvalue().strip(), r"^\d{2}:\d{2}:\d{2} \[i\] static: timed$")
+
+        for falsy in ("", "0", "false", "no", "off"):
+            out_off = io.StringIO()
+            with mock.patch.dict(os.environ, {"SECAUDIT_LOG_TS": falsy}), \
+                 mock.patch("sys.stdout", out_off):
+                C.info("untimed")
+            self.assertEqual(out_off.getvalue().strip(), "[i] untimed")
+
+    def test_empty_message_and_module_sanitization(self):
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, {"SECAUDIT_LOG_TS": ""}), \
+             mock.patch("sys.stdout", out):
+            C.log("")
+            C.warn("ok", module="stat\r\nic\n")
+        lines = out.getvalue().splitlines()
+        self.assertEqual(lines, ["[+] ", "[!] static: ok"])
+
+    def test_die_routes_through_err_format(self):
+        err = io.StringIO()
+        with mock.patch.dict(os.environ, {"SECAUDIT_LOG_TS": ""}), \
+             mock.patch("sys.stderr", err):
+            with self.assertRaises(SystemExit) as cm:
+                C.die("bad input", code=3)
+        self.assertEqual(cm.exception.code, 3)
+        self.assertEqual(err.getvalue().strip(), "[x] FATAL: bad input")
+
+
 if __name__ == "__main__":
     unittest.main()
