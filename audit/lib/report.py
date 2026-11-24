@@ -462,7 +462,11 @@ def _cve_aliases(f: dict) -> set[str]:
     return aliases
 
 
-def _merge_duplicates(findings: list[dict], cfg: C.Config | dict | None = None) -> list[dict]:
+def _merge_duplicates(
+    findings: list[dict],
+    cfg: C.Config | dict | None = None,
+    log_summary: bool = True,
+) -> list[dict]:
     """Canonicalise rule IDs and merge cross-engine duplicates.
 
     Findings from the same engine with different evidence are preserved (for
@@ -473,6 +477,14 @@ def _merge_duplicates(findings: list[dict], cfg: C.Config | dict | None = None) 
     merged: list[dict] = []
     exact: dict[tuple, dict] = {}
     by_rule: dict[str, list[dict]] = {}
+    merge_stats: dict[str, dict] = {}
+
+    def _fold(dst: dict, src: dict, reason: str, canon_rule: str) -> None:
+        _merge_into(dst, src, cfg=cfg)
+        entry = merge_stats.setdefault(canon_rule or "UNKNOWN", {"count": 0, "reasons": set()})
+        entry["count"] += 1
+        entry["reasons"].add(reason)
+
     for original in findings:
         f = dict(original)
         raw_id = str(f.get("rule_id") or "")
@@ -485,7 +497,7 @@ def _merge_duplicates(findings: list[dict], cfg: C.Config | dict | None = None) 
             f["source"] = next(iter(_engine_sources(original)))
         key = (canonical, _norm(f.get("evidence", ""))[:120], _norm(f.get("location", "")))
         if key in exact:
-            _merge_into(exact[key], f, cfg=cfg)
+            _fold(exact[key], f, "exact", canonical)
             continue
         rule_hits = by_rule.setdefault(canonical, [])
         if canonical == "SCA-CVE":
@@ -507,7 +519,7 @@ def _merge_duplicates(findings: list[dict], cfg: C.Config | dict | None = None) 
                             match = candidate
                             break
             if match is not None:
-                _merge_into(match, f, cfg=cfg)
+                _fold(match, f, "cve", canonical)
                 exact[key] = match
                 continue
         elif "mobsf" in _sources(f):
@@ -515,7 +527,7 @@ def _merge_duplicates(findings: list[dict], cfg: C.Config | dict | None = None) 
             # finding rather than creating a second entry.
             match = next((m for m in rule_hits if "mobsf" not in _sources(m)), None)
             if match is not None:
-                _merge_into(match, f, cfg=cfg)
+                _fold(match, f, "mobsf", canonical)
                 exact[key] = match
                 continue
         else:
@@ -532,12 +544,26 @@ def _merge_duplicates(findings: list[dict], cfg: C.Config | dict | None = None) 
                         match = candidate
                         break
             if match is not None:
-                _merge_into(match, f, cfg=cfg)
+                _fold(match, f, "cross-engine", canonical)
                 exact[key] = match
                 continue
         merged.append(f)
         exact[key] = f
         rule_hits.append(f)
+
+    if log_summary and merge_stats:
+        total_folded = sum(v["count"] for v in merge_stats.values())
+        ordered = sorted(merge_stats.items(), key=lambda kv: (-kv[1]["count"], kv[0]))
+        parts = [
+            f"{C.redact(rule_id)} x{info['count']} ({'+'.join(sorted(info['reasons']))})"
+            for rule_id, info in ordered[:8]
+        ]
+        if len(ordered) > 8:
+            parts.append(f"+{len(ordered) - 8} more rule(s)")
+        C.info(
+            f"deduplicated {total_folded} finding(s) ({len(findings)} -> {len(merged)}): {', '.join(parts)}",
+            module="report",
+        )
     return merged
 
 
@@ -640,7 +666,7 @@ def _score(findings: list[dict], min_confidence: str = "potential",
     min_rank = CONF_RANK.get(str(min_confidence).lower(), 1)
     tp_weight = _thirdparty_weight(cfg=cfg)
 
-    for f in _merge_duplicates(findings, cfg=cfg):
+    for f in _merge_duplicates(findings, cfg=cfg, log_summary=False):
         if f.get("positive") or f.get("suppressed"):
             # Suppressed findings are accepted risks recorded in
             # audit/baseline.json; they must not move the risk score.
