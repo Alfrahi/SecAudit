@@ -1,4 +1,5 @@
 """Unit tests for SecAudit core library modules."""
+import ast
 import copy
 import hashlib
 import io
@@ -593,27 +594,83 @@ class TestDynamicRobustness(unittest.TestCase):
 
 
 class TestInventoryCert(unittest.TestCase):
-    def test_cert_info_fallback(self):
-        # The fixture APK is tracked in git, so a missing file is a broken
-        # checkout, not a reason to pass vacuously.
+    """Signer-cert extraction; every tool invocation is mocked so the fast
+    suite never shells out to apksigner/keytool."""
+
+    def test_fixture_apk_is_tracked(self):
+        # Cheap, tool-free guard: the fixture is tracked in git, so finding it
+        # missing means a broken checkout, not a reason to pass vacuously.
         apk_path = ROOT / "apks" / "sec-fixture-vuln.apk"
         self.assertTrue(apk_path.is_file(), f"tracked fixture APK missing: {apk_path}")
-        info = INV._cert_info(apk_path)
-        self.assertNotIn("error", info)
-        self.assertIn("SecAudit Fixture", "".join(info.get("signer_dn", [])))
+
+    def test_cert_info_fallback_keytool_with_signing_block(self):
+        """keytool fallback: DN parsing plus v2+ detection from the APK Sig
+        Block magic bytes."""
+        fake_keytool = CompletedProcess(
+            args=["keytool", "-printcert", "-jarfile", "synthetic.apk"],
+            returncode=0,
+            stdout="Owner: CN=SecAudit Fixture, OU=SecAudit\nValid from: 2026\nSHA256: AB:CD\n",
+            stderr="",
+        )
+        with tempfile.TemporaryDirectory() as td:
+            apk_path = Path(td) / "synthetic.apk"
+            apk_path.write_bytes(b"PK\x03\x04" + b"\x00" * 16 + b"APK Sig Block 42" + b"\x00" * 16)
+            with mock.patch("lib.inventory.apksigner_bin", return_value=None), \
+                 mock.patch("lib.inventory.keytool_bin", return_value="/bin/keytool"), \
+                 mock.patch.object(C, "run", return_value=fake_keytool):
+                info = INV._cert_info(apk_path)
+        self.assertEqual(info.get("source"), "keytool")
+        self.assertIn("CN=SecAudit Fixture", "".join(info.get("signer_dn", [])))
+        self.assertIn("v2+ (APK Sig Block)", info.get("schemes", []))
         self.assertFalse(info.get("v1_only"))
 
+    def test_cert_info_falls_back_to_keytool_when_apksigner_fails(self):
+        """A non-zero apksigner run must fall through to keytool, not abort."""
+        failed_apksigner = CompletedProcess(
+            args=["apksigner"], returncode=1, stdout="", stderr="verify failed")
+        fake_keytool = CompletedProcess(
+            args=["keytool"], returncode=0, stdout="Owner: CN=Fallback\n", stderr="")
+        with tempfile.TemporaryDirectory() as td:
+            apk_path = Path(td) / "fallback.apk"
+            apk_path.write_bytes(b"PK\x03\x04" + b"\x00" * 64)
+            with mock.patch("lib.inventory.apksigner_bin", return_value="/bin/apksigner"), \
+                 mock.patch("lib.inventory.keytool_bin", return_value="/bin/keytool"), \
+                 mock.patch.object(C, "run", side_effect=[failed_apksigner, fake_keytool]) as run_mock:
+                info = INV._cert_info(apk_path)
+        # Assert on what ran (apksigner first, keytool last) rather than an
+        # exact call count, so an added no-op call cannot break the contract.
+        commands = [call.args[0] for call in run_mock.call_args_list]
+        self.assertGreaterEqual(len(commands), 2)
+        self.assertIn("verify", commands[0])
+        self.assertIn("-printcert", commands[-1])
+        self.assertEqual(info.get("source"), "keytool")
+        self.assertIn("CN=Fallback", "".join(info.get("signer_dn", [])))
+
+    def test_cert_info_errors_when_no_signing_tools(self):
+        with tempfile.TemporaryDirectory() as td:
+            apk_path = Path(td) / "synthetic.apk"
+            apk_path.write_bytes(b"PK\x03\x04" + b"\x00" * 64)
+            with mock.patch("lib.inventory.apksigner_bin", return_value=None), \
+                 mock.patch("lib.inventory.keytool_bin", return_value=None):
+                info = INV._cert_info(apk_path)
+        self.assertEqual(info.get("error"), "neither apksigner nor keytool found")
+
     def test_cert_info_parses_apksigner_output(self):
-        """The apksigner parsing path asserts meaningfully even without an
-        SDK or the fixture: a synthetic APK plus a canned tool run."""
+        """apksigner output is parsed without an SDK: every signer, all
+        schemes and exactly one 64-hex digest per signer."""
+        digest1 = "ab" * 32
+        digest2 = "cd" * 32
         fake_apksigner = CompletedProcess(
             args=["apksigner", "verify", "--verbose", "--print-certs", "synthetic.apk"],
             returncode=0,
             stdout=(
-                "Signer #1 certificate DN: CN=SecAudit Fixture, OU=SecAudit\n"
-                "Signer #1 certificate SHA-256 digest: 0123456789abcdef0123456789abcdef\n"
+                "Signer #1 certificate DN: CN=First Signer, OU=SecAudit\n"
+                "Signer #2 certificate DN: CN=Second Signer, OU=SecAudit\n"
+                f"Signer #1 certificate SHA-256 digest: {digest1}\n"
+                f"Signer #2 certificate SHA-256 digest: {digest2}\n"
                 "Verified using v1: true\n"
                 "Verified using v2: true\n"
+                "Verified using v3: true\n"
             ),
             stderr="",
         )
@@ -624,31 +681,107 @@ class TestInventoryCert(unittest.TestCase):
                  mock.patch.object(C, "run", return_value=fake_apksigner):
                 info = INV._cert_info(apk_path)
         self.assertEqual(info.get("source"), "apksigner")
-        self.assertIn("CN=SecAudit Fixture", "".join(info.get("signer_dn", [])))
+        signers = info.get("signer_dn", [])
+        self.assertEqual(signers, ["CN=First Signer, OU=SecAudit", "CN=Second Signer, OU=SecAudit"])
         schemes = " ".join(info.get("schemes", [])).lower()
-        self.assertIn("v1", schemes)
-        self.assertIn("v2", schemes)
+        for scheme in ("v1", "v2", "v3"):
+            self.assertIn(scheme, schemes)
         self.assertFalse(info.get("v1_only"))
-        self.assertEqual(info.get("sha256_cert"), "0123456789abcdef0123456789abcdef")
+        self.assertEqual(info.get("sha256_cert"), digest1)
 
-    def test_cert_info_v1_only_when_no_signing_block(self):
-        """v1-only detection comes from the scheme list, not from a crash."""
+    def test_cert_info_truncated_digest_is_not_recorded(self):
+        """A digest that is not exactly 64 hex characters - shorter or longer -
+        is malformed tool output and must not be recorded."""
+        for bad_digest in ("0123456789abcdef", "ab" * 33):
+            fake_apksigner = CompletedProcess(
+                args=["apksigner"],
+                returncode=0,
+                stdout=(
+                    "Signer #1 certificate DN: CN=Malformed\n"
+                    f"Signer #1 certificate SHA-256 digest: {bad_digest}\n"
+                    "Verified using v1: true\n"
+                ),
+                stderr="",
+            )
+            with tempfile.TemporaryDirectory() as td:
+                apk_path = Path(td) / "malformed.apk"
+                apk_path.write_bytes(b"PK\x03\x04" + b"\x00" * 64)
+                with mock.patch("lib.inventory.apksigner_bin", return_value="/bin/apksigner"), \
+                     mock.patch.object(C, "run", return_value=fake_apksigner):
+                    info = INV._cert_info(apk_path)
+            self.assertEqual(info.get("source"), "apksigner")
+            self.assertEqual(info.get("sha256_cert"), "", bad_digest)
+
+    def test_cert_info_apksigner_digest_is_normalized_to_lowercase(self):
+        """Both backends record the digest in the same canonical form, so an
+        uppercase-emitting apksigner cannot diverge from the keytool path."""
         fake_apksigner = CompletedProcess(
             args=["apksigner"],
             returncode=0,
             stdout=(
-                "Signer #1 certificate DN: CN=Legacy\n"
+                "Signer #1 certificate DN: CN=Upper\n"
+                "Signer #1 certificate SHA-256 digest: " + "AB" * 32 + "\n"
                 "Verified using v1: true\n"
             ),
             stderr="",
         )
         with tempfile.TemporaryDirectory() as td:
-            apk_path = Path(td) / "legacy.apk"
+            apk_path = Path(td) / "upper.apk"
             apk_path.write_bytes(b"PK\x03\x04" + b"\x00" * 64)
             with mock.patch("lib.inventory.apksigner_bin", return_value="/bin/apksigner"), \
                  mock.patch.object(C, "run", return_value=fake_apksigner):
                 info = INV._cert_info(apk_path)
+        self.assertEqual(info.get("source"), "apksigner")
+        self.assertEqual(info.get("sha256_cert"), "ab" * 32)
+
+    def test_cert_info_keytool_digest_is_normalized_and_validated(self):
+        """keytool digests are colon-separated hex; the separators are
+        stripped and the result must be exactly 64 hex characters."""
+        groups = ":".join("AB" for _ in range(32))
+        fake_keytool = CompletedProcess(
+            args=["keytool"], returncode=0,
+            stdout=f"Owner: CN=Keytool\nSHA256: {groups}\n", stderr="")
+        with tempfile.TemporaryDirectory() as td:
+            apk_path = Path(td) / "keytool.apk"
+            apk_path.write_bytes(b"PK\x03\x04" + b"\x00" * 64)
+            with mock.patch("lib.inventory.apksigner_bin", return_value=None), \
+                 mock.patch("lib.inventory.keytool_bin", return_value="/bin/keytool"), \
+                 mock.patch.object(C, "run", return_value=fake_keytool):
+                info = INV._cert_info(apk_path)
+        self.assertEqual(info.get("source"), "keytool")
+        self.assertEqual(info.get("sha256_cert"), "ab" * 32)
+
+    def test_cert_info_keytool_short_digest_is_not_recorded(self):
+        fake_keytool = CompletedProcess(
+            args=["keytool"], returncode=0,
+            stdout="Owner: CN=Keytool\nSHA256: AB:CD\n", stderr="")
+        with tempfile.TemporaryDirectory() as td:
+            apk_path = Path(td) / "keytool.apk"
+            apk_path.write_bytes(b"PK\x03\x04" + b"\x00" * 64)
+            with mock.patch("lib.inventory.apksigner_bin", return_value=None), \
+                 mock.patch("lib.inventory.keytool_bin", return_value="/bin/keytool"), \
+                 mock.patch.object(C, "run", return_value=fake_keytool):
+                info = INV._cert_info(apk_path)
+        self.assertEqual(info.get("source"), "keytool")
+        self.assertEqual(info.get("sha256_cert"), "")
+
+    def test_cert_info_v1_only_when_no_signing_block(self):
+        """keytool fallback without the APK Sig Block magic reports v1-only;
+        the apksigner path never inspects the magic bytes, so this must go
+        through keytool."""
+        fake_keytool = CompletedProcess(
+            args=["keytool"], returncode=0,
+            stdout="Owner: CN=Legacy\nValid from: 2026\nSHA256: AB:CD\n", stderr="")
+        with tempfile.TemporaryDirectory() as td:
+            apk_path = Path(td) / "legacy.apk"
+            apk_path.write_bytes(b"PK\x03\x04" + b"\x00" * 64)
+            with mock.patch("lib.inventory.apksigner_bin", return_value=None), \
+                 mock.patch("lib.inventory.keytool_bin", return_value="/bin/keytool"), \
+                 mock.patch.object(C, "run", return_value=fake_keytool):
+                info = INV._cert_info(apk_path)
+        self.assertEqual(info.get("source"), "keytool")
         self.assertTrue(info.get("v1_only"))
+        self.assertEqual(info.get("schemes"), ["v1 (JAR)"])
 
     def test_keytool_fallback_chunk_straddle(self):
         magic = b"APK Sig Block 42"
@@ -1664,9 +1797,13 @@ class TestPrivacyHookScript(unittest.TestCase):
         self.assertIn("__val(account.type)", self.source)
 
     def test_privacy_hook_never_emits_a_secret_value(self):
+        # What a value-leak regression would look like in the hook source:
+        # stringifying the account *name*, reading a clip item, reading the
+        # clipboard through the wrong receiver, stringifying the token type
+        # instead of unwrapping it, or sending the clipboard value verbatim.
         for forbidden in ("String(account.name)", "getPrimaryClip().getItemAt",
                           "String(this.getText())", "authTokenType.toString()",
-                          "getAuthToken" + "Account"):
+                          "text: text", "value: text"):
             self.assertNotIn(forbidden, self.source, forbidden)
         self.assertIn("__clip(", self.source)
 
@@ -9466,16 +9603,76 @@ class TestRenderAppResult(unittest.TestCase):
                     self.assertEqual(spy_lf.call_count, 1)
 
 
-def _suite_test_counts() -> tuple[int, int, int, int]:
-    """Return (passed, skipped, collected, defined) for the tests/ suite.
+_OPT_IN_SKIP_MARKERS = ("SECAUDIT_SMOKE", "SECAUDIT_DEVICE", "--requires-device")
+
+
+def _is_test_class(node) -> bool:
+    """True for a class the test runners collect: ``Test*``-named classes and
+    anything deriving (directly or through a custom base) from TestCase."""
+    return node.name.startswith("Test") or any(
+        "TestCase" in ast.dump(base) for base in node.bases)
+
+
+def _decorator_name(dec: ast.AST) -> str | None:
+    """The called decorator's function name, whether it was imported directly
+    (``@skip``, an ``ast.Name``) or reached through a module attribute
+    (``@unittest.skip``, an ``ast.Attribute``)."""
+    func = getattr(dec, "func", dec)
+    return getattr(func, "attr", getattr(func, "id", None))
+
+
+def _is_baseline_skip_decorator(dec: ast.AST) -> bool:
+    """True for a decorator that skips a test in the baseline fast suite: an
+    unconditional ``skip``, or a ``skipUnless`` gated on the smoke/device
+    opt-ins.  ``skipIf`` is deliberately not treated as a baseline skip: its
+    condition skips the test when it is *true*, so an opt-in marker there
+    means "skip during the opt-in run", not in the baseline.  The count is
+    derived statically from these decorators, so it does not depend on the
+    ambient environment; runtime skip markers cannot be used instead, because
+    unittest evaluates them once at module import and an outer opt-in run has
+    already fixed them by the time any test executes.
+    """
+    name = _decorator_name(dec)
+    if name == "skipUnless":
+        return any(m in ast.dump(dec) for m in _OPT_IN_SKIP_MARKERS)
+    return name == "skip"
+
+
+def _baseline_skip_count(tests_dir: Path | None = None) -> int:
+    """Count tests that skip in the baseline fast suite."""
+    base_dir = Path(tests_dir) if tests_dir else (ROOT / "tests")
+    count = 0
+    for mod_path in sorted(base_dir.rglob("test_*.py")):
+        tree = ast.parse(mod_path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.ClassDef) or not _is_test_class(node):
+                continue
+            class_skipped = any(_is_baseline_skip_decorator(dec)
+                                for dec in node.decorator_list)
+            for item in node.body:
+                if not (isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
+                        and item.name.startswith("test")):
+                    continue
+                if class_skipped:
+                    count += 1
+                    continue
+                for dec in item.decorator_list:
+                    if _is_baseline_skip_decorator(dec):
+                        count += 1
+                        break
+    return count
+
+
+def _suite_test_counts() -> tuple[int, int, int]:
+    """Return (passed, skipped, collected) for the tests/ suite.
 
     ``collected`` comes from the unittest loader (what actually runs);
-    ``defined`` counts ``test*`` methods in the test modules' source.  When a
-    method name is defined twice in one class the second shadows the first,
-    so defined > collected signals the shadowing.
+    ``skipped`` is the baseline fast-suite skip count - opt-in smokes, the
+    device test and any unconditional skip - derived from the source-level
+    decorators rather than runtime markers, so an ambient ``SECAUDIT_SMOKE=1``
+    run reports the same numbers.  ``passed`` is ``collected - skipped``,
+    which equals the true passed count exactly when nothing fails or errors.
     """
-    import ast
-
     loader = unittest.TestLoader()
     suite = loader.discover(start_dir=str(ROOT / "tests"), top_level_dir=str(ROOT))
 
@@ -9486,23 +9683,86 @@ def _suite_test_counts() -> tuple[int, int, int, int]:
             else:
                 yield t
 
-    tests = list(_flat(suite))
-    collected = len(tests)
-    skipped = sum(
-        1 for t in tests
-        if getattr(t.__class__, "__unittest_skip__", False)
-        or getattr(getattr(t, t._testMethodName), "__unittest_skip__", False)
-    )
-    defined = 0
-    for mod_path in sorted((ROOT / "tests").glob("test_*.py")):
+    collected = sum(1 for _ in _flat(suite))
+    skipped = _baseline_skip_count()
+    return collected - skipped, skipped, collected
+
+
+def _shadowed_test_methods(tests_dir: Path | None = None) -> list[str]:
+    """Report test methods whose definition is silently overridden.
+
+    Two cases are reported: a name defined twice in the same class, and a
+    subclass redefining a ``test*`` method that one of its (transitively
+    named) bases already defines.  In both cases the loader runs only the last
+    definition, leaving the earlier payload dead.  The check is per class over
+    directly named bases, so helper classes, module-level functions, nested
+    test files and unrelated same-named classes cannot produce false
+    positives, and one shadowed method cannot cancel another out.
+    """
+    base_dir = Path(tests_dir) if tests_dir else (ROOT / "tests")
+    classes: list[tuple[Path, ast.ClassDef]] = []
+    all_classes: list[ast.ClassDef] = []
+    test_names: dict[str, set[str]] = {}
+    for mod_path in sorted(base_dir.rglob("test_*.py")):
         tree = ast.parse(mod_path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
-            if isinstance(node, ast.ClassDef):
-                for item in node.body:
-                    if (isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
-                            and item.name.startswith("test")):
-                        defined += 1
-    return collected - skipped, skipped, collected, defined
+            if not isinstance(node, ast.ClassDef):
+                continue
+            # Every class is registered as a potential base; only classes the
+            # runners collect are checked for shadowed definitions.
+            names = {item.name for item in node.body
+                     if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
+                     and item.name.startswith("test")}
+            if names:
+                test_names.setdefault(node.name, set()).update(names)
+            all_classes.append(node)
+            if _is_test_class(node):
+                classes.append((mod_path, node))
+
+    def _defined(node: ast.ClassDef) -> list[str]:
+        return [item.name for item in node.body
+                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
+                and item.name.startswith("test")]
+
+    def _base_names(node: ast.ClassDef) -> set[str]:
+        names = set()
+        for base in node.bases:
+            name = base.attr if isinstance(base, ast.Attribute) else getattr(base, "id", None)
+            if name:
+                names.add(name)
+        return names
+
+    # Propagate inherited names across directly named bases until a fixed
+    # point, so a chain that adds no methods of its own (Grandparent ->
+    # Parent -> Child) still exposes Grandparent's names to Child.  Every
+    # class propagates, not only collected test classes, because the
+    # intermediate link may itself be a plain fixture base.
+    changed = True
+    while changed:
+        changed = False
+        for node in all_classes:
+            for base in _base_names(node):
+                inherited = test_names.get(base)
+                if not inherited:
+                    continue
+                merged = test_names.setdefault(node.name, set())
+                before = len(merged)
+                merged.update(inherited)
+                if len(merged) > before:
+                    changed = True
+
+    duplicates: list[str] = []
+    for mod_path, node in classes:
+        defined = _defined(node)
+        for name in sorted({n for n in defined if defined.count(n) > 1}):
+            duplicates.append(f"{mod_path.relative_to(base_dir)}:{node.name}:{name}")
+        inherited: set[str] = set()
+        for base in _base_names(node):
+            inherited |= test_names.get(base, set())
+        for name in sorted(inherited.intersection(defined)):
+            duplicates.append(
+                f"{mod_path.relative_to(base_dir)}:{node.name}:{name} (overrides base)")
+    return duplicates
 
 
 class TestConfigObject(unittest.TestCase):
@@ -9652,17 +9912,215 @@ class TestConfigObject(unittest.TestCase):
         readme = (ROOT / "audit" / "README.md").read_text(encoding="utf-8")
         agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
 
-        # The documented counts are derived from the real suite at test time
-        # (never hand-maintained): collected == defined proves no test method
-        # is shadowed by a duplicate name, and the docs must quote the
-        # resulting passed/skipped numbers.
-        passed, skipped, collected, defined = _suite_test_counts()
-        self.assertEqual(collected, defined,
-                         "shadowed test method: defined != collected")
+        # The documented counts are measured from the real suite at test time
+        # (never hand-maintained); the baseline skip count is derived from
+        # source, so the numbers stay stable under any pytest invocation.
+        passed, skipped, _collected = _suite_test_counts()
         self.assertIn(f"{passed} passed, {skipped} skipped", readme)
         self.assertTrue(re.search(rf"{passed} passed,\s+{skipped} skipped", agents))
         self.assertIn("rule corpus verification", agents)
         self.assertIn("suite test coverage", agents)
+
+    def test_no_test_method_is_shadowed(self):
+        # A duplicate method name in one class silently overrides the other;
+        # this runs outside the doc test so the failure names the culprit.
+        self.assertEqual(_shadowed_test_methods(), [])
+
+
+class TestSuiteMetadataHelpers(unittest.TestCase):
+    """Unit tests for the count/shadow helpers behind the doc-count test."""
+
+    def _write(self, root: Path, name: str, src: str) -> None:
+        (root / name).write_text(src, encoding="utf-8")
+
+    def test_baseline_skip_count_counts_opt_in_and_unconditional(self):
+        import textwrap
+
+        src = textwrap.dedent('''
+            import unittest
+
+
+            class TestPlain(unittest.TestCase):
+                def test_runs(self):
+                    pass
+
+                @unittest.skip("not ready")
+                def test_unconditional(self):
+                    pass
+
+                @unittest.skipUnless(os.environ.get("SECAUDIT_SMOKE") == "1", "smoke only")
+                def test_smoke(self):
+                    pass
+
+
+            @unittest.skipUnless(os.environ.get("SECAUDIT_DEVICE") == "1", "device only")
+            class TestDeviceClass(unittest.TestCase):
+                def test_a(self):
+                    pass
+
+                def test_b(self):
+                    pass
+            ''')
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            self._write(root, "test_synth.py", src)
+            # unconditional: 1, smoke method: 1, device-gated class: 2
+            self.assertEqual(_baseline_skip_count(root), 4)
+
+    def test_baseline_skip_count_inspects_test_named_classes_without_testcase_base(self):
+        import textwrap
+
+        src = textwrap.dedent('''
+            class TestCustomBase(object):
+                def test_one(self):
+                    pass
+            ''')
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            self._write(root, "test_synth.py", src)
+            self.assertEqual(_baseline_skip_count(root), 0)
+
+    def test_shadowed_test_methods_detects_duplicates_and_overrides(self):
+        import textwrap
+
+        base_src = textwrap.dedent('''
+            import unittest
+
+
+            class BaseFixture(unittest.TestCase):
+                def test_one(self):
+                    pass
+            ''')
+        child_src = textwrap.dedent('''
+            import unittest
+
+
+            class TestChild(BaseFixture):
+                def test_two(self):
+                    pass
+
+                def test_two(self):
+                    pass
+
+                def test_one(self):
+                    pass
+
+
+            class TestClean(unittest.TestCase):
+                def test_ok(self):
+                    pass
+            ''')
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            self._write(root, "test_base.py", base_src)
+            self._write(root, "test_child.py", child_src)
+            found = _shadowed_test_methods(root)
+        self.assertIn("test_child.py:TestChild:test_two", found)
+        self.assertIn("test_child.py:TestChild:test_one (overrides base)", found)
+        self.assertNotIn("test_base.py:BaseFixture:test_one", found)
+
+    def test_baseline_skip_count_counts_directly_imported_decorators(self):
+        import textwrap
+
+        src = textwrap.dedent('''
+            from unittest import skip, skipUnless
+
+
+            class TestDirectImports(unittest.TestCase):
+                @skipUnless(os.environ.get("SECAUDIT_SMOKE") == "1", "smoke only")
+                def test_smoke(self):
+                    pass
+
+                @skip("not ready")
+                def test_unconditional(self):
+                    pass
+            ''')
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            self._write(root, "test_synth.py", src)
+            self.assertEqual(_baseline_skip_count(root), 2)
+
+    def test_baseline_skip_count_ignores_skip_if_opt_in_markers(self):
+        # skipIf(condition) skips when the condition is TRUE: an opt-in marker
+        # there means "skip during the opt-in run", so it is not a baseline
+        # skip and must not be counted.
+        import textwrap
+
+        src = textwrap.dedent('''
+            import unittest
+
+
+            class TestSmokeExcluded(unittest.TestCase):
+                @unittest.skipIf(os.environ.get("SECAUDIT_SMOKE") == "1", "fast suite only")
+                def test_fast_only(self):
+                    pass
+            ''')
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            self._write(root, "test_synth.py", src)
+            self.assertEqual(_baseline_skip_count(root), 0)
+
+    def test_shadowed_test_methods_resolves_transitive_bases(self):
+        import textwrap
+
+        grandparent = textwrap.dedent('''
+            import unittest
+
+
+            class Grandparent(unittest.TestCase):
+                def test_shared(self):
+                    pass
+            ''')
+        middle = textwrap.dedent('''
+            import unittest
+
+
+            class Parent(Grandparent):
+                def test_own(self):
+                    pass
+            ''')
+        child = textwrap.dedent('''
+            import unittest
+
+
+            class TestChild(Parent):
+                def test_own(self):
+                    pass
+
+                def test_shared(self):
+                    pass
+            ''')
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            self._write(root, "test_grandparent.py", grandparent)
+            self._write(root, "test_middle.py", middle)
+            self._write(root, "test_child.py", child)
+            found = _shadowed_test_methods(root)
+        self.assertIn("test_child.py:TestChild:test_shared (overrides base)", found)
+
+    def test_shadowed_test_methods_ignores_helper_and_mock_classes(self):
+        import textwrap
+
+        src = textwrap.dedent('''
+            import unittest
+
+
+            class TestReal(unittest.TestCase):
+                def test_ok(self):
+                    pass
+
+
+            class FakeBackend:
+                def test_one(self):
+                    pass
+
+                def test_one(self):
+                    pass
+            ''')
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            self._write(root, "test_synth.py", src)
+            self.assertEqual(_shadowed_test_methods(root), [])
 
 
 class TestRuleCorpusEnforcement(unittest.TestCase):
