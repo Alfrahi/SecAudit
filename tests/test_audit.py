@@ -9417,6 +9417,45 @@ class TestRenderAppResult(unittest.TestCase):
                     self.assertEqual(spy_lf.call_count, 1)
 
 
+def _suite_test_counts() -> tuple[int, int, int, int]:
+    """Return (passed, skipped, collected, defined) for the tests/ suite.
+
+    ``collected`` comes from the unittest loader (what actually runs);
+    ``defined`` counts ``test*`` methods in the test modules' source.  When a
+    method name is defined twice in one class the second shadows the first,
+    so defined > collected signals the shadowing.
+    """
+    import ast
+
+    loader = unittest.TestLoader()
+    suite = loader.discover(start_dir=str(ROOT / "tests"), top_level_dir=str(ROOT))
+
+    def _flat(s):
+        for t in s:
+            if isinstance(t, unittest.TestSuite):
+                yield from _flat(t)
+            else:
+                yield t
+
+    tests = list(_flat(suite))
+    collected = len(tests)
+    skipped = sum(
+        1 for t in tests
+        if getattr(t.__class__, "__unittest_skip__", False)
+        or getattr(getattr(t, t._testMethodName), "__unittest_skip__", False)
+    )
+    defined = 0
+    for mod_path in sorted((ROOT / "tests").glob("test_*.py")):
+        tree = ast.parse(mod_path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ClassDef):
+                for item in node.body:
+                    if (isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
+                            and item.name.startswith("test")):
+                        defined += 1
+    return collected - skipped, skipped, collected, defined
+
+
 class TestConfigObject(unittest.TestCase):
     """Configuration container tests for dot-path access, dict compatibility, and isolation."""
 
@@ -9564,8 +9603,15 @@ class TestConfigObject(unittest.TestCase):
         readme = (ROOT / "audit" / "README.md").read_text(encoding="utf-8")
         agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
 
-        self.assertIn("511 passed, 5 skipped", readme)
-        self.assertTrue(re.search(r"511 passed,\s+5 skipped", agents))
+        # The documented counts are derived from the real suite at test time
+        # (never hand-maintained): collected == defined proves no test method
+        # is shadowed by a duplicate name, and the docs must quote the
+        # resulting passed/skipped numbers.
+        passed, skipped, collected, defined = _suite_test_counts()
+        self.assertEqual(collected, defined,
+                         "shadowed test method: defined != collected")
+        self.assertIn(f"{passed} passed, {skipped} skipped", readme)
+        self.assertTrue(re.search(rf"{passed} passed,\s+{skipped} skipped", agents))
         self.assertIn("rule corpus verification", agents)
         self.assertIn("suite test coverage", agents)
 
