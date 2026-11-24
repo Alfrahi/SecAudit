@@ -594,12 +594,61 @@ class TestDynamicRobustness(unittest.TestCase):
 
 class TestInventoryCert(unittest.TestCase):
     def test_cert_info_fallback(self):
+        # The fixture APK is tracked in git, so a missing file is a broken
+        # checkout, not a reason to pass vacuously.
         apk_path = ROOT / "apks" / "sec-fixture-vuln.apk"
-        if apk_path.exists():
-            info = INV._cert_info(apk_path)
-            self.assertNotIn("error", info)
-            self.assertIn("SecAudit Fixture", "".join(info.get("signer_dn", [])))
-            self.assertFalse(info.get("v1_only"))
+        self.assertTrue(apk_path.is_file(), f"tracked fixture APK missing: {apk_path}")
+        info = INV._cert_info(apk_path)
+        self.assertNotIn("error", info)
+        self.assertIn("SecAudit Fixture", "".join(info.get("signer_dn", [])))
+        self.assertFalse(info.get("v1_only"))
+
+    def test_cert_info_parses_apksigner_output(self):
+        """The apksigner parsing path asserts meaningfully even without an
+        SDK or the fixture: a synthetic APK plus a canned tool run."""
+        fake_apksigner = CompletedProcess(
+            args=["apksigner", "verify", "--verbose", "--print-certs", "synthetic.apk"],
+            returncode=0,
+            stdout=(
+                "Signer #1 certificate DN: CN=SecAudit Fixture, OU=SecAudit\n"
+                "Signer #1 certificate SHA-256 digest: 0123456789abcdef0123456789abcdef\n"
+                "Verified using v1: true\n"
+                "Verified using v2: true\n"
+            ),
+            stderr="",
+        )
+        with tempfile.TemporaryDirectory() as td:
+            apk_path = Path(td) / "synthetic.apk"
+            apk_path.write_bytes(b"PK\x03\x04" + b"\x00" * 64)
+            with mock.patch("lib.inventory.apksigner_bin", return_value="/bin/apksigner"), \
+                 mock.patch.object(C, "run", return_value=fake_apksigner):
+                info = INV._cert_info(apk_path)
+        self.assertEqual(info.get("source"), "apksigner")
+        self.assertIn("CN=SecAudit Fixture", "".join(info.get("signer_dn", [])))
+        schemes = " ".join(info.get("schemes", [])).lower()
+        self.assertIn("v1", schemes)
+        self.assertIn("v2", schemes)
+        self.assertFalse(info.get("v1_only"))
+        self.assertEqual(info.get("sha256_cert"), "0123456789abcdef0123456789abcdef")
+
+    def test_cert_info_v1_only_when_no_signing_block(self):
+        """v1-only detection comes from the scheme list, not from a crash."""
+        fake_apksigner = CompletedProcess(
+            args=["apksigner"],
+            returncode=0,
+            stdout=(
+                "Signer #1 certificate DN: CN=Legacy\n"
+                "Verified using v1: true\n"
+            ),
+            stderr="",
+        )
+        with tempfile.TemporaryDirectory() as td:
+            apk_path = Path(td) / "legacy.apk"
+            apk_path.write_bytes(b"PK\x03\x04" + b"\x00" * 64)
+            with mock.patch("lib.inventory.apksigner_bin", return_value="/bin/apksigner"), \
+                 mock.patch.object(C, "run", return_value=fake_apksigner):
+                info = INV._cert_info(apk_path)
+        self.assertTrue(info.get("v1_only"))
 
     def test_keytool_fallback_chunk_straddle(self):
         magic = b"APK Sig Block 42"
