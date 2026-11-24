@@ -55,7 +55,10 @@ def _cert_info(apk: Path) -> dict:
             txt = p.stdout + p.stderr
             certs = re.findall(r"Signer #\d+ certificate DN:\s*(.+)", txt)
             schemes = re.findall(r"Verified using (v[^\n:]+):\s*true", txt, re.I)
-            sha256 = re.findall(r"Signer #\d+ certificate SHA-256 digest:\s*([0-9a-fA-F]+)", txt)
+            # A SHA-256 digest is exactly 64 hex characters; a shorter run,
+            # or a longer run (e.g. a SHA-512 line), is truncated or
+            # malformed tool output and must not be recorded.
+            sha256 = re.findall(r"Signer #\d+ certificate SHA-256 digest:\s*([0-9a-fA-F]{64})(?![0-9a-fA-F])", txt)
             dates = re.findall(r"^(-?\w+ \w+ \d+ \d+:\d+:\d+ [A-Z]+ \d+)$", txt, re.M)
             all_schemes = " ".join(schemes).lower()
             return {
@@ -63,7 +66,9 @@ def _cert_info(apk: Path) -> dict:
                 "schemes": schemes,
                 "v1_only": bool("v1" in all_schemes and not any(k in all_schemes for k in ("v2", "v3", "v4"))),
                 "date_lines": dates[:6],
-                "sha256_cert": sha256[0] if sha256 else "",
+                # Lower-cased for a canonical form; apksigner prints lowercase
+                # hex today, and the keytool fallback normalises likewise.
+                "sha256_cert": sha256[0].lower() if sha256 else "",
                 "raw_tail": txt[-600:],
                 "source": "apksigner",
             }
@@ -77,7 +82,12 @@ def _cert_info(apk: Path) -> dict:
             txt = p.stdout + p.stderr
             owner = re.findall(r"Owner:\s*(.+)", txt)
             validity = re.findall(r"Valid from:\s*(.+)", txt)
-            sha256 = re.findall(r"SHA256:\s*([0-9A-Fa-f:]+)", txt)
+            # keytool prints the digest as colon-separated hex groups; the
+            # separators are stripped, the result must be exactly 64 hex
+            # characters, and the case is normalised - both paths then record
+            # the same canonical lowercase form.
+            sha256 = [d.replace(":", "").lower() for d in re.findall(r"SHA256:\s*([0-9A-Fa-f:]+)", txt)
+                      if re.fullmatch(r"[0-9A-Fa-f]{64}", d.replace(":", ""))]
             # Detect APK Signing Block v2/v3 magic bytes
             has_sig_block = False
             try:
