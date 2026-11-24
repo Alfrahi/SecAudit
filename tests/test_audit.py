@@ -11809,5 +11809,111 @@ class TestTimeoutProgressHandling(unittest.TestCase):
         self.assertEqual(seen_labels, ["apktool decode", "jadx decompile", "dependency-check"])
 
 
+class TestDeduplicationLogging(unittest.TestCase):
+    """Finding deduplication logs auditable merge summaries without leaking noise."""
+
+    def test_cross_engine_and_exact_merges_log_summary(self):
+        findings = [
+            {"rule_id": "CRYPTO-ECB", "severity": "high", "confidence": "likely",
+             "evidence": "static ECB", "location": "A.java", "source": "static"},
+            {"rule_id": "MOBSF-android_aes_ecb", "severity": "high", "confidence": "likely",
+             "evidence": "mobsf ECB", "location": "B.java", "source": "mobsf"},
+            {"rule_id": "DYN-CRYPTO-ECB", "severity": "high", "confidence": "confirmed",
+             "evidence": "dyn ECB", "location": "runtime", "source": "dynamic"},
+            {"rule_id": "WEB-JS-ENABLED", "severity": "medium", "confidence": "confirmed",
+             "evidence": "setJavaScriptEnabled(true)", "location": "W.java:10", "source": "static"},
+            {"rule_id": "WEB-JS-ENABLED", "severity": "medium", "confidence": "confirmed",
+             "evidence": "setJavaScriptEnabled(true)", "location": "W.java:10", "source": "static"},
+        ]
+        infos: list[tuple[str, str]] = []
+        with mock.patch.object(C, "info", side_effect=lambda msg="", **kw: infos.append((msg, kw.get("module", "")))):
+            merged = R._merge_duplicates(findings)
+
+        self.assertEqual(len(merged), 2)
+        self.assertEqual(len(infos), 1)
+        msg, mod = infos[0]
+        self.assertEqual(mod, "report")
+        self.assertIn("deduplicated 3 finding(s) (5 -> 2)", msg)
+        self.assertIn("CRYPTO-ECB x2 (cross-engine+mobsf)", msg)
+        self.assertIn("WEB-JS-ENABLED x1 (exact)", msg)
+
+    def test_cve_merge_logged_with_cve_reason(self):
+        findings = [
+            {"rule_id": "SCA-CVE", "cve": "CVE-2023-0001", "dependency": "foo-1.0.jar",
+             "version": "1.0", "evidence": "e1", "location": "foo-1.0.jar", "source": "sca"},
+            {"rule_id": "SCA-OSV", "osv_id": "GHSA-xxxx", "aliases": ["CVE-2023-0001"],
+             "dependency": "foo-1.0.jar", "version": "1.0", "evidence": "e2", "location": "foo-1.0.jar", "source": "sca-osv"},
+        ]
+        infos: list[str] = []
+        with mock.patch.object(C, "info", side_effect=lambda msg="", **kw: infos.append(msg)):
+            merged = R._merge_duplicates(findings)
+
+        self.assertEqual(len(merged), 1)
+        self.assertEqual(len(infos), 1)
+        self.assertIn("SCA-CVE x1 (cve)", infos[0])
+
+    def test_no_duplicates_emits_no_log_and_score_suppresses_log(self):
+        unique = [
+            {"rule_id": "CRYPTO-ECB", "severity": "high", "confidence": "likely", "evidence": "a", "source": "static"},
+            {"rule_id": "WEB-JS-ENABLED", "severity": "medium", "confidence": "likely", "evidence": "b", "source": "static"},
+        ]
+        dup = unique + [
+            {"rule_id": "MOBSF-android_aes_ecb", "severity": "high", "confidence": "likely", "evidence": "c", "source": "mobsf"},
+        ]
+        with mock.patch.object(C, "info") as m_info:
+            R._merge_duplicates(unique)
+            R._merge_duplicates(dup, log_summary=False)
+            R._score(dup)
+        m_info.assert_not_called()
+
+    def test_truncates_long_rule_list_in_summary_log(self):
+        findings = []
+        for i in range(10):
+            f = {"rule_id": f"RULE-{i:02d}", "severity": "low", "confidence": "likely",
+                 "evidence": f"ev-{i}", "location": f"F{i}.java", "source": "static"}
+            findings.extend([f, dict(f)])
+        infos: list[str] = []
+        with mock.patch.object(C, "info", side_effect=lambda msg="", **kw: infos.append(msg)):
+            merged = R._merge_duplicates(findings)
+
+        self.assertEqual(len(merged), 10)
+        self.assertEqual(len(infos), 1)
+        self.assertIn("deduplicated 10 finding(s) (20 -> 10)", infos[0])
+        self.assertIn("+2 more rule(s)", infos[0])
+
+    def test_summary_log_ordering_unknown_bucket_and_secret_safety(self):
+        findings = [
+            {"rule_id": "RULE-B", "severity": "low", "confidence": "likely",
+             "evidence": 'ed.putString("token", "multi word secret")',
+             "snippet": 'password="top-secret-snippet"',
+             "location": "https://host/cb?api_key=leak_url_key", "source": "static"},
+            {"rule_id": "RULE-B", "severity": "low", "confidence": "likely",
+             "evidence": 'ed.putString("token", "multi word secret")',
+             "snippet": 'password="top-secret-snippet"',
+             "location": "https://host/cb?api_key=leak_url_key", "source": "static"},
+            {"rule_id": "RULE-A", "severity": "low", "confidence": "likely",
+             "evidence": "a", "location": "A.java", "source": "static"},
+            {"rule_id": "RULE-A", "severity": "low", "confidence": "likely",
+             "evidence": "a", "location": "A.java", "source": "static"},
+            {"rule_id": "RULE-A", "severity": "low", "confidence": "likely",
+             "evidence": "a", "location": "A.java", "source": "static"},
+            {"rule_id": "", "severity": "low", "confidence": "likely",
+             "evidence": "u", "location": "U.java", "source": "static"},
+            {"rule_id": "", "severity": "low", "confidence": "likely",
+             "evidence": "u", "location": "U.java", "source": "static"},
+        ]
+        infos: list[str] = []
+        with mock.patch.object(C, "info", side_effect=lambda msg="", **kw: infos.append(msg)):
+            merged = R._merge_duplicates(findings)
+
+        self.assertEqual(len(merged), 3)
+        self.assertEqual(len(infos), 1)
+        msg = infos[0]
+        # Highest fold count first (RULE-A x2), then RULE-B x1 and UNKNOWN x1 alphabetically.
+        self.assertIn("RULE-A x2 (exact), RULE-B x1 (exact), UNKNOWN x1 (exact)", msg)
+        for secret in ("multi word secret", "top-secret-snippet", "leak_url_key"):
+            self.assertNotIn(secret, msg)
+
+
 if __name__ == "__main__":
     unittest.main()
