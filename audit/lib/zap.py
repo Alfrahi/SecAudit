@@ -18,6 +18,7 @@ from . import common as C
 # OWASP ZAP core only accepts these modes.  "passive" is not a mode; passive
 # scanning is controlled separately by the pscan API.
 VALID_MODES = ("safe", "protect", "standard", "attack")
+VALID_SCOPES = ("observed",)
 VALID_KEY_RE = re.compile(r"^[0-9A-Za-z_\-]+$")
 
 # When no operator key is configured we mint a per-session key instead of
@@ -38,6 +39,23 @@ def _configured_mode(cfg: C.Config | dict | None = None) -> str:
                "because this toolkit is passive-only")
         return "safe"
     return raw
+
+
+def configured_scope(cfg: C.Config | dict | None = None) -> str:
+    """Declared observation boundary for passive capture.
+
+    The local proxy has no ZAP context or scope, so passive alerts cover every
+    host the app contacts.  Only ``observed`` describes that behaviour; any other
+    value falls back to it.  `common.validate_config()` emits the warning for an
+    unsupported configured value, so this resolver stays a pure normalizer.
+    """
+    z = C.as_config(cfg).get("zap")
+    z_dict = z if isinstance(z, dict) else {}
+    val = z_dict.get("scope")
+    if val is None:
+        return VALID_SCOPES[0]
+    raw = str(val).strip().lower()
+    return raw if raw in VALID_SCOPES else VALID_SCOPES[0]
 
 
 def _url(path: str, cfg: C.Config | dict | None = None) -> str:

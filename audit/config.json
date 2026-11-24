@@ -39,6 +39,7 @@
     "port": 8090,
     "host": "127.0.0.1",
     "mode": "safe",
+    "scope": "observed",
     "api_key_env": "ZAP_API_KEY"
   },
   "sca": {

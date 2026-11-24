@@ -256,7 +256,7 @@ machine-specific absolute paths.
               "enabled": true },
 
   "zap":    { "port": 8090, "host": "127.0.0.1", "mode": "safe",
-              "api_key_env": "ZAP_API_KEY" },
+              "scope": "observed", "api_key_env": "ZAP_API_KEY" },
 
   "frida":  { "checksums": {},    // optional pinned frida-server SHA-256s
               "hooks": ["01_crypto", "02_storage", "03_network", "04_ssl",
@@ -295,6 +295,13 @@ Two mirror-relationships must be kept in sync when editing:
 `zap.mode` is clamped: anything other than a real ZAP mode falls back to
 `safe`, and a mode that permits active actions is refused — the toolkit is
 passive-only by policy.
+
+`zap.scope` records the passive proxy's observation boundary. The supported
+`observed` value means passive capture covers every host the app contacts on
+the authorised device/emulator; it is not a pre-declared target list, and the
+key is report-only — it cannot restrict ZAP capture. The declared scope is
+rendered in the report methodology so collected hosts are not mistaken for an
+approved scope list.
 
 ## Secrets, .env and redaction
 
@@ -780,7 +787,9 @@ device/emulator with our own test accounts.** The API never triggers
 permits active actions is refused). `config_passive()` enables passive
 scanning, disables the active components, and keeps "scan only in scope"
 compatible with mirrored traffic so passive scanning is not silently scoped to
-nothing. The API key comes from `ZAP_API_KEY`; when unset, `zap start`
+nothing. Because no ZAP context is configured, passive alerts cover every host
+the app contacts; `zap.scope = "observed"` records that boundary and the report
+methodology states it. The API key comes from `ZAP_API_KEY`; when unset, `zap start`
 generates an ephemeral token and binds loopback only.
 
 ZAP has no real passive-only *mode* — the guard is in `config_passive()`, so do

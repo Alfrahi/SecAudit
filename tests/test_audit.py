@@ -296,6 +296,59 @@ class TestZapProxy(unittest.TestCase):
             D.adb = orig_adb
 
 
+class TestZapScopeMethodology(unittest.TestCase):
+    """The report declares the passive proxy's observed-host boundary."""
+
+    def setUp(self):
+        self.old_config = copy.deepcopy(dict(C.CONFIG))
+        self.td = tempfile.TemporaryDirectory()
+        self.p = Path(self.td.name)
+
+    def tearDown(self):
+        C.CONFIG.clear()
+        C.CONFIG.update(self.old_config)
+        self.td.cleanup()
+
+    def _render_markdown(self, zap_cfg=None):
+        work = self.p / "work"
+        reports = self.p / "reports"
+        work.mkdir(exist_ok=True)
+        reports.mkdir(exist_ok=True)
+        app_dir = work / "com.example.scope"
+        app_dir.mkdir(exist_ok=True)
+        apk = self.p / "scope.apk"
+        apk.write_bytes(b"PK")
+        (app_dir / "apk.path").write_text(str(apk))
+        C.write_json(app_dir / "inventory.json",
+                     {"package": "com.example.scope", "sha256": "abc"})
+        C.write_json(app_dir / "static.json",
+                     {"package": "com.example.scope", "findings": []})
+        cfg = C.Config({"paths": {"work": str(work), "reports": str(reports)},
+                        "zap": zap_cfg or {}})
+        return R.render_app(apk, cfg=cfg, fmt="markdown").path.read_text(encoding="utf-8")
+
+    def test_scope_defaults_to_observed(self):
+        self.assertEqual(Z.configured_scope(cfg={}), "observed")
+        self.assertEqual(Z.configured_scope(cfg={"zap": {}}), "observed")
+
+    def test_scope_value_is_normalized(self):
+        self.assertEqual(Z.configured_scope(cfg={"zap": {"scope": " Observed "}}),
+                         "observed")
+        self.assertEqual(Z.configured_scope(cfg={"zap": "not-a-section"}),
+                         "observed")
+
+    def test_methodology_renders_observed_host_scope(self):
+        text = self._render_markdown({"scope": "observed"})
+        self.assertIn("Observation scope: **observed hosts**", text)
+        self.assertIn("not a pre-declared target list", text)
+
+    def test_unsupported_scope_falls_back_to_observed(self):
+        self.assertEqual(
+            Z.configured_scope(cfg={"zap": {"scope": "target-list"}}),
+            "observed",
+        )
+
+
 class TestRunShellGuard(unittest.TestCase):
     """common.run() must only ever receive an argv list."""
 
@@ -1940,6 +1993,7 @@ class TestToolingHygiene(unittest.TestCase):
         self.assertNotIn("api_key", cfg["zap"])
         self.assertNotIn("nvd_api_key", cfg.get("scan", {}))
         self.assertIn(cfg["zap"]["mode"], Z.VALID_MODES)
+        self.assertEqual(cfg["zap"]["scope"], "observed")
         self.assertNotIn("f9d53f83003b0b57b075c2a15dabe9be4799a6e2f8937186eaf6e1a16d72f635", raw)
 
     def test_env_file_loads_keys_without_overriding_environment(self):
@@ -2168,6 +2222,16 @@ class TestConfigSchemaValidation(unittest.TestCase):
             warnings = C.validate_config(cfg)
             self.assertTrue(any("invalid zap.mode" in w for w in warnings))
             mock_warn.assert_called()
+
+    def test_invalid_zap_scope_warns(self):
+        cfg = {"zap": {"scope": "target-list"}}
+        with mock.patch.object(C, "warn") as mock_warn:
+            warnings = C.validate_config(cfg)
+            self.assertTrue(any("invalid zap.scope 'target-list'" in w for w in warnings))
+            mock_warn.assert_called()
+
+    def test_zap_scope_value_is_normalized_before_validation(self):
+        self.assertEqual(C.validate_config({"zap": {"scope": " Observed "}}), [])
 
     def test_invalid_confidence_weights_warn(self):
         cfg = {"report": {"confidence_weights": {"confirmed": 1.0, "likely": "not_a_num", "invalid_band": 0.5, "potential": -0.2}}}
