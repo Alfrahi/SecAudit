@@ -1,7 +1,9 @@
 """Property/fuzz tests for redaction across all secret shapes and output paths."""
+import copy
 import json
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -431,6 +433,121 @@ class TestRedactionIdempotent(unittest.TestCase):
             once = C.redact(s)
             twice = C.redact(once)
             self.assertEqual(once, twice, f"idempotence failed for {s!r}: {once!r} != {twice!r}")
+
+
+class TestRedactionEdgeCases(unittest.TestCase):
+    """Edge-case behavior, precision boundaries, and backtracking resilience."""
+
+    def test_none_and_empty_string_handled_safely(self):
+        self.assertIsNone(C.redact(None))
+        self.assertEqual(C.redact(""), "")
+
+    def test_unicode_secret_values_redacted(self):
+        cases = [
+            ('{"api_key": "cléf-secrète-🔑"}', "cléf-secrète-🔑"),
+            ('password = "pässwörd-秘密-123"', "pässwörd-秘密-123"),
+            ('ed.putString("token", "jeton-秘密-123")', "jeton-秘密-123"),
+        ]
+        for raw, secret in cases:
+            out = C.redact(raw)
+            self.assertIn("[REDACTED]", out, raw)
+            self.assertNotIn(secret, out, raw)
+
+    def test_multiple_pems_and_crlf_preserve_surrounding_text(self):
+        pem_pair = (
+            "-----BEGIN RSA PRIVATE KEY-----\r\n"
+            "MIIEowIBAAKCAQEA111\r\n"
+            "-----END RSA PRIVATE KEY-----\r\n"
+            "INTERMEDIATE_SAFE_MARKER\r\n"
+            "-----BEGIN EC PRIVATE KEY-----\r\n"
+            "MHcCAQEEI222\r\n"
+            "-----END EC PRIVATE KEY-----"
+        )
+        out = C.redact(pem_pair)
+        self.assertNotIn("MIIEowIBAAKCAQEA111", out)
+        self.assertNotIn("MHcCAQEEI222", out)
+        self.assertIn("INTERMEDIATE_SAFE_MARKER", out)
+        self.assertEqual(out.count("[REDACTED]"), 2)
+
+    def test_multiple_json_secrets_preserve_valid_json(self):
+        raw = '{"password": "first secret", "token": "second secret", "user": "alice"}'
+        out = C.redact(raw)
+        parsed = json.loads(out)
+        self.assertEqual(parsed["password"], "[REDACTED]")
+        self.assertEqual(parsed["token"], "[REDACTED]")
+        self.assertEqual(parsed["user"], "alice")
+
+    def test_xml_namespaced_attributes_and_minimum_length_threshold(self):
+        xml_attr = '<item android:name="api_key" android:value="secret123"/>'
+        out_attr = C.redact(xml_attr)
+        self.assertIn("[REDACTED]", out_attr)
+        self.assertNotIn("secret123", out_attr)
+
+        # XML patterns intentionally require >=4 chars to avoid masking short placeholders (e.g. N/A).
+        xml_4 = '<string name="api_key">abcd</string>'
+        self.assertIn("[REDACTED]", C.redact(xml_4))
+
+        xml_short = '<string name="api_key">abc</string>'
+        self.assertEqual(C.redact(xml_short), xml_short)
+
+    def test_cli_flag_and_query_string_boundaries(self):
+        out_q = C.redact("https://api.example.com/v1?api_key=querySecret99")
+        self.assertIn("[REDACTED]", out_q)
+        self.assertNotIn("querySecret99", out_q)
+
+        for cmd in (
+            'tool --nvdApiKey secretVal123 --format json',
+            'tool --nvdApiKey=secretVal123 --ok',
+            'tool --password=secretVal123 --ok',
+            'tool --token="quoted secret val" --ok',
+            "tool --secret 'single quoted val' --ok",
+        ):
+            out = C.redact(cmd)
+            self.assertIn("[REDACTED]", out, cmd)
+            self.assertIn("--ok" if "--ok" in cmd else "--format json", out, cmd)
+            self.assertNotIn("secretVal123", out)
+            self.assertNotIn("quoted secret val", out)
+            self.assertNotIn("single quoted val", out)
+
+        flag_without_val = "tool --password --other-flag"
+        self.assertEqual(C.redact(flag_without_val), flag_without_val)
+
+    def test_redact_finding_handles_nested_structures_and_non_strings(self):
+        finding = {
+            "rule_id": "TEST-1",
+            "severity": "high",
+            "count": 3,
+            "verified": False,
+            "optional": None,
+            "evidence": 'password="top secret value"',
+            "extra": {
+                "notes": ['{"token": "nested-token-val"}', 42, None],
+                "ok": "safe text",
+            },
+        }
+        snapshot = copy.deepcopy(finding)
+        redacted = R.redact_finding(finding)
+        self.assertEqual(finding, snapshot)
+        self.assertEqual(redacted["count"], 3)
+        self.assertFalse(redacted["verified"])
+        self.assertIsNone(redacted["optional"])
+        self.assertNotIn("top secret value", redacted["evidence"])
+        self.assertNotIn("nested-token-val", redacted["extra"]["notes"][0])
+        self.assertEqual(redacted["extra"]["ok"], "safe text")
+        self.assertEqual(redacted, R.redact_finding(redacted))
+
+    def test_long_adversarial_inputs_complete_without_backtracking_stall(self):
+        inputs = [
+            "a" * 50000,
+            'password="' + ("a" * 10000),
+            'ed.putString("token", ' + ("(" * 25) + ("a" * 500),
+            '\\"api_key\\": \\"' + ("\\\\" * 500),
+        ]
+        for sample in inputs:
+            t0 = time.monotonic()
+            _ = C.redact(sample)
+            elapsed = time.monotonic() - t0
+            self.assertLess(elapsed, 5.0, f"redaction took {elapsed:.2f}s for {len(sample)}-char input")
 
 
 if __name__ == "__main__":
