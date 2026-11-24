@@ -64,6 +64,9 @@ desktop.ini
 work/*
 !work/.gitkeep
 
+# Frozen implementation-planning material under TMP/ is never committed.
+TMP/
+
 # ------------------------------------------------------------------------------
 # SecAudit Reports
 # ------------------------------------------------------------------------------

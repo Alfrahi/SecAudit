@@ -588,6 +588,269 @@ class TestManifestPermissionsAndNetcfg(unittest.TestCase):
         self.assertTrue(data["verify"])
 
 
+class TestFalsePositiveRepairs(unittest.TestCase):
+    """Precision tests for manifest and code rules prone to false positives.
+
+    Each test pins the *silent* case and the *firing* case so a tightened
+    pattern cannot silently become a false negative.
+    """
+
+    def test_net_trust_all_skips_throwing_trust_manager(self):
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td)
+            # Secure: the body throws on validation failure.
+            (src / "SecureTm.java").write_text(
+                "package com.example;\n"
+                "public class SecureTm implements javax.net.ssl.X509TrustManager {\n"
+                "    public void checkServerTrusted(java.security.cert.X509Certificate[] c, String a) {\n"
+                "        if (c == null || c.length == 0) throw new java.security.cert.CertificateException(\"empty\");\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            findings = S.scan_code(src)
+            self.assertFalse(any(f.rule_id == "NET-TRUST-ALL" for f in findings),
+                             "a throwing checkServerTrusted body is the secure pattern")
+
+            # Vulnerable: the body performs no validation.
+            (src / "SecureTm.java").write_text(
+                "package com.example;\n"
+                "public class SecureTm implements javax.net.ssl.X509TrustManager {\n"
+                "    public void checkServerTrusted(java.security.cert.X509Certificate[] c, String a) {\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            findings = S.scan_code(src)
+            self.assertTrue(any(f.rule_id == "NET-TRUST-ALL" for f in findings),
+                            "an empty checkServerTrusted body must still be detected")
+
+    def test_net_trust_all_detects_non_throwing_variants(self):
+        # Variants that accept everything without an actual throw statement:
+        # each must fire so no trust-all shape is silently skipped.
+        vulnerable = {
+            "override stub keeps the throws clause verbatim":
+                "public void checkServerTrusted(X509Certificate[] c, String a) throws CertificateException { }",
+            "validation failure is swallowed":
+                "public void checkServerTrusted(X509Certificate[] c, String a) {\n"
+                "    try { validate(c); } catch (java.security.cert.CertificateException e) { log(e); }\n"
+                "}",
+            "comment mentions the exception but no code throws":
+                "public void checkServerTrusted(X509Certificate[] c, String a) { /* TODO: handle CertificateException */ }",
+            "return-only body":
+                "public void checkServerTrusted(X509Certificate[] c, String a) { return; }",
+        }
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td)
+            for name, body in vulnerable.items():
+                (src / "Tm.java").write_text(body, encoding="utf-8")
+                findings = S.scan_code(src)
+                self.assertTrue(any(f.rule_id == "NET-TRUST-ALL" for f in findings),
+                                f"non-throwing variant must be detected: {name}")
+
+    def test_net_trust_all_neighbour_throw_does_not_mask(self):
+        # A throw in the method *after* an empty trust-all body must not
+        # suppress the match: the exclusion applies to the body itself.
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td)
+            (src / "Tm.java").write_text(
+                "public void checkServerTrusted(X509Certificate[] c, String a) { }\n"
+                "public void reload() { throw new IllegalStateException(\"reset\"); }")
+            findings = S.scan_code(src)
+            self.assertTrue(any(f.rule_id == "NET-TRUST-ALL" for f in findings),
+                            "a neighbouring throw must not mask the empty body")
+
+    def test_net_trust_all_body_window_is_bounded(self):
+        # Documented limitation of the bounded body window, pinned so a future
+        # change keeps it visible rather than silently altering behaviour.
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td)
+            long_vuln = ("public void checkServerTrusted(X509Certificate[] c, String a) { "
+                         + "logChain(c); " * 40 + "}")
+            (src / "LongTm.java").write_text(long_vuln, encoding="utf-8")
+            findings = S.scan_code(src)
+            self.assertFalse(any(f.rule_id == "NET-TRUST-ALL" for f in findings),
+                             "a body longer than the bounded window is not matched")
+
+    def test_netsec_debug_only_issues_are_gated_on_release(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            xml_dir = root / "res" / "xml"
+            xml_dir.mkdir(parents=True)
+            (xml_dir / "network_security_config.xml").write_text(
+                '<?xml version="1.0" encoding="utf-8"?>\n'
+                '<network-security-config>\n'
+                '    <debug-overrides>\n'
+                '        <trust-anchors>\n'
+                '            <certificates src="user" />\n'
+                '        </trust-anchors>\n'
+                '    </debug-overrides>\n'
+                '</network-security-config>\n',
+                encoding="utf-8",
+            )
+            net_issues = S._netcfg_findings(root)
+            self.assertTrue(any(n["issue"] == "debug-overrides present" for n in net_issues))
+            self.assertTrue(any(n["issue"] == "trusts user-installed CAs" for n in net_issues))
+
+            release_inv = {"cert": {"schemes": ["v2", "v3"], "v1_only": False}}
+            self.assertTrue(S.is_release_build({"flags": {"debuggable": "false"}}, release_inv))
+            self.assertFalse(S.is_release_build({"flags": {"debuggable": "true"}}, release_inv))
+            self.assertFalse(S.is_release_build({"flags": {}}, {"cert": {"schemes": ["v1 (JAR)"], "v1_only": True}}))
+            # No inventory available: stay conservative, never claim release.
+            self.assertFalse(S.is_release_build({"flags": {"debuggable": "false"}}, None))
+
+            data_release = {
+                "flags": {"debuggable": "false"},
+                "sdk": {"targetSdkVersion": "35"},
+                "components": [],
+                "custom_perms": [],
+                "uses_permissions": [],
+            }
+            findings = S.manifest_findings(data_release, net_issues, None, inv=release_inv)
+            netsec = [f for f in findings if f.rule_id == "MANIFEST-NETSEC-CFG"]
+            self.assertEqual(len(netsec), 1)
+            self.assertEqual(netsec[0].severity, "info",
+                             "debug-only netsec issues are inert on a release build")
+
+            data_debug = dict(data_release, flags={"debuggable": "true"})
+            findings = S.manifest_findings(data_debug, net_issues, None)
+            netsec = [f for f in findings if f.rule_id == "MANIFEST-NETSEC-CFG"]
+            self.assertEqual(len(netsec), 1)
+            self.assertEqual(netsec[0].severity, "high",
+                             "debug-only netsec issues are active on a debuggable build")
+
+    def test_netsec_base_config_user_anchor_not_downgraded_on_release(self):
+        # A <certificates src="user"/> anchor outside <debug-overrides> is
+        # honoured on release builds too, so it must never be downgraded.
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            xml_dir = root / "res" / "xml"
+            xml_dir.mkdir(parents=True)
+            (xml_dir / "network_security_config.xml").write_text(
+                '<?xml version="1.0" encoding="utf-8"?>\n'
+                '<network-security-config>\n'
+                '    <base-config>\n'
+                '        <trust-anchors>\n'
+                '            <certificates src="system" />\n'
+                '            <certificates src="user" />\n'
+                '        </trust-anchors>\n'
+                '    </base-config>\n'
+                '</network-security-config>\n',
+                encoding="utf-8",
+            )
+            net_issues = S._netcfg_findings(root)
+            self.assertTrue(any(n["issue"] == "trusts user-installed CAs" and
+                                n.get("tag") == "user_trust_anchors" for n in net_issues),
+                            "base-config user anchors are not debug-gated")
+
+            data_release = {
+                "flags": {"debuggable": "false"},
+                "sdk": {"targetSdkVersion": "35"},
+                "components": [],
+                "custom_perms": [],
+                "uses_permissions": [],
+            }
+            release_inv = {"cert": {"schemes": ["v2", "v3"], "v1_only": False}}
+            findings = S.manifest_findings(data_release, net_issues, None, inv=release_inv)
+            netsec = [f for f in findings if f.rule_id == "MANIFEST-NETSEC-CFG"]
+            self.assertEqual(len(netsec), 1)
+            self.assertEqual(netsec[0].severity, "high",
+                             "user-added CA trust on a release build stays a high finding")
+
+    def test_is_release_build_matches_whole_scheme_tokens(self):
+        janus_inv = {"cert": {"schemes": ["v21-signature"], "v1_only": False}}
+        self.assertFalse(S.is_release_build({"flags": {"debuggable": "false"}}, janus_inv),
+                         "a scheme name merely containing v2 must not count as modern")
+        odd_inv = {"cert": {"schemes": ["v2+ (APK Sig Block)"], "v1_only": False}}
+        self.assertTrue(S.is_release_build({"flags": {"debuggable": "false"}}, odd_inv))
+        # A scheme value that does not start with a word character must not
+        # raise or count as a modern scheme.
+        self.assertFalse(S.is_release_build({"flags": {"debuggable": "false"}},
+                                            {"cert": {"schemes": ["+v2"], "v1_only": False}}))
+        self.assertTrue(S.is_release_build({"flags": {"debuggable": "false"}},
+                                           {"cert": {"schemes": [" v3"], "v1_only": False}}))
+
+    def test_export_explicit_pair_emits_one_finding(self):
+        data = {
+            "flags": {},
+            "sdk": {"targetSdkVersion": "31"},
+            "components": [{
+                "tag": "activity", "name": "com.example.ImplicitActivity",
+                "exported": True, "exported_attr": None, "has_filters": True,
+            }],
+            "custom_perms": [], "uses_permissions": [],
+        }
+        findings = S.manifest_findings(data, [], None)
+        pair = [f for f in findings if f.rule_id in ("MANIFEST-EXPORTED-COMPONENTS", "MANIFEST-EXPLICIT-EXPORT")]
+        self.assertEqual(len(pair), 1,
+                         "one exported component with an intent-filter and no explicit export yields exactly one finding")
+        self.assertEqual(pair[0].rule_id, "MANIFEST-EXPLICIT-EXPORT")
+
+        # An explicitly exported component still appears in the inventory, and
+        # the implicit one is reported once by the explicit-export rule.
+        data_mixed = {
+            "flags": {},
+            "sdk": {"targetSdkVersion": "31"},
+            "components": [
+                {"tag": "activity", "name": "com.example.ImplicitActivity",
+                 "exported": True, "exported_attr": None, "has_filters": True},
+                {"tag": "service", "name": "com.example.ExplicitService",
+                 "exported": True, "exported_attr": "true", "has_filters": False},
+            ],
+            "custom_perms": [], "uses_permissions": [],
+        }
+        findings = S.manifest_findings(data_mixed, [], None)
+        inv = [f for f in findings if f.rule_id == "MANIFEST-EXPORTED-COMPONENTS"]
+        self.assertEqual(len(inv), 1)
+        self.assertIn("ExplicitService", inv[0].evidence)
+        self.assertNotIn("ImplicitActivity", inv[0].evidence)
+        exp = [f for f in findings if f.rule_id == "MANIFEST-EXPLICIT-EXPORT"]
+        self.assertEqual(len(exp), 1)
+        self.assertIn("ImplicitActivity", exp[0].evidence)
+
+    def test_taskaffinity_requires_correlation(self):
+        base = {"flags": {}, "components": [], "custom_perms": [], "uses_permissions": []}
+        # Correlated signals: custom taskAffinity + singleTask + reparenting.
+        data_vuln = dict(base, components=[{
+            "tag": "activity", "name": "com.example.Hijack",
+            "taskAffinity": "com.example.hijack",
+            "launchMode": "singleTask",
+            "allowTaskReparenting": "true",
+        }])
+        findings = S.manifest_findings(data_vuln, [], None)
+        taff = [f for f in findings if f.rule_id == "MANIFEST-TASKAFFINITY"]
+        self.assertEqual(len(taff), 1)
+        self.assertIn("Hijack", taff[0].evidence)
+
+        # Explicit reparenting alone allows another app's task to adopt the
+        # activity, so it fires even with the default affinity.
+        data_reparent = dict(base, components=[{
+            "tag": "activity", "name": "com.example.Reparent",
+            "launchMode": "singleTask",
+            "allowTaskReparenting": "true",
+        }])
+        taff = [f for f in S.manifest_findings(data_reparent, [], None)
+                if f.rule_id == "MANIFEST-TASKAFFINITY"]
+        self.assertEqual(len(taff), 1)
+        self.assertIn("Reparent", taff[0].evidence)
+
+        # Plain activities that merely omit the attributes stay silent: the
+        # platform default alone is not a defect.
+        data_plain = dict(base, components=[{
+            "tag": "activity", "name": "com.example.Plain",
+            "launchMode": "singleTask",
+        }])
+        self.assertFalse(any(f.rule_id == "MANIFEST-TASKAFFINITY" for f in S.manifest_findings(data_plain, [], None)))
+
+        # Empty taskAffinity (isolation hardening) without reparenting stays silent.
+        data_hardened = dict(base, components=[{
+            "tag": "activity", "name": "com.example.Hardened",
+            "taskAffinity": "",
+            "launchMode": "singleInstance",
+        }])
+        self.assertFalse(any(f.rule_id == "MANIFEST-TASKAFFINITY" for f in S.manifest_findings(data_hardened, [], None)))
+
+
 class TestReportScoringAndDeduplication(unittest.TestCase):
     def test_inventory_is_not_a_positive_control(self):
         self.assertNotIn("MANIFEST-EXPORTED-COMPONENTS", R.POSITIVE_IDS)
@@ -4588,6 +4851,48 @@ class TestRuleCorpus(unittest.TestCase):
             ],
             [
                 'LocalBroadcastManager.getInstance(context).sendBroadcast(intent);',
+            ],
+        ),
+        # A checkServerTrusted body that throws (or references
+        # CertificateException) validates the chain: that is the secure
+        # pattern and must stay silent.  Only non-validating bodies match.
+        "NET-TRUST-ALL": (
+            [
+                'public void checkServerTrusted(X509Certificate[] chain, String authType) {}',
+                'public void checkServerTrusted(X509Certificate[] chain, String authType) { return; }',
+                'public void checkServerTrusted(X509Certificate[] chain, String authType) { /* trust all */ }',
+                'public void checkServerTrusted(java.security.cert.X509Certificate[] chain, String authType)\n'
+                '{\n    /* no validation at all */\n}',
+                # the validation failure is caught and swallowed: the chain is
+                # then accepted, which is trust-all in effect
+                'public void checkServerTrusted(java.security.cert.X509Certificate[] c, String a) {\n'
+                '    try { validate(c); } catch (java.security.cert.CertificateException e) { log(e.getMessage()); }\n'
+                '}',
+                # an override stub that keeps the interface throws clause
+                'public void checkServerTrusted(java.security.cert.X509Certificate[] c, String a) throws CertificateException { }',
+            ],
+            [
+                # throws after validation: the canonical secure pattern
+                'public void checkServerTrusted(java.security.cert.X509Certificate[] chain, String authType) {\n'
+                '    if (chain == null || chain.length == 0) {\n'
+                '        throw new java.security.cert.CertificateException("empty chain");\n'
+                '    }\n'
+                '}',
+                # an actual throw statement, with or without a throws clause
+                'public void checkServerTrusted(java.security.cert.X509Certificate[] c, String a) throws CertificateException { throw e; }',
+                # a late throw past a braced guard still marks the secure pattern
+                'public void checkServerTrusted(java.security.cert.X509Certificate[] c, String a) {\n'
+                '    if (c == null) { return; }\n'
+                '    for (X509Certificate x : c) { checkValidity(x); verifyHost(x); logCheck(x); auditStep(x); }\n'
+                '    throw new java.security.cert.CertificateException("untrusted");\n'
+                '}',
+                'override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {\n'
+                '    if (chain.isEmpty()) throw CertificateException("empty")\n'
+                '}',
+                'public void checkServerTrusted(X509Certificate[] chain, String authType) {\n'
+                '    for (X509Certificate c : chain) { c.checkValidity(); }\n'
+                '    throw new java.security.cert.CertificateException("unreachable");\n'
+                '}',
             ],
         ),
     }

@@ -122,8 +122,23 @@ RULES = [
         cwe="CWE-295",
         glob="*.java",
         confidence="likely",
-        regex=r'checkServerTrusted\s*\([^)]*\)\s*\{[\s\S]{0,120}?\}',
-        note="Empty checkServerTrusted body disables PKI validation entirely.",
+        # A trust manager that throws on validation failure is the secure pattern,
+        # so the body - up to and including one level of nested braces - must
+        # not contain an actual throw statement.  Tempering the throw check
+        # into the consumed body text (instead of a separate lookahead window)
+        # keeps a throw in neighbouring code from masking an empty body, and
+        # keeps a late throw inside a braced body from being missed.  A mere
+        # mention of the exception type (a comment, a swallowed catch clause)
+        # does not exclude the match.  An optional `throws` clause is accepted
+        # because override stubs commonly keep the interface signature
+        # verbatim.  Bodies deeper than one brace level, or longer than the
+        # bounded window, remain unexamined.
+        regex=(r'checkServerTrusted\s*\([^)]*\)\s*'
+               r'(?:throws\s+[\w$.]+(?:\s*,\s*[\w$.]+)*)?\s*\{'
+               r'(?:(?!throw\s+)[^{}]){0,120}?'
+               r'(?:\{(?:(?!throw\s+)[^{}]){0,120}?\}'
+               r'(?:(?!throw\s+)[^{}]){0,120}?)*\}'),
+        note="Non-throwing checkServerTrusted body disables PKI validation entirely; bodies that throw on failure are the secure pattern and are excluded.",
     ),
     dict(
         id="NET-HOSTNAME",

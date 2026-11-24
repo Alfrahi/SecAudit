@@ -32,7 +32,10 @@
             </intent-filter>
         </activity>
 
-        <activity android:name=".SecretActivity" android:exported="true" />
+        <activity android:name=".SecretActivity" android:exported="true"
+            android:taskAffinity="com.secaudit.fixture.hijack"
+            android:launchMode="singleTask"
+            android:allowTaskReparenting="true" />
 
         <service android:name=".SyncService" android:exported="true" />
 

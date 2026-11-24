@@ -123,6 +123,11 @@ def parse_manifest(manifest: Path) -> dict:
         filters = el.findall("intent-filter")
         exported = exported_attr == "true"
         if exported_attr is None and filters:
+            # Manifest-declared default: before targetSdk 31 a filtered
+            # component without android:exported really is reachable by other
+            # apps; on 31+ the platform refuses the implicit default, which
+            # MANIFEST-EXPLICIT-EXPORT reports.  `exported` here models the
+            # declaration, not the platform-effective value.
             exported = True
         intent_filters = []
         for f in filters:
@@ -148,6 +153,7 @@ def parse_manifest(manifest: Path) -> dict:
             "grantUriPermissions": _attr(el, "grantUriPermissions"),
             "launchMode": _attr(el, "launchMode"),
             "taskAffinity": _attr(el, "taskAffinity"),
+            "allowTaskReparenting": _attr(el, "allowTaskReparenting"),
             "authorities": _attr(el, "authorities"),
             "schemes": [(_attr(d, "scheme"), _attr(d, "host")) for f in filters
                         for d in f.findall("data")],
@@ -230,15 +236,49 @@ def _netcfg_findings(resroot: Path) -> list[dict]:
                 out.append({"file": str(f), "issue": "domain-config cleartextTrafficPermitted=true",
                             "host": ",".join(d.text for d in dc.findall("domain") if d.text)})
         if root.findall("debug-overrides"):
-            out.append({"file": str(f), "issue": "debug-overrides present"})
+            # Only honoured by the platform when the app is debuggable, so the
+            # tag lets manifest_findings downgrade this on release builds.
+            out.append({"file": str(f), "issue": "debug-overrides present",
+                        "tag": "debug_overrides"})
         # <trust-anchors> is normally nested under <base-config> or a
         # <domain-config>, so a direct findall() misses it entirely.
+        debug_nodes = {id(el) for do in root.findall("debug-overrides") for el in do.iter()}
         for tc in root.iter("trust-anchors"):
             for c in tc.findall("certificates"):
                 sources = (_netcfg_attr(c, "src") or "").split("|")
                 if "user" in sources:
-                    out.append({"file": str(f), "issue": "trusts user-installed CAs"})
+                    # Only trust anchors declared under <debug-overrides> are
+                    # debug-gated; a user anchor in base-config/domain-config
+                    # re-enables user-CA trust on release builds too.
+                    tagged = id(tc) in debug_nodes
+                    out.append({"file": str(f), "issue": "trusts user-installed CAs",
+                                "tag": "debug_overrides" if tagged else "user_trust_anchors"})
     return out
+
+
+def is_release_build(mf: dict, inv: dict | None = None) -> bool:
+    """True when the manifest is not debuggable and the APK is signed with a
+    modern (v2+) scheme.
+
+    Unknown signing state counts as *not* release so that netsec alerting
+    stays conservative for direct callers that pass no inventory.
+    """
+    flags = (mf or {}).get("flags", {}) if isinstance(mf, dict) else {}
+    if flags.get("debuggable") == "true":
+        return False
+    cert = (inv or {}).get("cert") or {}
+    if cert.get("v1_only"):
+        return False
+    # Scheme names are matched as whole tokens ("v2", "v2+ (APK Sig Block)"),
+    # never as substrings, so a future "v2-legacy" style name cannot pass.
+    # Values that do not start with a word character (or are blank) contribute
+    # no token instead of raising.
+    tokens = []
+    for s in cert.get("schemes") or []:
+        m = re.match(r"[A-Za-z0-9]+", str(s).strip())
+        if m:
+            tokens.append(m.group(0).lower())
+    return any(t in ("v2", "v3", "v4") for t in tokens)
 
 
 _LAUNCHER_ACTIONS = frozenset({"android.intent.action.MAIN"})
@@ -284,7 +324,8 @@ def is_launcher_exempt(comp: dict) -> bool:
     return any(is_launcher_filter(f) for f in comp.get("intent_filters", []))
 
 
-def manifest_findings(mf: dict, netcfg: list[dict], java_src: Path | None) -> list[RM.Finding]:
+def manifest_findings(mf: dict, netcfg: list[dict], java_src: Path | None,
+                      inv: dict | None = None) -> list[RM.Finding]:
     F: list[RM.Finding] = []
     flags = mf.get("flags", {})
     sdk = mf.get("sdk", {})
@@ -292,6 +333,12 @@ def manifest_findings(mf: dict, netcfg: list[dict], java_src: Path | None) -> li
         target = int(sdk.get("targetSdkVersion") or 0)
     except ValueError:
         target = 0
+
+    def _implicit_export(c: dict) -> bool:
+        # On targetSdk 31+ a component with an intent-filter but no explicit
+        # android:exported is reported once, by MANIFEST-EXPLICIT-EXPORT, not
+        # a second time in the exported-components inventory.
+        return target >= 31 and bool(c.get("has_filters")) and c.get("exported_attr") is None
 
     if flags.get("debuggable") == "true":
         F.append(_mk("MANIFEST-DEBUGGABLE", "confirmed", 'android:debuggable="true"'))
@@ -337,9 +384,10 @@ def manifest_findings(mf: dict, netcfg: list[dict], java_src: Path | None) -> li
             severity="high" if c.get("tag") in ("provider", "service") else "medium",
             location="AndroidManifest.xml",
         ))
-    if exported:
+    inv_exported = [c for c in exported if not _implicit_export(c)]
+    if inv_exported:
         launcher_exempt = [
-            c.get("name") for c in exported
+            c.get("name") for c in inv_exported
             if is_launcher_exempt(c) and c.get("name")
         ]
 
@@ -354,10 +402,10 @@ def manifest_findings(mf: dict, netcfg: list[dict], java_src: Path | None) -> li
             "MANIFEST-EXPORTED-COMPONENTS",
             "confirmed",
             "; ".join(f'{c.get("tag")}:{c.get("name")}{_comp_status(c)}'
-                      for c in exported),
+                      for c in inv_exported),
             location="AndroidManifest.xml",
             extra={
-                "components": exported,
+                "components": inv_exported,
                 "launcher_exempt": launcher_exempt,
             },
         ))
@@ -397,17 +445,28 @@ def manifest_findings(mf: dict, netcfg: list[dict], java_src: Path | None) -> li
             extra={"unverified_applinks": unverified_applinks},
         ))
 
-    lacking_affinity = [
-        f'{c.get("name")}(mode={c.get("launchMode")},affinity={c.get("taskAffinity")})'
-        for c in mf.get("components", [])
-        if c.get("taskAffinity") is None and c.get("tag", "").startswith("activity")
+    # Task hijacking needs a correlation of signals, not any single attribute:
+    # an explicit allowTaskReparenting="true" (which lets an activity move
+    # into a task launched by another app), or a custom taskAffinity combined
+    # with a single-task launch mode.  Activities that simply omit the
+    # attributes (the platform default) are not a defect.
+    pkg_affinity = mf.get("package_attr")
+    hijack = [
+        c for c in mf.get("components", [])
+        if c.get("tag", "").startswith("activity")
+        and (c.get("allowTaskReparenting") == "true"
+             or (c.get("taskAffinity") not in (None, "", pkg_affinity)
+                 and c.get("launchMode") in ("singleTask", "singleInstance")))
     ]
-    if lacking_affinity:
+    if hijack:
         F.append(_mk(
             "MANIFEST-TASKAFFINITY",
             "potential",
-            "Components lacking taskAffinity or using standard launchMode: "
-            + "; ".join(lacking_affinity),
+            "Activities with explicit allowTaskReparenting, or a custom taskAffinity combined with a single-task launch mode, are task-hijacking targets: "
+            + "; ".join(
+                f'{c.get("name")}(mode={c.get("launchMode")},affinity={c.get("taskAffinity")},'
+                f'reparenting={c.get("allowTaskReparenting")})'
+                for c in hijack),
             location="AndroidManifest.xml",
         ))
 
@@ -425,12 +484,32 @@ def manifest_findings(mf: dict, netcfg: list[dict], java_src: Path | None) -> li
     bad = [n for n in netcfg if n["issue"] != "pin-set present" and n.get("tag") != "pin_strength"]
     pins = [n for n in netcfg if n["issue"] == "pin-set present"]
     if bad:
+        release = is_release_build(mf, inv)
+        # Only issues inside <debug-overrides> take effect in debuggable
+        # builds; on a release-signed build they are inert and the finding
+        # drops to info instead of alarming.  User trust anchors declared in
+        # base-config/domain-config are honoured on release builds too and
+        # never downgraded.
+        gated = [n for n in bad if n.get("tag") == "debug_overrides"]
+        hard = [n for n in bad if n.get("tag") != "debug_overrides"]
+        if release and not hard:
+            sev = "info"
+        elif any("user" in n["issue"] or "cleartext" in n["issue"] for n in hard) or (gated and not release):
+            sev = "high"
+        elif hard:
+            sev = "medium"
+        else:
+            sev = "info"
+        overrides = {}
+        if release and gated:
+            overrides["extra"] = {"debug_only_issues": [n["issue"] for n in gated]}
         F.append(_mk(
             "MANIFEST-NETSEC-CFG",
             "confirmed",
             "; ".join(f'{n["issue"]} ({n["file"]})' for n in bad),
-            severity="high" if any("user" in n["issue"] or "cleartext" in n["issue"] for n in bad) else "medium",
+            severity=sev,
             location=bad[0].get("file", "res/xml/network_security_config.xml"),
+            **overrides,
         ))
     if pins:
         F.append(_mk(
@@ -543,10 +622,7 @@ def manifest_findings(mf: dict, netcfg: list[dict], java_src: Path | None) -> li
         ))
 
     if target >= 31:
-        implicit_exported = [
-            c for c in mf.get("components", [])
-            if c.get("has_filters") and c.get("exported_attr") is None
-        ]
+        implicit_exported = [c for c in mf.get("components", []) if _implicit_export(c)]
         if implicit_exported:
             F.append(_mk(
                 "MANIFEST-EXPLICIT-EXPORT",
@@ -1858,7 +1934,7 @@ def analyse_apk(apk: Path, skip_decompile: bool = False,
         target_sdk = int(str(md.get("sdk", {}).get("targetSdkVersion") or 0) or 0)
     except ValueError:
         target_sdk = 0
-    findings += manifest_findings(md, netcfg, src if src.exists() else None)
+    findings += manifest_findings(md, netcfg, src if src.exists() else None, inv=inv)
     framework_finding = _framework_finding(framework)
     if framework_finding:
         findings.append(framework_finding)
