@@ -46,7 +46,23 @@ def build_parser() -> argparse.ArgumentParser:
     common_p.add_argument("--reports-dir", help="override reports directory path", default=None)
     common_p.add_argument("--strict", action="store_true", help="exit with status 2 if any stage cannot run")
 
-    p = argparse.ArgumentParser(prog="audit", description="Android app security audit toolkit", parents=[common_p])
+    p = argparse.ArgumentParser(
+        prog="audit",
+        description="Android app security audit toolkit",
+        parents=[common_p],
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "examples (run via ./sec-audit <command>):\n"
+            "  ./sec-audit preflight                             # verify tools, device, MobSF, ZAP\n"
+            "  ./sec-audit static --apk apks/app.apk             # run static analysis on one APK\n"
+            "  ./sec-audit dynamic --apk apks/app.apk --duration 60 --unpin\n"
+            "                                                    # 60s Frida session with TLS unpinning\n"
+            "  ./sec-audit all --skip mobsf --skip sca           # pipeline skipping MobSF and SCA\n"
+            "  ./sec-audit report --format sarif --fail-on high  # SARIF report, gate on high+\n"
+            "  ./sec-audit all -j 4                              # audit up to 4 APKs in parallel\n"
+            "  ./sec-audit clean --yes                           # reclaim work/ intermediates\n"
+        ),
+    )
     sub = p.add_subparsers(dest="cmd", required=True)
 
     def add(name, help_text, apk=False, pkg=False):

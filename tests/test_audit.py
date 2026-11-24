@@ -11462,5 +11462,61 @@ class TestConsistentLogging(unittest.TestCase):
         self.assertEqual(err.getvalue().strip(), "[x] FATAL: bad input")
 
 
+class TestCliHelpExamples(unittest.TestCase):
+    """CLI help output includes actionable usage examples that match parser flags."""
+
+    def test_help_contains_examples_and_key_subcommands(self):
+        help_text = A.build_parser().format_help()
+        self.assertIn("examples", help_text.lower())
+        for subcmd in ("preflight", "static", "dynamic", "report", "all", "clean"):
+            self.assertIn(subcmd, help_text)
+
+    def test_help_examples_parse_cleanly(self):
+        import shlex
+
+        parser = A.build_parser()
+        epilog = parser.epilog or ""
+        commands: list[str] = []
+        for line in epilog.splitlines():
+            stripped = line.strip()
+            if not stripped or stripped.startswith("examples"):
+                continue
+            if stripped.startswith("./sec-audit "):
+                commands.append(stripped)
+            elif not stripped.startswith("#") and commands:
+                commands[-1] = f"{commands[-1]} {stripped}"
+
+        parsed_by_cmd: list[argparse.Namespace] = []
+        for cmd in commands:
+            tokens = shlex.split(cmd, comments=True)
+            self.assertEqual(tokens[0], "./sec-audit")
+            parsed = parser.parse_args(tokens[1:])
+            self.assertTrue(getattr(parsed, "cmd", None))
+            parsed_by_cmd.append(parsed)
+
+        self.assertEqual(len(parsed_by_cmd), 7)
+        by_cmd = [(p.cmd, p) for p in parsed_by_cmd]
+        dyn = next(p for c, p in by_cmd if c == "dynamic")
+        self.assertEqual(dyn.duration, 60)
+        self.assertTrue(dyn.unpin)
+        all_skip = next(p for c, p in by_cmd if c == "all" and p.skip)
+        self.assertEqual(all_skip.skip, ["mobsf", "sca"])
+        all_jobs = next(p for c, p in by_cmd if c == "all" and p.jobs == 4)
+        self.assertEqual(all_jobs.jobs, 4)
+        rep = next(p for c, p in by_cmd if c == "report")
+        self.assertEqual(rep.format, "sarif")
+        self.assertEqual(rep.fail_on, "high")
+        cl = next(p for c, p in by_cmd if c == "clean")
+        self.assertTrue(cl.yes)
+
+    def test_main_help_exits_zero_with_examples(self):
+        out = io.StringIO()
+        with mock.patch("sys.stdout", out):
+            with self.assertRaises(SystemExit) as cm:
+                A.main(["--help"])
+        self.assertEqual(cm.exception.code, 0)
+        self.assertIn("examples", out.getvalue().lower())
+
+
 if __name__ == "__main__":
     unittest.main()
