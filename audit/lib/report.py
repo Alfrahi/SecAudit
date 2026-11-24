@@ -116,6 +116,7 @@ the app (for example `EncryptedSharedPreferences` in use)._
 6. Dynamic: Frida hooks on a local emulator — crypto, storage, network, TLS
    trust, WebView, IPC, logging.
 7. Proxy: ZAP in **passive** mode only; no active scanning of third parties.
+   Observation scope: {zap_scope}.
 
 ## 6. Limitations
 
@@ -185,6 +186,19 @@ def _engagement_block(cfg: C.Config | dict | None = None) -> str:
     lines = [f"**{label}:** {str(value).strip()}"
              for label, value in rows if value and str(value).strip()]
     return ("\n" + "\n".join(lines) + "\n") if lines else ""
+
+
+def _zap_scope_note(cfg: C.Config | dict | None = None) -> str:
+    """Describe the passive proxy's declared observation boundary."""
+    # Local import keeps report rendering decoupled from the ZAP controller.
+    from . import zap as Z
+    scope = Z.configured_scope(cfg=cfg)
+    if scope == "observed":
+        return ("**observed hosts** — every host contacted by the app under test "
+                "on the authorised device/emulator, not a pre-declared target list")
+    # Reserved for a future declared-scope vocabulary; today only "observed"
+    # is valid, so configured_scope never returns anything else.
+    return f"**{scope}**"
 
 
 def _active(findings: list[dict]) -> list[dict]:
@@ -1521,6 +1535,7 @@ def render_app(apk: Path, include_potential: bool = False,
         "positives": pos_block,
         "coverage": COV.coverage_table(status),
         "coverage_notes": coverage_notes,
+        "zap_scope": _zap_scope_note(cfg=c),
         "framework": _framework_block(framework),
         "framework_limit": _framework_limit(framework),
         "findings": "\n".join(_block(f, i) for i, f in enumerate(primary, 1)) or "None.",

@@ -411,6 +411,7 @@ KNOWN_CONFIG_SCHEMA = {
         "port": (int,),
         "host": (str,),
         "mode": (str,),
+        "scope": (str,),
         "api_key_env": (str,),
         "use_system_ca": (bool,),
     },
@@ -578,6 +579,10 @@ def validate_config(cfg: dict) -> list[str]:
             warnings.append(
                 f"invalid zap.mode '{mode}'; expected one of safe|protect|standard|attack"
             )
+    if isinstance(zap, dict) and "scope" in zap:
+        scope = zap["scope"]
+        if isinstance(scope, str) and scope.strip().lower() not in ("observed",):
+            warnings.append(f"invalid zap.scope '{scope}'; expected observed")
 
     sca = cfg.get("sca")
     if isinstance(sca, dict):
@@ -676,7 +681,7 @@ def load_config(path: Path | str | None = None) -> Config:
         "mobsf": {"enabled": False, "api_key_env": "MOBSF_API_KEY",
                   "image": "opensecurity/mobile-security-framework-mobsf:latest",
                   "data_dir": ".mobsf", "startup_timeout_sec": 180},
-        "zap": {"port": 8090, "mode": "safe"},
+        "zap": {"port": 8090, "mode": "safe", "scope": "observed"},
         "sca": {
             "osv": {
                 "enabled": False,
