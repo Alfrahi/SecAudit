@@ -1874,7 +1874,11 @@ def analyse_apk(apk: Path, skip_decompile: bool = False,
                         shutil.move(str(ap), str(new_base / "apktool"))
                         ap = new_base / "apktool"
                     except Exception:
-                        ap = decode(apk, new_base / "apktool") or new_base / "apktool"
+                        old_ap = ap
+                        decoded = decode(apk, new_base / "apktool")
+                        if decoded is not None and old_ap != decoded and old_ap.exists():
+                            shutil.rmtree(old_ap, ignore_errors=True)
+                        ap = decoded or (new_base / "apktool")
                 base = new_base
     slug = C.slugify(pkg or apk.stem)
     base = C.work_dir(cfg=c) / slug

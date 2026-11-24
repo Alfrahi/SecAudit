@@ -11518,5 +11518,136 @@ class TestCliHelpExamples(unittest.TestCase):
         self.assertIn("examples", out.getvalue().lower())
 
 
+class TestTempDirCleanup(unittest.TestCase):
+    """Temporary scratch and fallback directories are cleaned reliably."""
+
+    def setUp(self):
+        self.old_fallback = dict(C._FALLBACK_DIRS)
+        self.old_temps = set(C._TEMP_DIRS)
+        C._FALLBACK_DIRS.clear()
+        C._TEMP_DIRS.clear()
+
+    def tearDown(self):
+        C.cleanup_temp_dirs(include_empty_fallbacks=True)
+        C._FALLBACK_DIRS.clear()
+        C._FALLBACK_DIRS.update(self.old_fallback)
+        C._TEMP_DIRS.clear()
+        C._TEMP_DIRS.update(self.old_temps)
+
+    def test_temp_dir_context_cleans_on_success_and_exception(self):
+        with C.temp_dir() as td:
+            self.assertTrue(td.is_dir())
+            self.assertEqual(td.stat().st_mode & 0o777, 0o700)
+            (td / "scratch.txt").write_text("x", encoding="utf-8")
+            self.assertIn(td, C._TEMP_DIRS)
+        self.assertFalse(td.exists())
+        self.assertNotIn(td, C._TEMP_DIRS)
+
+        captured_path = None
+        with self.assertRaises(RuntimeError):
+            with C.temp_dir() as td2:
+                captured_path = td2
+                (td2 / "scratch.txt").write_text("y", encoding="utf-8")
+                raise RuntimeError("boom")
+        self.assertIsNotNone(captured_path)
+        self.assertFalse(captured_path.exists())
+
+    def test_cleanup_removes_empty_fallback_but_preserves_populated_fallback(self):
+        with tempfile.TemporaryDirectory() as root:
+            empty_fb = Path(root) / "secaudit-work-empty"
+            empty_fb.mkdir()
+            populated_fb = Path(root) / "secaudit-reports-full"
+            populated_fb.mkdir()
+            report_file = populated_fb / "app-report.md"
+            report_file.write_text("# Report", encoding="utf-8")
+
+            C._FALLBACK_DIRS["work"] = empty_fb
+            C._FALLBACK_DIRS["reports"] = populated_fb
+
+            removed = C.cleanup_temp_dirs(include_empty_fallbacks=True)
+            self.assertEqual(removed, 1)
+            self.assertFalse(empty_fb.exists())
+            self.assertTrue(report_file.exists())
+
+    def test_cleanup_skips_symlinks_and_respects_empty_flag(self):
+        with tempfile.TemporaryDirectory() as root:
+            target = Path(root) / "external"
+            target.mkdir()
+            (target / "keep.txt").write_text("keep", encoding="utf-8")
+            link = Path(root) / "secaudit-tmp-link"
+            link.symlink_to(target)
+            C._TEMP_DIRS.add(link)
+
+            empty_fb = Path(root) / "secaudit-work-empty"
+            empty_fb.mkdir()
+            C._FALLBACK_DIRS["work"] = empty_fb
+
+            removed = C.cleanup_temp_dirs(include_empty_fallbacks=False)
+            self.assertEqual(removed, 0)
+            self.assertTrue(target.exists() and (target / "keep.txt").exists())
+            self.assertTrue(empty_fb.exists())
+
+            removed2 = C.cleanup_temp_dirs(include_empty_fallbacks=True)
+            self.assertEqual(removed2, 1)
+            self.assertFalse(empty_fb.exists())
+
+    def test_is_writable_leaves_no_probe_files(self):
+        with tempfile.TemporaryDirectory() as root:
+            target = Path(root) / "work"
+            self.assertTrue(C._is_writable(target))
+            self.assertEqual(list(target.iterdir()), [])
+
+    def test_static_move_failure_cleans_old_apktool_only_on_decode_success(self):
+        manifest_xml = (
+            '<?xml version="1.0" encoding="utf-8"?>\n'
+            '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.pkg.moved">\n'
+            '    <application android:label="MovedApp" />\n'
+            '</manifest>'
+        )
+        for decode_succeeds in (True, False):
+            with tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                work = root / "work"
+                apk = root / "app_stem.apk"
+                apk.write_bytes(b"PK")
+                stem_apktool = work / "app_stem" / "apktool"
+                pkg_apktool = work / "com.pkg.moved" / "apktool"
+
+                def fake_decode(_apk, outdir):
+                    outdir.mkdir(parents=True, exist_ok=True)
+                    (outdir / "AndroidManifest.xml").write_text(manifest_xml, encoding="utf-8")
+                    if outdir == stem_apktool:
+                        return outdir
+                    return outdir if decode_succeeds else None
+
+                with mock.patch.dict(os.environ, {"SECAUDIT_WORK_DIR": str(work), "SECAUDIT_REPORTS_DIR": str(root / "reports")}), \
+                     mock.patch.object(S, "decode", side_effect=fake_decode), \
+                     mock.patch.object(S, "decompile", return_value=None), \
+                     mock.patch.object(INV, "inventory", return_value={"package": "com.pkg.moved", "cert": {"v2": True}, "badging": {}}), \
+                     mock.patch.object(S.shutil, "move", side_effect=OSError("EXDEV")):
+                    S.analyse_apk(apk, skip_decompile=True, cfg={"paths": {"work": str(work)}})
+
+                if decode_succeeds:
+                    self.assertFalse(stem_apktool.exists())
+                else:
+                    self.assertTrue(stem_apktool.exists())
+
+    def test_atexit_cleanup_is_registered(self):
+        src = Path(C.__file__).read_text(encoding="utf-8")
+        tree = ast.parse(src)
+        registered = [
+            node for node in ast.walk(tree)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == "atexit"
+            and node.func.attr == "register"
+            and node.args
+            and isinstance(node.args[0], ast.Name)
+            and node.args[0].id == "cleanup_temp_dirs"
+        ]
+        self.assertEqual(len(registered), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
