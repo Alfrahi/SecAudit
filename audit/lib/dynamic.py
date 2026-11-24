@@ -706,96 +706,147 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
         C.warn(f"no APKs found in {C.apks_dir(cfg=c)}")
         return 1
 
+    failed = False
     dev = frida.get_device(serial, timeout=10)
-    for apk in apks:
-        base = C.workdir_for(apk, cfg=c)
-        inv = C.read_json(base / "inventory.json") or {}
-        package = pkg or inv.get("package")
-        if not package:
-            # No inventory yet: read the package straight from the APK instead
-            # of spawning "unknown.<stem>", which frida cannot resolve.
-            from . import inventory as INV
+    try:
+        for apk in apks:
+            base = C.workdir_for(apk, cfg=c)
+            inv = C.read_json(base / "inventory.json") or {}
+            package = pkg or inv.get("package")
+            if not package:
+                # No inventory yet: read the package straight from the APK instead
+                # of spawning "unknown.<stem>", which frida cannot resolve.
+                from . import inventory as INV
 
-            package = INV.package_of(apk, cfg=c) or f"unknown.{apk.stem}"
-        outdir = base / "dynamic"
-        outdir.mkdir(parents=True, exist_ok=True)
+                package = INV.package_of(apk, cfg=c) or f"unknown.{apk.stem}"
+            outdir = base / "dynamic"
+            outdir.mkdir(parents=True, exist_ok=True)
 
-        js, hooks = load_scripts(
-            c.get("frida.hooks", DEFAULT_HOOKS),
-            opts=_hook_opts(opts),
-        )
-        C.log(f"loaded hooks: {', '.join(hooks)}")
+            js, hooks = load_scripts(
+                c.get("frida.hooks", DEFAULT_HOOKS),
+                opts=_hook_opts(opts),
+            )
+            C.log(f"loaded hooks: {', '.join(hooks)}")
 
-        if not D.pkg_installed(serial, package):
-            C.log(f"installing {apk.name} on {serial}")
-            if not D.install(serial, apk, cfg=c):
-                C.warn("install failed, skipping")
-                continue
-        D.clear_data(serial, package)
+            if not D.pkg_installed(serial, package):
+                C.log(f"installing {apk.name} on {serial}")
+                if not D.install(serial, apk, cfg=c):
+                    C.warn("install failed, skipping")
+                    continue
+            D.clear_data(serial, package)
 
-        # Spawn suspended, attach, install hooks, then resume.  Because the Java
-        # bridge is embedded in the script, the installers run as soon as ART is
-        # initialised - i.e. before Activity.onCreate, giving full coverage.
-        C.log(f"spawning {package} (suspended)")
-        D.adb("-s", serial, "shell", "am", "force-stop", package, timeout=60)
-        activity = _launchable_activity(inv)
-        pid = dev.spawn([package])
-        session = dev.attach(pid)
-        script = session.create_script(js)
-        events: list[dict] = []
-        script.on("message", _events_to(events))
-        script.load()
-        dev.resume(pid)
-        # Deliver the launch intent if the activity was not started during spawn
-        _launch_app(serial, package, activity)
+            events: list[dict] = []
+            saved = False
 
-        for _ in range(90):
-            time.sleep(1)
-            probe = D.adb("-s", serial, "shell", "pidof", package, timeout=30)
-            if probe.stdout.strip():
-                pid = int(probe.stdout.strip().split()[0])
-                break
-        else:
-            C.warn(f"{package} never appeared; hooks may not have fired")
+            def _save_events() -> dict | None:
+                """Persist the collected events exactly once.
 
-        C.log(f"instrumented pid {pid} - exercising {package}")
-        # Per-target wait: an interrupt on one target must not zero the
-        # requested duration for the remaining targets.
-        wait = duration
-        if wait is None:
+                report reads findings.json/observations.json, and a missing file
+                makes the whole dynamic stage look not-run, so an interrupt during
+                the save retries once instead of discarding the run.  The retry
+                never re-enters this helper, and the interrupt itself is always
+                re-raised so the operator's stop is not swallowed.
+                """
+                nonlocal saved
+                if saved:
+                    return None
+                try:
+                    summary = _persist(outdir, events, cfg=c)
+                    saved = True
+                    return summary
+                except KeyboardInterrupt:
+                    C.warn("interrupted while saving; retrying once")
+                    summary = _persist(outdir, events, cfg=c)
+                    saved = True
+                    raise
+                except Exception as exc:
+                    C.warn(f"could not persist dynamic events: {exc}")
+                    return None
+
             try:
-                if not sys.__stdin__.isatty():
-                    wait = 60
-                else:
-                    input("press Enter when finished with the app (or Ctrl-C to abort): ")
-            except (EOFError, KeyboardInterrupt):
-                C.warn("interrupted, detaching")
-                wait = 0
-        try:
-            if wait:
-                time.sleep(min(wait, 1800))
-        except KeyboardInterrupt:
-            # Ctrl-C during the observation window must still detach and write
-            # the collected events/findings, not discard them.
-            C.warn("interrupted, detaching")
-        try:
-            session.detach()
-        except KeyboardInterrupt:
-            C.warn("interrupted during detach; saving results")
-        except Exception:
-            pass
+                # Spawn suspended, attach, install hooks, then resume.  Because the Java
+                # bridge is embedded in the script, the installers run as soon as ART is
+                # initialised - i.e. before Activity.onCreate, giving full coverage.
+                C.log(f"spawning {package} (suspended)")
+                D.adb("-s", serial, "shell", "am", "force-stop", package, timeout=60)
+                activity = _launchable_activity(inv)
+                pid = dev.spawn([package])
+                session = dev.attach(pid)
+                script = session.create_script(js)
+                script.on("message", _events_to(events))
+                script.load()
+                dev.resume(pid)
+                # Deliver the launch intent if the activity was not started during spawn
+                _launch_app(serial, package, activity)
 
-        # Persist what was collected even when interrupted mid-save: report
-        # reads findings.json/observations.json, and a missing file makes the
-        # whole dynamic stage look not-run.
-        try:
-            summary = _persist(outdir, events, cfg=c)
-        except KeyboardInterrupt:
-            C.warn("interrupted while saving; retrying once")
-            summary = _persist(outdir, events, cfg=c)
-        total_ev = sum(summary["counts"].values())
-        C.ok(f"{package}: {len(summary['findings'])} dynamic finding(s), {total_ev} hook events")
+                for _ in range(90):
+                    time.sleep(1)
+                    probe = D.adb("-s", serial, "shell", "pidof", package, timeout=30)
+                    if probe.stdout.strip():
+                        pid = int(probe.stdout.strip().split()[0])
+                        break
+                else:
+                    C.warn(f"{package} never appeared; hooks may not have fired")
+
+                C.log(f"instrumented pid {pid} - exercising {package}")
+                # Per-target wait: an interrupt on one target must not zero the
+                # requested duration for the remaining targets.
+                wait = duration
+                if wait is None:
+                    try:
+                        if not sys.__stdin__.isatty():
+                            wait = 60
+                        else:
+                            input("press Enter when finished with the app (or Ctrl-C to abort): ")
+                    except (EOFError, KeyboardInterrupt):
+                        C.warn("interrupted, detaching")
+                        wait = 0
+                try:
+                    if wait:
+                        if wait > 1800:
+                            C.warn(f"observation window is {wait}s; observing for the full requested duration")
+                        time.sleep(wait)
+                except KeyboardInterrupt:
+                    # Ctrl-C during the observation window must still detach and write
+                    # the collected events/findings, not discard them.
+                    C.warn("interrupted, detaching")
+                try:
+                    session.detach()
+                except KeyboardInterrupt:
+                    C.warn("interrupted during detach; saving results")
+                except Exception:
+                    pass
+
+                summary = _save_events()
+                if summary:
+                    total_ev = sum(summary["counts"].values())
+                    C.ok(f"{package}: {len(summary['findings'])} dynamic finding(s), {total_ev} hook events")
+                if via_proxy:
+                    Z.export(outdir / "zap", cfg=c)
+            except KeyboardInterrupt:
+                # A Ctrl-C outside the guarded sections stops the whole stage, but
+                # never without the evidence and the cleanup below.
+                C.warn(f"interrupted during {package}; saving results")
+                _save_events()
+                raise
+            except Exception as exc:
+                # A per-target instrumentation failure (frida refused the attach,
+                # an agent crash, a broken hook script) keeps its evidence, its
+                # cleanup and its log line, and the remaining targets still run:
+                # one uncooperative APK must not discard the whole batch.
+                C.err(f"{package}: instrumentation failed: {exc}")
+                _save_events()
+                failed = True
+            finally:
+                # Whatever ended this target - success, interrupt or crash - the
+                # audited app must not stay installed.
+                if bool(c.get("dynamic.uninstall_after", True)):
+                    if not D.uninstall(serial, package):
+                        C.warn(f"{package} could not be removed from the device")
+    # Single proxy cleanup for every exit path (success, interrupt, crash, or
+    # a target skipped before instrumentation): the proxy was set once before
+    # the loop, and later targets should keep being mirrored through it.
+    finally:
         if via_proxy:
-            Z.export(outdir / "zap", cfg=c)
             Z.clear_proxy_on_device(serial)
-    return 0
+    return 1 if failed else 0

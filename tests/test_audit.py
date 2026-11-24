@@ -296,6 +296,249 @@ class TestZapProxy(unittest.TestCase):
             D.adb = orig_adb
 
 
+class TestRunShellGuard(unittest.TestCase):
+    """common.run() must only ever receive an argv list."""
+
+    def test_string_command_is_refused(self):
+        with self.assertRaises(TypeError):
+            C.run("echo hello")
+        with self.assertRaises(TypeError):
+            C.run("echo %s" % "sensitive")
+
+    def test_list_command_still_executes(self):
+        p = C.run(["echo", "hello"])
+        self.assertEqual(p.returncode, 0)
+        self.assertIn("hello", p.stdout)
+
+    def test_explicit_shell_form_works(self):
+        # A shell is genuinely needed only rarely; when it is, the argv form
+        # is the opt-in ("sh -c"), never a bare string.
+        p = C.run(["sh", "-c", "echo hello"])
+        self.assertEqual(p.returncode, 0)
+        self.assertIn("hello", p.stdout)
+
+    def test_timeout_warning_renders_list_command(self):
+        p = C.run(["sleep", "5"], timeout=1, check=False)
+        self.assertEqual(p.returncode, 124)
+        self.assertIn("timeout after 1s", p.stderr)
+
+
+class TestDynamicRobustness(unittest.TestCase):
+    """Failure-path behaviour of the dynamic stage with a mocked device/proxy.
+
+    No device, tool or network is touched: every collaborator (frida, adb,
+    frida-server, the ZAP proxy) is replaced.
+    """
+
+    def setUp(self):
+        self.old_config = C.CONFIG
+        C.load_config()
+        self.td = tempfile.TemporaryDirectory()
+        self.p = Path(self.td.name)
+        self.apk = self.p / "test.apk"
+        self.apk.write_bytes(b"")
+        (self.p / "work").mkdir()
+        self.cfg = {
+            "paths": {"work": str(self.p / "work")},
+            "dynamic": {"uninstall_after": True},
+            "device": {},
+        }
+
+    def tearDown(self):
+        C.CONFIG = self.old_config
+        self.td.cleanup()
+
+    def _run_mocks(self, calls, crash=False, interrupt=False, crash_first_only=False):
+        from types import SimpleNamespace
+
+        def fake_adb(*args, **kwargs):
+            if "pidof" in args:
+                return CompletedProcess(list(args), 0, "4242\n", "")
+            return CompletedProcess(list(args), 0, "", "")
+
+        def fake_uninstall(serial, pkg):
+            calls["uninstalled"].append(pkg)
+            return True
+
+        class FakeScript:
+            def __init__(self):
+                self.cb = None
+
+            def on(self, event, cb):
+                if event == "message":
+                    self.cb = cb
+
+            def load(self):
+                calls["loads"] = calls.get("loads", 0) + 1
+                if self.cb:
+                    self.cb({"payload": {"hook": "storage", "ts": 1,
+                                         "data": {"event": "put", "key_type": "token"}}}, None)
+                if crash and (not crash_first_only or calls["loads"] == 1):
+                    raise RuntimeError("frida agent crashed")
+                if interrupt and (not crash_first_only or calls["loads"] == 1):
+                    raise KeyboardInterrupt("operator interrupt")
+
+            def detach(self):
+                pass
+
+        class FakeSession:
+            def create_script(self, js):
+                return FakeScript()
+
+            def detach(self):
+                pass
+
+        class FakeDevice:
+            def spawn(self, pkg):
+                return 4242
+
+            def attach(self, pid):
+                return FakeSession()
+
+            def resume(self, pid):
+                pass
+
+        fake_frida = SimpleNamespace(get_device=lambda serial, timeout=10: FakeDevice())
+        return (
+            mock.patch.object(DEV, "select_device", return_value="emulator-5554"),
+            mock.patch.object(FS, "ensure_running", return_value=True),
+            mock.patch.object(DEV, "pkg_installed", return_value=True),
+            mock.patch.object(DEV, "install", return_value=True),
+            mock.patch.object(DEV, "clear_data"),
+            mock.patch.object(DEV, "adb", side_effect=fake_adb),
+            mock.patch.object(DEV, "uninstall", side_effect=fake_uninstall),
+            mock.patch.object(INV, "package_of", return_value="com.example.testapp"),
+            mock.patch.object(Z, "start", return_value=0),
+            mock.patch.object(Z, "config_passive"),
+            mock.patch.object(Z, "set_proxy_on_device"),
+            mock.patch.object(Z, "export"),
+            mock.patch.object(Z, "clear_proxy_on_device",
+                              side_effect=lambda *a, **k: calls.__setitem__("cleared", calls["cleared"] + 1)),
+            mock.patch("time.sleep"),
+            mock.patch.dict(sys.modules, {"frida": fake_frida}),
+        )
+
+    def _enter(self, calls, **kwargs):
+        """Enter the full mock set for dynamic.run and return the ExitStack.
+
+        Extra patches applied afterwards (mock.patch.object(...) in the call
+        site's with statement) override the base mocks, because the with
+        statement applies its items left to right.
+        """
+        import contextlib
+        stack = contextlib.ExitStack()
+        try:
+            for p_ in self._run_mocks(calls, **kwargs):
+                stack.enter_context(p_)
+        except BaseException:
+            stack.close()
+            raise
+        return stack
+
+    def test_crash_path_persists_events_and_cleans_up(self):
+        # A per-target instrumentation failure keeps its evidence, its cleanup
+        # and its log line, and reports the stage as failed (rc 1).
+        calls = {"uninstalled": [], "cleared": 0}
+        with self._enter(calls, crash=True):
+            rc = D.run([self.apk], duration=0, via_proxy=True, cfg=self.cfg)
+        self.assertEqual(rc, 1)
+        outdir = self.p / "work" / "test" / "dynamic"
+        events = C.read_json(outdir / "events.json")
+        self.assertEqual(len(events), 1)
+        self.assertTrue((outdir / "findings.json").is_file())
+        self.assertTrue((outdir / "observations.json").is_file())
+        self.assertEqual(calls["cleared"], 1)
+        self.assertEqual(calls["uninstalled"], ["com.example.testapp"])
+
+    def test_failure_does_not_skip_remaining_targets(self):
+        # One uncooperative APK must not discard the rest of the batch, and the
+        # proxy is cleared exactly once for the whole run.
+        second = self.p / "test2.apk"
+        second.write_bytes(b"")
+        calls = {"uninstalled": [], "cleared": 0}
+        with self._enter(calls, crash=True, crash_first_only=True):
+            rc = D.run([self.apk, second], duration=0, via_proxy=True, cfg=self.cfg)
+        self.assertEqual(rc, 1)
+        for stem in ("test", "test2"):
+            outdir = self.p / "work" / stem / "dynamic"
+            self.assertTrue((outdir / "events.json").is_file(),
+                            f"{stem} did not persist its dynamic evidence")
+        self.assertEqual(calls["uninstalled"],
+                         ["com.example.testapp", "com.example.testapp"])
+        self.assertEqual(calls["cleared"], 1)
+
+    def test_interrupt_stops_the_stage_after_saving(self):
+        # A Ctrl-C outside the guarded sections stops the whole stage, but never
+        # without the evidence and the cleanup.
+        calls = {"uninstalled": [], "cleared": 0}
+        with self._enter(calls, interrupt=True):
+            with self.assertRaises(KeyboardInterrupt):
+                D.run([self.apk], duration=0, via_proxy=True, cfg=self.cfg)
+        outdir = self.p / "work" / "test" / "dynamic"
+        events = C.read_json(outdir / "events.json")
+        self.assertEqual(len(events), 1)
+        self.assertEqual(calls["cleared"], 1)
+        self.assertEqual(calls["uninstalled"], ["com.example.testapp"])
+
+    def test_happy_path_writes_artifacts_and_cleans_up(self):
+        calls = {"uninstalled": [], "cleared": 0}
+        with self._enter(calls):
+            rc = D.run([self.apk], duration=0, via_proxy=True, cfg=self.cfg)
+        self.assertEqual(rc, 0)
+        outdir = self.p / "work" / "test" / "dynamic"
+        self.assertTrue((outdir / "events.json").is_file())
+        self.assertEqual(calls["cleared"], 1)
+        self.assertEqual(calls["uninstalled"], ["com.example.testapp"])
+
+    def test_uninstall_after_can_be_disabled(self):
+        cfg = dict(self.cfg, dynamic={"uninstall_after": False})
+        calls = {"uninstalled": [], "cleared": 0}
+        with self._enter(calls):
+            rc = D.run([self.apk], duration=0, via_proxy=True, cfg=cfg)
+        self.assertEqual(rc, 0)
+        self.assertEqual(calls["uninstalled"], [])
+        # the proxy is still cleared: that cleanup is not optional
+        self.assertEqual(calls["cleared"], 1)
+
+    def test_install_failure_still_clears_proxy(self):
+        # A target skipped before instrumentation must not leave the emulator
+        # pointing at the audit proxy.
+        import contextlib
+        calls = {"uninstalled": [], "cleared": 0}
+        with contextlib.ExitStack() as stack:
+            for p_ in self._run_mocks(calls):
+                stack.enter_context(p_)
+            # applied after the base patches so the install fails
+            stack.enter_context(mock.patch.object(DEV, "pkg_installed", return_value=False))
+            stack.enter_context(mock.patch.object(DEV, "install", return_value=False))
+            rc = D.run([self.apk], duration=0, via_proxy=True, cfg=self.cfg)
+        self.assertEqual(rc, 0)
+        self.assertEqual(calls["cleared"], 1)
+        self.assertEqual(calls["uninstalled"], [])
+
+    def test_no_proxy_leaves_no_residue(self):
+        calls = {"uninstalled": [], "cleared": 0}
+        with self._enter(calls):
+            rc = D.run([self.apk], duration=0, via_proxy=False, cfg=self.cfg)
+        self.assertEqual(rc, 0)
+        self.assertEqual(calls["cleared"], 0)
+        self.assertEqual(calls["uninstalled"], ["com.example.testapp"])
+
+    def test_observation_window_is_not_silently_capped(self):
+        # A requested duration above the former cap is honoured in full and
+        # announced, never truncated without a word.
+        calls = {"uninstalled": [], "cleared": 0}
+        slept = []
+        warns = []
+        with self._enter(calls), \
+                mock.patch("time.sleep", side_effect=lambda s: slept.append(s)), \
+                mock.patch.object(C, "warn", side_effect=lambda msg="": warns.append(msg)):
+            D.run([self.apk], duration=2000, via_proxy=False, cfg=self.cfg)
+        self.assertIn(2000, slept)
+        self.assertNotIn(1800, slept)
+        self.assertTrue(any("observation window is 2000s" in w for w in warns))
+
+
 class TestInventoryCert(unittest.TestCase):
     def test_cert_info_fallback(self):
         apk_path = ROOT / "apks" / "sec-fixture-vuln.apk"

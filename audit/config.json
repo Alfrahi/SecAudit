@@ -83,7 +83,8 @@
     }
   },
   "dynamic": {
-    "surface_unmatched_events": false
+    "surface_unmatched_events": false,
+    "uninstall_after": true
   },
   "report": {
     "stale_after_days": 30,

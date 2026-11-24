@@ -273,7 +273,7 @@ machine-specific absolute paths.
                            "resource_file_max_bytes": 2097152,
                            "resource_total_max_bytes": 20971520 } },
 
-  "dynamic": { "surface_unmatched_events": false },
+  "dynamic": { "surface_unmatched_events": false, "uninstall_after": true },
 
   "report": {
     "stale_after_days": 30,
@@ -791,6 +791,15 @@ emulator host (`10.0.2.2:8090`), mirrors traffic through the passive instance,
 and removes the proxy afterwards. `zap export [--apk X]` writes
 `zap_passive.json` into the application's `work/<package>/dynamic/zap/` (auto-attributed
 when exactly one dynamic target exists, or explicitly via `--apk`/`--out`, so `report` merges it).
+
+Whatever ends a dynamic run — success, interrupt or crash — the proxy is
+cleared once at the end and the audited app is uninstalled
+(`dynamic.uninstall_after`, default `true`; set it `false` to keep the app
+installed). Events collected before a mid-run failure are still persisted, so
+`report` sees the evidence. A single uncooperative APK (frida refuses the
+attach, an agent crash) is logged, cleaned up and skipped — the remaining
+targets still run and the stage reports failure with exit code 1 — while a
+Ctrl-C saves the current target and then stops the whole stage.
 
 ## Reports
 

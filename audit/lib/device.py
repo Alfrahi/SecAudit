@@ -177,8 +177,13 @@ def pkg_installed(serial: str, pkg: str) -> bool:
     return "package:" in (p.stdout or "")
 
 
-def uninstall(serial: str, pkg: str) -> None:
-    adb("-s", serial, "uninstall", pkg, timeout=120)
+def uninstall(serial: str, pkg: str) -> bool:
+    p = adb("-s", serial, "uninstall", pkg, timeout=120)
+    if p.returncode == 0:
+        C.log(f"uninstalled {pkg}")
+        return True
+    C.warn(f"uninstall failed for {pkg}: {(p.stderr or p.stdout or '').strip()[:200]}")
+    return False
 
 
 def clear_data(serial: str, pkg: str) -> None:

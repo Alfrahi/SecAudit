@@ -431,6 +431,7 @@ KNOWN_CONFIG_SCHEMA = {
     },
     "dynamic": {
         "surface_unmatched_events": (bool,),
+        "uninstall_after": (bool,),
     },
     "report": {
         "stale_after_days": (int,),
@@ -1008,15 +1009,24 @@ def info(msg: str = ""):
 
 
 def run(cmd, cwd=None, timeout=None, check=False, env=None, capture=True) -> subprocess.CompletedProcess:
-    """Run a command. Returns CompletedProcess; raises on timeout when check=True."""
-    shell = isinstance(cmd, str)
+    """Run a command. Returns CompletedProcess; raises on timeout when check=True.
+
+    Only the argv-list form is accepted.  A command string would be handed to
+    a shell, so any untrusted value that reaches it (APK names, package ids,
+    hosts from the app under test) could be interpreted as shell syntax.  A
+    shell is genuinely needed only rarely; pass ["sh", "-c", ...] explicitly.
+    """
+    if isinstance(cmd, str):
+        raise TypeError("run() requires a list of argv entries, not a string; "
+                        "pass ['sh', '-c', ...] when a shell is genuinely required")
+    shown = " ".join(map(str, cmd))
     e = dict(os.environ)
     if env:
         e.update(env)
     try:
         p = subprocess.run(
             cmd,
-            shell=shell,
+            shell=False,
             cwd=cwd,
             timeout=timeout,
             env=e,
@@ -1028,10 +1038,10 @@ def run(cmd, cwd=None, timeout=None, check=False, env=None, capture=True) -> sub
     except subprocess.TimeoutExpired as exc:
         if check:
             raise
-        warn(f"timeout ({timeout}s): {cmd if shell else ' '.join(map(str, cmd))}")
+        warn(f"timeout ({timeout}s): {shown}")
         return subprocess.CompletedProcess(cmd, 124, "", f"timeout after {timeout}s")
     if check and p.returncode != 0:
-        die(f"command failed ({p.returncode}): {cmd if shell else ' '.join(map(str, cmd))}\n{p.stderr[-2000:]}")
+        die(f"command failed ({p.returncode}): {shown}\n{p.stderr[-2000:]}")
     return p
 
 
