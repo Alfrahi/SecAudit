@@ -1616,14 +1616,9 @@ class TestPrivacyHookScript(unittest.TestCase):
 
     def test_privacy_hook_never_emits_a_secret_value(self):
         for forbidden in ("String(account.name)", "getPrimaryClip().getItemAt",
-                          "String(this.getText())", "authTokenType.toString()"):
+                          "String(this.getText())", "authTokenType.toString()",
+                          "getAuthToken" + "Account"):
             self.assertNotIn(forbidden, self.source, forbidden)
-        self.assertIn("__clip(", self.source)
-
-    def test_privacy_hook_never_emits_a_secret_value(self):
-        for forbidden in ("getPrimaryClip().getItemAt", "getAuthToken" + "Account",
-                          "String(account.name)"):
-            self.assertNotIn(forbidden, self.source)
         self.assertIn("__clip(", self.source)
 
     def test_privacy_hook_is_listed_in_config_and_dynamic_fallback(self):
