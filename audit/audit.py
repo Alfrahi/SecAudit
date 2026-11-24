@@ -29,6 +29,7 @@ apps installed on local devices with accounts owned by the operator.
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 import threading
 from pathlib import Path
@@ -139,9 +140,63 @@ def build_parser() -> argparse.ArgumentParser:
     return p
 
 
+def _validate_cli_args(args) -> None:
+    """Validate CLI arguments that argparse cannot check on its own.
+
+    Exits early on invalid paths, unreadable/malformed config files, or
+    out-of-range numeric flags, and emits an advisory warning when an
+    existing ``--apk`` file does not carry a ``.apk`` suffix.
+    """
+    apk_arg = getattr(args, "apk", None)
+    if apk_arg is not None:
+        if not str(apk_arg).strip():
+            C.die("--apk requires a non-empty path")
+        apk = Path(apk_arg)
+        if not apk.exists():
+            C.die(f"APK not found: {apk}")
+        if apk.is_dir():
+            C.die(f"--apk must be a file, not a directory: {apk}")
+        if not str(apk).lower().endswith(".apk"):
+            C.warn(f"--apk path does not end with .apk: {apk}")
+    pkg_arg = getattr(args, "pkg", None)
+    if pkg_arg is not None and not str(pkg_arg).strip():
+        C.die("--pkg requires a non-empty package name")
+    duration = getattr(args, "duration", None)
+    if duration is not None and duration < 1:
+        C.die("--duration must be at least 1 second")
+    jobs = getattr(args, "jobs", None)
+    if jobs is not None and jobs < 1:
+        C.die("--jobs must be at least 1")
+    config_path = getattr(args, "config", None)
+    if config_path is not None:
+        if not str(config_path).strip():
+            C.die("--config requires a non-empty path")
+        cfg_file = Path(config_path)
+        if not cfg_file.exists():
+            C.die(f"configuration file not found: {config_path}")
+        if cfg_file.is_dir():
+            C.die(f"configuration path must be a file, not a directory: {config_path}")
+        try:
+            custom_cfg = json.loads(cfg_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            C.die(f"cannot read configuration file {config_path}: {exc}")
+        if not isinstance(custom_cfg, dict):
+            C.die(f"configuration file {config_path} must contain a JSON object, got {type(custom_cfg).__name__}")
+    for flag, attr in (("--work-dir", "work_dir"), ("--reports-dir", "reports_dir")):
+        dir_val = getattr(args, attr, None)
+        if dir_val is not None:
+            if not str(dir_val).strip():
+                C.die(f"{flag} requires a non-empty path")
+            dir_path = Path(dir_val)
+            if dir_path.exists() and not dir_path.is_dir():
+                C.die(f"{flag} must be a directory, not a file: {dir_val}")
+
+
 def targets(args) -> list[Path]:
     apk_arg = getattr(args, "apk", None)
-    if apk_arg:
+    if apk_arg is not None:
+        if not str(apk_arg).strip():
+            C.die("--apk requires a non-empty path")
         apk = Path(apk_arg)
         if not apk.exists():
             C.die(f"APK not found: {apk}")
@@ -186,6 +241,7 @@ def zap_export_target(args, cfg: C.Config | dict | None = None) -> Path:
 
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
+    _validate_cli_args(args)
     prior_config = dict(C.CONFIG)
     cfg = C.load_config()
     for k, v in prior_config.items():
