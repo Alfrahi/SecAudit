@@ -1,6 +1,8 @@
 """Shared helpers: paths, config, shell execution, logging, redaction."""
 from __future__ import annotations
 
+import atexit
+from contextlib import contextmanager
 import json
 import os
 import re
@@ -746,15 +748,60 @@ def apks_dir(cfg: Config | dict | None = None) -> Path:
 def _is_writable(path: Path) -> bool:
     try:
         path.mkdir(parents=True, exist_ok=True)
-        test_file = path / ".write_test"
-        test_file.touch()
-        test_file.unlink()
+        with tempfile.NamedTemporaryFile(dir=path, prefix=".write_test_", delete=True):
+            pass
         return True
     except (OSError, PermissionError):
         return False
 
 
 _FALLBACK_DIRS: dict[str, Path] = {}
+_TEMP_DIRS: set[Path] = set()
+
+
+@contextmanager
+def temp_dir(prefix: str = "secaudit-tmp-"):
+    """Create a private (mode 0700) temporary directory and clean it up on exit."""
+    d = Path(tempfile.mkdtemp(prefix=prefix, dir=tempfile.gettempdir()))
+    _TEMP_DIRS.add(d)
+    try:
+        yield d
+    finally:
+        _TEMP_DIRS.discard(d)
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def cleanup_temp_dirs(include_empty_fallbacks: bool = True) -> int:
+    """Clean up process-owned ephemeral SecAudit temporary directories safely.
+
+    Removes registered scratch directories in ``_TEMP_DIRS`` (never following
+    symlinks).  Fallback ``work``/``reports`` directories in ``_FALLBACK_DIRS``
+    are only removed when ``include_empty_fallbacks`` is true and the directory
+    is empty, so generated reports and artefacts in unwritable-workspace
+    environments are preserved and other concurrent processes are never touched.
+    """
+    removed = 0
+    for path in list(_TEMP_DIRS):
+        _TEMP_DIRS.discard(path)
+        if path.exists() and not path.is_symlink():
+            shutil.rmtree(path, ignore_errors=True)
+            if not path.exists():
+                removed += 1
+
+    if include_empty_fallbacks:
+        for kind, path in list(_FALLBACK_DIRS.items()):
+            try:
+                if path.is_dir() and not path.is_symlink() and not any(path.iterdir()):
+                    path.rmdir()
+                    _FALLBACK_DIRS.pop(kind, None)
+                    removed += 1
+            except OSError:
+                pass
+
+    return removed
+
+
+atexit.register(cleanup_temp_dirs)
 
 
 def _check_dir_ownership(path: Path) -> None:
