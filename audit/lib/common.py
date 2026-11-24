@@ -993,24 +993,39 @@ def venv_bin(name: str) -> str:
     return str(ROOT / ".venv" / "bin" / name)
 
 
-def log(msg: str = ""):
-    print(f"[+] {msg}", flush=True)
+def _log_ts() -> str:
+    """Return an ``HH:MM:SS `` prefix when ``SECAUDIT_LOG_TS`` is truthy."""
+    val = os.environ.get("SECAUDIT_LOG_TS", "").strip().lower()
+    if val in ("1", "true", "yes", "on"):
+        return time.strftime("%H:%M:%S ")
+    return ""
 
 
-def ok(msg: str = ""):
-    print(f"[ok] {msg}", flush=True)
+def _emit_log(tag: str, msg: str = "", *, module: str = "", stream=None) -> None:
+    """Format and flush a structured log line."""
+    clean_mod = str(module).replace("\r", "").replace("\n", "").strip() if module else ""
+    pfx = f"{clean_mod}: " if clean_mod else ""
+    print(f"{_log_ts()}[{tag}] {pfx}{msg}", file=stream or sys.stdout, flush=True)
 
 
-def warn(msg: str = ""):
-    print(f"[!] {msg}", flush=True)
+def log(msg: str = "", *, module: str = "") -> None:
+    _emit_log("+", msg, module=module)
 
 
-def err(msg: str = ""):
-    print(f"[x] {msg}", file=sys.stderr, flush=True)
+def ok(msg: str = "", *, module: str = "") -> None:
+    _emit_log("ok", msg, module=module)
 
 
-def info(msg: str = ""):
-    print(f"[i] {msg}", flush=True)
+def warn(msg: str = "", *, module: str = "") -> None:
+    _emit_log("!", msg, module=module)
+
+
+def err(msg: str = "", *, module: str = "") -> None:
+    _emit_log("x", msg, module=module, stream=sys.stderr)
+
+
+def info(msg: str = "", *, module: str = "") -> None:
+    _emit_log("i", msg, module=module)
 
 
 def run(cmd, cwd=None, timeout=None, check=False, env=None, capture=True) -> subprocess.CompletedProcess:

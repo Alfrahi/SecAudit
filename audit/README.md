@@ -303,6 +303,10 @@ key is report-only — it cannot restrict ZAP capture. The declared scope is
 rendered in the report methodology so collected hosts are not mistaken for an
 approved scope list.
 
+Set `SECAUDIT_LOG_TS=1` (accepts `1`, `true`, `yes`, `on`) to prepend an
+`HH:MM:SS` timestamp to every structured log line (`[+]`, `[ok]`, `[!]`, `[x]`,
+`[i]`).
+
 ## Secrets, .env and redaction
 
 `config.json` intentionally contains no API keys and no machine-specific
@@ -998,7 +1002,7 @@ Analyst volume and rule distribution summaries can be run across scanned targets
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (568 passed, 5 skipped, ~4s, no device/network)
+.venv/bin/python -m pytest -q                # fast suite (573 passed, 5 skipped, ~4s, no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .
