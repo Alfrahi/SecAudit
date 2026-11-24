@@ -1,4 +1,5 @@
 """Unit tests for SecAudit core library modules."""
+import argparse
 import ast
 import copy
 import hashlib
@@ -11306,6 +11307,94 @@ class TestObfuscatedFixtureSmoke(unittest.TestCase):
         smali_findings = [f for f in findings if f.get("extra", {}).get("engine") == "smali" or f.get("engine") == "smali"]
         self.assertTrue(len(smali_findings) > 0, "Smali fallback must produce findings for obfuscated fixture")
 
+
+class TestCliInputValidation(unittest.TestCase):
+    """CLI input validation catches invalid arguments early."""
+
+    def test_non_apk_extension_warns(self):
+        """An existing file not ending in .apk produces an advisory warning."""
+        with tempfile.TemporaryDirectory() as td:
+            f = Path(td) / "test.zip"
+            f.write_bytes(b"PK")
+            with mock.patch.object(C, "warn") as mw:
+                A._validate_cli_args(argparse.Namespace(apk=str(f), duration=None, jobs=None, config=None))
+            mw.assert_called_once()
+            self.assertIn(".apk", mw.call_args[0][0])
+
+    def test_apk_extension_ok_case_insensitive(self):
+        with tempfile.TemporaryDirectory() as td:
+            for name in ("test.apk", "TEST.APK"):
+                f = Path(td) / name
+                f.write_bytes(b"PK")
+                with mock.patch.object(C, "warn") as mw:
+                    A._validate_cli_args(argparse.Namespace(apk=str(f), duration=None, jobs=None, config=None))
+                mw.assert_not_called()
+
+    def test_empty_or_missing_apk_dies(self):
+        for bad in ("", "   ", "/nonexistent/missing.apk"):
+            with self.assertRaises(SystemExit):
+                A._validate_cli_args(argparse.Namespace(apk=bad, duration=None, jobs=None, config=None))
+
+    def test_apk_directory_dies(self):
+        with tempfile.TemporaryDirectory() as td:
+            with self.assertRaises(SystemExit):
+                A._validate_cli_args(argparse.Namespace(apk=td, duration=None, jobs=None, config=None))
+
+    def test_empty_pkg_dies(self):
+        for bad in ("", "   "):
+            with self.assertRaises(SystemExit):
+                A._validate_cli_args(argparse.Namespace(apk=None, pkg=bad, duration=None, jobs=None, config=None))
+
+    def test_duration_bounds(self):
+        with self.assertRaises(SystemExit):
+            A._validate_cli_args(argparse.Namespace(apk=None, duration=0, jobs=None, config=None))
+        A._validate_cli_args(argparse.Namespace(apk=None, duration=1, jobs=None, config=None))
+
+    def test_jobs_bounds(self):
+        for bad in (0, -1):
+            with self.assertRaises(SystemExit):
+                A._validate_cli_args(argparse.Namespace(apk=None, duration=None, jobs=bad, config=None))
+        for good in (1, 4):
+            A._validate_cli_args(argparse.Namespace(apk=None, duration=None, jobs=good, config=None))
+
+    def test_config_validation_rejects_bad_and_accepts_valid_json(self):
+        for bad in ("", "   ", "/nonexistent/config.json"):
+            with self.assertRaises(SystemExit):
+                A._validate_cli_args(argparse.Namespace(apk=None, duration=None, jobs=None, config=bad))
+        with tempfile.TemporaryDirectory() as td:
+            with self.assertRaises(SystemExit):
+                A._validate_cli_args(argparse.Namespace(apk=None, duration=None, jobs=None, config=td))
+            bad_json = Path(td) / "bad.json"
+            bad_json.write_text("{not valid json", encoding="utf-8")
+            with self.assertRaises(SystemExit):
+                A._validate_cli_args(argparse.Namespace(apk=None, duration=None, jobs=None, config=str(bad_json)))
+            non_obj = Path(td) / "list.json"
+            non_obj.write_text("[1, 2, 3]", encoding="utf-8")
+            with self.assertRaises(SystemExit):
+                A._validate_cli_args(argparse.Namespace(apk=None, duration=None, jobs=None, config=str(non_obj)))
+            good_cfg = Path(td) / "good.json"
+            good_cfg.write_text('{"paths": {"apks": "apks"}}', encoding="utf-8")
+            with mock.patch.object(Path, "read_text", side_effect=OSError("EACCES")):
+                with self.assertRaises(SystemExit):
+                    A._validate_cli_args(argparse.Namespace(apk=None, duration=None, jobs=None, config=str(good_cfg)))
+            A._validate_cli_args(argparse.Namespace(apk=None, duration=None, jobs=None, config=str(good_cfg)))
+
+    def test_dir_override_validation(self):
+        for bad in ("", "   "):
+            with self.assertRaises(SystemExit):
+                A._validate_cli_args(argparse.Namespace(apk=None, duration=None, jobs=None, config=None, work_dir=bad))
+            with self.assertRaises(SystemExit):
+                A._validate_cli_args(argparse.Namespace(apk=None, duration=None, jobs=None, config=None, reports_dir=bad))
+        with tempfile.TemporaryDirectory() as td:
+            f = Path(td) / "notadir"
+            f.write_text("x", encoding="utf-8")
+            with self.assertRaises(SystemExit):
+                A._validate_cli_args(argparse.Namespace(apk=None, duration=None, jobs=None, config=None, work_dir=str(f)))
+            with self.assertRaises(SystemExit):
+                A._validate_cli_args(argparse.Namespace(apk=None, duration=None, jobs=None, config=None, reports_dir=str(f)))
+
+    def test_no_args_ok(self):
+        A._validate_cli_args(argparse.Namespace(apk=None, duration=None, jobs=None, config=None))
 
 
 if __name__ == "__main__":
