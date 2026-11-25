@@ -904,23 +904,39 @@ Findings observed on instrumented dynamic paths are corroborated or refuted:
 
 ## Accepted risks (baseline)
 
-`audit/baseline.json` records risks the client formally accepted. A suppressed
-`rule_id` is removed from the risk score and the severity tables but is still
-listed — with its reason and sign-off — in a dedicated report section, so
-nothing is hidden:
+`audit/baseline.json` (schema v2) records risks the client formally accepted.
+A matched finding is removed from the risk score and the severity tables but is
+still listed — with its scope, expiry, and sign-off — in Section 7 of the
+report, so nothing is hidden:
 
 ```json
 {
-  "version": 1,
+  "version": 2,
   "suppressions": [
-    {"rule_id": "MANIFEST-LEGACY-STORAGE", "package": "com.example",
-     "reason": "accepted: only non-sensitive cache data", "by": "owner", "date": "2026-01-10"}
+    {
+      "finding_id": "0123456789abcdef",
+      "rule_id": "MANIFEST-LEGACY-STORAGE",
+      "package": "com.example",
+      "expires": "2027-01-01",
+      "reason": "accepted: only non-sensitive cache data",
+      "by": "owner",
+      "date": "2026-01-10"
+    }
   ]
 }
 ```
 
-Omit `package` to suppress the rule for every audited app. Like `config.json`,
-this file carries identifiers and sign-off information only — never credentials.
+Prefer instance-scoped `finding_id` entries (or `entity` + `rule_id`) with an
+`expires` date (`YYYY-MM-DD`) so a new occurrence of the same rule is never
+silently suppressed. Baseline entries are evaluated before rule-ID
+canonicalisation (so engine-specific IDs also match), expired entries are not
+applied, and unknown `rule_id` or unmatched identifiers emit warnings. Legacy v1
+rule-wide entries (`rule_id` without `finding_id`/`entity`) continue to work
+with a `legacy_scope=true` warning and can be migrated with
+`./scripts/migrate_baseline.py`.
+
+Omit `package` only for cross-app suppressions. Like `config.json`, this file
+carries identifiers and sign-off information only — never credentials.
 
 ## Emulator notes
 
@@ -1005,7 +1021,7 @@ Analyst volume and rule distribution summaries can be run across scanned targets
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (692 passed, 5 skipped, ~13s, no device/network)
+.venv/bin/python -m pytest -q                # fast suite (709 passed, 5 skipped, ~13s, no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .

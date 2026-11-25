@@ -324,7 +324,7 @@ class Finding:
             out["arbitration"] = copy.deepcopy(arb)
         if isinstance(self.suppression, dict):
             out["suppressed"] = True
-            for sk in ("reason", "by", "date", "package"):
+            for sk in ("reason", "by", "date", "package", "expires", "scope", "scope_type", "legacy_scope", "finding_id", "entity"):
                 if sk in self.suppression and f"suppressed_{sk}" not in out:
                     out[f"suppressed_{sk}"] = self.suppression[sk]
 
@@ -563,8 +563,10 @@ _KNOWN_HANDLED_KEYS = frozenset({
     "locations_truncated", "cwe", "cwes", "source", "sources",
     "source_records", "taxonomy", "entity", "provenance", "positive",
     "occurrences", "origin", "sdk_package", "reachability", "cve",
-    "cvss", "dependency", "version", "arbitration", "suppressed",
+    "cvss", "dependency", "version", "arbitration", "suppressed", "suppression",
     "suppressed_reason", "suppressed_by", "suppressed_date", "suppressed_package",
+    "suppressed_expires", "suppressed_scope", "suppressed_scope_type",
+    "suppressed_legacy_scope", "suppressed_finding_id", "suppressed_entity",
 })
 
 
@@ -678,11 +680,14 @@ def _adapt_common(
 
     suppression: dict[str, Any] | None = None
     if raw.get("suppressed"):
-        suppression = {
-            k: raw[f"suppressed_{k}"]
-            for k in ("reason", "by", "date", "package")
-            if f"suppressed_{k}" in raw
-        }
+        if isinstance(raw.get("suppression"), dict):
+            suppression = copy.deepcopy(raw["suppression"])
+        else:
+            suppression = {
+                k: raw[f"suppressed_{k}"]
+                for k in ("reason", "by", "date", "package", "expires", "scope", "scope_type", "legacy_scope", "finding_id", "entity")
+                if f"suppressed_{k}" in raw
+            }
 
     prov_raw = raw.get("provenance") if isinstance(raw.get("provenance"), dict) else {}
     provenance = Provenance(
