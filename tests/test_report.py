@@ -511,3 +511,204 @@ class TestBaselineV2(unittest.TestCase):
             R.apply_baseline([f1], package="com.example")
         self.assertEqual(loaded, [])
         self.assertIn("without 'finding_id' or 'rule_id'", buf.getvalue())
+
+
+class TestSarifFingerprints(unittest.TestCase):
+    """Verify SARIF partialFingerprints distinguish distinct dynamic findings."""
+
+    def test_two_dynamic_findings_same_rule_produce_distinct_fingerprints(self):
+        f1 = {
+            "rule_id": "DYN-PRIV-DEVICE-ID",
+            "title": "Device identifier read at runtime",
+            "severity": "medium",
+            "masvs": "MASVS-PRIVACY-2",
+            "confidence": "confirmed",
+            "evidence": "TelephonyManager.getDeviceId()",
+            "location": "runtime",
+            "source": "dynamic",
+            "cls": "android.telephony.TelephonyManager",
+            "method": "getDeviceId",
+        }
+        f2 = {
+            "rule_id": "DYN-PRIV-DEVICE-ID",
+            "title": "Device identifier read at runtime",
+            "severity": "medium",
+            "masvs": "MASVS-PRIVACY-2",
+            "confidence": "confirmed",
+            "evidence": "TelephonyManager.getImei()",
+            "location": "runtime",
+            "source": "dynamic",
+            "cls": "android.telephony.TelephonyManager",
+            "method": "getImei",
+        }
+        doc = json.loads(R.render_sarif([f1, f2]))
+        results = doc["runs"][0]["results"]
+        self.assertEqual(len(results), 2)
+        fp1 = results[0]["partialFingerprints"]["primaryLocationHash"]
+        fp2 = results[1]["partialFingerprints"]["primaryLocationHash"]
+        self.assertNotEqual(fp1, fp2)
+
+    def test_dynamic_findings_without_method_still_disambiguated_by_evidence(self):
+        f1 = {
+            "rule_id": "DYN-NET-CLEARTEXT",
+            "title": "Cleartext HTTP request at runtime",
+            "severity": "high",
+            "masvs": "MASVS-NETWORK-1",
+            "confidence": "confirmed",
+            "evidence": "http://one.example.test/a",
+            "location": "runtime",
+            "source": "dynamic",
+        }
+        f2 = dict(f1, evidence="http://two.example.test/b")
+        doc = json.loads(R.render_sarif([f1, f2]))
+        results = doc["runs"][0]["results"]
+        self.assertNotEqual(
+            results[0]["partialFingerprints"]["primaryLocationHash"],
+            results[1]["partialFingerprints"]["primaryLocationHash"],
+        )
+
+    def test_canonicalised_dynamic_findings_keep_distinct_fingerprints(self):
+        f1 = SC.from_dynamic({
+            "rule_id": "DYN-CRYPTO-ECB",
+            "title": "ECB cipher",
+            "severity": "high",
+            "masvs": "MASVS-CRYPTO-1",
+            "confidence": "confirmed",
+            "evidence": "Cipher.getInstance(AES/ECB)",
+            "location": "runtime",
+            "cls": "com.example.CryptoA",
+            "method": "encrypt",
+            "source": "dynamic",
+        }).to_v1()
+        f2 = SC.from_dynamic({
+            "rule_id": "DYN-CRYPTO-ECB",
+            "title": "ECB cipher",
+            "severity": "high",
+            "masvs": "MASVS-CRYPTO-1",
+            "confidence": "confirmed",
+            "evidence": "Cipher.getInstance(AES/ECB)",
+            "location": "runtime",
+            "cls": "com.example.CryptoB",
+            "method": "decrypt",
+            "source": "dynamic",
+        }).to_v1()
+        f1["rule_id"] = "CRYPTO-ECB"
+        f2["rule_id"] = "CRYPTO-ECB"
+        doc = json.loads(R.render_sarif([f1, f2]))
+        results = doc["runs"][0]["results"]
+        self.assertNotEqual(
+            results[0]["partialFingerprints"]["primaryLocationHash"],
+            results[1]["partialFingerprints"]["primaryLocationHash"],
+        )
+
+    def test_long_dynamic_evidence_beyond_120_chars_produces_distinct_fingerprints(self):
+        prefix = "https://api.example.test/v1/" + ("a" * 110)
+        f1 = {
+            "rule_id": "DYN-NET-CLEARTEXT",
+            "title": "Cleartext HTTP request at runtime",
+            "severity": "high",
+            "masvs": "MASVS-NETWORK-1",
+            "confidence": "confirmed",
+            "evidence": prefix + "/one",
+            "location": "runtime",
+            "source": "dynamic",
+        }
+        f2 = dict(f1, evidence=prefix + "/two")
+        doc = json.loads(R.render_sarif([f1, f2]))
+        results = doc["runs"][0]["results"]
+        self.assertNotEqual(
+            results[0]["partialFingerprints"]["primaryLocationHash"],
+            results[1]["partialFingerprints"]["primaryLocationHash"],
+        )
+
+    def test_static_finding_with_method_keeps_static_fingerprint(self):
+        f1 = {
+            "rule_id": "CRYPTO-ECB",
+            "title": "Weak cipher mode",
+            "severity": "high",
+            "masvs": "MASVS-CRYPTO-1",
+            "confidence": "likely",
+            "evidence": "1 occurrence",
+            "location": "sources/com/example/Crypto.java:42",
+            "source": "static",
+            "cls": "com.example.Crypto",
+            "method": "encrypt",
+        }
+        f2 = dict(f1, cls="com.example.Crypto", method="decrypt")
+        doc = json.loads(R.render_sarif([f1, f2]))
+        results = doc["runs"][0]["results"]
+        self.assertEqual(
+            results[0]["partialFingerprints"]["primaryLocationHash"],
+            results[1]["partialFingerprints"]["primaryLocationHash"],
+        )
+
+
+class TestSarifEnrichment(unittest.TestCase):
+    """Verify SARIF driver version, taxonomies, helpUri, tags, and schema compliance."""
+
+    def test_sarif_enrichment_validates_against_schema(self):
+        findings = [
+            SC.from_static({
+                "rule_id": "CRYPTO-ECB",
+                "title": "Weak cipher mode (ECB / no IV)",
+                "severity": "high",
+                "masvs": "MASVS-CRYPTO-1",
+                "confidence": "likely",
+                "evidence": "1 occurrence",
+                "location": "sources/com/example/Crypto.java:42",
+                "cwe": "CWE-327",
+                "remediation": "Use AES/GCM/NoPadding.",
+                "source": "static",
+            }).to_v1(),
+            SC.from_dynamic({
+                "rule_id": "DYN-NET-CLEARTEXT",
+                "title": "Cleartext HTTP request at runtime",
+                "severity": "high",
+                "masvs": "MASVS-NETWORK-1",
+                "confidence": "confirmed",
+                "evidence": "http://api.example.test",
+                "location": "runtime",
+                "cls": "java.net.URL",
+                "method": "openConnection",
+                "source": "dynamic",
+            }).to_v1(),
+        ]
+        sarif_doc = json.loads(R.render_sarif(findings))
+        schema = json.loads((AUDIT_DIR / "schemas" / "sarif-schema-2.1.0.json").read_text(encoding="utf-8"))
+        jsonschema.validate(instance=sarif_doc, schema=schema)
+
+        run = sarif_doc["runs"][0]
+        driver = run["tool"]["driver"]
+        self.assertEqual(driver["version"], C.package_version())
+        self.assertNotEqual(driver["version"], "1.0.0")
+        self.assertIn("taxonomies", run)
+        self.assertEqual(run["taxonomies"][0]["name"], "OWASP-MASVS")
+        self.assertEqual(len(run["taxonomies"][0]["taxa"]), 24)
+
+        rules_by_id = {r["id"]: r for r in driver["rules"]}
+        crypto_rule = rules_by_id["CRYPTO-ECB"]
+        self.assertEqual(crypto_rule["helpUri"], "https://mas.owasp.org/MASVS/controls/MASVS-CRYPTO-1")
+        self.assertIn("MASVS-CRYPTO-1", crypto_rule["properties"]["tags"])
+        self.assertIn("CWE-327", crypto_rule["properties"]["tags"])
+        self.assertIn("security", crypto_rule["properties"]["tags"])
+        self.assertEqual(crypto_rule["relationships"][0]["target"]["id"], "MASVS-CRYPTO-1")
+
+    def test_sarif_malformed_taxonomy_degrades_with_warning(self):
+        from lib import masvs_taxonomy as MT
+
+        buf = io.StringIO()
+        with mock.patch.object(MT, "load_catalog", side_effect=json.JSONDecodeError("bad", "{", 1)), \
+             redirect_stdout(buf):
+            sarif_doc = json.loads(R.render_sarif([{
+                "rule_id": "CRYPTO-ECB",
+                "title": "Weak cipher mode",
+                "severity": "high",
+                "masvs": "MASVS-CRYPTO-1",
+                "confidence": "likely",
+                "evidence": "e",
+                "location": "A.java:1",
+            }]))
+        schema = json.loads((AUDIT_DIR / "schemas" / "sarif-schema-2.1.0.json").read_text(encoding="utf-8"))
+        jsonschema.validate(instance=sarif_doc, schema=schema)
+        self.assertIn("unable to load MASVS taxonomy", buf.getvalue())
+        self.assertNotIn("taxa", sarif_doc["runs"][0]["taxonomies"][0])

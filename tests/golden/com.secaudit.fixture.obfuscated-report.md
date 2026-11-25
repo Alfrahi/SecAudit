@@ -390,6 +390,7 @@ invoke-static {}, Landroid/os/Environment;->getExternalStorageDirectory()Ljava/i
 - Native libraries (`.so`) and non-Java frameworks (Flutter/React Native)
   yield partial coverage.
 - Runtime testing was performed with test accounts owned by the operator.
+- Static coverage limitation: jadx produced no Java sources; fell back to smali scan.
 
 ## Software Bill of Materials (SBOM)
 

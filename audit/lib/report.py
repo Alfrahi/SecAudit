@@ -89,7 +89,7 @@ the app (for example `EncryptedSharedPreferences` in use)._
 - Native libraries (`.so`) and non-Java frameworks (Flutter/React Native)
   yield partial coverage.
 - Runtime testing was performed with test accounts owned by the operator.
-{framework_limit}{third_party_limit}{suppressed}{arbitration_section}{sbom_section}{appendix_b}
+{framework_limit}{third_party_limit}{static_limit}{suppressed}{arbitration_section}{sbom_section}{appendix_b}
 """
 
 # Frameworks whose application logic is not Java.  They are a coverage
@@ -219,6 +219,44 @@ def _framework_limit(framework: dict) -> str:
     return (f"\n- Application logic is "
             f"{framework.get('language') or framework['name']} bytecode; "
             f"code-level rules covered the Android platform layer only.")
+
+
+def _static_coverage_limit(static_cov: dict | None) -> str:
+    """Limitations bullets for static-stage caps, skips, and fallbacks."""
+    if not isinstance(static_cov, dict):
+        return ""
+    notes: list[str] = []
+    for raw_note in (static_cov.get("notes") or []):
+        text = str(raw_note or "").strip()
+        if text and text not in notes:
+            notes.append(text)
+    if not notes:
+        if static_cov.get("fallback") == "smali":
+            notes.append("jadx produced no Java sources; fell back to smali scan")
+        if static_cov.get("decompile") == "partial":
+            err_n = static_cov.get("decompile_error_files")
+            suffix = f" ({err_n} file(s))" if err_n else ""
+            notes.append(f"jadx partial decompilation{suffix}")
+        if static_cov.get("decode") == "failed":
+            notes.append("apktool decode failed; manifest/resource coverage may be incomplete")
+        res = static_cov.get("resource_scan")
+        if isinstance(res, dict):
+            if res.get("binary_skipped"):
+                notes.append(f"resource scan skipped {res['binary_skipped']} binary or NUL-byte file(s)")
+            if res.get("file_size_skipped"):
+                notes.append(f"resource scan skipped {res['file_size_skipped']} oversized file(s)")
+            if res.get("total_cap_reached"):
+                notes.append(
+                    f"resource scan truncated at {res.get('total_bytes_limit', 'configured')} bytes total cap"
+                )
+        nat = static_cov.get("native_scan")
+        if isinstance(nat, dict) and nat.get("libraries_skipped_cap"):
+            notes.append(
+                f"native scan skipped {nat['libraries_skipped_cap']} library/libraries exceeding size cap"
+            )
+    if not notes:
+        return ""
+    return "".join(f"- Static coverage limitation: {C.redact(n)}.\n" for n in notes)
 
 
 def _is_positive(f: dict) -> bool:
@@ -1635,7 +1673,7 @@ class RenderResult(NamedTuple):
 
 
 class _SafeDict(dict):
-    _OPTIONAL_KEYS = frozenset({"rule_summary", "control_coverage"})
+    _OPTIONAL_KEYS = frozenset({"rule_summary", "control_coverage", "static_limit"})
 
     def __missing__(self, key: str) -> str:
         if key not in self._OPTIONAL_KEYS:
@@ -1708,6 +1746,141 @@ def render_json(findings: list[dict], context: dict | None = None) -> str:
     return json.dumps(doc, indent=2, default=str)
 
 
+def _sarif_masvs_taxonomy() -> tuple[dict[str, Any], dict[str, int]]:
+    """Build the OWASP MASVS v2.1.0 SARIF taxonomy component and control index map."""
+    controls: list[dict[str, str]] = []
+    try:
+        from . import masvs_taxonomy as MT
+        doc = MT.load_catalog("masvs_v2.json")
+        for c in doc.get("controls", []):
+            if not isinstance(c, dict):
+                continue
+            cid = str(c.get("id") or "").strip()
+            if cid:
+                controls.append({
+                    "id": cid,
+                    "name": cid,
+                    "shortDescription": {"text": str(c.get("statement") or cid)},
+                })
+        if not controls:
+            C.warn("sarif: MASVS taxonomy catalog yielded no controls; omitting taxonomy taxa", module="report")
+    except (ImportError, FileNotFoundError, OSError, AttributeError, KeyError, ValueError, TypeError) as exc:
+        C.warn(f"sarif: unable to load MASVS taxonomy ({exc}); omitting taxonomy taxa", module="report")
+        controls = []
+    idx_map = {c["id"]: i for i, c in enumerate(controls)}
+    taxonomy: dict[str, Any] = {
+        "name": "OWASP-MASVS",
+        "version": "2.1.0",
+        "organization": "OWASP",
+        "informationUri": "https://mas.owasp.org/MASVS/",
+        "shortDescription": {
+            "text": "OWASP Mobile Application Security Verification Standard (MASVS) v2.1.0",
+        },
+    }
+    if controls:
+        taxonomy["taxa"] = controls
+    return taxonomy, idx_map
+
+
+def _sarif_rule_metadata(
+    f: dict,
+    rule_id: str,
+    sev: str,
+    level: str,
+    masvs_idx: dict[str, int],
+) -> dict[str, Any]:
+    """Build a SARIF reportingDescriptor with helpUri, tags, and MASVS relationship."""
+    title = str(f.get("title", rule_id))
+    desc = str(f.get("description") or f.get("impact") or title)
+    remediation = str(f.get("remediation") or "")
+
+    tax = f.get("taxonomy") if isinstance(f.get("taxonomy"), dict) else {}
+    masvs_list = [str(x).strip() for x in (tax.get("masvs") or []) if str(x).strip()]
+    if not masvs_list and f.get("masvs"):
+        masvs_list = [str(f["masvs"]).strip()]
+    maswe_list = [str(x).strip() for x in (tax.get("maswe") or []) if str(x).strip()]
+    cwe_list = [str(x).strip() for x in (tax.get("cwe") or []) if str(x).strip()]
+    if not cwe_list and f.get("cwe"):
+        raw_cwe = str(f["cwe"]).strip()
+        if raw_cwe and raw_cwe != "None":
+            cwe_list = [raw_cwe]
+
+    primary_masvs = next((m for m in masvs_list if m.startswith("MASVS-")), "")
+    if primary_masvs:
+        help_uri = f"https://mas.owasp.org/MASVS/controls/{primary_masvs}"
+    elif cwe_list and re.search(r"(\d+)", cwe_list[0]):
+        cwe_num = re.search(r"(\d+)", cwe_list[0]).group(1)
+        help_uri = f"https://cwe.mitre.org/data/definitions/{cwe_num}.html"
+    else:
+        help_uri = "https://github.com/0Dev/SecAudit#rules"
+
+    tags: list[str] = ["security", "android"]
+    for item in masvs_list + maswe_list + cwe_list:
+        if item and item not in tags:
+            tags.append(item)
+
+    rule_entry: dict[str, Any] = {
+        "id": rule_id,
+        "name": re.sub(r"[^A-Za-z0-9_]+", "_", title).strip("_") or rule_id,
+        "shortDescription": {"text": title},
+        "fullDescription": {"text": desc},
+        "defaultConfiguration": {"level": level},
+        "helpUri": help_uri,
+        "properties": {
+            "security-severity": (
+                "9.0" if sev == "critical"
+                else "7.0" if sev == "high"
+                else "4.0" if sev == "medium"
+                else "2.0"
+            ),
+            "tags": tags,
+        },
+    }
+    if remediation:
+        rule_entry["help"] = {"text": remediation}
+    relationships = []
+    for ctrl in masvs_list:
+        if ctrl in masvs_idx:
+            relationships.append({
+                "target": {
+                    "id": ctrl,
+                    "index": masvs_idx[ctrl],
+                    "toolComponent": {"name": "OWASP-MASVS", "index": 0},
+                },
+                "kinds": ["relevant"],
+            })
+    if relationships:
+        rule_entry["relationships"] = relationships
+    return rule_entry
+
+
+def _sarif_dynamic_discriminator(f: dict, rule_id: str, loc_uri: str) -> str:
+    """Return a non-empty discriminator for runtime/dynamic findings, or '' for static file hits."""
+    sources = _sources(f)
+    is_dynamic = (
+        "dynamic" in sources
+        or rule_id.upper().startswith("DYN-")
+        or loc_uri == "runtime"
+    )
+    if not is_dynamic:
+        return ""
+    cls_val = str(f.get("cls") or "").strip()
+    method_val = str(f.get("method") or "").strip()
+    ev_key = str(f.get("event") or "").strip()
+    parts = [p for p in (cls_val, method_val, ev_key) if p]
+    if parts:
+        return "#".join(parts)
+    ent = f.get("entity")
+    if isinstance(ent, dict):
+        ent_id = str(ent.get("id") or "").strip()
+        if ent_id and ent_id != f"{rule_id}@runtime":
+            return ent_id
+    ev_text = str(f.get("evidence") or "").strip()
+    if ev_text:
+        return f"ev:{hashlib.sha256(ev_text.encode('utf-8')).hexdigest()}"
+    return str(f.get("finding_id") or "runtime")
+
+
 def render_sarif(findings: list[dict], context: dict | None = None) -> str:
     """Render findings into SARIF 2.1.0 JSON format."""
     sev_map = {
@@ -1717,6 +1890,7 @@ def render_sarif(findings: list[dict], context: dict | None = None) -> str:
         "low": "note",
         "info": "note",
     }
+    masvs_taxonomy, masvs_idx = _sarif_masvs_taxonomy()
     sarif_rules: dict[str, dict] = {}
     sarif_results: list[dict] = []
 
@@ -1724,25 +1898,11 @@ def render_sarif(findings: list[dict], context: dict | None = None) -> str:
         f = redact_finding(raw_f)
         rule_id = str(f.get("rule_id", "UNKNOWN"))
         title = str(f.get("title", rule_id))
-        desc = str(f.get("description") or f.get("impact") or title)
-        remediation = str(f.get("remediation") or "")
         sev = str(f.get("severity", "info")).lower()
         level = sev_map.get(sev, "note")
 
         if rule_id not in sarif_rules:
-            rule_entry: dict = {
-                "id": rule_id,
-                "name": re.sub(r"[^A-Za-z0-9_]+", "_", title).strip("_"),
-                "shortDescription": {"text": title},
-                "fullDescription": {"text": desc},
-                "defaultConfiguration": {"level": level},
-                "properties": {
-                    "security-severity": "9.0" if sev == "critical" else "7.0" if sev == "high" else "4.0" if sev == "medium" else "2.0",
-                },
-            }
-            if remediation:
-                rule_entry["help"] = {"text": remediation}
-            sarif_rules[rule_id] = rule_entry
+            sarif_rules[rule_id] = _sarif_rule_metadata(f, rule_id, sev, level, masvs_idx)
 
         locations = []
         raw_locs = f.get("locations") or []
@@ -1791,7 +1951,9 @@ def render_sarif(findings: list[dict], context: dict | None = None) -> str:
         first_loc = locations[0]["physicalLocation"]
         loc_uri = first_loc["artifactLocation"]["uri"]
         loc_line = first_loc.get("region", {}).get("startLine", 1)
-        fp_hash = hashlib.sha256(f"{rule_id}:{loc_uri}:{loc_line}".encode()).hexdigest()
+        disc = _sarif_dynamic_discriminator(f, rule_id, loc_uri)
+        fp_src = f"{rule_id}:{loc_uri}:{loc_line}:{disc}" if disc else f"{rule_id}:{loc_uri}:{loc_line}"
+        fp_hash = hashlib.sha256(fp_src.encode()).hexdigest()
 
         result_entry = {
             "ruleId": rule_id,
@@ -1814,11 +1976,12 @@ def render_sarif(findings: list[dict], context: dict | None = None) -> str:
                 "tool": {
                     "driver": {
                         "name": "SecAudit",
-                        "version": "1.0.0",
+                        "version": C.package_version(),
                         "informationUri": "https://github.com/0Dev/SecAudit",
                         "rules": list(sarif_rules.values()),
                     }
                 },
+                "taxonomies": [masvs_taxonomy],
                 "results": sarif_results,
             }
         ],
@@ -2070,6 +2233,9 @@ def render_app(apk: Path, include_potential: bool = False,
     if sdk_findings:
         tp_limit = (f"- Third-party SDK findings are weighted at {_format_weight(tp_weight)} "
                     f"and itemisation is capped at {tp_cap} findings per package.\n")
+    static_data = C.read_json(C.work_dir(cfg=c) / slug / "static.json") or {}
+    static_cov = static_data.get("coverage") if isinstance(static_data, dict) else None
+    static_limit = _static_coverage_limit(static_cov)
     arbitration_section = _arbitration_section(refuted)
     sca_file = C.work_dir() / slug / "sca.json"
     sca_data = C.read_json(sca_file)
@@ -2119,6 +2285,7 @@ def render_app(apk: Path, include_potential: bool = False,
         "findings": "\n".join(_block(f, i, cfg=c) for i, f in enumerate(primary, 1)) or "None.",
         "third_party": tp_section,
         "third_party_limit": tp_limit,
+        "static_limit": static_limit,
         "suppressed": sup_section,
         "suppressed_findings": [redact_finding(f) for f in suppressed],
         "potential_leads": [redact_finding(f) for f in potential_leads],

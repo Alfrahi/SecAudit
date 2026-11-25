@@ -6,7 +6,7 @@
       "tool": {
         "driver": {
           "name": "SecAudit",
-          "version": "1.0.0",
+          "version": "0.1.0",
           "informationUri": "https://github.com/0Dev/SecAudit",
           "rules": [
             {
@@ -21,12 +21,35 @@
               "defaultConfiguration": {
                 "level": "error"
               },
+              "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-STORAGE-2",
               "properties": {
-                "security-severity": "9.0"
+                "security-severity": "9.0",
+                "tags": [
+                  "security",
+                  "android",
+                  "MASVS-STORAGE-2",
+                  "MASWE-0001",
+                  "CWE-798"
+                ]
               },
               "help": {
                 "text": "Revoke the live secret key immediately in Stripe Dashboard; use only publishable keys (pk_live_...) in mobile apps."
-              }
+              },
+              "relationships": [
+                {
+                  "target": {
+                    "id": "MASVS-STORAGE-2",
+                    "index": 1,
+                    "toolComponent": {
+                      "name": "OWASP-MASVS",
+                      "index": 0
+                    }
+                  },
+                  "kinds": [
+                    "relevant"
+                  ]
+                }
+              ]
             },
             {
               "id": "MANIFEST-DEBUGGABLE",
@@ -40,12 +63,35 @@
               "defaultConfiguration": {
                 "level": "error"
               },
+              "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-RESILIENCE-1",
               "properties": {
-                "security-severity": "7.0"
+                "security-severity": "7.0",
+                "tags": [
+                  "security",
+                  "android",
+                  "MASVS-RESILIENCE-1",
+                  "MASWE-0063",
+                  "CWE-489"
+                ]
               },
               "help": {
                 "text": "Ensure release builds set android:debuggable=false (default) and ship minified/obfuscated release variants."
-              }
+              },
+              "relationships": [
+                {
+                  "target": {
+                    "id": "MASVS-RESILIENCE-1",
+                    "index": 16,
+                    "toolComponent": {
+                      "name": "OWASP-MASVS",
+                      "index": 0
+                    }
+                  },
+                  "kinds": [
+                    "relevant"
+                  ]
+                }
+              ]
             },
             {
               "id": "MANIFEST-CLEARTEXT",
@@ -59,12 +105,35 @@
               "defaultConfiguration": {
                 "level": "error"
               },
+              "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-NETWORK-1",
               "properties": {
-                "security-severity": "7.0"
+                "security-severity": "7.0",
+                "tags": [
+                  "security",
+                  "android",
+                  "MASVS-NETWORK-1",
+                  "MASWE-0026",
+                  "CWE-319"
+                ]
               },
               "help": {
                 "text": "Set usesCleartextTraffic=false and use a network_security_config with per-domain exceptions."
-              }
+              },
+              "relationships": [
+                {
+                  "target": {
+                    "id": "MASVS-NETWORK-1",
+                    "index": 7,
+                    "toolComponent": {
+                      "name": "OWASP-MASVS",
+                      "index": 0
+                    }
+                  },
+                  "kinds": [
+                    "relevant"
+                  ]
+                }
+              ]
             },
             {
               "id": "MANIFEST-EXPORTED-NO-PERM",
@@ -78,12 +147,35 @@
               "defaultConfiguration": {
                 "level": "error"
               },
+              "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-PLATFORM-2",
               "properties": {
-                "security-severity": "7.0"
+                "security-severity": "7.0",
+                "tags": [
+                  "security",
+                  "android",
+                  "MASVS-PLATFORM-2",
+                  "MASWE-0033",
+                  "CWE-926"
+                ]
               },
               "help": {
                 "text": "Set android:exported=false where possible; otherwise guard with android:permission and validate all inputs."
-              }
+              },
+              "relationships": [
+                {
+                  "target": {
+                    "id": "MASVS-PLATFORM-2",
+                    "index": 10,
+                    "toolComponent": {
+                      "name": "OWASP-MASVS",
+                      "index": 0
+                    }
+                  },
+                  "kinds": [
+                    "relevant"
+                  ]
+                }
+              ]
             },
             {
               "id": "MANIFEST-NETSEC-CFG",
@@ -97,12 +189,35 @@
               "defaultConfiguration": {
                 "level": "error"
               },
+              "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-NETWORK-1",
               "properties": {
-                "security-severity": "7.0"
+                "security-severity": "7.0",
+                "tags": [
+                  "security",
+                  "android",
+                  "MASVS-NETWORK-1",
+                  "MASWE-0026",
+                  "CWE-16"
+                ]
               },
               "help": {
                 "text": "cleartextTrafficPermitted=false globally, pin-set for critical hosts, and no user-trust anchors."
-              }
+              },
+              "relationships": [
+                {
+                  "target": {
+                    "id": "MASVS-NETWORK-1",
+                    "index": 7,
+                    "toolComponent": {
+                      "name": "OWASP-MASVS",
+                      "index": 0
+                    }
+                  },
+                  "kinds": [
+                    "relevant"
+                  ]
+                }
+              ]
             },
             {
               "id": "NET-CLEARTEXT",
@@ -116,12 +231,36 @@
               "defaultConfiguration": {
                 "level": "error"
               },
+              "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-NETWORK-1",
               "properties": {
-                "security-severity": "7.0"
+                "security-severity": "7.0",
+                "tags": [
+                  "security",
+                  "android",
+                  "MASVS-NETWORK-1",
+                  "MASWE-0026",
+                  "MASWE-0062",
+                  "CWE-319"
+                ]
               },
               "help": {
                 "text": "Replace http:// endpoints with https:// and remove cleartext exceptions from network_security_config."
-              }
+              },
+              "relationships": [
+                {
+                  "target": {
+                    "id": "MASVS-NETWORK-1",
+                    "index": 7,
+                    "toolComponent": {
+                      "name": "OWASP-MASVS",
+                      "index": 0
+                    }
+                  },
+                  "kinds": [
+                    "relevant"
+                  ]
+                }
+              ]
             },
             {
               "id": "CRYPTO-ECB",
@@ -135,12 +274,35 @@
               "defaultConfiguration": {
                 "level": "error"
               },
+              "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-CRYPTO-1",
               "properties": {
-                "security-severity": "7.0"
+                "security-severity": "7.0",
+                "tags": [
+                  "security",
+                  "android",
+                  "MASVS-CRYPTO-1",
+                  "MASWE-0007",
+                  "CWE-327"
+                ]
               },
               "help": {
                 "text": "Use an authenticated cipher mode such as AES/GCM/NoPadding with a fresh random IV/nonce per message."
-              }
+              },
+              "relationships": [
+                {
+                  "target": {
+                    "id": "MASVS-CRYPTO-1",
+                    "index": 2,
+                    "toolComponent": {
+                      "name": "OWASP-MASVS",
+                      "index": 0
+                    }
+                  },
+                  "kinds": [
+                    "relevant"
+                  ]
+                }
+              ]
             },
             {
               "id": "MANIFEST-ALLOWBACKUP",
@@ -154,12 +316,35 @@
               "defaultConfiguration": {
                 "level": "warning"
               },
+              "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-STORAGE-1",
               "properties": {
-                "security-severity": "4.0"
+                "security-severity": "4.0",
+                "tags": [
+                  "security",
+                  "android",
+                  "MASVS-STORAGE-1",
+                  "MASWE-0006",
+                  "CWE-530"
+                ]
               },
               "help": {
                 "text": "Set android:allowBackup=false, or restrict it with androidx.androidx backup rules; exclude sensitive files explicitly."
-              }
+              },
+              "relationships": [
+                {
+                  "target": {
+                    "id": "MASVS-STORAGE-1",
+                    "index": 0,
+                    "toolComponent": {
+                      "name": "OWASP-MASVS",
+                      "index": 0
+                    }
+                  },
+                  "kinds": [
+                    "relevant"
+                  ]
+                }
+              ]
             },
             {
               "id": "MANIFEST-DEEPLINK",
@@ -173,12 +358,35 @@
               "defaultConfiguration": {
                 "level": "warning"
               },
+              "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-PLATFORM-3",
               "properties": {
-                "security-severity": "4.0"
+                "security-severity": "4.0",
+                "tags": [
+                  "security",
+                  "android",
+                  "MASVS-PLATFORM-3",
+                  "MASWE-0023",
+                  "CWE-939"
+                ]
               },
               "help": {
                 "text": "Validate origin of the caller (Android App Links with autoVerify), whitelist hosts and sanitize every parameter."
-              }
+              },
+              "relationships": [
+                {
+                  "target": {
+                    "id": "MASVS-PLATFORM-3",
+                    "index": 11,
+                    "toolComponent": {
+                      "name": "OWASP-MASVS",
+                      "index": 0
+                    }
+                  },
+                  "kinds": [
+                    "relevant"
+                  ]
+                }
+              ]
             },
             {
               "id": "CRYPTO-LEGACY",
@@ -192,12 +400,35 @@
               "defaultConfiguration": {
                 "level": "warning"
               },
+              "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-CRYPTO-2",
               "properties": {
-                "security-severity": "4.0"
+                "security-severity": "4.0",
+                "tags": [
+                  "security",
+                  "android",
+                  "MASVS-CRYPTO-2",
+                  "MASWE-0008",
+                  "CWE-327"
+                ]
               },
               "help": {
                 "text": "Replace MD5/SHA-1 and DES/RC4-family primitives with SHA-256+ or AES/GCM as appropriate for the use case."
-              }
+              },
+              "relationships": [
+                {
+                  "target": {
+                    "id": "MASVS-CRYPTO-2",
+                    "index": 3,
+                    "toolComponent": {
+                      "name": "OWASP-MASVS",
+                      "index": 0
+                    }
+                  },
+                  "kinds": [
+                    "relevant"
+                  ]
+                }
+              ]
             },
             {
               "id": "STORE-EXTERNAL",
@@ -211,12 +442,37 @@
               "defaultConfiguration": {
                 "level": "warning"
               },
+              "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-STORAGE-1",
               "properties": {
-                "security-severity": "4.0"
+                "security-severity": "4.0",
+                "tags": [
+                  "security",
+                  "android",
+                  "MASVS-STORAGE-1",
+                  "MASWE-0001",
+                  "MASWE-0002",
+                  "CWE-522",
+                  "CWE-312"
+                ]
               },
               "help": {
                 "text": "Keep app data in app-private storage or getExternalFilesDir with scoped storage; never write sensitive data to world-readable external storage."
-              }
+              },
+              "relationships": [
+                {
+                  "target": {
+                    "id": "MASVS-STORAGE-1",
+                    "index": 0,
+                    "toolComponent": {
+                      "name": "OWASP-MASVS",
+                      "index": 0
+                    }
+                  },
+                  "kinds": [
+                    "relevant"
+                  ]
+                }
+              ]
             },
             {
               "id": "MANIFEST-EXPORTED-COMPONENTS",
@@ -230,12 +486,35 @@
               "defaultConfiguration": {
                 "level": "note"
               },
+              "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-PLATFORM-2",
               "properties": {
-                "security-severity": "2.0"
+                "security-severity": "2.0",
+                "tags": [
+                  "security",
+                  "android",
+                  "MASVS-PLATFORM-2",
+                  "MASWE-0033",
+                  "CWE-926"
+                ]
               },
               "help": {
                 "text": "Review each entry and confirm it is intentional."
-              }
+              },
+              "relationships": [
+                {
+                  "target": {
+                    "id": "MASVS-PLATFORM-2",
+                    "index": 10,
+                    "toolComponent": {
+                      "name": "OWASP-MASVS",
+                      "index": 0
+                    }
+                  },
+                  "kinds": [
+                    "relevant"
+                  ]
+                }
+              ]
             },
             {
               "id": "MANIFEST-SIGNING-MODERN",
@@ -249,16 +528,220 @@
               "defaultConfiguration": {
                 "level": "note"
               },
+              "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-RESILIENCE-1",
               "properties": {
-                "security-severity": "2.0"
+                "security-severity": "2.0",
+                "tags": [
+                  "security",
+                  "android",
+                  "MASVS-RESILIENCE-1",
+                  "MASWE-0056",
+                  "CWE-345"
+                ]
               },
               "help": {
                 "text": "Maintain modern APK signature scheme v2 and v3/v4 signing in build and release pipelines."
-              }
+              },
+              "relationships": [
+                {
+                  "target": {
+                    "id": "MASVS-RESILIENCE-1",
+                    "index": 16,
+                    "toolComponent": {
+                      "name": "OWASP-MASVS",
+                      "index": 0
+                    }
+                  },
+                  "kinds": [
+                    "relevant"
+                  ]
+                }
+              ]
             }
           ]
         }
       },
+      "taxonomies": [
+        {
+          "name": "OWASP-MASVS",
+          "version": "2.1.0",
+          "organization": "OWASP",
+          "informationUri": "https://mas.owasp.org/MASVS/",
+          "shortDescription": {
+            "text": "OWASP Mobile Application Security Verification Standard (MASVS) v2.1.0"
+          },
+          "taxa": [
+            {
+              "id": "MASVS-STORAGE-1",
+              "name": "MASVS-STORAGE-1",
+              "shortDescription": {
+                "text": "The app securely stores sensitive data."
+              }
+            },
+            {
+              "id": "MASVS-STORAGE-2",
+              "name": "MASVS-STORAGE-2",
+              "shortDescription": {
+                "text": "The app prevents leakage of sensitive data."
+              }
+            },
+            {
+              "id": "MASVS-CRYPTO-1",
+              "name": "MASVS-CRYPTO-1",
+              "shortDescription": {
+                "text": "The app employs current strong cryptography and uses it according to industry best practices."
+              }
+            },
+            {
+              "id": "MASVS-CRYPTO-2",
+              "name": "MASVS-CRYPTO-2",
+              "shortDescription": {
+                "text": "The app performs key management according to industry best practices."
+              }
+            },
+            {
+              "id": "MASVS-AUTH-1",
+              "name": "MASVS-AUTH-1",
+              "shortDescription": {
+                "text": "The app uses secure authentication and authorization protocols and follows the relevant best practices."
+              }
+            },
+            {
+              "id": "MASVS-AUTH-2",
+              "name": "MASVS-AUTH-2",
+              "shortDescription": {
+                "text": "The app performs local authentication securely according to the platform best practices."
+              }
+            },
+            {
+              "id": "MASVS-AUTH-3",
+              "name": "MASVS-AUTH-3",
+              "shortDescription": {
+                "text": "The app secures sensitive operations with additional authentication."
+              }
+            },
+            {
+              "id": "MASVS-NETWORK-1",
+              "name": "MASVS-NETWORK-1",
+              "shortDescription": {
+                "text": "The app secures all network traffic according to the current best practices."
+              }
+            },
+            {
+              "id": "MASVS-NETWORK-2",
+              "name": "MASVS-NETWORK-2",
+              "shortDescription": {
+                "text": "The app performs identity pinning for all remote endpoints under the developer\u2019s control."
+              }
+            },
+            {
+              "id": "MASVS-PLATFORM-1",
+              "name": "MASVS-PLATFORM-1",
+              "shortDescription": {
+                "text": "The app uses IPC mechanisms securely."
+              }
+            },
+            {
+              "id": "MASVS-PLATFORM-2",
+              "name": "MASVS-PLATFORM-2",
+              "shortDescription": {
+                "text": "The app uses WebViews securely."
+              }
+            },
+            {
+              "id": "MASVS-PLATFORM-3",
+              "name": "MASVS-PLATFORM-3",
+              "shortDescription": {
+                "text": "The app uses the user interface securely."
+              }
+            },
+            {
+              "id": "MASVS-CODE-1",
+              "name": "MASVS-CODE-1",
+              "shortDescription": {
+                "text": "The app requires an up-to-date platform version."
+              }
+            },
+            {
+              "id": "MASVS-CODE-2",
+              "name": "MASVS-CODE-2",
+              "shortDescription": {
+                "text": "The app has a mechanism for enforcing app updates."
+              }
+            },
+            {
+              "id": "MASVS-CODE-3",
+              "name": "MASVS-CODE-3",
+              "shortDescription": {
+                "text": "The app only uses software components without known vulnerabilities."
+              }
+            },
+            {
+              "id": "MASVS-CODE-4",
+              "name": "MASVS-CODE-4",
+              "shortDescription": {
+                "text": "The app validates and sanitizes all untrusted inputs."
+              }
+            },
+            {
+              "id": "MASVS-RESILIENCE-1",
+              "name": "MASVS-RESILIENCE-1",
+              "shortDescription": {
+                "text": "The app validates the integrity of the platform."
+              }
+            },
+            {
+              "id": "MASVS-RESILIENCE-2",
+              "name": "MASVS-RESILIENCE-2",
+              "shortDescription": {
+                "text": "The app implements anti-tampering mechanisms."
+              }
+            },
+            {
+              "id": "MASVS-RESILIENCE-3",
+              "name": "MASVS-RESILIENCE-3",
+              "shortDescription": {
+                "text": "The app implements anti-static analysis mechanisms."
+              }
+            },
+            {
+              "id": "MASVS-RESILIENCE-4",
+              "name": "MASVS-RESILIENCE-4",
+              "shortDescription": {
+                "text": "The app implements anti-dynamic analysis techniques."
+              }
+            },
+            {
+              "id": "MASVS-PRIVACY-1",
+              "name": "MASVS-PRIVACY-1",
+              "shortDescription": {
+                "text": "The app minimizes access to sensitive data and resources."
+              }
+            },
+            {
+              "id": "MASVS-PRIVACY-2",
+              "name": "MASVS-PRIVACY-2",
+              "shortDescription": {
+                "text": "The app prevents identification of the user."
+              }
+            },
+            {
+              "id": "MASVS-PRIVACY-3",
+              "name": "MASVS-PRIVACY-3",
+              "shortDescription": {
+                "text": "The app is transparent about data collection and usage."
+              }
+            },
+            {
+              "id": "MASVS-PRIVACY-4",
+              "name": "MASVS-PRIVACY-4",
+              "shortDescription": {
+                "text": "The app offers user control over their data."
+              }
+            }
+          ]
+        }
+      ],
       "results": [
         {
           "ruleId": "SECRET-STRIPE-KEY",
