@@ -443,5 +443,18 @@
   "counts": {
     "info": 5
   },
+  "coverage": {
+    "notes": [],
+    "decode": "ok",
+    "decompile": "ok",
+    "code_engine": "jadx",
+    "resource_scan": {
+      "binary_skipped": 0,
+      "file_size_skipped": 0,
+      "total_cap_reached": false,
+      "file_bytes_limit": 2097152,
+      "total_bytes_limit": 20971520
+    }
+  },
   "generated_at": "2026-01-01T00:00:00+0000"
 }

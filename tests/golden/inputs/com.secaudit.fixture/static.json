@@ -912,7 +912,7 @@
       "origin": "app",
       "sdk_package": "",
       "schema_version": "1.0",
-      "finding_id": "930a09bda4ce9cf2",
+      "finding_id": "e9ba02fca8c60c5d",
       "canonical_rule_id": "MANIFEST-NETSEC-CFG",
       "taxonomy": {
         "masvs": [
@@ -937,7 +937,7 @@
         "id": "work/com.secaudit.fixture/apktool/res/xml/network_security_config.xml",
         "package": ""
       },
-      "evidence_sha256": "d1394b4e6b546625b31a15917e3d7d09b5724fdf0aab5f4e9adb642c0f60bce1",
+      "evidence_sha256": "4b836cdc23a899f40ec8209e35b7a0d0353b76679e4a26b7567ecbde48d3193b",
       "source_records": [
         {
           "engine": "static",
@@ -2000,7 +2000,7 @@
           "engine": "static",
           "rule_id": "WEB-JS-ENABLED",
           "severity": "low",
-          "confidence": "confirmed",
+          "confidence": "potential",
           "analyzer": "static/1.0",
           "tool_version": "",
           "raw_finding_id": "",
@@ -2859,6 +2859,23 @@
     "info": 5,
     "critical": 5,
     "low": 1
+  },
+  "coverage": {
+    "notes": [
+      "jadx partial decompilation: 1 source file(s) had decompilation errors",
+      "resource scan skipped 1 binary or NUL-byte file(s)"
+    ],
+    "decode": "ok",
+    "decompile": "partial",
+    "decompile_error_files": 1,
+    "code_engine": "jadx",
+    "resource_scan": {
+      "binary_skipped": 1,
+      "file_size_skipped": 0,
+      "total_cap_reached": false,
+      "file_bytes_limit": 2097152,
+      "total_bytes_limit": 20971520
+    }
   },
   "generated_at": "2026-01-01T00:00:00+0000"
 }

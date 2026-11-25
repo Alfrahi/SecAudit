@@ -617,6 +617,8 @@ settings.setJavaScriptEnabled(true);
 - Native libraries (`.so`) and non-Java frameworks (Flutter/React Native)
   yield partial coverage.
 - Runtime testing was performed with test accounts owned by the operator.
+- Static coverage limitation: jadx partial decompilation: 1 source file(s) had decompilation errors.
+- Static coverage limitation: resource scan skipped 1 binary or NUL-byte file(s).
 
 ## Software Bill of Materials (SBOM)
 

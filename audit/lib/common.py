@@ -5,6 +5,8 @@ import atexit
 from contextlib import contextmanager
 import datetime
 import difflib
+from functools import lru_cache
+import importlib.metadata
 import json
 import os
 import re
@@ -14,6 +16,7 @@ import sys
 import tempfile
 import threading
 import time
+import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -1394,3 +1397,26 @@ def now_iso() -> str:
 
 def which(bin_name: str) -> str | None:
     return shutil.which(bin_name)
+
+
+@lru_cache(maxsize=1)
+def package_version() -> str:
+    """Return the SecAudit package version from distribution metadata or pyproject.toml."""
+    try:
+        ver = importlib.metadata.version("secaudit")
+        if ver:
+            return str(ver)
+    except importlib.metadata.PackageNotFoundError:
+        pass
+    except Exception:
+        pass
+    pyproject = ROOT / "pyproject.toml"
+    try:
+        if pyproject.is_file():
+            data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+            ver = str((data.get("project") or {}).get("version") or "").strip()
+            if ver:
+                return ver
+    except Exception:
+        pass
+    return "0.0.0"

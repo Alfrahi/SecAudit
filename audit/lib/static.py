@@ -1,6 +1,7 @@
 """Static analysis: apktool decode, jadx decompile, rule scanning."""
 from __future__ import annotations
 
+import contextvars
 import json
 import re
 import shutil
@@ -14,13 +15,20 @@ from . import schema as SC
 from . import secrets
 
 NS = "{http://schemas.android.com/apk/res/android}"
+_ACTIVE_COVERAGE: contextvars.ContextVar[dict | None] = contextvars.ContextVar(
+    "_ACTIVE_COVERAGE", default=None
+)
+
+
+def _cov_sink(explicit: dict | None) -> dict | None:
+    return explicit if explicit is not None else _ACTIVE_COVERAGE.get()
 
 
 def _java_env() -> dict:
     return C.java_env()
 
 
-def decode(apk: Path, outdir: Path) -> Path | None:
+def decode(apk: Path, outdir: Path, *, coverage: dict | None = None) -> Path | None:
     jar = C.tool("apktool")
     if not Path(jar).exists():
         raise C.StageUnavailable(f"apktool not found at {jar}")
@@ -28,13 +36,33 @@ def decode(apk: Path, outdir: Path) -> Path | None:
     cmd = [java, "-jar", str(jar), "d", "-f", "-o", str(outdir), str(apk)]
     C.log(f"apktool decode -> {outdir}")
     p = C.run(cmd, timeout=600, env=_java_env(), progress_label="apktool decode")
+    cov = _cov_sink(coverage)
     if p.returncode != 0:
         C.warn(f"apktool failed: {(p.stderr or p.stdout or '')[-400:]}")
+        if cov is not None:
+            cov["decode"] = "failed"
+            cov.setdefault("notes", []).append("apktool decode failed; manifest/resource coverage may be incomplete")
         return None
+    if cov is not None:
+        cov["decode"] = "ok"
     return outdir
 
 
-def decompile(apk: Path, outdir: Path) -> Path | None:
+def _has_jadx_errors(sources: list[Path], output_text: str) -> int:
+    """Count source files carrying JADX decompilation error markers."""
+    err_files = 0
+    for src_file in sources:
+        try:
+            if "JADX ERROR:" in src_file.read_text(encoding="utf-8", errors="replace"):
+                err_files += 1
+        except OSError:
+            continue
+    if err_files == 0 and ("finished with errors" in output_text or "ERROR -" in output_text):
+        return 1
+    return err_files
+
+
+def decompile(apk: Path, outdir: Path, *, coverage: dict | None = None) -> Path | None:
     jadx = C.tool("jadx")
     if not Path(jadx).exists():
         raise C.StageUnavailable(f"jadx not found at {jadx}")
@@ -45,10 +73,24 @@ def decompile(apk: Path, outdir: Path) -> Path | None:
     # jadx returns a non-zero status even on success (warnings, dex quirks),
     # so judge by the artefact, not the exit code.
     sources = [p for p in outdir.rglob("*.java") if not (p.name == "R.java" or p.name.startswith("R$") or p.name == "BuildConfig.java")]
+    cov = _cov_sink(coverage)
     if not outdir.exists() or not sources:
         C.warn(f"jadx produced no sources (exit {p.returncode}): "
                f"{(p.stderr or p.stdout or '')[-300:]}")
+        if cov is not None:
+            cov["decompile"] = "failed"
         return None
+    if cov is not None:
+        combined_out = f"{p.stdout or ''}\n{p.stderr or ''}"
+        err_files = _has_jadx_errors(sources, combined_out)
+        if err_files > 0:
+            cov["decompile"] = "partial"
+            cov["decompile_error_files"] = err_files
+            cov.setdefault("notes", []).append(
+                f"jadx partial decompilation: {err_files} source file(s) had decompilation errors"
+            )
+        else:
+            cov["decompile"] = "ok"
     return outdir
 
 
@@ -1374,7 +1416,8 @@ def _ascii_strings(data: bytes, min_len: int = 8) -> list[str]:
             for m in re.finditer(rb"[\x20-\x7e]{%d,}" % min_len, data)]
 
 
-def scan_native(lib_dir: Path, cfg: C.Config | dict | None = None) -> list[RM.Finding]:
+def scan_native(lib_dir: Path, cfg: C.Config | dict | None = None,
+                *, coverage: dict | None = None) -> list[RM.Finding]:
     """Scan bundled native libraries for endpoints and secret literals."""
     if not lib_dir or not lib_dir.exists():
         return []
@@ -1383,19 +1426,43 @@ def scan_native(lib_dir: Path, cfg: C.Config | dict | None = None) -> list[RM.Fi
     if not libs:
         return []
     hits: dict[str, list[dict]] = {}
+    skipped_cap: list[str] = []
+    read_errors: list[str] = []
     for lib in libs:
         try:
             if lib.stat().st_size > _NATIVE_MAX_BYTES:
                 C.warn(f"skipping {lib.name}: larger than {_NATIVE_MAX_BYTES} bytes")
+                skipped_cap.append(lib.name)
                 continue
             data = lib.read_bytes()
         except OSError:
+            read_errors.append(lib.name)
             continue
         rel = str(lib.relative_to(lib_dir.parent))
         for s in _ascii_strings(data):
             for entry in RC.NATIVE_COMPILED:
                 if entry["regex_c"].search(s):
                     hits.setdefault(entry["id"], []).append({"lib": rel, "string": s})
+    cov = _cov_sink(coverage)
+    if cov is not None:
+        native_cov: dict = {
+            "libraries_total": len(libs),
+            "libraries_scanned": len(libs) - len(skipped_cap) - len(read_errors),
+            "libraries_skipped_cap": len(skipped_cap),
+            "libraries_read_errors": len(read_errors),
+            "max_bytes": _NATIVE_MAX_BYTES,
+        }
+        if skipped_cap:
+            native_cov["skipped_libraries"] = skipped_cap
+            cov.setdefault("notes", []).append(
+                f"native scan skipped {len(skipped_cap)} library/libraries exceeding {_NATIVE_MAX_BYTES} bytes cap: {', '.join(skipped_cap)}"
+            )
+        if read_errors:
+            native_cov["read_error_libraries"] = read_errors
+            cov.setdefault("notes", []).append(
+                f"native scan could not read {len(read_errors)} library/libraries: {', '.join(read_errors)}"
+            )
+        cov["native_scan"] = native_cov
     out: list[RM.Finding] = []
     for rule_id, locs in hits.items():
         rule = next(r for r in RC.NATIVE_RULES if r["id"] == rule_id)
@@ -1667,7 +1734,8 @@ def _scan_text_lines(lines: list[str], fpath: Path, rel_path: str,
                     ))
 
 
-def scan_resources(ap_root: Path, cfg: C.Config | dict | None = None) -> list[RM.Finding]:
+def scan_resources(ap_root: Path, cfg: C.Config | dict | None = None,
+                   *, coverage: dict | None = None) -> list[RM.Finding]:
     """Scan assets, raw resources, and XML values for hardcoded credentials.
 
     Skips binary files, archives, and files exceeding size thresholds.
@@ -1687,6 +1755,8 @@ def scan_resources(ap_root: Path, cfg: C.Config | dict | None = None) -> list[RM
     seen: set[tuple[str, str]] = set()
     seen_secrets: set[tuple[str, str, str]] = set()  # (rule_id, key, val)
     total_bytes = 0
+    binary_skipped = 0
+    file_size_skipped = 0
 
     # 1. Scan res/values*/*.xml (e.g. strings.xml across base, variants, and locales)
     res_dir = ap_root / "res"
@@ -1742,6 +1812,7 @@ def scan_resources(ap_root: Path, cfg: C.Config | dict | None = None) -> list[RM
             rel_path = str(fpath.relative_to(ap_root))
             if _is_binary_resource(fpath):
                 C.log(f"skipping binary resource: {rel_path}")
+                binary_skipped += 1
                 continue
             try:
                 f_size = fpath.stat().st_size
@@ -1749,6 +1820,7 @@ def scan_resources(ap_root: Path, cfg: C.Config | dict | None = None) -> list[RM
                 continue
             if f_size > max_file_bytes:
                 C.log(f"skipping resource {rel_path}: size {f_size} exceeds {max_file_bytes} bytes cap")
+                file_size_skipped += 1
                 continue
             if total_bytes + f_size > max_total_bytes:
                 C.log(f"resource scan cap reached ({max_total_bytes} bytes); stopping resource scan")
@@ -1772,6 +1844,28 @@ def scan_resources(ap_root: Path, cfg: C.Config | dict | None = None) -> list[RM
                     pass
 
             _scan_text_lines(lines, fpath, rel_path, findings, seen, min_ent, min_len)
+
+    cov = _cov_sink(coverage)
+    if cov is not None:
+        cov["resource_scan"] = {
+            "binary_skipped": binary_skipped,
+            "file_size_skipped": file_size_skipped,
+            "total_cap_reached": cap_reached,
+            "file_bytes_limit": max_file_bytes,
+            "total_bytes_limit": max_total_bytes,
+        }
+        if binary_skipped:
+            cov.setdefault("notes", []).append(
+                f"resource scan skipped {binary_skipped} binary or NUL-byte file(s)"
+            )
+        if file_size_skipped:
+            cov.setdefault("notes", []).append(
+                f"resource scan skipped {file_size_skipped} oversized file(s) (> {max_file_bytes} bytes cap)"
+            )
+        if cap_reached:
+            cov.setdefault("notes", []).append(
+                f"resource scan truncated at {max_total_bytes} bytes total cap"
+            )
 
     return findings
 
@@ -1833,6 +1927,26 @@ def extract_declared_permissions(manifest_data: dict, badging_data: dict | None 
 def analyse_apk(apk: Path, skip_decompile: bool = False,
                 include_sdk_sources: bool | None = None,
                 cfg: C.Config | dict | None = None) -> dict:
+    cov_markers: dict = {"notes": []}
+    cov_token = _ACTIVE_COVERAGE.set(cov_markers)
+    try:
+        return _analyse_apk_impl(
+            apk,
+            skip_decompile=skip_decompile,
+            include_sdk_sources=include_sdk_sources,
+            cfg=cfg,
+            cov_markers=cov_markers,
+        )
+    finally:
+        _ACTIVE_COVERAGE.reset(cov_token)
+
+
+def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
+                      include_sdk_sources: bool | None = None,
+                      cfg: C.Config | dict | None = None,
+                      cov_markers: dict | None = None) -> dict:
+    if cov_markers is None:
+        cov_markers = {"notes": []}
     c = C.as_config(cfg)
     base = C.workdir_for(apk, cfg=c)
     stem_dir = C.work_dir(cfg=c) / C.slugify(apk.stem)
@@ -1857,7 +1971,10 @@ def analyse_apk(apk: Path, skip_decompile: bool = False,
     ap = None
     if not pkg:
         # decode first, learn package from the manifest, then populate inventory
-        ap = decode(apk, base / "apktool") or base / "apktool"
+        decoded0 = decode(apk, base / "apktool")
+        if decoded0 is None and "decode" not in cov_markers:
+            cov_markers["decode"] = "failed"
+        ap = decoded0 or base / "apktool"
         md0 = parse_manifest(ap / "AndroidManifest.xml")
         pkg = md0.get("package_attr")
         if pkg:
@@ -1902,15 +2019,25 @@ def analyse_apk(apk: Path, skip_decompile: bool = False,
         except Exception as exc:
             C.warn(f"inventory unavailable: {exc}")
     if not ap or not (base / "apktool").exists():
-        ap = decode(apk, base / "apktool") or base / "apktool"
+        decoded1 = decode(apk, base / "apktool")
+        if decoded1 is not None:
+            cov_markers["decode"] = "ok"
+        elif "decode" not in cov_markers:
+            cov_markers["decode"] = "failed"
+        ap = decoded1 or base / "apktool"
     else:
         ap = base / "apktool"
+        if cov_markers.get("decode") != "failed":
+            cov_markers["decode"] = "ok"
     if stem_dir != base and stem_dir.exists():
         try:
             stem_dir.rmdir()
         except OSError:
             pass
     md = parse_manifest(ap / "AndroidManifest.xml")
+    if md.get("unparsed"):
+        cov_markers["manifest_unparsed"] = True
+        cov_markers["notes"].append("AndroidManifest.xml could not be parsed cleanly")
     if not pkg:
         pkg = md.get("package_attr") or f"unknown.{slug}"
     # SDK fallback from aapt badging when decoded manifest omits uses-sdk
@@ -1927,7 +2054,11 @@ def analyse_apk(apk: Path, skip_decompile: bool = False,
     jd = base / "jadx"
     findings: list[RM.Finding] = []
     if not skip_decompile:
-        decompile(apk, jd)
+        dec_res = decompile(apk, jd)
+        if dec_res is None and "decompile" not in cov_markers:
+            cov_markers["decompile"] = "failed"
+    else:
+        cov_markers["decompile"] = "skipped"
     src = jd / "sources"
     # targetSdkVersion gates platform-specific rules (e.g. RECEIVER_NOT_EXPORTED)
     try:
@@ -1958,6 +2089,9 @@ def analyse_apk(apk: Path, skip_decompile: bool = False,
     else:
         effective_sdk_scan = bool(include_sdk_sources)
     if java_files:
+        cov_markers["code_engine"] = "jadx"
+        if cov_markers.get("decompile") == "skipped":
+            cov_markers["decompile"] = "reused"
         findings += scan_code(
             java_root,
             target_sdk=target_sdk or None,
@@ -1969,6 +2103,9 @@ def analyse_apk(apk: Path, skip_decompile: bool = False,
         # jadx produced no Java sources (protected APK or decompile failure);
         # fall back to apktool smali so code coverage is not silently lost.
         C.warn(f"no decompiled Java sources under {java_root}; scanning smali instead")
+        cov_markers["code_engine"] = "smali"
+        cov_markers["fallback"] = "smali"
+        cov_markers["notes"].append("jadx produced no Java sources; fell back to smali scan")
         smali_findings = scan_smali(
             ap,
             app_package=pkg or "",
@@ -1978,6 +2115,8 @@ def analyse_apk(apk: Path, skip_decompile: bool = False,
         findings += smali_findings
         if not smali_findings:
             C.warn("smali scan produced nothing either; code-level rules did not run")
+            cov_markers["smali_empty"] = True
+            cov_markers["notes"].append("smali fallback produced no findings; code-level coverage may be incomplete")
     findings += scan_native(ap / "lib", cfg=c)
     findings += scan_resources(ap, cfg=c)
     declared_perms = extract_declared_permissions(md, inv.get("badging"))
@@ -1990,6 +2129,8 @@ def analyse_apk(apk: Path, skip_decompile: bool = False,
     for f in flat:
         f.update(f.pop("extra", {}) or {})
     flat = SC.adapt_findings(flat, engine="static", apk_sha256=str(inv.get("sha256") or ""))
+    # Deduplicate notes preserving order.
+    cov_markers["notes"] = list(dict.fromkeys(cov_markers.get("notes") or []))
     out = {
         "schema_version": SC.SCHEMA_VERSION,
         "package": pkg, "apk": str(apk), "hash": inv.get("sha256"),
@@ -1997,6 +2138,7 @@ def analyse_apk(apk: Path, skip_decompile: bool = False,
         "include_sdk_scan": effective_sdk_scan,
         "manifest": md, "netcfg": netcfg, "findings": flat,
         "counts": _tally(flat),
+        "coverage": cov_markers,
         "generated_at": C.now_iso(),
     }
     C.write_json(base / "static.json", out)

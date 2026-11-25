@@ -857,7 +857,7 @@
       "origin": "app",
       "sdk_package": "",
       "schema_version": "1.0",
-      "finding_id": "a672b73022a2b4ef",
+      "finding_id": "4918f4a30078ab9d",
       "canonical_rule_id": "MANIFEST-NETSEC-CFG",
       "taxonomy": {
         "masvs": [
@@ -882,7 +882,7 @@
         "id": "work/com.secaudit.fixture.v1only/apktool/res/xml/network_security_config.xml",
         "package": ""
       },
-      "evidence_sha256": "2f141e7c6f0638880b61a7caba3eb821f1f004cc1687bfa9647bf8b0b6761dd2",
+      "evidence_sha256": "63f1c2dab6f448a2a054be0d4cf16ae5d22622d895be0551a05c34faf7edea9d",
       "source_records": [
         {
           "engine": "static",
@@ -1338,8 +1338,8 @@
       "origin": "app",
       "sdk_package": "",
       "schema_version": "1.0",
-      "finding_id": "6376874de3d9ab9d",
-      "canonical_rule_id": "KT-STATIC-IV",
+      "finding_id": "29ff5224a7e7238d",
+      "canonical_rule_id": "CRYPTO-STATICIV",
       "taxonomy": {
         "masvs": [
           "MASVS-CRYPTO-2"
@@ -1407,8 +1407,8 @@
       "origin": "app",
       "sdk_package": "",
       "schema_version": "1.0",
-      "finding_id": "d52de2d9a47c1d72",
-      "canonical_rule_id": "KT-WEBVIEW-CLIENT",
+      "finding_id": "16278d637062d9e1",
+      "canonical_rule_id": "WEB-SSL-ERROR",
       "taxonomy": {
         "masvs": [
           "MASVS-NETWORK-2"
@@ -1476,8 +1476,8 @@
       "origin": "app",
       "sdk_package": "",
       "schema_version": "1.0",
-      "finding_id": "7b488f00ba5c9fb3",
-      "canonical_rule_id": "KT-CLEARTEXT",
+      "finding_id": "049cb4f958f4fe00",
+      "canonical_rule_id": "NET-CLEARTEXT",
       "taxonomy": {
         "masvs": [
           "MASVS-NETWORK-1"
@@ -1548,8 +1548,8 @@
       "origin": "app",
       "sdk_package": "",
       "schema_version": "1.0",
-      "finding_id": "cc779735353caeb2",
-      "canonical_rule_id": "KT-COMPANION-SECRET",
+      "finding_id": "cfe15f762be36395",
+      "canonical_rule_id": "SECRET-ASSIGN",
       "taxonomy": {
         "masvs": [
           "MASVS-STORAGE-2"
@@ -2375,7 +2375,7 @@
           "engine": "static",
           "rule_id": "WEB-JS-ENABLED",
           "severity": "low",
-          "confidence": "confirmed",
+          "confidence": "potential",
           "analyzer": "static/1.0",
           "tool_version": "",
           "raw_finding_id": "",
@@ -3291,8 +3291,8 @@
       "origin": "app",
       "sdk_package": "",
       "schema_version": "1.0",
-      "finding_id": "5f23ebc67168404a",
-      "canonical_rule_id": "NATIVE-CLEARTEXT-IP",
+      "finding_id": "e812f4f338d17ff8",
+      "canonical_rule_id": "NATIVE-CLEARTEXT",
       "taxonomy": {
         "masvs": [
           "MASVS-NETWORK-1"
@@ -3618,6 +3618,29 @@
     "info": 6,
     "critical": 5,
     "low": 1
+  },
+  "coverage": {
+    "notes": [
+      "jadx partial decompilation: 1 source file(s) had decompilation errors",
+      "resource scan skipped 1 binary or NUL-byte file(s)"
+    ],
+    "decode": "ok",
+    "decompile": "partial",
+    "decompile_error_files": 1,
+    "code_engine": "jadx",
+    "native_scan": {
+      "libraries_total": 1,
+      "libraries_skipped_cap": 0,
+      "libraries_read_errors": 0,
+      "max_bytes": 100663296
+    },
+    "resource_scan": {
+      "binary_skipped": 1,
+      "file_size_skipped": 0,
+      "total_cap_reached": false,
+      "file_bytes_limit": 2097152,
+      "total_bytes_limit": 20971520
+    }
   },
   "generated_at": "2026-01-01T00:00:00+0000"
 }

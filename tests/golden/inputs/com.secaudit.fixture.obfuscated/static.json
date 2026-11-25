@@ -855,7 +855,7 @@
       "origin": "app",
       "sdk_package": "",
       "schema_version": "1.0",
-      "finding_id": "d6b00a0ddd98542b",
+      "finding_id": "83b364eb010e1eae",
       "canonical_rule_id": "MANIFEST-NETSEC-CFG",
       "taxonomy": {
         "masvs": [
@@ -880,7 +880,7 @@
         "id": "work/com.secaudit.fixture.obfuscated/apktool/res/xml/network_security_config.xml",
         "package": ""
       },
-      "evidence_sha256": "2c85cdaedbfb5dd0d3a161ff65fe29b3ce7e29a4e88d672e0190d98ce2cb5d97",
+      "evidence_sha256": "4ac086fd23351290bb529fdf62743998034cbcfd882660173fe5f7cc9db14f8a",
       "source_records": [
         {
           "engine": "static",
@@ -1586,6 +1586,22 @@
     "medium": 7,
     "info": 4,
     "critical": 1
+  },
+  "coverage": {
+    "notes": [
+      "jadx produced no Java sources; fell back to smali scan"
+    ],
+    "decode": "ok",
+    "decompile": "failed",
+    "code_engine": "smali",
+    "fallback": "smali",
+    "resource_scan": {
+      "binary_skipped": 0,
+      "file_size_skipped": 0,
+      "total_cap_reached": false,
+      "file_bytes_limit": 2097152,
+      "total_bytes_limit": 20971520
+    }
   },
   "generated_at": "2026-01-01T00:00:00+0000"
 }
