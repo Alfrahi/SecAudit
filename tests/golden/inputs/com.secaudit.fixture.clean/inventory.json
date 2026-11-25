@@ -1,0 +1,38 @@
+{
+  "file": "apks/sec-fixture-clean.apk",
+  "name": "sec-fixture-clean.apk",
+  "size_bytes": 12772,
+  "sha256": "22eee1124d4d656cc1dda6505415cf05f5946855ae4319305524ff7e9a78b834",
+  "generated_at": "2026-01-01T00:00:00+0000",
+  "badging": {
+    "lines": {
+      "package": [
+        "name='com.secaudit.fixture.clean'"
+      ],
+      "sdkVersion": [],
+      "targetSdkVersion": []
+    },
+    "firsts": {
+      "package": "name='com.secaudit.fixture.clean'",
+      "sdkVersion": null,
+      "targetSdkVersion": null
+    }
+  },
+  "cert": {
+    "signer_dn": [
+      "CN=SecAudit Fixture, O=SecAudit, C=US"
+    ],
+    "schemes": [
+      "v1 (JAR)",
+      "v2+ (APK Sig Block)"
+    ],
+    "v1_only": false,
+    "date_lines": [
+      "Sun Nov 15 22:18:21 AST 2026 until: Thu Apr 02 22:18:21 AST 2054"
+    ],
+    "sha256_cert": "892bb6975d7ebd54d638a394bcc5d1df287a7877366b4c04764fe9983c3b95e8",
+    "raw_tail": "",
+    "source": "keytool"
+  },
+  "package": "com.secaudit.fixture.clean"
+}

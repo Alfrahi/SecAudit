@@ -1,0 +1,200 @@
+{
+  "metadata": {
+    "pkg": "com.secaudit.fixture.clean",
+    "version": "",
+    "apk": "apks/sec-fixture-clean.apk",
+    "sha": "22eee1124d4d656cc1dda6505415cf05f5946855ae4319305524ff7e9a78b834",
+    "ts": "2026-01-01T00:00:00+0000",
+    "sev_table": "| Critical | 0 |\n| High | 0 |\n| Medium | 0 |\n| Low | 0 |\n| Informational | 4 |\n| Heuristic leads (Appendix B) | 1 |",
+    "engagement": "\n**Engagement:** Local Services Android App Audit\n",
+    "masvs_table": "| Control | Findings | Worst severity | Result | Examples |\n|---|---|---|---|---|\n| MASVS-CRYPTO-1 | 1 | Informational | info | Symmetric cipher used without an IV |\n| MASVS-NETWORK-2 | 0 | Informational | positive | \u2014 |\n| MASVS-PLATFORM-2 | 1 | Informational | info | Exported component inventory |\n| MASVS-RESILIENCE-1 | 0 | Informational | positive | \u2014 |\n| MASVS-STORAGE-2 | 0 | Informational | positive | \u2014 |",
+    "score": 100,
+    "rating": "no material findings",
+    "positives": "- Certificate pinning configured in network_security_config \u2014 api.example.com\n- APK signed with modern signature schemes (v2/v3+) \u2014 APK is signed with modern signature schemes: v1 (JAR), v2+ (APK Sig Block)\n- Hardcoded Google API key \u2014 Hardcoded public_client_key in resource file (Google API key; public client key, verify restrictions in Google Cloud Console); surface: resource",
+    "coverage": "| Stage | Result | Age | Findings | Covers |\n|---|---|---|---|---|\n| inventory | ran | today | 0 | signer certificate + manifest metadata |\n| static | ran | today | 5 | code, manifest, resource and native .so rules |\n| sca | **not run** | \u2014 | 0 | bundled library CVEs |\n| mobsf | **not run** | \u2014 | 0 | second static engine cross-check |\n| dynamic | **not run** | \u2014 | 0 | runtime crypto/storage/network/TLS/WebView/IPC/logs/device privacy (IDs, SMS, location) |\n| zap | **not run** | \u2014 | 0 | passive proxy traffic alerts |",
+    "coverage_notes": "",
+    "rule_occurrences": [
+      {
+        "rule_id": "MANIFEST-EXPORTED-COMPONENTS",
+        "severity": "info",
+        "findings": 1,
+        "occurrences": 1
+      },
+      {
+        "rule_id": "MANIFEST-PINNING",
+        "severity": "info",
+        "findings": 1,
+        "occurrences": 1
+      },
+      {
+        "rule_id": "MANIFEST-SIGNING-MODERN",
+        "severity": "info",
+        "findings": 1,
+        "occurrences": 1
+      },
+      {
+        "rule_id": "SECRET-GOOGLE-API",
+        "severity": "info",
+        "findings": 1,
+        "occurrences": 1
+      }
+    ],
+    "zap_scope": "**observed hosts** \u2014 every host contacted by the app under test on the authorised device/emulator, not a pre-declared target list",
+    "framework": "",
+    "framework_limit": "",
+    "findings": "### 1. Exported component inventory\n\n- **ID:** MANIFEST-EXPORTED-COMPONENTS\n- **Severity:** Informational\n- **MASVS:** MASVS-PLATFORM-2\n- **Confidence:** confirmed\n- **Source:** static\n- **Location:** `AndroidManifest.xml`\n- **Evidence:** activity:.MainActivity(launcher-exempt)\n- **CWE:** CWE-926\n- **Description:** Full inventory of exported components and whether they are permission-guarded or launcher-exempt.\n- **Impact:** Inventory finding for triage of the dynamic component-probing stage.\n- **Remediation:** Review each entry and confirm it is intentional.\n- **Verification:** Decoded AndroidManifest.xml export analysis.\n\n### 2. Certificate pinning configured in network_security_config\n\n- **ID:** MANIFEST-PINNING\n- **Severity:** Informational\n- **MASVS:** MASVS-NETWORK-2\n- **Confidence:** confirmed\n- **Source:** static\n- **Location:** `res/xml/`\n- **Evidence:** api.example.com\n- **CWE:** CWE-295\n- **Description:** At least one <domain-config> declares a <pin-set> with certificate pins, binding the app to specific CAs or keys.\n- **Impact:** Positive control: pinning raises the bar for on-path interception on pinned hosts. Note pins carry an expiration date that must be maintained.\n- **Remediation:** No action - this is a strength. Keep pin sets and their expiration dates maintained, and ship a backup pin.\n- **Verification:** Decoded res/xml/network_security_config.xml contains a <pin-set> under the relevant <domain-config>.\n\n### 3. APK signed with modern signature schemes (v2/v3+)\n\n- **ID:** MANIFEST-SIGNING-MODERN\n- **Severity:** Informational\n- **MASVS:** MASVS-RESILIENCE-1\n- **Confidence:** confirmed\n- **Source:** static\n- **Location:** `APK signature`\n- **Evidence:** APK is signed with modern signature schemes: v1 (JAR), v2+ (APK Sig Block)\n- **CWE:** CWE-345\n- **Description:** The APK is signed with modern APK Signature Scheme v2/v3, protecting both archive contents and ZIP metadata against modification.\n- **Impact:** Positive control: APK is protected by full-archive cryptographic signing schemes against tampering and Janus attacks.\n- **Remediation:** Maintain modern APK signature scheme v2 and v3/v4 signing in build and release pipelines.\n- **Verification:** Run `apksigner verify --verbose <apk>` and confirm v2/v3/v4 schemes are verified.\n\n### 4. Hardcoded Google API key\n\n- **ID:** SECRET-GOOGLE-API\n- **Severity:** Informational\n- **MASVS:** MASVS-STORAGE-2\n- **Confidence:** likely\n- **Source:** static\n- **Location:** `res/values/strings.xml:4`\n- **Evidence:** Hardcoded public_client_key in resource file (Google API key; public client key, verify restrictions in Google Cloud Console); surface: resource\n- **CWE:** CWE-798\n- **Description:** Hardcoded Google API key found in source code; public client key, verify restrictions in Google Cloud Console.\n- **Impact:** Hardcoded Google API key found in source code; public client key, verify restrictions in Google Cloud Console.\n- **Remediation:** Restrict the Google API key in Google Cloud Console by Android package name and SHA-1 signing certificate fingerprint.\n- **Verification:** Check Google Cloud Console credentials page to ensure application and API restrictions are active.\n```text\n<string name=\"google_api_key\">[REDACTED]</string>\n```\n",
+    "third_party": "",
+    "third_party_limit": "",
+    "suppressed": "",
+    "arbitration_section": "",
+    "sbom_section": "\n## Software Bill of Materials (SBOM)\n\nSCA stage was not run; bundled library inventory not assessed.\n",
+    "honesty_note": "Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); 1 potential lead(s) are itemised in Appendix B and cannot gate the build.",
+    "appendix_b": "\n## Appendix B \u2014 Analyst triage (unverified leads)\n\n**Count:** 1\n\n_Potential findings represent heuristic leads that carry reduced weight (0.35) in the risk score and cannot gate the build._\n\n### 1. Symmetric cipher used without an IV\n\n- **ID:** CRYPTO-NOIV\n- **Severity:** Informational\n- **MASVS:** MASVS-CRYPTO-1\n- **Confidence:** potential\n- **Source:** static\n- **Location:** `com/secaudit/fixture/clean/MainActivity.java:74`\n- **Evidence:** 1 occurrence(s) across 1 file(s); impact: CBC/CTR/GCM/CFB/OFB transformation in use; confirm every Cipher.init supplies an IvParameterSpec/GCMParameterSpec.\n**More:** `com/secaudit/fixture/clean/MainActivity.java:74`\n- **CWE:** CWE-329\n- **Description:** CBC/CTR/GCM/CFB/OFB transformation in use; confirm every Cipher.init supplies an IvParameterSpec/GCMParameterSpec.\n- **Impact:** CBC/CTR/GCM/CFB/OFB transformation in use; confirm every Cipher.init supplies an IvParameterSpec/GCMParameterSpec.\n- **Remediation:** Generate a cryptographically random IV for every encryption operation and prepend/store it with the ciphertext.\n- **Verification:** Check that CBC/CTR/GCM/CFB/OFB encryption calls initialize with a new IvParameterSpec or GCMParameterSpec.\n```text\nCipher cipher = Cipher.getInstance(\"AES/GCM/NoPadding\");\n```\n"
+  },
+  "findings": [
+    {
+      "rule_id": "MANIFEST-EXPORTED-COMPONENTS",
+      "title": "Exported component inventory",
+      "severity": "info",
+      "masvs": "MASVS-PLATFORM-2",
+      "confidence": "confirmed",
+      "evidence": "activity:.MainActivity(launcher-exempt)",
+      "location": "AndroidManifest.xml",
+      "snippet": "",
+      "cwe": "CWE-926",
+      "description": "Full inventory of exported components and whether they are permission-guarded or launcher-exempt.",
+      "impact": "Inventory finding for triage of the dynamic component-probing stage.",
+      "remediation": "Review each entry and confirm it is intentional.",
+      "verify": "Decoded AndroidManifest.xml export analysis.",
+      "source": "static",
+      "origin": "app",
+      "locations_truncated": false,
+      "components": [
+        {
+          "tag": "activity",
+          "name": ".MainActivity",
+          "exported": true,
+          "exported_attr": "true",
+          "has_filters": true,
+          "intent_filters": [
+            {
+              "actions": [
+                "android.intent.action.MAIN"
+              ],
+              "categories": [
+                "android.intent.category.LAUNCHER"
+              ],
+              "schemes": [],
+              "has_data": false,
+              "auto_verify": false
+            }
+          ],
+          "permission": null,
+          "grantUriPermissions": null,
+          "launchMode": "3",
+          "taskAffinity": "",
+          "allowTaskReparenting": null,
+          "authorities": null,
+          "schemes": []
+        }
+      ],
+      "launcher_exempt": [
+        ".MainActivity"
+      ]
+    },
+    {
+      "rule_id": "MANIFEST-PINNING",
+      "title": "Certificate pinning configured in network_security_config",
+      "severity": "info",
+      "masvs": "MASVS-NETWORK-2",
+      "confidence": "confirmed",
+      "evidence": "api.example.com",
+      "location": "res/xml/",
+      "snippet": "",
+      "cwe": "CWE-295",
+      "description": "At least one <domain-config> declares a <pin-set> with certificate pins, binding the app to specific CAs or keys.",
+      "impact": "Positive control: pinning raises the bar for on-path interception on pinned hosts. Note pins carry an expiration date that must be maintained.",
+      "remediation": "No action - this is a strength. Keep pin sets and their expiration dates maintained, and ship a backup pin.",
+      "verify": "Decoded res/xml/network_security_config.xml contains a <pin-set> under the relevant <domain-config>.",
+      "source": "static",
+      "origin": "app",
+      "positive": true,
+      "locations_truncated": false
+    },
+    {
+      "rule_id": "MANIFEST-SIGNING-MODERN",
+      "title": "APK signed with modern signature schemes (v2/v3+)",
+      "severity": "info",
+      "masvs": "MASVS-RESILIENCE-1",
+      "confidence": "confirmed",
+      "evidence": "APK is signed with modern signature schemes: v1 (JAR), v2+ (APK Sig Block)",
+      "location": "APK signature",
+      "snippet": "",
+      "cwe": "CWE-345",
+      "description": "The APK is signed with modern APK Signature Scheme v2/v3, protecting both archive contents and ZIP metadata against modification.",
+      "impact": "Positive control: APK is protected by full-archive cryptographic signing schemes against tampering and Janus attacks.",
+      "remediation": "Maintain modern APK signature scheme v2 and v3/v4 signing in build and release pipelines.",
+      "verify": "Run `apksigner verify --verbose <apk>` and confirm v2/v3/v4 schemes are verified.",
+      "source": "static",
+      "origin": "app",
+      "positive": true,
+      "locations_truncated": false,
+      "schemes": [
+        "v1 (JAR)",
+        "v2+ (APK Sig Block)"
+      ],
+      "v1_only": false
+    },
+    {
+      "rule_id": "SECRET-GOOGLE-API",
+      "title": "Hardcoded Google API key",
+      "severity": "info",
+      "masvs": "MASVS-STORAGE-2",
+      "confidence": "likely",
+      "evidence": "Hardcoded public_client_key in resource file (Google API key; public client key, verify restrictions in Google Cloud Console); surface: resource",
+      "location": "res/values/strings.xml:4",
+      "snippet": "<string name=\"google_api_key\">[REDACTED]</string>",
+      "cwe": "CWE-798",
+      "description": "Hardcoded Google API key found in source code; public client key, verify restrictions in Google Cloud Console.",
+      "impact": "Hardcoded Google API key found in source code; public client key, verify restrictions in Google Cloud Console.",
+      "remediation": "Restrict the Google API key in Google Cloud Console by Android package name and SHA-1 signing certificate fingerprint.",
+      "verify": "Check Google Cloud Console credentials page to ensure application and API restrictions are active.",
+      "source": "static",
+      "origin": "app",
+      "positive": true,
+      "locations_truncated": false,
+      "surface": "resource",
+      "key": "google_api_key"
+    }
+  ],
+  "suppressed": [],
+  "leads": [
+    {
+      "rule_id": "CRYPTO-NOIV",
+      "title": "Symmetric cipher used without an IV",
+      "severity": "info",
+      "masvs": "MASVS-CRYPTO-1",
+      "confidence": "potential",
+      "evidence": "1 occurrence(s) across 1 file(s); impact: CBC/CTR/GCM/CFB/OFB transformation in use; confirm every Cipher.init supplies an IvParameterSpec/GCMParameterSpec.",
+      "location": "com/secaudit/fixture/clean/MainActivity.java:74",
+      "snippet": "Cipher cipher = Cipher.getInstance(\"AES/GCM/NoPadding\");",
+      "cwe": "CWE-329",
+      "description": "CBC/CTR/GCM/CFB/OFB transformation in use; confirm every Cipher.init supplies an IvParameterSpec/GCMParameterSpec.",
+      "impact": "CBC/CTR/GCM/CFB/OFB transformation in use; confirm every Cipher.init supplies an IvParameterSpec/GCMParameterSpec.",
+      "remediation": "Generate a cryptographically random IV for every encryption operation and prepend/store it with the ciphertext.",
+      "verify": "Check that CBC/CTR/GCM/CFB/OFB encryption calls initialize with a new IvParameterSpec or GCMParameterSpec.",
+      "source": "static",
+      "origin": "app",
+      "locations_truncated": false,
+      "occurrences": 1,
+      "locations": [
+        {
+          "file": "com/secaudit/fixture/clean/MainActivity.java",
+          "line": 74,
+          "snippet": "Cipher cipher = Cipher.getInstance(\"AES/GCM/NoPadding\");"
+        }
+      ],
+      "positive": false
+    }
+  ]
+}

@@ -1,0 +1,174 @@
+{
+  "$schema": "https://docs.oasis-open.org/sarif/sarif/v2.1.0/cos02/schemas/sarif-schema-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "SecAudit",
+          "version": "1.0.0",
+          "informationUri": "https://github.com/0Dev/SecAudit",
+          "rules": [
+            {
+              "id": "MANIFEST-EXPORTED-COMPONENTS",
+              "name": "Exported_component_inventory",
+              "shortDescription": {
+                "text": "Exported component inventory"
+              },
+              "fullDescription": {
+                "text": "Full inventory of exported components and whether they are permission-guarded or launcher-exempt."
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "security-severity": "2.0"
+              },
+              "help": {
+                "text": "Review each entry and confirm it is intentional."
+              }
+            },
+            {
+              "id": "MANIFEST-PINNING",
+              "name": "Certificate_pinning_configured_in_network_security_config",
+              "shortDescription": {
+                "text": "Certificate pinning configured in network_security_config"
+              },
+              "fullDescription": {
+                "text": "At least one <domain-config> declares a <pin-set> with certificate pins, binding the app to specific CAs or keys."
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "security-severity": "2.0"
+              },
+              "help": {
+                "text": "No action - this is a strength. Keep pin sets and their expiration dates maintained, and ship a backup pin."
+              }
+            },
+            {
+              "id": "MANIFEST-SIGNING-MODERN",
+              "name": "APK_signed_with_modern_signature_schemes_v2_v3",
+              "shortDescription": {
+                "text": "APK signed with modern signature schemes (v2/v3+)"
+              },
+              "fullDescription": {
+                "text": "The APK is signed with modern APK Signature Scheme v2/v3, protecting both archive contents and ZIP metadata against modification."
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "security-severity": "2.0"
+              },
+              "help": {
+                "text": "Maintain modern APK signature scheme v2 and v3/v4 signing in build and release pipelines."
+              }
+            },
+            {
+              "id": "SECRET-GOOGLE-API",
+              "name": "Hardcoded_Google_API_key",
+              "shortDescription": {
+                "text": "Hardcoded Google API key"
+              },
+              "fullDescription": {
+                "text": "Hardcoded Google API key found in source code; public client key, verify restrictions in Google Cloud Console."
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "security-severity": "2.0"
+              },
+              "help": {
+                "text": "Restrict the Google API key in Google Cloud Console by Android package name and SHA-1 signing certificate fingerprint."
+              }
+            }
+          ]
+        }
+      },
+      "results": [
+        {
+          "ruleId": "MANIFEST-EXPORTED-COMPONENTS",
+          "level": "note",
+          "message": {
+            "text": "Exported component inventory: activity:.MainActivity(launcher-exempt)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "AndroidManifest.xml"
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "2d90535341dfe084562a7577f11c438caec3c1d3c573ac3fe1b699e5dc489ac4"
+          }
+        },
+        {
+          "ruleId": "MANIFEST-PINNING",
+          "level": "note",
+          "message": {
+            "text": "Certificate pinning configured in network_security_config: api.example.com"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "res/xml/"
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "1de460111484b6d2ac5d5fb7a27960366e7df9fdd7aa334bb6ec4a9c4a33264d"
+          }
+        },
+        {
+          "ruleId": "MANIFEST-SIGNING-MODERN",
+          "level": "note",
+          "message": {
+            "text": "APK signed with modern signature schemes (v2/v3+): APK is signed with modern signature schemes: v1 (JAR), v2+ (APK Sig Block)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "APK signature"
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "3ba74e8e79aef14971d9a0235b323a3fc655f1a52954debb7cfd2e8639eac93b"
+          }
+        },
+        {
+          "ruleId": "SECRET-GOOGLE-API",
+          "level": "note",
+          "message": {
+            "text": "Hardcoded Google API key: Hardcoded public_client_key in resource file (Google API key; public client key, verify restrictions in Google Cloud Console); surface: resource"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "res/values/strings.xml"
+                },
+                "region": {
+                  "startLine": 4
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "e9534cdf7f8f110efac3898a32a2c28daf9b302bbda26d95e1d87126c451c8f0"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,37 @@
+{
+  "file": "apks/sec-fixture-v1only.apk",
+  "name": "sec-fixture-v1only.apk",
+  "size_bytes": 517009,
+  "sha256": "9fca83cbe061b7065bc3423b841f57b42ef69edb1abe9ef34a58c132b8b40eb8",
+  "generated_at": "2026-01-01T00:00:00+0000",
+  "badging": {
+    "lines": {
+      "package": [
+        "name='com.secaudit.fixture.v1only'"
+      ],
+      "sdkVersion": [],
+      "targetSdkVersion": []
+    },
+    "firsts": {
+      "package": "name='com.secaudit.fixture.v1only'",
+      "sdkVersion": null,
+      "targetSdkVersion": null
+    }
+  },
+  "cert": {
+    "signer_dn": [
+      "CN=SecAudit Fixture, O=SecAudit, C=US"
+    ],
+    "schemes": [
+      "v1 (JAR)"
+    ],
+    "v1_only": true,
+    "date_lines": [
+      "Sun Nov 15 22:18:21 AST 2026 until: Thu Apr 02 22:18:21 AST 2054"
+    ],
+    "sha256_cert": "892bb6975d7ebd54d638a394bcc5d1df287a7877366b4c04764fe9983c3b95e8",
+    "raw_tail": "",
+    "source": "keytool"
+  },
+  "package": "com.secaudit.fixture.v1only"
+}
