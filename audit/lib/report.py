@@ -1683,23 +1683,35 @@ class _SafeDict(dict):
 
 def redact_finding(f: dict) -> dict:
     """Return a deep copy of finding with all string values redacted."""
-    def _redact_val(v):
-        if isinstance(v, str):
-            return C.redact(v)
-        if isinstance(v, list):
-            return [_redact_val(x) for x in v]
-        if isinstance(v, dict):
-            return {k: _redact_val(val) for k, val in v.items()}
-        return v
+    return C.redact_data(dict(f)) if isinstance(f, dict) else C.redact_data(f)
 
-    return _redact_val(dict(f))
+
+_PRE_RENDERED_SECTIONS = frozenset({
+    "findings",
+    "appendix_b",
+    "third_party",
+    "suppressed",
+    "arbitration_section",
+    "sbom_section",
+    "positives",
+    "masvs_table",
+    "control_coverage",
+    "rule_summary",
+    "coverage",
+})
 
 
 def render_markdown(findings: list[dict], context: dict | None = None,
                     cfg: C.Config | dict | None = None) -> str:
     """Render findings into Markdown report format."""
     if context:
-        return TEMPLATE.format_map(_SafeDict(context))
+        safe_ctx = {}
+        for k, v in context.items():
+            if k in _PRE_RENDERED_SECTIONS:
+                safe_ctx[k] = v
+            else:
+                safe_ctx[k] = C.redact_data(v)
+        return TEMPLATE.format_map(_SafeDict(safe_ctx))
     lines = ["# SecAudit Report", "", f"Total findings: {len(findings)}", ""]
     for i, f in enumerate(findings, 1):
         lines.append(_block(f, i, cfg=cfg))
@@ -2088,7 +2100,7 @@ def render_html(findings: list[dict], context: dict | None = None,
                 cfg: C.Config | dict | None = None) -> str:
     """Render findings into self-contained HTML report format."""
     md_text = render_markdown(findings, context=context, cfg=cfg)
-    title = (context or {}).get("pkg", "SecAudit Report")
+    title = C.redact(str((context or {}).get("pkg", "SecAudit Report")))
     body_html = _markdown_to_html(md_text)
     return (
         "<!DOCTYPE html>\n"
@@ -2145,7 +2157,7 @@ def render_app(apk: Path, include_potential: bool = False,
     inv = C.read_json(C.work_dir(cfg=c) / slug / "inventory.json") or {}
     score, rating = _score(findings, include_potential=include_potential, cfg=c)
     pos = [f for f in active if _is_positive(f)]
-    pos_block = "\n".join(f"- {f['title']} — {C.redact(str(f.get('evidence') or ''))}"
+    pos_block = "\n".join(f"- {C.redact(str(f['title']))} — {C.redact(str(f.get('evidence') or ''))}"
                           for f in pos[:10]) or "- none detected"
     weights = _active_weights(include_potential=include_potential, cfg=c)
     sdk_findings = [f for f in active if f.get("origin") == "sdk"]
@@ -2300,10 +2312,10 @@ def render_app(apk: Path, include_potential: bool = False,
     ext = ext_map.get(fmt.lower(), "md")
     out = C.reports_dir(cfg=c) / f"{slug}-report.{ext}"
     out.write_text(text, encoding="utf-8")
-    C.write_json(C.reports_dir(cfg=c) / f"{slug}-findings.json", [redact_finding(f) for f in findings])
-    # `findings` was already redacted when loaded (see render_app above), so the
-    # work artefact is inside the same redaction boundary without a second pass.
-    C.write_json(C.work_dir(cfg=c) / slug / "findings.all.json", findings)
+    redacted_all = [redact_finding(f) for f in findings]
+    C.write_json(C.reports_dir(cfg=c) / f"{slug}-findings.json", redacted_all)
+    # Persist findings.all.json through the same write-time redaction boundary.
+    C.write_json(C.work_dir(cfg=c) / slug / "findings.all.json", redacted_all)
     return RenderResult(out, findings)
 
 

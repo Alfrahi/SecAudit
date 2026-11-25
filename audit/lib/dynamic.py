@@ -661,7 +661,7 @@ def collect_observations(events: list[dict]) -> list[dict]:
 
 def _persist(outdir: Path, events: list[dict], cfg: C.Config | dict | None = None) -> dict:
     """Write the dynamic stage's result JSONs and return the finding summary."""
-    C.write_json(outdir / "events.json", events)
+    C.write_json(outdir / "events.json", C.redact_data(events))
     summary = _collect_keys(events, cfg=cfg)
     summary["schema_version"] = SC.SCHEMA_VERSION
     summary["findings"] = SC.adapt_findings(summary.get("findings", []), engine="dynamic")

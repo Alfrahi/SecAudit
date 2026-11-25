@@ -1391,6 +1391,35 @@ def redact(text: str) -> str:
     return out
 
 
+def redact_data(value, *, redact_keys: bool = True):
+    """Recursively mask sensitive strings inside nested Python/JSON structures."""
+    if isinstance(value, str):
+        return redact(value)
+    if isinstance(value, bytes):
+        return redact(value.decode("utf-8", errors="replace")).encode("utf-8")
+    if isinstance(value, list):
+        return [redact_data(v, redact_keys=redact_keys) for v in value]
+    if isinstance(value, tuple):
+        return tuple(redact_data(v, redact_keys=redact_keys) for v in value)
+    if isinstance(value, set):
+        return {redact_data(v, redact_keys=redact_keys) for v in value}
+    if isinstance(value, frozenset):
+        return frozenset(redact_data(v, redact_keys=redact_keys) for v in value)
+    if isinstance(value, dict):
+        out: dict = {}
+        for k, v in value.items():
+            rk = redact(k) if (redact_keys and isinstance(k, str)) else k
+            rv = redact_data(v, redact_keys=redact_keys)
+            if isinstance(rk, str) and rk != k and rk in out:
+                idx = 2
+                while f"{rk}#{idx}" in out:
+                    idx += 1
+                rk = f"{rk}#{idx}"
+            out[rk] = rv
+        return out
+    return value
+
+
 def now_iso() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%S%z")
 

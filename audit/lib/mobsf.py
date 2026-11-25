@@ -175,14 +175,7 @@ def _report(hash_: str, url: str, headers: dict) -> dict | None:
 def _redact_payload(value):
     """Deep-copy MobSF's raw JSON report with every string run through
     `common.redact()` before it is written to a work artefact."""
-    if isinstance(value, str):
-        return C.redact(value)
-    if isinstance(value, list):
-        return [_redact_payload(v) for v in value]
-    if isinstance(value, dict):
-        # Keys are MobSF's rule/metadata names; only values can carry secrets.
-        return {k: _redact_payload(v) for k, v in value.items()}
-    return value
+    return C.redact_data(value)
 
 
 _evidence_locations_cap = C.evidence_locations_cap
