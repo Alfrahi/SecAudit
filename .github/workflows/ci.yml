@@ -39,9 +39,22 @@ jobs:
             node --check "$f"
           done
 
-      - name: Check rule corpus samples
+      - name: Check rule corpus samples (strict)
         run: |
-          python scripts/check_rule_corpus.py
+          python scripts/check_rule_corpus.py --strict
+
+      - name: Verify golden reports
+        run: |
+          python scripts/regen_golden_reports.py --check
+
+      - name: Run fixture precision harness (advisory)
+        continue-on-error: true
+        run: |
+          if [ -n "$GITHUB_STEP_SUMMARY" ]; then
+            python scripts/precision_harness.py | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            python scripts/precision_harness.py
+          fi
 
       - name: Run test suite
         run: |
