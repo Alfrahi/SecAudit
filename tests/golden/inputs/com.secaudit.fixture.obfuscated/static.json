@@ -1,4 +1,5 @@
 {
+  "schema_version": "1.0",
   "package": "com.secaudit.fixture.obfuscated",
   "apk": "apks/sec-fixture-obfuscated.apk",
   "hash": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
@@ -188,13 +189,55 @@
       "location": "",
       "snippet": "",
       "cwe": "CWE-489",
+      "source": "static",
       "description": "A debuggable APK can be attached to by any app holding DEBUG_APPLICATION and exposes run-as, JDWP and relaxed hardening.",
       "impact": "Trivial instrumentation with debuggers/Frida, relaxed self-integrity, and easier tampering.",
       "remediation": "Ensure release builds set android:debuggable=false (default) and ship minified/obfuscated release variants.",
       "verify": "`apktool d` decoded AndroidManifest.xml -> android:debuggable=\"true\".",
-      "source": "static",
       "origin": "app",
-      "locations_truncated": false
+      "sdk_package": "",
+      "schema_version": "1.0",
+      "finding_id": "20e1fa02e8f4a831",
+      "canonical_rule_id": "MANIFEST-DEBUGGABLE",
+      "taxonomy": {
+        "masvs": [
+          "MASVS-RESILIENCE-1"
+        ],
+        "maswe": [
+          "MASWE-0063"
+        ],
+        "mastg_tests": [
+          "MASTG-TEST-0226",
+          "MASTG-TEST-0227"
+        ],
+        "cwe": [
+          "CWE-489"
+        ]
+      },
+      "entity": {
+        "type": "manifest",
+        "id": "AndroidManifest.xml",
+        "package": ""
+      },
+      "evidence_sha256": "6916b51187423f7ed20b56f98323656cd96176f2c0a96eb176e3374c693ac5e6",
+      "source_records": [
+        {
+          "engine": "static",
+          "rule_id": "MANIFEST-DEBUGGABLE",
+          "severity": "high",
+          "confidence": "confirmed",
+          "analyzer": "static/1.0",
+          "tool_version": "",
+          "raw_finding_id": "",
+          "artefact": "static.json"
+        }
+      ],
+      "provenance": {
+        "first_seen": "",
+        "run_id": "",
+        "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
+        "secaudit_version": ""
+      }
     },
     {
       "rule_id": "MANIFEST-ALLOWBACKUP",
@@ -206,13 +249,55 @@
       "location": "",
       "snippet": "",
       "cwe": "CWE-530",
+      "source": "static",
       "description": "Backup-enabled apps can have their private data exported by a malicious backup transport on the device.",
       "impact": "Extraction of tokens/sessions from app storage without root.",
       "remediation": "Set android:allowBackup=false, or restrict it with androidx.androidx backup rules; exclude sensitive files explicitly.",
       "verify": "Decoded AndroidManifest.xml carries android:allowBackup=\"true\".",
-      "source": "static",
       "origin": "app",
-      "locations_truncated": false
+      "sdk_package": "",
+      "schema_version": "1.0",
+      "finding_id": "dd2fd73311a4460c",
+      "canonical_rule_id": "MANIFEST-ALLOWBACKUP",
+      "taxonomy": {
+        "masvs": [
+          "MASVS-STORAGE-1"
+        ],
+        "maswe": [
+          "MASWE-0006"
+        ],
+        "mastg_tests": [
+          "MASTG-TEST-0216",
+          "MASTG-TEST-0262"
+        ],
+        "cwe": [
+          "CWE-530"
+        ]
+      },
+      "entity": {
+        "type": "manifest",
+        "id": "AndroidManifest.xml",
+        "package": ""
+      },
+      "evidence_sha256": "198bd0f0b78852b9ef8ebb85e8c3444d1742d694c57c7b20ae92b33c1ad98dec",
+      "source_records": [
+        {
+          "engine": "static",
+          "rule_id": "MANIFEST-ALLOWBACKUP",
+          "severity": "medium",
+          "confidence": "confirmed",
+          "analyzer": "static/1.0",
+          "tool_version": "",
+          "raw_finding_id": "",
+          "artefact": "static.json"
+        }
+      ],
+      "provenance": {
+        "first_seen": "",
+        "run_id": "",
+        "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
+        "secaudit_version": ""
+      }
     },
     {
       "rule_id": "MANIFEST-CLEARTEXT",
@@ -224,13 +309,58 @@
       "location": "",
       "snippet": "",
       "cwe": "CWE-319",
+      "source": "static",
       "description": "The app accepts plaintext HTTP for all destinations, exposing traffic to on-path interception.",
       "impact": "Session cookies, tokens and PII readable on hostile networks; credential capture.",
       "remediation": "Set usesCleartextTraffic=false and use a network_security_config with per-domain exceptions.",
       "verify": "Decoded AndroidManifest.xml carries android:usesCleartextTraffic=\"true\".",
-      "source": "static",
       "origin": "app",
-      "locations_truncated": false
+      "sdk_package": "",
+      "schema_version": "1.0",
+      "finding_id": "71bcdab1cc618a1f",
+      "canonical_rule_id": "MANIFEST-CLEARTEXT",
+      "taxonomy": {
+        "masvs": [
+          "MASVS-NETWORK-1"
+        ],
+        "maswe": [
+          "MASWE-0026"
+        ],
+        "mastg_tests": [
+          "MASTG-TEST-0217",
+          "MASTG-TEST-0218",
+          "MASTG-TEST-0233",
+          "MASTG-TEST-0235",
+          "MASTG-TEST-0236"
+        ],
+        "cwe": [
+          "CWE-319"
+        ]
+      },
+      "entity": {
+        "type": "manifest",
+        "id": "AndroidManifest.xml",
+        "package": ""
+      },
+      "evidence_sha256": "508997a5accb0305a19a9e063f40e9f2d8b25dacff50a88d287044d87da605be",
+      "source_records": [
+        {
+          "engine": "static",
+          "rule_id": "MANIFEST-CLEARTEXT",
+          "severity": "high",
+          "confidence": "confirmed",
+          "analyzer": "static/1.0",
+          "tool_version": "",
+          "raw_finding_id": "",
+          "artefact": "static.json"
+        }
+      ],
+      "provenance": {
+        "first_seen": "",
+        "run_id": "",
+        "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
+        "secaudit_version": ""
+      }
     },
     {
       "rule_id": "MANIFEST-EXPORTED-NO-PERM",
@@ -242,13 +372,52 @@
       "location": "AndroidManifest.xml",
       "snippet": "",
       "cwe": "CWE-926",
+      "source": "static",
       "description": "Activities, services, receivers or providers marked exported are reachable by any third-party app (standard launcher activities declaring MAIN and LAUNCHER are exempt).",
       "impact": "Unauthorized component launch, intent spoofing, data leakage or privilege escalation on-device.",
       "remediation": "Set android:exported=false where possible; otherwise guard with android:permission and validate all inputs.",
       "verify": "Decoded AndroidManifest.xml: exported=\"true\" and no android:permission on the component (excluding launcher activities declaring MAIN and LAUNCHER).",
-      "source": "static",
       "origin": "app",
-      "locations_truncated": false
+      "sdk_package": "",
+      "schema_version": "1.0",
+      "finding_id": "0e4d43734ef8b2c1",
+      "canonical_rule_id": "MANIFEST-EXPORTED-NO-PERM",
+      "taxonomy": {
+        "masvs": [
+          "MASVS-PLATFORM-2"
+        ],
+        "maswe": [
+          "MASWE-0033"
+        ],
+        "mastg_tests": [],
+        "cwe": [
+          "CWE-926"
+        ]
+      },
+      "entity": {
+        "type": "manifest",
+        "id": "AndroidManifest.xml",
+        "package": ""
+      },
+      "evidence_sha256": "479e65b01183a090671e45de41b75a56a1d0ff1eb6cf04e99ee32190b5319e15",
+      "source_records": [
+        {
+          "engine": "static",
+          "rule_id": "MANIFEST-EXPORTED-NO-PERM",
+          "severity": "medium",
+          "confidence": "confirmed",
+          "analyzer": "static/1.0",
+          "tool_version": "",
+          "raw_finding_id": "",
+          "artefact": "static.json"
+        }
+      ],
+      "provenance": {
+        "first_seen": "",
+        "run_id": "",
+        "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
+        "secaudit_version": ""
+      }
     },
     {
       "rule_id": "MANIFEST-EXPORTED-NO-PERM",
@@ -260,13 +429,52 @@
       "location": "AndroidManifest.xml",
       "snippet": "",
       "cwe": "CWE-926",
+      "source": "static",
       "description": "Activities, services, receivers or providers marked exported are reachable by any third-party app (standard launcher activities declaring MAIN and LAUNCHER are exempt).",
       "impact": "Unauthorized component launch, intent spoofing, data leakage or privilege escalation on-device.",
       "remediation": "Set android:exported=false where possible; otherwise guard with android:permission and validate all inputs.",
       "verify": "Decoded AndroidManifest.xml: exported=\"true\" and no android:permission on the component (excluding launcher activities declaring MAIN and LAUNCHER).",
-      "source": "static",
       "origin": "app",
-      "locations_truncated": false
+      "sdk_package": "",
+      "schema_version": "1.0",
+      "finding_id": "7194f5e075f67a0f",
+      "canonical_rule_id": "MANIFEST-EXPORTED-NO-PERM",
+      "taxonomy": {
+        "masvs": [
+          "MASVS-PLATFORM-2"
+        ],
+        "maswe": [
+          "MASWE-0033"
+        ],
+        "mastg_tests": [],
+        "cwe": [
+          "CWE-926"
+        ]
+      },
+      "entity": {
+        "type": "manifest",
+        "id": "AndroidManifest.xml",
+        "package": ""
+      },
+      "evidence_sha256": "d7276230abdbc774a72bb79880c1dcf59c8800c37426525064013efe04307185",
+      "source_records": [
+        {
+          "engine": "static",
+          "rule_id": "MANIFEST-EXPORTED-NO-PERM",
+          "severity": "high",
+          "confidence": "confirmed",
+          "analyzer": "static/1.0",
+          "tool_version": "",
+          "raw_finding_id": "",
+          "artefact": "static.json"
+        }
+      ],
+      "provenance": {
+        "first_seen": "",
+        "run_id": "",
+        "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
+        "secaudit_version": ""
+      }
     },
     {
       "rule_id": "MANIFEST-EXPORTED-NO-PERM",
@@ -278,13 +486,52 @@
       "location": "AndroidManifest.xml",
       "snippet": "",
       "cwe": "CWE-926",
+      "source": "static",
       "description": "Activities, services, receivers or providers marked exported are reachable by any third-party app (standard launcher activities declaring MAIN and LAUNCHER are exempt).",
       "impact": "Unauthorized component launch, intent spoofing, data leakage or privilege escalation on-device.",
       "remediation": "Set android:exported=false where possible; otherwise guard with android:permission and validate all inputs.",
       "verify": "Decoded AndroidManifest.xml: exported=\"true\" and no android:permission on the component (excluding launcher activities declaring MAIN and LAUNCHER).",
-      "source": "static",
       "origin": "app",
-      "locations_truncated": false
+      "sdk_package": "",
+      "schema_version": "1.0",
+      "finding_id": "10d944ac107c033f",
+      "canonical_rule_id": "MANIFEST-EXPORTED-NO-PERM",
+      "taxonomy": {
+        "masvs": [
+          "MASVS-PLATFORM-2"
+        ],
+        "maswe": [
+          "MASWE-0033"
+        ],
+        "mastg_tests": [],
+        "cwe": [
+          "CWE-926"
+        ]
+      },
+      "entity": {
+        "type": "manifest",
+        "id": "AndroidManifest.xml",
+        "package": ""
+      },
+      "evidence_sha256": "c2379b69a6197600ac21e41a47c7d96a1d5b8812ef1544dd067a5956212e6751",
+      "source_records": [
+        {
+          "engine": "static",
+          "rule_id": "MANIFEST-EXPORTED-NO-PERM",
+          "severity": "medium",
+          "confidence": "confirmed",
+          "analyzer": "static/1.0",
+          "tool_version": "",
+          "raw_finding_id": "",
+          "artefact": "static.json"
+        }
+      ],
+      "provenance": {
+        "first_seen": "",
+        "run_id": "",
+        "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
+        "secaudit_version": ""
+      }
     },
     {
       "rule_id": "MANIFEST-EXPORTED-NO-PERM",
@@ -296,13 +543,52 @@
       "location": "AndroidManifest.xml",
       "snippet": "",
       "cwe": "CWE-926",
+      "source": "static",
       "description": "Activities, services, receivers or providers marked exported are reachable by any third-party app (standard launcher activities declaring MAIN and LAUNCHER are exempt).",
       "impact": "Unauthorized component launch, intent spoofing, data leakage or privilege escalation on-device.",
       "remediation": "Set android:exported=false where possible; otherwise guard with android:permission and validate all inputs.",
       "verify": "Decoded AndroidManifest.xml: exported=\"true\" and no android:permission on the component (excluding launcher activities declaring MAIN and LAUNCHER).",
-      "source": "static",
       "origin": "app",
-      "locations_truncated": false
+      "sdk_package": "",
+      "schema_version": "1.0",
+      "finding_id": "a61da5d8ef53cf29",
+      "canonical_rule_id": "MANIFEST-EXPORTED-NO-PERM",
+      "taxonomy": {
+        "masvs": [
+          "MASVS-PLATFORM-2"
+        ],
+        "maswe": [
+          "MASWE-0033"
+        ],
+        "mastg_tests": [],
+        "cwe": [
+          "CWE-926"
+        ]
+      },
+      "entity": {
+        "type": "manifest",
+        "id": "AndroidManifest.xml",
+        "package": ""
+      },
+      "evidence_sha256": "747139134a3f824a3090af544312a3e7e187b41311cea8d39d1a74d6b717dba2",
+      "source_records": [
+        {
+          "engine": "static",
+          "rule_id": "MANIFEST-EXPORTED-NO-PERM",
+          "severity": "high",
+          "confidence": "confirmed",
+          "analyzer": "static/1.0",
+          "tool_version": "",
+          "raw_finding_id": "",
+          "artefact": "static.json"
+        }
+      ],
+      "provenance": {
+        "first_seen": "",
+        "run_id": "",
+        "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
+        "secaudit_version": ""
+      }
     },
     {
       "rule_id": "MANIFEST-EXPORTED-COMPONENTS",
@@ -314,13 +600,11 @@
       "location": "AndroidManifest.xml",
       "snippet": "",
       "cwe": "CWE-926",
+      "source": "static",
       "description": "Full inventory of exported components and whether they are permission-guarded or launcher-exempt.",
       "impact": "Inventory finding for triage of the dynamic component-probing stage.",
       "remediation": "Review each entry and confirm it is intentional.",
       "verify": "Decoded AndroidManifest.xml export analysis.",
-      "source": "static",
-      "origin": "app",
-      "locations_truncated": false,
       "components": [
         {
           "tag": "activity",
@@ -445,7 +729,48 @@
       ],
       "launcher_exempt": [
         ".MainActivity"
-      ]
+      ],
+      "origin": "app",
+      "sdk_package": "",
+      "schema_version": "1.0",
+      "finding_id": "b84e9c53cf330e6f",
+      "canonical_rule_id": "MANIFEST-EXPORTED-COMPONENTS",
+      "taxonomy": {
+        "masvs": [
+          "MASVS-PLATFORM-2"
+        ],
+        "maswe": [
+          "MASWE-0033"
+        ],
+        "mastg_tests": [],
+        "cwe": [
+          "CWE-926"
+        ]
+      },
+      "entity": {
+        "type": "manifest",
+        "id": "AndroidManifest.xml",
+        "package": ""
+      },
+      "evidence_sha256": "eb5f2b0dd5a0f0cd3c8fc09cd45472bf98bfe755ab78c5ced33a80a4374236a3",
+      "source_records": [
+        {
+          "engine": "static",
+          "rule_id": "MANIFEST-EXPORTED-COMPONENTS",
+          "severity": "info",
+          "confidence": "confirmed",
+          "analyzer": "static/1.0",
+          "tool_version": "",
+          "raw_finding_id": "",
+          "artefact": "static.json"
+        }
+      ],
+      "provenance": {
+        "first_seen": "",
+        "run_id": "",
+        "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
+        "secaudit_version": ""
+      }
     },
     {
       "rule_id": "MANIFEST-DEEPLINK",
@@ -457,13 +782,11 @@
       "location": "AndroidManifest.xml",
       "snippet": "",
       "cwe": "CWE-939",
+      "source": "static",
       "description": "URL schemes handled by exported components are attacker-reachable from a browser or another app.",
       "impact": "Parameter tampering, open redirect, forced WebView loads, prompt-injection into loaded content.",
       "remediation": "Validate origin of the caller (Android App Links with autoVerify), whitelist hosts and sanitize every parameter.",
       "verify": "Decoded AndroidManifest.xml <intent-filter> with <data android:scheme>.",
-      "source": "static",
-      "origin": "app",
-      "locations_truncated": false,
       "deeplinks": [
         {
           "component": ".MainActivity",
@@ -471,7 +794,48 @@
           "scheme": "secureaudit",
           "host": "login"
         }
-      ]
+      ],
+      "origin": "app",
+      "sdk_package": "",
+      "schema_version": "1.0",
+      "finding_id": "fafcd9c27eb57075",
+      "canonical_rule_id": "MANIFEST-DEEPLINK",
+      "taxonomy": {
+        "masvs": [
+          "MASVS-PLATFORM-3"
+        ],
+        "maswe": [
+          "MASWE-0023"
+        ],
+        "mastg_tests": [],
+        "cwe": [
+          "CWE-939"
+        ]
+      },
+      "entity": {
+        "type": "manifest",
+        "id": "AndroidManifest.xml",
+        "package": ""
+      },
+      "evidence_sha256": "7f62f22cc8623009f0aef780551d21cbc15019cc23278bc29a56d3eb0e40b455",
+      "source_records": [
+        {
+          "engine": "static",
+          "rule_id": "MANIFEST-DEEPLINK",
+          "severity": "medium",
+          "confidence": "confirmed",
+          "analyzer": "static/1.0",
+          "tool_version": "",
+          "raw_finding_id": "",
+          "artefact": "static.json"
+        }
+      ],
+      "provenance": {
+        "first_seen": "",
+        "run_id": "",
+        "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
+        "secaudit_version": ""
+      }
     },
     {
       "rule_id": "MANIFEST-NETSEC-CFG",
@@ -483,13 +847,58 @@
       "location": "work/com.secaudit.fixture.obfuscated/apktool/res/xml/network_security_config.xml",
       "snippet": "",
       "cwe": "CWE-16",
+      "source": "static",
       "description": "Cleartext domains, user-trust anchors, or missing certificate pinning in the app's network security config. Sections the platform honours only in debuggable builds (debug-overrides and the user trust anchors they add) are downgraded to info on release-signed builds, where they are inert.",
       "impact": "Some or all traffic remains interceptable despite a modern TLS configuration.",
       "remediation": "cleartextTrafficPermitted=false globally, pin-set for critical hosts, and no user-trust anchors.",
       "verify": "decoded res/xml/network_security_config*.xml",
-      "source": "static",
       "origin": "app",
-      "locations_truncated": false
+      "sdk_package": "",
+      "schema_version": "1.0",
+      "finding_id": "d6b00a0ddd98542b",
+      "canonical_rule_id": "MANIFEST-NETSEC-CFG",
+      "taxonomy": {
+        "masvs": [
+          "MASVS-NETWORK-1"
+        ],
+        "maswe": [
+          "MASWE-0026"
+        ],
+        "mastg_tests": [
+          "MASTG-TEST-0217",
+          "MASTG-TEST-0218",
+          "MASTG-TEST-0233",
+          "MASTG-TEST-0235",
+          "MASTG-TEST-0236"
+        ],
+        "cwe": [
+          "CWE-16"
+        ]
+      },
+      "entity": {
+        "type": "manifest",
+        "id": "work/com.secaudit.fixture.obfuscated/apktool/res/xml/network_security_config.xml",
+        "package": ""
+      },
+      "evidence_sha256": "2c85cdaedbfb5dd0d3a161ff65fe29b3ce7e29a4e88d672e0190d98ce2cb5d97",
+      "source_records": [
+        {
+          "engine": "static",
+          "rule_id": "MANIFEST-NETSEC-CFG",
+          "severity": "high",
+          "confidence": "confirmed",
+          "analyzer": "static/1.0",
+          "tool_version": "",
+          "raw_finding_id": "",
+          "artefact": "static.json"
+        }
+      ],
+      "provenance": {
+        "first_seen": "",
+        "run_id": "",
+        "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
+        "secaudit_version": ""
+      }
     },
     {
       "rule_id": "MANIFEST-NO-PINNING",
@@ -501,13 +910,56 @@
       "location": "",
       "snippet": "",
       "cwe": "CWE-295",
+      "source": "static",
       "description": "No pin-set / CertificatePinner evidence found in config or code.",
       "impact": "TLS interception with any CA cert would succeed where the client trusts it.",
       "remediation": "Pin public keys for high-value hosts (with a backup pin) using the standard OkHttp CertificatePinner or network_security_config pin-set.",
       "verify": "Absence of pin-set in res/xml/*.xml and CertificatePinner in decompiled code.",
-      "source": "static",
       "origin": "app",
-      "locations_truncated": false
+      "sdk_package": "",
+      "schema_version": "1.0",
+      "finding_id": "7e22a3f6dbc5b5db",
+      "canonical_rule_id": "MANIFEST-NO-PINNING",
+      "taxonomy": {
+        "masvs": [
+          "MASVS-NETWORK-2"
+        ],
+        "maswe": [
+          "MASWE-0028"
+        ],
+        "mastg_tests": [
+          "MASTG-TEST-0242",
+          "MASTG-TEST-0243",
+          "MASTG-TEST-0244"
+        ],
+        "cwe": [
+          "CWE-295"
+        ]
+      },
+      "entity": {
+        "type": "manifest",
+        "id": "AndroidManifest.xml",
+        "package": ""
+      },
+      "evidence_sha256": "7e878fa3d08e7a71773eb4677b9de99f8397d9b8d9db72c8f604e21c0ad474b3",
+      "source_records": [
+        {
+          "engine": "static",
+          "rule_id": "MANIFEST-NO-PINNING",
+          "severity": "info",
+          "confidence": "potential",
+          "analyzer": "static/1.0",
+          "tool_version": "",
+          "raw_finding_id": "",
+          "artefact": "static.json"
+        }
+      ],
+      "provenance": {
+        "first_seen": "",
+        "run_id": "",
+        "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
+        "secaudit_version": ""
+      }
     },
     {
       "rule_id": "MANIFEST-FLAG-SECURE",
@@ -519,13 +971,55 @@
       "location": "",
       "snippet": "",
       "cwe": "CWE-200",
+      "source": "static",
       "description": "No window FLAG_SECURE usage found in code.",
       "impact": "Screenshots and screen-recording of sensitive screens are possible.",
       "remediation": "Call getWindow().setFlags(FLAG_SECURE, FLAG_SECURE) on screens rendering credentials or financial data.",
       "verify": "Absence of FLAG_SECURE in decompiled sources.",
-      "source": "static",
       "origin": "app",
-      "locations_truncated": false
+      "sdk_package": "",
+      "schema_version": "1.0",
+      "finding_id": "a91dc468e77f6b00",
+      "canonical_rule_id": "MANIFEST-FLAG-SECURE",
+      "taxonomy": {
+        "masvs": [
+          "MASVS-PRIVACY-1"
+        ],
+        "maswe": [
+          "MASWE-0038"
+        ],
+        "mastg_tests": [
+          "MASTG-TEST-0289",
+          "MASTG-TEST-0291"
+        ],
+        "cwe": [
+          "CWE-200"
+        ]
+      },
+      "entity": {
+        "type": "manifest",
+        "id": "AndroidManifest.xml",
+        "package": ""
+      },
+      "evidence_sha256": "8092e93fac2e8e6c557b4eadad5e4b14c9cd3bd9bfd3603f7d0f9cc0058ec472",
+      "source_records": [
+        {
+          "engine": "static",
+          "rule_id": "MANIFEST-FLAG-SECURE",
+          "severity": "info",
+          "confidence": "potential",
+          "analyzer": "static/1.0",
+          "tool_version": "",
+          "raw_finding_id": "",
+          "artefact": "static.json"
+        }
+      ],
+      "provenance": {
+        "first_seen": "",
+        "run_id": "",
+        "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
+        "secaudit_version": ""
+      }
     },
     {
       "rule_id": "MANIFEST-SIGNING-MODERN",
@@ -537,19 +1031,61 @@
       "location": "APK signature",
       "snippet": "",
       "cwe": "CWE-345",
+      "source": "static",
+      "positive": true,
       "description": "The APK is signed with modern APK Signature Scheme v2/v3, protecting both archive contents and ZIP metadata against modification.",
       "impact": "Positive control: APK is protected by full-archive cryptographic signing schemes against tampering and Janus attacks.",
       "remediation": "Maintain modern APK signature scheme v2 and v3/v4 signing in build and release pipelines.",
       "verify": "Run `apksigner verify --verbose <apk>` and confirm v2/v3/v4 schemes are verified.",
-      "source": "static",
-      "origin": "app",
-      "positive": true,
-      "locations_truncated": false,
       "schemes": [
         "v1 (JAR)",
         "v2+ (APK Sig Block)"
       ],
-      "v1_only": false
+      "v1_only": false,
+      "origin": "app",
+      "sdk_package": "",
+      "schema_version": "1.0",
+      "finding_id": "d3b21ad20698a3f1",
+      "canonical_rule_id": "MANIFEST-SIGNING-MODERN",
+      "taxonomy": {
+        "masvs": [
+          "MASVS-RESILIENCE-1"
+        ],
+        "maswe": [
+          "MASWE-0056"
+        ],
+        "mastg_tests": [
+          "MASTG-TEST-0224",
+          "MASTG-TEST-0225"
+        ],
+        "cwe": [
+          "CWE-345"
+        ]
+      },
+      "entity": {
+        "type": "manifest",
+        "id": "APK signature",
+        "package": ""
+      },
+      "evidence_sha256": "5952caa8a20f0157c82324b8b3e483bdbc991444e62cf891e4f7b921de1de048",
+      "source_records": [
+        {
+          "engine": "static",
+          "rule_id": "MANIFEST-SIGNING-MODERN",
+          "severity": "info",
+          "confidence": "confirmed",
+          "analyzer": "static/1.0",
+          "tool_version": "",
+          "raw_finding_id": "",
+          "artefact": "static.json"
+        }
+      ],
+      "provenance": {
+        "first_seen": "",
+        "run_id": "",
+        "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
+        "secaudit_version": ""
+      }
     },
     {
       "rule_id": "NET-CLEARTEXT",
@@ -561,14 +1097,7 @@
       "location": "smali/com/secaudit/fixture/VulnApp.smali:81",
       "snippet": "const-string v1, \"http://api.sec-fixture.test/v1/balance\"",
       "cwe": "CWE-319",
-      "description": "Plain HTTP exposes traffic to interception on hostile networks.",
-      "impact": "Plain HTTP exposes traffic to interception on hostile networks.",
-      "remediation": "Replace http:// endpoints with https:// and remove cleartext exceptions from network_security_config.",
-      "verify": "Search sources for http:// literals and confirm network_security_config permits cleartext only where unavoidable.",
       "source": "static",
-      "origin": "app",
-      "locations_truncated": false,
-      "occurrences": 1,
       "locations": [
         {
           "file": "smali/com/secaudit/fixture/VulnApp.smali",
@@ -576,8 +1105,60 @@
           "snippet": "const-string v1, \"http://api.sec-fixture.test/v1/balance\""
         }
       ],
+      "description": "Plain HTTP exposes traffic to interception on hostile networks.",
+      "impact": "Plain HTTP exposes traffic to interception on hostile networks.",
+      "remediation": "Replace http:// endpoints with https:// and remove cleartext exceptions from network_security_config.",
+      "verify": "Search sources for http:// literals and confirm network_security_config permits cleartext only where unavoidable.",
       "engine": "smali",
-      "positive": false
+      "occurrences": 1,
+      "origin": "app",
+      "sdk_package": "",
+      "schema_version": "1.0",
+      "finding_id": "af531fb8a361a545",
+      "canonical_rule_id": "NET-CLEARTEXT",
+      "taxonomy": {
+        "masvs": [
+          "MASVS-NETWORK-1"
+        ],
+        "maswe": [
+          "MASWE-0026",
+          "MASWE-0062"
+        ],
+        "mastg_tests": [
+          "MASTG-TEST-0217",
+          "MASTG-TEST-0218",
+          "MASTG-TEST-0233",
+          "MASTG-TEST-0235",
+          "MASTG-TEST-0236"
+        ],
+        "cwe": [
+          "CWE-319"
+        ]
+      },
+      "entity": {
+        "type": "file",
+        "id": "smali/com/secaudit/fixture/VulnApp.smali",
+        "package": ""
+      },
+      "evidence_sha256": "c57b740b46138100a71ff00f4076391f0eeaf09e0cc41bc178ecc3814a5485c6",
+      "source_records": [
+        {
+          "engine": "static",
+          "rule_id": "NET-CLEARTEXT",
+          "severity": "high",
+          "confidence": "likely",
+          "analyzer": "static/1.0",
+          "tool_version": "",
+          "raw_finding_id": "",
+          "artefact": "static.json"
+        }
+      ],
+      "provenance": {
+        "first_seen": "",
+        "run_id": "",
+        "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
+        "secaudit_version": ""
+      }
     },
     {
       "rule_id": "CRYPTO-ECB",
@@ -589,14 +1170,7 @@
       "location": "smali/com/secaudit/fixture/VulnApp.smali:138",
       "snippet": "const-string v0, \"AES/ECB/PKCS5Padding\"",
       "cwe": "CWE-327",
-      "description": "ECB leaks plaintext structure; identical blocks map to identical ciphertext.",
-      "impact": "ECB leaks plaintext structure; identical blocks map to identical ciphertext.",
-      "remediation": "Use an authenticated cipher mode such as AES/GCM/NoPadding with a fresh random IV/nonce per message.",
-      "verify": "Confirm Cipher.getInstance no longer requests */ECB/* and that each encryption call passes a fresh IvParameterSpec/GCMParameterSpec.",
       "source": "static",
-      "origin": "app",
-      "locations_truncated": false,
-      "occurrences": 1,
       "locations": [
         {
           "file": "smali/com/secaudit/fixture/VulnApp.smali",
@@ -604,8 +1178,60 @@
           "snippet": "const-string v0, \"AES/ECB/PKCS5Padding\""
         }
       ],
+      "description": "ECB leaks plaintext structure; identical blocks map to identical ciphertext.",
+      "impact": "ECB leaks plaintext structure; identical blocks map to identical ciphertext.",
+      "remediation": "Use an authenticated cipher mode such as AES/GCM/NoPadding with a fresh random IV/nonce per message.",
+      "verify": "Confirm Cipher.getInstance no longer requests */ECB/* and that each encryption call passes a fresh IvParameterSpec/GCMParameterSpec.",
       "engine": "smali",
-      "positive": false
+      "occurrences": 1,
+      "origin": "app",
+      "sdk_package": "",
+      "schema_version": "1.0",
+      "finding_id": "c12e910bb04813c2",
+      "canonical_rule_id": "CRYPTO-ECB",
+      "taxonomy": {
+        "masvs": [
+          "MASVS-CRYPTO-1"
+        ],
+        "maswe": [
+          "MASWE-0007"
+        ],
+        "mastg_tests": [
+          "MASTG-TEST-0221",
+          "MASTG-TEST-0232",
+          "MASTG-TEST-0307",
+          "MASTG-TEST-0308",
+          "MASTG-TEST-0312",
+          "MASTG-TEST-0350"
+        ],
+        "cwe": [
+          "CWE-327"
+        ]
+      },
+      "entity": {
+        "type": "file",
+        "id": "smali/com/secaudit/fixture/VulnApp.smali",
+        "package": ""
+      },
+      "evidence_sha256": "15dfb5ea740d2fa1200489397fe27dacdfec0fd5c354e8ab9365ca24ceed79ec",
+      "source_records": [
+        {
+          "engine": "static",
+          "rule_id": "CRYPTO-ECB",
+          "severity": "high",
+          "confidence": "likely",
+          "analyzer": "static/1.0",
+          "tool_version": "",
+          "raw_finding_id": "",
+          "artefact": "static.json"
+        }
+      ],
+      "provenance": {
+        "first_seen": "",
+        "run_id": "",
+        "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
+        "secaudit_version": ""
+      }
     },
     {
       "rule_id": "CRYPTO-LEGACY",
@@ -617,14 +1243,7 @@
       "location": "smali/com/secaudit/fixture/VulnApp.smali:377",
       "snippet": "const-string v0, \"MD5\"",
       "cwe": "CWE-327",
-      "description": "MD5/SHA-1 and DES-family are unsuitable for passwords or integrity; non-security contexts (cache keys, filenames, download hashes) are downgraded to info.",
-      "impact": "MD5/SHA-1 and DES-family are unsuitable for passwords or integrity; non-security contexts (cache keys, filenames, download hashes) are downgraded to info.",
-      "remediation": "Replace MD5/SHA-1 and DES/RC4-family primitives with SHA-256+ or AES/GCM as appropriate for the use case.",
-      "verify": "Search decompiled sources for MessageDigest.getInstance(\"MD5\"/\"SHA-1\") and DES-family Cipher instances.",
       "source": "static",
-      "origin": "app",
-      "locations_truncated": false,
-      "occurrences": 1,
       "locations": [
         {
           "file": "smali/com/secaudit/fixture/VulnApp.smali",
@@ -632,9 +1251,54 @@
           "snippet": "const-string v0, \"MD5\""
         }
       ],
+      "description": "MD5/SHA-1 and DES-family are unsuitable for passwords or integrity; non-security contexts (cache keys, filenames, download hashes) are downgraded to info.",
+      "impact": "MD5/SHA-1 and DES-family are unsuitable for passwords or integrity; non-security contexts (cache keys, filenames, download hashes) are downgraded to info.",
+      "remediation": "Replace MD5/SHA-1 and DES/RC4-family primitives with SHA-256+ or AES/GCM as appropriate for the use case.",
+      "verify": "Search decompiled sources for MessageDigest.getInstance(\"MD5\"/\"SHA-1\") and DES-family Cipher instances.",
       "engine": "smali",
-      "positive": false,
-      "context": "unclassified"
+      "context": "unclassified",
+      "occurrences": 1,
+      "origin": "app",
+      "sdk_package": "",
+      "schema_version": "1.0",
+      "finding_id": "b6db1b051fb3c22c",
+      "canonical_rule_id": "CRYPTO-LEGACY",
+      "taxonomy": {
+        "masvs": [
+          "MASVS-CRYPTO-2"
+        ],
+        "maswe": [
+          "MASWE-0008"
+        ],
+        "mastg_tests": [],
+        "cwe": [
+          "CWE-327"
+        ]
+      },
+      "entity": {
+        "type": "file",
+        "id": "smali/com/secaudit/fixture/VulnApp.smali",
+        "package": ""
+      },
+      "evidence_sha256": "518d42787ce3a6901095c27a1feaafa99a6475bc8c9958536df39a5361b9eb46",
+      "source_records": [
+        {
+          "engine": "static",
+          "rule_id": "CRYPTO-LEGACY",
+          "severity": "medium",
+          "confidence": "likely",
+          "analyzer": "static/1.0",
+          "tool_version": "",
+          "raw_finding_id": "",
+          "artefact": "static.json"
+        }
+      ],
+      "provenance": {
+        "first_seen": "",
+        "run_id": "",
+        "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
+        "secaudit_version": ""
+      }
     },
     {
       "rule_id": "IPC-EXEC",
@@ -646,14 +1310,7 @@
       "location": "smali/com/secaudit/fixture/VulnApp.smali:485",
       "snippet": "invoke-virtual {v0, v1}, Ljava/lang/Runtime;->exec([Ljava/lang/String;)Ljava/lang/Process;",
       "cwe": "CWE-78",
-      "description": "Runtime.exec / ProcessBuilder shells out from the app; review arguments for attacker-controlled input.",
-      "impact": "Runtime.exec / ProcessBuilder shells out from the app; review arguments for attacker-controlled input.",
-      "remediation": "Avoid Runtime.exec/ProcessBuilder where possible; if required, use fixed commands with allowlisted arguments and no user input.",
-      "verify": "Review every Runtime/ProcessBuilder call for attacker-controlled command or argument construction.",
       "source": "static",
-      "origin": "app",
-      "locations_truncated": false,
-      "occurrences": 1,
       "locations": [
         {
           "file": "smali/com/secaudit/fixture/VulnApp.smali",
@@ -661,8 +1318,57 @@
           "snippet": "invoke-virtual {v0, v1}, Ljava/lang/Runtime;->exec([Ljava/lang/String;)Ljava/lang/Process;"
         }
       ],
+      "description": "Runtime.exec / ProcessBuilder shells out from the app; review arguments for attacker-controlled input.",
+      "impact": "Runtime.exec / ProcessBuilder shells out from the app; review arguments for attacker-controlled input.",
+      "remediation": "Avoid Runtime.exec/ProcessBuilder where possible; if required, use fixed commands with allowlisted arguments and no user input.",
+      "verify": "Review every Runtime/ProcessBuilder call for attacker-controlled command or argument construction.",
       "engine": "smali",
-      "positive": false
+      "occurrences": 1,
+      "origin": "app",
+      "sdk_package": "",
+      "schema_version": "1.0",
+      "finding_id": "573bb41aad291784",
+      "canonical_rule_id": "IPC-EXEC",
+      "taxonomy": {
+        "masvs": [
+          "MASVS-PLATFORM-1"
+        ],
+        "maswe": [
+          "MASWE-0050"
+        ],
+        "mastg_tests": [
+          "MASTG-TEST-0337",
+          "MASTG-TEST-0339",
+          "MASTG-TEST-0375"
+        ],
+        "cwe": [
+          "CWE-78"
+        ]
+      },
+      "entity": {
+        "type": "file",
+        "id": "smali/com/secaudit/fixture/VulnApp.smali",
+        "package": ""
+      },
+      "evidence_sha256": "8ca5ecb8b045e344c3b2dc623a25ef1e8e43111998ae957b3a7cdc40ba65b57f",
+      "source_records": [
+        {
+          "engine": "static",
+          "rule_id": "IPC-EXEC",
+          "severity": "high",
+          "confidence": "potential",
+          "analyzer": "static/1.0",
+          "tool_version": "",
+          "raw_finding_id": "",
+          "artefact": "static.json"
+        }
+      ],
+      "provenance": {
+        "first_seen": "",
+        "run_id": "",
+        "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
+        "secaudit_version": ""
+      }
     },
     {
       "rule_id": "STORE-EXTERNAL",
@@ -674,14 +1380,7 @@
       "location": "smali/com/secaudit/fixture/VulnApp.smali:568",
       "snippet": "invoke-static {}, Landroid/os/Environment;->getExternalStorageDirectory()Ljava/io/File;",
       "cwe": "CWE-522",
-      "description": "Files on shared external storage are readable by other apps with storage permissions.",
-      "impact": "Files on shared external storage are readable by other apps with storage permissions.",
-      "remediation": "Keep app data in app-private storage or getExternalFilesDir with scoped storage; never write sensitive data to world-readable external storage.",
-      "verify": "Check FileOutputStream/getExternalStorageDirectory usage for sensitive paths and permissions.",
       "source": "static",
-      "origin": "app",
-      "locations_truncated": false,
-      "occurrences": 1,
       "locations": [
         {
           "file": "smali/com/secaudit/fixture/VulnApp.smali",
@@ -689,8 +1388,66 @@
           "snippet": "invoke-static {}, Landroid/os/Environment;->getExternalStorageDirectory()Ljava/io/File;"
         }
       ],
+      "description": "Files on shared external storage are readable by other apps with storage permissions.",
+      "impact": "Files on shared external storage are readable by other apps with storage permissions.",
+      "remediation": "Keep app data in app-private storage or getExternalFilesDir with scoped storage; never write sensitive data to world-readable external storage.",
+      "verify": "Check FileOutputStream/getExternalStorageDirectory usage for sensitive paths and permissions.",
       "engine": "smali",
-      "positive": false
+      "occurrences": 1,
+      "origin": "app",
+      "sdk_package": "",
+      "cwes": [
+        "CWE-522",
+        "CWE-312"
+      ],
+      "schema_version": "1.0",
+      "finding_id": "ef1929be3feb34fa",
+      "canonical_rule_id": "STORE-EXTERNAL",
+      "taxonomy": {
+        "masvs": [
+          "MASVS-STORAGE-1"
+        ],
+        "maswe": [
+          "MASWE-0001",
+          "MASWE-0002"
+        ],
+        "mastg_tests": [
+          "MASTG-TEST-0200",
+          "MASTG-TEST-0201",
+          "MASTG-TEST-0202",
+          "MASTG-TEST-0207",
+          "MASTG-TEST-0287",
+          "MASTG-TEST-0320"
+        ],
+        "cwe": [
+          "CWE-522",
+          "CWE-312"
+        ]
+      },
+      "entity": {
+        "type": "file",
+        "id": "smali/com/secaudit/fixture/VulnApp.smali",
+        "package": ""
+      },
+      "evidence_sha256": "ec45f02a80628f40a91e40ff3abe44d0cd1d97308e6be9d1d1598d06d44552ae",
+      "source_records": [
+        {
+          "engine": "static",
+          "rule_id": "STORE-EXTERNAL",
+          "severity": "medium",
+          "confidence": "likely",
+          "analyzer": "static/1.0",
+          "tool_version": "",
+          "raw_finding_id": "",
+          "artefact": "static.json"
+        }
+      ],
+      "provenance": {
+        "first_seen": "",
+        "run_id": "",
+        "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
+        "secaudit_version": ""
+      }
     },
     {
       "rule_id": "PRIV-BROADCAST",
@@ -702,14 +1459,7 @@
       "location": "smali/com/secaudit/fixture/VulnApp.smali:65",
       "snippet": "invoke-virtual {p1, v0}, Landroid/content/Context;->sendBroadcast(Landroid/content/Intent;)V",
       "cwe": "CWE-927",
-      "description": "Unprotected broadcasts are visible to any receiver-declaring app.",
-      "impact": "Unprotected broadcasts are visible to any receiver-declaring app.",
-      "remediation": "Use LocalBroadcastManager or protect sendBroadcast with a signature permission and validate extras; avoid broadcasting sensitive data.",
-      "verify": "List sendBroadcast* call sites and confirm receiver permissions/scope.",
       "source": "static",
-      "origin": "app",
-      "locations_truncated": false,
-      "occurrences": 1,
       "locations": [
         {
           "file": "smali/com/secaudit/fixture/VulnApp.smali",
@@ -717,8 +1467,55 @@
           "snippet": "invoke-virtual {p1, v0}, Landroid/content/Context;->sendBroadcast(Landroid/content/Intent;)V"
         }
       ],
+      "description": "Unprotected broadcasts are visible to any receiver-declaring app.",
+      "impact": "Unprotected broadcasts are visible to any receiver-declaring app.",
+      "remediation": "Use LocalBroadcastManager or protect sendBroadcast with a signature permission and validate extras; avoid broadcasting sensitive data.",
+      "verify": "List sendBroadcast* call sites and confirm receiver permissions/scope.",
       "engine": "smali",
-      "positive": false
+      "occurrences": 1,
+      "origin": "app",
+      "sdk_package": "",
+      "schema_version": "1.0",
+      "finding_id": "5f383f0b0252283f",
+      "canonical_rule_id": "PRIV-BROADCAST",
+      "taxonomy": {
+        "masvs": [
+          "MASVS-PRIVACY-1"
+        ],
+        "maswe": [
+          "MASWE-0066"
+        ],
+        "mastg_tests": [
+          "MASTG-TEST-0254"
+        ],
+        "cwe": [
+          "CWE-927"
+        ]
+      },
+      "entity": {
+        "type": "file",
+        "id": "smali/com/secaudit/fixture/VulnApp.smali",
+        "package": ""
+      },
+      "evidence_sha256": "df72474c09c6b845d43da7f68bf24e7ccb8ade71c36ad4837f287e28f6d42752",
+      "source_records": [
+        {
+          "engine": "static",
+          "rule_id": "PRIV-BROADCAST",
+          "severity": "medium",
+          "confidence": "potential",
+          "analyzer": "static/1.0",
+          "tool_version": "",
+          "raw_finding_id": "",
+          "artefact": "static.json"
+        }
+      ],
+      "provenance": {
+        "first_seen": "",
+        "run_id": "",
+        "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
+        "secaudit_version": ""
+      }
     },
     {
       "rule_id": "SECRET-STRIPE-KEY",
@@ -730,16 +1527,58 @@
       "location": "res/values/strings.xml:3",
       "snippet": "<string name=\"api_key\">[REDACTED]</string>",
       "cwe": "CWE-798",
+      "source": "static",
       "description": "Stripe live secret key grants full access to merchant payment processing and customer records.",
       "impact": "Stripe live secret key grants full access to merchant payment processing and customer records.",
       "remediation": "Revoke the live secret key immediately in Stripe Dashboard; use only publishable keys (pk_live_...) in mobile apps.",
       "verify": "Confirm no sk_live_* tokens exist in decompiled code.",
-      "source": "static",
-      "origin": "app",
-      "locations_truncated": false,
       "surface": "resource",
-      "positive": false,
-      "key": "api_key"
+      "key": "api_key",
+      "origin": "app",
+      "sdk_package": "",
+      "schema_version": "1.0",
+      "finding_id": "a02c066ac1ab457e",
+      "canonical_rule_id": "SECRET-STRIPE-KEY",
+      "taxonomy": {
+        "masvs": [
+          "MASVS-STORAGE-2"
+        ],
+        "maswe": [
+          "MASWE-0001"
+        ],
+        "mastg_tests": [
+          "MASTG-TEST-0207",
+          "MASTG-TEST-0287",
+          "MASTG-TEST-0320"
+        ],
+        "cwe": [
+          "CWE-798"
+        ]
+      },
+      "entity": {
+        "type": "file",
+        "id": "res/values/strings.xml",
+        "package": ""
+      },
+      "evidence_sha256": "1a70916e5181ed91f2bb27c090b21b634f987bfa49776f01fe6a750d36d73160",
+      "source_records": [
+        {
+          "engine": "static",
+          "rule_id": "SECRET-STRIPE-KEY",
+          "severity": "critical",
+          "confidence": "confirmed",
+          "analyzer": "static/1.0",
+          "tool_version": "",
+          "raw_finding_id": "",
+          "artefact": "static.json"
+        }
+      ],
+      "provenance": {
+        "first_seen": "",
+        "run_id": "",
+        "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
+        "secaudit_version": ""
+      }
     }
   ],
   "counts": {

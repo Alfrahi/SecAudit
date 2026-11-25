@@ -17,6 +17,7 @@ from pathlib import Path
 
 from . import common as C
 from . import device as D
+from . import schema as SC
 
 HOOK_DIR = Path(__file__).resolve().parents[1] / "frida"
 
@@ -662,6 +663,8 @@ def _persist(outdir: Path, events: list[dict], cfg: C.Config | dict | None = Non
     """Write the dynamic stage's result JSONs and return the finding summary."""
     C.write_json(outdir / "events.json", events)
     summary = _collect_keys(events, cfg=cfg)
+    summary["schema_version"] = SC.SCHEMA_VERSION
+    summary["findings"] = SC.adapt_findings(summary.get("findings", []), engine="dynamic")
     C.write_json(outdir / "findings.json", summary)
     observations = collect_observations(events)
     C.write_json(outdir / "observations.json", observations)
