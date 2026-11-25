@@ -12393,7 +12393,7 @@ class TestRuleOccurrenceCounts(unittest.TestCase):
                 res_json = R.render_app(apk, fmt="json")
                 json_doc = json.loads(res_json.path.read_text(encoding="utf-8"))
 
-            self.assertIn("### 1.2 Occurrences by rule", md_text)
+            self.assertIn("### 1.3 Occurrences by rule", md_text)
             self.assertIn("| `LOG-SENSITIVE` | High | 1 | 7 |", md_text)
             self.assertIn("| `NET-CLEARTEXT` | Medium | 1 | 3 |", md_text)
             self.assertIn("- **Occurrences:** 7", md_text)

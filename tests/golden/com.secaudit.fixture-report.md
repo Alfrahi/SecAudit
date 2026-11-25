@@ -36,7 +36,38 @@ _Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); 11 
 
 _Stages marked **not run** (or stale) were not part of this result; absent
 evidence is not evidence of absence._
-### 1.2 Occurrences by rule
+### 1.2 Control coverage (MASVS v2.1.0)
+
+| Control | Group | Status | Weaknesses | Findings | Evidence Rules |
+|---|---|---|---|---|---|
+| MASVS-STORAGE-1 | MASVS-STORAGE | `not_tested` | 3/4 | 3 | `DYN-STORE-EXTERNAL`, `DYN-STORE-SENSITIVE`, `MANIFEST-ALLOWBACKUP` (+10) |
+| MASVS-STORAGE-2 | MASVS-STORAGE | `not_tested` | 8/15 | 4 | `KT-COMPANION-SECRET`, `NATIVE-SECRET`, `SECRET-ASSIGN` (+7) |
+| MASVS-CRYPTO-1 | MASVS-CRYPTO | `not_tested` | 5/7 | 4 | `CRYPTO-ATTESTATION-CHALLENGE`, `CRYPTO-ECB`, `CRYPTO-HARDCODED-KEY` (+9) |
+| MASVS-CRYPTO-2 | MASVS-CRYPTO | `not_tested` | 9/13 | 2 | `CRYPTO-LEGACY`, `CRYPTO-LOW-ITERATIONS`, `CRYPTO-RSA-PKCS1` (+7) |
+| MASVS-AUTH-1 | MASVS-AUTH | `not_tested` | 1/3 | 0 | `DYN-AUTH-TOKEN` |
+| MASVS-AUTH-2 | MASVS-AUTH | `not_tested` | 3/4 | 0 | `AUTH-BIOMETRIC-NO-CRYPTO`, `CRYPTO-BIOMETRIC-INVALIDATION`, `CRYPTO-KEYSTORE-NO-AUTH` (+2) |
+| MASVS-AUTH-3 | MASVS-AUTH | `not_tested` | 2/5 | 0 | — |
+| MASVS-NETWORK-1 | MASVS-NETWORK | `not_tested` | 2/4 | 3 | `DYN-NET-CLEARTEXT`, `DYN-NET-OBS`, `DYN-WEB-OBS` (+8) |
+| MASVS-NETWORK-2 | MASVS-NETWORK | `not_run` | 1/1 | 3 | `DYN-SSL-CUSTOM-TM`, `DYN-SSL-OBS`, `DYN-SSL-PINNING-ACTIVE` (+13) |
+| MASVS-PLATFORM-1 | MASVS-PLATFORM | `not_tested` | 1/5 | 1 | `DYN-CONTENT-RESOLVER`, `DYN-EXEC`, `DYN-IPC-COMPONENTS` (+6) |
+| MASVS-PLATFORM-2 | MASVS-PLATFORM | `not_run` | 4/4 | 9 | `DYN-WEB-INTENT-REDIRECT`, `DYN-WEBVIEW`, `DYN-WEBVIEW-BRIDGE` (+13) |
+| MASVS-PLATFORM-3 | MASVS-PLATFORM | `not_tested` | 4/6 | 3 | `DYN-IPC-EXTRAS`, `DYN-IPC-PENDING`, `IPC-EXPLICIT-INTENT` (+9) |
+| MASVS-CODE-1 | MASVS-CODE | `partial` | 3/3 | 0 | `MANIFEST-SDK` |
+| MASVS-CODE-2 | MASVS-CODE | `not_tested` | 0/1 | 0 | — |
+| MASVS-CODE-3 | MASVS-CODE | `not_tested` | 0/5 | 0 | — |
+| MASVS-CODE-4 | MASVS-CODE | `not_tested` | 3/7 | 0 | `CODE-DESERIALIZE`, `CODE-ZIP-SLIP`, `IPC-PROVIDER-OPENFILE` (+1) |
+| MASVS-RESILIENCE-1 | MASVS-RESILIENCE | `not_tested` | 1/4 | 1 | `DYN-DETECTOR`, `DYN-DETECTOR-VERDICT`, `MANIFEST-DEBUGGABLE` (+4) |
+| MASVS-RESILIENCE-2 | MASVS-RESILIENCE | `not_tested` | 2/4 | 1 | `IPC-DYNAMIC-LOAD`, `WEB-SAFEBROWSING-DISABLED` |
+| MASVS-RESILIENCE-3 | MASVS-RESILIENCE | `not_tested` | 1/4 | 0 | — |
+| MASVS-RESILIENCE-4 | MASVS-RESILIENCE | `not_tested` | 2/5 | 0 | — |
+| MASVS-PRIVACY-1 | MASVS-PRIVACY | `not_tested` | 1/2 | 3 | `DYN-LOG-SENSITIVE`, `DYN-PRIV-CLIPBOARD`, `IPC-CLIPBOARD-LEAK` (+5) |
+| MASVS-PRIVACY-2 | MASVS-PRIVACY | `not_tested` | 1/5 | 0 | `DYN-PRIV-DEVICE-ID`, `DYN-PRIV-LOCATION`, `DYN-PRIV-PACKAGE-QUERY` (+6) |
+| MASVS-PRIVACY-3 | MASVS-PRIVACY | `not_tested` | 0/4 | 0 | — |
+| MASVS-PRIVACY-4 | MASVS-PRIVACY | `not_tested` | 0/3 | 0 | — |
+
+_Control coverage (24 controls, pessimistic roll-up): `not_tested`: 21, `not_run`: 2, `partial`: 1._
+
+### 1.3 Occurrences by rule
 
 | Rule | Worst severity | Findings | Occurrences |
 |---|---|---|---|

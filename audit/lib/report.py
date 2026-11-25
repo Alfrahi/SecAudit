@@ -12,6 +12,7 @@ from typing import Any, NamedTuple
 
 from . import common as C
 from . import coverage as COV
+from . import coverage_engine as CE
 from . import rules_code as RC
 from . import rules_manifest as RM
 from . import schema as SC
@@ -51,7 +52,7 @@ _{honesty_note}_
 {coverage}
 
 _Stages marked **not run** (or stale) were not part of this result; absent
-evidence is not evidence of absence._{coverage_notes}{rule_summary}
+evidence is not evidence of absence._{coverage_notes}{control_coverage}{rule_summary}
 
 ## 2. Coverage by MASVS control
 
@@ -341,12 +342,12 @@ def _rule_occurrences(findings: list[dict]) -> list[dict]:
 
 
 def _rule_occurrences_section(findings: list[dict]) -> str:
-    """Render a compact Section 1.2 table of per-rule occurrence counts."""
+    """Render a compact Section 1.3 table of per-rule occurrence counts."""
     rows = _rule_occurrences(findings)
     if not rows:
         return ""
     lines = [
-        "\n### 1.2 Occurrences by rule\n",
+        "\n### 1.3 Occurrences by rule\n",
         "| Rule | Worst severity | Findings | Occurrences |",
         "|---|---|---|---|",
     ]
@@ -1195,7 +1196,7 @@ class RenderResult(NamedTuple):
 
 
 class _SafeDict(dict):
-    _OPTIONAL_KEYS = frozenset({"rule_summary"})
+    _OPTIONAL_KEYS = frozenset({"rule_summary", "control_coverage"})
 
     def __missing__(self, key: str) -> str:
         if key not in self._OPTIONAL_KEYS:
@@ -1252,7 +1253,7 @@ def render_json(findings: list[dict], context: dict | None = None) -> str:
     """Render findings and metadata into machine-readable JSON format."""
     raw_ctx = context or {}
     ctx = {k: v for k, v in raw_ctx.items()
-           if k not in ("suppressed_findings", "potential_leads", "rule_summary")
+           if k not in ("suppressed_findings", "potential_leads", "rule_summary", "control_coverage")
            and isinstance(v, (str, int, float, bool, list, dict))}
     redacted_ctx = redact_finding(ctx)
     redacted_findings = [redact_finding(_ensure_canonical_v1(f)) for f in findings]
@@ -1584,7 +1585,14 @@ def render_app(apk: Path, include_potential: bool = False,
     # Which engines produced this app's results, and how old they are.  The
     # apktool/jadx trees are gone after `clean`, but every stage's result JSON
     # survives it, so coverage stays truthful through the whole lifecycle.
-    status = COV.stage_status(C.work_dir() / slug, stale_after_days=_stale_after_days())
+    status = COV.stage_status(C.work_dir(cfg=c) / slug, stale_after_days=_stale_after_days(cfg=c))
+    _, cov_doc = CE.write_coverage(
+        C.work_dir(cfg=c) / slug,
+        findings,
+        package=inv.get("package") or slug,
+        stage_status=status,
+        stale_after_days=_stale_after_days(cfg=c),
+    )
     framework = _framework_of(inv, slug)
     appendix_b = _appendix_b(potential_leads, weights=weights, include_potential=include_potential, cfg=c)
     tp_weight = _thirdparty_weight(cfg=c)
@@ -1633,6 +1641,8 @@ def render_app(apk: Path, include_potential: bool = False,
         "positives": pos_block,
         "coverage": COV.coverage_table(status),
         "coverage_notes": coverage_notes,
+        "control_coverage": CE.render_control_coverage_section(cov_doc),
+        "control_coverage_summary": cov_doc["summary"],
         "rule_summary": _rule_occurrences_section(primary),
         "rule_occurrences": _rule_occurrences(primary),
         "zap_scope": _zap_scope_note(cfg=c),
@@ -1700,6 +1710,7 @@ def run(apks: list[Path], fail_on: str | None = None,
         fail_on_confidence: str | None = None,
         include_potential: bool = False,
         fail_on_coverage: bool = False,
+        coverage_gate: str = "stage",
         fmt: str = "markdown",
         cfg: C.Config | dict | None = None) -> int:
     if not apks:
@@ -1814,13 +1825,45 @@ def run(apks: list[Path], fail_on: str | None = None,
     summary.write_text(body, encoding="utf-8")
     C.ok(f"summary -> {summary}")
     if fail_on_coverage:
-        incomplete = [name for name, status in coverage_status.items()
-                      if COV.missing_stages(status) or COV.stale_stages(status)]
-        if incomplete:
-            C.err(f"stage coverage incomplete or stale for {', '.join(incomplete)} - "
-                  f"failing as requested by --fail-on-coverage")
-            return 4
-        C.ok("--fail-on-coverage: stage coverage is complete and fresh across all apps")
+        gate = str(coverage_gate or "stage").lower().strip()
+        if gate not in CE.GATE_MODES:
+            raise ValueError(f"unsupported coverage gate: '{coverage_gate}'")
+        if gate == "stage":
+            incomplete = [name for name, status in coverage_status.items()
+                          if COV.missing_stages(status) or COV.stale_stages(status)]
+            if incomplete:
+                C.err(f"stage coverage incomplete or stale for {', '.join(incomplete)} - "
+                      f"failing as requested by --fail-on-coverage")
+                return 4
+            C.ok("--fail-on-coverage: stage coverage is complete and fresh across all apps")
+        else:
+            gate_failures: dict[str, list[str]] = {}
+            for name, status in coverage_status.items():
+                app_base = app_bases.get(name)
+                if app_base is None:
+                    gate_failures[name] = [name]
+                    continue
+                cov_doc = C.read_json(app_base / "coverage.json")
+                if not isinstance(cov_doc, dict) or cov_doc.get("schema_version") != CE.SCHEMA_VERSION:
+                    app_findings = load_findings(app_base.name, cfg=c)
+                    _, cov_doc = CE.write_coverage(
+                        app_base,
+                        app_findings,
+                        package=name,
+                        stage_status=status,
+                        stale_after_days=stale_days,
+                    )
+                failed_items = CE.check_coverage_gate(cov_doc, gate=gate)
+                if failed_items:
+                    gate_failures[name] = failed_items
+            if gate_failures:
+                detail = "; ".join(
+                    f"{name}: {len(items)} {gate}(s) ({', '.join(items[:5])}{'...' if len(items) > 5 else ''})"
+                    for name, items in gate_failures.items()
+                )
+                C.err(f"{gate} coverage gate failed ({detail}) - failing as requested by --fail-on-coverage")
+                return 4
+            C.ok(f"--fail-on-coverage ({gate}): coverage gate passed across all apps")
     if fail_on:
         incomplete = [name for name, status in coverage_status.items()
                       if COV.missing_stages(status) or COV.stale_stages(status)]

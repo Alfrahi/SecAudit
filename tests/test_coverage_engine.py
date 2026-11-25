@@ -1,0 +1,214 @@
+"""Tests for the control-level coverage engine, coverage.json, §1.2, and --coverage-gate."""
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "audit"))
+
+import audit as CLI
+from lib import common as C
+from lib import coverage_engine as CE
+from lib import masvs_taxonomy as MT
+from lib import report as R
+
+
+class TestCoverageRollup(unittest.TestCase):
+    """Pessimistic status vocabulary and roll-up ordering."""
+
+    def test_rollup_pessimistic_order(self):
+        ordered = [
+            "not_tested",
+            "error",
+            "timeout",
+            "unavailable",
+            "not_run",
+            "partial",
+            "tested_no_finding",
+            "covered",
+        ]
+        for i, worse in enumerate(ordered):
+            for better in ordered[i + 1:]:
+                self.assertEqual(
+                    CE.rollup_status([better, worse]),
+                    worse,
+                    f"expected {worse} to dominate {better}",
+                )
+
+    def test_rollup_empty_defaults_to_not_tested(self):
+        self.assertEqual(CE.rollup_status([]), "not_tested")
+        self.assertEqual(CE.rollup_status(["unknown_status"]), "not_tested")
+
+
+class TestCoverageEngineEvaluation(unittest.TestCase):
+    """Control, weakness, and MASTG test evaluation over stage manifest + findings."""
+
+    def _make_workdir(self, root: Path, *, with_dynamic: bool = False) -> tuple[Path, Path]:
+        work = root / "work"
+        reports = root / "reports"
+        work.mkdir()
+        reports.mkdir()
+        app_dir = work / "com.example.app"
+        app_dir.mkdir()
+        apk = root / "app.apk"
+        apk.write_bytes(b"PK")
+        (app_dir / "apk.path").write_text(str(apk))
+        C.write_json(app_dir / "inventory.json", {"package": "com.example.app", "sha256": "abc"})
+        C.write_json(app_dir / "static.json", {
+            "package": "com.example.app",
+            "findings": [
+                {
+                    "rule_id": "NET-TRUST-ALL",
+                    "title": "TLS trust-all",
+                    "severity": "critical",
+                    "confidence": "confirmed",
+                    "masvs": "MASVS-NETWORK-2",
+                    "location": "Net.java:10",
+                    "evidence": "TrustManager",
+                }
+            ],
+        })
+        if with_dynamic:
+            (app_dir / "dynamic").mkdir()
+            C.write_json(app_dir / "dynamic" / "findings.json", {
+                "package": "com.example.app",
+                "findings": [],
+            })
+        return apk, app_dir
+
+    def test_static_only_run_marks_dynamic_controls_not_run_and_all_24_present(self):
+        with tempfile.TemporaryDirectory() as td:
+            _, app_dir = self._make_workdir(Path(td), with_dynamic=False)
+            findings = R.load_findings("com.example.app", cfg=C.Config({"paths": {"work": str(Path(td) / "work")}}))
+            out_path, doc = CE.write_coverage(app_dir, findings, package="com.example.app")
+            self.assertTrue(out_path.exists())
+            saved = json.loads(out_path.read_text(encoding="utf-8"))
+            self.assertEqual(saved["schema_version"], CE.SCHEMA_VERSION)
+
+            controls = {c["id"]: c for c in saved["controls"]}
+            self.assertEqual(set(controls), MT.valid_masvs_controls())
+            self.assertEqual(len(controls), 24)
+            self.assertEqual(len(saved["weaknesses"]), 78)
+            self.assertEqual(len(saved["tests"]), 114)
+
+            # Counts reconcile with summary
+            self.assertEqual(sum(saved["summary"]["controls_by_status"].values()), 24)
+            self.assertEqual(sum(saved["summary"]["weaknesses_by_status"].values()), 78)
+            self.assertEqual(sum(saved["summary"]["tests_by_status"].values()), 114)
+
+            # Dynamic-dependent controls are not_run when dynamic did not run
+            self.assertEqual(controls["MASVS-NETWORK-2"]["status"], "not_run")
+            self.assertEqual(controls["MASVS-PLATFORM-2"]["status"], "not_run")
+            # Controls without automated rules are not_tested
+            self.assertEqual(controls["MASVS-CODE-2"]["status"], "not_tested")
+            self.assertEqual(controls["MASVS-PRIVACY-3"]["status"], "not_tested")
+            # Static-only control with all weaknesses mapped is partial / tested_no_finding (never covered)
+            self.assertIn(controls["MASVS-CODE-1"]["status"], ("partial", "tested_no_finding"))
+            for c in saved["controls"]:
+                self.assertNotEqual(c["status"], "covered")
+
+    def test_dynamic_run_transitions_dynamic_controls_from_not_run(self):
+        with tempfile.TemporaryDirectory() as td:
+            _, app_dir = self._make_workdir(Path(td), with_dynamic=True)
+            cfg = C.Config({"paths": {"work": str(Path(td) / "work")}})
+            findings = R.load_findings("com.example.app", cfg=cfg)
+            doc = CE.evaluate_coverage(app_dir, findings, package="com.example.app")
+            controls = {c["id"]: c for c in doc["controls"]}
+            self.assertEqual(controls["MASVS-NETWORK-2"]["status"], "partial")
+            self.assertEqual(controls["MASVS-PLATFORM-2"]["status"], "tested_no_finding")
+
+    def test_stage_error_marker_propagates_to_control(self):
+        with tempfile.TemporaryDirectory() as td:
+            _, app_dir = self._make_workdir(Path(td), with_dynamic=False)
+            C.record_stage_status(app_dir, "dynamic", "error", "frida crashed")
+            doc = CE.evaluate_coverage(app_dir, [], package="com.example.app")
+            controls = {c["id"]: c for c in doc["controls"]}
+            self.assertEqual(controls["MASVS-NETWORK-2"]["status"], "error")
+
+    def test_stage_error_marker_not_masked_when_artefact_exists(self):
+        with tempfile.TemporaryDirectory() as td:
+            _, app_dir = self._make_workdir(Path(td), with_dynamic=True)
+            C.record_stage_status(app_dir, "dynamic", "error", "frida crashed mid-run")
+            doc = CE.evaluate_coverage(app_dir, [], package="com.example.app")
+            controls = {c["id"]: c for c in doc["controls"]}
+            self.assertEqual(controls["MASVS-NETWORK-2"]["status"], "error")
+
+    def test_render_app_uses_cfg_work_dir_for_stage_and_control_coverage(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            apk, app_dir = self._make_workdir(p, with_dynamic=True)
+            cfg = C.Config({"paths": {"work": str(p / "work"), "reports": str(p / "reports")}})
+            res = R.render_app(apk, cfg=cfg, fmt="markdown")
+            md = res.path.read_text(encoding="utf-8")
+            # Dynamic ran in cfg's work dir, not default ROOT/work
+            self.assertIn("| dynamic | ran |", md)
+            saved = json.loads((app_dir / "coverage.json").read_text(encoding="utf-8"))
+            self.assertTrue(saved["stages"]["dynamic"]["ran"])
+
+    def test_report_section_1_2_contains_all_24_controls_and_writes_coverage_json(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            apk, app_dir = self._make_workdir(p, with_dynamic=False)
+            cfg = C.Config({"paths": {"work": str(p / "work"), "reports": str(p / "reports")}})
+            res = R.render_app(apk, cfg=cfg, fmt="markdown")
+            md = res.path.read_text(encoding="utf-8")
+
+            self.assertIn("### 1.2 Control coverage (MASVS v2.1.0)", md)
+            for cid in sorted(MT.valid_masvs_controls()):
+                self.assertIn(f"| {cid} |", md)
+            self.assertIn("`not_tested`", md)
+            self.assertIn("`not_run`", md)
+            self.assertTrue((app_dir / "coverage.json").exists())
+
+
+class TestCoverageGate(unittest.TestCase):
+    """--coverage-gate {stage,control,test} enforcement and CLI wiring."""
+
+    def _complete_stages_workdir(self, root: Path) -> tuple[Path, C.Config]:
+        work = root / "work"
+        reports = root / "reports"
+        work.mkdir()
+        reports.mkdir()
+        app_dir = work / "com.example.app"
+        app_dir.mkdir()
+        apk = root / "app.apk"
+        apk.write_bytes(b"PK")
+        (app_dir / "apk.path").write_text(str(apk))
+        C.write_json(app_dir / "inventory.json", {"package": "com.example.app", "sha256": "abc"})
+        C.write_json(app_dir / "static.json", {"package": "com.example.app", "findings": []})
+        C.write_json(app_dir / "sca.json", {"package": "com.example.app", "findings": []})
+        C.write_json(app_dir / "mobsf.json", {"package": "com.example.app", "findings": []})
+        (app_dir / "dynamic" / "zap").mkdir(parents=True)
+        C.write_json(app_dir / "dynamic" / "findings.json", {"package": "com.example.app", "findings": []})
+        C.write_json(app_dir / "dynamic" / "zap" / "zap_passive.json", {"alerts": []})
+        return apk, C.Config({"paths": {"work": str(work), "reports": str(reports)}})
+
+    def test_coverage_gate_control_and_test_fail_with_exit_4(self):
+        with tempfile.TemporaryDirectory() as td:
+            apk, cfg = self._complete_stages_workdir(Path(td))
+            # Stage gate passes when all stages ran
+            self.assertEqual(R.run([apk], fail_on_coverage=True, coverage_gate="stage", cfg=cfg), 0)
+            # Control and test gates fail (exit 4) because not_tested controls/tests remain
+            self.assertEqual(R.run([apk], fail_on_coverage=True, coverage_gate="control", cfg=cfg), 4)
+            self.assertEqual(R.run([apk], fail_on_coverage=True, coverage_gate="test", cfg=cfg), 4)
+
+    def test_cli_parses_coverage_gate_for_report_and_all(self):
+        with mock.patch("lib.report.run", return_value=0) as mock_run:
+            with mock.patch.object(CLI, "targets", return_value=[Path("app.apk")]):
+                rc = CLI.main(["report", "--fail-on-coverage", "--coverage-gate", "control"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(mock_run.call_args.kwargs["coverage_gate"], "control")
+
+        with mock.patch("lib.report.run", return_value=0) as mock_run:
+            with mock.patch.object(CLI, "targets", return_value=[Path("app.apk")]):
+                rc = CLI.main(["all", "--skip", "inventory", "--skip", "static",
+                               "--skip", "sca", "--skip", "mobsf", "--skip", "dynamic",
+                               "--fail-on-coverage", "--coverage-gate", "test"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(mock_run.call_args.kwargs["coverage_gate"], "test")

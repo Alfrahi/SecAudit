@@ -14,6 +14,28 @@
     "positives": "- APK signed with modern signature schemes (v2/v3+) \u2014 APK is signed with modern signature schemes: v1 (JAR), v2+ (APK Sig Block)",
     "coverage": "| Stage | Result | Age | Findings | Covers |\n|---|---|---|---|---|\n| inventory | ran | today | 0 | signer certificate + manifest metadata |\n| static | ran | today | 20 | code, manifest, resource and native .so rules |\n| sca | **not run** | \u2014 | 0 | bundled library CVEs |\n| mobsf | **not run** | \u2014 | 0 | second static engine cross-check |\n| dynamic | **not run** | \u2014 | 0 | runtime crypto/storage/network/TLS/WebView/IPC/logs/device privacy (IDs, SMS, location) |\n| zap | **not run** | \u2014 | 0 | passive proxy traffic alerts |",
     "coverage_notes": "",
+    "control_coverage_summary": {
+      "controls_total": 24,
+      "controls_by_status": {
+        "not_tested": 21,
+        "not_run": 2,
+        "tested_no_finding": 1
+      },
+      "weaknesses_total": 78,
+      "weaknesses_by_status": {
+        "not_run": 12,
+        "partial": 7,
+        "tested_no_finding": 14,
+        "not_tested": 45
+      },
+      "tests_total": 114,
+      "tests_by_status": {
+        "partial": 11,
+        "not_tested": 55,
+        "tested_no_finding": 19,
+        "not_run": 29
+      }
+    },
     "rule_occurrences": [
       {
         "rule_id": "MANIFEST-EXPORTED-NO-PERM",
