@@ -110,7 +110,10 @@ def build_parser() -> argparse.ArgumentParser:
                      default="markdown",
                      help="report format: markdown, json, sarif, html (default: markdown)")
     rep.add_argument("--fail-on-coverage", action="store_true",
-                     help="exit with status 4 if any stage is not_run or stale")
+                     help="exit with status 4 if coverage gate fails")
+    rep.add_argument("--coverage-gate", choices=["stage", "control", "test"],
+                     default="stage",
+                     help="granularity for --fail-on-coverage: stage (default), control, or test")
     rep.add_argument("--fail-on", choices=["critical", "high", "medium", "low"],
                      default=None,
                      help="exit with status 3 if any finding is at or above this severity")
@@ -124,7 +127,10 @@ def build_parser() -> argparse.ArgumentParser:
                       default="markdown",
                       help="report format: markdown, json, sarif, html (default: markdown)")
     allp.add_argument("--fail-on-coverage", action="store_true",
-                      help="exit with status 4 if any stage is not_run or stale")
+                      help="exit with status 4 if coverage gate fails")
+    allp.add_argument("--coverage-gate", choices=["stage", "control", "test"],
+                      default="stage",
+                      help="granularity for --fail-on-coverage: stage (default), control, or test")
     allp.add_argument("--jobs", "-j", type=int, default=1,
                       help="maximum parallel APK jobs for independent stages (default: 1)")
     allp.add_argument("--skip", action="append", default=[],
@@ -472,6 +478,7 @@ def main(argv=None) -> int:
                 fail_on_confidence=getattr(args, "fail_on_confidence", None),
                 include_potential=getattr(args, "include_potential", False),
                 fail_on_coverage=getattr(args, "fail_on_coverage", False),
+                coverage_gate=getattr(args, "coverage_gate", "stage"),
                 fmt=getattr(args, "format", "markdown"),
                 cfg=cfg,
             )
@@ -581,6 +588,7 @@ def main(argv=None) -> int:
                 fail_on_confidence=getattr(args, "fail_on_confidence", None),
                 include_potential=getattr(args, "include_potential", False),
                 fail_on_coverage=getattr(args, "fail_on_coverage", False),
+                coverage_gate=getattr(args, "coverage_gate", "stage"),
                 fmt=getattr(args, "format", "markdown"),
                 cfg=cfg,
             )

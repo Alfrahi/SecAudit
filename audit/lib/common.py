@@ -335,6 +335,20 @@ def clear_stage_status(workdir: Path | str, stage: str) -> None:
     marker.unlink(missing_ok=True)
 
 
+def load_run_manifest(workdir: Path | str) -> dict[str, dict]:
+    """Read all ``*.status.json`` stage markers from ``workdir``."""
+    wd = Path(workdir)
+    manifest: dict[str, dict] = {}
+    if not wd.is_dir():
+        return manifest
+    for marker in sorted(wd.glob("*.status.json")):
+        stage = marker.name[:-len(".status.json")]
+        data = read_json(marker)
+        if isinstance(data, dict):
+            manifest[stage] = data
+    return manifest
+
+
 def _deep_merge(base: dict, override: dict) -> dict:
     """Merge nested config dictionaries without dropping defaults."""
     if not isinstance(override, dict):
