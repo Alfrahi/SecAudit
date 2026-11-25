@@ -346,12 +346,7 @@ def _worst_severity(findings: list[dict]) -> str:
                key=lambda s: C.SEV_ORDER.get(s, 0), default="info")
 
 
-def _evidence_locations_cap(cfg: C.Config | dict | None = None) -> int:
-    try:
-        val = int(C.as_config(cfg).get("report.evidence_locations", 15))
-        return val if val > 0 else 15
-    except (ValueError, TypeError):
-        return 15
+_evidence_locations_cap = C.evidence_locations_cap
 
 
 def _occurrence_count(f: dict) -> int:
@@ -809,7 +804,12 @@ def _honesty_note(potential_count: int, weights: dict[str, float], include_poten
     )
 
 
-def _appendix_b(potential_leads: list[dict], weights: dict[str, float], include_potential: bool = False) -> str:
+def _appendix_b(
+    potential_leads: list[dict],
+    weights: dict[str, float],
+    include_potential: bool = False,
+    cfg: C.Config | dict | None = None,
+) -> str:
     """Render Appendix B listing heuristic potential leads segregated from primary findings."""
     pot_w = weights.get("potential", 0.35)
     policy = (
@@ -824,7 +824,7 @@ def _appendix_b(potential_leads: list[dict], weights: dict[str, float], include_
             "None.\n"
         )
     count = len(potential_leads)
-    blocks = "\n".join(_block(f, i) for i, f in enumerate(potential_leads, 1)) if potential_leads else "None.\n"
+    blocks = "\n".join(_block(f, i, cfg=cfg) for i, f in enumerate(potential_leads, 1)) if potential_leads else "None.\n"
     return (
         f"\n## Appendix B — Analyst triage (unverified leads)\n\n"
         f"**Count:** {count}\n\n"
@@ -834,14 +834,15 @@ def _appendix_b(potential_leads: list[dict], weights: dict[str, float], include_
 
 
 def _thirdparty_section(sdk_findings: list[dict], cap: int | None = None,
-                        weight: float | None = None) -> str:
+                        weight: float | None = None,
+                        cfg: C.Config | dict | None = None) -> str:
     """Render the Third-Party Dependencies section grouped by package."""
     if not sdk_findings:
         return ""
     if cap is None:
-        cap = _sdk_findings_cap()
+        cap = _sdk_findings_cap(cfg=cfg)
     if weight is None:
-        weight = _thirdparty_weight()
+        weight = _thirdparty_weight(cfg=cfg)
 
     by_pkg: dict[str, list[dict]] = {}
     for f in sdk_findings:
@@ -867,7 +868,7 @@ def _thirdparty_section(sdk_findings: list[dict], cap: int | None = None,
             )
         )
 
-        blocks = "\n".join(_block(f, idx + i) for i, f in enumerate(itemised))
+        blocks = "\n".join(_block(f, idx + i, cfg=cfg) for i, f in enumerate(itemised))
         idx += len(itemised)
         cap_note = f"\n_{omitted} findings in {pkg_name} not itemised (cap {cap})._\n" if omitted > 0 else ""
         pkg_blocks.append(
@@ -1041,7 +1042,7 @@ def _table(findings: list[dict]) -> str:
     return "\n".join(lines)
 
 
-def _block(f: dict, idx: int) -> str:
+def _block(f: dict, idx: int, cfg: C.Config | dict | None = None) -> str:
     # Everything that reaches a report passes through common.redact(): ZAP
     # alerts embed the request URL (whose query string can carry ?token=...)
     # and ZAP's own evidence text, and evidence lines are built by every
@@ -1060,19 +1061,36 @@ def _block(f: dict, idx: int) -> str:
         snip = C.redact(snip)
         snip = f"\n```text\n{snip[:600]}\n```"
     cve = f" (CVSS {f.get('cvss')})" if f.get("cvss") else ""
+    cap = _evidence_locations_cap(cfg=cfg)
     files = f.get("files") or []
     extra = ""
     if files:
-        extra = "\n**Files:** " + ", ".join(f"`{x}`" for x in files[:8])
-    if f.get("locations"):
+        safe_files = [str(x).replace("`", "'") for x in files[:cap]]
+        extra = "\n**Files:** " + ", ".join(f"`{x}`" for x in safe_files)
+        if len(files) > cap:
+            extra += f" _(truncated; cap {cap})_"
+    f_extra = f.get("extra") if isinstance(f.get("extra"), dict) else {}
+    raw_locs = f.get("locations") or f_extra.get("locations") or []
+    is_loc_trunc = bool(
+        f.get("locations_truncated")
+        or f_extra.get("locations_truncated")
+        or len(raw_locs) > cap
+    )
+    if raw_locs:
         more = []
-        for item in f["locations"][:8]:
+        for item in raw_locs[:cap]:
             if not isinstance(item, dict) or not item.get("file"):
                 continue
+            fname = str(item["file"]).replace("`", "'")
             line = item.get("line")
-            more.append(f"`{item['file']}:{line}`" if line else f"`{item['file']}`")
+            more.append(f"`{fname}:{line}`" if line else f"`{fname}`")
         if more:
-            extra += "\n**More:** " + ", ".join(more)
+            trunc_note = f" _(truncated; cap {cap})_" if is_loc_trunc else ""
+            extra += "\n**More:** " + ", ".join(more) + trunc_note
+        elif is_loc_trunc:
+            extra += f"\n**More:** _(additional locations truncated; cap {cap})_"
+    elif is_loc_trunc:
+        extra += f"\n**More:** _(additional locations truncated; cap {cap})_"
 
     cwe = f.get("cwe") or f.get("cwes") or ""
     if isinstance(cwe, (list, tuple)):
@@ -1240,13 +1258,14 @@ def redact_finding(f: dict) -> dict:
     return _redact_val(dict(f))
 
 
-def render_markdown(findings: list[dict], context: dict | None = None) -> str:
+def render_markdown(findings: list[dict], context: dict | None = None,
+                    cfg: C.Config | dict | None = None) -> str:
     """Render findings into Markdown report format."""
     if context:
         return TEMPLATE.format_map(_SafeDict(context))
     lines = ["# SecAudit Report", "", f"Total findings: {len(findings)}", ""]
     for i, f in enumerate(findings, 1):
-        lines.append(_block(f, i))
+        lines.append(_block(f, i, cfg=cfg))
     return "\n".join(lines)
 
 
@@ -1482,9 +1501,10 @@ def _markdown_to_html(text: str) -> str:
     return "\n".join(out)
 
 
-def render_html(findings: list[dict], context: dict | None = None) -> str:
+def render_html(findings: list[dict], context: dict | None = None,
+                cfg: C.Config | dict | None = None) -> str:
     """Render findings into self-contained HTML report format."""
-    md_text = render_markdown(findings, context=context)
+    md_text = render_markdown(findings, context=context, cfg=cfg)
     title = (context or {}).get("pkg", "SecAudit Report")
     body_html = _markdown_to_html(md_text)
     return (
@@ -1515,17 +1535,18 @@ def render_html(findings: list[dict], context: dict | None = None) -> str:
     )
 
 
-def render(findings: list[dict], fmt: str = "markdown", context: dict | None = None) -> str:
+def render(findings: list[dict], fmt: str = "markdown", context: dict | None = None,
+           cfg: C.Config | dict | None = None) -> str:
     """Render findings behind a unified format dispatch."""
     fmt_norm = str(fmt).lower().strip()
     if fmt_norm in ("markdown", "md"):
-        return render_markdown(findings, context=context)
+        return render_markdown(findings, context=context, cfg=cfg)
     elif fmt_norm == "json":
         return render_json(findings, context=context)
     elif fmt_norm == "sarif":
         return render_sarif(findings, context=context)
     elif fmt_norm == "html":
-        return render_html(findings, context=context)
+        return render_html(findings, context=context, cfg=cfg)
     raise ValueError(f"unsupported report format: '{fmt}' (supported: markdown, json, sarif, html)")
 
 
@@ -1584,10 +1605,10 @@ def render_app(apk: Path, include_potential: bool = False,
     # survives it, so coverage stays truthful through the whole lifecycle.
     status = COV.stage_status(C.work_dir() / slug, stale_after_days=_stale_after_days())
     framework = _framework_of(inv, slug)
-    appendix_b = _appendix_b(potential_leads, weights=weights, include_potential=include_potential)
-    tp_weight = _thirdparty_weight()
-    tp_cap = _sdk_findings_cap()
-    tp_section = _thirdparty_section(sdk_findings, cap=tp_cap, weight=tp_weight)
+    appendix_b = _appendix_b(potential_leads, weights=weights, include_potential=include_potential, cfg=c)
+    tp_weight = _thirdparty_weight(cfg=c)
+    tp_cap = _sdk_findings_cap(cfg=c)
+    tp_section = _thirdparty_section(sdk_findings, cap=tp_cap, weight=tp_weight, cfg=c)
     tp_limit = ""
     if sdk_findings:
         tp_limit = (f"- Third-party SDK findings are weighted at {_format_weight(tp_weight)} "
@@ -1636,7 +1657,7 @@ def render_app(apk: Path, include_potential: bool = False,
         "zap_scope": _zap_scope_note(cfg=c),
         "framework": _framework_block(framework),
         "framework_limit": _framework_limit(framework),
-        "findings": "\n".join(_block(f, i) for i, f in enumerate(primary, 1)) or "None.",
+        "findings": "\n".join(_block(f, i, cfg=c) for i, f in enumerate(primary, 1)) or "None.",
         "third_party": tp_section,
         "third_party_limit": tp_limit,
         "suppressed": sup_section,
@@ -1648,7 +1669,7 @@ def render_app(apk: Path, include_potential: bool = False,
         "appendix_b": appendix_b,
     }
     curated_findings = primary
-    text = render(curated_findings, fmt=fmt, context=context)
+    text = render(curated_findings, fmt=fmt, context=context, cfg=c)
     ext_map = {"markdown": "md", "md": "md", "json": "json", "sarif": "sarif", "html": "html"}
     ext = ext_map.get(fmt.lower(), "md")
     out = C.reports_dir(cfg=c) / f"{slug}-report.{ext}"

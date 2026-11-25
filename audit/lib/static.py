@@ -969,12 +969,7 @@ CRYPTO_LEGACY_NON_SECURITY_KEYWORDS = (
 )
 
 
-def _evidence_locations_cap(cfg: C.Config | dict | None = None) -> int:
-    try:
-        val = int(C.as_config(cfg).get("report.evidence_locations", 15))
-        return val if val > 0 else 15
-    except (ValueError, TypeError):
-        return 15
+_evidence_locations_cap = C.evidence_locations_cap
 
 
 def _extract_second_arg(text_after_key: str) -> str | None:
