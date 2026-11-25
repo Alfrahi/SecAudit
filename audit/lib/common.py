@@ -1225,6 +1225,18 @@ def max_sev(findings: list[str]) -> str:
     return best
 
 
+def evidence_locations_cap(cfg: Config | dict | None = None) -> int:
+    """Return configured positive cap on sampled evidence locations per finding."""
+    raw = as_config(cfg).get("report.evidence_locations", 15)
+    if isinstance(raw, bool):
+        return 15
+    try:
+        val = int(raw)
+        return val if val > 0 else 15
+    except (ValueError, TypeError):
+        return 15
+
+
 def redact(text: str) -> str:
     """Mask obviously sensitive literals so they never land in a report."""
     if not text:

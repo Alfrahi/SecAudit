@@ -12032,5 +12032,104 @@ class TestRuleOccurrenceCounts(unittest.TestCase):
         self.assertEqual(mobsf_findings[0]["occurrences"], 20)
 
 
+class TestConfigurableEvidenceLocationCap(unittest.TestCase):
+    """report.evidence_locations cap applies uniformly across scanners and report renderers."""
+
+    def test_shared_helper_validates_and_defaults(self):
+        self.assertEqual(C.evidence_locations_cap({}), 15)
+        self.assertEqual(C.evidence_locations_cap({"report": {"evidence_locations": 25}}), 25)
+        for invalid in (True, False, 0, -4, "abc"):
+            self.assertEqual(C.evidence_locations_cap({"report": {"evidence_locations": invalid}}), 15)
+        self.assertIs(S._evidence_locations_cap, C.evidence_locations_cap)
+        self.assertIs(M._evidence_locations_cap, C.evidence_locations_cap)
+        self.assertIs(R._evidence_locations_cap, C.evidence_locations_cap)
+
+    def test_block_respects_configured_cap_above_and_below_legacy_eight(self):
+        finding = {
+            "rule_id": "LOG-SENSITIVE",
+            "title": "Sensitive logging",
+            "severity": "medium",
+            "masvs": "MASVS-STORAGE-2",
+            "confidence": "confirmed",
+            "location": "File0.java:1",
+            "evidence": "12 hits",
+            "locations": [{"file": f"File{i}.java", "line": i + 1} for i in range(12)],
+            "files": [f"Raw{i}.java" for i in range(12)],
+        }
+        high_cap_block = R._block(finding, 1, cfg={"report": {"evidence_locations": 12}})
+        self.assertIn("`File11.java:12`", high_cap_block)
+        self.assertIn("`Raw11.java`", high_cap_block)
+        self.assertNotIn("_(truncated; cap", high_cap_block)
+
+        low_cap_block = R._block(finding, 1, cfg={"report": {"evidence_locations": 3}})
+        self.assertIn("`File2.java:3`", low_cap_block)
+        self.assertNotIn("`File3.java:4`", low_cap_block)
+        self.assertNotIn("`Raw3.java`", low_cap_block)
+        self.assertIn("**Files:** `Raw0.java`, `Raw1.java`, `Raw2.java` _(truncated; cap 3)_", low_cap_block)
+        self.assertIn("**More:** `File0.java:1`, `File1.java:2`, `File2.java:3` _(truncated; cap 3)_", low_cap_block)
+
+    def test_scan_code_to_render_app_honors_configured_cap(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            src = root / "src"
+            src.mkdir()
+            lines = ["public class LogMany { public void f() {"]
+            for i in range(10):
+                lines.append(f'    Log.d("TAG", "secret token value {i}");')
+            lines.append("}}")
+            (src / "LogMany.java").write_text("\n".join(lines), encoding="utf-8")
+
+            work = root / "work"
+            reports = root / "reports"
+            app_dir = work / "com.example.cap"
+            app_dir.mkdir(parents=True)
+            reports.mkdir()
+            apk = root / "cap.apk"
+            apk.write_bytes(b"PK")
+            (app_dir / "apk.path").write_text(str(apk))
+            C.write_json(app_dir / "inventory.json", {"package": "com.example.cap", "sha256": "abc"})
+
+            cfg = C.Config({"paths": {"work": str(work), "reports": str(reports)}, "report": {"evidence_locations": 4}})
+            scanned = S.scan_code(src, app_package="com.example.cap", cfg=cfg)
+            # Verify unflattened extra.locations renders cleanly in _block too.
+            matched_obj = next(f for f in scanned if f.rule_id == "LOG-SENSITIVE")
+            unflattened_block = R._block(matched_obj.as_dict(), 1, cfg=cfg)
+            self.assertIn("_(truncated; cap 4)_", unflattened_block)
+
+            flat = []
+            for f in scanned:
+                d = f.as_dict()
+                d.update(d.pop("extra", {}) or {})
+                flat.append(d)
+            C.write_json(app_dir / "static.json", {"package": "com.example.cap", "findings": flat})
+
+            with mock.patch.dict(os.environ, {"SECAUDIT_WORK_DIR": str(work), "SECAUDIT_REPORTS_DIR": str(reports)}):
+                res_md = R.render_app(apk, cfg=cfg, fmt="markdown", include_potential=True)
+                md_text = res_md.path.read_text(encoding="utf-8")
+                res_json = R.render_app(apk, cfg=cfg, fmt="json", include_potential=True)
+                json_doc = json.loads(res_json.path.read_text(encoding="utf-8"))
+
+            self.assertEqual(len(json_doc["findings"][0]["locations"]), 4)
+            self.assertTrue(json_doc["findings"][0]["locations_truncated"])
+            self.assertEqual(json_doc["findings"][0]["occurrences"], 10)
+            self.assertIn("_(truncated; cap 4)_", md_text)
+
+    def test_render_dispatch_passes_cfg_to_markdown_and_html(self):
+        finding = {
+            "rule_id": "NET-CLEARTEXT",
+            "title": "Cleartext",
+            "severity": "medium",
+            "confidence": "likely",
+            "location": "A0.java:1",
+            "evidence": "10 hits",
+            "locations": [{"file": f"A{i}.java", "line": i + 1} for i in range(10)],
+        }
+        cfg = {"report": {"evidence_locations": 10}}
+        md = R.render([finding], fmt="markdown", cfg=cfg)
+        html_out = R.render([finding], fmt="html", cfg=cfg)
+        self.assertIn("A9.java:10", md)
+        self.assertIn("A9.java:10", html_out)
+
+
 if __name__ == "__main__":
     unittest.main()
