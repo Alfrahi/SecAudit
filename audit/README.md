@@ -415,9 +415,9 @@ with the equivalent Java findings in this catalogue.
 | `CRYPTO-ECB` | high | MASVS-CRYPTO-1 | CWE-327 | likely |
 | `CRYPTO-LEGACY` | medium | MASVS-CRYPTO-2 | CWE-327 | likely |
 | `CRYPTO-WEAK-CIPHER` | high | MASVS-CRYPTO-2 | CWE-327 | likely |
-| `IPC-EXEC` | high | MASVS-PLATFORM-2 | CWE-78 | potential |
+| `IPC-EXEC` | high | MASVS-PLATFORM-1 | CWE-78 | potential |
 | `STORE-EXTERNAL` | medium | MASVS-STORAGE-1 | CWE-522 | likely |
-| `CODE-DESERIALIZE` | high | MASVS-RESILIENCE-2 | CWE-502 | potential |
+| `CODE-DESERIALIZE` | high | MASVS-CODE-4 | CWE-502 | potential |
 | `PRIV-DEVICE-ID` | medium | MASVS-PRIVACY-2 | CWE-200 | potential |
 | `PRIV-SMS` | high | MASVS-PRIVACY-2 | CWE-200 | likely |
 | `PRIV-LOCATION` | medium | MASVS-PRIVACY-2 | CWE-200 | potential |
@@ -452,7 +452,7 @@ and do not reduce the score.
 | `STORE-PLAINTEXT` | Sensitive value written to SharedPreferences without encryption | medium | MASVS-STORAGE-1 | CWE-312 | likely |
 | `STORE-EXTERNAL` | Data written to external storage | medium | MASVS-STORAGE-1 | CWE-312 | likely |
 | `STORE-MODE` | World-readable/writable SharedPreferences mode | high | MASVS-STORAGE-1 | CWE-732 | likely |
-| `STORE-SQLI` | SQL query constructed via string concatenation (SQLi risk) | high | MASVS-STORAGE-1 | CWE-89 | likely |
+| `STORE-SQLI` | SQL query constructed via string concatenation (SQLi risk) | high | MASVS-CODE-4 | CWE-89 | likely |
 | `STORE-TEMP-FILE` | Insecure temporary file creation in shared directory | medium | MASVS-STORAGE-1 | CWE-377 | potential |
 | `PLAT-ENCRYPTED-SP` | EncryptedSharedPreferences used | info | MASVS-STORAGE-1 | CWE-312 | confirmed |
 | `LOG-SENSITIVE` | Possibly sensitive data written to logcat | medium | MASVS-PRIVACY-1 | CWE-532 | potential |
@@ -464,16 +464,16 @@ and do not reduce the score.
 | `PRIV-SMS` | SMS send or inbox access | high | MASVS-PRIVACY-2 | CWE-200 | likely |
 | `PRIV-LOCATION` | Location tracking requested | medium | MASVS-PRIVACY-2 | CWE-200 | likely |
 
-| `WEB-JS-BRIDGE` | JavaScript bridge exposed to WebView | high | MASVS-PLATFORM-1 | CWE-749 | likely |
-| `WEB-JS-ENABLED` | JavaScript enabled in WebView | low | MASVS-PLATFORM-1 | CWE-749 | info |
-| `WEB-FILE-ACCESS` | WebView file/universal access from file URLs enabled | high | MASVS-PLATFORM-1 | CWE-79 | likely |
-| `WEB-UNIVERSAL-FILE-ACCESS` | WebView universal file access enabled | high | MASVS-PLATFORM-1 | CWE-79 | likely |
+| `WEB-JS-BRIDGE` | JavaScript bridge exposed to WebView | high | MASVS-PLATFORM-2 | CWE-749 | likely |
+| `WEB-JS-ENABLED` | JavaScript enabled in WebView | low | MASVS-PLATFORM-2 | CWE-749 | info |
+| `WEB-FILE-ACCESS` | WebView file/universal access from file URLs enabled | high | MASVS-PLATFORM-2 | CWE-79 | likely |
+| `WEB-UNIVERSAL-FILE-ACCESS` | WebView universal file access enabled | high | MASVS-PLATFORM-2 | CWE-79 | likely |
 | `WEB-SSL-ERROR` | WebView proceeds through TLS errors | critical | MASVS-NETWORK-2 | CWE-295 | likely |
-| `WEB-INTENT-SCHEME` | Unsanitized `intent://` scheme handling in WebView | high | MASVS-PLATFORM-1 | CWE-926 | likely |
+| `WEB-INTENT-SCHEME` | Unsanitized `intent://` scheme handling in WebView | high | MASVS-PLATFORM-2 | CWE-926 | likely |
 | `WEB-MIXED-CONTENT` | WebView permits mixed HTTP/HTTPS content | high | MASVS-NETWORK-1 | CWE-319 | likely |
 | `WEB-SAFEBROWSING-DISABLED` | WebView Safe Browsing explicitly disabled | low | MASVS-RESILIENCE-2 | CWE-16 | confirmed |
 | `WEB-HTTPAUTH-PROCEED` | WebView HTTP authentication credentials supplied | high | MASVS-NETWORK-2 | CWE-287 | likely |
-| `IPC-EXEC` | Runtime command execution | high | MASVS-PLATFORM-5 | CWE-78 | potential |
+| `IPC-EXEC` | Runtime command execution | high | MASVS-PLATFORM-1 | CWE-78 | potential |
 | `IPC-EXPLICIT-INTENT` | Untrusted Intent extra consumed without validation | medium | MASVS-PLATFORM-3 | CWE-20 | potential |
 | `IPC-PENDING-MUTABLE` | Mutable PendingIntent created | medium | MASVS-PLATFORM-3 | CWE-1022 | potential |
 | `IPC-INTENT-REDIRECT` | Intent redirection / reflection vulnerability | high | MASVS-PLATFORM-3 | CWE-926 | likely |
@@ -481,7 +481,7 @@ and do not reduce the score.
 | `IPC-RECEIVER-UNEXPORTED` | `registerReceiver` without `RECEIVER_NOT_EXPORTED` (targetSdk 34+) | medium | MASVS-PLATFORM-2 | CWE-925 | potential |
 | `PLAT-OVERLAY-WINDOW` | System overlay window type used | medium | MASVS-PLATFORM-3 | CWE-1021 | likely |
 | `PLAT-TAPJACKING-PROTECTED` | Touch filtering enabled (tapjacking protection) | info | MASVS-PLATFORM-3 | CWE-1021 | confirmed |
-| `CODE-DESERIALIZE` | Java native deserialization (`ObjectInputStream.readObject`) | high | MASVS-RESILIENCE-2 | CWE-502 | potential |
+| `CODE-DESERIALIZE` | Java native deserialization (`ObjectInputStream.readObject`) | high | MASVS-CODE-4 | CWE-502 | potential |
 | `AUTH-BIOMETRIC-NO-CRYPTO` | BiometricPrompt used without a CryptoObject | medium | MASVS-AUTH-2 | CWE-307 | potential |
 | `CRYPTO-KEYSTORE-NO-AUTH` | Keystore key created without user-authentication binding | medium | MASVS-AUTH-2 | CWE-326 | potential |
 | `SECRET-ASSIGN` | Hardcoded credential-shaped literal | high | MASVS-STORAGE-2 | CWE-798 | potential |
@@ -511,15 +511,15 @@ passed to `static._mk()` must exist here — a missing id raises `KeyError`
 | `MANIFEST-EXPLICIT-EXPORT` | Component with intent-filter lacks explicit `android:exported` | info | MASVS-PLATFORM-2 | CWE-926 |
 | `MANIFEST-DEEPLINK` | Deep link / App Link handler on exported component | medium | MASVS-PLATFORM-3 | CWE-939 |
 | `MANIFEST-TASKAFFINITY` | Task hijacking exposure (taskAffinity/launchMode/reparenting) | medium | MASVS-PLATFORM-3 | CWE-1021 |
-| `MANIFEST-CUSTOM-PERM` | Custom permission with weak protection level | medium | MASVS-PLATFORM-4 | CWE-732 |
-| `MANIFEST-EXPORTED-PROVIDER-PATH` | Exported ContentProvider allows unrestricted URI permission grants | high | MASVS-PLATFORM-4 | CWE-732 |
-| `MANIFEST-FILEPROVIDER-PATHS` | FileProvider configuration grants broad filesystem or external-storage access | high | MASVS-PLATFORM-4 | CWE-22 |
-| `MANIFEST-DANGEROUS-PERMS` | High-risk dangerous permission requested | medium | MASVS-PLATFORM-4 | CWE-250 |
+| `MANIFEST-CUSTOM-PERM` | Custom permission with weak protection level | medium | MASVS-PLATFORM-1 | CWE-732 |
+| `MANIFEST-EXPORTED-PROVIDER-PATH` | Exported ContentProvider allows unrestricted URI permission grants | high | MASVS-PLATFORM-1 | CWE-732 |
+| `MANIFEST-FILEPROVIDER-PATHS` | FileProvider configuration grants broad filesystem or external-storage access | high | MASVS-PLATFORM-1 | CWE-22 |
+| `MANIFEST-DANGEROUS-PERMS` | High-risk dangerous permission requested | medium | MASVS-PRIVACY-1 | CWE-250 |
 | `MANIFEST-APP-VISIBILITY` | App requests visibility into all installed packages | low | MASVS-PRIVACY-2 | CWE-200 |
 | `MANIFEST-FLAG-SECURE` | No `FLAG_SECURE` protection on activity | info | MASVS-PRIVACY-1 | CWE-200 |
-| `MANIFEST-ACCESSIBILITY-SERVICE` | App declares an AccessibilityService | high | MASVS-PRIVACY-2 | CWE-200 |
+| `MANIFEST-ACCESSIBILITY-SERVICE` | App declares an AccessibilityService | high | MASVS-PLATFORM-3 | CWE-200 |
 | `MANIFEST-LEGACY-STORAGE` | `android:requestLegacyExternalStorage=true` (Scoped Storage opt-out) | medium | MASVS-STORAGE-1 | CWE-530 |
-| `MANIFEST-SDK` | Weak SDK levels or missing latest-platform protections | low | MASVS-RESILIENCE-2 | CWE-1104 |
+| `MANIFEST-SDK` | Weak SDK levels or missing latest-platform protections | low | MASVS-CODE-1 | CWE-1104 |
 | `MANIFEST-FRAMEWORK` | Cross-platform runtime framework detected | info | MASVS-RESILIENCE-1 | CWE-1107 |
 | `MANIFEST-NO-PINNING` | No certificate pinning declared | info | MASVS-NETWORK-2 | CWE-295 |
 | `MANIFEST-PINNING` | Certificate pinning configured in `network_security_config` | info | MASVS-NETWORK-2 | CWE-295 |
@@ -646,16 +646,16 @@ count, so a polled location API does not flood the score.
 | `DYN-SSL-CUSTOM-TM` | Custom TrustManager accepted a certificate | medium | MASVS-NETWORK-2 | potential | `checkServerTrusted` accepted |
 | `DYN-SSL-OBS` | TLS trust check / hostname verdict observed | info | MASVS-NETWORK-2 | confirmed | trust checks, hostname verifier, WebView SSL errors |
 | `DYN-WEB-SSL` | WebView proceeds through SSL error | critical | MASVS-NETWORK-2 | confirmed | `SslErrorHandler.proceed()` |
-| `DYN-WEBVIEW` | WebView setting enabled at runtime | high | MASVS-PLATFORM-1 | confirmed | file access / universal access flags |
-| `DYN-WEBVIEW-BRIDGE` | JS bridge attached at runtime | high | MASVS-PLATFORM-1 | confirmed | `addJavascriptInterface` |
+| `DYN-WEBVIEW` | WebView setting enabled at runtime | high | MASVS-PLATFORM-2 | confirmed | file access / universal access flags |
+| `DYN-WEBVIEW-BRIDGE` | JS bridge attached at runtime | high | MASVS-PLATFORM-2 | confirmed | `addJavascriptInterface` |
 | `DYN-WEBVIEW-HTTP` | WebView loads cleartext URL | high | MASVS-NETWORK-1 | confirmed | `loadUrl` with `http://` |
-| `DYN-EXEC` | Native command executed at runtime | high | MASVS-PLATFORM-5 | confirmed | `Runtime.exec`, `ProcessBuilder.start` |
+| `DYN-EXEC` | Native command executed at runtime | high | MASVS-PLATFORM-1 | confirmed | `Runtime.exec`, `ProcessBuilder.start` |
 | `DYN-DETECTOR` | Integrity detector present | info | MASVS-RESILIENCE-1 | confirmed | RootBeer / native detector class loaded |
 | `DYN-IPC-EXTRAS` | Activity consumes Intent extras | medium | MASVS-PLATFORM-3 | likely | `Activity.onCreate` with extras |
-| `DYN-IPC-COMPONENTS` | Discovered app components | info | MASVS-PLATFORM-2 | confirmed | `enumerateLoadedClasses` |
+| `DYN-IPC-COMPONENTS` | Discovered app components | info | MASVS-PLATFORM-1 | confirmed | `enumerateLoadedClasses` |
 | `DYN-LOG-SENSITIVE` | Sensitive data in log | medium | MASVS-PRIVACY-1 | likely | `android.util.Log` with sensitive pattern |
-| `DYN-COVERAGE-GAP` | Hook unavailable (class never loaded) | info | MASVS-CODE-1 | confirmed | `hook_unavailable` |
-| `DYN-HOOK-ERROR` | Hook installer error | low | MASVS-CODE-1 | confirmed | installer/perform/boot errors |
+| `DYN-COVERAGE-GAP` | Hook unavailable (class never loaded) | info | — | confirmed | `hook_unavailable` |
+| `DYN-HOOK-ERROR` | Hook installer error | low | — | confirmed | installer/perform/boot errors |
 
 Noisy logcat tags (`cr_`, `chromium`, `egl`, `opengl`, `chatty`,
 `inputdispatcher`, `libc`, `art`, `zygote`, `system`) are filtered out, and a
@@ -1005,7 +1005,7 @@ Analyst volume and rule distribution summaries can be run across scanned targets
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (657 passed, 5 skipped, ~13s, no device/network)
+.venv/bin/python -m pytest -q                # fast suite (667 passed, 5 skipped, ~13s, no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .

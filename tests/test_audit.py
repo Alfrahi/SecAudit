@@ -3615,7 +3615,7 @@ class TestNewRulesPackage3(unittest.TestCase):
         self.assertIn("root-path", finding.evidence)
         self.assertIn("FileProvider", finding.evidence)
         self.assertIn("fileprovider_paths", finding.as_dict()["extra"])
-        self.assertEqual(finding.masvs, "MASVS-PLATFORM-4")
+        self.assertEqual(finding.masvs, "MASVS-PLATFORM-1")
 
     def test_external_path_is_medium_and_scoped_is_not_flagged(self):
         root = self._tree(

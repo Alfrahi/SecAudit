@@ -73,10 +73,9 @@ evidence is not evidence of absence._
 | MASVS-CRYPTO-2 | 2 | High | fail | Hardcoded IV / salt in crypto setup; Legacy/deprecated cipher or hash |
 | MASVS-NETWORK-1 | 3 | High | fail | Cleartext HTTP endpoint in code; android:usesCleartextTraffic=true; network_security_config weaknesses |
 | MASVS-NETWORK-2 | 3 | Critical | fail | No certificate pinning declared; TLS trust manager accepts any certificate; WebView proceeds through TLS errors |
-| MASVS-PLATFORM-1 | 4 | High | fail | JavaScript bridge exposed to WebView; JavaScript enabled in WebView; WebView file/universal access from file URLs enabled |
-| MASVS-PLATFORM-2 | 5 | High | fail | Exported component inventory; Exported component without permission guard |
+| MASVS-PLATFORM-1 | 1 | High | fail | Runtime command execution |
+| MASVS-PLATFORM-2 | 9 | High | fail | Exported component inventory; Exported component without permission guard; JavaScript bridge exposed to WebView |
 | MASVS-PLATFORM-3 | 3 | Medium | fail | Deep link / App Link handler on exported component; Task hijacking exposure (taskAffinity/launchMode/reparenting); Untrusted Intent extra consumed without validation |
-| MASVS-PLATFORM-5 | 1 | High | fail | Runtime command execution |
 | MASVS-PRIVACY-1 | 3 | Medium | fail | No FLAG_SECURE protection on activity; Possibly sensitive data written to logcat; Sensitive data broadcast without permission |
 | MASVS-RESILIENCE-1 | 1 | High | fail | Application declares android:debuggable=true |
 | MASVS-RESILIENCE-2 | 1 | High | fail | Dynamic code loading (DexClassLoader) |
@@ -307,7 +306,7 @@ new URL("http://api.sec-fixture.test/v1/balance").openConnection();
 
 - **ID:** WEB-JS-BRIDGE
 - **Severity:** High
-- **MASVS:** MASVS-PLATFORM-1
+- **MASVS:** MASVS-PLATFORM-2
 - **Confidence:** likely
 - **Source:** static
 - **Location:** `com/secaudit/fixture/VulnApp.java:79`
@@ -326,7 +325,7 @@ webView.addJavascriptInterface(new Bridge(), "nativeBridge");
 
 - **ID:** WEB-FILE-ACCESS
 - **Severity:** High
-- **MASVS:** MASVS-PLATFORM-1
+- **MASVS:** MASVS-PLATFORM-2
 - **Confidence:** likely
 - **Source:** static
 - **Location:** `com/secaudit/fixture/VulnApp.java:77`
@@ -386,7 +385,7 @@ public static final String AUTH_TOKEN = "[REDACTED]";
 
 - **ID:** WEB-UNIVERSAL-FILE-ACCESS
 - **Severity:** High
-- **MASVS:** MASVS-PLATFORM-1
+- **MASVS:** MASVS-PLATFORM-2
 - **Confidence:** likely
 - **Source:** static
 - **Location:** `com/secaudit/fixture/VulnApp.java:78`
@@ -523,7 +522,7 @@ new FileOutputStream(String.valueOf(Environment.getExternalStorageDirectory()) +
 
 - **ID:** WEB-JS-ENABLED
 - **Severity:** Low
-- **MASVS:** MASVS-PLATFORM-1
+- **MASVS:** MASVS-PLATFORM-2
 - **Confidence:** info
 - **Source:** static
 - **Location:** `com/secaudit/fixture/VulnApp.java:76`
@@ -641,7 +640,7 @@ cipher.init(1, new SecretKeySpec("[REDACTED]".getBytes(), "AES"));
 
 - **ID:** IPC-EXEC
 - **Severity:** High
-- **MASVS:** MASVS-PLATFORM-5
+- **MASVS:** MASVS-PLATFORM-1
 - **Confidence:** potential
 - **Source:** static
 - **Location:** `com/secaudit/fixture/VulnApp.java:142`

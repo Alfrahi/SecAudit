@@ -1,0 +1,1948 @@
+{
+  "schema_version": "1.0.0",
+  "rule_count": 148,
+  "rules": {
+    "AUTH-BIOMETRIC-NO-CRYPTO": {
+      "masvs": "MASVS-AUTH-2",
+      "maswe": [
+        "MASWE-0016"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-307"
+      ]
+    },
+    "CODE-DESERIALIZE": {
+      "masvs": "MASVS-CODE-4",
+      "maswe": [
+        "MASWE-0050"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0337",
+        "MASTG-TEST-0339",
+        "MASTG-TEST-0375"
+      ],
+      "cwe": [
+        "CWE-502"
+      ]
+    },
+    "CODE-ZIP-SLIP": {
+      "masvs": "MASVS-CODE-4",
+      "maswe": [
+        "MASWE-0050"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0337",
+        "MASTG-TEST-0339",
+        "MASTG-TEST-0375"
+      ],
+      "cwe": [
+        "CWE-22"
+      ]
+    },
+    "CRYPTO-ATTESTATION-CHALLENGE": {
+      "masvs": "MASVS-CRYPTO-1",
+      "maswe": [
+        "MASWE-0007",
+        "MASWE-0010"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0221",
+        "MASTG-TEST-0232",
+        "MASTG-TEST-0307",
+        "MASTG-TEST-0308",
+        "MASTG-TEST-0312",
+        "MASTG-TEST-0350"
+      ],
+      "cwe": [
+        "CWE-326"
+      ]
+    },
+    "CRYPTO-BIOMETRIC-INVALIDATION": {
+      "masvs": "MASVS-AUTH-2",
+      "maswe": [
+        "MASWE-0022"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0328"
+      ],
+      "cwe": [
+        "CWE-287"
+      ]
+    },
+    "CRYPTO-ECB": {
+      "masvs": "MASVS-CRYPTO-1",
+      "maswe": [
+        "MASWE-0007"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0221",
+        "MASTG-TEST-0232",
+        "MASTG-TEST-0307",
+        "MASTG-TEST-0308",
+        "MASTG-TEST-0312",
+        "MASTG-TEST-0350"
+      ],
+      "cwe": [
+        "CWE-327"
+      ]
+    },
+    "CRYPTO-HARDCODED-KEY": {
+      "masvs": "MASVS-CRYPTO-1",
+      "maswe": [
+        "MASWE-0003"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0212"
+      ],
+      "cwe": [
+        "CWE-321"
+      ]
+    },
+    "CRYPTO-INSECURE-PRNG": {
+      "masvs": "MASVS-CRYPTO-1",
+      "maswe": [
+        "MASWE-0012"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0204",
+        "MASTG-TEST-0205"
+      ],
+      "cwe": [
+        "CWE-338"
+      ]
+    },
+    "CRYPTO-KEY-PROTECTION": {
+      "masvs": "MASVS-CRYPTO-1",
+      "maswe": [
+        "MASWE-0007",
+        "MASWE-0010"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0221",
+        "MASTG-TEST-0232",
+        "MASTG-TEST-0307",
+        "MASTG-TEST-0308",
+        "MASTG-TEST-0312",
+        "MASTG-TEST-0350"
+      ],
+      "cwe": [
+        "CWE-326"
+      ]
+    },
+    "CRYPTO-KEYSTORE": {
+      "masvs": "MASVS-CRYPTO-1",
+      "maswe": [
+        "MASWE-0007"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0221",
+        "MASTG-TEST-0232",
+        "MASTG-TEST-0307",
+        "MASTG-TEST-0308",
+        "MASTG-TEST-0312",
+        "MASTG-TEST-0350"
+      ],
+      "cwe": [
+        "CWE-922"
+      ]
+    },
+    "CRYPTO-KEYSTORE-NO-AUTH": {
+      "masvs": "MASVS-AUTH-2",
+      "maswe": [
+        "MASWE-0020"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0327",
+        "MASTG-TEST-0329",
+        "MASTG-TEST-0330"
+      ],
+      "cwe": [
+        "CWE-326"
+      ]
+    },
+    "CRYPTO-LEGACY": {
+      "masvs": "MASVS-CRYPTO-2",
+      "maswe": [
+        "MASWE-0008"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-327"
+      ]
+    },
+    "CRYPTO-LOW-ITERATIONS": {
+      "masvs": "MASVS-CRYPTO-2",
+      "maswe": [
+        "MASWE-0014"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-916"
+      ]
+    },
+    "CRYPTO-NOIV": {
+      "masvs": "MASVS-CRYPTO-1",
+      "maswe": [
+        "MASWE-0007"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0221",
+        "MASTG-TEST-0232",
+        "MASTG-TEST-0307",
+        "MASTG-TEST-0308",
+        "MASTG-TEST-0312",
+        "MASTG-TEST-0350"
+      ],
+      "cwe": [
+        "CWE-329"
+      ]
+    },
+    "CRYPTO-RSA-PKCS1": {
+      "masvs": "MASVS-CRYPTO-2",
+      "maswe": [
+        "MASWE-0007",
+        "MASWE-0009"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0221",
+        "MASTG-TEST-0232",
+        "MASTG-TEST-0307",
+        "MASTG-TEST-0308",
+        "MASTG-TEST-0312",
+        "MASTG-TEST-0350"
+      ],
+      "cwe": [
+        "CWE-327"
+      ]
+    },
+    "CRYPTO-STATICIV": {
+      "masvs": "MASVS-CRYPTO-2",
+      "maswe": [
+        "MASWE-0001"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0207",
+        "MASTG-TEST-0287",
+        "MASTG-TEST-0320"
+      ],
+      "cwe": [
+        "CWE-1204"
+      ]
+    },
+    "CRYPTO-TIMING-COMPARE": {
+      "masvs": "MASVS-CRYPTO-2",
+      "maswe": [
+        "MASWE-0007",
+        "MASWE-0009"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0221",
+        "MASTG-TEST-0232",
+        "MASTG-TEST-0307",
+        "MASTG-TEST-0308",
+        "MASTG-TEST-0312",
+        "MASTG-TEST-0350"
+      ],
+      "cwe": [
+        "CWE-208"
+      ]
+    },
+    "CRYPTO-WEAK-CIPHER": {
+      "masvs": "MASVS-CRYPTO-2",
+      "maswe": [
+        "MASWE-0007"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0221",
+        "MASTG-TEST-0232",
+        "MASTG-TEST-0307",
+        "MASTG-TEST-0308",
+        "MASTG-TEST-0312",
+        "MASTG-TEST-0350"
+      ],
+      "cwe": [
+        "CWE-327"
+      ]
+    },
+    "DYN-AUTH-BIOMETRIC": {
+      "masvs": "MASVS-AUTH-2",
+      "maswe": [
+        "MASWE-0016"
+      ],
+      "mastg_tests": [],
+      "cwe": []
+    },
+    "DYN-AUTH-BIOMETRIC-BOUND": {
+      "masvs": "MASVS-AUTH-2",
+      "maswe": [
+        "MASWE-0016"
+      ],
+      "mastg_tests": [],
+      "cwe": []
+    },
+    "DYN-AUTH-TOKEN": {
+      "masvs": "MASVS-AUTH-1",
+      "maswe": [
+        "MASWE-0018"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0355",
+        "MASTG-TEST-0356",
+        "MASTG-TEST-0357",
+        "MASTG-TEST-0364",
+        "MASTG-TEST-0365",
+        "MASTG-TEST-0366"
+      ],
+      "cwe": []
+    },
+    "DYN-CONTENT-RESOLVER": {
+      "masvs": "MASVS-PLATFORM-1",
+      "maswe": [
+        "MASWE-0018"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0355",
+        "MASTG-TEST-0356",
+        "MASTG-TEST-0357",
+        "MASTG-TEST-0364",
+        "MASTG-TEST-0365",
+        "MASTG-TEST-0366"
+      ],
+      "cwe": []
+    },
+    "DYN-COVERAGE-GAP": {
+      "masvs": "",
+      "maswe": [],
+      "mastg_tests": [],
+      "cwe": []
+    },
+    "DYN-CRYPTO-ECB": {
+      "masvs": "MASVS-CRYPTO-1",
+      "maswe": [
+        "MASWE-0007"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0221",
+        "MASTG-TEST-0232",
+        "MASTG-TEST-0307",
+        "MASTG-TEST-0308",
+        "MASTG-TEST-0312",
+        "MASTG-TEST-0350"
+      ],
+      "cwe": []
+    },
+    "DYN-CRYPTO-KEY-BINDING": {
+      "masvs": "MASVS-CRYPTO-1",
+      "maswe": [
+        "MASWE-0007"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0221",
+        "MASTG-TEST-0232",
+        "MASTG-TEST-0307",
+        "MASTG-TEST-0308",
+        "MASTG-TEST-0312",
+        "MASTG-TEST-0350"
+      ],
+      "cwe": []
+    },
+    "DYN-CRYPTO-KEYSTORE": {
+      "masvs": "MASVS-CRYPTO-1",
+      "maswe": [
+        "MASWE-0007"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0221",
+        "MASTG-TEST-0232",
+        "MASTG-TEST-0307",
+        "MASTG-TEST-0308",
+        "MASTG-TEST-0312",
+        "MASTG-TEST-0350"
+      ],
+      "cwe": []
+    },
+    "DYN-CRYPTO-LEGACY": {
+      "masvs": "MASVS-CRYPTO-2",
+      "maswe": [
+        "MASWE-0001"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0207",
+        "MASTG-TEST-0287",
+        "MASTG-TEST-0320"
+      ],
+      "cwe": []
+    },
+    "DYN-DETECTOR": {
+      "masvs": "MASVS-RESILIENCE-1",
+      "maswe": [
+        "MASWE-0051"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0324",
+        "MASTG-TEST-0325"
+      ],
+      "cwe": []
+    },
+    "DYN-DETECTOR-VERDICT": {
+      "masvs": "MASVS-RESILIENCE-1",
+      "maswe": [
+        "MASWE-0051"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0324",
+        "MASTG-TEST-0325"
+      ],
+      "cwe": []
+    },
+    "DYN-EXEC": {
+      "masvs": "MASVS-PLATFORM-1",
+      "maswe": [
+        "MASWE-0050"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0337",
+        "MASTG-TEST-0339",
+        "MASTG-TEST-0375"
+      ],
+      "cwe": []
+    },
+    "DYN-HOOK-ERROR": {
+      "masvs": "",
+      "maswe": [],
+      "mastg_tests": [],
+      "cwe": []
+    },
+    "DYN-IPC-COMPONENTS": {
+      "masvs": "MASVS-PLATFORM-1",
+      "maswe": [
+        "MASWE-0018"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0355",
+        "MASTG-TEST-0356",
+        "MASTG-TEST-0357",
+        "MASTG-TEST-0364",
+        "MASTG-TEST-0365",
+        "MASTG-TEST-0366"
+      ],
+      "cwe": []
+    },
+    "DYN-IPC-EXTRAS": {
+      "masvs": "MASVS-PLATFORM-3",
+      "maswe": [
+        "MASWE-0023"
+      ],
+      "mastg_tests": [],
+      "cwe": []
+    },
+    "DYN-IPC-PENDING": {
+      "masvs": "MASVS-PLATFORM-3",
+      "maswe": [
+        "MASWE-0023"
+      ],
+      "mastg_tests": [],
+      "cwe": []
+    },
+    "DYN-LOG-SENSITIVE": {
+      "masvs": "MASVS-PRIVACY-1",
+      "maswe": [
+        "MASWE-0066"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0254"
+      ],
+      "cwe": []
+    },
+    "DYN-NET-CLEARTEXT": {
+      "masvs": "MASVS-NETWORK-1",
+      "maswe": [
+        "MASWE-0026"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0217",
+        "MASTG-TEST-0218",
+        "MASTG-TEST-0233",
+        "MASTG-TEST-0235",
+        "MASTG-TEST-0236"
+      ],
+      "cwe": []
+    },
+    "DYN-NET-OBS": {
+      "masvs": "MASVS-NETWORK-1",
+      "maswe": [
+        "MASWE-0026"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0217",
+        "MASTG-TEST-0218",
+        "MASTG-TEST-0233",
+        "MASTG-TEST-0235",
+        "MASTG-TEST-0236"
+      ],
+      "cwe": []
+    },
+    "DYN-PRIV-CLIPBOARD": {
+      "masvs": "MASVS-PRIVACY-1",
+      "maswe": [
+        "MASWE-0066"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0254"
+      ],
+      "cwe": []
+    },
+    "DYN-PRIV-DEVICE-ID": {
+      "masvs": "MASVS-PRIVACY-2",
+      "maswe": [
+        "MASWE-0067"
+      ],
+      "mastg_tests": [],
+      "cwe": []
+    },
+    "DYN-PRIV-LOCATION": {
+      "masvs": "MASVS-PRIVACY-2",
+      "maswe": [
+        "MASWE-0067"
+      ],
+      "mastg_tests": [],
+      "cwe": []
+    },
+    "DYN-PRIV-PACKAGE-QUERY": {
+      "masvs": "MASVS-PRIVACY-2",
+      "maswe": [
+        "MASWE-0067"
+      ],
+      "mastg_tests": [],
+      "cwe": []
+    },
+    "DYN-PRIV-SMS": {
+      "masvs": "MASVS-PRIVACY-2",
+      "maswe": [
+        "MASWE-0067"
+      ],
+      "mastg_tests": [],
+      "cwe": []
+    },
+    "DYN-SSL-CUSTOM-TM": {
+      "masvs": "MASVS-NETWORK-2",
+      "maswe": [
+        "MASWE-0028"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0242",
+        "MASTG-TEST-0243",
+        "MASTG-TEST-0244"
+      ],
+      "cwe": []
+    },
+    "DYN-SSL-OBS": {
+      "masvs": "MASVS-NETWORK-2",
+      "maswe": [
+        "MASWE-0028"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0242",
+        "MASTG-TEST-0243",
+        "MASTG-TEST-0244"
+      ],
+      "cwe": []
+    },
+    "DYN-SSL-PINNING-ACTIVE": {
+      "masvs": "MASVS-NETWORK-2",
+      "maswe": [
+        "MASWE-0028"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0242",
+        "MASTG-TEST-0243",
+        "MASTG-TEST-0244"
+      ],
+      "cwe": []
+    },
+    "DYN-SSL-UNPIN": {
+      "masvs": "MASVS-NETWORK-2",
+      "maswe": [
+        "MASWE-0028"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0242",
+        "MASTG-TEST-0243",
+        "MASTG-TEST-0244"
+      ],
+      "cwe": []
+    },
+    "DYN-STORE-EXTERNAL": {
+      "masvs": "MASVS-STORAGE-1",
+      "maswe": [
+        "MASWE-0001"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0207",
+        "MASTG-TEST-0287",
+        "MASTG-TEST-0320"
+      ],
+      "cwe": []
+    },
+    "DYN-STORE-SENSITIVE": {
+      "masvs": "MASVS-STORAGE-1",
+      "maswe": [
+        "MASWE-0001"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0207",
+        "MASTG-TEST-0287",
+        "MASTG-TEST-0320"
+      ],
+      "cwe": []
+    },
+    "DYN-WEB-INTENT-REDIRECT": {
+      "masvs": "MASVS-PLATFORM-2",
+      "maswe": [
+        "MASWE-0033"
+      ],
+      "mastg_tests": [],
+      "cwe": []
+    },
+    "DYN-WEB-OBS": {
+      "masvs": "MASVS-NETWORK-1",
+      "maswe": [
+        "MASWE-0026"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0217",
+        "MASTG-TEST-0218",
+        "MASTG-TEST-0233",
+        "MASTG-TEST-0235",
+        "MASTG-TEST-0236"
+      ],
+      "cwe": []
+    },
+    "DYN-WEB-SSL": {
+      "masvs": "MASVS-NETWORK-2",
+      "maswe": [
+        "MASWE-0028"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0242",
+        "MASTG-TEST-0243",
+        "MASTG-TEST-0244"
+      ],
+      "cwe": []
+    },
+    "DYN-WEBVIEW": {
+      "masvs": "MASVS-PLATFORM-2",
+      "maswe": [
+        "MASWE-0033"
+      ],
+      "mastg_tests": [],
+      "cwe": []
+    },
+    "DYN-WEBVIEW-BRIDGE": {
+      "masvs": "MASVS-PLATFORM-2",
+      "maswe": [
+        "MASWE-0033"
+      ],
+      "mastg_tests": [],
+      "cwe": []
+    },
+    "DYN-WEBVIEW-HTTP": {
+      "masvs": "MASVS-NETWORK-1",
+      "maswe": [
+        "MASWE-0026"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0217",
+        "MASTG-TEST-0218",
+        "MASTG-TEST-0233",
+        "MASTG-TEST-0235",
+        "MASTG-TEST-0236"
+      ],
+      "cwe": []
+    },
+    "DYN-WEBVIEW-LOAD": {
+      "masvs": "MASVS-PLATFORM-2",
+      "maswe": [
+        "MASWE-0033"
+      ],
+      "mastg_tests": [],
+      "cwe": []
+    },
+    "DYN-WEBVIEW-SETTINGS": {
+      "masvs": "MASVS-PLATFORM-2",
+      "maswe": [
+        "MASWE-0033"
+      ],
+      "mastg_tests": [],
+      "cwe": []
+    },
+    "IPC-CLIPBOARD-LEAK": {
+      "masvs": "MASVS-PRIVACY-1",
+      "maswe": [
+        "MASWE-0066"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0254"
+      ],
+      "cwe": [
+        "CWE-200"
+      ]
+    },
+    "IPC-DYNAMIC-LOAD": {
+      "masvs": "MASVS-RESILIENCE-2",
+      "maswe": [
+        "MASWE-0055"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-470"
+      ]
+    },
+    "IPC-EXEC": {
+      "masvs": "MASVS-PLATFORM-1",
+      "maswe": [
+        "MASWE-0050"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0337",
+        "MASTG-TEST-0339",
+        "MASTG-TEST-0375"
+      ],
+      "cwe": [
+        "CWE-78"
+      ]
+    },
+    "IPC-EXPLICIT-INTENT": {
+      "masvs": "MASVS-PLATFORM-3",
+      "maswe": [
+        "MASWE-0023"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-20"
+      ]
+    },
+    "IPC-INTENT-REDIRECT": {
+      "masvs": "MASVS-PLATFORM-3",
+      "maswe": [
+        "MASWE-0023"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-926"
+      ]
+    },
+    "IPC-PENDING-BUILDER": {
+      "masvs": "MASVS-PLATFORM-3",
+      "maswe": [
+        "MASWE-0023"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-1022"
+      ]
+    },
+    "IPC-PENDING-MUTABLE": {
+      "masvs": "MASVS-PLATFORM-3",
+      "maswe": [
+        "MASWE-0023"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-1022"
+      ]
+    },
+    "IPC-PROVIDER-OPENFILE": {
+      "masvs": "MASVS-CODE-4",
+      "maswe": [
+        "MASWE-0050",
+        "MASWE-0018"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0337",
+        "MASTG-TEST-0339",
+        "MASTG-TEST-0355",
+        "MASTG-TEST-0356",
+        "MASTG-TEST-0357",
+        "MASTG-TEST-0364",
+        "MASTG-TEST-0365",
+        "MASTG-TEST-0366",
+        "MASTG-TEST-0375"
+      ],
+      "cwe": [
+        "CWE-22"
+      ]
+    },
+    "IPC-RECEIVER-UNEXPORTED": {
+      "masvs": "MASVS-PLATFORM-2",
+      "maswe": [
+        "MASWE-0033"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-925"
+      ]
+    },
+    "KT-CLEARTEXT": {
+      "masvs": "MASVS-NETWORK-1",
+      "maswe": [
+        "MASWE-0026",
+        "MASWE-0062"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0217",
+        "MASTG-TEST-0218",
+        "MASTG-TEST-0233",
+        "MASTG-TEST-0235",
+        "MASTG-TEST-0236"
+      ],
+      "cwe": [
+        "CWE-319"
+      ]
+    },
+    "KT-COMPANION-SECRET": {
+      "masvs": "MASVS-STORAGE-2",
+      "maswe": [
+        "MASWE-0001"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0207",
+        "MASTG-TEST-0287",
+        "MASTG-TEST-0320"
+      ],
+      "cwe": [
+        "CWE-798"
+      ]
+    },
+    "KT-STATIC-IV": {
+      "masvs": "MASVS-CRYPTO-2",
+      "maswe": [
+        "MASWE-0001"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0207",
+        "MASTG-TEST-0287",
+        "MASTG-TEST-0320"
+      ],
+      "cwe": [
+        "CWE-1204"
+      ]
+    },
+    "KT-WEBVIEW-CLIENT": {
+      "masvs": "MASVS-NETWORK-2",
+      "maswe": [
+        "MASWE-0028"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0242",
+        "MASTG-TEST-0243",
+        "MASTG-TEST-0244"
+      ],
+      "cwe": [
+        "CWE-295"
+      ]
+    },
+    "LOG-SENSITIVE": {
+      "masvs": "MASVS-PRIVACY-1",
+      "maswe": [
+        "MASWE-0066"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0254"
+      ],
+      "cwe": [
+        "CWE-532"
+      ]
+    },
+    "LOG-TOKEN-DUMP": {
+      "masvs": "MASVS-PRIVACY-1",
+      "maswe": [
+        "MASWE-0066"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0254"
+      ],
+      "cwe": [
+        "CWE-532"
+      ]
+    },
+    "MANIFEST-ACCESSIBILITY-SERVICE": {
+      "masvs": "MASVS-PLATFORM-3",
+      "maswe": [
+        "MASWE-0040"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0316",
+        "MASTG-TEST-0403",
+        "MASTG-TEST-0404"
+      ],
+      "cwe": [
+        "CWE-200"
+      ]
+    },
+    "MANIFEST-ALLOWBACKUP": {
+      "masvs": "MASVS-STORAGE-1",
+      "maswe": [
+        "MASWE-0006"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0216",
+        "MASTG-TEST-0262"
+      ],
+      "cwe": [
+        "CWE-530"
+      ]
+    },
+    "MANIFEST-APP-VISIBILITY": {
+      "masvs": "MASVS-PRIVACY-2",
+      "maswe": [
+        "MASWE-0067"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-200"
+      ]
+    },
+    "MANIFEST-AUTOVERIFY": {
+      "masvs": "MASVS-PLATFORM-3",
+      "maswe": [
+        "MASWE-0023"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-939"
+      ]
+    },
+    "MANIFEST-BACKUP-RULES": {
+      "masvs": "MASVS-STORAGE-1",
+      "maswe": [
+        "MASWE-0006"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0216",
+        "MASTG-TEST-0262"
+      ],
+      "cwe": [
+        "CWE-530"
+      ]
+    },
+    "MANIFEST-CLEARTEXT": {
+      "masvs": "MASVS-NETWORK-1",
+      "maswe": [
+        "MASWE-0026"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0217",
+        "MASTG-TEST-0218",
+        "MASTG-TEST-0233",
+        "MASTG-TEST-0235",
+        "MASTG-TEST-0236"
+      ],
+      "cwe": [
+        "CWE-319"
+      ]
+    },
+    "MANIFEST-CUSTOM-PERM": {
+      "masvs": "MASVS-PLATFORM-1",
+      "maswe": [
+        "MASWE-0018"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0355",
+        "MASTG-TEST-0356",
+        "MASTG-TEST-0357",
+        "MASTG-TEST-0364",
+        "MASTG-TEST-0365",
+        "MASTG-TEST-0366"
+      ],
+      "cwe": [
+        "CWE-732"
+      ]
+    },
+    "MANIFEST-DANGEROUS-PERMS": {
+      "masvs": "MASVS-PRIVACY-1",
+      "maswe": [
+        "MASWE-0066"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0254"
+      ],
+      "cwe": [
+        "CWE-250"
+      ]
+    },
+    "MANIFEST-DEBUGGABLE": {
+      "masvs": "MASVS-RESILIENCE-1",
+      "maswe": [
+        "MASWE-0063"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0226",
+        "MASTG-TEST-0227"
+      ],
+      "cwe": [
+        "CWE-489"
+      ]
+    },
+    "MANIFEST-DEEPLINK": {
+      "masvs": "MASVS-PLATFORM-3",
+      "maswe": [
+        "MASWE-0023"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-939"
+      ]
+    },
+    "MANIFEST-EXPLICIT-EXPORT": {
+      "masvs": "MASVS-PLATFORM-2",
+      "maswe": [
+        "MASWE-0033"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-926"
+      ]
+    },
+    "MANIFEST-EXPORTED-COMPONENTS": {
+      "masvs": "MASVS-PLATFORM-2",
+      "maswe": [
+        "MASWE-0033"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-926"
+      ]
+    },
+    "MANIFEST-EXPORTED-NO-PERM": {
+      "masvs": "MASVS-PLATFORM-2",
+      "maswe": [
+        "MASWE-0033"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-926"
+      ]
+    },
+    "MANIFEST-EXPORTED-PROVIDER-PATH": {
+      "masvs": "MASVS-PLATFORM-1",
+      "maswe": [
+        "MASWE-0018"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0355",
+        "MASTG-TEST-0356",
+        "MASTG-TEST-0357",
+        "MASTG-TEST-0364",
+        "MASTG-TEST-0365",
+        "MASTG-TEST-0366"
+      ],
+      "cwe": [
+        "CWE-732"
+      ]
+    },
+    "MANIFEST-FILEPROVIDER-PATHS": {
+      "masvs": "MASVS-PLATFORM-1",
+      "maswe": [
+        "MASWE-0018"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0355",
+        "MASTG-TEST-0356",
+        "MASTG-TEST-0357",
+        "MASTG-TEST-0364",
+        "MASTG-TEST-0365",
+        "MASTG-TEST-0366"
+      ],
+      "cwe": [
+        "CWE-22"
+      ]
+    },
+    "MANIFEST-FLAG-SECURE": {
+      "masvs": "MASVS-PRIVACY-1",
+      "maswe": [
+        "MASWE-0038"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0289",
+        "MASTG-TEST-0291"
+      ],
+      "cwe": [
+        "CWE-200"
+      ]
+    },
+    "MANIFEST-FRAMEWORK": {
+      "masvs": "MASVS-RESILIENCE-1",
+      "maswe": [
+        "MASWE-0051"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0324",
+        "MASTG-TEST-0325"
+      ],
+      "cwe": [
+        "CWE-1107"
+      ]
+    },
+    "MANIFEST-INSTALL-PACKAGES": {
+      "masvs": "MASVS-PLATFORM-1",
+      "maswe": [
+        "MASWE-0066"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0254"
+      ],
+      "cwe": [
+        "CWE-250"
+      ]
+    },
+    "MANIFEST-LEGACY-STORAGE": {
+      "masvs": "MASVS-STORAGE-1",
+      "maswe": [
+        "MASWE-0001"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0207",
+        "MASTG-TEST-0287",
+        "MASTG-TEST-0320"
+      ],
+      "cwe": [
+        "CWE-530"
+      ]
+    },
+    "MANIFEST-NETSEC-CFG": {
+      "masvs": "MASVS-NETWORK-1",
+      "maswe": [
+        "MASWE-0026"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0217",
+        "MASTG-TEST-0218",
+        "MASTG-TEST-0233",
+        "MASTG-TEST-0235",
+        "MASTG-TEST-0236"
+      ],
+      "cwe": [
+        "CWE-16"
+      ]
+    },
+    "MANIFEST-NO-PINNING": {
+      "masvs": "MASVS-NETWORK-2",
+      "maswe": [
+        "MASWE-0028"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0242",
+        "MASTG-TEST-0243",
+        "MASTG-TEST-0244"
+      ],
+      "cwe": [
+        "CWE-295"
+      ]
+    },
+    "MANIFEST-PINNING": {
+      "masvs": "MASVS-NETWORK-2",
+      "maswe": [
+        "MASWE-0028"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0242",
+        "MASTG-TEST-0243",
+        "MASTG-TEST-0244"
+      ],
+      "cwe": [
+        "CWE-295"
+      ]
+    },
+    "MANIFEST-SDK": {
+      "masvs": "MASVS-CODE-1",
+      "maswe": [
+        "MASWE-0041",
+        "MASWE-0042"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0245"
+      ],
+      "cwe": [
+        "CWE-1104"
+      ]
+    },
+    "MANIFEST-SHARED-USER-ID": {
+      "masvs": "MASVS-PLATFORM-1",
+      "maswe": [
+        "MASWE-0018"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0355",
+        "MASTG-TEST-0356",
+        "MASTG-TEST-0357",
+        "MASTG-TEST-0364",
+        "MASTG-TEST-0365",
+        "MASTG-TEST-0366"
+      ],
+      "cwe": [
+        "CWE-732"
+      ]
+    },
+    "MANIFEST-SIGNING-MODERN": {
+      "masvs": "MASVS-RESILIENCE-1",
+      "maswe": [
+        "MASWE-0056"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0224",
+        "MASTG-TEST-0225"
+      ],
+      "cwe": [
+        "CWE-345"
+      ]
+    },
+    "MANIFEST-TASKAFFINITY": {
+      "masvs": "MASVS-PLATFORM-3",
+      "maswe": [
+        "MASWE-0039"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-1021"
+      ]
+    },
+    "MANIFEST-V1-ONLY-SIGNING": {
+      "masvs": "MASVS-RESILIENCE-1",
+      "maswe": [
+        "MASWE-0056"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0224",
+        "MASTG-TEST-0225"
+      ],
+      "cwe": [
+        "CWE-345"
+      ]
+    },
+    "NATIVE-CERT-PINNING": {
+      "masvs": "MASVS-NETWORK-2",
+      "maswe": [
+        "MASWE-0028"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0242",
+        "MASTG-TEST-0243",
+        "MASTG-TEST-0244"
+      ],
+      "cwe": [
+        "CWE-295"
+      ]
+    },
+    "NATIVE-CLEARTEXT": {
+      "masvs": "MASVS-NETWORK-1",
+      "maswe": [
+        "MASWE-0026",
+        "MASWE-0062"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0217",
+        "MASTG-TEST-0218",
+        "MASTG-TEST-0233",
+        "MASTG-TEST-0235",
+        "MASTG-TEST-0236"
+      ],
+      "cwe": [
+        "CWE-319"
+      ]
+    },
+    "NATIVE-CLEARTEXT-IP": {
+      "masvs": "MASVS-NETWORK-1",
+      "maswe": [
+        "MASWE-0026",
+        "MASWE-0062"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0217",
+        "MASTG-TEST-0218",
+        "MASTG-TEST-0233",
+        "MASTG-TEST-0235",
+        "MASTG-TEST-0236"
+      ],
+      "cwe": [
+        "CWE-319"
+      ]
+    },
+    "NATIVE-CRYPTO-ECB": {
+      "masvs": "MASVS-CRYPTO-1",
+      "maswe": [
+        "MASWE-0007",
+        "MASWE-0009"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0221",
+        "MASTG-TEST-0232",
+        "MASTG-TEST-0307",
+        "MASTG-TEST-0308",
+        "MASTG-TEST-0312",
+        "MASTG-TEST-0350"
+      ],
+      "cwe": [
+        "CWE-327"
+      ]
+    },
+    "NATIVE-CRYPTO-STATIC-IV": {
+      "masvs": "MASVS-CRYPTO-2",
+      "maswe": [
+        "MASWE-0001"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0207",
+        "MASTG-TEST-0287",
+        "MASTG-TEST-0320"
+      ],
+      "cwe": [
+        "CWE-1204"
+      ]
+    },
+    "NATIVE-CRYPTO-WEAK": {
+      "masvs": "MASVS-CRYPTO-2",
+      "maswe": [
+        "MASWE-0007",
+        "MASWE-0009"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0221",
+        "MASTG-TEST-0232",
+        "MASTG-TEST-0307",
+        "MASTG-TEST-0308",
+        "MASTG-TEST-0312",
+        "MASTG-TEST-0350"
+      ],
+      "cwe": [
+        "CWE-327"
+      ]
+    },
+    "NATIVE-KEYSTORE": {
+      "masvs": "MASVS-CRYPTO-1",
+      "maswe": [
+        "MASWE-0007"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0221",
+        "MASTG-TEST-0232",
+        "MASTG-TEST-0307",
+        "MASTG-TEST-0308",
+        "MASTG-TEST-0312",
+        "MASTG-TEST-0350"
+      ],
+      "cwe": [
+        "CWE-922"
+      ]
+    },
+    "NATIVE-SECRET": {
+      "masvs": "MASVS-STORAGE-2",
+      "maswe": [
+        "MASWE-0001"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0207",
+        "MASTG-TEST-0287",
+        "MASTG-TEST-0320"
+      ],
+      "cwe": [
+        "CWE-798"
+      ]
+    },
+    "NET-CERT-PINNING": {
+      "masvs": "MASVS-NETWORK-2",
+      "maswe": [
+        "MASWE-0028"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0242",
+        "MASTG-TEST-0243",
+        "MASTG-TEST-0244"
+      ],
+      "cwe": [
+        "CWE-295"
+      ]
+    },
+    "NET-CLEARTEXT": {
+      "masvs": "MASVS-NETWORK-1",
+      "maswe": [
+        "MASWE-0026",
+        "MASWE-0062"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0217",
+        "MASTG-TEST-0218",
+        "MASTG-TEST-0233",
+        "MASTG-TEST-0235",
+        "MASTG-TEST-0236"
+      ],
+      "cwe": [
+        "CWE-319"
+      ]
+    },
+    "NET-HOSTNAME": {
+      "masvs": "MASVS-NETWORK-2",
+      "maswe": [
+        "MASWE-0028"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0242",
+        "MASTG-TEST-0243",
+        "MASTG-TEST-0244"
+      ],
+      "cwe": [
+        "CWE-297"
+      ]
+    },
+    "NET-PIN-STRENGTH": {
+      "masvs": "MASVS-NETWORK-2",
+      "maswe": [
+        "MASWE-0028"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0242",
+        "MASTG-TEST-0243",
+        "MASTG-TEST-0244"
+      ],
+      "cwe": [
+        "CWE-295"
+      ]
+    },
+    "NET-TLS-VERSION": {
+      "masvs": "MASVS-NETWORK-2",
+      "maswe": [
+        "MASWE-0028"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0242",
+        "MASTG-TEST-0243",
+        "MASTG-TEST-0244"
+      ],
+      "cwe": [
+        "CWE-327"
+      ]
+    },
+    "NET-TRUST-ALL": {
+      "masvs": "MASVS-NETWORK-2",
+      "maswe": [
+        "MASWE-0028"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0242",
+        "MASTG-TEST-0243",
+        "MASTG-TEST-0244"
+      ],
+      "cwe": [
+        "CWE-295"
+      ]
+    },
+    "PLAT-ENCRYPTED-SP": {
+      "masvs": "MASVS-STORAGE-1",
+      "maswe": [
+        "MASWE-0001",
+        "MASWE-0002"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0200",
+        "MASTG-TEST-0201",
+        "MASTG-TEST-0202",
+        "MASTG-TEST-0207",
+        "MASTG-TEST-0287",
+        "MASTG-TEST-0320"
+      ],
+      "cwe": [
+        "CWE-312"
+      ]
+    },
+    "PLAT-OVERLAY-WINDOW": {
+      "masvs": "MASVS-PLATFORM-3",
+      "maswe": [
+        "MASWE-0039"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-1021"
+      ]
+    },
+    "PLAT-TAPJACKING-PROTECTED": {
+      "masvs": "MASVS-PLATFORM-3",
+      "maswe": [
+        "MASWE-0039"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-1021"
+      ]
+    },
+    "PRIV-APP-VISIBILITY": {
+      "masvs": "MASVS-PRIVACY-2",
+      "maswe": [
+        "MASWE-0067"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-200"
+      ]
+    },
+    "PRIV-BROADCAST": {
+      "masvs": "MASVS-PRIVACY-1",
+      "maswe": [
+        "MASWE-0066"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0254"
+      ],
+      "cwe": [
+        "CWE-927"
+      ]
+    },
+    "PRIV-DEVICE-ID": {
+      "masvs": "MASVS-PRIVACY-2",
+      "maswe": [
+        "MASWE-0067"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-200"
+      ]
+    },
+    "PRIV-LOCATION": {
+      "masvs": "MASVS-PRIVACY-2",
+      "maswe": [
+        "MASWE-0067"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-200"
+      ]
+    },
+    "PRIV-SMS": {
+      "masvs": "MASVS-PRIVACY-2",
+      "maswe": [
+        "MASWE-0067"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-200"
+      ]
+    },
+    "SECRET-ASSIGN": {
+      "masvs": "MASVS-STORAGE-2",
+      "maswe": [
+        "MASWE-0001"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0207",
+        "MASTG-TEST-0287",
+        "MASTG-TEST-0320"
+      ],
+      "cwe": [
+        "CWE-798"
+      ]
+    },
+    "SECRET-AWS-KEY": {
+      "masvs": "MASVS-STORAGE-2",
+      "maswe": [
+        "MASWE-0001"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0207",
+        "MASTG-TEST-0287",
+        "MASTG-TEST-0320"
+      ],
+      "cwe": [
+        "CWE-798"
+      ]
+    },
+    "SECRET-FIREBASE-URL": {
+      "masvs": "MASVS-STORAGE-2",
+      "maswe": [
+        "MASWE-0001"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0207",
+        "MASTG-TEST-0287",
+        "MASTG-TEST-0320"
+      ],
+      "cwe": [
+        "CWE-798"
+      ]
+    },
+    "SECRET-GOOGLE-API": {
+      "masvs": "MASVS-STORAGE-2",
+      "maswe": [
+        "MASWE-0001"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0207",
+        "MASTG-TEST-0287",
+        "MASTG-TEST-0320"
+      ],
+      "cwe": [
+        "CWE-798"
+      ]
+    },
+    "SECRET-JWT-TOKEN": {
+      "masvs": "MASVS-STORAGE-2",
+      "maswe": [
+        "MASWE-0001"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0207",
+        "MASTG-TEST-0287",
+        "MASTG-TEST-0320"
+      ],
+      "cwe": [
+        "CWE-798"
+      ]
+    },
+    "SECRET-PRIVATEKEY": {
+      "masvs": "MASVS-STORAGE-2",
+      "maswe": [
+        "MASWE-0001"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0207",
+        "MASTG-TEST-0287",
+        "MASTG-TEST-0320"
+      ],
+      "cwe": [
+        "CWE-798"
+      ]
+    },
+    "SECRET-SLACK-WEBHOOK": {
+      "masvs": "MASVS-STORAGE-2",
+      "maswe": [
+        "MASWE-0001"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0207",
+        "MASTG-TEST-0287",
+        "MASTG-TEST-0320"
+      ],
+      "cwe": [
+        "CWE-798"
+      ]
+    },
+    "SECRET-STRIPE-KEY": {
+      "masvs": "MASVS-STORAGE-2",
+      "maswe": [
+        "MASWE-0001"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0207",
+        "MASTG-TEST-0287",
+        "MASTG-TEST-0320"
+      ],
+      "cwe": [
+        "CWE-798"
+      ]
+    },
+    "STORE-ENCRYPTED-DB": {
+      "masvs": "MASVS-STORAGE-1",
+      "maswe": [
+        "MASWE-0001",
+        "MASWE-0002"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0200",
+        "MASTG-TEST-0201",
+        "MASTG-TEST-0202",
+        "MASTG-TEST-0207",
+        "MASTG-TEST-0287",
+        "MASTG-TEST-0320"
+      ],
+      "cwe": [
+        "CWE-312"
+      ]
+    },
+    "STORE-EXTERNAL": {
+      "masvs": "MASVS-STORAGE-1",
+      "maswe": [
+        "MASWE-0001",
+        "MASWE-0002"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0200",
+        "MASTG-TEST-0201",
+        "MASTG-TEST-0202",
+        "MASTG-TEST-0207",
+        "MASTG-TEST-0287",
+        "MASTG-TEST-0320"
+      ],
+      "cwe": [
+        "CWE-312",
+        "CWE-522"
+      ]
+    },
+    "STORE-MODE": {
+      "masvs": "MASVS-STORAGE-1",
+      "maswe": [
+        "MASWE-0001",
+        "MASWE-0002"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0200",
+        "MASTG-TEST-0201",
+        "MASTG-TEST-0202",
+        "MASTG-TEST-0207",
+        "MASTG-TEST-0287",
+        "MASTG-TEST-0320"
+      ],
+      "cwe": [
+        "CWE-732"
+      ]
+    },
+    "STORE-PLAINTEXT": {
+      "masvs": "MASVS-STORAGE-1",
+      "maswe": [
+        "MASWE-0001",
+        "MASWE-0002"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0200",
+        "MASTG-TEST-0201",
+        "MASTG-TEST-0202",
+        "MASTG-TEST-0207",
+        "MASTG-TEST-0287",
+        "MASTG-TEST-0320"
+      ],
+      "cwe": [
+        "CWE-312"
+      ]
+    },
+    "STORE-PLAINTEXT-DB": {
+      "masvs": "MASVS-STORAGE-1",
+      "maswe": [
+        "MASWE-0001",
+        "MASWE-0002"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0200",
+        "MASTG-TEST-0201",
+        "MASTG-TEST-0202",
+        "MASTG-TEST-0207",
+        "MASTG-TEST-0287",
+        "MASTG-TEST-0320"
+      ],
+      "cwe": [
+        "CWE-312"
+      ]
+    },
+    "STORE-SQLI": {
+      "masvs": "MASVS-CODE-4",
+      "maswe": [
+        "MASWE-0050"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0337",
+        "MASTG-TEST-0339",
+        "MASTG-TEST-0375"
+      ],
+      "cwe": [
+        "CWE-89"
+      ]
+    },
+    "STORE-TEMP-FILE": {
+      "masvs": "MASVS-STORAGE-1",
+      "maswe": [
+        "MASWE-0001"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0207",
+        "MASTG-TEST-0287",
+        "MASTG-TEST-0320"
+      ],
+      "cwe": [
+        "CWE-377"
+      ]
+    },
+    "WEB-ASSET-LOADER": {
+      "masvs": "MASVS-PLATFORM-2",
+      "maswe": [
+        "MASWE-0034"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0250",
+        "MASTG-TEST-0251",
+        "MASTG-TEST-0252",
+        "MASTG-TEST-0253",
+        "MASTG-TEST-0334"
+      ],
+      "cwe": [
+        "CWE-926"
+      ]
+    },
+    "WEB-FILE-ACCESS": {
+      "masvs": "MASVS-PLATFORM-2",
+      "maswe": [
+        "MASWE-0034"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0250",
+        "MASTG-TEST-0251",
+        "MASTG-TEST-0252",
+        "MASTG-TEST-0253",
+        "MASTG-TEST-0334"
+      ],
+      "cwe": [
+        "CWE-79"
+      ]
+    },
+    "WEB-HTTPAUTH-PROCEED": {
+      "masvs": "MASVS-NETWORK-2",
+      "maswe": [
+        "MASWE-0028"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0242",
+        "MASTG-TEST-0243",
+        "MASTG-TEST-0244"
+      ],
+      "cwe": [
+        "CWE-287"
+      ]
+    },
+    "WEB-INTENT-REDIRECT": {
+      "masvs": "MASVS-PLATFORM-2",
+      "maswe": [
+        "MASWE-0035"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0398",
+        "MASTG-TEST-0399",
+        "MASTG-TEST-0400"
+      ],
+      "cwe": [
+        "CWE-926"
+      ]
+    },
+    "WEB-INTENT-SCHEME": {
+      "masvs": "MASVS-PLATFORM-2",
+      "maswe": [
+        "MASWE-0035"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0398",
+        "MASTG-TEST-0399",
+        "MASTG-TEST-0400"
+      ],
+      "cwe": [
+        "CWE-926"
+      ]
+    },
+    "WEB-JS-BRIDGE": {
+      "masvs": "MASVS-PLATFORM-2",
+      "maswe": [
+        "MASWE-0033"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-749"
+      ]
+    },
+    "WEB-JS-ENABLED": {
+      "masvs": "MASVS-PLATFORM-2",
+      "maswe": [
+        "MASWE-0035"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0398",
+        "MASTG-TEST-0399",
+        "MASTG-TEST-0400"
+      ],
+      "cwe": [
+        "CWE-749"
+      ]
+    },
+    "WEB-MIXED-CONTENT": {
+      "masvs": "MASVS-NETWORK-1",
+      "maswe": [
+        "MASWE-0026",
+        "MASWE-0062"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0217",
+        "MASTG-TEST-0218",
+        "MASTG-TEST-0233",
+        "MASTG-TEST-0235",
+        "MASTG-TEST-0236"
+      ],
+      "cwe": [
+        "CWE-319"
+      ]
+    },
+    "WEB-RENDER-CRASH": {
+      "masvs": "MASVS-RESILIENCE-1",
+      "maswe": [
+        "MASWE-0051"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0324",
+        "MASTG-TEST-0325"
+      ],
+      "cwe": [
+        "CWE-755"
+      ]
+    },
+    "WEB-SAFEBROWSING-DISABLED": {
+      "masvs": "MASVS-RESILIENCE-2",
+      "maswe": [
+        "MASWE-0055"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-16"
+      ]
+    },
+    "WEB-SAVE-PASSWORD": {
+      "masvs": "MASVS-STORAGE-1",
+      "maswe": [
+        "MASWE-0001",
+        "MASWE-0002"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0200",
+        "MASTG-TEST-0201",
+        "MASTG-TEST-0202",
+        "MASTG-TEST-0207",
+        "MASTG-TEST-0287",
+        "MASTG-TEST-0320"
+      ],
+      "cwe": [
+        "CWE-312"
+      ]
+    },
+    "WEB-SSL-ERROR": {
+      "masvs": "MASVS-NETWORK-2",
+      "maswe": [
+        "MASWE-0028"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0242",
+        "MASTG-TEST-0243",
+        "MASTG-TEST-0244"
+      ],
+      "cwe": [
+        "CWE-295"
+      ]
+    },
+    "WEB-UNIVERSAL-FILE-ACCESS": {
+      "masvs": "MASVS-PLATFORM-2",
+      "maswe": [
+        "MASWE-0034"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0250",
+        "MASTG-TEST-0251",
+        "MASTG-TEST-0252",
+        "MASTG-TEST-0253",
+        "MASTG-TEST-0334"
+      ],
+      "cwe": [
+        "CWE-79"
+      ]
+    }
+  }
+}

@@ -63,7 +63,8 @@ evidence is not evidence of absence._
 | MASVS-CRYPTO-2 | 1 | Medium | fail | Legacy/deprecated cipher or hash |
 | MASVS-NETWORK-1 | 3 | High | fail | Cleartext HTTP endpoint in code; android:usesCleartextTraffic=true; network_security_config weaknesses |
 | MASVS-NETWORK-2 | 1 | Informational | info | No certificate pinning declared |
-| MASVS-PLATFORM-2 | 6 | High | fail | Exported component inventory; Exported component without permission guard; Shell command execution from app code |
+| MASVS-PLATFORM-1 | 1 | High | fail | Shell command execution from app code |
+| MASVS-PLATFORM-2 | 5 | High | fail | Exported component inventory; Exported component without permission guard |
 | MASVS-PLATFORM-3 | 1 | Medium | fail | Deep link / App Link handler on exported component |
 | MASVS-PRIVACY-1 | 2 | Medium | fail | No FLAG_SECURE protection on activity; Sensitive data broadcast without permission |
 | MASVS-RESILIENCE-1 | 1 | High | fail | Application declares android:debuggable=true |
@@ -373,7 +374,7 @@ _Potential findings represent heuristic leads that carry reduced weight (0.35) i
 
 - **ID:** IPC-EXEC
 - **Severity:** High
-- **MASVS:** MASVS-PLATFORM-2
+- **MASVS:** MASVS-PLATFORM-1
 - **Confidence:** potential
 - **Source:** static
 - **Location:** `smali/com/secaudit/fixture/VulnApp.smali:485`
