@@ -1,0 +1,513 @@
+"""Report pipeline tests: baseline v2 scoping, expiry, warnings, and migration."""
+from __future__ import annotations
+
+import io
+import json
+import os
+import sys
+import tempfile
+import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest import mock
+
+import jsonschema
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+AUDIT_DIR = ROOT / "audit"
+for p in (str(ROOT), str(AUDIT_DIR)):
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
+from lib import common as C
+from lib import report as R
+from lib import schema as SC
+from scripts import migrate_baseline as MB
+
+
+class TestBaselineV2(unittest.TestCase):
+    """Verify instance-scoped baseline v2 matching, ordering, expiry, and migration."""
+
+    def setUp(self):
+        self.old_config = C.CONFIG.copy() if isinstance(C.CONFIG, C.Config) else dict(C.CONFIG)
+        self.td = tempfile.TemporaryDirectory()
+        self.root = Path(self.td.name)
+        self.work_dir = self.root / "work"
+        self.reports_dir = self.root / "reports"
+        self.work_dir.mkdir(parents=True, exist_ok=True)
+        self.reports_dir.mkdir(parents=True, exist_ok=True)
+        self.baseline_file = self.root / "baseline.json"
+        self._env_patch = mock.patch.dict(os.environ, {
+            "SECAUDIT_WORK_DIR": str(self.work_dir),
+            "SECAUDIT_REPORTS_DIR": str(self.reports_dir),
+        })
+        self._env_patch.start()
+
+    def tearDown(self):
+        self._env_patch.stop()
+        C.CONFIG = C.Config(self.old_config)
+        self.td.cleanup()
+
+    def _make_static_finding(self, file_path: str, snippet: str, line: int = 10, rule_id: str = "CRYPTO-ECB") -> dict:
+        return SC.from_static({
+            "rule_id": rule_id,
+            "title": "Weak cipher mode (ECB / no IV)",
+            "severity": "high",
+            "masvs": "MASVS-CRYPTO-1",
+            "confidence": "likely",
+            "evidence": f"1 occurrence in {file_path}",
+            "location": f"{file_path}:{line}",
+            "snippet": snippet,
+            "source": "static",
+        }).to_v1()
+
+    def test_baseline_v2_schema_validates_repo_baseline(self):
+        schema = json.loads((AUDIT_DIR / "schemas" / "baseline-v2.schema.json").read_text(encoding="utf-8"))
+        jsonschema.Draft202012Validator.check_schema(schema)
+        baseline = json.loads((AUDIT_DIR / "baseline.json").read_text(encoding="utf-8"))
+        self.assertEqual(baseline.get("version"), 2)
+        jsonschema.validate(instance=baseline, schema=schema)
+
+    def test_new_instance_of_accepted_rule_is_not_suppressed(self):
+        f1 = self._make_static_finding("sources/com/example/OldCrypto.java", 'Cipher.getInstance("AES/ECB/PKCS5Padding")', 12)
+        f2 = self._make_static_finding("sources/com/example/NewCrypto.java", 'Cipher.getInstance("AES/ECB/NoPadding")', 45)
+
+        self.baseline_file.write_text(json.dumps({
+            "version": 2,
+            "suppressions": [{
+                "finding_id": f1["finding_id"],
+                "rule_id": "CRYPTO-ECB",
+                "package": "com.example",
+                "expires": "2027-06-01",
+                "reason": "legacy module scheduled for removal",
+                "by": "sec-lead",
+                "date": "2026-11-01",
+            }],
+        }), encoding="utf-8")
+
+        findings = [f1, f2]
+        with mock.patch.object(C, "baseline_path", return_value=self.baseline_file):
+            R.apply_baseline(findings, package="com.example", today="2026-11-25")
+
+        self.assertTrue(findings[0].get("suppressed"))
+        self.assertFalse(findings[1].get("suppressed", False))
+        self.assertEqual(findings[0]["suppression"]["scope_type"], "finding_id")
+        self.assertFalse(findings[0]["suppression"]["legacy_scope"])
+        score, _ = R._score(findings)
+        self.assertLess(score, 100)
+
+    def test_entity_scoped_suppression_with_package(self):
+        f1 = self._make_static_finding("sources/com/example/A.java", "AES/ECB", 10)
+        f2 = self._make_static_finding("sources/com/example/B.java", "AES/ECB", 20)
+
+        self.baseline_file.write_text(json.dumps({
+            "version": 2,
+            "suppressions": [{
+                "rule_id": "CRYPTO-ECB",
+                "entity": "sources/com/example/A.java",
+                "package": "com.example",
+                "expires": "2027-06-01",
+                "reason": "accepted for A only",
+            }],
+        }), encoding="utf-8")
+
+        findings = [f1, f2]
+        with mock.patch.object(C, "baseline_path", return_value=self.baseline_file):
+            R.apply_baseline(findings, package="com.example", today="2026-11-25")
+
+        self.assertTrue(findings[0].get("suppressed"))
+        self.assertFalse(findings[1].get("suppressed", False))
+        self.assertEqual(findings[0]["suppression"]["scope_type"], "entity")
+
+    def test_pre_canonicalisation_alias_rule_id_matches_in_load_findings(self):
+        slug = "com.example.alias"
+        app_dir = self.work_dir / slug
+        app_dir.mkdir(parents=True)
+        (app_dir / "dynamic").mkdir(parents=True)
+        C.write_json(app_dir / "inventory.json", {"package": slug})
+        C.write_json(app_dir / "mobsf.json", {
+            "findings": [{
+                "rule_id": "MOBSF-android_aes_ecb",
+                "title": "AES ECB mode",
+                "severity": "high",
+                "masvs": "MASVS-CRYPTO-1",
+                "confidence": "likely",
+                "evidence": "AES/ECB detected",
+                "location": "com/example/Legacy.java",
+            }],
+        })
+        C.write_json(app_dir / "dynamic" / "findings.json", {
+            "findings": [{
+                "rule_id": "DYN-NET-CLEARTEXT",
+                "title": "Cleartext HTTP",
+                "severity": "high",
+                "masvs": "MASVS-NETWORK-1",
+                "confidence": "confirmed",
+                "evidence": "http://api.example.test",
+                "location": "runtime",
+                "cls": "java.net.URL",
+                "method": "openConnection",
+            }],
+        })
+
+        self.baseline_file.write_text(json.dumps({
+            "version": 2,
+            "suppressions": [
+                {
+                    "rule_id": "MOBSF-android_aes_ecb",
+                    "entity": "com/example/Legacy.java",
+                    "package": slug,
+                    "expires": "2027-06-01",
+                    "reason": "accepted mobsf alias",
+                },
+                {
+                    "rule_id": "DYN-NET-CLEARTEXT",
+                    "entity": "java.net.URL#openConnection",
+                    "package": slug,
+                    "expires": "2027-06-01",
+                    "reason": "accepted dynamic alias",
+                },
+            ],
+        }), encoding="utf-8")
+
+        with mock.patch.object(C, "baseline_path", return_value=self.baseline_file):
+            loaded = R.load_findings(slug)
+
+        by_rule = {f["rule_id"]: f for f in loaded}
+        self.assertIn("CRYPTO-ECB", by_rule)
+        self.assertIn("NET-CLEARTEXT", by_rule)
+        self.assertTrue(by_rule["CRYPTO-ECB"].get("suppressed"))
+        self.assertTrue(by_rule["NET-CLEARTEXT"].get("suppressed"))
+
+    def test_legacy_rule_wide_entry_works_with_warning(self):
+        f1 = self._make_static_finding("sources/com/example/A.java", "AES/ECB", 10)
+        self.baseline_file.write_text(json.dumps({
+            "version": 1,
+            "suppressions": [{
+                "rule_id": "CRYPTO-ECB",
+                "reason": "legacy rule-wide acceptance",
+                "by": "owner",
+                "date": "2026-01-10",
+            }],
+        }), encoding="utf-8")
+
+        buf = io.StringIO()
+        with mock.patch.object(C, "baseline_path", return_value=self.baseline_file), redirect_stdout(buf):
+            R.apply_baseline([f1], package="com.example")
+
+        self.assertTrue(f1.get("suppressed"))
+        self.assertTrue(f1["suppression"]["legacy_scope"])
+        self.assertIn("legacy_scope=true", buf.getvalue())
+
+    def test_expiry_enforced_and_rendered_in_section_7(self):
+        slug = "com.example.exp"
+        app_dir = self.work_dir / slug
+        app_dir.mkdir(parents=True)
+        apk = self.root / "app.apk"
+        apk.write_bytes(b"PK\x03\x04dummy")
+        (app_dir / "apk.path").write_text(str(apk.resolve()), encoding="utf-8")
+        C.write_json(app_dir / "inventory.json", {"package": slug, "sha256": "abc123"})
+
+        f_expired = self._make_static_finding("sources/com/example/Exp.java", "AES/ECB", 10, rule_id="CRYPTO-ECB")
+        f_active = self._make_static_finding("sources/com/example/Act.java", "http://test.invalid", 20, rule_id="NET-CLEARTEXT")
+        C.write_json(app_dir / "static.json", {"findings": [f_expired, f_active]})
+
+        self.baseline_file.write_text(json.dumps({
+            "version": 2,
+            "suppressions": [
+                {
+                    "finding_id": f_expired["finding_id"],
+                    "rule_id": "CRYPTO-ECB",
+                    "package": slug,
+                    "expires": "2020-01-01",
+                    "reason": "expired exception",
+                    "by": "alice",
+                    "date": "2019-06-01",
+                },
+                {
+                    "finding_id": f_active["finding_id"],
+                    "rule_id": "NET-CLEARTEXT",
+                    "package": slug,
+                    "expires": "2099-01-01",
+                    "reason": "active exception",
+                    "by": "bob",
+                    "date": "2026-11-01",
+                },
+            ],
+        }), encoding="utf-8")
+
+        buf = io.StringIO()
+        with mock.patch.object(C, "baseline_path", return_value=self.baseline_file), redirect_stdout(buf):
+            res = R.render_app(apk, fmt="markdown")
+
+        by_rule = {f["rule_id"]: f for f in res.findings}
+        self.assertFalse(by_rule["CRYPTO-ECB"].get("suppressed", False))
+        self.assertTrue(by_rule["NET-CLEARTEXT"].get("suppressed"))
+        self.assertIn("expired on 2020-01-01", buf.getvalue())
+
+        md = res.path.read_text(encoding="utf-8")
+        self.assertIn("## 7. Suppressed findings (accepted risk)", md)
+        self.assertIn("scope: `finding_id:", md)
+        self.assertIn("expires: `2099-01-01`", md)
+        self.assertIn("Expired baseline entries (not applied)", md)
+        self.assertIn("2020-01-01", md)
+
+    def test_invalid_expiry_date_fails_closed_with_warning(self):
+        f1 = self._make_static_finding("sources/com/example/A.java", "AES/ECB", 10)
+        self.baseline_file.write_text(json.dumps({
+            "version": 2,
+            "suppressions": [{
+                "finding_id": f1["finding_id"],
+                "rule_id": "CRYPTO-ECB",
+                "expires": "not-a-date",
+                "reason": "bad date",
+            }],
+        }), encoding="utf-8")
+
+        buf = io.StringIO()
+        with mock.patch.object(C, "baseline_path", return_value=self.baseline_file), redirect_stdout(buf):
+            R.apply_baseline([f1], package="com.example")
+
+        self.assertFalse(f1.get("suppressed", False))
+        self.assertIn("invalid expires", buf.getvalue())
+
+    def test_typo_in_rule_id_and_unmatched_finding_id_emit_warnings(self):
+        f1 = self._make_static_finding("sources/com/example/A.java", "AES/ECB", 10)
+        self.baseline_file.write_text(json.dumps({
+            "version": 2,
+            "suppressions": [
+                {"rule_id": "CRYPTO-ECC", "reason": "typo rule"},
+                {"finding_id": "0000000000000000", "rule_id": "CRYPTO-ECB", "package": "com.example", "reason": "typo id"},
+            ],
+        }), encoding="utf-8")
+
+        buf = io.StringIO()
+        with mock.patch.object(C, "baseline_path", return_value=self.baseline_file), redirect_stdout(buf):
+            R.apply_baseline([f1], package="com.example")
+
+        out = buf.getvalue()
+        self.assertIn("unknown rule_id 'CRYPTO-ECC'", out)
+        self.assertIn("CRYPTO-ECB", out)
+        self.assertIn("matched no finding", out)
+
+    def test_rerun_produces_identical_finding_id_set_across_line_shifts(self):
+        slug = "com.example.rerun"
+        app_dir = self.work_dir / slug
+        app_dir.mkdir(parents=True)
+        C.write_json(app_dir / "inventory.json", {"package": slug})
+
+        raw1 = {
+            "rule_id": "CRYPTO-ECB",
+            "title": "Weak cipher mode",
+            "severity": "high",
+            "masvs": "MASVS-CRYPTO-1",
+            "confidence": "likely",
+            "evidence": "1 occurrence",
+            "location": "sources/com/example/Crypto.java:14",
+            "snippet": 'Cipher.getInstance("AES/ECB/PKCS5Padding")',
+        }
+        expected_id = SC.from_static(raw1).finding_id
+        self.baseline_file.write_text(json.dumps({
+            "version": 2,
+            "suppressions": [{
+                "finding_id": expected_id,
+                "rule_id": "CRYPTO-ECB",
+                "package": slug,
+                "expires": "2099-01-01",
+                "reason": "accepted",
+            }],
+        }), encoding="utf-8")
+
+        C.write_json(app_dir / "static.json", {"findings": [raw1]})
+        with mock.patch.object(C, "baseline_path", return_value=self.baseline_file):
+            run1 = R.load_findings(slug)
+
+        raw2 = dict(raw1, location="sources/com/example/Crypto.java:289")
+        C.write_json(app_dir / "static.json", {"findings": [raw2]})
+        with mock.patch.object(C, "baseline_path", return_value=self.baseline_file):
+            run2 = R.load_findings(slug)
+
+        self.assertEqual([f["finding_id"] for f in run1], [f["finding_id"] for f in run2])
+        self.assertTrue(run1[0].get("suppressed"))
+        self.assertTrue(run2[0].get("suppressed"))
+
+    def test_baseline_v2_disable_flag_falls_back_to_v1_semantics(self):
+        f1 = self._make_static_finding("sources/com/example/A.java", "AES/ECB", 10)
+        f2 = self._make_static_finding("sources/com/example/B.java", "http://test.invalid", 20, rule_id="NET-CLEARTEXT")
+        self.baseline_file.write_text(json.dumps({
+            "version": 1,
+            "suppressions": [
+                {"rule_id": "CRYPTO-ECB", "reason": "v1"},
+                {"rule_id": "NET-CLEARTEXT", "expires": "2020-01-01", "reason": "expired even in v1"},
+            ],
+        }), encoding="utf-8")
+        cfg = C.Config({"report": {"baseline_v2": False}})
+        with mock.patch.object(C, "baseline_path", return_value=self.baseline_file):
+            R.apply_baseline([f1, f2], package="com.example", cfg=cfg, today="2026-11-25")
+        self.assertTrue(f1.get("suppressed"))
+        self.assertNotIn("legacy_scope", f1["suppression"])
+        self.assertFalse(f2.get("suppressed", False))
+
+    def test_migrate_baseline_v1_to_v2_and_cli(self):
+        f1 = self._make_static_finding("sources/com/example/A.java", "AES/ECB", 10)
+        f2 = self._make_static_finding("sources/com/example/B.java", "AES/ECB", 22)
+        v1 = {
+            "version": 1,
+            "suppressions": [
+                {"rule_id": "CRYPTO-ECB", "package": "com.example", "reason": "accepted", "by": "sec", "date": "2026-01-01"},
+                {"rule_id": "NET-CLEARTEXT", "package": "com.other", "reason": "unseen"},
+            ],
+        }
+        v2 = R.migrate_baseline(
+            v1,
+            findings={"com.example": [f1, f2]},
+            expires_days=30,
+            today="2026-11-25",
+        )
+        self.assertEqual(v2["version"], 2)
+        schema = json.loads((AUDIT_DIR / "schemas" / "baseline-v2.schema.json").read_text(encoding="utf-8"))
+        jsonschema.validate(instance=v2, schema=schema)
+
+        fids = {e.get("finding_id") for e in v2["suppressions"] if e.get("finding_id")}
+        self.assertEqual(fids, {f1["finding_id"], f2["finding_id"]})
+        for e in v2["suppressions"]:
+            self.assertEqual(e["expires"], "2026-12-25")
+        unmatched = [e for e in v2["suppressions"] if not e.get("finding_id")]
+        self.assertEqual(len(unmatched), 1)
+        self.assertTrue(unmatched[0]["legacy_scope"])
+
+        # CLI script round-trip
+        app_dir = self.work_dir / "com.example"
+        app_dir.mkdir(parents=True)
+        C.write_json(app_dir / "inventory.json", {"package": "com.example"})
+        C.write_json(app_dir / "findings.all.json", [f1, f2])
+        in_path = self.root / "v1.json"
+        out_path = self.root / "v2.json"
+        in_path.write_text(json.dumps(v1), encoding="utf-8")
+        rc = MB.main([
+            "--baseline", str(in_path),
+            "--out", str(out_path),
+            "--work-dir", str(self.work_dir),
+            "--expires", "2027-03-01",
+        ])
+        self.assertEqual(rc, 0)
+        cli_doc = json.loads(out_path.read_text(encoding="utf-8"))
+        self.assertEqual(cli_doc["version"], 2)
+        jsonschema.validate(instance=cli_doc, schema=schema)
+        self.assertEqual({e.get("finding_id") for e in cli_doc["suppressions"] if e.get("finding_id")}, fids)
+
+    def test_suppression_roundtrip_preserves_v2_metadata_in_schema(self):
+        f1 = self._make_static_finding("sources/com/example/A.java", "AES/ECB", 10)
+        self.baseline_file.write_text(json.dumps({
+            "version": 2,
+            "suppressions": [{
+                "finding_id": f1["finding_id"],
+                "rule_id": "CRYPTO-ECB",
+                "package": "com.example",
+                "expires": "2027-06-01",
+                "reason": "accepted risk",
+                "by": "owner",
+                "date": "2026-11-25",
+            }],
+        }), encoding="utf-8")
+        with mock.patch.object(C, "baseline_path", return_value=self.baseline_file):
+            R.apply_baseline([f1], package="com.example", today="2026-11-25")
+
+        canon = SC.Finding.from_v1(f1)
+        self.assertEqual(canon.suppression["expires"], "2027-06-01")
+        self.assertEqual(canon.suppression["scope_type"], "finding_id")
+        v1_back = canon.to_v1()
+        self.assertEqual(v1_back["suppressed_expires"], "2027-06-01")
+        self.assertEqual(v1_back["suppressed_scope_type"], "finding_id")
+
+    def test_suppression_preserved_across_merge_in_both_orders(self):
+        static_f = self._make_static_finding("sources/com/example/Crypto.java", "AES/ECB", 10)
+        mobsf_f = SC.from_mobsf({
+            "rule_id": "MOBSF-android_aes_ecb",
+            "title": "AES ECB",
+            "severity": "high",
+            "masvs": "MASVS-CRYPTO-1",
+            "confidence": "likely",
+            "evidence": "ECB",
+            "location": "sources/com/example/Crypto.java",
+        }).to_v1()
+
+        # Case 1: mobsf suppressed, static unsuppressed, static listed first (src suppressed -> dst)
+        s1 = dict(static_f)
+        m1 = dict(mobsf_f, suppressed=True, suppression={"reason": "mobsf accepted", "legacy_scope": False})
+        merged1 = R._merge_duplicates([s1, m1])
+        self.assertEqual(len(merged1), 1)
+        self.assertTrue(merged1[0].get("suppressed"))
+        self.assertEqual(merged1[0]["suppression"]["reason"], "mobsf accepted")
+
+        # Case 2: static suppressed, mobsf unsuppressed, mobsf listed first (dst unsuppressed <- src suppressed)
+        s2 = dict(static_f, suppressed=True, suppression={"reason": "static accepted", "legacy_scope": False})
+        m2 = dict(mobsf_f)
+        merged2 = R._merge_duplicates([m2, s2])
+        self.assertEqual(len(merged2), 1)
+        self.assertTrue(merged2[0].get("suppressed"))
+        self.assertEqual(merged2[0]["suppression"]["reason"], "static accepted")
+
+    def test_migrate_baseline_canonicalises_alias_and_handles_flat_list(self):
+        mobsf_f = SC.from_mobsf({
+            "rule_id": "MOBSF-android_aes_ecb",
+            "title": "AES ECB",
+            "severity": "high",
+            "masvs": "MASVS-CRYPTO-1",
+            "confidence": "likely",
+            "evidence": "ECB",
+            "location": "com/example/Crypto.java",
+        }).to_v1()
+        v1 = {
+            "version": 1,
+            "suppressions": [{
+                "rule_id": "MOBSF-android_aes_ecb",
+                "package": "com.example",
+                "reason": "accepted",
+            }],
+        }
+        v2 = R.migrate_baseline(v1, findings=[mobsf_f], default_expires="2027-06-01")
+        self.assertEqual(len(v2["suppressions"]), 1)
+        entry = v2["suppressions"][0]
+        self.assertEqual(entry["finding_id"], mobsf_f["finding_id"])
+        self.assertEqual(entry["rule_id"], "CRYPTO-ECB")
+        self.assertEqual(entry["package"], "com.example")
+
+    def test_entity_id_strips_line_and_column_and_checks_type(self):
+        raw = {"location": "sources/com/example/A.java:10:20"}
+        eid, etype = R._entity_id_and_type(raw)
+        self.assertEqual(eid, "sources/com/example/A.java")
+        self.assertEqual(etype, "")
+        self.assertFalse(R._entity_matches_entry({"type": "method", "id": "sources/com/example/A.java"}, raw))
+
+    def test_invalid_today_falls_back_with_warning_not_disabling_expiry(self):
+        f1 = self._make_static_finding("sources/com/example/A.java", "AES/ECB", 10)
+        self.baseline_file.write_text(json.dumps({
+            "version": 2,
+            "suppressions": [{
+                "finding_id": f1["finding_id"],
+                "rule_id": "CRYPTO-ECB",
+                "expires": "2020-01-01",
+                "reason": "expired",
+            }],
+        }), encoding="utf-8")
+        buf = io.StringIO()
+        with mock.patch.object(C, "baseline_path", return_value=self.baseline_file), redirect_stdout(buf):
+            R.apply_baseline([f1], package="com.example", today="not-a-date")
+        self.assertFalse(f1.get("suppressed", False))
+        self.assertIn("invalid 'today' date", buf.getvalue())
+        self.assertIn("expired on 2020-01-01", buf.getvalue())
+
+    def test_entity_only_entry_emits_warning_on_load_and_apply(self):
+        f1 = self._make_static_finding("sources/com/example/A.java", "AES/ECB", 10)
+        self.baseline_file.write_text(json.dumps({
+            "version": 2,
+            "suppressions": [{"entity": "sources/com/example/A.java", "reason": "missing rule_id"}],
+        }), encoding="utf-8")
+        buf = io.StringIO()
+        with mock.patch.object(C, "baseline_path", return_value=self.baseline_file), redirect_stdout(buf):
+            loaded = R.load_baseline()
+            R.apply_baseline([f1], package="com.example")
+        self.assertEqual(loaded, [])
+        self.assertIn("without 'finding_id' or 'rule_id'", buf.getvalue())
