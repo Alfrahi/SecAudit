@@ -11915,5 +11915,122 @@ class TestDeduplicationLogging(unittest.TestCase):
             self.assertNotIn(secret, msg)
 
 
+class TestRuleOccurrenceCounts(unittest.TestCase):
+    """Per-rule occurrence counts aggregate cleanly and render in reports."""
+
+    def test_occurrence_count_lookup_and_fallbacks(self):
+        self.assertEqual(R._occurrence_count({"occurrences": 7}), 7)
+        self.assertEqual(R._occurrence_count({"extra": {"occurrences": 4}}), 4)
+        self.assertEqual(R._occurrence_count({"occurrences": True, "locations": [{"file": "A.java"}, {"file": "B.java"}]}), 2)
+        self.assertEqual(R._occurrence_count({"extra": "unexpected-non-dict"}), 1)
+        self.assertEqual(R._occurrence_count({"rule_id": "X"}), 1)
+
+    def test_merge_into_reconciles_occurrences_without_double_counting(self):
+        dst = {"rule_id": "CRYPTO-ECB", "occurrences": 12, "locations": [{"file": "A.java"}], "source": "static"}
+        src = {"rule_id": "MOBSF-android_aes_ecb", "occurrences": 4, "locations": [{"file": "B.java"}], "source": "mobsf"}
+        R._merge_into(dst, src)
+        self.assertEqual(dst["occurrences"], 12)
+
+        dst2 = {"rule_id": "LOG-SENSITIVE", "locations": [{"file": f"F{i}.java"} for i in range(3)], "source": "static"}
+        src2 = {"rule_id": "DYN-LOG-SENSITIVE", "occurrences": 9, "locations": [{"file": "runtime"}], "source": "dynamic"}
+        R._merge_into(dst2, src2)
+        self.assertEqual(dst2["occurrences"], 9)
+
+        dst3 = {"rule_id": "LOG-SENSITIVE", "extra": {"occurrences": 2}, "source": "static"}
+        src3 = {"rule_id": "DYN-LOG-SENSITIVE", "occurrences": 6, "source": "dynamic"}
+        R._merge_into(dst3, src3)
+        self.assertEqual(dst3["occurrences"], 6)
+        self.assertEqual(dst3["extra"]["occurrences"], 6)
+
+        # Explicit counts win over differing path spellings across merged locations.
+        dst4 = {"rule_id": "NET-CLEARTEXT", "occurrences": 2, "locations": [{"file": "src/A.java"}], "source": "static"}
+        src4 = {"rule_id": "MOBSF-android_cleartext", "occurrences": 2, "locations": [{"file": "A.java"}, {"file": "B.java"}], "source": "mobsf"}
+        R._merge_into(dst4, src4)
+        self.assertEqual(dst4["occurrences"], 2)
+
+    def test_rule_occurrences_aggregation_and_sorting(self):
+        findings = [
+            {"rule_id": "LOW-MANY", "severity": "low", "occurrences": 2},
+            {"rule_id": "LOW-MANY", "severity": "low", "occurrences": 3},
+            {"rule_id": "HIGH-FEW", "severity": "high", "occurrences": 4},
+            {"rule_id": "CRIT-ONE", "severity": "critical"},
+        ]
+        rows = R._rule_occurrences(findings)
+        self.assertEqual([(r["rule_id"], r["findings"], r["occurrences"]) for r in rows], [
+            ("LOW-MANY", 2, 5),
+            ("HIGH-FEW", 1, 4),
+            ("CRIT-ONE", 1, 1),
+        ])
+        self.assertEqual(R._rule_occurrences_section([]), "")
+
+    def test_block_renders_occurrences_when_tracked_or_multiple(self):
+        b_multi = R._block({
+            "rule_id": "LOG-SENSITIVE", "title": "Log secret", "severity": "medium",
+            "masvs": "MASVS-STORAGE-2", "confidence": "confirmed", "location": "A.java:10",
+            "evidence": "20 occurrence(s)", "occurrences": 20,
+        }, 1)
+        self.assertIn("- **Occurrences:** 20", b_multi)
+
+        b_single = R._block({
+            "rule_id": "MANIFEST-DEBUGGABLE", "title": "Debuggable", "severity": "high",
+            "masvs": "MASVS-RESILIENCE-1", "confidence": "confirmed", "location": "AndroidManifest.xml",
+            "evidence": "debuggable=true", "occurrences": 1,
+        }, 2)
+        self.assertNotIn("- **Occurrences:**", b_single)
+
+    def test_render_app_includes_rule_occurrences_in_markdown_and_json(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            work = root / "work"
+            reports = root / "reports"
+            app_dir = work / "com.example.occ"
+            app_dir.mkdir(parents=True)
+            reports.mkdir()
+            apk = root / "occ.apk"
+            apk.write_bytes(b"PK")
+            (app_dir / "apk.path").write_text(str(apk))
+            C.write_json(app_dir / "inventory.json", {"package": "com.example.occ", "sha256": "abc"})
+            C.write_json(app_dir / "static.json", {
+                "package": "com.example.occ",
+                "findings": [
+                    {"rule_id": "LOG-SENSITIVE", "title": "Sensitive log", "severity": "high",
+                     "confidence": "confirmed", "location": "A.java:1", "evidence": "ev1", "occurrences": 7},
+                    {"rule_id": "NET-CLEARTEXT", "title": "Cleartext", "severity": "medium",
+                     "confidence": "likely", "location": "B.java:2", "evidence": "ev2", "occurrences": 3},
+                ],
+            })
+
+            with mock.patch.dict(os.environ, {"SECAUDIT_WORK_DIR": str(work), "SECAUDIT_REPORTS_DIR": str(reports)}):
+                res_md = R.render_app(apk, fmt="markdown")
+                md_text = res_md.path.read_text(encoding="utf-8")
+                res_json = R.render_app(apk, fmt="json")
+                json_doc = json.loads(res_json.path.read_text(encoding="utf-8"))
+
+            self.assertIn("### 1.2 Occurrences by rule", md_text)
+            self.assertIn("| `LOG-SENSITIVE` | High | 1 | 7 |", md_text)
+            self.assertIn("| `NET-CLEARTEXT` | Medium | 1 | 3 |", md_text)
+            self.assertIn("- **Occurrences:** 7", md_text)
+            self.assertNotIn("rule_summary", json_doc["metadata"])
+            self.assertEqual(
+                [(r["rule_id"], r["occurrences"]) for r in json_doc["metadata"]["rule_occurrences"]],
+                [("LOG-SENSITIVE", 7), ("NET-CLEARTEXT", 3)],
+            )
+
+        # MobSF normaliser preserves pre-cap occurrence count.
+        rep = {
+            "code_analysis": {
+                "findings": {
+                    "many_hits": {
+                        "metadata": {"severity": "medium", "description": "desc"},
+                        "files": {f"F{i}.java": str(i) for i in range(20)},
+                    }
+                }
+            }
+        }
+        mobsf_findings = M._normalise(rep, cfg={"report": {"evidence_locations": 5}})
+        self.assertEqual(len(mobsf_findings[0]["locations"]), 5)
+        self.assertEqual(mobsf_findings[0]["occurrences"], 20)
+
+
 if __name__ == "__main__":
     unittest.main()

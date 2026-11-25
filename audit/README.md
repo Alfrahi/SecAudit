@@ -827,7 +827,7 @@ Per-app report anatomy:
 | § | Section | Content |
 |---|---|---|
 | — | Header | package, version, APK path, SHA-256, timestamp, framework line, engagement metadata |
-| 1 | Summary | severity counts, **risk score/100** + rating, §1.1 stage coverage |
+| 1 | Summary | severity counts, **risk score/100** + rating, §1.1 stage coverage, §1.2 occurrences by rule |
 | 2 | Coverage by MASVS control | findings, worst severity, verdict and examples per control |
 | 3 | Positive controls | controls observed in the app (`EncryptedSharedPreferences`, `CertificatePinner`, …) |
 | 4 | Findings | numbered blocks: rule, severity, confidence, CWE, evidence, impact, remediation, verify |
@@ -838,6 +838,9 @@ Per-app report anatomy:
 
 Finding evidence locations are sampled up to `report.evidence_locations` (default 15),
 recording `locations_truncated: true` in the finding JSON when hits exceed the cap.
+Per-rule finding and pre-cap occurrence totals appear in §1.2 (`Occurrences by rule`)
+and JSON `metadata.rule_occurrences`, with cross-engine merges keeping the highest
+explicit occurrence count rather than double-counting overlapping engine views.
 
 MobSF severities are canonicalised (`warning`/`good`/`secure` mapped to standard levels,
 and unrecognised severities mapped to `medium` with an explanatory note). Findings whose
@@ -1002,7 +1005,7 @@ Analyst volume and rule distribution summaries can be run across scanned targets
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (603 passed, 5 skipped, ~4s, no device/network)
+.venv/bin/python -m pytest -q                # fast suite (608 passed, 5 skipped, ~4s, no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .

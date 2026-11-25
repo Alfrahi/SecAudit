@@ -245,6 +245,8 @@ def _normalise(rep: dict, cfg: C.Config | dict | None = None) -> list[dict]:
                 "snippet": (locs[0]["snippet"] if locs else ""),
                 "locations": locs[:cap],
                 "locations_truncated": len(locs) > cap,
+                # Preserve pre-cap hit count before slicing locations.
+                "occurrences": len(locs) if locs else 1,
                 "cwe": (meta.get("cwe") or "").split(":")[0],
                 "cvss": meta.get("cvss"),
                 "ref": meta.get("ref", ""),
