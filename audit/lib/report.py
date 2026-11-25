@@ -14,6 +14,7 @@ from . import common as C
 from . import coverage as COV
 from . import rules_code as RC
 from . import rules_manifest as RM
+from . import schema as SC
 
 # Rules that describe a good defensive control, not a defect.  Component and
 # permission inventories are *not* controls even though they are informational.
@@ -24,46 +25,8 @@ POSITIVE_IDS = {
     "MANIFEST-SIGNING-MODERN",
 }
 
-# Cross-engine duplicates.  MobSF keys are derived from its own rule names;
-# map them onto the equivalent local rule so one issue is counted once.
-DEDUPE_ALIASES = {
-    "mobsf-android_aes_ecb": "CRYPTO-ECB",
-    "mobsf-android_md5": "CRYPTO-LEGACY",
-    "mobsf-android_sha1": "CRYPTO-LEGACY",
-    "mobsf-android_sha-1": "CRYPTO-LEGACY",
-    "mobsf-android_webview_allow_file_from_url": "WEB-FILE-ACCESS",
-    "mobsf-android_webview_ignore_ssl": "WEB-SSL-ERROR",
-    "mobsf-android_read_write_external": "STORE-EXTERNAL",
-    "mobsf-android_hardcoded": "SECRET-ASSIGN",
-    "mobsf-android_logging": "LOG-SENSITIVE",
-    "mobsf-android_cleartext": "NET-CLEARTEXT",
-    "mobsf-android_webview_js_enabled": "WEB-JS-ENABLED",
-    "mobsf-android_allow_backup": "MANIFEST-ALLOWBACKUP",
-    "mobsf-android_debuggable": "MANIFEST-DEBUGGABLE",
-    "dyn-crypto-ecb": "CRYPTO-ECB",
-    "dyn-crypto-legacy": "CRYPTO-LEGACY",
-    "dyn-net-cleartext": "NET-CLEARTEXT",
-    "dyn-store-external": "STORE-EXTERNAL",
-    "dyn-log-sensitive": "LOG-SENSITIVE",
-    "dyn-ipc-extras": "IPC-EXPLICIT-INTENT",
-    "dyn-ssl-trust": "NET-TRUST-ALL",
-    "dyn-web-ssl": "WEB-SSL-ERROR",
-    "dyn-priv-clipboard": "IPC-CLIPBOARD-LEAK",
-    "dyn-priv-package-query": "PRIV-APP-VISIBILITY",
-    "dyn-priv-device-id": "PRIV-DEVICE-ID",
-    "dyn-priv-sms": "PRIV-SMS",
-    "dyn-priv-location": "PRIV-LOCATION",
-    "native-cleartext-ip": "NATIVE-CLEARTEXT",
-    "kt-cleartext": "NET-CLEARTEXT",
-    "kt-webview-client": "WEB-SSL-ERROR",
-    "kt-static-iv": "CRYPTO-STATICIV",
-    "kt-companion-secret": "SECRET-ASSIGN",
-    "dyn-web-intent-redirect": "WEB-INTENT-REDIRECT",
-    # A crypto-bound biometric gate is the intended use, so it stays its own
-    # informational finding rather than merging into the defect rule.
-    "dyn-auth-biometric": "AUTH-BIOMETRIC-NO-CRYPTO",
-    "sca-osv": "SCA-CVE",
-}
+# Cross-engine duplicates.  Shared single source of truth with schema.py.
+DEDUPE_ALIASES = SC.CANONICAL_ALIASES
 
 TEMPLATE = """# Security Assessment Report — {pkg}
 
@@ -143,8 +106,7 @@ CONF_WEIGHT = {"confirmed": 1.0, "likely": 0.75, "potential": 0.35}
 
 
 def _canonical_rule_id(rule_id: str | None) -> str:
-    rid = (rule_id or "").strip()
-    return DEDUPE_ALIASES.get(rid.lower(), rid)
+    return SC._canonical_rule_id(rule_id)
 
 
 def _norm(text: str) -> str:
@@ -1190,32 +1152,29 @@ def load_findings(slug: str, cfg: C.Config | dict | None = None) -> list[dict]:
         if d and d.get("findings"):
             src = name.split(".")[0]
             for f in d["findings"]:
-                f.setdefault("source", src)
-                out.append(f)
+                if not isinstance(f, dict):
+                    C.warn(f"{src}: rejected non-object finding")
+                    continue
+                item = dict(f)
+                item.setdefault("source", src)
+                try:
+                    out.append(SC.adapt_finding(item, engine=src, artefact=name).to_v1())
+                except SC.SchemaValidationError as exc:
+                    C.warn(f"{src}: rejected invalid finding: {exc}")
     dyn = C.read_json(base / "dynamic" / "findings.json")
     if dyn:
-        out.extend(dyn.get("findings", []))
+        for f in dyn.get("findings", []):
+            try:
+                out.append(SC.from_dynamic(f, artefact="dynamic/findings.json").to_v1())
+            except SC.SchemaValidationError as exc:
+                C.warn(f"dynamic: rejected invalid finding: {exc}")
     zapd = C.read_json(base / "dynamic" / "zap" / "zap_passive.json")
     if zapd:
         for a in zapd.get("alerts", []):
-            risk = str(a.get("risk", "")).lower()
-            alert_name = C.redact(str(a.get("alert") or "passive"))
-            clean_rule_name = re.sub(r"[^A-Za-z0-9]+", "-", alert_name)[:24].strip("-")
-            out.append({
-                "rule_id": f"ZAP-{clean_rule_name}".upper(),
-                "title": f"Passive proxy alert: {alert_name}",
-                "severity": ("high" if risk in ("high", "critical") else
-                             "medium" if risk == "medium" else "low"),
-                "masvs": "MASVS-NETWORK-1",
-                "confidence": "likely",
-                "evidence": C.redact(f"{a.get('url', '')} — {a.get('evidence', '')}"[:400]),
-                "location": C.redact(str(a.get("url", ""))),
-                "snippet": "",
-                "source": "zap",
-                "cwes": [c.get("id") if isinstance(c, dict) else c
-                         for c in (a.get("cweid") or [])]
-                        if isinstance(a.get("cweid"), list) else [],
-            })
+            try:
+                out.append(SC.from_zap(a, artefact="dynamic/zap/zap_passive.json").to_v1())
+            except SC.SchemaValidationError as exc:
+                C.warn(f"zap: rejected invalid alert: {exc}")
     out = [_backfill_metadata(f) for f in out]
     uniq = _merge_duplicates(out, cfg=c)
     obs_file = base / "dynamic" / "observations.json"
@@ -1269,6 +1228,26 @@ def render_markdown(findings: list[dict], context: dict | None = None,
     return "\n".join(lines)
 
 
+def _ensure_canonical_v1(f: dict) -> dict:
+    if isinstance(f, dict) and f.get("finding_id") and f.get("schema_version"):
+        return f
+    try:
+        return SC.adapt_finding(f).to_v1()
+    except SC.SchemaValidationError as exc:
+        C.warn(f"report: finding failed canonical normalization: {exc}")
+        return f
+
+
+def _as_v1(f: dict) -> dict:
+    """Convert canonical schema v2 dicts to flat v1 dicts for renderers."""
+    if isinstance(f, dict) and isinstance(f.get("evidence"), dict):
+        try:
+            return SC.Finding.from_dict(f).to_v1()
+        except SC.SchemaValidationError as exc:
+            C.warn(f"report: canonical finding failed conversion: {exc}")
+    return f
+
+
 def render_json(findings: list[dict], context: dict | None = None) -> str:
     """Render findings and metadata into machine-readable JSON format."""
     raw_ctx = context or {}
@@ -1276,15 +1255,16 @@ def render_json(findings: list[dict], context: dict | None = None) -> str:
            if k not in ("suppressed_findings", "potential_leads", "rule_summary")
            and isinstance(v, (str, int, float, bool, list, dict))}
     redacted_ctx = redact_finding(ctx)
-    redacted_findings = [redact_finding(f) for f in findings]
+    redacted_findings = [redact_finding(_ensure_canonical_v1(f)) for f in findings]
     doc: dict[str, Any] = {
+        "schema_version": SC.SCHEMA_VERSION,
         "metadata": redacted_ctx,
         "findings": redacted_findings,
     }
     if "suppressed_findings" in raw_ctx and isinstance(raw_ctx["suppressed_findings"], list):
-        doc["suppressed"] = [redact_finding(f) for f in raw_ctx["suppressed_findings"]]
+        doc["suppressed"] = [redact_finding(_ensure_canonical_v1(f)) for f in raw_ctx["suppressed_findings"]]
     if "potential_leads" in raw_ctx and isinstance(raw_ctx["potential_leads"], list):
-        doc["leads"] = [redact_finding(f) for f in raw_ctx["potential_leads"]]
+        doc["leads"] = [redact_finding(_ensure_canonical_v1(f)) for f in raw_ctx["potential_leads"]]
     return json.dumps(doc, indent=2, default=str)
 
 
@@ -1538,15 +1518,16 @@ def render_html(findings: list[dict], context: dict | None = None,
 def render(findings: list[dict], fmt: str = "markdown", context: dict | None = None,
            cfg: C.Config | dict | None = None) -> str:
     """Render findings behind a unified format dispatch."""
+    norm_findings = [_as_v1(f) for f in findings]
     fmt_norm = str(fmt).lower().strip()
     if fmt_norm in ("markdown", "md"):
-        return render_markdown(findings, context=context, cfg=cfg)
+        return render_markdown(norm_findings, context=context, cfg=cfg)
     elif fmt_norm == "json":
-        return render_json(findings, context=context)
+        return render_json(norm_findings, context=context)
     elif fmt_norm == "sarif":
-        return render_sarif(findings, context=context)
+        return render_sarif(norm_findings, context=context)
     elif fmt_norm == "html":
-        return render_html(findings, context=context, cfg=cfg)
+        return render_html(norm_findings, context=context, cfg=cfg)
     raise ValueError(f"unsupported report format: '{fmt}' (supported: markdown, json, sarif, html)")
 
 

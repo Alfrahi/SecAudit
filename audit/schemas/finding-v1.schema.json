@@ -1,0 +1,213 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://secaudit.local/schemas/finding-v1.schema.json",
+  "title": "SecAudit Canonical Finding v1",
+  "description": "Canonical finding schema for SecAudit engines and report pipelines.",
+  "type": "object",
+  "additionalProperties": true,
+  "required": [
+    "schema_version",
+    "finding_id",
+    "rule_id",
+    "canonical_rule_id",
+    "title",
+    "severity",
+    "confidence",
+    "taxonomy",
+    "entity",
+    "location",
+    "evidence",
+    "sources"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "string",
+      "const": "1.0"
+    },
+    "finding_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{16}$"
+    },
+    "rule_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "canonical_rule_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "also_reported_as": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "severity": {
+      "type": "string",
+      "enum": ["critical", "high", "medium", "low", "info"]
+    },
+    "confidence": {
+      "type": "string",
+      "enum": ["confirmed", "likely", "potential"]
+    },
+    "taxonomy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["masvs", "maswe", "mastg_tests", "cwe"],
+      "properties": {
+        "masvs": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "maswe": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "mastg_tests": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "cwe": {
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "entity": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "id"],
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": [
+            "class",
+            "method",
+            "field",
+            "component",
+            "file",
+            "library",
+            "manifest",
+            "endpoint",
+            "runtime",
+            "unknown"
+          ]
+        },
+        "id": {
+          "type": "string",
+          "minLength": 1
+        },
+        "package": {
+          "type": "string"
+        }
+      }
+    },
+    "location": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "file": { "type": "string" },
+        "line": { "type": ["integer", "null"], "minimum": 0 },
+        "symbol": { "type": "string" }
+      }
+    },
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["text", "sha256", "redacted"],
+      "properties": {
+        "text": { "type": "string" },
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "redacted": { "type": "boolean" },
+        "snippet": { "type": "string" },
+        "locations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "file": { "type": "string" },
+              "line": { "type": ["integer", "null"], "minimum": 0 },
+              "snippet": { "type": "string" }
+            }
+          }
+        },
+        "locations_truncated": { "type": "boolean" }
+      }
+    },
+    "sources": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["engine", "rule_id", "severity", "confidence"],
+        "properties": {
+          "engine": { "type": "string", "minLength": 1 },
+          "analyzer": { "type": "string" },
+          "tool_version": { "type": "string" },
+          "rule_id": { "type": "string", "minLength": 1 },
+          "severity": {
+            "type": "string",
+            "enum": ["critical", "high", "medium", "low", "info"]
+          },
+          "confidence": {
+            "type": "string",
+            "enum": ["confirmed", "likely", "potential"]
+          },
+          "raw_finding_id": { "type": "string" },
+          "artefact": { "type": "string" }
+        }
+      }
+    },
+    "provenance": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "first_seen": { "type": "string" },
+        "run_id": { "type": "string" },
+        "apk_sha256": { "type": "string" },
+        "secaudit_version": { "type": "string" }
+      }
+    },
+    "attributes": {
+      "type": "object",
+      "additionalProperties": true,
+      "properties": {
+        "occurrences": { "type": "integer", "minimum": 1 },
+        "origin": { "type": "string" },
+        "sdk_package": { "type": "string" },
+        "reachability": { "type": "string" },
+        "cve": { "type": ["string", "null"] },
+        "cvss": { "type": ["number", "string", "null"] },
+        "dependency": { "type": ["string", "null"] },
+        "version": { "type": ["string", "null"] }
+      }
+    },
+    "verification": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": ["unverified", "corroborated", "refuted_by_observation"]
+        },
+        "arbitration": {
+          "type": ["object", "null"]
+        }
+      }
+    },
+    "suppression": {
+      "type": ["object", "null"]
+    },
+    "positive": {
+      "type": "boolean"
+    }
+  }
+}

@@ -10,6 +10,7 @@ from pathlib import Path
 from . import common as C
 from . import rules_code as RC
 from . import rules_manifest as RM
+from . import schema as SC
 from . import secrets
 
 NS = "{http://schemas.android.com/apk/res/android}"
@@ -1988,7 +1989,9 @@ def analyse_apk(apk: Path, skip_decompile: bool = False,
     flat = [f.as_dict() for f in findings]
     for f in flat:
         f.update(f.pop("extra", {}) or {})
+    flat = SC.adapt_findings(flat, engine="static", apk_sha256=str(inv.get("sha256") or ""))
     out = {
+        "schema_version": SC.SCHEMA_VERSION,
         "package": pkg, "apk": str(apk), "hash": inv.get("sha256"),
         "framework": framework,
         "include_sdk_scan": effective_sdk_scan,

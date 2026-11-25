@@ -1,4 +1,5 @@
 {
+  "schema_version": "1.0",
   "metadata": {
     "pkg": "com.secaudit.fixture.clean",
     "version": "",
@@ -62,13 +63,11 @@
       "location": "AndroidManifest.xml",
       "snippet": "",
       "cwe": "CWE-926",
+      "source": "static",
       "description": "Full inventory of exported components and whether they are permission-guarded or launcher-exempt.",
       "impact": "Inventory finding for triage of the dynamic component-probing stage.",
       "remediation": "Review each entry and confirm it is intentional.",
       "verify": "Decoded AndroidManifest.xml export analysis.",
-      "source": "static",
-      "origin": "app",
-      "locations_truncated": false,
       "components": [
         {
           "tag": "activity",
@@ -100,7 +99,48 @@
       ],
       "launcher_exempt": [
         ".MainActivity"
-      ]
+      ],
+      "origin": "app",
+      "sdk_package": "",
+      "schema_version": "1.0",
+      "finding_id": "4576b50f60a9bcb5",
+      "canonical_rule_id": "MANIFEST-EXPORTED-COMPONENTS",
+      "taxonomy": {
+        "masvs": [
+          "MASVS-PLATFORM-2"
+        ],
+        "maswe": [
+          "MASWE-0033"
+        ],
+        "mastg_tests": [],
+        "cwe": [
+          "CWE-926"
+        ]
+      },
+      "entity": {
+        "type": "manifest",
+        "id": "AndroidManifest.xml",
+        "package": ""
+      },
+      "evidence_sha256": "c88d1ee40cd7d77df3c3f0199d38069cf7827e7381cd3d6a49804987303b884c",
+      "source_records": [
+        {
+          "engine": "static",
+          "rule_id": "MANIFEST-EXPORTED-COMPONENTS",
+          "severity": "info",
+          "confidence": "confirmed",
+          "analyzer": "static/1.0",
+          "tool_version": "",
+          "raw_finding_id": "",
+          "artefact": "static.json"
+        }
+      ],
+      "provenance": {
+        "first_seen": "",
+        "run_id": "",
+        "apk_sha256": "22eee1124d4d656cc1dda6505415cf05f5946855ae4319305524ff7e9a78b834",
+        "secaudit_version": ""
+      }
     },
     {
       "rule_id": "MANIFEST-PINNING",
@@ -112,14 +152,57 @@
       "location": "res/xml/",
       "snippet": "",
       "cwe": "CWE-295",
+      "source": "static",
+      "positive": true,
       "description": "At least one <domain-config> declares a <pin-set> with certificate pins, binding the app to specific CAs or keys.",
       "impact": "Positive control: pinning raises the bar for on-path interception on pinned hosts. Note pins carry an expiration date that must be maintained.",
       "remediation": "No action - this is a strength. Keep pin sets and their expiration dates maintained, and ship a backup pin.",
       "verify": "Decoded res/xml/network_security_config.xml contains a <pin-set> under the relevant <domain-config>.",
-      "source": "static",
       "origin": "app",
-      "positive": true,
-      "locations_truncated": false
+      "sdk_package": "",
+      "schema_version": "1.0",
+      "finding_id": "b1e36011391bd37f",
+      "canonical_rule_id": "MANIFEST-PINNING",
+      "taxonomy": {
+        "masvs": [
+          "MASVS-NETWORK-2"
+        ],
+        "maswe": [
+          "MASWE-0028"
+        ],
+        "mastg_tests": [
+          "MASTG-TEST-0242",
+          "MASTG-TEST-0243",
+          "MASTG-TEST-0244"
+        ],
+        "cwe": [
+          "CWE-295"
+        ]
+      },
+      "entity": {
+        "type": "manifest",
+        "id": "res/xml/",
+        "package": ""
+      },
+      "evidence_sha256": "6904eb18ad678ea60bfe270f6b2f6215d29261cb91ad123c13b9937946e16485",
+      "source_records": [
+        {
+          "engine": "static",
+          "rule_id": "MANIFEST-PINNING",
+          "severity": "info",
+          "confidence": "confirmed",
+          "analyzer": "static/1.0",
+          "tool_version": "",
+          "raw_finding_id": "",
+          "artefact": "static.json"
+        }
+      ],
+      "provenance": {
+        "first_seen": "",
+        "run_id": "",
+        "apk_sha256": "22eee1124d4d656cc1dda6505415cf05f5946855ae4319305524ff7e9a78b834",
+        "secaudit_version": ""
+      }
     },
     {
       "rule_id": "MANIFEST-SIGNING-MODERN",
@@ -131,19 +214,61 @@
       "location": "APK signature",
       "snippet": "",
       "cwe": "CWE-345",
+      "source": "static",
+      "positive": true,
       "description": "The APK is signed with modern APK Signature Scheme v2/v3, protecting both archive contents and ZIP metadata against modification.",
       "impact": "Positive control: APK is protected by full-archive cryptographic signing schemes against tampering and Janus attacks.",
       "remediation": "Maintain modern APK signature scheme v2 and v3/v4 signing in build and release pipelines.",
       "verify": "Run `apksigner verify --verbose <apk>` and confirm v2/v3/v4 schemes are verified.",
-      "source": "static",
-      "origin": "app",
-      "positive": true,
-      "locations_truncated": false,
       "schemes": [
         "v1 (JAR)",
         "v2+ (APK Sig Block)"
       ],
-      "v1_only": false
+      "v1_only": false,
+      "origin": "app",
+      "sdk_package": "",
+      "schema_version": "1.0",
+      "finding_id": "d3b21ad20698a3f1",
+      "canonical_rule_id": "MANIFEST-SIGNING-MODERN",
+      "taxonomy": {
+        "masvs": [
+          "MASVS-RESILIENCE-1"
+        ],
+        "maswe": [
+          "MASWE-0056"
+        ],
+        "mastg_tests": [
+          "MASTG-TEST-0224",
+          "MASTG-TEST-0225"
+        ],
+        "cwe": [
+          "CWE-345"
+        ]
+      },
+      "entity": {
+        "type": "manifest",
+        "id": "APK signature",
+        "package": ""
+      },
+      "evidence_sha256": "5952caa8a20f0157c82324b8b3e483bdbc991444e62cf891e4f7b921de1de048",
+      "source_records": [
+        {
+          "engine": "static",
+          "rule_id": "MANIFEST-SIGNING-MODERN",
+          "severity": "info",
+          "confidence": "confirmed",
+          "analyzer": "static/1.0",
+          "tool_version": "",
+          "raw_finding_id": "",
+          "artefact": "static.json"
+        }
+      ],
+      "provenance": {
+        "first_seen": "",
+        "run_id": "",
+        "apk_sha256": "22eee1124d4d656cc1dda6505415cf05f5946855ae4319305524ff7e9a78b834",
+        "secaudit_version": ""
+      }
     },
     {
       "rule_id": "SECRET-GOOGLE-API",
@@ -155,16 +280,59 @@
       "location": "res/values/strings.xml:4",
       "snippet": "<string name=\"google_api_key\">[REDACTED]</string>",
       "cwe": "CWE-798",
+      "source": "static",
+      "positive": true,
       "description": "Hardcoded Google API key found in source code; public client key, verify restrictions in Google Cloud Console.",
       "impact": "Hardcoded Google API key found in source code; public client key, verify restrictions in Google Cloud Console.",
       "remediation": "Restrict the Google API key in Google Cloud Console by Android package name and SHA-1 signing certificate fingerprint.",
       "verify": "Check Google Cloud Console credentials page to ensure application and API restrictions are active.",
-      "source": "static",
-      "origin": "app",
-      "positive": true,
-      "locations_truncated": false,
       "surface": "resource",
-      "key": "google_api_key"
+      "key": "google_api_key",
+      "origin": "app",
+      "sdk_package": "",
+      "schema_version": "1.0",
+      "finding_id": "4e6867bbd8043c9b",
+      "canonical_rule_id": "SECRET-GOOGLE-API",
+      "taxonomy": {
+        "masvs": [
+          "MASVS-STORAGE-2"
+        ],
+        "maswe": [
+          "MASWE-0001"
+        ],
+        "mastg_tests": [
+          "MASTG-TEST-0207",
+          "MASTG-TEST-0287",
+          "MASTG-TEST-0320"
+        ],
+        "cwe": [
+          "CWE-798"
+        ]
+      },
+      "entity": {
+        "type": "file",
+        "id": "res/values/strings.xml",
+        "package": ""
+      },
+      "evidence_sha256": "7fd1efad6d856d3ada100e1d6fae4c2fba0a649d7b7a7503725fe6ae49728437",
+      "source_records": [
+        {
+          "engine": "static",
+          "rule_id": "SECRET-GOOGLE-API",
+          "severity": "info",
+          "confidence": "likely",
+          "analyzer": "static/1.0",
+          "tool_version": "",
+          "raw_finding_id": "",
+          "artefact": "static.json"
+        }
+      ],
+      "provenance": {
+        "first_seen": "",
+        "run_id": "",
+        "apk_sha256": "22eee1124d4d656cc1dda6505415cf05f5946855ae4319305524ff7e9a78b834",
+        "secaudit_version": ""
+      }
     }
   ],
   "suppressed": [],
@@ -179,14 +347,7 @@
       "location": "com/secaudit/fixture/clean/MainActivity.java:74",
       "snippet": "Cipher cipher = Cipher.getInstance(\"AES/GCM/NoPadding\");",
       "cwe": "CWE-329",
-      "description": "CBC/CTR/GCM/CFB/OFB transformation in use; confirm every Cipher.init supplies an IvParameterSpec/GCMParameterSpec.",
-      "impact": "CBC/CTR/GCM/CFB/OFB transformation in use; confirm every Cipher.init supplies an IvParameterSpec/GCMParameterSpec.",
-      "remediation": "Generate a cryptographically random IV for every encryption operation and prepend/store it with the ciphertext.",
-      "verify": "Check that CBC/CTR/GCM/CFB/OFB encryption calls initialize with a new IvParameterSpec or GCMParameterSpec.",
       "source": "static",
-      "origin": "app",
-      "locations_truncated": false,
-      "occurrences": 1,
       "locations": [
         {
           "file": "com/secaudit/fixture/clean/MainActivity.java",
@@ -194,7 +355,59 @@
           "snippet": "Cipher cipher = Cipher.getInstance(\"AES/GCM/NoPadding\");"
         }
       ],
-      "positive": false
+      "description": "CBC/CTR/GCM/CFB/OFB transformation in use; confirm every Cipher.init supplies an IvParameterSpec/GCMParameterSpec.",
+      "impact": "CBC/CTR/GCM/CFB/OFB transformation in use; confirm every Cipher.init supplies an IvParameterSpec/GCMParameterSpec.",
+      "remediation": "Generate a cryptographically random IV for every encryption operation and prepend/store it with the ciphertext.",
+      "verify": "Check that CBC/CTR/GCM/CFB/OFB encryption calls initialize with a new IvParameterSpec or GCMParameterSpec.",
+      "occurrences": 1,
+      "origin": "app",
+      "sdk_package": "",
+      "schema_version": "1.0",
+      "finding_id": "578d401f237cabb2",
+      "canonical_rule_id": "CRYPTO-NOIV",
+      "taxonomy": {
+        "masvs": [
+          "MASVS-CRYPTO-1"
+        ],
+        "maswe": [
+          "MASWE-0007"
+        ],
+        "mastg_tests": [
+          "MASTG-TEST-0221",
+          "MASTG-TEST-0232",
+          "MASTG-TEST-0307",
+          "MASTG-TEST-0308",
+          "MASTG-TEST-0312",
+          "MASTG-TEST-0350"
+        ],
+        "cwe": [
+          "CWE-329"
+        ]
+      },
+      "entity": {
+        "type": "file",
+        "id": "com/secaudit/fixture/clean/MainActivity.java",
+        "package": ""
+      },
+      "evidence_sha256": "e3f5746329727187f8d3405d83bdde5ebebc0bbc27943f16273687560d25aa2b",
+      "source_records": [
+        {
+          "engine": "static",
+          "rule_id": "CRYPTO-NOIV",
+          "severity": "info",
+          "confidence": "potential",
+          "analyzer": "static/1.0",
+          "tool_version": "",
+          "raw_finding_id": "",
+          "artefact": "static.json"
+        }
+      ],
+      "provenance": {
+        "first_seen": "",
+        "run_id": "",
+        "apk_sha256": "22eee1124d4d656cc1dda6505415cf05f5946855ae4319305524ff7e9a78b834",
+        "secaudit_version": ""
+      }
     }
   ]
 }

@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 
 from . import common as C
+from . import schema as SC
 
 # OWASP ZAP core only accepts these modes.  "passive" is not a mode; passive
 # scanning is controlled separately by the pscan API.
@@ -260,10 +261,18 @@ def export(outdir: Path, cfg: C.Config | dict | None = None) -> bool:
             if len(batch) < page_size:
                 break
             start += page_size
+    valid_alerts = []
+    for a in alerts:
+        try:
+            SC.from_zap(a)
+            valid_alerts.append(a)
+        except SC.SchemaValidationError as exc:
+            C.warn(f"ZAP: skipped invalid alert: {exc}")
     C.write_json(outdir / "zap_passive.json",
-                 {"scanners": r.json() if r.status_code == 200 else {},
-                  "sites": sites, "alerts": alerts, "generated_at": C.now_iso()})
-    C.ok(f"ZAP: {len(alerts)} passive alert(s) exported")
+                 {"schema_version": SC.SCHEMA_VERSION,
+                  "scanners": r.json() if r.status_code == 200 else {},
+                  "sites": sites, "alerts": valid_alerts, "generated_at": C.now_iso()})
+    C.ok(f"ZAP: {len(valid_alerts)} passive alert(s) exported")
     return True
 
 

@@ -1,0 +1,855 @@
+"""Canonical finding schema, identity, validation, and engine adapters."""
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import re
+from dataclasses import asdict, dataclass, field
+from functools import lru_cache
+from pathlib import Path
+from typing import Any
+
+import jsonschema
+
+from . import common as C
+from . import masvs_taxonomy as MT
+
+SCHEMA_VERSION = "1.0"
+SCHEMA_PATH = Path(__file__).resolve().parent.parent / "schemas" / "finding-v1.schema.json"
+
+VALID_SEVERITIES = frozenset({"critical", "high", "medium", "low", "info"})
+VALID_CONFIDENCES = frozenset({"confirmed", "likely", "potential"})
+VALID_ENTITY_TYPES = frozenset({
+    "class", "method", "field", "component", "file",
+    "library", "manifest", "endpoint", "runtime", "unknown",
+})
+VALID_VERIFICATION_STATES = frozenset({"unverified", "corroborated", "refuted_by_observation"})
+
+# Canonical rule aliases (single source of truth shared with report.py; lowercase keys).
+CANONICAL_ALIASES: dict[str, str] = {
+    "mobsf-android_aes_ecb": "CRYPTO-ECB",
+    "mobsf-android_md5": "CRYPTO-LEGACY",
+    "mobsf-android_sha1": "CRYPTO-LEGACY",
+    "mobsf-android_sha-1": "CRYPTO-LEGACY",
+    "mobsf-android_webview_allow_file_from_url": "WEB-FILE-ACCESS",
+    "mobsf-android_webview_ignore_ssl": "WEB-SSL-ERROR",
+    "mobsf-android_read_write_external": "STORE-EXTERNAL",
+    "mobsf-android_hardcoded": "SECRET-ASSIGN",
+    "mobsf-android_logging": "LOG-SENSITIVE",
+    "mobsf-android_cleartext": "NET-CLEARTEXT",
+    "mobsf-android_webview_js_enabled": "WEB-JS-ENABLED",
+    "mobsf-android_allow_backup": "MANIFEST-ALLOWBACKUP",
+    "mobsf-android_debuggable": "MANIFEST-DEBUGGABLE",
+    "dyn-crypto-ecb": "CRYPTO-ECB",
+    "dyn-crypto-legacy": "CRYPTO-LEGACY",
+    "dyn-net-cleartext": "NET-CLEARTEXT",
+    "dyn-store-external": "STORE-EXTERNAL",
+    "dyn-log-sensitive": "LOG-SENSITIVE",
+    "dyn-ipc-extras": "IPC-EXPLICIT-INTENT",
+    "dyn-ssl-trust": "NET-TRUST-ALL",
+    "dyn-web-ssl": "WEB-SSL-ERROR",
+    "dyn-priv-clipboard": "IPC-CLIPBOARD-LEAK",
+    "dyn-priv-package-query": "PRIV-APP-VISIBILITY",
+    "dyn-priv-device-id": "PRIV-DEVICE-ID",
+    "dyn-priv-sms": "PRIV-SMS",
+    "dyn-priv-location": "PRIV-LOCATION",
+    "native-cleartext-ip": "NATIVE-CLEARTEXT",
+    "kt-cleartext": "NET-CLEARTEXT",
+    "kt-webview-client": "WEB-SSL-ERROR",
+    "kt-static-iv": "CRYPTO-STATICIV",
+    "kt-companion-secret": "SECRET-ASSIGN",
+    "dyn-web-intent-redirect": "WEB-INTENT-REDIRECT",
+    "dyn-auth-biometric": "AUTH-BIOMETRIC-NO-CRYPTO",
+    "sca-osv": "SCA-CVE",
+}
+
+_TRAILING_LINE_RE = re.compile(r":\d+$")
+_NON_ALNUM_RE = re.compile(r"[^A-Za-z0-9]+")
+
+
+class SchemaValidationError(ValueError):
+    """Raised when a finding fails canonical schema validation."""
+
+    def __init__(self, errors: list[str]) -> None:
+        self.errors = list(errors)
+        super().__init__("; ".join(self.errors) if self.errors else "schema validation failed")
+
+
+@dataclass
+class Taxonomy:
+    """Normalized MASVS / MASWE / MASTG / CWE references."""
+
+    masvs: list[str] = field(default_factory=list)
+    maswe: list[str] = field(default_factory=list)
+    mastg_tests: list[str] = field(default_factory=list)
+    cwe: list[str] = field(default_factory=list)
+
+
+@dataclass
+class Entity:
+    """Target entity identified by a finding (line-number independent)."""
+
+    type: str = "unknown"
+    id: str = "unknown"
+    package: str = ""
+
+
+@dataclass
+class Location:
+    """Optional source or artifact location for display and SARIF."""
+
+    file: str = ""
+    line: int | None = None
+    symbol: str = ""
+
+
+@dataclass
+class Evidence:
+    """Redacted finding evidence and occurrence locations."""
+
+    text: str = ""
+    sha256: str = ""
+    redacted: bool = True
+    snippet: str = ""
+    locations: list[dict[str, Any]] = field(default_factory=list)
+    locations_truncated: bool = False
+
+
+@dataclass
+class SourceRecord:
+    """Per-engine provenance record preserved across cross-engine correlation."""
+
+    engine: str
+    rule_id: str
+    severity: str
+    confidence: str
+    analyzer: str = ""
+    tool_version: str = ""
+    raw_finding_id: str = ""
+    artefact: str = ""
+
+
+@dataclass
+class Provenance:
+    """Run-level provenance metadata."""
+
+    first_seen: str = ""
+    run_id: str = ""
+    apk_sha256: str = ""
+    secaudit_version: str = ""
+
+
+@dataclass
+class Finding:
+    """Canonical SecAudit finding matching finding-v1.schema.json."""
+
+    schema_version: str
+    finding_id: str
+    rule_id: str
+    canonical_rule_id: str
+    title: str
+    severity: str
+    confidence: str
+    taxonomy: Taxonomy
+    entity: Entity
+    location: Location
+    evidence: Evidence
+    sources: list[SourceRecord]
+    also_reported_as: list[str] = field(default_factory=list)
+    provenance: Provenance = field(default_factory=Provenance)
+    attributes: dict[str, Any] = field(default_factory=dict)
+    verification: dict[str, Any] = field(
+        default_factory=lambda: {"state": "unverified", "arbitration": None}
+    )
+    suppression: dict[str, Any] | None = None
+    positive: bool = False
+    extra: dict[str, Any] = field(default_factory=dict, compare=False)
+
+    def to_dict(self) -> dict[str, Any]:
+        """Serialize to canonical JSON-ready dict matching finding-v1.schema.json."""
+        doc: dict[str, Any] = {
+            "schema_version": self.schema_version,
+            "finding_id": self.finding_id,
+            "rule_id": self.rule_id,
+            "canonical_rule_id": self.canonical_rule_id,
+            "also_reported_as": list(self.also_reported_as),
+            "title": self.title,
+            "severity": self.severity,
+            "confidence": self.confidence,
+            "taxonomy": asdict(self.taxonomy),
+            "entity": asdict(self.entity),
+            "location": asdict(self.location),
+            "evidence": asdict(self.evidence),
+            "sources": [asdict(s) for s in self.sources],
+            "provenance": asdict(self.provenance),
+            "attributes": copy.deepcopy(self.attributes),
+            "verification": copy.deepcopy(self.verification),
+            "suppression": copy.deepcopy(self.suppression),
+            "positive": bool(self.positive),
+        }
+        return doc
+
+    def to_v2(self) -> dict[str, Any]:
+        """Alias for canonical schema dict serialization."""
+        return self.to_dict()
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "Finding":
+        """Deserialize a canonical schema dict into a Finding dataclass."""
+        if not isinstance(data, dict):
+            raise SchemaValidationError(["finding must be a JSON object"])
+        assert_valid_finding(data)
+        tax = data.get("taxonomy") or {}
+        ent = data.get("entity") or {}
+        loc = data.get("location") or {}
+        ev = data.get("evidence") or {}
+        prov = data.get("provenance") or {}
+        srcs = [
+            SourceRecord(
+                engine=str(s.get("engine") or ""),
+                rule_id=str(s.get("rule_id") or ""),
+                severity=str(s.get("severity") or "info"),
+                confidence=str(s.get("confidence") or "potential"),
+                analyzer=str(s.get("analyzer") or ""),
+                tool_version=str(s.get("tool_version") or ""),
+                raw_finding_id=str(s.get("raw_finding_id") or ""),
+                artefact=str(s.get("artefact") or ""),
+            )
+            for s in (data.get("sources") or [])
+        ]
+        return cls(
+            schema_version=str(data.get("schema_version") or SCHEMA_VERSION),
+            finding_id=str(data["finding_id"]),
+            rule_id=str(data["rule_id"]),
+            canonical_rule_id=str(data["canonical_rule_id"]),
+            also_reported_as=[str(x) for x in (data.get("also_reported_as") or [])],
+            title=str(data["title"]),
+            severity=str(data["severity"]),
+            confidence=str(data["confidence"]),
+            taxonomy=Taxonomy(
+                masvs=[str(x) for x in (tax.get("masvs") or [])],
+                maswe=[str(x) for x in (tax.get("maswe") or [])],
+                mastg_tests=[str(x) for x in (tax.get("mastg_tests") or [])],
+                cwe=[str(x) for x in (tax.get("cwe") or [])],
+            ),
+            entity=Entity(
+                type=str(ent.get("type") or "unknown"),
+                id=str(ent.get("id") or "unknown"),
+                package=str(ent.get("package") or ""),
+            ),
+            location=Location(
+                file=str(loc.get("file") or ""),
+                line=loc.get("line"),
+                symbol=str(loc.get("symbol") or ""),
+            ),
+            evidence=Evidence(
+                text=str(ev.get("text") or ""),
+                sha256=str(ev.get("sha256") or ""),
+                redacted=bool(ev.get("redacted", True)),
+                snippet=str(ev.get("snippet") or ""),
+                locations=copy.deepcopy(list(ev.get("locations") or [])),
+                locations_truncated=bool(ev.get("locations_truncated", False)),
+            ),
+            sources=srcs,
+            provenance=Provenance(
+                first_seen=str(prov.get("first_seen") or ""),
+                run_id=str(prov.get("run_id") or ""),
+                apk_sha256=str(prov.get("apk_sha256") or ""),
+                secaudit_version=str(prov.get("secaudit_version") or ""),
+            ),
+            attributes=copy.deepcopy(dict(data.get("attributes") or {})),
+            verification=copy.deepcopy(
+                dict(data.get("verification") or {"state": "unverified", "arbitration": None})
+            ),
+            suppression=copy.deepcopy(data.get("suppression")),
+            positive=bool(data.get("positive", False)),
+        )
+
+    @classmethod
+    def from_v2(cls, data: dict[str, Any]) -> "Finding":
+        """Alias for canonical schema dict deserialization."""
+        return cls.from_dict(data)
+
+    def to_v1(self) -> dict[str, Any]:
+        """Convert to v1 flat dict with additive canonical metadata."""
+        loc_str = self.location.file
+        if loc_str and self.location.line and self.location.line > 0:
+            loc_str = f"{loc_str}:{self.location.line}"
+        source_names = sorted({s.engine for s in self.sources if s.engine})
+        cwe_val = self.taxonomy.cwe[0] if self.taxonomy.cwe else ""
+        out: dict[str, Any] = {
+            "rule_id": self.rule_id,
+            "title": self.title,
+            "severity": self.severity,
+            "masvs": self.taxonomy.masvs[0] if self.taxonomy.masvs else "",
+            "confidence": self.extra.get("_v1_confidence") or self.confidence,
+            "evidence": self.evidence.text,
+            "location": loc_str,
+            "snippet": self.evidence.snippet,
+            "cwe": cwe_val,
+            "source": "+".join(source_names) if len(source_names) > 1 else (source_names[0] if source_names else "static"),
+        }
+        if len(source_names) > 1:
+            out["sources"] = source_names
+        if self.also_reported_as:
+            out["also_reported_as"] = list(self.also_reported_as)
+        if self.positive:
+            out["positive"] = True
+        if self.evidence.locations:
+            out["locations"] = copy.deepcopy(self.evidence.locations)
+        if self.evidence.locations_truncated:
+            out["locations_truncated"] = True
+
+        # Preserve v1 optional prose/domain fields carried in extra or attributes.
+        for k, v in self.extra.items():
+            if k.startswith("_v1_"):
+                continue
+            if k not in out and v is not None:
+                out[k] = _redact_value(copy.deepcopy(v))
+        for k in ("occurrences", "origin", "sdk_package", "cve", "cvss", "dependency", "version"):
+            if k in self.attributes and self.attributes[k] is not None and k not in out:
+                if k == "occurrences" and self.attributes[k] == 1 and "occurrences" not in self.extra:
+                    continue
+                out[k] = self.attributes[k]
+        reach = self.attributes.get("reachability")
+        if reach and reach != "unknown" and "reachability" not in out:
+            out["reachability"] = reach
+        if self.taxonomy.cwe and "cwes" not in out and len(self.taxonomy.cwe) > 1:
+            out["cwes"] = [c for c in self.taxonomy.cwe if c is not None and str(c).strip() not in ("", "None")]
+
+        # Verification & suppression round-trip fields.
+        arb = self.verification.get("arbitration") if isinstance(self.verification, dict) else None
+        if isinstance(arb, dict) and arb:
+            out["arbitration"] = copy.deepcopy(arb)
+        if isinstance(self.suppression, dict):
+            out["suppressed"] = True
+            for sk in ("reason", "by", "date", "package"):
+                if sk in self.suppression and f"suppressed_{sk}" not in out:
+                    out[f"suppressed_{sk}"] = self.suppression[sk]
+
+        # Additive canonical metadata (never overwrites v1 keys).
+        out["schema_version"] = self.schema_version
+        out["finding_id"] = self.finding_id
+        out["canonical_rule_id"] = self.canonical_rule_id
+        out["taxonomy"] = asdict(self.taxonomy)
+        out["entity"] = asdict(self.entity)
+        out["evidence_sha256"] = self.evidence.sha256
+        out["source_records"] = [asdict(s) for s in self.sources]
+        out["provenance"] = asdict(self.provenance)
+        return out
+
+    @classmethod
+    def from_v1(cls, raw: dict[str, Any], *, engine: str | None = None) -> "Finding":
+        """Convert a v1 finding dict (or enriched v1 dict) into a canonical Finding."""
+        return adapt_finding(raw, engine=engine)
+
+
+@lru_cache(maxsize=1)
+def _load_raw_schema() -> dict[str, Any]:
+    return json.loads(SCHEMA_PATH.read_text(encoding="utf-8"))
+
+
+def load_schema() -> dict[str, Any]:
+    """Return a copy of the canonical finding JSON Schema (2020-12)."""
+    return copy.deepcopy(_load_raw_schema())
+
+
+@lru_cache(maxsize=1)
+def _validator() -> jsonschema.Draft202012Validator:
+    schema = _load_raw_schema()
+    jsonschema.Draft202012Validator.check_schema(schema)
+    return jsonschema.Draft202012Validator(schema)
+
+
+def validate_finding(finding: Finding | dict[str, Any]) -> list[str]:
+    """Validate a canonical Finding or dict against finding-v1.schema.json."""
+    payload = finding.to_dict() if isinstance(finding, Finding) else finding
+    if not isinstance(payload, dict):
+        return ["finding must be an object"]
+    errs = sorted(_validator().iter_errors(payload), key=lambda e: list(e.path))
+    out: list[str] = []
+    for err in errs:
+        path = ".".join(str(p) for p in err.path) or "<root>"
+        out.append(f"{path}: {err.message}")
+    return out
+
+
+def assert_valid_finding(finding: Finding | dict[str, Any]) -> None:
+    """Validate a finding and raise SchemaValidationError on any violation."""
+    errors = validate_finding(finding)
+    if errors:
+        raise SchemaValidationError(errors)
+
+
+def make_evidence_sha256(text: str, snippet: str = "") -> str:
+    """Return a deterministic SHA-256 over redacted evidence text and snippet."""
+    norm_text = C.redact(str(text or "")).strip()
+    norm_snip = C.redact(str(snippet or "")).strip()
+    payload = f"{norm_text}\n{norm_snip}".encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
+def make_finding_id(rule_id: str, entity_id: str, evidence_sha256: str) -> str:
+    """Derive a stable 16-hex finding_id from rule_id, entity_id, and evidence hash."""
+    raw = f"{rule_id}|{entity_id}|{evidence_sha256}".encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()[:16]
+
+
+def _redact_value(val: Any) -> Any:
+    if isinstance(val, str):
+        return C.redact(val)
+    if isinstance(val, list):
+        return [_redact_value(x) for x in val]
+    if isinstance(val, dict):
+        return {k: _redact_value(v) for k, v in val.items()}
+    return val
+
+
+def _canonical_rule_id(rule_id: str | None) -> str:
+    rid = (rule_id or "").strip()
+    return CANONICAL_ALIASES.get(rid.lower(), rid)
+
+
+def _split_location(location: str) -> Location:
+    loc_str = C.redact(str(location or "")).strip()
+    file_part = loc_str
+    line_part: int | None = None
+    if loc_str and not loc_str.startswith(("http://", "https://")):
+        m = _TRAILING_LINE_RE.search(loc_str)
+        if m:
+            file_part = loc_str[: m.start()]
+            try:
+                line_part = int(loc_str[m.start() + 1 :])
+            except ValueError:
+                line_part = None
+    return Location(file=file_part, line=line_part, symbol="")
+
+
+def _derive_entity(
+    raw: dict[str, Any],
+    loc: Location,
+    rule_id: str,
+    engine: str,
+    redacted_locs: list[dict[str, Any]] | None = None,
+) -> Entity:
+    existing = raw.get("entity")
+    if isinstance(existing, dict) and existing.get("id"):
+        etype = str(existing.get("type") or "unknown")
+        if etype not in VALID_ENTITY_TYPES:
+            etype = "unknown"
+        return Entity(
+            type=etype,
+            id=str(existing["id"]),
+            package=str(existing.get("package") or ""),
+        )
+
+    pkg = str(raw.get("sdk_package") or "")
+    dep = str(raw.get("dependency") or "").strip()
+    if dep or engine == "sca":
+        eid = dep or loc.file or rule_id
+        return Entity(type="library", id=eid, package=pkg)
+    if engine == "zap" or loc.file.startswith(("http://", "https://")):
+        eid = loc.file or rule_id
+        return Entity(type="endpoint", id=eid, package=pkg)
+    cls_name = str(raw.get("cls") or "").strip()
+    method_name = str(raw.get("method") or "").strip()
+    if method_name:
+        eid = f"{cls_name}#{method_name}" if cls_name else method_name
+        return Entity(type="method", id=eid, package=pkg or cls_name)
+    if cls_name:
+        return Entity(type="class", id=cls_name, package=pkg or cls_name)
+    fallback_file = loc.file
+    if not fallback_file and redacted_locs and isinstance(redacted_locs[0], dict):
+        fallback_file = str(redacted_locs[0].get("file") or "")
+    if fallback_file == "AndroidManifest.xml" or rule_id.startswith("MANIFEST-"):
+        return Entity(type="manifest", id=fallback_file or "AndroidManifest.xml", package=pkg)
+    if fallback_file == "runtime" or engine == "dynamic":
+        return Entity(type="runtime", id=f"{rule_id}@runtime", package=pkg)
+    if fallback_file:
+        return Entity(type="file", id=fallback_file, package=pkg)
+    return Entity(type="unknown", id=rule_id, package=pkg)
+
+
+def _normalize_severity(raw_sev: Any) -> str:
+    sev = str(raw_sev or "").strip().lower()
+    if sev not in VALID_SEVERITIES:
+        raise SchemaValidationError([f"severity: invalid value {raw_sev!r}"])
+    return sev
+
+
+def _normalize_confidence(raw_conf: Any, default: str = "potential") -> str:
+    if raw_conf is None or str(raw_conf).strip() == "":
+        return default
+    conf = str(raw_conf).strip().lower()
+    if conf == "info":
+        return "potential"
+    if conf not in VALID_CONFIDENCES:
+        raise SchemaValidationError([f"confidence: invalid value {raw_conf!r}"])
+    return conf
+
+
+def _normalize_taxonomy(raw: dict[str, Any], canonical_rule: str) -> Taxonomy:
+    existing = raw.get("taxonomy")
+    if isinstance(existing, dict):
+        return Taxonomy(
+            masvs=[str(x) for x in (existing.get("masvs") or []) if x is not None and str(x).strip() not in ("", "None")],
+            maswe=[str(x) for x in (existing.get("maswe") or []) if x is not None and str(x).strip() not in ("", "None")],
+            mastg_tests=[str(x) for x in (existing.get("mastg_tests") or []) if x is not None and str(x).strip() not in ("", "None")],
+            cwe=[str(x) for x in (existing.get("cwe") or []) if x is not None and str(x).strip() not in ("", "None")],
+        )
+    try:
+        tax_entry = MT.lookup_rule(canonical_rule) or MT.lookup_rule(str(raw.get("rule_id") or "")) or {}
+    except (FileNotFoundError, OSError):
+        tax_entry = {}
+    masvs_list: list[str] = []
+    raw_masvs = str(raw.get("masvs") or "").strip()
+    if raw_masvs:
+        masvs_list.append(raw_masvs)
+    elif tax_entry.get("masvs"):
+        masvs_list.append(str(tax_entry["masvs"]))
+
+    cwe_list: list[str] = []
+    raw_cwe = raw.get("cwe")
+    if raw_cwe is not None:
+        raw_cwe_s = str(raw_cwe).strip()
+        if raw_cwe_s and raw_cwe_s != "None":
+            cwe_list.append(raw_cwe_s)
+    for c in (raw.get("cwes") or []):
+        if c is None:
+            continue
+        cs = str(c).strip()
+        if cs and cs != "None" and cs not in cwe_list:
+            cwe_list.append(cs)
+    for c in (tax_entry.get("cwe") or []):
+        if c is None:
+            continue
+        cs = str(c).strip()
+        if cs and cs != "None" and cs not in cwe_list:
+            cwe_list.append(cs)
+
+    return Taxonomy(
+        masvs=masvs_list,
+        maswe=[str(x) for x in (tax_entry.get("maswe") or [])],
+        mastg_tests=[str(x) for x in (tax_entry.get("mastg_tests") or [])],
+        cwe=cwe_list,
+    )
+
+
+def _redact_locations(raw_locs: Any) -> list[dict[str, Any]]:
+    if not isinstance(raw_locs, list):
+        return []
+    out: list[dict[str, Any]] = []
+    for item in raw_locs:
+        if isinstance(item, dict):
+            loc: dict[str, Any] = {"file": C.redact(str(item.get("file") or ""))}
+            if item.get("line") is not None:
+                try:
+                    line_val = int(item["line"])
+                    if line_val >= 0:
+                        loc["line"] = line_val
+                except (ValueError, TypeError):
+                    pass
+            if "snippet" in item:
+                loc["snippet"] = C.redact(str(item.get("snippet") or ""))
+            out.append(loc)
+    return out
+
+
+_KNOWN_HANDLED_KEYS = frozenset({
+    "schema_version", "finding_id", "rule_id", "canonical_rule_id",
+    "also_reported_as", "title", "severity", "masvs", "confidence",
+    "evidence", "evidence_sha256", "location", "snippet", "locations",
+    "locations_truncated", "cwe", "cwes", "source", "sources",
+    "source_records", "taxonomy", "entity", "provenance", "positive",
+    "occurrences", "origin", "sdk_package", "reachability", "cve",
+    "cvss", "dependency", "version", "arbitration", "suppressed",
+    "suppressed_reason", "suppressed_by", "suppressed_date", "suppressed_package",
+})
+
+
+def _adapt_common(
+    raw: dict[str, Any],
+    *,
+    engine: str,
+    artefact: str = "",
+    analyzer: str = "",
+    tool_version: str = "",
+    apk_sha256: str = "",
+    run_id: str = "",
+    first_seen: str = "",
+    secaudit_version: str = "",
+) -> Finding:
+    if not isinstance(raw, dict):
+        raise SchemaValidationError(["finding must be an object"])
+
+    rule_id = str(raw.get("rule_id") or "").strip()
+    if not rule_id:
+        raise SchemaValidationError(["rule_id: missing or empty"])
+
+    title = C.redact(str(raw.get("title") or "")).strip()
+    if not title:
+        raise SchemaValidationError(["title: missing or empty"])
+
+    sev = _normalize_severity(raw.get("severity"))
+    conf = _normalize_confidence(raw.get("confidence"), default="potential")
+    canonical = str(raw.get("canonical_rule_id") or _canonical_rule_id(rule_id)).strip()
+
+    extra_dict = raw.get("extra") if isinstance(raw.get("extra"), dict) else {}
+    raw_locs = raw.get("locations") if isinstance(raw.get("locations"), list) else extra_dict.get("locations")
+    redacted_locs = _redact_locations(raw_locs)
+    loc = _split_location(str(raw.get("location") or ""))
+    entity = _derive_entity(raw, loc, canonical, engine, redacted_locs)
+
+    ev_text = C.redact(str(raw.get("evidence") or ""))
+    ev_snip = C.redact(str(raw.get("snippet") or ""))
+    ev_sha = str(raw.get("evidence_sha256") or "") or make_evidence_sha256(ev_text, ev_snip)
+    loc_trunc = bool(raw.get("locations_truncated") or extra_dict.get("locations_truncated", False))
+
+    taxonomy = _normalize_taxonomy(raw, canonical)
+    finding_id = str(raw.get("finding_id") or "") or make_finding_id(canonical, entity.id, ev_sha)
+
+    src_records_raw = raw.get("source_records")
+    sources: list[SourceRecord] = []
+    if isinstance(src_records_raw, list) and src_records_raw:
+        for sr in src_records_raw:
+            if isinstance(sr, dict) and sr.get("engine"):
+                sources.append(SourceRecord(
+                    engine=str(sr["engine"]),
+                    rule_id=str(sr.get("rule_id") or rule_id),
+                    severity=_normalize_severity(sr.get("severity") or sev),
+                    confidence=_normalize_confidence(sr.get("confidence") or conf),
+                    analyzer=str(sr.get("analyzer") or analyzer),
+                    tool_version=str(sr.get("tool_version") or tool_version),
+                    raw_finding_id=str(sr.get("raw_finding_id") or ""),
+                    artefact=str(sr.get("artefact") or artefact),
+                ))
+    if not sources:
+        raw_sources = raw.get("sources")
+        if isinstance(raw_sources, list) and raw_sources:
+            for eng in raw_sources:
+                sources.append(SourceRecord(
+                    engine=str(eng),
+                    rule_id=rule_id,
+                    severity=sev,
+                    confidence=conf,
+                    analyzer=analyzer or f"{eng}/1.0",
+                    tool_version=tool_version,
+                    artefact=artefact,
+                ))
+        else:
+            sources.append(SourceRecord(
+                engine=engine,
+                rule_id=rule_id,
+                severity=sev,
+                confidence=conf,
+                analyzer=analyzer or f"{engine}/1.0",
+                tool_version=tool_version,
+                artefact=artefact,
+            ))
+
+    occ = raw.get("occurrences") or extra_dict.get("occurrences") or 1
+    try:
+        occ_int = max(1, int(occ))
+    except (ValueError, TypeError):
+        occ_int = 1
+
+    attributes: dict[str, Any] = {
+        "occurrences": occ_int,
+        "origin": str(raw.get("origin") or extra_dict.get("origin") or "app"),
+        "sdk_package": str(raw.get("sdk_package") or extra_dict.get("sdk_package") or ""),
+        "reachability": str(raw.get("reachability") or "unknown"),
+        "cve": raw.get("cve"),
+        "cvss": raw.get("cvss"),
+        "dependency": raw.get("dependency"),
+        "version": raw.get("version"),
+    }
+
+    arb = raw.get("arbitration")
+    verif: dict[str, Any] = {
+        "state": "unverified",
+        "arbitration": copy.deepcopy(arb) if isinstance(arb, dict) else None,
+    }
+    if isinstance(arb, dict):
+        if arb.get("corroborated"):
+            verif["state"] = "corroborated"
+        elif arb.get("refuted") or arb.get("downgraded"):
+            verif["state"] = "refuted_by_observation"
+
+    suppression: dict[str, Any] | None = None
+    if raw.get("suppressed"):
+        suppression = {
+            k: raw[f"suppressed_{k}"]
+            for k in ("reason", "by", "date", "package")
+            if f"suppressed_{k}" in raw
+        }
+
+    prov_raw = raw.get("provenance") if isinstance(raw.get("provenance"), dict) else {}
+    provenance = Provenance(
+        first_seen=str(prov_raw.get("first_seen") or first_seen),
+        run_id=str(prov_raw.get("run_id") or run_id),
+        apk_sha256=str(prov_raw.get("apk_sha256") or apk_sha256),
+        secaudit_version=str(prov_raw.get("secaudit_version") or secaudit_version),
+    )
+
+    preserved_extra: dict[str, Any] = {}
+    for k, v in raw.items():
+        if k not in _KNOWN_HANDLED_KEYS:
+            preserved_extra[k] = copy.deepcopy(v)
+    if "occurrences" in raw or "occurrences" in extra_dict:
+        preserved_extra["occurrences"] = occ_int
+    if "cwes" in raw:
+        preserved_extra["cwes"] = copy.deepcopy(raw["cwes"])
+    if str(raw.get("confidence") or "").strip().lower() == "info":
+        preserved_extra["_v1_confidence"] = "info"
+
+    finding = Finding(
+        schema_version=SCHEMA_VERSION,
+        finding_id=finding_id,
+        rule_id=rule_id,
+        canonical_rule_id=canonical,
+        also_reported_as=[str(x) for x in (raw.get("also_reported_as") or [])],
+        title=title,
+        severity=sev,
+        confidence=conf,
+        taxonomy=taxonomy,
+        entity=entity,
+        location=loc,
+        evidence=Evidence(
+            text=ev_text,
+            sha256=ev_sha,
+            redacted=True,
+            snippet=ev_snip,
+            locations=redacted_locs,
+            locations_truncated=loc_trunc,
+        ),
+        sources=sources,
+        provenance=provenance,
+        attributes=attributes,
+        verification=verif,
+        suppression=suppression,
+        positive=bool(raw.get("positive") or extra_dict.get("positive", False)),
+        extra=preserved_extra,
+    )
+    assert_valid_finding(finding)
+    return finding
+
+
+def from_static(raw: dict[str, Any], *, artefact: str = "static.json", **kw: Any) -> Finding:
+    """Adapt a static.py finding dict into a validated canonical Finding."""
+    return _adapt_common(raw, engine="static", artefact=artefact, **kw)
+
+
+def from_sca(raw: dict[str, Any], *, artefact: str = "sca.json", **kw: Any) -> Finding:
+    """Adapt an sca.py finding dict into a validated canonical Finding."""
+    return _adapt_common(raw, engine="sca", artefact=artefact, **kw)
+
+
+def from_mobsf(raw: dict[str, Any], *, artefact: str = "mobsf.json", **kw: Any) -> Finding:
+    """Adapt a mobsf.py finding dict into a validated canonical Finding."""
+    return _adapt_common(raw, engine="mobsf", artefact=artefact, **kw)
+
+
+def from_dynamic(raw: dict[str, Any], *, artefact: str = "dynamic/findings.json", **kw: Any) -> Finding:
+    """Adapt a dynamic.py finding dict into a validated canonical Finding."""
+    return _adapt_common(raw, engine="dynamic", artefact=artefact, **kw)
+
+
+def from_zap(raw: dict[str, Any], *, artefact: str = "dynamic/zap/zap_passive.json", **kw: Any) -> Finding:
+    """Adapt either a raw ZAP alert dict or a normalized ZAP-* dict into a Finding."""
+    if not isinstance(raw, dict):
+        raise SchemaValidationError(["ZAP finding must be an object"])
+    if "rule_id" in raw:
+        return _adapt_common(raw, engine="zap", artefact=artefact, **kw)
+    alert_raw = raw.get("alert")
+    if not alert_raw:
+        raise SchemaValidationError(["ZAP alert missing 'alert' or 'rule_id'"])
+    risk = str(raw.get("risk") or "").lower()
+    alert_name = C.redact(str(alert_raw))
+    clean_rule_name = _NON_ALNUM_RE.sub("-", alert_name)[:24].strip("-") or "PASSIVE"
+    cwes: list[Any] = []
+    if isinstance(raw.get("cweid"), list):
+        for c in raw["cweid"]:
+            val = c.get("id") if isinstance(c, dict) else c
+            if val is not None and str(val).strip() not in ("", "None"):
+                cwes.append(val)
+    normalized = {
+        "rule_id": f"ZAP-{clean_rule_name}".upper(),
+        "title": f"Passive proxy alert: {alert_name}",
+        "severity": (
+            "high" if risk in ("high", "critical")
+            else "medium" if risk == "medium"
+            else "low"
+        ),
+        "masvs": "MASVS-NETWORK-1",
+        "confidence": "likely",
+        "evidence": C.redact(f"{raw.get('url', '')} — {raw.get('evidence', '')}"[:400]),
+        "location": C.redact(str(raw.get("url", ""))),
+        "snippet": "",
+        "source": "zap",
+        "cwes": cwes,
+    }
+    return _adapt_common(normalized, engine="zap", artefact=artefact, **kw)
+
+
+def from_plugin(
+    raw: dict[str, Any],
+    *,
+    engine: str = "plugin",
+    artefact: str = "",
+    **kw: Any,
+) -> Finding:
+    """Adapt a generic plugin finding dict into a validated canonical Finding."""
+    eng = str(raw.get("source") or engine or "plugin").strip() or "plugin"
+    art = artefact or f"findings.{eng}.json"
+    return _adapt_common(raw, engine=eng, artefact=art, **kw)
+
+
+_ENGINE_ADAPTERS = {
+    "static": from_static,
+    "sca": from_sca,
+    "mobsf": from_mobsf,
+    "dynamic": from_dynamic,
+    "zap": from_zap,
+}
+
+
+def adapt_finding(raw: dict[str, Any], *, engine: str | None = None, **kw: Any) -> Finding:
+    """Dispatch a raw engine finding dict to the matching engine adapter."""
+    if not isinstance(raw, dict):
+        raise SchemaValidationError(["finding must be an object"])
+    eng = str(engine or raw.get("source") or "").strip().lower()
+    if "+" in eng:
+        eng = eng.split("+", 1)[0]
+    if not eng:
+        rid = str(raw.get("rule_id") or "").upper()
+        if rid.startswith("ZAP-") or "alert" in raw:
+            eng = "zap"
+        elif rid.startswith("MOBSF-"):
+            eng = "mobsf"
+        elif rid.startswith("SCA-"):
+            eng = "sca"
+        elif rid.startswith("DYN-"):
+            eng = "dynamic"
+        else:
+            eng = "static"
+    adapter = _ENGINE_ADAPTERS.get(eng)
+    if adapter is not None:
+        return adapter(raw, **kw)
+    return from_plugin(raw, engine=eng, **kw)
+
+
+def adapt_findings(
+    raw_items: list[dict[str, Any]],
+    *,
+    engine: str,
+    **kw: Any,
+) -> list[dict[str, Any]]:
+    """Adapt and validate a list of engine findings to v1+canonical dicts, skipping invalid items."""
+    out: list[dict[str, Any]] = []
+    for item in raw_items:
+        try:
+            out.append(adapt_finding(item, engine=engine, **kw).to_v1())
+        except SchemaValidationError as exc:
+            C.warn(f"{engine}: rejected invalid finding: {exc}")
+    return out

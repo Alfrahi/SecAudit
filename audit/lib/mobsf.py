@@ -19,6 +19,7 @@ import time
 from pathlib import Path
 
 from . import common as C
+from . import schema as SC
 
 DEFAULT_CONTAINER = "mobsf-audit"
 DEFAULT_IMAGE = "opensecurity/mobile-security-framework-mobsf:latest"
@@ -491,12 +492,17 @@ def run(apks: list[Path], cfg: C.Config | dict | None = None) -> int:
             # The raw report is evidence, so it must sit inside the same
             # redaction boundary as `mobsf.json` and every rendered report.
             C.write_json(base / "mobsf_raw.json", _redact_payload(rep))
-            findings = _normalise(rep, cfg=c)
+            findings = SC.adapt_findings(
+                _normalise(rep, cfg=c),
+                engine="mobsf",
+                apk_sha256=str(h or ""),
+            )
             # `mobsf.json` is a persisted work artefact (clean keeps it), so it
             # must sit in the same redaction boundary as mobsf_raw.json - not
             # only be redacted later at report-render time.
             C.write_json(base / "mobsf.json",
-                         {"hash": h, "findings": _redact_payload(findings),
+                         {"schema_version": SC.SCHEMA_VERSION,
+                          "hash": h, "findings": _redact_payload(findings),
                           "generated_at": C.now_iso()})
             C.ok(f"{apk.name}: {len(findings)} MobSF finding(s)")
     return 0

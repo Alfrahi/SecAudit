@@ -15,6 +15,7 @@ import zipfile
 from pathlib import Path
 
 from . import common as C
+from . import schema as SC
 
 
 
@@ -307,7 +308,9 @@ def run(apks: list[Path], cfg: C.Config | dict | None = None) -> int:
 
         combined_state = f"{why}; {osv_status}"
 
-        C.write_json(base / "sca.json", {"findings": findings,
+        findings = SC.adapt_findings(findings, engine="sca")
+        C.write_json(base / "sca.json", {"schema_version": SC.SCHEMA_VERSION,
+                                         "findings": findings,
                                          "dependencies": dependencies,
                                          "db_state": combined_state,
                                          "generated_at": C.now_iso()})
