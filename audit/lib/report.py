@@ -8,7 +8,7 @@ import math
 import os
 import re
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 from . import common as C
 from . import coverage as COV
@@ -88,7 +88,7 @@ _{honesty_note}_
 {coverage}
 
 _Stages marked **not run** (or stale) were not part of this result; absent
-evidence is not evidence of absence._{coverage_notes}
+evidence is not evidence of absence._{coverage_notes}{rule_summary}
 
 ## 2. Coverage by MASVS control
 
@@ -354,8 +354,65 @@ def _evidence_locations_cap(cfg: C.Config | dict | None = None) -> int:
         return 15
 
 
+def _occurrence_count(f: dict) -> int:
+    """Return a finding's occurrence count, falling back to locations length or 1."""
+    extra = f.get("extra")
+    extra_occ = extra.get("occurrences") if isinstance(extra, dict) else None
+    for raw in (f.get("occurrences"), extra_occ):
+        if isinstance(raw, int) and not isinstance(raw, bool) and raw > 0:
+            return raw
+    locs = f.get("locations") or []
+    return max(1, len(locs)) if isinstance(locs, list) else 1
+
+
+def _rule_occurrences(findings: list[dict]) -> list[dict]:
+    """Aggregate finding counts and total occurrences per rule ID."""
+    grouped: dict[str, list[dict]] = {}
+    for f in findings:
+        rid = str(f.get("rule_id") or "UNKNOWN")
+        grouped.setdefault(rid, []).append(f)
+    rows: list[dict] = []
+    for rid, fs in grouped.items():
+        rows.append({
+            "rule_id": rid,
+            "severity": _worst_severity(fs),
+            "findings": len(fs),
+            "occurrences": sum(_occurrence_count(f) for f in fs),
+        })
+    rows.sort(key=lambda r: (-r["occurrences"], -C.SEV_ORDER.get(r["severity"], 0), r["rule_id"]))
+    return rows
+
+
+def _rule_occurrences_section(findings: list[dict]) -> str:
+    """Render a compact Section 1.2 table of per-rule occurrence counts."""
+    rows = _rule_occurrences(findings)
+    if not rows:
+        return ""
+    lines = [
+        "\n### 1.2 Occurrences by rule\n",
+        "| Rule | Worst severity | Findings | Occurrences |",
+        "|---|---|---|---|",
+    ]
+    for row in rows:
+        sev_label = C.SEV_LABEL.get(row["severity"], row["severity"])
+        lines.append(
+            f"| `{_clean_cell(row['rule_id'])}` | {sev_label} | {row['findings']} | {row['occurrences']} |"
+        )
+    return "\n".join(lines) + "\n"
+
+
 def _merge_into(dst: dict, src: dict, cfg: C.Config | dict | None = None) -> None:
     """Merge a duplicate finding into dst, keeping the strongest attributes."""
+    dst_extra = dst.get("extra")
+    src_extra = src.get("extra")
+    had_occ = (
+        "occurrences" in dst
+        or "occurrences" in src
+        or (isinstance(dst_extra, dict) and "occurrences" in dst_extra)
+        or (isinstance(src_extra, dict) and "occurrences" in src_extra)
+    )
+    dst_occ = _occurrence_count(dst)
+    src_occ = _occurrence_count(src)
     if C.SEV_ORDER.get(src.get("severity", "info"), 0) > C.SEV_ORDER.get(dst.get("severity", "info"), 0):
         dst["severity"] = src["severity"]
     if CONF_RANK.get(src.get("confidence", ""), 0) > CONF_RANK.get(dst.get("confidence", ""), 0):
@@ -423,6 +480,14 @@ def _merge_into(dst: dict, src: dict, cfg: C.Config | dict | None = None) -> Non
         dst["locations_truncated"] = is_trunc
         if is_trunc:
             dst.setdefault("extra", {})["locations_truncated"] = True
+    if had_occ or len(locs) > 1:
+        # Cross-engine merges combine views of the same underlying issue, so
+        # keep the highest explicit occurrence count (avoiding double-counting
+        # and path-spelling inflation across engines) or fall back to len(locs).
+        occ_total = max(dst_occ, src_occ) if had_occ else len(locs)
+        dst["occurrences"] = occ_total
+        if isinstance(dst.get("extra"), dict) and "occurrences" in dst["extra"]:
+            dst["extra"]["occurrences"] = occ_total
     sources = sorted(_sources(dst) | _sources(src))
     if sources:
         dst["sources"] = sources
@@ -1038,6 +1103,8 @@ def _block(f: dict, idx: int) -> str:
     title = f"{f['title']}{reach_suffix}"
     note_line = f"\n- **Note:** {C.redact(str(f['note']))}" if f.get("note") else ""
     alias_line = f"\n- **Also Reported As:** {', '.join(f['also_reported_as'])}" if f.get("also_reported_as") else ""
+    occ = _occurrence_count(f)
+    occ_line = f"\n- **Occurrences:** {occ}" if occ > 1 else ""
     return f"""### {idx}. {title}
 
 - **ID:** {f.get('rule_id')}{alias_line}
@@ -1045,7 +1112,7 @@ def _block(f: dict, idx: int) -> str:
 - **MASVS:** {f.get('masvs')}
 - **Confidence:** {f.get('confidence', 'potential')}
 - **Source:** {f.get('source', 'static')}
-- **Location:** `{loc}`
+- **Location:** `{loc}`{occ_line}
 - **Evidence:** {ev}{cve}{extra}{metadata}{snip}{note_line}
 """
 
@@ -1151,8 +1218,11 @@ class RenderResult(NamedTuple):
 
 
 class _SafeDict(dict):
+    _OPTIONAL_KEYS = frozenset({"rule_summary"})
+
     def __missing__(self, key: str) -> str:
-        C.warn(f"report template missing expected context key: '{key}'")
+        if key not in self._OPTIONAL_KEYS:
+            C.warn(f"report template missing expected context key: '{key}'")
         return ""
 
 
@@ -1184,7 +1254,7 @@ def render_json(findings: list[dict], context: dict | None = None) -> str:
     """Render findings and metadata into machine-readable JSON format."""
     raw_ctx = context or {}
     ctx = {k: v for k, v in raw_ctx.items()
-           if k not in ("suppressed_findings", "potential_leads")
+           if k not in ("suppressed_findings", "potential_leads", "rule_summary")
            and isinstance(v, (str, int, float, bool, list, dict))}
     redacted_ctx = redact_finding(ctx)
     redacted_findings = [redact_finding(f) for f in findings]
@@ -1561,6 +1631,8 @@ def render_app(apk: Path, include_potential: bool = False,
         "positives": pos_block,
         "coverage": COV.coverage_table(status),
         "coverage_notes": coverage_notes,
+        "rule_summary": _rule_occurrences_section(primary),
+        "rule_occurrences": _rule_occurrences(primary),
         "zap_scope": _zap_scope_note(cfg=c),
         "framework": _framework_block(framework),
         "framework_limit": _framework_limit(framework),
