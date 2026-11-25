@@ -271,7 +271,9 @@ def export(outdir: Path, cfg: C.Config | dict | None = None) -> bool:
     C.write_json(outdir / "zap_passive.json",
                  {"schema_version": SC.SCHEMA_VERSION,
                   "scanners": r.json() if r.status_code == 200 else {},
-                  "sites": sites, "alerts": valid_alerts, "generated_at": C.now_iso()})
+                  "sites": C.redact_data(sites),
+                  "alerts": C.redact_data(valid_alerts),
+                  "generated_at": C.now_iso()})
     C.ok(f"ZAP: {len(valid_alerts)} passive alert(s) exported")
     return True
 

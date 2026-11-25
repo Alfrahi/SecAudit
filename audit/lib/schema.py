@@ -397,13 +397,7 @@ def make_finding_id(rule_id: str, entity_id: str, evidence_sha256: str) -> str:
 
 
 def _redact_value(val: Any) -> Any:
-    if isinstance(val, str):
-        return C.redact(val)
-    if isinstance(val, list):
-        return [_redact_value(x) for x in val]
-    if isinstance(val, dict):
-        return {k: _redact_value(v) for k, v in val.items()}
-    return val
+    return C.redact_data(val)
 
 
 def _canonical_rule_id(rule_id: str | None) -> str:

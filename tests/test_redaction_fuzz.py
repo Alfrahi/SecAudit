@@ -1,6 +1,8 @@
 """Property/fuzz tests for redaction across all secret shapes and output paths."""
 import copy
 import json
+import random
+import string
 import sys
 import tempfile
 import time
@@ -13,8 +15,11 @@ ROOT = HERE.parent
 sys.path.insert(0, str(ROOT / "audit"))
 
 from lib import common as C
-from lib import report as R
+from lib import dynamic as D
 from lib import mobsf as M
+from lib import report as R
+from lib import schema as SC
+from lib import zap as Z
 
 
 class TestRedactionValueShapes(unittest.TestCase):
@@ -548,6 +553,311 @@ class TestRedactionEdgeCases(unittest.TestCase):
             _ = C.redact(sample)
             elapsed = time.monotonic() - t0
             self.assertLess(elapsed, 5.0, f"redaction took {elapsed:.2f}s for {len(sample)}-char input")
+
+
+class TestRedactionPropertyFuzz(unittest.TestCase):
+    """Seeded property/fuzz tests across all secret value shapes, renderers, and artefact writers."""
+
+    _KEY_NAMES = (
+        "password", "passwd", "pwd", "secret", "api_key", "apikey",
+        "token", "auth_token", "access_token", "refresh_token", "client_secret",
+    )
+
+    def _rand_token(self, rng: random.Random, length: int = 18) -> str:
+        alphabet = string.ascii_letters + string.digits
+        return "FZ_" + "".join(rng.choice(alphabet) for _ in range(length))
+
+    def _rand_words(self, rng: random.Random, count: int = 3) -> str:
+        return " ".join(self._rand_token(rng, 8) for _ in range(count))
+
+    def _generate_shape_cases(self, rng: random.Random) -> list[tuple[str, str, str]]:
+        """Return ``(shape_name, rendered_text, canary_substring)`` tuples."""
+        key = rng.choice(self._KEY_NAMES)
+        single = self._rand_token(rng, 16)
+        multi = self._rand_words(rng, 3)
+        b64_body = "".join(rng.choice(string.ascii_letters + string.digits + "+/") for _ in range(20)) + "=="
+        cases: list[tuple[str, str, str]] = [
+            ("quoted_singleword", f'{key}="{single}"', single),
+            ("quoted_multiword", f'{key}="{multi}"', multi),
+            ("single_quoted_multiword", f"{key}='{multi}'", multi),
+            ("unquoted_assignment", f"{key} = {single}", single),
+            ("json_double_quoted", json.dumps({key: multi}), multi),
+            ("json_single_quoted", f"{{'{key}': '{multi}'}}", multi),
+            ("escaped_json_java", f'String k = "{{\\"{key}\\": \\"{multi}\\"}}";', multi),
+            ("xml_element", f'<string name="{key}">{multi}</string>', multi),
+            ("xml_attribute", f'<item name="{key}" value="{multi}"/>', multi),
+            ("putString_multiword", f'ed.putString("{key}", "{multi}")', multi),
+            ("clipdata_multiword", f'ClipData.newPlainText("lbl", "{multi}")', multi),
+            ("pem_block", f"-----BEGIN RSA PRIVATE KEY-----\n{single}\n-----END RSA PRIVATE KEY-----", single),
+            ("secretkeyspec", f'new SecretKeySpec("{single}", "AES")', single),
+            ("stripe_live", f"sk_live_{single[3:]}", single[3:]),
+            ("aws_key", f"AKIA{''.join(rng.choice(string.ascii_uppercase + string.digits) for _ in range(16))}", ""),
+            ("google_api_key", f"AIza{''.join(rng.choice(string.ascii_letters + string.digits + '-_') for _ in range(35))}", ""),
+            ("github_pat", f"ghp_{''.join(rng.choice(string.ascii_letters + string.digits) for _ in range(36))}", ""),
+            ("slack_bot", f"xoxb-{''.join(rng.choice(string.ascii_letters + string.digits + '-') for _ in range(20))}", ""),
+            (
+                "jwt",
+                "eyJ" + "".join(rng.choice(string.ascii_letters + string.digits) for _ in range(14))
+                + ".eyJ" + "".join(rng.choice(string.ascii_letters + string.digits) for _ in range(14))
+                + "." + "".join(rng.choice(string.ascii_letters + string.digits) for _ in range(18)),
+                "",
+            ),
+            ("bearer", f"Authorization: Bearer {b64_body}", b64_body),
+            ("basic", f"Authorization: Basic {b64_body}", b64_body),
+            ("query_param", f"https://api.example.test/v1?{key}={single}", single),
+            ("cli_flag", f'tool --{key}="{multi}" --done', multi),
+        ]
+        # Fill full-token canary for prefixed/JWT patterns where suffix must not survive
+        out: list[tuple[str, str, str]] = []
+        for shape, text, canary in cases:
+            if not canary:
+                if shape == "aws_key":
+                    canary = text[4:]
+                elif shape == "google_api_key":
+                    canary = text[4:]
+                elif shape == "github_pat":
+                    canary = text[4:]
+                elif shape == "slack_bot":
+                    canary = text[5:]
+                elif shape == "jwt":
+                    canary = text.split(".", 1)[1]
+            out.append((shape, text, canary))
+        return out
+
+    def test_fuzz_all_value_shapes_direct_and_idempotent(self):
+        rng = random.Random(20261125)
+        for iteration in range(12):
+            for shape, sample, canary in self._generate_shape_cases(rng):
+                with self.subTest(iteration=iteration, shape=shape):
+                    redacted = C.redact(sample)
+                    self.assertIn("[REDACTED", redacted, f"{shape}: {redacted!r}")
+                    self.assertNotIn(canary, redacted, f"{shape} leaked canary {canary!r}")
+                    self.assertEqual(redacted, C.redact(redacted), f"{shape} not idempotent")
+
+                    nested = {sample: [sample], "nested": {"v": sample}}
+                    redacted_nested = C.redact_data(nested)
+                    serialized = json.dumps(redacted_nested)
+                    self.assertNotIn(canary, serialized)
+
+    def test_fuzz_all_renderers_md_json_sarif_html(self):
+        rng = random.Random(20261126)
+        shape_cases = self._generate_shape_cases(rng)
+        findings = []
+        canaries = []
+        for idx, (shape, sample, canary) in enumerate(shape_cases):
+            canaries.append((shape, canary))
+            findings.append({
+                "rule_id": "SECRET-ASSIGN",
+                "title": f"Hardcoded secret ({shape})",
+                "severity": "high",
+                "masvs": "MASVS-STORAGE-2",
+                "confidence": "confirmed",
+                "evidence": f"Matched {sample}",
+                "location": f"sources/com/example/Fuzz{idx}.java:{idx + 1}",
+                "snippet": sample,
+                "source": "static",
+            })
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            work = root / "work"
+            reports = root / "reports"
+            slug = "com.example.fuzz"
+            app_dir = work / slug
+            app_dir.mkdir(parents=True)
+            reports.mkdir(parents=True)
+            apk = root / "fuzz.apk"
+            apk.write_bytes(b"PK\x03\x04dummy")
+            (app_dir / "apk.path").write_text(str(apk.resolve()), encoding="utf-8")
+            C.write_json(app_dir / "inventory.json", {"package": slug, "sha256": "deadbeef"})
+            C.write_json(app_dir / "static.json", {"package": slug, "findings": findings})
+            cfg = C.Config({"paths": {"work": str(work), "reports": str(reports)}})
+
+            for fmt in ("markdown", "json", "sarif", "html"):
+                res = R.render_app(apk, cfg=cfg, fmt=fmt)
+                rendered = res.path.read_text(encoding="utf-8")
+                for shape, canary in canaries:
+                    self.assertNotIn(canary, rendered, f"{fmt} report leaked {shape} canary")
+
+            for artefact in (app_dir / "findings.all.json", reports / f"{slug}-findings.json"):
+                text = artefact.read_text(encoding="utf-8")
+                for shape, canary in canaries:
+                    self.assertNotIn(canary, text, f"{artefact.name} leaked {shape} canary")
+
+            # Also verify direct render() (both context-free and with context)
+            for idx, (shape, sample, canary) in enumerate(shape_cases[:6]):
+                f_sample = [findings[idx]]
+                rendered_block = R._block(f_sample[0], 1)
+                ctx = {
+                    "pkg": f"com.example {sample}", "version": "1.0", "apk": "a.apk",
+                    "sha": "x", "ts": "now", "sev_table": "", "score": 50, "rating": "poor",
+                    "coverage": "", "coverage_notes": "", "framework": "",
+                    "framework_limit": "", "findings": rendered_block, "third_party": "",
+                    "third_party_limit": "", "static_limit": "", "suppressed": "",
+                    "suppressed_findings": [], "potential_leads": [],
+                    "arbitration_section": "", "sbom_section": "",
+                    "honesty_note": "", "appendix_b": "", "engagement": "",
+                    "masvs_table": "", "positives": "", "zap_scope": "observed hosts",
+                }
+                for fmt in ("markdown", "html", "json", "sarif"):
+                    direct = R.render(f_sample, fmt=fmt, context=ctx)
+                    self.assertNotIn(canary, direct, f"direct render({fmt}) leaked {shape}")
+                    direct_bare = R.render(f_sample, fmt=fmt)
+                    self.assertNotIn(canary, direct_bare, f"bare render({fmt}) leaked {shape}")
+
+    def test_fuzz_artefact_writers_mobsf_dynamic_zap_static(self):
+        rng = random.Random(20261127)
+        cases = self._generate_shape_cases(rng)
+        canaries = [(shape, canary) for shape, _, canary in cases]
+        combined_payload = "\n".join(sample for _, sample, _ in cases)
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            apk = root / "app.apk"
+            apk.write_bytes(b"PK\x03\x04dummy")
+            base = root / "work" / "com.example.artefacts"
+            base.mkdir(parents=True)
+
+            # 1. MobSF artefacts (mobsf_raw.json + mobsf.json), including key-embedded secret
+            key_canary = cases[0][2]
+            rep = {
+                "code_analysis": {
+                    "findings": {
+                        "hardcoded_secret": {
+                            "metadata": {"severity": "high", "description": combined_payload},
+                            "files": {f"A.java?token={key_canary}": "1"},
+                        }
+                    }
+                }
+            }
+            cfg = C.Config({"mobsf": {"enabled": True, "api_url": "http://127.0.0.1:8000"}})
+            with mock.patch.object(M, "_api", return_value=("http://x", {"Authorization": "k"})), \
+                 mock.patch.object(M, "_api_status", return_value=200), \
+                 mock.patch.object(M, "_upload", return_value="h" * 32), \
+                 mock.patch.object(M, "_scan", return_value=True), \
+                 mock.patch.object(M, "_report", return_value=rep), \
+                 mock.patch.object(M.C, "workdir_for", return_value=base):
+                self.assertEqual(M.run([apk], cfg=cfg), 0)
+
+            for fname in ("mobsf_raw.json", "mobsf.json"):
+                text = (base / fname).read_text(encoding="utf-8")
+                for shape, canary in canaries:
+                    self.assertNotIn(canary, text, f"{fname} leaked {shape}")
+
+            # 2. Dynamic artefacts (events.json + findings.json + observations.json)
+            dyn_dir = base / "dynamic"
+            dyn_dir.mkdir(parents=True)
+            events = [{
+                "hook": "_util",
+                "ts": 1,
+                "data": {"event": "frida_error", "msg": combined_payload},
+            }]
+            D._persist(dyn_dir, events, cfg=cfg)
+            for fname in ("events.json", "findings.json", "observations.json"):
+                text = (dyn_dir / fname).read_text(encoding="utf-8")
+                for shape, canary in canaries:
+                    self.assertNotIn(canary, text, f"dynamic/{fname} leaked {shape}")
+
+            # 3. ZAP passive alerts artefact (zap_passive.json)
+            zap_dir = dyn_dir / "zap"
+
+            class FakeResp:
+                def __init__(self, status_code, body):
+                    self.status_code = status_code
+                    self._body = body
+
+                def json(self):
+                    return self._body
+
+            def fake_get(url, params=None, timeout=None):
+                if "/pscan/view/recordsToScan/" in url:
+                    return FakeResp(200, {"recordsToScan": "0"})
+                if "/core/view/sites/" in url:
+                    return FakeResp(200, {"sites": ["https://api.example.test"]})
+                if "/core/view/alerts/" in url:
+                    if str((params or {}).get("start", "0")) == "0":
+                        return FakeResp(200, {"alerts": [{
+                            "alert": "Token in URL",
+                            "risk": "high",
+                            "url": f"https://api.example.test/v1?api_key={cases[0][2]}",
+                            "evidence": combined_payload,
+                        }]})
+                    return FakeResp(200, {"alerts": []})
+                return FakeResp(404, {})
+
+            with mock.patch("requests.get", side_effect=fake_get):
+                self.assertTrue(Z.export(zap_dir, cfg=cfg))
+            zap_text = (zap_dir / "zap_passive.json").read_text(encoding="utf-8")
+            for shape, canary in canaries:
+                self.assertNotIn(canary, zap_text, f"zap_passive.json leaked {shape}")
+
+            # 4. Canonical schema static adapter
+            adapted = SC.adapt_findings([{
+                "rule_id": "SECRET-ASSIGN",
+                "title": "Hardcoded secret",
+                "severity": "high",
+                "masvs": "MASVS-STORAGE-2",
+                "confidence": "confirmed",
+                "evidence": combined_payload,
+                "location": "sources/Config.java:5",
+                "snippet": combined_payload,
+                "custom_field": combined_payload,
+            }], engine="static")
+            adapted_text = json.dumps(adapted)
+            for shape, canary in canaries:
+                self.assertNotIn(canary, adapted_text, f"schema adapt_findings leaked {shape}")
+
+    def test_fuzz_non_secret_controls_not_overmasked(self):
+        rng = random.Random(20261128)
+        safe_keys = ("display_name", "content_type", "user_label", "app_theme", "locale")
+        for _ in range(25):
+            k = rng.choice(safe_keys)
+            v = "safe_" + "".join(rng.choice(string.ascii_lowercase) for _ in range(10))
+            for benign in (
+                f'ed.putString("{k}", "{v}")',
+                json.dumps({k: v}),
+                f'<string name="{k}">{v}</string>',
+                "The Bearer scheme is defined in RFC 6750.",
+                "Basic authentication should be avoided over HTTP.",
+            ):
+                self.assertEqual(C.redact(benign), benign, f"over-masked benign text: {benign!r}")
+
+    def test_redact_data_handles_sets_bytes_and_key_collisions(self):
+        secret_a = "password=SecretAlpha123"
+        secret_b = "password=SecretBeta456"
+        payload = {
+            "api_key": b'token="BytesSecretValue99"',
+            "tags": {secret_a, "benign_tag"},
+            "frozen": frozenset([secret_b]),
+            f"https://example.test/a?token={secret_a}": "one",
+            f"https://example.test/a?token={secret_b}": "two",
+        }
+        red = C.redact_data(payload)
+        self.assertIn("api_key", red)
+        self.assertIsInstance(red["api_key"], bytes)
+        self.assertNotIn(b"BytesSecretValue99", red["api_key"])
+        self.assertIsInstance(red["tags"], set)
+        self.assertIn("benign_tag", red["tags"])
+        self.assertNotIn("SecretAlpha123", " ".join(red["tags"]))
+        self.assertIsInstance(red["frozen"], frozenset)
+        self.assertNotIn("SecretBeta456", " ".join(red["frozen"]))
+        self.assertEqual(sorted(v for k, v in red.items() if k.startswith("https://")), ["one", "two"])
+
+    def test_render_markdown_and_html_redact_non_section_context_fields(self):
+        ctx = {
+            "pkg": "com.example.my_secret_app",
+            "engagement": 'Engagement password="ClientSecretValue"',
+            "coverage_notes": 'Note: api_key="CoverageSecretValue"',
+            "framework": 'Framework token="FrameworkSecretValue"',
+            "findings": "None.",
+        }
+        md = R.render([], fmt="markdown", context=ctx)
+        html = R.render([], fmt="html", context=ctx)
+        for out in (md, html):
+            self.assertIn("com.example.my_secret_app", out)
+            self.assertNotIn("ClientSecretValue", out)
+            self.assertNotIn("CoverageSecretValue", out)
+            self.assertNotIn("FrameworkSecretValue", out)
 
 
 if __name__ == "__main__":
