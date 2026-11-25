@@ -1,0 +1,229 @@
+{
+  "package": "com.secaudit.fixture",
+  "apk": "apks/sec-fixture-vuln.apk",
+  "notes": "Vulnerable Java fixture baseline expectations.",
+  "rules": {
+    "CRYPTO-ECB": {
+      "expected": "fire",
+      "severity": "high",
+      "reason": "Expected finding on com.secaudit.fixture fixture baseline.",
+      "confidence": "likely"
+    },
+    "CRYPTO-HARDCODED-KEY": {
+      "expected": "fire",
+      "severity": "critical",
+      "reason": "Expected finding on com.secaudit.fixture fixture baseline.",
+      "confidence": "confirmed"
+    },
+    "CRYPTO-KEYSTORE": {
+      "expected": "fire",
+      "severity": "high",
+      "reason": "Expected finding on com.secaudit.fixture fixture baseline.",
+      "confidence": "potential"
+    },
+    "CRYPTO-LEGACY": {
+      "expected": "fire",
+      "severity": "medium",
+      "reason": "Expected finding on com.secaudit.fixture fixture baseline.",
+      "confidence": "likely"
+    },
+    "CRYPTO-NOIV": {
+      "expected": "fire",
+      "severity": "info",
+      "reason": "Expected finding on com.secaudit.fixture fixture baseline.",
+      "confidence": "potential"
+    },
+    "CRYPTO-STATICIV": {
+      "expected": "fire",
+      "severity": "high",
+      "reason": "Expected finding on com.secaudit.fixture fixture baseline.",
+      "confidence": "potential"
+    },
+    "IPC-DYNAMIC-LOAD": {
+      "expected": "fire",
+      "severity": "high",
+      "reason": "Expected finding on com.secaudit.fixture fixture baseline.",
+      "confidence": "likely"
+    },
+    "IPC-EXEC": {
+      "expected": "fire",
+      "severity": "high",
+      "reason": "Expected finding on com.secaudit.fixture fixture baseline.",
+      "confidence": "potential"
+    },
+    "IPC-EXPLICIT-INTENT": {
+      "expected": "fire",
+      "severity": "medium",
+      "reason": "Expected finding on com.secaudit.fixture fixture baseline.",
+      "confidence": "potential"
+    },
+    "LOG-SENSITIVE": {
+      "expected": "fire",
+      "severity": "medium",
+      "reason": "Expected finding on com.secaudit.fixture fixture baseline.",
+      "confidence": "potential"
+    },
+    "MANIFEST-ALLOWBACKUP": {
+      "expected": "fire",
+      "severity": "medium",
+      "reason": "Expected finding on com.secaudit.fixture fixture baseline.",
+      "confidence": "confirmed"
+    },
+    "MANIFEST-CLEARTEXT": {
+      "expected": "fire",
+      "severity": "high",
+      "reason": "Expected finding on com.secaudit.fixture fixture baseline.",
+      "confidence": "confirmed"
+    },
+    "MANIFEST-DEBUGGABLE": {
+      "expected": "fire",
+      "severity": "high",
+      "reason": "Expected finding on com.secaudit.fixture fixture baseline.",
+      "confidence": "confirmed"
+    },
+    "MANIFEST-DEEPLINK": {
+      "expected": "fire",
+      "severity": "medium",
+      "reason": "Expected finding on com.secaudit.fixture fixture baseline.",
+      "confidence": "confirmed"
+    },
+    "MANIFEST-EXPORTED-COMPONENTS": {
+      "expected": "fire",
+      "severity": "info",
+      "reason": "Expected finding on com.secaudit.fixture fixture baseline.",
+      "confidence": "confirmed"
+    },
+    "MANIFEST-EXPORTED-NO-PERM": {
+      "expected": "fire",
+      "severity": [
+        "medium",
+        "high"
+      ],
+      "reason": "Expected finding on com.secaudit.fixture fixture baseline.",
+      "confidence": "confirmed"
+    },
+    "MANIFEST-FLAG-SECURE": {
+      "expected": "fire",
+      "severity": "info",
+      "reason": "Expected finding on com.secaudit.fixture fixture baseline.",
+      "confidence": "potential"
+    },
+    "MANIFEST-NETSEC-CFG": {
+      "expected": "fire",
+      "severity": "high",
+      "reason": "Expected finding on com.secaudit.fixture fixture baseline.",
+      "confidence": "confirmed"
+    },
+    "MANIFEST-NO-PINNING": {
+      "expected": "fire",
+      "severity": "info",
+      "reason": "Expected finding on com.secaudit.fixture fixture baseline.",
+      "confidence": "potential"
+    },
+    "MANIFEST-SIGNING-MODERN": {
+      "expected": "fire",
+      "severity": "info",
+      "reason": "Expected finding on com.secaudit.fixture fixture baseline.",
+      "confidence": "confirmed"
+    },
+    "MANIFEST-TASKAFFINITY": {
+      "expected": "fire",
+      "severity": "medium",
+      "reason": "Expected finding on com.secaudit.fixture fixture baseline.",
+      "confidence": "potential"
+    },
+    "NET-CLEARTEXT": {
+      "expected": "fire",
+      "severity": "high",
+      "reason": "Expected finding on com.secaudit.fixture fixture baseline.",
+      "confidence": "likely"
+    },
+    "NET-TRUST-ALL": {
+      "expected": "fire",
+      "severity": "critical",
+      "reason": "Expected finding on com.secaudit.fixture fixture baseline.",
+      "confidence": "likely"
+    },
+    "PRIV-BROADCAST": {
+      "expected": "fire",
+      "severity": "medium",
+      "reason": "Expected finding on com.secaudit.fixture fixture baseline.",
+      "confidence": "potential"
+    },
+    "SECRET-ASSIGN": {
+      "expected": "fire",
+      "severity": "high",
+      "reason": "Expected finding on com.secaudit.fixture fixture baseline.",
+      "confidence": "potential"
+    },
+    "SECRET-JWT-TOKEN": {
+      "expected": "fire",
+      "severity": "high",
+      "reason": "Expected finding on com.secaudit.fixture fixture baseline.",
+      "confidence": "likely"
+    },
+    "SECRET-STRIPE-KEY": {
+      "expected": "fire",
+      "severity": "critical",
+      "reason": "Expected finding on com.secaudit.fixture fixture baseline.",
+      "confidence": "confirmed"
+    },
+    "STORE-EXTERNAL": {
+      "expected": "fire",
+      "severity": "medium",
+      "reason": "Expected finding on com.secaudit.fixture fixture baseline.",
+      "confidence": "likely"
+    },
+    "STORE-PLAINTEXT": {
+      "expected": "fire",
+      "severity": "medium",
+      "reason": "Expected finding on com.secaudit.fixture fixture baseline.",
+      "confidence": "likely"
+    },
+    "WEB-FILE-ACCESS": {
+      "expected": "fire",
+      "severity": "high",
+      "reason": "Expected finding on com.secaudit.fixture fixture baseline.",
+      "confidence": "likely"
+    },
+    "WEB-JS-BRIDGE": {
+      "expected": "fire",
+      "severity": "high",
+      "reason": "Expected finding on com.secaudit.fixture fixture baseline.",
+      "confidence": "likely"
+    },
+    "WEB-JS-ENABLED": {
+      "expected": "fire",
+      "severity": "low",
+      "reason": "Expected finding on com.secaudit.fixture fixture baseline."
+    },
+    "WEB-SSL-ERROR": {
+      "expected": "fire",
+      "severity": "critical",
+      "reason": "Expected finding on com.secaudit.fixture fixture baseline.",
+      "confidence": "likely"
+    },
+    "WEB-UNIVERSAL-FILE-ACCESS": {
+      "expected": "fire",
+      "severity": "high",
+      "reason": "Expected finding on com.secaudit.fixture fixture baseline.",
+      "confidence": "likely"
+    },
+    "MANIFEST-PINNING": {
+      "expected": "silent",
+      "reason": "Fixture defines no certificate pin-set."
+    },
+    "MANIFEST-V1-ONLY-SIGNING": {
+      "expected": "silent",
+      "reason": "Fixture is signed with modern v2+ scheme."
+    },
+    "NATIVE-CLEARTEXT": {
+      "expected": "silent",
+      "reason": "Vulnerable Java fixture bundles no native cleartext endpoint."
+    },
+    "NATIVE-CRYPTO-ECB": {
+      "expected": "silent",
+      "reason": "Vulnerable Java fixture bundles no native ECB string."
+    }
+  }
+}
