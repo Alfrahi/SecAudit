@@ -10314,6 +10314,9 @@ class TestRuleCorpusEnforcement(unittest.TestCase):
             rc = mod.main(["--strict"])
         self.assertEqual(rc, 0)
         text = out.getvalue()
+        self.assertIn(f"native {len(RC.NATIVE_RULES)}/{len(RC.NATIVE_RULES)} = 100.0%", text)
+        self.assertIn(f"smali {len(RC.SMALI_RULES)}/{len(RC.SMALI_RULES)} = 100.0%", text)
+        self.assertIn(f"manifest {len(RM.MANIFEST_RULES)}/{len(RM.MANIFEST_RULES)} = 100.0%", text)
         self.assertIn("Burn-down list", text)
         self.assertIn("grandfathered max", text)
         for rid in mod.LEGACY_UNSAMPLED_RULES:
@@ -10447,6 +10450,122 @@ class TestRuleCorpusEnforcement(unittest.TestCase):
         finally:
             TestRuleCorpus.CORPUS.clear()
             TestRuleCorpus.CORPUS.update(orig_corpus)
+
+    def test_check_corpus_fails_on_missing_native_smali_or_manifest_rule(self):
+        mod = self._load_corpus_checker()
+
+        with mock.patch.object(
+            RC,
+            "NATIVE_RULES",
+            list(RC.NATIVE_RULES) + [{"id": "DUMMY-NATIVE-RULE", "title": "Dummy"}],
+        ):
+            for strict, no_bd in ((False, False), (True, False), (True, True)):
+                code, errors = mod.check_corpus(strict=strict, no_burndown=no_bd)
+                self.assertEqual(code, 1)
+                self.assertTrue(
+                    any("New native rule(s)" in err and "DUMMY-NATIVE-RULE" in err for err in errors),
+                    errors,
+                )
+
+        with mock.patch.object(
+            RC,
+            "SMALI_RULES",
+            list(RC.SMALI_RULES) + [{"id": "DUMMY-SMALI-RULE", "title": "Dummy"}],
+        ):
+            code, errors = mod.check_corpus(strict=True)
+            self.assertEqual(code, 1)
+            self.assertTrue(
+                any("New smali rule(s)" in err and "DUMMY-SMALI-RULE" in err for err in errors),
+                errors,
+            )
+
+        with mock.patch.dict(
+            RM.MANIFEST_RULES,
+            {"DUMMY-MANIFEST-RULE": {"id": "DUMMY-MANIFEST-RULE", "title": "Dummy"}},
+        ):
+            code, errors = mod.check_corpus(strict=True)
+            self.assertEqual(code, 1)
+            self.assertTrue(
+                any("New manifest rule(s)" in err and "DUMMY-MANIFEST-RULE" in err for err in errors),
+                errors,
+            )
+
+    def test_check_corpus_detects_unknown_or_malformed_extended_corpus_entries(self):
+        mod = self._load_corpus_checker()
+        from tests.test_rule_corpus import (
+            TestManifestRuleCorpus,
+            TestNativeRuleCorpus,
+            TestSmaliRuleCorpus,
+        )
+
+        surfaces = (
+            ("code", "rules_code.RULES", TestRuleCorpus.CORPUS),
+            ("native", "rules_code.NATIVE_RULES", TestNativeRuleCorpus.CORPUS),
+            ("smali", "rules_code.SMALI_RULES", TestSmaliRuleCorpus.CORPUS),
+            ("manifest", "rules_manifest.MANIFEST_RULES", TestManifestRuleCorpus.CORPUS),
+        )
+        for surface, source_label, corpus in surfaces:
+            sample_key = next(iter(corpus))
+            with mock.patch.dict(
+                corpus,
+                {
+                    sample_key: (corpus[sample_key][0], []),
+                    "NONEXISTENT-EXTENDED-999": (["pos"], ["neg"]),
+                },
+            ):
+                code, errors = mod.check_corpus(strict=False)
+                self.assertEqual(code, 1, surface)
+                self.assertTrue(
+                    any("0 negative samples" in err and f"({surface})" in err for err in errors),
+                    errors,
+                )
+                self.assertTrue(
+                    any(
+                        "NONEXISTENT-EXTENDED-999" in err and source_label in err
+                        for err in errors
+                    ),
+                    errors,
+                )
+
+    def test_surface_stats_computes_counts_and_zero_rule_edge_case(self):
+        mod = self._load_corpus_checker()
+        stats = mod._surface_stats([
+            ("code", "SRC", {"A", "B", "C"}, {"A": (["p"], ["n"]), "Z": (["p"], ["n"])}),
+            ("empty", "SRC", set(), {}),
+        ])
+        self.assertEqual(stats[0][0], "code")
+        self.assertEqual(stats[0][1], 1)
+        self.assertEqual(stats[0][2], 3)
+        self.assertAlmostEqual(stats[0][3], 100.0 / 3.0)
+        self.assertEqual(stats[1], ("empty", 0, 0, 0.0))
+
+    def test_check_corpus_cli_strict_exits_zero_and_reports_all_surfaces(self):
+        from tests.test_rule_corpus import (
+            TestManifestRuleCorpus,
+            TestNativeRuleCorpus,
+            TestSmaliRuleCorpus,
+        )
+
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "scripts" / "check_rule_corpus.py"), "--strict"],
+            cwd=str(ROOT),
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        expected_surfaces = (
+            ("code", {r["id"] for r in RC.RULES}, TestRuleCorpus.CORPUS),
+            ("native", {r["id"] for r in RC.NATIVE_RULES}, TestNativeRuleCorpus.CORPUS),
+            ("smali", {r["id"] for r in RC.SMALI_RULES}, TestSmaliRuleCorpus.CORPUS),
+            ("manifest", set(RM.MANIFEST_RULES.keys()), TestManifestRuleCorpus.CORPUS),
+        )
+        for name, rule_ids, corpus in expected_surfaces:
+            total = len(rule_ids)
+            sampled = len(rule_ids & corpus.keys())
+            pct = (sampled / total * 100.0) if total else 0.0
+            self.assertIn(f"{name} {sampled}/{total} = {pct:.1f}%", result.stdout)
+        self.assertIn("Burn-down list", result.stdout)
 
 
 class TestDetectionBreadthPhase4(unittest.TestCase):
