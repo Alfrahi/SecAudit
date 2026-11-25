@@ -1,0 +1,38 @@
+{
+  "file": "apks/sec-fixture-obfuscated.apk",
+  "name": "sec-fixture-obfuscated.apk",
+  "size_bytes": 16868,
+  "sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
+  "generated_at": "2026-01-01T00:00:00+0000",
+  "badging": {
+    "lines": {
+      "package": [
+        "name='com.secaudit.fixture.obfuscated'"
+      ],
+      "sdkVersion": [],
+      "targetSdkVersion": []
+    },
+    "firsts": {
+      "package": "name='com.secaudit.fixture.obfuscated'",
+      "sdkVersion": null,
+      "targetSdkVersion": null
+    }
+  },
+  "cert": {
+    "signer_dn": [
+      "CN=SecAudit Fixture, O=SecAudit, C=US"
+    ],
+    "schemes": [
+      "v1 (JAR)",
+      "v2+ (APK Sig Block)"
+    ],
+    "v1_only": false,
+    "date_lines": [
+      "Sun Nov 15 22:18:21 AST 2026 until: Thu Apr 02 22:18:21 AST 2054"
+    ],
+    "sha256_cert": "892bb6975d7ebd54d638a394bcc5d1df287a7877366b4c04764fe9983c3b95e8",
+    "raw_tail": "",
+    "source": "keytool"
+  },
+  "package": "com.secaudit.fixture.obfuscated"
+}

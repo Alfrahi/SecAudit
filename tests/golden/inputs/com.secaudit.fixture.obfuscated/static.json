@@ -1,0 +1,752 @@
+{
+  "package": "com.secaudit.fixture.obfuscated",
+  "apk": "apks/sec-fixture-obfuscated.apk",
+  "hash": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
+  "framework": {
+    "name": "java",
+    "language": "Java/Kotlin",
+    "opaque": false,
+    "evidence": [],
+    "native_libraries": 0
+  },
+  "include_sdk_scan": false,
+  "manifest": {
+    "components": [
+      {
+        "tag": "activity",
+        "name": ".MainActivity",
+        "exported": true,
+        "exported_attr": "true",
+        "has_filters": true,
+        "intent_filters": [
+          {
+            "actions": [
+              "android.intent.action.MAIN"
+            ],
+            "categories": [
+              "android.intent.category.LAUNCHER"
+            ],
+            "schemes": [],
+            "has_data": false,
+            "auto_verify": false
+          },
+          {
+            "actions": [
+              "android.intent.action.VIEW"
+            ],
+            "categories": [
+              "android.intent.category.DEFAULT",
+              "android.intent.category.BROWSABLE"
+            ],
+            "schemes": [
+              [
+                "secureaudit",
+                "login"
+              ]
+            ],
+            "has_data": true,
+            "auto_verify": false
+          }
+        ],
+        "permission": null,
+        "grantUriPermissions": null,
+        "launchMode": "0",
+        "taskAffinity": null,
+        "allowTaskReparenting": null,
+        "authorities": null,
+        "schemes": [
+          [
+            "secureaudit",
+            "login"
+          ]
+        ]
+      },
+      {
+        "tag": "activity",
+        "name": ".SecretActivity",
+        "exported": true,
+        "exported_attr": "true",
+        "has_filters": false,
+        "intent_filters": [],
+        "permission": null,
+        "grantUriPermissions": null,
+        "launchMode": null,
+        "taskAffinity": null,
+        "allowTaskReparenting": null,
+        "authorities": null,
+        "schemes": []
+      },
+      {
+        "tag": "service",
+        "name": ".SyncService",
+        "exported": true,
+        "exported_attr": "true",
+        "has_filters": false,
+        "intent_filters": [],
+        "permission": null,
+        "grantUriPermissions": null,
+        "launchMode": null,
+        "taskAffinity": null,
+        "allowTaskReparenting": null,
+        "authorities": null,
+        "schemes": []
+      },
+      {
+        "tag": "receiver",
+        "name": ".BootReceiver",
+        "exported": true,
+        "exported_attr": "true",
+        "has_filters": true,
+        "intent_filters": [
+          {
+            "actions": [
+              "android.intent.action.BOOT_COMPLETED"
+            ],
+            "categories": [],
+            "schemes": [],
+            "has_data": false,
+            "auto_verify": false
+          }
+        ],
+        "permission": null,
+        "grantUriPermissions": null,
+        "launchMode": null,
+        "taskAffinity": null,
+        "allowTaskReparenting": null,
+        "authorities": null,
+        "schemes": []
+      },
+      {
+        "tag": "provider",
+        "name": ".LeakyProvider",
+        "exported": true,
+        "exported_attr": "true",
+        "has_filters": false,
+        "intent_filters": [],
+        "permission": null,
+        "grantUriPermissions": null,
+        "launchMode": null,
+        "taskAffinity": null,
+        "allowTaskReparenting": null,
+        "authorities": "com.secaudit.fixture.leaky",
+        "schemes": [],
+        "metadata": []
+      }
+    ],
+    "permissions_declared": [],
+    "uses_permissions": [
+      "android.permission.INTERNET",
+      "android.permission.READ_EXTERNAL_STORAGE"
+    ],
+    "deeplinks": [
+      {
+        "component": ".MainActivity",
+        "type": "activity",
+        "scheme": "secureaudit",
+        "host": "login"
+      }
+    ],
+    "custom_perms": [],
+    "flags": {
+      "debuggable": "true",
+      "allowBackup": "true",
+      "usesCleartextTraffic": "true",
+      "networkSecurityConfig": "@xml/network_security_config"
+    },
+    "unparsed": false,
+    "shared_user_id": null,
+    "sdk": {
+      "minSdkVersion": null,
+      "targetSdkVersion": null
+    },
+    "package_attr": "com.secaudit.fixture.obfuscated"
+  },
+  "netcfg": [
+    {
+      "file": "work/com.secaudit.fixture.obfuscated/apktool/res/xml/network_security_config.xml",
+      "issue": "base-config cleartextTrafficPermitted=true"
+    },
+    {
+      "file": "work/com.secaudit.fixture.obfuscated/apktool/res/xml/network_security_config.xml",
+      "issue": "domain-config cleartextTrafficPermitted=true",
+      "host": "api.sec-fixture.test"
+    },
+    {
+      "file": "work/com.secaudit.fixture.obfuscated/apktool/res/xml/network_security_config.xml",
+      "issue": "trusts user-installed CAs",
+      "tag": "user_trust_anchors"
+    }
+  ],
+  "findings": [
+    {
+      "rule_id": "MANIFEST-DEBUGGABLE",
+      "title": "Application declares android:debuggable=true",
+      "severity": "high",
+      "masvs": "MASVS-RESILIENCE-1",
+      "confidence": "confirmed",
+      "evidence": "android:debuggable=\"true\"",
+      "location": "",
+      "snippet": "",
+      "cwe": "CWE-489",
+      "description": "A debuggable APK can be attached to by any app holding DEBUG_APPLICATION and exposes run-as, JDWP and relaxed hardening.",
+      "impact": "Trivial instrumentation with debuggers/Frida, relaxed self-integrity, and easier tampering.",
+      "remediation": "Ensure release builds set android:debuggable=false (default) and ship minified/obfuscated release variants.",
+      "verify": "`apktool d` decoded AndroidManifest.xml -> android:debuggable=\"true\".",
+      "source": "static",
+      "origin": "app",
+      "locations_truncated": false
+    },
+    {
+      "rule_id": "MANIFEST-ALLOWBACKUP",
+      "title": "android:allowBackup=true (data extractable via backup transport)",
+      "severity": "medium",
+      "masvs": "MASVS-STORAGE-1",
+      "confidence": "confirmed",
+      "evidence": "android:allowBackup=\"true\"",
+      "location": "",
+      "snippet": "",
+      "cwe": "CWE-530",
+      "description": "Backup-enabled apps can have their private data exported by a malicious backup transport on the device.",
+      "impact": "Extraction of tokens/sessions from app storage without root.",
+      "remediation": "Set android:allowBackup=false, or restrict it with androidx.androidx backup rules; exclude sensitive files explicitly.",
+      "verify": "Decoded AndroidManifest.xml carries android:allowBackup=\"true\".",
+      "source": "static",
+      "origin": "app",
+      "locations_truncated": false
+    },
+    {
+      "rule_id": "MANIFEST-CLEARTEXT",
+      "title": "android:usesCleartextTraffic=true",
+      "severity": "high",
+      "masvs": "MASVS-NETWORK-1",
+      "confidence": "confirmed",
+      "evidence": "android:usesCleartextTraffic=\"true\"",
+      "location": "",
+      "snippet": "",
+      "cwe": "CWE-319",
+      "description": "The app accepts plaintext HTTP for all destinations, exposing traffic to on-path interception.",
+      "impact": "Session cookies, tokens and PII readable on hostile networks; credential capture.",
+      "remediation": "Set usesCleartextTraffic=false and use a network_security_config with per-domain exceptions.",
+      "verify": "Decoded AndroidManifest.xml carries android:usesCleartextTraffic=\"true\".",
+      "source": "static",
+      "origin": "app",
+      "locations_truncated": false
+    },
+    {
+      "rule_id": "MANIFEST-EXPORTED-NO-PERM",
+      "title": "Exported component without permission guard",
+      "severity": "medium",
+      "masvs": "MASVS-PLATFORM-2",
+      "confidence": "confirmed",
+      "evidence": "activity .SecretActivity is exported and declares no android:permission",
+      "location": "AndroidManifest.xml",
+      "snippet": "",
+      "cwe": "CWE-926",
+      "description": "Activities, services, receivers or providers marked exported are reachable by any third-party app (standard launcher activities declaring MAIN and LAUNCHER are exempt).",
+      "impact": "Unauthorized component launch, intent spoofing, data leakage or privilege escalation on-device.",
+      "remediation": "Set android:exported=false where possible; otherwise guard with android:permission and validate all inputs.",
+      "verify": "Decoded AndroidManifest.xml: exported=\"true\" and no android:permission on the component (excluding launcher activities declaring MAIN and LAUNCHER).",
+      "source": "static",
+      "origin": "app",
+      "locations_truncated": false
+    },
+    {
+      "rule_id": "MANIFEST-EXPORTED-NO-PERM",
+      "title": "Exported component without permission guard",
+      "severity": "high",
+      "masvs": "MASVS-PLATFORM-2",
+      "confidence": "confirmed",
+      "evidence": "service .SyncService is exported and declares no android:permission",
+      "location": "AndroidManifest.xml",
+      "snippet": "",
+      "cwe": "CWE-926",
+      "description": "Activities, services, receivers or providers marked exported are reachable by any third-party app (standard launcher activities declaring MAIN and LAUNCHER are exempt).",
+      "impact": "Unauthorized component launch, intent spoofing, data leakage or privilege escalation on-device.",
+      "remediation": "Set android:exported=false where possible; otherwise guard with android:permission and validate all inputs.",
+      "verify": "Decoded AndroidManifest.xml: exported=\"true\" and no android:permission on the component (excluding launcher activities declaring MAIN and LAUNCHER).",
+      "source": "static",
+      "origin": "app",
+      "locations_truncated": false
+    },
+    {
+      "rule_id": "MANIFEST-EXPORTED-NO-PERM",
+      "title": "Exported component without permission guard",
+      "severity": "medium",
+      "masvs": "MASVS-PLATFORM-2",
+      "confidence": "confirmed",
+      "evidence": "receiver .BootReceiver is exported and declares no android:permission",
+      "location": "AndroidManifest.xml",
+      "snippet": "",
+      "cwe": "CWE-926",
+      "description": "Activities, services, receivers or providers marked exported are reachable by any third-party app (standard launcher activities declaring MAIN and LAUNCHER are exempt).",
+      "impact": "Unauthorized component launch, intent spoofing, data leakage or privilege escalation on-device.",
+      "remediation": "Set android:exported=false where possible; otherwise guard with android:permission and validate all inputs.",
+      "verify": "Decoded AndroidManifest.xml: exported=\"true\" and no android:permission on the component (excluding launcher activities declaring MAIN and LAUNCHER).",
+      "source": "static",
+      "origin": "app",
+      "locations_truncated": false
+    },
+    {
+      "rule_id": "MANIFEST-EXPORTED-NO-PERM",
+      "title": "Exported component without permission guard",
+      "severity": "high",
+      "masvs": "MASVS-PLATFORM-2",
+      "confidence": "confirmed",
+      "evidence": "provider .LeakyProvider is exported and declares no android:permission",
+      "location": "AndroidManifest.xml",
+      "snippet": "",
+      "cwe": "CWE-926",
+      "description": "Activities, services, receivers or providers marked exported are reachable by any third-party app (standard launcher activities declaring MAIN and LAUNCHER are exempt).",
+      "impact": "Unauthorized component launch, intent spoofing, data leakage or privilege escalation on-device.",
+      "remediation": "Set android:exported=false where possible; otherwise guard with android:permission and validate all inputs.",
+      "verify": "Decoded AndroidManifest.xml: exported=\"true\" and no android:permission on the component (excluding launcher activities declaring MAIN and LAUNCHER).",
+      "source": "static",
+      "origin": "app",
+      "locations_truncated": false
+    },
+    {
+      "rule_id": "MANIFEST-EXPORTED-COMPONENTS",
+      "title": "Exported component inventory",
+      "severity": "info",
+      "masvs": "MASVS-PLATFORM-2",
+      "confidence": "confirmed",
+      "evidence": "activity:.MainActivity(launcher-exempt); activity:.SecretActivity; service:.SyncService; receiver:.BootReceiver; provider:.LeakyProvider",
+      "location": "AndroidManifest.xml",
+      "snippet": "",
+      "cwe": "CWE-926",
+      "description": "Full inventory of exported components and whether they are permission-guarded or launcher-exempt.",
+      "impact": "Inventory finding for triage of the dynamic component-probing stage.",
+      "remediation": "Review each entry and confirm it is intentional.",
+      "verify": "Decoded AndroidManifest.xml export analysis.",
+      "source": "static",
+      "origin": "app",
+      "locations_truncated": false,
+      "components": [
+        {
+          "tag": "activity",
+          "name": ".MainActivity",
+          "exported": true,
+          "exported_attr": "true",
+          "has_filters": true,
+          "intent_filters": [
+            {
+              "actions": [
+                "android.intent.action.MAIN"
+              ],
+              "categories": [
+                "android.intent.category.LAUNCHER"
+              ],
+              "schemes": [],
+              "has_data": false,
+              "auto_verify": false
+            },
+            {
+              "actions": [
+                "android.intent.action.VIEW"
+              ],
+              "categories": [
+                "android.intent.category.DEFAULT",
+                "android.intent.category.BROWSABLE"
+              ],
+              "schemes": [
+                [
+                  "secureaudit",
+                  "login"
+                ]
+              ],
+              "has_data": true,
+              "auto_verify": false
+            }
+          ],
+          "permission": null,
+          "grantUriPermissions": null,
+          "launchMode": "0",
+          "taskAffinity": null,
+          "allowTaskReparenting": null,
+          "authorities": null,
+          "schemes": [
+            [
+              "secureaudit",
+              "login"
+            ]
+          ]
+        },
+        {
+          "tag": "activity",
+          "name": ".SecretActivity",
+          "exported": true,
+          "exported_attr": "true",
+          "has_filters": false,
+          "intent_filters": [],
+          "permission": null,
+          "grantUriPermissions": null,
+          "launchMode": null,
+          "taskAffinity": null,
+          "allowTaskReparenting": null,
+          "authorities": null,
+          "schemes": []
+        },
+        {
+          "tag": "service",
+          "name": ".SyncService",
+          "exported": true,
+          "exported_attr": "true",
+          "has_filters": false,
+          "intent_filters": [],
+          "permission": null,
+          "grantUriPermissions": null,
+          "launchMode": null,
+          "taskAffinity": null,
+          "allowTaskReparenting": null,
+          "authorities": null,
+          "schemes": []
+        },
+        {
+          "tag": "receiver",
+          "name": ".BootReceiver",
+          "exported": true,
+          "exported_attr": "true",
+          "has_filters": true,
+          "intent_filters": [
+            {
+              "actions": [
+                "android.intent.action.BOOT_COMPLETED"
+              ],
+              "categories": [],
+              "schemes": [],
+              "has_data": false,
+              "auto_verify": false
+            }
+          ],
+          "permission": null,
+          "grantUriPermissions": null,
+          "launchMode": null,
+          "taskAffinity": null,
+          "allowTaskReparenting": null,
+          "authorities": null,
+          "schemes": []
+        },
+        {
+          "tag": "provider",
+          "name": ".LeakyProvider",
+          "exported": true,
+          "exported_attr": "true",
+          "has_filters": false,
+          "intent_filters": [],
+          "permission": null,
+          "grantUriPermissions": null,
+          "launchMode": null,
+          "taskAffinity": null,
+          "allowTaskReparenting": null,
+          "authorities": "com.secaudit.fixture.leaky",
+          "schemes": [],
+          "metadata": []
+        }
+      ],
+      "launcher_exempt": [
+        ".MainActivity"
+      ]
+    },
+    {
+      "rule_id": "MANIFEST-DEEPLINK",
+      "title": "Deep link / App Link handler on exported component",
+      "severity": "medium",
+      "masvs": "MASVS-PLATFORM-3",
+      "confidence": "confirmed",
+      "evidence": ".MainActivity <- secureaudit://login",
+      "location": "AndroidManifest.xml",
+      "snippet": "",
+      "cwe": "CWE-939",
+      "description": "URL schemes handled by exported components are attacker-reachable from a browser or another app.",
+      "impact": "Parameter tampering, open redirect, forced WebView loads, prompt-injection into loaded content.",
+      "remediation": "Validate origin of the caller (Android App Links with autoVerify), whitelist hosts and sanitize every parameter.",
+      "verify": "Decoded AndroidManifest.xml <intent-filter> with <data android:scheme>.",
+      "source": "static",
+      "origin": "app",
+      "locations_truncated": false,
+      "deeplinks": [
+        {
+          "component": ".MainActivity",
+          "type": "activity",
+          "scheme": "secureaudit",
+          "host": "login"
+        }
+      ]
+    },
+    {
+      "rule_id": "MANIFEST-NETSEC-CFG",
+      "title": "network_security_config weaknesses",
+      "severity": "high",
+      "masvs": "MASVS-NETWORK-1",
+      "confidence": "confirmed",
+      "evidence": "base-config cleartextTrafficPermitted=true (work/com.secaudit.fixture.obfuscated/apktool/res/xml/network_security_config.xml); domain-config cleartextTrafficPermitted=true (work/com.secaudit.fixture.obfuscated/apktool/res/xml/network_security_config.xml); trusts user-installed CAs (work/com.secaudit.fixture.obfuscated/apktool/res/xml/network_security_config.xml)",
+      "location": "work/com.secaudit.fixture.obfuscated/apktool/res/xml/network_security_config.xml",
+      "snippet": "",
+      "cwe": "CWE-16",
+      "description": "Cleartext domains, user-trust anchors, or missing certificate pinning in the app's network security config. Sections the platform honours only in debuggable builds (debug-overrides and the user trust anchors they add) are downgraded to info on release-signed builds, where they are inert.",
+      "impact": "Some or all traffic remains interceptable despite a modern TLS configuration.",
+      "remediation": "cleartextTrafficPermitted=false globally, pin-set for critical hosts, and no user-trust anchors.",
+      "verify": "decoded res/xml/network_security_config*.xml",
+      "source": "static",
+      "origin": "app",
+      "locations_truncated": false
+    },
+    {
+      "rule_id": "MANIFEST-NO-PINNING",
+      "title": "No certificate pinning declared",
+      "severity": "info",
+      "masvs": "MASVS-NETWORK-2",
+      "confidence": "potential",
+      "evidence": "no pin-set in network_security_config and no CertificatePinner in code",
+      "location": "",
+      "snippet": "",
+      "cwe": "CWE-295",
+      "description": "No pin-set / CertificatePinner evidence found in config or code.",
+      "impact": "TLS interception with any CA cert would succeed where the client trusts it.",
+      "remediation": "Pin public keys for high-value hosts (with a backup pin) using the standard OkHttp CertificatePinner or network_security_config pin-set.",
+      "verify": "Absence of pin-set in res/xml/*.xml and CertificatePinner in decompiled code.",
+      "source": "static",
+      "origin": "app",
+      "locations_truncated": false
+    },
+    {
+      "rule_id": "MANIFEST-FLAG-SECURE",
+      "title": "No FLAG_SECURE protection on activity",
+      "severity": "info",
+      "masvs": "MASVS-PRIVACY-1",
+      "confidence": "potential",
+      "evidence": "no FLAG_SECURE in decompiled sources",
+      "location": "",
+      "snippet": "",
+      "cwe": "CWE-200",
+      "description": "No window FLAG_SECURE usage found in code.",
+      "impact": "Screenshots and screen-recording of sensitive screens are possible.",
+      "remediation": "Call getWindow().setFlags(FLAG_SECURE, FLAG_SECURE) on screens rendering credentials or financial data.",
+      "verify": "Absence of FLAG_SECURE in decompiled sources.",
+      "source": "static",
+      "origin": "app",
+      "locations_truncated": false
+    },
+    {
+      "rule_id": "MANIFEST-SIGNING-MODERN",
+      "title": "APK signed with modern signature schemes (v2/v3+)",
+      "severity": "info",
+      "masvs": "MASVS-RESILIENCE-1",
+      "confidence": "confirmed",
+      "evidence": "APK is signed with modern signature schemes: v1 (JAR), v2+ (APK Sig Block)",
+      "location": "APK signature",
+      "snippet": "",
+      "cwe": "CWE-345",
+      "description": "The APK is signed with modern APK Signature Scheme v2/v3, protecting both archive contents and ZIP metadata against modification.",
+      "impact": "Positive control: APK is protected by full-archive cryptographic signing schemes against tampering and Janus attacks.",
+      "remediation": "Maintain modern APK signature scheme v2 and v3/v4 signing in build and release pipelines.",
+      "verify": "Run `apksigner verify --verbose <apk>` and confirm v2/v3/v4 schemes are verified.",
+      "source": "static",
+      "origin": "app",
+      "positive": true,
+      "locations_truncated": false,
+      "schemes": [
+        "v1 (JAR)",
+        "v2+ (APK Sig Block)"
+      ],
+      "v1_only": false
+    },
+    {
+      "rule_id": "NET-CLEARTEXT",
+      "title": "Cleartext HTTP endpoint in code",
+      "severity": "high",
+      "masvs": "MASVS-NETWORK-1",
+      "confidence": "likely",
+      "evidence": "1 occurrence(s) in smali; impact: Plain HTTP exposes traffic to interception on hostile networks.",
+      "location": "smali/com/secaudit/fixture/VulnApp.smali:81",
+      "snippet": "const-string v1, \"http://api.sec-fixture.test/v1/balance\"",
+      "cwe": "CWE-319",
+      "description": "Plain HTTP exposes traffic to interception on hostile networks.",
+      "impact": "Plain HTTP exposes traffic to interception on hostile networks.",
+      "remediation": "Replace http:// endpoints with https:// and remove cleartext exceptions from network_security_config.",
+      "verify": "Search sources for http:// literals and confirm network_security_config permits cleartext only where unavoidable.",
+      "source": "static",
+      "origin": "app",
+      "locations_truncated": false,
+      "occurrences": 1,
+      "locations": [
+        {
+          "file": "smali/com/secaudit/fixture/VulnApp.smali",
+          "line": 81,
+          "snippet": "const-string v1, \"http://api.sec-fixture.test/v1/balance\""
+        }
+      ],
+      "engine": "smali",
+      "positive": false
+    },
+    {
+      "rule_id": "CRYPTO-ECB",
+      "title": "Weak cipher mode (ECB / no IV)",
+      "severity": "high",
+      "masvs": "MASVS-CRYPTO-1",
+      "confidence": "likely",
+      "evidence": "1 occurrence(s) in smali; impact: ECB leaks plaintext structure; identical blocks map to identical ciphertext.",
+      "location": "smali/com/secaudit/fixture/VulnApp.smali:138",
+      "snippet": "const-string v0, \"AES/ECB/PKCS5Padding\"",
+      "cwe": "CWE-327",
+      "description": "ECB leaks plaintext structure; identical blocks map to identical ciphertext.",
+      "impact": "ECB leaks plaintext structure; identical blocks map to identical ciphertext.",
+      "remediation": "Use an authenticated cipher mode such as AES/GCM/NoPadding with a fresh random IV/nonce per message.",
+      "verify": "Confirm Cipher.getInstance no longer requests */ECB/* and that each encryption call passes a fresh IvParameterSpec/GCMParameterSpec.",
+      "source": "static",
+      "origin": "app",
+      "locations_truncated": false,
+      "occurrences": 1,
+      "locations": [
+        {
+          "file": "smali/com/secaudit/fixture/VulnApp.smali",
+          "line": 138,
+          "snippet": "const-string v0, \"AES/ECB/PKCS5Padding\""
+        }
+      ],
+      "engine": "smali",
+      "positive": false
+    },
+    {
+      "rule_id": "CRYPTO-LEGACY",
+      "title": "Legacy/deprecated cipher or hash",
+      "severity": "medium",
+      "masvs": "MASVS-CRYPTO-2",
+      "confidence": "likely",
+      "evidence": "1 occurrence(s) in smali; impact: MD5/SHA-1 and DES-family are unsuitable for passwords or integrity; non-security contexts (cache keys, filenames, download hashes) are downgraded to info.",
+      "location": "smali/com/secaudit/fixture/VulnApp.smali:377",
+      "snippet": "const-string v0, \"MD5\"",
+      "cwe": "CWE-327",
+      "description": "MD5/SHA-1 and DES-family are unsuitable for passwords or integrity; non-security contexts (cache keys, filenames, download hashes) are downgraded to info.",
+      "impact": "MD5/SHA-1 and DES-family are unsuitable for passwords or integrity; non-security contexts (cache keys, filenames, download hashes) are downgraded to info.",
+      "remediation": "Replace MD5/SHA-1 and DES/RC4-family primitives with SHA-256+ or AES/GCM as appropriate for the use case.",
+      "verify": "Search decompiled sources for MessageDigest.getInstance(\"MD5\"/\"SHA-1\") and DES-family Cipher instances.",
+      "source": "static",
+      "origin": "app",
+      "locations_truncated": false,
+      "occurrences": 1,
+      "locations": [
+        {
+          "file": "smali/com/secaudit/fixture/VulnApp.smali",
+          "line": 377,
+          "snippet": "const-string v0, \"MD5\""
+        }
+      ],
+      "engine": "smali",
+      "positive": false,
+      "context": "unclassified"
+    },
+    {
+      "rule_id": "IPC-EXEC",
+      "title": "Shell command execution from app code",
+      "severity": "high",
+      "masvs": "MASVS-PLATFORM-2",
+      "confidence": "potential",
+      "evidence": "1 occurrence(s) in smali; impact: Runtime.exec / ProcessBuilder shells out from the app; review arguments for attacker-controlled input.",
+      "location": "smali/com/secaudit/fixture/VulnApp.smali:485",
+      "snippet": "invoke-virtual {v0, v1}, Ljava/lang/Runtime;->exec([Ljava/lang/String;)Ljava/lang/Process;",
+      "cwe": "CWE-78",
+      "description": "Runtime.exec / ProcessBuilder shells out from the app; review arguments for attacker-controlled input.",
+      "impact": "Runtime.exec / ProcessBuilder shells out from the app; review arguments for attacker-controlled input.",
+      "remediation": "Avoid Runtime.exec/ProcessBuilder where possible; if required, use fixed commands with allowlisted arguments and no user input.",
+      "verify": "Review every Runtime/ProcessBuilder call for attacker-controlled command or argument construction.",
+      "source": "static",
+      "origin": "app",
+      "locations_truncated": false,
+      "occurrences": 1,
+      "locations": [
+        {
+          "file": "smali/com/secaudit/fixture/VulnApp.smali",
+          "line": 485,
+          "snippet": "invoke-virtual {v0, v1}, Ljava/lang/Runtime;->exec([Ljava/lang/String;)Ljava/lang/Process;"
+        }
+      ],
+      "engine": "smali",
+      "positive": false
+    },
+    {
+      "rule_id": "STORE-EXTERNAL",
+      "title": "External storage used for app data",
+      "severity": "medium",
+      "masvs": "MASVS-STORAGE-1",
+      "confidence": "likely",
+      "evidence": "1 occurrence(s) in smali; impact: Files on shared external storage are readable by other apps with storage permissions.",
+      "location": "smali/com/secaudit/fixture/VulnApp.smali:568",
+      "snippet": "invoke-static {}, Landroid/os/Environment;->getExternalStorageDirectory()Ljava/io/File;",
+      "cwe": "CWE-522",
+      "description": "Files on shared external storage are readable by other apps with storage permissions.",
+      "impact": "Files on shared external storage are readable by other apps with storage permissions.",
+      "remediation": "Keep app data in app-private storage or getExternalFilesDir with scoped storage; never write sensitive data to world-readable external storage.",
+      "verify": "Check FileOutputStream/getExternalStorageDirectory usage for sensitive paths and permissions.",
+      "source": "static",
+      "origin": "app",
+      "locations_truncated": false,
+      "occurrences": 1,
+      "locations": [
+        {
+          "file": "smali/com/secaudit/fixture/VulnApp.smali",
+          "line": 568,
+          "snippet": "invoke-static {}, Landroid/os/Environment;->getExternalStorageDirectory()Ljava/io/File;"
+        }
+      ],
+      "engine": "smali",
+      "positive": false
+    },
+    {
+      "rule_id": "PRIV-BROADCAST",
+      "title": "Sensitive data broadcast without permission",
+      "severity": "medium",
+      "masvs": "MASVS-PRIVACY-1",
+      "confidence": "potential",
+      "evidence": "1 occurrence(s) in smali; impact: Unprotected broadcasts are visible to any receiver-declaring app.",
+      "location": "smali/com/secaudit/fixture/VulnApp.smali:65",
+      "snippet": "invoke-virtual {p1, v0}, Landroid/content/Context;->sendBroadcast(Landroid/content/Intent;)V",
+      "cwe": "CWE-927",
+      "description": "Unprotected broadcasts are visible to any receiver-declaring app.",
+      "impact": "Unprotected broadcasts are visible to any receiver-declaring app.",
+      "remediation": "Use LocalBroadcastManager or protect sendBroadcast with a signature permission and validate extras; avoid broadcasting sensitive data.",
+      "verify": "List sendBroadcast* call sites and confirm receiver permissions/scope.",
+      "source": "static",
+      "origin": "app",
+      "locations_truncated": false,
+      "occurrences": 1,
+      "locations": [
+        {
+          "file": "smali/com/secaudit/fixture/VulnApp.smali",
+          "line": 65,
+          "snippet": "invoke-virtual {p1, v0}, Landroid/content/Context;->sendBroadcast(Landroid/content/Intent;)V"
+        }
+      ],
+      "engine": "smali",
+      "positive": false
+    },
+    {
+      "rule_id": "SECRET-STRIPE-KEY",
+      "title": "Hardcoded Stripe live secret key",
+      "severity": "critical",
+      "masvs": "MASVS-STORAGE-2",
+      "confidence": "confirmed",
+      "evidence": "Hardcoded credential in resource file (Hardcoded Stripe live secret key); surface: resource",
+      "location": "res/values/strings.xml:3",
+      "snippet": "<string name=\"api_key\">[REDACTED]</string>",
+      "cwe": "CWE-798",
+      "description": "Stripe live secret key grants full access to merchant payment processing and customer records.",
+      "impact": "Stripe live secret key grants full access to merchant payment processing and customer records.",
+      "remediation": "Revoke the live secret key immediately in Stripe Dashboard; use only publishable keys (pk_live_...) in mobile apps.",
+      "verify": "Confirm no sk_live_* tokens exist in decompiled code.",
+      "source": "static",
+      "origin": "app",
+      "locations_truncated": false,
+      "surface": "resource",
+      "positive": false,
+      "key": "api_key"
+    }
+  ],
+  "counts": {
+    "high": 8,
+    "medium": 7,
+    "info": 4,
+    "critical": 1
+  },
+  "generated_at": "2026-01-01T00:00:00+0000"
+}

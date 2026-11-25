@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SecAudit Report - com.secaudit.fixture.clean</title>
+<style>
+body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; color: #24292e; max-width: 960px; margin: 40px auto; padding: 0 20px; }
+h1, h2, h3, h4 { border-bottom: 1px solid #eaecef; padding-bottom: 0.3em; margin-top: 24px; margin-bottom: 16px; }
+table { border-collapse: collapse; width: 100%; margin: 16px 0; }
+th, td { border: 1px solid #dfe2e5; padding: 6px 13px; text-align: left; }
+th { background-color: #f6f8fa; font-weight: 600; }
+tr:nth-child(2n) { background-color: #f8f8f8; }
+code { background-color: rgba(27,31,35,0.05); border-radius: 3px; padding: 0.2em 0.4em; font-family: monospace; font-size: 85%; }
+pre { background-color: #f6f8fa; border-radius: 3px; padding: 16px; overflow: auto; line-height: 1.45; }
+pre code { background-color: transparent; padding: 0; }
+blockquote { margin: 0; padding: 0 1em; color: #6a737d; border-left: 0.25em solid #dfe2e5; }
+ul { padding-left: 2em; }
+</style>
+</head>
+<body>
+<h1>Security Assessment Report — com.secaudit.fixture.clean</h1>
+<p><strong>Target:</strong> com.secaudit.fixture.clean ()</p>
+<p><strong>APK:</strong> <code>apks/sec-fixture-clean.apk</code></p>
+<p><strong>SHA-256:</strong> <code>22eee1124d4d656cc1dda6505415cf05f5946855ae4319305524ff7e9a78b834</code></p>
+<p><strong>Assessed:</strong> 2026-01-01T00:00:00+0000</p>
+<p><strong>Method:</strong> OWASP MASVS v2 / MASTG static + dynamic (client-side only)</p>
+<p><strong>Engagement:</strong> Local Services Android App Audit</p>
+<p>_Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); 1 potential lead(s) are itemised in Appendix B and cannot gate the build._</p>
+<h2>1. Summary</h2>
+<table>
+<tr><th>Severity</th><th>Count</th></tr>
+<tr><td>Critical</td><td>0</td></tr>
+<tr><td>High</td><td>0</td></tr>
+<tr><td>Medium</td><td>0</td></tr>
+<tr><td>Low</td><td>0</td></tr>
+<tr><td>Informational</td><td>4</td></tr>
+<tr><td>Heuristic leads (Appendix B)</td><td>1</td></tr>
+</table>
+<p><strong>Risk score: 100/100</strong> — no material findings</p>
+<h3>1.1 Stage coverage</h3>
+<table>
+<tr><th>Stage</th><th>Result</th><th>Age</th><th>Findings</th><th>Covers</th></tr>
+<tr><td>inventory</td><td>ran</td><td>today</td><td>0</td><td>signer certificate + manifest metadata</td></tr>
+<tr><td>static</td><td>ran</td><td>today</td><td>5</td><td>code, manifest, resource and native .so rules</td></tr>
+<tr><td>sca</td><td>**not run**</td><td>—</td><td>0</td><td>bundled library CVEs</td></tr>
+<tr><td>mobsf</td><td>**not run**</td><td>—</td><td>0</td><td>second static engine cross-check</td></tr>
+<tr><td>dynamic</td><td>**not run**</td><td>—</td><td>0</td><td>runtime crypto/storage/network/TLS/WebView/IPC/logs/device privacy (IDs, SMS, location)</td></tr>
+<tr><td>zap</td><td>**not run**</td><td>—</td><td>0</td><td>passive proxy traffic alerts</td></tr>
+</table>
+<p>_Stages marked <strong>not run</strong> (or stale) were not part of this result; absent</p>
+<p>evidence is not evidence of absence._</p>
+<h3>1.2 Occurrences by rule</h3>
+<table>
+<tr><th>Rule</th><th>Worst severity</th><th>Findings</th><th>Occurrences</th></tr>
+<tr><td>`MANIFEST-EXPORTED-COMPONENTS`</td><td>Informational</td><td>1</td><td>1</td></tr>
+<tr><td>`MANIFEST-PINNING`</td><td>Informational</td><td>1</td><td>1</td></tr>
+<tr><td>`MANIFEST-SIGNING-MODERN`</td><td>Informational</td><td>1</td><td>1</td></tr>
+<tr><td>`SECRET-GOOGLE-API`</td><td>Informational</td><td>1</td><td>1</td></tr>
+</table>
+<h2>2. Coverage by MASVS control</h2>
+<table>
+<tr><th>Control</th><th>Findings</th><th>Worst severity</th><th>Result</th><th>Examples</th></tr>
+<tr><td>MASVS-CRYPTO-1</td><td>1</td><td>Informational</td><td>info</td><td>Symmetric cipher used without an IV</td></tr>
+<tr><td>MASVS-NETWORK-2</td><td>0</td><td>Informational</td><td>positive</td><td>—</td></tr>
+<tr><td>MASVS-PLATFORM-2</td><td>1</td><td>Informational</td><td>info</td><td>Exported component inventory</td></tr>
+<tr><td>MASVS-RESILIENCE-1</td><td>0</td><td>Informational</td><td>positive</td><td>—</td></tr>
+<tr><td>MASVS-STORAGE-2</td><td>0</td><td>Informational</td><td>positive</td><td>—</td></tr>
+</table>
+<p>_No failures for a control means no defect was *detected*, not that the</p>
+<p>control was exhaustively verified; &quot;positive&quot; rows are controls observed in</p>
+<p>the app (for example <code>EncryptedSharedPreferences</code> in use)._</p>
+<h2>3. Positive controls / public configuration</h2>
+<ul>
+<li>Certificate pinning configured in network_security_config — api.example.com</li>
+<li>APK signed with modern signature schemes (v2/v3+) — APK is signed with modern signature schemes: v1 (JAR), v2+ (APK Sig Block)</li>
+<li>Hardcoded Google API key — Hardcoded public_client_key in resource file (Google API key; public client key, verify restrictions in Google Cloud Console); surface: resource</li>
+</ul>
+<h2>4. Findings</h2>
+<h3>1. Exported component inventory</h3>
+<ul>
+<li><strong>ID:</strong> MANIFEST-EXPORTED-COMPONENTS</li>
+<li><strong>Severity:</strong> Informational</li>
+<li><strong>MASVS:</strong> MASVS-PLATFORM-2</li>
+<li><strong>Confidence:</strong> confirmed</li>
+<li><strong>Source:</strong> static</li>
+<li><strong>Location:</strong> <code>AndroidManifest.xml</code></li>
+<li><strong>Evidence:</strong> activity:.MainActivity(launcher-exempt)</li>
+<li><strong>CWE:</strong> CWE-926</li>
+<li><strong>Description:</strong> Full inventory of exported components and whether they are permission-guarded or launcher-exempt.</li>
+<li><strong>Impact:</strong> Inventory finding for triage of the dynamic component-probing stage.</li>
+<li><strong>Remediation:</strong> Review each entry and confirm it is intentional.</li>
+<li><strong>Verification:</strong> Decoded AndroidManifest.xml export analysis.</li>
+</ul>
+<h3>2. Certificate pinning configured in network_security_config</h3>
+<ul>
+<li><strong>ID:</strong> MANIFEST-PINNING</li>
+<li><strong>Severity:</strong> Informational</li>
+<li><strong>MASVS:</strong> MASVS-NETWORK-2</li>
+<li><strong>Confidence:</strong> confirmed</li>
+<li><strong>Source:</strong> static</li>
+<li><strong>Location:</strong> <code>res/xml/</code></li>
+<li><strong>Evidence:</strong> api.example.com</li>
+<li><strong>CWE:</strong> CWE-295</li>
+<li><strong>Description:</strong> At least one &lt;domain-config&gt; declares a &lt;pin-set&gt; with certificate pins, binding the app to specific CAs or keys.</li>
+<li><strong>Impact:</strong> Positive control: pinning raises the bar for on-path interception on pinned hosts. Note pins carry an expiration date that must be maintained.</li>
+<li><strong>Remediation:</strong> No action - this is a strength. Keep pin sets and their expiration dates maintained, and ship a backup pin.</li>
+<li><strong>Verification:</strong> Decoded res/xml/network_security_config.xml contains a &lt;pin-set&gt; under the relevant &lt;domain-config&gt;.</li>
+</ul>
+<h3>3. APK signed with modern signature schemes (v2/v3+)</h3>
+<ul>
+<li><strong>ID:</strong> MANIFEST-SIGNING-MODERN</li>
+<li><strong>Severity:</strong> Informational</li>
+<li><strong>MASVS:</strong> MASVS-RESILIENCE-1</li>
+<li><strong>Confidence:</strong> confirmed</li>
+<li><strong>Source:</strong> static</li>
+<li><strong>Location:</strong> <code>APK signature</code></li>
+<li><strong>Evidence:</strong> APK is signed with modern signature schemes: v1 (JAR), v2+ (APK Sig Block)</li>
+<li><strong>CWE:</strong> CWE-345</li>
+<li><strong>Description:</strong> The APK is signed with modern APK Signature Scheme v2/v3, protecting both archive contents and ZIP metadata against modification.</li>
+<li><strong>Impact:</strong> Positive control: APK is protected by full-archive cryptographic signing schemes against tampering and Janus attacks.</li>
+<li><strong>Remediation:</strong> Maintain modern APK signature scheme v2 and v3/v4 signing in build and release pipelines.</li>
+<li><strong>Verification:</strong> Run <code>apksigner verify --verbose &lt;apk&gt;</code> and confirm v2/v3/v4 schemes are verified.</li>
+</ul>
+<h3>4. Hardcoded Google API key</h3>
+<ul>
+<li><strong>ID:</strong> SECRET-GOOGLE-API</li>
+<li><strong>Severity:</strong> Informational</li>
+<li><strong>MASVS:</strong> MASVS-STORAGE-2</li>
+<li><strong>Confidence:</strong> likely</li>
+<li><strong>Source:</strong> static</li>
+<li><strong>Location:</strong> <code>res/values/strings.xml:4</code></li>
+<li><strong>Evidence:</strong> Hardcoded public_client_key in resource file (Google API key; public client key, verify restrictions in Google Cloud Console); surface: resource</li>
+<li><strong>CWE:</strong> CWE-798</li>
+<li><strong>Description:</strong> Hardcoded Google API key found in source code; public client key, verify restrictions in Google Cloud Console.</li>
+<li><strong>Impact:</strong> Hardcoded Google API key found in source code; public client key, verify restrictions in Google Cloud Console.</li>
+<li><strong>Remediation:</strong> Restrict the Google API key in Google Cloud Console by Android package name and SHA-1 signing certificate fingerprint.</li>
+<li><strong>Verification:</strong> Check Google Cloud Console credentials page to ensure application and API restrictions are active.</li>
+</ul>
+<pre><code>&lt;string name=&quot;google_api_key&quot;&gt;[REDACTED]&lt;/string&gt;</code></pre>
+<h2>5. Methodology</h2>
+<p>1. Inventory: certificate + manifest metadata (<code>audit inventory</code>).</p>
+<p>2. Static: apktool decode + jadx decompile + MASVS-aligned rule scan.</p>
+<p>3. Native: ASCII strings of bundled <code>lib/&lt;abi&gt;/*.so</code> for endpoints and secrets.</p>
+<p>4. Dependency scan: OWASP dependency-check against bundled libraries.</p>
+<p>5. Static cross-check: MobSF rule engine (Docker, REST API).</p>
+<p>6. Dynamic: Frida hooks on a local emulator — crypto, storage, network, TLS</p>
+<p>trust, WebView, IPC, logging.</p>
+<p>7. Proxy: ZAP in <strong>passive</strong> mode only; no active scanning of third parties.</p>
+<p>Observation scope: <strong>observed hosts</strong> — every host contacted by the app under test on the authorised device/emulator, not a pre-declared target list.</p>
+<h2>6. Limitations</h2>
+<ul>
+<li>Client-side assessment: server-side behaviour was not attacked or probed.</li>
+<li>Native libraries (<code>.so</code>) and non-Java frameworks (Flutter/React Native)</li>
+</ul>
+<p>yield partial coverage.</p>
+<ul>
+<li>Runtime testing was performed with test accounts owned by the operator.</li>
+</ul>
+<h2>Software Bill of Materials (SBOM)</h2>
+<p>SCA stage was not run; bundled library inventory not assessed.</p>
+<h2>Appendix B — Analyst triage (unverified leads)</h2>
+<p><strong>Count:</strong> 1</p>
+<p>_Potential findings represent heuristic leads that carry reduced weight (0.35) in the risk score and cannot gate the build._</p>
+<h3>1. Symmetric cipher used without an IV</h3>
+<ul>
+<li><strong>ID:</strong> CRYPTO-NOIV</li>
+<li><strong>Severity:</strong> Informational</li>
+<li><strong>MASVS:</strong> MASVS-CRYPTO-1</li>
+<li><strong>Confidence:</strong> potential</li>
+<li><strong>Source:</strong> static</li>
+<li><strong>Location:</strong> <code>com/secaudit/fixture/clean/MainActivity.java:74</code></li>
+<li><strong>Evidence:</strong> 1 occurrence(s) across 1 file(s); impact: CBC/CTR/GCM/CFB/OFB transformation in use; confirm every Cipher.init supplies an IvParameterSpec/GCMParameterSpec.</li>
+</ul>
+<p><strong>More:</strong> <code>com/secaudit/fixture/clean/MainActivity.java:74</code></p>
+<ul>
+<li><strong>CWE:</strong> CWE-329</li>
+<li><strong>Description:</strong> CBC/CTR/GCM/CFB/OFB transformation in use; confirm every Cipher.init supplies an IvParameterSpec/GCMParameterSpec.</li>
+<li><strong>Impact:</strong> CBC/CTR/GCM/CFB/OFB transformation in use; confirm every Cipher.init supplies an IvParameterSpec/GCMParameterSpec.</li>
+<li><strong>Remediation:</strong> Generate a cryptographically random IV for every encryption operation and prepend/store it with the ciphertext.</li>
+<li><strong>Verification:</strong> Check that CBC/CTR/GCM/CFB/OFB encryption calls initialize with a new IvParameterSpec or GCMParameterSpec.</li>
+</ul>
+<pre><code>Cipher cipher = Cipher.getInstance(&quot;AES/GCM/NoPadding&quot;);</code></pre>
+</body>
+</html>

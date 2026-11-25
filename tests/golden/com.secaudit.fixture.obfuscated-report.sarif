@@ -1,0 +1,585 @@
+{
+  "$schema": "https://docs.oasis-open.org/sarif/sarif/v2.1.0/cos02/schemas/sarif-schema-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "SecAudit",
+          "version": "1.0.0",
+          "informationUri": "https://github.com/0Dev/SecAudit",
+          "rules": [
+            {
+              "id": "SECRET-STRIPE-KEY",
+              "name": "Hardcoded_Stripe_live_secret_key",
+              "shortDescription": {
+                "text": "Hardcoded Stripe live secret key"
+              },
+              "fullDescription": {
+                "text": "Stripe live secret key grants full access to merchant payment processing and customer records."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "security-severity": "9.0"
+              },
+              "help": {
+                "text": "Revoke the live secret key immediately in Stripe Dashboard; use only publishable keys (pk_live_...) in mobile apps."
+              }
+            },
+            {
+              "id": "MANIFEST-DEBUGGABLE",
+              "name": "Application_declares_android_debuggable_true",
+              "shortDescription": {
+                "text": "Application declares android:debuggable=true"
+              },
+              "fullDescription": {
+                "text": "A debuggable APK can be attached to by any app holding DEBUG_APPLICATION and exposes run-as, JDWP and relaxed hardening."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "security-severity": "7.0"
+              },
+              "help": {
+                "text": "Ensure release builds set android:debuggable=false (default) and ship minified/obfuscated release variants."
+              }
+            },
+            {
+              "id": "MANIFEST-CLEARTEXT",
+              "name": "android_usesCleartextTraffic_true",
+              "shortDescription": {
+                "text": "android:usesCleartextTraffic=true"
+              },
+              "fullDescription": {
+                "text": "The app accepts plaintext HTTP for all destinations, exposing traffic to on-path interception."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "security-severity": "7.0"
+              },
+              "help": {
+                "text": "Set usesCleartextTraffic=false and use a network_security_config with per-domain exceptions."
+              }
+            },
+            {
+              "id": "MANIFEST-EXPORTED-NO-PERM",
+              "name": "Exported_component_without_permission_guard",
+              "shortDescription": {
+                "text": "Exported component without permission guard"
+              },
+              "fullDescription": {
+                "text": "Activities, services, receivers or providers marked exported are reachable by any third-party app (standard launcher activities declaring MAIN and LAUNCHER are exempt)."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "security-severity": "7.0"
+              },
+              "help": {
+                "text": "Set android:exported=false where possible; otherwise guard with android:permission and validate all inputs."
+              }
+            },
+            {
+              "id": "MANIFEST-NETSEC-CFG",
+              "name": "network_security_config_weaknesses",
+              "shortDescription": {
+                "text": "network_security_config weaknesses"
+              },
+              "fullDescription": {
+                "text": "Cleartext domains, user-trust anchors, or missing certificate pinning in the app's network security config. Sections the platform honours only in debuggable builds (debug-overrides and the user trust anchors they add) are downgraded to info on release-signed builds, where they are inert."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "security-severity": "7.0"
+              },
+              "help": {
+                "text": "cleartextTrafficPermitted=false globally, pin-set for critical hosts, and no user-trust anchors."
+              }
+            },
+            {
+              "id": "NET-CLEARTEXT",
+              "name": "Cleartext_HTTP_endpoint_in_code",
+              "shortDescription": {
+                "text": "Cleartext HTTP endpoint in code"
+              },
+              "fullDescription": {
+                "text": "Plain HTTP exposes traffic to interception on hostile networks."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "security-severity": "7.0"
+              },
+              "help": {
+                "text": "Replace http:// endpoints with https:// and remove cleartext exceptions from network_security_config."
+              }
+            },
+            {
+              "id": "CRYPTO-ECB",
+              "name": "Weak_cipher_mode_ECB_no_IV",
+              "shortDescription": {
+                "text": "Weak cipher mode (ECB / no IV)"
+              },
+              "fullDescription": {
+                "text": "ECB leaks plaintext structure; identical blocks map to identical ciphertext."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "security-severity": "7.0"
+              },
+              "help": {
+                "text": "Use an authenticated cipher mode such as AES/GCM/NoPadding with a fresh random IV/nonce per message."
+              }
+            },
+            {
+              "id": "MANIFEST-ALLOWBACKUP",
+              "name": "android_allowBackup_true_data_extractable_via_backup_transport",
+              "shortDescription": {
+                "text": "android:allowBackup=true (data extractable via backup transport)"
+              },
+              "fullDescription": {
+                "text": "Backup-enabled apps can have their private data exported by a malicious backup transport on the device."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "security-severity": "4.0"
+              },
+              "help": {
+                "text": "Set android:allowBackup=false, or restrict it with androidx.androidx backup rules; exclude sensitive files explicitly."
+              }
+            },
+            {
+              "id": "MANIFEST-DEEPLINK",
+              "name": "Deep_link_App_Link_handler_on_exported_component",
+              "shortDescription": {
+                "text": "Deep link / App Link handler on exported component"
+              },
+              "fullDescription": {
+                "text": "URL schemes handled by exported components are attacker-reachable from a browser or another app."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "security-severity": "4.0"
+              },
+              "help": {
+                "text": "Validate origin of the caller (Android App Links with autoVerify), whitelist hosts and sanitize every parameter."
+              }
+            },
+            {
+              "id": "CRYPTO-LEGACY",
+              "name": "Legacy_deprecated_cipher_or_hash",
+              "shortDescription": {
+                "text": "Legacy/deprecated cipher or hash"
+              },
+              "fullDescription": {
+                "text": "MD5/SHA-1 and DES-family are unsuitable for passwords or integrity; non-security contexts (cache keys, filenames, download hashes) are downgraded to info."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "security-severity": "4.0"
+              },
+              "help": {
+                "text": "Replace MD5/SHA-1 and DES/RC4-family primitives with SHA-256+ or AES/GCM as appropriate for the use case."
+              }
+            },
+            {
+              "id": "STORE-EXTERNAL",
+              "name": "External_storage_used_for_app_data",
+              "shortDescription": {
+                "text": "External storage used for app data"
+              },
+              "fullDescription": {
+                "text": "Files on shared external storage are readable by other apps with storage permissions."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "security-severity": "4.0"
+              },
+              "help": {
+                "text": "Keep app data in app-private storage or getExternalFilesDir with scoped storage; never write sensitive data to world-readable external storage."
+              }
+            },
+            {
+              "id": "MANIFEST-EXPORTED-COMPONENTS",
+              "name": "Exported_component_inventory",
+              "shortDescription": {
+                "text": "Exported component inventory"
+              },
+              "fullDescription": {
+                "text": "Full inventory of exported components and whether they are permission-guarded or launcher-exempt."
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "security-severity": "2.0"
+              },
+              "help": {
+                "text": "Review each entry and confirm it is intentional."
+              }
+            },
+            {
+              "id": "MANIFEST-SIGNING-MODERN",
+              "name": "APK_signed_with_modern_signature_schemes_v2_v3",
+              "shortDescription": {
+                "text": "APK signed with modern signature schemes (v2/v3+)"
+              },
+              "fullDescription": {
+                "text": "The APK is signed with modern APK Signature Scheme v2/v3, protecting both archive contents and ZIP metadata against modification."
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "security-severity": "2.0"
+              },
+              "help": {
+                "text": "Maintain modern APK signature scheme v2 and v3/v4 signing in build and release pipelines."
+              }
+            }
+          ]
+        }
+      },
+      "results": [
+        {
+          "ruleId": "SECRET-STRIPE-KEY",
+          "level": "error",
+          "message": {
+            "text": "Hardcoded Stripe live secret key: Hardcoded credential in resource file (Hardcoded Stripe live secret key); surface: resource"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "res/values/strings.xml"
+                },
+                "region": {
+                  "startLine": 3
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "ba979e5e41f15de83f52f657f333c0be80ed5814f995c2440ec4b4618cc9fd4f"
+          }
+        },
+        {
+          "ruleId": "MANIFEST-DEBUGGABLE",
+          "level": "error",
+          "message": {
+            "text": "Application declares android:debuggable=true: android:debuggable=\"true\""
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "unknown"
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "e2b8232862e07b06f9d48280c762a9a343d88477d23d7f3cd7ecab21b2dc3367"
+          }
+        },
+        {
+          "ruleId": "MANIFEST-CLEARTEXT",
+          "level": "error",
+          "message": {
+            "text": "android:usesCleartextTraffic=true: android:usesCleartextTraffic=\"true\""
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "unknown"
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "47ae71fe81a25a8684f516e09a4bcd20499536e1e4ef89fb2fe91982fa9b4fe8"
+          }
+        },
+        {
+          "ruleId": "MANIFEST-EXPORTED-NO-PERM",
+          "level": "error",
+          "message": {
+            "text": "Exported component without permission guard: service .SyncService is exported and declares no android:permission"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "AndroidManifest.xml"
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "c08fbff66127397a72e4faf583480e33b8c10d79a8179fa2e0a7778843730fa6"
+          }
+        },
+        {
+          "ruleId": "MANIFEST-EXPORTED-NO-PERM",
+          "level": "error",
+          "message": {
+            "text": "Exported component without permission guard: provider .LeakyProvider is exported and declares no android:permission"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "AndroidManifest.xml"
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "c08fbff66127397a72e4faf583480e33b8c10d79a8179fa2e0a7778843730fa6"
+          }
+        },
+        {
+          "ruleId": "MANIFEST-NETSEC-CFG",
+          "level": "error",
+          "message": {
+            "text": "network_security_config weaknesses: base-config cleartextTrafficPermitted=true (work/com.secaudit.fixture.obfuscated/apktool/res/xml/network_security_config.xml); domain-config cleartextTrafficPermitted=true (work/com.secaudit.fixture.obfuscated/apktool/res/xml/network_security_config.xml); trusts user-installed CAs (work/com.secaudit.fixture.obfuscated/apktool/res/xml/network_security_config.xml)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "work/com.secaudit.fixture.obfuscated/apktool/res/xml/network_security_config.xml"
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "95c5b1a73f9529ba00ca704805517bc72cf75be44d063aa20483ab7f85356646"
+          }
+        },
+        {
+          "ruleId": "NET-CLEARTEXT",
+          "level": "error",
+          "message": {
+            "text": "Cleartext HTTP endpoint in code: 1 occurrence(s) in smali; impact: Plain HTTP exposes traffic to interception on hostile networks."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "smali/com/secaudit/fixture/VulnApp.smali"
+                },
+                "region": {
+                  "startLine": 81
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "be755fbf11dc8e7ccf7e00bbff6c19f3536cf19ff3058391c0b2218cd56d767f"
+          }
+        },
+        {
+          "ruleId": "CRYPTO-ECB",
+          "level": "error",
+          "message": {
+            "text": "Weak cipher mode (ECB / no IV): 1 occurrence(s) in smali; impact: ECB leaks plaintext structure; identical blocks map to identical ciphertext."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "smali/com/secaudit/fixture/VulnApp.smali"
+                },
+                "region": {
+                  "startLine": 138
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "cfb3dfcd1f3c654e9920d7c1cb01e190fbaf5aa90143bd0d478367102c0f6053"
+          }
+        },
+        {
+          "ruleId": "MANIFEST-ALLOWBACKUP",
+          "level": "warning",
+          "message": {
+            "text": "android:allowBackup=true (data extractable via backup transport): android:allowBackup=\"true\""
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "unknown"
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "a52dff0aca0ecf892d1f40494f66aef44f92ce86df7b9e75b8d56fe330cd24e4"
+          }
+        },
+        {
+          "ruleId": "MANIFEST-EXPORTED-NO-PERM",
+          "level": "warning",
+          "message": {
+            "text": "Exported component without permission guard: activity .SecretActivity is exported and declares no android:permission"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "AndroidManifest.xml"
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "c08fbff66127397a72e4faf583480e33b8c10d79a8179fa2e0a7778843730fa6"
+          }
+        },
+        {
+          "ruleId": "MANIFEST-EXPORTED-NO-PERM",
+          "level": "warning",
+          "message": {
+            "text": "Exported component without permission guard: receiver .BootReceiver is exported and declares no android:permission"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "AndroidManifest.xml"
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "c08fbff66127397a72e4faf583480e33b8c10d79a8179fa2e0a7778843730fa6"
+          }
+        },
+        {
+          "ruleId": "MANIFEST-DEEPLINK",
+          "level": "warning",
+          "message": {
+            "text": "Deep link / App Link handler on exported component: .MainActivity <- secureaudit://login"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "AndroidManifest.xml"
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "a9762aca0aa724081131b93520b9c8594f1851afaf1ee781d6ba757c93c54a00"
+          }
+        },
+        {
+          "ruleId": "CRYPTO-LEGACY",
+          "level": "warning",
+          "message": {
+            "text": "Legacy/deprecated cipher or hash: 1 occurrence(s) in smali; impact: MD5/SHA-1 and DES-family are unsuitable for passwords or integrity; non-security contexts (cache keys, filenames, download hashes) are downgraded to info."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "smali/com/secaudit/fixture/VulnApp.smali"
+                },
+                "region": {
+                  "startLine": 377
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "832996a313b7151f22e11e55e9a704673f2e1634c772f475e6080c460a2aaf7d"
+          }
+        },
+        {
+          "ruleId": "STORE-EXTERNAL",
+          "level": "warning",
+          "message": {
+            "text": "External storage used for app data: 1 occurrence(s) in smali; impact: Files on shared external storage are readable by other apps with storage permissions."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "smali/com/secaudit/fixture/VulnApp.smali"
+                },
+                "region": {
+                  "startLine": 568
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "108d52f3d7f37ab1f28417f3118475d572c857b150d64af73b105a27efd26d69"
+          }
+        },
+        {
+          "ruleId": "MANIFEST-EXPORTED-COMPONENTS",
+          "level": "note",
+          "message": {
+            "text": "Exported component inventory: activity:.MainActivity(launcher-exempt); activity:.SecretActivity; service:.SyncService; receiver:.BootReceiver; provider:.LeakyProvider"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "AndroidManifest.xml"
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "2d90535341dfe084562a7577f11c438caec3c1d3c573ac3fe1b699e5dc489ac4"
+          }
+        },
+        {
+          "ruleId": "MANIFEST-SIGNING-MODERN",
+          "level": "note",
+          "message": {
+            "text": "APK signed with modern signature schemes (v2/v3+): APK is signed with modern signature schemes: v1 (JAR), v2+ (APK Sig Block)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "APK signature"
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "3ba74e8e79aef14971d9a0235b323a3fc655f1a52954debb7cfd2e8639eac93b"
+          }
+        }
+      ]
+    }
+  ]
+}

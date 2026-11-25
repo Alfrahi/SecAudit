@@ -1,0 +1,1087 @@
+{
+  "$schema": "https://docs.oasis-open.org/sarif/sarif/v2.1.0/cos02/schemas/sarif-schema-2.1.0.json",
+  "version": "2.1.0",
+  "runs": [
+    {
+      "tool": {
+        "driver": {
+          "name": "SecAudit",
+          "version": "1.0.0",
+          "informationUri": "https://github.com/0Dev/SecAudit",
+          "rules": [
+            {
+              "id": "NET-TRUST-ALL",
+              "name": "TLS_trust_manager_accepts_any_certificate",
+              "shortDescription": {
+                "text": "TLS trust manager accepts any certificate"
+              },
+              "fullDescription": {
+                "text": "Non-throwing checkServerTrusted body disables PKI validation entirely; bodies that throw on failure are the secure pattern and are excluded."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "security-severity": "9.0"
+              },
+              "help": {
+                "text": "Delete empty/custom trust managers that return from checkServerTrusted; rely on the platform PKIX validation."
+              }
+            },
+            {
+              "id": "WEB-SSL-ERROR",
+              "name": "WebView_proceeds_through_TLS_errors",
+              "shortDescription": {
+                "text": "WebView proceeds through TLS errors"
+              },
+              "fullDescription": {
+                "text": "Ignoring certificate errors permits silent MITM."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "security-severity": "9.0"
+              },
+              "help": {
+                "text": "Never call SslErrorHandler.proceed(); cancel the load and surface an error to the user."
+              }
+            },
+            {
+              "id": "CRYPTO-HARDCODED-KEY",
+              "name": "Hardcoded_symmetric_key_in_code",
+              "shortDescription": {
+                "text": "Hardcoded symmetric key in code"
+              },
+              "fullDescription": {
+                "text": "Symmetric cryptographic keys hardcoded as byte arrays or string literals can be extracted by decompilation."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "security-severity": "9.0"
+              },
+              "help": {
+                "text": "Generate and store symmetric keys inside AndroidKeyStore with KeyGenParameterSpec; never embed key bytes in code."
+              }
+            },
+            {
+              "id": "SECRET-STRIPE-KEY",
+              "name": "Hardcoded_Stripe_live_secret_key",
+              "shortDescription": {
+                "text": "Hardcoded Stripe live secret key"
+              },
+              "fullDescription": {
+                "text": "Stripe live secret key grants full access to merchant payment processing and customer records."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "security-severity": "9.0"
+              },
+              "help": {
+                "text": "Revoke the live secret key immediately in Stripe Dashboard; use only publishable keys (pk_live_...) in mobile apps."
+              }
+            },
+            {
+              "id": "MANIFEST-DEBUGGABLE",
+              "name": "Application_declares_android_debuggable_true",
+              "shortDescription": {
+                "text": "Application declares android:debuggable=true"
+              },
+              "fullDescription": {
+                "text": "A debuggable APK can be attached to by any app holding DEBUG_APPLICATION and exposes run-as, JDWP and relaxed hardening."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "security-severity": "7.0"
+              },
+              "help": {
+                "text": "Ensure release builds set android:debuggable=false (default) and ship minified/obfuscated release variants."
+              }
+            },
+            {
+              "id": "MANIFEST-CLEARTEXT",
+              "name": "android_usesCleartextTraffic_true",
+              "shortDescription": {
+                "text": "android:usesCleartextTraffic=true"
+              },
+              "fullDescription": {
+                "text": "The app accepts plaintext HTTP for all destinations, exposing traffic to on-path interception."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "security-severity": "7.0"
+              },
+              "help": {
+                "text": "Set usesCleartextTraffic=false and use a network_security_config with per-domain exceptions."
+              }
+            },
+            {
+              "id": "MANIFEST-EXPORTED-NO-PERM",
+              "name": "Exported_component_without_permission_guard",
+              "shortDescription": {
+                "text": "Exported component without permission guard"
+              },
+              "fullDescription": {
+                "text": "Activities, services, receivers or providers marked exported are reachable by any third-party app (standard launcher activities declaring MAIN and LAUNCHER are exempt)."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "security-severity": "7.0"
+              },
+              "help": {
+                "text": "Set android:exported=false where possible; otherwise guard with android:permission and validate all inputs."
+              }
+            },
+            {
+              "id": "MANIFEST-NETSEC-CFG",
+              "name": "network_security_config_weaknesses",
+              "shortDescription": {
+                "text": "network_security_config weaknesses"
+              },
+              "fullDescription": {
+                "text": "Cleartext domains, user-trust anchors, or missing certificate pinning in the app's network security config. Sections the platform honours only in debuggable builds (debug-overrides and the user trust anchors they add) are downgraded to info on release-signed builds, where they are inert."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "security-severity": "7.0"
+              },
+              "help": {
+                "text": "cleartextTrafficPermitted=false globally, pin-set for critical hosts, and no user-trust anchors."
+              }
+            },
+            {
+              "id": "CRYPTO-ECB",
+              "name": "Weak_cipher_mode_ECB_no_IV",
+              "shortDescription": {
+                "text": "Weak cipher mode (ECB / no IV)"
+              },
+              "fullDescription": {
+                "text": "ECB leaks plaintext structure; identical blocks map to identical ciphertext."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "security-severity": "7.0"
+              },
+              "help": {
+                "text": "Use an authenticated cipher mode such as AES/GCM/NoPadding with a fresh random IV/nonce per message."
+              }
+            },
+            {
+              "id": "NET-CLEARTEXT",
+              "name": "Cleartext_HTTP_endpoint_in_code",
+              "shortDescription": {
+                "text": "Cleartext HTTP endpoint in code"
+              },
+              "fullDescription": {
+                "text": "Plain HTTP exposes traffic to interception on hostile networks."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "security-severity": "7.0"
+              },
+              "help": {
+                "text": "Replace http:// endpoints with https:// and remove cleartext exceptions from network_security_config."
+              }
+            },
+            {
+              "id": "WEB-JS-BRIDGE",
+              "name": "JavaScript_bridge_exposed_to_WebView",
+              "shortDescription": {
+                "text": "JavaScript bridge exposed to WebView"
+              },
+              "fullDescription": {
+                "text": "Injected objects are reachable by any page the WebView loads."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "security-severity": "7.0"
+              },
+              "help": {
+                "text": "Remove addJavascriptInterface or expose only a minimal, validated @JavascriptInterface API to trusted origins."
+              }
+            },
+            {
+              "id": "WEB-FILE-ACCESS",
+              "name": "WebView_file_universal_access_from_file_URLs_enabled",
+              "shortDescription": {
+                "text": "WebView file/universal access from file URLs enabled"
+              },
+              "fullDescription": {
+                "text": "Allows file:// pages to reach local data and other origins."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "security-severity": "7.0"
+              },
+              "help": {
+                "text": "Set setAllowFileAccess(false), setAllowFileAccessFromFileURLs(false), and setAllowUniversalAccessFromFileURLs(false)."
+              }
+            },
+            {
+              "id": "IPC-DYNAMIC-LOAD",
+              "name": "Dynamic_code_loading_DexClassLoader",
+              "shortDescription": {
+                "text": "Dynamic code loading (DexClassLoader)"
+              },
+              "fullDescription": {
+                "text": "Runtime-loaded code cannot be statically audited and is a common hiding place."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "security-severity": "7.0"
+              },
+              "help": {
+                "text": "Remove DexClassLoader/PathClassLoader/InMemoryDexClassLoader usage unless there is a reviewed reason; ship code in the APK."
+              }
+            },
+            {
+              "id": "SECRET-JWT-TOKEN",
+              "name": "Hardcoded_JSON_Web_Token_JWT",
+              "shortDescription": {
+                "text": "Hardcoded JSON Web Token (JWT)"
+              },
+              "fullDescription": {
+                "text": "Hardcoded JWT found in APK; may grant persistent session privileges or bypass authentication."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "security-severity": "7.0"
+              },
+              "help": {
+                "text": "Remove hardcoded JWT tokens from code; request dynamic tokens from your OAuth/OIDC authorization server."
+              }
+            },
+            {
+              "id": "WEB-UNIVERSAL-FILE-ACCESS",
+              "name": "WebView_universal_file_access_enabled",
+              "shortDescription": {
+                "text": "WebView universal file access enabled"
+              },
+              "fullDescription": {
+                "text": "file:// content may then request any origin, letting local files be read by injected script."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "properties": {
+                "security-severity": "7.0"
+              },
+              "help": {
+                "text": "Keep setAllowUniversalAccessFromFileURLs(false) (the default) and serve page assets over https."
+              }
+            },
+            {
+              "id": "MANIFEST-ALLOWBACKUP",
+              "name": "android_allowBackup_true_data_extractable_via_backup_transport",
+              "shortDescription": {
+                "text": "android:allowBackup=true (data extractable via backup transport)"
+              },
+              "fullDescription": {
+                "text": "Backup-enabled apps can have their private data exported by a malicious backup transport on the device."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "security-severity": "4.0"
+              },
+              "help": {
+                "text": "Set android:allowBackup=false, or restrict it with androidx.androidx backup rules; exclude sensitive files explicitly."
+              }
+            },
+            {
+              "id": "MANIFEST-DEEPLINK",
+              "name": "Deep_link_App_Link_handler_on_exported_component",
+              "shortDescription": {
+                "text": "Deep link / App Link handler on exported component"
+              },
+              "fullDescription": {
+                "text": "URL schemes handled by exported components are attacker-reachable from a browser or another app."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "security-severity": "4.0"
+              },
+              "help": {
+                "text": "Validate origin of the caller (Android App Links with autoVerify), whitelist hosts and sanitize every parameter."
+              }
+            },
+            {
+              "id": "CRYPTO-LEGACY",
+              "name": "Legacy_deprecated_cipher_or_hash",
+              "shortDescription": {
+                "text": "Legacy/deprecated cipher or hash"
+              },
+              "fullDescription": {
+                "text": "MD5/SHA-1 and DES-family are unsuitable for passwords or integrity; non-security contexts (cache keys, filenames, download hashes) are downgraded to info."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "security-severity": "4.0"
+              },
+              "help": {
+                "text": "Replace MD5/SHA-1 and DES/RC4-family primitives with SHA-256+ or AES/GCM as appropriate for the use case."
+              }
+            },
+            {
+              "id": "STORE-PLAINTEXT",
+              "name": "Sensitive_value_written_to_SharedPreferences_without_encryption",
+              "shortDescription": {
+                "text": "Sensitive value written to SharedPreferences without encryption"
+              },
+              "fullDescription": {
+                "text": "Plaintext credentials/PII in app-private storage; readable when backup or root is available (putBoolean/putLong and metric keys are out of scope by construction)."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "security-severity": "4.0"
+              },
+              "help": {
+                "text": "Encrypt sensitive values with EncryptedSharedPreferences or AndroidKeyStore-backed encryption before putString/putInt."
+              }
+            },
+            {
+              "id": "STORE-EXTERNAL",
+              "name": "Data_written_to_external_storage",
+              "shortDescription": {
+                "text": "Data written to external storage"
+              },
+              "fullDescription": {
+                "text": "External storage is globally readable by peer apps on most devices."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "properties": {
+                "security-severity": "4.0"
+              },
+              "help": {
+                "text": "Keep app data in app-private storage or getExternalFilesDir with scoped storage; never write sensitive data to world-readable external storage."
+              }
+            },
+            {
+              "id": "WEB-JS-ENABLED",
+              "name": "JavaScript_enabled_in_WebView",
+              "shortDescription": {
+                "text": "JavaScript enabled in WebView"
+              },
+              "fullDescription": {
+                "text": "Only an issue when combined with remote content or bridges."
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "security-severity": "2.0"
+              },
+              "help": {
+                "text": "Disable JavaScript unless required; when enabled, restrict file access, avoid bridges, and validate all navigations."
+              }
+            },
+            {
+              "id": "MANIFEST-EXPORTED-COMPONENTS",
+              "name": "Exported_component_inventory",
+              "shortDescription": {
+                "text": "Exported component inventory"
+              },
+              "fullDescription": {
+                "text": "Full inventory of exported components and whether they are permission-guarded or launcher-exempt."
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "security-severity": "2.0"
+              },
+              "help": {
+                "text": "Review each entry and confirm it is intentional."
+              }
+            },
+            {
+              "id": "MANIFEST-SIGNING-MODERN",
+              "name": "APK_signed_with_modern_signature_schemes_v2_v3",
+              "shortDescription": {
+                "text": "APK signed with modern signature schemes (v2/v3+)"
+              },
+              "fullDescription": {
+                "text": "The APK is signed with modern APK Signature Scheme v2/v3, protecting both archive contents and ZIP metadata against modification."
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "properties": {
+                "security-severity": "2.0"
+              },
+              "help": {
+                "text": "Maintain modern APK signature scheme v2 and v3/v4 signing in build and release pipelines."
+              }
+            }
+          ]
+        }
+      },
+      "results": [
+        {
+          "ruleId": "NET-TRUST-ALL",
+          "level": "error",
+          "message": {
+            "text": "TLS trust manager accepts any certificate: 1 occurrence(s) across 1 file(s); impact: Non-throwing checkServerTrusted body disables PKI validation entirely; bodies that throw on failure are the secure pattern and are excluded."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 52
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "7e19c8d63cbe361dba6ea7345797375761b833caa5d2b9aadb8dff0c270eaf12"
+          }
+        },
+        {
+          "ruleId": "WEB-SSL-ERROR",
+          "level": "error",
+          "message": {
+            "text": "WebView proceeds through TLS errors: 1 occurrence(s) across 1 file(s); impact: Ignoring certificate errors permits silent MITM."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 82
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "aa0b765960815a89c83960895491adc890e73a4f0cabb3f159d61a58fc843bd1"
+          }
+        },
+        {
+          "ruleId": "CRYPTO-HARDCODED-KEY",
+          "level": "error",
+          "message": {
+            "text": "Hardcoded symmetric key in code: 3 occurrence(s) across 1 file(s); impact: Symmetric cryptographic keys hardcoded as byte arrays or string literals can be extracted by decompilation."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 90
+                }
+              }
+            },
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 98
+                }
+              }
+            },
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 104
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "376b4a1fa0911d2be31bd4936ad9de9251c6bf8d2c1d39d2859ef504a6001779"
+          }
+        },
+        {
+          "ruleId": "SECRET-STRIPE-KEY",
+          "level": "error",
+          "message": {
+            "text": "Hardcoded Stripe live secret key: 1 occurrence(s) across 1 file(s); impact: Stripe live secret key grants full access to merchant payment processing and customer records."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 30
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "465e38f3fdacf737c483fe62ce40fd94b4ef7fb8ab554036d7cdaee8ef171918"
+          }
+        },
+        {
+          "ruleId": "SECRET-STRIPE-KEY",
+          "level": "error",
+          "message": {
+            "text": "Hardcoded Stripe live secret key: Hardcoded credential in resource file (Hardcoded Stripe live secret key); surface: resource"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "res/values/strings.xml"
+                },
+                "region": {
+                  "startLine": 3
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "ba979e5e41f15de83f52f657f333c0be80ed5814f995c2440ec4b4618cc9fd4f"
+          }
+        },
+        {
+          "ruleId": "MANIFEST-DEBUGGABLE",
+          "level": "error",
+          "message": {
+            "text": "Application declares android:debuggable=true: android:debuggable=\"true\""
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "unknown"
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "e2b8232862e07b06f9d48280c762a9a343d88477d23d7f3cd7ecab21b2dc3367"
+          }
+        },
+        {
+          "ruleId": "MANIFEST-CLEARTEXT",
+          "level": "error",
+          "message": {
+            "text": "android:usesCleartextTraffic=true: android:usesCleartextTraffic=\"true\""
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "unknown"
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "47ae71fe81a25a8684f516e09a4bcd20499536e1e4ef89fb2fe91982fa9b4fe8"
+          }
+        },
+        {
+          "ruleId": "MANIFEST-EXPORTED-NO-PERM",
+          "level": "error",
+          "message": {
+            "text": "Exported component without permission guard: service .SyncService is exported and declares no android:permission"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "AndroidManifest.xml"
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "c08fbff66127397a72e4faf583480e33b8c10d79a8179fa2e0a7778843730fa6"
+          }
+        },
+        {
+          "ruleId": "MANIFEST-EXPORTED-NO-PERM",
+          "level": "error",
+          "message": {
+            "text": "Exported component without permission guard: provider .LeakyProvider is exported and declares no android:permission"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "AndroidManifest.xml"
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "c08fbff66127397a72e4faf583480e33b8c10d79a8179fa2e0a7778843730fa6"
+          }
+        },
+        {
+          "ruleId": "MANIFEST-NETSEC-CFG",
+          "level": "error",
+          "message": {
+            "text": "network_security_config weaknesses: base-config cleartextTrafficPermitted=true (work/com.secaudit.fixture/apktool/res/xml/network_security_config.xml); domain-config cleartextTrafficPermitted=true (work/com.secaudit.fixture/apktool/res/xml/network_security_config.xml); trusts user-installed CAs (work/com.secaudit.fixture/apktool/res/xml/network_security_config.xml)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "work/com.secaudit.fixture/apktool/res/xml/network_security_config.xml"
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "a8955f8d023d5413245d734db51b6c6fe29fa2f2c2807126bfa30fc5e090bc5a"
+          }
+        },
+        {
+          "ruleId": "CRYPTO-ECB",
+          "level": "error",
+          "message": {
+            "text": "Weak cipher mode (ECB / no IV): 1 occurrence(s) across 1 file(s); impact: ECB leaks plaintext structure; identical blocks map to identical ciphertext."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 89
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "9144fd1c0a52393b1a20cca30d4433bf40fc00c84d913a4d10fdf8a2d1e1f94b"
+          }
+        },
+        {
+          "ruleId": "NET-CLEARTEXT",
+          "level": "error",
+          "message": {
+            "text": "Cleartext HTTP endpoint in code: 1 occurrence(s) across 1 file(s); impact: Plain HTTP exposes traffic to interception on hostile networks."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 71
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "31a6e75826b394907ed8a60df05f31dda4a89e8623575122161a9bb9277cc2f1"
+          }
+        },
+        {
+          "ruleId": "WEB-JS-BRIDGE",
+          "level": "error",
+          "message": {
+            "text": "JavaScript bridge exposed to WebView: 1 occurrence(s) across 1 file(s); impact: Injected objects are reachable by any page the WebView loads."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 79
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "d40cb39eed3be300c3aa4e14f6cc4bbfcc2c46b6300742ed74fe8364d7bb2269"
+          }
+        },
+        {
+          "ruleId": "WEB-FILE-ACCESS",
+          "level": "error",
+          "message": {
+            "text": "WebView file/universal access from file URLs enabled: 2 occurrence(s) across 1 file(s); impact: Allows file:// pages to reach local data and other origins."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 77
+                }
+              }
+            },
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 78
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "149be42fa667c1521637ac6fa2de54ed47b403532e74d8bef0b1d7437d6edf05"
+          }
+        },
+        {
+          "ruleId": "IPC-DYNAMIC-LOAD",
+          "level": "error",
+          "message": {
+            "text": "Dynamic code loading (DexClassLoader): 2 occurrence(s) across 1 file(s); impact: Runtime-loaded code cannot be statically audited and is a common hiding place."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 16
+                }
+              }
+            },
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 125
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "82252697a7a050cd8a8664d8fb613c81e342cefff24d670c12d220256c91950c"
+          }
+        },
+        {
+          "ruleId": "SECRET-JWT-TOKEN",
+          "level": "error",
+          "message": {
+            "text": "Hardcoded JSON Web Token (JWT): 2 occurrence(s) across 1 file(s); impact: Hardcoded JWT found in APK; may grant persistent session privileges or bypass authentication."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 31
+                }
+              }
+            },
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 130
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "203e8ba277f938039158ae906b942ec7d789c39e360df0e88e4ffa09b28c3297"
+          }
+        },
+        {
+          "ruleId": "WEB-UNIVERSAL-FILE-ACCESS",
+          "level": "error",
+          "message": {
+            "text": "WebView universal file access enabled: 1 occurrence(s) across 1 file(s); impact: file:// content may then request any origin, letting local files be read by injected script."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 78
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "04845885d95815df814aeed55b3f8a5949d475b851fcc7fdb30d873575fe2973"
+          }
+        },
+        {
+          "ruleId": "MANIFEST-ALLOWBACKUP",
+          "level": "warning",
+          "message": {
+            "text": "android:allowBackup=true (data extractable via backup transport): android:allowBackup=\"true\""
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "unknown"
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "a52dff0aca0ecf892d1f40494f66aef44f92ce86df7b9e75b8d56fe330cd24e4"
+          }
+        },
+        {
+          "ruleId": "MANIFEST-EXPORTED-NO-PERM",
+          "level": "warning",
+          "message": {
+            "text": "Exported component without permission guard: activity .SecretActivity is exported and declares no android:permission"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "AndroidManifest.xml"
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "c08fbff66127397a72e4faf583480e33b8c10d79a8179fa2e0a7778843730fa6"
+          }
+        },
+        {
+          "ruleId": "MANIFEST-EXPORTED-NO-PERM",
+          "level": "warning",
+          "message": {
+            "text": "Exported component without permission guard: receiver .BootReceiver is exported and declares no android:permission"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "AndroidManifest.xml"
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "c08fbff66127397a72e4faf583480e33b8c10d79a8179fa2e0a7778843730fa6"
+          }
+        },
+        {
+          "ruleId": "MANIFEST-DEEPLINK",
+          "level": "warning",
+          "message": {
+            "text": "Deep link / App Link handler on exported component: .MainActivity <- secureaudit://login"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "AndroidManifest.xml"
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "a9762aca0aa724081131b93520b9c8594f1851afaf1ee781d6ba757c93c54a00"
+          }
+        },
+        {
+          "ruleId": "CRYPTO-LEGACY",
+          "level": "warning",
+          "message": {
+            "text": "Legacy/deprecated cipher or hash: 1 occurrence(s) across 1 file(s); impact: MD5/SHA-1 and DES-family are unsuitable for passwords or integrity; non-security contexts (cache keys, filenames, download hashes) are downgraded to info."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 121
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "b493c39d972382a2329aac7f8967289ebf5db25f023f7cc5889049fbeb577978"
+          }
+        },
+        {
+          "ruleId": "STORE-PLAINTEXT",
+          "level": "warning",
+          "message": {
+            "text": "Sensitive value written to SharedPreferences without encryption: 3 occurrence(s) across 1 file(s); impact: Plaintext credentials/PII in app-private storage; readable when backup or root is available (putBoolean/putLong and metric keys are out of scope by construction)."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 148
+                }
+              }
+            },
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 148
+                }
+              }
+            },
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 148
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "db3210a4c94b98bf414b48e2f44e0c03b347178f817533e28b1e78e0d2ca980e"
+          }
+        },
+        {
+          "ruleId": "STORE-EXTERNAL",
+          "level": "warning",
+          "message": {
+            "text": "Data written to external storage: 1 occurrence(s) across 1 file(s); impact: External storage is globally readable by peer apps on most devices."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 156
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "97612bb15432e935d9e7060d6721863ef4d19997bbba2679383e75226204a6de"
+          }
+        },
+        {
+          "ruleId": "WEB-JS-ENABLED",
+          "level": "note",
+          "message": {
+            "text": "JavaScript enabled in WebView: 1 occurrence(s) across 1 file(s); impact: Only an issue when combined with remote content or bridges."
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 76
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "8dfa9ebf2689d9d180764c8a44b6de3dbb0265a77cdaa153720d8e0fb9f0d1d3"
+          }
+        },
+        {
+          "ruleId": "MANIFEST-EXPORTED-COMPONENTS",
+          "level": "note",
+          "message": {
+            "text": "Exported component inventory: activity:.MainActivity(launcher-exempt); activity:.SecretActivity; service:.SyncService; receiver:.BootReceiver; provider:.LeakyProvider"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "AndroidManifest.xml"
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "2d90535341dfe084562a7577f11c438caec3c1d3c573ac3fe1b699e5dc489ac4"
+          }
+        },
+        {
+          "ruleId": "MANIFEST-SIGNING-MODERN",
+          "level": "note",
+          "message": {
+            "text": "APK signed with modern signature schemes (v2/v3+): APK is signed with modern signature schemes: v1 (JAR), v2+ (APK Sig Block)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "APK signature"
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "3ba74e8e79aef14971d9a0235b323a3fc655f1a52954debb7cfd2e8639eac93b"
+          }
+        }
+      ]
+    }
+  ]
+}
