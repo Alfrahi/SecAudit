@@ -1,0 +1,540 @@
+"""Precision and recall evaluation harness over labelled fixture expectations."""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+from . import common as C
+
+VALID_EXPECTED = frozenset({"fire", "silent"})
+VALID_SEVERITIES = frozenset({"critical", "high", "medium", "low", "info"})
+VALID_CONFIDENCES = frozenset({"confirmed", "likely", "potential"})
+
+DEFAULT_THRESHOLDS: dict[str, float | int] = {
+    "min_precision": 0.95,
+    "min_recall": 0.95,
+    "max_fp": 0,
+    "max_fn": 0,
+    "max_mismatches": 0,
+}
+
+
+def _repo_root() -> Path:
+    return Path(__file__).resolve().parent.parent.parent
+
+
+def _safe_div(num: int, den: int) -> float | None:
+    return (num / den) if den > 0 else None
+
+
+def _f1_score(precision: float | None, recall: float | None) -> float | None:
+    if precision is None or recall is None or (precision + recall) == 0.0:
+        return None
+    return 2.0 * precision * recall / (precision + recall)
+
+
+def _normalize_enum_list(
+    raw: Any,
+    field: str,
+    allowed: frozenset[str],
+    rule_id: str,
+    source: str,
+) -> list[str]:
+    values = [raw] if isinstance(raw, str) else raw
+    if not isinstance(values, list) or not values:
+        raise ValueError(f"{source}: rule '{rule_id}' field '{field}' must be a non-empty string or list")
+    normalized: list[str] = []
+    for item in values:
+        if not isinstance(item, str) or item.lower() not in allowed:
+            raise ValueError(
+                f"{source}: rule '{rule_id}' invalid {field} {item!r} "
+                f"(expected one of {sorted(allowed)})"
+            )
+        norm = item.lower()
+        if norm not in normalized:
+            normalized.append(norm)
+    return normalized
+
+
+def validate_expectation(data: Any, source: str = "<expectation>") -> dict[str, Any]:
+    """Validate and normalize a fixture expectation specification."""
+    if not isinstance(data, dict):
+        raise ValueError(f"{source}: expectation root must be a JSON object")
+
+    package = data.get("package")
+    if not isinstance(package, str) or not package.strip():
+        raise ValueError(f"{source}: missing or invalid non-empty 'package' string")
+
+    raw_rules = data.get("rules")
+    if not isinstance(raw_rules, dict) or not raw_rules:
+        raise ValueError(f"{source}: 'rules' must be a non-empty JSON object")
+
+    norm_rules: dict[str, dict[str, Any]] = {}
+    for rule_id, spec in raw_rules.items():
+        if not isinstance(rule_id, str) or not rule_id.strip():
+            raise ValueError(f"{source}: rule IDs must be non-empty strings")
+        if not isinstance(spec, dict):
+            raise ValueError(f"{source}: rule '{rule_id}' expectation must be a JSON object")
+
+        expected = spec.get("expected")
+        if expected not in VALID_EXPECTED:
+            raise ValueError(
+                f"{source}: rule '{rule_id}' has invalid expected={expected!r} "
+                f"(must be 'fire' or 'silent')"
+            )
+
+        entry: dict[str, Any] = {"expected": expected}
+        if "reason" in spec:
+            reason = spec["reason"]
+            if not isinstance(reason, str) or not reason.strip():
+                raise ValueError(f"{source}: rule '{rule_id}' 'reason' must be a non-empty string")
+            entry["reason"] = reason.strip()
+
+        if expected == "silent":
+            if "severity" in spec or "confidence" in spec:
+                raise ValueError(
+                    f"{source}: silent rule '{rule_id}' must not declare 'severity' or 'confidence'"
+                )
+        else:
+            if "severity" in spec:
+                entry["severity"] = _normalize_enum_list(
+                    spec["severity"], "severity", VALID_SEVERITIES, rule_id, source
+                )
+            if "confidence" in spec:
+                entry["confidence"] = _normalize_enum_list(
+                    spec["confidence"], "confidence", VALID_CONFIDENCES, rule_id, source
+                )
+
+        norm_rules[rule_id] = entry
+
+    out: dict[str, Any] = {
+        "package": package.strip(),
+        "rules": norm_rules,
+    }
+    if isinstance(data.get("apk"), str) and data["apk"].strip():
+        out["apk"] = data["apk"].strip()
+    if isinstance(data.get("notes"), str) and data["notes"].strip():
+        out["notes"] = data["notes"].strip()
+    return out
+
+
+def load_expectations(labels_dir: Path | None = None) -> dict[str, dict[str, Any]]:
+    """Load and validate all fixture expectation files from ``labels_dir``."""
+    base = Path(labels_dir) if labels_dir is not None else (_repo_root() / "tests" / "precision")
+    if not base.exists() or not base.is_dir():
+        raise ValueError(f"Precision labels directory not found: {base}")
+
+    files = sorted(p for p in base.glob("*.json") if p.is_file())
+    if not files:
+        raise ValueError(f"No expectation JSON files found in: {base}")
+
+    expectations: dict[str, dict[str, Any]] = {}
+    for path in files:
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise ValueError(f"{path}: unable to load expectation JSON: {exc}") from exc
+        norm = validate_expectation(raw, source=str(path))
+        pkg = norm["package"]
+        if pkg in expectations:
+            raise ValueError(f"{path}: duplicate expectation package '{pkg}'")
+        expectations[pkg] = norm
+    return expectations
+
+
+def load_findings_from_inputs(inputs_dir: Path | None = None) -> dict[str, list[dict[str, Any]]]:
+    """Load normalized fixture static findings from ``tests/golden/inputs``."""
+    base = Path(inputs_dir) if inputs_dir is not None else (_repo_root() / "tests" / "golden" / "inputs")
+    if not base.exists() or not base.is_dir():
+        raise ValueError(f"Fixture inputs directory not found: {base}")
+
+    findings_by_app: dict[str, list[dict[str, Any]]] = {}
+    for static_path in sorted(base.glob("*/static.json")):
+        data = C.read_json(static_path)
+        if not isinstance(data, dict) or not isinstance(data.get("findings"), list):
+            raise ValueError(
+                f"{static_path}: invalid static.json (expected JSON object with 'findings' list)"
+            )
+        pkg = str(data.get("package") or static_path.parent.name)
+        findings_by_app[pkg] = data["findings"]
+    return findings_by_app
+
+
+def evaluate_fixture(
+    expectation: dict[str, Any],
+    findings: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Evaluate labelled rule expectations against observed findings for one fixture."""
+    by_rule: dict[str, list[dict[str, Any]]] = {}
+    for finding in findings:
+        rid = str(finding.get("rule_id") or "")
+        if rid:
+            by_rule.setdefault(rid, []).append(finding)
+
+    tp = fp = tn = fn = 0
+    mismatches: list[dict[str, Any]] = []
+    rule_results: dict[str, dict[str, Any]] = {}
+
+    for rule_id, spec in sorted(expectation["rules"].items()):
+        matched = by_rule.get(rule_id, [])
+        expected = spec["expected"]
+        sev_mismatch = False
+        conf_mismatch = False
+
+        if expected == "fire":
+            if matched:
+                tp += 1
+                outcome = "TP"
+                observed_sevs = sorted(
+                    {str(s).lower() for f in matched if (s := f.get("severity"))}
+                )
+                observed_confs = sorted(
+                    {str(c).lower() for f in matched if (c := f.get("confidence"))}
+                )
+                # Every observed finding for a labelled "fire" rule must stay within
+                # the expected severity/confidence set so regressions are not masked.
+                if "severity" in spec and (
+                    not observed_sevs or not all(s in spec["severity"] for s in observed_sevs)
+                ):
+                    sev_mismatch = True
+                    mismatches.append({
+                        "package": expectation["package"],
+                        "rule_id": rule_id,
+                        "field": "severity",
+                        "expected": spec["severity"],
+                        "observed": observed_sevs,
+                    })
+                if "confidence" in spec and (
+                    not observed_confs or not all(c in spec["confidence"] for c in observed_confs)
+                ):
+                    conf_mismatch = True
+                    mismatches.append({
+                        "package": expectation["package"],
+                        "rule_id": rule_id,
+                        "field": "confidence",
+                        "expected": spec["confidence"],
+                        "observed": observed_confs,
+                    })
+            else:
+                fn += 1
+                outcome = "FN"
+        else:
+            if matched:
+                fp += 1
+                outcome = "FP"
+            else:
+                tn += 1
+                outcome = "TN"
+
+        rule_results[rule_id] = {
+            "expected": expected,
+            "outcome": outcome,
+            "count": len(matched),
+            "severity_mismatch": sev_mismatch,
+            "confidence_mismatch": conf_mismatch,
+        }
+
+    unlabelled_fired = sorted(rid for rid in by_rule if rid not in expectation["rules"])
+    precision = _safe_div(tp, tp + fp)
+    recall = _safe_div(tp, tp + fn)
+    return {
+        "package": expectation["package"],
+        "tp": tp,
+        "fp": fp,
+        "tn": tn,
+        "fn": fn,
+        "precision": round(precision, 4) if precision is not None else None,
+        "recall": round(recall, 4) if recall is not None else None,
+        "f1": round(f1, 4) if (f1 := _f1_score(precision, recall)) is not None else None,
+        "mismatches": mismatches,
+        "unlabelled_fired": unlabelled_fired,
+        "rule_results": rule_results,
+    }
+
+
+def evaluate_corpus(
+    expectations: dict[str, dict[str, Any]],
+    findings_by_app: dict[str, list[dict[str, Any]]],
+) -> dict[str, Any]:
+    """Compute per-fixture, per-rule, and overall precision/recall metrics."""
+    per_fixture: dict[str, dict[str, Any]] = {}
+    rule_acc: dict[str, dict[str, Any]] = {}
+
+    total_tp = total_fp = total_tn = total_fn = 0
+    total_mismatches = 0
+    total_unlabelled = 0
+
+    for pkg in sorted(expectations):
+        if pkg not in findings_by_app:
+            raise ValueError(f"Missing findings for labelled fixture '{pkg}'")
+        res = evaluate_fixture(expectations[pkg], findings_by_app[pkg])
+        per_fixture[pkg] = res
+        total_tp += res["tp"]
+        total_fp += res["fp"]
+        total_tn += res["tn"]
+        total_fn += res["fn"]
+        total_mismatches += len(res["mismatches"])
+        total_unlabelled += len(res["unlabelled_fired"])
+
+        for rule_id, rr in res["rule_results"].items():
+            acc = rule_acc.setdefault(
+                rule_id,
+                {
+                    "tp": 0,
+                    "fp": 0,
+                    "tn": 0,
+                    "fn": 0,
+                    "severity_mismatches": 0,
+                    "confidence_mismatches": 0,
+                    "fixtures": 0,
+                },
+            )
+            acc["fixtures"] += 1
+            acc[rr["outcome"].lower()] += 1
+            if rr["severity_mismatch"]:
+                acc["severity_mismatches"] += 1
+            if rr["confidence_mismatch"]:
+                acc["confidence_mismatches"] += 1
+
+    by_rule: dict[str, dict[str, Any]] = {}
+    for rule_id, acc in sorted(rule_acc.items()):
+        prec = _safe_div(acc["tp"], acc["tp"] + acc["fp"])
+        rec = _safe_div(acc["tp"], acc["tp"] + acc["fn"])
+        f1 = _f1_score(prec, rec)
+        by_rule[rule_id] = {
+            **acc,
+            "precision": round(prec, 4) if prec is not None else None,
+            "recall": round(rec, 4) if rec is not None else None,
+            "f1": round(f1, 4) if f1 is not None else None,
+        }
+
+    overall_prec = _safe_div(total_tp, total_tp + total_fp)
+    overall_rec = _safe_div(total_tp, total_tp + total_fn)
+    overall_f1 = _f1_score(overall_prec, overall_rec)
+
+    return {
+        "overall": {
+            "fixtures": len(per_fixture),
+            "labelled_assertions": total_tp + total_fp + total_tn + total_fn,
+            "tp": total_tp,
+            "fp": total_fp,
+            "tn": total_tn,
+            "fn": total_fn,
+            "precision": round(overall_prec, 4) if overall_prec is not None else None,
+            "recall": round(overall_rec, 4) if overall_rec is not None else None,
+            "f1": round(overall_f1, 4) if overall_f1 is not None else None,
+            "mismatches": total_mismatches,
+            "unlabelled_findings": total_unlabelled,
+        },
+        "by_fixture": per_fixture,
+        "by_rule": by_rule,
+    }
+
+
+def check_thresholds(
+    report: dict[str, Any],
+    thresholds: dict[str, float | int] | None = None,
+) -> tuple[bool, list[str]]:
+    """Verify aggregate precision/recall/FP/FN metrics against configured thresholds."""
+    cfg = {**DEFAULT_THRESHOLDS, **(thresholds or {})}
+    overall = report.get("overall", {})
+    failures: list[str] = []
+
+    precision = overall.get("precision")
+    recall = overall.get("recall")
+    fp = int(overall.get("fp", 0))
+    fn = int(overall.get("fn", 0))
+    mismatches = int(overall.get("mismatches", 0))
+
+    min_precision = float(cfg["min_precision"])
+    min_recall = float(cfg["min_recall"])
+    max_fp = int(cfg["max_fp"])
+    max_fn = int(cfg["max_fn"])
+    max_mismatches = int(cfg["max_mismatches"])
+
+    if precision is not None and precision < min_precision:
+        failures.append(f"Precision {precision:.4f} is below threshold {min_precision:.4f}")
+    if recall is not None and recall < min_recall:
+        failures.append(f"Recall {recall:.4f} is below threshold {min_recall:.4f}")
+    if fp > max_fp:
+        failures.append(f"False positives {fp} exceed threshold {max_fp}")
+    if fn > max_fn:
+        failures.append(f"False negatives {fn} exceed threshold {max_fn}")
+    if mismatches > max_mismatches:
+        failures.append(f"Severity/confidence mismatches {mismatches} exceed threshold {max_mismatches}")
+
+    return (len(failures) == 0, failures)
+
+
+def _fmt_rate(val: float | None) -> str:
+    return f"{val * 100:.1f}%" if val is not None else "n/a"
+
+
+def format_markdown_report(
+    report: dict[str, Any],
+    threshold_result: tuple[bool, list[str]] | None = None,
+) -> str:
+    """Render deterministic markdown summary tables for the precision harness."""
+    overall = report["overall"]
+    lines = [
+        "## Fixture Precision & Recall Harness Report",
+        "",
+        f"- **Fixtures Evaluated:** {overall['fixtures']}",
+        f"- **Labelled Assertions:** {overall['labelled_assertions']}",
+        (
+            f"- **Counts:** TP={overall['tp']}, FP={overall['fp']}, "
+            f"TN={overall['tn']}, FN={overall['fn']}"
+        ),
+        (
+            f"- **Metrics:** Precision={_fmt_rate(overall['precision'])}, "
+            f"Recall={_fmt_rate(overall['recall'])}, F1={_fmt_rate(overall['f1'])}"
+        ),
+        (
+            f"- **Metadata Mismatches:** {overall['mismatches']} | "
+            f"**Unlabelled Rule Hits:** {overall['unlabelled_findings']}"
+        ),
+    ]
+
+    if threshold_result is not None:
+        passed, reasons = threshold_result
+        status = "PASS" if passed else "WARN"
+        lines.append(f"- **Threshold Status:** {status}")
+        for reason in reasons:
+            lines.append(f"  - {C.redact(reason)}")
+
+    lines.extend([
+        "",
+        "### Per-Fixture Summary",
+        "| Fixture | TP | FP | TN | FN | Precision | Recall | Unlabelled |",
+        "|---|---|---|---|---|---|---|---|",
+    ])
+    for pkg, fx in sorted(report["by_fixture"].items()):
+        lines.append(
+            f"| {C.redact(pkg)} | {fx['tp']} | {fx['fp']} | {fx['tn']} | {fx['fn']} | "
+            f"{_fmt_rate(fx['precision'])} | {_fmt_rate(fx['recall'])} | "
+            f"{len(fx['unlabelled_fired'])} |"
+        )
+
+    lines.extend([
+        "",
+        "### Per-Rule FP/FN Breakdown",
+        "| Rule ID | TP | FP | TN | FN | Precision | Recall | Mismatches |",
+        "|---|---|---|---|---|---|---|---|",
+    ])
+    for rule_id, rm in sorted(report["by_rule"].items()):
+        mm = rm["severity_mismatches"] + rm["confidence_mismatches"]
+        lines.append(
+            f"| {C.redact(rule_id)} | {rm['tp']} | {rm['fp']} | {rm['tn']} | {rm['fn']} | "
+            f"{_fmt_rate(rm['precision'])} | {_fmt_rate(rm['recall'])} | {mm} |"
+        )
+
+    return "\n".join(lines)
+
+
+def format_json_report(
+    report: dict[str, Any],
+    threshold_result: tuple[bool, list[str]] | None = None,
+) -> str:
+    """Render deterministic JSON output for the precision harness."""
+    payload = dict(report)
+    if threshold_result is not None:
+        passed, reasons = threshold_result
+        payload["thresholds"] = {"passed": passed, "failures": reasons}
+    return json.dumps(payload, indent=2, sort_keys=True)
+
+
+def run_harness(
+    *,
+    labels_dir: Path | None = None,
+    inputs_dir: Path | None = None,
+    apks: list[Path] | None = None,
+    skip_decompile: bool = True,
+    thresholds: dict[str, float | int] | None = None,
+) -> tuple[dict[str, Any], tuple[bool, list[str]]]:
+    """Load expectations and findings, evaluate metrics, and check thresholds."""
+    expectations = load_expectations(labels_dir)
+    if apks:
+        from . import precision as P
+
+        findings_by_app = P.collect_app_findings(apks, skip_decompile=skip_decompile)
+    else:
+        findings_by_app = load_findings_from_inputs(inputs_dir)
+    report = evaluate_corpus(expectations, findings_by_app)
+    return report, check_thresholds(report, thresholds)
+
+
+def main(argv: list[str] | None = None) -> int:
+    """CLI entry point for running the fixture precision/recall harness."""
+    parser = argparse.ArgumentParser(
+        description="Evaluate precision and recall against labelled fixture expectations."
+    )
+    parser.add_argument("--labels-dir", help="Directory of expectation JSON files")
+    parser.add_argument("--inputs-dir", help="Directory of fixture static.json inputs")
+    parser.add_argument(
+        "--apks",
+        nargs="*",
+        help="Optional APK paths or work dirs to evaluate instead of golden inputs",
+    )
+    parser.add_argument(
+        "--full-decompile",
+        action="store_true",
+        help="Force fresh static analysis when evaluating --apks",
+    )
+    parser.add_argument(
+        "--format",
+        choices=("markdown", "json"),
+        default="markdown",
+        help="Output format (default: markdown)",
+    )
+    parser.add_argument("--min-precision", type=float, default=DEFAULT_THRESHOLDS["min_precision"])
+    parser.add_argument("--min-recall", type=float, default=DEFAULT_THRESHOLDS["min_recall"])
+    parser.add_argument("--max-fp", type=int, default=DEFAULT_THRESHOLDS["max_fp"])
+    parser.add_argument("--max-fn", type=int, default=DEFAULT_THRESHOLDS["max_fn"])
+    parser.add_argument(
+        "--max-mismatches",
+        type=int,
+        default=DEFAULT_THRESHOLDS["max_mismatches"],
+    )
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="Exit non-zero when precision/recall/FP/FN thresholds fail (default: advisory)",
+    )
+    args = parser.parse_args(argv)
+
+    C.load_config()
+    thresholds: dict[str, float | int] = {
+        "min_precision": args.min_precision,
+        "min_recall": args.min_recall,
+        "max_fp": args.max_fp,
+        "max_fn": args.max_fn,
+        "max_mismatches": args.max_mismatches,
+    }
+    try:
+        report, threshold_result = run_harness(
+            labels_dir=Path(args.labels_dir) if args.labels_dir else None,
+            inputs_dir=Path(args.inputs_dir) if args.inputs_dir else None,
+            apks=[Path(p) for p in args.apks] if args.apks else None,
+            skip_decompile=not args.full_decompile,
+            thresholds=thresholds,
+        )
+    except ValueError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
+    if args.format == "json":
+        print(format_json_report(report, threshold_result))
+    else:
+        print(format_markdown_report(report, threshold_result))
+
+    passed, _reasons = threshold_result
+    if args.strict and not passed:
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,201 @@
+{
+  "package": "com.secaudit.fixture.clean",
+  "apk": "apks/sec-fixture-clean.apk",
+  "notes": "Clean fixture baseline expectations (defect rules must stay silent).",
+  "rules": {
+    "CRYPTO-NOIV": {
+      "expected": "fire",
+      "severity": "info",
+      "reason": "Expected finding on com.secaudit.fixture.clean fixture baseline.",
+      "confidence": "potential"
+    },
+    "MANIFEST-EXPORTED-COMPONENTS": {
+      "expected": "fire",
+      "severity": "info",
+      "reason": "Expected finding on com.secaudit.fixture.clean fixture baseline.",
+      "confidence": "confirmed"
+    },
+    "MANIFEST-PINNING": {
+      "expected": "fire",
+      "severity": "info",
+      "reason": "Expected finding on com.secaudit.fixture.clean fixture baseline.",
+      "confidence": "confirmed"
+    },
+    "MANIFEST-SIGNING-MODERN": {
+      "expected": "fire",
+      "severity": "info",
+      "reason": "Expected finding on com.secaudit.fixture.clean fixture baseline.",
+      "confidence": "confirmed"
+    },
+    "SECRET-GOOGLE-API": {
+      "expected": "fire",
+      "severity": "info",
+      "reason": "Expected finding on com.secaudit.fixture.clean fixture baseline.",
+      "confidence": "likely"
+    },
+    "CRYPTO-ECB": {
+      "expected": "silent",
+      "reason": "Clean fixture does not contain this vulnerability pattern."
+    },
+    "CRYPTO-HARDCODED-KEY": {
+      "expected": "silent",
+      "reason": "Clean fixture does not contain this vulnerability pattern."
+    },
+    "CRYPTO-KEYSTORE": {
+      "expected": "silent",
+      "reason": "Clean fixture does not contain this vulnerability pattern."
+    },
+    "CRYPTO-LEGACY": {
+      "expected": "silent",
+      "reason": "Clean fixture does not contain this vulnerability pattern."
+    },
+    "CRYPTO-STATICIV": {
+      "expected": "silent",
+      "reason": "Clean fixture does not contain this vulnerability pattern."
+    },
+    "IPC-DYNAMIC-LOAD": {
+      "expected": "silent",
+      "reason": "Clean fixture does not contain this vulnerability pattern."
+    },
+    "IPC-EXEC": {
+      "expected": "silent",
+      "reason": "Clean fixture does not contain this vulnerability pattern."
+    },
+    "IPC-EXPLICIT-INTENT": {
+      "expected": "silent",
+      "reason": "Clean fixture does not contain this vulnerability pattern."
+    },
+    "KT-CLEARTEXT": {
+      "expected": "silent",
+      "reason": "Clean fixture does not contain this vulnerability pattern."
+    },
+    "KT-COMPANION-SECRET": {
+      "expected": "silent",
+      "reason": "Clean fixture does not contain this vulnerability pattern."
+    },
+    "KT-STATIC-IV": {
+      "expected": "silent",
+      "reason": "Clean fixture does not contain this vulnerability pattern."
+    },
+    "KT-WEBVIEW-CLIENT": {
+      "expected": "silent",
+      "reason": "Clean fixture does not contain this vulnerability pattern."
+    },
+    "LOG-SENSITIVE": {
+      "expected": "silent",
+      "reason": "Clean fixture does not contain this vulnerability pattern."
+    },
+    "MANIFEST-ALLOWBACKUP": {
+      "expected": "silent",
+      "reason": "Clean fixture does not contain this vulnerability pattern."
+    },
+    "MANIFEST-CLEARTEXT": {
+      "expected": "silent",
+      "reason": "Clean fixture does not contain this vulnerability pattern."
+    },
+    "MANIFEST-DEBUGGABLE": {
+      "expected": "silent",
+      "reason": "Clean fixture does not contain this vulnerability pattern."
+    },
+    "MANIFEST-DEEPLINK": {
+      "expected": "silent",
+      "reason": "Clean fixture does not contain this vulnerability pattern."
+    },
+    "MANIFEST-EXPORTED-NO-PERM": {
+      "expected": "silent",
+      "reason": "Clean fixture does not contain this vulnerability pattern."
+    },
+    "MANIFEST-FLAG-SECURE": {
+      "expected": "silent",
+      "reason": "Clean fixture does not contain this vulnerability pattern."
+    },
+    "MANIFEST-NETSEC-CFG": {
+      "expected": "silent",
+      "reason": "Clean fixture does not contain this vulnerability pattern."
+    },
+    "MANIFEST-NO-PINNING": {
+      "expected": "silent",
+      "reason": "Clean fixture does not contain this vulnerability pattern."
+    },
+    "MANIFEST-TASKAFFINITY": {
+      "expected": "silent",
+      "reason": "Clean fixture does not contain this vulnerability pattern."
+    },
+    "MANIFEST-V1-ONLY-SIGNING": {
+      "expected": "silent",
+      "reason": "Clean fixture does not contain this vulnerability pattern."
+    },
+    "NATIVE-CLEARTEXT": {
+      "expected": "silent",
+      "reason": "Clean fixture does not contain this vulnerability pattern."
+    },
+    "NATIVE-CLEARTEXT-IP": {
+      "expected": "silent",
+      "reason": "Clean fixture does not contain this vulnerability pattern."
+    },
+    "NATIVE-CRYPTO-ECB": {
+      "expected": "silent",
+      "reason": "Clean fixture does not contain this vulnerability pattern."
+    },
+    "NATIVE-CRYPTO-STATIC-IV": {
+      "expected": "silent",
+      "reason": "Clean fixture does not contain this vulnerability pattern."
+    },
+    "NATIVE-CRYPTO-WEAK": {
+      "expected": "silent",
+      "reason": "Clean fixture does not contain this vulnerability pattern."
+    },
+    "NET-CLEARTEXT": {
+      "expected": "silent",
+      "reason": "Clean fixture does not contain this vulnerability pattern."
+    },
+    "NET-TRUST-ALL": {
+      "expected": "silent",
+      "reason": "Clean fixture does not contain this vulnerability pattern."
+    },
+    "PRIV-BROADCAST": {
+      "expected": "silent",
+      "reason": "Clean fixture does not contain this vulnerability pattern."
+    },
+    "SECRET-ASSIGN": {
+      "expected": "silent",
+      "reason": "Clean fixture does not contain this vulnerability pattern."
+    },
+    "SECRET-JWT-TOKEN": {
+      "expected": "silent",
+      "reason": "Clean fixture does not contain this vulnerability pattern."
+    },
+    "SECRET-STRIPE-KEY": {
+      "expected": "silent",
+      "reason": "Clean fixture does not contain this vulnerability pattern."
+    },
+    "STORE-EXTERNAL": {
+      "expected": "silent",
+      "reason": "Clean fixture does not contain this vulnerability pattern."
+    },
+    "STORE-PLAINTEXT": {
+      "expected": "silent",
+      "reason": "Clean fixture does not contain this vulnerability pattern."
+    },
+    "WEB-FILE-ACCESS": {
+      "expected": "silent",
+      "reason": "Clean fixture does not contain this vulnerability pattern."
+    },
+    "WEB-JS-BRIDGE": {
+      "expected": "silent",
+      "reason": "Clean fixture does not contain this vulnerability pattern."
+    },
+    "WEB-JS-ENABLED": {
+      "expected": "silent",
+      "reason": "Clean fixture does not contain this vulnerability pattern."
+    },
+    "WEB-SSL-ERROR": {
+      "expected": "silent",
+      "reason": "Clean fixture does not contain this vulnerability pattern."
+    },
+    "WEB-UNIVERSAL-FILE-ACCESS": {
+      "expected": "silent",
+      "reason": "Clean fixture does not contain this vulnerability pattern."
+    }
+  }
+}

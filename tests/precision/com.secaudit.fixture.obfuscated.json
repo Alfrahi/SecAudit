@@ -1,0 +1,120 @@
+{
+  "package": "com.secaudit.fixture.obfuscated",
+  "apk": "apks/sec-fixture-obfuscated.apk",
+  "notes": "Obfuscated smali-fallback fixture baseline expectations.",
+  "rules": {
+    "CRYPTO-ECB": {
+      "expected": "fire",
+      "severity": "high",
+      "reason": "Expected finding on com.secaudit.fixture.obfuscated fixture baseline.",
+      "confidence": "likely"
+    },
+    "CRYPTO-LEGACY": {
+      "expected": "fire",
+      "severity": "medium",
+      "reason": "Expected finding on com.secaudit.fixture.obfuscated fixture baseline.",
+      "confidence": "likely"
+    },
+    "IPC-EXEC": {
+      "expected": "fire",
+      "severity": "high",
+      "reason": "Expected finding on com.secaudit.fixture.obfuscated fixture baseline.",
+      "confidence": "potential"
+    },
+    "MANIFEST-ALLOWBACKUP": {
+      "expected": "fire",
+      "severity": "medium",
+      "reason": "Expected finding on com.secaudit.fixture.obfuscated fixture baseline.",
+      "confidence": "confirmed"
+    },
+    "MANIFEST-CLEARTEXT": {
+      "expected": "fire",
+      "severity": "high",
+      "reason": "Expected finding on com.secaudit.fixture.obfuscated fixture baseline.",
+      "confidence": "confirmed"
+    },
+    "MANIFEST-DEBUGGABLE": {
+      "expected": "fire",
+      "severity": "high",
+      "reason": "Expected finding on com.secaudit.fixture.obfuscated fixture baseline.",
+      "confidence": "confirmed"
+    },
+    "MANIFEST-DEEPLINK": {
+      "expected": "fire",
+      "severity": "medium",
+      "reason": "Expected finding on com.secaudit.fixture.obfuscated fixture baseline.",
+      "confidence": "confirmed"
+    },
+    "MANIFEST-EXPORTED-COMPONENTS": {
+      "expected": "fire",
+      "severity": "info",
+      "reason": "Expected finding on com.secaudit.fixture.obfuscated fixture baseline.",
+      "confidence": "confirmed"
+    },
+    "MANIFEST-EXPORTED-NO-PERM": {
+      "expected": "fire",
+      "severity": [
+        "medium",
+        "high"
+      ],
+      "reason": "Expected finding on com.secaudit.fixture.obfuscated fixture baseline.",
+      "confidence": "confirmed"
+    },
+    "MANIFEST-FLAG-SECURE": {
+      "expected": "fire",
+      "severity": "info",
+      "reason": "Expected finding on com.secaudit.fixture.obfuscated fixture baseline.",
+      "confidence": "potential"
+    },
+    "MANIFEST-NETSEC-CFG": {
+      "expected": "fire",
+      "severity": "high",
+      "reason": "Expected finding on com.secaudit.fixture.obfuscated fixture baseline.",
+      "confidence": "confirmed"
+    },
+    "MANIFEST-NO-PINNING": {
+      "expected": "fire",
+      "severity": "info",
+      "reason": "Expected finding on com.secaudit.fixture.obfuscated fixture baseline.",
+      "confidence": "potential"
+    },
+    "MANIFEST-SIGNING-MODERN": {
+      "expected": "fire",
+      "severity": "info",
+      "reason": "Expected finding on com.secaudit.fixture.obfuscated fixture baseline.",
+      "confidence": "confirmed"
+    },
+    "NET-CLEARTEXT": {
+      "expected": "fire",
+      "severity": "high",
+      "reason": "Expected finding on com.secaudit.fixture.obfuscated fixture baseline.",
+      "confidence": "likely"
+    },
+    "PRIV-BROADCAST": {
+      "expected": "fire",
+      "severity": "medium",
+      "reason": "Expected finding on com.secaudit.fixture.obfuscated fixture baseline.",
+      "confidence": "potential"
+    },
+    "SECRET-STRIPE-KEY": {
+      "expected": "fire",
+      "severity": "critical",
+      "reason": "Expected finding on com.secaudit.fixture.obfuscated fixture baseline.",
+      "confidence": "confirmed"
+    },
+    "STORE-EXTERNAL": {
+      "expected": "fire",
+      "severity": "medium",
+      "reason": "Expected finding on com.secaudit.fixture.obfuscated fixture baseline.",
+      "confidence": "likely"
+    },
+    "MANIFEST-PINNING": {
+      "expected": "silent",
+      "reason": "Obfuscated fixture defines no certificate pin-set."
+    },
+    "MANIFEST-V1-ONLY-SIGNING": {
+      "expected": "silent",
+      "reason": "Obfuscated fixture is signed with modern v2+ scheme."
+    }
+  }
+}
