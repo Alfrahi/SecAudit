@@ -1127,7 +1127,7 @@ def _block(f: dict, idx: int, cfg: C.Config | dict | None = None) -> str:
 
 - **ID:** {f.get('rule_id')}{alias_line}
 - **Severity:** {C.SEV_LABEL.get(f.get('severity', 'info'), f.get('severity'))}
-- **MASVS:** {f.get('masvs')}
+- **MASVS:** {f.get('masvs') or '—'}
 - **Confidence:** {f.get('confidence', 'potential')}
 - **Source:** {f.get('source', 'static')}
 - **Location:** `{loc}`{occ_line}

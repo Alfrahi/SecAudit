@@ -87,10 +87,9 @@ ul { padding-left: 2em; }
 <tr><td>MASVS-CRYPTO-2</td><td>5</td><td>High</td><td>fail</td><td>Hardcoded IV / salt in crypto setup; Hardcoded initialization vector in Kotlin (byteArrayOf); Hardcoded initialization vector pattern in native library</td></tr>
 <tr><td>MASVS-NETWORK-1</td><td>6</td><td>High</td><td>fail</td><td>Cleartext HTTP endpoint in Kotlin coroutine / suspending call; Cleartext HTTP endpoint in code; Cleartext HTTP endpoint in native code</td></tr>
 <tr><td>MASVS-NETWORK-2</td><td>4</td><td>Critical</td><td>fail</td><td>Insecure WebViewClient object expression in Kotlin; No certificate pinning declared; TLS trust manager accepts any certificate</td></tr>
-<tr><td>MASVS-PLATFORM-1</td><td>4</td><td>High</td><td>fail</td><td>JavaScript bridge exposed to WebView; JavaScript enabled in WebView; WebView file/universal access from file URLs enabled</td></tr>
-<tr><td>MASVS-PLATFORM-2</td><td>5</td><td>High</td><td>fail</td><td>Exported component inventory; Exported component without permission guard</td></tr>
+<tr><td>MASVS-PLATFORM-1</td><td>1</td><td>High</td><td>fail</td><td>Runtime command execution</td></tr>
+<tr><td>MASVS-PLATFORM-2</td><td>9</td><td>High</td><td>fail</td><td>Exported component inventory; Exported component without permission guard; JavaScript bridge exposed to WebView</td></tr>
 <tr><td>MASVS-PLATFORM-3</td><td>2</td><td>Medium</td><td>fail</td><td>Deep link / App Link handler on exported component; Untrusted Intent extra consumed without validation</td></tr>
-<tr><td>MASVS-PLATFORM-5</td><td>1</td><td>High</td><td>fail</td><td>Runtime command execution</td></tr>
 <tr><td>MASVS-PRIVACY-1</td><td>3</td><td>Medium</td><td>fail</td><td>No FLAG_SECURE protection on activity; Possibly sensitive data written to logcat; Sensitive data broadcast without permission</td></tr>
 <tr><td>MASVS-RESILIENCE-1</td><td>2</td><td>High</td><td>fail</td><td>APK signed with legacy v1 JAR scheme only; Application declares android:debuggable=true</td></tr>
 <tr><td>MASVS-RESILIENCE-2</td><td>1</td><td>High</td><td>fail</td><td>Dynamic code loading (DexClassLoader)</td></tr>
@@ -365,7 +364,7 @@ ul { padding-left: 2em; }
 <ul>
 <li><strong>ID:</strong> WEB-JS-BRIDGE</li>
 <li><strong>Severity:</strong> High</li>
-<li><strong>MASVS:</strong> MASVS-PLATFORM-1</li>
+<li><strong>MASVS:</strong> MASVS-PLATFORM-2</li>
 <li><strong>Confidence:</strong> likely</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:79</code></li>
@@ -384,7 +383,7 @@ ul { padding-left: 2em; }
 <ul>
 <li><strong>ID:</strong> WEB-FILE-ACCESS</li>
 <li><strong>Severity:</strong> High</li>
-<li><strong>MASVS:</strong> MASVS-PLATFORM-1</li>
+<li><strong>MASVS:</strong> MASVS-PLATFORM-2</li>
 <li><strong>Confidence:</strong> likely</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:77</code></li>
@@ -444,7 +443,7 @@ ul { padding-left: 2em; }
 <ul>
 <li><strong>ID:</strong> WEB-UNIVERSAL-FILE-ACCESS</li>
 <li><strong>Severity:</strong> High</li>
-<li><strong>MASVS:</strong> MASVS-PLATFORM-1</li>
+<li><strong>MASVS:</strong> MASVS-PLATFORM-2</li>
 <li><strong>Confidence:</strong> likely</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:78</code></li>
@@ -615,7 +614,7 @@ ul { padding-left: 2em; }
 <ul>
 <li><strong>ID:</strong> WEB-JS-ENABLED</li>
 <li><strong>Severity:</strong> Low</li>
-<li><strong>MASVS:</strong> MASVS-PLATFORM-1</li>
+<li><strong>MASVS:</strong> MASVS-PLATFORM-2</li>
 <li><strong>Confidence:</strong> info</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:76</code></li>
@@ -770,7 +769,7 @@ ul { padding-left: 2em; }
 <ul>
 <li><strong>ID:</strong> IPC-EXEC</li>
 <li><strong>Severity:</strong> High</li>
-<li><strong>MASVS:</strong> MASVS-PLATFORM-5</li>
+<li><strong>MASVS:</strong> MASVS-PLATFORM-1</li>
 <li><strong>Confidence:</strong> potential</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:142</code></li>

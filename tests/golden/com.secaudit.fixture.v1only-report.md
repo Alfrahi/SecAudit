@@ -76,10 +76,9 @@ evidence is not evidence of absence._
 | MASVS-CRYPTO-2 | 5 | High | fail | Hardcoded IV / salt in crypto setup; Hardcoded initialization vector in Kotlin (byteArrayOf); Hardcoded initialization vector pattern in native library |
 | MASVS-NETWORK-1 | 6 | High | fail | Cleartext HTTP endpoint in Kotlin coroutine / suspending call; Cleartext HTTP endpoint in code; Cleartext HTTP endpoint in native code |
 | MASVS-NETWORK-2 | 4 | Critical | fail | Insecure WebViewClient object expression in Kotlin; No certificate pinning declared; TLS trust manager accepts any certificate |
-| MASVS-PLATFORM-1 | 4 | High | fail | JavaScript bridge exposed to WebView; JavaScript enabled in WebView; WebView file/universal access from file URLs enabled |
-| MASVS-PLATFORM-2 | 5 | High | fail | Exported component inventory; Exported component without permission guard |
+| MASVS-PLATFORM-1 | 1 | High | fail | Runtime command execution |
+| MASVS-PLATFORM-2 | 9 | High | fail | Exported component inventory; Exported component without permission guard; JavaScript bridge exposed to WebView |
 | MASVS-PLATFORM-3 | 2 | Medium | fail | Deep link / App Link handler on exported component; Untrusted Intent extra consumed without validation |
-| MASVS-PLATFORM-5 | 1 | High | fail | Runtime command execution |
 | MASVS-PRIVACY-1 | 3 | Medium | fail | No FLAG_SECURE protection on activity; Possibly sensitive data written to logcat; Sensitive data broadcast without permission |
 | MASVS-RESILIENCE-1 | 2 | High | fail | APK signed with legacy v1 JAR scheme only; Application declares android:debuggable=true |
 | MASVS-RESILIENCE-2 | 1 | High | fail | Dynamic code loading (DexClassLoader) |
@@ -358,7 +357,7 @@ Cipher cipher = Cipher.getInstance("AES/ECB/PKCS5Padding");
 
 - **ID:** WEB-JS-BRIDGE
 - **Severity:** High
-- **MASVS:** MASVS-PLATFORM-1
+- **MASVS:** MASVS-PLATFORM-2
 - **Confidence:** likely
 - **Source:** static
 - **Location:** `com/secaudit/fixture/VulnApp.java:79`
@@ -377,7 +376,7 @@ webView.addJavascriptInterface(new Bridge(), "nativeBridge");
 
 - **ID:** WEB-FILE-ACCESS
 - **Severity:** High
-- **MASVS:** MASVS-PLATFORM-1
+- **MASVS:** MASVS-PLATFORM-2
 - **Confidence:** likely
 - **Source:** static
 - **Location:** `com/secaudit/fixture/VulnApp.java:77`
@@ -437,7 +436,7 @@ public static final String AUTH_TOKEN = "[REDACTED]";
 
 - **ID:** WEB-UNIVERSAL-FILE-ACCESS
 - **Severity:** High
-- **MASVS:** MASVS-PLATFORM-1
+- **MASVS:** MASVS-PLATFORM-2
 - **Confidence:** likely
 - **Source:** static
 - **Location:** `com/secaudit/fixture/VulnApp.java:78`
@@ -608,7 +607,7 @@ http://192.168.1.50:8080/data
 
 - **ID:** WEB-JS-ENABLED
 - **Severity:** Low
-- **MASVS:** MASVS-PLATFORM-1
+- **MASVS:** MASVS-PLATFORM-2
 - **Confidence:** info
 - **Source:** static
 - **Location:** `com/secaudit/fixture/VulnApp.java:76`
@@ -769,7 +768,7 @@ cipher.init(1, new SecretKeySpec("[REDACTED]".getBytes(), "AES"));
 
 - **ID:** IPC-EXEC
 - **Severity:** High
-- **MASVS:** MASVS-PLATFORM-5
+- **MASVS:** MASVS-PLATFORM-1
 - **Confidence:** potential
 - **Source:** static
 - **Location:** `com/secaudit/fixture/VulnApp.java:142`

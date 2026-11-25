@@ -640,7 +640,7 @@
       "rule_id": "IPC-EXEC",
       "title": "Shell command execution from app code",
       "severity": "high",
-      "masvs": "MASVS-PLATFORM-2",
+      "masvs": "MASVS-PLATFORM-1",
       "confidence": "potential",
       "evidence": "1 occurrence(s) in smali; impact: Runtime.exec / ProcessBuilder shells out from the app; review arguments for attacker-controlled input.",
       "location": "smali/com/secaudit/fixture/VulnApp.smali:485",

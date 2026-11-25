@@ -74,7 +74,8 @@ ul { padding-left: 2em; }
 <tr><td>MASVS-CRYPTO-2</td><td>1</td><td>Medium</td><td>fail</td><td>Legacy/deprecated cipher or hash</td></tr>
 <tr><td>MASVS-NETWORK-1</td><td>3</td><td>High</td><td>fail</td><td>Cleartext HTTP endpoint in code; android:usesCleartextTraffic=true; network_security_config weaknesses</td></tr>
 <tr><td>MASVS-NETWORK-2</td><td>1</td><td>Informational</td><td>info</td><td>No certificate pinning declared</td></tr>
-<tr><td>MASVS-PLATFORM-2</td><td>6</td><td>High</td><td>fail</td><td>Exported component inventory; Exported component without permission guard; Shell command execution from app code</td></tr>
+<tr><td>MASVS-PLATFORM-1</td><td>1</td><td>High</td><td>fail</td><td>Shell command execution from app code</td></tr>
+<tr><td>MASVS-PLATFORM-2</td><td>5</td><td>High</td><td>fail</td><td>Exported component inventory; Exported component without permission guard</td></tr>
 <tr><td>MASVS-PLATFORM-3</td><td>1</td><td>Medium</td><td>fail</td><td>Deep link / App Link handler on exported component</td></tr>
 <tr><td>MASVS-PRIVACY-1</td><td>2</td><td>Medium</td><td>fail</td><td>No FLAG_SECURE protection on activity; Sensitive data broadcast without permission</td></tr>
 <tr><td>MASVS-RESILIENCE-1</td><td>1</td><td>High</td><td>fail</td><td>Application declares android:debuggable=true</td></tr>
@@ -374,7 +375,7 @@ ul { padding-left: 2em; }
 <ul>
 <li><strong>ID:</strong> IPC-EXEC</li>
 <li><strong>Severity:</strong> High</li>
-<li><strong>MASVS:</strong> MASVS-PLATFORM-2</li>
+<li><strong>MASVS:</strong> MASVS-PLATFORM-1</li>
 <li><strong>Confidence:</strong> potential</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:485</code></li>

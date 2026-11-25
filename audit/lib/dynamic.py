@@ -165,7 +165,7 @@ def _collect_keys(findings: list[dict], cfg: dict | None = None) -> dict:
         h = ev.get("hook")
         d = ev.get("data") or {}
         counts[h] = counts.get(h, 0) + 1
-        sev, title, evidence, masvs, rule = "info", h, "", "MASVS-CODE-1", "DYN-" + h
+        sev, title, evidence, masvs, rule = "info", h, "", "", "DYN-" + h
         confidence = "likely"
         if h == "crypto":
             if d.get("transformation", "").find("ECB") >= 0:
@@ -272,7 +272,7 @@ def _collect_keys(findings: list[dict], cfg: dict | None = None) -> dict:
             ev_name = str(d.get("event", ""))
             if d.get("event") in ("Runtime.exec", "ProcessBuilder.start"):
                 sev, title, confidence = "high", "Native command executed at runtime", "confirmed"
-                masvs, rule = "MASVS-PLATFORM-5", "DYN-EXEC"
+                masvs, rule = "MASVS-PLATFORM-1", "DYN-EXEC"
                 evidence = str(d.get("cmd"))
             elif d.get("event") == "detector_present":
                 sev, title, confidence = "info", f"Integrity detector: {d.get('library')}", "confirmed"
@@ -294,11 +294,11 @@ def _collect_keys(findings: list[dict], cfg: dict | None = None) -> dict:
             ev_name = str(d.get("event", ""))
             if d.get("value") is True and "URL" in ev_name:
                 sev, title, confidence = "high", f"WebView {ev_name}=true at runtime", "confirmed"
-                masvs, rule = "MASVS-PLATFORM-1", "DYN-WEBVIEW"
+                masvs, rule = "MASVS-PLATFORM-2", "DYN-WEBVIEW"
                 evidence = ev_name
             elif "javascriptinterface" in ev_name.lower():
                 sev, title, confidence = "high", "JS bridge attached at runtime", "confirmed"
-                masvs, rule = "MASVS-PLATFORM-1", "DYN-WEBVIEW-BRIDGE"
+                masvs, rule = "MASVS-PLATFORM-2", "DYN-WEBVIEW-BRIDGE"
                 methods_list = d.get("methods", [])
                 methods_str = f" methods={','.join(methods_list)}" if methods_list else ""
                 evidence = f"bridge={d.get('bridge')}{methods_str}"
@@ -313,15 +313,15 @@ def _collect_keys(findings: list[dict], cfg: dict | None = None) -> dict:
                     evidence = str(d.get("url"))
             elif ev_name == "shouldOverrideUrlLoading" and (d.get("action") == "intent_redirect" or d.get("intent_scheme") or str(d.get("url", "")).startswith("intent:")):
                 sev, title, confidence = "medium", "WebView handles intent: scheme redirect", "confirmed"
-                masvs, rule = "MASVS-PLATFORM-1", "DYN-WEB-INTENT-REDIRECT"
+                masvs, rule = "MASVS-PLATFORM-2", "DYN-WEB-INTENT-REDIRECT"
                 evidence = str(d.get("url"))
             elif surface_unmatched and (ev_name.startswith("WebSettings.") or "setAllow" in ev_name or "setJavaScriptEnabled" in ev_name):
                 sev, title, confidence = "info", f"WebView setting: {ev_name}={d.get('value')}", "confirmed"
-                masvs, rule = "MASVS-PLATFORM-1", "DYN-WEBVIEW-SETTINGS"
+                masvs, rule = "MASVS-PLATFORM-2", "DYN-WEBVIEW-SETTINGS"
                 evidence = f"{ev_name}={d.get('value')}"
             elif surface_unmatched and "loadUrl" in ev_name:
                 sev, title, confidence = "info", "WebView loaded URL at runtime", "confirmed"
-                masvs, rule = "MASVS-PLATFORM-1", "DYN-WEBVIEW-LOAD"
+                masvs, rule = "MASVS-PLATFORM-2", "DYN-WEBVIEW-LOAD"
                 evidence = str(d.get("url"))
             else:
                 title, confidence = f"WebView: {ev_name}", "confirmed"
@@ -339,7 +339,7 @@ def _collect_keys(findings: list[dict], cfg: dict | None = None) -> dict:
                     evidence = json.dumps(fi)[:200]
             elif ev_name == "discovered_components":
                 sev, title, confidence = "info", f"Discovered {d.get('count')} app components", "confirmed"
-                masvs, rule = "MASVS-PLATFORM-2", "DYN-IPC-COMPONENTS"
+                masvs, rule = "MASVS-PLATFORM-1", "DYN-IPC-COMPONENTS"
                 evidence = "enumerateLoadedClasses"
             elif ev_name == "PendingIntent.getActivity":
                 if surface_unmatched:
@@ -352,7 +352,7 @@ def _collect_keys(findings: list[dict], cfg: dict | None = None) -> dict:
             elif ev_name == "ContentResolver.query":
                 if surface_unmatched:
                     sev, title, confidence = "info", "ContentResolver query executed at runtime", "confirmed"
-                    masvs, rule = "MASVS-PLATFORM-2", "DYN-CONTENT-RESOLVER"
+                    masvs, rule = "MASVS-PLATFORM-1", "DYN-CONTENT-RESOLVER"
                     evidence = f"uri={d.get('uri')}"
                 else:
                     title, confidence = f"IPC: {ev_name}", "confirmed"
@@ -431,13 +431,13 @@ def _collect_keys(findings: list[dict], cfg: dict | None = None) -> dict:
             ev_name = str(d.get("event", ""))
             if ev_name in ("hook_unavailable", "java_never_available"):
                 sev, title, confidence = "info", f"Hook unavailable: {d.get('cls') or ev_name}", "confirmed"
-                masvs, rule = "MASVS-CODE-1", "DYN-COVERAGE-GAP"
+                masvs, rule = "", "DYN-COVERAGE-GAP"
                 evidence = (f"class {d.get('cls')} never loaded after retries; its hooks did not run"
                             if d.get("cls") else "Java bridge never became available")
             elif ev_name in ("installer_error", "perform_error", "boot_error",
                      "java_bridge_missing", "frida_error"):
                 sev, title, confidence = "low", f"Hook error ({ev_name})", "confirmed"
-                masvs, rule = "MASVS-CODE-1", "DYN-HOOK-ERROR"
+                masvs, rule = "", "DYN-HOOK-ERROR"
                 evidence = C.redact(json.dumps(d)[:200])
             else:
                 continue
