@@ -5416,6 +5416,166 @@ class TestRuleCorpus(unittest.TestCase):
                 '}',
             ],
         ),
+        "CRYPTO-ECB": (
+            [
+                'Cipher c = Cipher.getInstance("AES/ECB/PKCS5Padding");',
+            ],
+            [
+                'Cipher c = Cipher.getInstance("AES/GCM/NoPadding");',
+            ],
+        ),
+        "CRYPTO-WEAK-CIPHER": (
+            [
+                'Cipher c = Cipher.getInstance("DES");',
+            ],
+            [
+                'Cipher c = Cipher.getInstance("AES/GCM/NoPadding");',
+            ],
+        ),
+        "CRYPTO-LOW-ITERATIONS": (
+            [
+                'PBEKeySpec spec = new PBEKeySpec(pwd, salt, 1000, 256);',
+            ],
+            [
+                'PBEKeySpec spec = new PBEKeySpec(pwd, salt, 100000, 256);',
+            ],
+        ),
+        "CRYPTO-RSA-PKCS1": (
+            [
+                'Cipher c = Cipher.getInstance("RSA/ECB/PKCS1Padding");',
+            ],
+            [
+                'Cipher c = Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding");',
+            ],
+        ),
+        "CRYPTO-HARDCODED-KEY": (
+            [
+                'SecretKeySpec k = new SecretKeySpec("supersecretkey123".getBytes(), "AES");',
+            ],
+            [
+                'SecretKeySpec k = new SecretKeySpec(derivedKeyBytes, "AES");',
+            ],
+        ),
+        "NET-TLS-VERSION": (
+            [
+                'SSLContext ctx = SSLContext.getInstance("TLSv1");',
+            ],
+            [
+                'SSLContext ctx = SSLContext.getInstance("TLSv1.3");',
+            ],
+        ),
+        "NET-CERT-PINNING": (
+            [
+                'CertificatePinner pinner = new CertificatePinner.Builder().add("api.example.com", "sha256/AAAA").build();',
+            ],
+            [
+                'OkHttpClient client = new OkHttpClient.Builder().build();',
+            ],
+        ),
+        "STORE-EXTERNAL": (
+            [
+                'File dir = Environment.getExternalStorageDirectory();',
+            ],
+            [
+                'File dir = context.getFilesDir();',
+            ],
+        ),
+        "STORE-MODE": (
+            [
+                'SharedPreferences sp = getSharedPreferences("prefs", MODE_WORLD_READABLE);',
+            ],
+            [
+                'SharedPreferences sp = getSharedPreferences("prefs", MODE_PRIVATE);',
+            ],
+        ),
+        "STORE-TEMP-FILE": (
+            [
+                'File f = File.createTempFile("session", ".tmp");',
+            ],
+            [
+                'File f = File.createTempFile("session", ".tmp", context.getCacheDir());',
+            ],
+        ),
+        "WEB-JS-BRIDGE": (
+            [
+                'webView.addJavascriptInterface(new Bridge(), "NativeBridge");',
+            ],
+            [
+                'webView.removeJavascriptInterface("searchBoxJavaBridge_");',
+            ],
+        ),
+        "WEB-JS-ENABLED": (
+            [
+                'webView.getSettings().setJavaScriptEnabled(true);',
+            ],
+            [
+                'webView.getSettings().setJavaScriptEnabled(false);',
+            ],
+        ),
+        "WEB-FILE-ACCESS": (
+            [
+                'webView.getSettings().setAllowFileAccess(true);',
+            ],
+            [
+                'webView.getSettings().setAllowFileAccess(false);',
+            ],
+        ),
+        "WEB-UNIVERSAL-FILE-ACCESS": (
+            [
+                'webView.getSettings().setAllowUniversalAccessFromFileURLs(true);',
+            ],
+            [
+                'webView.getSettings().setAllowUniversalAccessFromFileURLs(false);',
+            ],
+        ),
+        "WEB-MIXED-CONTENT": (
+            [
+                'webView.getSettings().setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);',
+            ],
+            [
+                'webView.getSettings().setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);',
+            ],
+        ),
+        "WEB-SAFEBROWSING-DISABLED": (
+            [
+                'webView.getSettings().setSafeBrowsingEnabled(false);',
+            ],
+            [
+                'webView.getSettings().setSafeBrowsingEnabled(true);',
+            ],
+        ),
+        "PLAT-ENCRYPTED-SP": (
+            [
+                'MasterKey mk = new MasterKey.Builder(context).build();',
+            ],
+            [
+                'SharedPreferences sp = context.getSharedPreferences("app", Context.MODE_PRIVATE);',
+            ],
+        ),
+        "PLAT-TAPJACKING-PROTECTED": (
+            [
+                'view.setFilterTouchesWhenObscured(true);',
+            ],
+            [
+                'view.setFilterTouchesWhenObscured(false);',
+            ],
+        ),
+        "CODE-DESERIALIZE": (
+            [
+                'ObjectInputStream ois = new ObjectInputStream(inputStream);',
+            ],
+            [
+                'JsonReader reader = new JsonReader(new InputStreamReader(inputStream));',
+            ],
+        ),
+        "IPC-EXEC": (
+            [
+                'Runtime.getRuntime().exec("id");',
+            ],
+            [
+                'Log.i("App", "starting worker");',
+            ],
+        ),
     }
 
     def setUp(self):
@@ -10127,23 +10287,135 @@ class TestSuiteMetadataHelpers(unittest.TestCase):
 class TestRuleCorpusEnforcement(unittest.TestCase):
     """Enforcement of positive and negative corpus samples for detection rules."""
 
-    def test_check_corpus_passes_on_current_rules(self):
+    def _load_corpus_checker(self):
         import importlib.util
         script_path = ROOT / "scripts" / "check_rule_corpus.py"
         spec = importlib.util.spec_from_file_location("check_rule_corpus", script_path)
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
+        return mod
 
+    def test_check_corpus_passes_on_current_rules(self):
+        mod = self._load_corpus_checker()
         code, errors = mod.check_corpus(strict=False)
         self.assertEqual(code, 0, f"check_corpus failed: {errors}")
         self.assertEqual(errors, [])
 
+    def test_check_corpus_strict_passes_with_burndown_and_prints_list(self):
+        mod = self._load_corpus_checker()
+        code, errors = mod.check_corpus(strict=True)
+        self.assertEqual(code, 0, f"strict check_corpus failed: {errors}")
+        self.assertEqual(errors, [])
+        self.assertLessEqual(len(mod.LEGACY_UNSAMPLED_RULES), 26)
+        self.assertTrue(mod.LEGACY_UNSAMPLED_RULES.isdisjoint(TestRuleCorpus.CORPUS.keys()))
+
+        out = io.StringIO()
+        with mock.patch("sys.stdout", out):
+            rc = mod.main(["--strict"])
+        self.assertEqual(rc, 0)
+        text = out.getvalue()
+        self.assertIn("Burn-down list", text)
+        self.assertIn("grandfathered max", text)
+        for rid in mod.LEGACY_UNSAMPLED_RULES:
+            self.assertIn(rid, text)
+
+    def test_check_corpus_strict_fails_when_burndown_exceeds_ceiling_or_floor(self):
+        mod = self._load_corpus_checker()
+        max_gf, _, gf = mod.load_burndown()
+        code_ceil, err_ceil = mod.check_corpus(
+            strict=True, burndown=(max(0, max_gf - 1), 60.0, gf)
+        )
+        self.assertEqual(code_ceil, 1)
+        self.assertTrue(any("exceeding ratchet ceiling" in e for e in err_ceil))
+
+        code_floor, err_floor = mod.check_corpus(
+            strict=True, burndown=(max_gf, 99.0, gf)
+        )
+        self.assertEqual(code_floor, 1)
+        self.assertTrue(any("below required floor" in e for e in err_floor))
+
+    def test_check_corpus_rejects_stale_or_unknown_burndown_entries(self):
+        mod = self._load_corpus_checker()
+        max_gf, min_pct, gf = mod.load_burndown()
+        stale = dict(gf)
+        stale["WEB-SSL-ERROR"] = "already sampled"
+        code_stale, err_stale = mod.check_corpus(
+            strict=False, burndown=(max_gf + 1, min_pct, stale)
+        )
+        self.assertEqual(code_stale, 1)
+        self.assertTrue(any("Stale burn-down" in e and "WEB-SSL-ERROR" in e for e in err_stale))
+
+        unknown = dict(gf)
+        unknown["NONEXISTENT-RULE-999"] = "typo"
+        code_unk, err_unk = mod.check_corpus(
+            strict=False, burndown=(max_gf + 1, min_pct, unknown)
+        )
+        self.assertEqual(code_unk, 1)
+        self.assertTrue(any("unknown rule" in e and "NONEXISTENT-RULE-999" in e for e in err_unk))
+
+    def test_check_corpus_no_burndown_requires_full_coverage(self):
+        mod = self._load_corpus_checker()
+        dummy_rule = {
+            "id": "DUMMY-NO-BURNDOWN-RULE",
+            "title": "Dummy rule",
+            "severity": "medium",
+            "masvs": "MASVS-STORAGE-1",
+            "confidence": "likely",
+            "regex": r"dummy_no_burndown",
+            "note": "A note",
+        }
+        orig_rules = list(RC.RULES)
+        try:
+            RC.RULES.append(dummy_rule)
+            with mock.patch.object(mod, "load_burndown", side_effect=AssertionError("must not read burndown")):
+                code, errors = mod.check_corpus(strict=True, no_burndown=True)
+                self.assertEqual(code, 1)
+                self.assertTrue(any("No-burndown mode" in e and "DUMMY-NO-BURNDOWN-RULE" in e for e in errors))
+
+                err = io.StringIO()
+                with mock.patch("sys.stderr", err):
+                    rc = mod.main(["--no-burndown"])
+                self.assertEqual(rc, 1)
+                self.assertIn("DUMMY-NO-BURNDOWN-RULE", err.getvalue())
+        finally:
+            RC.RULES = orig_rules
+
+    def test_load_burndown_rejects_invalid_or_missing_configs(self):
+        mod = self._load_corpus_checker()
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            missing = td_path / "missing.json"
+            with self.assertRaisesRegex(ValueError, "unreadable burn-down config"):
+                mod.load_burndown(missing)
+
+            bad_json = td_path / "bad.json"
+            bad_json.write_text("{not json", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "invalid JSON"):
+                mod.load_burndown(bad_json)
+
+            missing_key = td_path / "missing_key.json"
+            missing_key.write_text('{"max_grandfathered": 10}', encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "missing required key"):
+                mod.load_burndown(missing_key)
+
+            bad_type = td_path / "bad_type.json"
+            bad_type.write_text(
+                '{"max_grandfathered": 10, "min_coverage_pct": 60.0, "grandfathered": {"R1": 123}}',
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "must be a string, got int"):
+                mod.load_burndown(bad_type)
+
+            bad_reason = td_path / "bad_reason.json"
+            bad_reason.write_text(
+                '{"max_grandfathered": 10, "min_coverage_pct": 60.0, "grandfathered": {"R1": ""}}',
+                encoding="utf-8",
+            )
+            with self.assertRaisesRegex(ValueError, "non-empty reason"):
+                mod.load_burndown(bad_reason)
+
     def test_check_corpus_fails_on_new_unsampled_rule(self):
-        import importlib.util
-        script_path = ROOT / "scripts" / "check_rule_corpus.py"
-        spec = importlib.util.spec_from_file_location("check_rule_corpus", script_path)
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
+        mod = self._load_corpus_checker()
 
         dummy_rule = {
             "id": "DUMMY-NEW-UNSAMPLED-RULE",
@@ -10164,11 +10436,7 @@ class TestRuleCorpusEnforcement(unittest.TestCase):
             RC.RULES = orig_rules
 
     def test_check_corpus_detects_empty_positives_or_negatives(self):
-        import importlib.util
-        script_path = ROOT / "scripts" / "check_rule_corpus.py"
-        spec = importlib.util.spec_from_file_location("check_rule_corpus", script_path)
-        mod = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(mod)
+        mod = self._load_corpus_checker()
 
         orig_corpus = dict(TestRuleCorpus.CORPUS)
         try:
