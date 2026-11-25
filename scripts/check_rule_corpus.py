@@ -20,7 +20,13 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from lib import rules_code as RC
+from lib import rules_manifest as RM
 from tests.test_audit import TestRuleCorpus
+from tests.test_rule_corpus import (
+    TestManifestRuleCorpus,
+    TestNativeRuleCorpus,
+    TestSmaliRuleCorpus,
+)
 
 BURNDOWN_PATH = ROOT / "tests" / "corpus_burndown.json"
 
@@ -92,6 +98,84 @@ def __getattr__(name: str):
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
+def _corpus_surfaces() -> list[tuple[str, str, set[str], dict]]:
+    """Return (surface, source_label, rule_ids, corpus) for every rule engine."""
+    return [
+        ("code", "rules_code.RULES", {r["id"] for r in RC.RULES}, TestRuleCorpus.CORPUS),
+        (
+            "native",
+            "rules_code.NATIVE_RULES",
+            {r["id"] for r in RC.NATIVE_RULES},
+            TestNativeRuleCorpus.CORPUS,
+        ),
+        (
+            "smali",
+            "rules_code.SMALI_RULES",
+            {r["id"] for r in RC.SMALI_RULES},
+            TestSmaliRuleCorpus.CORPUS,
+        ),
+        (
+            "manifest",
+            "rules_manifest.MANIFEST_RULES",
+            set(RM.MANIFEST_RULES.keys()),
+            TestManifestRuleCorpus.CORPUS,
+        ),
+    ]
+
+
+def _validate_surface_entries(
+    surface: str,
+    source_label: str,
+    rule_ids: set[str],
+    corpus: dict,
+    *,
+    allow_missing: bool,
+) -> list[str]:
+    """Validate corpus entries and optional completeness for a single rule surface."""
+    errors: list[str] = []
+    for rule_id, samples in corpus.items():
+        if rule_id not in rule_ids:
+            errors.append(
+                f"Corpus entry '{rule_id}' ({surface}) does not exist in {source_label}"
+            )
+        if not isinstance(samples, (tuple, list)) or len(samples) != 2:
+            errors.append(
+                f"Corpus entry '{rule_id}' ({surface}) must be a (positives, negatives) 2-tuple"
+            )
+            continue
+        positives, negatives = samples
+        if not positives:
+            errors.append(
+                f"Corpus entry '{rule_id}' ({surface}) has 0 positive samples (at least 1 required)"
+            )
+        if not negatives:
+            errors.append(
+                f"Corpus entry '{rule_id}' ({surface}) has 0 negative samples (at least 1 required)"
+            )
+
+    if not allow_missing:
+        missing = sorted(r for r in rule_ids if r not in corpus)
+        if missing:
+            errors.append(
+                f"New {surface} rule(s) without test corpus sample: {', '.join(missing)}. "
+                f"Every new rule in {source_label} must include at least 1 positive and 1 negative sample."
+            )
+    return errors
+
+
+def _surface_stats(
+    surfaces: list[tuple[str, str, set[str], dict]],
+) -> list[tuple[str, int, int, float]]:
+    """Return (surface, sampled_count, total_count, coverage_pct) per engine."""
+    stats: list[tuple[str, int, int, float]] = []
+    for surface, _source, rule_ids, corpus in surfaces:
+        total = len(rule_ids)
+        sampled = len(set(corpus.keys()) & rule_ids)
+        pct = (sampled / total * 100.0) if total else 0.0
+        stats.append((surface, sampled, total, pct))
+    return stats
+
+
 def check_corpus(
     strict: bool = False,
     *,
@@ -100,28 +184,35 @@ def check_corpus(
 ) -> tuple[int, list[str]]:
     """Verify rule corpus coverage, sample quality, and burn-down ratchet invariants.
 
+    Code rules track legacy exemptions in ``tests/corpus_burndown.json``; native,
+    smali, and manifest rules must stay at 100% corpus coverage with no exemptions.
     Returns (exit_code, messages).
     """
-    all_rule_ids = {r["id"] for r in RC.RULES}
-    corpus = TestRuleCorpus.CORPUS
+    surfaces = _corpus_surfaces()
     errors: list[str] = []
 
-    # 1. Verify quality of existing corpus entries
-    for rule_id, samples in corpus.items():
-        if rule_id not in all_rule_ids:
-            errors.append(f"Corpus entry '{rule_id}' does not exist in rules_code.RULES")
-        if not isinstance(samples, (tuple, list)) or len(samples) != 2:
-            errors.append(f"Corpus entry '{rule_id}' must be a (positives, negatives) 2-tuple")
-            continue
-        positives, negatives = samples
-        if not positives:
-            errors.append(f"Corpus entry '{rule_id}' has 0 positive samples (at least 1 required)")
-        if not negatives:
-            errors.append(f"Corpus entry '{rule_id}' has 0 negative samples (at least 1 required)")
+    # 1. Validate sample quality across every surface and full coverage on
+    # non-burndown surfaces (native, smali, manifest).
+    code_rule_ids: set[str] = set()
+    code_corpus: dict = {}
+    for surface, source_label, rule_ids, corpus in surfaces:
+        is_code = surface == "code"
+        if is_code:
+            code_rule_ids = rule_ids
+            code_corpus = corpus
+        errors.extend(
+            _validate_surface_entries(
+                surface,
+                source_label,
+                rule_ids,
+                corpus,
+                allow_missing=is_code,
+            )
+        )
 
-    all_unsampled = sorted(r for r in all_rule_ids if r not in corpus)
-    sampled_count = len(set(corpus.keys()) & all_rule_ids)
-    total_count = len(all_rule_ids)
+    all_unsampled = sorted(r for r in code_rule_ids if r not in code_corpus)
+    sampled_count = len(set(code_corpus.keys()) & code_rule_ids)
+    total_count = len(code_rule_ids)
     pct = (sampled_count / total_count * 100.0) if total_count else 0.0
 
     if no_burndown:
@@ -136,29 +227,29 @@ def check_corpus(
     else:
         max_grandfathered, min_coverage_pct, grandfathered = burndown
 
-    # 2. Verify burn-down list contains only existing, unsampled rules
-    unknown_burndown = sorted(r for r in grandfathered if r not in all_rule_ids)
+    # 2. Verify code burn-down list contains only existing, unsampled code rules
+    unknown_burndown = sorted(r for r in grandfathered if r not in code_rule_ids)
     if unknown_burndown:
         errors.append(
             f"Burn-down list references unknown rule(s): {', '.join(unknown_burndown)}"
         )
 
-    stale_burndown = sorted(r for r in grandfathered if r in corpus)
+    stale_burndown = sorted(r for r in grandfathered if r in code_corpus)
     if stale_burndown:
         errors.append(
             f"Stale burn-down entry/entries already have corpus samples (remove from corpus_burndown.json): "
             f"{', '.join(stale_burndown)}"
         )
 
-    # 3. Check for untracked rules lacking corpus samples
-    new_unsampled = sorted(r for r in all_rule_ids if r not in corpus and r not in grandfathered)
+    # 3. Check for untracked code rules lacking corpus samples
+    new_unsampled = sorted(r for r in code_rule_ids if r not in code_corpus and r not in grandfathered)
     if new_unsampled:
         errors.append(
             f"New rule(s) without test corpus sample: {', '.join(new_unsampled)}. "
             "Every new detection rule must include at least 1 positive and 1 negative sample in TestRuleCorpus."
         )
 
-    # 4. Enforce strict mode ratchet & coverage floor
+    # 4. Enforce strict mode ratchet & coverage floor for code rules
     if strict:
         if len(grandfathered) > max_grandfathered:
             errors.append(
@@ -206,20 +297,24 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     with _scoped_chdir(ROOT):
-        all_rule_ids = {r["id"] for r in RC.RULES}
-        corpus_ids = set(TestRuleCorpus.CORPUS.keys())
-        sampled_count = len(corpus_ids & all_rule_ids)
-        total_count = len(all_rule_ids)
-        pct = (sampled_count / total_count * 100.0) if total_count else 0.0
+        surfaces = _corpus_surfaces()
+        stats = _surface_stats(surfaces)
+        breakdown = ", ".join(f"{name} {s}/{t} = {p:.1f}%" for name, s, t, p in stats)
+        _code_name, sampled_count, total_count, _code_pct = next(
+            s for s in stats if s[0] == "code"
+        )
+        all_rule_ids = next(
+            rule_ids for name, _source, rule_ids, _corpus in surfaces if name == "code"
+        )
 
         if args.no_burndown:
             code, errors = check_corpus(strict=args.strict, no_burndown=True)
             if errors:
                 for err in errors:
                     print(f"ERROR: {err}", file=sys.stderr)
-                print(f"\nCorpus coverage: {sampled_count}/{total_count} ({pct:.1f}%)", file=sys.stderr)
+                print(f"\nCorpus coverage: {breakdown}", file=sys.stderr)
                 return code
-            print(f"OK: Rule corpus samples verified ({sampled_count}/{total_count} rules sampled, {pct:.1f}%; 0 exemptions).")
+            print(f"OK: Rule corpus samples verified ({breakdown}; 0 exemptions).")
             return 0
 
         try:
@@ -236,13 +331,13 @@ def main(argv: list[str] | None = None) -> int:
         if errors:
             for err in errors:
                 print(f"ERROR: {err}", file=sys.stderr)
-            print(f"\nCorpus coverage: {sampled_count}/{total_count} ({pct:.1f}%)", file=sys.stderr)
+            print(f"\nCorpus coverage: {breakdown}", file=sys.stderr)
             return code
 
         exempt_count = len(set(grandfathered.keys()) & all_rule_ids)
         print(
-            f"OK: Rule corpus samples verified ({sampled_count}/{total_count} rules sampled, "
-            f"{pct:.1f}%; {exempt_count} grandfathered rules tracked)."
+            f"OK: Rule corpus samples verified ({breakdown}; "
+            f"{exempt_count} grandfathered code rules tracked)."
         )
         if args.strict:
             for line in format_burndown_summary(
@@ -250,7 +345,10 @@ def main(argv: list[str] | None = None) -> int:
             ):
                 print(line)
         else:
-            print("All non-grandfathered rules have required positive and negative samples.")
+            print(
+                "All non-grandfathered rules across code, native, smali, and manifest sets "
+                "have required positive and negative samples."
+            )
         return 0
 
 
