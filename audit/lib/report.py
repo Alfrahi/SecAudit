@@ -180,7 +180,7 @@ def _stale_after_days(cfg: C.Config | dict | None = None) -> int:
     return days if days > 0 else 30
 
 
-def _framework_of(inv: dict, slug: str) -> dict:
+def _framework_of(inv: dict, slug: str, cfg: C.Config | dict | None = None) -> dict:
     """Detected runtime framework, from inventory.json then static.json.
 
     `analyse_apk` writes the fingerprint into both files; inventory is read
@@ -190,7 +190,7 @@ def _framework_of(inv: dict, slug: str) -> dict:
     framework = inv.get("framework")
     if isinstance(framework, dict) and framework.get("name"):
         return framework
-    static = C.read_json(C.work_dir() / slug / "static.json") or {}
+    static = C.read_json(C.work_dir(cfg=cfg) / slug / "static.json") or {}
     fallback = static.get("framework")
     return fallback if isinstance(fallback, dict) else {}
 
@@ -2236,7 +2236,7 @@ def render_app(apk: Path, include_potential: bool = False,
         stage_status=status,
         stale_after_days=_stale_after_days(cfg=c),
     )
-    framework = _framework_of(inv, slug)
+    framework = _framework_of(inv, slug, cfg=c)
     appendix_b = _appendix_b(potential_leads, weights=weights, include_potential=include_potential, cfg=c)
     tp_weight = _thirdparty_weight(cfg=c)
     tp_cap = _sdk_findings_cap(cfg=c)
@@ -2249,7 +2249,7 @@ def render_app(apk: Path, include_potential: bool = False,
     static_cov = static_data.get("coverage") if isinstance(static_data, dict) else None
     static_limit = _static_coverage_limit(static_cov)
     arbitration_section = _arbitration_section(refuted)
-    sca_file = C.work_dir() / slug / "sca.json"
+    sca_file = C.work_dir(cfg=c) / slug / "sca.json"
     sca_data = C.read_json(sca_file)
     has_sca = bool(sca_file.exists() and isinstance(sca_data, dict))
     has_dependencies = bool(has_sca and "dependencies" in sca_data)
@@ -2401,7 +2401,7 @@ def run(apks: list[Path], fail_on: str | None = None,
                    f"re-run `zap export --apk <apk>` to include them in reports")
         inv = C.read_json(base / "inventory.json") or {}
         fs = _active(findings)
-        score, rating = _score(fs, include_potential=include_potential)
+        score, rating = _score(fs, include_potential=include_potential, cfg=c)
         app_fs = [f for f in fs if f.get("origin") != "sdk"]
         sdk_fs = [f for f in fs if f.get("origin") == "sdk"]
         primary_fs, lead_fs, refuted_fs = partition_app_findings(app_fs, include_potential=include_potential)

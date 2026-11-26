@@ -664,9 +664,13 @@ def _persist(outdir: Path, events: list[dict], cfg: C.Config | dict | None = Non
     C.write_json(outdir / "events.json", C.redact_data(events))
     summary = _collect_keys(events, cfg=cfg)
     summary["schema_version"] = SC.SCHEMA_VERSION
-    summary["findings"] = SC.adapt_findings(summary.get("findings", []), engine="dynamic")
+    summary["findings"] = SC.adapt_findings(
+        C.redact_data(summary.get("findings", [])),
+        engine="dynamic",
+    )
+    summary = C.redact_data(summary)
     C.write_json(outdir / "findings.json", summary)
-    observations = collect_observations(events)
+    observations = C.redact_data(collect_observations(events))
     C.write_json(outdir / "observations.json", observations)
     return summary
 

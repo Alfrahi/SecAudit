@@ -486,7 +486,7 @@ def run(apks: list[Path], cfg: C.Config | dict | None = None) -> int:
             # redaction boundary as `mobsf.json` and every rendered report.
             C.write_json(base / "mobsf_raw.json", _redact_payload(rep))
             findings = SC.adapt_findings(
-                _normalise(rep, cfg=c),
+                C.redact_data(_normalise(rep, cfg=c)),
                 engine="mobsf",
                 apk_sha256=str(h or ""),
             )

@@ -148,6 +148,16 @@ class TestCommon(unittest.TestCase):
         tool = C.find_sdk_tool("nonexistent_binary_xyz")
         self.assertIsNone(tool)
 
+    def test_default_config_sets_dynamic_uninstall_after(self):
+        with tempfile.TemporaryDirectory() as td:
+            orig_config = copy.deepcopy(C.CONFIG)
+            try:
+                cfg = C.load_config(Path(td) / "missing.json")
+                self.assertTrue(cfg["dynamic"]["uninstall_after"])
+            finally:
+                C.CONFIG.clear()
+                C.CONFIG.update(orig_config)
+
 
 class TestScaCommandBuilder(unittest.TestCase):
     """dependency-check's `-s/--scan` is a *repeatable* option.
@@ -951,15 +961,17 @@ class TestZapCommandLine(unittest.TestCase):
 
         C.CONFIG = {"tools": {"zap_sh": "/bin/zap.sh"},
                     "zap": {"port": 8090, "api_key_env": "ZAP_TEST_KEY"}}
-        with mock.patch("subprocess.Popen", fake_popen), \
+        with tempfile.TemporaryDirectory() as td, \
+             mock.patch.object(C, "ROOT", Path(td)), \
+             mock.patch("subprocess.Popen", fake_popen), \
              mock.patch.object(Z, "Path", return_value=FakePath()), \
              mock.patch("requests.get", side_effect=Exception("not running")), \
              mock.patch("time.sleep", return_value=None), \
              mock.patch.dict(os.environ, {"ZAP_TEST_KEY": "secret_zap_token"}):
             Z.start()
-        self.assertTrue(cmd_run)
-        self.assertIn("-configfile", cmd_run[0])
-        props = Z.config_file().read_text()
+            self.assertTrue(cmd_run)
+            self.assertIn("-configfile", cmd_run[0])
+            props = Z.config_file().read_text()
         self.assertIn("api.key=secret_zap_token", props)
         self.assertIn("api.disablekey=false", props)
 
@@ -977,17 +989,19 @@ class TestZapCommandLine(unittest.TestCase):
 
         C.CONFIG = {"tools": {"zap_sh": "/bin/zap.sh"},
                     "zap": {"port": 8090, "api_key_env": "ZAP_TEST_MISSING"}}
-        with mock.patch.object(Z, "_EPHEMERAL_KEY", ""), \
+        with tempfile.TemporaryDirectory() as td, \
+             mock.patch.object(C, "ROOT", Path(td)), \
+             mock.patch.object(Z, "_EPHEMERAL_KEY", ""), \
              mock.patch("subprocess.Popen", fake_popen), \
              mock.patch.object(Z, "Path", return_value=FakePath()), \
              mock.patch("requests.get", side_effect=Exception("not running")), \
              mock.patch("time.sleep", return_value=None), \
              mock.patch.dict(os.environ, {}, clear=True):
             Z.start()
-        self.assertTrue(cmd_run)
-        cmd = cmd_run[0]
-        self.assertIn("-configfile", cmd)
-        props = Z.config_file().read_text()
+            self.assertTrue(cmd_run)
+            cmd = cmd_run[0]
+            self.assertIn("-configfile", cmd)
+            props = Z.config_file().read_text()
         self.assertIn("127\\.0\\.0\\.1|::1|localhost", props)
         self.assertIn("api.addrs.addr.regex=true", props)
         self.assertIn("api.disablekey=false", props)
@@ -2616,10 +2630,19 @@ class TestMobsfService(unittest.TestCase):
 
     def test_write_key_warns_when_data_dir_not_git_ignored(self):
         from lib import mobsf as M
-        with tempfile.TemporaryDirectory(dir=str(C.ROOT)) as td:
-            with mock.patch.object(C, "warn") as mock_warn:
-                with mock.patch.object(M, "key_file", return_value=Path(td) / "api-key"):
-                    M._write_key("token123")
+        with tempfile.TemporaryDirectory() as td:
+            kf = Path(td) / "unignored" / "api-key"
+            with mock.patch.object(C, "ROOT", Path(td)), \
+                 mock.patch.object(C, "warn") as mock_warn, \
+                 mock.patch.object(M, "key_file", return_value=kf), \
+                 mock.patch.object(
+                     M.subprocess,
+                     "run",
+                     return_value=CompletedProcess(["git", "check-ignore", "-q", "unignored/api-key"], 1),
+                 ) as mock_git:
+                M._write_key("token123")
+            mock_git.assert_called_once()
+            self.assertEqual(kf.read_text(encoding="utf-8"), "token123\n")
             self.assertTrue(any("not git-ignored" in str(arg) for call in mock_warn.call_args_list for arg in call[0]))
 
 

@@ -1,6 +1,7 @@
 """Property/fuzz tests for redaction across all secret shapes and output paths."""
 import copy
 import json
+import os
 import random
 import string
 import sys
@@ -15,10 +16,14 @@ ROOT = HERE.parent
 sys.path.insert(0, str(ROOT / "audit"))
 
 from lib import common as C
+from lib import coverage_engine as CE
 from lib import dynamic as D
+from lib import inventory as INV
 from lib import mobsf as M
 from lib import report as R
+from lib import sca as SCA
 from lib import schema as SC
+from lib import static as S
 from lib import zap as Z
 
 
@@ -858,6 +863,209 @@ class TestRedactionPropertyFuzz(unittest.TestCase):
             self.assertNotIn("ClientSecretValue", out)
             self.assertNotIn("CoverageSecretValue", out)
             self.assertNotIn("FrameworkSecretValue", out)
+
+    def test_fuzz_artefact_writers_static_inventory_sca_coverage_redact_metadata(self):
+        rng = random.Random(20261129)
+        cases = self._generate_shape_cases(rng)
+        canaries = [(shape, canary) for shape, _, canary in cases]
+        combined_payload = "\n".join(sample for _, sample, _ in cases)
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            work = root / "work"
+            apk = root / "meta.apk"
+            apk.write_bytes(b"PK\x03\x04dummy")
+            slug = "com.example.metaredact"
+            base = work / slug
+            (base / "apktool").mkdir(parents=True)
+            cfg = C.Config({"paths": {"work": str(work), "reports": str(root / "reports")}})
+            env_clean = {
+                k: v for k, v in os.environ.items()
+                if k not in ("SECAUDIT_WORK_DIR", "SECAUDIT_REPORTS_DIR")
+            }
+
+            with mock.patch.dict(os.environ, env_clean, clear=True):
+                # 1. inventory.json (cert/badging metadata)
+                with mock.patch.object(INV, "aapt_bin", return_value=None), \
+                     mock.patch.object(INV, "_cert_info", return_value={
+                         "signer_dn": [f"CN=Test {combined_payload}"],
+                         "raw_tail": combined_payload,
+                     }):
+                    INV.inventory(apk, cfg=cfg)
+                inv_stem_text = (work / C.slugify(apk.stem) / "inventory.json").read_text(encoding="utf-8")
+                for shape, canary in canaries:
+                    self.assertNotIn(canary, inv_stem_text, f"inventory.json leaked {shape}")
+
+                # 2. static.json + static inventory.json (manifest/netcfg/coverage non-finding fields)
+                (base / "apk.path").write_text(str(apk.resolve()), encoding="utf-8")
+                C.write_json(base / "inventory.json", {
+                    "package": slug,
+                    "sha256": "deadbeef",
+                    "cert": {"sha256_cert": "00" * 32, "signer_dn": [combined_payload]},
+                })
+                manifest_data = {
+                    "package_attr": slug,
+                    "sdk": {"minSdkVersion": 24, "targetSdkVersion": 34},
+                    "components": [{"type": "activity", "name": ".Main", "meta": combined_payload}],
+                    "permissions_declared": [],
+                    "uses_permissions": [],
+                }
+                with mock.patch.object(S, "parse_manifest", return_value=manifest_data), \
+                     mock.patch.object(S, "_netcfg_findings", return_value=[{
+                         "file": "res/xml/netcfg.xml",
+                         "issue": combined_payload,
+                         "severity": "medium",
+                     }]), \
+                     mock.patch.object(S, "scan_code", return_value=[]), \
+                     mock.patch.object(S, "scan_native", return_value=[]), \
+                     mock.patch.object(S, "scan_resources", return_value=[]), \
+                     mock.patch.object(S, "manifest_findings", return_value=[]), \
+                     mock.patch.object(S, "_paths_findings", return_value=[]):
+                    S.analyse_apk(apk, skip_decompile=True, cfg=cfg)
+
+                for fname in ("static.json", "inventory.json"):
+                    text = (base / fname).read_text(encoding="utf-8")
+                    for shape, canary in canaries:
+                        self.assertNotIn(canary, text, f"{fname} leaked {shape}")
+
+                # 3. sca.json (dependencies + db_state)
+                with mock.patch.object(SCA, "_run_dc", return_value=None), \
+                     mock.patch.object(SCA, "_extract_jars", return_value=[]), \
+                     mock.patch.object(SCA, "_db_usable", return_value=(False, combined_payload)), \
+                     mock.patch.object(SCA, "collect_dependencies", return_value=[{
+                         "fileName": f"lib-token={cases[0][2]}.jar",
+                         "description": combined_payload,
+                     }]):
+                    SCA.run([apk], cfg=cfg)
+                sca_text = (base / "sca.json").read_text(encoding="utf-8")
+                for shape, canary in canaries:
+                    self.assertNotIn(canary, sca_text, f"sca.json leaked {shape}")
+
+                # 4. coverage.json (package + stage reasons)
+                CE.write_coverage(
+                    base,
+                    [],
+                    package=slug,
+                    stage_status={"static": {"stage": "static", "ran": False, "reason": combined_payload}},
+                )
+                cov_text = (base / "coverage.json").read_text(encoding="utf-8")
+                for shape, canary in canaries:
+                    self.assertNotIn(canary, cov_text, f"coverage.json leaked {shape}")
+
+    def test_finding_id_hashes_redacted_entity_and_survives_secret_rotation(self):
+        secret1 = "secret_rotation_alpha_11111"
+        secret2 = "secret_rotation_beta_22222"
+
+        # 1. Direct canonical adapters derive entity.id and finding_id from redacted entity fields.
+        sca_f1 = SC.from_sca({
+            "rule_id": "SCA-CVE",
+            "title": "Vulnerable dependency",
+            "severity": "high",
+            "masvs": "MASVS-CODE-3",
+            "confidence": "confirmed",
+            "evidence": f"CVE-2026-0001 in lib-token={secret1}.jar",
+            "location": f"lib-token={secret1}.jar",
+            "dependency": f"lib-token={secret1}.jar",
+            "sdk_package": f"com.example.sdk?api_key={secret1}",
+            "cve": "CVE-2026-0001",
+            "source": "sca",
+        })
+        sca_f2 = SC.from_sca({
+            "rule_id": "SCA-CVE",
+            "title": "Vulnerable dependency",
+            "severity": "high",
+            "masvs": "MASVS-CODE-3",
+            "confidence": "confirmed",
+            "evidence": f"CVE-2026-0001 in lib-token={secret2}.jar",
+            "location": f"lib-token={secret2}.jar",
+            "dependency": f"lib-token={secret2}.jar",
+            "sdk_package": f"com.example.sdk?api_key={secret2}",
+            "cve": "CVE-2026-0001",
+            "source": "sca",
+        })
+        self.assertEqual(sca_f1.entity.id, "lib-token=[REDACTED]")
+        self.assertEqual(sca_f1.finding_id, sca_f2.finding_id)
+        self.assertEqual(
+            sca_f1.finding_id,
+            SC.make_finding_id(sca_f1.canonical_rule_id, sca_f1.entity.id, sca_f1.evidence.sha256),
+        )
+        self.assertNotIn(secret1, json.dumps(sca_f1.to_dict()))
+
+        # 2. Dynamic cls/method and persisted SCA pipeline preserve redacted finding_id stability.
+        dyn_f1 = SC.from_dynamic({
+            "rule_id": "DYN-NET-CLEARTEXT",
+            "title": "Cleartext HTTP request",
+            "severity": "high",
+            "masvs": "MASVS-NETWORK-1",
+            "confidence": "confirmed",
+            "evidence": "cleartext call",
+            "location": "runtime",
+            "cls": f"com.example.Client?token={secret1}",
+            "method": f"call?password={secret1}",
+            "source": "dynamic",
+        })
+        dyn_f2 = SC.from_dynamic({
+            "rule_id": "DYN-NET-CLEARTEXT",
+            "title": "Cleartext HTTP request",
+            "severity": "high",
+            "masvs": "MASVS-NETWORK-1",
+            "confidence": "confirmed",
+            "evidence": "cleartext call",
+            "location": "runtime",
+            "cls": f"com.example.Client?token={secret2}",
+            "method": f"call?password={secret2}",
+            "source": "dynamic",
+        })
+        self.assertEqual(dyn_f1.finding_id, dyn_f2.finding_id)
+        self.assertEqual(
+            dyn_f1.finding_id,
+            SC.make_finding_id(dyn_f1.canonical_rule_id, dyn_f1.entity.id, dyn_f1.evidence.sha256),
+        )
+
+        # 3. Persisted sca.json finding_id matches recomputation on stored JSON across secret rotation.
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            apk = root / "sca_rot.apk"
+            apk.write_bytes(b"PK\x03\x04dummy")
+            env_clean = {
+                k: v for k, v in os.environ.items()
+                if k not in ("SECAUDIT_WORK_DIR", "SECAUDIT_REPORTS_DIR")
+            }
+            stored_ids = []
+            with mock.patch.dict(os.environ, env_clean, clear=True):
+                for idx, sec in enumerate((secret1, secret2)):
+                    work = root / f"work_{idx}"
+                    cfg = C.Config({"paths": {"work": str(work), "reports": str(root / f"rep_{idx}")}})
+                    dep_name = f"lib-token={sec}.jar"
+                    raw_finding = {
+                        "rule_id": "SCA-CVE",
+                        "title": "Vulnerable dependency",
+                        "severity": "high",
+                        "masvs": "MASVS-CODE-3",
+                        "confidence": "confirmed",
+                        "evidence": f"CVE-2026-0001 in {dep_name}",
+                        "location": dep_name,
+                        "dependency": dep_name,
+                        "cve": "CVE-2026-0001",
+                        "source": "sca",
+                    }
+                    with mock.patch.object(SCA, "_run_dc", return_value=Path(td) / "dc.json"), \
+                         mock.patch.object(SCA, "_extract_jars", return_value=[]), \
+                         mock.patch.object(SCA, "_parse", return_value=[raw_finding]), \
+                         mock.patch.object(SCA, "_db_usable", return_value=(True, "ok")), \
+                         mock.patch.object(SCA, "collect_dependencies", return_value=[{"fileName": dep_name}]):
+                        SCA.run([apk], cfg=cfg)
+                    doc = json.loads((work / C.slugify(apk.stem) / "sca.json").read_text(encoding="utf-8"))
+                    stored = doc["findings"][0]
+                    recomputed = SC.make_finding_id(
+                        stored["canonical_rule_id"],
+                        stored["entity"]["id"],
+                        stored["evidence_sha256"],
+                    )
+                    self.assertEqual(stored["finding_id"], recomputed)
+                    self.assertNotIn(sec, json.dumps(doc))
+                    stored_ids.append(stored["finding_id"])
+            self.assertEqual(stored_ids[0], stored_ids[1])
 
 
 if __name__ == "__main__":

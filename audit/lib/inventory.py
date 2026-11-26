@@ -164,9 +164,10 @@ def inventory(apk: Path, cfg: C.Config | dict | None = None) -> dict:
     slug = C.slugify(pkg or apk.stem)
     outdir = C.work_dir(cfg=c) / slug
     outdir.mkdir(parents=True, exist_ok=True)
-    C.write_json(outdir / "inventory.json", data)
+    redacted = C.redact_data(data)
+    C.write_json(outdir / "inventory.json", redacted)
     (outdir / "apk.path").write_text(str(Path(apk).resolve()), encoding="utf-8")
-    return data
+    return redacted
 
 
 def _package_of(data: dict) -> str | None:

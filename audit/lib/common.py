@@ -743,6 +743,7 @@ def load_config(path: Path | str | None = None) -> Config:
         },
         "dynamic": {
             "surface_unmatched_events": False,
+            "uninstall_after": True,
         },
         "report": {
             "stale_after_days": 30,

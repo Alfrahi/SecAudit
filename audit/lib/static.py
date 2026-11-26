@@ -2128,10 +2128,10 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
     flat = [f.as_dict() for f in findings]
     for f in flat:
         f.update(f.pop("extra", {}) or {})
-    flat = SC.adapt_findings(flat, engine="static", apk_sha256=str(inv.get("sha256") or ""))
+    flat = SC.adapt_findings(C.redact_data(flat), engine="static", apk_sha256=str(inv.get("sha256") or ""))
     # Deduplicate notes preserving order.
     cov_markers["notes"] = list(dict.fromkeys(cov_markers.get("notes") or []))
-    out = {
+    out = C.redact_data({
         "schema_version": SC.SCHEMA_VERSION,
         "package": pkg, "apk": str(apk), "hash": inv.get("sha256"),
         "framework": framework,
@@ -2140,9 +2140,9 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
         "counts": _tally(flat),
         "coverage": cov_markers,
         "generated_at": C.now_iso(),
-    }
+    })
     C.write_json(base / "static.json", out)
-    C.write_json(base / "inventory.json", {**inv, "package": pkg, "framework": framework})
+    C.write_json(base / "inventory.json", C.redact_data({**inv, "package": pkg, "framework": framework}))
     return out
 
 

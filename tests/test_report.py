@@ -1,6 +1,7 @@
 """Report pipeline tests: baseline v2 scoping, expiry, warnings, and migration."""
 from __future__ import annotations
 
+import copy
 import io
 import json
 import os
@@ -712,3 +713,130 @@ class TestSarifEnrichment(unittest.TestCase):
         jsonschema.validate(instance=sarif_doc, schema=schema)
         self.assertIn("unable to load MASVS taxonomy", buf.getvalue())
         self.assertNotIn("taxa", sarif_doc["runs"][0]["taxonomies"][0])
+
+
+class TestExplicitConfigPropagation(unittest.TestCase):
+    """Ensure render_app() and run() forward explicit cfg to every helper."""
+
+    def test_render_app_and_summary_honor_explicit_cfg_without_global_config(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            custom_work = root / "custom-work"
+            custom_reports = root / "custom-reports"
+            unused_work = root / "unused-work"
+            unused_reports = root / "unused-reports"
+            slug = "com.example.cfgtest"
+            app_dir = custom_work / slug
+            app_dir.mkdir(parents=True)
+            custom_reports.mkdir(parents=True)
+            unused_work.mkdir(parents=True)
+            unused_reports.mkdir(parents=True)
+
+            apk = root / "cfgtest.apk"
+            apk.write_bytes(b"PK\x03\x04dummy")
+            (app_dir / "apk.path").write_text(str(apk.resolve()), encoding="utf-8")
+            C.write_json(app_dir / "inventory.json", {
+                "package": slug,
+                "sha256": "abcd1234",
+                "cert": {"sha256_cert": "ef56", "schemes": ["v2"]},
+            })
+            C.write_json(app_dir / "static.json", {
+                "schema_version": SC.SCHEMA_VERSION,
+                "package": slug,
+                "framework": {
+                    "name": "flutter",
+                    "language": "Dart",
+                    "evidence": ["lib/arm64-v8a/libflutter.so"],
+                },
+                "findings": [
+                    SC.from_static({
+                        "rule_id": "CRYPTO-ECB",
+                        "title": "Weak cipher mode (ECB / no IV)",
+                        "severity": "medium",
+                        "masvs": "MASVS-CRYPTO-1",
+                        "confidence": "likely",
+                        "evidence": "1 occurrence",
+                        "location": "sources/com/example/App.java:10",
+                        "source": "static",
+                    }).to_v1(),
+                    SC.from_static({
+                        "rule_id": "NET-CLEARTEXT",
+                        "title": "Cleartext HTTP endpoint in code",
+                        "severity": "high",
+                        "masvs": "MASVS-NETWORK-1",
+                        "confidence": "confirmed",
+                        "evidence": "1 occurrence",
+                        "location": "sources/com/thirdparty/Sdk.java:20",
+                        "origin": "sdk",
+                        "source": "static",
+                    }).to_v1(),
+                ],
+            })
+            C.write_json(app_dir / "sca.json", {
+                "schema_version": SC.SCHEMA_VERSION,
+                "findings": [],
+                "dependencies": [{
+                    "fileName": "custom-sdk-1.0.jar",
+                    "group": "com.example",
+                    "artifact": "custom-sdk",
+                    "version": "1.0",
+                    "sha1": "0" * 40,
+                    "identifiers": [],
+                }],
+                "db_state": "osv: not run (offline/disabled)",
+            })
+
+            old_config = copy.deepcopy(C.CONFIG)
+            env_clean = {
+                k: v for k, v in os.environ.items()
+                if k not in ("SECAUDIT_WORK_DIR", "SECAUDIT_REPORTS_DIR")
+            }
+            try:
+                with mock.patch.dict(os.environ, env_clean, clear=True):
+                    # Point global C.CONFIG at an empty directory with standard weights.
+                    C.CONFIG = C.Config({
+                        "paths": {"work": str(unused_work), "reports": str(unused_reports)},
+                        "report": {"confidence_weights": {"confirmed": 1.0, "likely": 0.75, "potential": 0.35}},
+                        "scan": {"thirdparty_weight": 0.5},
+                    })
+                    # Explicit cfg uses custom work/reports dirs and reduced likely/sdk weights.
+                    explicit_cfg = C.Config({
+                        "paths": {"work": str(custom_work), "reports": str(custom_reports)},
+                        "report": {
+                            "confidence_weights": {"confirmed": 1.0, "likely": 0.25, "potential": 0.35},
+                            "stale_after_days": 7,
+                        },
+                        "scan": {"thirdparty_weight": 0.1},
+                    })
+                    self.assertEqual(C.validate_config(explicit_cfg), [])
+
+                    rc = R.run([apk], cfg=explicit_cfg)
+                    self.assertEqual(rc, 0)
+
+                    md = (custom_reports / f"{slug}-report.md").read_text(encoding="utf-8")
+                    summary = (custom_reports / "SUMMARY.md").read_text(encoding="utf-8")
+
+                    # _framework_of() fallback and sca.json lookup used explicit_cfg work dir
+                    self.assertIn("**Framework:** flutter (application logic in Dart)", md)
+                    self.assertIn("custom-sdk-1.0.jar", md)
+                    self.assertIn("osv: not run (offline/disabled)", md)
+
+                    # Extract per-app score and SUMMARY.md row score; both must agree on explicit_cfg
+                    import re
+                    m_app = re.search(r"\*\*Risk score: (\d+)/100\*\*", md)
+                    m_sum = re.search(rf"\|\s*{re.escape(slug)}\s*\|\s*(\d+)/100\b", summary)
+                    self.assertIsNotNone(m_app)
+                    self.assertIsNotNone(m_sum)
+                    expected_score, _ = R._score(
+                        R.load_findings(slug, cfg=explicit_cfg),
+                        cfg=explicit_cfg,
+                    )
+                    global_score, _ = R._score(
+                        R.load_findings(slug, cfg=explicit_cfg),
+                        cfg=C.CONFIG,
+                    )
+                    self.assertNotEqual(expected_score, global_score)
+                    self.assertEqual(int(m_app.group(1)), expected_score)
+                    self.assertEqual(int(m_sum.group(1)), expected_score)
+            finally:
+                C.CONFIG = C.Config(old_config)
