@@ -29,9 +29,12 @@ apps installed on local devices with accounts owned by the operator.
 from __future__ import annotations
 
 import argparse
+from contextlib import nullcontext
 import json
+import os
 import sys
 import threading
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -79,6 +82,7 @@ def build_parser() -> argparse.ArgumentParser:
     add("inventory", "APK metadata + signer certificate", apk=True)
     stat = add("static", "apktool decode + jadx decompile + rule scan", apk=True)
     stat.add_argument("--no-decompile", action="store_true", help="reuse existing jadx output")
+    stat.add_argument("--no-cache", action="store_true", help="bypass static artefact cache")
     stat.add_argument("--include-sdk-sources", action="store_true", default=None,
                       help="scan third-party SDK sources (tagged origin: sdk)")
     add("sca", "dependency-check known vulnerabilities", apk=True)
@@ -138,6 +142,7 @@ def build_parser() -> argparse.ArgumentParser:
                       choices=["inventory", "static", "apkid", "sca", "mobsf", "dynamic", "report"],
                       help="stage to skip (repeatable)")
     allp.add_argument("--no-decompile", action="store_true", help="reuse existing jadx output")
+    allp.add_argument("--no-cache", action="store_true", help="bypass static artefact cache")
     allp.add_argument("--include-sdk-sources", action="store_true", default=None,
                       help="scan third-party SDK sources in static stage")
     allp.add_argument("--with-dynamic", action="store_true",
@@ -249,7 +254,7 @@ def zap_export_target(args, cfg: C.Config | dict | None = None) -> Path:
     candidates = []
     if work_dir.is_dir():
         for p in sorted(work_dir.iterdir()):
-            if p.is_dir() and (p / "dynamic").is_dir():
+            if p.is_dir() and not p.name.startswith(".") and (p / "dynamic").is_dir():
                 candidates.append(p)
 
     if len(candidates) == 1:
@@ -260,6 +265,393 @@ def zap_export_target(args, cfg: C.Config | dict | None = None) -> Path:
         C.die(f"cannot auto-attribute ZAP export: multiple targets with dynamic runs found ({names}); specify --apk <path> or --out <dir>")
     else:
         C.die("cannot auto-attribute ZAP export: no target with a dynamic run found; specify --apk <path> or --out <dir>")
+
+
+def _record_stage_run(
+    wd: Path,
+    stage: str,
+    *,
+    status: str,
+    started: float,
+    cfg: C.Config,
+    reason: str | None = None,
+    artefacts: list[str] | None = None,
+    cache: dict | None = None,
+    tool_versions: dict[str, str] | None = None,
+    apk_sha256: str | None = None,
+) -> Path:
+    """Record per-stage duration, runtime budget check, and hashes in the run manifest."""
+    duration = round(max(0.0, time.monotonic() - started), 6)
+    budget = C.stage_budget(stage, cfg=cfg)
+    exceeded = bool(budget is not None and duration > budget)
+    if exceeded:
+        C.warn(f"{stage} exceeded runtime budget ({duration:.2f}s > {budget:.1f}s)")
+    art_hashes = C.hash_stage_artefacts(wd, artefacts) if artefacts else None
+    if apk_sha256:
+        art_hashes = dict(art_hashes or {})
+        art_hashes["apk"] = apk_sha256
+    return C.record_stage_status(
+        wd,
+        stage,
+        status,
+        reason=reason,
+        artefacts=artefacts,
+        duration_sec=duration,
+        budget_sec=budget,
+        budget_exceeded=exceeded,
+        cache=cache,
+        tool_versions=tool_versions,
+        artefact_hashes=art_hashes,
+        cfg=cfg,
+    )
+
+
+def _dynamic_opts(args) -> dict | None:
+    opts = {}
+    if getattr(args, "spoof", False):
+        opts["spoof"] = True
+    if getattr(args, "hide_root", False):
+        opts["hideRoot"] = True
+    if getattr(args, "unpin", False):
+        opts["unpin"] = True
+    return opts or None
+
+
+def _run_inventory_stage(inventory_mod, apk: Path, *, cfg: C.Config, strict: bool, log_ok: bool = True) -> int | None:
+    started = time.monotonic()
+    try:
+        data = inventory_mod.inventory(apk, cfg=cfg)
+        wd = C.workdir_for(apk, cfg=cfg)
+        sha = data.get("sha256") if isinstance(data, dict) else None
+        _record_stage_run(
+            wd,
+            "inventory",
+            status="ok",
+            started=started,
+            cfg=cfg,
+            artefacts=["inventory.json"],
+            apk_sha256=sha,
+        )
+        if log_ok:
+            pkg_val = data.get("package") if isinstance(data, dict) else None
+            sha_val = str(sha or "")[:16]
+            C.ok(f"{apk.name}: package={pkg_val} sha256={sha_val}...")
+        return None
+    except C.StageUnavailable as exc:
+        C.err(f"inventory: {exc}")
+        _record_stage_run(
+            C.workdir_for(apk, cfg=cfg),
+            "inventory",
+            status="not_run",
+            started=started,
+            cfg=cfg,
+            reason=str(exc),
+        )
+        return 2 if strict else None
+
+
+def _run_static_stage(
+    static_mod,
+    apk: Path,
+    *,
+    skip_decompile: bool,
+    include_sdk_sources: bool | None,
+    cfg: C.Config,
+    strict: bool,
+) -> int | None:
+    started = time.monotonic()
+    ext_var = getattr(static_mod, "_EXTERNAL_STAGE_RECORDER", None)
+    token = ext_var.set(True) if ext_var is not None else None
+    try:
+        try:
+            res = static_mod.analyse_apk(
+                apk,
+                skip_decompile=skip_decompile,
+                include_sdk_sources=include_sdk_sources,
+                cfg=cfg,
+            )
+        finally:
+            if ext_var is not None and token is not None:
+                ext_var.reset(token)
+        wd = C.workdir_for(apk, cfg=cfg)
+        cache_info = res.get("cache") if isinstance(res, dict) else None
+        tool_vers = (cache_info or {}).get("tool_versions") if isinstance(cache_info, dict) else None
+        apk_sha = res.get("hash") if isinstance(res, dict) else None
+        _record_stage_run(
+            wd,
+            "static",
+            status="ok",
+            started=started,
+            cfg=cfg,
+            artefacts=["static.json", "inventory.json"],
+            cache=cache_info,
+            tool_versions=tool_vers,
+            apk_sha256=apk_sha,
+        )
+        if isinstance(res, dict):
+            C.ok(f"{res['package']}: {res['counts']}")
+        return None
+    except C.StageUnavailable as exc:
+        C.err(f"static: {exc}")
+        _record_stage_run(
+            C.workdir_for(apk, cfg=cfg),
+            "static",
+            status="not_run",
+            started=started,
+            cfg=cfg,
+            reason=str(exc),
+        )
+        return 2 if strict else None
+
+
+def _run_apkid_stage(apkid_mod, apk: Path, *, cfg: C.Config, strict: bool) -> int | None:
+    try:
+        res = apkid_mod.scan_apk(apk, cfg=cfg)
+        if res.get("status") != "not_run":
+            C.ok(f"{apk.name}: apkid {res.get('counts', {})}")
+        else:
+            C.info(f"{apk.name}: apkid disabled by config")
+        return None
+    except C.StageUnavailable as exc:
+        C.warn(f"apkid: {exc}")
+        return 2 if strict else None
+
+
+def _artefact_snapshot(path: Path) -> tuple[int, int, int, str] | None:
+    """Capture mtime, inode, size, and SHA-256 of an existing stage artefact."""
+    try:
+        st = path.stat()
+        return (int(st.st_mtime_ns), int(st.st_ino), int(st.st_size), C.sha256_file(path))
+    except OSError:
+        return None
+
+
+def _sca_report_missing(path: Path) -> bool:
+    """Return True when ``sca.json`` is missing or records a no-report failure state."""
+    doc = C.read_json(path)
+    if not isinstance(doc, dict):
+        return True
+    db_state = str(doc.get("db_state") or "").strip().lower()
+    return db_state.startswith("no report")
+
+
+def _run_sca_stage(sca_mod, apks: list[Path], *, cfg: C.Config, strict: bool) -> tuple[int, int | None]:
+    started = time.monotonic()
+    pre_snaps: dict[Path, tuple[int, int, int, str] | None] = {}
+    for apk in apks:
+        art = C.workdir_for(apk, cfg=cfg) / "sca.json"
+        pre_snaps[art] = _artefact_snapshot(art)
+    try:
+        rc = sca_mod.run(apks, cfg=cfg)
+        failed = isinstance(rc, int) and rc != 0
+        for apk in apks:
+            wd = C.workdir_for(apk, cfg=cfg)
+            art = wd / "sca.json"
+            post_snap = _artefact_snapshot(art)
+            stale = pre_snaps.get(art) is not None and post_snap == pre_snaps.get(art)
+            if post_snap is None:
+                _record_stage_run(
+                    wd,
+                    "sca",
+                    status="error",
+                    started=started,
+                    cfg=cfg,
+                    reason="SCA produced no report",
+                )
+            elif stale or _sca_report_missing(art) or (len(apks) == 1 and failed):
+                _record_stage_run(
+                    wd,
+                    "sca",
+                    status="error",
+                    started=started,
+                    cfg=cfg,
+                    reason="SCA failed or produced no fresh report",
+                )
+            else:
+                _record_stage_run(
+                    wd,
+                    "sca",
+                    status="ok",
+                    started=started,
+                    cfg=cfg,
+                    artefacts=["sca.json"],
+                )
+        return (rc if isinstance(rc, int) else 0), None
+    except C.StageUnavailable as exc:
+        C.err(f"sca: {exc}")
+        for apk in apks:
+            _record_stage_run(
+                C.workdir_for(apk, cfg=cfg),
+                "sca",
+                status="not_run",
+                started=started,
+                cfg=cfg,
+                reason=str(exc),
+            )
+        return (2 if strict else 0), (2 if strict else None)
+
+
+def _run_mobsf_stage(
+    mobsf_mod,
+    apks: list[Path],
+    *,
+    cfg: C.Config,
+    strict: bool,
+    lock: threading.Lock | None = None,
+) -> tuple[int, int | None]:
+    enabled = bool((cfg.get("mobsf") or {}).get("enabled", False))
+    guard = lock if lock is not None else nullcontext()
+    with guard:
+        started = time.monotonic()
+        pre_snaps: dict[Path, tuple[int, int, int, str] | None] = {}
+        for apk in apks:
+            art = C.workdir_for(apk, cfg=cfg) / "mobsf.json"
+            pre_snaps[art] = _artefact_snapshot(art)
+        try:
+            rc = mobsf_mod.run(apks, cfg=cfg)
+            failed = isinstance(rc, int) and rc != 0
+            for apk in apks:
+                wd = C.workdir_for(apk, cfg=cfg)
+                art = wd / "mobsf.json"
+                post_snap = _artefact_snapshot(art)
+                stale = pre_snaps.get(art) is not None and post_snap == pre_snaps.get(art)
+                if not enabled and (post_snap is None or stale):
+                    _record_stage_run(
+                        wd,
+                        "mobsf",
+                        status="not_run",
+                        started=started,
+                        cfg=cfg,
+                        reason="disabled by config",
+                    )
+                elif post_snap is None or stale or (len(apks) == 1 and failed):
+                    _record_stage_run(
+                        wd,
+                        "mobsf",
+                        status="error",
+                        started=started,
+                        cfg=cfg,
+                        reason="MobSF scan failed or unreachable",
+                    )
+                else:
+                    _record_stage_run(
+                        wd,
+                        "mobsf",
+                        status="ok",
+                        started=started,
+                        cfg=cfg,
+                        artefacts=["mobsf.json"],
+                    )
+            return (rc if isinstance(rc, int) else 0), None
+        except C.StageUnavailable as exc:
+            C.err(f"mobsf: {exc}")
+            for apk in apks:
+                _record_stage_run(
+                    C.workdir_for(apk, cfg=cfg),
+                    "mobsf",
+                    status="not_run",
+                    started=started,
+                    cfg=cfg,
+                    reason=str(exc),
+                )
+            return (2 if strict else 0), (2 if strict else None)
+
+
+def _run_dynamic_stage(
+    dyn_mod,
+    apks: list[Path],
+    *,
+    pkg: str | None,
+    duration: int | None,
+    opts: dict | None,
+    via_proxy: bool,
+    cfg: C.Config,
+    strict: bool,
+    lock: threading.Lock | None = None,
+) -> tuple[int, int | None]:
+    guard = lock if lock is not None else nullcontext()
+    with guard:
+        started = time.monotonic()
+        pre_snaps: dict[Path, tuple[int, int, int, str] | None] = {}
+        for apk in apks:
+            art = C.workdir_for(apk, cfg=cfg) / "dynamic" / "findings.json"
+            pre_snaps[art] = _artefact_snapshot(art)
+        try:
+            rc = dyn_mod.run(
+                apks,
+                pkg=pkg,
+                duration=duration,
+                opts=opts,
+                via_proxy=via_proxy,
+                cfg=cfg,
+            )
+            failed = isinstance(rc, int) and rc != 0
+            for apk in apks:
+                wd = C.workdir_for(apk, cfg=cfg)
+                art = wd / "dynamic" / "findings.json"
+                post_snap = _artefact_snapshot(art)
+                stale = pre_snaps.get(art) is not None and post_snap == pre_snaps.get(art)
+                if post_snap is None or stale or (len(apks) == 1 and failed):
+                    _record_stage_run(
+                        wd,
+                        "dynamic",
+                        status="error",
+                        started=started,
+                        cfg=cfg,
+                        reason="dynamic stage failed",
+                    )
+                else:
+                    _record_stage_run(
+                        wd,
+                        "dynamic",
+                        status="ok",
+                        started=started,
+                        cfg=cfg,
+                        artefacts=["dynamic/findings.json"],
+                    )
+            return (rc if isinstance(rc, int) else 0), None
+        except C.StageUnavailable as exc:
+            C.err(f"dynamic: {exc}")
+            for apk in apks:
+                _record_stage_run(
+                    C.workdir_for(apk, cfg=cfg),
+                    "dynamic",
+                    status="not_run",
+                    started=started,
+                    cfg=cfg,
+                    reason=str(exc),
+                )
+            return (2 if strict else 0), (2 if strict else None)
+
+
+def _run_report_stage(report_mod, apks: list[Path], args, *, cfg: C.Config, strict: bool) -> int:
+    started = time.monotonic()
+    try:
+        rc = report_mod.run(
+            apks,
+            fail_on=getattr(args, "fail_on", None),
+            fail_on_confidence=getattr(args, "fail_on_confidence", None),
+            include_potential=getattr(args, "include_potential", False),
+            fail_on_coverage=getattr(args, "fail_on_coverage", False),
+            coverage_gate=getattr(args, "coverage_gate", "stage"),
+            fmt=getattr(args, "format", "markdown"),
+            cfg=cfg,
+        )
+        for apk in apks:
+            wd = C.workdir_for(apk, cfg=cfg)
+            if wd.is_dir():
+                _record_stage_run(
+                    wd,
+                    "report",
+                    status="ok",
+                    started=started,
+                    cfg=cfg,
+                    artefacts=["findings.all.json", "coverage.json"],
+                )
+        return rc
+    except C.StageUnavailable as exc:
+        C.err(f"report: {exc}")
+        return 2 if strict else 0
 
 
 def main(argv=None) -> int:
@@ -278,12 +670,12 @@ def main(argv=None) -> int:
         C.validate_config(cfg)
     if getattr(args, "work_dir", None):
         cfg.setdefault("paths", {})["work"] = args.work_dir
-        import os
         os.environ["SECAUDIT_WORK_DIR"] = args.work_dir
     if getattr(args, "reports_dir", None):
         cfg.setdefault("paths", {})["reports"] = args.reports_dir
-        import os
         os.environ["SECAUDIT_REPORTS_DIR"] = args.reports_dir
+    if getattr(args, "no_cache", False):
+        cfg.setdefault("cache", {})["enabled"] = False
     C.CONFIG = cfg
     C.log(f"SecAudit | command: {args.cmd}")
 
@@ -347,113 +739,64 @@ def main(argv=None) -> int:
     if args.cmd == "inventory":
         from lib import inventory
 
-        out = []
         for apk in apks:
-            try:
-                data = inventory.inventory(apk, cfg=cfg)
-                out.append(data)
-                C.clear_stage_status(C.workdir_for(apk, cfg=cfg), "inventory")
-                C.ok(f"{apk.name}: package={data.get('package')} sha256={data.get('sha256', '')[:16]}...")
-            except C.StageUnavailable as exc:
-                C.err(f"inventory: {exc}")
-                C.record_stage_status(C.workdir_for(apk, cfg=cfg), "inventory", "not_run", str(exc))
-                if getattr(args, "strict", False):
-                    return 2
+            err_rc = _run_inventory_stage(inventory, apk, cfg=cfg, strict=getattr(args, "strict", False))
+            if err_rc is not None:
+                return err_rc
         return 0
 
     if args.cmd == "static":
         from lib import static as S
 
         for apk in apks:
-            try:
-                res = S.analyse_apk(
-                    apk,
-                    skip_decompile=getattr(args, "no_decompile", False),
-                    include_sdk_sources=getattr(args, "include_sdk_sources", None),
-                    cfg=cfg,
-                )
-                C.clear_stage_status(C.workdir_for(apk), "static")
-                C.ok(f"{res['package']}: {res['counts']}")
-            except C.StageUnavailable as exc:
-                C.err(f"static: {exc}")
-                C.record_stage_status(C.workdir_for(apk), "static", "not_run", str(exc))
-                if getattr(args, "strict", False):
-                    return 2
+            err_rc = _run_static_stage(
+                S,
+                apk,
+                skip_decompile=getattr(args, "no_decompile", False),
+                include_sdk_sources=getattr(args, "include_sdk_sources", None),
+                cfg=cfg,
+                strict=getattr(args, "strict", False),
+            )
+            if err_rc is not None:
+                return err_rc
         return 0
 
     if args.cmd == "sca":
         from lib import sca
 
-        try:
-            rc = sca.run(apks, cfg=cfg)
-            for apk in apks:
-                C.clear_stage_status(C.workdir_for(apk), "sca")
-            return rc
-        except C.StageUnavailable as exc:
-            C.err(f"sca: {exc}")
-            for apk in apks:
-                C.record_stage_status(C.workdir_for(apk), "sca", "not_run", str(exc))
-            if getattr(args, "strict", False):
-                return 2
-            return 0
+        rc, err_rc = _run_sca_stage(sca, apks, cfg=cfg, strict=getattr(args, "strict", False))
+        return err_rc if err_rc is not None else rc
 
     if args.cmd == "apkid":
         from lib import apkid
 
         rc = 0
         for apk in apks:
-            try:
-                res = apkid.scan_apk(apk, cfg=cfg)
-                if res.get("status") != "not_run":
-                    C.ok(f"{apk.name}: apkid {res.get('counts', {})}")
-                else:
-                    C.info(f"{apk.name}: apkid disabled by config")
-            except C.StageUnavailable as exc:
-                C.warn(f"apkid: {exc}")
-                if getattr(args, "strict", False):
-                    rc = 2
+            err_rc = _run_apkid_stage(apkid, apk, cfg=cfg, strict=getattr(args, "strict", False))
+            if err_rc is not None:
+                rc = err_rc
         return rc
 
     if args.cmd == "mobsf":
         from lib import mobsf as M
 
-        try:
-            rc = M.run(apks, cfg=cfg)
-            for apk in apks:
-                C.clear_stage_status(C.workdir_for(apk), "mobsf")
-            return rc
-        except C.StageUnavailable as exc:
-            C.err(f"mobsf: {exc}")
-            for apk in apks:
-                C.record_stage_status(C.workdir_for(apk), "mobsf", "not_run", str(exc))
-            if getattr(args, "strict", False):
-                return 2
-            return 0
+        rc, err_rc = _run_mobsf_stage(M, apks, cfg=cfg, strict=getattr(args, "strict", False))
+        return err_rc if err_rc is not None else rc
 
     if args.cmd == "dynamic":
         from lib import dynamic as D
 
-        opts = {}
-        if getattr(args, "spoof", False):
-            opts["spoof"] = True
-        if getattr(args, "hide_root", False):
-            opts["hideRoot"] = True
-        if getattr(args, "unpin", False):
-            opts["unpin"] = True
-        try:
-            rc = D.run(apks, pkg=getattr(args, "pkg", None),
-                       duration=getattr(args, "duration", None), opts=opts or None,
-                       via_proxy=getattr(args, "proxy", False), cfg=cfg)
-            for apk in apks:
-                C.clear_stage_status(C.workdir_for(apk), "dynamic")
-            return rc
-        except C.StageUnavailable as exc:
-            C.err(f"dynamic: {exc}")
-            for apk in apks:
-                C.record_stage_status(C.workdir_for(apk), "dynamic", "not_run", str(exc))
-            if getattr(args, "strict", False):
-                return 2
-            return 0
+        rc, err_rc = _run_dynamic_stage(
+            D,
+            apks,
+            pkg=getattr(args, "pkg", None),
+            duration=getattr(args, "duration", None),
+            opts=_dynamic_opts(args),
+            via_proxy=getattr(args, "proxy", False),
+            cfg=cfg,
+            strict=getattr(args, "strict", False),
+        )
+        return err_rc if err_rc is not None else rc
 
     if args.cmd == "zap":
         from lib import zap as Z
@@ -489,22 +832,7 @@ def main(argv=None) -> int:
     if args.cmd == "report":
         from lib import report as R
 
-        try:
-            return R.run(
-                apks,
-                fail_on=getattr(args, "fail_on", None),
-                fail_on_confidence=getattr(args, "fail_on_confidence", None),
-                include_potential=getattr(args, "include_potential", False),
-                fail_on_coverage=getattr(args, "fail_on_coverage", False),
-                coverage_gate=getattr(args, "coverage_gate", "stage"),
-                fmt=getattr(args, "format", "markdown"),
-                cfg=cfg,
-            )
-        except C.StageUnavailable as exc:
-            C.err(f"report: {exc}")
-            if getattr(args, "strict", False):
-                return 2
-            return 0
+        return _run_report_stage(R, apks, args, cfg=cfg, strict=getattr(args, "strict", False))
 
     if args.cmd == "all":
         from lib import apkid, dynamic as D, inventory, mobsf as M, report as R, sca, static as S
@@ -514,82 +842,52 @@ def main(argv=None) -> int:
                    "(needs a device; use `all --with-dynamic` or `dynamic --apk X`)")
 
         jobs = max(1, getattr(args, "jobs", 1))
+        strict = getattr(args, "strict", False)
         service_lock = threading.Lock()
+        dyn_opts = _dynamic_opts(args)
 
         def _run_single_apk(apk: Path) -> int | None:
             if "inventory" not in args.skip:
-                try:
-                    inventory.inventory(apk, cfg=cfg)
-                    C.clear_stage_status(C.workdir_for(apk, cfg=cfg), "inventory")
-                except C.StageUnavailable as exc:
-                    C.err(f"inventory: {exc}")
-                    C.record_stage_status(C.workdir_for(apk, cfg=cfg), "inventory", "not_run", str(exc))
-                    if getattr(args, "strict", False):
-                        return 2
+                err_rc = _run_inventory_stage(inventory, apk, cfg=cfg, strict=strict, log_ok=False)
+                if err_rc is not None:
+                    return err_rc
             if "static" not in args.skip:
-                try:
-                    res = S.analyse_apk(
-                        apk,
-                        skip_decompile=args.no_decompile,
-                        include_sdk_sources=getattr(args, "include_sdk_sources", None),
-                        cfg=cfg,
-                    )
-                    C.clear_stage_status(C.workdir_for(apk, cfg=cfg), "static")
-                    C.ok(f"{res['package']}: {res['counts']}")
-                except C.StageUnavailable as exc:
-                    C.err(f"static: {exc}")
-                    C.record_stage_status(C.workdir_for(apk, cfg=cfg), "static", "not_run", str(exc))
-                    if getattr(args, "strict", False):
-                        return 2
+                err_rc = _run_static_stage(
+                    S,
+                    apk,
+                    skip_decompile=args.no_decompile,
+                    include_sdk_sources=getattr(args, "include_sdk_sources", None),
+                    cfg=cfg,
+                    strict=strict,
+                )
+                if err_rc is not None:
+                    return err_rc
             if "apkid" not in args.skip:
-                try:
-                    ares = apkid.scan_apk(apk, cfg=cfg)
-                    if ares.get("status") != "not_run":
-                        C.ok(f"{apk.name}: apkid {ares.get('counts', {})}")
-                except C.StageUnavailable as exc:
-                    C.warn(f"apkid: {exc}")
-                    if getattr(args, "strict", False):
-                        return 2
+                err_rc = _run_apkid_stage(apkid, apk, cfg=cfg, strict=strict)
+                if err_rc is not None:
+                    return err_rc
             if "sca" not in args.skip:
-                try:
-                    sca.run([apk], cfg=cfg)
-                    C.clear_stage_status(C.workdir_for(apk, cfg=cfg), "sca")
-                except C.StageUnavailable as exc:
-                    C.err(f"sca: {exc}")
-                    C.record_stage_status(C.workdir_for(apk, cfg=cfg), "sca", "not_run", str(exc))
-                    if getattr(args, "strict", False):
-                        return 2
+                _, err_rc = _run_sca_stage(sca, [apk], cfg=cfg, strict=strict)
+                if err_rc is not None:
+                    return err_rc
             if "mobsf" not in args.skip:
-                with service_lock:
-                    try:
-                        M.run([apk], cfg=cfg)
-                        C.clear_stage_status(C.workdir_for(apk, cfg=cfg), "mobsf")
-                    except C.StageUnavailable as exc:
-                        C.err(f"mobsf: {exc}")
-                        C.record_stage_status(C.workdir_for(apk, cfg=cfg), "mobsf", "not_run", str(exc))
-                        if getattr(args, "strict", False):
-                            return 2
+                _, err_rc = _run_mobsf_stage(M, [apk], cfg=cfg, strict=strict, lock=service_lock)
+                if err_rc is not None:
+                    return err_rc
             if getattr(args, "with_dynamic", False) and "dynamic" not in args.skip:
-                opts = {}
-                if getattr(args, "spoof", False):
-                    opts["spoof"] = True
-                if getattr(args, "hide_root", False):
-                    opts["hideRoot"] = True
-                if getattr(args, "unpin", False):
-                    opts["unpin"] = True
-                with service_lock:
-                    try:
-                        D.run([apk], pkg=getattr(args, "pkg", None),
-                              duration=getattr(args, "duration", None),
-                              opts=opts or None,
-                              via_proxy=getattr(args, "proxy", False),
-                              cfg=cfg)
-                        C.clear_stage_status(C.workdir_for(apk, cfg=cfg), "dynamic")
-                    except C.StageUnavailable as exc:
-                        C.err(f"dynamic: {exc}")
-                        C.record_stage_status(C.workdir_for(apk, cfg=cfg), "dynamic", "not_run", str(exc))
-                        if getattr(args, "strict", False):
-                            return 2
+                _, err_rc = _run_dynamic_stage(
+                    D,
+                    [apk],
+                    pkg=getattr(args, "pkg", None),
+                    duration=getattr(args, "duration", None),
+                    opts=dyn_opts,
+                    via_proxy=getattr(args, "proxy", False),
+                    cfg=cfg,
+                    strict=strict,
+                    lock=service_lock,
+                )
+                if err_rc is not None:
+                    return err_rc
             return None
 
         if jobs > 1 and len(apks) > 1:
@@ -598,32 +896,17 @@ def main(argv=None) -> int:
                 futures = {pool.submit(_run_single_apk, apk): apk for apk in apks}
                 for fut in as_completed(futures):
                     res = fut.result()
-                    if res is not None and res != 0 and getattr(args, "strict", False):
+                    if res is not None and res != 0 and strict:
                         return res
         else:
             for apk in apks:
                 res = _run_single_apk(apk)
-                if res is not None and res != 0 and getattr(args, "strict", False):
+                if res is not None and res != 0 and strict:
                     return res
 
         if "report" in args.skip:
             return 0
-        try:
-            return R.run(
-                apks,
-                fail_on=getattr(args, "fail_on", None),
-                fail_on_confidence=getattr(args, "fail_on_confidence", None),
-                include_potential=getattr(args, "include_potential", False),
-                fail_on_coverage=getattr(args, "fail_on_coverage", False),
-                coverage_gate=getattr(args, "coverage_gate", "stage"),
-                fmt=getattr(args, "format", "markdown"),
-                cfg=cfg,
-            )
-        except C.StageUnavailable as exc:
-            C.err(f"report: {exc}")
-            if getattr(args, "strict", False):
-                return 2
-            return 0
+        return _run_report_stage(R, apks, args, cfg=cfg, strict=strict)
     return 0
 
 

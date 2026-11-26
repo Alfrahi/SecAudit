@@ -81,7 +81,9 @@ audit/
   fixtures/        synthetic vulnerable APK sources + build_testapk.sh
   README.md        this file
 apks/              drop the target APKs here
-work/<package>/    per-app intermediate artefacts (apktool, jadx, findings)
+work/<package>/    per-app intermediate artefacts (apktool, jadx, findings, run_manifest.json)
+work/.cache/       content-addressed static artefact cache (LRU-capped, cleared by clean)
+work/index.json    APK-path -> package-slug index for O(1) workdir lookup
 reports/           rendered reports (SUMMARY.md + <slug>-report.md + <slug>-findings.json)
 .frida/            cached frida-server binaries
 .dependency-check-data/   OWASP dependency-check CVE cache
@@ -96,9 +98,11 @@ the synthetic fixture APKs (`sec-fixture-vuln.apk` and `sec-fixture-clean.apk`) 
 tracked. Agents must not commit regenerated reports.
 
 Note the work directory is named after the **package**, not the APK file:
-`static.analyse_apk()` may run twice (once to learn the package from the decoded
-manifest) and moves `work/<apk-stem>/` to `work/<package-slug>/`, deleting the
-stem dir. Always resolve it through `common.workdir_for()`, never by hand.
+`static.analyse_apk()` moves `work/<apk-stem>/` to `work/<package-slug>/`, deleting
+the stem dir, and maintains `work/index.json` (`resolved apk.path -> slug`) for
+$O(1)$ resolution in `common.workdir_for()` with automatic fallback to on-disk
+markers when the index is absent or stale. Always resolve via `common.workdir_for()`,
+never by hand.
 
 ## Tools
 
@@ -123,7 +127,7 @@ config file merged over `audit/config.json`), `--work-dir DIR`,
 |---|---|
 | `preflight` | Checks every tool, device, MobSF and ZAP (and compares versions against tool_versions.json) |
 | `inventory [--apk X]` | SHA-256, signer cert, aapt badging, SDK levels |
-| `static [--apk X] [--no-decompile]` | apktool + jadx + 116 MASVS rules (Java, native `.so`, smali fallback; plus 31 manifest/resource rules — 147 entries across 132 distinct ids) |
+| `static [--apk X] [--no-decompile] [--no-cache]` | apktool + jadx + 116 MASVS rules (Java, native `.so`, smali fallback; plus 31 manifest/resource rules — 147 entries across 132 distinct ids) |
 | `sca [--apk X]` | dependency-check (needs internet for the NVD feed) |
 | `mobsf start|stop|status` | Manage the local MobSF container (create/stop/inspect) |
 | `mobsf [--apk X]` | MobSF upload/scan/report via REST API |
@@ -131,8 +135,8 @@ config file merged over `audit/config.json`), `--work-dir DIR`,
 | `dynamic [--apk X] [--pkg P] [--duration N] [--spoof] [--hide-root] [--unpin] [--proxy]` | Frida hooks on device |
 | `zap start` / `zap export [--out DIR] [--apk X]` | Start passive proxy / dump findings |
 | `report [--apk X] [--format FMT] [--fail-on SEV] [--fail-on-confidence CONF] [--fail-on-coverage] [--include-potential]` | Render reports (markdown, json, sarif, html) per app, plus SUMMARY |
-| `clean [--apk X] [--yes]` | Reclaim work/ disk; keeps every JSON result |
-| `all [--apk X] [--jobs N] [--format FMT] [--fail-on-coverage] [--skip X] [--no-decompile] [--with-dynamic] ...` | Everything except `dynamic` (parallelised across APKs via --jobs) |
+| `clean [--apk X] [--yes]` | Reclaim work/ disk + `.cache/`; keeps every JSON result |
+| `all [--apk X] [--jobs N] [--format FMT] [--fail-on-coverage] [--skip X] [--no-decompile] [--no-cache] [--with-dynamic] ...` | Everything except `dynamic` (parallelised across APKs via --jobs) |
 
 Exit statuses: `0` success, `1` nothing to do / no APKs found / stage failure,
 `3` only from `report --fail-on SEV`, `4` from `--fail-on-coverage` when stages are missing or stale (evaluated before `--fail-on`).
@@ -278,6 +282,18 @@ machine-specific absolute paths.
 
   "dynamic": { "surface_unmatched_events": false, "uninstall_after": true },
 
+  "cache": { "enabled": true, "max_entries": 20, "max_bytes": 2147483648 },
+
+  "budgets": {
+    "inventory": 120,
+    "static": 1800,
+    "apkid": 60,
+    "sca": 3600,
+    "mobsf": 900,
+    "dynamic": 600,
+    "report": 300
+  },
+
   "report": {
     "stale_after_days": 30,
     "confidence_weights": { "confirmed": 1.0, "likely": 0.75, "potential": 0.35 },
@@ -395,9 +411,18 @@ with findings partitioned into a dedicated report section, weighted (`scan.third
 default 0.5), and capped (`scan.sdk_findings_cap`, default 20/sdk).
 
 `static --no-decompile` reuses an existing jadx tree (useful inside an active
-work directory); it still re-decodes the manifest with apktool. jadx exits
-non-zero even on success — `static.decompile()` judges success by whether
-`sources/**/*.java` exist, so do not "fix" the exit-code handling.
+work directory); it still re-decodes the manifest with apktool. Warm re-runs of
+the same APK automatically consult the content-addressed artefact cache under
+`work/.cache/<key>/` (keyed by APK SHA-256 + `apktool`/`jadx` versions + static
+analyzer version, integrity-checked via SHA-256 hashes and LRU-evicted under
+`cache.max_entries` / `cache.max_bytes`), skipping `decode` and `decompile`
+(and reusing cached findings when scan config and inventory are unchanged; pass
+`--no-cache` or set `cache.enabled: false` to bypass). Each stage also records
+elapsed runtime, configured `budgets.<stage>` limits, tool versions, and
+artefact hashes into `work/<package>/<stage>.status.json` and
+`work/<package>/run_manifest.json`. jadx exits non-zero even on success —
+`static.decompile()` judges success by whether `sources/**/*.java` exist, so
+do not "fix" the exit-code handling.
 
 `analyse_apk()` also emits `MANIFEST-FRAMEWORK` from `detect_framework()`, and
 writes the fingerprint to both `static.json` and `inventory.json` so it
@@ -1090,12 +1115,15 @@ carries identifiers and sign-off information only — never credentials.
 ## Disk usage
 
 `work/<package>/` holds the apktool tree, the jadx sources, SCA scratch and Frida
-events — hundreds of MB per app on real targets. `clean [--apk X] --yes`
-deletes those intermediates (`apktool`, `jadx`, `mobsf`, `dc-apk`, `jars`,
-`dc-jars`, plus the `dynamic/events.json` scratch file) and keeps every result
-(`static.json`, `sca.json`, `mobsf.json`, `findings.all.json`,
-`dynamic/findings.json`, `dynamic/zap/`, `inventory.json`, the `apk.path`
-marker), so `report` keeps working and `static` re-decodes on demand.
+events — hundreds of MB per app on real targets — and `work/.cache/` holds
+content-addressed static cache entries up to the configured LRU limits
+(`cache.max_entries`, `cache.max_bytes`). `clean [--apk X] --yes` deletes those
+intermediates (`apktool`, `jadx`, `mobsf`, `dc-apk`, `jars`, `dc-jars`, plus the
+`dynamic/events.json` scratch file and `work/.cache/` when clearing all work or
+matching APK hashes) and keeps every result (`static.json`, `sca.json`,
+`mobsf.json`, `findings.all.json`, `run_manifest.json`, `*.status.json`,
+`work/index.json`, `dynamic/findings.json`, `dynamic/zap/`, `inventory.json`, the
+`apk.path` marker), so `report` keeps working and `static` re-decodes on demand.
 `dynamic/` is deliberately **not** reclaimable — it holds `findings.json` and
 `zap/` results that `report.load_findings()` reads.
 
@@ -1137,7 +1165,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (795 passed, 5 skipped, no device/network)
+.venv/bin/python -m pytest -q                # fast suite (827 passed, 5 skipped, no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .

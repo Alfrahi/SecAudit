@@ -2,10 +2,15 @@
 from __future__ import annotations
 
 import contextvars
+import copy
 import datetime
+import hashlib
 import json
+import os
 import re
 import shutil
+import threading
+import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -20,24 +25,45 @@ NS = "{http://schemas.android.com/apk/res/android}"
 _ACTIVE_COVERAGE: contextvars.ContextVar[dict | None] = contextvars.ContextVar(
     "_ACTIVE_COVERAGE", default=None
 )
+_ACTIVE_CFG: contextvars.ContextVar[C.Config | None] = contextvars.ContextVar(
+    "_ACTIVE_CFG", default=None
+)
+_EXTERNAL_STAGE_RECORDER: contextvars.ContextVar[bool] = contextvars.ContextVar(
+    "_EXTERNAL_STAGE_RECORDER", default=False
+)
 
 
 def _cov_sink(explicit: dict | None) -> dict | None:
     return explicit if explicit is not None else _ACTIVE_COVERAGE.get()
 
 
-def _java_env() -> dict:
-    return C.java_env()
+def _effective_cfg(explicit: C.Config | dict | None = None) -> C.Config:
+    if explicit is not None:
+        return C.as_config(explicit)
+    active = _ACTIVE_CFG.get()
+    return active if active is not None else C.as_config(None)
 
 
-def decode(apk: Path, outdir: Path, *, coverage: dict | None = None) -> Path | None:
-    jar = C.tool("apktool")
+def _java_env(cfg: C.Config | dict | None = None) -> dict:
+    return C.java_env(cfg=cfg)
+
+
+def decode(apk: Path, outdir: Path, *, coverage: dict | None = None,
+           cfg: C.Config | dict | None = None) -> Path | None:
+    active_cfg = _effective_cfg(cfg)
+    jar = C.tool("apktool", cfg=active_cfg)
     if not Path(jar).exists():
         raise C.StageUnavailable(f"apktool not found at {jar}")
-    java = C.java_bin()
+    java = C.java_bin(cfg=active_cfg)
     cmd = [java, "-jar", str(jar), "d", "-f", "-o", str(outdir), str(apk)]
     C.log(f"apktool decode -> {outdir}")
-    p = C.run(cmd, timeout=600, env=_java_env(), progress_label="apktool decode")
+    static_budget = C.stage_budget("static", cfg=active_cfg, default=1800.0) or 1800.0
+    decode_timeout = (
+        600
+        if abs(static_budget - 1800.0) < 1e-6
+        else max(1, int(round(static_budget / 3.0)))
+    )
+    p = C.run(cmd, timeout=decode_timeout, env=_java_env(active_cfg), progress_label="apktool decode")
     cov = _cov_sink(coverage)
     if p.returncode != 0:
         C.warn(f"apktool failed: {(p.stderr or p.stdout or '')[-400:]}")
@@ -64,14 +90,22 @@ def _has_jadx_errors(sources: list[Path], output_text: str) -> int:
     return err_files
 
 
-def decompile(apk: Path, outdir: Path, *, coverage: dict | None = None) -> Path | None:
-    jadx = C.tool("jadx")
+def decompile(apk: Path, outdir: Path, *, coverage: dict | None = None,
+              cfg: C.Config | dict | None = None) -> Path | None:
+    active_cfg = _effective_cfg(cfg)
+    jadx = C.tool("jadx", cfg=active_cfg)
     if not Path(jadx).exists():
         raise C.StageUnavailable(f"jadx not found at {jadx}")
     cmd = [str(Path(jadx).resolve()), "--no-debug-info", "--deobf", "-q",
            "-d", str(outdir), str(apk)]
     C.log(f"jadx decompile -> {outdir}")
-    p = C.run(cmd, timeout=1200, env=_java_env(), progress_label="jadx decompile")
+    static_budget = C.stage_budget("static", cfg=active_cfg, default=1800.0) or 1800.0
+    decompile_timeout = (
+        1200
+        if abs(static_budget - 1800.0) < 1e-6
+        else max(1, int(round(static_budget * 2.0 / 3.0)))
+    )
+    p = C.run(cmd, timeout=decompile_timeout, env=_java_env(active_cfg), progress_label="jadx decompile")
     # jadx returns a non-zero status even on success (warnings, dex quirks),
     # so judge by the artefact, not the exit code.
     sources = [p for p in outdir.rglob("*.java") if not (p.name == "R.java" or p.name.startswith("R$") or p.name == "BuildConfig.java")]
@@ -2553,6 +2587,352 @@ def extract_declared_permissions(manifest_data: dict, badging_data: dict | None 
 
 
 # --------------------------------------------------------------------------
+# Content-addressed artefact cache & analyzer versioning
+# --------------------------------------------------------------------------
+
+def _rules_digest() -> str:
+    """Compute a short deterministic fingerprint over active static rule tables."""
+    code_sig = [
+        (
+            r.get("id", ""),
+            r.get("severity", ""),
+            r.get("confidence", ""),
+            r.get("glob", ""),
+            r.get("regex", ""),
+            r.get("min_target_sdk"),
+        )
+        for r in (RC.RULES + RC.NATIVE_RULES + RC.SMALI_RULES)
+    ]
+    manifest_sig = [
+        (k, (v or {}).get("severity", ""), (v or {}).get("confidence", ""))
+        for k, v in sorted(RM.MANIFEST_RULES.items())
+    ]
+    raw = json.dumps(
+        {"code": code_sig, "manifest": manifest_sig},
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    ).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()[:12]
+
+
+ANALYZER_VERSION = "static/1.0"
+
+
+def static_analyzer_version() -> str:
+    """Return the version identifier included in static artefact cache keys."""
+    return f"{ANALYZER_VERSION}+{C.package_version()}+{_rules_digest()}"
+
+
+def _scan_config_digest(c: C.Config, *, include_sdk_scan: bool) -> str:
+    """Hash scan configuration knobs that affect rule execution or finding output."""
+    payload = {
+        "include_sdk_scan": bool(include_sdk_scan),
+        "native_enabled": bool(c.get("native.enabled", True)),
+        "skip_thirdparty_paths": list(c.get("scan.skip_thirdparty_paths", []) or []),
+        "thirdparty_weight": c.get("scan.thirdparty_weight", 0.5),
+        "sdk_findings_cap": c.get("scan.sdk_findings_cap", 20),
+        "secrets": dict(c.get("scan.secrets", {}) or {}),
+        "evidence_locations": C.evidence_locations_cap(cfg=c),
+    }
+    raw = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()[:16]
+
+
+def _inv_cache_digest(inv: dict) -> str:
+    """Hash inventory properties used by manifest/signing rules."""
+    payload = {
+        "sha256": str(inv.get("sha256") or ""),
+        "package": str(inv.get("package") or ""),
+        "cert": inv.get("cert") or {},
+        "badging": inv.get("badging") or {},
+    }
+    raw = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()[:16]
+
+
+def _tree_file_hashes(entry_dir: Path) -> tuple[dict[str, str], bool]:
+    """Hash every regular file in cached ``apktool/`` and ``jadx/`` trees."""
+    hashes: dict[str, str] = {}
+    for sub in ("apktool", "jadx"):
+        root = entry_dir / sub
+        if root.is_symlink():
+            return hashes, True
+        if not root.is_dir():
+            continue
+        for cur_root, dirs, files in os.walk(root, followlinks=False):
+            cur = Path(cur_root)
+            for dname in sorted(dirs):
+                if (cur / dname).is_symlink():
+                    return hashes, True
+            for fname in sorted(files):
+                fp = cur / fname
+                if fp.is_symlink():
+                    return hashes, True
+                if fp.is_file():
+                    hashes[fp.relative_to(entry_dir).as_posix()] = C.sha256_file(fp)
+    return dict(sorted(hashes.items())), False
+
+
+def _cache_artefact_hashes(entry_dir: Path) -> dict[str, str]:
+    """Compute SHA-256 digests for integrity-checked files inside a cache entry."""
+    hashes: dict[str, str] = {}
+    for rel in ("static.json", "apktool/AndroidManifest.xml", "tree.sha256"):
+        p = entry_dir / rel
+        if p.is_file():
+            hashes[rel] = C.sha256_file(p)
+    return hashes
+
+
+def _verify_cache_trees(entry_dir: Path, cache_key: str) -> bool:
+    """Verify every file under cached ``apktool/`` and ``jadx/`` matches ``tree.sha256``."""
+    manifest = C.read_json(entry_dir / "tree.sha256")
+    if not isinstance(manifest, dict) or any(
+        not isinstance(k, str) or not isinstance(v, str) for k, v in manifest.items()
+    ):
+        C.warn(f"static cache integrity check failed for {cache_key[:16]}... (tree.sha256); invalidating")
+        return False
+    actual, saw_symlink = _tree_file_hashes(entry_dir)
+    if saw_symlink:
+        C.warn(f"static cache integrity check failed for {cache_key[:16]}... (symlink); invalidating")
+        return False
+    if set(actual.keys()) != set(manifest.keys()):
+        C.warn(f"static cache integrity check failed for {cache_key[:16]}... (tree file set); invalidating")
+        return False
+    for rel, expected_digest in manifest.items():
+        if actual.get(rel) != expected_digest:
+            C.warn(f"static cache integrity check failed for {cache_key[:16]}... ({rel}); invalidating")
+            return False
+    return True
+
+
+def _lookup_and_restore_cache(
+    *,
+    cache_root: Path,
+    cache_key: str,
+    apk_sha256: str,
+    tool_versions: dict[str, str],
+    analyzer_ver: str,
+) -> dict | None:
+    """Validate and load a cached entry under ``cache_lock`` without modifying app dir yet."""
+    entry_dir = cache_root / cache_key
+    with C.cache_lock(cache_root):
+        meta_path = entry_dir / "meta.json"
+        if not meta_path.is_file():
+            return None
+        meta = C.read_json(meta_path)
+        if not isinstance(meta, dict):
+            shutil.rmtree(entry_dir, ignore_errors=True)
+            return None
+        if (
+            meta.get("apk_sha256") != apk_sha256
+            or meta.get("tool_versions") != tool_versions
+            or meta.get("analyzer_version") != analyzer_ver
+            or meta.get("decompile_status") == "skipped"
+        ):
+            return None
+
+        art_hashes = meta.get("artefact_hashes")
+        if (
+            not isinstance(art_hashes, dict)
+            or "static.json" not in art_hashes
+            or "tree.sha256" not in art_hashes
+        ):
+            shutil.rmtree(entry_dir, ignore_errors=True)
+            return None
+        resolved_entry = entry_dir.resolve()
+        for rel, expected_digest in art_hashes.items():
+            rel_s = str(rel)
+            rel_p = Path(rel_s)
+            if not rel_s or rel_p.is_absolute() or ".." in rel_p.parts:
+                C.warn(f"static cache integrity check failed for {cache_key[:16]}... ({rel}); invalidating")
+                shutil.rmtree(entry_dir, ignore_errors=True)
+                return None
+            f = entry_dir / rel_p
+            cur_p = entry_dir
+            symlink_parent = False
+            for part in rel_p.parts[:-1]:
+                cur_p = cur_p / part
+                if cur_p.is_symlink():
+                    symlink_parent = True
+                    break
+            try:
+                inside_entry = f.resolve().is_relative_to(resolved_entry)
+            except OSError:
+                inside_entry = False
+            if (
+                symlink_parent
+                or f.is_symlink()
+                or not inside_entry
+                or not f.is_file()
+                or C.sha256_file(f) != expected_digest
+            ):
+                C.warn(f"static cache integrity check failed for {cache_key[:16]}... ({rel}); invalidating")
+                shutil.rmtree(entry_dir, ignore_errors=True)
+                return None
+
+        if not _verify_cache_trees(entry_dir, cache_key):
+            shutil.rmtree(entry_dir, ignore_errors=True)
+            return None
+
+        if meta.get("has_apktool") and not (entry_dir / "apktool" / "AndroidManifest.xml").is_file():
+            shutil.rmtree(entry_dir, ignore_errors=True)
+            return None
+        if meta.get("has_jadx") and not (entry_dir / "jadx" / "sources").is_dir():
+            shutil.rmtree(entry_dir, ignore_errors=True)
+            return None
+
+        static_doc = C.read_json(entry_dir / "static.json")
+        if not isinstance(static_doc, dict) or not isinstance(static_doc.get("findings"), list):
+            shutil.rmtree(entry_dir, ignore_errors=True)
+            return None
+
+        C.touch_cache_entry(entry_dir)
+        return {"entry_dir": entry_dir, "meta": meta, "static": static_doc}
+
+
+def _restore_cached_trees(entry_dir: Path, base: Path, meta: dict) -> bool:
+    """Copy missing decoded/decompiled trees from cache entry into ``base``."""
+    need_ap = bool(meta.get("has_apktool"))
+    need_jd = bool(meta.get("has_jadx"))
+    with C.cache_lock(entry_dir.parent):
+        if not entry_dir.is_dir():
+            return False
+        cached_ap = entry_dir / "apktool"
+        dest_ap = base / "apktool"
+        if need_ap and not (dest_ap / "AndroidManifest.xml").is_file():
+            if not cached_ap.is_dir() or not (cached_ap / "AndroidManifest.xml").is_file():
+                return False
+            if dest_ap.exists():
+                shutil.rmtree(dest_ap, ignore_errors=True)
+            shutil.copytree(cached_ap, dest_ap, symlinks=False, dirs_exist_ok=True)
+        cached_jd = entry_dir / "jadx"
+        dest_jd = base / "jadx"
+        if need_jd and not (dest_jd / "sources").is_dir():
+            if not cached_jd.is_dir() or not (cached_jd / "sources").is_dir():
+                return False
+            if dest_jd.exists():
+                shutil.rmtree(dest_jd, ignore_errors=True)
+            shutil.copytree(cached_jd, dest_jd, symlinks=False, dirs_exist_ok=True)
+    if need_ap and not (base / "apktool" / "AndroidManifest.xml").is_file():
+        return False
+    if need_jd and not (base / "jadx" / "sources").is_dir():
+        return False
+    return True
+
+
+def _store_static_cache(
+    *,
+    cache_root: Path,
+    cache_key: str,
+    cfg: C.Config,
+    out: dict,
+    base: Path,
+    meta_extra: dict,
+) -> None:
+    """Atomically write decoded/decompiled trees and static results into ``work/.cache/<key>/``."""
+    cache_root.mkdir(parents=True, exist_ok=True)
+    stage_dir = cache_root / f".tmp_{cache_key}_{os.getpid()}_{threading.get_ident()}"
+    shutil.rmtree(stage_dir, ignore_errors=True)
+    stage_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        src_ap = base / "apktool"
+        has_apktool = False
+        if (src_ap / "AndroidManifest.xml").is_file():
+            shutil.copytree(src_ap, stage_dir / "apktool", symlinks=True, dirs_exist_ok=True)
+            has_apktool = True
+
+        src_jd = base / "jadx"
+        has_jadx = False
+        if meta_extra.get("decompile_status") in ("ok", "partial") and (src_jd / "sources").is_dir():
+            shutil.copytree(src_jd, stage_dir / "jadx", symlinks=True, dirs_exist_ok=True)
+            has_jadx = True
+
+        C._atomic_write_json(stage_dir / "static.json", out)
+        tree_hashes, saw_symlink = _tree_file_hashes(stage_dir)
+        if saw_symlink:
+            raise ValueError("refusing to cache tree containing symbolic links")
+        C._atomic_write_json(stage_dir / "tree.sha256", tree_hashes)
+        art_hashes = _cache_artefact_hashes(stage_dir)
+        size_bytes = C._cache_tree_size(stage_dir)
+        cc = C.cache_config(cfg=cfg)
+        max_bytes = int(cc["max_bytes"])
+        if max_bytes > 0 and size_bytes > max_bytes:
+            C.warn(
+                f"skipping static cache store ({cache_key[:16]}...): "
+                f"entry size {size_bytes}B exceeds max_bytes {max_bytes}B"
+            )
+            shutil.rmtree(stage_dir, ignore_errors=True)
+            return
+
+        with C.cache_lock(cache_root):
+            lru_ns = C._next_lru_ns(cache_root)
+            meta = {
+                "schema_version": "1.0",
+                "cache_key": cache_key,
+                "has_apktool": has_apktool,
+                "has_jadx": has_jadx,
+                "artefact_hashes": art_hashes,
+                "size_bytes": size_bytes,
+                "created_at": C.now_iso(),
+                "last_accessed_at": C.now_iso(),
+                "last_accessed_ns": lru_ns,
+                **meta_extra,
+            }
+            C._atomic_write_json(stage_dir / "meta.json", C.redact_data(meta))
+            dest = cache_root / cache_key
+            trash = None
+            if dest.exists():
+                trash = cache_root / f".tmp_old_{cache_key}_{os.getpid()}_{threading.get_ident()}"
+                shutil.rmtree(trash, ignore_errors=True)
+                os.replace(str(dest), str(trash))
+            os.replace(str(stage_dir), str(dest))
+            if trash and trash.exists():
+                shutil.rmtree(trash, ignore_errors=True)
+            C._evict_cache_lru_unlocked(
+                cache_root,
+                max_entries=int(cc["max_entries"]),
+                max_bytes=max_bytes,
+                preserve={cache_key},
+            )
+    except Exception as exc:
+        C.warn(f"could not store static cache entry ({cache_key[:16]}...): {exc}")
+        shutil.rmtree(stage_dir, ignore_errors=True)
+
+
+def _is_sha256_hex(val: object) -> bool:
+    return isinstance(val, str) and bool(re.fullmatch(r"[0-9a-fA-F]{64}", val.strip()))
+
+
+def _stale_hash_mismatch(dir_path: Path, apk_sha256: str) -> bool:
+    if not apk_sha256:
+        return False
+    d_inv = C.read_json(dir_path / "inventory.json") or {}
+    d_stat = C.read_json(dir_path / "static.json") or {}
+    prev_sha = d_inv.get("sha256") or d_stat.get("hash") or ""
+    return _is_sha256_hex(prev_sha) and str(prev_sha).strip().lower() != apk_sha256.lower()
+
+
+def _wipe_stale_work_dir(
+    dir_path: Path,
+    *,
+    cfg: C.Config,
+    prev_path: str | None = None,
+    unlink_marker: bool = True,
+    unlink_static: bool = False,
+) -> None:
+    shutil.rmtree(dir_path / "apktool", ignore_errors=True)
+    shutil.rmtree(dir_path / "jadx", ignore_errors=True)
+    (dir_path / "inventory.json").unlink(missing_ok=True)
+    if unlink_static:
+        (dir_path / "static.json").unlink(missing_ok=True)
+    if unlink_marker:
+        (dir_path / "apk.path").unlink(missing_ok=True)
+    if prev_path:
+        C.remove_work_index_entry(prev_path, slug=dir_path.name, workdir=C.work_dir(cfg=cfg), cfg=cfg)
+
+
+# --------------------------------------------------------------------------
 # Entry point
 # --------------------------------------------------------------------------
 
@@ -2561,6 +2941,7 @@ def analyse_apk(apk: Path, skip_decompile: bool = False,
                 cfg: C.Config | dict | None = None) -> dict:
     cov_markers: dict = {"notes": []}
     cov_token = _ACTIVE_COVERAGE.set(cov_markers)
+    cfg_token = _ACTIVE_CFG.set(C.as_config(cfg))
     try:
         return _analyse_apk_impl(
             apk,
@@ -2570,38 +2951,133 @@ def analyse_apk(apk: Path, skip_decompile: bool = False,
             cov_markers=cov_markers,
         )
     finally:
+        _ACTIVE_CFG.reset(cfg_token)
         _ACTIVE_COVERAGE.reset(cov_token)
+
+
+def _record_static_manifest(
+    base: Path,
+    *,
+    apk_sha256: str,
+    started: float,
+    cfg: C.Config,
+    cache_info: dict,
+    tool_versions: dict[str, str],
+) -> None:
+    if _EXTERNAL_STAGE_RECORDER.get():
+        return
+    duration = round(max(0.0, time.monotonic() - started), 6)
+    budget = C.stage_budget("static", cfg=cfg, default=1800.0)
+    artefacts = ["static.json", "inventory.json"]
+    art_hashes = C.hash_stage_artefacts(base, artefacts)
+    if apk_sha256:
+        art_hashes["apk"] = apk_sha256
+    C.record_stage_status(
+        base,
+        "static",
+        "ok",
+        artefacts=artefacts,
+        duration_sec=duration,
+        budget_sec=budget,
+        budget_exceeded=bool(budget is not None and duration > budget),
+        cache=cache_info,
+        tool_versions=tool_versions,
+        artefact_hashes=art_hashes,
+        cfg=cfg,
+    )
 
 
 def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
                       include_sdk_sources: bool | None = None,
                       cfg: C.Config | dict | None = None,
                       cov_markers: dict | None = None) -> dict:
+    started = time.monotonic()
+    apk = Path(apk)
     if cov_markers is None:
         cov_markers = {"notes": []}
     c = C.as_config(cfg)
+    if include_sdk_sources is None:
+        effective_sdk_scan = bool(c.get("scan.include_sdk_scan", False))
+    else:
+        effective_sdk_scan = bool(include_sdk_sources)
+
+    apk_sha256 = ""
+    if apk.is_file():
+        try:
+            apk_sha256 = C.sha256_file(apk)
+        except OSError:
+            apk_sha256 = ""
+
+    cc = C.cache_config(cfg=c)
+    cache_enabled = (
+        bool(cc["enabled"])
+        and bool(apk_sha256)
+        and int(cc["max_entries"]) != 0
+        and int(cc["max_bytes"]) != 0
+    )
+    tool_versions = C.resolve_tool_versions(cfg=c, tools=("apktool", "jadx"))
+    analyzer_ver = static_analyzer_version()
+    scan_cfg_digest = _scan_config_digest(c, include_sdk_scan=effective_sdk_scan)
+    cache_key = C.compute_cache_key(
+        apk_sha256=apk_sha256 or "none",
+        tool_versions=tool_versions,
+        analyzer_version=analyzer_ver,
+    )
+    cache_root = C.cache_dir(cfg=c)
+
+    cached_hit = None
+    if cache_enabled and not skip_decompile:
+        cached_hit = _lookup_and_restore_cache(
+            cache_root=cache_root,
+            cache_key=cache_key,
+            apk_sha256=apk_sha256,
+            tool_versions=tool_versions,
+            analyzer_ver=analyzer_ver,
+        )
+
     base = C.workdir_for(apk, cfg=c)
     stem_dir = C.work_dir(cfg=c) / C.slugify(apk.stem)
-    # A directory last used for a *different* APK must not lend us its
-    # inventory or package name: wipe the stale artefacts and fall back to the
-    # stem dir so the package is re-learned from this APK's own manifest (and
-    # results land under the new package's slug, not the previous one's).
+    resolved_apk = str(apk.resolve())
+    # A directory last used for a *different* APK (different path or different
+    # APK content hash at the same path) must not lend us its inventory,
+    # decoded/decompiled trees, or package name: wipe the stale artefacts and
+    # fall back to the stem dir so the package is re-learned from this APK's
+    # own manifest (and results land under the new package's slug).
+    prev_path = ""
     if (base / "apk.path").exists():
         prev_path = (base / "apk.path").read_text(encoding="utf-8", errors="replace").strip()
-        if prev_path != str(Path(apk).resolve()):
-            shutil.rmtree(base / "apktool", ignore_errors=True)
-            shutil.rmtree(base / "jadx", ignore_errors=True)
-            (base / "inventory.json").unlink(missing_ok=True)
-            # drop the stale marker too: leaving it behind keeps the directory
-            # non-empty (so the stem-dir rmdir at the end fails) and lets a
-            # later run resolve this directory through the old APK's marker.
-            (base / "apk.path").unlink(missing_ok=True)
-            if base != stem_dir:
-                base = stem_dir
+    base_path_mismatch = bool(prev_path and prev_path != resolved_apk)
+    base_hash_mismatch = _stale_hash_mismatch(base, apk_sha256)
+    if base_path_mismatch or base_hash_mismatch:
+        _wipe_stale_work_dir(
+            base,
+            cfg=c,
+            prev_path=(prev_path or resolved_apk),
+            unlink_marker=True,
+            unlink_static=base_hash_mismatch,
+        )
+        if base != stem_dir:
+            base = stem_dir
+    if stem_dir != base and _stale_hash_mismatch(stem_dir, apk_sha256):
+        stem_prev = ""
+        if (stem_dir / "apk.path").exists():
+            stem_prev = (stem_dir / "apk.path").read_text(encoding="utf-8", errors="replace").strip()
+        _wipe_stale_work_dir(
+            stem_dir,
+            cfg=c,
+            prev_path=(stem_prev or resolved_apk),
+            unlink_marker=True,
+            unlink_static=True,
+        )
     inv = C.read_json(base / "inventory.json") or C.read_json(stem_dir / "inventory.json") or {}
     pkg = inv.get("package")
+    if not pkg and cached_hit is not None:
+        cached_pkg = str(cached_hit["meta"].get("package") or "").strip()
+        if cached_pkg and not cached_pkg.startswith("unknown."):
+            pkg = cached_pkg
+            inv = {**inv, "package": pkg}
     ap = None
-    if not pkg:
+    if not pkg and cached_hit is None:
         # decode first, learn package from the manifest, then populate inventory
         decoded0 = decode(apk, base / "apktool")
         if decoded0 is None and "decode" not in cov_markers:
@@ -2613,6 +3089,20 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
             inv = {**inv, "package": pkg}
             new_base = C.work_dir(cfg=c) / C.slugify(pkg)
             if new_base != base:
+                nb_prev = ""
+                if (new_base / "apk.path").exists():
+                    nb_prev = (new_base / "apk.path").read_text(encoding="utf-8", errors="replace").strip()
+                nb_path_mismatch = bool(nb_prev and nb_prev != resolved_apk)
+                nb_hash_mismatch = _stale_hash_mismatch(new_base, apk_sha256)
+                if nb_path_mismatch or nb_hash_mismatch:
+                    _wipe_stale_work_dir(
+                        new_base,
+                        cfg=c,
+                        prev_path=(nb_prev or resolved_apk),
+                        unlink_marker=True,
+                        unlink_static=nb_hash_mismatch,
+                    )
+                    inv = {"package": pkg}
                 new_base.mkdir(parents=True, exist_ok=True)
                 if ap and ap.exists() and not (new_base / "apktool").exists():
                     try:
@@ -2628,21 +3118,30 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
     slug = C.slugify(pkg or apk.stem)
     base = C.work_dir(cfg=c) / slug
     base.mkdir(parents=True, exist_ok=True)
+    prev_path = ""
     if (base / "apk.path").exists():
         prev_path = (base / "apk.path").read_text(encoding="utf-8", errors="replace").strip()
-        if prev_path != str(Path(apk).resolve()):
-            shutil.rmtree(base / "apktool", ignore_errors=True)
-            shutil.rmtree(base / "jadx", ignore_errors=True)
-            (base / "inventory.json").unlink(missing_ok=True)
-            inv = {}
-            # The inventory-derived package belongs to the previous APK too;
-            # without this reset the fresh manifest's package is ignored below
-            # and this run's results are mis-attributed to the old package.
+    fin_path_mismatch = bool(prev_path and prev_path != resolved_apk)
+    fin_hash_mismatch = _stale_hash_mismatch(base, apk_sha256)
+    if fin_path_mismatch or fin_hash_mismatch:
+        _wipe_stale_work_dir(
+            base,
+            cfg=c,
+            prev_path=(prev_path or resolved_apk),
+            unlink_marker=False,
+            unlink_static=fin_hash_mismatch,
+        )
+        inv = {}
+        # The inventory-derived package belongs to the previous APK too;
+        # without this reset the fresh manifest's package is ignored below
+        # and this run's results are mis-attributed to the old package.
+        if cached_hit is None:
             pkg = None
             ap = None
-    (base / "apk.path").write_text(str(Path(apk).resolve()), encoding="utf-8")
+    (base / "apk.path").write_text(resolved_apk, encoding="utf-8")
+    C.update_work_index(apk, base, cfg=c)
     # full inventory (certs, badging) is required by the report stage
-    if not inv.get("cert"):
+    if not inv.get("cert") or (apk_sha256 and inv.get("sha256") and inv.get("sha256") != apk_sha256):
         from . import inventory as INV
 
         try:
@@ -2650,22 +3149,113 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
             inv = full or inv
         except Exception as exc:
             C.warn(f"inventory unavailable: {exc}")
-    if not ap or not (base / "apktool").exists():
-        decoded1 = decode(apk, base / "apktool")
-        if decoded1 is not None:
+
+    reused_decode = False
+    reused_decompile = False
+    reused_findings = False
+
+    if cached_hit is not None:
+        meta = cached_hit["meta"]
+        if not _restore_cached_trees(cached_hit["entry_dir"], base, meta):
+            C.warn(
+                f"static cache entry ({cache_key[:16]}...) unavailable during restore; "
+                "falling back to cold analysis"
+            )
+            cached_hit = None
+
+    if cached_hit is not None:
+        meta = cached_hit["meta"]
+        if not pkg:
+            pkg = str(meta.get("package") or "") or None
+        if meta.get("decode_status") == "ok" or (base / "apktool" / "AndroidManifest.xml").is_file():
             cov_markers["decode"] = "ok"
-        elif "decode" not in cov_markers:
-            cov_markers["decode"] = "failed"
-        ap = decoded1 or base / "apktool"
-    else:
+            reused_decode = True
+        else:
+            cov_markers["decode"] = meta.get("decode_status", "ok")
+            reused_decode = True
+
+        dec_state = str(meta.get("decompile_status") or "ok")
+        cov_markers["decompile"] = dec_state
+        if meta.get("decompile_error_files"):
+            cov_markers["decompile_error_files"] = meta["decompile_error_files"]
+        if meta.get("decompile_notes"):
+            cov_markers["notes"].extend(meta["decompile_notes"])
+        reused_decompile = True
+
+        if stem_dir != base and stem_dir.exists():
+            try:
+                stem_dir.rmdir()
+            except OSError:
+                pass
+
+        inv_digest_now = _inv_cache_digest(inv)
+        if (
+            meta.get("scan_config_digest") == scan_cfg_digest
+            and meta.get("inv_digest") == inv_digest_now
+            and str(base.resolve()) == str(meta.get("base_dir") or "")
+        ):
+            reused_findings = True
+            cached_static = copy.deepcopy(cached_hit["static"])
+            cache_info = {
+                "enabled": True,
+                "hit": True,
+                "reused_decode": True,
+                "reused_decompile": True,
+                "reused_findings": True,
+                "key": cache_key,
+                "tool_versions": tool_versions,
+                "analyzer_version": analyzer_ver,
+                "reason": "cache_hit",
+            }
+            cached_static["apk"] = str(apk)
+            if pkg:
+                cached_static["package"] = pkg
+            if inv.get("sha256") and not cached_static.get("hash"):
+                cached_static["hash"] = inv.get("sha256")
+            cached_static["cache"] = cache_info
+            cached_static["generated_at"] = C.now_iso()
+            out = C.redact_data(cached_static)
+            C.write_json(base / "static.json", out)
+            framework_out = out.get("framework") or detect_framework(base / "apktool")
+            C.write_json(base / "inventory.json", C.redact_data({**inv, "package": out.get("package", pkg), "framework": framework_out}))
+            _record_static_manifest(
+                base,
+                apk_sha256=apk_sha256,
+                started=started,
+                cfg=c,
+                cache_info=cache_info,
+                tool_versions=tool_versions,
+            )
+            C.log(
+                f"static cache hit ({cache_key[:16]}...): skipped decode+decompile, "
+                f"reused {len(out.get('findings') or [])} finding(s)"
+            )
+            return out
+
+        # Scan config, inventory, or base path changed: reuse decoded/decompiled trees
+        # cleanly without re-running apktool or jadx, then refresh findings.
         ap = base / "apktool"
-        if cov_markers.get("decode") != "failed":
-            cov_markers["decode"] = "ok"
-    if stem_dir != base and stem_dir.exists():
-        try:
-            stem_dir.rmdir()
-        except OSError:
-            pass
+        jd = base / "jadx"
+        C.log(f"static cache hit ({cache_key[:16]}...): skipped decode+decompile, re-scanning cached trees")
+    else:
+        if not ap or not (base / "apktool").exists():
+            decoded1 = decode(apk, base / "apktool")
+            if decoded1 is not None:
+                cov_markers["decode"] = "ok"
+            elif "decode" not in cov_markers:
+                cov_markers["decode"] = "failed"
+            ap = decoded1 or base / "apktool"
+        else:
+            ap = base / "apktool"
+            if cov_markers.get("decode") != "failed":
+                cov_markers["decode"] = "ok"
+        if stem_dir != base and stem_dir.exists():
+            try:
+                stem_dir.rmdir()
+            except OSError:
+                pass
+        jd = base / "jadx"
+
     md = parse_manifest(ap / "AndroidManifest.xml")
     if md.get("unparsed"):
         cov_markers["manifest_unparsed"] = True
@@ -2683,14 +3273,14 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
     C.log(f"framework: {framework['name']}"
            + (f" ({framework['language']}, via {', '.join(framework['evidence'])})"
               if framework.get("evidence") else ""))
-    jd = base / "jadx"
     findings: list[RM.Finding] = []
-    if not skip_decompile:
-        dec_res = decompile(apk, jd)
-        if dec_res is None and "decompile" not in cov_markers:
-            cov_markers["decompile"] = "failed"
-    else:
-        cov_markers["decompile"] = "skipped"
+    if cached_hit is None:
+        if not skip_decompile:
+            dec_res = decompile(apk, jd)
+            if dec_res is None and "decompile" not in cov_markers:
+                cov_markers["decompile"] = "failed"
+        else:
+            cov_markers["decompile"] = "skipped"
     src = jd / "sources"
     # targetSdkVersion gates platform-specific rules (e.g. RECEIVER_NOT_EXPORTED)
     try:
@@ -2716,10 +3306,6 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
         findings.append(signing_finding)
     java_root = src if src.exists() else jd
     java_files = [p for p in java_root.rglob("*.java") if not (p.name == "R.java" or p.name.startswith("R$") or p.name == "BuildConfig.java")] if java_root.exists() else []
-    if include_sdk_sources is None:
-        effective_sdk_scan = bool(c.get("scan.include_sdk_scan", False))
-    else:
-        effective_sdk_scan = bool(include_sdk_sources)
     if java_files:
         cov_markers["code_engine"] = "jadx"
         if cov_markers.get("decompile") == "skipped":
@@ -2805,18 +3391,75 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
     flat = SC.adapt_findings(C.redact_data(flat), engine="static", apk_sha256=str(inv.get("sha256") or ""))
     # Deduplicate notes preserving order.
     cov_markers["notes"] = list(dict.fromkeys(cov_markers.get("notes") or []))
-    out = C.redact_data({
+
+    if not cache_enabled:
+        cache_reason = "disabled" if not cc["enabled"] or int(cc["max_entries"]) == 0 or int(cc["max_bytes"]) == 0 else "no_apk_file"
+    elif skip_decompile:
+        cache_reason = "skip_decompile"
+    elif cached_hit is not None:
+        cache_reason = "cache_hit_artefacts_rescan"
+    else:
+        cache_reason = "cold_miss"
+
+    cache_info = {
+        "enabled": cache_enabled,
+        "hit": bool(cached_hit is not None),
+        "reused_decode": reused_decode,
+        "reused_decompile": reused_decompile,
+        "reused_findings": False,
+        "key": cache_key,
+        "tool_versions": tool_versions,
+        "analyzer_version": analyzer_ver,
+        "reason": cache_reason,
+    }
+    out = json.loads(json.dumps(C.redact_data({
         "schema_version": SC.SCHEMA_VERSION,
-        "package": pkg, "apk": str(apk), "hash": inv.get("sha256"),
+        "package": pkg, "apk": str(apk), "hash": inv.get("sha256") or apk_sha256 or None,
         "framework": framework,
         "include_sdk_scan": effective_sdk_scan,
         "manifest": md, "netcfg": netcfg, "findings": flat,
         "counts": _tally(flat),
         "coverage": cov_markers,
+        "cache": cache_info,
         "generated_at": C.now_iso(),
-    })
+    }), default=str))
     C.write_json(base / "static.json", out)
     C.write_json(base / "inventory.json", C.redact_data({**inv, "package": pkg, "framework": framework}))
+
+    if cache_enabled and not skip_decompile and (ap / "AndroidManifest.xml").is_file():
+        decompile_notes = [
+            n for n in (cov_markers.get("notes") or [])
+            if "jadx partial decompilation" in n
+        ]
+        _store_static_cache(
+            cache_root=cache_root,
+            cache_key=cache_key,
+            cfg=c,
+            out=out,
+            base=base,
+            meta_extra={
+                "apk_sha256": apk_sha256,
+                "package": pkg,
+                "tool_versions": tool_versions,
+                "analyzer_version": analyzer_ver,
+                "scan_config_digest": scan_cfg_digest,
+                "inv_digest": _inv_cache_digest(inv),
+                "base_dir": str(base.resolve()),
+                "decode_status": cov_markers.get("decode", "ok"),
+                "decompile_status": cov_markers.get("decompile", "ok"),
+                "decompile_error_files": cov_markers.get("decompile_error_files", 0),
+                "decompile_notes": decompile_notes,
+            },
+        )
+
+    _record_static_manifest(
+        base,
+        apk_sha256=apk_sha256,
+        started=started,
+        cfg=c,
+        cache_info=cache_info,
+        tool_versions=tool_versions,
+    )
     return out
 
 

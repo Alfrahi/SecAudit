@@ -78,35 +78,93 @@ def size_of(workdir: Path) -> int:
 
 
 def targets(apks: list[Path], cfg: C.Config | dict | None = None) -> list[Path]:
-    """Package directories to clean: given APKs, else everything under work/."""
+    """Package directories to clean: given APKs, else non-dot dirs under work/."""
     c = C.as_config(cfg)
     wd = C.work_dir(cfg=c)
     if apks:
-        return [d for d in (C.workdir_for(apk, cfg=c) for apk in apks) if d.is_dir()]
+        return [d for d in (C.workdir_for(apk, cfg=c, update_index=False) for apk in apks) if d.is_dir()]
     if not wd.exists():
         return []
-    return [d for d in sorted(wd.iterdir()) if d.is_dir()]
+    return [d for d in sorted(wd.iterdir()) if d.is_dir() and not d.name.startswith(".")]
+
+
+def cache_size_of(
+    work_root: Path | None = None,
+    *,
+    sha256s: set[str] | None = None,
+    cfg: C.Config | dict | None = None,
+) -> int:
+    """Return total reclaimable bytes held in ``work/.cache`` (all or matching APKs)."""
+    root = (Path(work_root) / ".cache") if work_root is not None else C.cache_dir(cfg=cfg)
+    if not root.is_dir():
+        return 0
+    if sha256s is None:
+        return _dir_size(root)
+    targets_sha = {s.strip().lower() for s in sha256s if s}
+    if not targets_sha:
+        return 0
+    total = 0
+    for d in root.iterdir():
+        if not d.is_dir() or d.name.startswith("."):
+            continue
+        meta = C.read_json(d / "meta.json")
+        entry_sha = str((meta or {}).get("apk_sha256") or "").strip().lower()
+        prefix_match = any(d.name.startswith(t[:16] + "_") for t in targets_sha)
+        if entry_sha in targets_sha or (meta is None and prefix_match):
+            total += _dir_size(d)
+    return total
+
+
+def clean_cache(
+    work_root: Path | None = None,
+    *,
+    sha256s: set[str] | None = None,
+    cfg: C.Config | dict | None = None,
+) -> int:
+    """Clear ``work/.cache`` (all when ``sha256s`` is None, else matching APKs)."""
+    cache_root = (Path(work_root) / ".cache") if work_root is not None else C.cache_dir(cfg=cfg)
+    return C.clear_cache(cache_root, apk_sha256s=sha256s, cfg=cfg)
 
 
 def run(apks: list[Path], yes: bool = False, cfg: C.Config | dict | None = None) -> int:
     c = C.as_config(cfg)
+    wd = C.work_dir(cfg=c)
     dirs = targets(apks, cfg=c)
-    if not dirs:
-        C.info(f"nothing to clean under {C.work_dir(cfg=c)}")
+    clear_all_cache = not apks
+    target_shas: set[str] = set()
+    if apks:
+        for apk in apks:
+            apk_p = Path(apk)
+            if apk_p.is_file():
+                try:
+                    target_shas.add(C.sha256_file(apk_p))
+                except OSError:
+                    pass
+            inv = C.read_json(C.workdir_for(apk_p, cfg=c, update_index=False) / "inventory.json") or {}
+            if inv.get("sha256"):
+                target_shas.add(str(inv["sha256"]))
+    cache_bytes = cache_size_of(wd, sha256s=None if clear_all_cache else target_shas, cfg=c)
+    if not dirs and cache_bytes == 0:
+        C.info(f"nothing to clean under {wd}")
         return 0
     reclaimable = [d for d in dirs if size_of(d)]
-    if not reclaimable:
+    if not reclaimable and cache_bytes == 0:
         C.info("no intermediate artefacts to reclaim "
                f"({', '.join(d.name for d in dirs)} hold only results)")
         return 0
-    total = sum(size_of(d) for d in reclaimable)
+    total = sum(size_of(d) for d in reclaimable) + cache_bytes
+    scope_names = [d.name for d in reclaimable]
+    if cache_bytes > 0:
+        scope_names.append(".cache")
     if not yes and not confirm(
             f"delete {total / 1e6:.1f} MB of apktool/jadx/dynamic output from "
-            f"{', '.join(d.name for d in reclaimable)}? [y/N] "):
+            f"{', '.join(scope_names)}? [y/N] "):
         C.warn("aborted; pass --yes to skip the prompt")
         return 1
     freed = 0
     for d in reclaimable:
         freed += clean_dir(d)
-    C.ok(f"reclaimed {freed / 1e6:.1f} MB under {C.work_dir(cfg=c)}")
+    if cache_bytes > 0:
+        freed += clean_cache(wd, sha256s=None if clear_all_cache else target_shas, cfg=c)
+    C.ok(f"reclaimed {freed / 1e6:.1f} MB under {wd}")
     return 0
