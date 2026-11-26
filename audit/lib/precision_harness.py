@@ -19,11 +19,33 @@ DEFAULT_THRESHOLDS: dict[str, float | int] = {
     "max_fp": 0,
     "max_fn": 0,
     "max_mismatches": 0,
+    "max_unlabelled": 0,
+    "min_rule_coverage": 0.0,
 }
 
 
 def _repo_root() -> Path:
     return Path(__file__).resolve().parent.parent.parent
+
+
+BASELINE_REPORT_PATH = _repo_root() / "tests" / "precision" / "BASELINE.md"
+
+
+def active_rule_ids() -> set[str]:
+    """Return the deduplicated set of active code, native, smali, and manifest rule IDs."""
+    from . import rules_code as RC
+    from . import rules_manifest as RM
+
+    ids: set[str] = set()
+    for rule_list in (RC.RULES, RC.NATIVE_RULES, RC.SMALI_RULES):
+        for entry in rule_list:
+            rid = str(entry.get("id") or "").strip()
+            if rid:
+                ids.add(rid)
+    for rid in RM.MANIFEST_RULES:
+        if str(rid).strip():
+            ids.add(str(rid).strip())
+    return ids
 
 
 def _safe_div(num: int, den: int) -> float | None:
@@ -258,6 +280,8 @@ def evaluate_fixture(
 def evaluate_corpus(
     expectations: dict[str, dict[str, Any]],
     findings_by_app: dict[str, list[dict[str, Any]]],
+    *,
+    known_rules: set[str] | None = None,
 ) -> dict[str, Any]:
     """Compute per-fixture, per-rule, and overall precision/recall metrics."""
     per_fixture: dict[str, dict[str, Any]] = {}
@@ -315,6 +339,15 @@ def evaluate_corpus(
     overall_rec = _safe_div(total_tp, total_tp + total_fn)
     overall_f1 = _f1_score(overall_prec, overall_rec)
 
+    known = set(known_rules) if known_rules is not None else active_rule_ids()
+    asserted_known = known & set(by_rule)
+    unasserted_ids = sorted(known - set(by_rule))
+    rule_cov = 1.0 if not known else _safe_div(len(asserted_known), len(known))
+    pos_covered = sum(1 for m in by_rule.values() if (m["tp"] + m["fn"]) > 0)
+    unlabelled_rules = sorted({
+        rid for fx in per_fixture.values() for rid in fx.get("unlabelled_fired", [])
+    })
+
     return {
         "overall": {
             "fixtures": len(per_fixture),
@@ -328,10 +361,26 @@ def evaluate_corpus(
             "f1": round(overall_f1, 4) if overall_f1 is not None else None,
             "mismatches": total_mismatches,
             "unlabelled_findings": total_unlabelled,
+            "active_rules_total": len(known),
+            "asserted_rules": len(asserted_known),
+            "unasserted_rules": len(unasserted_ids),
+            "rule_coverage": round(rule_cov, 4) if rule_cov is not None else 0.0,
+            "rules_with_positive_coverage": pos_covered,
         },
+        "unasserted_rule_ids": unasserted_ids,
+        "unlabelled_rule_ids": unlabelled_rules,
         "by_fixture": per_fixture,
         "by_rule": by_rule,
     }
+
+
+def _fmt_rule_list(rules: list[str], limit: int = 8) -> str:
+    if not rules:
+        return ""
+    shown = ", ".join(rules[:limit])
+    if len(rules) > limit:
+        shown += f", +{len(rules) - limit} more"
+    return f" (rules: {shown})"
 
 
 def check_thresholds(
@@ -341,6 +390,7 @@ def check_thresholds(
     """Verify aggregate precision/recall/FP/FN metrics against configured thresholds."""
     cfg = {**DEFAULT_THRESHOLDS, **(thresholds or {})}
     overall = report.get("overall", {})
+    by_rule = report.get("by_rule", {}) or {}
     failures: list[str] = []
 
     precision = overall.get("precision")
@@ -348,23 +398,55 @@ def check_thresholds(
     fp = int(overall.get("fp", 0))
     fn = int(overall.get("fn", 0))
     mismatches = int(overall.get("mismatches", 0))
+    unlabelled = int(overall.get("unlabelled_findings", 0))
+    rule_cov = overall.get("rule_coverage")
 
     min_precision = float(cfg["min_precision"])
     min_recall = float(cfg["min_recall"])
     max_fp = int(cfg["max_fp"])
     max_fn = int(cfg["max_fn"])
     max_mismatches = int(cfg["max_mismatches"])
+    max_unlabelled = int(cfg.get("max_unlabelled", 0))
+    min_rule_coverage = float(cfg.get("min_rule_coverage", 0.0))
+
+    fp_rules = [rid for rid, rm in sorted(by_rule.items()) if int(rm.get("fp", 0)) > 0]
+    fn_rules = [rid for rid, rm in sorted(by_rule.items()) if int(rm.get("fn", 0)) > 0]
+    mm_rules = [
+        rid for rid, rm in sorted(by_rule.items())
+        if int(rm.get("severity_mismatches", 0)) + int(rm.get("confidence_mismatches", 0)) > 0
+    ]
+    unlabelled_rules = list(report.get("unlabelled_rule_ids") or [])
+    if not unlabelled_rules:
+        unlabelled_rules = sorted({
+            rid
+            for fx in (report.get("by_fixture") or {}).values()
+            if isinstance(fx, dict)
+            for rid in (fx.get("unlabelled_fired") or [])
+        })
 
     if precision is not None and precision < min_precision:
         failures.append(f"Precision {precision:.4f} is below threshold {min_precision:.4f}")
     if recall is not None and recall < min_recall:
         failures.append(f"Recall {recall:.4f} is below threshold {min_recall:.4f}")
     if fp > max_fp:
-        failures.append(f"False positives {fp} exceed threshold {max_fp}")
+        failures.append(f"False positives {fp} exceed threshold {max_fp}{_fmt_rule_list(fp_rules)}")
     if fn > max_fn:
-        failures.append(f"False negatives {fn} exceed threshold {max_fn}")
+        failures.append(f"False negatives {fn} exceed threshold {max_fn}{_fmt_rule_list(fn_rules)}")
     if mismatches > max_mismatches:
-        failures.append(f"Severity/confidence mismatches {mismatches} exceed threshold {max_mismatches}")
+        failures.append(
+            f"Severity/confidence mismatches {mismatches} exceed threshold {max_mismatches}"
+            f"{_fmt_rule_list(mm_rules)}"
+        )
+    if unlabelled > max_unlabelled:
+        failures.append(
+            f"Unlabelled rule hits {unlabelled} exceed threshold {max_unlabelled}"
+            f"{_fmt_rule_list(unlabelled_rules)}"
+        )
+    if min_rule_coverage > 0.0 and (rule_cov is None or float(rule_cov) < min_rule_coverage):
+        cov_val = float(rule_cov) if rule_cov is not None else 0.0
+        failures.append(
+            f"Active rule assertion coverage {cov_val:.4f} is below threshold {min_rule_coverage:.4f}"
+        )
 
     return (len(failures) == 0, failures)
 
@@ -395,6 +477,11 @@ def format_markdown_report(
         (
             f"- **Metadata Mismatches:** {overall['mismatches']} | "
             f"**Unlabelled Rule Hits:** {overall['unlabelled_findings']}"
+        ),
+        (
+            f"- **Active Rule Coverage:** {overall.get('asserted_rules', 0)}/"
+            f"{overall.get('active_rules_total', 0)} ({_fmt_rate(overall.get('rule_coverage'))}) | "
+            f"**Positive-Asserted Rules:** {overall.get('rules_with_positive_coverage', 0)}"
         ),
     ]
 
@@ -453,6 +540,7 @@ def run_harness(
     apks: list[Path] | None = None,
     skip_decompile: bool = True,
     thresholds: dict[str, float | int] | None = None,
+    known_rules: set[str] | None = None,
 ) -> tuple[dict[str, Any], tuple[bool, list[str]]]:
     """Load expectations and findings, evaluate metrics, and check thresholds."""
     expectations = load_expectations(labels_dir)
@@ -462,8 +550,30 @@ def run_harness(
         findings_by_app = P.collect_app_findings(apks, skip_decompile=skip_decompile)
     else:
         findings_by_app = load_findings_from_inputs(inputs_dir)
-    report = evaluate_corpus(expectations, findings_by_app)
+    report = evaluate_corpus(expectations, findings_by_app, known_rules=known_rules)
     return report, check_thresholds(report, thresholds)
+
+
+def check_or_write_baseline(
+    report: dict[str, Any],
+    threshold_result: tuple[bool, list[str]],
+    *,
+    baseline_path: Path | None = None,
+    write: bool = False,
+) -> tuple[bool, str]:
+    """Write or verify the deterministic markdown baseline report."""
+    target = Path(baseline_path) if baseline_path is not None else BASELINE_REPORT_PATH
+    rendered = format_markdown_report(report, threshold_result).rstrip() + "\n"
+    if write:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(rendered, encoding="utf-8")
+        return True, f"Wrote precision baseline report to {target}"
+    if not target.exists():
+        return False, f"Precision baseline report missing: {target} (re-run with --write-baseline)"
+    existing = target.read_text(encoding="utf-8")
+    if existing != rendered:
+        return False, f"Precision baseline report drifted from {target} (re-run with --write-baseline)"
+    return True, f"Precision baseline report matches {target}"
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -499,6 +609,30 @@ def main(argv: list[str] | None = None) -> int:
         default=DEFAULT_THRESHOLDS["max_mismatches"],
     )
     parser.add_argument(
+        "--max-unlabelled",
+        type=int,
+        default=DEFAULT_THRESHOLDS["max_unlabelled"],
+    )
+    parser.add_argument(
+        "--min-rule-coverage",
+        type=float,
+        default=DEFAULT_THRESHOLDS["min_rule_coverage"],
+    )
+    parser.add_argument(
+        "--write-baseline",
+        action="store_true",
+        help="Write rendered baseline report to tests/precision/BASELINE.md",
+    )
+    parser.add_argument(
+        "--check-baseline",
+        action="store_true",
+        help="Verify committed baseline report matches current harness output",
+    )
+    parser.add_argument(
+        "--baseline-path",
+        help="Optional override path for --write-baseline / --check-baseline",
+    )
+    parser.add_argument(
         "--strict",
         action="store_true",
         help="Exit non-zero when precision/recall/FP/FN thresholds fail (default: advisory)",
@@ -512,6 +646,8 @@ def main(argv: list[str] | None = None) -> int:
         "max_fp": args.max_fp,
         "max_fn": args.max_fn,
         "max_mismatches": args.max_mismatches,
+        "max_unlabelled": args.max_unlabelled,
+        "min_rule_coverage": args.min_rule_coverage,
     }
     try:
         report, threshold_result = run_harness(
@@ -525,12 +661,26 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
 
+    baseline_path = Path(args.baseline_path) if args.baseline_path else None
+    if args.write_baseline:
+        _ok, msg = check_or_write_baseline(
+            report, threshold_result, baseline_path=baseline_path, write=True
+        )
+        print(msg, file=sys.stderr)
+
     if args.format == "json":
         print(format_json_report(report, threshold_result))
     else:
         print(format_markdown_report(report, threshold_result))
 
     passed, _reasons = threshold_result
+    if args.check_baseline:
+        base_ok, base_msg = check_or_write_baseline(
+            report, threshold_result, baseline_path=baseline_path, write=False
+        )
+        if not base_ok:
+            print(f"ERROR: {base_msg}", file=sys.stderr)
+            return 1
     if args.strict and not passed:
         return 1
     return 0

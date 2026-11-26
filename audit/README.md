@@ -1127,22 +1127,24 @@ shared debug keystore (`audit/fixtures/debug.keystore`) ensuring reproducible bu
 
    Verifies scanner precision and confirms absence of high/critical alerts on compliant code.
 
-Analyst volume and rule distribution summaries can be run across scanned targets with:
+Analyst volume and rule distribution summaries (plus optional labelled fixture
+FP/FN metrics) can be run across scanned targets with:
 ```bash
 ./scripts/precision_report.py                # or .venv/bin/python -m audit.lib.precision
+./scripts/precision_report.py --harness      # include labelled fixture precision/recall tables
 ```
 
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (790 passed, 5 skipped, no device/network)
+.venv/bin/python -m pytest -q                # fast suite (795 passed, 5 skipped, no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .
 .venv/bin/coverage run -m pytest -q && .venv/bin/coverage report  # suite coverage measurement (~75% statement coverage across audit/)
 ./scripts/check_rule_corpus.py --strict     # verify code, native, smali & manifest rule corpora + burn-down ratchet
 ./scripts/regen_golden_reports.py --check   # verify golden reports for all 4 fixtures x 4 formats
-./scripts/precision_harness.py              # evaluate precision/recall across labelled fixtures (advisory; --strict enforces thresholds)
+./scripts/precision_harness.py --strict --min-rule-coverage 1.0 --check-baseline  # advisory without --strict (continue-on-error in CI); baseline in tests/precision/BASELINE.md
 ```
 
 The suite is `unittest.TestCase` (pytest collects it unchanged), touches no

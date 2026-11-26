@@ -225,6 +225,43 @@ def run_precision_analysis(
     return summarise_findings(findings_by_app)
 
 
+def evaluate_labelled_fixtures(
+    *,
+    labels_dir: Path | None = None,
+    inputs_dir: Path | None = None,
+    apks: list[Path] | None = None,
+    skip_decompile: bool = True,
+    thresholds: dict[str, float | int] | None = None,
+    known_rules: set[str] | None = None,
+) -> tuple[dict[str, Any], tuple[bool, list[str]]]:
+    """Run labelled fixture precision/recall evaluation via ``precision_harness``."""
+    from . import precision_harness as PH
+
+    return PH.run_harness(
+        labels_dir=labels_dir,
+        inputs_dir=inputs_dir,
+        apks=apks,
+        skip_decompile=skip_decompile,
+        thresholds=thresholds,
+        known_rules=known_rules,
+    )
+
+
+def format_combined_report(
+    volume_summary: dict[str, Any],
+    harness_report: dict[str, Any],
+    threshold_result: tuple[bool, list[str]] | None = None,
+) -> str:
+    """Combine volume analytics and labelled fixture FP/FN tables into markdown."""
+    from . import precision_harness as PH
+
+    return (
+        format_precision_table(volume_summary)
+        + "\n\n"
+        + PH.format_markdown_report(harness_report, threshold_result)
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     import argparse
     import sys
@@ -243,6 +280,20 @@ def main(argv: list[str] | None = None) -> int:
         default=False,
         help="Force re-decompilation of targets instead of using cached static analysis results",
     )
+    parser.add_argument(
+        "--harness",
+        action="store_true",
+        default=False,
+        help="Also evaluate labelled fixture FP/FN precision/recall metrics",
+    )
+    parser.add_argument(
+        "--labels-dir",
+        help="Optional directory of expectation JSON files when --harness is set",
+    )
+    parser.add_argument(
+        "--inputs-dir",
+        help="Optional directory of golden fixture static.json inputs when --harness is set",
+    )
     args = parser.parse_args(argv)
 
     C.load_config()
@@ -251,16 +302,28 @@ def main(argv: list[str] | None = None) -> int:
         paths = [Path(t) for t in args.targets]
     else:
         apks_dir = C.apks_dir()
-        paths = sorted(apks_dir.glob("*.apk"))
+        paths = sorted(apks_dir.glob("*.apk")) if apks_dir.exists() else []
 
-    if not paths:
+    if not paths and not args.harness:
         C.err("no target APKs or work directories found", module="precision")
         return 1
 
-    summary = run_precision_analysis(paths, skip_decompile=not args.full_decompile)
+    summary = run_precision_analysis(paths, skip_decompile=not args.full_decompile) if paths else summarise_findings({})
     if summary.get("total_apps", 0) == 0 and args.targets:
         C.err("none of the specified target paths could be analyzed", module="precision")
         return 1
+
+    if args.harness:
+        try:
+            h_report, h_thresh = evaluate_labelled_fixtures(
+                labels_dir=Path(args.labels_dir) if args.labels_dir else None,
+                inputs_dir=Path(args.inputs_dir) if args.inputs_dir else None,
+            )
+        except ValueError as exc:
+            C.err(str(exc), module="precision")
+            return 1
+        print(format_combined_report(summary, h_report, h_thresh))
+        return 0
 
     table = format_precision_table(summary)
     print(table)

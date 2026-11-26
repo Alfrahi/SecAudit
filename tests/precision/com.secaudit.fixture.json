@@ -224,6 +224,106 @@
     "NATIVE-CRYPTO-ECB": {
       "expected": "silent",
       "reason": "Vulnerable Java fixture bundles no native ECB string."
+    },
+    "AUTH-BIOMETRIC-NO-CRYPTO": {
+      "expected": "silent",
+      "reason": "Vulnerable Java fixture does not invoke BiometricPrompt."
+    },
+    "MANIFEST-ACCESSIBILITY-SERVICE": {
+      "expected": "silent",
+      "reason": "Vulnerable manifest declares no AccessibilityService."
+    },
+    "MANIFEST-PRIVILEGED-SERVICE": {
+      "expected": "silent",
+      "reason": "Vulnerable manifest binds no privileged system services."
+    },
+    "MANIFEST-SHARED-USER-ID": {
+      "expected": "silent",
+      "reason": "Vulnerable manifest declares no android:sharedUserId."
+    },
+    "NATIVE-CERT-PINNING": {
+      "expected": "silent",
+      "reason": "Vulnerable Java fixture bundles no native libraries."
+    },
+    "NATIVE-CLEARTEXT-IP": {
+      "expected": "silent",
+      "reason": "Vulnerable Java fixture bundles no native libraries."
+    },
+    "NATIVE-CRYPTO-STATIC-IV": {
+      "expected": "silent",
+      "reason": "Vulnerable Java fixture bundles no native libraries."
+    },
+    "NATIVE-CRYPTO-WEAK": {
+      "expected": "silent",
+      "reason": "Vulnerable Java fixture bundles no native libraries."
+    },
+    "NATIVE-HARDENING-EXEC-STACK": {
+      "expected": "silent",
+      "reason": "Vulnerable Java fixture bundles no native libraries."
+    },
+    "NATIVE-HARDENING-NO-BIND-NOW": {
+      "expected": "silent",
+      "reason": "Vulnerable Java fixture bundles no native libraries."
+    },
+    "NATIVE-HARDENING-NO-CANARY": {
+      "expected": "silent",
+      "reason": "Vulnerable Java fixture bundles no native libraries."
+    },
+    "NATIVE-HARDENING-NO-FORTIFY": {
+      "expected": "silent",
+      "reason": "Vulnerable Java fixture bundles no native libraries."
+    },
+    "NATIVE-HARDENING-NO-PIE": {
+      "expected": "silent",
+      "reason": "Vulnerable Java fixture bundles no native libraries."
+    },
+    "NATIVE-HARDENING-NO-RELRO": {
+      "expected": "silent",
+      "reason": "Vulnerable Java fixture bundles no native libraries."
+    },
+    "NATIVE-HARDENING-NOT-STRIPPED": {
+      "expected": "silent",
+      "reason": "Vulnerable Java fixture bundles no native libraries."
+    },
+    "NATIVE-HARDENING-RPATH": {
+      "expected": "silent",
+      "reason": "Vulnerable Java fixture bundles no native libraries."
+    },
+    "NATIVE-JNI-EXPORT": {
+      "expected": "silent",
+      "reason": "Vulnerable Java fixture bundles no native libraries."
+    },
+    "NATIVE-KEYSTORE": {
+      "expected": "silent",
+      "reason": "Vulnerable Java fixture bundles no native libraries."
+    },
+    "NATIVE-SECRET": {
+      "expected": "silent",
+      "reason": "Vulnerable Java fixture bundles no native libraries."
+    },
+    "NET-HOSTNAME": {
+      "expected": "silent",
+      "reason": "Vulnerable Java fixture includes no HostnameVerifier implementation."
+    },
+    "NET-TLS-VERSION": {
+      "expected": "silent",
+      "reason": "Vulnerable Java fixture selects no legacy SSL/TLS protocol versions."
+    },
+    "NET-WEAK-CIPHER-SUITE": {
+      "expected": "silent",
+      "reason": "Vulnerable Java fixture selects no weak TLS cipher suites."
+    },
+    "PLAT-MEDIA-PROJECTION": {
+      "expected": "silent",
+      "reason": "Vulnerable Java fixture does not declare MediaProjection capture."
+    },
+    "PRIV-USAGE-STATS": {
+      "expected": "silent",
+      "reason": "Vulnerable Java fixture does not access UsageStats APIs."
+    },
+    "STORE-SQLI": {
+      "expected": "silent",
+      "reason": "Vulnerable Java fixture contains no rawQuery/execSQL string-concatenation sink."
     }
   }
 }
