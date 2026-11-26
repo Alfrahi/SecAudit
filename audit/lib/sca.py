@@ -143,13 +143,19 @@ def collect_dependencies(jars: list[Path], dc_report: Path | None = None) -> lis
     return deps
 
 
-def _run_dc(targets: list[Path], outdir: Path, project: str) -> Path | None:
+def _run_dc(
+    targets: list[Path],
+    outdir: Path,
+    project: str,
+    *,
+    cfg: C.Config | dict | None = None,
+) -> Path | None:
     """Run dependency-check against the local NVD database.
 
     The CVE database lives next to the tool (tools/dependency-check/data/
     odc.mv.db).  Once primed, --noupdate keeps scans offline and fast.
     """
-    script = Path(C.tool("dependency_check"))
+    script = Path(C.tool("dependency_check", cfg=cfg))
     if not script.exists():
         C.warn(f"dependency-check not found at {script}")
         return None
@@ -170,7 +176,8 @@ def _run_dc(targets: list[Path], outdir: Path, project: str) -> Path | None:
     else:
         C.warn("no NVD_API_KEY set: scans use the local CVE database only")
     C.log(f"dependency-check -> {outdir}")
-    p = C.run(cmd, timeout=3600, env=C.java_env(), progress_label="dependency-check")
+    budget_sec = max(1, int(round(C.stage_budget("sca", cfg=cfg, default=3600) or 3600)))
+    p = C.run(cmd, timeout=budget_sec, env=C.java_env(cfg=cfg), progress_label="dependency-check")
     if p.returncode != 0:
         C.warn(f"dependency-check failed: {(p.stderr or p.stdout)[-500:]}")
         return None
@@ -257,14 +264,14 @@ def run(apks: list[Path], cfg: C.Config | dict | None = None) -> int:
     for apk in apks:
         base = C.workdir_for(apk, cfg=c)
         base.mkdir(parents=True, exist_ok=True)
-        report = _run_dc([apk], base / "dc-apk", apk.stem)
+        report = _run_dc([apk], base / "dc-apk", apk.stem, cfg=c)
         n_deps = _count_deps(report)
         jars = _extract_jars(apk, base / "jars")
         # An APK scanned whole yields exactly 1 opaque "dependency"; real CVE
         # matching needs the bundled libraries, so extract them when present.
         if (n_deps is None or n_deps <= 1) and jars:
             C.info(f"extracted {len(jars)} bundled library artifact(s) from the APK")
-            report = _run_dc(jars, base / "dc-jars", apk.stem) or report
+            report = _run_dc(jars, base / "dc-jars", apk.stem, cfg=c) or report
         elif not jars:
             C.info("no bundled jar/aar in this APK (DEX-only); dependency-check "
                    "CVE matching has little to work on - rely on MobSF + code rules")

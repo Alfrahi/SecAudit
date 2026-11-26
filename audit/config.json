@@ -101,6 +101,20 @@
     "surface_unmatched_events": false,
     "uninstall_after": true
   },
+  "cache": {
+    "enabled": true,
+    "max_entries": 20,
+    "max_bytes": 2147483648
+  },
+  "budgets": {
+    "inventory": 120,
+    "static": 1800,
+    "apkid": 60,
+    "sca": 3600,
+    "mobsf": 900,
+    "dynamic": 600,
+    "report": 300
+  },
   "report": {
     "stale_after_days": 30,
     "confidence_weights": {

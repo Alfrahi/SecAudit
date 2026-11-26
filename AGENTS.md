@@ -16,7 +16,7 @@ discrepancy and fix the right doc — don't silently pick one.
   `requests` only exist in `./.venv`.
 - Pinned dependencies in `requirements.txt` and `pyproject.toml` mirror `./.venv`;
   GitHub Actions CI runs unit tests, script syntax, rule corpus verification, suite test coverage, and the fixture smoke test.
-- Stage commands: `preflight`, `inventory`, `static [--no-decompile]`, `sca`,
+- Stage commands: `preflight`, `inventory`, `static [--no-decompile] [--no-cache]`, `sca`,
   `mobsf`, `dynamic [--duration N] [--spoof|--hide-root|--unpin|--proxy]`,
   `zap start|export`, `report [--format FMT] [--fail-on SEV] [--fail-on-confidence CONF] [--fail-on-coverage] [--include-potential]`,
   `all [--jobs N] [--format FMT] [--fail-on SEV] [--fail-on-confidence CONF] [--fail-on-coverage] [--include-potential] [--skip …]` (honors `--skip report`).
@@ -33,8 +33,8 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 795 passed,
-  5 skipped (~24s), touches no device, tool, or network. (The count is asserted
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 827 passed,
+  5 skipped (~25s), touches no device, tool, or network. (The count is asserted
   against the real suite by the doc-count test, so update it whenever tests are
   added or removed.)
   Fixture smoke tests: `SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke`

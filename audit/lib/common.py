@@ -5,7 +5,12 @@ import atexit
 from contextlib import contextmanager
 import datetime
 import difflib
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - non-POSIX fallback
+    fcntl = None
 from functools import lru_cache
+import hashlib
 import importlib.metadata
 import json
 import os
@@ -17,6 +22,7 @@ import tempfile
 import threading
 import time
 import tomllib
+import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -303,18 +309,209 @@ class StageUnavailable(RuntimeError):
     pass
 
 
+DEFAULT_STAGE_BUDGETS: dict[str, float] = {
+    "inventory": 120.0,
+    "static": 1800.0,
+    "apkid": 60.0,
+    "sca": 3600.0,
+    "mobsf": 900.0,
+    "dynamic": 600.0,
+    "report": 300.0,
+}
+
+_MANIFEST_LOCK = threading.RLock()
+_INDEX_LOCK = threading.RLock()
+_CACHE_LOCK = threading.RLock()
+_HELD_FILE_LOCKS = threading.local()
+
+
+@contextmanager
+def _locked_op(lock_path: Path | None, thread_lock: threading.RLock):
+    """Acquire a re-entrant in-process RLock and optional POSIX advisory file lock."""
+    with thread_lock:
+        if lock_path is None or fcntl is None:
+            yield
+            return
+        resolved = str(Path(lock_path).resolve())
+        held = getattr(_HELD_FILE_LOCKS, "paths", None)
+        if held is None:
+            held = set()
+            _HELD_FILE_LOCKS.paths = held
+        if resolved in held:
+            yield
+            return
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+        with open(lock_path, "a+", encoding="utf-8") as fh:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+            held.add(resolved)
+            try:
+                yield
+            finally:
+                held.discard(resolved)
+                fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+
+
+@contextmanager
+def cache_lock(cache_root: Path | None = None, *, cfg: Config | dict | None = None):
+    """Synchronize cache reads/writes/evictions across threads and processes."""
+    root = Path(cache_root) if cache_root is not None else cache_dir(cfg=cfg)
+    lock_file = root.parent / ".cache.lock"
+    with _locked_op(lock_file, _CACHE_LOCK):
+        yield
+
+
+def _atomic_write_json(path: Path, data) -> Path:
+    """Atomically write JSON to ``path`` via a sibling temp file."""
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    payload = json.dumps(data, indent=2, default=str)
+    fd, tmp_name = tempfile.mkstemp(
+        dir=str(target.parent),
+        prefix=f".{target.name}.tmp.",
+    )
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(payload)
+        os.replace(str(tmp_path), str(target))
+    except Exception:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+    return target
+
+
+def _parse_positive_budget(val: object) -> float | None:
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        parsed = float(val)
+        if parsed > 0 and parsed == parsed and parsed < float("inf"):
+            return parsed
+    except (TypeError, ValueError):
+        pass
+    return None
+
+
+def stage_budget(
+    stage: str,
+    *,
+    cfg: Config | dict | None = None,
+    default: float | None = None,
+) -> float | None:
+    """Return configured runtime budget (in seconds) for a pipeline stage."""
+    c = as_config(cfg)
+    budgets = c.get("budgets")
+    b_val = _parse_positive_budget(budgets.get(stage) if isinstance(budgets, dict) else None)
+    if stage == "apkid":
+        apkid_cfg = (c.get("analyzers") or {}).get("apkid")
+        t_val = _parse_positive_budget(
+            apkid_cfg.get("timeout_sec") if isinstance(apkid_cfg, dict) else None
+        )
+        default_apkid = DEFAULT_STAGE_BUDGETS["apkid"]
+        if b_val is not None and t_val is not None:
+            if abs(b_val - default_apkid) > 1e-9:
+                return b_val
+            if abs(t_val - default_apkid) > 1e-9:
+                return t_val
+            return b_val
+        if b_val is not None:
+            return b_val
+        if t_val is not None:
+            return t_val
+    elif b_val is not None:
+        return b_val
+    if stage in DEFAULT_STAGE_BUDGETS:
+        return DEFAULT_STAGE_BUDGETS[stage]
+    return float(default) if default is not None and default > 0 else None
+
+
+def hash_stage_artefacts(
+    workdir: Path | str,
+    artefacts: list[str] | None = None,
+) -> dict[str, str]:
+    """Compute SHA-256 hex digests for existing file artefacts under ``workdir``."""
+    wd = Path(workdir)
+    hashes: dict[str, str] = {}
+    for rel in artefacts or ():
+        if not rel:
+            continue
+        p = wd / rel
+        if p.is_file():
+            try:
+                hashes[rel] = sha256_file(p)
+            except OSError:
+                continue
+    return hashes
+
+
 @dataclass
 class StageResult:
     status: str = "ok"
     reason: str | None = None
     artefacts: list[str] = field(default_factory=list)
+    duration_sec: float | None = None
+    budget_sec: float | None = None
+    budget_exceeded: bool | None = None
+    cache: dict | None = None
+    tool_versions: dict[str, str] | None = None
+    artefact_hashes: dict[str, str] | None = None
+    recorded_at: str | None = None
 
     def to_dict(self) -> dict:
-        return {
+        out: dict = {
             "status": self.status,
             "reason": self.reason,
             "artefacts": list(self.artefacts),
         }
+        if self.duration_sec is not None:
+            out["duration_sec"] = round(float(self.duration_sec), 6)
+        if self.budget_sec is not None:
+            out["budget_sec"] = float(self.budget_sec)
+        if self.budget_exceeded is not None:
+            out["budget_exceeded"] = bool(self.budget_exceeded)
+        if self.recorded_at is not None:
+            out["recorded_at"] = self.recorded_at
+        if self.cache is not None:
+            out["cache"] = redact_data(self.cache)
+        if self.tool_versions is not None:
+            out["tool_versions"] = dict(self.tool_versions)
+        if self.artefact_hashes is not None:
+            out["artefact_hashes"] = dict(self.artefact_hashes)
+        return out
+
+
+def _sync_consolidated_manifest(
+    wd: Path,
+    *,
+    cfg: Config | dict | None = None,
+) -> Path:
+    """Persist ``workdir/run_manifest.json`` summarizing stage statuses and budgets."""
+    stages = load_run_manifest(wd, fallback_to_summary=False)
+    budgets_out: dict[str, float] = {}
+    c = as_config(cfg)
+    for st_name in DEFAULT_STAGE_BUDGETS:
+        b = stage_budget(st_name, cfg=c)
+        if b is not None:
+            budgets_out[st_name] = b
+    total_dur = 0.0
+    has_dur = False
+    for st_data in stages.values():
+        if isinstance(st_data, dict) and isinstance(st_data.get("duration_sec"), (int, float)):
+            total_dur += float(st_data["duration_sec"])
+            has_dur = True
+    doc: dict = {
+        "schema_version": "1.0",
+        "package_slug": wd.name,
+        "budgets": budgets_out,
+        "stages": stages,
+        "updated_at": now_iso(),
+    }
+    if has_dur:
+        doc["total_duration_sec"] = round(total_dur, 6)
+    return _atomic_write_json(wd / "run_manifest.json", redact_data(doc))
 
 
 def record_stage_status(
@@ -323,13 +520,41 @@ def record_stage_status(
     status: str,
     reason: str | None = None,
     artefacts: list[str] | None = None,
+    *,
+    duration_sec: float | None = None,
+    budget_sec: float | None = None,
+    budget_exceeded: bool | None = None,
+    cache: dict | None = None,
+    tool_versions: dict[str, str] | None = None,
+    artefact_hashes: dict[str, str] | None = None,
+    cfg: Config | dict | None = None,
 ) -> Path:
-    """Write a per-stage status marker into the work directory."""
+    """Write a per-stage status marker and update the consolidated run manifest."""
     wd = Path(workdir)
     wd.mkdir(parents=True, exist_ok=True)
     marker = wd / f"{stage}.status.json"
-    result = StageResult(status=status, reason=reason, artefacts=artefacts or [])
-    write_json(marker, result.to_dict())
+    eff_budget = budget_sec if budget_sec is not None else stage_budget(stage, cfg=cfg)
+    eff_exceeded = budget_exceeded
+    if eff_exceeded is None and duration_sec is not None and eff_budget is not None:
+        eff_exceeded = duration_sec > eff_budget
+    eff_hashes = artefact_hashes
+    if eff_hashes is None and artefacts:
+        eff_hashes = hash_stage_artefacts(wd, artefacts)
+    result = StageResult(
+        status=status,
+        reason=reason,
+        artefacts=artefacts or [],
+        duration_sec=duration_sec,
+        budget_sec=eff_budget,
+        budget_exceeded=eff_exceeded,
+        cache=cache,
+        tool_versions=tool_versions,
+        artefact_hashes=eff_hashes,
+        recorded_at=now_iso(),
+    )
+    with _locked_op(wd / ".manifest.lock", _MANIFEST_LOCK):
+        _atomic_write_json(marker, result.to_dict())
+        _sync_consolidated_manifest(wd, cfg=cfg)
     return marker
 
 
@@ -337,10 +562,18 @@ def clear_stage_status(workdir: Path | str, stage: str) -> None:
     """Remove a per-stage status marker if present."""
     wd = Path(workdir)
     marker = wd / f"{stage}.status.json"
-    marker.unlink(missing_ok=True)
+    with _locked_op(wd / ".manifest.lock" if wd.is_dir() else None, _MANIFEST_LOCK):
+        marker.unlink(missing_ok=True)
+        manifest_path = wd / "run_manifest.json"
+        if manifest_path.is_file():
+            _sync_consolidated_manifest(wd)
 
 
-def load_run_manifest(workdir: Path | str) -> dict[str, dict]:
+def load_run_manifest(
+    workdir: Path | str,
+    *,
+    fallback_to_summary: bool = True,
+) -> dict[str, dict]:
     """Read all ``*.status.json`` stage markers from ``workdir``."""
     wd = Path(workdir)
     manifest: dict[str, dict] = {}
@@ -351,7 +584,38 @@ def load_run_manifest(workdir: Path | str) -> dict[str, dict]:
         data = read_json(marker)
         if isinstance(data, dict):
             manifest[stage] = data
+    if not manifest and fallback_to_summary:
+        summary = read_json(wd / "run_manifest.json")
+        if isinstance(summary, dict) and isinstance(summary.get("stages"), dict):
+            for stage, data in summary["stages"].items():
+                if isinstance(data, dict):
+                    manifest[str(stage)] = data
     return manifest
+
+
+def load_consolidated_run_manifest(
+    workdir: Path | str,
+    *,
+    cfg: Config | dict | None = None,
+) -> dict:
+    """Load ``workdir/run_manifest.json``, synthesizing it from stage markers if absent."""
+    wd = Path(workdir)
+    summary = read_json(wd / "run_manifest.json")
+    if isinstance(summary, dict) and isinstance(summary.get("stages"), dict):
+        return summary
+    stages = load_run_manifest(wd)
+    c = as_config(cfg)
+    budgets_out = {
+        s: b for s in DEFAULT_STAGE_BUDGETS
+        if (b := stage_budget(s, cfg=c)) is not None
+    }
+    return {
+        "schema_version": "1.0",
+        "package_slug": wd.name,
+        "budgets": budgets_out,
+        "stages": stages,
+        "updated_at": now_iso(),
+    }
 
 
 def _deep_merge(base: dict, override: dict) -> dict:
@@ -469,6 +733,20 @@ KNOWN_CONFIG_SCHEMA = {
     "dynamic": {
         "surface_unmatched_events": (bool,),
         "uninstall_after": (bool,),
+    },
+    "cache": {
+        "enabled": (bool,),
+        "max_entries": (int,),
+        "max_bytes": (int,),
+    },
+    "budgets": {
+        "inventory": (int, float),
+        "static": (int, float),
+        "apkid": (int, float),
+        "sca": (int, float),
+        "mobsf": (int, float),
+        "dynamic": (int, float),
+        "report": (int, float),
     },
     "report": {
         "stale_after_days": (int,),
@@ -698,6 +976,33 @@ def validate_config(cfg: dict) -> list[str]:
                     f"report.baseline_v2 expected bool, got {type(bv2).__name__}"
                 )
 
+    cache_cfg = cfg.get("cache")
+    if isinstance(cache_cfg, dict):
+        max_ent = cache_cfg.get("max_entries")
+        if max_ent is not None:
+            if isinstance(max_ent, bool) or not isinstance(max_ent, int):
+                warnings.append(f"cache.max_entries expected int, got {type(max_ent).__name__}")
+            elif max_ent < 0:
+                warnings.append(f"cache.max_entries must be non-negative, got {max_ent}")
+        max_b = cache_cfg.get("max_bytes")
+        if max_b is not None:
+            if isinstance(max_b, bool) or not isinstance(max_b, int):
+                warnings.append(f"cache.max_bytes expected int, got {type(max_b).__name__}")
+            elif max_b < 0:
+                warnings.append(f"cache.max_bytes must be non-negative, got {max_b}")
+
+    budgets_cfg = cfg.get("budgets")
+    if isinstance(budgets_cfg, dict):
+        for stage_k, budget_v in budgets_cfg.items():
+            if stage_k not in KNOWN_CONFIG_SCHEMA["budgets"]:
+                continue
+            if isinstance(budget_v, bool) or not isinstance(budget_v, (int, float)):
+                warnings.append(
+                    f"budgets.{stage_k} expected number, got {type(budget_v).__name__}"
+                )
+            elif float(budget_v) <= 0.0:
+                warnings.append(f"budgets.{stage_k} must be positive, got {budget_v}")
+
     for w in warnings:
         warn(f"config schema warning: {w}")
 
@@ -767,6 +1072,12 @@ def load_config(path: Path | str | None = None) -> Config:
             "surface_unmatched_events": False,
             "uninstall_after": True,
         },
+        "cache": {
+            "enabled": True,
+            "max_entries": 20,
+            "max_bytes": 2147483648,
+        },
+        "budgets": {k: int(v) if float(v).is_integer() else v for k, v in DEFAULT_STAGE_BUDGETS.items()},
         "report": {
             "stale_after_days": 30,
             "confidence_weights": {"confirmed": 1.0, "likely": 0.75, "potential": 0.35},
@@ -1087,6 +1398,8 @@ def find_sdk_tool(tool_name: str, cfg: Config | dict | None = None) -> str | Non
     """Find an Android SDK build-tools binary (e.g. apksigner, aapt, aapt2, zipalign, emulator)."""
     c = as_config(cfg)
     cfg_val = c.get(f"tools.{tool_name}")
+    if not cfg_val and c is not CONFIG:
+        cfg_val = CONFIG.get(f"tools.{tool_name}")
     if cfg_val and Path(cfg_val).exists():
         return str(Path(cfg_val).resolve())
 
@@ -1109,28 +1422,409 @@ def find_sdk_tool(tool_name: str, cfg: Config | dict | None = None) -> str | Non
     return None
 
 
-def workdir_for(apk, cfg: Config | dict | None = None) -> Path:
+def _is_safe_slug(slug: str) -> bool:
+    """Validate that a directory slug is a single non-dot path component."""
+    if not isinstance(slug, str) or not slug:
+        return False
+    if "/" in slug or "\\" in slug or slug in (".", "..") or slug.startswith("."):
+        return False
+    return True
+
+
+def work_index_path(
+    workdir: Path | str | None = None,
+    *,
+    cfg: Config | dict | None = None,
+) -> Path:
+    """Return path to ``work/index.json`` mapping resolved APK paths to package slugs."""
+    wd = Path(workdir) if workdir is not None else work_dir(cfg=cfg)
+    return wd / "index.json"
+
+
+def _read_work_index_unlocked(index_file: Path) -> dict[str, str]:
+    data = read_json(index_file)
+    if not isinstance(data, dict):
+        return {}
+    raw_entries = data.get("entries") if isinstance(data.get("entries"), dict) else None
+    if raw_entries is None:
+        if "version" in data or "entries" in data:
+            return {}
+        raw_entries = data
+    out: dict[str, str] = {}
+    for k, v in raw_entries.items():
+        if isinstance(k, str) and isinstance(v, str) and k and _is_safe_slug(v):
+            out[k] = v
+    return out
+
+
+def load_work_index(
+    workdir: Path | str | None = None,
+    *,
+    cfg: Config | dict | None = None,
+) -> dict[str, str]:
+    """Read ``work/index.json`` safely, returning ``{}`` when absent or corrupt."""
+    index_file = work_index_path(workdir, cfg=cfg)
+    if not index_file.is_file():
+        return {}
+    return _read_work_index_unlocked(index_file)
+
+
+def update_work_index(
+    apk: Path | str,
+    target_dir: Path | str,
+    *,
+    workdir: Path | str | None = None,
+    cfg: Config | dict | None = None,
+) -> Path | None:
+    """Record ``resolved_apk_path -> slug`` in ``work/index.json`` atomically."""
+    slug = Path(target_dir).name
+    if not _is_safe_slug(slug):
+        return None
+    wd = Path(workdir) if workdir is not None else work_dir(cfg=cfg)
+    wd.mkdir(parents=True, exist_ok=True)
+    index_file = wd / "index.json"
+    apk_p = str(Path(apk).resolve())
+    with _locked_op(wd / ".index.lock", _INDEX_LOCK):
+        entries = _read_work_index_unlocked(index_file) if index_file.is_file() else {}
+        entries[apk_p] = slug
+        _atomic_write_json(
+            index_file,
+            {"version": 1, "entries": dict(sorted(entries.items())), "updated_at": now_iso()},
+        )
+    return index_file
+
+
+def remove_work_index_entry(
+    apk: Path | str | None = None,
+    *,
+    slug: str | None = None,
+    workdir: Path | str | None = None,
+    cfg: Config | dict | None = None,
+) -> None:
+    """Remove stale entry/entries matching ``apk`` or ``slug`` from ``work/index.json``."""
+    wd = Path(workdir) if workdir is not None else work_dir(cfg=cfg)
+    index_file = wd / "index.json"
+    if not index_file.is_file():
+        return
+    apk_p = str(Path(apk).resolve()) if apk is not None else None
+    with _locked_op(wd / ".index.lock", _INDEX_LOCK):
+        entries = _read_work_index_unlocked(index_file)
+        if not entries:
+            return
+        updated = {
+            k: v for k, v in entries.items()
+            if (apk_p is None or k != apk_p) and (slug is None or v != slug)
+        }
+        if len(updated) != len(entries):
+            _atomic_write_json(
+                index_file,
+                {"version": 1, "entries": dict(sorted(updated.items())), "updated_at": now_iso()},
+            )
+
+
+def cache_config(cfg: Config | dict | None = None) -> dict[str, int | bool]:
+    """Return normalized cache settings (enabled, max_entries, max_bytes)."""
+    c = as_config(cfg)
+    raw = c.get("cache")
+    if not isinstance(raw, dict):
+        raw = {}
+    enabled = raw.get("enabled", True)
+    enabled = bool(enabled) if isinstance(enabled, bool) else True
+
+    def _non_neg_int(val, default: int) -> int:
+        if isinstance(val, bool) or val is None:
+            return default
+        try:
+            parsed = int(val)
+            return parsed if parsed >= 0 else default
+        except (TypeError, ValueError):
+            return default
+
+    return {
+        "enabled": enabled,
+        "max_entries": _non_neg_int(raw.get("max_entries"), 20),
+        "max_bytes": _non_neg_int(raw.get("max_bytes"), 2147483648),
+    }
+
+
+def cache_dir(cfg: Config | dict | None = None) -> Path:
+    """Return the content-addressed artefact cache root ``work/.cache``."""
+    return work_dir(cfg=cfg) / ".cache"
+
+
+def _tool_version_fast(tool_name: str, cfg: Config | dict | None = None) -> str:
+    """Resolve tool version metadata cleanly without paying cold JVM startup costs."""
+    manifest = read_json(AUDIT / "tool_versions.json")
+    manifest_map = manifest if isinstance(manifest, dict) else {}
+
+    cfg_key = "dependency_check" if tool_name == "dependency-check" else tool_name
+    raw_path = tool(cfg_key, cfg=cfg)
+    p = Path(raw_path)
+
+    if tool_name == "apktool":
+        if p.is_file():
+            try:
+                with zipfile.ZipFile(p) as z:
+                    if "apktool.properties" in z.namelist():
+                        props = z.read("apktool.properties").decode("utf-8", errors="replace")
+                        m = re.search(r"^\s*application\.version\s*=\s*(.+?)\s*$", props, re.M)
+                        if m and m.group(1):
+                            return m.group(1).strip()
+            except Exception:
+                pass
+            try:
+                if p.stat().st_size <= 2_000_000:
+                    return f"sha256:{sha256_file(p)[:16]}"
+            except OSError:
+                pass
+        return str(manifest_map.get("apktool") or "unavailable")
+
+    if tool_name == "jadx":
+        lib_dir = p.parent.parent / "lib"
+        if lib_dir.is_dir():
+            for jar in sorted(lib_dir.glob("jadx-*.jar")):
+                m = re.match(r"^jadx-([0-9][A-Za-z0-9._-]*?)(?:-all)?\.jar$", jar.name)
+                if m:
+                    return m.group(1)
+        if p.is_file():
+            try:
+                if p.stat().st_size <= 2_000_000:
+                    return f"sha256:{sha256_file(p)[:16]}"
+            except OSError:
+                pass
+        return str(manifest_map.get("jadx") or "unavailable")
+
+    if tool_name in manifest_map:
+        return str(manifest_map[tool_name])
+    if p.is_file():
+        try:
+            if p.stat().st_size <= 2_000_000:
+                return f"sha256:{sha256_file(p)[:16]}"
+        except OSError:
+            pass
+    return "unavailable"
+
+
+def resolve_tool_versions(
+    cfg: Config | dict | None = None,
+    *,
+    tools: tuple[str, ...] = ("apktool", "jadx"),
+) -> dict[str, str]:
+    """Return a deterministic mapping of tool names to resolved version strings."""
+    return {name: _tool_version_fast(name, cfg=cfg) for name in tools}
+
+
+def compute_cache_key(
+    *,
+    apk_sha256: str,
+    tool_versions: dict[str, str] | None = None,
+    analyzer_version: str = "",
+    extra: dict | None = None,
+) -> str:
+    """Build content-addressed cache key from APK SHA-256, tool versions, and analyzer version."""
+    sha_norm = str(apk_sha256 or "").strip().lower()
+    payload: dict = {
+        "apk_sha256": sha_norm,
+        "tool_versions": {str(k): str(v) for k, v in sorted((tool_versions or {}).items())},
+        "analyzer_version": str(analyzer_version or "").strip(),
+    }
+    if extra is not None:
+        payload["extra"] = extra
+    composite = hashlib.sha256(
+        json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+    ).hexdigest()
+    prefix = re.sub(r"[^0-9a-f]", "", sha_norm)[:16] or "unknown"
+    return f"{prefix}_{composite[:24]}"
+
+
+def _cache_tree_size(path: Path) -> int:
+    total = 0
+    if not path.is_dir():
+        return 0
+    for item in path.rglob("*"):
+        try:
+            if item.is_file() and not item.is_symlink():
+                total += item.stat().st_size
+        except OSError:
+            continue
+    return total
+
+
+def touch_cache_entry(entry_dir: Path) -> None:
+    """Update LRU last-accessed metadata on an existing cache entry."""
+    entry = Path(entry_dir)
+    if not entry.is_dir():
+        return
+    meta_path = entry / "meta.json"
+    with cache_lock(entry.parent):
+        meta = read_json(meta_path)
+        now_ns = _next_lru_ns(entry.parent)
+        if isinstance(meta, dict):
+            meta["last_accessed_at"] = now_iso()
+            meta["last_accessed_ns"] = now_ns
+            _atomic_write_json(meta_path, meta)
+        try:
+            os.utime(entry, None)
+        except OSError:
+            pass
+
+
+def _next_lru_ns(cache_root: Path) -> int:
+    """Return a strictly increasing nanosecond timestamp across entries in ``cache_root``."""
+    now_ns = time.time_ns()
+    max_seen = 0
+    if cache_root.is_dir():
+        for d in cache_root.iterdir():
+            if not d.is_dir() or d.name.startswith("."):
+                continue
+            meta = read_json(d / "meta.json")
+            if isinstance(meta, dict) and isinstance(meta.get("last_accessed_ns"), int):
+                if meta["last_accessed_ns"] > max_seen:
+                    max_seen = meta["last_accessed_ns"]
+    return max(now_ns, max_seen + 1)
+
+
+def _evict_cache_lru_unlocked(
+    root: Path,
+    *,
+    max_entries: int,
+    max_bytes: int,
+    preserve: set[str] | None = None,
+) -> list[str]:
+    if not root.is_dir():
+        return []
+    keep_keys = set(preserve or ())
+    records: list[tuple[int, str, int, Path]] = []
+    for d in sorted(root.iterdir()):
+        if not d.is_dir() or d.name.startswith("."):
+            continue
+        meta = read_json(d / "meta.json")
+        if isinstance(meta, dict) and isinstance(meta.get("last_accessed_ns"), int):
+            atime_ns = meta["last_accessed_ns"]
+        else:
+            try:
+                atime_ns = d.stat().st_mtime_ns
+            except OSError:
+                atime_ns = 0
+        if isinstance(meta, dict) and isinstance(meta.get("size_bytes"), int) and meta["size_bytes"] >= 0:
+            sz = meta["size_bytes"]
+        else:
+            sz = _cache_tree_size(d)
+        records.append((atime_ns, d.name, sz, d))
+
+    records.sort(key=lambda r: (r[0], r[1]))
+    total_count = len(records)
+    total_bytes = sum(r[2] for r in records)
+    evicted: list[str] = []
+
+    for _, name, sz, path in records:
+        if total_count <= max_entries and total_bytes <= max_bytes:
+            break
+        if name in keep_keys:
+            continue
+        trash = root / f".tmp_evict_{name}_{os.getpid()}_{threading.get_ident()}"
+        try:
+            os.replace(str(path), str(trash))
+            shutil.rmtree(trash, ignore_errors=True)
+        except OSError:
+            shutil.rmtree(path, ignore_errors=True)
+        evicted.append(name)
+        total_count -= 1
+        total_bytes = max(0, total_bytes - sz)
+    return evicted
+
+
+def evict_cache_lru(
+    cache_root: Path | None = None,
+    *,
+    cfg: Config | dict | None = None,
+    preserve: set[str] | None = None,
+) -> list[str]:
+    """Enforce configured LRU entry count and byte caps under ``work/.cache``."""
+    cc = cache_config(cfg=cfg)
+    root = Path(cache_root) if cache_root is not None else cache_dir(cfg=cfg)
+    with cache_lock(root, cfg=cfg):
+        return _evict_cache_lru_unlocked(
+            root,
+            max_entries=int(cc["max_entries"]),
+            max_bytes=int(cc["max_bytes"]),
+            preserve=preserve,
+        )
+
+
+def clear_cache(
+    cache_root: Path | None = None,
+    *,
+    apk_sha256s: set[str] | None = None,
+    cfg: Config | dict | None = None,
+) -> int:
+    """Delete cached entries (all when ``apk_sha256s`` is None, or matching APKs) and return freed bytes."""
+    root = Path(cache_root) if cache_root is not None else cache_dir(cfg=cfg)
+    if not root.is_dir():
+        return 0
+    freed = 0
+    with cache_lock(root, cfg=cfg):
+        if apk_sha256s is None:
+            freed = _cache_tree_size(root)
+            shutil.rmtree(root, ignore_errors=True)
+            return freed
+        targets = {s.strip().lower() for s in apk_sha256s if s}
+        if not targets:
+            return 0
+        for d in sorted(root.iterdir()):
+            if not d.is_dir() or d.name.startswith("."):
+                continue
+            meta = read_json(d / "meta.json")
+            entry_sha = str((meta or {}).get("apk_sha256") or "").strip().lower()
+            prefix_match = any(d.name.startswith(t[:16] + "_") for t in targets)
+            if entry_sha in targets or (meta is None and prefix_match):
+                freed += _cache_tree_size(d)
+                shutil.rmtree(d, ignore_errors=True)
+    return freed
+
+
+def workdir_for(apk, cfg: Config | dict | None = None, *, update_index: bool = True) -> Path:
     """Canonical per-APK work directory.
 
-    Stage output lives in work/<package>  while `inventory` also leaves
-    work/<stem>/inventory.json with an `apk.path` marker.  We resolve by APK
-    path first, then by package slug, then by stem, so every stage lands in
-    the same directory regardless of how the package was discovered.
-
-    Directory resolution is marker-based (relying on `apk.path` and package
-    inventory rather than caller-supplied paths), containing any path
-    traversal segments and ensuring hermetic directory identity.
+    Looks up ``work/index.json`` first for O(1) resolution when a verified
+    ``apk.path`` mapping is present, and falls back cleanly to on-disk
+    ``apk.path`` markers, ``inventory.json`` package metadata, and stem
+    resolution when the index is absent, corrupt, unverified, or stale.
     """
     apk_p = str(Path(apk).resolve())
     wd = work_dir(cfg=cfg)
     if not wd.exists():
         return wd / slugify(Path(apk).stem)
 
+    # 0. O(1) index lookup (verified against apk.path marker ownership)
+    index_entries = load_work_index(wd, cfg=cfg)
+    indexed_slug = index_entries.get(apk_p)
+    if indexed_slug and _is_safe_slug(indexed_slug):
+        cand = wd / indexed_slug
+        marker = cand / "apk.path"
+        if cand.is_dir() and marker.is_file():
+            try:
+                if marker.read_text(errors="replace").strip() == apk_p:
+                    return cand
+            except OSError:
+                pass
+
     # 1. explicit apk.path markers
     for d in sorted(wd.iterdir()):
+        if not d.is_dir() or d.name.startswith("."):
+            continue
         marker = d / "apk.path"
-        if marker.exists():
-            if marker.read_text(errors="replace").strip() == apk_p:
+        if marker.is_file():
+            try:
+                marker_txt = marker.read_text(errors="replace").strip()
+            except OSError:
+                continue
+            if marker_txt == apk_p:
+                if update_index:
+                    try:
+                        update_work_index(apk, d, workdir=wd, cfg=cfg)
+                    except OSError:
+                        pass
                 return d
 
     # 2. inventory in a stem dir telling us the package
@@ -1146,6 +1840,8 @@ def workdir_for(apk, cfg: Config | dict | None = None) -> Path:
 
     # 3. a dir whose inventory package slug matches the stem
     for d in sorted(wd.iterdir()):
+        if not d.is_dir() or d.name.startswith("."):
+            continue
         inv = read_json(d / "inventory.json")
         if inv and inv.get("package") and (slugify(inv["package"]) == stem or d.name == stem):
             return d
@@ -1164,9 +1860,10 @@ def tool(name: str, cfg: Config | dict | None = None) -> str:
     are anchored at the repository root.
     """
     c = as_config(cfg)
-    val = str(c.get(f"tools.{name}", "") or name).strip()
-    if not val:
-        val = name
+    raw = str(c.get(f"tools.{name}", "") or "").strip()
+    if not raw and c is not CONFIG:
+        raw = str(CONFIG.get(f"tools.{name}", "") or "").strip()
+    val = raw or name
     if os.path.isabs(val):
         return val
     if "/" in val or os.sep in val:
@@ -1178,6 +1875,8 @@ def java_bin(cfg: Config | dict | None = None) -> str:
     """Locate a Java executable without hardcoding a distro-specific path."""
     c = as_config(cfg)
     configured = str(c.get("tools.java_jdk21", "") or "").strip()
+    if not configured and c is not CONFIG:
+        configured = str(CONFIG.get("tools.java_jdk21", "") or "").strip()
     candidates: list[str] = []
     if configured:
         candidates.append(tool("java_jdk21", cfg=c))
@@ -1205,9 +1904,9 @@ def java_bin(cfg: Config | dict | None = None) -> str:
     return "java"
 
 
-def java_env() -> dict:
+def java_env(cfg: Config | dict | None = None) -> dict:
     """Environment overlay with JAVA_HOME derived from the resolved Java."""
-    java = Path(java_bin())
+    java = Path(java_bin(cfg=cfg))
     if java.is_file() and java.parent.name == "bin":
         return {"JAVA_HOME": str(java.parent.parent)}
     return {}

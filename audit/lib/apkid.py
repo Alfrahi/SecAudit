@@ -16,6 +16,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -294,6 +295,7 @@ def scan_apk(
     workdir: Path | str | None = None,
 ) -> dict[str, Any]:
     """Run external ``apkid -j`` subprocess triage on ``apk`` and persist ``findings.apkid.json``."""
+    started = time.monotonic()
     c = C.as_config(cfg if cfg is not None else (C.CONFIG if C.CONFIG else C.load_config()))
     apk_path = Path(apk)
     if not apk_path.is_file():
@@ -301,9 +303,21 @@ def scan_apk(
 
     wd = Path(workdir) if workdir is not None else C.workdir_for(apk_path, cfg=c)
     wd.mkdir(parents=True, exist_ok=True)
+    budget_sec = C.stage_budget("apkid", cfg=c, default=60.0)
+
+    def _elapsed() -> float:
+        return round(max(0.0, time.monotonic() - started), 6)
 
     if not is_enabled(c):
-        C.record_stage_status(wd, "apkid", "not_run", "disabled by config (analyzers.apkid.enabled=false)")
+        C.record_stage_status(
+            wd,
+            "apkid",
+            "not_run",
+            "disabled by config (analyzers.apkid.enabled=false)",
+            duration_sec=_elapsed(),
+            budget_sec=budget_sec,
+            cfg=c,
+        )
         return {"status": "not_run", "reason": "disabled", "findings": [], "counts": {}}
 
     binary = apkid_bin(c)
@@ -312,48 +326,87 @@ def scan_apk(
             "apkid CLI not found on PATH; install external apkid or disable via "
             "analyzers.apkid.enabled=false"
         )
-        C.record_stage_status(wd, "apkid", "unavailable", reason)
+        C.record_stage_status(
+            wd,
+            "apkid",
+            "unavailable",
+            reason,
+            duration_sec=_elapsed(),
+            budget_sec=budget_sec,
+            cfg=c,
+        )
         raise C.StageUnavailable(reason)
 
-    sec = _apkid_cfg(c)
-    raw_timeout = sec.get("timeout_sec")
-    if isinstance(raw_timeout, bool) or raw_timeout is None:
-        timeout_sec = 60
-    else:
-        try:
-            timeout_sec = int(raw_timeout)
-        except (TypeError, ValueError):
-            timeout_sec = 60
-    timeout_sec = max(5, timeout_sec)
+    timeout_sec = max(5, int(round(budget_sec or 60)))
     cmd = [binary, "-j", os.path.abspath(str(apk_path))]
     try:
         proc = C.run(cmd, timeout=timeout_sec)
     except subprocess.TimeoutExpired as exc:
         reason = f"apkid timed out after {timeout_sec}s"
-        C.record_stage_status(wd, "apkid", "timeout", reason)
+        C.record_stage_status(
+            wd,
+            "apkid",
+            "timeout",
+            reason,
+            duration_sec=_elapsed(),
+            budget_sec=budget_sec,
+            cfg=c,
+        )
         raise C.StageUnavailable(reason) from exc
     except OSError as exc:
         reason = f"apkid invocation failed: {C.redact(str(exc))}"
-        C.record_stage_status(wd, "apkid", "error", reason)
+        C.record_stage_status(
+            wd,
+            "apkid",
+            "error",
+            reason,
+            duration_sec=_elapsed(),
+            budget_sec=budget_sec,
+            cfg=c,
+        )
         raise C.StageUnavailable(reason) from exc
 
     if proc.returncode == 124:
         reason = f"apkid timed out after {timeout_sec}s"
-        C.record_stage_status(wd, "apkid", "timeout", reason)
+        C.record_stage_status(
+            wd,
+            "apkid",
+            "timeout",
+            reason,
+            duration_sec=_elapsed(),
+            budget_sec=budget_sec,
+            cfg=c,
+        )
         raise C.StageUnavailable(reason)
 
     stdout = proc.stdout or ""
     if proc.returncode != 0 and not stdout.strip():
         detail = _clean_text(proc.stderr or f"exit status {proc.returncode}", limit=160)
         reason = f"apkid exited with {proc.returncode}: {detail}"
-        C.record_stage_status(wd, "apkid", "error", reason)
+        C.record_stage_status(
+            wd,
+            "apkid",
+            "error",
+            reason,
+            duration_sec=_elapsed(),
+            budget_sec=budget_sec,
+            cfg=c,
+        )
         raise C.StageUnavailable(reason)
 
     try:
         raw_findings, meta = parse_apkid_json(stdout, apk_name=apk_path.name)
     except ValueError as exc:
         reason = f"failed to parse apkid output: {C.redact(str(exc))}"
-        C.record_stage_status(wd, "apkid", "error", reason)
+        C.record_stage_status(
+            wd,
+            "apkid",
+            "error",
+            reason,
+            duration_sec=_elapsed(),
+            budget_sec=budget_sec,
+            cfg=c,
+        )
         raise C.StageUnavailable(reason) from exc
 
     canonical_findings = SC.adapt_findings(
@@ -380,7 +433,22 @@ def scan_apk(
     })
     out_path = wd / "findings.apkid.json"
     C.write_json(out_path, payload)
-    C.record_stage_status(wd, "apkid", "ok", artefacts=["findings.apkid.json"])
+    dur = _elapsed()
+    exceeded = bool(budget_sec is not None and dur > budget_sec)
+    if exceeded:
+        C.warn(f"apkid exceeded runtime budget ({dur:.2f}s > {budget_sec:.1f}s)")
+    tool_vers = {"apkid": meta["apkid_version"]} if meta.get("apkid_version") else None
+    C.record_stage_status(
+        wd,
+        "apkid",
+        "ok",
+        artefacts=["findings.apkid.json"],
+        duration_sec=dur,
+        budget_sec=budget_sec,
+        budget_exceeded=exceeded,
+        tool_versions=tool_vers,
+        cfg=c,
+    )
     return payload
 
 

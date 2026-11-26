@@ -1,22 +1,24 @@
 """APK inventory: hashes, signer certificate, manifest-level metadata."""
 from __future__ import annotations
 
+import math
 import re
+import time
 from pathlib import Path
 
 from . import common as C
 
 
-def apksigner_bin() -> str | None:
-    return C.find_sdk_tool("apksigner")
+def apksigner_bin(cfg: C.Config | dict | None = None) -> str | None:
+    return C.find_sdk_tool("apksigner", cfg=cfg)
 
 
 def aapt_bin(cfg: C.Config | dict | None = None) -> str | None:
     return C.find_sdk_tool("aapt", cfg=cfg) or C.find_sdk_tool("aapt2", cfg=cfg)
 
 
-def keytool_bin() -> str | None:
-    jdk_keytool = Path(C.java_bin()).parent / "keytool"
+def keytool_bin(cfg: C.Config | dict | None = None) -> str | None:
+    jdk_keytool = Path(C.java_bin(cfg=cfg)).parent / "keytool"
     if jdk_keytool.exists():
         return str(jdk_keytool)
     return C.which("keytool")
@@ -46,11 +48,21 @@ def _parse_badging(text: str) -> dict:
     return {"lines": out, "firsts": firsts}
 
 
-def _cert_info(apk: Path) -> dict:
-    tool = apksigner_bin()
+def _remaining_timeout(deadline: float | None, fallback: int) -> int:
+    if deadline is None:
+        return max(1, fallback)
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        return 1
+    return min(max(1, fallback), max(1, math.ceil(remaining)))
+
+
+def _cert_info(apk: Path, cfg: C.Config | dict | None = None, *, deadline: float | None = None) -> dict:
+    budget_sec = max(1, int(round(C.stage_budget("inventory", cfg=cfg, default=120) or 120)))
+    tool = apksigner_bin(cfg=cfg)
     if tool:
         cmd = [tool, "verify", "--verbose", "--print-certs", str(apk)]
-        p = C.run(cmd, timeout=120)
+        p = C.run(cmd, timeout=_remaining_timeout(deadline, budget_sec))
         if p.returncode == 0:
             txt = p.stdout + p.stderr
             certs = re.findall(r"Signer #\d+ certificate DN:\s*(.+)", txt)
@@ -74,10 +86,10 @@ def _cert_info(apk: Path) -> dict:
             }
 
     # Fallback: keytool from JDK
-    kt = keytool_bin()
+    kt = keytool_bin(cfg=cfg)
     if kt:
         cmd = [kt, "-printcert", "-jarfile", str(apk)]
-        p = C.run(cmd, timeout=120)
+        p = C.run(cmd, timeout=_remaining_timeout(deadline, budget_sec))
         if p.returncode == 0:
             txt = p.stdout + p.stderr
             owner = re.findall(r"Owner:\s*(.+)", txt)
@@ -120,6 +132,8 @@ def _cert_info(apk: Path) -> dict:
 def inventory(apk: Path, cfg: C.Config | dict | None = None) -> dict:
     apk = Path(apk)
     c = C.as_config(cfg)
+    budget_sec = max(1, int(round(C.stage_budget("inventory", cfg=c, default=120) or 120)))
+    deadline = time.monotonic() + float(budget_sec)
     data = {
         "file": str(apk),
         "name": apk.name,
@@ -129,7 +143,7 @@ def inventory(apk: Path, cfg: C.Config | dict | None = None) -> dict:
     }
     aapt = aapt_bin(c)
     if aapt:
-        p = C.run([aapt, "dump", "badging", str(apk)], timeout=120)
+        p = C.run([aapt, "dump", "badging", str(apk)], timeout=_remaining_timeout(deadline, budget_sec))
         if p.returncode == 0:
             data["badging"] = _parse_badging(p.stdout)
         else:
@@ -137,10 +151,12 @@ def inventory(apk: Path, cfg: C.Config | dict | None = None) -> dict:
     if not data.get("badging"):
         stem_slug = C.slugify(apk.stem)
         wd = C.work_dir(cfg=c)
-        for cand in (
-            wd / stem_slug / "apktool" / "AndroidManifest.xml",
-            *wd.glob("*/apktool/AndroidManifest.xml"),
-        ):
+        cands = [wd / stem_slug / "apktool" / "AndroidManifest.xml"]
+        if wd.is_dir():
+            for d in sorted(wd.iterdir()):
+                if d.is_dir() and not d.name.startswith("."):
+                    cands.append(d / "apktool" / "AndroidManifest.xml")
+        for cand in cands:
             if cand.exists():
                 try:
                     from .static import parse_manifest
@@ -158,7 +174,7 @@ def inventory(apk: Path, cfg: C.Config | dict | None = None) -> dict:
                         break
                 except Exception:
                     pass
-    data["cert"] = _cert_info(apk)
+    data["cert"] = _cert_info(apk, cfg=c, deadline=deadline)
     pkg = _package_of(data)
     data["package"] = pkg
     slug = C.slugify(pkg or apk.stem)
@@ -167,6 +183,8 @@ def inventory(apk: Path, cfg: C.Config | dict | None = None) -> dict:
     redacted = C.redact_data(data)
     C.write_json(outdir / "inventory.json", redacted)
     (outdir / "apk.path").write_text(str(Path(apk).resolve()), encoding="utf-8")
+    if pkg:
+        C.update_work_index(apk, outdir, cfg=c)
     return redacted
 
 
@@ -189,7 +207,8 @@ def package_of(apk: Path, cfg: C.Config | dict | None = None) -> str | None:
     aapt = aapt_bin(cfg)
     if not aapt:
         return None
-    p = C.run([aapt, "dump", "badging", str(apk)], timeout=120)
+    budget_sec = max(1, int(round(C.stage_budget("inventory", cfg=cfg, default=120) or 120)))
+    p = C.run([aapt, "dump", "badging", str(apk)], timeout=budget_sec)
     if p.returncode != 0:
         return None
     m = re.search(r"^package: name='([^']+)'", p.stdout or "", re.M)
