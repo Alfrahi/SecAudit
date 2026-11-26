@@ -83,6 +83,9 @@
       "resource_total_max_bytes": 20971520
     }
   },
+  "native": {
+    "enabled": true
+  },
   "dynamic": {
     "surface_unmatched_events": false,
     "uninstall_after": true

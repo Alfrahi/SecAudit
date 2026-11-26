@@ -123,7 +123,7 @@ config file merged over `audit/config.json`), `--work-dir DIR`,
 |---|---|
 | `preflight` | Checks every tool, device, MobSF and ZAP (and compares versions against tool_versions.json) |
 | `inventory [--apk X]` | SHA-256, signer cert, aapt badging, SDK levels |
-| `static [--apk X] [--no-decompile]` | apktool + jadx + 95 MASVS rules (Java, native `.so`, smali fallback; plus 28 manifest/resource rules — 123 entries across 110 distinct ids) |
+| `static [--apk X] [--no-decompile]` | apktool + jadx + 104 MASVS rules (Java, native `.so`, smali fallback; plus 28 manifest/resource rules — 132 entries across 119 distinct ids) |
 | `sca [--apk X]` | dependency-check (needs internet for the NVD feed) |
 | `mobsf start|stop|status` | Manage the local MobSF container (create/stop/inspect) |
 | `mobsf [--apk X]` | MobSF upload/scan/report via REST API |
@@ -366,13 +366,14 @@ set — a `*.java` glob also matches `.kt` — including SDK-gated rules such as
 `IPC-RECEIVER-UNEXPORTED` on targetSdk 34+, whose regexes cross statement
 boundaries and are gated by `min_target_sdk` against the decoded manifest's
 `targetSdkVersion` rather than by guesswork; an unknown SDK means the rule
-applies), the ASCII strings of bundled `lib/<abi>/*.so` (8 native rules for
-cleartext endpoints, cryptography, and secrets), and — when jadx yields no sources —
+applies), bundled `lib/<abi>/*.so` (17 native rules: 8 ASCII string literal rules
+plus 9 bounded pure-Python ELF hardening and JNI export rules controlled by
+`config.json: native.enabled`), and — when jadx yields no sources —
 apktool smali (13 rules, reusing canonical ids so they dedupe with jadx
 findings) so code coverage is never silently zero.
 
 Plus 28 manifest/resource rules over the decoded `AndroidManifest.xml` and
-resource XML — 123 rule entries in total, 110 distinct rule ids.
+resource XML — 132 rule entries in total, 119 distinct rule ids.
 
 Library noise is suppressed at segment boundaries: `rules_code.SKIP_PACKAGES`
 (22 known library package prefixes ending in `/`), `THIRDPARTY_PREFIXES`, and
@@ -397,7 +398,7 @@ Every rule ships with `cwe`, `description`, `impact`, `remediation` and `verify`
 metadata in JSON and Markdown reports. Severity is the rule's default; the
 report keeps the strongest severity/confidence when engines merge.
 
-### Native `.so` rules (8)
+### Native `.so` rules (17)
 
 | Rule | Title | Severity | MASVS | CWE | Confidence |
 |---|---|---|---|---|---|
@@ -409,6 +410,15 @@ report keeps the strongest severity/confidence when engines merge.
 | `NATIVE-CLEARTEXT-IP` | Cleartext IP address endpoint in native library | medium | MASVS-NETWORK-1 | CWE-319 | potential |
 | `NATIVE-CERT-PINNING` | Certificate pinning indicator in native library | info | MASVS-NETWORK-2 | CWE-295 | confirmed |
 | `NATIVE-KEYSTORE` | Hardware keystore integration indicator in native library | info | MASVS-CRYPTO-1 | CWE-922 | confirmed |
+| `NATIVE-HARDENING-NO-PIE` | Native binary lacks position-independent execution (PIE/PIC) | medium | MASVS-CODE-4 | CWE-119 | likely |
+| `NATIVE-HARDENING-EXEC-STACK` | Native binary marks the stack executable (NX disabled) | high | MASVS-CODE-4 | CWE-119 | confirmed |
+| `NATIVE-HARDENING-NO-RELRO` | Native binary lacks RELRO (RELocation Read-Only) | medium | MASVS-CODE-4 | CWE-119 | confirmed |
+| `NATIVE-HARDENING-NO-BIND-NOW` | Native binary uses lazy binding (Full RELRO / BIND_NOW absent) | low | MASVS-CODE-4 | CWE-119 | likely |
+| `NATIVE-HARDENING-NO-CANARY` | Native binary references no stack smash canary symbol | medium | MASVS-CODE-4 | CWE-120 | potential |
+| `NATIVE-HARDENING-NO-FORTIFY` | Native binary imports unfortified libc functions without _FORTIFY_SOURCE checks | low | MASVS-CODE-4 | CWE-120 | potential |
+| `NATIVE-HARDENING-RPATH` | Native binary embeds DT_RPATH or DT_RUNPATH search paths | medium | MASVS-CODE-4 | CWE-426 | confirmed |
+| `NATIVE-HARDENING-NOT-STRIPPED` | Native binary ships unstripped debug or static symbol tables | low | MASVS-RESILIENCE-3 | CWE-693 | confirmed |
+| `NATIVE-JNI-EXPORT` | Exported JNI native entry points detected | info | MASVS-RESILIENCE-2 | CWE-749 | confirmed |
 
 ### Smali fallback rules (13)
 
@@ -1066,7 +1076,7 @@ Analyst volume and rule distribution summaries can be run across scanned targets
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (731 passed, 5 skipped, ~13s, no device/network)
+.venv/bin/python -m pytest -q                # fast suite (744 passed, 5 skipped, ~13s, no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .

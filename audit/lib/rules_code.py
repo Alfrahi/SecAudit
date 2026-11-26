@@ -982,7 +982,7 @@ NATIVE_RULES = [
         confidence="likely",
         # Schemes and hosts are case-insensitive, so HTTP:// counts too.
         flags=re.IGNORECASE | re.MULTILINE,
-        regex=r'(?:http|ws)://(?!localhost|127\.0\.0\.1|10\.0\.2\.2|schemas\.android\.com|www\.w3\.org|ns\.adobe\.com|java\.sun\.com|apache\.org|xmlpull\.org|www\.oauth\.net|purl\.org|xml\.org)[A-Za-z0-9._-]{4,}',
+        regex=rf'(?:http|ws)://{_NET_CLEARTEXT_LOOKAHEAD}[A-Za-z0-9._-]{{4,}}',
         note="Plain HTTP inside a native library exposes traffic to interception on hostile networks.",
     ),
     dict(
@@ -1071,10 +1071,101 @@ NATIVE_RULES = [
         regex=r'\b(?:android/security/keystore|libkeystore-engine|AndroidKeyStore|KeyStoreService)\b',
         note="Informational: Android KeyStore or hardware-backed keystore integration referenced in native library.",
     ),
+    dict(
+        id="NATIVE-HARDENING-NO-PIE",
+        title="Native binary lacks position-independent execution (PIE/PIC)",
+        severity="medium",
+        masvs="MASVS-CODE-4",
+        cwe="CWE-119",
+        confidence="likely",
+        kind="elf",
+        note="Non-PIE executables or shared objects with text relocations weaken ASLR and make memory-corruption exploitation easier.",
+    ),
+    dict(
+        id="NATIVE-HARDENING-EXEC-STACK",
+        title="Native binary marks the stack executable (NX disabled)",
+        severity="high",
+        masvs="MASVS-CODE-4",
+        cwe="CWE-119",
+        confidence="confirmed",
+        kind="elf",
+        note="PT_GNU_STACK with PF_X allows stack-injected shellcode execution on memory corruption bugs.",
+    ),
+    dict(
+        id="NATIVE-HARDENING-NO-RELRO",
+        title="Native binary lacks RELRO (RELocation Read-Only)",
+        severity="medium",
+        masvs="MASVS-CODE-4",
+        cwe="CWE-119",
+        confidence="confirmed",
+        kind="elf",
+        note="Without PT_GNU_RELRO, internal ELF metadata segments such as .got and .dtors remain writable at runtime.",
+    ),
+    dict(
+        id="NATIVE-HARDENING-NO-BIND-NOW",
+        title="Native binary uses lazy binding (Full RELRO / BIND_NOW absent)",
+        severity="low",
+        masvs="MASVS-CODE-4",
+        cwe="CWE-119",
+        confidence="likely",
+        kind="elf",
+        note="Missing DT_BIND_NOW/DF_BIND_NOW/DF_1_NOW leaves .got.plt writable for GOT overwrite attacks after startup; lazy binding is a hardening increment and binaries using -fno-plt may omit BIND_NOW flags.",
+    ),
+    dict(
+        id="NATIVE-HARDENING-NO-CANARY",
+        title="Native binary references no stack smash canary symbol",
+        severity="medium",
+        masvs="MASVS-CODE-4",
+        cwe="CWE-120",
+        confidence="potential",
+        kind="elf",
+        note="Absence of __stack_chk_fail suggests native code was compiled without -fstack-protector-strong (though functions without stack buffers may also omit it).",
+    ),
+    dict(
+        id="NATIVE-HARDENING-NO-FORTIFY",
+        title="Native binary imports unfortified libc functions without _FORTIFY_SOURCE checks",
+        severity="low",
+        masvs="MASVS-CODE-4",
+        cwe="CWE-120",
+        confidence="potential",
+        kind="elf",
+        note="Best-effort symbol heuristic: unfortified memory/string/stdio imports (e.g. memcpy/strcpy/sprintf) appear without any *_chk fortified variants (compile-time known buffer bounds or optimization choices affect *_chk emission).",
+    ),
+    dict(
+        id="NATIVE-HARDENING-RPATH",
+        title="Native binary embeds DT_RPATH or DT_RUNPATH search paths",
+        severity="medium",
+        masvs="MASVS-CODE-4",
+        cwe="CWE-426",
+        confidence="confirmed",
+        kind="elf",
+        note="Embedded DT_RPATH/DT_RUNPATH entries can redirect library resolution or leak build-environment filesystem paths.",
+    ),
+    dict(
+        id="NATIVE-HARDENING-NOT-STRIPPED",
+        title="Native binary ships unstripped debug or static symbol tables",
+        severity="low",
+        masvs="MASVS-RESILIENCE-3",
+        cwe="CWE-693",
+        confidence="confirmed",
+        kind="elf",
+        note="Preserved .symtab or .debug_* sections expose internal function names, structure, and reverse-engineering symbols.",
+    ),
+    dict(
+        id="NATIVE-JNI-EXPORT",
+        title="Exported JNI native entry points detected",
+        severity="info",
+        masvs="MASVS-RESILIENCE-2",
+        cwe="CWE-749",
+        confidence="confirmed",
+        kind="elf",
+        note="Inventory of Java_* and JNI_OnLoad exports crossing the managed-to-native trust boundary; review untrusted input validation and integrity checks.",
+    ),
 ]
 NATIVE_COMPILED = [
     dict(r, regex_c=re.compile(r["regex"], r.get("flags", re.MULTILINE)))
     for r in NATIVE_RULES
+    if r.get("regex")
 ]
 
 # Fallback rules for apktool smali, used only when jadx produced no Java
@@ -1263,6 +1354,7 @@ REDACT_RULES = {
     "SECRET-STRIPE-KEY",
     "KT-COMPANION-SECRET",
     "NATIVE-CRYPTO-STATIC-IV",
+    "NATIVE-HARDENING-RPATH",
     "CRYPTO-ATTESTATION-CHALLENGE",
 }
 
@@ -1597,6 +1689,42 @@ RULE_META = {
     "NATIVE-KEYSTORE": {
         "remediation": "Informational: use Android KeyStore or Keymaster/Keymint TEE for cryptographic key protection.",
         "verify": "Confirm cryptographic operations delegate to hardware-backed keystore implementations.",
+    },
+    "NATIVE-HARDENING-NO-PIE": {
+        "remediation": "Compile native executables with -fPIE -pie and shared libraries with -fPIC without text relocations.",
+        "verify": "Inspect ELF headers and dynamic tags to confirm ET_DYN, DF_1_PIE on executables, and no DT_TEXTREL.",
+    },
+    "NATIVE-HARDENING-EXEC-STACK": {
+        "remediation": "Link native binaries with -Wl,-z,noexecstack and avoid executable stack annotations in assembly sources.",
+        "verify": "Inspect PT_GNU_STACK program headers and confirm the PF_X executable flag is absent.",
+    },
+    "NATIVE-HARDENING-NO-RELRO": {
+        "remediation": "Enable read-only relocations at link time using -Wl,-z,relro.",
+        "verify": "Inspect ELF program headers to confirm PT_GNU_RELRO is present.",
+    },
+    "NATIVE-HARDENING-NO-BIND-NOW": {
+        "remediation": "Enable immediate symbol binding for Full RELRO using -Wl,-z,relro,-z,now.",
+        "verify": "Check ELF dynamic tags for DT_BIND_NOW, DF_BIND_NOW, or DF_1_NOW alongside PT_GNU_RELRO.",
+    },
+    "NATIVE-HARDENING-NO-CANARY": {
+        "remediation": "Compile C/C++ sources with -fstack-protector-strong (the modern Android NDK default) so stack buffers are guarded.",
+        "verify": "Check imported dynamic symbols for __stack_chk_fail (or __stack_chk_fail_local) on functions with stack buffers.",
+    },
+    "NATIVE-HARDENING-NO-FORTIFY": {
+        "remediation": "Build with optimization (-O2) and -D_FORTIFY_SOURCE=2 (or NDK fortify defaults) so bounds-checked *_chk wrappers are emitted.",
+        "verify": "Inspect native symbol imports to verify fortified *_chk variants are used where buffer bounds are known (best-effort check: functions whose destination size is unknown at compile time keep unfortified calls).",
+    },
+    "NATIVE-HARDENING-RPATH": {
+        "remediation": "Remove linker -rpath / -Wl,-rpath options so native libraries rely on Android linker namespaces rather than embedded paths.",
+        "verify": "Confirm neither DT_RPATH nor DT_RUNPATH appears in the ELF dynamic section.",
+    },
+    "NATIVE-HARDENING-NOT-STRIPPED": {
+        "remediation": "Strip debugging and static symbol tables from release native libraries (llvm-strip / strip --strip-all).",
+        "verify": "Inspect ELF sections to confirm .symtab and .debug_* sections are absent while retaining only .dynsym.",
+    },
+    "NATIVE-JNI-EXPORT": {
+        "remediation": "Audit each exported Java_* and JNI_OnLoad entrypoint for input bounds checks, integer overflows, and anti-tampering assumptions.",
+        "verify": "Review exported .dynsym Java_* functions against documented JNI interfaces and ensure unneeded internal symbols use hidden visibility.",
     },
 }
 
