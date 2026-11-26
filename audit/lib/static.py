@@ -428,18 +428,28 @@ def manifest_findings(mf: dict, netcfg: list[dict], java_src: Path | None,
                 severity="medium",
             ))
 
+    pkg_manifest = str(mf.get("package_attr") or "").strip()
     exported = [c for c in mf.get("components", []) if c.get("exported")]
     unguarded = [
         c for c in exported
         if not c.get("permission") and not is_launcher_exempt(c)
     ]
     for c in unguarded:
+        comp_cls = SC.normalize_class_name(str(c.get("name") or ""), package=pkg_manifest)
+        comp_extra = {}
+        if comp_cls:
+            comp_extra = {
+                "cls": comp_cls,
+                "smali_class": SC.to_smali_class(comp_cls),
+                "component": str(c.get("name") or ""),
+            }
         F.append(_mk(
             "MANIFEST-EXPORTED-NO-PERM",
             "confirmed",
             f'{c.get("tag", "component")} {c.get("name", "unknown")} is exported and declares no android:permission',
             severity="high" if c.get("tag") in ("provider", "service") else "medium",
             location="AndroidManifest.xml",
+            **({"extra": comp_extra} if comp_extra else {}),
         ))
     inv_exported = [c for c in exported if not _implicit_export(c)]
     if inv_exported:
@@ -809,6 +819,135 @@ def _strip_comments_preserve_lines(text: str, *, smali: bool = False) -> str:
         return tok
 
     return _JAVA_COMMENT_OR_STR_RE.sub(_repl, text)
+
+
+def _blank_comments_and_strings(text: str) -> str:
+    """Blank out comments and string literals while keeping structural tokens."""
+    return _JAVA_COMMENT_OR_STR_RE.sub(lambda m: _NON_NEWLINE_RE.sub(" ", m.group(0)), text)
+
+
+_PKG_DECL_RE = re.compile(r"^\s*package\s+([A-Za-z_][A-Za-z0-9_.]*)\s*;?", re.MULTILINE)
+_TYPE_DECL_RE = re.compile(
+    r"\b(?:class|interface|object|enum(?:\s+class)?)\s+([A-Za-z_][A-Za-z0-9_]*)\b"
+)
+_COMPANION_DECL_RE = re.compile(r"\bcompanion\s+object(?:\s+([A-Za-z_][A-Za-z0-9_]*))?\b")
+_ANON_TYPE_RE = re.compile(
+    r"(?:\bnew\s+([A-Za-z_][A-Za-z0-9_.]*)(?:\s*<[^>]*>)?\s*\([^;{}]*\)"
+    r"|\bobject\s*:\s*([A-Za-z_][A-Za-z0-9_.]*)(?:\s*<[^>]*>)?(?:\s*\([^;{}]*\))?)\s*$"
+)
+_KT_FUN_RE = re.compile(
+    r"\bfun\s+(?:<[^>]+>\s*)?(?:[A-Za-z0-9_.<>?]+\.)?([A-Za-z_][A-Za-z0-9_]*)\s*\("
+)
+_KT_EXPR_FUN_RE = re.compile(
+    r"\bfun\s+(?:<[^>]+>\s*)?(?:[A-Za-z0-9_.<>?]+\.)?([A-Za-z_][A-Za-z0-9_]*)\s*\([^)]*\)\s*(?::[^=\n]+)?="
+)
+_JAVA_METHOD_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\s*\([^;{}]*\)\s*(?:throws\b[^;{}]*)?$")
+_SMALI_CLASS_RE = re.compile(r"^\s*\.class\b[^\n]*?\s(L[^;\s]+;)", re.MULTILINE)
+_SMALI_METHOD_OR_END_RE = re.compile(
+    r"^\s*(?:\.method\b[^\n]*?\s([A-Za-z0-9_$<>-]+)\(|\.end\s+method\b)",
+    re.MULTILINE,
+)
+_CTRL_KEYWORDS = frozenset({
+    "if", "else", "for", "while", "switch", "catch", "try", "finally",
+    "synchronized", "when", "do", "new", "return", "throw", "super", "this",
+    "assert", "class", "interface", "enum", "object",
+})
+
+
+def _classify_open_brace(header: str) -> tuple[str, str | None]:
+    """Classify the Java/Kotlin construct opening at ``{``."""
+    h = header.strip()
+    if not h:
+        return ("block", None)
+    m_comp = _COMPANION_DECL_RE.search(h)
+    if m_comp:
+        return ("class", m_comp.group(1) or "Companion")
+    if "=" in h.split("(", 1)[0]:
+        m_anon_eq = _ANON_TYPE_RE.search(h)
+        if m_anon_eq:
+            return ("anon", (m_anon_eq.group(1) or m_anon_eq.group(2) or "").split(".")[-1])
+        m_kt = _KT_FUN_RE.search(h)
+        if m_kt:
+            return ("method", m_kt.group(1))
+        return ("block", None)
+    m_type = _TYPE_DECL_RE.search(h)
+    if m_type:
+        return ("class", m_type.group(1))
+    m_anon = _ANON_TYPE_RE.search(h)
+    if m_anon:
+        return ("anon", (m_anon.group(1) or m_anon.group(2) or "").split(".")[-1])
+    m_kt = _KT_FUN_RE.search(h)
+    if m_kt:
+        return ("method", m_kt.group(1))
+    m_jm = _JAVA_METHOD_RE.search(h)
+    if m_jm:
+        name = m_jm.group(1)
+        prefix = h[:m_jm.start()].rstrip()
+        if (
+            name not in _CTRL_KEYWORDS
+            and not prefix.endswith((".", "::", "new", "return", "throw"))
+        ):
+            return ("method", name)
+    return ("block", None)
+
+
+def _extract_java_kotlin_context(text: str, pos: int, rel_path: str) -> tuple[str, str, str]:
+    """Extract enclosing ``(class_name, method_name, smali_class)`` at offset ``pos``."""
+    masked = _blank_comments_and_strings(text[:pos])
+    pkg_m = _PKG_DECL_RE.search(masked[:1000])
+    pkg = pkg_m.group(1) if pkg_m else ""
+
+    stack: list[tuple[str, str | None]] = []
+    stmt_start = 0
+    for i, ch in enumerate(masked):
+        if ch in (";", "}"):
+            if ch == "}" and stack:
+                stack.pop()
+            stmt_start = i + 1
+        elif ch == "{":
+            header = masked[max(stmt_start, i - 400):i]
+            stack.append(_classify_open_brace(header))
+            stmt_start = i + 1
+
+    classes = [name for kind, name in stack if kind == "class" and name]
+    if classes:
+        cls_chain = "$".join(classes)
+        cls_name = f"{pkg}.{cls_chain}" if pkg else cls_chain
+    else:
+        cls_name = SC.normalize_class_name(rel_path, package=pkg)
+
+    method_name = ""
+    for kind, name in reversed(stack):
+        if kind == "method" and name:
+            method_name = name
+            break
+    if not method_name:
+        tail = masked[max(0, len(masked) - 240):]
+        m_expr = _KT_EXPR_FUN_RE.search(tail)
+        if m_expr:
+            method_name = m_expr.group(1)
+
+    smali_cls = SC.to_smali_class(cls_name) if cls_name else ""
+    return cls_name, method_name, smali_cls
+
+
+def _extract_smali_context(text: str, pos: int, rel_path: str) -> tuple[str, str, str]:
+    """Extract enclosing ``(class_name, method_name, smali_class)`` from smali."""
+    m_cls = _SMALI_CLASS_RE.search(text)
+    if m_cls:
+        smali_cls = m_cls.group(1)
+        cls_name = SC.normalize_class_name(smali_cls)
+    else:
+        cls_name = SC.normalize_class_name(rel_path)
+        smali_cls = SC.to_smali_class(cls_name) if cls_name else ""
+
+    method_name = ""
+    for m in _SMALI_METHOD_OR_END_RE.finditer(text, 0, pos):
+        if m.group(1):
+            method_name = m.group(1)
+        else:
+            method_name = ""
+    return cls_name, method_name, smali_cls
 
 
 def _scan_files_for_any(
@@ -1565,6 +1704,7 @@ def scan_code(src: Path, target_sdk: int | None = None,
                 end = text.find("\n", m.end())
                 line_no = text.count("\n", 0, m.start()) + 1
                 snippet = (text[start:end if end > 0 else None] or "").strip()[:300]
+                ctx_cls, ctx_method, ctx_smali = _extract_java_kotlin_context(text, m.start(), rel)
                 confidence = c_conf if rule_id == "SECRET-ASSIGN" else entry.get("confidence", "potential")
                 hits.setdefault((rule_id, context_bucket, origin, sdk_pkg), []).append({
                     "rule": entry, "file": rel, "line": line_no,
@@ -1577,6 +1717,9 @@ def scan_code(src: Path, target_sdk: int | None = None,
                     "key": C.redact(key) if key else None,
                     "origin": origin,
                     "sdk_package": sdk_pkg,
+                    "cls": ctx_cls,
+                    "method": ctx_method,
+                    "smali_class": ctx_smali,
                 })
     for (rule_id, context_bucket, origin, sdk_pkg), locs in hits.items():
         rule = locs[0]["rule"]
@@ -1595,14 +1738,32 @@ def scan_code(src: Path, target_sdk: int | None = None,
             by_file.setdefault(loc["file"], []).append(loc)
         first_file, first_locs = next(iter(by_file.items()))
         cap = _evidence_locations_cap(cfg=c)
+        loc_entries = []
+        for l in locs[:cap]:
+            item = {"file": l["file"], "line": l["line"], "snippet": l["snippet"]}
+            if l.get("cls"):
+                item["cls"] = l["cls"]
+            if l.get("method"):
+                item["method"] = l["method"]
+            if l.get("smali_class"):
+                item["smali_class"] = l["smali_class"]
+            loc_entries.append(item)
         extra = {
             "occurrences": len(locs),
-            "locations": [{"file": l["file"], "line": l["line"], "snippet": l["snippet"]}
-                          for l in locs[:cap]],
+            "locations": loc_entries,
             "locations_truncated": len(locs) > cap,
             "positive": positive,
             "origin": origin,
         }
+        unique_cls = list(dict.fromkeys(l["cls"] for l in locs if l.get("cls")))
+        unique_methods = list(dict.fromkeys(l["method"] for l in locs if l.get("method")))
+        unique_smali = list(dict.fromkeys(l["smali_class"] for l in locs if l.get("smali_class")))
+        if len(unique_cls) == 1:
+            extra["cls"] = unique_cls[0]
+        if len(unique_smali) == 1:
+            extra["smali_class"] = unique_smali[0]
+        if len(unique_methods) == 1:
+            extra["method"] = unique_methods[0]
         if comment_only:
             extra["comment_only"] = True
         if sdk_pkg:
@@ -1736,6 +1897,7 @@ def scan_smali(root: Path, app_package: str = "",
                 end = text.find("\n", m.end())
                 line_no = text.count("\n", 0, m.start()) + 1
                 snippet = (text[start:end if end > 0 else None] or "").strip()[:300]
+                ctx_cls, ctx_method, ctx_smali = _extract_smali_context(text, m.start(), rel)
                 hits.setdefault((rule_id, context_bucket, origin, sdk_pkg), []).append({
                     "rule": entry, "file": rel, "line": line_no,
                     "snippet": C.redact(snippet),
@@ -1744,6 +1906,9 @@ def scan_smali(root: Path, app_package: str = "",
                     "in_comment": in_comment,
                     "origin": origin,
                     "sdk_package": sdk_pkg,
+                    "cls": ctx_cls,
+                    "method": ctx_method,
+                    "smali_class": ctx_smali,
                 })
     out: list[RM.Finding] = []
     for (rule_id, context_bucket, origin, sdk_pkg), locs in hits.items():
@@ -1759,15 +1924,33 @@ def scan_smali(root: Path, app_package: str = "",
         by_file = {loc["file"]: loc for loc in locs}
         first = next(iter(by_file.values()))
         cap = _evidence_locations_cap(cfg=c)
+        loc_entries = []
+        for l in locs[:cap]:
+            item = {"file": l["file"], "line": l["line"], "snippet": l["snippet"]}
+            if l.get("cls"):
+                item["cls"] = l["cls"]
+            if l.get("method"):
+                item["method"] = l["method"]
+            if l.get("smali_class"):
+                item["smali_class"] = l["smali_class"]
+            loc_entries.append(item)
         extra = {
             "occurrences": len(locs),
-            "locations": [{"file": l["file"], "line": l["line"], "snippet": l["snippet"]}
-                          for l in locs[:cap]],
+            "locations": loc_entries,
             "locations_truncated": len(locs) > cap,
             "engine": "smali",
             "positive": positive,
             "origin": origin,
         }
+        unique_cls = list(dict.fromkeys(l["cls"] for l in locs if l.get("cls")))
+        unique_methods = list(dict.fromkeys(l["method"] for l in locs if l.get("method")))
+        unique_smali = list(dict.fromkeys(l["smali_class"] for l in locs if l.get("smali_class")))
+        if len(unique_cls) == 1:
+            extra["cls"] = unique_cls[0]
+        if len(unique_smali) == 1:
+            extra["smali_class"] = unique_smali[0]
+        if len(unique_methods) == 1:
+            extra["method"] = unique_methods[0]
         if comment_only:
             extra["comment_only"] = True
         if sdk_pkg:

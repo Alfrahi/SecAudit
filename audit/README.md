@@ -282,6 +282,7 @@ machine-specific absolute paths.
     "stale_after_days": 30,
     "confidence_weights": { "confirmed": 1.0, "likely": 0.75, "potential": 0.35 },
     "dynamic_arbitration": true,
+    "correlation": true,
     "evidence_locations": 15
   }
 }
@@ -349,7 +350,7 @@ broken — keep that property.
 | `sca` | `sca.py` | APK / extracted jars & resources | `sca.json` + `dc-apk/`, `jars/`, `dc-jars/` |
 | `mobsf` | `mobsf.py` | APK upload via REST API (+ `mobsf start/stop/status` manage the container) | `mobsf.json` |
 | `dynamic` | `dynamic.py`, `frida_setup.py`, `device.py`, `zap.py` | device + injected hooks | `dynamic/findings.json`, `dynamic/events.json`, `dynamic/zap/` |
-| `report` | `report.py`, `coverage.py` | every result JSON above | `reports/<slug>-report.{md,json,sarif,html}`, `reports/<slug>-findings.json`, `findings.all.json` |
+| `report` | `report.py`, `correlate.py`, `coverage.py` | every result JSON above | `reports/<slug>-report.{md,json,sarif,html}`, `reports/<slug>-findings.json`, `findings.all.json` |
 | `clean` | `clean.py` | `work/<package>/` | deletes reclaimables, keeps every JSON |
 
 `audit/lib/common.py` provides config/env loading, paths, subprocess, logging
@@ -972,10 +973,18 @@ feeds scoring, the severity table or the MASVS coverage table.
 
 ## Dedupe and scoring
 
-* Findings from different engines are canonicalised before scoring via
-  `report.DEDUPE_ALIASES` (for example `MOBSF-android_aes_ecb` →
-  `CRYPTO-ECB`, `dyn-priv-clipboard` → `IPC-CLIPBOARD-LEAK`), and duplicates
-  keep the strongest severity/confidence plus a `sources` list.
+* Findings from different engines are canonicalised and correlated before scoring
+  by `audit/lib/correlate.py` (`report.DEDUPE_ALIASES` maps aliases such as
+  `MOBSF-android_aes_ecb` → `CRYPTO-ECB` and `DYN-WEB-SSL` → `WEB-SSL-ERROR`).
+  When `report.correlation` is enabled (default), static and dynamic findings join
+  on canonical `runtime_join_key` anchors (`exact_method` on `(class, method)`,
+  with `smali_fallback` for obfuscated Smali classes and `class_fallback` when
+  a unique static class matches), recording provenance badges (`source: static+dynamic`),
+  without promoting confidence solely from merging.
+* Ambiguous multi-candidate joins or contradictory control claims (e.g. static
+  missing-pinning or missing `FLAG_SECURE` paired with active runtime controls on
+  the same target) are kept separate and marked `needs_review` across Markdown,
+  HTML, JSON, and SARIF outputs.
 * The risk score uses confidence-aware evidence weighting: `confirmed` carries
   1.0 weight, `likely` carries 0.75 weight, and `potential` heuristic leads
   carry 0.35 weight (configurable via `report.confidence_weights` in `config.json`).
@@ -1126,7 +1135,7 @@ Analyst volume and rule distribution summaries can be run across scanned targets
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (763 passed, 5 skipped, ~13s, no device/network)
+.venv/bin/python -m pytest -q                # fast suite (790 passed, 5 skipped, no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .

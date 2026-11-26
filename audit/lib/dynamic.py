@@ -129,6 +129,122 @@ def load_scripts(names: list[str], opts: dict | None = None) -> tuple[str, list[
     return "\n;\n".join(parts), loaded
 
 
+def _infer_dynamic_context(hook: str | None, d: dict, rule: str) -> dict[str, str]:
+    """Derive hook target class/method and caller join context from an event payload."""
+    ev_name = str(d.get("event") or "")
+    raw_cls = str(d.get("cls") or "").strip()
+    raw_method = str(d.get("method") or "").strip()
+    caller_cls = str(d.get("caller_cls") or "").strip()
+    caller_method = str(d.get("caller_method") or "").strip()
+
+    hook_cls = raw_cls
+    hook_method = "" if (hook == "network" and raw_method.upper() in SC.HTTP_VERBS and not raw_cls) else raw_method
+
+    if not hook_cls and "." in ev_name and "(" not in ev_name:
+        prefix, _, tail = ev_name.rpartition(".")
+        if not hook_method and tail:
+            hook_method = tail
+        prefix_map = {
+            "Cipher": "javax.crypto.Cipher",
+            "MessageDigest": "java.security.MessageDigest",
+            "KeyGenParameterSpec": "android.security.keystore.KeyGenParameterSpec$Builder",
+            "SharedPreferences": "android.app.SharedPreferencesImpl$EditorImpl",
+            "MMKV": "com.tencent.mmkv.MMKV",
+            "HttpURLConnection": "java.net.HttpURLConnection",
+            "OkHttp": "okhttp3.internal.connection.RealCall",
+            "SSLSocketFactory": "javax.net.ssl.SSLSocketFactory",
+            "SslErrorHandler": "android.webkit.SslErrorHandler",
+            "WebViewClient": "android.webkit.WebViewClient",
+            "WebView": "android.webkit.WebView",
+            "WebSettings": "android.webkit.WebSettings",
+            "HostnameVerifier": "javax.net.ssl.HostnameVerifier",
+            "Runtime": "java.lang.Runtime",
+            "ProcessBuilder": "java.lang.ProcessBuilder",
+            "Activity": "android.app.Activity",
+            "PendingIntent": "android.app.PendingIntent",
+            "ContentResolver": "android.content.ContentResolver",
+            "Log": "android.util.Log",
+            "TelephonyManager": "android.telephony.TelephonyManager",
+        }
+        if prefix in prefix_map:
+            hook_cls = prefix_map[prefix]
+    elif ev_name in ("FileOutputStream", "FileOutputStream(File)"):
+        hook_cls = hook_cls or "java.io.FileOutputStream"
+        hook_method = hook_method or "<init>"
+    elif ev_name == "URL":
+        hook_cls = hook_cls or "java.net.URL"
+        hook_method = hook_method or "<init>"
+    elif ev_name == "checkServerTrusted":
+        tm = str(d.get("trust_manager") or "").strip()
+        if tm and tm not in ("undefined", "null"):
+            hook_cls = hook_cls or tm
+            if not caller_cls and not _platform_trust_manager(tm):
+                caller_cls = tm
+                caller_method = caller_method or "checkServerTrusted"
+        hook_method = hook_method or "checkServerTrusted"
+    elif ev_name == "Activity.onCreate" and d.get("component"):
+        comp = str(d.get("component") or "").strip()
+        if comp and not caller_cls:
+            caller_cls = comp
+            caller_method = caller_method or "onCreate"
+    elif ev_name == "addJavascriptInterface":
+        # Hook runs on android.webkit.WebView; d["class"] is the exposed JS bridge
+        # object class, not the caller registering it, so do not fabricate caller_cls.
+        hook_cls = "android.webkit.WebView"
+        hook_method = hook_method or "addJavascriptInterface"
+    elif hook == "deviceprivacy":
+        hook_cls = hook_cls or (
+            "android.telephony.SmsManager" if ev_name == "sms_send"
+            else "android.location.LocationManager" if ev_name == "location_request"
+            else "android.telephony.TelephonyManager"
+        )
+    elif hook == "privacy":
+        if ev_name == "clipboard_read":
+            hook_cls = hook_cls or "android.content.ClipboardManager"
+            hook_method = hook_method or "getPrimaryClip"
+        elif ev_name == "account_token":
+            hook_cls = hook_cls or "android.accounts.AccountManager"
+            hook_method = hook_method or str(d.get("operation") or "getAuthToken")
+        elif ev_name == "installed_packages_query":
+            hook_cls = hook_cls or "android.content.pm.PackageManager"
+            hook_method = hook_method or str(d.get("operation") or "getInstalledPackages")
+
+    app_cls = caller_cls or (
+        raw_cls if raw_cls and not SC.is_framework_class(raw_cls) else ""
+    )
+    app_method = caller_method or (raw_method if app_cls and raw_cls == app_cls else "")
+    discriminator = ""
+    if d.get("discriminator"):
+        discriminator = str(d["discriminator"])
+    elif app_cls and app_method:
+        discriminator = f"{app_cls}#{app_method}"
+    elif app_cls:
+        discriminator = app_cls
+    elif ev_name == "addJavascriptInterface" and d.get("class"):
+        discriminator = str(d["class"]).strip()
+    elif hook_cls and hook_method:
+        discriminator = f"{hook_cls}#{hook_method}"
+    elif hook_cls:
+        discriminator = hook_cls
+    elif raw_method:
+        discriminator = raw_method
+    else:
+        discriminator = rule
+
+    out_ctx: dict[str, str] = {}
+    if hook_cls:
+        out_ctx["hook_class"] = hook_cls
+    if hook_method:
+        out_ctx["hook_method"] = hook_method
+    if caller_cls:
+        out_ctx["caller_cls"] = caller_cls
+    if caller_method:
+        out_ctx["caller_method"] = caller_method
+    if discriminator:
+        out_ctx["discriminator"] = discriminator
+    return out_ctx
+
+
 def _events_to(findings: list[dict]):
     def on_message(msg, data):
         payload = msg.get("payload") if isinstance(msg, dict) else None
@@ -580,17 +696,24 @@ def _collect_keys(findings: list[dict], cfg: dict | None = None) -> dict:
             continue
         rec = {
             "rule_id": rule, "title": title, "severity": sev, "masvs": masvs,
-            "confidence": confidence, "evidence": evidence, "location": "runtime",
+            "confidence": confidence, "evidence": C.redact(evidence), "location": "runtime",
             "snippet": "", "source": "dynamic",
         }
         if d.get("methods"):
             rec["extra"] = {"methods": d.get("methods")}
-        # Discriminator for occurrence collapsing: the hooked method (or the
-        # class for _util events) keeps distinct calls/classes as distinct
-        # findings instead of merging them into one.
+        # Discriminator for occurrence collapsing: hooked class/method plus
+        # app-side caller context keeps distinct call sites as distinct findings.
         for k in ("method", "cls"):
             if d.get(k):
                 rec[k] = str(d[k])
+        dyn_ctx = _infer_dynamic_context(h, d, rule)
+        for k in ("hook_class", "hook_method", "caller_cls", "caller_method", "discriminator"):
+            if dyn_ctx.get(k):
+                rec[k] = dyn_ctx[k]
+        if "cls" not in rec and dyn_ctx.get("caller_cls"):
+            rec["cls"] = dyn_ctx["caller_cls"]
+        if "method" not in rec and dyn_ctx.get("caller_method"):
+            rec["method"] = dyn_ctx["caller_method"]
         out.append(rec)
     return {"findings": _collapse_repeats(out), "counts": counts}
 
@@ -599,7 +722,7 @@ _CONF_RANK = {"confirmed": 3, "likely": 2, "potential": 1, "info": 0}
 
 
 def _collapse_repeats(findings: list[dict]) -> list[dict]:
-    """Group runtime findings by (rule, method/cls), mirroring scan_code.
+    """Group runtime findings by (rule, method/cls, caller_cls, caller_method), mirroring scan_code.
 
     High-frequency hooks (location polls, clipboard reads, TLS observations)
     would otherwise emit one finding per event and flood the score.  The
@@ -611,7 +734,12 @@ def _collapse_repeats(findings: list[dict]) -> list[dict]:
     out: list[dict] = []
     by_key: dict[tuple, dict] = {}
     for f in findings:
-        key = (str(f.get("rule_id") or ""), str(f.get("method") or f.get("cls") or ""))
+        key = (
+            str(f.get("rule_id") or ""),
+            str(f.get("method") or f.get("cls") or ""),
+            str(f.get("caller_cls") or ""),
+            str(f.get("caller_method") or ""),
+        )
         cur = by_key.get(key)
         if cur is None:
             g = dict(f)
@@ -784,17 +912,48 @@ def collect_observations(events: list[dict]) -> list[dict]:
 
         if rule_id and obs_state and evidence:
             redacted_ev = C.redact(evidence)
-            key = (rule_id, obs_state, redacted_ev)
+            obs_ctx = _infer_dynamic_context(h, d, rule_id)
+            obs_cls = SC.normalize_class_name(obs_ctx.get("caller_cls") or "")
+            hook_cls_norm = SC.normalize_class_name(obs_ctx.get("hook_class") or "")
+            if not obs_cls and hook_cls_norm and not SC.is_framework_class(hook_cls_norm):
+                obs_cls = hook_cls_norm
+            allow_hook_method = bool(
+                hook_cls_norm and not SC.is_framework_class(hook_cls_norm) and obs_cls == hook_cls_norm
+            )
+            obs_method = C.redact(
+                obs_ctx.get("caller_method") or (obs_ctx.get("hook_method") if allow_hook_method else "")
+            ).strip()
+            key = (rule_id, obs_state, redacted_ev, obs_cls, obs_method)
             if key not in aggregated:
-                aggregated[key] = {
+                entry: dict = {
                     "rule_id": rule_id,
                     "observation": obs_state,
                     "evidence": redacted_ev,
                     "first_seen": ts,
                     "count": 1,
                 }
+                if obs_cls:
+                    entry["cls"] = obs_cls
+                    entry["smali_class"] = SC.to_smali_class(obs_cls)
+                    if obs_method:
+                        entry["method"] = obs_method
+                    entry["entities"] = [{
+                        "cls": obs_cls,
+                        "smali_class": entry["smali_class"],
+                        **({"method": obs_method} if obs_method else {}),
+                    }]
+                aggregated[key] = entry
             else:
                 aggregated[key]["count"] += 1
+                if obs_cls:
+                    entities = aggregated[key].setdefault("entities", [])
+                    cand = {
+                        "cls": obs_cls,
+                        "smali_class": SC.to_smali_class(obs_cls),
+                        **({"method": obs_method} if obs_method else {}),
+                    }
+                    if cand not in entities:
+                        entities.append(cand)
 
     return list(aggregated.values())
 

@@ -120,12 +120,18 @@ __register(function () {
 
   __install('android.webkit.WebViewClient', 240, function (WVC) {
     WVC.onReceivedSslError.implementation = function (view, handler, error) {
+      var self = this;
       lastSslAction = 'unknown';
       var ret = this.onReceivedSslError(view, handler, error);
       var actionTaken = lastSslAction;
+      var clientCls = __clip(__safe(function () {
+        return (self && self.$className) ? String(self.$className) : '';
+      }, ''), 160) || '';
       __send('ssl', {
         event: 'WebViewClient.onReceivedSslError',
         action: actionTaken,
+        cls: clientCls || 'android.webkit.WebViewClient',
+        method: 'onReceivedSslError',
         error: __clip(__safe(function () { return String(error.toString()); }, ''), 120),
         handler: __clip(__safe(function () { return String(handler.getClass().getName()); }, ''), 160)
       });

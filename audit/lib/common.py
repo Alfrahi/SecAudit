@@ -474,6 +474,7 @@ KNOWN_CONFIG_SCHEMA = {
         "stale_after_days": (int,),
         "confidence_weights": (dict,),
         "dynamic_arbitration": (bool,),
+        "correlation": (bool,),
         "evidence_locations": (int,),
         "baseline_v2": (bool,),
     },
@@ -678,6 +679,12 @@ def validate_config(cfg: dict) -> list[str]:
                 warnings.append(
                     f"report.dynamic_arbitration expected bool, got {type(da).__name__}"
                 )
+        if "correlation" in rep:
+            corr = rep["correlation"]
+            if not isinstance(corr, bool):
+                warnings.append(
+                    f"report.correlation expected bool, got {type(corr).__name__}"
+                )
         if "evidence_locations" in rep:
             el = rep["evidence_locations"]
             if isinstance(el, bool) or not isinstance(el, int) or el <= 0:
@@ -764,6 +771,7 @@ def load_config(path: Path | str | None = None) -> Config:
             "stale_after_days": 30,
             "confidence_weights": {"confirmed": 1.0, "likely": 0.75, "potential": 0.35},
             "dynamic_arbitration": True,
+            "correlation": True,
             "evidence_locations": 15,
             "baseline_v2": True,
         },

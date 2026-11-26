@@ -109,6 +109,7 @@
       "potential": 0.35
     },
     "dynamic_arbitration": true,
+    "correlation": true,
     "evidence_locations": 15,
     "baseline_v2": true
   }
