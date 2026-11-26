@@ -1,0 +1,138 @@
+"""Load and canonicalise findings from every engine's result artefacts.
+
+Reads static/sca/mobsf/dynamic/zap/plugin JSON, validates each through the
+canonical schema, backfills rule metadata, applies the accepted-risk baseline
+*before* canonicalisation, then correlates and arbitrates across engines.
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+from . import common as C
+from . import correlate as CORR
+from . import rules_code as RC
+from . import rules_manifest as RM
+from . import schema as SC
+from .report_arbitrate import apply_arbitration
+from .report_baseline import apply_baseline
+from .report_common import _canonical_rule_id
+
+_CODE_RULES_BY_ID = {
+    r["id"]: r for r in list(RC.NATIVE_RULES) + list(RC.SMALI_RULES) + list(RC.RULES)
+}
+
+
+def _backfill_metadata(f: dict) -> dict:
+    """Fill missing rule metadata from the rule tables, keyed by canonical id.
+
+    Dynamic and ZAP findings carry no remediation/verify of their own; a
+    dynamic-only observation of a rule that also exists statically (e.g.
+    DYN-PRIV-SMS -> PRIV-SMS) must still render Impact/Remediation/Verify.
+    Code rules keep their prose in the RULES dicts (note/cwe), manifest rules
+    in MANIFEST_RULES; RULE_META only carries remediation/verify.
+    """
+    rid = _canonical_rule_id(str(f.get("rule_id") or ""))
+    meta = RC.RULE_META.get(rid) or RM.MANIFEST_RULES.get(rid) or {}
+    rule = _CODE_RULES_BY_ID.get(rid) or {}
+    note = rule.get("note") or ""
+    fallbacks = {
+        "description": meta.get("description") or note,
+        "impact": meta.get("impact") or note,
+        "remediation": meta.get("remediation") or "",
+        "verify": meta.get("verify") or "",
+        "cwe": meta.get("cwe") or rule.get("cwe") or "",
+    }
+    for key, val in fallbacks.items():
+        if val and not str(f.get(key) or "").strip():
+            f[key] = val
+    # Engine-local ids (DYN-*, ZAP-*) have no rule-table entry; give them a
+    # generic action instead of rendering an empty Remediation/Verification.
+    raw = str(f.get("rule_id") or "")
+    if raw.upper().startswith(("DYN-", "ZAP-")):
+        if not str(f.get("remediation") or "").strip():
+            f["remediation"] = ("Re-run the dynamic/proxy stage so this surface is actually "
+                                "observed; until then treat the absence of evidence as a coverage gap, not a pass.")
+        if not str(f.get("verify") or "").strip():
+            f["verify"] = ("Confirm the corresponding hook installs and fires (no DYN-COVERAGE-GAP/"
+                           "DYN-HOOK-ERROR) and that the event appears in dynamic/events.json.")
+    elif raw.upper().startswith("SCA-"):
+        if not str(f.get("remediation") or "").strip():
+            f["remediation"] = ("Upgrade the vulnerable dependency to a patched version or "
+                                "replace it with an actively maintained alternative.")
+        if not str(f.get("verify") or "").strip():
+            f["verify"] = ("Confirm the dependency version in the build configuration (build.gradle) "
+                           "is updated and rerun the SCA scan.")
+    return f
+
+
+def load_findings(slug: str, cfg: C.Config | dict | None = None) -> list[dict]:
+    c = C.as_config(cfg)
+    base = C.work_dir(cfg=c) / slug
+    out: list[dict] = []
+    for name in ("static.json", "sca.json", "mobsf.json"):
+        d = C.read_json(base / name)
+        if d and d.get("findings"):
+            src = name.split(".")[0]
+            for f in d["findings"]:
+                if not isinstance(f, dict):
+                    C.warn(f"{src}: rejected non-object finding")
+                    continue
+                item = dict(f)
+                item.setdefault("source", src)
+                try:
+                    out.append(SC.adapt_finding(item, engine=src, artefact=name).to_v1())
+                except (SC.SchemaValidationError, KeyError, AttributeError, TypeError) as exc:
+                    C.warn(f"{src}: rejected invalid finding: {exc}")
+    dyn = C.read_json(base / "dynamic" / "findings.json")
+    if dyn:
+        for f in dyn.get("findings", []):
+            try:
+                out.append(SC.from_dynamic(f, artefact="dynamic/findings.json").to_v1())
+            except (SC.SchemaValidationError, KeyError, AttributeError, TypeError) as exc:
+                C.warn(f"dynamic: rejected invalid finding: {exc}")
+    zapd = C.read_json(base / "dynamic" / "zap" / "zap_passive.json")
+    if zapd:
+        for a in zapd.get("alerts", []):
+            try:
+                out.append(SC.from_zap(a, artefact="dynamic/zap/zap_passive.json").to_v1())
+            except (SC.SchemaValidationError, KeyError, AttributeError, TypeError) as exc:
+                C.warn(f"zap: rejected invalid alert: {exc}")
+    plugin_files: list[Path] = []
+    if base.is_dir():
+        for p in sorted(base.glob("findings.*.json")):
+            if p.name != "findings.all.json":
+                plugin_files.append(p)
+    # findings.apkid.json and other subprocess plugin outputs load through SC.from_plugin
+    for p in plugin_files:
+        pdata = C.read_json(p)
+        if not isinstance(pdata, dict) or not pdata.get("findings"):
+            continue
+        eng = str(pdata.get("engine") or p.name.split(".")[1] or "plugin").strip()
+        for item in pdata.get("findings", []):
+            if not isinstance(item, dict):
+                C.warn(f"{eng}: rejected non-object plugin finding")
+                continue
+            try:
+                out.append(SC.from_plugin(item, engine=eng, artefact=p.name).to_v1())
+            except (SC.SchemaValidationError, KeyError, AttributeError, TypeError) as exc:
+                C.warn(f"{eng}: rejected invalid plugin finding: {exc}")
+    out = [_backfill_metadata(f) for f in out]
+    pkg = str((C.read_json(C.work_dir(cfg=c) / slug / "inventory.json") or {}).get("package") or "")
+    # Apply baseline before canonicalisation so raw engine rule IDs (e.g.
+    # MOBSF-* / DYN-*) and pre-merge finding_id entries match directly.
+    apply_baseline(out, package=pkg or None, cfg=c)
+    obs_file = base / "dynamic" / "observations.json"
+    observations = C.read_json(obs_file) if obs_file.exists() else None
+    if isinstance(observations, dict):
+        observations = observations.get("observations", [])
+    obs_list = observations if isinstance(observations, list) else None
+    uniq = CORR.correlate_findings(
+        out,
+        observations=obs_list,
+        cfg=c,
+        promote_confidence=False,
+        log_summary=True,
+    )
+    if obs_list is not None:
+        apply_arbitration(uniq, obs_list, cfg=c)
+    return sorted(uniq, key=lambda f: -C.SEV_ORDER.get(f.get("severity", "info"), 0))

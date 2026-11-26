@@ -1,0 +1,177 @@
+"""Three-state evidence arbitration between static findings and runtime observations.
+
+Dynamic control observations are joined onto findings by canonical rule ID and
+entity anchors: a corroborating observation elevates confidence, a refuting one
+downgrades severity one band and annotates the finding, and no observation
+leaves it unchanged.  Findings are never removed.
+"""
+from __future__ import annotations
+
+from typing import Any
+
+from . import common as C
+from . import correlate as CORR
+from .report_common import _canonical_rule_id
+
+SEV_DOWNGRADE = {
+    "critical": "high",
+    "high": "medium",
+    "medium": "low",
+    "low": "info",
+    "info": "info",
+}
+
+NO_CONFIRM_ON_INFO_RULES: set[str] = {
+    "CRYPTO-LEGACY",
+}
+
+
+def _obs_anchors(obs: dict) -> list[dict[str, Any]]:
+    """Extract normalized entity anchors from an arbitration observation record."""
+    out: list[dict[str, Any]] = []
+    if obs.get("cls") or obs.get("smali_class") or obs.get("method"):
+        a = CORR._build_anchor(
+            raw_cls=str(obs.get("cls") or ""),
+            raw_smali=str(obs.get("smali_class") or ""),
+            raw_method=str(obs.get("method") or ""),
+            is_dynamic=True,
+        )
+        if a:
+            out.append(a)
+    for ent in (obs.get("entities") or []):
+        if isinstance(ent, dict):
+            a = CORR._build_anchor(
+                raw_cls=str(ent.get("cls") or ""),
+                raw_smali=str(ent.get("smali_class") or ""),
+                raw_method=str(ent.get("method") or ""),
+                is_dynamic=True,
+            )
+            if a and a not in out:
+                out.append(a)
+    return out
+
+
+def _obs_matches_finding(obs: dict, f_anchors: list[dict[str, Any]]) -> bool:
+    """True if an observation applies to ``f`` (entity-scoped when entity context exists)."""
+    o_anchors = _obs_anchors(obs)
+    if not o_anchors or not CORR.has_entity_context(f_anchors):
+        return True
+    tier, _ = CORR.match_pair(f_anchors, o_anchors)
+    return tier in ("exact_method", "class_fallback", "smali_fallback")
+
+
+def apply_arbitration(findings: list[dict], observations: list[dict] | None = None,
+                      cfg: C.Config | dict | None = None) -> list[dict]:
+    """Merge dynamic control observations onto findings by canonical rule ID.
+
+    Three-state evidence arbitration:
+    - corroborated: dynamic observed the defect -> keep severity, elevate confidence to confirmed
+    - refuted_by_observation: dynamic observed the defensive control -> downgrade 1 band and annotate
+    - unverified: no dynamic observation on that rule -> unchanged
+
+    When observations carry entity context, matching is scoped by entity
+    ``(class/smali, method)``; entityless observations apply rule-wide.
+    Never removes findings; respects ``report.dynamic_arbitration`` config flag.
+
+    ``report.correlation`` only suppresses the ``conflicting``/``needs_review``
+    annotation when both corroborating and refuting observations are present;
+    it does not gate the corroborated/refuted transitions themselves, which are
+    governed by ``report.dynamic_arbitration``.
+    """
+    cfg_report = C.as_config(cfg).get("report") or {}
+    if not cfg_report.get("dynamic_arbitration", True):
+        return findings
+
+    if observations is None:
+        return findings
+
+    corr_enabled = bool(cfg_report.get("correlation", True))
+    obs_by_rule: dict[str, list[dict]] = {}
+    for obs in observations:
+        if not isinstance(obs, dict):
+            continue
+        rid = _canonical_rule_id(obs.get("rule_id", ""))
+        obs_by_rule.setdefault(rid, []).append(obs)
+
+    for f in findings:
+        if f.get("arbitration"):
+            continue
+        cid = _canonical_rule_id(f.get("rule_id", ""))
+        rule_obs = obs_by_rule.get(cid)
+        if not rule_obs:
+            continue
+
+        f_anchors = CORR.extract_anchors(f)
+        scoped_obs = [o for o in rule_obs if _obs_matches_finding(o, f_anchors)]
+        if not scoped_obs:
+            continue
+
+        corroborated_obs = [o for o in scoped_obs if o.get("observation") == "corroborated"]
+        refuted_obs = [o for o in scoped_obs if o.get("observation") in ("refuted_by_observation", "refuted")]
+
+        if corroborated_obs and refuted_obs and corr_enabled:
+            existing_corr = f.get("correlation") if isinstance(f.get("correlation"), dict) else {}
+            f["correlation"] = {
+                **existing_corr,
+                "state": "conflicting",
+                "needs_review": True,
+                "rule_family": cid,
+                "reason": "Runtime observations both corroborated and refuted this rule across execution paths",
+            }
+            f["needs_review"] = True
+
+        if corroborated_obs:
+            best_obs = corroborated_obs[0]
+            if cid in NO_CONFIRM_ON_INFO_RULES and str(f.get("severity", "info")).lower() == "info":
+                pass
+            else:
+                f["confidence"] = "confirmed"
+            f["arbitration"] = {
+                "state": "corroborated",
+                "evidence": best_obs.get("evidence", ""),
+                "count": sum(o.get("count", 1) for o in corroborated_obs),
+                "observation": best_obs,
+            }
+        elif refuted_obs:
+            best_obs = refuted_obs[0]
+            orig_sev = str(f.get("severity", "info")).lower()
+            new_sev = SEV_DOWNGRADE.get(orig_sev, orig_sev)
+            f["severity"] = new_sev
+            f["arbitration"] = {
+                "state": "refuted_by_observation",
+                "original_severity": orig_sev,
+                "downgraded_severity": new_sev,
+                "evidence": best_obs.get("evidence", ""),
+                "count": sum(o.get("count", 1) for o in refuted_obs),
+                "observation": best_obs,
+            }
+
+    return findings
+
+
+def _arbitration_section(refuted: list[dict]) -> str:
+    """Render the Evidence arbitration section for findings downgraded by dynamic observation."""
+    if not refuted:
+        return ""
+    lines = [
+        "\n## Evidence arbitration\n",
+        "Findings downgraded based on defensive controls observed on instrumented execution paths. "
+        "One execution path cannot clear another path; findings are downgraded and annotated, never removed.\n",
+    ]
+    for f in refuted:
+        arb = f.get("arbitration") or {}
+        orig = arb.get("original_severity", f.get("severity"))
+        curr = f.get("severity")
+        loc = C.redact(str(f.get("location") or "unknown"))
+        snip = (f.get("snippet") or "").strip().split("\n")[0]
+        static_desc = snip or f.get("evidence") or f.get("title")
+        static_desc = C.redact(str(static_desc))
+        count = arb.get("count", 1)
+        dyn_ev = C.redact(str(arb.get("evidence") or "defensive control observed"))
+        status_desc = f"downgraded {orig} → {curr}" if orig != curr else f"refuted at {curr} severity"
+        lines.append(
+            f"- **{f.get('title', 'Untitled finding')}** (`{f.get('rule_id')}`) — {status_desc}\n"
+            f"  - static: {static_desc} at `{loc}`\n"
+            f"  - dynamic: {dyn_ev} observed {count}×\n"
+        )
+    return "\n".join(lines)

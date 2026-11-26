@@ -840,3 +840,75 @@ class TestExplicitConfigPropagation(unittest.TestCase):
                     self.assertEqual(int(m_sum.group(1)), expected_score)
             finally:
                 C.CONFIG = C.Config(old_config)
+
+
+class TestReportRobustness(unittest.TestCase):
+    """Defensive rendering/loading behaviour for partial or unvalidated inputs."""
+
+    def setUp(self):
+        self.old_config = C.CONFIG.copy() if isinstance(C.CONFIG, C.Config) else dict(C.CONFIG)
+        self.td = tempfile.TemporaryDirectory()
+        self.root = Path(self.td.name)
+        self.work_dir = self.root / "work"
+        self.reports_dir = self.root / "reports"
+        self.work_dir.mkdir(parents=True, exist_ok=True)
+        self.reports_dir.mkdir(parents=True, exist_ok=True)
+        self._env_patch = mock.patch.dict(os.environ, {
+            "SECAUDIT_WORK_DIR": str(self.work_dir),
+            "SECAUDIT_REPORTS_DIR": str(self.reports_dir),
+        })
+        self._env_patch.start()
+
+    def tearDown(self):
+        self._env_patch.stop()
+        C.CONFIG = C.Config(self.old_config)
+        self.td.cleanup()
+
+    def test_block_renders_finding_without_title(self):
+        # A raw, unvalidated finding (no title) must not crash the no-context renderer.
+        out = R.render_markdown([{"rule_id": "CRYPTO-ECB", "severity": "high"}])
+        self.assertIn("Untitled finding", out)
+
+    def test_arbitration_section_renders_finding_without_title(self):
+        refuted = [{
+            "rule_id": "CRYPTO-ECB",
+            "severity": "low",
+            "arbitration": {
+                "state": "refuted_by_observation",
+                "original_severity": "high",
+                "downgraded_severity": "low",
+                "evidence": "defensive control observed",
+            },
+        }]
+        section = R._arbitration_section(refuted)
+        self.assertIn("Untitled finding", section)
+
+    def test_load_findings_skips_finding_raising_non_schema_error(self):
+        slug = "com.example.robust"
+        app = self.work_dir / slug
+        app.mkdir(parents=True)
+        good = SC.from_static({
+            "rule_id": "CRYPTO-ECB",
+            "title": "Weak cipher mode",
+            "severity": "high",
+            "masvs": "MASVS-CRYPTO-1",
+            "confidence": "likely",
+            "evidence": "1 occurrence",
+            "location": "sources/com/example/Crypto.java:10",
+            "source": "static",
+        }).to_v1()
+        C.write_json(app / "static.json", {
+            "package": "com.example.robust",
+            "findings": [good, {"rule_id": "BOOM"}],
+        })
+
+        real_adapt = SC.adapt_finding
+
+        def fake_adapt(finding, *args, **kwargs):
+            if isinstance(finding, dict) and finding.get("rule_id") == "BOOM":
+                raise KeyError("boom")
+            return real_adapt(finding, *args, **kwargs)
+
+        with mock.patch.object(SC, "adapt_finding", side_effect=fake_adapt):
+            loaded = R.load_findings(slug)
+        self.assertEqual([f["rule_id"] for f in loaded], ["CRYPTO-ECB"])
