@@ -1,6 +1,7 @@
 """Positive and negative regression corpora for native, smali, and manifest rules."""
 from __future__ import annotations
 
+import struct
 import sys
 import tempfile
 import unittest
@@ -99,11 +100,146 @@ def _eval_manifest_sample(tmp_root: Path, sample: dict) -> set[str]:
     return {f.rule_id for f in findings}
 
 
+def _corpus_elf(
+    *,
+    e_type: int = 3,
+    has_pt_interp: bool = False,
+    exec_stack: bool = False,
+    has_relro: bool = True,
+    bind_now: bool = True,
+    df_1_pie: bool = False,
+    has_textrel: bool = False,
+    rpath: str = "",
+    runpath: str = "",
+    dynsyms: tuple[tuple[str, bool], ...] = (("__stack_chk_fail", False),),
+    symtab_symbols: tuple[tuple[str, bool], ...] | None = None,
+) -> bytes:
+    """Build a minimal valid 64-bit little-endian ELF binary for native corpus checks."""
+    ehsize, phent, shent = 64, 56, 64
+    shstr_names = [b"", b".shstrtab", b".dynstr", b".dynsym", b".dynamic"]
+    if symtab_symbols is not None:
+        shstr_names.extend([b".strtab", b".symtab"])
+    shstrtab = bytearray()
+    shstr_offs = {}
+    for nm in shstr_names:
+        shstr_offs[nm] = len(shstrtab)
+        shstrtab.extend(nm + b"\x00")
+
+    dynstr = bytearray(b"\x00")
+    dyn_ents: list[tuple[int, str, bool]] = [(0, "", False)]
+    for sym_name, exported in dynsyms:
+        off = len(dynstr)
+        dynstr.extend(sym_name.encode("utf-8") + b"\x00")
+        dyn_ents.append((off, sym_name, exported))
+
+    def _add_dynstr(val: str) -> int:
+        off = len(dynstr)
+        dynstr.extend(val.encode("utf-8") + b"\x00")
+        return off
+
+    rpath_off = _add_dynstr(rpath) if rpath else 0
+    runpath_off = _add_dynstr(runpath) if runpath else 0
+
+    dynsym_bytes = bytearray()
+    for off, _nm, exp in dyn_ents:
+        info = (1 << 4) | 2 if off else 0
+        shndx = 1 if (off and exp) else 0
+        dynsym_bytes.extend(struct.pack("<IBBHQQ", off, info, 0, shndx, 0x1000 if shndx else 0, 16 if shndx else 0))
+
+    symtab_bytes = bytearray()
+    strtab_bytes = bytearray(b"\x00")
+    if symtab_symbols is not None:
+        symtab_bytes.extend(struct.pack("<IBBHQQ", 0, 0, 0, 0, 0, 0))
+        for sym_name, exp in symtab_symbols:
+            off = len(strtab_bytes)
+            strtab_bytes.extend(sym_name.encode("utf-8") + b"\x00")
+            info = (1 << 4) | 2
+            shndx = 1 if exp else 0
+            symtab_bytes.extend(struct.pack("<IBBHQQ", off, info, 0, shndx, 0x2000 if shndx else 0, 8 if shndx else 0))
+
+    phdrs_count = 3 + int(has_pt_interp) + int(has_relro)
+    cursor = ehsize + phdrs_count * phent
+
+    shstr_off = cursor
+    cursor += len(shstrtab)
+    dynstr_off = cursor
+    cursor += len(dynstr)
+    dynsym_off = cursor
+    cursor += len(dynsym_bytes)
+
+    dyn_items: list[tuple[int, int]] = [(5, dynstr_off), (10, len(dynstr)), (6, dynsym_off), (11, 24)]
+    if rpath:
+        dyn_items.append((15, rpath_off))
+    if runpath:
+        dyn_items.append((29, runpath_off))
+    if has_textrel:
+        dyn_items.append((22, 0))
+    flags = 0x8 if bind_now else 0
+    if has_textrel:
+        flags |= 0x4
+    if flags:
+        dyn_items.append((30, flags))
+    flags_1 = (0x1 if bind_now else 0) | (0x08000000 if df_1_pie else 0)
+    if flags_1:
+        dyn_items.append((0x6FFFFFFB, flags_1))
+    if bind_now:
+        dyn_items.append((24, 0))
+    dyn_items.append((0, 0))
+    dyn_bytes = b"".join(struct.pack("<QQ", t, v) for t, v in dyn_items)
+    dyn_off = cursor
+    cursor += len(dyn_bytes)
+
+    strtab_off = symtab_off = 0
+    if symtab_symbols is not None:
+        strtab_off = cursor
+        cursor += len(strtab_bytes)
+        symtab_off = cursor
+        cursor += len(symtab_bytes)
+
+    sh_off = cursor
+    sh_list: list[bytes] = [struct.pack("<IIQQQQIIQQ", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)]
+    sh_list.append(struct.pack("<IIQQQQIIQQ", shstr_offs[b".shstrtab"], 3, 0, shstr_off, shstr_off, len(shstrtab), 0, 0, 1, 0))
+    sh_list.append(struct.pack("<IIQQQQIIQQ", shstr_offs[b".dynstr"], 3, 2, dynstr_off, dynstr_off, len(dynstr), 0, 0, 1, 0))
+    sh_list.append(struct.pack("<IIQQQQIIQQ", shstr_offs[b".dynsym"], 11, 2, dynsym_off, dynsym_off, len(dynsym_bytes), 2, 1, 8, 24))
+    sh_list.append(struct.pack("<IIQQQQIIQQ", shstr_offs[b".dynamic"], 6, 3, dyn_off, dyn_off, len(dyn_bytes), 2, 0, 8, 16))
+    if symtab_symbols is not None:
+        sh_list.append(struct.pack("<IIQQQQIIQQ", shstr_offs[b".strtab"], 3, 0, strtab_off, strtab_off, len(strtab_bytes), 0, 0, 1, 0))
+        sh_list.append(struct.pack("<IIQQQQIIQQ", shstr_offs[b".symtab"], 2, 0, symtab_off, symtab_off, len(symtab_bytes), 5, 1, 8, 24))
+    total_size = sh_off + len(sh_list) * shent
+
+    e_ident = b"\x7fELF\x02\x01\x01" + b"\x00" * 9
+    ehdr = e_ident + struct.pack("<HHIQQQIHHHHHH", e_type, 183, 1, 0, ehsize, sh_off, 0, ehsize, phent, phdrs_count, shent, len(sh_list), 1)
+    phdrs = [
+        struct.pack("<IIQQQQQQ", 1, 5, 0, 0, 0, total_size, total_size, 0x1000),
+        struct.pack("<IIQQQQQQ", 2, 6, dyn_off, dyn_off, dyn_off, len(dyn_bytes), len(dyn_bytes), 8),
+        struct.pack("<IIQQQQQQ", 0x6474E551, 7 if exec_stack else 6, 0, 0, 0, 0, 0, 16),
+    ]
+    if has_pt_interp:
+        phdrs.append(struct.pack("<IIQQQQQQ", 3, 4, 0, 0, 0, 1, 1, 1))
+    if has_relro:
+        phdrs.append(struct.pack("<IIQQQQQQ", 0x6474E552, 4, dyn_off, dyn_off, dyn_off, len(dyn_bytes), len(dyn_bytes), 1))
+
+    out = bytearray(ehdr)
+    for p in phdrs:
+        out.extend(p)
+    out.extend(shstrtab)
+    out.extend(dynstr)
+    out.extend(dynsym_bytes)
+    out.extend(dyn_bytes)
+    if symtab_symbols is not None:
+        out.extend(strtab_bytes)
+        out.extend(symtab_bytes)
+    for sh in sh_list:
+        out.extend(sh)
+    return bytes(out)
+
+
 class TestNativeRuleCorpus(unittest.TestCase):
     """Per-rule positive/negative samples for native shared-library (.so) rules."""
 
     # rule_id -> (must match, must not match)
-    # Every string sample must be >= 8 printable ASCII chars so _ascii_strings extracts it.
+    # String samples must be >= 8 printable ASCII chars so _ascii_strings extracts them;
+    # ELF structural samples are constructed as complete valid ELF binaries via _corpus_elf.
     CORPUS = {
         "NATIVE-CLEARTEXT": (
             [
@@ -114,6 +250,10 @@ class TestNativeRuleCorpus(unittest.TestCase):
                 "https://api.example.org/v1/login",
                 "http://localhost:8080/health",
                 "http://schemas.android.com/apk/res/android",
+                "http://json-schema.org/draft-07/schema",
+                "http://example.com/docs/spec",
+                "http://schemas.xmlsoap.org/soap/envelope",
+                "http://www.springframework.org/schema/beans",
             ],
         ),
         "NATIVE-SECRET": (
@@ -187,6 +327,60 @@ class TestNativeRuleCorpus(unittest.TestCase):
                 "soft_crypto_module",
             ],
         ),
+        "NATIVE-HARDENING-NO-PIE": (
+            [
+                _corpus_elf(e_type=2, has_pt_interp=True),
+                _corpus_elf(e_type=3, has_pt_interp=False, has_textrel=True),
+            ],
+            [
+                _corpus_elf(e_type=3, has_pt_interp=False, has_textrel=False),
+                _corpus_elf(e_type=3, has_pt_interp=True, df_1_pie=True),
+            ],
+        ),
+        "NATIVE-HARDENING-EXEC-STACK": (
+            [_corpus_elf(exec_stack=True)],
+            [_corpus_elf(exec_stack=False)],
+        ),
+        "NATIVE-HARDENING-NO-RELRO": (
+            [_corpus_elf(has_relro=False)],
+            [_corpus_elf(has_relro=True)],
+        ),
+        "NATIVE-HARDENING-NO-BIND-NOW": (
+            [_corpus_elf(has_relro=True, bind_now=False)],
+            [_corpus_elf(has_relro=True, bind_now=True)],
+        ),
+        "NATIVE-HARDENING-NO-CANARY": (
+            [_corpus_elf(dynsyms=(("helper", True),))],
+            [_corpus_elf(dynsyms=(("__stack_chk_fail", False),))],
+        ),
+        "NATIVE-HARDENING-NO-FORTIFY": (
+            [_corpus_elf(dynsyms=(("__stack_chk_fail", False), ("strcpy", False), ("memcpy", False)))],
+            [
+                _corpus_elf(dynsyms=(("__stack_chk_fail", False), ("__strcpy_chk", False), ("memcpy", False))),
+                _corpus_elf(dynsyms=(("__stack_chk_fail", False), ("helper", True))),
+            ],
+        ),
+        "NATIVE-HARDENING-RPATH": (
+            [
+                _corpus_elf(rpath="/data/local/tmp/native"),
+                _corpus_elf(runpath="/home/builder/out"),
+            ],
+            [_corpus_elf()],
+        ),
+        "NATIVE-HARDENING-NOT-STRIPPED": (
+            [_corpus_elf(symtab_symbols=(("internal_verify", True),))],
+            [_corpus_elf(symtab_symbols=None)],
+        ),
+        "NATIVE-JNI-EXPORT": (
+            [
+                _corpus_elf(dynsyms=(("__stack_chk_fail", False), ("Java_com_example_App_init", True))),
+                _corpus_elf(dynsyms=(("__stack_chk_fail", False), ("JNI_OnLoad", True))),
+            ],
+            [
+                _corpus_elf(dynsyms=(("__stack_chk_fail", False), ("native_internal", True))),
+                "Java_com_example_string_blob_only",
+            ],
+        ),
     }
 
     def setUp(self):
@@ -200,9 +394,12 @@ class TestNativeRuleCorpus(unittest.TestCase):
         C.CONFIG = self.old_config
         self.td.cleanup()
 
-    def _ids(self, text: str) -> set[str]:
+    def _ids(self, sample: str | bytes) -> set[str]:
         so_path = self.lib_dir / "arm64-v8a" / "libsample.so"
-        payload = b"\x7fELF\x02\x01\x01\x00\x00" + text.encode("ascii") + b"\x00"
+        if isinstance(sample, bytes):
+            payload = sample
+        else:
+            payload = b"\x7fELF\x02\x01\x01\x00\x00" + sample.encode("ascii") + b"\x00"
         so_path.write_bytes(payload)
         return {f.rule_id for f in S.scan_native(self.lib_dir)}
 

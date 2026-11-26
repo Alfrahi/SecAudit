@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "rule_count": 148,
+  "rule_count": 157,
   "rules": {
     "AUTH-BIOMETRIC-NO-CRYPTO": {
       "masvs": "MASVS-AUTH-2",
@@ -1334,6 +1334,105 @@
       ],
       "cwe": [
         "CWE-922"
+      ]
+    },
+    "NATIVE-HARDENING-NO-PIE": {
+      "masvs": "MASVS-CODE-4",
+      "maswe": [
+        "MASWE-0045"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0222"
+      ],
+      "cwe": [
+        "CWE-119"
+      ]
+    },
+    "NATIVE-HARDENING-EXEC-STACK": {
+      "masvs": "MASVS-CODE-4",
+      "maswe": [
+        "MASWE-0045"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-119"
+      ]
+    },
+    "NATIVE-HARDENING-NO-RELRO": {
+      "masvs": "MASVS-CODE-4",
+      "maswe": [
+        "MASWE-0045"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-119"
+      ]
+    },
+    "NATIVE-HARDENING-NO-BIND-NOW": {
+      "masvs": "MASVS-CODE-4",
+      "maswe": [
+        "MASWE-0045"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-119"
+      ]
+    },
+    "NATIVE-HARDENING-NO-CANARY": {
+      "masvs": "MASVS-CODE-4",
+      "maswe": [
+        "MASWE-0045"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0223"
+      ],
+      "cwe": [
+        "CWE-120"
+      ]
+    },
+    "NATIVE-HARDENING-NO-FORTIFY": {
+      "masvs": "MASVS-CODE-4",
+      "maswe": [
+        "MASWE-0045"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-120"
+      ]
+    },
+    "NATIVE-HARDENING-RPATH": {
+      "masvs": "MASVS-CODE-4",
+      "maswe": [
+        "MASWE-0045"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-426"
+      ]
+    },
+    "NATIVE-HARDENING-NOT-STRIPPED": {
+      "masvs": "MASVS-RESILIENCE-3",
+      "maswe": [
+        "MASWE-0059",
+        "MASWE-0061"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0369",
+        "MASTG-TEST-0288"
+      ],
+      "cwe": [
+        "CWE-693",
+        "CWE-489"
+      ]
+    },
+    "NATIVE-JNI-EXPORT": {
+      "masvs": "MASVS-RESILIENCE-2",
+      "maswe": [
+        "MASWE-0058"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-749"
       ]
     },
     "NATIVE-SECRET": {

@@ -460,6 +460,9 @@ KNOWN_CONFIG_SCHEMA = {
         "sdk_findings_cap": (int,),
         "secrets": (dict,),
     },
+    "native": {
+        "enabled": (bool,),
+    },
     "dynamic": {
         "surface_unmatched_events": (bool,),
         "uninstall_after": (bool,),
@@ -741,6 +744,7 @@ def load_config(path: Path | str | None = None) -> Config:
                 "resource_total_max_bytes": 20971520,
             },
         },
+        "native": {"enabled": True},
         "dynamic": {
             "surface_unmatched_events": False,
             "uninstall_after": True,

@@ -1573,7 +1573,9 @@ def _block(f: dict, idx: int, cfg: C.Config | dict | None = None) -> str:
 """
 
 
-_CODE_RULES_BY_ID = {r["id"]: r for r in RC.RULES}
+_CODE_RULES_BY_ID = {
+    r["id"]: r for r in list(RC.NATIVE_RULES) + list(RC.SMALI_RULES) + list(RC.RULES)
+}
 
 
 def _backfill_metadata(f: dict) -> dict:

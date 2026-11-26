@@ -24,14 +24,14 @@
       "weaknesses_total": 78,
       "weaknesses_by_status": {
         "not_run": 12,
-        "tested_no_finding": 20,
-        "not_tested": 45,
+        "tested_no_finding": 24,
+        "not_tested": 41,
         "partial": 1
       },
       "tests_total": 114,
       "tests_by_status": {
-        "tested_no_finding": 28,
-        "not_tested": 55,
+        "tested_no_finding": 32,
+        "not_tested": 51,
         "not_run": 29,
         "partial": 2
       }
