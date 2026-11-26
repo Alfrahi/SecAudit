@@ -195,7 +195,351 @@
     },
     "WEB-UNIVERSAL-FILE-ACCESS": {
       "expected": "silent",
-      "reason": "Clean fixture does not contain this vulnerability pattern."
+      "reason": "Clean fixture disables WebView file access explicitly."
+    },
+    "AUTH-BIOMETRIC-NO-CRYPTO": {
+      "expected": "silent",
+      "reason": "Clean fixture does not invoke BiometricPrompt."
+    },
+    "CODE-DESERIALIZE": {
+      "expected": "silent",
+      "reason": "Clean fixture does not use ObjectInputStream deserialization."
+    },
+    "CODE-ZIP-SLIP": {
+      "expected": "silent",
+      "reason": "Clean fixture performs no ZIP extraction."
+    },
+    "CRYPTO-ATTESTATION-CHALLENGE": {
+      "expected": "silent",
+      "reason": "Clean fixture does not request Keystore key attestation."
+    },
+    "CRYPTO-BIOMETRIC-INVALIDATION": {
+      "expected": "silent",
+      "reason": "Clean fixture binds Keystore keys with user authentication and keeps biometric invalidation intact."
+    },
+    "CRYPTO-GCM-IV-REUSE": {
+      "expected": "silent",
+      "reason": "Clean fixture generates a fresh random 12-byte IV via SecureRandom before GCMParameterSpec."
+    },
+    "CRYPTO-INSECURE-PRNG": {
+      "expected": "silent",
+      "reason": "Clean fixture uses java.security.SecureRandom rather than java.util.Random or Math.random."
+    },
+    "CRYPTO-KEY-PROTECTION": {
+      "expected": "silent",
+      "reason": "Clean fixture sets setUserAuthenticationRequired(true) on its KeyGenParameterSpec."
+    },
+    "CRYPTO-KEYSTORE-NO-AUTH": {
+      "expected": "silent",
+      "reason": "Clean fixture enforces user authentication binding on Keystore key generation."
+    },
+    "CRYPTO-LOW-ITERATIONS": {
+      "expected": "silent",
+      "reason": "Clean fixture uses hardware-backed AES/GCM keys rather than low-iteration PBE."
+    },
+    "CRYPTO-PRNG-STATIC-SEED": {
+      "expected": "silent",
+      "reason": "Clean fixture uses default OS-seeded SecureRandom without setSeed literals."
+    },
+    "CRYPTO-RSA-PKCS1": {
+      "expected": "silent",
+      "reason": "Clean fixture uses AES/GCM/NoPadding rather than RSA PKCS#1 v1.5."
+    },
+    "CRYPTO-TIMING-COMPARE": {
+      "expected": "silent",
+      "reason": "Clean fixture performs no non-constant-time secret comparison."
+    },
+    "CRYPTO-WEAK-CIPHER": {
+      "expected": "silent",
+      "reason": "Clean fixture requests AES/GCM/NoPadding rather than broken ciphers."
+    },
+    "CRYPTO-WEAK-EC-CURVE": {
+      "expected": "silent",
+      "reason": "Clean fixture uses AES-GCM symmetric keys rather than weak elliptic curves."
+    },
+    "CRYPTO-WEAK-RSA-KEY": {
+      "expected": "silent",
+      "reason": "Clean fixture uses AES KeyGenerator rather than undersized RSA keys."
+    },
+    "IPC-CLIPBOARD-LEAK": {
+      "expected": "silent",
+      "reason": "Clean fixture performs no ClipboardManager writes."
+    },
+    "IPC-INTENT-REDIRECT": {
+      "expected": "silent",
+      "reason": "Clean fixture performs no untrusted Intent forwarding."
+    },
+    "IPC-PENDING-BUILDER": {
+      "expected": "silent",
+      "reason": "Clean fixture creates no PendingIntent instances."
+    },
+    "IPC-PENDING-MUTABLE": {
+      "expected": "silent",
+      "reason": "Clean fixture creates no mutable PendingIntent instances."
+    },
+    "IPC-PROVIDER-OPENFILE": {
+      "expected": "silent",
+      "reason": "Clean fixture declares no ContentProvider openFile handlers."
+    },
+    "IPC-RECEIVER-UNEXPORTED": {
+      "expected": "silent",
+      "reason": "Clean fixture registers no dynamic BroadcastReceivers."
+    },
+    "LOG-TOKEN-DUMP": {
+      "expected": "silent",
+      "reason": "Clean fixture does not log credentials, tokens, or payloads."
+    },
+    "MANIFEST-ACCESSIBILITY-SERVICE": {
+      "expected": "silent",
+      "reason": "Clean manifest declares no BIND_ACCESSIBILITY_SERVICE component."
+    },
+    "MANIFEST-APP-VISIBILITY": {
+      "expected": "silent",
+      "reason": "Clean manifest requests only INTERNET permission and no QUERY_ALL_PACKAGES."
+    },
+    "MANIFEST-AUTOVERIFY": {
+      "expected": "silent",
+      "reason": "Clean manifest declares no HTTP/HTTPS App Link intent-filter."
+    },
+    "MANIFEST-BACKUP-RULES": {
+      "expected": "silent",
+      "reason": "Clean manifest sets android:allowBackup=\"false\" cleanly."
+    },
+    "MANIFEST-CUSTOM-PERM": {
+      "expected": "silent",
+      "reason": "Clean manifest defines no custom permissions."
+    },
+    "MANIFEST-DANGEROUS-PERMS": {
+      "expected": "silent",
+      "reason": "Clean manifest requests no dangerous permissions."
+    },
+    "MANIFEST-EXPLICIT-EXPORT": {
+      "expected": "silent",
+      "reason": "Clean manifest sets android:exported explicitly on all components."
+    },
+    "MANIFEST-EXPORTED-PROVIDER-PATH": {
+      "expected": "silent",
+      "reason": "Clean manifest declares no ContentProviders."
+    },
+    "MANIFEST-FILEPROVIDER-PATHS": {
+      "expected": "silent",
+      "reason": "Clean manifest declares no FileProvider path configuration."
+    },
+    "MANIFEST-FRAMEWORK": {
+      "expected": "silent",
+      "reason": "Clean fixture is a pure Java/Android app without opaque framework markers."
+    },
+    "MANIFEST-INSTALL-PACKAGES": {
+      "expected": "silent",
+      "reason": "Clean manifest does not request REQUEST_INSTALL_PACKAGES."
+    },
+    "MANIFEST-LEGACY-STORAGE": {
+      "expected": "silent",
+      "reason": "Clean manifest does not opt into requestLegacyExternalStorage."
+    },
+    "MANIFEST-PRIVILEGED-SERVICE": {
+      "expected": "silent",
+      "reason": "Clean manifest binds no privileged system services."
+    },
+    "MANIFEST-SDK": {
+      "expected": "silent",
+      "reason": "Clean fixture targets API level 35."
+    },
+    "MANIFEST-SHARED-USER-ID": {
+      "expected": "silent",
+      "reason": "Clean manifest declares no android:sharedUserId."
+    },
+    "NATIVE-CERT-PINNING": {
+      "expected": "silent",
+      "reason": "Clean fixture bundles no native libraries."
+    },
+    "NATIVE-HARDENING-EXEC-STACK": {
+      "expected": "silent",
+      "reason": "Clean fixture bundles no native libraries."
+    },
+    "NATIVE-HARDENING-NO-BIND-NOW": {
+      "expected": "silent",
+      "reason": "Clean fixture bundles no native libraries."
+    },
+    "NATIVE-HARDENING-NO-CANARY": {
+      "expected": "silent",
+      "reason": "Clean fixture bundles no native libraries."
+    },
+    "NATIVE-HARDENING-NO-FORTIFY": {
+      "expected": "silent",
+      "reason": "Clean fixture bundles no native libraries."
+    },
+    "NATIVE-HARDENING-NO-PIE": {
+      "expected": "silent",
+      "reason": "Clean fixture bundles no native libraries."
+    },
+    "NATIVE-HARDENING-NO-RELRO": {
+      "expected": "silent",
+      "reason": "Clean fixture bundles no native libraries."
+    },
+    "NATIVE-HARDENING-NOT-STRIPPED": {
+      "expected": "silent",
+      "reason": "Clean fixture bundles no native libraries."
+    },
+    "NATIVE-HARDENING-RPATH": {
+      "expected": "silent",
+      "reason": "Clean fixture bundles no native libraries."
+    },
+    "NATIVE-JNI-EXPORT": {
+      "expected": "silent",
+      "reason": "Clean fixture bundles no native libraries."
+    },
+    "NATIVE-KEYSTORE": {
+      "expected": "silent",
+      "reason": "Clean fixture bundles no native libraries."
+    },
+    "NATIVE-SECRET": {
+      "expected": "silent",
+      "reason": "Clean fixture bundles no native libraries."
+    },
+    "NET-CERT-PINNING": {
+      "expected": "silent",
+      "reason": "Clean fixture declares pinning in network_security_config.xml rather than OkHttp CertificatePinner."
+    },
+    "NET-HOSTNAME": {
+      "expected": "silent",
+      "reason": "Clean fixture relies on platform hostname verification."
+    },
+    "NET-PIN-STRENGTH": {
+      "expected": "silent",
+      "reason": "Clean fixture uses valid SHA-256 certificate pins."
+    },
+    "NET-TLS-VERSION": {
+      "expected": "silent",
+      "reason": "Clean fixture negotiates platform-default modern TLS protocols."
+    },
+    "NET-WEAK-CIPHER-SUITE": {
+      "expected": "silent",
+      "reason": "Clean fixture selects no weak TLS cipher suites."
+    },
+    "PLAT-ENCRYPTED-SP": {
+      "expected": "silent",
+      "reason": "Clean fixture uses KeyStore directly rather than EncryptedSharedPreferences."
+    },
+    "PLAT-MEDIA-PROJECTION": {
+      "expected": "silent",
+      "reason": "Clean fixture does not use MediaProjection APIs."
+    },
+    "PLAT-NOTIFICATION-VISIBILITY": {
+      "expected": "silent",
+      "reason": "Clean fixture posts no public lock-screen notifications."
+    },
+    "PLAT-OVERLAY-WINDOW": {
+      "expected": "silent",
+      "reason": "Clean fixture requests no overlay window types."
+    },
+    "PLAT-TAPJACKING-PROTECTED": {
+      "expected": "silent",
+      "reason": "Clean fixture has no custom touch-filtering views."
+    },
+    "PRIV-APP-VISIBILITY": {
+      "expected": "silent",
+      "reason": "Clean fixture does not enumerate installed packages."
+    },
+    "PRIV-CLIPBOARD-SENSITIVE": {
+      "expected": "silent",
+      "reason": "Clean fixture does not interact with ClipboardManager."
+    },
+    "PRIV-DEVICE-ID": {
+      "expected": "silent",
+      "reason": "Clean fixture does not read hardware device identifiers."
+    },
+    "PRIV-LOCATION": {
+      "expected": "silent",
+      "reason": "Clean fixture requests no location updates."
+    },
+    "PRIV-SMS": {
+      "expected": "silent",
+      "reason": "Clean fixture sends or reads no SMS messages."
+    },
+    "PRIV-USAGE-STATS": {
+      "expected": "silent",
+      "reason": "Clean fixture accesses no UsageStats APIs."
+    },
+    "SECRET-AWS-KEY": {
+      "expected": "silent",
+      "reason": "Clean fixture embeds no AWS access key literals."
+    },
+    "SECRET-FIREBASE-URL": {
+      "expected": "silent",
+      "reason": "Clean fixture embeds no Firebase RTDB URLs."
+    },
+    "SECRET-PRIVATEKEY": {
+      "expected": "silent",
+      "reason": "Clean fixture embeds no PEM private key blocks."
+    },
+    "SECRET-SLACK-WEBHOOK": {
+      "expected": "silent",
+      "reason": "Clean fixture embeds no Slack webhook URLs."
+    },
+    "STORE-ENCRYPTED-DB": {
+      "expected": "silent",
+      "reason": "Clean fixture stores only non-sensitive status entries without SQLCipher."
+    },
+    "STORE-MODE": {
+      "expected": "silent",
+      "reason": "Clean fixture opens local storage in Context.MODE_PRIVATE."
+    },
+    "STORE-PLAINTEXT-DB": {
+      "expected": "silent",
+      "reason": "Clean fixture stores non-sensitive operational rows rather than credentials."
+    },
+    "STORE-SQLI": {
+      "expected": "silent",
+      "reason": "Clean fixture writes to SQLite using parameterized ContentValues inserts."
+    },
+    "STORE-TEMP-FILE": {
+      "expected": "silent",
+      "reason": "Clean fixture creates no temporary files."
+    },
+    "STORE-UNENCRYPTED-MMKV": {
+      "expected": "silent",
+      "reason": "Clean fixture does not use MMKV."
+    },
+    "STORE-UNENCRYPTED-REALM": {
+      "expected": "silent",
+      "reason": "Clean fixture does not use Realm."
+    },
+    "STORE-UNENCRYPTED-ROOM": {
+      "expected": "silent",
+      "reason": "Clean fixture does not use Room."
+    },
+    "WEB-ASSET-LOADER": {
+      "expected": "silent",
+      "reason": "Clean fixture disables WebView file access directly instead of WebViewAssetLoader."
+    },
+    "WEB-HTTPAUTH-PROCEED": {
+      "expected": "silent",
+      "reason": "Clean fixture implements no onReceivedHttpAuthRequest handler."
+    },
+    "WEB-INTENT-REDIRECT": {
+      "expected": "silent",
+      "reason": "Clean fixture performs no intent redirection in WebViewClient."
+    },
+    "WEB-INTENT-SCHEME": {
+      "expected": "silent",
+      "reason": "Clean fixture performs no intent:// URI parsing."
+    },
+    "WEB-MIXED-CONTENT": {
+      "expected": "silent",
+      "reason": "Clean fixture keeps mixed content disallowed."
+    },
+    "WEB-RENDER-CRASH": {
+      "expected": "silent",
+      "reason": "Clean fixture renders no remote web content."
+    },
+    "WEB-SAFEBROWSING-DISABLED": {
+      "expected": "silent",
+      "reason": "Clean fixture does not disable WebView Safe Browsing."
+    },
+    "WEB-SAVE-PASSWORD": {
+      "expected": "silent",
+      "reason": "Clean fixture does not enable WebView password saving."
     }
   }
 }

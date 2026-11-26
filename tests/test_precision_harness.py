@@ -16,6 +16,7 @@ ROOT = HERE.parent
 if str(ROOT / "audit") not in sys.path:
     sys.path.insert(0, str(ROOT / "audit"))
 
+from lib import precision as P
 from lib import precision_harness as PH
 from lib import rules_code as RC
 from lib import rules_manifest as RM
@@ -284,3 +285,113 @@ class TestPrecisionHarness(unittest.TestCase):
             (bad_inputs / "static.json").write_text('{"package": "com.work"}', encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "invalid static.json"):
                 PH.load_findings_from_inputs(root / "bad_inputs")
+
+    def test_active_rule_coverage_and_published_baseline_match(self):
+        report, thresh = PH.run_harness(thresholds={"min_rule_coverage": 1.0})
+        self.assertTrue(thresh[0], thresh[1])
+        ov = report["overall"]
+        self.assertEqual(ov["active_rules_total"], len(PH.active_rule_ids()))
+        self.assertEqual(ov["asserted_rules"], ov["active_rules_total"])
+        self.assertEqual(ov["unasserted_rules"], 0)
+        self.assertEqual(ov["rule_coverage"], 1.0)
+        self.assertEqual(report["unasserted_rule_ids"], [])
+        self.assertGreaterEqual(ov["rules_with_positive_coverage"], 48)
+
+        ok, msg = PH.check_or_write_baseline(report, thresh, write=False)
+        self.assertTrue(ok, msg)
+
+        with tempfile.TemporaryDirectory() as td:
+            tmp_base = Path(td) / "BASELINE.md"
+            ok_w, _ = PH.check_or_write_baseline(report, thresh, baseline_path=tmp_base, write=True)
+            self.assertTrue(ok_w)
+            self.assertEqual(
+                PH.main(["--strict", "--min-rule-coverage", "1.0", "--check-baseline", "--baseline-path", str(tmp_base)]),
+                0,
+            )
+            tmp_base.write_text("# stale\n", encoding="utf-8")
+            err = io.StringIO()
+            with mock.patch("sys.stderr", err):
+                rc_drift = PH.main(["--check-baseline", "--baseline-path", str(tmp_base)])
+            self.assertEqual(rc_drift, 1)
+            self.assertIn("drifted", err.getvalue())
+
+    def test_broken_rule_threshold_names_offending_rules_and_min_rule_coverage(self):
+        expectations = PH.load_expectations()
+        findings = copy.deepcopy(PH.load_findings_from_inputs())
+        findings["com.secaudit.fixture"] = [
+            f for f in findings["com.secaudit.fixture"] if f.get("rule_id") != "CRYPTO-ECB"
+        ]
+        findings["com.secaudit.fixture.clean"].append(
+            {"rule_id": "CRYPTO-ECB", "severity": "high", "confidence": "likely"}
+        )
+        rep = PH.evaluate_corpus(expectations, findings)
+        passed, failures = PH.check_thresholds(rep)
+        self.assertFalse(passed)
+        self.assertTrue(any("CRYPTO-ECB" in f and "False positives" in f for f in failures))
+        self.assertTrue(any("CRYPTO-ECB" in f and "False negatives" in f for f in failures))
+
+        # Rule coverage threshold rejects partial expectations when enforced
+        partial = {"com.secaudit.fixture": copy.deepcopy(expectations["com.secaudit.fixture"])}
+        partial["com.secaudit.fixture"]["rules"] = {"CRYPTO-ECB": {"expected": "fire"}}
+        partial_rep = PH.evaluate_corpus(
+            partial,
+            {"com.secaudit.fixture": findings["com.secaudit.fixture"]},
+        )
+        cov_ok, cov_failures = PH.check_thresholds(partial_rep, {"min_rule_coverage": 1.0})
+        self.assertFalse(cov_ok)
+        self.assertTrue(any("Active rule assertion coverage" in f for f in cov_failures))
+
+    def test_precision_module_harness_integration_and_ci_advisory_step(self):
+        h_rep, h_thresh = P.evaluate_labelled_fixtures(thresholds={"min_rule_coverage": 1.0})
+        self.assertTrue(h_thresh[0], h_thresh[1])
+        vol = P.summarise_findings(PH.load_findings_from_inputs())
+        combined = P.format_combined_report(vol, h_rep, h_thresh)
+        self.assertIn("Static Analysis Precision & Distribution Summary", combined)
+        self.assertIn("Fixture Precision & Recall Harness Report", combined)
+
+        out = io.StringIO()
+        with mock.patch("sys.stdout", out):
+            rc = P.main(["--harness"])
+        self.assertEqual(rc, 0)
+        self.assertIn("Per-Rule FP/FN Breakdown", out.getvalue())
+
+        ci_text = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        self.assertIn("continue-on-error: true", ci_text)
+        self.assertIn("scripts/precision_harness.py --strict --min-rule-coverage 1.0 --check-baseline", ci_text)
+
+    def test_unlabelled_findings_threshold_and_empty_rule_set_coverage(self):
+        expectations = {
+            "com.app": PH.validate_expectation({
+                "package": "com.app",
+                "rules": {"CRYPTO-ECB": {"expected": "fire"}},
+            })
+        }
+        findings = {
+            "com.app": [
+                {"rule_id": "CRYPTO-ECB", "severity": "high", "confidence": "likely"},
+                {"rule_id": "UNLABELLED-SURPRISE", "severity": "medium", "confidence": "likely"},
+            ]
+        }
+        rep = PH.evaluate_corpus(expectations, findings, known_rules={"CRYPTO-ECB"})
+        passed_strict, failures = PH.check_thresholds(rep)
+        self.assertFalse(passed_strict)
+        self.assertTrue(any("UNLABELLED-SURPRISE" in f and "Unlabelled" in f for f in failures))
+        self.assertTrue(PH.check_thresholds(rep, {"max_unlabelled": 1})[0])
+
+        # Empty known-rule universe satisfies min_rule_coverage=1.0 vacuously.
+        empty_rep = PH.evaluate_corpus(
+            expectations,
+            {"com.app": [{"rule_id": "CRYPTO-ECB"}]},
+            known_rules=set(),
+        )
+        self.assertEqual(empty_rep["overall"]["rule_coverage"], 1.0)
+        self.assertTrue(PH.check_thresholds(empty_rep, {"min_rule_coverage": 1.0})[0])
+
+    def test_precision_evaluate_labelled_fixtures_forwards_known_rules(self):
+        rep, thresh = P.evaluate_labelled_fixtures(
+            known_rules={"CRYPTO-ECB", "NET-CLEARTEXT"},
+            thresholds={"min_rule_coverage": 1.0},
+        )
+        self.assertTrue(thresh[0], thresh[1])
+        self.assertEqual(rep["overall"]["active_rules_total"], 2)
+        self.assertEqual(rep["overall"]["rule_coverage"], 1.0)

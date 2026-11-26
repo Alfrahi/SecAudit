@@ -50,10 +50,11 @@ jobs:
       - name: Run fixture precision harness (advisory)
         continue-on-error: true
         run: |
+          set -o pipefail
           if [ -n "$GITHUB_STEP_SUMMARY" ]; then
-            python scripts/precision_harness.py | tee -a "$GITHUB_STEP_SUMMARY"
+            python scripts/precision_harness.py --strict --min-rule-coverage 1.0 --check-baseline | tee -a "$GITHUB_STEP_SUMMARY"
           else
-            python scripts/precision_harness.py
+            python scripts/precision_harness.py --strict --min-rule-coverage 1.0 --check-baseline
           fi
 
       - name: Run test suite

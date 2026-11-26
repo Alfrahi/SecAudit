@@ -276,6 +276,82 @@
     "MANIFEST-SIGNING-MODERN": {
       "expected": "silent",
       "reason": "v1-only fixture is signed exclusively with JAR v1 scheme."
+    },
+    "AUTH-BIOMETRIC-NO-CRYPTO": {
+      "expected": "silent",
+      "reason": "v1-only fixture does not invoke BiometricPrompt."
+    },
+    "MANIFEST-ACCESSIBILITY-SERVICE": {
+      "expected": "silent",
+      "reason": "v1-only manifest declares no AccessibilityService."
+    },
+    "MANIFEST-PRIVILEGED-SERVICE": {
+      "expected": "silent",
+      "reason": "v1-only manifest binds no privileged system services."
+    },
+    "MANIFEST-SHARED-USER-ID": {
+      "expected": "silent",
+      "reason": "v1-only manifest declares no sharedUserId."
+    },
+    "NATIVE-HARDENING-EXEC-STACK": {
+      "expected": "silent",
+      "reason": "libnative-test.so is a synthetic ASCII string-blob fixture rather than an ELF binary."
+    },
+    "NATIVE-HARDENING-NO-BIND-NOW": {
+      "expected": "silent",
+      "reason": "libnative-test.so is a synthetic ASCII string-blob fixture rather than an ELF binary."
+    },
+    "NATIVE-HARDENING-NO-CANARY": {
+      "expected": "silent",
+      "reason": "libnative-test.so is a synthetic ASCII string-blob fixture rather than an ELF binary."
+    },
+    "NATIVE-HARDENING-NO-FORTIFY": {
+      "expected": "silent",
+      "reason": "libnative-test.so is a synthetic ASCII string-blob fixture rather than an ELF binary."
+    },
+    "NATIVE-HARDENING-NO-PIE": {
+      "expected": "silent",
+      "reason": "libnative-test.so is a synthetic ASCII string-blob fixture rather than an ELF binary."
+    },
+    "NATIVE-HARDENING-NO-RELRO": {
+      "expected": "silent",
+      "reason": "libnative-test.so is a synthetic ASCII string-blob fixture rather than an ELF binary."
+    },
+    "NATIVE-HARDENING-NOT-STRIPPED": {
+      "expected": "silent",
+      "reason": "libnative-test.so is a synthetic ASCII string-blob fixture rather than an ELF binary."
+    },
+    "NATIVE-HARDENING-RPATH": {
+      "expected": "silent",
+      "reason": "libnative-test.so is a synthetic ASCII string-blob fixture rather than an ELF binary."
+    },
+    "NATIVE-JNI-EXPORT": {
+      "expected": "silent",
+      "reason": "libnative-test.so is a synthetic ASCII string-blob fixture rather than an ELF binary."
+    },
+    "NATIVE-SECRET": {
+      "expected": "silent",
+      "reason": "libnative-test.so embeds no secret-shaped credential literals."
+    },
+    "NET-HOSTNAME": {
+      "expected": "silent",
+      "reason": "v1-only fixture does not declare a permissive HostnameVerifier."
+    },
+    "NET-TLS-VERSION": {
+      "expected": "silent",
+      "reason": "v1-only fixture does not pin legacy SSL/TLS protocol strings."
+    },
+    "NET-WEAK-CIPHER-SUITE": {
+      "expected": "silent",
+      "reason": "v1-only fixture does not request weak TLS cipher suites."
+    },
+    "PLAT-MEDIA-PROJECTION": {
+      "expected": "silent",
+      "reason": "v1-only fixture does not declare MediaProjection capture."
+    },
+    "PRIV-USAGE-STATS": {
+      "expected": "silent",
+      "reason": "v1-only fixture does not access UsageStats APIs."
     }
   }
 }
