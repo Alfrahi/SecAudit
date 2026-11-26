@@ -208,7 +208,7 @@ class TestCoverageGate(unittest.TestCase):
         with mock.patch("lib.report.run", return_value=0) as mock_run:
             with mock.patch.object(CLI, "targets", return_value=[Path("app.apk")]):
                 rc = CLI.main(["all", "--skip", "inventory", "--skip", "static",
-                               "--skip", "sca", "--skip", "mobsf", "--skip", "dynamic",
-                               "--fail-on-coverage", "--coverage-gate", "test"])
+                               "--skip", "apkid", "--skip", "sca", "--skip", "mobsf",
+                               "--skip", "dynamic", "--fail-on-coverage", "--coverage-gate", "test"])
         self.assertEqual(rc, 0)
         self.assertEqual(mock_run.call_args.kwargs["coverage_gate"], "test")

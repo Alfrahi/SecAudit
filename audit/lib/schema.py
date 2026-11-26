@@ -61,6 +61,9 @@ CANONICAL_ALIASES: dict[str, str] = {
     "kt-companion-secret": "SECRET-ASSIGN",
     "dyn-web-intent-redirect": "WEB-INTENT-REDIRECT",
     "dyn-auth-biometric": "AUTH-BIOMETRIC-NO-CRYPTO",
+    "dyn-store-sqli": "STORE-SQLI",
+    "dyn-store-file-mode": "STORE-MODE",
+    "dyn-priv-clipboard-write": "IPC-CLIPBOARD-LEAK",
     "sca-osv": "SCA-CVE",
 }
 

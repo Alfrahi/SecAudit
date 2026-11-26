@@ -82,6 +82,9 @@ the app (for example `EncryptedSharedPreferences` in use)._
    trust, WebView, IPC, logging.
 7. Proxy: ZAP in **passive** mode only; no active scanning of third parties.
    Observation scope: {zap_scope}.
+8. Binary/SDK triage (optional plugin): APKiD invoked strictly via subprocess
+   (`apkid -j`) when installed and enabled (`analyzers.apkid.enabled`);
+   GPL-3.0-or-later / Commercial dual-license (rules are not bundled or imported).
 
 ## 6. Limitations
 
@@ -1653,6 +1656,25 @@ def load_findings(slug: str, cfg: C.Config | dict | None = None) -> list[dict]:
                 out.append(SC.from_zap(a, artefact="dynamic/zap/zap_passive.json").to_v1())
             except SC.SchemaValidationError as exc:
                 C.warn(f"zap: rejected invalid alert: {exc}")
+    plugin_files: list[Path] = []
+    if base.is_dir():
+        for p in sorted(base.glob("findings.*.json")):
+            if p.name != "findings.all.json":
+                plugin_files.append(p)
+    # findings.apkid.json and other subprocess plugin outputs load through SC.from_plugin
+    for p in plugin_files:
+        pdata = C.read_json(p)
+        if not isinstance(pdata, dict) or not pdata.get("findings"):
+            continue
+        eng = str(pdata.get("engine") or p.name.split(".")[1] or "plugin").strip()
+        for item in pdata.get("findings", []):
+            if not isinstance(item, dict):
+                C.warn(f"{eng}: rejected non-object plugin finding")
+                continue
+            try:
+                out.append(SC.from_plugin(item, engine=eng, artefact=p.name).to_v1())
+            except SC.SchemaValidationError as exc:
+                C.warn(f"{eng}: rejected invalid plugin finding: {exc}")
     out = [_backfill_metadata(f) for f in out]
     pkg = str((C.read_json(C.work_dir(cfg=c) / slug / "inventory.json") or {}).get("package") or "")
     # Apply baseline before canonicalisation so raw engine rule IDs (e.g.

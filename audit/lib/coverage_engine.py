@@ -69,6 +69,8 @@ def rule_stage(rule_id: str) -> str:
         return "sca"
     if rid.startswith("MOBSF-"):
         return "mobsf"
+    if rid.startswith(("PACKER-", "TRACKER-")):
+        return "apkid"
     return "static"
 
 
@@ -158,6 +160,19 @@ def evaluate_coverage(
         s: _effective_stage_state(s, status, run_manifest)
         for s in COV.STAGES
     }
+    # Evaluate optional APKiD subprocess plugin independently of core 6-stage COV.STAGES
+    # so PACKER-*/TRACKER-* control coverage reflects plugin availability truthfully.
+    apkid_path = wd / "findings.apkid.json"
+    apkid_marker = run_manifest.get("apkid") or {}
+    apkid_m_status = str(apkid_marker.get("status") or "").lower().strip()
+    if apkid_m_status in ("error", "timeout", "unavailable"):
+        stage_states["apkid"] = apkid_m_status
+    elif apkid_path.exists():
+        stage_states["apkid"] = "partial" if apkid_m_status == "partial" else "ok"
+    elif apkid_m_status in ("not_run", "partial"):
+        stage_states["apkid"] = apkid_m_status
+    else:
+        stage_states["apkid"] = "not_run"
 
     masvs_doc = MT.load_catalog("masvs_v2.json")
     maswe_doc = MT.load_catalog("maswe_v1.json")

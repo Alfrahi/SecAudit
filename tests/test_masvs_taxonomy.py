@@ -157,6 +157,15 @@ class TestMasvsTaxonomyValidity(unittest.TestCase):
             if r.get("cwe"):
                 self.assertIn(r["cwe"], tax[rid]["cwe"], f"CWE mismatch for {rid}")
 
+        from lib import apkid as APKID
+        for r in APKID.APKID_RULES:
+            rid = r["id"]
+            static_by_id[rid] = r
+            self.assertIn(rid, tax, f"Missing {rid} in rule_taxonomy.json")
+            self.assertEqual(tax[rid]["masvs"], r["masvs"], f"MASVS mismatch for {rid}")
+            if r.get("cwe"):
+                self.assertIn(r["cwe"], tax[rid]["cwe"], f"CWE mismatch for {rid}")
+
         dyn_src = (ROOT / "audit" / "lib" / "dynamic.py").read_text(encoding="utf-8")
         dyn_by_id = {
             m.group(2): m.group(1)

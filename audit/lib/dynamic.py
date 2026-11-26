@@ -33,6 +33,11 @@ DEFAULT_HOOKS: list[str] = [
     "09_emulator",
     "10_privacy",
     "11_deviceprivacy",
+    "12_sqlite",
+    "13_provider_file",
+    "14_ui_capture",
+    "15_native_load",
+    "16_analytics",
 ]
 
 
@@ -425,6 +430,120 @@ def _collect_keys(findings: list[dict], cfg: dict | None = None) -> dict:
             else:
                 title, confidence = f"DevicePrivacy: {ev_name}", "confirmed"
                 evidence = json.dumps(d)[:200]
+        elif h == "sqlite":
+            ev_name = str(d.get("event", ""))
+            if ev_name in ("sqlite_query", "room_query"):
+                tbl = str(d.get("table") or "unknown")
+                sql_op = str(d.get("sql_op") or d.get("op") or "query")
+                args_cnt = int(d.get("args_count") or 0)
+                if d.get("inline_literal") and d.get("has_raw_sql"):
+                    sev, title, confidence = "high", "Raw SQLite query built with unparameterized inline literal", "likely"
+                    masvs, rule = "MASVS-CODE-4", "DYN-STORE-SQLI"
+                    evidence = C.redact(f"{d.get('cls')}.{d.get('method')}() op={sql_op} table={tbl} args={args_cnt}")
+                else:
+                    sev = "medium" if d.get("sensitive_hint") else "info"
+                    title = "SQLite/Room storage query or read-back observed at runtime"
+                    confidence = "confirmed"
+                    masvs, rule = "MASVS-STORAGE-1", "DYN-STORE-READBACK"
+                    rows = d.get("row_count")
+                    row_str = f" rows={rows}" if rows is not None else ""
+                    evidence = C.redact(f"{d.get('cls')}.{d.get('method')}() op={sql_op} table={tbl} args={args_cnt}{row_str}")
+            else:
+                continue
+        elif h == "provider_file":
+            ev_name = str(d.get("event", ""))
+            if ev_name == "provider_write":
+                sev = "medium" if d.get("sensitive_keys") else "info"
+                title = f"ContentResolver mutation at runtime ({d.get('method')})"
+                confidence = "likely" if d.get("sensitive_keys") else "confirmed"
+                masvs, rule = "MASVS-PLATFORM-1", "DYN-IPC-PROVIDER-WRITE"
+                uri = str(d.get("uri") or "")
+                evidence = C.redact(
+                    f"ContentResolver.{d.get('method')}() scheme={d.get('scheme') or 'unknown'} "
+                    f"keys={d.get('key_count', 0)} uri={uri}"
+                )
+            elif ev_name == "open_file_output":
+                world = bool(d.get("world_readable") or d.get("world_writable"))
+                if world:
+                    sev, title, confidence = "high", "World-accessible internal file opened via openFileOutput", "confirmed"
+                    masvs, rule = "MASVS-STORAGE-1", "DYN-STORE-FILE-MODE"
+                    evidence = C.redact(f"openFileOutput({d.get('name')}, mode={d.get('mode')}) world-accessible")
+                elif d.get("sensitive_hint"):
+                    sev, title, confidence = "info", "Sensitive internal file opened via openFileOutput", "confirmed"
+                    masvs, rule = "MASVS-STORAGE-1", "DYN-STORE-FILE-MODE"
+                    evidence = C.redact(f"openFileOutput({d.get('name')}, mode={d.get('mode')})")
+                else:
+                    continue
+            else:
+                continue
+        elif h == "ui_capture":
+            ev_name = str(d.get("event", ""))
+            if ev_name == "notification_post":
+                vis = d.get("visibility")
+                sens = bool(d.get("sensitive_hint"))
+                is_public = (vis == 1)
+                if is_public and sens:
+                    sev, title, confidence = "medium", "Public notification posted with sensitive-looking extras key", "likely"
+                elif sens:
+                    sev, title, confidence = "low", "Notification posted with sensitive-looking extras key", "likely"
+                else:
+                    sev, title, confidence = "info", "Notification posted at runtime", "confirmed"
+                masvs, rule = "MASVS-PLATFORM-3", "DYN-PLAT-NOTIFICATION"
+                evidence = C.redact(
+                    f"NotificationManager.notify(id={d.get('id')}, visibility={vis}, flags={d.get('flags', 0)}, sensitive_hint={sens})"
+                )
+            elif ev_name == "clipboard_write":
+                sens = bool(d.get("sensitive"))
+                marked = bool(d.get("is_sensitive_flag"))
+                if sens and not marked:
+                    sev, title, confidence = "medium", "Sensitive-labelled clip written to clipboard without EXTRA_IS_SENSITIVE", "likely"
+                elif sens and marked:
+                    sev, title, confidence = "info", "Sensitive-labelled clip written to clipboard with EXTRA_IS_SENSITIVE", "confirmed"
+                else:
+                    sev, title, confidence = "info", "Clipboard updated via setPrimaryClip", "confirmed"
+                masvs, rule = "MASVS-PRIVACY-1", "DYN-PRIV-CLIPBOARD-WRITE"
+                evidence = C.redact(
+                    f"setPrimaryClip(items={d.get('items', 0)}, label_len={d.get('label_len', 0)}, "
+                    f"sensitive={sens}, is_sensitive_flag={marked})"
+                )
+            elif ev_name == "window_flag_secure":
+                secured = bool(d.get("flag_secure"))
+                sev = "info" if secured else "low"
+                title = ("Window FLAG_SECURE enabled at runtime"
+                         if secured else "Window FLAG_SECURE cleared at runtime")
+                confidence = "confirmed"
+                masvs, rule = "MASVS-PLATFORM-3", "DYN-PLAT-SCREEN-CAPTURE"
+                evidence = f"Window.{d.get('op')}(FLAG_SECURE={secured})"
+            elif ev_name in ("screen_capture_api", "virtual_display"):
+                sev = "medium" if ev_name == "screen_capture_api" else "low"
+                title = f"Screen-capture or virtual-display API invoked ({d.get('method')})"
+                confidence = "confirmed" if ev_name == "screen_capture_api" else "likely"
+                masvs, rule = "MASVS-PLATFORM-3", "DYN-PLAT-SCREEN-CAPTURE"
+                evidence = f"{d.get('cls')}.{d.get('method')}()"
+            else:
+                continue
+        elif h == "native_load":
+            if d.get("event") == "native_library_load":
+                op = str(d.get("op") or "loadLibrary")
+                writable = bool(d.get("writable_path"))
+                target = d.get("lib_path") or d.get("lib_name") or "unknown"
+                if writable:
+                    sev, title, confidence = "high", "Native shared library loaded from writable runtime path", "confirmed"
+                elif op == "load":
+                    sev, title, confidence = "medium", "Native shared library loaded by explicit filesystem path", "confirmed"
+                else:
+                    sev, title, confidence = "info", "Native shared library loaded via loadLibrary", "confirmed"
+                masvs, rule = "MASVS-CODE-4", "DYN-NATIVE-LOAD"
+                evidence = C.redact(f"{d.get('cls')}.{d.get('method')}({target})")
+            else:
+                continue
+        elif h == "analytics":
+            if d.get("event") == "sdk_detected":
+                sev, title, confidence = "info", f"Analytics/advertising SDK active at runtime ({d.get('sdk')})", "confirmed"
+                masvs, rule = "MASVS-PRIVACY-2", "DYN-PRIV-ANALYTICS"
+                evidence = C.redact(f"sdk={d.get('sdk')} cls={d.get('cls')} method={d.get('method')}")
+            else:
+                continue
         elif h == "_util":
             # Bootstrap/installed heartbeats are not findings; a hook that
             # never installed is a coverage gap and must be visible, not
@@ -641,6 +760,27 @@ def collect_observations(events: list[dict]) -> list[dict]:
                     obs_state = "corroborated"
                     host = d.get("host") or d.get("url") or "cleartext endpoint"
                     evidence = f"Cleartext HTTP request loaded in WebView: {host}"
+        elif h == "sqlite":
+            if d.get("inline_literal") and d.get("has_raw_sql"):
+                rule_id = "STORE-SQLI"
+                obs_state = "corroborated"
+                evidence = f"{d.get('cls')}.{d.get('method')}() raw SQL inline literal on table={d.get('table') or 'unknown'}"
+        elif h == "provider_file":
+            if d.get("event") == "open_file_output" and (d.get("world_readable") or d.get("world_writable")):
+                rule_id = "STORE-MODE"
+                obs_state = "corroborated"
+                evidence = f"openFileOutput({d.get('name')}, mode={d.get('mode')})"
+        elif h == "ui_capture":
+            if d.get("event") == "clipboard_write" and d.get("sensitive") and not d.get("is_sensitive_flag"):
+                rule_id = "IPC-CLIPBOARD-LEAK"
+                obs_state = "corroborated"
+                evidence = f"ClipboardManager.setPrimaryClip sensitive label_len={d.get('label_len', 0)} without EXTRA_IS_SENSITIVE"
+            elif d.get("event") == "notification_post" and d.get("visibility") == 1 and d.get("sensitive_hint"):
+                rule_id = "PLAT-NOTIFICATION-VISIBILITY"
+                obs_state = "corroborated"
+                evidence = (
+                    f"NotificationManager.notify(id={d.get('id')}, visibility=1, sensitive_hint=True)"
+                )
 
         if rule_id and obs_state and evidence:
             redacted_ev = C.redact(evidence)
