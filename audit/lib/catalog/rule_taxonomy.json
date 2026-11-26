@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "rule_count": 161,
+  "rule_count": 170,
   "rules": {
     "AUTH-BIOMETRIC-NO-CRYPTO": {
       "masvs": "MASVS-AUTH-2",
@@ -2086,6 +2086,101 @@
       "mastg_tests": [],
       "cwe": [
         "CWE-327"
+      ]
+    },
+    "CRYPTO-WEAK-RSA-KEY": {
+      "masvs": "MASVS-CRYPTO-2",
+      "maswe": [
+        "MASWE-0013"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-326"
+      ]
+    },
+    "CRYPTO-WEAK-EC-CURVE": {
+      "masvs": "MASVS-CRYPTO-2",
+      "maswe": [
+        "MASWE-0013"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-326"
+      ]
+    },
+    "CRYPTO-PRNG-STATIC-SEED": {
+      "masvs": "MASVS-CRYPTO-1",
+      "maswe": [
+        "MASWE-0012"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0204",
+        "MASTG-TEST-0205"
+      ],
+      "cwe": [
+        "CWE-337"
+      ]
+    },
+    "CRYPTO-GCM-IV-REUSE": {
+      "masvs": "MASVS-CRYPTO-2",
+      "maswe": [
+        "MASWE-0007"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-323"
+      ]
+    },
+    "PRIV-CLIPBOARD-SENSITIVE": {
+      "masvs": "MASVS-PRIVACY-1",
+      "maswe": [
+        "MASWE-0030"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0254"
+      ],
+      "cwe": [
+        "CWE-200"
+      ]
+    },
+    "STORE-UNENCRYPTED-REALM": {
+      "masvs": "MASVS-STORAGE-1",
+      "maswe": [
+        "MASWE-0001"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-312"
+      ]
+    },
+    "STORE-UNENCRYPTED-ROOM": {
+      "masvs": "MASVS-STORAGE-1",
+      "maswe": [
+        "MASWE-0001"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-312"
+      ]
+    },
+    "STORE-UNENCRYPTED-MMKV": {
+      "masvs": "MASVS-STORAGE-1",
+      "maswe": [
+        "MASWE-0001"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-312"
+      ]
+    },
+    "PLAT-NOTIFICATION-VISIBILITY": {
+      "masvs": "MASVS-PLATFORM-3",
+      "maswe": [
+        "MASWE-0037"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-200"
       ]
     }
   }

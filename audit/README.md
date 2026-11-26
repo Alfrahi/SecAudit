@@ -123,7 +123,7 @@ config file merged over `audit/config.json`), `--work-dir DIR`,
 |---|---|
 | `preflight` | Checks every tool, device, MobSF and ZAP (and compares versions against tool_versions.json) |
 | `inventory [--apk X]` | SHA-256, signer cert, aapt badging, SDK levels |
-| `static [--apk X] [--no-decompile]` | apktool + jadx + 107 MASVS rules (Java, native `.so`, smali fallback; plus 31 manifest/resource rules — 138 entries across 123 distinct ids) |
+| `static [--apk X] [--no-decompile]` | apktool + jadx + 116 MASVS rules (Java, native `.so`, smali fallback; plus 31 manifest/resource rules — 147 entries across 132 distinct ids) |
 | `sca [--apk X]` | dependency-check (needs internet for the NVD feed) |
 | `mobsf start|stop|status` | Manage the local MobSF container (create/stop/inspect) |
 | `mobsf [--apk X]` | MobSF upload/scan/report via REST API |
@@ -361,19 +361,27 @@ and the ZAP API.
 
 ## Static analysis
 
-`static` scans three surfaces: jadx-decompiled Java/Kotlin (the 75-rule code
+`static` scans three surfaces: jadx-decompiled Java/Kotlin (the 84-rule code
 set — a `*.java` glob also matches `.kt` — including SDK-gated rules such as
 `IPC-RECEIVER-UNEXPORTED` on targetSdk 34+, whose regexes cross statement
 boundaries and are gated by `min_target_sdk` against the decoded manifest's
 `targetSdkVersion` rather than by guesswork; an unknown SDK means the rule
 applies), bundled `lib/<abi>/*.so` (18 native rules: 9 ASCII string literal rules
 plus 9 bounded pure-Python ELF hardening and JNI export rules controlled by
-`config.json: native.enabled`), and — when jadx yields no sources —
-apktool smali (14 rules, reusing canonical ids so they dedupe with jadx
-findings) so code coverage is never silently zero.
+`config.json: native.enabled`), and — when jadx yields no sources or fails
+to decompile specific classes — apktool smali (14 rules, reusing canonical ids
+so they dedupe with jadx findings) so code coverage is never silently lost.
 
 Plus 31 manifest/resource rules over the decoded `AndroidManifest.xml` and
-resource XML — 132 rule entries in total, 119 distinct rule ids.
+resource XML — 147 rule entries in total, 132 distinct rule ids.
+
+Note on comment-level regexes: code rules match regex patterns over decompiled
+source text, so commented-out examples can still trigger regex-only heuristics
+(for instance `PRIV-DEVICE-ID`, pinned at `potential` confidence); occurrences
+whose entire match lies inside `//` or `/* ... */` comments are marked with
+`comment_only: true` for triage, while `_has_code_pinning()` and
+`_has_flag_secure()` strip comments before matching so comments cannot suppress
+negative-control findings.
 
 Library noise is suppressed at segment boundaries: `rules_code.SKIP_PACKAGES`
 (22 known library package prefixes ending in `/`), `THIRDPARTY_PREFIXES`, and
@@ -443,7 +451,7 @@ with the equivalent Java findings in this catalogue.
 | `PRIV-BROADCAST` | medium | MASVS-PRIVACY-1 | CWE-927 | potential |
 | `NET-WEAK-CIPHER-SUITE` | high | MASVS-NETWORK-2 | CWE-327 | likely |
 
-### Code rules — Java/Kotlin (75)
+### Code rules — Java/Kotlin (84)
 
 `RULES` in `audit/lib/rules_code.py`. Informational rows describing defensive
 controls or public configuration (such as certificate pinning, encrypted storage,
@@ -466,6 +474,10 @@ and do not reduce the score.
 | `CRYPTO-ATTESTATION-CHALLENGE` | Keystore key attestation with static or missing challenge | medium | MASVS-CRYPTO-1 | CWE-326 | potential |
 | `CRYPTO-KEY-PROTECTION` | KeyProtection imported key without user-authentication binding | medium | MASVS-CRYPTO-1 | CWE-326 | potential |
 | `CRYPTO-BIOMETRIC-INVALIDATION` | Biometric enrollment invalidation disabled on Keystore key | medium | MASVS-AUTH-2 | CWE-287 | potential |
+| `CRYPTO-WEAK-RSA-KEY` | RSA key size below 2048 bits | high | MASVS-CRYPTO-2 | CWE-326 | likely |
+| `CRYPTO-WEAK-EC-CURVE` | Weak or deprecated elliptic curve parameter | medium | MASVS-CRYPTO-2 | CWE-326 | likely |
+| `CRYPTO-PRNG-STATIC-SEED` | SecureRandom seeded with static or caller-supplied seed | high | MASVS-CRYPTO-1 | CWE-337 | likely |
+| `CRYPTO-GCM-IV-REUSE` | Static or reused GCM nonce / initialization vector | high | MASVS-CRYPTO-2 | CWE-323 | potential |
 | `KT-STATIC-IV` | Hardcoded initialization vector in Kotlin (byteArrayOf) | medium | MASVS-CRYPTO-2 | CWE-1204 | potential |
 | `NET-CLEARTEXT` | Cleartext HTTP endpoint in code | high | MASVS-NETWORK-1 | CWE-319 | likely |
 | `KT-CLEARTEXT` | Cleartext HTTP endpoint in Kotlin coroutine / suspending call | high | MASVS-NETWORK-1 | CWE-319 | likely |
@@ -482,11 +494,15 @@ and do not reduce the score.
 | `STORE-TEMP-FILE` | Insecure temporary file creation in shared directory | medium | MASVS-STORAGE-1 | CWE-377 | potential |
 | `STORE-ENCRYPTED-DB` | Encrypted database in use (SQLCipher) | info | MASVS-STORAGE-1 | CWE-312 | confirmed |
 | `STORE-PLAINTEXT-DB` | Plaintext SQLite database used for credential or sensitive storage | medium | MASVS-STORAGE-1 | CWE-312 | potential |
+| `STORE-UNENCRYPTED-REALM` | Realm database configured without encryptionKey | medium | MASVS-STORAGE-1 | CWE-312 | potential |
+| `STORE-UNENCRYPTED-ROOM` | Room database created without SQLCipher openHelperFactory | medium | MASVS-STORAGE-1 | CWE-312 | potential |
+| `STORE-UNENCRYPTED-MMKV` | MMKV store initialized without encryption cryptKey | medium | MASVS-STORAGE-1 | CWE-312 | potential |
 | `PLAT-ENCRYPTED-SP` | EncryptedSharedPreferences used | info | MASVS-STORAGE-1 | CWE-312 | confirmed |
 | `LOG-SENSITIVE` | Possibly sensitive data written to logcat | medium | MASVS-PRIVACY-1 | CWE-532 | potential |
 | `LOG-TOKEN-DUMP` | Entire object/token dumped to log | low | MASVS-PRIVACY-1 | CWE-532 | potential |
 | `PRIV-BROADCAST` | Sensitive data broadcast without permission | medium | MASVS-PRIVACY-1 | CWE-927 | potential |
 | `IPC-CLIPBOARD-LEAK` | Sensitive data copied to system clipboard | medium | MASVS-PRIVACY-1 | CWE-200 | likely |
+| `PRIV-CLIPBOARD-SENSITIVE` | Clipboard write without Android 13+ EXTRA_IS_SENSITIVE flag | medium | MASVS-PRIVACY-1 | CWE-200 | potential |
 | `PRIV-APP-VISIBILITY` | Installed-application enumeration | medium | MASVS-PRIVACY-2 | CWE-200 | potential |
 | `PRIV-DEVICE-ID` | Persistent device identifier read (IMEI / phone number / SIM) | medium | MASVS-PRIVACY-2 | CWE-200 | potential |
 | `PRIV-SMS` | SMS send or inbox access | high | MASVS-PRIVACY-2 | CWE-200 | likely |
@@ -514,6 +530,7 @@ and do not reduce the score.
 | `IPC-PROVIDER-OPENFILE` | ContentProvider openFile path traversal exposure | medium | MASVS-CODE-4 | CWE-22 | potential |
 | `CODE-ZIP-SLIP` | Arbitrary file overwrite via Zip Slip traversal | high | MASVS-CODE-4 | CWE-22 | potential |
 | `PLAT-OVERLAY-WINDOW` | System overlay window type used | medium | MASVS-PLATFORM-3 | CWE-1021 | likely |
+| `PLAT-NOTIFICATION-VISIBILITY` | Notification exposes sensitive or lock-screen-visible content | medium | MASVS-PLATFORM-3 | CWE-200 | potential |
 | `PLAT-TAPJACKING-PROTECTED` | Touch filtering enabled (tapjacking protection) | info | MASVS-PLATFORM-3 | CWE-1021 | confirmed |
 | `CODE-DESERIALIZE` | Java native deserialization (ObjectInputStream.readObject) | high | MASVS-CODE-4 | CWE-502 | potential |
 | `AUTH-BIOMETRIC-NO-CRYPTO` | BiometricPrompt used without a CryptoObject | medium | MASVS-AUTH-2 | CWE-307 | potential |
@@ -1082,7 +1099,7 @@ Analyst volume and rule distribution summaries can be run across scanned targets
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (744 passed, 5 skipped, ~13s, no device/network)
+.venv/bin/python -m pytest -q                # fast suite (753 passed, 5 skipped, ~13s, no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .

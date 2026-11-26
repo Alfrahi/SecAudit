@@ -5131,7 +5131,8 @@ class TestRuleCorpus(unittest.TestCase):
                 'setResult(RESULT_OK, new Intent());',
             ],
         ),
-        # `final`/annotated parameters and the Kotlin `name: String` form were all missed.
+        # `final`/annotated parameters, Kotlin `name: String` methods, Java lambdas,
+        # and Kotlin SAM-lambda hostname verifiers.
         "NET-HOSTNAME": (
             [
                 'public boolean verify(String hostname, SSLSession session)'
@@ -5142,6 +5143,9 @@ class TestRuleCorpus(unittest.TestCase):
                 ' { return true; }',
                 'override fun verify(hostname: String, session: SSLSession): Boolean'
                 ' { return true }',
+                'HttpsURLConnection.setDefaultHostnameVerifier((h, s) -> true);',
+                'val hv = HostnameVerifier { _, _ -> true }',
+                'builder.hostnameVerifier { _, _ -> true }',
             ],
             [
                 'public boolean verify(String hostname, SSLSession session)'
@@ -5150,6 +5154,8 @@ class TestRuleCorpus(unittest.TestCase):
                 ' = hostname.equals("api.example.com")',
                 'HostnameVerifier hv = HttpsURLConnection.getDefaultHostnameVerifier();',
                 'fun verify(data: String, key: String): Boolean { return true }',
+                'val hv = HostnameVerifier { h, _ -> h == "api.example.com" }',
+                'HttpsURLConnection.setDefaultHostnameVerifier((h, s) -> h.equals("api.example.com"));',
             ],
         ),
         # The second branch matches colon-separated map/JSON
@@ -5212,12 +5218,14 @@ class TestRuleCorpus(unittest.TestCase):
                 'KeyGenerator kg = KeyGenerator.getInstance("AES");',
             ],
         ),
-        # Deprecated hashing or legacy ciphers in security contexts
+        # Deprecated hashing, weak MAC/signature algorithms, or legacy ciphers in security contexts
         "CRYPTO-LEGACY": (
             [
                 'MessageDigest md = MessageDigest.getInstance("MD5");',
                 'MessageDigest md = MessageDigest.getInstance("SHA-1");',
                 'MessageDigest md = MessageDigest.getInstance("SHA1");',
+                'Mac mac = Mac.getInstance("HmacMD5");',
+                'Signature sig = Signature.getInstance("SHA1withRSA");',
                 'Cipher c = Cipher.getInstance("DES/CBC/PKCS5Padding");',
                 'Cipher c = Cipher.getInstance("DESede/CBC/PKCS5Padding");',
             ],
@@ -5226,14 +5234,19 @@ class TestRuleCorpus(unittest.TestCase):
                 'MessageDigest md = MessageDigest.getInstance("SHA-512");',
                 'Cipher c = Cipher.getInstance("AES/GCM/NoPadding");',
                 'KeyGenerator kg = KeyGenerator.getInstance("HmacSHA256");',
+                'Mac mac = Mac.getInstance("HmacSHA256");',
+                'Signature sig = Signature.getInstance("SHA256withRSA");',
             ],
         ),
-        # Sensitive values written to SharedPreferences, excluding metric/state keys and metric values.
+        # Sensitive values written to SharedPreferences, DataStore, or private files without encryption.
         "STORE-PLAINTEXT": (
             [
                 'editor.putString("auth_token", token);',
                 'prefs.edit().putString("password", pwd).apply();',
                 'editor.putString("user_pin", pin);',
+                'editor.putStringSet("auth_tokens", tokenSet);',
+                'val k = stringPreferencesKey("refresh_token");',
+                'FileOutputStream fos = openFileOutput("auth_token.json", Context.MODE_PRIVATE);',
             ],
             [
                 'editor.putString("has_account_synced", "true");',
@@ -5243,6 +5256,8 @@ class TestRuleCorpus(unittest.TestCase):
                 'editor.putString("count_tokens", "10");',
                 'editor.putString("auth_token_metric", String.valueOf(now));',
                 'editor.putString("last_token_refresh_time", date.getTime() + "");',
+                'val k = stringPreferencesKey("ui_theme");',
+                'FileOutputStream fos = openFileOutput("analytics_cache.json", Context.MODE_PRIVATE);',
             ],
         ),
         "IPC-PROVIDER-OPENFILE": (
@@ -5414,6 +5429,7 @@ class TestRuleCorpus(unittest.TestCase):
                 '}',
                 # an override stub that keeps the interface throws clause
                 'public void checkServerTrusted(java.security.cert.X509Certificate[] c, String a) throws CertificateException { }',
+                'SSLContext ctx = SSLContext.getInstance("TLS"); ctx.init(null, trustAllCerts, new SecureRandom());',
             ],
             [
                 # throws after validation: the canonical secure pattern
@@ -5422,6 +5438,7 @@ class TestRuleCorpus(unittest.TestCase):
                 '        throw new java.security.cert.CertificateException("empty chain");\n'
                 '    }\n'
                 '}',
+                'SSLContext ctx = SSLContext.getInstance("TLS"); ctx.init(null, tmf.getTrustManagers(), null);',
                 # an actual throw statement, with or without a throws clause
                 'public void checkServerTrusted(java.security.cert.X509Certificate[] c, String a) throws CertificateException { throw e; }',
                 # a late throw past a braced guard still marks the secure pattern
@@ -5442,9 +5459,119 @@ class TestRuleCorpus(unittest.TestCase):
         "CRYPTO-ECB": (
             [
                 'Cipher c = Cipher.getInstance("AES/ECB/PKCS5Padding");',
+                'Cipher c = Cipher.getInstance("AES");',
+                'Cipher c = Cipher.getInstance("AES", "BC");',
             ],
             [
                 'Cipher c = Cipher.getInstance("AES/GCM/NoPadding");',
+                'Cipher c = Cipher.getInstance("AES/CBC/PKCS5Padding");',
+            ],
+        ),
+        "CRYPTO-KEYSTORE-NO-AUTH": (
+            [
+                'KeyGenParameterSpec spec = new KeyGenParameterSpec.Builder("k", 3).setKeySize(256).build();',
+                'KeyGenParameterSpec.Builder b = new KeyGenParameterSpec.Builder("k", 3); b.setKeySize(256); KeyGenParameterSpec s = b.build();',
+                'KeyGenParameterSpec spec = new KeyGenParameterSpec.Builder("k", 3).setUserAuthenticationRequired(false).build();',
+            ],
+            [
+                'KeyGenParameterSpec spec = new KeyGenParameterSpec.Builder("k", 3).setUserAuthenticationRequired(true).build();',
+                'KeyGenParameterSpec.Builder b = new KeyGenParameterSpec.Builder("k", 3); b.setUserAuthenticationRequired(true); KeyGenParameterSpec s = b.build();',
+            ],
+        ),
+        "CRYPTO-WEAK-RSA-KEY": (
+            [
+                'KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA"); kpg.initialize(1024);',
+                'RSAKeyGenParameterSpec spec = new RSAKeyGenParameterSpec(1024, RSAKeyGenParameterSpec.F4);',
+                'new KeyGenParameterSpec.Builder("rsa", KeyProperties.PURPOSE_SIGN).setDigests(KeyProperties.DIGEST_SHA256); /* KEY_ALGORITHM_RSA */ KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_RSA).setKeySize(1024);',
+            ],
+            [
+                'KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA"); kpg.initialize(2048);',
+                'KeyPairGenerator kpg = KeyPairGenerator.getInstance("EC"); kpg.initialize(256);',
+                'RSAKeyGenParameterSpec spec = new RSAKeyGenParameterSpec(4096, RSAKeyGenParameterSpec.F4);',
+            ],
+        ),
+        "CRYPTO-WEAK-EC-CURVE": (
+            [
+                'ECGenParameterSpec ecSpec = new ECGenParameterSpec("secp192r1");',
+                'ECGenParameterSpec ecSpec = new ECGenParameterSpec("prime192v1");',
+            ],
+            [
+                'ECGenParameterSpec ecSpec = new ECGenParameterSpec("secp256r1");',
+                'ECGenParameterSpec ecSpec = new ECGenParameterSpec("secp384r1");',
+            ],
+        ),
+        "CRYPTO-PRNG-STATIC-SEED": (
+            [
+                'SecureRandom rng = new SecureRandom(); rng.setSeed(12345L);',
+                'SecureRandom rng = new SecureRandom("fixed".getBytes());',
+            ],
+            [
+                'SecureRandom rng = new SecureRandom(); byte[] out = new byte[16]; rng.nextBytes(out);',
+            ],
+        ),
+        "CRYPTO-GCM-IV-REUSE": (
+            [
+                'byte[] iv = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12}; GCMParameterSpec spec = new GCMParameterSpec(128, iv);',
+                'GCMParameterSpec spec = new GCMParameterSpec(128, new byte[]{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12});',
+                'private static final GCMParameterSpec FIXED_SPEC = new GCMParameterSpec(128, ivBytes);',
+            ],
+            [
+                'byte[] iv = new byte[12]; new SecureRandom().nextBytes(iv); GCMParameterSpec spec = new GCMParameterSpec(128, iv);',
+            ],
+        ),
+        "IPC-CLIPBOARD-LEAK": (
+            [
+                'clipboard.setPrimaryClip(ClipData.newPlainText("secret", userPassword));',
+            ],
+            [
+                'clipboard.setPrimaryClip(ClipData.newPlainText("url", shareLink));',
+            ],
+        ),
+        "PRIV-CLIPBOARD-SENSITIVE": (
+            [
+                'ClipData clip = ClipData.newPlainText("otp", otpCode); clipboard.setPrimaryClip(clip);',
+            ],
+            [
+                'ClipData clip = ClipData.newPlainText("otp", otpCode); PersistableBundle b = new PersistableBundle(); b.putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true); clip.getDescription().setExtras(b); clipboard.setPrimaryClip(clip);',
+            ],
+        ),
+        "STORE-UNENCRYPTED-REALM": (
+            [
+                'RealmConfiguration config = new RealmConfiguration.Builder().name("app.realm").build();',
+                'RealmConfiguration.Builder b = new RealmConfiguration.Builder(); b.name("app.realm"); RealmConfiguration c = b.build();',
+            ],
+            [
+                'RealmConfiguration config = new RealmConfiguration.Builder().name("app.realm").encryptionKey(keyBytes).build();',
+                'RealmConfiguration.Builder b = new RealmConfiguration.Builder(); b.encryptionKey(keyBytes); RealmConfiguration c = b.build();',
+            ],
+        ),
+        "STORE-UNENCRYPTED-ROOM": (
+            [
+                'AppDatabase db = Room.databaseBuilder(ctx, AppDatabase.class, "users.db").build();',
+                'RoomDatabase.Builder<AppDatabase> b = Room.databaseBuilder(ctx, AppDatabase.class, "users.db"); AppDatabase db = b.build();',
+            ],
+            [
+                'AppDatabase db = Room.databaseBuilder(ctx, AppDatabase.class, "users.db").openHelperFactory(new SupportFactory(passphrase)).build();',
+            ],
+        ),
+        "STORE-UNENCRYPTED-MMKV": (
+            [
+                'MMKV kv = MMKV.defaultMMKV();',
+                'MMKV kv = MMKV.mmkvWithID("secrets", MMKV.SINGLE_PROCESS_MODE, null);',
+            ],
+            [
+                'MMKV kv = MMKV.defaultMMKV(MMKV.SINGLE_PROCESS_MODE, cryptKey);',
+                'MMKV kv = MMKV.mmkvWithID("secrets", MMKV.SINGLE_PROCESS_MODE, cryptKey);',
+            ],
+        ),
+        "PLAT-NOTIFICATION-VISIBILITY": (
+            [
+                'NotificationCompat.Builder b = new NotificationCompat.Builder(ctx, "auth").setContentText("Your OTP is 1234").setVisibility(NotificationCompat.VISIBILITY_PUBLIC);',
+                'Notification n = new NotificationCompat.Builder(ctx, "auth").setContentText("Verification code: " + otp).build();',
+            ],
+            [
+                'Notification n = new NotificationCompat.Builder(ctx, "auth").setContentText("Your OTP is 1234").setVisibility(NotificationCompat.VISIBILITY_PRIVATE).build();',
+                'Notification n = new NotificationCompat.Builder(ctx, "sync").setContentText("Sync completed").build();',
             ],
         ),
         "CRYPTO-WEAK-CIPHER": (
@@ -11185,6 +11312,266 @@ class TestDetectionBreadthPhase4(unittest.TestCase):
         md = R._block(finding, 1)
         self.assertIn("- **ID:** CRYPTO-STATICIV", md)
         self.assertIn("- **Also Reported As:** KT-STATIC-IV", md)
+
+
+class TestRuleRepairs(unittest.TestCase):
+    """Regression tests for comment stripping, code-pinning checks, expiration checks,
+    split-statement builders, and partial decompilation smali fallback."""
+
+    def setUp(self):
+        self.old_config = C.CONFIG
+        C.CONFIG = {"scan": {"skip_thirdparty_paths": []}}
+        self.td = tempfile.TemporaryDirectory()
+        self.src = Path(self.td.name)
+
+    def tearDown(self):
+        C.CONFIG = self.old_config
+        self.td.cleanup()
+
+    def test_commented_out_code_is_marked_comment_only_and_never_suppresses_safeguard(self):
+        """Comment-only hits drop to info/potential, positive controls in comments are skipped,
+        and commented safeguards cannot hide live defects."""
+        (self.src / "Commented.java").write_text(
+            'package com.example;\n'
+            'public class Commented {\n'
+            '    // Cipher c = Cipher.getInstance("AES/ECB/PKCS5Padding");\n'
+            '    // CertificatePinner p = new CertificatePinner.Builder().build();\n'
+            '    KeyGenParameterSpec ks = new KeyGenParameterSpec.Builder("k", 3)\n'
+            '        // .setUserAuthenticationRequired(true)\n'
+            '        .build();\n'
+            '    String liveUrl = "http://live.example.org/api";\n'
+            '}\n',
+            encoding="utf-8",
+        )
+        findings = S.scan_code(self.src)
+        by_id = {f.rule_id: f for f in findings}
+        self.assertIn("CRYPTO-ECB", by_id)
+        self.assertTrue(by_id["CRYPTO-ECB"].extra.get("comment_only"))
+        self.assertEqual(by_id["CRYPTO-ECB"].severity, "info")
+        self.assertEqual(by_id["CRYPTO-ECB"].confidence, "potential")
+        self.assertNotIn("NET-CERT-PINNING", by_id)
+        self.assertIn("CRYPTO-KEYSTORE-NO-AUTH", by_id)
+        self.assertIn("NET-CLEARTEXT", by_id)
+        self.assertEqual(by_id["NET-CLEARTEXT"].location, "Commented.java:8")
+
+    def test_has_code_pinning_ignores_bare_words_comments_and_sdk_classes(self):
+        """Bare words, comments, and bundled library classes must not satisfy code pinning."""
+        app_dir = self.src / "com" / "example"
+        app_dir.mkdir(parents=True)
+        sdk_dir = self.src / "okhttp3"
+        sdk_dir.mkdir(parents=True)
+        (sdk_dir / "CertificatePinner.java").write_text("package okhttp3; public class CertificatePinner {}", encoding="utf-8")
+        (app_dir / "AppNet.java").write_text(
+            'package com.example;\n'
+            '// CertificatePinner pinning is planned for later\n'
+            '/* pin-set sha256/AAAA */\n'
+            'public class AppNet {\n'
+            '    boolean pinningEnabled = false;\n'
+            '    String hashPrefix = "sha256/digest";\n'
+            '}\n',
+            encoding="utf-8",
+        )
+        self.assertFalse(S._has_code_pinning(self.src, app_package="com.example"))
+
+        (app_dir / "AppNet.java").write_text(
+            'package com.example;\n'
+            'public class AppNet {\n'
+            '    CertificatePinner p = new CertificatePinner.Builder().build();\n'
+            '}\n',
+            encoding="utf-8",
+        )
+        self.assertTrue(S._has_code_pinning(self.src, app_package="com.example"))
+
+    def test_pin_set_expiration_date_comparison(self):
+        """Expired or malformed pin-set expiration dates emit medium NET-PIN-STRENGTH."""
+        xml_dir = self.src / "res" / "xml"
+        xml_dir.mkdir(parents=True)
+        (xml_dir / "network_security_config.xml").write_text(
+            '<?xml version="1.0" encoding="utf-8"?>\n'
+            '<network-security-config>\n'
+            '  <domain-config>\n'
+            '    <domain>api.example.com</domain>\n'
+            '    <pin-set expiration="2020-01-01">\n'
+            '      <pin digest="SHA-256">47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=</pin>\n'
+            '      <pin digest="SHA-256">AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=</pin>\n'
+            '    </pin-set>\n'
+            '  </domain-config>\n'
+            '</network-security-config>\n',
+            encoding="utf-8",
+        )
+        netcfg = S._netcfg_findings(self.src)
+        pin_strengths = [n for n in netcfg if n.get("tag") == "pin_strength"]
+        self.assertEqual(len(pin_strengths), 1)
+        self.assertEqual(pin_strengths[0]["severity"], "medium")
+        self.assertIn("pin-set expired (2020-01-01)", pin_strengths[0]["issue"])
+
+        (xml_dir / "network_security_config.xml").write_text(
+            '<?xml version="1.0" encoding="utf-8"?>\n'
+            '<network-security-config>\n'
+            '  <domain-config>\n'
+            '    <domain>api.example.com</domain>\n'
+            '    <pin-set expiration="2099-01-01">\n'
+            '      <pin digest="SHA-256">47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=</pin>\n'
+            '      <pin digest="SHA-256">AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=</pin>\n'
+            '    </pin-set>\n'
+            '  </domain-config>\n'
+            '</network-security-config>\n',
+            encoding="utf-8",
+        )
+        future_netcfg = S._netcfg_findings(self.src)
+        self.assertFalse([n for n in future_netcfg if n.get("tag") == "pin_strength"])
+
+    def test_split_statement_keystore_and_key_protection_builders(self):
+        """Cross-statement KeyGenParameterSpec.Builder / KeyProtection.Builder chains are evaluated."""
+        (self.src / "SplitKeystore.java").write_text(
+            'package com.example;\n'
+            'public class SplitKeystore {\n'
+            '    public void badOne() {\n'
+            '        KeyGenParameterSpec.Builder b = new KeyGenParameterSpec.Builder("k1", 3);\n'
+            '        b.setBlockModes("GCM");\n'
+            '        KeyGenParameterSpec s = b.build();\n'
+            '    }\n'
+            '    public void goodOne() {\n'
+            '        KeyGenParameterSpec.Builder b2 = new KeyGenParameterSpec.Builder("k2", 3);\n'
+            '        b2.setUserAuthenticationRequired(true);\n'
+            '        KeyGenParameterSpec s2 = b2.build();\n'
+            '    }\n'
+            '    public void badProtection() {\n'
+            '        KeyProtection.Builder kp = new KeyProtection.Builder(1);\n'
+            '        kp.setBlockModes("GCM");\n'
+            '        KeyProtection p = kp.build();\n'
+            '    }\n'
+            '}\n',
+            encoding="utf-8",
+        )
+        findings = S.scan_code(self.src)
+        ks = [f for f in findings if f.rule_id == "CRYPTO-KEYSTORE-NO-AUTH"]
+        kp = [f for f in findings if f.rule_id == "CRYPTO-KEY-PROTECTION"]
+        self.assertEqual(len(ks), 1)
+        self.assertEqual(ks[0].extra["occurrences"], 1)
+        self.assertEqual(len(kp), 1)
+        self.assertEqual(kp[0].extra["occurrences"], 1)
+
+    def test_partial_decompilation_scans_missing_smali_without_double_counting(self):
+        """Partial jadx output triggers smali scan only on missing/failed classes."""
+        work = self.src / "work"
+        apk = self.src / "partial.apk"
+        apk.write_bytes(b"apk")
+
+        apktool_out = self.src / "apktool_raw"
+        smali_pkg = apktool_out / "smali" / "com" / "example" / "app"
+        smali_pkg.mkdir(parents=True)
+        (apktool_out / "AndroidManifest.xml").write_text(
+            '<?xml version="1.0" encoding="utf-8"?>\n'
+            '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.example.app">\n'
+            '  <application android:label="PartialApp" />\n'
+            '</manifest>\n',
+            encoding="utf-8",
+        )
+        (smali_pkg / "Clean.smali").write_text(
+            '.class public Lcom/example/app/Clean;\n.method public f()V\n'
+            '    const-string v0, "AES/ECB/PKCS5Padding"\n    return-void\n.end method\n',
+            encoding="utf-8",
+        )
+        (smali_pkg / "Obfuscated.smali").write_text(
+            '.class public Lcom/example/app/Obfuscated;\n.method public f()V\n'
+            '    const-string v0, "HmacMD5"\n    return-void\n.end method\n',
+            encoding="utf-8",
+        )
+
+        def fake_decode(_apk, outdir):
+            shutil.copytree(apktool_out, outdir, dirs_exist_ok=True)
+            return outdir
+
+        def fake_decompile(_apk, outdir):
+            j_pkg = outdir / "sources" / "com" / "example" / "app"
+            j_pkg.mkdir(parents=True, exist_ok=True)
+            (j_pkg / "Clean.java").write_text(
+                'package com.example.app;\nclass Clean { void f() throws Exception { Cipher.getInstance("AES/ECB/PKCS5Padding"); } }\n',
+                encoding="utf-8",
+            )
+            return outdir
+
+        inv_stub = {"package": "com.example.app", "cert": {"v1_only": False, "schemes": ["v2"]}, "badging": {}, "sha256": "0" * 64}
+        with mock.patch.object(S, "decode", side_effect=fake_decode), \
+             mock.patch.object(S, "decompile", side_effect=fake_decompile), \
+             mock.patch.object(INV, "inventory", return_value=inv_stub):
+            res = S.analyse_apk(apk, cfg={"paths": {"work": str(work)}})
+
+        self.assertEqual(res["coverage"]["code_engine"], "jadx+smali")
+        self.assertEqual(res["coverage"]["fallback"], "partial_smali")
+        by_id = {f["rule_id"]: f for f in res["findings"]}
+        # Clean.smali was skipped because Clean.java compiled cleanly (still 1 occurrence).
+        self.assertEqual(by_id["CRYPTO-ECB"]["occurrences"], 1)
+        # Obfuscated.smali (missing from jadx) surfaced CRYPTO-LEGACY via partial smali fallback.
+        self.assertIn("CRYPTO-LEGACY", by_id)
+
+    def test_smali_comment_only_downgraded_and_positive_skipped(self):
+        """Commented smali directives downgrade to info/potential and skip positive controls."""
+        smali_pkg = self.src / "smali" / "com" / "example" / "app"
+        smali_pkg.mkdir(parents=True)
+        (smali_pkg / "Commented.smali").write_text(
+            '.class public Lcom/example/app/Commented;\n'
+            '.method public f()V\n'
+            '    # const-string v0, "MD5"\n'
+            '    # new-instance v1, Lokhttp3/CertificatePinner$Builder;\n'
+            '    return-void\n'
+            '.end method\n',
+            encoding="utf-8",
+        )
+        findings = S.scan_smali(self.src / "smali", app_package="com.example.app")
+        by_id = {f.rule_id: f for f in findings}
+        self.assertNotIn("NET-CERT-PINNING", by_id)
+        self.assertIn("CRYPTO-LEGACY", by_id)
+        self.assertEqual(by_id["CRYPTO-LEGACY"].severity, "info")
+        self.assertEqual(by_id["CRYPTO-LEGACY"].confidence, "potential")
+        self.assertTrue(by_id["CRYPTO-LEGACY"].extra.get("comment_only"))
+
+    def test_clipboard_sensitive_gated_by_target_sdk_33(self):
+        """PRIV-CLIPBOARD-SENSITIVE applies on targetSdk 33+ or unknown, and skips <33."""
+        (self.src / "Clip.java").write_text(
+            'package com.example;\n'
+            'class Clip {\n'
+            '    void copy(ClipboardManager cm, String otp) {\n'
+            '        cm.setPrimaryClip(ClipData.newPlainText("otp", otp));\n'
+            '    }\n'
+            '}\n',
+            encoding="utf-8",
+        )
+        self.assertNotIn("PRIV-CLIPBOARD-SENSITIVE", {f.rule_id for f in S.scan_code(self.src, target_sdk=32)})
+        self.assertIn("PRIV-CLIPBOARD-SENSITIVE", {f.rule_id for f in S.scan_code(self.src, target_sdk=33)})
+
+    def test_notification_visibility_public_requires_sensitive_content(self):
+        """Benign VISIBILITY_PUBLIC stays silent; sensitive VISIBILITY_PUBLIC fires."""
+        (self.src / "Notif.java").write_text(
+            'package com.example;\n'
+            'class Notif {\n'
+            '    void showSync(Context ctx) {\n'
+            '        new NotificationCompat.Builder(ctx, "sync")\n'
+            '            .setContentText("Sync completed")\n'
+            '            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)\n'
+            '            .build();\n'
+            '    }\n'
+            '}\n',
+            encoding="utf-8",
+        )
+        self.assertNotIn("PLAT-NOTIFICATION-VISIBILITY", {f.rule_id for f in S.scan_code(self.src)})
+
+    def test_multiline_split_statement_builder(self):
+        """Multi-line variable assignment before Builder( still detects missing auth."""
+        (self.src / "MultiBuilder.java").write_text(
+            'package com.example;\n'
+            'class MultiBuilder {\n'
+            '    void makeKey() {\n'
+            '        final android.security.keystore.KeyGenParameterSpec.Builder b =\n'
+            '            new android.security.keystore.KeyGenParameterSpec.Builder("k", 3);\n'
+            '        b.setBlockModes("GCM");\n'
+            '        b.build();\n'
+            '    }\n'
+            '}\n',
+            encoding="utf-8",
+        )
+        self.assertIn("CRYPTO-KEYSTORE-NO-AUTH", {f.rule_id for f in S.scan_code(self.src)})
 
 
 class TestV1OnlyFixtureSmoke(unittest.TestCase):

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import contextvars
+import datetime
 import json
 import re
 import shutil
@@ -267,8 +268,19 @@ def _netcfg_findings(resroot: Path) -> list[dict]:
                         weaknesses.append("missing backup pin (fewer than 2 pins)")
                     if not expiration:
                         weaknesses.append("pin-set lacks expiration date")
+                    else:
+                        exp_str = expiration.strip()
+                        try:
+                            exp_date = datetime.date.fromisoformat(exp_str)
+                            today_utc = datetime.datetime.now(datetime.timezone.utc).date()
+                            if exp_date < today_utc:
+                                weaknesses.append(f"pin-set expired ({exp_str})")
+                        except ValueError:
+                            weaknesses.append(f"pin-set has invalid expiration date ({exp_str})")
                     if weaknesses:
-                        sev = "medium" if any(d in ("SHA-1", "SHA1") for d in pin_digests) else "low"
+                        has_weak_digest = any(d in ("SHA-1", "SHA1") for d in pin_digests)
+                        has_expired = any("expired" in w or "invalid expiration" in w for w in weaknesses)
+                        sev = "medium" if (has_weak_digest or has_expired) else "low"
                         out.append({
                             "file": str(f),
                             "issue": f"pin-set weakness ({'; '.join(weaknesses)})",
@@ -564,7 +576,11 @@ def manifest_findings(mf: dict, netcfg: list[dict], java_src: Path | None,
             location="res/xml/",
             extra={"positive": True},
         ))
-    elif java_src and not _has_code_pinning(java_src):
+    elif java_src and not _has_code_pinning(
+        java_src,
+        app_package=str(mf.get("package_attr") or ""),
+        cfg=None,
+    ):
         F.append(_mk("MANIFEST-NO-PINNING", "potential",
                      "no pin-set in network_security_config and no CertificatePinner in code"))
 
@@ -768,30 +784,95 @@ def _mk(rule_id, confidence, evidence, severity=None, **overrides):
     )
 
 
-def _scan_files_for_any(patterns: tuple[str, ...], path: Path) -> bool:
+_JAVA_COMMENT_OR_STR_RE = re.compile(
+    r'"""[\s\S]*?"""'
+    r'|"(?:\\.|[^"\\\n])*"'
+    r"|'(?:\\.|[^'\\\n])*'"
+    r'|//[^\n]*'
+    r'|/\*[\s\S]*?\*/'
+)
+_NON_NEWLINE_RE = re.compile(r'[^\n]')
+_CODE_PINNING_RE = re.compile(
+    r'\bCertificatePinner\b|\bTrustKit\b|Lokhttp3/CertificatePinner[;$]'
+)
+
+
+def _strip_comments_preserve_lines(text: str, *, smali: bool = False) -> str:
+    """Blank out comments while preserving byte offsets, line numbers, and string literals."""
+    if smali:
+        return re.sub(r'#[^\n]*', lambda m: _NON_NEWLINE_RE.sub(' ', m.group(0)), text)
+
+    def _repl(m: re.Match) -> str:
+        tok = m.group(0)
+        if tok.startswith('//') or tok.startswith('/*'):
+            return _NON_NEWLINE_RE.sub(' ', tok)
+        return tok
+
+    return _JAVA_COMMENT_OR_STR_RE.sub(_repl, text)
+
+
+def _scan_files_for_any(
+    pattern: re.Pattern[str] | tuple[str, ...],
+    path: Path,
+    *,
+    app_package: str = "",
+    cfg: C.Config | dict | None = None,
+    skip_thirdparty: bool = False,
+    strip_comments: bool = False,
+) -> bool:
     if not path or not path.exists():
         return False
-    targets = [path] if path.is_file() else [p for p in path.rglob("*") if p.is_file() and p.suffix in (".java", ".kt", ".smali")]
+    c = C.as_config(cfg) if skip_thirdparty else None
+    skip = c.get("scan.skip_thirdparty_paths", []) if c is not None else []
+    targets = (
+        [path]
+        if path.is_file()
+        else [p for p in path.rglob("*") if p.is_file() and p.suffix in (".java", ".kt", ".smali")]
+    )
     for f in targets:
+        if skip_thirdparty and not path.is_file():
+            rel = str(f.relative_to(path))
+            origin, _ = RC.classify_path(rel, app_package=app_package, extra=skip)
+            if origin in ("platform", "sdk"):
+                continue
         try:
             content = f.read_text(encoding="utf-8", errors="replace")
-            for pat in patterns:
-                if pat in content:
+            if strip_comments:
+                content = _strip_comments_preserve_lines(content, smali=(f.suffix == ".smali"))
+            if isinstance(pattern, re.Pattern):
+                if pattern.search(content):
                     return True
+            else:
+                for pat in pattern:
+                    if pat in content:
+                        return True
         except Exception:
             continue
     return False
 
 
-def _has_code_pinning(src: Path) -> bool:
+def _has_code_pinning(src: Path, app_package: str = "",
+                      cfg: C.Config | dict | None = None) -> bool:
     return _scan_files_for_any(
-        ("CertificatePinner", "pin-set", "TrustKit", "pinning", "sha256/", "sha1/"),
+        _CODE_PINNING_RE,
         src,
+        app_package=app_package,
+        cfg=cfg,
+        skip_thirdparty=True,
+        strip_comments=True,
     )
 
 
-def _has_flag_secure(src: Path) -> bool:
-    return _scan_files_for_any(("FLAG_SECURE",), src)
+def _has_flag_secure(src: Path, app_package: str = "",
+                     cfg: C.Config | dict | None = None) -> bool:
+    return _scan_files_for_any(
+        ("FLAG_SECURE",),
+        src,
+        app_package=app_package,
+        cfg=cfg,
+        skip_thirdparty=False,
+        strip_comments=True,
+    )
 
 
 # --------------------------------------------------------------------------
@@ -1179,6 +1260,155 @@ def _matching_paren(text: str, start: int) -> int:
     return -1
 
 
+_METHOD_BOUNDARY_RE = re.compile(
+    r'\n\s*(?:(?:public|private|protected|override|internal|suspend)\s+|fun\s+\w)'
+)
+_USER_AUTH_TRUE_RE = re.compile(r'setUserAuthenticationRequired\s*\(\s*true\s*\)')
+_REALM_ENC_KEY_RE = re.compile(r'\.encryptionKey\s*\(')
+_ROOM_HELPER_FACTORY_RE = re.compile(r'\.openHelperFactory\s*\(')
+_CLIPBOARD_SENSITIVE_FLAG_RE = re.compile(
+    r'(?:EXTRA_IS_SENSITIVE|"android\.content\.extra\.IS_SENSITIVE")[\s\S]{0,120}?\btrue\b'
+)
+_NOTIF_SENSITIVE_TERM_RE = re.compile(
+    r'(?i)\b(?:otp|passcode|password|pin|token|verification|secret|balance|payment|2fa|auth_?code)\b'
+)
+_NOTIF_PRIVATE_VIS_RE = re.compile(
+    r'\.set(?:Lockscreen)?Visibility\s*\(\s*(?:Notification(?:Compat)?\s*\.\s*)?VISIBILITY_(?:PRIVATE|SECRET)\s*\)'
+)
+
+
+def _method_window(text: str, pos: int, *, back: int = 800, forward: int = 3500) -> tuple[int, int]:
+    """Return bounded [start, end] offsets limited to the enclosing method."""
+    w_start = max(0, pos - back)
+    last_boundary = None
+    for bm in _METHOD_BOUNDARY_RE.finditer(text, w_start, pos):
+        last_boundary = bm.start()
+    if last_boundary is not None:
+        w_start = last_boundary
+    w_end = min(len(text), pos + forward)
+    if pos + 10 < w_end:
+        bm = _METHOD_BOUNDARY_RE.search(text, pos + 10, w_end)
+        if bm:
+            w_end = bm.start()
+    return w_start, w_end
+
+
+def _builder_lacks_config(text: str, match_start: int, required_re: re.Pattern[str]) -> bool:
+    """Inspect a Builder invocation (single-statement or variable-split) for required configuration."""
+    _, w_end = _method_window(text, match_start, back=0, forward=3500)
+    stmt_end = text.find(";", match_start, w_end)
+    single_limit = stmt_end if stmt_end != -1 else w_end
+    build_re = re.compile(r'\.build\s*\(')
+    m_build = build_re.search(text, match_start, single_limit)
+    if m_build:
+        return not bool(required_re.search(text, match_start, m_build.end()))
+
+    # Split-statement variable assignment: Type b = new ...Builder(...); b.cfg(); b.build();
+    w_start, _ = _method_window(text, match_start, back=1500, forward=0)
+    stmt_start = max(
+        text.rfind(";", w_start, match_start),
+        text.rfind("{", w_start, match_start),
+        text.rfind("}", w_start, match_start),
+    )
+    prefix = text[max(w_start, stmt_start + 1):match_start]
+    m_var = re.search(
+        r'(?:this\.)?([A-Za-z_][A-Za-z0-9_]*)\s*(?::[^=\n]+)?=\s*(?:new\s+)?(?:[A-Za-z0-9_.]+\s*\.\s*)*$',
+        prefix,
+    )
+    if not m_var:
+        # Handle Kotlin scope blocks (.apply / .run / .also) on the builder expression.
+        scope_end = text.find("\n\n", match_start, w_end)
+        end_pos = scope_end if scope_end != -1 else w_end
+        m_b = build_re.search(text, match_start, end_pos)
+        if not m_b:
+            return False
+        return not bool(required_re.search(text, match_start, m_b.end()))
+
+    var_name = m_var.group(1)
+    m_var_build = re.search(
+        rf'\b{re.escape(var_name)}\s*\.\s*build\s*\(',
+        text[match_start:w_end],
+    )
+    if not m_var_build:
+        return False
+    return not bool(required_re.search(text, match_start, match_start + m_var_build.end()))
+
+
+def _split_top_level_args(arg_text: str) -> list[str]:
+    """Split comma-separated call arguments at bracket/quote depth 0."""
+    args: list[str] = []
+    cur: list[str] = []
+    depth = 0
+    in_quote = False
+    quote_char = ""
+    escaped = False
+    for ch in arg_text:
+        if in_quote:
+            cur.append(ch)
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == quote_char:
+                in_quote = False
+            continue
+        if ch in ('"', "'"):
+            in_quote = True
+            quote_char = ch
+            cur.append(ch)
+        elif ch in ("(", "[", "{"):
+            depth += 1
+            cur.append(ch)
+        elif ch in (")", "]", "}"):
+            if depth > 0:
+                depth -= 1
+            cur.append(ch)
+        elif ch == "," and depth == 0:
+            args.append("".join(cur).strip())
+            cur = []
+        else:
+            cur.append(ch)
+    tail = "".join(cur).strip()
+    if tail or args:
+        args.append(tail)
+    return args
+
+
+def _mmkv_lacks_crypt_key(text: str, m: re.Match) -> bool:
+    """Return True when MMKV.defaultMMKV / mmkvWithID omits a non-null cryptKey."""
+    open_p = text.find("(", m.start())
+    if open_p == -1:
+        return False
+    close_p = _matching_paren(text, open_p)
+    if close_p == -1:
+        return False
+    call = text[m.start():close_p]
+    args = _split_top_level_args(text[open_p + 1:close_p])
+    key_idx = 2 if "mmkvWithID" in call else 1
+    if len(args) <= key_idx:
+        return True
+    crypt_arg = args[key_idx].strip()
+    return crypt_arg in ("", "null", '""', "''")
+
+
+def _clipboard_lacks_sensitive_flag(text: str, m: re.Match) -> bool:
+    """Return True when a clipboard write lacks EXTRA_IS_SENSITIVE=true in scope."""
+    w_start, w_end = _method_window(text, m.start(), back=700, forward=700)
+    return not bool(_CLIPBOARD_SENSITIVE_FLAG_RE.search(text, w_start, w_end))
+
+
+def _notification_exposes_sensitive(text: str, m: re.Match) -> bool:
+    """Return True for VISIBILITY_PUBLIC or un-restricted builders with sensitive notification content."""
+    if "VISIBILITY_PUBLIC" in m.group(0):
+        w_start, w_end = _method_window(text, m.start(), back=600, forward=600)
+        return bool(_NOTIF_SENSITIVE_TERM_RE.search(text[w_start:w_end]))
+    w_start, w_end = _method_window(text, m.start(), back=200, forward=1200)
+    window = text[w_start:w_end]
+    if _NOTIF_PRIVATE_VIS_RE.search(window):
+        return False
+    return bool(_NOTIF_SENSITIVE_TERM_RE.search(window))
+
+
 def scan_code(src: Path, target_sdk: int | None = None,
               app_package: str = "",
               include_sdk_sources: bool | None = None,
@@ -1204,6 +1434,7 @@ def scan_code(src: Path, target_sdk: int | None = None,
             text = f.read_text(encoding="utf-8", errors="replace")
         except Exception:
             continue
+        comment_mask = _strip_comments_preserve_lines(text)
         for entry in RC.COMPILED:
             min_sdk = entry.get("min_target_sdk")
             if min_sdk and target_sdk and target_sdk < min_sdk:
@@ -1220,23 +1451,27 @@ def scan_code(src: Path, target_sdk: int | None = None,
                     continue
             for m in entry["regex_c"].finditer(text):
                 rule_id = entry["id"]
+                in_comment = not comment_mask[m.start():m.end()].strip()
+                if in_comment and rule_id in RC.POSITIVE:
+                    continue
                 sev = entry["severity"]
                 context_bucket = ""
                 key = None
 
                 if rule_id == "STORE-PLAINTEXT":
-                    key = m.group(1) if m.lastindex and m.lastindex >= 1 else None
+                    key = next((g for g in (m.groups() if m.lastindex else ()) if g is not None), None)
                     if not key:
                         q_m = re.search(r'"([^"]*)"', m.group(0))
                         key = q_m.group(1) if q_m else ""
-                    arg2 = _extract_second_arg(text[m.end():m.end() + 1000])
-                    if arg2 and _is_store_plaintext_metric_val(arg2):
-                        continue
+                    if m.group(0).startswith(".putString"):
+                        arg2 = _extract_second_arg(comment_mask[m.end():m.end() + 1000])
+                        if arg2 and _is_store_plaintext_metric_val(arg2):
+                            continue
 
                 elif rule_id == "CRYPTO-LEGACY":
                     w_start = max(0, m.start() - 300)
-                    w_end = min(len(text), m.end() + 300)
-                    window = text[w_start:w_end].lower()
+                    w_end = min(len(comment_mask), m.end() + 300)
+                    window = comment_mask[w_start:w_end].lower()
                     if any(kw in window for kw in CRYPTO_LEGACY_NON_SECURITY_KEYWORDS):
                         context_bucket = "non_security_likely"
                         sev = "info"
@@ -1261,45 +1496,69 @@ def scan_code(src: Path, target_sdk: int | None = None,
                         context_bucket = "credential"
 
                 elif rule_id == "IPC-PROVIDER-OPENFILE":
-                    w_end = min(len(text), m.end() + 400)
-                    window = text[m.start():w_end]
+                    w_end = min(len(comment_mask), m.end() + 400)
+                    window = comment_mask[m.start():w_end]
                     if any(safe in window for safe in ("canonicalPath", "getCanonicalPath", "normalize", "startsWith")):
                         continue
 
                 elif rule_id == "CODE-ZIP-SLIP":
-                    w_end = min(len(text), m.end() + 400)
-                    window = text[m.start():w_end]
+                    w_end = min(len(comment_mask), m.end() + 400)
+                    window = comment_mask[m.start():w_end]
                     if any(safe in window for safe in ("canonicalPath", "getCanonicalPath", "normalize", "startsWith")):
                         continue
 
                 elif rule_id == "CRYPTO-TIMING-COMPARE":
-                    after_match = text[m.end():min(len(text), m.end() + 30)]
+                    after_match = comment_mask[m.end():min(len(comment_mask), m.end() + 30)]
                     if re.match(r'\s*(?:==|!=)\s*null\b', after_match):
                         continue
 
                 elif rule_id == "PRIV-BROADCAST":
                     w_start = max(0, m.start() - 120)
-                    window = text[w_start:m.start()]
+                    window = comment_mask[w_start:m.start()]
                     if "LocalBroadcastManager" in window:
                         continue
 
                 elif rule_id in ("IPC-PENDING-BUILDER", "IPC-PENDING-MUTABLE"):
-                    open_p = text.find("(", m.start())
-                    close_p = _matching_paren(text, open_p) if open_p != -1 else -1
-                    call_expr = text[m.start():close_p + 1] if close_p != -1 else m.group(0)
+                    open_p = comment_mask.find("(", m.start())
+                    close_p = _matching_paren(comment_mask, open_p) if open_p != -1 else -1
+                    call_expr = comment_mask[m.start():close_p + 1] if close_p != -1 else m.group(0)
                     if "FLAG_IMMUTABLE" in call_expr:
                         continue
                     flags_arg = call_expr.rsplit(",", 1)[-1].rstrip(");").strip()
                     if re.match(r'^[a-zA-Z_][a-zA-Z0-9_]*$', flags_arg):
-                        prior = text[max(0, m.start() - 500):m.start()]
+                        prior = comment_mask[max(0, m.start() - 500):m.start()]
                         if re.search(r'\b' + re.escape(flags_arg) + r'\s*(?:\|=|=)[^;]*FLAG_IMMUTABLE', prior):
                             continue
 
                 elif rule_id == "STORE-PLAINTEXT-DB":
                     w_start = max(0, m.start() - 300)
-                    w_end = min(len(text), m.end() + 300)
-                    window = text[w_start:w_end]
-                    if any(sqlc in window or sqlc in text for sqlc in ("net.sqlcipher", "SQLiteDatabase.loadLibs", "SQLCipher")):
+                    w_end = min(len(comment_mask), m.end() + 300)
+                    window = comment_mask[w_start:w_end]
+                    if any(sqlc in window or sqlc in comment_mask for sqlc in ("net.sqlcipher", "SQLiteDatabase.loadLibs", "SQLCipher")):
+                        continue
+
+                elif rule_id in ("CRYPTO-KEYSTORE-NO-AUTH", "CRYPTO-KEY-PROTECTION"):
+                    if not _builder_lacks_config(comment_mask, m.start(), _USER_AUTH_TRUE_RE):
+                        continue
+
+                elif rule_id == "STORE-UNENCRYPTED-REALM":
+                    if not _builder_lacks_config(comment_mask, m.start(), _REALM_ENC_KEY_RE):
+                        continue
+
+                elif rule_id == "STORE-UNENCRYPTED-ROOM":
+                    if not _builder_lacks_config(comment_mask, m.start(), _ROOM_HELPER_FACTORY_RE):
+                        continue
+
+                elif rule_id == "STORE-UNENCRYPTED-MMKV":
+                    if not _mmkv_lacks_crypt_key(comment_mask, m):
+                        continue
+
+                elif rule_id == "PRIV-CLIPBOARD-SENSITIVE":
+                    if not _clipboard_lacks_sensitive_flag(comment_mask, m):
+                        continue
+
+                elif rule_id == "PLAT-NOTIFICATION-VISIBILITY":
+                    if not _notification_exposes_sensitive(comment_mask, m):
                         continue
 
                 start = text.rfind("\n", 0, m.start()) + 1
@@ -1314,6 +1573,7 @@ def scan_code(src: Path, target_sdk: int | None = None,
                     "severity": sev,
                     "confidence": confidence,
                     "context_bucket": context_bucket,
+                    "in_comment": in_comment,
                     "key": C.redact(key) if key else None,
                     "origin": origin,
                     "sdk_package": sdk_pkg,
@@ -1321,7 +1581,14 @@ def scan_code(src: Path, target_sdk: int | None = None,
     for (rule_id, context_bucket, origin, sdk_pkg), locs in hits.items():
         rule = locs[0]["rule"]
         positive = (rule_id in RC.POSITIVE) or (context_bucket == "public_client_key")
-        sev = "info" if positive else locs[0].get("severity", rule["severity"])
+        comment_only = all(l.get("in_comment") for l in locs)
+        if positive:
+            sev = "info"
+        elif comment_only:
+            sev = "info"
+        else:
+            live_sevs = [l.get("severity", rule["severity"]) for l in locs if not l.get("in_comment")]
+            sev = C.max_sev(live_sevs) if live_sevs else locs[0].get("severity", rule["severity"])
         # group by file to keep evidence readable
         by_file: dict[str, list[dict]] = {}
         for loc in locs:
@@ -1336,6 +1603,8 @@ def scan_code(src: Path, target_sdk: int | None = None,
             "positive": positive,
             "origin": origin,
         }
+        if comment_only:
+            extra["comment_only"] = True
         if sdk_pkg:
             extra["sdk_package"] = sdk_pkg
         if context_bucket:
@@ -1344,7 +1613,7 @@ def scan_code(src: Path, target_sdk: int | None = None,
             k = locs[0].get("key")
             if k:
                 extra["key"] = k
-        conf = locs[0].get("confidence") or rule.get("confidence", "potential")
+        conf = "potential" if comment_only else (locs[0].get("confidence") or rule.get("confidence", "potential"))
         findings.append(RM.Finding(
             rule_id=rule_id,
             title=rule["title"],
@@ -1368,27 +1637,71 @@ def scan_code(src: Path, target_sdk: int | None = None,
     return findings
 
 
+def _smali_outer_class_stem(rel_smali: str) -> str:
+    """Map smali/com/example/Foo$1.smali to outer class stem com/example/Foo."""
+    stripped = re.sub(r'^smali(?:_classes\d+)?/', '', rel_smali.lstrip('/'))
+    no_ext = stripped[:-6] if stripped.endswith('.smali') else stripped
+    dir_part, _, cls_name = no_ext.rpartition('/')
+    outer = cls_name.split('$', 1)[0]
+    return f"{dir_part}/{outer}" if dir_part else outer
+
+
+def _find_undecompiled_smali(ap_root: Path, java_root: Path) -> list[Path]:
+    """Identify .smali classes omitted by jadx or whose .java output has decompilation errors."""
+    if not ap_root.exists() or not java_root.exists():
+        return []
+    clean_java_stems: set[str] = set()
+    for jf in java_root.rglob("*"):
+        if not jf.is_file() or jf.suffix not in (".java", ".kt"):
+            continue
+        rel_j = str(jf.relative_to(java_root))
+        rel_j = re.sub(r'^(?:jadx/)?sources/', '', rel_j.lstrip('/'))
+        stem = rel_j.rsplit('.', 1)[0]
+        try:
+            head_text = jf.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if ("Method not decompiled:" in head_text
+                or "JADX INFO: Can't recover code" in head_text
+                or "JADX ERROR:" in head_text):
+            continue
+        clean_java_stems.add(stem)
+
+    missing: list[Path] = []
+    for sm in sorted(p for p in ap_root.rglob("*.smali") if p.is_file()):
+        name = sm.name
+        if name == "R.smali" or name.startswith("R$") or name == "BuildConfig.smali":
+            continue
+        rel = str(sm.relative_to(ap_root))
+        outer_stem = _smali_outer_class_stem(rel)
+        if outer_stem not in clean_java_stems:
+            missing.append(sm)
+    return missing
+
+
 def scan_smali(root: Path, app_package: str = "",
                include_sdk_sources: bool | None = None,
-               cfg: C.Config | dict | None = None) -> list[RM.Finding]:
+               cfg: C.Config | dict | None = None,
+               files: list[Path] | None = None) -> list[RM.Finding]:
     """Scan apktool smali output.
 
-    Only used when jadx produced no Java sources (decompilation failure or a
-    heavily protected APK).  Findings reuse the canonical rule ids so they
-    merge with - and never double-count against - jadx findings.
+    Used when jadx produces no Java sources, or selectively on `.smali` classes
+    that failed or were omitted during partial jadx decompilation.  Findings
+    reuse canonical rule ids so they merge with jadx findings without
+    double-counting.
     """
     if not root.exists():
         return []
-    files = sorted(p for p in root.rglob("*.smali") if p.is_file())
-    if not files:
+    target_files = sorted(files) if files is not None else sorted(p for p in root.rglob("*.smali") if p.is_file())
+    if not target_files:
         return []
     c = C.as_config(cfg)
     if include_sdk_sources is None:
         include_sdk_sources = bool(c.get("scan.include_sdk_scan", False))
     skip = c.get("scan.skip_thirdparty_paths", [])
-    C.log(f"scanning {len(files)} smali files with {len(RC.SMALI_COMPILED)} rules")
+    C.log(f"scanning {len(target_files)} smali files with {len(RC.SMALI_COMPILED)} rules")
     hits: dict[tuple[str, str, str, str], list[dict]] = {}
-    for f in files:
+    for f in target_files:
         rel = str(f.relative_to(root))
         origin, sdk_pkg = RC.classify_path(rel, app_package=app_package, extra=skip)
         if origin == "platform":
@@ -1399,15 +1712,19 @@ def scan_smali(root: Path, app_package: str = "",
             text = f.read_text(encoding="utf-8", errors="replace")
         except Exception:
             continue
+        comment_mask = _strip_comments_preserve_lines(text, smali=True)
         for entry in RC.SMALI_COMPILED:
             for m in entry["regex_c"].finditer(text):
                 rule_id = entry["id"]
+                in_comment = not comment_mask[m.start():m.end()].strip()
+                if in_comment and rule_id in RC.POSITIVE:
+                    continue
                 sev = entry["severity"]
                 context_bucket = ""
                 if rule_id == "CRYPTO-LEGACY":
                     w_start = max(0, m.start() - 300)
-                    w_end = min(len(text), m.end() + 300)
-                    window = text[w_start:w_end].lower()
+                    w_end = min(len(comment_mask), m.end() + 300)
+                    window = comment_mask[w_start:w_end].lower()
                     if any(kw in window for kw in CRYPTO_LEGACY_NON_SECURITY_KEYWORDS):
                         context_bucket = "non_security_likely"
                         sev = "info"
@@ -1424,6 +1741,7 @@ def scan_smali(root: Path, app_package: str = "",
                     "snippet": C.redact(snippet),
                     "severity": sev,
                     "context_bucket": context_bucket,
+                    "in_comment": in_comment,
                     "origin": origin,
                     "sdk_package": sdk_pkg,
                 })
@@ -1432,7 +1750,12 @@ def scan_smali(root: Path, app_package: str = "",
         rule = locs[0]["rule"]
         meta = RC.RULE_META.get(rule_id, {})
         positive = rule_id in RC.POSITIVE
-        sev = "info" if positive else locs[0].get("severity", rule["severity"])
+        comment_only = all(l.get("in_comment") for l in locs)
+        if positive or comment_only:
+            sev = "info"
+        else:
+            live_sevs = [l.get("severity", rule["severity"]) for l in locs if not l.get("in_comment")]
+            sev = C.max_sev(live_sevs) if live_sevs else locs[0].get("severity", rule["severity"])
         by_file = {loc["file"]: loc for loc in locs}
         first = next(iter(by_file.values()))
         cap = _evidence_locations_cap(cfg=c)
@@ -1445,17 +1768,20 @@ def scan_smali(root: Path, app_package: str = "",
             "positive": positive,
             "origin": origin,
         }
+        if comment_only:
+            extra["comment_only"] = True
         if sdk_pkg:
             extra["sdk_package"] = sdk_pkg
         if context_bucket:
             extra["context"] = context_bucket
+        conf = "potential" if comment_only else rule["confidence"]
         out.append(RM.Finding(
             rule_id=rule_id,
             title=rule["title"],
             # same schema as scan_code: positive rules are info and flagged
             severity=sev,
             masvs=rule["masvs"],
-            confidence=rule["confidence"],
+            confidence=conf,
             evidence=(f"{len(locs)} occurrence(s) in smali; impact: {rule.get('note', '')}"),
             location=f"{first['file']}:{first['line']}",
             snippet=first["snippet"],
@@ -2215,13 +2541,55 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
         cov_markers["code_engine"] = "jadx"
         if cov_markers.get("decompile") == "skipped":
             cov_markers["decompile"] = "reused"
-        findings += scan_code(
+        code_findings = scan_code(
             java_root,
             target_sdk=target_sdk or None,
             app_package=pkg or "",
             include_sdk_sources=effective_sdk_scan,
             cfg=c,
         )
+        findings += code_findings
+        undecompiled_smali = _find_undecompiled_smali(ap, java_root)
+        if undecompiled_smali:
+            smali_extra = scan_smali(
+                ap,
+                app_package=pkg or "",
+                include_sdk_sources=effective_sdk_scan,
+                cfg=c,
+                files=undecompiled_smali,
+            )
+            if smali_extra:
+                cov_markers["code_engine"] = "jadx+smali"
+                cov_markers["fallback"] = "partial_smali"
+                cov_markers["partial_smali_files"] = len(undecompiled_smali)
+                cov_markers["notes"].append(
+                    f"scanned {len(undecompiled_smali)} undecompiled smali class(es) omitted from jadx output"
+                )
+                # Merge canonical rule findings by (rule_id, context, origin, sdk_package)
+                # so partial smali fallback never double-counts findings already found in jadx.
+                existing_by_key = {
+                    (
+                        f.rule_id,
+                        f.extra.get("context", ""),
+                        f.origin,
+                        f.sdk_package,
+                    ): f
+                    for f in code_findings
+                }
+                cap = _evidence_locations_cap(cfg=c)
+                for sf in smali_extra:
+                    k = (sf.rule_id, sf.extra.get("context", ""), sf.origin, sf.sdk_package)
+                    if k in existing_by_key:
+                        target = existing_by_key[k]
+                        prev_occ = int(target.extra.get("occurrences", 1) or 1)
+                        add_occ = int(sf.extra.get("occurrences", 1) or 1)
+                        target.extra["occurrences"] = prev_occ + add_occ
+                        merged_locs = list(target.extra.get("locations") or []) + list(sf.extra.get("locations") or [])
+                        target.extra["locations"] = merged_locs[:cap]
+                        target.extra["locations_truncated"] = target.extra.get("locations_truncated", False) or (len(merged_locs) > cap)
+                        target.locations_truncated = bool(target.extra["locations_truncated"])
+                    else:
+                        findings.append(sf)
     else:
         # jadx produced no Java sources (protected APK or decompile failure);
         # fall back to apktool smali so code coverage is not silently lost.

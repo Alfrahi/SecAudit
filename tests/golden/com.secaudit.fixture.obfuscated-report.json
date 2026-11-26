@@ -25,8 +25,8 @@
       "weaknesses_by_status": {
         "not_run": 12,
         "partial": 7,
-        "tested_no_finding": 19,
-        "not_tested": 40
+        "tested_no_finding": 22,
+        "not_tested": 37
       },
       "tests_total": 114,
       "tests_by_status": {
