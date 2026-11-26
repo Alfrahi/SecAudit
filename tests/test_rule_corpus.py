@@ -381,6 +381,18 @@ class TestNativeRuleCorpus(unittest.TestCase):
                 "Java_com_example_string_blob_only",
             ],
         ),
+        "NET-WEAK-CIPHER-SUITE": (
+            [
+                "TLS_RSA_WITH_RC4_128_MD5",
+                "SSL_RC4_MD5",
+                "TLS_DHE_RSA_EXPORT_WITH_DES40_CBC_SHA",
+                "TLS_ECDH_anon_WITH_3DES_EDE_CBC_SHA",
+            ],
+            [
+                "TLS_AES_256_GCM_SHA384",
+                "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
+            ],
+        ),
     }
 
     def setUp(self):
@@ -570,6 +582,17 @@ class TestSmaliRuleCorpus(unittest.TestCase):
             ],
             [
                 'invoke-virtual {p0, v0}, Landroid/content/Context;->startActivity(Landroid/content/Intent;)V',
+            ],
+        ),
+        "NET-WEAK-CIPHER-SUITE": (
+            [
+                'const-string v0, "TLS_RSA_WITH_RC4_128_MD5"',
+                'const-string v0, "SSL_NULL_WITH_NULL_NULL"',
+                'const-string v0, "TLS_DHE_RSA_EXPORT_WITH_DES40_CBC_SHA"',
+            ],
+            [
+                'const-string v0, "TLS_AES_256_GCM_SHA384"',
+                'const-string v0, "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256"',
             ],
         ),
     }
@@ -1032,6 +1055,117 @@ class TestManifestRuleCorpus(unittest.TestCase):
                             '<service android:name=".WorkerService" '
                             'android:permission="com.example.test.PRIV" '
                             'android:exported="false"/>'
+                        )
+                    )
+                },
+            ],
+        ),
+        "MANIFEST-PRIVILEGED-SERVICE": (
+            [
+                {
+                    "manifest": _manifest_xml(
+                        app_body=(
+                            '<service android:name=".NotificationService" '
+                            'android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE" '
+                            'android:exported="true"/>'
+                        )
+                    )
+                },
+                {
+                    "manifest": _manifest_xml(
+                        app_body=(
+                            '<service android:name=".AdminService" '
+                            'android:permission="android.permission.BIND_DEVICE_ADMIN" '
+                            'android:exported="true"/>'
+                        )
+                    )
+                },
+                {
+                    "manifest": _manifest_xml(
+                        app_body=(
+                            '<service android:name=".Vpn" '
+                            'android:permission="android.permission.BIND_VPN_SERVICE"/>'
+                            '<service android:name=".Keys" '
+                            'android:permission="android.permission.BIND_INPUT_METHOD"/>'
+                        )
+                    )
+                },
+            ],
+            [
+                {
+                    "manifest": _manifest_xml(
+                        app_body=(
+                            '<service android:name=".AccessibilityService" '
+                            'android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE" '
+                            'android:exported="true"/>'
+                        )
+                    )
+                },
+                {
+                    "manifest": _manifest_xml(
+                        app_body=(
+                            '<service android:name=".WorkerService" '
+                            'android:permission="com.example.test.PRIV" '
+                            'android:exported="false"/>'
+                        )
+                    )
+                },
+            ],
+        ),
+        "PLAT-MEDIA-PROJECTION": (
+            [
+                {
+                    "manifest": _manifest_xml(
+                        manifest_body=(
+                            '<uses-permission android:name="android.permission.INTERNET"/>'
+                            '<uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"/>'
+                        )
+                    )
+                },
+                {
+                    "manifest": _manifest_xml(
+                        app_body=(
+                            '<service android:name=".CaptureService" '
+                            'android:foregroundServiceType="mediaProjection" '
+                            'android:exported="false"/>'
+                        )
+                    )
+                },
+            ],
+            [
+                {
+                    "manifest": _manifest_xml(
+                        app_body=(
+                            '<service android:name=".UploadService" '
+                            'android:foregroundServiceType="dataSync" '
+                            'android:exported="false"/>'
+                        )
+                    )
+                },
+            ],
+        ),
+        "PRIV-USAGE-STATS": (
+            [
+                {
+                    "manifest": _manifest_xml(
+                        manifest_body=(
+                            '<uses-permission android:name="android.permission.PACKAGE_USAGE_STATS"/>'
+                        )
+                    )
+                },
+                {
+                    "manifest": _manifest_xml(
+                        manifest_body=(
+                            '<uses-permission android:name="android.permission.GET_TASKS"/>'
+                        )
+                    )
+                },
+            ],
+            [
+                {
+                    "manifest": _manifest_xml(
+                        manifest_body=(
+                            '<uses-permission android:name="android.permission.INTERNET"/>'
                         )
                     )
                 },
