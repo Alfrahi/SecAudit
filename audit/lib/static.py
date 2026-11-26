@@ -198,6 +198,7 @@ def parse_manifest(manifest: Path) -> dict:
             "launchMode": _attr(el, "launchMode"),
             "taskAffinity": _attr(el, "taskAffinity"),
             "allowTaskReparenting": _attr(el, "allowTaskReparenting"),
+            "foregroundServiceType": _attr(el, "foregroundServiceType"),
             "authorities": _attr(el, "authorities"),
             "schemes": [(_attr(d, "scheme"), _attr(d, "host")) for f in filters
                         for d in f.findall("data")],
@@ -607,6 +608,71 @@ def manifest_findings(mf: dict, netcfg: list[dict], java_src: Path | None,
             + "; ".join(str(c.get("name") or "unknown") for c in a11y),
             location="AndroidManifest.xml",
             extra={"accessibility_services": [c.get("name") for c in a11y]},
+        ))
+
+    # System-bound services are legitimate integrations, but the combination
+    # is also the standard privilege set of stalkerware and fraud tooling.
+    # Accessibility has its own rule above and is deliberately not repeated.
+    PRIVILEGED_BINDINGS = {
+        "android.permission.BIND_NOTIFICATION_LISTENER_SERVICE": "NotificationListenerService",
+        "android.permission.BIND_INPUT_METHOD": "InputMethodService",
+        "android.permission.BIND_DEVICE_ADMIN": "DeviceAdminService",
+        "android.permission.BIND_VPN_SERVICE": "VpnService",
+        "android.permission.BIND_AUTOFILL_SERVICE": "AutofillService",
+        "android.permission.BIND_PRINT_SERVICE": "PrintService",
+    }
+    privileged = [
+        c for c in mf.get("components", [])
+        if c.get("tag") == "service" and c.get("permission") in PRIVILEGED_BINDINGS
+    ]
+    if privileged:
+        F.append(_mk(
+            "MANIFEST-PRIVILEGED-SERVICE",
+            "confirmed",
+            "Privileged platform services bound: " + "; ".join(
+                f'{c.get("name") or "unknown"} ({PRIVILEGED_BINDINGS[c["permission"]]})'
+                for c in privileged),
+            location="AndroidManifest.xml",
+            extra={"privileged_services": [
+                {"name": c.get("name"), "binding": PRIVILEGED_BINDINGS[c["permission"]]}
+                for c in privileged]},
+        ))
+
+    media_services = [
+        c for c in mf.get("components", [])
+        if c.get("tag") == "service"
+        and "mediaprojection" in (c.get("foregroundServiceType") or "").lower()
+    ]
+    media_permission = (
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"
+        in mf.get("uses_permissions", [])
+    )
+    if media_services or media_permission:
+        evidence = []
+        if media_services:
+            evidence.append("services: " + "; ".join(
+                str(c.get("name") or "unknown") for c in media_services))
+        if media_permission:
+            evidence.append("requests android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION")
+        F.append(_mk(
+            "PLAT-MEDIA-PROJECTION",
+            "confirmed",
+            "MediaProjection capability declared (" + ", ".join(evidence) + ")",
+            location="AndroidManifest.xml",
+            extra={"media_projection_services": [c.get("name") for c in media_services]},
+        ))
+
+    usage_perms = [
+        p for p in mf.get("uses_permissions", [])
+        if p in ("android.permission.PACKAGE_USAGE_STATS", "android.permission.GET_TASKS")
+    ]
+    if usage_perms:
+        F.append(_mk(
+            "PRIV-USAGE-STATS",
+            "confirmed",
+            "Requested usage-visibility permissions: " + "; ".join(usage_perms),
+            location="AndroidManifest.xml",
+            extra={"usage_permissions": usage_perms},
         ))
 
     HIGH_RISK_PERMS = (

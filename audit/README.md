@@ -123,7 +123,7 @@ config file merged over `audit/config.json`), `--work-dir DIR`,
 |---|---|
 | `preflight` | Checks every tool, device, MobSF and ZAP (and compares versions against tool_versions.json) |
 | `inventory [--apk X]` | SHA-256, signer cert, aapt badging, SDK levels |
-| `static [--apk X] [--no-decompile]` | apktool + jadx + 104 MASVS rules (Java, native `.so`, smali fallback; plus 28 manifest/resource rules — 132 entries across 119 distinct ids) |
+| `static [--apk X] [--no-decompile]` | apktool + jadx + 107 MASVS rules (Java, native `.so`, smali fallback; plus 31 manifest/resource rules — 138 entries across 123 distinct ids) |
 | `sca [--apk X]` | dependency-check (needs internet for the NVD feed) |
 | `mobsf start|stop|status` | Manage the local MobSF container (create/stop/inspect) |
 | `mobsf [--apk X]` | MobSF upload/scan/report via REST API |
@@ -361,18 +361,18 @@ and the ZAP API.
 
 ## Static analysis
 
-`static` scans three surfaces: jadx-decompiled Java/Kotlin (the 74-rule code
+`static` scans three surfaces: jadx-decompiled Java/Kotlin (the 75-rule code
 set — a `*.java` glob also matches `.kt` — including SDK-gated rules such as
 `IPC-RECEIVER-UNEXPORTED` on targetSdk 34+, whose regexes cross statement
 boundaries and are gated by `min_target_sdk` against the decoded manifest's
 `targetSdkVersion` rather than by guesswork; an unknown SDK means the rule
-applies), bundled `lib/<abi>/*.so` (17 native rules: 8 ASCII string literal rules
+applies), bundled `lib/<abi>/*.so` (18 native rules: 9 ASCII string literal rules
 plus 9 bounded pure-Python ELF hardening and JNI export rules controlled by
 `config.json: native.enabled`), and — when jadx yields no sources —
-apktool smali (13 rules, reusing canonical ids so they dedupe with jadx
+apktool smali (14 rules, reusing canonical ids so they dedupe with jadx
 findings) so code coverage is never silently zero.
 
-Plus 28 manifest/resource rules over the decoded `AndroidManifest.xml` and
+Plus 31 manifest/resource rules over the decoded `AndroidManifest.xml` and
 resource XML — 132 rule entries in total, 119 distinct rule ids.
 
 Library noise is suppressed at segment boundaries: `rules_code.SKIP_PACKAGES`
@@ -398,7 +398,7 @@ Every rule ships with `cwe`, `description`, `impact`, `remediation` and `verify`
 metadata in JSON and Markdown reports. Severity is the rule's default; the
 report keeps the strongest severity/confidence when engines merge.
 
-### Native `.so` rules (17)
+### Native `.so` rules (18)
 
 | Rule | Title | Severity | MASVS | CWE | Confidence |
 |---|---|---|---|---|---|
@@ -419,8 +419,9 @@ report keeps the strongest severity/confidence when engines merge.
 | `NATIVE-HARDENING-RPATH` | Native binary embeds DT_RPATH or DT_RUNPATH search paths | medium | MASVS-CODE-4 | CWE-426 | confirmed |
 | `NATIVE-HARDENING-NOT-STRIPPED` | Native binary ships unstripped debug or static symbol tables | low | MASVS-RESILIENCE-3 | CWE-693 | confirmed |
 | `NATIVE-JNI-EXPORT` | Exported JNI native entry points detected | info | MASVS-RESILIENCE-2 | CWE-749 | confirmed |
+| `NET-WEAK-CIPHER-SUITE` | Weak TLS cipher suite named in native library | high | MASVS-NETWORK-2 | CWE-327 | likely |
 
-### Smali fallback rules (13)
+### Smali fallback rules (14)
 
 Applied only when jadx produces no sources; ids are canonical so they dedupe
 with the equivalent Java findings in this catalogue.
@@ -440,8 +441,9 @@ with the equivalent Java findings in this catalogue.
 | `PLAT-OVERLAY-WINDOW` | medium | MASVS-PLATFORM-3 | CWE-1021 | likely |
 | `NET-CERT-PINNING` | info | MASVS-NETWORK-2 | CWE-295 | confirmed |
 | `PRIV-BROADCAST` | medium | MASVS-PRIVACY-1 | CWE-927 | potential |
+| `NET-WEAK-CIPHER-SUITE` | high | MASVS-NETWORK-2 | CWE-327 | likely |
 
-### Code rules — Java/Kotlin (74)
+### Code rules — Java/Kotlin (75)
 
 `RULES` in `audit/lib/rules_code.py`. Informational rows describing defensive
 controls or public configuration (such as certificate pinning, encrypted storage,
@@ -470,6 +472,7 @@ and do not reduce the score.
 | `NET-TRUST-ALL` | TLS trust manager accepts any certificate | critical | MASVS-NETWORK-2 | CWE-295 | likely |
 | `NET-HOSTNAME` | Hostname verifier unconditionally returns true | critical | MASVS-NETWORK-2 | CWE-297 | likely |
 | `NET-TLS-VERSION` | Legacy TLS/SSL protocol version enabled | medium | MASVS-NETWORK-2 | CWE-327 | potential |
+| `NET-WEAK-CIPHER-SUITE` | Weak TLS cipher suite selected | high | MASVS-NETWORK-2 | CWE-327 | likely |
 | `KT-WEBVIEW-CLIENT` | Insecure WebViewClient object expression in Kotlin | high | MASVS-NETWORK-2 | CWE-295 | likely |
 | `NET-CERT-PINNING` | Certificate pinning in code (CertificatePinner) | info | MASVS-NETWORK-2 | CWE-295 | confirmed |
 | `STORE-PLAINTEXT` | Sensitive value written to SharedPreferences without encryption | medium | MASVS-STORAGE-1 | CWE-312 | likely |
@@ -525,7 +528,7 @@ and do not reduce the score.
 | `SECRET-STRIPE-KEY` | Hardcoded Stripe live secret key | critical | MASVS-STORAGE-2 | CWE-798 | confirmed |
 | `KT-COMPANION-SECRET` | Hardcoded credential in Kotlin companion object | high | MASVS-STORAGE-2 | CWE-798 | potential |
 
-### Manifest / resource rules (28)
+### Manifest / resource rules (31)
 
 `MANIFEST_RULES` in `audit/lib/rules_manifest.py` is pure data; payload
 extraction and the decision live in `static.manifest_findings()`. Every id
@@ -550,6 +553,9 @@ passed to `static._mk()` must exist here — a missing id raises `KeyError`
 | `MANIFEST-APP-VISIBILITY` | App requests visibility into all installed packages | low | MASVS-PRIVACY-2 | CWE-200 |
 | `MANIFEST-FLAG-SECURE` | No `FLAG_SECURE` protection on activity | info | MASVS-PRIVACY-1 | CWE-200 |
 | `MANIFEST-ACCESSIBILITY-SERVICE` | App declares an AccessibilityService | high | MASVS-PLATFORM-3 | CWE-200 |
+| `MANIFEST-PRIVILEGED-SERVICE` | App binds a highly privileged platform service | high | MASVS-PLATFORM-3 | CWE-250 |
+| `PLAT-MEDIA-PROJECTION` | App declares screen-capture capability (MediaProjection) | high | MASVS-PLATFORM-3 | CWE-200 |
+| `PRIV-USAGE-STATS` | App requests usage-access / running-task visibility | medium | MASVS-PRIVACY-2 | CWE-359 |
 | `MANIFEST-LEGACY-STORAGE` | `android:requestLegacyExternalStorage=true` (Scoped Storage opt-out) | medium | MASVS-STORAGE-1 | CWE-530 |
 | `MANIFEST-SDK` | Weak SDK levels or missing latest-platform protections | low | MASVS-CODE-1 | CWE-1104 |
 | `MANIFEST-FRAMEWORK` | Cross-platform runtime framework detected | info | MASVS-RESILIENCE-1 | CWE-1107 |

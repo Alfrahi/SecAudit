@@ -160,6 +160,21 @@ RULES = [
         note="Hostname is not validated; any valid cert for any host is accepted.",
     ),
     dict(
+        id="NET-WEAK-CIPHER-SUITE",
+        title="Weak TLS cipher suite selected",
+        severity="high",
+        masvs="MASVS-NETWORK-2",
+        cwe="CWE-327",
+        glob="*.java",
+        confidence="likely",
+        # Cipher-suite names encode their own weakness: NULL (no encryption),
+        # EXPORT (40/56-bit), RC4, single-DES/3DES, and anonymous key exchange.
+        # Matching the literal is intentional: an app only names these suites
+        # in an allow/deny list, and either use is worth review.
+        regex=(r'["\'](?:SSL|TLS)_[A-Za-z0-9_]*?_?(?:NULL|EXPORT|RC4|3DES|DES|anon)_[A-Za-z0-9_]*["\']'),
+        note="NULL/EXPORT/RC4/DES and anonymous cipher suites provide no or broken confidentiality and must not be enabled.",
+    ),
+    dict(
         id="NET-TLS-VERSION",
         title="Legacy TLS/SSL protocol version enabled",
         severity="medium",
@@ -1161,6 +1176,17 @@ NATIVE_RULES = [
         kind="elf",
         note="Inventory of Java_* and JNI_OnLoad exports crossing the managed-to-native trust boundary; review untrusted input validation and integrity checks.",
     ),
+    dict(
+        id="NET-WEAK-CIPHER-SUITE",
+        title="Weak TLS cipher suite named in native library",
+        severity="high",
+        masvs="MASVS-NETWORK-2",
+        cwe="CWE-327",
+        confidence="likely",
+        flags=re.IGNORECASE | re.MULTILINE,
+        regex=r'\b(?:SSL|TLS)_[A-Za-z0-9_]*_?(?:NULL|EXPORT|RC4|3DES|DES|anon)_[A-Za-z0-9_]*\b',
+        note="Native TLS stacks (e.g. OpenSSL cipher-name strings) can name NULL/EXPORT/RC4/DES/anonymous suites that must not be enabled.",
+    ),
 ]
 NATIVE_COMPILED = [
     dict(r, regex_c=re.compile(r["regex"], r.get("flags", re.MULTILINE)))
@@ -1318,6 +1344,16 @@ SMALI_RULES = [
         regex=r'invoke-[^;]*;->send(?:Sticky)?(?:Ordered)?Broadcast(?:AsUser)?\(',
         note="Unprotected broadcasts are visible to any receiver-declaring app.",
     ),
+    dict(
+        id="NET-WEAK-CIPHER-SUITE",
+        title="Weak TLS cipher suite named in code",
+        severity="high",
+        masvs="MASVS-NETWORK-2",
+        cwe="CWE-327",
+        confidence="likely",
+        regex=r'const-string[^"]*["\'](?:SSL|TLS)_[A-Za-z0-9_]*_?(?:NULL|EXPORT|RC4|3DES|DES|anon)_[A-Za-z0-9_]*["\']',
+        note="Smali fallback: a cipher-suite literal naming a NULL/EXPORT/RC4/DES/anonymous suite.",
+    ),
 ]
 SMALI_COMPILED = [dict(r, regex_c=re.compile(r["regex"], re.MULTILINE)) for r in SMALI_RULES]
 
@@ -1397,6 +1433,10 @@ RULE_META = {
     "NET-TLS-VERSION": {
         "remediation": "Restrict sockets to TLS 1.2+ (SSLSocket.setEnabledProtocols / ConnectionSpec) and drop setEnabledProtocols/SSLContext entries naming SSL, SSLv3, TLSv1 or TLSv1.1.",
         "verify": "Search sources for setEnabledProtocols and SSLContext.getInstance and list every protocol string they enable; confirm SSL/SSLv3/TLSv1/TLSv1.1 are gone.",
+    },
+    "NET-WEAK-CIPHER-SUITE": {
+        "remediation": "Restrict enabled suites to modern AEAD suites (TLS 1.2+ ECDHE with AES-GCM/ChaCha20-Poly1305); remove NULL, EXPORT, RC4, DES/3DES and anonymous suites from every allowlist.",
+        "verify": "List every setEnabledCipherSuites/ConnectionSpec cipher-suite literal and confirm no suite name contains NULL, EXPORT, RC4, DES/3DES, or anon.",
     },
     "STORE-PLAINTEXT": {
         "remediation": "Encrypt sensitive values with EncryptedSharedPreferences or AndroidKeyStore-backed encryption before putString/putInt.",

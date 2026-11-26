@@ -5487,6 +5487,19 @@ class TestRuleCorpus(unittest.TestCase):
                 'SSLContext ctx = SSLContext.getInstance("TLSv1.3");',
             ],
         ),
+        "NET-WEAK-CIPHER-SUITE": (
+            [
+                'socket.setEnabledCipherSuites(new String[]{"TLS_RSA_WITH_RC4_128_MD5"});',
+                'params.setEnabledCipherSuites(new String[]{"TLS_DHE_RSA_EXPORT_WITH_DES40_CBC_SHA"});',
+                'socket.setEnabledCipherSuites(new String[]{"TLS_ECDH_anon_WITH_3DES_EDE_CBC_SHA"});',
+                'socket.setEnabledCipherSuites(new String[]{"SSL_NULL_WITH_NULL_NULL"});',
+            ],
+            [
+                'socket.setEnabledCipherSuites(new String[]{"TLS_AES_256_GCM_SHA384"});',
+                'socket.setEnabledCipherSuites(new String[]{"TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256"});',
+                'String label = "RC4";',
+            ],
+        ),
         "NET-CERT-PINNING": (
             [
                 'CertificatePinner pinner = new CertificatePinner.Builder().add("api.example.com", "sha256/AAAA").build();',

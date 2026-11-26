@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "rule_count": 157,
+  "rule_count": 161,
   "rules": {
     "AUTH-BIOMETRIC-NO-CRYPTO": {
       "masvs": "MASVS-AUTH-2",
@@ -2041,6 +2041,51 @@
       ],
       "cwe": [
         "CWE-79"
+      ]
+    },
+    "MANIFEST-PRIVILEGED-SERVICE": {
+      "masvs": "MASVS-PLATFORM-3",
+      "maswe": [
+        "MASWE-0040",
+        "MASWE-0069"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-250",
+        "CWE-200"
+      ]
+    },
+    "PLAT-MEDIA-PROJECTION": {
+      "masvs": "MASVS-PLATFORM-3",
+      "maswe": [
+        "MASWE-0038",
+        "MASWE-0069"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-200"
+      ]
+    },
+    "PRIV-USAGE-STATS": {
+      "masvs": "MASVS-PRIVACY-2",
+      "maswe": [
+        "MASWE-0067",
+        "MASWE-0069"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-359"
+      ]
+    },
+    "NET-WEAK-CIPHER-SUITE": {
+      "masvs": "MASVS-NETWORK-2",
+      "maswe": [
+        "MASWE-0028",
+        "MASWE-0007"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-327"
       ]
     }
   }
