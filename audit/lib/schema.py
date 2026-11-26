@@ -24,7 +24,12 @@ VALID_ENTITY_TYPES = frozenset({
     "class", "method", "field", "component", "file",
     "library", "manifest", "endpoint", "runtime", "unknown",
 })
-VALID_VERIFICATION_STATES = frozenset({"unverified", "corroborated", "refuted_by_observation"})
+VALID_VERIFICATION_STATES = frozenset({
+    "unverified",
+    "corroborated",
+    "refuted_by_observation",
+    "needs_review",
+})
 
 # Canonical rule aliases (single source of truth shared with report.py; lowercase keys).
 CANONICAL_ALIASES: dict[str, str] = {
@@ -163,8 +168,10 @@ class Finding:
     provenance: Provenance = field(default_factory=Provenance)
     attributes: dict[str, Any] = field(default_factory=dict)
     verification: dict[str, Any] = field(
-        default_factory=lambda: {"state": "unverified", "arbitration": None}
+        default_factory=lambda: {"state": "unverified", "arbitration": None, "correlation": None}
     )
+    runtime_join_key: dict[str, Any] = field(default_factory=dict)
+    correlation: dict[str, Any] | None = None
     suppression: dict[str, Any] | None = None
     positive: bool = False
     extra: dict[str, Any] = field(default_factory=dict, compare=False)
@@ -188,6 +195,8 @@ class Finding:
             "provenance": asdict(self.provenance),
             "attributes": copy.deepcopy(self.attributes),
             "verification": copy.deepcopy(self.verification),
+            "runtime_join_key": copy.deepcopy(self.runtime_join_key) if self.runtime_join_key else None,
+            "correlation": copy.deepcopy(self.correlation),
             "suppression": copy.deepcopy(self.suppression),
             "positive": bool(self.positive),
         }
@@ -263,8 +272,10 @@ class Finding:
             ),
             attributes=copy.deepcopy(dict(data.get("attributes") or {})),
             verification=copy.deepcopy(
-                dict(data.get("verification") or {"state": "unverified", "arbitration": None})
+                dict(data.get("verification") or {"state": "unverified", "arbitration": None, "correlation": None})
             ),
+            runtime_join_key=copy.deepcopy(dict(data.get("runtime_join_key") or {})),
+            correlation=copy.deepcopy(data.get("correlation")) if isinstance(data.get("correlation"), dict) else None,
             suppression=copy.deepcopy(data.get("suppression")),
             positive=bool(data.get("positive", False)),
         )
@@ -321,10 +332,18 @@ class Finding:
         if self.taxonomy.cwe and "cwes" not in out and len(self.taxonomy.cwe) > 1:
             out["cwes"] = [c for c in self.taxonomy.cwe if c is not None and str(c).strip() not in ("", "None")]
 
-        # Verification & suppression round-trip fields.
+        # Verification, correlation & suppression round-trip fields.
         arb = self.verification.get("arbitration") if isinstance(self.verification, dict) else None
         if isinstance(arb, dict) and arb:
             out["arbitration"] = copy.deepcopy(arb)
+        corr = self.correlation if isinstance(self.correlation, dict) else (
+            self.verification.get("correlation") if isinstance(self.verification, dict) else None
+        )
+        if isinstance(corr, dict) and corr:
+            out["correlation"] = copy.deepcopy(corr)
+        verif_state = self.verification.get("state") if isinstance(self.verification, dict) else ""
+        if (isinstance(corr, dict) and corr.get("needs_review")) or verif_state == "needs_review":
+            out["needs_review"] = True
         if isinstance(self.suppression, dict):
             out["suppressed"] = True
             for sk in ("reason", "by", "date", "package", "expires", "scope", "scope_type", "legacy_scope", "finding_id", "entity"):
@@ -340,6 +359,8 @@ class Finding:
         out["evidence_sha256"] = self.evidence.sha256
         out["source_records"] = [asdict(s) for s in self.sources]
         out["provenance"] = asdict(self.provenance)
+        if self.runtime_join_key:
+            out["runtime_join_key"] = copy.deepcopy(self.runtime_join_key)
         return out
 
     @classmethod
@@ -423,6 +444,68 @@ def _split_location(location: str) -> Location:
     return Location(file=file_part, line=line_part, symbol="")
 
 
+_FRAMEWORK_CLASS_PREFIXES = (
+    "java.",
+    "javax.",
+    "sun.",
+    "dalvik.",
+    "libcore.",
+    "com.android.",
+    "android.",
+    "androidx.",
+    "org.apache.",
+    "org.json.",
+)
+HTTP_VERBS = frozenset({"GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"})
+_HTTP_VERBS = HTTP_VERBS
+
+
+def is_framework_class(cls_name: str) -> bool:
+    """True when ``cls_name`` identifies an Android/JVM platform class rather than app code."""
+    s = (cls_name or "").strip()
+    return bool(s) and any(s.startswith(prefix) for prefix in _FRAMEWORK_CLASS_PREFIXES)
+
+
+def normalize_class_name(raw_cls: str, *, package: str = "") -> str:
+    """Normalize source paths, smali descriptors, or Java names to a dotted class name."""
+    s = C.redact(str(raw_cls or "")).strip()
+    if not s or s in ("runtime", "unknown", "APK signature", "apktool/"):
+        return ""
+    if s.startswith(("http://", "https://")):
+        return ""
+    if s.startswith("L") and s.endswith(";") and ("/" in s or len(s) > 2):
+        inner = s[1:-1].strip("/")
+        return inner.replace("/", ".") if inner else ""
+    if s.startswith(".") and package and "/" not in s and not s.endswith((".java", ".kt", ".smali", ".xml", ".so")):
+        return f"{package.strip()}{s}"
+    lower = s.lower()
+    if lower.endswith((".java", ".kt", ".smali")):
+        p = s.lstrip("/")
+        p = re.sub(r"^(?:jadx/)?sources/", "", p)
+        p = re.sub(r"^smali(?:_classes\d+)?/", "", p)
+        stem = p.rsplit(".", 1)[0]
+        return stem.replace("/", ".").strip(".")
+    if "/" in s or lower.endswith((".xml", ".json", ".txt", ".properties", ".so", ".jar", ".aar", ".dex", ".bin")):
+        return ""
+    return s.strip(".")
+
+
+def to_smali_class(cls_name: str) -> str:
+    """Convert a dotted class name into a smali type descriptor (e.g. ``Lcom/example/App;``)."""
+    norm = normalize_class_name(cls_name)
+    if not norm:
+        return ""
+    return f"L{norm.replace('.', '/')};"
+
+
+def outer_class_name(cls_name: str) -> str:
+    """Strip inner/anonymous class suffixes (``com.example.App$1`` -> ``com.example.App``)."""
+    norm = normalize_class_name(cls_name)
+    if not norm:
+        return ""
+    return norm.split("$", 1)[0]
+
+
 def _derive_entity(
     raw: dict[str, Any],
     loc: Location,
@@ -449,16 +532,22 @@ def _derive_entity(
     if engine == "zap" or loc.file.startswith(("http://", "https://")):
         eid = loc.file or rule_id
         return Entity(type="endpoint", id=eid, package=pkg)
-    cls_name = C.redact(str(raw.get("cls") or "")).strip()
-    method_name = C.redact(str(raw.get("method") or "")).strip()
+    fallback_file = loc.file
+    if not fallback_file and redacted_locs and isinstance(redacted_locs[0], dict):
+        fallback_file = str(redacted_locs[0].get("file") or "")
+    # Preserve file-backed entity identity when file path is known on static/mobsf
+    # findings so finding_id stays stable when method/class context is populated.
+    if fallback_file and fallback_file not in ("runtime", "AndroidManifest.xml") and engine in ("static", "mobsf"):
+        return Entity(type="file", id=fallback_file, package=pkg)
+    cls_name = C.redact(str(raw.get("caller_cls") or raw.get("cls") or "")).strip()
+    method_name = C.redact(str(raw.get("caller_method") or raw.get("method") or "")).strip()
+    if not raw.get("caller_method") and engine == "dynamic" and method_name.upper() in HTTP_VERBS:
+        method_name = ""
     if method_name:
         eid = f"{cls_name}#{method_name}" if cls_name else method_name
         return Entity(type="method", id=eid, package=pkg or cls_name)
     if cls_name:
         return Entity(type="class", id=cls_name, package=pkg or cls_name)
-    fallback_file = loc.file
-    if not fallback_file and redacted_locs and isinstance(redacted_locs[0], dict):
-        fallback_file = str(redacted_locs[0].get("file") or "")
     if fallback_file == "AndroidManifest.xml" or rule_id.startswith("MANIFEST-"):
         return Entity(type="manifest", id=fallback_file or "AndroidManifest.xml", package=pkg)
     if fallback_file == "runtime" or engine == "dynamic":
@@ -466,6 +555,107 @@ def _derive_entity(
     if fallback_file:
         return Entity(type="file", id=fallback_file, package=pkg)
     return Entity(type="unknown", id=rule_id, package=pkg)
+
+
+def derive_runtime_join_key(
+    raw: dict[str, Any],
+    *,
+    canonical_rule: str,
+    entity: Entity,
+    loc: Location,
+    engine: str,
+    redacted_locs: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Derive canonical ``runtime_join_key`` linking static locations and runtime calls."""
+    existing = raw.get("runtime_join_key")
+    if isinstance(existing, dict) and existing.get("join_id"):
+        return C.redact_data({
+            "canonical_rule_id": str(existing.get("canonical_rule_id") or canonical_rule),
+            "entity_id": str(existing.get("entity_id") or entity.id),
+            "class_name": str(existing.get("class_name") or ""),
+            "smali_class": str(existing.get("smali_class") or ""),
+            "method": str(existing.get("method") or ""),
+            "hook_class": str(existing.get("hook_class") or ""),
+            "hook_method": str(existing.get("hook_method") or ""),
+            "discriminator": str(existing.get("discriminator") or entity.id),
+            "join_id": str(existing.get("join_id")),
+        })
+
+    loc_first = (
+        redacted_locs[0]
+        if redacted_locs and isinstance(redacted_locs[0], dict)
+        else {}
+    )
+    raw_cls = str(raw.get("cls") or loc_first.get("cls") or "").strip()
+    raw_method = str(raw.get("method") or loc_first.get("method") or "").strip()
+    raw_smali = str(raw.get("smali_class") or loc_first.get("smali_class") or "").strip()
+    caller_cls = str(raw.get("caller_cls") or "").strip()
+    caller_method = str(raw.get("caller_method") or "").strip()
+    pkg_hint = str(raw.get("package") or entity.package or "").strip()
+
+    hook_class = ""
+    hook_method = ""
+    class_name = ""
+    method_name = ""
+
+    if engine == "dynamic":
+        norm_raw_cls = normalize_class_name(raw_cls, package=pkg_hint)
+        if caller_cls:
+            class_name = normalize_class_name(caller_cls, package=pkg_hint)
+            method_name = C.redact(caller_method).strip()
+            hook_class = norm_raw_cls
+            hook_method = (
+                "" if raw_method.upper() in HTTP_VERBS and not norm_raw_cls else C.redact(raw_method).strip()
+            )
+        elif norm_raw_cls and not is_framework_class(norm_raw_cls):
+            class_name = norm_raw_cls
+            method_name = C.redact(raw_method).strip()
+            hook_class = norm_raw_cls
+            hook_method = method_name
+        else:
+            hook_class = norm_raw_cls
+            hook_method = (
+                "" if raw_method.upper() in HTTP_VERBS and not caller_cls else C.redact(raw_method).strip()
+            )
+            class_name = normalize_class_name(str(raw.get("component") or ""), package=pkg_hint)
+            method_name = C.redact(caller_method).strip()
+    else:
+        class_name = normalize_class_name(raw_cls, package=pkg_hint)
+        if not class_name and raw_smali:
+            class_name = normalize_class_name(raw_smali, package=pkg_hint)
+        if not class_name:
+            class_name = normalize_class_name(loc.file, package=pkg_hint)
+        method_name = C.redact(raw_method).strip()
+
+    smali_desc = raw_smali if raw_smali.startswith("L") and raw_smali.endswith(";") else (
+        to_smali_class(class_name) if class_name else ""
+    )
+    disc_override = C.redact(str(raw.get("discriminator") or "")).strip()
+    if disc_override:
+        discriminator = disc_override
+    elif class_name and method_name:
+        discriminator = f"{class_name}#{method_name}"
+    elif class_name:
+        discriminator = class_name
+    elif hook_class and hook_method:
+        discriminator = f"{hook_class}#{hook_method}"
+    elif hook_class:
+        discriminator = hook_class
+    else:
+        discriminator = entity.id
+
+    join_id = f"{canonical_rule}|{discriminator}" if discriminator else canonical_rule
+    return C.redact_data({
+        "canonical_rule_id": canonical_rule,
+        "entity_id": entity.id,
+        "class_name": class_name,
+        "smali_class": smali_desc,
+        "method": method_name,
+        "hook_class": hook_class,
+        "hook_method": hook_method,
+        "discriminator": discriminator,
+        "join_id": join_id,
+    })
 
 
 def _normalize_severity(raw_sev: Any) -> str:
@@ -549,6 +739,11 @@ def _redact_locations(raw_locs: Any) -> list[dict[str, Any]]:
                     pass
             if "snippet" in item:
                 loc["snippet"] = C.redact(str(item.get("snippet") or ""))
+            for k in ("cls", "method", "smali_class", "abi"):
+                if item.get(k):
+                    loc[k] = C.redact(str(item[k]))
+            if isinstance(item.get("facts"), dict):
+                loc["facts"] = C.redact_data(item["facts"])
             out.append(loc)
     return out
 
@@ -560,7 +755,9 @@ _KNOWN_HANDLED_KEYS = frozenset({
     "locations_truncated", "cwe", "cwes", "source", "sources",
     "source_records", "taxonomy", "entity", "provenance", "positive",
     "occurrences", "origin", "sdk_package", "reachability", "cve",
-    "cvss", "dependency", "version", "arbitration", "suppressed", "suppression",
+    "cvss", "dependency", "version", "arbitration", "verification",
+    "runtime_join_key", "correlation", "needs_review",
+    "suppressed", "suppression",
     "suppressed_reason", "suppressed_by", "suppressed_date", "suppressed_package",
     "suppressed_expires", "suppressed_scope", "suppressed_scope_type",
     "suppressed_legacy_scope", "suppressed_finding_id", "suppressed_entity",
@@ -665,15 +862,39 @@ def _adapt_common(
     }
 
     arb = raw.get("arbitration")
+    raw_verif = raw.get("verification") if isinstance(raw.get("verification"), dict) else {}
+    if not isinstance(arb, dict) and isinstance(raw_verif.get("arbitration"), dict):
+        arb = raw_verif.get("arbitration")
+    corr_raw = raw.get("correlation")
+    if not isinstance(corr_raw, dict) and isinstance(raw_verif.get("correlation"), dict):
+        corr_raw = raw_verif.get("correlation")
+    correlation = C.redact_data(copy.deepcopy(corr_raw)) if isinstance(corr_raw, dict) else None
     verif: dict[str, Any] = {
         "state": "unverified",
         "arbitration": copy.deepcopy(arb) if isinstance(arb, dict) else None,
+        "correlation": copy.deepcopy(correlation),
     }
     if isinstance(arb, dict):
-        if arb.get("corroborated"):
+        arb_state = str(arb.get("state") or "")
+        if arb_state == "corroborated" or arb.get("corroborated"):
             verif["state"] = "corroborated"
-        elif arb.get("refuted") or arb.get("downgraded"):
+        elif arb_state == "refuted_by_observation" or arb.get("refuted") or arb.get("downgraded"):
             verif["state"] = "refuted_by_observation"
+    if (
+        bool(raw.get("needs_review"))
+        or (isinstance(correlation, dict) and bool(correlation.get("needs_review")))
+        or raw_verif.get("state") == "needs_review"
+    ):
+        verif["state"] = "needs_review"
+
+    runtime_join_key = derive_runtime_join_key(
+        raw,
+        canonical_rule=canonical,
+        entity=entity,
+        loc=loc,
+        engine=engine,
+        redacted_locs=redacted_locs,
+    )
 
     suppression: dict[str, Any] | None = None
     if raw.get("suppressed"):
@@ -730,6 +951,8 @@ def _adapt_common(
         provenance=provenance,
         attributes=attributes,
         verification=verif,
+        runtime_join_key=runtime_join_key,
+        correlation=correlation,
         suppression=suppression,
         positive=bool(raw.get("positive") or extra_dict.get("positive", False)),
         extra=preserved_extra,

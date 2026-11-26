@@ -196,10 +196,101 @@
       "properties": {
         "state": {
           "type": "string",
-          "enum": ["unverified", "corroborated", "refuted_by_observation"]
+          "enum": ["unverified", "corroborated", "refuted_by_observation", "needs_review"]
         },
         "arbitration": {
-          "type": ["object", "null"]
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": ["corroborated", "refuted_by_observation"]
+            },
+            "evidence": { "type": "string" },
+            "count": { "type": "integer", "minimum": 0 },
+            "observation": { "type": ["object", "null"] },
+            "original_severity": { "type": "string" },
+            "downgraded_severity": { "type": "string" }
+          }
+        },
+        "correlation": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": ["linked", "ambiguous", "conflicting"]
+            },
+            "needs_review": { "type": "boolean" },
+            "match_tier": {
+              "type": "string",
+              "enum": ["exact_method", "class_fallback", "smali_fallback", "rule_fallback"]
+            },
+            "join_key": { "type": "string" },
+            "static_join_id": { "type": "string" },
+            "dynamic_join_id": { "type": "string" },
+            "linked_findings": {
+              "type": "array",
+              "items": { "type": "string" }
+            },
+            "rule_family": { "type": "string" },
+            "reason": { "type": "string" },
+            "conflicting_with": {
+              "type": "array",
+              "items": { "type": "string" }
+            },
+            "candidate_ids": {
+              "type": "array",
+              "items": { "type": "string" }
+            }
+          }
+        }
+      }
+    },
+    "runtime_join_key": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "canonical_rule_id": { "type": "string" },
+        "entity_id": { "type": "string" },
+        "class_name": { "type": "string" },
+        "smali_class": { "type": "string" },
+        "method": { "type": "string" },
+        "hook_class": { "type": "string" },
+        "hook_method": { "type": "string" },
+        "discriminator": { "type": "string" },
+        "join_id": { "type": "string" }
+      }
+    },
+    "correlation": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": ["linked", "ambiguous", "conflicting"]
+        },
+        "needs_review": { "type": "boolean" },
+        "match_tier": {
+          "type": "string",
+          "enum": ["exact_method", "class_fallback", "smali_fallback", "rule_fallback"]
+        },
+        "join_key": { "type": "string" },
+        "static_join_id": { "type": "string" },
+        "dynamic_join_id": { "type": "string" },
+        "linked_findings": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "rule_family": { "type": "string" },
+        "reason": { "type": "string" },
+        "conflicting_with": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "candidate_ids": {
+          "type": "array",
+          "items": { "type": "string" }
         }
       }
     },

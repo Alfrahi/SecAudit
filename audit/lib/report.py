@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from . import common as C
+from . import correlate as CORR
 from . import coverage as COV
 from . import coverage_engine as CE
 from . import rules_code as RC
@@ -823,249 +824,23 @@ def _rule_occurrences_section(findings: list[dict]) -> str:
 
 def _merge_into(dst: dict, src: dict, cfg: C.Config | dict | None = None) -> None:
     """Merge a duplicate finding into dst, keeping the strongest attributes."""
-    dst_extra = dst.get("extra")
-    src_extra = src.get("extra")
-    had_occ = (
-        "occurrences" in dst
-        or "occurrences" in src
-        or (isinstance(dst_extra, dict) and "occurrences" in dst_extra)
-        or (isinstance(src_extra, dict) and "occurrences" in src_extra)
-    )
-    dst_occ = _occurrence_count(dst)
-    src_occ = _occurrence_count(src)
-    if C.SEV_ORDER.get(src.get("severity", "info"), 0) > C.SEV_ORDER.get(dst.get("severity", "info"), 0):
-        dst["severity"] = src["severity"]
-    if CONF_RANK.get(src.get("confidence", ""), 0) > CONF_RANK.get(dst.get("confidence", ""), 0):
-        dst["confidence"] = src["confidence"]
-    for key in ("cwe", "description", "impact", "remediation", "verify", "version", "osv_id"):
-        if not dst.get(key) and src.get(key):
-            dst[key] = src[key]
-    if src.get("note"):
-        if dst.get("note"):
-            if src["note"] not in dst["note"]:
-                dst["note"] = f"{dst['note']}; {src['note']}"
-        else:
-            dst["note"] = src["note"]
-    if src.get("cvss") is not None:
-        if dst.get("cvss") is None or float(src["cvss"]) > float(dst["cvss"]):
-            dst["cvss"] = src["cvss"]
-    aliases_set = set(dst.get("aliases") or [])
-    aliases_set.update(src.get("aliases") or [])
-    if aliases_set:
-        dst["aliases"] = sorted(aliases_set)
-    cwes_list = list(dst.get("cwes") or [])
-    for c in (src.get("cwes") or []):
-        if c not in cwes_list:
-            cwes_list.append(c)
-    if cwes_list:
-        dst["cwes"] = cwes_list
-    refs_list = list(dst.get("references") or [])
-    for r in (src.get("references") or []):
-        if r not in refs_list:
-            refs_list.append(r)
-    if refs_list:
-        dst["references"] = refs_list[:10]
-    if not dst.get("evidence") and src.get("evidence"):
-        dst["evidence"] = src["evidence"]
-    for key in ("location", "snippet", "cvss", "cve", "dependency"):
-        if not dst.get(key) and src.get(key):
-            dst[key] = src[key]
-    locs = list(dst.get("locations") or [])
-    for loc in src.get("locations") or []:
-        if loc not in locs:
-            locs.append(loc)
-    # Cross-engine merges retain both primary locations as well as any
-    # structured locations (static findings carry file:line details).
-    for primary in (dst.get("location"), src.get("location")):
-        if primary:
-            known = {str(l.get("file")) for l in locs if isinstance(l, dict)}
-            covered = str(primary) in known or any(
-                known_file and str(primary).startswith(f"{known_file}:")
-                for known_file in known)
-            if not covered:
-                locs.append({"file": primary})
-    cap = _evidence_locations_cap(cfg=cfg)
-    if len(locs) > cap:
-        dst["locations"] = locs[:cap]
-        dst["locations_truncated"] = True
-        dst.setdefault("extra", {})["locations_truncated"] = True
-    elif locs:
-        dst["locations"] = locs
-        is_trunc = bool(
-            dst.get("locations_truncated")
-            or dst.get("extra", {}).get("locations_truncated")
-            or src.get("locations_truncated")
-            or src.get("extra", {}).get("locations_truncated")
-        )
-        dst["locations_truncated"] = is_trunc
-        if is_trunc:
-            dst.setdefault("extra", {})["locations_truncated"] = True
-    if had_occ or len(locs) > 1:
-        # Cross-engine merges combine views of the same underlying issue, so
-        # keep the highest explicit occurrence count (avoiding double-counting
-        # and path-spelling inflation across engines) or fall back to len(locs).
-        occ_total = max(dst_occ, src_occ) if had_occ else len(locs)
-        dst["occurrences"] = occ_total
-        if isinstance(dst.get("extra"), dict) and "occurrences" in dst["extra"]:
-            dst["extra"]["occurrences"] = occ_total
-    sources = sorted(_sources(dst) | _sources(src))
-    if sources:
-        dst["sources"] = sources
-        dst["source"] = "+".join(sources)
-    aliases = set(dst.get("also_reported_as") or [])
-    if src.get("rule_id") and src.get("rule_id") != dst.get("rule_id"):
-        aliases.add(str(src["rule_id"]))
-    aliases.update(src.get("also_reported_as") or [])
-    if aliases:
-        dst["also_reported_as"] = sorted(aliases)
-    for k in ("reachability", "reachability_annotation"):
-        if not dst.get(k) and src.get(k):
-            dst[k] = src[k]
-    if src.get("origin") == "app" and dst.get("origin") == "sdk":
-        dst["origin"] = "app"
-        dst["sdk_package"] = ""
-    elif not dst.get("origin") and src.get("origin"):
-        dst["origin"] = src["origin"]
-    if not dst.get("sdk_package") and src.get("sdk_package"):
-        dst["sdk_package"] = src["sdk_package"]
-
-    # Preserve baseline suppression state regardless of merge order; prefer
-    # instance-scoped metadata over legacy rule-wide metadata if both sides
-    # carry a suppression.
-    if src.get("suppressed"):
-        if not dst.get("suppressed"):
-            dst["suppressed"] = True
-            if isinstance(src.get("suppression"), dict):
-                dst["suppression"] = dict(src["suppression"])
-        elif isinstance(src.get("suppression"), dict):
-            dst_sup = dst.get("suppression")
-            src_sup = src["suppression"]
-            if not isinstance(dst_sup, dict) or (
-                dst_sup.get("legacy_scope") and not src_sup.get("legacy_scope")
-            ):
-                dst["suppression"] = dict(src_sup)
-
-
-def _cve_aliases(f: dict) -> set[str]:
-    """Collect all CVE identifiers and vulnerability aliases from a finding."""
-    aliases = set()
-    for key in ("cve", "osv_id"):
-        val = str(f.get(key) or "").strip().upper()
-        if val:
-            aliases.add(val)
-    for a in (f.get("aliases") or []):
-        if isinstance(a, str) and a.strip():
-            aliases.add(a.strip().upper())
-    for text_field in ("title", "evidence", "snippet"):
-        text = str(f.get(text_field) or "")
-        for m in re.finditer(r"CVE-\d{4}-\d+", text, re.IGNORECASE):
-            aliases.add(m.group(0).upper())
-    return aliases
+    CORR.merge_into(dst, src, cfg=cfg, promote_confidence=True)
 
 
 def _merge_duplicates(
     findings: list[dict],
     cfg: C.Config | dict | None = None,
     log_summary: bool = True,
+    *,
+    promote_confidence: bool = True,
 ) -> list[dict]:
-    """Canonicalise rule IDs and merge cross-engine duplicates.
-
-    Findings from the same engine with different evidence are preserved (for
-    example five separate exported components), but a MobSF observation, or a
-    static and dynamic observation of the same canonical rule, is folded into
-    one finding with both sources.
-    """
-    merged: list[dict] = []
-    exact: dict[tuple, dict] = {}
-    by_rule: dict[str, list[dict]] = {}
-    merge_stats: dict[str, dict] = {}
-
-    def _fold(dst: dict, src: dict, reason: str, canon_rule: str) -> None:
-        _merge_into(dst, src, cfg=cfg)
-        entry = merge_stats.setdefault(canon_rule or "UNKNOWN", {"count": 0, "reasons": set()})
-        entry["count"] += 1
-        entry["reasons"].add(reason)
-
-    for original in findings:
-        f = dict(original)
-        raw_id = str(f.get("rule_id") or "")
-        canonical = _canonical_rule_id(raw_id)
-        f["rule_id"] = canonical
-        if raw_id and raw_id != canonical:
-            f["also_reported_as"] = [raw_id]
-        if not _sources(f):
-            # Infer before the canonical ID strips the DYN- prefix.
-            f["source"] = next(iter(_engine_sources(original)))
-        key = (canonical, _norm(f.get("evidence", ""))[:120], _norm(f.get("location", "")))
-        if key in exact:
-            _fold(exact[key], f, "exact", canonical)
-            continue
-        rule_hits = by_rule.setdefault(canonical, [])
-        if canonical == "SCA-CVE":
-            match = None
-            f_aliases = _cve_aliases(f)
-            f_dep = _norm(f.get("dependency") or f.get("location") or "")
-            f_ver = _norm(f.get("version") or "")
-            if f_aliases:
-                for candidate in rule_hits:
-                    c_aliases = _cve_aliases(candidate)
-                    if f_aliases & c_aliases:
-                        c_dep = _norm(candidate.get("dependency") or candidate.get("location") or "")
-                        c_ver = _norm(candidate.get("version") or "")
-                        f_base = Path(f_dep).name if f_dep else ""
-                        c_base = Path(c_dep).name if c_dep else ""
-                        dep_matches = not f_dep or not c_dep or f_dep == c_dep or (f_base and c_base and f_base == c_base)
-                        ver_matches = not f_ver or not c_ver or f_ver == c_ver
-                        if dep_matches and ver_matches:
-                            match = candidate
-                            break
-            if match is not None:
-                _fold(match, f, "cve", canonical)
-                exact[key] = match
-                continue
-        elif "mobsf" in _sources(f):
-            # Prefer folding engine duplicates into the local static/dynamic
-            # finding rather than creating a second entry.
-            match = next((m for m in rule_hits if "mobsf" not in _sources(m)), None)
-            if match is not None:
-                _fold(match, f, "mobsf", canonical)
-                exact[key] = match
-                continue
-        else:
-            # Fold a MobSF observation into our own finding, then handle the
-            # static <-> dynamic case.  Both engines can independently report
-            # the same canonical issue (e.g. CRYPTO-ECB / DYN-CRYPTO-ECB) and
-            # must produce one finding with both sources.
-            sources = _engine_sources(f)
-            match = next((m for m in rule_hits if _sources(m) == {"mobsf"}), None)
-            if match is None:
-                for candidate in rule_hits:
-                    other = _engine_sources(candidate)
-                    if other & {"static", "dynamic"} and not (sources & other):
-                        match = candidate
-                        break
-            if match is not None:
-                _fold(match, f, "cross-engine", canonical)
-                exact[key] = match
-                continue
-        merged.append(f)
-        exact[key] = f
-        rule_hits.append(f)
-
-    if log_summary and merge_stats:
-        total_folded = sum(v["count"] for v in merge_stats.values())
-        ordered = sorted(merge_stats.items(), key=lambda kv: (-kv[1]["count"], kv[0]))
-        parts = [
-            f"{C.redact(rule_id)} x{info['count']} ({'+'.join(sorted(info['reasons']))})"
-            for rule_id, info in ordered[:8]
-        ]
-        if len(ordered) > 8:
-            parts.append(f"+{len(ordered) - 8} more rule(s)")
-        C.info(
-            f"deduplicated {total_folded} finding(s) ({len(findings)} -> {len(merged)}): {', '.join(parts)}",
-            module="report",
-        )
-    return merged
+    """Canonicalise rule IDs and merge cross-engine duplicates via correlate module."""
+    return CORR.correlate_findings(
+        findings,
+        cfg=cfg,
+        promote_confidence=promote_confidence,
+        log_summary=log_summary,
+    )
 
 
 def _active_weights(include_potential: bool = False, cfg: C.Config | dict | None = None) -> dict[str, float]:
@@ -1167,7 +942,7 @@ def _score(findings: list[dict], min_confidence: str = "potential",
     min_rank = CONF_RANK.get(str(min_confidence).lower(), 1)
     tp_weight = _thirdparty_weight(cfg=cfg)
 
-    for f in _merge_duplicates(findings, cfg=cfg, log_summary=False):
+    for f in _merge_duplicates(findings, cfg=cfg, log_summary=False, promote_confidence=False):
         if f.get("positive") or f.get("suppressed"):
             # Suppressed findings are accepted risks recorded in
             # audit/baseline.json; they must not move the risk score.
@@ -1341,6 +1116,40 @@ NO_CONFIRM_ON_INFO_RULES: set[str] = {
 }
 
 
+def _obs_anchors(obs: dict) -> list[dict[str, Any]]:
+    """Extract normalized entity anchors from an arbitration observation record."""
+    out: list[dict[str, Any]] = []
+    if obs.get("cls") or obs.get("smali_class") or obs.get("method"):
+        a = CORR._build_anchor(
+            raw_cls=str(obs.get("cls") or ""),
+            raw_smali=str(obs.get("smali_class") or ""),
+            raw_method=str(obs.get("method") or ""),
+            is_dynamic=True,
+        )
+        if a:
+            out.append(a)
+    for ent in (obs.get("entities") or []):
+        if isinstance(ent, dict):
+            a = CORR._build_anchor(
+                raw_cls=str(ent.get("cls") or ""),
+                raw_smali=str(ent.get("smali_class") or ""),
+                raw_method=str(ent.get("method") or ""),
+                is_dynamic=True,
+            )
+            if a and a not in out:
+                out.append(a)
+    return out
+
+
+def _obs_matches_finding(obs: dict, f_anchors: list[dict[str, Any]]) -> bool:
+    """True if an observation applies to ``f`` (entity-scoped when entity context exists)."""
+    o_anchors = _obs_anchors(obs)
+    if not o_anchors or not CORR.has_entity_context(f_anchors):
+        return True
+    tier, _ = CORR.match_pair(f_anchors, o_anchors)
+    return tier in ("exact_method", "class_fallback", "smali_fallback")
+
+
 def apply_arbitration(findings: list[dict], observations: list[dict] | None = None,
                       cfg: C.Config | dict | None = None) -> list[dict]:
     """Merge dynamic control observations onto findings by canonical rule ID.
@@ -1350,7 +1159,9 @@ def apply_arbitration(findings: list[dict], observations: list[dict] | None = No
     - refuted_by_observation: dynamic observed the defensive control -> downgrade 1 band and annotate
     - unverified: no dynamic observation on that rule -> unchanged
 
-    Never removes findings; respects report.dynamic_arbitration config flag.
+    When observations carry entity context, matching is scoped by entity
+    ``(class/smali, method)``; entityless observations apply rule-wide.
+    Never removes findings; respects ``report.dynamic_arbitration`` config flag.
     """
     cfg_report = C.as_config(cfg).get("report") or {}
     if not cfg_report.get("dynamic_arbitration", True):
@@ -1359,6 +1170,7 @@ def apply_arbitration(findings: list[dict], observations: list[dict] | None = No
     if observations is None:
         return findings
 
+    corr_enabled = bool(cfg_report.get("correlation", True))
     obs_by_rule: dict[str, list[dict]] = {}
     for obs in observations:
         if not isinstance(obs, dict):
@@ -1374,8 +1186,24 @@ def apply_arbitration(findings: list[dict], observations: list[dict] | None = No
         if not rule_obs:
             continue
 
-        corroborated_obs = [o for o in rule_obs if o.get("observation") == "corroborated"]
-        refuted_obs = [o for o in rule_obs if o.get("observation") in ("refuted_by_observation", "refuted")]
+        f_anchors = CORR.extract_anchors(f)
+        scoped_obs = [o for o in rule_obs if _obs_matches_finding(o, f_anchors)]
+        if not scoped_obs:
+            continue
+
+        corroborated_obs = [o for o in scoped_obs if o.get("observation") == "corroborated"]
+        refuted_obs = [o for o in scoped_obs if o.get("observation") in ("refuted_by_observation", "refuted")]
+
+        if corroborated_obs and refuted_obs and corr_enabled:
+            existing_corr = f.get("correlation") if isinstance(f.get("correlation"), dict) else {}
+            f["correlation"] = {
+                **existing_corr,
+                "state": "conflicting",
+                "needs_review": True,
+                "rule_family": cid,
+                "reason": "Runtime observations both corroborated and refuted this rule across execution paths",
+            }
+            f["needs_review"] = True
 
         if corroborated_obs:
             best_obs = corroborated_obs[0]
@@ -1483,6 +1311,30 @@ def _table(findings: list[dict]) -> str:
     return "\n".join(lines)
 
 
+_PROVENANCE_ICONS = {
+    "static": "📄",
+    "dynamic": "⚡",
+    "mobsf": "🛡️",
+    "sca": "📦",
+    "zap": "🌐",
+    "apkid": "🧬",
+}
+_SOURCE_DISPLAY_ORDER = ("static", "dynamic", "mobsf", "sca", "zap", "apkid")
+
+
+def _format_source(f: dict) -> str:
+    """Render engine provenance with icons for linked cross-engine findings."""
+    srcs = _sources(f)
+    corr = f.get("correlation") if isinstance(f.get("correlation"), dict) else {}
+    is_linked = (len(srcs) > 1) or (corr.get("state") == "linked")
+    if not is_linked:
+        return str(f.get("source") or "static")
+    order_idx = {name: i for i, name in enumerate(_SOURCE_DISPLAY_ORDER)}
+    ordered = sorted(srcs, key=lambda s: (order_idx.get(s, 99), s))
+    badges = " + ".join(f"{_PROVENANCE_ICONS.get(s, '🔹')} {s}" for s in ordered)
+    return f"{badges} (source: {'+'.join(ordered)})"
+
+
 def _block(f: dict, idx: int, cfg: C.Config | dict | None = None) -> str:
     # Everything that reaches a report passes through common.redact(): ZAP
     # alerts embed the request URL (whose query string can carry ?token=...)
@@ -1549,6 +1401,15 @@ def _block(f: dict, idx: int, cfg: C.Config | dict | None = None) -> str:
         lines.append(f"- **Arbitration:** Corroborated by runtime observation ({C.redact(str(arb.get('evidence')))})")
     elif arb_state == "refuted_by_observation":
         lines.append(f"- **Arbitration:** Downgraded from {arb.get('original_severity')} based on runtime observation ({C.redact(str(arb.get('evidence')))})")
+    corr = f.get("correlation") if isinstance(f.get("correlation"), dict) else {}
+    if corr.get("state") == "linked":
+        tier_label = C.redact(str(corr.get("match_tier") or "linked"))
+        join_key = C.redact(str(corr.get("join_key") or ""))
+        join_suffix = f" (join: `{join_key}`)" if join_key else ""
+        lines.append(f"- **Correlation:** Linked static+dynamic evidence via {tier_label}{join_suffix}")
+    if f.get("needs_review") or corr.get("needs_review") or corr.get("state") in ("conflicting", "ambiguous"):
+        rev_reason = C.redact(str(corr.get("reason") or "conflicting or ambiguous correlation requires manual review"))
+        lines.append(f"- **Review Status:** `needs_review` — {rev_reason}")
     metadata = ("\n" + "\n".join(lines)) if lines else ""
     reach = f.get("reachability_annotation")
     if not reach and f.get("reachability") == "permission_not_declared":
@@ -1564,13 +1425,14 @@ def _block(f: dict, idx: int, cfg: C.Config | dict | None = None) -> str:
     alias_line = f"\n- **Also Reported As:** {', '.join(f['also_reported_as'])}" if f.get("also_reported_as") else ""
     occ = _occurrence_count(f)
     occ_line = f"\n- **Occurrences:** {occ}" if occ > 1 else ""
+    source_line = _format_source(f)
     return f"""### {idx}. {title}
 
 - **ID:** {f.get('rule_id')}{alias_line}
 - **Severity:** {C.SEV_LABEL.get(f.get('severity', 'info'), f.get('severity'))}
 - **MASVS:** {f.get('masvs') or '—'}
 - **Confidence:** {f.get('confidence', 'potential')}
-- **Source:** {f.get('source', 'static')}
+- **Source:** {source_line}
 - **Location:** `{loc}`{occ_line}
 - **Evidence:** {ev}{cve}{extra}{metadata}{snip}{note_line}
 """
@@ -1680,13 +1542,20 @@ def load_findings(slug: str, cfg: C.Config | dict | None = None) -> list[dict]:
     # Apply baseline before canonicalisation so raw engine rule IDs (e.g.
     # MOBSF-* / DYN-*) and pre-merge finding_id entries match directly.
     apply_baseline(out, package=pkg or None, cfg=c)
-    uniq = _merge_duplicates(out, cfg=c)
     obs_file = base / "dynamic" / "observations.json"
     observations = C.read_json(obs_file) if obs_file.exists() else None
     if isinstance(observations, dict):
         observations = observations.get("observations", [])
-    if isinstance(observations, list):
-        apply_arbitration(uniq, observations, cfg=c)
+    obs_list = observations if isinstance(observations, list) else None
+    uniq = CORR.correlate_findings(
+        out,
+        observations=obs_list,
+        cfg=c,
+        promote_confidence=False,
+        log_summary=True,
+    )
+    if obs_list is not None:
+        apply_arbitration(uniq, obs_list, cfg=c)
     return sorted(uniq, key=lambda f: -C.SEV_ORDER.get(f.get("severity", "info"), 0))
 
 
@@ -2002,6 +1871,20 @@ def render_sarif(findings: list[dict], context: dict | None = None) -> str:
                 "primaryLocationHash": fp_hash,
             },
         }
+        corr = f.get("correlation") if isinstance(f.get("correlation"), dict) else None
+        needs_rev = bool(f.get("needs_review") or (corr and corr.get("needs_review")))
+        res_srcs = sorted(_sources(f))
+        if corr or needs_rev or len(res_srcs) > 1:
+            props: dict[str, Any] = {}
+            if res_srcs:
+                props["sources"] = res_srcs
+            if needs_rev:
+                props["needsReview"] = True
+            if corr:
+                props["correlation"] = corr
+            if isinstance(f.get("runtime_join_key"), dict):
+                props["runtimeJoinKey"] = f["runtime_join_key"]
+            result_entry["properties"] = props
         sarif_results.append(result_entry)
 
     sarif_doc = {
@@ -2198,6 +2081,13 @@ def render_app(apk: Path, include_potential: bool = False,
         sev_table += f"\n| Suppressed (accepted risk) | {len(suppressed)} |"
     if refuted:
         sev_table += f"\n| Evidence arbitration (downgraded) | {len(refuted)} |"
+    needs_review_count = sum(
+        1 for f in active
+        if f.get("needs_review")
+        or (isinstance(f.get("correlation"), dict) and f["correlation"].get("needs_review"))
+    )
+    if needs_review_count:
+        sev_table += f"\n| Needs review (correlation conflict/ambiguous) | {needs_review_count} |"
     def _format_sup_line(f: dict) -> str:
         sup = f.get("suppression") or {}
         reason = C.redact(str(sup.get("reason") or "accepted risk"))

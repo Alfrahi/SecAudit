@@ -1,0 +1,1062 @@
+"""Tests for cross-engine static/dynamic finding correlation and join metadata."""
+from __future__ import annotations
+
+import copy
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import jsonschema
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+AUDIT_DIR = ROOT / "audit"
+for p in (str(ROOT), str(AUDIT_DIR)):
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
+from lib import common as C
+from lib import correlate as CORR
+from lib import dynamic as D
+from lib import report as R
+from lib import schema as SC
+from lib import static as S
+
+
+class TestSchemaJoinKeysAndStates(unittest.TestCase):
+    """Verify runtime join keys, correlation fields, and schema validation."""
+
+    def test_valid_verification_states_include_needs_review(self):
+        self.assertIn("needs_review", SC.VALID_VERIFICATION_STATES)
+
+    def test_class_normalization_helpers(self):
+        self.assertEqual(
+            SC.normalize_class_name("sources/com/example/app/Vault$Inner.java"),
+            "com.example.app.Vault$Inner",
+        )
+        self.assertEqual(
+            SC.normalize_class_name("Lcom/example/app/Vault$Inner;"),
+            "com.example.app.Vault$Inner",
+        )
+        self.assertEqual(
+            SC.normalize_class_name("smali_classes2/a/b/c.smali"),
+            "a.b.c",
+        )
+        self.assertEqual(SC.to_smali_class("a.b.c"), "La/b/c;")
+        self.assertEqual(SC.outer_class_name("com.example.Vault$1$2"), "com.example.Vault")
+        self.assertTrue(SC.is_framework_class("android.webkit.WebView"))
+        self.assertFalse(SC.is_framework_class("com.example.PortalClient"))
+
+    def test_derive_runtime_join_key_excludes_http_verbs(self):
+        net_dyn = {
+            "rule": "DYN-NET-CLEARTEXT",
+            "method": "GET",
+            "cls": "com.example.ApiClient",
+            "caller_cls": "com.example.ApiClient",
+            "caller_method": "fetchProfile",
+            "hook": "network",
+        }
+        rjk = SC.derive_runtime_join_key(
+            net_dyn,
+            canonical_rule="NET-CLEARTEXT",
+            entity=SC.Entity(type="class", id="com.example.ApiClient"),
+            loc=SC.Location(file="runtime"),
+            engine="dynamic",
+        )
+        self.assertEqual(rjk["class_name"], "com.example.ApiClient")
+        self.assertEqual(rjk["method"], "fetchProfile")
+        self.assertEqual(rjk["smali_class"], "Lcom/example/ApiClient;")
+        self.assertIn("com.example.ApiClient#fetchProfile", rjk["join_id"])
+
+        # Bare HTTP verb with no caller method must not become the Java method key.
+        net_no_caller = {
+            "rule": "DYN-NET-CLEARTEXT",
+            "method": "POST",
+            "url": "http://example.com/api",
+        }
+        rjk_bare = SC.derive_runtime_join_key(
+            net_no_caller,
+            canonical_rule="NET-CLEARTEXT",
+            entity=SC.Entity(type="network_endpoint", id="http://example.com/api"),
+            loc=SC.Location(file="runtime"),
+            engine="dynamic",
+        )
+        self.assertEqual(rjk_bare.get("method", ""), "")
+        self.assertEqual(rjk_bare["hook_method"], "")
+
+    def test_finding_roundtrip_and_v1_schema_with_correlation_fields(self):
+        schema = json.loads((AUDIT_DIR / "schemas" / "finding-v1.schema.json").read_text(encoding="utf-8"))
+        raw = {
+            "rule_id": "WEB-SSL-ERROR",
+            "title": "WebView proceeds through TLS errors",
+            "severity": "critical",
+            "masvs": "MASVS-NETWORK-2",
+            "confidence": "likely",
+            "evidence": "handler.proceed() called",
+            "location": "sources/com/example/PortalActivity.java:44",
+            "source": "static",
+            "sources": ["static", "dynamic"],
+            "locations": [
+                {
+                    "file": "sources/com/example/PortalActivity.java",
+                    "line": 44,
+                    "cls": "com.example.PortalActivity$1",
+                    "smali_class": "Lcom/example/PortalActivity$1;",
+                    "method": "onReceivedSslError",
+                }
+            ],
+            "needs_review": True,
+            "correlation": {
+                "state": "conflicting",
+                "needs_review": True,
+                "match_tier": "exact_method",
+                "rule_family": "pinning",
+                "join_key": "com.example.PortalActivity$1#onReceivedSslError",
+                "reason": "Cross-engine control claims disagree",
+                "conflicting_with": ["abcdef0123456789"],
+            },
+            "verification": {
+                "state": "needs_review",
+                "arbitration": {
+                    "state": "corroborated",
+                    "evidence": "SslErrorHandler.proceed()",
+                    "count": 1,
+                    "observation": None,
+                },
+            },
+        }
+        f_obj = SC.from_static(raw)
+        v1 = f_obj.to_v1()
+        v2 = f_obj.to_v2()
+        jsonschema.validate(v2, schema)
+        self.assertEqual(SC.validate_finding(v2), [])
+        self.assertEqual(v2["verification"]["state"], "needs_review")
+        self.assertEqual(v2["verification"]["arbitration"]["state"], "corroborated")
+        self.assertTrue(v1["needs_review"])
+        self.assertEqual(v1["runtime_join_key"]["class_name"], "com.example.PortalActivity$1")
+        self.assertEqual(v1["runtime_join_key"]["method"], "onReceivedSslError")
+        self.assertEqual(v1["correlation"]["state"], "conflicting")
+
+        reloaded_obj = SC.Finding.from_v2(v2)
+        reloaded = reloaded_obj.to_v1()
+        jsonschema.validate(reloaded_obj.to_v2(), schema)
+        self.assertEqual(reloaded["runtime_join_key"], v1["runtime_join_key"])
+        self.assertEqual(reloaded["correlation"], v1["correlation"])
+
+        bad_corr = copy.deepcopy(v2)
+        bad_corr["correlation"]["state"] = "unknown_state"
+        with self.assertRaises(jsonschema.ValidationError):
+            jsonschema.validate(bad_corr, schema)
+
+    def test_redacts_secrets_in_location_context(self):
+        tok = "sk_live_" + "abcdefghijklmnopqrstuvwx"
+        f_obj = SC.from_static({
+            "rule_id": "CRYPTO-KEY",
+            "title": "Hardcoded key",
+            "severity": "high",
+            "masvs": "MASVS-CRYPTO-1",
+            "confidence": "potential",
+            "evidence": f"Key literal token={tok}",
+            "location": "sources/com/example/SecretHolder.java:10",
+            "locations": [{
+                "file": "sources/com/example/SecretHolder.java",
+                "line": 10,
+                "cls": "com.example.SecretHolder",
+                "method": f"token={tok}",
+                "facts": {"raw_token": tok},
+            }],
+        })
+        v1 = f_obj.to_v1()
+        serialized = json.dumps(v1)
+        self.assertNotIn(tok, serialized)
+        self.assertIn("sk_live_abcd[REDACTED]", serialized)
+
+
+class TestStaticAndSmaliContextExtraction(unittest.TestCase):
+    """Verify Java, Kotlin, and Smali enclosing class/method extraction."""
+
+    def test_extract_java_nested_and_anonymous_method_ignores_strings_and_comments(self):
+        src = (
+            "package com.example.auth;\n"
+            "public class LoginScreen {\n"
+            "    // class FakeCommentClass { void fakeMethod() {} }\n"
+            '    private static final String NOISE = "class FakeString { void decoy() {} }";\n'
+            "    public static class Helper {\n"
+            "        public void setupWebView(WebView w) {\n"
+            "            w.setWebViewClient(new WebViewClient() {\n"
+            "                @Override\n"
+            "                public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {\n"
+            "                    handler.proceed();\n"
+            "                }\n"
+            "            });\n"
+            "        }\n"
+            "    }\n"
+            "}\n"
+        )
+        pos = src.index("handler.proceed()")
+        cls, method, smali = S._extract_java_kotlin_context(src, pos, "com/example/auth/LoginScreen.java")
+        self.assertEqual(method, "onReceivedSslError")
+        self.assertTrue(cls.startswith("com.example.auth.LoginScreen"))
+        self.assertTrue(smali.startswith("Lcom/example/auth/LoginScreen"))
+
+    def test_extract_kotlin_class_and_methods(self):
+        src = (
+            "package com.example.kt\n"
+            "class CryptoBox {\n"
+            "    fun encryptToken(raw: ByteArray): Cipher {\n"
+            '        return Cipher.getInstance("AES/ECB/PKCS5Padding")\n'
+            "    }\n"
+            '    fun digestOneLine(x: String) = MessageDigest.getInstance("MD5")\n'
+            "}\n"
+        )
+        pos_block = src.index("Cipher.getInstance")
+        cls1, m1, _ = S._extract_java_kotlin_context(src, pos_block, "com/example/kt/CryptoBox.kt")
+        self.assertEqual(cls1, "com.example.kt.CryptoBox")
+        self.assertEqual(m1, "encryptToken")
+
+        pos_expr = src.index("MessageDigest.getInstance")
+        cls2, m2, _ = S._extract_java_kotlin_context(src, pos_expr, "com/example/kt/CryptoBox.kt")
+        self.assertEqual(cls2, "com.example.kt.CryptoBox")
+        self.assertEqual(m2, "digestOneLine")
+
+    def test_scan_code_populates_location_class_method_and_smali(self):
+        with tempfile.TemporaryDirectory() as td:
+            src_dir = Path(td)
+            java_file = src_dir / "com" / "example" / "Wallet.java"
+            java_file.parent.mkdir(parents=True)
+            java_file.write_text(
+                "package com.example;\n"
+                "import javax.crypto.Cipher;\n"
+                "public class Wallet {\n"
+                "    public void sealCard() throws Exception {\n"
+                '        Cipher c = Cipher.getInstance("AES/ECB/PKCS5Padding");\n'
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            findings = S.scan_code(src_dir)
+            ecb = [f for f in findings if f.rule_id == "CRYPTO-ECB"]
+            self.assertEqual(len(ecb), 1)
+            loc = ecb[0].extra["locations"][0]
+            self.assertEqual(loc["cls"], "com.example.Wallet")
+            self.assertEqual(loc["smali_class"], "Lcom/example/Wallet;")
+            self.assertEqual(loc["method"], "sealCard")
+
+            v1 = SC.from_static(ecb[0].as_dict()).to_v1()
+            self.assertEqual(v1["runtime_join_key"]["class_name"], "com.example.Wallet")
+            self.assertEqual(v1["runtime_join_key"]["method"], "sealCard")
+            self.assertEqual(v1["runtime_join_key"]["smali_class"], "Lcom/example/Wallet;")
+
+    def test_scan_smali_populates_obfuscated_class_and_method(self):
+        with tempfile.TemporaryDirectory() as td:
+            smali_root = Path(td) / "apktool" / "smali" / "a" / "b"
+            smali_root.mkdir(parents=True)
+            smali_file = smali_root / "c.smali"
+            smali_file.write_text(
+                ".class public La/b/c;\n"
+                ".super Ljava/lang/Object;\n\n"
+                ".method public b()V\n"
+                "    .locals 1\n"
+                '    const-string v0, "AES/ECB/PKCS5Padding"\n'
+                "    invoke-static {v0}, Ljavax/crypto/Cipher;->getInstance(Ljava/lang/String;)Ljavax/crypto/Cipher;\n"
+                "    return-void\n"
+                ".end method\n",
+                encoding="utf-8",
+            )
+            findings = S.scan_smali(Path(td) / "apktool")
+            ecb = [f for f in findings if f.rule_id == "CRYPTO-ECB"]
+            self.assertEqual(len(ecb), 1)
+            loc = ecb[0].extra["locations"][0]
+            self.assertEqual(loc["cls"], "a.b.c")
+            self.assertEqual(loc["smali_class"], "La/b/c;")
+            self.assertEqual(loc["method"], "b")
+
+
+class TestFridaCallerAndDynamicContext(unittest.TestCase):
+    """Verify Frida stack caller enrichment and dynamic context collection."""
+
+    @unittest.skipUnless(shutil.which("node"), "node runtime required for _util.js harness")
+    def test_frida_util_caller_enrichment_in_node_harness(self):
+        util_path = AUDIT_DIR / "frida" / "_util.js"
+        script = f"""
+const fs = require('fs');
+const vm = require('vm');
+const sent = [];
+const fakeFrames = [
+  {{ getClassName: () => 'dalvik.system.VMStack', getMethodName: () => 'getThreadStackTrace' }},
+  {{ getClassName: () => 'java.lang.Thread', getMethodName: () => 'getStackTrace' }},
+  {{ getClassName: () => 'android.webkit.WebView', getMethodName: () => 'loadUrl' }},
+  {{ getClassName: () => 'com.example.PortalActivity$1', getMethodName: () => 'onReceivedSslError' }},
+];
+let activeFrames = fakeFrames;
+const ctx = vm.createContext({{
+  Java: {{
+    available: true,
+    perform: (fn) => fn(),
+    use: (name) => ({{
+      currentThread: () => ({{ getStackTrace: () => activeFrames }}),
+    }}),
+  }},
+  send: (msg) => sent.push(msg),
+  setTimeout: (fn) => fn(),
+  console: console,
+  __SEC: {{}},
+}});
+vm.runInContext(fs.readFileSync({json.dumps(str(util_path))}, 'utf8'), ctx);
+ctx.__boot();
+const c = ctx.__caller('android.webkit.WebView');
+activeFrames = [
+  {{ getClassName: () => 'com.example.Foo', getMethodName: () => 'bridgeCall' }},
+  {{ getClassName: () => 'com.example.FooActivity', getMethodName: () => 'onCreate' }},
+];
+const boundaryCaller = ctx.__caller('com.example.Foo');
+activeFrames = fakeFrames;
+ctx.__send('ssl', {{ event: 'SslErrorHandler.proceed', cls: 'android.webkit.WebViewClient', method: 'onReceivedSslError' }});
+ctx.__send('logs', {{ tag: 'AppTag', msg_len: 12 }});
+process.stdout.write(JSON.stringify({{ caller: c, boundaryCaller, sent }}));
+"""
+        proc = subprocess.run(
+            ["node", "-e", script],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        out = json.loads(proc.stdout)
+        self.assertEqual(out["caller"]["caller_cls"], "com.example.PortalActivity$1")
+        self.assertEqual(out["caller"]["caller_method"], "onReceivedSslError")
+        self.assertEqual(out["boundaryCaller"]["caller_cls"], "com.example.FooActivity")
+        self.assertEqual(out["boundaryCaller"]["caller_method"], "onCreate")
+
+        ssl_evt = next(m for m in out["sent"] if m.get("hook") == "ssl")
+        self.assertEqual(ssl_evt["data"]["caller_cls"], "com.example.PortalActivity$1")
+        self.assertEqual(ssl_evt["data"]["caller_method"], "onReceivedSslError")
+
+        log_evt = next(m for m in out["sent"] if m.get("hook") == "logs")
+        self.assertNotIn("caller_cls", log_evt["data"])
+
+    def test_frida_util_caller_boundary_contract(self):
+        util_js = (AUDIT_DIR / "frida" / "_util.js").read_text(encoding="utf-8")
+        wv_js = (AUDIT_DIR / "frida" / "06_webview.js").read_text(encoding="utf-8")
+        self.assertIn("clsName === targetCls || clsName.indexOf(targetCls + '$') === 0", util_js)
+        self.assertIn("cls: 'android.webkit.WebView'", wv_js)
+
+    def test_dynamic_collector_preserves_distinct_callers_and_observations_never_leak(self):
+        secret = "sk_live_" + "zyxwvutsrqponmlkjihgfedc"
+        events = [
+            {
+                "hook": "crypto",
+                "ts": 100,
+                "data": {
+                    "event": "Cipher.getInstance",
+                    "transformation": "AES/ECB/PKCS5Padding",
+                    "cls": "javax.crypto.Cipher",
+                    "method": "getInstance",
+                    "caller_cls": "com.example.AlphaCrypto",
+                    "caller_method": "encryptCard",
+                },
+            },
+            {
+                "hook": "crypto",
+                "ts": 101,
+                "data": {
+                    "event": "Cipher.getInstance",
+                    "transformation": "AES/ECB/PKCS5Padding",
+                    "cls": "javax.crypto.Cipher",
+                    "method": "getInstance",
+                    "caller_cls": "com.example.BetaCrypto",
+                    "caller_method": "wrapToken",
+                },
+            },
+            {
+                "hook": "network",
+                "ts": 102,
+                "data": {
+                    "event": "HTTP.request",
+                    "method": "GET",
+                    "cleartext": True,
+                    "host": "api.example.com",
+                    "url": f"http://api.example.com/v1?secret={secret}",
+                    "caller_cls": "com.example.ApiClient",
+                    "caller_method": "syncFeed",
+                },
+            },
+        ]
+        summary = D._collect_keys(events)
+        findings = summary["findings"]
+        ecb = [f for f in findings if f["rule_id"] == "DYN-CRYPTO-ECB"]
+        self.assertEqual(len(ecb), 2)
+        self.assertEqual(
+            {(f["caller_cls"], f["caller_method"]) for f in ecb},
+            {("com.example.AlphaCrypto", "encryptCard"), ("com.example.BetaCrypto", "wrapToken")},
+        )
+
+        net = next(f for f in findings if f["rule_id"] == "DYN-NET-CLEARTEXT")
+        self.assertEqual(net["caller_cls"], "com.example.ApiClient")
+        self.assertEqual(net["caller_method"], "syncFeed")
+        self.assertNotIn(secret, json.dumps(summary))
+
+        obs = D.collect_observations(events)
+        ecb_obs = [o for o in obs if o["rule_id"] == "CRYPTO-ECB"]
+        self.assertEqual(len(ecb_obs), 2)
+        self.assertTrue(all(o["observation"] == "corroborated" for o in ecb_obs))
+        self.assertEqual(
+            {(o["cls"], o["method"]) for o in ecb_obs},
+            {("com.example.AlphaCrypto", "encryptCard"), ("com.example.BetaCrypto", "wrapToken")},
+        )
+        self.assertNotIn(secret, json.dumps(obs))
+
+    def test_add_javascript_interface_without_caller_does_not_misattribute_bridge_class(self):
+        raw_evt = {
+            "event": "addJavascriptInterface",
+            "cls": "android.webkit.WebView",
+            "class": "com.example.BridgeObj",
+            "method": "addJavascriptInterface",
+            "methods": ["leakToken", "getDeviceId"],
+        }
+        ctx = D._infer_dynamic_context("webview", raw_evt, "DYN-WEB-JS-BRIDGE")
+        self.assertNotIn("caller_cls", ctx)
+        self.assertNotIn("caller_method", ctx)
+        self.assertEqual(ctx.get("hook_class"), "android.webkit.WebView")
+        self.assertEqual(ctx.get("hook_method"), "addJavascriptInterface")
+        self.assertEqual(ctx.get("discriminator"), "com.example.BridgeObj")
+
+        rjk = SC.derive_runtime_join_key(
+            {**raw_evt, **ctx},
+            canonical_rule="WEB-JS-BRIDGE",
+            entity=SC.Entity(type="runtime", id="WEB-JS-BRIDGE@runtime"),
+            loc=SC.Location(file="runtime"),
+            engine="dynamic",
+        )
+        self.assertEqual(rjk["class_name"], "")
+
+    def test_collect_observations_does_not_copy_framework_hook_method_without_caller_method(self):
+        obs = D.collect_observations([{
+            "hook": "crypto",
+            "ts": 10,
+            "data": {
+                "event": "Cipher.getInstance",
+                "transformation": "AES/ECB/PKCS5Padding",
+                "cls": "javax.crypto.Cipher",
+                "method": "getInstance",
+                "caller_cls": "com.example.Wallet",
+            },
+        }])
+        self.assertEqual(len(obs), 1)
+        self.assertEqual(obs[0]["cls"], "com.example.Wallet")
+        self.assertNotIn("method", obs[0])
+
+    def test_smali_class_past_2000_chars_extracts_context(self):
+        header_pad = "# " + ("long comment line\n" * 130)
+        self.assertGreater(len(header_pad), 2200)
+        smali_text = (
+            f"{header_pad}"
+            ".class public La/b/LateClass;\n"
+            ".super Ljava/lang/Object;\n\n"
+            ".method public encrypt()V\n"
+            '    const-string v0, "AES/ECB/PKCS5Padding"\n'
+            "    return-void\n"
+            ".end method\n"
+        )
+        pos = smali_text.index("AES/ECB/PKCS5Padding")
+        cls_name, method_name, smali_cls = S._extract_smali_context(smali_text, pos, "a/b/LateClass.smali")
+        self.assertEqual(cls_name, "a.b.LateClass")
+        self.assertEqual(smali_cls, "La/b/LateClass;")
+        self.assertEqual(method_name, "encrypt")
+
+
+    def test_extract_kotlin_variants_and_java_annotation(self):
+        kt_src = (
+            "package com.example.kt\n"
+            "sealed class AuthState {\n"
+            "    data class Loaded(val token: String) : AuthState()\n"
+            "    companion object Factory {\n"
+            "        fun build(): String {\n"
+            '            return "http://insecure.example"\n'
+            "        }\n"
+            "    }\n"
+            "}\n"
+            "value class Wrapper(val raw: String) {\n"
+            "    fun leak() = raw\n"
+            "}\n"
+        )
+        c1, m1, _ = S._extract_java_kotlin_context(kt_src, kt_src.index("insecure.example"), "com/example/kt/AuthState.kt")
+        self.assertEqual(c1, "com.example.kt.AuthState$Factory")
+        self.assertEqual(m1, "build")
+        c2, m2, _ = S._extract_java_kotlin_context(
+            kt_src, kt_src.index("raw", kt_src.index("fun leak() = ")), "com/example/kt/AuthState.kt"
+        )
+        self.assertEqual(c2, "com.example.kt.Wrapper")
+        self.assertEqual(m2, "leak")
+
+        anno_src = "package com.example;\npublic @interface Marker {\n    String url() default \"http://x\";\n}\n"
+        ca, _, _ = S._extract_java_kotlin_context(anno_src, anno_src.index("http://x"), "com/example/Marker.java")
+        self.assertEqual(ca, "com.example.Marker")
+
+
+class TestCorrelationEngineAndFixtureFlows(unittest.TestCase):
+    """Test join matching tiers, conflict detection, ambiguity, and confidence policy."""
+
+    def setUp(self):
+        self.old_config = copy.deepcopy(dict(C.CONFIG))
+        C.CONFIG = C.Config({**self.old_config, "report": {**self.old_config.get("report", {}), "correlation": True}})
+
+    def tearDown(self):
+        C.CONFIG = C.Config(self.old_config)
+
+    def _static_finding(
+        self,
+        rule_id: str,
+        file_path: str,
+        cls: str,
+        method: str,
+        *,
+        confidence: str = "likely",
+        severity: str = "high",
+        line: int = 25,
+    ) -> dict:
+        return SC.from_static({
+            "rule_id": rule_id,
+            "title": f"{rule_id} issue",
+            "severity": severity,
+            "masvs": "MASVS-CRYPTO-1",
+            "confidence": confidence,
+            "evidence": f"1 occurrence in {file_path}",
+            "location": f"{file_path}:{line}",
+            "snippet": f"call in {method}()",
+            "locations": [{
+                "file": file_path,
+                "line": line,
+                "cls": cls,
+                "smali_class": SC.to_smali_class(cls) if cls else "",
+                "method": method,
+            }],
+        }).to_v1()
+
+    def _dynamic_finding(
+        self,
+        rule_id: str,
+        caller_cls: str = "",
+        caller_method: str = "",
+        *,
+        hook_class: str = "",
+        hook_method: str = "",
+        confidence: str = "confirmed",
+        severity: str = "high",
+        evidence: str = "runtime event",
+    ) -> dict:
+        raw = {
+            "rule": rule_id,
+            "rule_id": rule_id,
+            "title": f"{rule_id} runtime",
+            "severity": severity,
+            "masvs": "MASVS-CRYPTO-1",
+            "confidence": confidence,
+            "evidence": evidence,
+            "location": "runtime",
+        }
+        if caller_cls:
+            raw["caller_cls"] = caller_cls
+        if caller_method:
+            raw["caller_method"] = caller_method
+        if hook_class:
+            raw["hook_class"] = hook_class
+        if hook_method:
+            raw["hook_method"] = hook_method
+        return SC.from_dynamic(raw).to_v1()
+
+    def test_exact_method_links_static_and_dynamic_without_promoting_confidence(self):
+        st = self._static_finding(
+            "WEB-SSL-ERROR",
+            "sources/com/example/PortalClient.java",
+            "com.example.PortalClient",
+            "onReceivedSslError",
+            confidence="likely",
+            severity="critical",
+        )
+        dyn = self._dynamic_finding(
+            "DYN-WEB-SSL",
+            caller_cls="com.example.PortalClient",
+            caller_method="onReceivedSslError",
+            hook_class="android.webkit.WebViewClient",
+            hook_method="onReceivedSslError",
+            confidence="confirmed",
+            severity="critical",
+        )
+        # Positive control: merging/linking alone must NEVER promote static confidence.
+        out = CORR.correlate_findings([st, dyn], promote_confidence=False, log_summary=False)
+        self.assertEqual(len(out), 1)
+        linked = out[0]
+        self.assertEqual(linked["rule_id"], "WEB-SSL-ERROR")
+        self.assertEqual(linked["confidence"], "likely")
+        self.assertEqual(set(linked["sources"]), {"static", "dynamic"})
+        self.assertEqual(linked["correlation"]["state"], "linked")
+        self.assertEqual(linked["correlation"]["match_tier"], "exact_method")
+        self.assertFalse(linked["correlation"]["needs_review"])
+        self.assertIn("PortalClient#onReceivedSslError", linked["correlation"]["join_key"])
+
+    def test_arbitration_only_elevates_on_matching_entity_observation(self):
+        vuln = self._static_finding(
+            "WEB-SSL-ERROR",
+            "sources/com/example/VulnClient.java",
+            "com.example.VulnClient",
+            "onReceivedSslError",
+            confidence="likely",
+            severity="critical",
+        )
+        safe = self._static_finding(
+            "WEB-SSL-ERROR",
+            "sources/com/example/SafeClient.java",
+            "com.example.SafeClient",
+            "onReceivedSslError",
+            confidence="likely",
+            severity="critical",
+        )
+        observations = [
+            {
+                "rule_id": "WEB-SSL-ERROR",
+                "observation": "corroborated",
+                "evidence": "SslErrorHandler.proceed() invoked",
+                "count": 1,
+                "cls": "com.example.VulnClient",
+                "smali_class": "Lcom/example/VulnClient;",
+                "method": "onReceivedSslError",
+                "entities": [{"cls": "com.example.VulnClient", "method": "onReceivedSslError"}],
+            },
+            {
+                "rule_id": "WEB-SSL-ERROR",
+                "observation": "refuted_by_observation",
+                "evidence": "SslErrorHandler.cancel() invoked",
+                "count": 1,
+                "cls": "com.example.SafeClient",
+                "smali_class": "Lcom/example/SafeClient;",
+                "method": "onReceivedSslError",
+                "entities": [{"cls": "com.example.SafeClient", "method": "onReceivedSslError"}],
+            },
+        ]
+        R.apply_arbitration([vuln, safe], observations)
+        self.assertEqual(vuln["confidence"], "confirmed")
+        self.assertEqual(vuln["arbitration"]["state"], "corroborated")
+        self.assertEqual(safe["severity"], "high")
+        self.assertEqual(safe["arbitration"]["state"], "refuted_by_observation")
+
+    def test_obfuscated_smali_fallback_links_across_representations(self):
+        st = self._static_finding(
+            "CRYPTO-ECB",
+            "smali/a/b/c.smali",
+            "a.b.c",
+            "b",
+            confidence="potential",
+        )
+        # Simulate runtime caller without method name or outer class match.
+        dyn = self._dynamic_finding(
+            "DYN-CRYPTO-ECB",
+            caller_cls="a.b.c",
+            caller_method="",
+            hook_class="javax.crypto.Cipher",
+            hook_method="getInstance",
+        )
+        out = CORR.correlate_findings([st, dyn], promote_confidence=False, log_summary=False)
+        self.assertEqual(len(out), 1)
+        self.assertEqual(out[0]["correlation"]["state"], "linked")
+        self.assertEqual(out[0]["correlation"]["match_tier"], "smali_fallback")
+        self.assertEqual(out[0]["confidence"], "potential")
+
+    def test_disjoint_classes_remain_separate(self):
+        st = self._static_finding(
+            "CRYPTO-ECB",
+            "sources/com/example/ClassA.java",
+            "com.example.ClassA",
+            "encrypt",
+            confidence="likely",
+        )
+        dyn = self._dynamic_finding(
+            "DYN-CRYPTO-ECB",
+            caller_cls="com.example.ClassB",
+            caller_method="decrypt",
+        )
+        out = CORR.correlate_findings([st, dyn], promote_confidence=False, log_summary=False)
+        self.assertEqual(len(out), 2)
+
+    def test_ambiguous_join_and_mobsf_location_scoping(self):
+        st_a = self._static_finding(
+            "WEB-SSL-ERROR",
+            "sources/com/example/ScreenA.java",
+            "com.example.ScreenA",
+            "onReceivedSslError",
+            confidence="likely",
+            severity="critical",
+        )
+        st_b = self._static_finding(
+            "WEB-SSL-ERROR",
+            "sources/com/example/ScreenB.java",
+            "com.example.ScreenB",
+            "onReceivedSslError",
+            confidence="likely",
+            severity="critical",
+        )
+        dyn_no_ctx = self._dynamic_finding("DYN-WEB-SSL", evidence="SslErrorHandler.proceed()")
+        out = CORR.correlate_findings([st_a, st_b, dyn_no_ctx], promote_confidence=False, log_summary=False)
+        self.assertEqual(len(out), 3)
+        for item in out:
+            self.assertTrue(item.get("needs_review"))
+            self.assertEqual(item["correlation"]["state"], "ambiguous")
+            self.assertTrue(item["correlation"]["needs_review"])
+
+        # MobSF finding pointing at ScreenB folds onto ScreenB rather than ScreenA.
+        mobsf_b = SC.from_mobsf({
+            "rule_id": "MOBSF-webview_ssl",
+            "title": "WebView SSL error",
+            "severity": "medium",
+            "masvs": "MASVS-NETWORK-2",
+            "confidence": "likely",
+            "evidence": "WebView SSL bypass in ScreenB",
+            "location": "com/example/ScreenB.java:25",
+        }).to_v1()
+        st_ecb_a = self._static_finding(
+            "CRYPTO-ECB",
+            "sources/com/example/Alpha.java",
+            "com.example.Alpha",
+            "run",
+        )
+        st_ecb_b = self._static_finding(
+            "CRYPTO-ECB",
+            "sources/com/example/Beta.java",
+            "com.example.Beta",
+            "run",
+        )
+        mobsf_ecb_b = SC.from_mobsf({
+            "rule_id": "MOBSF-android_aes_ecb",
+            "title": "AES ECB",
+            "severity": "medium",
+            "masvs": "MASVS-CRYPTO-1",
+            "confidence": "likely",
+            "evidence": "AES ECB in Beta",
+            "location": "com/example/Beta.java:25",
+        }).to_v1()
+        merged_mobsf = CORR.correlate_findings([st_ecb_a, st_ecb_b, mobsf_ecb_b], log_summary=False)
+        self.assertEqual(len(merged_mobsf), 2)
+        beta = next(f for f in merged_mobsf if "Beta" in str(f.get("location")))
+        self.assertEqual(set(beta["sources"]), {"static", "mobsf"})
+        alpha = next(f for f in merged_mobsf if "Alpha" in str(f.get("location")))
+        self.assertEqual(CORR.sources_of(alpha), {"static"})
+        _ = mobsf_b
+
+    def test_multiple_exact_method_static_candidates_marked_ambiguous(self):
+        st_first = self._static_finding(
+            "CRYPTO-LEGACY",
+            "sources/com/example/HashHelper.java",
+            "com.example.HashHelper",
+            "digest",
+            confidence="likely",
+            severity="medium",
+            line=10,
+        )
+        st_second = self._static_finding(
+            "CRYPTO-LEGACY",
+            "sources/com/example/HashHelper.java",
+            "com.example.HashHelper",
+            "digest",
+            confidence="potential",
+            severity="info",
+            line=30,
+        )
+        st_second["evidence"] = "Distinct second MD5 digest usage"
+        dyn = self._dynamic_finding(
+            "DYN-CRYPTO-LEGACY",
+            caller_cls="com.example.HashHelper",
+            caller_method="digest",
+            severity="medium",
+            evidence="MessageDigest.getInstance(\"MD5\")",
+        )
+        out_fwd = CORR.correlate_findings([st_first, st_second, dyn], promote_confidence=False, log_summary=False)
+        out_rev = CORR.correlate_findings([st_second, st_first, dyn], promote_confidence=False, log_summary=False)
+        self.assertEqual(len(out_fwd), 3)
+        self.assertEqual(len(out_rev), 3)
+        for item in out_fwd + out_rev:
+            self.assertTrue(item.get("needs_review"))
+            self.assertEqual(item["correlation"]["state"], "ambiguous")
+            self.assertEqual(item["correlation"]["match_tier"], "exact_method")
+
+    def test_mobsf_cross_file_does_not_launder_location_or_severity(self):
+        local = self._static_finding(
+            "CRYPTO-ECB",
+            "sources/com/example/Right.java",
+            "com.example.Right",
+            "seal",
+            confidence="potential",
+            severity="low",
+        )
+        mobsf_other = SC.from_mobsf({
+            "rule_id": "MOBSF-android_aes_ecb",
+            "title": "AES ECB",
+            "severity": "critical",
+            "masvs": "MASVS-CRYPTO-1",
+            "confidence": "confirmed",
+            "evidence": "AES ECB elsewhere",
+            "location": "com/example/Wrong.java:99",
+            "locations": [{"file": "com/example/Wrong.java", "line": 99}],
+        }).to_v1()
+        merged = CORR.correlate_findings([local, mobsf_other], promote_confidence=False, log_summary=False)
+        self.assertEqual(len(merged), 1)
+        surviving = merged[0]
+        self.assertEqual(surviving["severity"], "low")
+        self.assertEqual(surviving["confidence"], "potential")
+        self.assertEqual(surviving["location"], "sources/com/example/Right.java:25")
+        loc_files = {loc.get("file") for loc in surviving.get("locations", [])}
+        self.assertNotIn("com/example/Wrong.java", loc_files)
+
+    def test_score_matches_unpromoted_correlation_confidence_policy(self):
+        st_potential = self._static_finding(
+            "WEB-SSL-ERROR",
+            "sources/com/example/Portal.java",
+            "com.example.Portal",
+            "onReceivedSslError",
+            confidence="potential",
+            severity="critical",
+        )
+        dyn_confirmed = self._dynamic_finding(
+            "DYN-WEB-SSL",
+            caller_cls="com.example.Portal",
+            caller_method="onReceivedSslError",
+            confidence="confirmed",
+            severity="critical",
+        )
+        # Linking static+dynamic without arbitration must not elevate static potential
+        # into the confident bucket for scoring or clamps.
+        correlated = CORR.correlate_findings([st_potential, dyn_confirmed], promote_confidence=False, log_summary=False)
+        self.assertEqual(correlated[0]["confidence"], "potential")
+        score_raw, rating_raw = R._score([st_potential, dyn_confirmed])
+        score_corr, rating_corr = R._score(correlated)
+        self.assertEqual((score_raw, rating_raw), (score_corr, rating_corr))
+        self.assertNotEqual(rating_raw, "poor")
+
+    def test_conflicting_control_claims_flagged_needs_review(self):
+        no_pin = SC.from_static({
+            "rule_id": "MANIFEST-NO-PINNING",
+            "title": "No TLS certificate pinning configured",
+            "severity": "medium",
+            "masvs": "MASVS-NETWORK-2",
+            "confidence": "potential",
+            "evidence": "no pin-set in network_security_config",
+            "location": "AndroidManifest.xml",
+        }).to_v1()
+        pin_dyn = self._dynamic_finding(
+            "DYN-SSL-PINNING-ACTIVE",
+            caller_cls="com.example.ApiClient",
+            caller_method="connect",
+            severity="info",
+            evidence="OkHttp CertificatePinner active",
+        )
+        no_flag_sec = SC.from_static({
+            "rule_id": "MANIFEST-FLAG-SECURE",
+            "title": "FLAG_SECURE not set",
+            "severity": "medium",
+            "masvs": "MASVS-PLATFORM-3",
+            "confidence": "potential",
+            "evidence": "no FLAG_SECURE in decompiled sources",
+            "location": "AndroidManifest.xml",
+        }).to_v1()
+        flag_sec_dyn = self._dynamic_finding(
+            "DYN-PLAT-SCREEN-CAPTURE",
+            caller_cls="com.example.MainActivity",
+            caller_method="onCreate",
+            severity="info",
+            evidence="Window.setFlags(FLAG_SECURE=True)",
+        )
+        out = CORR.correlate_findings(
+            [no_pin, pin_dyn, no_flag_sec, flag_sec_dyn],
+            promote_confidence=False,
+            log_summary=False,
+        )
+        self.assertEqual(len(out), 4)
+        for f in out:
+            self.assertTrue(f.get("needs_review"))
+            self.assertEqual(f["correlation"]["state"], "conflicting")
+            self.assertTrue(f["correlation"]["needs_review"])
+
+        # Contradictory observations on the same canonical rule also trigger needs_review.
+        st_crypto = self._static_finding(
+            "CRYPTO-NOIV",
+            "sources/com/example/CryptoMgr.java",
+            "com.example.CryptoMgr",
+            "initCipher",
+            confidence="likely",
+        )
+        obs = [
+            {"rule_id": "CRYPTO-NOIV", "observation": "corroborated", "evidence": "no IV"},
+            {"rule_id": "CRYPTO-NOIV", "observation": "refuted_by_observation", "evidence": "random IV"},
+        ]
+        out_obs = CORR.correlate_findings([st_crypto], observations=obs, log_summary=False)
+        self.assertTrue(out_obs[0].get("needs_review"))
+        self.assertEqual(out_obs[0]["correlation"]["state"], "conflicting")
+
+    def test_correlation_disabled_via_config_skips_joining_and_conflict_flags(self):
+        cfg = C.Config({"report": {"correlation": False}})
+        no_pin = SC.from_static({
+            "rule_id": "MANIFEST-NO-PINNING",
+            "title": "No TLS pinning",
+            "severity": "medium",
+            "masvs": "MASVS-NETWORK-2",
+            "confidence": "potential",
+            "evidence": "none",
+            "location": "AndroidManifest.xml",
+        }).to_v1()
+        pin_dyn = self._dynamic_finding("DYN-SSL-PINNING-ACTIVE", severity="info")
+        out = CORR.correlate_findings([no_pin, pin_dyn], cfg=cfg, log_summary=False)
+        self.assertEqual(len(out), 2)
+        self.assertFalse(any(f.get("needs_review") for f in out))
+
+
+class TestCorrelationReportRendering(unittest.TestCase):
+    """End-to-end load_findings + render_app checks across all output formats."""
+
+    def setUp(self):
+        self.old_config = copy.deepcopy(dict(C.CONFIG))
+        self.td = tempfile.TemporaryDirectory()
+        self.root = Path(self.td.name)
+        self.work_dir = self.root / "work"
+        self.reports_dir = self.root / "reports"
+        self.work_dir.mkdir(parents=True)
+        self.reports_dir.mkdir(parents=True)
+        self._env_patch = mock.patch.dict(os.environ, {
+            "SECAUDIT_WORK_DIR": str(self.work_dir),
+            "SECAUDIT_REPORTS_DIR": str(self.reports_dir),
+        })
+        self._env_patch.start()
+        C.CONFIG = C.Config({**self.old_config, "report": {**self.old_config.get("report", {}), "correlation": True}})
+
+    def tearDown(self):
+        self._env_patch.stop()
+        C.CONFIG = C.Config(self.old_config)
+        self.td.cleanup()
+
+    def _build_fixture_workdir(self, token_secret: str) -> tuple[Path, str]:
+        slug = "com.example.correlator"
+        apk = self.root / "app.apk"
+        apk.write_bytes(b"PK\x03\x04fakeapk")
+        wdir = self.work_dir / slug
+        (wdir / "dynamic").mkdir(parents=True)
+        (wdir / "apk.path").write_text(str(apk.resolve()), encoding="utf-8")
+        C.write_json(wdir / "inventory.json", {
+            "package": slug,
+            "schema_version": SC.SCHEMA_VERSION,
+            "badging": {"lines": {"package": [f"name='{slug}' versionName='1.0'"]}},
+        })
+        C.write_json(wdir / "static.json", {
+            "schema_version": SC.SCHEMA_VERSION,
+            "findings": [
+                {
+                    "rule_id": "WEB-SSL-ERROR",
+                    "title": "WebView proceeds through TLS errors",
+                    "severity": "critical",
+                    "masvs": "MASVS-NETWORK-2",
+                    "confidence": "likely",
+                    "evidence": "1 occurrence",
+                    "location": "com/example/PortalClient.java:82",
+                    "snippet": f'String k = "{token_secret}"; handler.proceed();',
+                    "locations": [{
+                        "file": "com/example/PortalClient.java",
+                        "line": 82,
+                        "cls": "com.example.PortalClient",
+                        "smali_class": "Lcom/example/PortalClient;",
+                        "method": "onReceivedSslError",
+                    }],
+                },
+                {
+                    "rule_id": "MANIFEST-FLAG-SECURE",
+                    "title": "FLAG_SECURE not set",
+                    "severity": "medium",
+                    "masvs": "MASVS-PLATFORM-3",
+                    "confidence": "likely",
+                    "evidence": "no FLAG_SECURE in decompiled sources",
+                    "location": "AndroidManifest.xml",
+                },
+            ],
+        })
+        C.write_json(wdir / "dynamic" / "findings.json", {
+            "schema_version": SC.SCHEMA_VERSION,
+            "findings": [
+                {
+                    "rule_id": "DYN-WEB-SSL",
+                    "title": "WebView SslErrorHandler.proceed() called at runtime",
+                    "severity": "critical",
+                    "masvs": "MASVS-NETWORK-2",
+                    "confidence": "confirmed",
+                    "evidence": "SslErrorHandler.proceed() invoked",
+                    "location": "runtime",
+                    "caller_cls": "com.example.PortalClient",
+                    "caller_method": "onReceivedSslError",
+                },
+                {
+                    "rule_id": "DYN-PLAT-SCREEN-CAPTURE",
+                    "title": "Window FLAG_SECURE enabled at runtime",
+                    "severity": "info",
+                    "masvs": "MASVS-PLATFORM-3",
+                    "confidence": "confirmed",
+                    "evidence": "Window.setFlags(FLAG_SECURE=True)",
+                    "location": "runtime",
+                    "caller_cls": "com.example.MainActivity",
+                    "caller_method": "onCreate",
+                },
+            ],
+        })
+        # Deliberately omit observations.json here so we verify linking without
+        # arbitration leaves confidence unpromoted ("likely"), while still rendering provenance.
+        return apk, slug
+
+    def test_provenance_badges_needs_review_redaction_and_all_formats(self):
+        secret = "ghp_" + "ABCDEFGHIJKLMNOPQRSTUVWXYZ123456"
+        apk, slug = self._build_fixture_workdir(secret)
+
+        loaded = R.load_findings(slug)
+        ssl_f = next(f for f in loaded if f["rule_id"] == "WEB-SSL-ERROR")
+        self.assertEqual(set(ssl_f["sources"]), {"static", "dynamic"})
+        # Confidence must NOT be promoted by merging alone without arbitration observation.
+        self.assertEqual(ssl_f["confidence"], "likely")
+        self.assertEqual(ssl_f["correlation"]["state"], "linked")
+
+        flag_f = next(f for f in loaded if f["rule_id"] == "MANIFEST-FLAG-SECURE")
+        self.assertTrue(flag_f.get("needs_review"))
+        self.assertEqual(flag_f["correlation"]["state"], "conflicting")
+
+        md_text = R.render_app(apk, fmt="markdown").path.read_text(encoding="utf-8")
+        self.assertIn("📄 static + ⚡ dynamic (source: static+dynamic)", md_text)
+        self.assertIn("**Correlation:** Linked static+dynamic evidence via exact_method", md_text)
+        self.assertIn("Needs review (correlation conflict/ambiguous)", md_text)
+        self.assertIn("**Review Status:** `needs_review`", md_text)
+        self.assertNotIn(secret, md_text)
+        self.assertIn("ghp_[REDACTED]", md_text)
+
+        html_text = R.render_app(apk, fmt="html").path.read_text(encoding="utf-8")
+        self.assertIn("📄 static + ⚡ dynamic (source: static+dynamic)", html_text)
+        self.assertIn("needs_review", html_text)
+        self.assertNotIn(secret, html_text)
+
+        json_doc = json.loads(R.render_app(apk, fmt="json").path.read_text(encoding="utf-8"))
+        ssl_json = next(f for f in json_doc["findings"] if f["rule_id"] == "WEB-SSL-ERROR")
+        self.assertEqual(set(ssl_json["sources"]), {"static", "dynamic"})
+        self.assertEqual(ssl_json["correlation"]["state"], "linked")
+        self.assertIn("runtime_join_key", ssl_json)
+        self.assertNotIn(secret, json.dumps(json_doc))
+
+        sarif_doc = json.loads(R.render_app(apk, fmt="sarif").path.read_text(encoding="utf-8"))
+        sarif_schema = json.loads((AUDIT_DIR / "schemas" / "sarif-schema-2.1.0.json").read_text(encoding="utf-8"))
+        jsonschema.validate(sarif_doc, sarif_schema)
+        results = sarif_doc["runs"][0]["results"]
+        ssl_res = next(r for r in results if r["ruleId"] == "WEB-SSL-ERROR")
+        self.assertEqual(set(ssl_res["properties"]["sources"]), {"static", "dynamic"})
+        self.assertEqual(ssl_res["properties"]["correlation"]["state"], "linked")
+        self.assertIn("runtimeJoinKey", ssl_res["properties"])
+        flag_res = next(r for r in results if r["ruleId"] == "MANIFEST-FLAG-SECURE")
+        self.assertTrue(flag_res["properties"]["needsReview"])
+        self.assertNotIn(secret, json.dumps(sarif_doc))
+
+
+if __name__ == "__main__":
+    unittest.main()

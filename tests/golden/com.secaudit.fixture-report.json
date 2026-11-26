@@ -257,6 +257,17 @@
         "run_id": "",
         "apk_sha256": "5003437ec217ff43e6ceb837a8e396b35f9862898d64ccdc1cceb4df41e7c301",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "NET-TRUST-ALL",
+        "entity_id": "com/secaudit/fixture/VulnApp.java",
+        "class_name": "com.secaudit.fixture.VulnApp",
+        "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "com.secaudit.fixture.VulnApp",
+        "join_id": "NET-TRUST-ALL|com.secaudit.fixture.VulnApp"
       }
     },
     {
@@ -326,6 +337,17 @@
         "run_id": "",
         "apk_sha256": "5003437ec217ff43e6ceb837a8e396b35f9862898d64ccdc1cceb4df41e7c301",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "WEB-SSL-ERROR",
+        "entity_id": "com/secaudit/fixture/VulnApp.java",
+        "class_name": "com.secaudit.fixture.VulnApp",
+        "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "com.secaudit.fixture.VulnApp",
+        "join_id": "WEB-SSL-ERROR|com.secaudit.fixture.VulnApp"
       }
     },
     {
@@ -403,6 +425,17 @@
         "run_id": "",
         "apk_sha256": "5003437ec217ff43e6ceb837a8e396b35f9862898d64ccdc1cceb4df41e7c301",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "CRYPTO-HARDCODED-KEY",
+        "entity_id": "com/secaudit/fixture/VulnApp.java",
+        "class_name": "com.secaudit.fixture.VulnApp",
+        "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "com.secaudit.fixture.VulnApp",
+        "join_id": "CRYPTO-HARDCODED-KEY|com.secaudit.fixture.VulnApp"
       }
     },
     {
@@ -472,6 +505,17 @@
         "run_id": "",
         "apk_sha256": "5003437ec217ff43e6ceb837a8e396b35f9862898d64ccdc1cceb4df41e7c301",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "SECRET-STRIPE-KEY",
+        "entity_id": "com/secaudit/fixture/VulnApp.java",
+        "class_name": "com.secaudit.fixture.VulnApp",
+        "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "com.secaudit.fixture.VulnApp",
+        "join_id": "SECRET-STRIPE-KEY|com.secaudit.fixture.VulnApp"
       }
     },
     {
@@ -535,6 +579,17 @@
         "run_id": "",
         "apk_sha256": "5003437ec217ff43e6ceb837a8e396b35f9862898d64ccdc1cceb4df41e7c301",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "SECRET-STRIPE-KEY",
+        "entity_id": "res/values/strings.xml",
+        "class_name": "",
+        "smali_class": "",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "res/values/strings.xml",
+        "join_id": "SECRET-STRIPE-KEY|res/values/strings.xml"
       }
     },
     {
@@ -595,6 +650,17 @@
         "run_id": "",
         "apk_sha256": "5003437ec217ff43e6ceb837a8e396b35f9862898d64ccdc1cceb4df41e7c301",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "MANIFEST-DEBUGGABLE",
+        "entity_id": "AndroidManifest.xml",
+        "class_name": "",
+        "smali_class": "",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "AndroidManifest.xml",
+        "join_id": "MANIFEST-DEBUGGABLE|AndroidManifest.xml"
       }
     },
     {
@@ -658,6 +724,17 @@
         "run_id": "",
         "apk_sha256": "5003437ec217ff43e6ceb837a8e396b35f9862898d64ccdc1cceb4df41e7c301",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "MANIFEST-CLEARTEXT",
+        "entity_id": "AndroidManifest.xml",
+        "class_name": "",
+        "smali_class": "",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "AndroidManifest.xml",
+        "join_id": "MANIFEST-CLEARTEXT|AndroidManifest.xml"
       }
     },
     {
@@ -715,6 +792,17 @@
         "run_id": "",
         "apk_sha256": "5003437ec217ff43e6ceb837a8e396b35f9862898d64ccdc1cceb4df41e7c301",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "MANIFEST-EXPORTED-NO-PERM",
+        "entity_id": "AndroidManifest.xml",
+        "class_name": "",
+        "smali_class": "",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "AndroidManifest.xml",
+        "join_id": "MANIFEST-EXPORTED-NO-PERM|AndroidManifest.xml"
       }
     },
     {
@@ -772,6 +860,17 @@
         "run_id": "",
         "apk_sha256": "5003437ec217ff43e6ceb837a8e396b35f9862898d64ccdc1cceb4df41e7c301",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "MANIFEST-EXPORTED-NO-PERM",
+        "entity_id": "AndroidManifest.xml",
+        "class_name": "",
+        "smali_class": "",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "AndroidManifest.xml",
+        "join_id": "MANIFEST-EXPORTED-NO-PERM|AndroidManifest.xml"
       }
     },
     {
@@ -835,6 +934,17 @@
         "run_id": "",
         "apk_sha256": "5003437ec217ff43e6ceb837a8e396b35f9862898d64ccdc1cceb4df41e7c301",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "MANIFEST-NETSEC-CFG",
+        "entity_id": "work/com.secaudit.fixture/apktool/res/xml/network_security_config.xml",
+        "class_name": "",
+        "smali_class": "",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "work/com.secaudit.fixture/apktool/res/xml/network_security_config.xml",
+        "join_id": "MANIFEST-NETSEC-CFG|work/com.secaudit.fixture/apktool/res/xml/network_security_config.xml"
       }
     },
     {
@@ -907,6 +1017,17 @@
         "run_id": "",
         "apk_sha256": "5003437ec217ff43e6ceb837a8e396b35f9862898d64ccdc1cceb4df41e7c301",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "CRYPTO-ECB",
+        "entity_id": "com/secaudit/fixture/VulnApp.java",
+        "class_name": "com.secaudit.fixture.VulnApp",
+        "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "com.secaudit.fixture.VulnApp",
+        "join_id": "CRYPTO-ECB|com.secaudit.fixture.VulnApp"
       }
     },
     {
@@ -979,6 +1100,17 @@
         "run_id": "",
         "apk_sha256": "5003437ec217ff43e6ceb837a8e396b35f9862898d64ccdc1cceb4df41e7c301",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "NET-CLEARTEXT",
+        "entity_id": "com/secaudit/fixture/VulnApp.java",
+        "class_name": "com.secaudit.fixture.VulnApp",
+        "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "com.secaudit.fixture.VulnApp",
+        "join_id": "NET-CLEARTEXT|com.secaudit.fixture.VulnApp"
       }
     },
     {
@@ -1044,6 +1176,17 @@
         "run_id": "",
         "apk_sha256": "5003437ec217ff43e6ceb837a8e396b35f9862898d64ccdc1cceb4df41e7c301",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "WEB-JS-BRIDGE",
+        "entity_id": "com/secaudit/fixture/VulnApp.java",
+        "class_name": "com.secaudit.fixture.VulnApp",
+        "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "com.secaudit.fixture.VulnApp",
+        "join_id": "WEB-JS-BRIDGE|com.secaudit.fixture.VulnApp"
       }
     },
     {
@@ -1120,6 +1263,17 @@
         "run_id": "",
         "apk_sha256": "5003437ec217ff43e6ceb837a8e396b35f9862898d64ccdc1cceb4df41e7c301",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "WEB-FILE-ACCESS",
+        "entity_id": "com/secaudit/fixture/VulnApp.java",
+        "class_name": "com.secaudit.fixture.VulnApp",
+        "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "com.secaudit.fixture.VulnApp",
+        "join_id": "WEB-FILE-ACCESS|com.secaudit.fixture.VulnApp"
       }
     },
     {
@@ -1190,6 +1344,17 @@
         "run_id": "",
         "apk_sha256": "5003437ec217ff43e6ceb837a8e396b35f9862898d64ccdc1cceb4df41e7c301",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "IPC-DYNAMIC-LOAD",
+        "entity_id": "com/secaudit/fixture/VulnApp.java",
+        "class_name": "com.secaudit.fixture.VulnApp",
+        "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "com.secaudit.fixture.VulnApp",
+        "join_id": "IPC-DYNAMIC-LOAD|com.secaudit.fixture.VulnApp"
       }
     },
     {
@@ -1264,6 +1429,17 @@
         "run_id": "",
         "apk_sha256": "5003437ec217ff43e6ceb837a8e396b35f9862898d64ccdc1cceb4df41e7c301",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "SECRET-JWT-TOKEN",
+        "entity_id": "com/secaudit/fixture/VulnApp.java",
+        "class_name": "com.secaudit.fixture.VulnApp",
+        "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "com.secaudit.fixture.VulnApp",
+        "join_id": "SECRET-JWT-TOKEN|com.secaudit.fixture.VulnApp"
       }
     },
     {
@@ -1335,6 +1511,17 @@
         "run_id": "",
         "apk_sha256": "5003437ec217ff43e6ceb837a8e396b35f9862898d64ccdc1cceb4df41e7c301",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "WEB-UNIVERSAL-FILE-ACCESS",
+        "entity_id": "com/secaudit/fixture/VulnApp.java",
+        "class_name": "com.secaudit.fixture.VulnApp",
+        "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "com.secaudit.fixture.VulnApp",
+        "join_id": "WEB-UNIVERSAL-FILE-ACCESS|com.secaudit.fixture.VulnApp"
       }
     },
     {
@@ -1395,6 +1582,17 @@
         "run_id": "",
         "apk_sha256": "5003437ec217ff43e6ceb837a8e396b35f9862898d64ccdc1cceb4df41e7c301",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "MANIFEST-ALLOWBACKUP",
+        "entity_id": "AndroidManifest.xml",
+        "class_name": "",
+        "smali_class": "",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "AndroidManifest.xml",
+        "join_id": "MANIFEST-ALLOWBACKUP|AndroidManifest.xml"
       }
     },
     {
@@ -1452,6 +1650,17 @@
         "run_id": "",
         "apk_sha256": "5003437ec217ff43e6ceb837a8e396b35f9862898d64ccdc1cceb4df41e7c301",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "MANIFEST-EXPORTED-NO-PERM",
+        "entity_id": "AndroidManifest.xml",
+        "class_name": "",
+        "smali_class": "",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "AndroidManifest.xml",
+        "join_id": "MANIFEST-EXPORTED-NO-PERM|AndroidManifest.xml"
       }
     },
     {
@@ -1509,6 +1718,17 @@
         "run_id": "",
         "apk_sha256": "5003437ec217ff43e6ceb837a8e396b35f9862898d64ccdc1cceb4df41e7c301",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "MANIFEST-EXPORTED-NO-PERM",
+        "entity_id": "AndroidManifest.xml",
+        "class_name": "",
+        "smali_class": "",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "AndroidManifest.xml",
+        "join_id": "MANIFEST-EXPORTED-NO-PERM|AndroidManifest.xml"
       }
     },
     {
@@ -1574,6 +1794,17 @@
         "run_id": "",
         "apk_sha256": "5003437ec217ff43e6ceb837a8e396b35f9862898d64ccdc1cceb4df41e7c301",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "MANIFEST-DEEPLINK",
+        "entity_id": "AndroidManifest.xml",
+        "class_name": "",
+        "smali_class": "",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "AndroidManifest.xml",
+        "join_id": "MANIFEST-DEEPLINK|AndroidManifest.xml"
       }
     },
     {
@@ -1640,6 +1871,17 @@
         "run_id": "",
         "apk_sha256": "5003437ec217ff43e6ceb837a8e396b35f9862898d64ccdc1cceb4df41e7c301",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "CRYPTO-LEGACY",
+        "entity_id": "com/secaudit/fixture/VulnApp.java",
+        "class_name": "com.secaudit.fixture.VulnApp",
+        "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "com.secaudit.fixture.VulnApp",
+        "join_id": "CRYPTO-LEGACY|com.secaudit.fixture.VulnApp"
       }
     },
     {
@@ -1724,6 +1966,17 @@
         "run_id": "",
         "apk_sha256": "5003437ec217ff43e6ceb837a8e396b35f9862898d64ccdc1cceb4df41e7c301",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "STORE-PLAINTEXT",
+        "entity_id": "com/secaudit/fixture/VulnApp.java",
+        "class_name": "com.secaudit.fixture.VulnApp",
+        "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "com.secaudit.fixture.VulnApp",
+        "join_id": "STORE-PLAINTEXT|com.secaudit.fixture.VulnApp"
       }
     },
     {
@@ -1802,6 +2055,17 @@
         "run_id": "",
         "apk_sha256": "5003437ec217ff43e6ceb837a8e396b35f9862898d64ccdc1cceb4df41e7c301",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "STORE-EXTERNAL",
+        "entity_id": "com/secaudit/fixture/VulnApp.java",
+        "class_name": "com.secaudit.fixture.VulnApp",
+        "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "com.secaudit.fixture.VulnApp",
+        "join_id": "STORE-EXTERNAL|com.secaudit.fixture.VulnApp"
       }
     },
     {
@@ -1871,6 +2135,17 @@
         "run_id": "",
         "apk_sha256": "5003437ec217ff43e6ceb837a8e396b35f9862898d64ccdc1cceb4df41e7c301",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "WEB-JS-ENABLED",
+        "entity_id": "com/secaudit/fixture/VulnApp.java",
+        "class_name": "com.secaudit.fixture.VulnApp",
+        "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "com.secaudit.fixture.VulnApp",
+        "join_id": "WEB-JS-ENABLED|com.secaudit.fixture.VulnApp"
       }
     },
     {
@@ -2053,6 +2328,17 @@
         "run_id": "",
         "apk_sha256": "5003437ec217ff43e6ceb837a8e396b35f9862898d64ccdc1cceb4df41e7c301",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "MANIFEST-EXPORTED-COMPONENTS",
+        "entity_id": "AndroidManifest.xml",
+        "class_name": "",
+        "smali_class": "",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "AndroidManifest.xml",
+        "join_id": "MANIFEST-EXPORTED-COMPONENTS|AndroidManifest.xml"
       }
     },
     {
@@ -2119,6 +2405,17 @@
         "run_id": "",
         "apk_sha256": "5003437ec217ff43e6ceb837a8e396b35f9862898d64ccdc1cceb4df41e7c301",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "MANIFEST-SIGNING-MODERN",
+        "entity_id": "APK signature",
+        "class_name": "",
+        "smali_class": "",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "APK signature",
+        "join_id": "MANIFEST-SIGNING-MODERN|APK signature"
       }
     }
   ],
@@ -2191,6 +2488,17 @@
         "run_id": "",
         "apk_sha256": "5003437ec217ff43e6ceb837a8e396b35f9862898d64ccdc1cceb4df41e7c301",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "CRYPTO-STATICIV",
+        "entity_id": "com/secaudit/fixture/VulnApp.java",
+        "class_name": "com.secaudit.fixture.VulnApp",
+        "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "com.secaudit.fixture.VulnApp",
+        "join_id": "CRYPTO-STATICIV|com.secaudit.fixture.VulnApp"
       }
     },
     {
@@ -2273,6 +2581,17 @@
         "run_id": "",
         "apk_sha256": "5003437ec217ff43e6ceb837a8e396b35f9862898d64ccdc1cceb4df41e7c301",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "CRYPTO-KEYSTORE",
+        "entity_id": "com/secaudit/fixture/VulnApp.java",
+        "class_name": "com.secaudit.fixture.VulnApp",
+        "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "com.secaudit.fixture.VulnApp",
+        "join_id": "CRYPTO-KEYSTORE|com.secaudit.fixture.VulnApp"
       }
     },
     {
@@ -2342,6 +2661,17 @@
         "run_id": "",
         "apk_sha256": "5003437ec217ff43e6ceb837a8e396b35f9862898d64ccdc1cceb4df41e7c301",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "IPC-EXEC",
+        "entity_id": "com/secaudit/fixture/VulnApp.java",
+        "class_name": "com.secaudit.fixture.VulnApp",
+        "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "com.secaudit.fixture.VulnApp",
+        "join_id": "IPC-EXEC|com.secaudit.fixture.VulnApp"
       }
     },
     {
@@ -2405,6 +2735,17 @@
         "run_id": "",
         "apk_sha256": "5003437ec217ff43e6ceb837a8e396b35f9862898d64ccdc1cceb4df41e7c301",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "SECRET-ASSIGN",
+        "entity_id": "assets/config.json",
+        "class_name": "",
+        "smali_class": "",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "assets/config.json",
+        "join_id": "SECRET-ASSIGN|assets/config.json"
       }
     },
     {
@@ -2462,6 +2803,17 @@
         "run_id": "",
         "apk_sha256": "5003437ec217ff43e6ceb837a8e396b35f9862898d64ccdc1cceb4df41e7c301",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "MANIFEST-TASKAFFINITY",
+        "entity_id": "AndroidManifest.xml",
+        "class_name": "",
+        "smali_class": "",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "AndroidManifest.xml",
+        "join_id": "MANIFEST-TASKAFFINITY|AndroidManifest.xml"
       }
     },
     {
@@ -2529,6 +2881,17 @@
         "run_id": "",
         "apk_sha256": "5003437ec217ff43e6ceb837a8e396b35f9862898d64ccdc1cceb4df41e7c301",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "LOG-SENSITIVE",
+        "entity_id": "com/secaudit/fixture/VulnApp.java",
+        "class_name": "com.secaudit.fixture.VulnApp",
+        "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "com.secaudit.fixture.VulnApp",
+        "join_id": "LOG-SENSITIVE|com.secaudit.fixture.VulnApp"
       }
     },
     {
@@ -2599,6 +2962,17 @@
         "run_id": "",
         "apk_sha256": "5003437ec217ff43e6ceb837a8e396b35f9862898d64ccdc1cceb4df41e7c301",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "IPC-EXPLICIT-INTENT",
+        "entity_id": "com/secaudit/fixture/VulnApp.java",
+        "class_name": "com.secaudit.fixture.VulnApp",
+        "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "com.secaudit.fixture.VulnApp",
+        "join_id": "IPC-EXPLICIT-INTENT|com.secaudit.fixture.VulnApp"
       }
     },
     {
@@ -2666,6 +3040,17 @@
         "run_id": "",
         "apk_sha256": "5003437ec217ff43e6ceb837a8e396b35f9862898d64ccdc1cceb4df41e7c301",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "PRIV-BROADCAST",
+        "entity_id": "com/secaudit/fixture/VulnApp.java",
+        "class_name": "com.secaudit.fixture.VulnApp",
+        "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "com.secaudit.fixture.VulnApp",
+        "join_id": "PRIV-BROADCAST|com.secaudit.fixture.VulnApp"
       }
     },
     {
@@ -2727,6 +3112,17 @@
         "run_id": "",
         "apk_sha256": "5003437ec217ff43e6ceb837a8e396b35f9862898d64ccdc1cceb4df41e7c301",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "MANIFEST-NO-PINNING",
+        "entity_id": "AndroidManifest.xml",
+        "class_name": "",
+        "smali_class": "",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "AndroidManifest.xml",
+        "join_id": "MANIFEST-NO-PINNING|AndroidManifest.xml"
       }
     },
     {
@@ -2787,6 +3183,17 @@
         "run_id": "",
         "apk_sha256": "5003437ec217ff43e6ceb837a8e396b35f9862898d64ccdc1cceb4df41e7c301",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "MANIFEST-FLAG-SECURE",
+        "entity_id": "AndroidManifest.xml",
+        "class_name": "",
+        "smali_class": "",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "AndroidManifest.xml",
+        "join_id": "MANIFEST-FLAG-SECURE|AndroidManifest.xml"
       }
     },
     {
@@ -2864,6 +3271,17 @@
         "run_id": "",
         "apk_sha256": "5003437ec217ff43e6ceb837a8e396b35f9862898d64ccdc1cceb4df41e7c301",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "CRYPTO-NOIV",
+        "entity_id": "com/secaudit/fixture/VulnApp.java",
+        "class_name": "com.secaudit.fixture.VulnApp",
+        "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "com.secaudit.fixture.VulnApp",
+        "join_id": "CRYPTO-NOIV|com.secaudit.fixture.VulnApp"
       }
     }
   ]

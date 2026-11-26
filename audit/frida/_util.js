@@ -11,9 +11,100 @@ function __register(fn) {
   __INSTALLERS.push(fn);
 }
 
+var _FW_FRAME_PREFIXES = [
+  'dalvik.',
+  'java.',
+  'javax.',
+  'sun.',
+  'libcore.',
+  'com.android.',
+  'android.',
+  'androidx.',
+  'kotlin.',
+  'kotlinx.',
+  'okhttp3.',
+  'com.squareup.',
+  'retrofit2.',
+  'com.google.gson.',
+  'org.apache.',
+  'org.json.',
+  'org.w3c.',
+  'org.xml.',
+  'junit.',
+];
+
+function _isFrameworkFrame(clsName) {
+  if (!clsName) return true;
+  for (var i = 0; i < _FW_FRAME_PREFIXES.length; i++) {
+    if (clsName.indexOf(_FW_FRAME_PREFIXES[i]) === 0) return true;
+  }
+  return false;
+}
+
+var _ThreadCls = null;
+
+__register(function () {
+  __install('java.lang.Thread', 2, function (T) { _ThreadCls = T; }, true);
+});
+
+/*
+ * Capture the first non-framework Java/Kotlin caller frame for runtime join correlation.
+ * Reports class/method names only — never secret values or parameters.
+ */
+function __caller(targetCls) {
+  return __safe(function () {
+    if (typeof Java === 'undefined' || !Java.available) return null;
+    var Thread = _ThreadCls;
+    if (!Thread && Java.use) {
+      Thread = __safe(function () { return Java.use('java.lang.Thread'); });
+      if (Thread) _ThreadCls = Thread;
+    }
+    if (!Thread || !Thread.currentThread) return null;
+    var th = Thread.currentThread();
+    if (!th || !th.getStackTrace) return null;
+    var frames = th.getStackTrace();
+    if (!frames || !frames.length) return null;
+    var passedTarget = !targetCls;
+    for (var i = 0; i < frames.length; i++) {
+      var fr = frames[i];
+      if (!fr) continue;
+      var clsName = String(fr.getClassName ? fr.getClassName() : '');
+      var methodName = String(fr.getMethodName ? fr.getMethodName() : '');
+      if (!clsName) continue;
+      if (!passedTarget && targetCls && (clsName === targetCls || clsName.indexOf(targetCls + '$') === 0)) {
+        passedTarget = true;
+        continue;
+      }
+      if (clsName === 'dalvik.system.VMStack' || clsName === 'java.lang.Thread') continue;
+      if (_isFrameworkFrame(clsName)) continue;
+      if (methodName && methodName.indexOf('_frida') === 0) continue;
+      return { caller_cls: clsName, caller_method: methodName };
+    }
+    return null;
+  });
+}
+
 function __send(hook, data) {
   try {
-    send({ hook: hook, ts: Date.now(), data: JSON.parse(JSON.stringify(data)) });
+    var payload = JSON.parse(JSON.stringify(data));
+    if (
+      payload &&
+      typeof payload === 'object' &&
+      !Array.isArray(payload) &&
+      hook !== '_util' &&
+      hook !== 'emulator' &&
+      !(hook === 'logs' && !payload.contains_sensitive) &&
+      !payload.caller_cls
+    ) {
+      var frame = __caller(payload.cls || '');
+      if (frame && frame.caller_cls) {
+        payload.caller_cls = frame.caller_cls;
+        if (frame.caller_method && !payload.caller_method) {
+          payload.caller_method = frame.caller_method;
+        }
+      }
+    }
+    send({ hook: hook, ts: Date.now(), data: payload });
   } catch (e) {
     try { send({ hook: hook, ts: Date.now(), data: { error: String(e) } }); } catch (e2) {}
   }

@@ -65,7 +65,9 @@ __register(function () {
       __send('webview', {
         event: 'addJavascriptInterface',
         bridge: name,
+        cls: 'android.webkit.WebView',
         class: __safe(function () { return obj.getClass().getName(); }, ''),
+        method: 'addJavascriptInterface',
         methods: exposedMethods
       });
       return this.addJavascriptInterface(obj, name);
