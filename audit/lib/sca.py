@@ -308,12 +308,20 @@ def run(apks: list[Path], cfg: C.Config | dict | None = None) -> int:
 
         combined_state = f"{why}; {osv_status}"
 
+        findings = C.redact_data(findings)
+        dependencies = C.redact_data(dependencies)
+        combined_state = C.redact(combined_state)
         findings = SC.adapt_findings(findings, engine="sca")
-        C.write_json(base / "sca.json", {"schema_version": SC.SCHEMA_VERSION,
-                                         "findings": findings,
-                                         "dependencies": dependencies,
-                                         "db_state": combined_state,
-                                         "generated_at": C.now_iso()})
+        C.write_json(
+            base / "sca.json",
+            C.redact_data({
+                "schema_version": SC.SCHEMA_VERSION,
+                "findings": findings,
+                "dependencies": dependencies,
+                "db_state": combined_state,
+                "generated_at": C.now_iso(),
+            }),
+        )
         C.ok(f"{apk.name}: {len(findings)} known-vulnerable dependency finding(s)")
     return rc
 

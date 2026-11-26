@@ -123,7 +123,7 @@ config file merged over `audit/config.json`), `--work-dir DIR`,
 |---|---|
 | `preflight` | Checks every tool, device, MobSF and ZAP (and compares versions against tool_versions.json) |
 | `inventory [--apk X]` | SHA-256, signer cert, aapt badging, SDK levels |
-| `static [--apk X] [--no-decompile]` | apktool + jadx + 95 MASVS rules (Java, native `.so`, smali fallback) |
+| `static [--apk X] [--no-decompile]` | apktool + jadx + 95 MASVS rules (Java, native `.so`, smali fallback; plus 28 manifest/resource rules — 123 entries across 110 distinct ids) |
 | `sca [--apk X]` | dependency-check (needs internet for the NVD feed) |
 | `mobsf start|stop|status` | Manage the local MobSF container (create/stop/inspect) |
 | `mobsf [--apk X]` | MobSF upload/scan/report via REST API |
@@ -403,6 +403,12 @@ report keeps the strongest severity/confidence when engines merge.
 |---|---|---|---|---|---|
 | `NATIVE-CLEARTEXT` | Cleartext HTTP endpoint in native code | medium | MASVS-NETWORK-1 | CWE-319 | likely |
 | `NATIVE-SECRET` | Secret-shaped literal in native code | high | MASVS-STORAGE-2 | CWE-798 | potential |
+| `NATIVE-CRYPTO-ECB` | ECB cipher mode pattern in native library | medium | MASVS-CRYPTO-1 | CWE-327 | potential |
+| `NATIVE-CRYPTO-WEAK` | Weak or legacy cryptographic primitive in native library | medium | MASVS-CRYPTO-2 | CWE-327 | potential |
+| `NATIVE-CRYPTO-STATIC-IV` | Hardcoded initialization vector pattern in native library | medium | MASVS-CRYPTO-2 | CWE-1204 | potential |
+| `NATIVE-CLEARTEXT-IP` | Cleartext IP address endpoint in native library | medium | MASVS-NETWORK-1 | CWE-319 | potential |
+| `NATIVE-CERT-PINNING` | Certificate pinning indicator in native library | info | MASVS-NETWORK-2 | CWE-295 | confirmed |
+| `NATIVE-KEYSTORE` | Hardware keystore integration indicator in native library | info | MASVS-CRYPTO-1 | CWE-922 | confirmed |
 
 ### Smali fallback rules (13)
 
@@ -420,9 +426,10 @@ with the equivalent Java findings in this catalogue.
 | `CODE-DESERIALIZE` | high | MASVS-CODE-4 | CWE-502 | potential |
 | `PRIV-DEVICE-ID` | medium | MASVS-PRIVACY-2 | CWE-200 | potential |
 | `PRIV-SMS` | high | MASVS-PRIVACY-2 | CWE-200 | likely |
-| `PRIV-LOCATION` | medium | MASVS-PRIVACY-2 | CWE-200 | potential |
+| `PRIV-LOCATION` | medium | MASVS-PRIVACY-2 | CWE-200 | likely |
 | `PLAT-OVERLAY-WINDOW` | medium | MASVS-PLATFORM-3 | CWE-1021 | likely |
 | `NET-CERT-PINNING` | info | MASVS-NETWORK-2 | CWE-295 | confirmed |
+| `PRIV-BROADCAST` | medium | MASVS-PRIVACY-1 | CWE-927 | potential |
 
 ### Code rules — Java/Kotlin (74)
 
@@ -434,7 +441,7 @@ and do not reduce the score.
 | Rule | Title | Severity | MASVS | CWE | Confidence |
 |---|---|---|---|---|---|
 | `CRYPTO-ECB` | Weak cipher mode (ECB / no IV) | high | MASVS-CRYPTO-1 | CWE-327 | likely |
-| `CRYPTO-NOIV` | Symmetric cipher used without an IV | low | MASVS-CRYPTO-1 | CWE-329 | potential |
+| `CRYPTO-NOIV` | Symmetric cipher used without an IV | info | MASVS-CRYPTO-1 | CWE-329 | potential |
 | `CRYPTO-LEGACY` | Legacy/deprecated cipher or hash | medium | MASVS-CRYPTO-2 | CWE-327 | likely |
 | `CRYPTO-STATICIV` | Hardcoded IV / salt in crypto setup | high | MASVS-CRYPTO-2 | CWE-1204 | potential |
 | `CRYPTO-KEYSTORE` | Key material stored outside Android Keystore | high | MASVS-CRYPTO-1 | CWE-922 | potential |
@@ -442,18 +449,26 @@ and do not reduce the score.
 | `CRYPTO-INSECURE-PRNG` | Insecure PRNG used for security-sensitive operation | high | MASVS-CRYPTO-1 | CWE-338 | likely |
 | `CRYPTO-LOW-ITERATIONS` | Low PBKDF2 iteration count or weak key derivation | medium | MASVS-CRYPTO-2 | CWE-916 | likely |
 | `CRYPTO-RSA-PKCS1` | RSA used with PKCS#1 v1.5 padding | high | MASVS-CRYPTO-2 | CWE-327 | likely |
-| `CRYPTO-WEAK-CIPHER` | Broken cipher requested by bare name ("DES"/"RC4"/…), which defaults to ECB+PKCS5 | high | MASVS-CRYPTO-2 | CWE-327 | likely |
+| `CRYPTO-WEAK-CIPHER` | Broken cipher requested by bare name ("DES"/"RC4"/...) | high | MASVS-CRYPTO-2 | CWE-327 | likely |
+| `CRYPTO-TIMING-COMPARE` | Timing attack vulnerability in signature or digest comparison | medium | MASVS-CRYPTO-2 | CWE-208 | potential |
+| `CRYPTO-ATTESTATION-CHALLENGE` | Keystore key attestation with static or missing challenge | medium | MASVS-CRYPTO-1 | CWE-326 | potential |
+| `CRYPTO-KEY-PROTECTION` | KeyProtection imported key without user-authentication binding | medium | MASVS-CRYPTO-1 | CWE-326 | potential |
+| `CRYPTO-BIOMETRIC-INVALIDATION` | Biometric enrollment invalidation disabled on Keystore key | medium | MASVS-AUTH-2 | CWE-287 | potential |
+| `KT-STATIC-IV` | Hardcoded initialization vector in Kotlin (byteArrayOf) | medium | MASVS-CRYPTO-2 | CWE-1204 | potential |
 | `NET-CLEARTEXT` | Cleartext HTTP endpoint in code | high | MASVS-NETWORK-1 | CWE-319 | likely |
+| `KT-CLEARTEXT` | Cleartext HTTP endpoint in Kotlin coroutine / suspending call | high | MASVS-NETWORK-1 | CWE-319 | likely |
 | `NET-TRUST-ALL` | TLS trust manager accepts any certificate | critical | MASVS-NETWORK-2 | CWE-295 | likely |
 | `NET-HOSTNAME` | Hostname verifier unconditionally returns true | critical | MASVS-NETWORK-2 | CWE-297 | likely |
 | `NET-TLS-VERSION` | Legacy TLS/SSL protocol version enabled | medium | MASVS-NETWORK-2 | CWE-327 | potential |
+| `KT-WEBVIEW-CLIENT` | Insecure WebViewClient object expression in Kotlin | high | MASVS-NETWORK-2 | CWE-295 | likely |
 | `NET-CERT-PINNING` | Certificate pinning in code (CertificatePinner) | info | MASVS-NETWORK-2 | CWE-295 | confirmed |
-
 | `STORE-PLAINTEXT` | Sensitive value written to SharedPreferences without encryption | medium | MASVS-STORAGE-1 | CWE-312 | likely |
 | `STORE-EXTERNAL` | Data written to external storage | medium | MASVS-STORAGE-1 | CWE-312 | likely |
 | `STORE-MODE` | World-readable/writable SharedPreferences mode | high | MASVS-STORAGE-1 | CWE-732 | likely |
 | `STORE-SQLI` | SQL query constructed via string concatenation (SQLi risk) | high | MASVS-CODE-4 | CWE-89 | likely |
 | `STORE-TEMP-FILE` | Insecure temporary file creation in shared directory | medium | MASVS-STORAGE-1 | CWE-377 | potential |
+| `STORE-ENCRYPTED-DB` | Encrypted database in use (SQLCipher) | info | MASVS-STORAGE-1 | CWE-312 | confirmed |
+| `STORE-PLAINTEXT-DB` | Plaintext SQLite database used for credential or sensitive storage | medium | MASVS-STORAGE-1 | CWE-312 | potential |
 | `PLAT-ENCRYPTED-SP` | EncryptedSharedPreferences used | info | MASVS-STORAGE-1 | CWE-312 | confirmed |
 | `LOG-SENSITIVE` | Possibly sensitive data written to logcat | medium | MASVS-PRIVACY-1 | CWE-532 | potential |
 | `LOG-TOKEN-DUMP` | Entire object/token dumped to log | low | MASVS-PRIVACY-1 | CWE-532 | potential |
@@ -463,25 +478,31 @@ and do not reduce the score.
 | `PRIV-DEVICE-ID` | Persistent device identifier read (IMEI / phone number / SIM) | medium | MASVS-PRIVACY-2 | CWE-200 | potential |
 | `PRIV-SMS` | SMS send or inbox access | high | MASVS-PRIVACY-2 | CWE-200 | likely |
 | `PRIV-LOCATION` | Location tracking requested | medium | MASVS-PRIVACY-2 | CWE-200 | likely |
-
 | `WEB-JS-BRIDGE` | JavaScript bridge exposed to WebView | high | MASVS-PLATFORM-2 | CWE-749 | likely |
 | `WEB-JS-ENABLED` | JavaScript enabled in WebView | low | MASVS-PLATFORM-2 | CWE-749 | info |
 | `WEB-FILE-ACCESS` | WebView file/universal access from file URLs enabled | high | MASVS-PLATFORM-2 | CWE-79 | likely |
 | `WEB-UNIVERSAL-FILE-ACCESS` | WebView universal file access enabled | high | MASVS-PLATFORM-2 | CWE-79 | likely |
 | `WEB-SSL-ERROR` | WebView proceeds through TLS errors | critical | MASVS-NETWORK-2 | CWE-295 | likely |
-| `WEB-INTENT-SCHEME` | Unsanitized `intent://` scheme handling in WebView | high | MASVS-PLATFORM-2 | CWE-926 | likely |
+| `WEB-INTENT-SCHEME` | Unsanitized intent:// scheme handling in WebView | high | MASVS-PLATFORM-2 | CWE-926 | likely |
+| `WEB-INTENT-REDIRECT` | Arbitrary intent redirection or URL load in shouldOverrideUrlLoading | high | MASVS-PLATFORM-2 | CWE-926 | potential |
 | `WEB-MIXED-CONTENT` | WebView permits mixed HTTP/HTTPS content | high | MASVS-NETWORK-1 | CWE-319 | likely |
 | `WEB-SAFEBROWSING-DISABLED` | WebView Safe Browsing explicitly disabled | low | MASVS-RESILIENCE-2 | CWE-16 | confirmed |
 | `WEB-HTTPAUTH-PROCEED` | WebView HTTP authentication credentials supplied | high | MASVS-NETWORK-2 | CWE-287 | likely |
+| `WEB-SAVE-PASSWORD` | WebView password saving enabled (setSavePassword) | low | MASVS-STORAGE-1 | CWE-312 | potential |
+| `WEB-ASSET-LOADER` | Secure local asset loading via WebViewAssetLoader | info | MASVS-PLATFORM-2 | CWE-926 | confirmed |
+| `WEB-RENDER-CRASH` | WebView renderer process termination handler (onRenderProcessGone) | info | MASVS-RESILIENCE-1 | CWE-755 | confirmed |
 | `IPC-EXEC` | Runtime command execution | high | MASVS-PLATFORM-1 | CWE-78 | potential |
 | `IPC-EXPLICIT-INTENT` | Untrusted Intent extra consumed without validation | medium | MASVS-PLATFORM-3 | CWE-20 | potential |
 | `IPC-PENDING-MUTABLE` | Mutable PendingIntent created | medium | MASVS-PLATFORM-3 | CWE-1022 | potential |
+| `IPC-PENDING-BUILDER` | PendingIntent created with variable flags (potential mutability) | medium | MASVS-PLATFORM-3 | CWE-1022 | potential |
 | `IPC-INTENT-REDIRECT` | Intent redirection / reflection vulnerability | high | MASVS-PLATFORM-3 | CWE-926 | likely |
 | `IPC-DYNAMIC-LOAD` | Dynamic code loading (DexClassLoader) | high | MASVS-RESILIENCE-2 | CWE-470 | likely |
-| `IPC-RECEIVER-UNEXPORTED` | `registerReceiver` without `RECEIVER_NOT_EXPORTED` (targetSdk 34+) | medium | MASVS-PLATFORM-2 | CWE-925 | potential |
+| `IPC-RECEIVER-UNEXPORTED` | registerReceiver without RECEIVER_NOT_EXPORTED | medium | MASVS-PLATFORM-2 | CWE-925 | potential |
+| `IPC-PROVIDER-OPENFILE` | ContentProvider openFile path traversal exposure | medium | MASVS-CODE-4 | CWE-22 | potential |
+| `CODE-ZIP-SLIP` | Arbitrary file overwrite via Zip Slip traversal | high | MASVS-CODE-4 | CWE-22 | potential |
 | `PLAT-OVERLAY-WINDOW` | System overlay window type used | medium | MASVS-PLATFORM-3 | CWE-1021 | likely |
 | `PLAT-TAPJACKING-PROTECTED` | Touch filtering enabled (tapjacking protection) | info | MASVS-PLATFORM-3 | CWE-1021 | confirmed |
-| `CODE-DESERIALIZE` | Java native deserialization (`ObjectInputStream.readObject`) | high | MASVS-CODE-4 | CWE-502 | potential |
+| `CODE-DESERIALIZE` | Java native deserialization (ObjectInputStream.readObject) | high | MASVS-CODE-4 | CWE-502 | potential |
 | `AUTH-BIOMETRIC-NO-CRYPTO` | BiometricPrompt used without a CryptoObject | medium | MASVS-AUTH-2 | CWE-307 | potential |
 | `CRYPTO-KEYSTORE-NO-AUTH` | Keystore key created without user-authentication binding | medium | MASVS-AUTH-2 | CWE-326 | potential |
 | `SECRET-ASSIGN` | Hardcoded credential-shaped literal | high | MASVS-STORAGE-2 | CWE-798 | potential |
@@ -492,6 +513,7 @@ and do not reduce the score.
 | `SECRET-SLACK-WEBHOOK` | Hardcoded Slack Incoming Webhook URL | high | MASVS-STORAGE-2 | CWE-798 | confirmed |
 | `SECRET-JWT-TOKEN` | Hardcoded JSON Web Token (JWT) | high | MASVS-STORAGE-2 | CWE-798 | likely |
 | `SECRET-STRIPE-KEY` | Hardcoded Stripe live secret key | critical | MASVS-STORAGE-2 | CWE-798 | confirmed |
+| `KT-COMPANION-SECRET` | Hardcoded credential in Kotlin companion object | high | MASVS-STORAGE-2 | CWE-798 | potential |
 
 ### Manifest / resource rules (28)
 
@@ -523,6 +545,13 @@ passed to `static._mk()` must exist here — a missing id raises `KeyError`
 | `MANIFEST-FRAMEWORK` | Cross-platform runtime framework detected | info | MASVS-RESILIENCE-1 | CWE-1107 |
 | `MANIFEST-NO-PINNING` | No certificate pinning declared | info | MASVS-NETWORK-2 | CWE-295 |
 | `MANIFEST-PINNING` | Certificate pinning configured in `network_security_config` | info | MASVS-NETWORK-2 | CWE-295 |
+| `MANIFEST-V1-ONLY-SIGNING` | APK signed with legacy v1 JAR scheme only | medium | MASVS-RESILIENCE-1 | CWE-345 |
+| `MANIFEST-SIGNING-MODERN` | APK signed with modern signature schemes (v2/v3+) | info | MASVS-RESILIENCE-1 | CWE-345 |
+| `MANIFEST-AUTOVERIFY` | App Link intent-filter without autoVerify | info | MASVS-PLATFORM-3 | CWE-939 |
+| `MANIFEST-BACKUP-RULES` | Backup / data extraction configuration rules | info | MASVS-STORAGE-1 | CWE-530 |
+| `MANIFEST-SHARED-USER-ID` | Application declares android:sharedUserId | medium | MASVS-PLATFORM-1 | CWE-732 |
+| `NET-PIN-STRENGTH` | Certificate pinning configuration strength analysis | low | MASVS-NETWORK-2 | CWE-295 |
+| `MANIFEST-INSTALL-PACKAGES` | App requests package install permission (REQUEST_INSTALL_PACKAGES) | medium | MASVS-PLATFORM-1 | CWE-250 |
 
 Notable recent additions:
 
@@ -639,23 +668,38 @@ count, so a polled location API does not flood the score.
 | `DYN-CRYPTO-ECB` | ECB cipher mode used at runtime | high | MASVS-CRYPTO-1 | confirmed | `Cipher.getInstance("…/ECB/…")` |
 | `DYN-CRYPTO-LEGACY` | Legacy hash (MD5/SHA-1) used at runtime | medium | MASVS-CRYPTO-2 | confirmed | `MessageDigest.getInstance` |
 | `DYN-CRYPTO-KEYSTORE` | Key material not held in Android Keystore | high | MASVS-CRYPTO-1 | potential | `Cipher.init` with non-Keystore key |
+| `DYN-CRYPTO-KEY-BINDING` | KeyGenParameterSpec authentication binding configured | info | MASVS-CRYPTO-1 | confirmed | `KeyGenParameterSpec.Builder` |
 | `DYN-STORE-SENSITIVE` | Sensitive value stored at runtime | medium | MASVS-STORAGE-1 | likely | SharedPreferences / MMKV writes |
 | `DYN-STORE-EXTERNAL` | Data written to external storage at runtime | medium | MASVS-STORAGE-1 | confirmed | `FileOutputStream` on external path |
 | `DYN-NET-CLEARTEXT` | Cleartext HTTP request at runtime | high | MASVS-NETWORK-1 | confirmed | URL/OkHttp with `http://` |
-| `DYN-SSL-UNPIN` | TLS validation or hostname verification bypassed by unpin mode | high | MASVS-NETWORK-2 | confirmed | `unpin_accept`, `unpin_hostname` |
+| `DYN-NET-OBS` | Network: cleartext to allowlisted host (…) | info | MASVS-NETWORK-1 | confirmed | Allowlisted cleartext endpoint |
+| `DYN-SSL-UNPIN` | TLS validation or hostname verification bypassed by unpin mode | high | MASVS-NETWORK-2 | confirmed | `unpin_accept`, `unpin_hostname`, `unpin_okhttp` |
 | `DYN-SSL-CUSTOM-TM` | Custom TrustManager accepted a certificate | medium | MASVS-NETWORK-2 | potential | `checkServerTrusted` accepted |
 | `DYN-SSL-OBS` | TLS trust check / hostname verdict observed | info | MASVS-NETWORK-2 | confirmed | trust checks, hostname verifier, WebView SSL errors |
+| `DYN-SSL-PINNING-ACTIVE` | Certificate pinning validated at runtime | info | MASVS-NETWORK-2 | confirmed | `pinning_active` |
 | `DYN-WEB-SSL` | WebView proceeds through SSL error | critical | MASVS-NETWORK-2 | confirmed | `SslErrorHandler.proceed()` |
 | `DYN-WEBVIEW` | WebView setting enabled at runtime | high | MASVS-PLATFORM-2 | confirmed | file access / universal access flags |
 | `DYN-WEBVIEW-BRIDGE` | JS bridge attached at runtime | high | MASVS-PLATFORM-2 | confirmed | `addJavascriptInterface` |
 | `DYN-WEBVIEW-HTTP` | WebView loads cleartext URL | high | MASVS-NETWORK-1 | confirmed | `loadUrl` with `http://` |
+| `DYN-WEB-OBS` | WebView: cleartext to allowlisted host (…) | info | MASVS-NETWORK-1 | confirmed | `loadUrl` to allowlisted host |
+| `DYN-WEB-INTENT-REDIRECT` | WebView handles `intent:` scheme redirect | medium | MASVS-PLATFORM-2 | confirmed | `shouldOverrideUrlLoading` with `intent:` |
+| `DYN-WEBVIEW-SETTINGS` | WebView setting observed at runtime | info | MASVS-PLATFORM-2 | confirmed | `WebSettings.*` (`surface_unmatched_events`) |
+| `DYN-WEBVIEW-LOAD` | WebView loaded URL at runtime | info | MASVS-PLATFORM-2 | confirmed | `loadUrl` (`surface_unmatched_events`) |
 | `DYN-EXEC` | Native command executed at runtime | high | MASVS-PLATFORM-1 | confirmed | `Runtime.exec`, `ProcessBuilder.start` |
 | `DYN-DETECTOR` | Integrity detector present | info | MASVS-RESILIENCE-1 | confirmed | RootBeer / native detector class loaded |
+| `DYN-DETECTOR-VERDICT` | Integrity detector verdict observed | info | MASVS-RESILIENCE-1 | confirmed | RootBeer verdicts (`surface_unmatched_events`) |
 | `DYN-IPC-EXTRAS` | Activity consumes Intent extras | medium | MASVS-PLATFORM-3 | likely | `Activity.onCreate` with extras |
 | `DYN-IPC-COMPONENTS` | Discovered app components | info | MASVS-PLATFORM-1 | confirmed | `enumerateLoadedClasses` |
+| `DYN-IPC-PENDING` | PendingIntent created at runtime | info | MASVS-PLATFORM-3 | confirmed | `PendingIntent.getActivity` (`surface_unmatched_events`) |
+| `DYN-CONTENT-RESOLVER` | ContentResolver query executed at runtime | info | MASVS-PLATFORM-1 | confirmed | `ContentResolver.query` (`surface_unmatched_events`) |
 | `DYN-LOG-SENSITIVE` | Sensitive data in log | medium | MASVS-PRIVACY-1 | likely | `android.util.Log` with sensitive pattern |
 | `DYN-COVERAGE-GAP` | Hook unavailable (class never loaded) | info | — | confirmed | `hook_unavailable` |
 | `DYN-HOOK-ERROR` | Hook installer error | low | — | confirmed | installer/perform/boot errors |
+
+The privacy (`10_privacy.js`: `DYN-PRIV-CLIPBOARD`, `DYN-AUTH-BIOMETRIC`,
+`DYN-AUTH-BIOMETRIC-BOUND`, `DYN-AUTH-TOKEN`, `DYN-PRIV-PACKAGE-QUERY`) and
+device-privacy (`11_deviceprivacy.js`: `DYN-PRIV-DEVICE-ID`, `DYN-PRIV-SMS`,
+`DYN-PRIV-LOCATION`) rules are tabled in their sections below.
 
 Noisy logcat tags (`cr_`, `chromium`, `egl`, `opengl`, `chatty`,
 `inputdispatcher`, `libc`, `art`, `zygote`, `system`) are filtered out, and a
@@ -827,18 +871,19 @@ Per-app report anatomy:
 | § | Section | Content |
 |---|---|---|
 | — | Header | package, version, APK path, SHA-256, timestamp, framework line, engagement metadata |
-| 1 | Summary | severity counts, **risk score/100** + rating, §1.1 stage coverage, §1.2 occurrences by rule |
+| 1 | Summary | severity counts, **risk score/100** + rating, §1.1 stage coverage, §1.2 control coverage (MASVS v2.1.0), §1.3 occurrences by rule |
 | 2 | Coverage by MASVS control | findings, worst severity, verdict and examples per control |
 | 3 | Positive controls | controls observed in the app (`EncryptedSharedPreferences`, `CertificatePinner`, …) |
 | 4 | Findings | numbered blocks: rule, severity, confidence, CWE, evidence, impact, remediation, verify |
 | 5 | Methodology | what ran and how |
 | 6 | Limitations | plus the framework coverage statement when applicable |
 | 7 | Suppressed findings (accepted risk) | baseline entries with reason and sign-off — still listed, just not scored |
+| — | Software Bill of Materials (SBOM) | always rendered: bundled library inventory from `sca.json` when SCA ran, or a note that SCA was not run |
 | App. B | Analyst triage (unverified leads) | heuristic potential leads carrying reduced score weight (0.35) and segregated from build gates |
 
 Finding evidence locations are sampled up to `report.evidence_locations` (default 15),
 recording `locations_truncated: true` in the finding JSON when hits exceed the cap.
-Per-rule finding and pre-cap occurrence totals appear in §1.2 (`Occurrences by rule`)
+Per-rule finding and pre-cap occurrence totals appear in §1.3 (`Occurrences by rule`)
 and JSON `metadata.rule_occurrences`, with cross-engine merges keeping the highest
 explicit occurrence count rather than double-counting overlapping engine views.
 
@@ -1021,7 +1066,7 @@ Analyst volume and rule distribution summaries can be run across scanned targets
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (727 passed, 5 skipped, ~13s, no device/network)
+.venv/bin/python -m pytest -q                # fast suite (731 passed, 5 skipped, ~13s, no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .

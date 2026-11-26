@@ -434,20 +434,20 @@ def _derive_entity(
             etype = "unknown"
         return Entity(
             type=etype,
-            id=str(existing["id"]),
-            package=str(existing.get("package") or ""),
+            id=C.redact(str(existing["id"])).strip(),
+            package=C.redact(str(existing.get("package") or "")),
         )
 
-    pkg = str(raw.get("sdk_package") or "")
-    dep = str(raw.get("dependency") or "").strip()
+    pkg = C.redact(str(raw.get("sdk_package") or ""))
+    dep = C.redact(str(raw.get("dependency") or "")).strip()
     if dep or engine == "sca":
-        eid = dep or loc.file or rule_id
+        eid = C.redact(str(dep or loc.file or rule_id)).strip()
         return Entity(type="library", id=eid, package=pkg)
     if engine == "zap" or loc.file.startswith(("http://", "https://")):
         eid = loc.file or rule_id
         return Entity(type="endpoint", id=eid, package=pkg)
-    cls_name = str(raw.get("cls") or "").strip()
-    method_name = str(raw.get("method") or "").strip()
+    cls_name = C.redact(str(raw.get("cls") or "")).strip()
+    method_name = C.redact(str(raw.get("method") or "")).strip()
     if method_name:
         eid = f"{cls_name}#{method_name}" if cls_name else method_name
         return Entity(type="method", id=eid, package=pkg or cls_name)
@@ -652,13 +652,13 @@ def _adapt_common(
 
     attributes: dict[str, Any] = {
         "occurrences": occ_int,
-        "origin": str(raw.get("origin") or extra_dict.get("origin") or "app"),
-        "sdk_package": str(raw.get("sdk_package") or extra_dict.get("sdk_package") or ""),
-        "reachability": str(raw.get("reachability") or "unknown"),
-        "cve": raw.get("cve"),
-        "cvss": raw.get("cvss"),
-        "dependency": raw.get("dependency"),
-        "version": raw.get("version"),
+        "origin": C.redact(str(raw.get("origin") or extra_dict.get("origin") or "app")),
+        "sdk_package": C.redact(str(raw.get("sdk_package") or extra_dict.get("sdk_package") or "")),
+        "reachability": C.redact(str(raw.get("reachability") or "unknown")),
+        "cve": C.redact_data(raw.get("cve")),
+        "cvss": C.redact_data(raw.get("cvss")),
+        "dependency": C.redact_data(raw.get("dependency")),
+        "version": C.redact_data(raw.get("version")),
     }
 
     arb = raw.get("arbitration")
@@ -701,6 +701,7 @@ def _adapt_common(
         preserved_extra["cwes"] = copy.deepcopy(raw["cwes"])
     if str(raw.get("confidence") or "").strip().lower() == "info":
         preserved_extra["_v1_confidence"] = "info"
+    preserved_extra = C.redact_data(preserved_extra)
 
     finding = Finding(
         schema_version=SCHEMA_VERSION,

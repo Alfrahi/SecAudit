@@ -321,6 +321,7 @@ def write_coverage(
         stage_status=stage_status,
         stale_after_days=stale_after_days,
     )
+    doc = C.redact_data(doc)
     out = wd / "coverage.json"
     C.write_json(out, doc)
     return out, doc
