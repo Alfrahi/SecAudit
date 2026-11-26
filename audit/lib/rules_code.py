@@ -42,8 +42,11 @@ RULES = [
         cwe="CWE-327",
         glob="*.java",
         confidence="likely",
-        regex=r'Cipher\.getInstance\(\s*"(?:[A-Za-z0-9]+/ECB/[A-Za-z0-9]+|[A-Za-z0-9]+/ECB)"',
-        note="ECB leaks plaintext structure; identical blocks map to identical ciphertext.",
+        regex=(
+            r'Cipher\s*\.\s*getInstance\s*\(\s*"(?:[A-Za-z0-9_]+/ECB/[A-Za-z0-9_]+|[A-Za-z0-9_]+/ECB)"'
+            r'|Cipher\s*\.\s*getInstance\s*\(\s*"AES(?:_(?:128|192|256))?"\s*[,)]'
+        ),
+        note="ECB mode (and bare Cipher.getInstance(\"AES\"), which defaults to ECB/PKCS5 on Android) leaks plaintext structure; identical blocks map to identical ciphertext.",
     ),
     dict(
         id="CRYPTO-NOIV",
@@ -64,8 +67,13 @@ RULES = [
         cwe="CWE-327",
         glob="*.java",
         confidence="likely",
-        regex=r'MessageDigest\s*\.\s*getInstance\s*\(\s*"(?:MD5|SHA-?1)"\s*\)|getInstance\s*\(\s*"(?:DES|DESede|RC2|RC4|Blowfish)/',
-        note="MD5/SHA-1 and DES-family are unsuitable for passwords or integrity; non-security contexts (cache keys, filenames, download hashes) are downgraded to info.",
+        regex=(
+            r'MessageDigest\s*\.\s*getInstance\s*\(\s*"(?:MD5|SHA-?1)"\s*[,)]'
+            r'|Mac\s*\.\s*getInstance\s*\(\s*"HmacMD5"\s*[,)]'
+            r'|Signature\s*\.\s*getInstance\s*\(\s*"(?:MD[245]|SHA-?1)with(?:RSA|DSA|ECDSA)"\s*[,)]'
+            r'|getInstance\s*\(\s*"(?:DES|DESede|RC2|RC4|Blowfish)/'
+        ),
+        note="MD5/SHA-1, HmacMD5, SHA1withRSA, and DES-family primitives are unsuitable for cryptographic security; non-security contexts (cache keys, filenames, download hashes) are downgraded to info.",
     ),
     dict(
         id="CRYPTO-STATICIV",
@@ -137,8 +145,10 @@ RULES = [
                r'(?:throws\s+[\w$.]+(?:\s*,\s*[\w$.]+)*)?\s*\{'
                r'(?:(?!throw\s+)[^{}]){0,120}?'
                r'(?:\{(?:(?!throw\s+)[^{}]){0,120}?\}'
-               r'(?:(?!throw\s+)[^{}]){0,120}?)*\}'),
-        note="Non-throwing checkServerTrusted body disables PKI validation entirely; bodies that throw on failure are the secure pattern and are excluded.",
+               r'(?:(?!throw\s+)[^{}]){0,120}?)*\}'
+               r'|\b[\w.]+\.init\s*\(\s*null\s*,\s*[^,;]{0,80}\b(?i:trust_?all\w*|accept_?all\w*|all_?trust\w*|dummy_?trust\w*|insecure_?trust\w*|no_?check_?trust\w*|unsafe_?trust\w*)\b'
+               r'|SSLContext\s*\.\s*init\s*\([^;]{0,150}?\b(?i:trust_?all\w*|accept_?all\w*|all_?trust\w*|dummy_?trust\w*|insecure_?trust\w*|no_?check_?trust\w*|unsafe_?trust\w*)\b'),
+        note="Non-throwing checkServerTrusted body or SSLContext.init with a trust-all manager disables PKI validation entirely; bodies that throw on failure are the secure pattern and are excluded.",
     ),
     dict(
         id="NET-HOSTNAME",
@@ -148,15 +158,19 @@ RULES = [
         cwe="CWE-297",
         glob="*.java",
         confidence="likely",
-        # `final`/annotated parameters break the naive `verify(String` anchor,
-        # and Kotlin types the parameter the other way round
-        # (`verify(hostname: String, ...)` with a `: Boolean` return type),
-        # so both shapes are matched explicitly.  The body window is bounded
-        # and requires `return true` (semicolon optional: Kotlin omits it).
+        # Covers standard Java overrides (`final`/annotated params), Kotlin
+        # method syntax (`verify(hostname: String, ...)`), Java lambdas passed
+        # to setDefaultHostnameVerifier/setHostnameVerifier, Kotlin SAM-lambdas
+        # (`HostnameVerifier { _, _ -> true }`), and legacy ALLOW_ALL constants.
         regex=(r'verify\s*\(\s*(?:(?:final|@\w+)\s+)*(?:java\.lang\.)?String[^)]*SSLSession[^)]*\)'
                r'[^{}]{0,80}\{[^{}]{0,300}?return\s+true\b'
                r'|verify\s*\(\s*\w+\s*:\s*(?:java\.lang\.)?String[^)]*SSLSession[^)]*\)'
-               r'[^{}]{0,80}\{[^{}]{0,300}?return\s+true\b'),
+               r'[^{}]{0,80}\{[^{}]{0,300}?return\s+true\b'
+               r'|(?:set(?:Default)?HostnameVerifier|hostnameVerifier|HostnameVerifier\s+\w+\s*=)\s*\(?\s*\([^)]*\)\s*->\s*(?:\{\s*return\s+true\s*;?\s*\}|true\b)'
+               r'|HostnameVerifier\s*\{\s*(?:[^}{\n]{0,80}->\s*)?(?:return(?:@\w+)?\s+)?true\s*;?\s*\}'
+               r'|\.?(?:set(?:Default)?HostnameVerifier|hostnameVerifier)\s*(?:\(\s*|\s*)\{\s*(?:[^}{\n]{0,80}->\s*)?(?:return(?:@\w+)?\s+)?true\s*;?\s*\}\s*\)?'
+               r'|(?:SSLSocketFactory\s*\.\s*)?ALLOW_ALL_HOSTNAME_VERIFIER\b'
+               r'|new\s+AllowAllHostnameVerifier\s*\('),
         note="Hostname is not validated; any valid cert for any host is accepted.",
     ),
     dict(
@@ -191,14 +205,19 @@ RULES = [
     # ---------------- Storage ----------------
     dict(
         id="STORE-PLAINTEXT",
-        title="Sensitive value written to SharedPreferences without encryption",
+        title="Sensitive value written to SharedPreferences or private file without encryption",
         severity="medium",
         masvs="MASVS-STORAGE-1",
         cwe="CWE-312",
         glob="*.java",
         confidence="likely",
-        regex=r'\.putString\(\s*"((?!(?:[^"]*[._])?(?:is_|has_|last_|next_|ts_|timestamp_|count_|total_|num_|first_|prev_)[^"]*?(?:token|password|pwd|secret|pin|otp|cvv|card|account))[^"]*(?:token|password|pwd|secret|pin|otp|cvv|card|account)[^"]*)"',
-        note="Plaintext credentials/PII in app-private storage; readable when backup or root is available (putBoolean/putLong and metric keys are out of scope by construction).",
+        regex=(
+            r'\.putString(?:Set)?\(\s*"((?!(?:[^"]*[._])?(?:is_|has_|last_|next_|ts_|timestamp_|count_|total_|num_|first_|prev_)[^"]*?(?:token|password|pwd|secret|pin|otp|cvv|card|account))[^"]*(?:token|password|pwd|secret|pin|otp|cvv|card|account)[^"]*)"'
+            r'|(?:string|stringSet)PreferencesKey\s*\(\s*"((?!(?:[^"]*[._])?(?:is_|has_|last_|next_|ts_|timestamp_|count_|total_|num_|first_|prev_)[^"]*?(?:token|password|pwd|secret|pin|otp|cvv|card|account))[^"]*(?:token|password|pwd|secret|pin|otp|cvv|card|account)[^"]*)"\s*\)'
+            r'|openFileOutput\s*\(\s*"([^"]*(?:token|password|pwd|secret|pin|otp|cvv|cred)[^"]*)"'
+            r'|new\s+FileOutputStream\s*\([^;\n]*(?:token|password|pwd|secret|pin|otp|cvv|cred)[^;\n]*\)'
+        ),
+        note="Plaintext credentials/PII in app-private SharedPreferences, DataStore, or files; readable when backup or root is available.",
     ),
     dict(
         id="STORE-EXTERNAL",
@@ -754,14 +773,11 @@ RULES = [
         cwe="CWE-326",
         glob="*.java",
         confidence="potential",
-        # Heuristic, bounded to a single statement so ';' cannot be crossed:
-        # a Builder chain that never calls setUserAuthenticationRequired
-        # before its own .build().  Cross-statement builder styles (assign,
-        # then chain on the variable) are not matched - acceptable at
-        # "potential" confidence, and never a false positive on unrelated
-        # builders in later statements.
-        regex=r'KeyGenParameterSpec\s*\.\s*Builder\s*\((?![^;]{0,3000}?setUserAuthenticationRequired)[^;]{0,3000}?\.build\s*\(\s*\)',
-        note="A key without setUserAuthenticationRequired is usable by any code running as the app after a single device unlock; keys meant to be biometric-bound must set it.",
+        # Anchors on KeyGenParameterSpec.Builder(; static.scan_code() inspects
+        # both fluent single-statement chains and split-statement variable
+        # builders to confirm whether setUserAuthenticationRequired(true) precedes .build().
+        regex=r'KeyGenParameterSpec\s*\.\s*Builder\s*\(',
+        note="A key without setUserAuthenticationRequired(true) is usable by any code running as the app after a single device unlock; keys meant to be biometric-bound must set it.",
     ),
 
     # ---------------- Overlay / social-engineering surface ----------------
@@ -964,7 +980,9 @@ RULES = [
         cwe="CWE-326",
         glob="*.java",
         confidence="potential",
-        regex=r'KeyProtection\s*\.\s*Builder\s*\((?![^;]{0,3000}?setUserAuthenticationRequired\s*\(\s*true\s*\))[^;]{0,3000}?\.build\s*\(\s*\)',
+        # Anchors on KeyProtection.Builder(; static.scan_code() validates both
+        # fluent and cross-statement builder chains for setUserAuthenticationRequired(true).
+        regex=r'KeyProtection\s*\.\s*Builder\s*\(',
         note="Imported KeyProtection key lacks setUserAuthenticationRequired(true), allowing key access without user authentication.",
     ),
     dict(
@@ -977,6 +995,131 @@ RULES = [
         confidence="potential",
         regex=r'setInvalidatedByBiometricEnrollment\s*\(\s*false\s*\)',
         note="Keystore key explicitly disables biometric enrollment invalidation; newly enrolled fingerprints will still be able to use the key.",
+    ),
+    dict(
+        id="CRYPTO-WEAK-RSA-KEY",
+        title="RSA key size below 2048 bits",
+        severity="high",
+        masvs="MASVS-CRYPTO-2",
+        cwe="CWE-326",
+        glob="*.java",
+        confidence="likely",
+        regex=(
+            r'KeyPairGenerator\s*\.\s*getInstance\s*\(\s*"RSA"[^)]*\)[\s\S]{0,400}?\.initialize\s*\(\s*(?:512|768|1024|1536|[1-9]\d{2})\b'
+            r'|RSAKeyGenParameterSpec\s*\(\s*(?:512|768|1024|1536|[1-9]\d{2})\b'
+            r'|KEY_ALGORITHM_RSA[\s\S]{0,500}?\.setKeySize\s*\(\s*(?:512|768|1024|1536|[1-9]\d{2})\b'
+        ),
+        note="RSA keys shorter than 2048 bits are weak against factoring attacks; generate >= 2048-bit RSA keys or use EC P-256.",
+    ),
+    dict(
+        id="CRYPTO-WEAK-EC-CURVE",
+        title="Weak or deprecated elliptic curve parameter",
+        severity="medium",
+        masvs="MASVS-CRYPTO-2",
+        cwe="CWE-326",
+        glob="*.java",
+        confidence="likely",
+        regex=r'ECGenParameterSpec\s*\(\s*"(?:secp112r[12]|secp128r[12]|secp160[rk][12]|secp192[rk]1|prime192v[123]|sect113r[12]|sect131r[12]|sect163[rk][12]|sect193r[12]|c2pnb\d+|c2tnb191v\d+|P-192|B-163|K-163)"\s*\)',
+        note="Elliptic curves under 224 bits provide less than 112-bit security; use secp256r1 (P-256) or stronger.",
+    ),
+    dict(
+        id="CRYPTO-PRNG-STATIC-SEED",
+        title="SecureRandom seeded with static or caller-supplied seed",
+        severity="high",
+        masvs="MASVS-CRYPTO-1",
+        cwe="CWE-337",
+        glob="*.java",
+        confidence="likely",
+        regex=(
+            r'(?:java\.security\.)?SecureRandom[\s\S]{0,400}?\.setSeed\s*\('
+            r'|\bsecureRandom\w*\s*\.\s*setSeed\s*\('
+            r'|new\s+(?:java\.security\.)?SecureRandom\s*\(\s*[^)\s][^)]*\)'
+        ),
+        note="Seeding SecureRandom explicitly makes PRNG state predictable on Android; rely on the default no-argument SecureRandom() constructor.",
+    ),
+    dict(
+        id="CRYPTO-GCM-IV-REUSE",
+        title="Static or reused GCM nonce / initialization vector",
+        severity="high",
+        masvs="MASVS-CRYPTO-2",
+        cwe="CWE-323",
+        glob="*.java",
+        confidence="potential",
+        regex=(
+            r'byte\s*\[\s*\]\s+(\w+)\s*=\s*(?:new\s+byte\s*\[\s*\]\s*)?\{[^}]{8,}\}[\s\S]{0,500}?GCMParameterSpec\s*\([^,]+,\s*\1\b'
+            r'|(\w+)\s*=\s*new\s+byte\s*\[\s*\]\s*\{[^}]{8,}\}[\s\S]{0,500}?GCMParameterSpec\s*\([^,]+,\s*\2\b'
+            r'|GCMParameterSpec\s*\([^,]+,\s*(?:new\s+byte\s*\[\s*\]\s*)?\{[^}]{8,}\}'
+            r'|(?:val|var)\s+(\w+)\s*=\s*byteArrayOf\s*\([^)]{8,}\)[\s\S]{0,500}?GCMParameterSpec\s*\([^,]+,\s*\3\b'
+            r'|GCMParameterSpec\s*\([^,]+,\s*byteArrayOf\s*\([^)]{8,}\)'
+            r'|private\s+(?:static\s+)?(?:final\s+)?GCMParameterSpec\b'
+        ),
+        note="Reusing an IV/nonce with the same AES-GCM key compromises confidentiality and allows GHASH authentication key recovery; generate a fresh random nonce per message.",
+    ),
+    dict(
+        id="PRIV-CLIPBOARD-SENSITIVE",
+        title="Clipboard write without Android 13+ EXTRA_IS_SENSITIVE flag",
+        severity="medium",
+        masvs="MASVS-PRIVACY-1",
+        cwe="CWE-200",
+        glob="*.java",
+        confidence="potential",
+        min_target_sdk=33,
+        # Anchors on ClipData.newPlainText / setPrimaryClip; static.scan_code()
+        # skips calls paired with EXTRA_IS_SENSITIVE set to true.
+        regex=r'ClipData\s*\.\s*newPlainText\s*\(|setPrimaryClip\s*\(',
+        note="Clipboard contents are previewed in the OS clipboard editor and readable by foreground apps unless ClipDescription.EXTRA_IS_SENSITIVE is set to true.",
+    ),
+    dict(
+        id="STORE-UNENCRYPTED-REALM",
+        title="Realm database configured without encryptionKey",
+        severity="medium",
+        masvs="MASVS-STORAGE-1",
+        cwe="CWE-312",
+        glob="*.java",
+        confidence="potential",
+        # static.scan_code() checks the builder chain for .encryptionKey(.
+        regex=r'RealmConfiguration\s*\.\s*Builder\s*\(',
+        note="Realm databases are stored unencrypted on disk unless .encryptionKey(...) is configured on RealmConfiguration.Builder.",
+    ),
+    dict(
+        id="STORE-UNENCRYPTED-ROOM",
+        title="Room database created without SQLCipher openHelperFactory",
+        severity="medium",
+        masvs="MASVS-STORAGE-1",
+        cwe="CWE-312",
+        glob="*.java",
+        confidence="potential",
+        # static.scan_code() checks the builder chain for .openHelperFactory(.
+        regex=r'Room\s*\.\s*databaseBuilder\s*\(',
+        note="Room persists SQLite tables in plaintext unless configured with an encrypted SupportSQLiteOpenHelper.Factory via .openHelperFactory(...).",
+    ),
+    dict(
+        id="STORE-UNENCRYPTED-MMKV",
+        title="MMKV store initialized without encryption cryptKey",
+        severity="medium",
+        masvs="MASVS-STORAGE-1",
+        cwe="CWE-312",
+        glob="*.java",
+        confidence="potential",
+        # static.scan_code() inspects arguments to verify whether a non-null cryptKey is supplied.
+        regex=r'MMKV\s*\.\s*(?:defaultMMKV|mmkvWithID)\s*\(',
+        note="MMKV stores key-value pairs in plaintext mmap files unless initialized with a non-null cryptKey parameter.",
+    ),
+    dict(
+        id="PLAT-NOTIFICATION-VISIBILITY",
+        title="Notification exposes sensitive or lock-screen-visible content",
+        severity="medium",
+        masvs="MASVS-PLATFORM-3",
+        cwe="CWE-200",
+        glob="*.java",
+        confidence="potential",
+        # Matches explicit VISIBILITY_PUBLIC or Notification*.Builder chains whose
+        # context contains sensitive terms without VISIBILITY_PRIVATE/VISIBILITY_SECRET.
+        regex=(
+            r'\.set(?:Lockscreen)?Visibility\s*\(\s*(?:Notification(?:Compat)?\s*\.\s*)?VISIBILITY_PUBLIC\s*\)'
+            r'|Notification(?:Compat)?\s*\.\s*Builder\s*\('
+        ),
+        note="Setting VISIBILITY_PUBLIC or building sensitive notifications without VISIBILITY_PRIVATE/VISIBILITY_SECRET exposes OTPs, balances, or tokens on the lock screen.",
     ),
 ]
 
@@ -1184,7 +1327,14 @@ NATIVE_RULES = [
         cwe="CWE-327",
         confidence="likely",
         flags=re.IGNORECASE | re.MULTILINE,
-        regex=r'\b(?:SSL|TLS)_[A-Za-z0-9_]*_?(?:NULL|EXPORT|RC4|3DES|DES|anon)_[A-Za-z0-9_]*\b',
+        regex=(
+            r'\b(?:SSL|TLS)_[A-Za-z0-9_]*_?(?:NULL|EXPORT|RC4|3DES|DES|anon)_[A-Za-z0-9_]*\b'
+            r'|\b(?:EXP(?:1024)?-(?:RC4|DES|RC2|EDH|ADH)[A-Za-z0-9-]*'
+            r'|RC4-(?:MD5|SHA)'
+            r'|(?:EDH|DHE|ECDHE|AECDH|ADH)-(?:RSA|DSS|ECDSA)?-?(?:DES|RC4|NULL)[A-Za-z0-9-]*'
+            r'|DES-(?:CBC3?|EDE3?)-(?:MD5|SHA\d*)'
+            r'|NULL-(?:MD5|SHA\d*))\b'
+        ),
         note="Native TLS stacks (e.g. OpenSSL cipher-name strings) can name NULL/EXPORT/RC4/DES/anonymous suites that must not be enabled.",
     ),
 ]
@@ -1216,7 +1366,7 @@ SMALI_RULES = [
         masvs="MASVS-CRYPTO-1",
         cwe="CWE-327",
         confidence="likely",
-        regex=r'const-string[^"]*"[A-Za-z0-9]+/ECB/[A-Za-z0-9]+"|const-string[^"]*"[A-Za-z0-9]+/ECB"',
+        regex=r'const-string[^"]*"(?:[A-Za-z0-9_]+/ECB/[A-Za-z0-9_]+|[A-Za-z0-9_]+/ECB)"|const-string[^"]*"AES"(?=[\s\S]{0,200}?Ljavax/crypto/Cipher;->getInstance)',
         note="ECB leaks plaintext structure; identical blocks map to identical ciphertext.",
     ),
     dict(
@@ -1228,14 +1378,10 @@ SMALI_RULES = [
         confidence="likely",
         # Smali keeps the algorithm in a register, so a bare
         # MessageDigest;->getInstance alternative would flag SHA-256 too;
-        # only literal weak hash algorithms are reported.  DES-family literals
-        # are deliberately NOT matched here: the jadx path needs a real
-        # Cipher.getInstance("DES") call and reports nothing for a bare
-        # string constant, so matching it here would make the fallback path
-        # over-report exactly when jadx failed.  Cipher-context weak-cipher
-        # literals are CRYPTO-WEAK-CIPHER's job (below).
-        regex=r'const-string[^"]*"(?:MD5|SHA-?1)"',
-        note="MD5/SHA-1 and DES-family are unsuitable for passwords or integrity; non-security contexts (cache keys, filenames, download hashes) are downgraded to info.",
+        # only literal weak hash, MAC, and signature algorithms are reported.
+        # Cipher-context weak-cipher literals are CRYPTO-WEAK-CIPHER's job (below).
+        regex=r'const-string[^"]*"(?:MD5|SHA-?1|HmacMD5|(?:MD[245]|SHA-?1)with(?:RSA|DSA|ECDSA))"',
+        note="MD5/SHA-1, HmacMD5, SHA1withRSA, and DES-family primitives are unsuitable for cryptographic security; non-security contexts (cache keys, filenames, download hashes) are downgraded to info.",
     ),
     dict(
         id="CRYPTO-WEAK-CIPHER",
@@ -1378,6 +1524,7 @@ SECRET_PUBLIC_PATTERNS = {
 REDACT_RULES = {
     "CRYPTO-HARDCODED-KEY",
     "IPC-CLIPBOARD-LEAK",
+    "PRIV-CLIPBOARD-SENSITIVE",
     "STORE-PLAINTEXT",
     "NATIVE-SECRET",
     "SECRET-ASSIGN",
@@ -1705,6 +1852,42 @@ RULE_META = {
     "CRYPTO-BIOMETRIC-INVALIDATION": {
         "remediation": "Do not disable biometric enrollment invalidation; allow new biometric enrollments to invalidate existing keys.",
         "verify": "Ensure setInvalidatedByBiometricEnrollment(true) is used or left at default.",
+    },
+    "CRYPTO-WEAK-RSA-KEY": {
+        "remediation": "Generate RSA keys of at least 2048 bits (or 3072+ bits) via KeyPairGenerator.initialize(2048) or KeyGenParameterSpec.Builder.setKeySize(2048).",
+        "verify": "Search KeyPairGenerator.initialize, RSAKeyGenParameterSpec, and KEY_ALGORITHM_RSA setKeySize calls and confirm sizes are >= 2048.",
+    },
+    "CRYPTO-WEAK-EC-CURVE": {
+        "remediation": "Use NIST P-256 (secp256r1) or stronger elliptic curves in ECGenParameterSpec instead of sub-224-bit curves.",
+        "verify": "Inspect every ECGenParameterSpec curve name and confirm none specify secp192r1, prime192v1, or weaker curves.",
+    },
+    "CRYPTO-PRNG-STATIC-SEED": {
+        "remediation": "Instantiate SecureRandom with the default no-argument constructor new SecureRandom() and do not call setSeed with fixed or predictable values.",
+        "verify": "Search for SecureRandom.setSeed and new SecureRandom(...) calls with arguments and remove explicit seeding.",
+    },
+    "CRYPTO-GCM-IV-REUSE": {
+        "remediation": "Generate a fresh 12-byte random nonce with SecureRandom().nextBytes(iv) for every AES-GCM encryption and never store GCMParameterSpec as a static/reused field.",
+        "verify": "Confirm every GCMParameterSpec receives a newly generated per-message IV byte array.",
+    },
+    "PRIV-CLIPBOARD-SENSITIVE": {
+        "remediation": "Set ClipDescription.EXTRA_IS_SENSITIVE to true via PersistableBundle on the ClipData description before calling setPrimaryClip, or avoid copying sensitive values to clipboard.",
+        "verify": "Inspect every ClipData.newPlainText / setPrimaryClip call site for PersistableBundle.putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true).",
+    },
+    "STORE-UNENCRYPTED-REALM": {
+        "remediation": "Configure RealmConfiguration.Builder with .encryptionKey(key) backed by an AndroidKeyStore-protected 64-byte key.",
+        "verify": "Confirm every RealmConfiguration.Builder chain invokes .encryptionKey(...) before .build().",
+    },
+    "STORE-UNENCRYPTED-ROOM": {
+        "remediation": "Supply a SQLCipher SupportFactory via Room.databaseBuilder(...).openHelperFactory(factory) before calling .build().",
+        "verify": "Inspect every Room.databaseBuilder chain to confirm .openHelperFactory(...) configures database encryption.",
+    },
+    "STORE-UNENCRYPTED-MMKV": {
+        "remediation": "Pass a non-null runtime encryption cryptKey (protected via AndroidKeyStore) to MMKV.defaultMMKV(mode, cryptKey) or MMKV.mmkvWithID(id, mode, cryptKey).",
+        "verify": "Check every MMKV.defaultMMKV/mmkvWithID call site to verify a non-null cryptKey is passed.",
+    },
+    "PLAT-NOTIFICATION-VISIBILITY": {
+        "remediation": "Set NotificationCompat.VISIBILITY_PRIVATE or VISIBILITY_SECRET via setVisibility(...) on notifications containing OTPs, balances, or auth prompts, and avoid VISIBILITY_PUBLIC.",
+        "verify": "Search NotificationCompat.Builder and Notification.Builder call sites and confirm sensitive notifications restrict lock-screen visibility.",
     },
     "NATIVE-CRYPTO-ECB": {
         "remediation": "Use authenticated ciphers like AES-GCM; avoid ECB mode in native code.",

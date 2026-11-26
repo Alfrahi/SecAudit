@@ -387,10 +387,16 @@ class TestNativeRuleCorpus(unittest.TestCase):
                 "SSL_RC4_MD5",
                 "TLS_DHE_RSA_EXPORT_WITH_DES40_CBC_SHA",
                 "TLS_ECDH_anon_WITH_3DES_EDE_CBC_SHA",
+                "ALL:RC4-MD5",
+                "DES-CBC3-SHA",
+                "EXP-RC4-MD5",
+                "NULL-SHA256",
             ],
             [
                 "TLS_AES_256_GCM_SHA384",
                 "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
+                "AES-256-GCM",
+                "NULL-pointer",
             ],
         ),
     }
@@ -468,19 +474,28 @@ class TestSmaliRuleCorpus(unittest.TestCase):
             [
                 'const-string v0, "AES/ECB/PKCS5Padding"',
                 'const-string v0, "DES/ECB"',
+                (
+                    'const-string v0, "AES"\n'
+                    'invoke-static {v0}, Ljavax/crypto/Cipher;->getInstance(Ljava/lang/String;)Ljavax/crypto/Cipher;'
+                ),
             ],
             [
                 'const-string v0, "AES/GCM/NoPadding"',
+                'const-string v0, "AES"',
             ],
         ),
         "CRYPTO-LEGACY": (
             [
                 'const-string v0, "MD5"',
                 'const-string v0, "SHA-1"',
+                'const-string v0, "HmacMD5"',
+                'const-string v0, "SHA1withRSA"',
             ],
             [
                 'const-string v0, "SHA-256"',
                 'const-string v0, "SHA-512"',
+                'const-string v0, "HmacSHA256"',
+                'const-string v0, "SHA256withRSA"',
             ],
         ),
         "CRYPTO-WEAK-CIPHER": (
@@ -1295,6 +1310,22 @@ class TestManifestRuleCorpus(unittest.TestCase):
                             "<domain>api.example.com</domain>"
                             "<pin-set>"
                             '<pin digest="SHA-1">47DEQpj8HBSa+/TImW+5JCeuQeR=</pin>'
+                            "</pin-set>"
+                            "</domain-config>"
+                            "</network-security-config>"
+                        )
+                    },
+                },
+                {
+                    "manifest": _manifest_xml(),
+                    "files": {
+                        "res/xml/network_security_config.xml": (
+                            "<network-security-config>"
+                            "<domain-config>"
+                            "<domain>api.example.com</domain>"
+                            '<pin-set expiration="2020-01-01">'
+                            '<pin digest="SHA-256">47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=</pin>'
+                            '<pin digest="SHA-256">AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=</pin>'
                             "</pin-set>"
                             "</domain-config>"
                             "</network-security-config>"

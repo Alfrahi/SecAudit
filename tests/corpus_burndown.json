@@ -1,12 +1,10 @@
 {
-  "max_grandfathered": 26,
+  "max_grandfathered": 24,
   "min_coverage_pct": 60.0,
   "grandfathered": {
     "AUTH-BIOMETRIC-NO-CRYPTO": "Awaiting positive/negative samples for BiometricPrompt CryptoObject binding",
     "CRYPTO-INSECURE-PRNG": "Awaiting positive/negative samples across Random and Math.random token contexts",
     "CRYPTO-KEYSTORE": "Awaiting positive/negative samples distinguishing SecretKeySpec literal bytes from KeyStore keys",
-    "CRYPTO-KEYSTORE-NO-AUTH": "Awaiting positive/negative samples for KeyGenParameterSpec builder authentication chains",
-    "IPC-CLIPBOARD-LEAK": "Awaiting positive/negative samples for sensitive ClipData.newPlainText arguments",
     "IPC-DYNAMIC-LOAD": "Awaiting positive/negative samples for dynamic class loader calls",
     "IPC-INTENT-REDIRECT": "Awaiting positive/negative samples for startActivity with untrusted Intent extras",
     "IPC-PENDING-MUTABLE": "Awaiting positive/negative samples for PendingIntent mutability flags",
