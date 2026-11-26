@@ -463,6 +463,9 @@ KNOWN_CONFIG_SCHEMA = {
     "native": {
         "enabled": (bool,),
     },
+    "analyzers": {
+        "apkid": (dict,),
+    },
     "dynamic": {
         "surface_unmatched_events": (bool,),
         "uninstall_after": (bool,),
@@ -706,6 +709,11 @@ DEFAULT_FRIDA_HOOKS: list[str] = [
     "09_emulator",
     "10_privacy",
     "11_deviceprivacy",
+    "12_sqlite",
+    "13_provider_file",
+    "14_ui_capture",
+    "15_native_load",
+    "16_analytics",
 ]
 
 
@@ -745,6 +753,9 @@ def load_config(path: Path | str | None = None) -> Config:
             },
         },
         "native": {"enabled": True},
+        "analyzers": {
+            "apkid": {"enabled": True, "timeout_sec": 60},
+        },
         "dynamic": {
             "surface_unmatched_events": False,
             "uninstall_after": True,

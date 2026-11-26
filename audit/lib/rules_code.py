@@ -1589,6 +1589,58 @@ RULE_META = {
         "remediation": "Encrypt sensitive values with EncryptedSharedPreferences or AndroidKeyStore-backed encryption before putString/putInt.",
         "verify": "Confirm token/password/secret keys are written only through EncryptedSharedPreferences or equivalent.",
     },
+    "DYN-STORE-READBACK": {
+        "remediation": "Encrypt sensitive SQLite/Room tables with SQLCipher or avoid storing unencrypted tokens and PII locally.",
+        "verify": "Inspect observed query call sites and confirm database columns or values do not expose sensitive secrets at rest.",
+    },
+    "DYN-STORE-SQLI": {
+        "remediation": "Use parameterised SQL queries with '?' placeholders and selectionArgs or typed Room DAOs.",
+        "verify": "Re-run rawQuery/execSQL execution paths and verify all user-influenced parameters use bind arguments.",
+    },
+    "DYN-IPC-PROVIDER-WRITE": {
+        "remediation": "Validate target ContentProvider authorities and ContentValues keys, enforcing signature/permission checks on exported providers.",
+        "verify": "Inspect ContentResolver mutation call sites and confirm no untrusted URIs or unencrypted secrets are written.",
+    },
+    "DYN-STORE-FILE-MODE": {
+        "remediation": "Open internal application files strictly with Context.MODE_PRIVATE and never pass MODE_WORLD_READABLE/MODE_WORLD_WRITEABLE.",
+        "verify": "Verify openFileOutput flags use MODE_PRIVATE (0) and inspect sensitive file storage encryption.",
+    },
+    "DYN-PLAT-NOTIFICATION": {
+        "remediation": "Use Notification.VISIBILITY_PRIVATE or VISIBILITY_SECRET for sensitive notifications and exclude tokens or PII from notification extras.",
+        "verify": "Confirm NotificationManager.notify() calls redact lock-screen previews and omit sensitive extras keys.",
+    },
+    "DYN-PRIV-CLIPBOARD-WRITE": {
+        "remediation": "Avoid writing credentials, tokens, or PII to ClipboardManager; when user copy is intentional, set ClipDescription.EXTRA_IS_SENSITIVE.",
+        "verify": "Inspect setPrimaryClip() callers and confirm sensitive clips set EXTRA_IS_SENSITIVE or are eliminated.",
+    },
+    "DYN-PLAT-SCREEN-CAPTURE": {
+        "remediation": "Apply WindowManager.LayoutParams.FLAG_SECURE on sensitive activities and guard MediaProjection/VirtualDisplay creation cleanly.",
+        "verify": "Confirm sensitive screens retain FLAG_SECURE and audit screen-capture prompts during runtime testing.",
+    },
+    "DYN-NATIVE-LOAD": {
+        "remediation": "Load native shared libraries only via System.loadLibrary from APK-packaged native dirs, never System.load from writable storage.",
+        "verify": "Audit System.load/loadLibrary arguments at runtime to ensure only bundled read-only libraries load.",
+    },
+    "DYN-PRIV-ANALYTICS": {
+        "remediation": "Document active analytics/ad SDKs in privacy disclosures, gate initialisation on user consent, and limit identifier collection.",
+        "verify": "Verify detected SDK initialisers run only after consent and emit no sensitive identifiers.",
+    },
+    "PACKER-PROTECTED": {
+        "remediation": "Assess commercial packer/protector usage, retain un-packed CI symbols for security verification, and confirm controls hold at runtime.",
+        "verify": "Run dynamic instrumentation on unpacked runtime paths and confirm APKiD triage matches expected release protection.",
+    },
+    "PACKER-OBFUSCATOR": {
+        "remediation": "Archive ProGuard/R8 mapping files securely internally and confirm obfuscation does not drop security checks.",
+        "verify": "Verify decompiled output reflects intended identifier minification and preserves functional protections.",
+    },
+    "PACKER-ANTI-ANALYSIS": {
+        "remediation": "Ensure client-side anti-debug/anti-VM checks are paired with server-side integrity attestation rather than relied upon alone.",
+        "verify": "Exercise debugger and emulator detection runtime hooks and verify security-critical actions fail closed.",
+    },
+    "TRACKER-SDK": {
+        "remediation": "Maintain a third-party SDK inventory matching app privacy declarations and gate tracking SDK activation on consent.",
+        "verify": "Cross-check APKiD tracker signatures against approved dependencies and verify telemetry gating before consent.",
+    },
     "STORE-EXTERNAL": {
         "remediation": "Keep app data in app-private storage or getExternalFilesDir with scoped storage; never write sensitive data to world-readable external storage.",
         "verify": "Check FileOutputStream/getExternalStorageDirectory usage for sensitive paths and permissions.",

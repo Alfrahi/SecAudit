@@ -82,6 +82,7 @@ def build_parser() -> argparse.ArgumentParser:
     stat.add_argument("--include-sdk-sources", action="store_true", default=None,
                       help="scan third-party SDK sources (tagged origin: sdk)")
     add("sca", "dependency-check known vulnerabilities", apk=True)
+    add("apkid", "APKiD packer, obfuscator, and SDK triage (optional subprocess plugin)", apk=True)
     mob = add("mobsf", "MobSF static analysis via REST API", apk=True)
     mob_sub = mob.add_subparsers(dest="mobsf_action", metavar="{start,stop,status}")
     mob_sub.add_parser("start", help="create/start the local MobSF container")
@@ -134,7 +135,7 @@ def build_parser() -> argparse.ArgumentParser:
     allp.add_argument("--jobs", "-j", type=int, default=1,
                       help="maximum parallel APK jobs for independent stages (default: 1)")
     allp.add_argument("--skip", action="append", default=[],
-                      choices=["inventory", "static", "sca", "mobsf", "dynamic", "report"],
+                      choices=["inventory", "static", "apkid", "sca", "mobsf", "dynamic", "report"],
                       help="stage to skip (repeatable)")
     allp.add_argument("--no-decompile", action="store_true", help="reuse existing jadx output")
     allp.add_argument("--include-sdk-sources", action="store_true", default=None,
@@ -396,6 +397,23 @@ def main(argv=None) -> int:
                 return 2
             return 0
 
+    if args.cmd == "apkid":
+        from lib import apkid
+
+        rc = 0
+        for apk in apks:
+            try:
+                res = apkid.scan_apk(apk, cfg=cfg)
+                if res.get("status") != "not_run":
+                    C.ok(f"{apk.name}: apkid {res.get('counts', {})}")
+                else:
+                    C.info(f"{apk.name}: apkid disabled by config")
+            except C.StageUnavailable as exc:
+                C.warn(f"apkid: {exc}")
+                if getattr(args, "strict", False):
+                    rc = 2
+        return rc
+
     if args.cmd == "mobsf":
         from lib import mobsf as M
 
@@ -489,7 +507,7 @@ def main(argv=None) -> int:
             return 0
 
     if args.cmd == "all":
-        from lib import dynamic as D, inventory, mobsf as M, report as R, sca, static as S
+        from lib import apkid, dynamic as D, inventory, mobsf as M, report as R, sca, static as S
 
         if not getattr(args, "with_dynamic", False):
             C.info("dynamic analysis is not run by `all` "
@@ -521,6 +539,15 @@ def main(argv=None) -> int:
                 except C.StageUnavailable as exc:
                     C.err(f"static: {exc}")
                     C.record_stage_status(C.workdir_for(apk, cfg=cfg), "static", "not_run", str(exc))
+                    if getattr(args, "strict", False):
+                        return 2
+            if "apkid" not in args.skip:
+                try:
+                    ares = apkid.scan_apk(apk, cfg=cfg)
+                    if ares.get("status") != "not_run":
+                        C.ok(f"{apk.name}: apkid {ares.get('counts', {})}")
+                except C.StageUnavailable as exc:
+                    C.warn(f"apkid: {exc}")
                     if getattr(args, "strict", False):
                         return 2
             if "sca" not in args.skip:

@@ -19,10 +19,13 @@ from pathlib import Path
 
 from . import common as C
 
-# Result artefact per stage, relative to work/<package>/.  Every path listed
-# is a JSON file that clean.py preserves (see its module docstring), so a
-# stage that ran keeps reporting its coverage after `clean` reclaimed the
-# apktool/jadx trees.
+# Result artefact per core stage, relative to work/<package>/.  Every path
+# listed is a JSON file that clean.py preserves (see its module docstring), so
+# a stage that ran keeps reporting its coverage after `clean` reclaimed the
+# apktool/jadx trees.  Optional external plugins (such as `findings.apkid.json`)
+# are intentionally excluded from core STAGES so missing optional binaries do
+# not alter the 6-stage coverage table or stage gate; control-level coverage in
+# `coverage_engine.py` evaluates plugin status separately.
 STAGE_ARTEFACTS = {
     "inventory": "inventory.json",
     "static": "static.json",

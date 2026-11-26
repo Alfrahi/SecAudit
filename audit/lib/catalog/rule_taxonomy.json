@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "rule_count": 170,
+  "rule_count": 183,
   "rules": {
     "AUTH-BIOMETRIC-NO-CRYPTO": {
       "masvs": "MASVS-AUTH-2",
@@ -445,6 +445,21 @@
       "mastg_tests": [],
       "cwe": []
     },
+    "DYN-IPC-PROVIDER-WRITE": {
+      "masvs": "MASVS-PLATFORM-1",
+      "maswe": [
+        "MASWE-0018"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0355",
+        "MASTG-TEST-0356",
+        "MASTG-TEST-0357",
+        "MASTG-TEST-0364",
+        "MASTG-TEST-0365",
+        "MASTG-TEST-0366"
+      ],
+      "cwe": []
+    },
     "DYN-LOG-SENSITIVE": {
       "masvs": "MASVS-PRIVACY-1",
       "maswe": [
@@ -454,6 +469,16 @@
         "MASTG-TEST-0254"
       ],
       "cwe": []
+    },
+    "DYN-NATIVE-LOAD": {
+      "masvs": "MASVS-CODE-4",
+      "maswe": [
+        "MASWE-0049"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-470"
+      ]
     },
     "DYN-NET-CLEARTEXT": {
       "masvs": "MASVS-NETWORK-1",
@@ -483,6 +508,39 @@
       ],
       "cwe": []
     },
+    "DYN-PLAT-NOTIFICATION": {
+      "masvs": "MASVS-PLATFORM-3",
+      "maswe": [
+        "MASWE-0037"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-200"
+      ]
+    },
+    "DYN-PLAT-SCREEN-CAPTURE": {
+      "masvs": "MASVS-PLATFORM-3",
+      "maswe": [
+        "MASWE-0038"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0289"
+      ],
+      "cwe": [
+        "CWE-200"
+      ]
+    },
+    "DYN-PRIV-ANALYTICS": {
+      "masvs": "MASVS-PRIVACY-2",
+      "maswe": [
+        "MASWE-0067",
+        "MASWE-0068"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-359"
+      ]
+    },
     "DYN-PRIV-CLIPBOARD": {
       "masvs": "MASVS-PRIVACY-1",
       "maswe": [
@@ -492,6 +550,18 @@
         "MASTG-TEST-0254"
       ],
       "cwe": []
+    },
+    "DYN-PRIV-CLIPBOARD-WRITE": {
+      "masvs": "MASVS-PRIVACY-1",
+      "maswe": [
+        "MASWE-0066"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0254"
+      ],
+      "cwe": [
+        "CWE-200"
+      ]
     },
     "DYN-PRIV-DEVICE-ID": {
       "masvs": "MASVS-PRIVACY-2",
@@ -585,6 +655,32 @@
       ],
       "cwe": []
     },
+    "DYN-STORE-FILE-MODE": {
+      "masvs": "MASVS-STORAGE-1",
+      "maswe": [
+        "MASWE-0001"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0207",
+        "MASTG-TEST-0287",
+        "MASTG-TEST-0320"
+      ],
+      "cwe": [
+        "CWE-732"
+      ]
+    },
+    "DYN-STORE-READBACK": {
+      "masvs": "MASVS-STORAGE-1",
+      "maswe": [
+        "MASWE-0001"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0207",
+        "MASTG-TEST-0287",
+        "MASTG-TEST-0320"
+      ],
+      "cwe": []
+    },
     "DYN-STORE-SENSITIVE": {
       "masvs": "MASVS-STORAGE-1",
       "maswe": [
@@ -596,6 +692,16 @@
         "MASTG-TEST-0320"
       ],
       "cwe": []
+    },
+    "DYN-STORE-SQLI": {
+      "masvs": "MASVS-CODE-4",
+      "maswe": [
+        "MASWE-0050"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-89"
+      ]
     },
     "DYN-WEB-INTENT-REDIRECT": {
       "masvs": "MASVS-PLATFORM-2",
@@ -1536,6 +1642,40 @@
         "CWE-295"
       ]
     },
+    "PACKER-ANTI-ANALYSIS": {
+      "masvs": "MASVS-RESILIENCE-1",
+      "maswe": [
+        "MASWE-0051"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-693"
+      ]
+    },
+    "PACKER-OBFUSCATOR": {
+      "masvs": "MASVS-RESILIENCE-3",
+      "maswe": [
+        "MASWE-0059"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0368"
+      ],
+      "cwe": [
+        "CWE-693"
+      ]
+    },
+    "PACKER-PROTECTED": {
+      "masvs": "MASVS-RESILIENCE-3",
+      "maswe": [
+        "MASWE-0059"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0368"
+      ],
+      "cwe": [
+        "CWE-693"
+      ]
+    },
     "PLAT-ENCRYPTED-SP": {
       "masvs": "MASVS-STORAGE-1",
       "maswe": [
@@ -1855,6 +1995,17 @@
       ],
       "cwe": [
         "CWE-377"
+      ]
+    },
+    "TRACKER-SDK": {
+      "masvs": "MASVS-PRIVACY-2",
+      "maswe": [
+        "MASWE-0067",
+        "MASWE-0068"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-359"
       ]
     },
     "WEB-ASSET-LOADER": {

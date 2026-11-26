@@ -77,7 +77,7 @@ audit/
   config.json      tool paths, device policy, MobSF/ZAP settings, scan/report policy
   baseline.json    accepted risks excluded from the score (no secrets)
   lib/            stage modules (see "Stage reference")
-  frida/           hook scripts _util.js + 01_crypto .. 11_deviceprivacy
+  frida/           hook scripts _util.js + 01_crypto .. 16_analytics
   fixtures/        synthetic vulnerable APK sources + build_testapk.sh
   README.md        this file
 apks/              drop the target APKs here
@@ -261,7 +261,10 @@ machine-specific absolute paths.
   "frida":  { "checksums": {},    // optional pinned frida-server SHA-256s
               "hooks": ["01_crypto", "02_storage", "03_network", "04_ssl",
                         "05_root", "06_webview", "07_ipc", "08_logs",
-                        "09_emulator", "10_privacy", "11_deviceprivacy"] },
+                        "09_emulator", "10_privacy", "11_deviceprivacy",
+                        "12_sqlite", "13_provider_file", "14_ui_capture",
+                        "15_native_load", "16_analytics"] },
+  "analyzers": { "apkid": { "enabled": true, "timeout_sec": 60 } },
 
   "scan":   { "skip_thirdparty_paths": ["com/google/", "com/android/", "androidx/",
               "kotlin/", "okhttp3/", "com/squareup/okhttp/", "retrofit2/",
@@ -757,6 +760,11 @@ events into findings is `dynamic._collect_keys()`.
 | `09_emulator.js` | `android.os.Build`, `Build$VERSION`, `SystemProperties`, `System`, `File`, `Unsafe`, X509/HttpsURLConnection + `RootBeerNative` (for `--unpin`/`--hide-root`) | every spoof / hide-root action actually performed |
 | `10_privacy.js` | `ClipboardManager`, `BiometricPrompt` (+androidx), legacy `FingerprintManager`, `AccountManager`, `ApplicationPackageManager` | privacy/auth events (below) |
 | `11_deviceprivacy.js` | `TelephonyManager`, `SmsManager`, `LocationManager` | device-privacy events (below) |
+| `12_sqlite.js` | `SQLiteDatabase`, `SupportSQLiteDatabase`, `RoomDatabase` | SQLite/Room query shape, table hints, inline literals (`DYN-STORE-READBACK`, `DYN-STORE-SQLI`) — never row values |
+| `13_provider_file.js` | `ContentResolver`, `ContextWrapper.openFileOutput` | ContentProvider mutations & file modes (`DYN-IPC-PROVIDER-WRITE`, `DYN-STORE-FILE-MODE`) — keys and flags only |
+| `14_ui_capture.js` | `NotificationManager`, `ClipboardManager`, `Window`, `MediaProjectionManager`, `DisplayManager` | notification visibility/extras keys, clipboard writes, `FLAG_SECURE` / screen capture (`DYN-PLAT-NOTIFICATION`, `DYN-PRIV-CLIPBOARD-WRITE`, `DYN-PLAT-SCREEN-CAPTURE`) |
+| `15_native_load.js` | `System.load*`, `Runtime.load*` | native shared library load provenance and writable paths (`DYN-NATIVE-LOAD`) |
+| `16_analytics.js` | Firebase Analytics, AdMob, AppsFlyer, Adjust, Mixpanel, Facebook AppEvents, Amplitude | optional runtime SDK inventory (`DYN-PRIV-ANALYTICS`) without `hook_unavailable` noise |
 
 ## Privacy hooks (`10_privacy.js`)
 
@@ -800,6 +808,25 @@ every class goes through the retrying `install(name, attempts, apply)`:
 | `device_id_read` | `DYN-PRIV-DEVICE-ID` | medium | `PRIV-DEVICE-ID` |
 | `sms_send` | `DYN-PRIV-SMS` | high | `PRIV-SMS` |
 | `location_request` | `DYN-PRIV-LOCATION` | medium | `PRIV-LOCATION` |
+
+## Binary & SDK triage plugin (APKiD)
+
+APKiD (`analyzers.apkid.enabled`, manifest under `audit/plugins/apkid/plugin.json`)
+provides optional compiler, packer, obfuscator, anti-analysis, and tracker SDK
+triage, emitting `work/<slug>/findings.apkid.json`.
+
+* **License and boundary:** APKiD is dual-licensed under `GPL-3.0-or-later` /
+  Commercial license. SecAudit never imports APKiD Python modules or bundles YARA
+  signatures; it invokes the optional `apkid` CLI strictly as an external
+  subprocess (`apkid -j`) and degrades cleanly to `unavailable` when the CLI is
+  not installed.
+
+| Rule | MASVS | Severity | Description |
+|---|---|---|---|
+| `PACKER-PROTECTED` | `MASVS-RESILIENCE-3` | medium | Commercial packer or runtime protector wrapping DEX bytecode |
+| `PACKER-OBFUSCATOR` | `MASVS-RESILIENCE-3` | info | Bytecode obfuscator or minifier (ProGuard, R8, DexGuard) |
+| `PACKER-ANTI-ANALYSIS` | `MASVS-RESILIENCE-1` | info | Anti-debug, anti-VM, or anti-disassembly checks |
+| `TRACKER-SDK` | `MASVS-PRIVACY-2` | info | Bundled third-party tracker or analytics SDK signature |
 
 Repeated runtime events of the same rule are collapsed into one finding with
 an `occurrences` count (mirroring the static scanner), so a polled location
@@ -1099,7 +1126,7 @@ Analyst volume and rule distribution summaries can be run across scanned targets
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (753 passed, 5 skipped, ~13s, no device/network)
+.venv/bin/python -m pytest -q                # fast suite (763 passed, 5 skipped, ~13s, no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .

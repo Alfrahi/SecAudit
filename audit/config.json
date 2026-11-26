@@ -64,7 +64,12 @@
       "08_logs",
       "09_emulator",
       "10_privacy",
-      "11_deviceprivacy"
+      "11_deviceprivacy",
+      "12_sqlite",
+      "13_provider_file",
+      "14_ui_capture",
+      "15_native_load",
+      "16_analytics"
     ]
   },
   "scan": {
@@ -85,6 +90,12 @@
   },
   "native": {
     "enabled": true
+  },
+  "analyzers": {
+    "apkid": {
+      "enabled": true,
+      "timeout_sec": 60
+    }
   },
   "dynamic": {
     "surface_unmatched_events": false,

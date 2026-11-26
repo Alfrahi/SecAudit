@@ -1,0 +1,14 @@
+{
+  "name": "apkid",
+  "version": "1.0",
+  "description": "APKiD compiler, packer, obfuscator, anti-analysis, and tracker SDK triage",
+  "license": "GPL-3.0-or-later / Commercial dual-license (invoked as external subprocess only; not bundled or imported)",
+  "attribution": "APKiD (https://github.com/rednaga/APKiD) is an external optional dependency invoked strictly via subprocess (`apkid -j`). No GPL-3.0 Python modules or YARA rules are imported or redistributed in SecAudit.",
+  "offline": true,
+  "network": "denied",
+  "command": ["apkid", "-j"],
+  "config_key": "analyzers.apkid.enabled",
+  "artefact": "findings.apkid.json",
+  "stage": "apkid",
+  "entry": "audit/plugins/apkid/runner.py"
+}
