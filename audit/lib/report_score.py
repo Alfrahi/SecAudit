@@ -1,0 +1,254 @@
+"""Risk scoring, confidence weighting, and finding partitioning.
+
+Computes the 0-100 risk score from active (non-suppressed, non-platform)
+findings with per-severity diminishing-returns caps, partitions findings into
+primary / potential-lead / refuted buckets, and aggregates per-rule occurrence
+counts.  Suppressed findings never move the score.
+"""
+from __future__ import annotations
+
+import math
+
+from . import common as C
+from . import correlate as CORR
+from .report_common import (
+    CONF_RANK,
+    CONF_WEIGHT,
+    SCORE_FLOOR,
+    SEV_CAP,
+    SEV_WEIGHT,
+    _clean_cell,
+    _format_weight,
+    _is_positive,
+    _occurrence_count,
+    _worst_severity,
+)
+
+
+def _rule_occurrences(findings: list[dict]) -> list[dict]:
+    """Aggregate finding counts and total occurrences per rule ID."""
+    grouped: dict[str, list[dict]] = {}
+    for f in findings:
+        rid = str(f.get("rule_id") or "UNKNOWN")
+        grouped.setdefault(rid, []).append(f)
+    rows: list[dict] = []
+    for rid, fs in grouped.items():
+        rows.append({
+            "rule_id": rid,
+            "severity": _worst_severity(fs),
+            "findings": len(fs),
+            "occurrences": sum(_occurrence_count(f) for f in fs),
+        })
+    rows.sort(key=lambda r: (-r["occurrences"], -C.SEV_ORDER.get(r["severity"], 0), r["rule_id"]))
+    return rows
+
+
+def _rule_occurrences_section(findings: list[dict]) -> str:
+    """Render a compact Section 1.3 table of per-rule occurrence counts."""
+    rows = _rule_occurrences(findings)
+    if not rows:
+        return ""
+    lines = [
+        "\n### 1.3 Occurrences by rule\n",
+        "| Rule | Worst severity | Findings | Occurrences |",
+        "|---|---|---|---|",
+    ]
+    for row in rows:
+        sev_label = C.SEV_LABEL.get(row["severity"], row["severity"])
+        lines.append(
+            f"| `{_clean_cell(row['rule_id'])}` | {sev_label} | {row['findings']} | {row['occurrences']} |"
+        )
+    return "\n".join(lines) + "\n"
+
+
+def _merge_into(dst: dict, src: dict, cfg: C.Config | dict | None = None) -> None:
+    """Merge a duplicate finding into dst, keeping the strongest attributes."""
+    CORR.merge_into(dst, src, cfg=cfg, promote_confidence=True)
+
+
+def _merge_duplicates(
+    findings: list[dict],
+    cfg: C.Config | dict | None = None,
+    log_summary: bool = True,
+    *,
+    promote_confidence: bool = True,
+) -> list[dict]:
+    """Canonicalise rule IDs and merge cross-engine duplicates via correlate module."""
+    return CORR.correlate_findings(
+        findings,
+        cfg=cfg,
+        promote_confidence=promote_confidence,
+        log_summary=log_summary,
+    )
+
+
+def _active_weights(include_potential: bool = False, cfg: C.Config | dict | None = None) -> dict[str, float]:
+    """Active evidence weighting per confidence band.
+
+    When include_potential is True, all bands are weighted at 1.0 (unweighted).
+    Otherwise, reads report.confidence_weights from config with fallback to CONF_WEIGHT.
+    Guarded against partial dicts, non-numeric values, and out-of-range floats.
+    """
+    if include_potential:
+        return {"confirmed": 1.0, "likely": 1.0, "potential": 1.0}
+    weights = dict(CONF_WEIGHT)
+    cfg_weights = (C.as_config(cfg).get("report") or {}).get("confidence_weights")
+    if isinstance(cfg_weights, dict):
+        for k in ("confirmed", "likely", "potential"):
+            if k in cfg_weights:
+                val = cfg_weights[k]
+                num = None
+                if isinstance(val, (int, float)) and not isinstance(val, bool):
+                    num = float(val)
+                elif isinstance(val, str):
+                    try:
+                        num = float(val)
+                    except (ValueError, TypeError):
+                        pass
+                if num is not None:
+                    weights[k] = min(1.0, max(0.0, num))
+    return weights
+
+
+def _is_refuted(f: dict) -> bool:
+    """True if a finding has been refuted by runtime evidence arbitration."""
+    return (f.get("arbitration") or {}).get("state") == "refuted_by_observation"
+
+
+def _is_lead(f: dict) -> bool:
+    """True if a finding is an unverified potential defect lead for analyst triage.
+
+    Excludes positive defensive controls. All potential findings (including
+    informational confirmation leads such as absence of pinning or flag secure,
+    and demoted transformation checks) are segregated into Appendix B.
+    Findings flagged as unreachable at runtime due to undeclared permissions
+    are also segregated into Appendix B as analyst triage leads.
+    """
+    if _is_positive(f):
+        return False
+    if _is_refuted(f):
+        return False
+    sev = str(f.get("severity", "info")).lower()
+    if sev not in SEV_WEIGHT:
+        return False
+    if f.get("reachability") == "permission_not_declared" and sev == "info":
+        return True
+    conf = str(f.get("confidence", "potential")).lower()
+    return CONF_RANK.get(conf, 1) == 1
+
+
+def partition_app_findings(
+    app_findings: list[dict],
+    include_potential: bool = False,
+) -> tuple[list[dict], list[dict], list[dict]]:
+    """Partition non-SDK findings into (primary, potential_leads, refuted)."""
+    refuted = [f for f in app_findings if _is_refuted(f)]
+    if include_potential:
+        primary = [f for f in app_findings if not _is_refuted(f)]
+        leads: list[dict] = []
+    else:
+        primary = [f for f in app_findings if not _is_lead(f) and not _is_refuted(f)]
+        leads = [f for f in app_findings if _is_lead(f) and not _is_refuted(f)]
+    return primary, leads, refuted
+
+
+def _thirdparty_weight(cfg: C.Config | dict | None = None) -> float:
+    val = C.as_config(cfg).get("scan.thirdparty_weight", 0.5)
+    try:
+        num = float(val)
+        return min(1.0, max(0.0, num))
+    except (ValueError, TypeError):
+        return 0.5
+
+
+def _sdk_findings_cap(cfg: C.Config | dict | None = None) -> int:
+    val = C.as_config(cfg).get("scan.sdk_findings_cap", 20)
+    try:
+        num = int(val)
+        return max(1, num)
+    except (ValueError, TypeError):
+        return 20
+
+
+def _score(findings: list[dict], min_confidence: str = "potential",
+           include_potential: bool = False,
+           cfg: C.Config | dict | None = None) -> tuple[int, str]:
+    counts: dict[str, int] = {}
+    weighted: dict[str, float] = {}
+    confident: dict[str, int] = {}
+
+    weights = _active_weights(include_potential=include_potential, cfg=cfg)
+    min_rank = CONF_RANK.get(str(min_confidence).lower(), 1)
+    tp_weight = _thirdparty_weight(cfg=cfg)
+
+    for f in _merge_duplicates(findings, cfg=cfg, log_summary=False, promote_confidence=False):
+        if f.get("positive") or f.get("suppressed"):
+            # Suppressed findings are accepted risks recorded in
+            # audit/baseline.json; they must not move the risk score.
+            continue
+        origin = f.get("origin", "app") or "app"
+        if origin == "platform":
+            # Platform code is excluded from the score.
+            continue
+        sev = str(f.get("severity", "info")).lower()
+        if sev not in SEV_WEIGHT or sev == "info":
+            continue
+        conf = str(f.get("confidence", "potential")).lower()
+        if CONF_RANK.get(conf, 1) < min_rank:
+            continue
+
+        counts[sev] = counts.get(sev, 0) + 1
+        w = weights.get(conf, weights.get("potential", 0.35))
+        if origin == "sdk":
+            w *= tp_weight
+        weighted[sev] = weighted.get(sev, 0.0) + w
+
+        if include_potential or conf in ("confirmed", "likely"):
+            if origin == "app" or sev == "critical":
+                confident[sev] = confident.get(sev, 0) + 1
+
+    if not weighted or not any(v > 0 for v in weighted.values()):
+        return 100, "no material findings"
+
+    penalty = 0.0
+    for sev, count in weighted.items():
+        weight = SEV_WEIGHT[sev]
+        cap = SEV_CAP[sev]
+        # Diminishing returns: the first issue of a class matters most, while
+        # the total contribution asymptotically approaches the severity cap.
+        penalty += cap * (1.0 - math.exp(-(count * weight) / cap))
+    score = max(SCORE_FLOOR, min(100, round(100 - penalty)))
+    rating = ("critical" if score < 30 else "poor" if score < 55 else
+              "acceptable" if score < 75 else "good")
+
+    # Severity clamps: the numeric curve must never let a critical issue look
+    # acceptable (or two criticals look merely poor).  A score below 30 without
+    # a critical finding in the confident bucket is labelled "critical (score)"
+    # so the rating never asserts a critical defect that was not detected.  That
+    # label describes the score, not a finding, so --fail-on continues to gate
+    # on detected finding severity.
+    critical = confident.get("critical", 0)
+    high = confident.get("high", 0)
+    if critical >= 2 or (critical == 1 and score < 30):
+        score = min(score, 29)
+        rating = "critical"
+    elif critical == 1:
+        score = min(score, 54)
+        rating = "poor"
+    elif score < 30:
+        score = min(score, 29)
+        rating = "critical (score)"
+    elif high >= 1:
+        score = min(score, 74)
+        rating = "acceptable" if score >= 55 else "poor"
+    return score, rating
+
+
+def _honesty_note(potential_count: int, weights: dict[str, float], include_potential: bool = False) -> str:
+    if include_potential:
+        return "Risk score unweighted (--include-potential active; potential leads weighted 1.0)."
+    return (
+        f"Risk score weights evidence (confirmed {_format_weight(weights['confirmed'])} / "
+        f"likely {_format_weight(weights['likely'])} / potential {_format_weight(weights['potential'])}); "
+        f"{potential_count} potential lead(s) are itemised in Appendix B and cannot gate the build."
+    )
