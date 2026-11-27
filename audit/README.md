@@ -393,6 +393,18 @@ plus 9 bounded pure-Python ELF hardening and JNI export rules controlled by
 `config.json: native.enabled`), and — when jadx yields no sources or fails
 to decompile specific classes — apktool smali (14 rules, reusing canonical ids
 so they dedupe with jadx findings) so code coverage is never silently lost.
+The native scan also records a `native_scan` coverage block in `static.json`
+even when the APK bundles no libraries: the block states how many `.so` files
+were seen, read, skipped by the size cap, failed to parse, or had unresolved
+ELF symbols, so "no native libraries" is a statement rather than a silent gap.
+The block always reflects the real configuration (`elf_enabled` mirrors
+`native.enabled`), never reports a library as scanned whose bytes could not be
+read (bytes are read before ELF analysis, so an unreadable library can neither
+be counted nor produce findings), and when apktool decode failed the library
+count is flagged `libraries_unknown` rather than claimed as zero, because a
+failed decode cannot prove the APK ships no native code. Error lists name the
+full in-tree path (`lib/<abi>/name.so`) so libraries from different ABIs stay
+distinguishable.
 
 Plus 31 manifest/resource rules over the decoded `AndroidManifest.xml` and
 resource XML — 147 rule entries in total, 132 distinct rule ids.
@@ -1177,7 +1189,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (859 passed, 5 skipped, no device/network)
+.venv/bin/python -m pytest -q                # fast suite (866 passed, 5 skipped, no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .

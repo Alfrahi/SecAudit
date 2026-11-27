@@ -18,6 +18,7 @@ for p in (str(ROOT), str(AUDIT_DIR)):
         sys.path.insert(0, p)
 
 from lib import common as C
+from lib import native as NAT
 from lib import report as R
 from lib import static as S
 
@@ -114,8 +115,111 @@ class TestCoverageMarkers(unittest.TestCase):
         self.assertEqual(cov["native_scan"]["libraries_total"], 1)
         self.assertEqual(cov["native_scan"]["libraries_scanned"], 0)
         self.assertEqual(cov["native_scan"]["libraries_skipped_cap"], 1)
-        self.assertEqual(cov["native_scan"]["skipped_libraries"], ["libhuge.so"])
+        self.assertEqual(cov["native_scan"]["skipped_libraries"], ["lib/arm64-v8a/libhuge.so"])
         self.assertTrue(any("libhuge.so" in n for n in cov["notes"]))
+
+    def test_native_read_cap_is_defined_once_by_the_elf_parser(self):
+        # The scanner must not carry its own byte cap: one source keeps the
+        # pre-launch size check and parse_elf()'s bound identical.
+        self.assertEqual(S._NATIVE_MAX_BYTES, NAT.NATIVE_MAX_BYTES)
+        self.assertEqual(NAT.DEFAULT_MAX_BYTES, NAT.NATIVE_MAX_BYTES)
+
+    def test_no_native_libraries_states_zero_coverage(self):
+        # An APK without bundled native libraries must record that the native
+        # scan ran and found nothing, not silently omit the coverage block.
+        cov: dict = {"notes": []}
+        self.assertEqual(S.scan_native(self.root / "missing-libs", coverage=cov), [])
+        self.assertEqual(cov["native_scan"]["libraries_total"], 0)
+        self.assertEqual(cov["native_scan"]["libraries_scanned"], 0)
+        self.assertTrue(cov["native_scan"]["no_library_dir"])
+        self.assertEqual(cov["native_scan"]["max_bytes"], NAT.NATIVE_MAX_BYTES)
+
+        empty_lib = self.root / "apktool" / "lib"
+        empty_lib.mkdir(parents=True)
+        cov2: dict = {"notes": []}
+        self.assertEqual(S.scan_native(empty_lib, coverage=cov2), [])
+        self.assertEqual(cov2["native_scan"]["libraries_total"], 0)
+        self.assertTrue(cov2["native_scan"]["no_libraries"])
+        self.assertEqual(cov2["notes"], [])
+
+    def test_no_native_libraries_honors_disabled_elf_config(self):
+        # native.enabled=false must be reflected in the zero-library coverage
+        # block too: an absent lib/ tree cannot claim ELF analysis was enabled.
+        disabled = C.Config({"native": {"enabled": False}})
+        for lib_dir, marker in (
+            (self.root / "missing-libs", "no_library_dir"),
+            (self.root / "apktool" / "lib", "no_libraries"),
+        ):
+            if marker == "no_libraries":
+                lib_dir.mkdir(parents=True)
+            cov: dict = {"notes": []}
+            self.assertEqual(S.scan_native(lib_dir, cfg=disabled, coverage=cov), [])
+            self.assertTrue(cov["native_scan"][marker])
+            self.assertFalse(cov["native_scan"]["elf_enabled"])
+
+    def test_failed_decode_marks_native_library_count_unknown(self):
+        # When apktool decode failed, the absence of a lib/ tree proves nothing
+        # about the APK's bundled libraries: say so instead of reporting zero.
+        lib_dir = self.root / "apktool" / "lib"
+        lib_dir.mkdir(parents=True)
+        cov: dict = {"notes": [], "decode": "failed"}
+        self.assertEqual(S.scan_native(lib_dir, coverage=cov), [])
+        self.assertTrue(cov["native_scan"]["libraries_unknown"])
+        self.assertTrue(cov["native_scan"]["no_libraries"])
+        self.assertTrue(any("decode failed" in n for n in cov["notes"]))
+
+    def test_unreadable_library_never_contributes_elf_findings(self):
+        # The bytes are read before ELF analysis, so a library that cannot be
+        # read is neither counted as scanned nor able to produce findings whose
+        # coverage claims a failed read.
+        lib_dir = self.root / "apktool" / "lib" / "arm64-v8a"
+        lib_dir.mkdir(parents=True)
+        (lib_dir / "libunreadable.so").write_bytes(b"\x7fELF\x02\x01\x01\x00readable")
+        cov: dict = {"notes": []}
+        real_read = Path.read_bytes
+
+        def fake_read(path_obj: Path, *args, **kwargs):
+            if path_obj.name == "libunreadable.so":
+                raise OSError("permission denied")
+            return real_read(path_obj, *args, **kwargs)
+
+        with mock.patch.object(Path, "read_bytes", autospec=True, side_effect=fake_read):
+            findings = S.scan_native(self.root / "apktool" / "lib", coverage=cov)
+        self.assertEqual(findings, [])
+        self.assertEqual(cov["native_scan"]["read_error_libraries"], ["lib/arm64-v8a/libunreadable.so"])
+        self.assertEqual(cov["native_scan"]["libraries_scanned"], 0)
+        self.assertEqual(cov["native_scan"]["elf_parsed"], 0)
+
+    def test_native_scan_records_coverage_through_facade_call(self):
+        # The production call site passes the coverage sink explicitly, so the
+        # native statement is recorded even without the ambient contextvar.
+        cov: dict = {"notes": []}
+        self.assertEqual(S.scan_native(self.root / "missing-libs", coverage=cov), [])
+        self.assertIn("native_scan", cov)
+
+    def test_stat_failure_records_full_in_tree_path(self):
+        # A stat() failure must name the library exactly like every other error
+        # list: the in-tree path, not an ABI-ambiguous bare name.
+        lib_dir = self.root / "apktool" / "lib" / "arm64-v8a"
+        lib_dir.mkdir(parents=True)
+        (lib_dir / "libstatfail.so").write_bytes(b"\x7fELF")
+        cov: dict = {"notes": []}
+        real_stat = Path.stat
+
+        def fake_stat(path_obj: Path, *args, **kwargs):
+            # Only the scanner's own size check (no follow_symlinks kwarg)
+            # fails; rglob's is_file() probe must still succeed so the
+            # library is discovered in the first place.
+            if path_obj.name == "libstatfail.so" and "follow_symlinks" not in kwargs:
+                raise OSError("stat failed")
+            return real_stat(path_obj, *args, **kwargs)
+
+        with mock.patch.object(Path, "stat", autospec=True, side_effect=fake_stat):
+            self.assertEqual(S.scan_native(self.root / "apktool" / "lib", coverage=cov), [])
+
+        self.assertEqual(cov["native_scan"]["read_error_libraries"], ["lib/arm64-v8a/libstatfail.so"])
+        self.assertEqual(cov["native_scan"]["libraries_scanned"], 0)
+        self.assertEqual(cov["native_scan"]["elf_parsed"], 0)
 
     def test_native_parse_error_does_not_abort_scan(self):
         # A single malformed .so (e.g. truncated ELF -> struct.error) must be

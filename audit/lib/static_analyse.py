@@ -51,7 +51,10 @@ def _rules_digest() -> str:
     return hashlib.sha256(raw).hexdigest()[:12]
 
 
-ANALYZER_VERSION = "static/1.0"
+# Bumped whenever the analyzer's own output shape changes (for example the
+# native_scan coverage statement), so a warm cache cannot serve an artefact
+# written by the previous behaviour.
+ANALYZER_VERSION = "static/1.1"
 
 
 def static_analyzer_version() -> str:

@@ -16,7 +16,12 @@ from typing import BinaryIO
 
 from . import common as C
 
-DEFAULT_MAX_BYTES = 96 * 1024 * 1024
+# Bounded-read cap for native libraries, defined once here so the ELF parser
+# and the .so scanner can never disagree about what is readable.
+NATIVE_MAX_BYTES = 96 * 1024 * 1024
+
+# Compatibility alias for the pre-consolidation name.
+DEFAULT_MAX_BYTES = NATIVE_MAX_BYTES
 _MAX_PHNUM = 512
 _MAX_SHNUM = 4096
 _MAX_TABLE_BYTES = 16 * 1024 * 1024
@@ -339,7 +344,7 @@ def _estimate_dynsym_count_from_hash(
 def parse_elf(
     path: Path,
     *,
-    max_bytes: int = DEFAULT_MAX_BYTES,
+    max_bytes: int = NATIVE_MAX_BYTES,
     root_dir: Path | None = None,
 ) -> ElfInfo | None:
     """Parse an ELF binary using bounded reads. Return ``None`` if invalid or non-ELF."""

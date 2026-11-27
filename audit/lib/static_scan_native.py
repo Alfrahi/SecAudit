@@ -9,13 +9,13 @@ from . import native as NAT
 from . import rules_code as RC
 from . import rules_manifest as RM
 
-from .static_common import _cov_sink, _evidence_locations_cap
+from .static_common import _cov_sink, _effective_cfg, _evidence_locations_cap
 
 
 
-# Native libraries are neither decompiled nor covered by manifest rules; cap
-# the read so a huge .so cannot exhaust memory.
-_NATIVE_MAX_BYTES = 96 * 1024 * 1024
+# Native libraries are neither decompiled nor covered by manifest rules; the
+# read cap lives in the ELF parser so scanner and parser always agree.
+_NATIVE_MAX_BYTES = NAT.NATIVE_MAX_BYTES
 
 
 def _ascii_strings(data: bytes, min_len: int = 8) -> list[str]:
@@ -24,31 +24,95 @@ def _ascii_strings(data: bytes, min_len: int = 8) -> list[str]:
             for m in re.finditer(rb"[\x20-\x7e]{%d,}" % min_len, data)]
 
 
+def _native_coverage_skeleton(libs_total: int, *, native_enabled: bool) -> dict:
+    """Coverage block for the native scan, stated even when nothing was scanned."""
+    return {
+        "libraries_total": libs_total,
+        "libraries_scanned": 0,
+        "libraries_skipped_cap": 0,
+        "libraries_read_errors": 0,
+        "libraries_parse_errors": 0,
+        "max_bytes": _NATIVE_MAX_BYTES,
+        "elf_enabled": native_enabled,
+        "elf_parsed": 0,
+        "elf_unresolved_symbols": 0,
+    }
+
+
+def _record_zero_library_coverage(cov: dict, *, native_enabled: bool,
+                                  marker: str, decode_failed: bool) -> None:
+    """Record the native coverage statement for a scan that found no libraries.
+
+    A failed apktool decode cannot prove the APK ships no native code, so that
+    case is flagged ``libraries_unknown`` instead of claiming a zero count.
+    """
+    native_cov = _native_coverage_skeleton(0, native_enabled=native_enabled)
+    native_cov[marker] = True
+    if decode_failed:
+        native_cov["libraries_unknown"] = True
+        cov.setdefault("notes", []).append(
+            "native scan could not confirm the bundled libraries because apktool decode failed"
+        )
+    cov["native_scan"] = native_cov
+
+
 def scan_native(lib_dir: Path, cfg: C.Config | dict | None = None,
                 *, coverage: dict | None = None) -> list[RM.Finding]:
     """Scan bundled native libraries for ELF hardening, JNI exports, and literal indicators."""
-    if not lib_dir or not lib_dir.exists():
-        return []
-    c = C.as_config(cfg)
+    cov = _cov_sink(coverage)
+    c = _effective_cfg(cfg)
     native_enabled = bool(c.get("native.enabled", True))
+    if not lib_dir or not lib_dir.exists():
+        # State the honest fact instead of leaving no trace: this APK bundled
+        # no native library tree, so no native rule ran at all.
+        if cov is not None:
+            _record_zero_library_coverage(
+                cov, native_enabled=native_enabled, marker="no_library_dir",
+                decode_failed=bool(cov.get("decode") == "failed"),
+            )
+        return []
     libs = sorted(p for p in lib_dir.rglob("*.so") if p.is_file())
     if not libs:
+        # A real but empty lib/ tree: the scan ran and found no libraries.
+        if cov is not None:
+            _record_zero_library_coverage(
+                cov, native_enabled=native_enabled, marker="no_libraries",
+                decode_failed=bool(cov.get("decode") == "failed"),
+            )
         return []
     hits: dict[str, list[dict]] = {}
     skipped_cap: list[str] = []
     read_errors: list[str] = []
     parse_errors: list[str] = []
+    path_fallbacks: list[str] = []
     elf_parsed = 0
     elf_unresolved_symbols = 0
     for lib in libs:
+        # Resolve the in-tree label first (pure path arithmetic, no I/O) so every
+        # error list below — stat, cap, read, parse — names the library the same
+        # way and stays unambiguous across ABIs.
         try:
-            if lib.stat().st_size > _NATIVE_MAX_BYTES:
-                C.warn(f"skipping {lib.name}: larger than {_NATIVE_MAX_BYTES} bytes")
-                skipped_cap.append(lib.name)
-                continue
             rel = str(lib.relative_to(lib_dir.parent))
+        except ValueError:
+            # A path outside the lib tree (symlink or unusual layout): fall back
+            # to the bare name so a library is never dropped from coverage.
+            rel = lib.name
+            path_fallbacks.append(rel)
+        try:
+            oversized = lib.stat().st_size > _NATIVE_MAX_BYTES
         except OSError:
-            read_errors.append(lib.name)
+            read_errors.append(rel)
+            continue
+        if oversized:
+            C.warn(f"skipping {lib.name}: larger than {_NATIVE_MAX_BYTES} bytes")
+            skipped_cap.append(rel)
+            continue
+        try:
+            data = lib.read_bytes()
+        except OSError:
+            # Read before analysis so a library that cannot be read is never
+            # counted as scanned and can never contribute findings.
+            read_errors.append(rel)
             continue
         if native_enabled:
             # ELF analysis is isolated so a malformed/corrupt header is recorded
@@ -72,28 +136,20 @@ def scan_native(lib_dir: Path, cfg: C.Config | dict | None = None,
             except Exception as exc:  # struct.error / ValueError etc. from a malformed ELF
                 C.warn(f"skipping {lib.name}: failed to parse native library ({exc})")
                 parse_errors.append(rel)
-        try:
-            data = lib.read_bytes()
-        except OSError:
-            read_errors.append(lib.name)
-            continue
         for s in _ascii_strings(data):
             for entry in RC.NATIVE_COMPILED:
                 if entry["regex_c"].search(s):
                     hits.setdefault(entry["id"], []).append({"lib": rel, "string": s})
-    cov = _cov_sink(coverage)
     if cov is not None:
-        native_cov: dict = {
-            "libraries_total": len(libs),
+        native_cov = _native_coverage_skeleton(len(libs), native_enabled=native_enabled)
+        native_cov.update({
             "libraries_scanned": len(libs) - len(skipped_cap) - len(read_errors),
             "libraries_skipped_cap": len(skipped_cap),
             "libraries_read_errors": len(read_errors),
             "libraries_parse_errors": len(parse_errors),
-            "max_bytes": _NATIVE_MAX_BYTES,
-            "elf_enabled": native_enabled,
             "elf_parsed": elf_parsed,
             "elf_unresolved_symbols": elf_unresolved_symbols,
-        }
+        })
         if skipped_cap:
             native_cov["skipped_libraries"] = skipped_cap
             cov.setdefault("notes", []).append(
@@ -109,6 +165,12 @@ def scan_native(lib_dir: Path, cfg: C.Config | dict | None = None,
             cov.setdefault("notes", []).append(
                 f"native scan could not parse {len(parse_errors)} library/libraries "
                 f"(ELF structure unsupported or malformed): {', '.join(parse_errors)}"
+            )
+        if path_fallbacks:
+            native_cov["path_fallback_libraries"] = path_fallbacks
+            cov.setdefault("notes", []).append(
+                f"native scan located {len(path_fallbacks)} library/libraries outside the lib tree "
+                f"and reported them by bare name: {', '.join(path_fallbacks)}"
             )
         if elf_unresolved_symbols:
             cov.setdefault("notes", []).append(
