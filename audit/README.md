@@ -270,6 +270,8 @@ machine-specific absolute paths.
                         "15_native_load", "16_analytics"] },
   "analyzers": { "apkid": { "enabled": true, "timeout_sec": 60 } },
 
+  "plugins": { "allow_network": false, "inherit_env": false },
+
   "scan":   { "skip_thirdparty_paths": ["com/google/", "com/android/", "androidx/",
               "kotlin/", "okhttp3/", "com/squareup/okhttp/", "retrofit2/",
               "com/google/gson/", "io/realm/", "com/facebook/react/", "dagger/",
@@ -847,6 +849,16 @@ triage, emitting `work/<slug>/findings.apkid.json`.
   subprocess (`apkid -j`) and degrades cleanly to `unavailable` when the CLI is
   not installed.
 
+External analyzers are driven through the subprocess plugin host
+(`audit/lib/plugins/runner.py`), which discovers `audit/plugins/<name>/plugin.json`
+manifests, runs each `runner.py` entry in its own process group with a minimal
+environment (no host credentials), enforces per-plugin timeouts, and reports an
+honest status: `ok | ran_no_findings | not_run | unavailable | error | timeout |
+denied_network`. A plugin declaring `network: required` is refused
+(`denied_network`) under the local-only posture unless `plugins.allow_network` is
+set; children inherit the full environment only when `plugins.inherit_env` is set
+(off by default, trusted first-party plugins only).
+
 | Rule | MASVS | Severity | Description |
 |---|---|---|---|
 | `PACKER-PROTECTED` | `MASVS-RESILIENCE-3` | medium | Commercial packer or runtime protector wrapping DEX bytecode |
@@ -1165,7 +1177,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (831 passed, 5 skipped, no device/network)
+.venv/bin/python -m pytest -q                # fast suite (859 passed, 5 skipped, no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .

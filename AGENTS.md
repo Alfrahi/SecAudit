@@ -33,7 +33,7 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 831 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 859 passed,
   5 skipped (~25s), touches no device, tool, or network. (The count is asserted
   against the real suite by the doc-count test, so update it whenever tests are
   added or removed.)
@@ -79,6 +79,20 @@ discrepancy and fix the right doc — don't silently pick one.
   module that owns a helper (e.g. `mock.patch("lib.static_manifest._paths_findings", ...)` for an
   intra-module helper); only the facade driver's direct call targets (`lib.static.<substage>` /
   `lib.report.<fn>`) are still interceptable via the facade name.
+- Plugins — external analyzers are subprocess-only; their Python is *never*
+  imported into the SecAudit process.  The host is `audit/lib/plugins/runner.py`
+  (discovery of `audit/plugins/<name>/plugin.json`, manifest validation with a
+  plugins-dir containment check, `<venv-python> entry --apk --workdir` process
+  isolation, per-plugin timeouts, and a fixed failure contract
+  `ok|ran_no_findings|not_run|unavailable|error|timeout|denied_network`).  Each
+  plugin is a dir under `audit/plugins/<name>/` holding `plugin.json` + `runner.py`
+  that writes `work/<slug>/<artefact>` in the canonical schema.  GPL/LGPL tools
+  (APKiD) run strictly as external subprocesses (`apkid -j`) — no GPL/LGPL code is
+  bundled or imported into the Python process; `network: required` is denied under
+  the local-only posture unless `plugins.allow_network` is set, and children get a
+  minimal environment (no host credentials) unless `plugins.inherit_env` is set.
+  The `apkid` stage itself still calls `lib/apkid.py` directly; this host is the
+  designated generic boundary for that and future plugins.
 - Also in `audit/lib/`: `preflight.py` (env self-check stage), `inventory.py`
   (hashes, signer cert, manifest metadata), `sca.py` (dependency-check known-
   vulnerability scan), `osv.py` (opt-in OSV queries, off by default to keep
