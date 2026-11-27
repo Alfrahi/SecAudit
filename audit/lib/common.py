@@ -638,6 +638,8 @@ def load_env(path: Path | str | None = None) -> None:
     win, and empty placeholder values are ignored.
     """
     env_path = Path(path) if path else ROOT / ".env"
+    if os.environ.get("SECAUDIT_PLUGIN_ISOLATED") == "1":
+        return
     if not env_path.exists():
         return
     try:

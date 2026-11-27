@@ -1,9 +1,9 @@
-"""Report rendering: per-app markdown + machine-readable JSON + SARIF + HTML.
+"""Report format renderers: per-app Markdown, JSON, SARIF, and HTML.
 
-Renders findings into the four output formats, assembles the per-app report
-context (score, coverage, framework, third-party, suppressions, appendix),
-writes the report artefacts, and produces the cross-app SUMMARY.md with
-optional severity/coverage gates.
+Provides the per-app format renderers (``render``, ``render_markdown``,
+``render_json``, ``render_sarif``, ``render_html``), finding redaction, and
+supporting section builders; ``report.py`` drives per-app assembly
+(``render_app``) and cross-app ``SUMMARY.md`` / gate evaluation (``run``).
 """
 from __future__ import annotations
 

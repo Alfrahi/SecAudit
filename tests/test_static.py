@@ -248,9 +248,28 @@ class TestCoverageMarkers(unittest.TestCase):
         self.assertEqual(cov["native_scan"]["libraries_parse_errors"], 1)
         self.assertEqual(cov["native_scan"]["parse_error_libraries"], ["lib/arm64-v8a/libbad.so"])
         self.assertEqual(cov["native_scan"]["libraries_scanned"], 2)
+        self.assertEqual(cov["native_scan"]["elf_non_elf"], 1)
+        self.assertEqual(cov["native_scan"]["non_elf_libraries"], ["lib/arm64-v8a/libgood.so"])
         self.assertTrue(
             any("could not parse" in n and "lib/arm64-v8a/libbad.so" in n for n in cov["notes"])
         )
+
+    def test_non_elf_so_records_elf_non_elf_and_failed_decode_marks_libraries_unknown(self):
+        lib_dir = self.root / "apktool" / "lib" / "armeabi-v7a"
+        lib_dir.mkdir(parents=True)
+        (lib_dir / "libstub.so").write_bytes(b"NOT_AN_ELF_STUB")
+
+        cov: dict = {"decode": "failed", "notes": []}
+        S.scan_native(self.root / "apktool" / "lib", coverage=cov)
+
+        self.assertEqual(cov["native_scan"]["libraries_total"], 1)
+        self.assertEqual(cov["native_scan"]["libraries_scanned"], 1)
+        self.assertEqual(cov["native_scan"]["elf_parsed"], 0)
+        self.assertEqual(cov["native_scan"]["elf_non_elf"], 1)
+        self.assertEqual(cov["native_scan"]["non_elf_libraries"], ["lib/armeabi-v7a/libstub.so"])
+        self.assertTrue(cov["native_scan"]["libraries_unknown"])
+        self.assertTrue(any("non-ELF" in n for n in cov["notes"]))
+        self.assertTrue(any("apktool decode failed" in n for n in cov["notes"]))
 
     def test_partial_decompile_records_coverage_marker(self):
         jadx_bin = self.root / "jadx"

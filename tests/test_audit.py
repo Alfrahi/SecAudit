@@ -3722,7 +3722,7 @@ class TestNewRulesPackage3(unittest.TestCase):
             p.read_text(errors="replace")
             for p in sorted((ROOT / "audit" / "lib").glob("static*.py"))
         )
-        used = set(re.findall(r'_mk\(\s*["\']([A-Z][A-Z-]*)["\']', src))
+        used = set(re.findall(r'_mk\(\s*["\']([A-Z][A-Z0-9-]*)["\']', src))
         self.assertTrue(used, "no _mk() call sites found - did the signature change?")
         unknown = sorted(used - set(RM.MANIFEST_RULES))
         self.assertEqual(unknown, [],
@@ -11508,6 +11508,57 @@ class TestRuleRepairs(unittest.TestCase):
         self.assertEqual(by_id["CRYPTO-ECB"]["occurrences"], 1)
         # Obfuscated.smali (missing from jadx) surfaced CRYPTO-LEGACY via partial smali fallback.
         self.assertIn("CRYPTO-LEGACY", by_id)
+
+    def test_partial_decompilation_merges_duplicate_rule_occurrences(self):
+        """Partial smali fallback merges occurrences/locations when matching a jadx rule key."""
+        work = self.src / "work_merge"
+        apk = self.src / "partial_merge.apk"
+        apk.write_bytes(b"apk")
+
+        apktool_out = self.src / "apktool_merge"
+        smali_pkg = apktool_out / "smali" / "com" / "example" / "app"
+        smali_pkg.mkdir(parents=True)
+        (apktool_out / "AndroidManifest.xml").write_text(
+            '<?xml version="1.0" encoding="utf-8"?>\n'
+            '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.example.app">\n'
+            '  <application android:label="MergeApp" />\n'
+            '</manifest>\n',
+            encoding="utf-8",
+        )
+        (smali_pkg / "Clean.smali").write_text(
+            '.class public Lcom/example/app/Clean;\n.method public f()V\n'
+            '    const-string v0, "AES/ECB/PKCS5Padding"\n    return-void\n.end method\n',
+            encoding="utf-8",
+        )
+        (smali_pkg / "Missing.smali").write_text(
+            '.class public Lcom/example/app/Missing;\n.method public g()V\n'
+            '    const-string v0, "AES/ECB/PKCS5Padding"\n    return-void\n.end method\n',
+            encoding="utf-8",
+        )
+
+        def fake_decode(_apk, outdir):
+            shutil.copytree(apktool_out, outdir, dirs_exist_ok=True)
+            return outdir
+
+        def fake_decompile(_apk, outdir):
+            j_pkg = outdir / "sources" / "com" / "example" / "app"
+            j_pkg.mkdir(parents=True, exist_ok=True)
+            (j_pkg / "Clean.java").write_text(
+                'package com.example.app;\nclass Clean { void f() throws Exception { Cipher.getInstance("AES/ECB/PKCS5Padding"); } }\n',
+                encoding="utf-8",
+            )
+            return outdir
+
+        inv_stub = {"package": "com.example.app", "cert": {"v1_only": False, "schemes": ["v2"]}, "badging": {}, "sha256": "0" * 64}
+        with mock.patch.object(S, "decode", side_effect=fake_decode), \
+             mock.patch.object(S, "decompile", side_effect=fake_decompile), \
+             mock.patch.object(INV, "inventory", return_value=inv_stub):
+            res = S.analyse_apk(apk, cfg={"paths": {"work": str(work)}})
+
+        ecb_findings = [f for f in res["findings"] if f["rule_id"] == "CRYPTO-ECB"]
+        self.assertEqual(len(ecb_findings), 1)
+        self.assertEqual(ecb_findings[0]["occurrences"], 2)
+        self.assertEqual(len(ecb_findings[0]["locations"]), 2)
 
     def test_smali_comment_only_downgraded_and_positive_skipped(self):
         """Commented smali directives downgrade to info/potential and skip positive controls."""
