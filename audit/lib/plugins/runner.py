@@ -44,10 +44,13 @@ result from an earlier one).
 """
 from __future__ import annotations
 
+import json
 import os
+import secrets
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 from typing import Any
@@ -143,6 +146,7 @@ def discover(plugins_root: Path | None = None) -> dict[str, dict]:
     """
     root = Path(plugins_root) if plugins_root is not None else _PLUGIN_ROOT
     out: dict[str, dict] = {}
+    seen_artefacts: dict[str, str] = {}
     if not root.is_dir():
         return out
     for mpath in sorted(root.glob("*/plugin.json")):
@@ -157,6 +161,14 @@ def discover(plugins_root: Path | None = None) -> dict[str, dict]:
         if mname in out:
             C.warn(f"duplicate plugin name '{mname}' in {mpath.parent.name}; keeping the first")
             continue
+        art = str(manifest["artefact"]).strip()
+        if art in seen_artefacts:
+            C.warn(
+                f"duplicate plugin artefact '{art}' in {mpath.parent.name} "
+                f"(already claimed by '{seen_artefacts[art]}'); skipping"
+            )
+            continue
+        seen_artefacts[art] = mname
         out[mname] = manifest
     return out
 
@@ -212,7 +224,9 @@ def _child_env(cfg: C.Config | dict | None) -> dict:
     """Minimal environment for plugin children; opt back in to full env via config."""
     if bool(_cfg_get(cfg, "plugins.inherit_env", False)):
         return dict(os.environ)
-    return {k: os.environ[k] for k in _ENV_ALLOWLIST if k in os.environ}
+    env = {k: os.environ[k] for k in _ENV_ALLOWLIST if k in os.environ}
+    env["SECAUDIT_PLUGIN_ISOLATED"] = "1"
+    return env
 
 
 def _kill_tree(proc: subprocess.Popen) -> None:
@@ -320,7 +334,8 @@ def run_plugin(manifest: dict, *, apk: Path, cfg: C.Config | dict | None = None,
         result["reason"] = "plugin requires network; denied under local-only posture"
         return result
 
-    if not Path(apk).is_file():
+    apk_path = Path(apk).resolve()
+    if not apk_path.is_file():
         result["status"] = STATUS_UNAVAILABLE
         result["reason"] = f"target APK not found: {apk}"
         return result
@@ -336,7 +351,7 @@ def run_plugin(manifest: dict, *, apk: Path, cfg: C.Config | dict | None = None,
         result["reason"] = f"entry script not found: {entry}"
         return result
 
-    wd = Path(workdir) if workdir is not None else C.workdir_for(apk, cfg=c)
+    wd = (Path(workdir) if workdir is not None else C.workdir_for(apk_path, cfg=c)).resolve()
     try:
         wd.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
@@ -357,21 +372,37 @@ def run_plugin(manifest: dict, *, apk: Path, cfg: C.Config | dict | None = None,
 
     timeout = plugin_timeout(manifest, c)
     # Process isolation: launch the entry as a separate interpreter, never import it.
-    cmd = [sys.executable, str(entry), "--apk", str(apk), "--workdir", str(wd)]
+    # Resolve both --apk and --workdir so cwd=wd never breaks relative paths.
+    cmd = [sys.executable, str(entry), "--apk", str(apk_path), "--workdir", str(wd)]
+    env = _child_env(c)
+    cfg_tmp: Path | None = None
     try:
-        rc, out, err, timed_out, duration = _launch(cmd, timeout, _child_env(c), cwd=wd)
+        safe_cfg = {k: v for k, v in dict(c).items() if k != "_secrets"}
+        fd, tmp_name = tempfile.mkstemp(
+            prefix=f".secaudit-plugin-cfg-{secrets.token_hex(4)}-",
+            suffix=".json",
+        )
+        cfg_tmp = Path(tmp_name)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump(safe_cfg, fh)
+        env["SECAUDIT_PLUGIN_CONFIG"] = str(cfg_tmp)
+        rc, out, err, timed_out, duration = _launch(cmd, timeout, env, cwd=wd)
     except OSError as exc:
         # Launch failure (missing interpreter, fd exhaustion): not a plugin error.
         result["status"] = STATUS_UNAVAILABLE
         result["reason"] = f"could not launch entry: {C.redact(str(exc))}"
         return result
+    finally:
+        if cfg_tmp is not None:
+            cfg_tmp.unlink(missing_ok=True)
     result["duration_sec"] = duration
     result["returncode"] = rc
 
-    if timed_out:
+    if timed_out or rc == 124:
         _discard_artefact(artefact_path)
         result["status"] = STATUS_TIMEOUT
-        result["reason"] = f"timed out after {int(timeout)}s"
+        detail = C.redact(str((err or out or "").strip()[-200:]))
+        result["reason"] = detail if (rc == 124 and not timed_out and detail) else f"timed out after {int(timeout)}s"
         return result
     if rc != 0:
         _discard_artefact(artefact_path)
@@ -382,8 +413,13 @@ def run_plugin(manifest: dict, *, apk: Path, cfg: C.Config | dict | None = None,
 
     if not artefact_path.is_file():
         # Exit 0 but no artefact: the external tool was unavailable.
+        detail = C.redact(str((err or out or "").strip()[-200:]))
         result["status"] = STATUS_UNAVAILABLE
-        result["reason"] = "no artefact produced (external tool likely unavailable)"
+        result["reason"] = (
+            f"no artefact produced ({detail})"
+            if detail
+            else "no artefact produced (external tool likely unavailable)"
+        )
         return result
     doc = C.read_json(artefact_path)
     if not isinstance(doc, dict) or not isinstance(doc.get("findings"), list):

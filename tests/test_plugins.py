@@ -188,6 +188,8 @@ class TestPluginHost(unittest.TestCase):
 
 class TestPluginHostHardening(unittest.TestCase):
     def setUp(self):
+        from lib import common as C
+        self._old_cfg = C.CONFIG.copy() if isinstance(C.CONFIG, C.Config) else dict(C.CONFIG)
         self.td = tempfile.TemporaryDirectory()
         self.root = Path(self.td.name)
         self.work = self.root / "work"
@@ -196,6 +198,8 @@ class TestPluginHostHardening(unittest.TestCase):
         self.apk.write_bytes(b"PK\x03\x04dummy")
 
     def tearDown(self):
+        from lib import common as C
+        C.CONFIG = C.Config(self._old_cfg)
         self.td.cleanup()
 
     def _make_plugin(self, name, artefact, body, *, network="denied", timeout_sec=None):
@@ -407,6 +411,327 @@ class TestPluginHostHardening(unittest.TestCase):
             self.assertEqual(doc["probe"], "absent")
         finally:
             os.environ.pop(marker, None)
+
+    def test_relative_apk_and_workdir_succeed_with_cwd_isolation(self):
+        rel_dir = self.root / "rel_case"
+        (rel_dir / "apks").mkdir(parents=True)
+        rel_apk = rel_dir / "apks" / "sample.apk"
+        rel_apk.write_bytes(b"PK\x03\x04dummy")
+        m = self._make_plugin(
+            "relp", "findings.relp.json",
+            "from pathlib import Path\n"
+            "assert Path(a.apk).is_file(), f'missing {a.apk}'\n"
+            "open(Path(a.workdir) / 'findings.relp.json', 'w').write("
+            "json.dumps({'findings': [{'rule_id': 'REL-1'}]}))",
+        )
+        prev_cwd = os.getcwd()
+        try:
+            os.chdir(rel_dir)
+            res = PR.run_plugin(
+                m,
+                apk=Path("apks/sample.apk"),
+                cfg={"analyzers": {"relp": {"enabled": True}}},
+                workdir=Path("work/sample"),
+                plugins_root=self.root,
+            )
+        finally:
+            os.chdir(prev_cwd)
+        self.assertEqual(res["status"], "ok")
+        self.assertEqual(res["findings"], 1)
+        self.assertTrue((rel_dir / "work" / "sample" / "findings.relp.json").is_file())
+
+    def test_isolated_plugin_child_does_not_reload_dotenv(self):
+        from lib import common as C
+
+        env_dir = self.root / "fake_root"
+        env_dir.mkdir(parents=True)
+        (env_dir / ".env").write_text("MOBSF_API_KEY=supersecret_dotenv_value\n", encoding="utf-8")
+        old_val = os.environ.pop("MOBSF_API_KEY", None)
+        try:
+            with mock.patch.object(C, "ROOT", env_dir), \
+                 mock.patch.dict(os.environ, {"SECAUDIT_PLUGIN_ISOLATED": "1"}):
+                C.load_env()
+                self.assertNotIn("MOBSF_API_KEY", os.environ)
+                # Explicit path must also be blocked under SECAUDIT_PLUGIN_ISOLATED=1
+                C.load_env(env_dir / ".env")
+                self.assertNotIn("MOBSF_API_KEY", os.environ)
+        finally:
+            if old_val is not None:
+                os.environ["MOBSF_API_KEY"] = old_val
+            else:
+                os.environ.pop("MOBSF_API_KEY", None)
+
+    def test_apkid_runner_receives_caller_cfg_and_distinguishes_error_vs_unavailable(self):
+        import importlib.util
+        import subprocess
+        from lib import apkid as APKID
+        from lib import common as C
+
+        manifest = PR.discover()["apkid"]
+        # 1. Real subprocess run with missing binary -> unavailable (exit 0, no artefact)
+        res_unavail = PR.run_plugin(
+            manifest,
+            apk=self.apk,
+            cfg={"analyzers": {"apkid": {"enabled": True, "bin": str(self.root / "no-such-apkid")}}},
+            workdir=self.work,
+        )
+        self.assertEqual(res_unavail["status"], "unavailable")
+        self.assertIn("not found", res_unavail["reason"].lower())
+
+        # 2. SECAUDIT_PLUGIN_CONFIG forwarding in real isolated child subprocess
+        cfg_probe = self._make_plugin(
+            "cfgprobe", "findings.cfgprobe.json",
+            "import os\n"
+            "cfg_data = json.loads(open(os.environ['SECAUDIT_PLUGIN_CONFIG']).read())\n"
+            "assert cfg_data['analyzers']['cfgprobe']['marker'] == 'forwarded'\n"
+            "assert '_secrets' not in cfg_data\n"
+            "open(f'{a.workdir}/findings.cfgprobe.json', 'w').write(json.dumps({'findings': []}))",
+        )
+        res_cfg = PR.run_plugin(
+            cfg_probe,
+            apk=self.apk,
+            cfg={"analyzers": {"cfgprobe": {"enabled": True, "marker": "forwarded"}}, "_secrets": "drop"},
+            workdir=self.work,
+            plugins_root=self.root,
+        )
+        self.assertEqual(res_cfg["status"], "ran_no_findings")
+
+        # 3. Direct apkid runner entrypoint: binary crash -> exit 1 (error), valid output -> exit 0 + artefact
+        spec = importlib.util.spec_from_file_location(
+            "apkid_plugin_runner", ROOT / "audit" / "plugins" / "apkid" / "runner.py"
+        )
+        apkid_runner = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(apkid_runner)
+
+        cfg_path = self.root / "plugin_cfg.json"
+        cfg_path.write_text(
+            json.dumps({"analyzers": {"apkid": {"enabled": True, "bin": "/fake/apkid"}}}),
+            encoding="utf-8",
+        )
+        fail_proc = subprocess.CompletedProcess(args=["apkid"], returncode=2, stdout="", stderr="boom")
+        with mock.patch.dict(os.environ, {"SECAUDIT_PLUGIN_CONFIG": str(cfg_path)}), \
+             mock.patch.object(APKID, "apkid_bin", return_value="/fake/apkid"), \
+             mock.patch.object(C, "run", return_value=fail_proc):
+            rc_err = apkid_runner.main(["--apk", str(self.apk), "--workdir", str(self.work)])
+        self.assertEqual(rc_err, 1)
+
+        ok_proc = subprocess.CompletedProcess(
+            args=["apkid"],
+            returncode=0,
+            stdout=json.dumps({
+                "apkid_version": "2.1.5",
+                "files": [{"filename": "classes.dex", "matches": {"obfuscator": ["R8"]}}],
+            }),
+            stderr="",
+        )
+        with mock.patch.dict(os.environ, {"SECAUDIT_PLUGIN_CONFIG": str(cfg_path)}), \
+             mock.patch.object(APKID, "apkid_bin", return_value="/fake/apkid"), \
+             mock.patch.object(C, "run", return_value=ok_proc):
+            rc_ok = apkid_runner.main(["--apk", str(self.apk), "--workdir", str(self.work)])
+        self.assertEqual(rc_ok, 0)
+        self.assertTrue((self.work / "findings.apkid.json").is_file())
+
+        # 4. Missing or corrupt SECAUDIT_PLUGIN_CONFIG fails loudly instead of falling back
+        with mock.patch.dict(os.environ, {"SECAUDIT_PLUGIN_CONFIG": str(self.root / "missing_cfg.json")}):
+            with self.assertRaises(SystemExit) as cm_missing:
+                apkid_runner.main(["--apk", str(self.apk), "--workdir", str(self.work)])
+            self.assertNotEqual(cm_missing.exception.code, 0)
+        bad_cfg = self.root / "bad_cfg.json"
+        bad_cfg.write_text("{not-json", encoding="utf-8")
+        with mock.patch.dict(os.environ, {"SECAUDIT_PLUGIN_CONFIG": str(bad_cfg)}):
+            with self.assertRaises(SystemExit) as cm_bad:
+                apkid_runner.main(["--apk", str(self.apk), "--workdir", str(self.work)])
+            self.assertNotEqual(cm_bad.exception.code, 0)
+
+        # 5. Internal apkid timeout (rc 124 / TimeoutExpired) -> exit 124 -> host maps to timeout
+        timeout_proc = subprocess.CompletedProcess(args=["apkid"], returncode=124, stdout="", stderr="timeout")
+        with mock.patch.dict(os.environ, {"SECAUDIT_PLUGIN_CONFIG": str(cfg_path)}), \
+             mock.patch.object(APKID, "apkid_bin", return_value="/fake/apkid"), \
+             mock.patch.object(C, "run", return_value=timeout_proc):
+            rc_to = apkid_runner.main(["--apk", str(self.apk), "--workdir", str(self.work)])
+        self.assertEqual(rc_to, 124)
+
+    def test_runner_edge_branches_and_filters(self):
+        from lib import common as C
+
+        # Missing config_key -> not_run
+        m_nokey = {
+            "name": "nokey",
+            "entry": "plugins/nokey/runner.py",
+            "artefact": "f.json",
+            "network": "denied",
+        }
+        self._make_plugin("nokey", "f.json", "pass")
+        res_nk = PR.run_plugin(m_nokey, apk=self.apk, cfg={}, workdir=self.work, plugins_root=self.root)
+        self.assertEqual(res_nk["status"], "not_run")
+
+        # network: optional allowed under default local posture
+        m_opt = self._make_plugin(
+            "optnet", "findings.optnet.json",
+            "open(f'{a.workdir}/findings.optnet.json','w').write(json.dumps({'findings': []}))",
+            network="optional",
+        )
+        res_opt = PR.run_plugin(
+            m_opt, apk=self.apk, cfg={"analyzers": {"optnet": {"enabled": True}}},
+            workdir=self.work, plugins_root=self.root,
+        )
+        self.assertEqual(res_opt["status"], "ran_no_findings")
+
+        # plugin_timeout tiers: analyzers.<name>.timeout_sec and default fallback warning
+        self.assertEqual(
+            PR.plugin_timeout({"name": "custom", "stage": "custom_stage"},
+                              cfg={"analyzers": {"custom": {"timeout_sec": 42}}}),
+            42.0,
+        )
+        with mock.patch.object(C, "warn") as m_warn:
+            self.assertEqual(PR.plugin_timeout({"name": "custom", "stage": "unbudgeted"}, cfg={}), 300.0)
+        m_warn.assert_called_once()
+
+        # workdir mkdir OSError -> unavailable
+        file_as_workdir = self.root / "not_a_dir"
+        file_as_workdir.write_text("file", encoding="utf-8")
+        res_wd = PR.run_plugin(
+            m_opt, apk=self.apk, cfg={"analyzers": {"optnet": {"enabled": True}}},
+            workdir=file_as_workdir, plugins_root=self.root,
+        )
+        self.assertEqual(res_wd["status"], "unavailable")
+
+        # stale artefact unlink OSError -> unavailable
+        with mock.patch.object(Path, "unlink", side_effect=PermissionError("ro")):
+            res_ul = PR.run_plugin(
+                m_opt, apk=self.apk, cfg={"analyzers": {"optnet": {"enabled": True}}},
+                workdir=self.work, plugins_root=self.root,
+            )
+        self.assertEqual(res_ul["status"], "unavailable")
+
+        # run_plugins(names=[...]) filters discovered plugins
+        proot = self.root / "filt"
+        for pname in ("one", "two"):
+            pdir = proot / pname
+            pdir.mkdir(parents=True)
+            (pdir / "runner.py").write_text(
+                f"import argparse, json\np = argparse.ArgumentParser()\n"
+                f"p.add_argument('--apk'); p.add_argument('--workdir'); a = p.parse_args()\n"
+                f"open(f'{{a.workdir}}/findings.{pname}.json', 'w').write(json.dumps({{'findings': []}}))\n",
+                encoding="utf-8",
+            )
+            (pdir / "plugin.json").write_text(json.dumps({
+                "name": pname, "entry": f"{pname}/runner.py", "artefact": f"findings.{pname}.json",
+                "config_key": f"analyzers.{pname}.enabled", "network": "denied",
+            }), encoding="utf-8")
+        filtered = PR.run_plugins(
+            [self.apk],
+            cfg={"analyzers": {"one": {"enabled": True}, "two": {"enabled": True}}},
+            names=["two"],
+            plugins_root=proot,
+            work_root=self.root / "work_filt",
+        )
+        self.assertEqual(list(filtered[str(self.apk.resolve())].keys()), ["two"])
+
+    def test_cli_apkid_stage_uses_plugin_host_and_records_run_manifest(self):
+        import audit as CLI
+        from lib import common as C
+
+        cfg_file = self.root / "cfg.json"
+        work_dir = self.root / "cli_work"
+        reports_dir = self.root / "cli_reports"
+        cfg_file.write_text(json.dumps({
+            "paths": {"apks": str(self.root), "work": str(work_dir), "reports": str(reports_dir)},
+            "analyzers": {"apkid": {"enabled": True}},
+            "budgets": {"apkid": 19},
+        }), encoding="utf-8")
+
+        def fake_run_plugin(manifest, *, apk, cfg=None, workdir=None, plugins_root=None):
+            wd_path = Path(workdir)
+            wd_path.mkdir(parents=True, exist_ok=True)
+            C.write_json(wd_path / manifest["artefact"], {
+                "engine": "apkid",
+                "apkid_version": "2.1.5",
+                "counts": {"medium": 1},
+                "findings": [{"rule_id": "PACKER-PROTECTED"}],
+            })
+            return {
+                "plugin": "apkid",
+                "stage": "apkid",
+                "status": "ok",
+                "reason": "",
+                "artefact": manifest["artefact"],
+                "findings": 1,
+                "returncode": 0,
+                "duration_sec": 0.05,
+            }
+
+        with mock.patch.object(PR, "run_plugin", side_effect=fake_run_plugin) as m_rp:
+            rc = CLI.main(["apkid", "--config", str(cfg_file), "--apk", str(self.apk)])
+        self.assertEqual(rc, 0)
+        m_rp.assert_called_once()
+        wd = C.workdir_for(self.apk, cfg=C.CONFIG)
+        manifest = C.load_run_manifest(wd)
+        self.assertEqual(manifest["apkid"]["status"], "ok")
+        self.assertEqual(manifest["apkid"]["budget_sec"], 19.0)
+        self.assertEqual(manifest["apkid"]["tool_versions"], {"apkid": "2.1.5"})
+        self.assertIn("findings.apkid.json", manifest["apkid"]["artefact_hashes"])
+
+        # Disabled via config -> real plugin host returns not_run and persists it
+        cfg_file.write_text(json.dumps({
+            "paths": {"apks": str(self.root), "work": str(work_dir), "reports": str(reports_dir)},
+            "analyzers": {"apkid": {"enabled": False}},
+        }), encoding="utf-8")
+        rc_off = CLI.main(["apkid", "--config", str(cfg_file), "--apk", str(self.apk)])
+        self.assertEqual(rc_off, 0)
+        self.assertEqual(C.load_run_manifest(wd)["apkid"]["status"], "not_run")
+
+        # Strict mode with missing binary -> real plugin host exits 2 and persists unavailable
+        cfg_file.write_text(json.dumps({
+            "paths": {"apks": str(self.root), "work": str(work_dir), "reports": str(reports_dir)},
+            "analyzers": {"apkid": {"enabled": True, "bin": str(self.root / "missing-apkid")}},
+        }), encoding="utf-8")
+        rc_strict = CLI.main(["apkid", "--config", str(cfg_file), "--apk", str(self.apk), "--strict"])
+        self.assertEqual(rc_strict, 2)
+        self.assertEqual(C.load_run_manifest(wd)["apkid"]["status"], "unavailable")
+
+    def test_discover_rejects_duplicate_artefact_across_plugins(self):
+        root = self.root / "dup_art"
+        for pname in ("alpha", "beta"):
+            (root / pname).mkdir(parents=True)
+            (root / pname / "runner.py").write_text("pass", encoding="utf-8")
+            (root / pname / "plugin.json").write_text(json.dumps({
+                "name": pname,
+                "entry": f"{pname}/runner.py",
+                "artefact": "findings.shared.json",
+                "config_key": f"analyzers.{pname}.enabled",
+            }), encoding="utf-8")
+        found = PR.discover(plugins_root=root)
+        self.assertEqual(list(found), ["alpha"])
+
+    def test_internal_plugin_timeout_maps_to_timeout_not_error(self):
+        m = self._make_plugin(
+            "to124", "findings.to124.json",
+            "sys.stderr.write('apkid: apkid timed out after 5s\\n'); sys.exit(124)",
+        )
+        res = PR.run_plugin(
+            m, apk=self.apk, cfg={"analyzers": {"to124": {"enabled": True}}},
+            workdir=self.work, plugins_root=self.root,
+        )
+        self.assertEqual(res["status"], "timeout")
+        self.assertIn("timed out", res["reason"].lower())
+
+    def test_relative_apkid_bin_resolves_against_repo_root_under_plugin_cwd(self):
+        from lib import apkid as APKID
+        from lib import common as C
+
+        fake_root = self.root / "repo"
+        bin_path = fake_root / "tools" / "fake-apkid"
+        bin_path.parent.mkdir(parents=True)
+        bin_path.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+        prev_cwd = os.getcwd()
+        try:
+            os.chdir(self.work)
+            with mock.patch.object(C, "ROOT", fake_root):
+                resolved = APKID.apkid_bin({"analyzers": {"apkid": {"bin": "tools/fake-apkid"}}})
+        finally:
+            os.chdir(prev_cwd)
+        self.assertEqual(resolved, str(bin_path.resolve()))
 
 
 if __name__ == "__main__":

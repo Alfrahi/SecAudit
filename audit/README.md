@@ -368,7 +368,7 @@ broken — keep that property.
 | `sca` | `sca.py` | APK / extracted jars & resources | `sca.json` + `dc-apk/`, `jars/`, `dc-jars/` |
 | `mobsf` | `mobsf.py` | APK upload via REST API (+ `mobsf start/stop/status` manage the container) | `mobsf.json` |
 | `dynamic` | `dynamic.py`, `frida_setup.py`, `device.py`, `zap.py` | device + injected hooks | `dynamic/findings.json`, `dynamic/events.json`, `dynamic/zap/` |
-| `report` | `report.py`, `correlate.py`, `coverage.py` | every result JSON above | `reports/<slug>-report.{md,json,sarif,html}`, `reports/<slug>-findings.json`, `findings.all.json` |
+| `report` | `report.py` (facade) + `report_common.py`, `report_baseline.py`, `report_arbitrate.py`, `report_load.py`, `report_score.py`, `report_render.py`, `correlate.py`, `coverage.py`, `coverage_engine.py` | every result JSON above | `reports/<slug>-report.{md,json,sarif,html}`, `reports/<slug>-findings.json`, `findings.all.json` |
 | `clean` | `clean.py` | `work/<package>/` | deletes reclaimables, keeps every JSON |
 
 `audit/lib/common.py` provides config/env loading, paths, subprocess, logging
@@ -591,9 +591,10 @@ and do not reduce the score.
 ### Manifest / resource rules (31)
 
 `MANIFEST_RULES` in `audit/lib/rules_manifest.py` is pure data; payload
-extraction and the decision live in `static.manifest_findings()`. Every id
-passed to `static._mk()` must exist here — a missing id raises `KeyError`
-(`MANIFEST-PINNING` was missing for a long time and crashed the whole stage).
+extraction and the decision live in `static_manifest.manifest_findings()`
+(re-exported on `static.manifest_findings()`). Every id passed to `_mk()` must
+exist here — a missing id raises `KeyError` (`MANIFEST-PINNING` was missing for
+a long time and crashed the whole stage).
 
 | Rule | Title | Severity | MASVS | CWE |
 |---|---|---|---|---|
@@ -864,9 +865,13 @@ triage, emitting `work/<slug>/findings.apkid.json`.
 External analyzers are driven through the subprocess plugin host
 (`audit/lib/plugins/runner.py`), which discovers `audit/plugins/<name>/plugin.json`
 manifests, runs each `runner.py` entry in its own process group with a minimal
-environment (no host credentials), enforces per-plugin timeouts, and reports an
+environment (no host credentials; `.env` loading is blocked for isolated
+children unless `plugins.inherit_env` is set, and sanitized config is forwarded
+via `SECAUDIT_PLUGIN_CONFIG`), enforces per-plugin timeouts, and reports an
 honest status: `ok | ran_no_findings | not_run | unavailable | error | timeout |
-denied_network`. A plugin declaring `network: required` is refused
+denied_network`. Both `sec-audit apkid` and `sec-audit all` execute APKiD
+through this plugin host and record its status, duration, budget, and hashes
+into `run_manifest.json`. A plugin declaring `network: required` is refused
 (`denied_network`) under the local-only posture unless `plugins.allow_network` is
 set; children inherit the full environment only when `plugins.inherit_env` is set
 (off by default, trusted first-party plugins only).
@@ -1189,7 +1194,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (866 passed, 5 skipped, no device/network)
+.venv/bin/python -m pytest -q                # fast suite (886 passed, 5 skipped, no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .
@@ -1241,8 +1246,8 @@ are listed in config *and* in `dynamic.run()`'s fallback.
    template change); if the rule reports a *strength*, add it to `POSITIVE`
    (severity forced to `info`).
 4. Manifest/resource rules: edit both `MANIFEST_RULES` in `rules_manifest.py`
-   (data) and `static.manifest_findings()` (payload + decision). `<paths>`
-   FileProvider payloads live in `static._paths_findings()`.
+   (data) and `static_manifest.manifest_findings()` (payload + decision). `<paths>`
+   FileProvider payloads live in `static_manifest._paths_findings()`.
 5. `static.analyse_apk()` emits `MANIFEST-FRAMEWORK` from
    `static.detect_framework(ap)` — a coverage statement, not a control; keep it
    out of positive controls.

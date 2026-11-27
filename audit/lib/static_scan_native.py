@@ -35,6 +35,7 @@ def _native_coverage_skeleton(libs_total: int, *, native_enabled: bool) -> dict:
         "max_bytes": _NATIVE_MAX_BYTES,
         "elf_enabled": native_enabled,
         "elf_parsed": 0,
+        "elf_non_elf": 0,
         "elf_unresolved_symbols": 0,
     }
 
@@ -84,6 +85,7 @@ def scan_native(lib_dir: Path, cfg: C.Config | dict | None = None,
     skipped_cap: list[str] = []
     read_errors: list[str] = []
     parse_errors: list[str] = []
+    non_elf_libraries: list[str] = []
     path_fallbacks: list[str] = []
     elf_parsed = 0
     elf_unresolved_symbols = 0
@@ -133,6 +135,8 @@ def scan_native(lib_dir: Path, cfg: C.Config | dict | None = None,
                             "detail": hit["detail"],
                             "facts": hit["facts"],
                         })
+                else:
+                    non_elf_libraries.append(rel)
             except Exception as exc:  # struct.error / ValueError etc. from a malformed ELF
                 C.warn(f"skipping {lib.name}: failed to parse native library ({exc})")
                 parse_errors.append(rel)
@@ -148,8 +152,14 @@ def scan_native(lib_dir: Path, cfg: C.Config | dict | None = None,
             "libraries_read_errors": len(read_errors),
             "libraries_parse_errors": len(parse_errors),
             "elf_parsed": elf_parsed,
+            "elf_non_elf": len(non_elf_libraries),
             "elf_unresolved_symbols": elf_unresolved_symbols,
         })
+        if cov.get("decode") == "failed":
+            native_cov["libraries_unknown"] = True
+            cov.setdefault("notes", []).append(
+                "native scan library count may be incomplete because apktool decode failed"
+            )
         if skipped_cap:
             native_cov["skipped_libraries"] = skipped_cap
             cov.setdefault("notes", []).append(
@@ -165,6 +175,12 @@ def scan_native(lib_dir: Path, cfg: C.Config | dict | None = None,
             cov.setdefault("notes", []).append(
                 f"native scan could not parse {len(parse_errors)} library/libraries "
                 f"(ELF structure unsupported or malformed): {', '.join(parse_errors)}"
+            )
+        if non_elf_libraries:
+            native_cov["non_elf_libraries"] = non_elf_libraries
+            cov.setdefault("notes", []).append(
+                f"native scan skipped ELF hardening on {len(non_elf_libraries)} non-ELF or truncated .so file(s): "
+                f"{', '.join(non_elf_libraries)}"
             )
         if path_fallbacks:
             native_cov["path_fallback_libraries"] = path_fallbacks

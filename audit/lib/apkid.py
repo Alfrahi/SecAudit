@@ -163,10 +163,15 @@ def apkid_bin(cfg: C.Config | dict | None = None) -> str | None:
     sec = _apkid_cfg(cfg)
     configured = sec.get("bin")
     if isinstance(configured, str) and configured.strip():
-        p = Path(configured.strip())
+        raw = configured.strip()
+        p = Path(raw)
         if p.is_file():
-            return str(p)
-        resolved = shutil.which(configured.strip())
+            return str(p.resolve())
+        if not p.is_absolute():
+            repo_cand = C.ROOT / p
+            if repo_cand.is_file():
+                return str(repo_cand.resolve())
+        resolved = shutil.which(raw)
         if resolved:
             return resolved
         return None

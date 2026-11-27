@@ -73,30 +73,51 @@ def load_findings(slug: str, cfg: C.Config | dict | None = None) -> list[dict]:
         d = C.read_json(base / name)
         if d and d.get("findings"):
             src = name.split(".")[0]
+            accepted = 0
+            rejected = 0
             for f in d["findings"]:
                 if not isinstance(f, dict):
                     C.warn(f"{src}: rejected non-object finding")
+                    rejected += 1
                     continue
                 item = dict(f)
                 item.setdefault("source", src)
                 try:
                     out.append(SC.adapt_finding(item, engine=src, artefact=name).to_v1())
+                    accepted += 1
                 except (SC.SchemaValidationError, KeyError, AttributeError, TypeError) as exc:
                     C.warn(f"{src}: rejected invalid finding: {exc}")
+                    rejected += 1
+            if rejected and not accepted:
+                C.warn(f"{src}: all {rejected} finding(s) in {name} failed validation; report counts will differ from stage summary")
     dyn = C.read_json(base / "dynamic" / "findings.json")
     if dyn:
-        for f in dyn.get("findings", []):
+        dyn_items = dyn.get("findings", [])
+        accepted = 0
+        rejected = 0
+        for f in dyn_items:
             try:
                 out.append(SC.from_dynamic(f, artefact="dynamic/findings.json").to_v1())
+                accepted += 1
             except (SC.SchemaValidationError, KeyError, AttributeError, TypeError) as exc:
                 C.warn(f"dynamic: rejected invalid finding: {exc}")
+                rejected += 1
+        if rejected and not accepted:
+            C.warn(f"dynamic: all {rejected} finding(s) failed validation; report counts will differ from stage summary")
     zapd = C.read_json(base / "dynamic" / "zap" / "zap_passive.json")
     if zapd:
-        for a in zapd.get("alerts", []):
+        zap_items = zapd.get("alerts", [])
+        accepted = 0
+        rejected = 0
+        for a in zap_items:
             try:
                 out.append(SC.from_zap(a, artefact="dynamic/zap/zap_passive.json").to_v1())
+                accepted += 1
             except (SC.SchemaValidationError, KeyError, AttributeError, TypeError) as exc:
                 C.warn(f"zap: rejected invalid alert: {exc}")
+                rejected += 1
+        if rejected and not accepted:
+            C.warn(f"zap: all {rejected} alert(s) failed validation; report counts will differ from stage summary")
     plugin_files: list[Path] = []
     if base.is_dir():
         for p in sorted(base.glob("findings.*.json")):
@@ -108,14 +129,21 @@ def load_findings(slug: str, cfg: C.Config | dict | None = None) -> list[dict]:
         if not isinstance(pdata, dict) or not pdata.get("findings"):
             continue
         eng = str(pdata.get("engine") or p.name.split(".")[1] or "plugin").strip()
+        accepted = 0
+        rejected = 0
         for item in pdata.get("findings", []):
             if not isinstance(item, dict):
                 C.warn(f"{eng}: rejected non-object plugin finding")
+                rejected += 1
                 continue
             try:
                 out.append(SC.from_plugin(item, engine=eng, artefact=p.name).to_v1())
+                accepted += 1
             except (SC.SchemaValidationError, KeyError, AttributeError, TypeError) as exc:
                 C.warn(f"{eng}: rejected invalid plugin finding: {exc}")
+                rejected += 1
+        if rejected and not accepted:
+            C.warn(f"{eng}: all {rejected} plugin finding(s) in {p.name} failed validation")
     out = [_backfill_metadata(f) for f in out]
     pkg = str((C.read_json(C.work_dir(cfg=c) / slug / "inventory.json") or {}).get("package") or "")
     # Apply baseline before canonicalisation so raw engine rule IDs (e.g.

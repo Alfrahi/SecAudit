@@ -268,7 +268,8 @@ class TestStaticArtefactCache(unittest.TestCase):
             # Warm run 2: copied APK bytes in removed app dir -> restores apktool & jadx from .cache
             app_dir = C.workdir_for(apk, cfg=self.cfg)
             shutil.rmtree(app_dir)
-            apk_copy = _make_fake_apk(self.root / "sample-copy.apk", b"payload-v1")
+            apk_copy = self.root / "sample-copy.apk"
+            shutil.copyfile(apk, apk_copy)
             r2_copy = S.analyse_apk(apk_copy, cfg=self.cfg)
             self.assertTrue(r2_copy["cache"]["hit"])
             self.assertEqual(calls, {"decode": 1, "decompile": 1})

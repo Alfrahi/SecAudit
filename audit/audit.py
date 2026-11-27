@@ -404,17 +404,68 @@ def _run_static_stage(
         return 2 if strict else None
 
 
-def _run_apkid_stage(apkid_mod, apk: Path, *, cfg: C.Config, strict: bool) -> int | None:
-    try:
-        res = apkid_mod.scan_apk(apk, cfg=cfg)
-        if res.get("status") != "not_run":
-            C.ok(f"{apk.name}: apkid {res.get('counts', {})}")
-        else:
-            C.info(f"{apk.name}: apkid disabled by config")
-        return None
-    except C.StageUnavailable as exc:
-        C.warn(f"apkid: {exc}")
+def _run_apkid_stage(
+    plugin_runner,
+    apk: Path,
+    *,
+    cfg: C.Config,
+    strict: bool,
+    manifest: dict | None = None,
+) -> int | None:
+    started = time.monotonic()
+    wd = C.workdir_for(apk, cfg=cfg)
+    if manifest is None:
+        manifest = plugin_runner.discover().get("apkid")
+    if manifest is None:
+        reason = "apkid plugin manifest missing or invalid"
+        _record_stage_run(wd, "apkid", status="unavailable", started=started, cfg=cfg, reason=reason)
+        C.warn(f"apkid: {reason}")
         return 2 if strict else None
+
+    res = plugin_runner.run_plugin(manifest, apk=apk, cfg=cfg, workdir=wd)
+    status = str(res.get("status") or "unavailable")
+    artefact = str(manifest.get("artefact") or "findings.apkid.json")
+
+    if status in ("ok", "ran_no_findings"):
+        doc = C.read_json(wd / artefact)
+        counts = doc.get("counts", {}) if isinstance(doc, dict) else {}
+        ver = str(doc.get("apkid_version") or "").strip() if isinstance(doc, dict) else ""
+        tool_vers = {"apkid": ver} if ver else None
+        _record_stage_run(
+            wd,
+            "apkid",
+            status="ok",
+            started=started,
+            cfg=cfg,
+            artefacts=[artefact],
+            tool_versions=tool_vers,
+        )
+        C.ok(f"{apk.name}: apkid {counts}")
+        return None
+
+    if status == "not_run":
+        _record_stage_run(
+            wd,
+            "apkid",
+            status="not_run",
+            started=started,
+            cfg=cfg,
+            reason=str(res.get("reason") or "disabled by config"),
+        )
+        C.info(f"{apk.name}: apkid disabled by config")
+        return None
+
+    reason = str(res.get("reason") or f"apkid {status}")
+    _record_stage_run(
+        wd,
+        "apkid",
+        status=status,
+        started=started,
+        cfg=cfg,
+        reason=reason,
+    )
+    C.warn(f"apkid: {reason}")
+    return 2 if strict else None
 
 
 def _artefact_snapshot(path: Path) -> tuple[int, int, int, str] | None:
@@ -768,11 +819,18 @@ def main(argv=None) -> int:
         return err_rc if err_rc is not None else rc
 
     if args.cmd == "apkid":
-        from lib import apkid
+        from lib.plugins import runner as plugin_runner
 
+        apkid_manifest = plugin_runner.discover().get("apkid")
         rc = 0
         for apk in apks:
-            err_rc = _run_apkid_stage(apkid, apk, cfg=cfg, strict=getattr(args, "strict", False))
+            err_rc = _run_apkid_stage(
+                plugin_runner,
+                apk,
+                cfg=cfg,
+                strict=getattr(args, "strict", False),
+                manifest=apkid_manifest,
+            )
             if err_rc is not None:
                 rc = err_rc
         return rc
@@ -835,7 +893,8 @@ def main(argv=None) -> int:
         return _run_report_stage(R, apks, args, cfg=cfg, strict=getattr(args, "strict", False))
 
     if args.cmd == "all":
-        from lib import apkid, dynamic as D, inventory, mobsf as M, report as R, sca, static as S
+        from lib import dynamic as D, inventory, mobsf as M, report as R, sca, static as S
+        from lib.plugins import runner as plugin_runner
 
         if not getattr(args, "with_dynamic", False):
             C.info("dynamic analysis is not run by `all` "
@@ -845,6 +904,7 @@ def main(argv=None) -> int:
         strict = getattr(args, "strict", False)
         service_lock = threading.Lock()
         dyn_opts = _dynamic_opts(args)
+        apkid_manifest = None if "apkid" in args.skip else plugin_runner.discover().get("apkid")
 
         def _run_single_apk(apk: Path) -> int | None:
             if "inventory" not in args.skip:
@@ -863,7 +923,13 @@ def main(argv=None) -> int:
                 if err_rc is not None:
                     return err_rc
             if "apkid" not in args.skip:
-                err_rc = _run_apkid_stage(apkid, apk, cfg=cfg, strict=strict)
+                err_rc = _run_apkid_stage(
+                    plugin_runner,
+                    apk,
+                    cfg=cfg,
+                    strict=strict,
+                    manifest=apkid_manifest,
+                )
                 if err_rc is not None:
                     return err_rc
             if "sca" not in args.skip:

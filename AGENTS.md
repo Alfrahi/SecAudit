@@ -33,7 +33,7 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 866 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 886 passed,
   5 skipped (~25s), touches no device, tool, or network. (The count is asserted
   against the real suite by the doc-count test, so update it whenever tests are
   added or removed.)
@@ -67,7 +67,9 @@ discrepancy and fix the right doc — don't silently pick one.
   `RULES` (Java/Kotlin),
   `NATIVE_RULES` (strings of `lib/<abi>/*.so`) and `SMALI_RULES` (fallback when
   jadx yields no sources; reuses canonical rule ids so it dedupes with jadx).
-  `report.py` merges/scoring, `correlate.py` cross-engine join-key correlation
+  `report.py` is the facade (`report_{common,baseline,arbitrate,load,score,render}.py`
+  handle loading, baseline, arbitration, scoring, and rendering), `correlate.py`
+  cross-engine join-key correlation
   and conflict flagging (`needs_review`, never promotes confidence from merging
   alone), `dynamic.py` frida,
   `frida_setup.py` frida-server install, `device.py` adb, `zap.py` passive proxy.
@@ -90,9 +92,12 @@ discrepancy and fix the right doc — don't silently pick one.
   (APKiD) run strictly as external subprocesses (`apkid -j`) — no GPL/LGPL code is
   bundled or imported into the Python process; `network: required` is denied under
   the local-only posture unless `plugins.allow_network` is set, and children get a
-  minimal environment (no host credentials) unless `plugins.inherit_env` is set.
-  The `apkid` stage itself still calls `lib/apkid.py` directly; this host is the
-  designated generic boundary for that and future plugins.
+  minimal environment (no host credentials; `SECAUDIT_PLUGIN_ISOLATED=1` blocks
+  `.env` reloading in isolated children) unless `plugins.inherit_env` is set.
+  Both `apkid` and `all` CLI stages execute APKiD through `lib.plugins.runner`
+  (forwarding sanitized config via `SECAUDIT_PLUGIN_CONFIG` to
+  `audit/plugins/apkid/runner.py`, which delegates to `lib/apkid.py`) and record
+  its status/budget/duration into `run_manifest.json`.
 - Also in `audit/lib/`: `preflight.py` (env self-check stage), `inventory.py`
   (hashes, signer cert, manifest metadata), `sca.py` (dependency-check known-
   vulnerability scan), `osv.py` (opt-in OSV queries, off by default to keep
@@ -152,10 +157,10 @@ discrepancy and fix the right doc — don't silently pick one.
 4. Manifest/resource rules: `MANIFEST_RULES` in `rules_manifest.py` is pure
    data; the payload extraction and decision live in `static_manifest.py:
    manifest_findings()`. Adding a rule means editing both.  **Every id passed
-   to `static._mk()` must exist in `MANIFEST_RULES`** — `MANIFEST-PINNING` was
+   to `_mk()` must exist in `MANIFEST_RULES`** — `MANIFEST-PINNING` was
    missing for a long time and any app with a `pin-set` crashed the whole
    `static` stage with `KeyError`.  The payload for `<paths>` FileProvider
-   configuration lives in `static._paths_findings()` and is emitted from
+   configuration lives in `static_manifest._paths_findings()` and is emitted from
    `analyse_apk` (like the framework rule), not from `manifest_findings`.
 5. `static.analyse_apk()` additionally emits `MANIFEST-FRAMEWORK` from
    `static.detect_framework(ap)` — pure `info`, MASVS-RESILIENCE-1, naming a
@@ -174,7 +179,8 @@ discrepancy and fix the right doc — don't silently pick one.
 
 ## Runtime gotchas that will bite
 
-- jadx exits non-zero even on success — `static.decompile()` judges success by
+- jadx exits non-zero even on success — `static_decode.decompile()` (re-exported
+  as `static.decompile()`) judges success by
   whether `sources/**/*.java` exist. Do not "fix" that exit-code handling.
 - `static.analyse_apk()` may run twice (once to learn the package from the
   decoded manifest) and **moves** `apktool/` output from

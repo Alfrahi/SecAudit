@@ -54,25 +54,6 @@ def _sources(finding: dict) -> set[str]:
     return {source} if source else set()
 
 
-def _engine_sources(finding: dict) -> set[str]:
-    """Sources for dedupe decisions, inferring an engine when it is omitted.
-
-    Findings loaded from the pipeline always carry ``source``; this fallback
-    keeps direct/partial callers (and older result files) working. It infers the
-    engine from the rule-id prefix (``dyn-``/``zap-``/``sca-``/``mobsf-``) and
-    otherwise assumes static analysis.
-    """
-    sources = _sources(finding)
-    if sources:
-        return sources
-    rid = str(finding.get("rule_id") or "").lower()
-    for prefix, engine in (("dyn-", "dynamic"), ("zap-", "zap"),
-                           ("sca-", "sca"), ("mobsf-", "mobsf")):
-        if rid.startswith(prefix):
-            return {engine}
-    return {"static"}
-
-
 def _is_positive(f: dict) -> bool:
     return bool(f.get("positive")) or f.get("rule_id") in POSITIVE_IDS
 
