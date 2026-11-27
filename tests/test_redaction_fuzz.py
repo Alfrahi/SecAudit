@@ -920,7 +920,7 @@ class TestRedactionPropertyFuzz(unittest.TestCase):
                      mock.patch.object(S, "scan_native", return_value=[]), \
                      mock.patch.object(S, "scan_resources", return_value=[]), \
                      mock.patch.object(S, "manifest_findings", return_value=[]), \
-                     mock.patch.object(S, "_paths_findings", return_value=[]):
+                     mock.patch.object(S, "_paths_finding", return_value=None):
                     S.analyse_apk(apk, skip_decompile=True, cfg=cfg)
 
                 for fname in ("static.json", "inventory.json"):

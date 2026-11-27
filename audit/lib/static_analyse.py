@@ -1,0 +1,407 @@
+"""Static-stage internals: content-addressed cache keying, artefact
+hashing/verification, run/budget recording, and result tallies."""
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import os
+import re
+import shutil
+import threading
+import time
+from pathlib import Path
+
+from . import common as C
+from . import rules_code as RC
+from . import rules_manifest as RM
+from . import schema as SC
+
+from .static_common import _EXTERNAL_STAGE_RECORDER
+
+
+
+# --------------------------------------------------------------------------
+# Content-addressed artefact cache & analyzer versioning
+# --------------------------------------------------------------------------
+
+def _rules_digest() -> str:
+    """Compute a short deterministic fingerprint over active static rule tables."""
+    code_sig = [
+        (
+            r.get("id", ""),
+            r.get("severity", ""),
+            r.get("confidence", ""),
+            r.get("glob", ""),
+            r.get("regex", ""),
+            r.get("min_target_sdk"),
+        )
+        for r in (RC.RULES + RC.NATIVE_RULES + RC.SMALI_RULES)
+    ]
+    manifest_sig = [
+        (k, (v or {}).get("severity", ""), (v or {}).get("confidence", ""))
+        for k, v in sorted(RM.MANIFEST_RULES.items())
+    ]
+    raw = json.dumps(
+        {"code": code_sig, "manifest": manifest_sig},
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    ).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()[:12]
+
+
+ANALYZER_VERSION = "static/1.0"
+
+
+def static_analyzer_version() -> str:
+    """Return the version identifier included in static artefact cache keys."""
+    return f"{ANALYZER_VERSION}+{C.package_version()}+{_rules_digest()}"
+
+
+def _scan_config_digest(c: C.Config, *, include_sdk_scan: bool) -> str:
+    """Hash scan configuration knobs that affect rule execution or finding output."""
+    payload = {
+        "include_sdk_scan": bool(include_sdk_scan),
+        "native_enabled": bool(c.get("native.enabled", True)),
+        "skip_thirdparty_paths": list(c.get("scan.skip_thirdparty_paths", []) or []),
+        "thirdparty_weight": c.get("scan.thirdparty_weight", 0.5),
+        "sdk_findings_cap": c.get("scan.sdk_findings_cap", 20),
+        "secrets": dict(c.get("scan.secrets", {}) or {}),
+        "evidence_locations": C.evidence_locations_cap(cfg=c),
+    }
+    raw = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()[:16]
+
+
+def _inv_cache_digest(inv: dict) -> str:
+    """Hash inventory properties used by manifest/signing rules."""
+    payload = {
+        "sha256": str(inv.get("sha256") or ""),
+        "package": str(inv.get("package") or ""),
+        "cert": inv.get("cert") or {},
+        "badging": inv.get("badging") or {},
+    }
+    raw = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()[:16]
+
+
+def _tree_file_hashes(entry_dir: Path) -> tuple[dict[str, str], bool]:
+    """Hash every regular file in cached ``apktool/`` and ``jadx/`` trees."""
+    hashes: dict[str, str] = {}
+    for sub in ("apktool", "jadx"):
+        root = entry_dir / sub
+        if root.is_symlink():
+            return hashes, True
+        if not root.is_dir():
+            continue
+        for cur_root, dirs, files in os.walk(root, followlinks=False):
+            cur = Path(cur_root)
+            for dname in sorted(dirs):
+                if (cur / dname).is_symlink():
+                    return hashes, True
+            for fname in sorted(files):
+                fp = cur / fname
+                if fp.is_symlink():
+                    return hashes, True
+                if fp.is_file():
+                    hashes[fp.relative_to(entry_dir).as_posix()] = C.sha256_file(fp)
+    return dict(sorted(hashes.items())), False
+
+
+def _cache_artefact_hashes(entry_dir: Path) -> dict[str, str]:
+    """Compute SHA-256 digests for integrity-checked files inside a cache entry."""
+    hashes: dict[str, str] = {}
+    for rel in ("static.json", "apktool/AndroidManifest.xml", "tree.sha256"):
+        p = entry_dir / rel
+        if p.is_file():
+            hashes[rel] = C.sha256_file(p)
+    return hashes
+
+
+def _verify_cache_trees(entry_dir: Path, cache_key: str) -> bool:
+    """Verify every file under cached ``apktool/`` and ``jadx/`` matches ``tree.sha256``."""
+    manifest = C.read_json(entry_dir / "tree.sha256")
+    if not isinstance(manifest, dict) or any(
+        not isinstance(k, str) or not isinstance(v, str) for k, v in manifest.items()
+    ):
+        C.warn(f"static cache integrity check failed for {cache_key[:16]}... (tree.sha256); invalidating")
+        return False
+    actual, saw_symlink = _tree_file_hashes(entry_dir)
+    if saw_symlink:
+        C.warn(f"static cache integrity check failed for {cache_key[:16]}... (symlink); invalidating")
+        return False
+    if set(actual.keys()) != set(manifest.keys()):
+        C.warn(f"static cache integrity check failed for {cache_key[:16]}... (tree file set); invalidating")
+        return False
+    for rel, expected_digest in manifest.items():
+        if actual.get(rel) != expected_digest:
+            C.warn(f"static cache integrity check failed for {cache_key[:16]}... ({rel}); invalidating")
+            return False
+    return True
+
+
+def _lookup_and_restore_cache(
+    *,
+    cache_root: Path,
+    cache_key: str,
+    apk_sha256: str,
+    tool_versions: dict[str, str],
+    analyzer_ver: str,
+) -> dict | None:
+    """Validate and load a cached entry under ``cache_lock`` without modifying app dir yet."""
+    entry_dir = cache_root / cache_key
+    with C.cache_lock(cache_root):
+        meta_path = entry_dir / "meta.json"
+        if not meta_path.is_file():
+            return None
+        meta = C.read_json(meta_path)
+        if not isinstance(meta, dict):
+            shutil.rmtree(entry_dir, ignore_errors=True)
+            return None
+        if (
+            meta.get("apk_sha256") != apk_sha256
+            or meta.get("tool_versions") != tool_versions
+            or meta.get("analyzer_version") != analyzer_ver
+            or meta.get("decompile_status") == "skipped"
+        ):
+            return None
+
+        art_hashes = meta.get("artefact_hashes")
+        if (
+            not isinstance(art_hashes, dict)
+            or "static.json" not in art_hashes
+            or "tree.sha256" not in art_hashes
+        ):
+            shutil.rmtree(entry_dir, ignore_errors=True)
+            return None
+        resolved_entry = entry_dir.resolve()
+        for rel, expected_digest in art_hashes.items():
+            rel_s = str(rel)
+            rel_p = Path(rel_s)
+            if not rel_s or rel_p.is_absolute() or ".." in rel_p.parts:
+                C.warn(f"static cache integrity check failed for {cache_key[:16]}... ({rel}); invalidating")
+                shutil.rmtree(entry_dir, ignore_errors=True)
+                return None
+            f = entry_dir / rel_p
+            cur_p = entry_dir
+            symlink_parent = False
+            for part in rel_p.parts[:-1]:
+                cur_p = cur_p / part
+                if cur_p.is_symlink():
+                    symlink_parent = True
+                    break
+            try:
+                inside_entry = f.resolve().is_relative_to(resolved_entry)
+            except OSError:
+                inside_entry = False
+            if (
+                symlink_parent
+                or f.is_symlink()
+                or not inside_entry
+                or not f.is_file()
+                or C.sha256_file(f) != expected_digest
+            ):
+                C.warn(f"static cache integrity check failed for {cache_key[:16]}... ({rel}); invalidating")
+                shutil.rmtree(entry_dir, ignore_errors=True)
+                return None
+
+        if not _verify_cache_trees(entry_dir, cache_key):
+            shutil.rmtree(entry_dir, ignore_errors=True)
+            return None
+
+        if meta.get("has_apktool") and not (entry_dir / "apktool" / "AndroidManifest.xml").is_file():
+            shutil.rmtree(entry_dir, ignore_errors=True)
+            return None
+        if meta.get("has_jadx") and not (entry_dir / "jadx" / "sources").is_dir():
+            shutil.rmtree(entry_dir, ignore_errors=True)
+            return None
+
+        static_doc = C.read_json(entry_dir / "static.json")
+        if not isinstance(static_doc, dict) or not isinstance(static_doc.get("findings"), list):
+            shutil.rmtree(entry_dir, ignore_errors=True)
+            return None
+
+        C.touch_cache_entry(entry_dir)
+        return {"entry_dir": entry_dir, "meta": meta, "static": static_doc}
+
+
+def _restore_cached_trees(entry_dir: Path, base: Path, meta: dict) -> bool:
+    """Copy missing decoded/decompiled trees from cache entry into ``base``."""
+    need_ap = bool(meta.get("has_apktool"))
+    need_jd = bool(meta.get("has_jadx"))
+    with C.cache_lock(entry_dir.parent):
+        if not entry_dir.is_dir():
+            return False
+        cached_ap = entry_dir / "apktool"
+        dest_ap = base / "apktool"
+        if need_ap and not (dest_ap / "AndroidManifest.xml").is_file():
+            if not cached_ap.is_dir() or not (cached_ap / "AndroidManifest.xml").is_file():
+                return False
+            if dest_ap.exists():
+                shutil.rmtree(dest_ap, ignore_errors=True)
+            shutil.copytree(cached_ap, dest_ap, symlinks=False, dirs_exist_ok=True)
+        cached_jd = entry_dir / "jadx"
+        dest_jd = base / "jadx"
+        if need_jd and not (dest_jd / "sources").is_dir():
+            if not cached_jd.is_dir() or not (cached_jd / "sources").is_dir():
+                return False
+            if dest_jd.exists():
+                shutil.rmtree(dest_jd, ignore_errors=True)
+            shutil.copytree(cached_jd, dest_jd, symlinks=False, dirs_exist_ok=True)
+    if need_ap and not (base / "apktool" / "AndroidManifest.xml").is_file():
+        return False
+    if need_jd and not (base / "jadx" / "sources").is_dir():
+        return False
+    return True
+
+
+def _store_static_cache(
+    *,
+    cache_root: Path,
+    cache_key: str,
+    cfg: C.Config,
+    out: dict,
+    base: Path,
+    meta_extra: dict,
+) -> None:
+    """Atomically write decoded/decompiled trees and static results into ``work/.cache/<key>/``."""
+    cache_root.mkdir(parents=True, exist_ok=True)
+    stage_dir = cache_root / f".tmp_{cache_key}_{os.getpid()}_{threading.get_ident()}"
+    shutil.rmtree(stage_dir, ignore_errors=True)
+    stage_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        src_ap = base / "apktool"
+        has_apktool = False
+        if (src_ap / "AndroidManifest.xml").is_file():
+            shutil.copytree(src_ap, stage_dir / "apktool", symlinks=True, dirs_exist_ok=True)
+            has_apktool = True
+
+        src_jd = base / "jadx"
+        has_jadx = False
+        if meta_extra.get("decompile_status") in ("ok", "partial") and (src_jd / "sources").is_dir():
+            shutil.copytree(src_jd, stage_dir / "jadx", symlinks=True, dirs_exist_ok=True)
+            has_jadx = True
+
+        C._atomic_write_json(stage_dir / "static.json", out)
+        tree_hashes, saw_symlink = _tree_file_hashes(stage_dir)
+        if saw_symlink:
+            raise ValueError("refusing to cache tree containing symbolic links")
+        C._atomic_write_json(stage_dir / "tree.sha256", tree_hashes)
+        art_hashes = _cache_artefact_hashes(stage_dir)
+        size_bytes = C._cache_tree_size(stage_dir)
+        cc = C.cache_config(cfg=cfg)
+        max_bytes = int(cc["max_bytes"])
+        if max_bytes > 0 and size_bytes > max_bytes:
+            C.warn(
+                f"skipping static cache store ({cache_key[:16]}...): "
+                f"entry size {size_bytes}B exceeds max_bytes {max_bytes}B"
+            )
+            shutil.rmtree(stage_dir, ignore_errors=True)
+            return
+
+        with C.cache_lock(cache_root):
+            lru_ns = C._next_lru_ns(cache_root)
+            meta = {
+                "schema_version": "1.0",
+                "cache_key": cache_key,
+                "has_apktool": has_apktool,
+                "has_jadx": has_jadx,
+                "artefact_hashes": art_hashes,
+                "size_bytes": size_bytes,
+                "created_at": C.now_iso(),
+                "last_accessed_at": C.now_iso(),
+                "last_accessed_ns": lru_ns,
+                **meta_extra,
+            }
+            C._atomic_write_json(stage_dir / "meta.json", C.redact_data(meta))
+            dest = cache_root / cache_key
+            trash = None
+            if dest.exists():
+                trash = cache_root / f".tmp_old_{cache_key}_{os.getpid()}_{threading.get_ident()}"
+                shutil.rmtree(trash, ignore_errors=True)
+                os.replace(str(dest), str(trash))
+            os.replace(str(stage_dir), str(dest))
+            if trash and trash.exists():
+                shutil.rmtree(trash, ignore_errors=True)
+            C._evict_cache_lru_unlocked(
+                cache_root,
+                max_entries=int(cc["max_entries"]),
+                max_bytes=max_bytes,
+                preserve={cache_key},
+            )
+    except Exception as exc:
+        C.warn(f"could not store static cache entry ({cache_key[:16]}...): {exc}")
+        shutil.rmtree(stage_dir, ignore_errors=True)
+
+
+def _is_sha256_hex(val: object) -> bool:
+    return isinstance(val, str) and bool(re.fullmatch(r"[0-9a-fA-F]{64}", val.strip()))
+
+
+def _stale_hash_mismatch(dir_path: Path, apk_sha256: str) -> bool:
+    if not apk_sha256:
+        return False
+    d_inv = C.read_json(dir_path / "inventory.json") or {}
+    d_stat = C.read_json(dir_path / "static.json") or {}
+    prev_sha = d_inv.get("sha256") or d_stat.get("hash") or ""
+    return _is_sha256_hex(prev_sha) and str(prev_sha).strip().lower() != apk_sha256.lower()
+
+
+def _wipe_stale_work_dir(
+    dir_path: Path,
+    *,
+    cfg: C.Config,
+    prev_path: str | None = None,
+    unlink_marker: bool = True,
+    unlink_static: bool = False,
+) -> None:
+    shutil.rmtree(dir_path / "apktool", ignore_errors=True)
+    shutil.rmtree(dir_path / "jadx", ignore_errors=True)
+    (dir_path / "inventory.json").unlink(missing_ok=True)
+    if unlink_static:
+        (dir_path / "static.json").unlink(missing_ok=True)
+    if unlink_marker:
+        (dir_path / "apk.path").unlink(missing_ok=True)
+    if prev_path:
+        C.remove_work_index_entry(prev_path, slug=dir_path.name, workdir=C.work_dir(cfg=cfg), cfg=cfg)
+
+
+def _record_static_manifest(
+    base: Path,
+    *,
+    apk_sha256: str,
+    started: float,
+    cfg: C.Config,
+    cache_info: dict,
+    tool_versions: dict[str, str],
+) -> None:
+    if _EXTERNAL_STAGE_RECORDER.get():
+        return
+    duration = round(max(0.0, time.monotonic() - started), 6)
+    budget = C.stage_budget("static", cfg=cfg, default=1800.0)
+    artefacts = ["static.json", "inventory.json"]
+    art_hashes = C.hash_stage_artefacts(base, artefacts)
+    if apk_sha256:
+        art_hashes["apk"] = apk_sha256
+    C.record_stage_status(
+        base,
+        "static",
+        "ok",
+        artefacts=artefacts,
+        duration_sec=duration,
+        budget_sec=budget,
+        budget_exceeded=bool(budget is not None and duration > budget),
+        cache=cache_info,
+        tool_versions=tool_versions,
+        artefact_hashes=art_hashes,
+        cfg=cfg,
+    )
+
+
+def _tally(flat: list[dict]) -> dict:
+    t: dict = {}
+    for f in flat:
+        sev = f.get("severity", "info")
+        t[sev] = t.get(sev, 0) + 1
+    return t

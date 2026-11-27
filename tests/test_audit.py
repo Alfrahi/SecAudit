@@ -3718,7 +3718,10 @@ class TestNewRulesPackage3(unittest.TestCase):
         """`static._mk()` used to KeyError on an id missing from
         MANIFEST_RULES, aborting the static stage for every APK. Assert the
         two lists cannot drift again."""
-        src = (ROOT / "audit" / "lib" / "static.py").read_text(errors="replace")
+        src = "\n".join(
+            p.read_text(errors="replace")
+            for p in sorted((ROOT / "audit" / "lib").glob("static*.py"))
+        )
         used = set(re.findall(r'_mk\(\s*["\']([A-Z][A-Z-]*)["\']', src))
         self.assertTrue(used, "no _mk() call sites found - did the signature change?")
         unknown = sorted(used - set(RM.MANIFEST_RULES))
