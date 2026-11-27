@@ -97,6 +97,10 @@
       "timeout_sec": 60
     }
   },
+  "plugins": {
+    "allow_network": false,
+    "inherit_env": false
+  },
   "dynamic": {
     "surface_unmatched_events": false,
     "uninstall_after": true

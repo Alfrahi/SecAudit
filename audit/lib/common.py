@@ -739,6 +739,10 @@ KNOWN_CONFIG_SCHEMA = {
         "max_entries": (int,),
         "max_bytes": (int,),
     },
+    "plugins": {
+        "allow_network": (bool,),
+        "inherit_env": (bool,),
+    },
     "budgets": {
         "inventory": (int, float),
         "static": (int, float),
@@ -1067,6 +1071,10 @@ def load_config(path: Path | str | None = None) -> Config:
         "native": {"enabled": True},
         "analyzers": {
             "apkid": {"enabled": True, "timeout_sec": 60},
+        },
+        "plugins": {
+            "allow_network": False,
+            "inherit_env": False,
         },
         "dynamic": {
             "surface_unmatched_events": False,
