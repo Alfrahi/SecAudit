@@ -117,6 +117,37 @@ class TestCoverageMarkers(unittest.TestCase):
         self.assertEqual(cov["native_scan"]["skipped_libraries"], ["libhuge.so"])
         self.assertTrue(any("libhuge.so" in n for n in cov["notes"]))
 
+    def test_native_parse_error_does_not_abort_scan(self):
+        # A single malformed .so (e.g. truncated ELF -> struct.error) must be
+        # recorded and skipped, never crash scan_native and drop the other
+        # libraries' findings.
+        import struct
+
+        lib_dir = self.root / "apktool" / "lib" / "arm64-v8a"
+        lib_dir.mkdir(parents=True)
+        (lib_dir / "libbad.so").write_bytes(b"\x7fELFbad")
+        (lib_dir / "libgood.so").write_bytes(b"\x7fELFgood")
+
+        def fake_parse(path, *args, **kwargs):
+            if path.name == "libbad.so":
+                raise struct.error("truncated ELF header")
+            return None
+
+        cov: dict = {"notes": []}
+        with mock.patch.object(S.NAT, "parse_elf", side_effect=fake_parse):
+            S.scan_native(self.root / "apktool" / "lib", coverage=cov)
+
+        self.assertEqual(cov["native_scan"]["libraries_total"], 2)
+        # A parse failure is recorded but does not abort literal scanning: the
+        # malformed library is still counted as scanned.
+        self.assertEqual(cov["native_scan"]["libraries_read_errors"], 0)
+        self.assertEqual(cov["native_scan"]["libraries_parse_errors"], 1)
+        self.assertEqual(cov["native_scan"]["parse_error_libraries"], ["lib/arm64-v8a/libbad.so"])
+        self.assertEqual(cov["native_scan"]["libraries_scanned"], 2)
+        self.assertTrue(
+            any("could not parse" in n and "lib/arm64-v8a/libbad.so" in n for n in cov["notes"])
+        )
+
     def test_partial_decompile_records_coverage_marker(self):
         jadx_bin = self.root / "jadx"
         jadx_bin.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")

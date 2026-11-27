@@ -1,0 +1,971 @@
+"""AndroidManifest.xml parsing and manifest-driven detection.
+
+Covers network-security-config parsing, release-build detection, launcher/
+export analysis, framework fingerprinting, FileProvider paths, allowBackup
+rules, and signing-scheme checks."""
+from __future__ import annotations
+
+import datetime
+import json
+import re
+import time
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+from . import common as C
+from . import rules_manifest as RM
+from . import schema as SC
+
+from .static_common import NS, _has_code_pinning, _has_flag_secure, _mk
+
+
+
+# --------------------------------------------------------------------------
+# Manifest parsing
+# --------------------------------------------------------------------------
+
+def _attr(el, name):
+    return el.get(NS + name)
+
+
+def parse_manifest(manifest: Path) -> dict:
+    data: dict = {
+        "components": [],
+        "permissions_declared": [],
+        "uses_permissions": [],
+        "deeplinks": [],
+        "custom_perms": [],
+        "flags": {},
+        "unparsed": False,
+    }
+    try:
+        root = ET.parse(manifest).getroot()
+    except Exception as exc:
+        data["unparsed"] = True
+        data["error"] = str(exc)
+        return data
+
+    data["shared_user_id"] = _attr(root, "sharedUserId")
+
+    app = root.find("application")
+    if app is not None:
+        for flag in ("debuggable", "allowBackup", "usesCleartextTraffic",
+                     "networkSecurityConfig", "requestLegacyExternalStorage",
+                     "fullBackupContent", "dataExtractionRules"):
+            v = _attr(app, flag)
+            if v is not None:
+                data["flags"][flag] = v
+
+    sdkel = root.find("uses-sdk")
+    if sdkel is not None:
+        data["sdk"] = {k: sdkel.get(NS + k) for k in ("minSdkVersion", "targetSdkVersion")}
+    else:
+        # Decoded manifests may omit uses-sdk; inventory badging fills this in.
+        data["sdk"] = {"minSdkVersion": None, "targetSdkVersion": None}
+
+    # Permission declarations are direct children of <manifest>.  Keep the
+    # protection level because MANIFEST-CUSTOM-PERM needs it to decide whether
+    # the permission is actually app-private (signature) or public (normal).
+    for el in root.findall("permission"):
+        name = _attr(el, "name")
+        if not name:
+            continue
+        data["permissions_declared"].append({
+            "name": name,
+            "protectionLevel": _attr(el, "protectionLevel") or "",
+            "label": _attr(el, "label") or "",
+            "description": _attr(el, "description") or "",
+        })
+    for tag in ("uses-permission", "uses-permission-sdk-23"):
+        for el in root.findall(tag):
+            name = _attr(el, "name")
+            if name and name not in data["uses_permissions"]:
+                data["uses_permissions"].append(name)
+
+    # components live under <application>, never directly under <manifest>
+    app = root.find("application")
+    comp_tags = ("activity", "activity-alias", "service", "receiver", "provider")
+    # NB: ElementPath has no "|" union operator, so filter explicitly.
+    comps = [el for el in (app if app is not None else root) if el.tag in comp_tags]
+    for el in comps:
+        exported_attr = _attr(el, "exported")
+        filters = el.findall("intent-filter")
+        exported = exported_attr == "true"
+        if exported_attr is None and filters:
+            # Manifest-declared default: before targetSdk 31 a filtered
+            # component without android:exported really is reachable by other
+            # apps; on 31+ the platform refuses the implicit default, which
+            # MANIFEST-EXPLICIT-EXPORT reports.  `exported` here models the
+            # declaration, not the platform-effective value.
+            exported = True
+        intent_filters = []
+        for f in filters:
+            actions = [_attr(a, "name") for a in f.findall("action") if _attr(a, "name")]
+            categories = [_attr(cat, "name") for cat in f.findall("category") if _attr(cat, "name")]
+            data_els = f.findall("data")
+            schemes = [(_attr(d, "scheme"), _attr(d, "host")) for d in data_els]
+            intent_filters.append({
+                "actions": actions,
+                "categories": categories,
+                "schemes": schemes,
+                "has_data": bool(data_els),
+                "auto_verify": _attr(f, "autoVerify") == "true",
+            })
+        entry = {
+            "tag": el.tag,
+            "name": _attr(el, "name"),
+            "exported": exported,
+            "exported_attr": exported_attr,
+            "has_filters": bool(filters),
+            "intent_filters": intent_filters,
+            "permission": _attr(el, "permission"),
+            "grantUriPermissions": _attr(el, "grantUriPermissions"),
+            "launchMode": _attr(el, "launchMode"),
+            "taskAffinity": _attr(el, "taskAffinity"),
+            "allowTaskReparenting": _attr(el, "allowTaskReparenting"),
+            "foregroundServiceType": _attr(el, "foregroundServiceType"),
+            "authorities": _attr(el, "authorities"),
+            "schemes": [(_attr(d, "scheme"), _attr(d, "host")) for f in filters
+                        for d in f.findall("data")],
+        }
+        if el.tag == "provider":
+            # FileProvider declares its <paths> resource through meta-data, so
+            # the manifest must expose it for the paths rule to cross-reference
+            # which provider grants access to which directory tree.
+            entry["metadata"] = [{"name": _attr(m, "name"), "value": _attr(m, "value")}
+                                 for m in el.findall("meta-data")]
+        data["components"].append(entry)
+        if exported:
+            data["deeplinks"].extend(
+                {"component": entry["name"], "type": el.tag, "scheme": s, "host": h}
+                for (s, h) in entry["schemes"] if s
+            )
+    data["custom_perms"] = data["permissions_declared"]
+    data["package_attr"] = root.get("package") or _attr(root, "package")
+    return data
+
+
+def _netcfg_attr(el, name):
+    """Resource XML uses un-namespaced attributes (unlike AndroidManifest)."""
+    value = el.get(name)
+    return value if value is not None else el.get(NS + name)
+
+
+def _netcfg_findings(resroot: Path) -> list[dict]:
+    out = []
+    files = []
+    if resroot.exists():
+        for p in sorted(resroot.rglob("*.xml")):
+            if "network_security_config" in p.name:
+                files.append(p)
+            elif p.parent.name == "xml":
+                try:
+                    r = ET.parse(p).getroot()
+                    if r.tag == "network-security-config":
+                        files.append(p)
+                except Exception:
+                    pass
+    files = sorted(set(files))
+    for f in files:
+        try:
+            root = ET.parse(f).getroot()
+        except Exception:
+            continue
+        base = root.find("base-config")
+        if base is not None and _netcfg_attr(base, "cleartextTrafficPermitted") == "true":
+            out.append({"file": str(f), "issue": "base-config cleartextTrafficPermitted=true"})
+        for dc in root.findall("domain-config"):
+            for pinset in dc.findall("pin-set"):
+                hosts = [d.text for d in dc.findall("domain") if d.text]
+                expiration = _netcfg_attr(pinset, "expiration")
+                pins = [(_netcfg_attr(p, "digest") or "", _netcfg_attr(p, "expiration"))
+                        for p in pinset.findall("pin")]
+                if pins or pinset.findall("pin"):
+                    out.append({"file": str(f), "issue": "pin-set present",
+                                "host": ",".join(hosts), "tag": "pinning",
+                                "pins": len(pins)})
+                    weaknesses = []
+                    pin_digests = [d.upper() for (d, _) in pins if d]
+                    if any(d in ("SHA-1", "SHA1") for d in pin_digests):
+                        weaknesses.append("uses weak SHA-1 digest")
+                    if len(pins) < 2:
+                        weaknesses.append("missing backup pin (fewer than 2 pins)")
+                    if not expiration:
+                        weaknesses.append("pin-set lacks expiration date")
+                    else:
+                        exp_str = expiration.strip()
+                        try:
+                            exp_date = datetime.date.fromisoformat(exp_str)
+                            today_utc = datetime.datetime.now(datetime.timezone.utc).date()
+                            if exp_date < today_utc:
+                                weaknesses.append(f"pin-set expired ({exp_str})")
+                        except ValueError:
+                            weaknesses.append(f"pin-set has invalid expiration date ({exp_str})")
+                    if weaknesses:
+                        has_weak_digest = any(d in ("SHA-1", "SHA1") for d in pin_digests)
+                        has_expired = any("expired" in w or "invalid expiration" in w for w in weaknesses)
+                        sev = "medium" if (has_weak_digest or has_expired) else "low"
+                        out.append({
+                            "file": str(f),
+                            "issue": f"pin-set weakness ({'; '.join(weaknesses)})",
+                            "host": ",".join(hosts),
+                            "tag": "pin_strength",
+                            "severity": sev,
+                            "weaknesses": weaknesses,
+                        })
+            if _netcfg_attr(dc, "cleartextTrafficPermitted") == "true":
+                out.append({"file": str(f), "issue": "domain-config cleartextTrafficPermitted=true",
+                            "host": ",".join(d.text for d in dc.findall("domain") if d.text)})
+        if root.findall("debug-overrides"):
+            # Only honoured by the platform when the app is debuggable, so the
+            # tag lets manifest_findings downgrade this on release builds.
+            out.append({"file": str(f), "issue": "debug-overrides present",
+                        "tag": "debug_overrides"})
+        # <trust-anchors> is normally nested under <base-config> or a
+        # <domain-config>, so a direct findall() misses it entirely.
+        debug_nodes = {id(el) for do in root.findall("debug-overrides") for el in do.iter()}
+        for tc in root.iter("trust-anchors"):
+            for c in tc.findall("certificates"):
+                sources = (_netcfg_attr(c, "src") or "").split("|")
+                if "user" in sources:
+                    # Only trust anchors declared under <debug-overrides> are
+                    # debug-gated; a user anchor in base-config/domain-config
+                    # re-enables user-CA trust on release builds too.
+                    tagged = id(tc) in debug_nodes
+                    out.append({"file": str(f), "issue": "trusts user-installed CAs",
+                                "tag": "debug_overrides" if tagged else "user_trust_anchors"})
+    return out
+
+
+def is_release_build(mf: dict, inv: dict | None = None) -> bool:
+    """True when the manifest is not debuggable and the APK is signed with a
+    modern (v2+) scheme.
+
+    Unknown signing state counts as *not* release so that netsec alerting
+    stays conservative for direct callers that pass no inventory.
+    """
+    flags = (mf or {}).get("flags", {}) if isinstance(mf, dict) else {}
+    if flags.get("debuggable") == "true":
+        return False
+    cert = (inv or {}).get("cert") or {}
+    if cert.get("v1_only"):
+        return False
+    # Scheme names are matched as whole tokens ("v2", "v2+ (APK Sig Block)"),
+    # never as substrings, so a future "v2-legacy" style name cannot pass.
+    # Values that do not start with a word character (or are blank) contribute
+    # no token instead of raising.
+    tokens = []
+    for s in cert.get("schemes") or []:
+        m = re.match(r"[A-Za-z0-9]+", str(s).strip())
+        if m:
+            tokens.append(m.group(0).lower())
+    return any(t in ("v2", "v3", "v4") for t in tokens)
+
+
+_LAUNCHER_ACTIONS = frozenset({"android.intent.action.MAIN"})
+_LAUNCHER_CATEGORIES = frozenset({
+    "android.intent.category.LAUNCHER",
+    "android.intent.category.LEANBACK_LAUNCHER",
+    "android.intent.category.CAR_LAUNCHER",
+    "android.intent.category.DEFAULT",
+    "android.intent.category.INFO",
+    "android.intent.category.MONKEY",
+    "android.intent.category.MULTIWINDOW_LAUNCHER",
+    "android.intent.category.LOCAL_INTERCEPTOR",
+})
+_LAUNCHER_TARGET_CATEGORIES = frozenset({
+    "android.intent.category.LAUNCHER",
+    "android.intent.category.LEANBACK_LAUNCHER",
+    "android.intent.category.CAR_LAUNCHER",
+})
+
+
+def is_launcher_filter(filt: dict) -> bool:
+    """Identify intent filters serving strictly as application entry points."""
+    actions = set(filt.get("actions", []))
+    if actions != _LAUNCHER_ACTIONS:
+        return False
+    categories = set(filt.get("categories", []))
+    if not (categories & _LAUNCHER_TARGET_CATEGORIES):
+        return False
+    if not categories.issubset(_LAUNCHER_CATEGORIES):
+        return False
+    if filt.get("has_data"):
+        return False
+    schemes = filt.get("schemes", [])
+    if any(s for s, _ in schemes):
+        return False
+    return True
+
+
+def is_launcher_exempt(comp: dict) -> bool:
+    """Check if component is an activity or alias legitimately exported for app entry."""
+    if comp.get("tag") not in ("activity", "activity-alias"):
+        return False
+    return any(is_launcher_filter(f) for f in comp.get("intent_filters", []))
+
+
+def manifest_findings(mf: dict, netcfg: list[dict], java_src: Path | None,
+                      inv: dict | None = None) -> list[RM.Finding]:
+    F: list[RM.Finding] = []
+    flags = mf.get("flags", {})
+    sdk = mf.get("sdk", {})
+    try:
+        target = int(sdk.get("targetSdkVersion") or 0)
+    except ValueError:
+        target = 0
+
+    def _implicit_export(c: dict) -> bool:
+        # On targetSdk 31+ a component with an intent-filter but no explicit
+        # android:exported is reported once, by MANIFEST-EXPLICIT-EXPORT, not
+        # a second time in the exported-components inventory.
+        return target >= 31 and bool(c.get("has_filters")) and c.get("exported_attr") is None
+
+    if flags.get("debuggable") == "true":
+        F.append(_mk("MANIFEST-DEBUGGABLE", "confirmed", 'android:debuggable="true"'))
+    if flags.get("allowBackup") == "true":
+        F.append(_mk("MANIFEST-ALLOWBACKUP", "confirmed", 'android:allowBackup="true"'))
+    if mf.get("shared_user_id"):
+        F.append(_mk(
+            "MANIFEST-SHARED-USER-ID",
+            "confirmed",
+            f'android:sharedUserId="{mf["shared_user_id"]}" declared on <manifest>',
+            location="AndroidManifest.xml",
+            extra={"shared_user_id": mf["shared_user_id"]},
+        ))
+    if flags.get("usesCleartextTraffic") == "true":
+        F.append(_mk("MANIFEST-CLEARTEXT", "confirmed", 'android:usesCleartextTraffic="true"'))
+    if flags.get("requestLegacyExternalStorage") == "true":
+        if target and target >= 30:
+            F.append(_mk(
+                "MANIFEST-LEGACY-STORAGE",
+                "confirmed",
+                f'android:requestLegacyExternalStorage="true" is ignored on targetSdkVersion={target} (Scoped Storage enforced)',
+                severity="low",
+                impact="On Android 11+ (API 30+), Scoped Storage is enforced and requestLegacyExternalStorage is ignored by the OS.",
+            ))
+        else:
+            F.append(_mk(
+                "MANIFEST-LEGACY-STORAGE",
+                "confirmed",
+                f'android:requestLegacyExternalStorage="true" (targetSdkVersion={target or "legacy"})',
+                severity="medium",
+            ))
+
+    pkg_manifest = str(mf.get("package_attr") or "").strip()
+    exported = [c for c in mf.get("components", []) if c.get("exported")]
+    unguarded = [
+        c for c in exported
+        if not c.get("permission") and not is_launcher_exempt(c)
+    ]
+    for c in unguarded:
+        comp_cls = SC.normalize_class_name(str(c.get("name") or ""), package=pkg_manifest)
+        comp_extra = {}
+        if comp_cls:
+            comp_extra = {
+                "cls": comp_cls,
+                "smali_class": SC.to_smali_class(comp_cls),
+                "component": str(c.get("name") or ""),
+            }
+        F.append(_mk(
+            "MANIFEST-EXPORTED-NO-PERM",
+            "confirmed",
+            f'{c.get("tag", "component")} {c.get("name", "unknown")} is exported and declares no android:permission',
+            severity="high" if c.get("tag") in ("provider", "service") else "medium",
+            location="AndroidManifest.xml",
+            **({"extra": comp_extra} if comp_extra else {}),
+        ))
+    inv_exported = [c for c in exported if not _implicit_export(c)]
+    if inv_exported:
+        launcher_exempt = [
+            c.get("name") for c in inv_exported
+            if is_launcher_exempt(c) and c.get("name")
+        ]
+
+        def _comp_status(c: dict) -> str:
+            if c.get("permission"):
+                return "(guarded)"
+            if is_launcher_exempt(c):
+                return "(launcher-exempt)"
+            return ""
+
+        F.append(_mk(
+            "MANIFEST-EXPORTED-COMPONENTS",
+            "confirmed",
+            "; ".join(f'{c.get("tag")}:{c.get("name")}{_comp_status(c)}'
+                      for c in inv_exported),
+            location="AndroidManifest.xml",
+            extra={
+                "components": inv_exported,
+                "launcher_exempt": launcher_exempt,
+            },
+        ))
+
+    deepl = [d for d in mf.get("deeplinks", [])]
+    if deepl:
+        F.append(_mk(
+            "MANIFEST-DEEPLINK",
+            "confirmed",
+            "; ".join(f'{d["component"]} <- {d["scheme"]}://{d["host"] or "*"}' for d in deepl),
+            location="AndroidManifest.xml",
+            extra={"deeplinks": deepl},
+        ))
+
+    unverified_applinks = []
+    for comp in mf.get("components", []):
+        for f in comp.get("intent_filters", []):
+            schemes = [s for (s, _) in f.get("schemes", []) if s in ("http", "https")]
+            if schemes and not f.get("auto_verify"):
+                hosts = [h for (_, h) in f.get("schemes", []) if h]
+                unverified_applinks.append({
+                    "component": comp.get("name", "unknown"),
+                    "actions": f.get("actions", []),
+                    "schemes": schemes,
+                    "hosts": hosts,
+                })
+    if unverified_applinks:
+        evidence = "; ".join(
+            f"{a['component']} handles {','.join(a['schemes'])}://{','.join(a['hosts']) or '*'} without autoVerify"
+            for a in unverified_applinks
+        )
+        F.append(_mk(
+            "MANIFEST-AUTOVERIFY",
+            "likely",
+            evidence,
+            location="AndroidManifest.xml",
+            extra={"unverified_applinks": unverified_applinks},
+        ))
+
+    # Task hijacking needs a correlation of signals, not any single attribute:
+    # an explicit allowTaskReparenting="true" (which lets an activity move
+    # into a task launched by another app), or a custom taskAffinity combined
+    # with a single-task launch mode.  Activities that simply omit the
+    # attributes (the platform default) are not a defect.
+    pkg_affinity = mf.get("package_attr")
+    hijack = [
+        c for c in mf.get("components", [])
+        if c.get("tag", "").startswith("activity")
+        and (c.get("allowTaskReparenting") == "true"
+             or (c.get("taskAffinity") not in (None, "", pkg_affinity)
+                 and c.get("launchMode") in ("singleTask", "singleInstance")))
+    ]
+    if hijack:
+        F.append(_mk(
+            "MANIFEST-TASKAFFINITY",
+            "potential",
+            "Activities with explicit allowTaskReparenting, or a custom taskAffinity combined with a single-task launch mode, are task-hijacking targets: "
+            + "; ".join(
+                f'{c.get("name")}(mode={c.get("launchMode")},affinity={c.get("taskAffinity")},'
+                f'reparenting={c.get("allowTaskReparenting")})'
+                for c in hijack),
+            location="AndroidManifest.xml",
+        ))
+
+    weak = [p for p in mf["custom_perms"]
+            if p and not (p.get("protectionLevel") or "").startswith("signature")]
+    if weak:
+        F.append(_mk(
+            "MANIFEST-CUSTOM-PERM",
+            "confirmed",
+            "; ".join(f'{p["name"]} protectionLevel={p["protectionLevel"] or "default(normal)"}'
+                      for p in weak),
+            location="AndroidManifest.xml",
+        ))
+
+    bad = [n for n in netcfg if n["issue"] != "pin-set present" and n.get("tag") != "pin_strength"]
+    pins = [n for n in netcfg if n["issue"] == "pin-set present"]
+    if bad:
+        release = is_release_build(mf, inv)
+        # Only issues inside <debug-overrides> take effect in debuggable
+        # builds; on a release-signed build they are inert and the finding
+        # drops to info instead of alarming.  User trust anchors declared in
+        # base-config/domain-config are honoured on release builds too and
+        # never downgraded.
+        gated = [n for n in bad if n.get("tag") == "debug_overrides"]
+        hard = [n for n in bad if n.get("tag") != "debug_overrides"]
+        if release and not hard:
+            sev = "info"
+        elif any("user" in n["issue"] or "cleartext" in n["issue"] for n in hard) or (gated and not release):
+            sev = "high"
+        elif hard:
+            sev = "medium"
+        else:
+            sev = "info"
+        overrides = {}
+        if release and gated:
+            overrides["extra"] = {"debug_only_issues": [n["issue"] for n in gated]}
+        F.append(_mk(
+            "MANIFEST-NETSEC-CFG",
+            "confirmed",
+            "; ".join(f'{n["issue"]} ({n["file"]})' for n in bad),
+            severity=sev,
+            location=bad[0].get("file", "res/xml/network_security_config.xml"),
+            **overrides,
+        ))
+    if pins:
+        F.append(_mk(
+            "MANIFEST-PINNING",
+            "confirmed",
+            "; ".join(p.get("host") or "pinned" for p in pins),
+            location="res/xml/",
+            extra={"positive": True},
+        ))
+    elif java_src and not _has_code_pinning(
+        java_src,
+        app_package=str(mf.get("package_attr") or ""),
+        cfg=None,
+    ):
+        F.append(_mk("MANIFEST-NO-PINNING", "potential",
+                     "no pin-set in network_security_config and no CertificatePinner in code"))
+
+    pin_strengths = [n for n in netcfg if n.get("tag") == "pin_strength"]
+    for ps in pin_strengths:
+        F.append(_mk(
+            "NET-PIN-STRENGTH",
+            "confirmed",
+            f"{ps['file']}: host(s) [{ps.get('host', '*')}] {ps['issue']}",
+            severity=ps.get("severity", "low"),
+            location=ps.get("file", "res/xml/network_security_config.xml"),
+            extra={"pin_strength": ps},
+        ))
+
+    if target and target < 33:
+        F.append(_mk("MANIFEST-SDK", "confirmed", f"targetSdkVersion={target}"))
+
+    if java_src and not _has_flag_secure(java_src):
+        F.append(_mk("MANIFEST-FLAG-SECURE", "potential", "no FLAG_SECURE in decompiled sources"))
+
+    bad_providers = [
+        c for c in mf.get("components", [])
+        if c.get("tag") == "provider" and c.get("exported") and c.get("grantUriPermissions") == "true" and not c.get("permission")
+    ]
+    for p in bad_providers:
+        F.append(_mk(
+            "MANIFEST-EXPORTED-PROVIDER-PATH",
+            "confirmed",
+            f'Provider {p.get("name", "unknown")} is exported with grantUriPermissions="true" and no permission guard',
+            location="AndroidManifest.xml",
+        ))
+
+    a11y = [c for c in mf.get("components", [])
+            if c.get("tag") == "service"
+            and (c.get("permission") or "") == "android.permission.BIND_ACCESSIBILITY_SERVICE"]
+    if a11y:
+        F.append(_mk(
+            "MANIFEST-ACCESSIBILITY-SERVICE",
+            "confirmed",
+            "AccessibilityService declared: "
+            + "; ".join(str(c.get("name") or "unknown") for c in a11y),
+            location="AndroidManifest.xml",
+            extra={"accessibility_services": [c.get("name") for c in a11y]},
+        ))
+
+    # System-bound services are legitimate integrations, but the combination
+    # is also the standard privilege set of stalkerware and fraud tooling.
+    # Accessibility has its own rule above and is deliberately not repeated.
+    PRIVILEGED_BINDINGS = {
+        "android.permission.BIND_NOTIFICATION_LISTENER_SERVICE": "NotificationListenerService",
+        "android.permission.BIND_INPUT_METHOD": "InputMethodService",
+        "android.permission.BIND_DEVICE_ADMIN": "DeviceAdminService",
+        "android.permission.BIND_VPN_SERVICE": "VpnService",
+        "android.permission.BIND_AUTOFILL_SERVICE": "AutofillService",
+        "android.permission.BIND_PRINT_SERVICE": "PrintService",
+    }
+    privileged = [
+        c for c in mf.get("components", [])
+        if c.get("tag") == "service" and c.get("permission") in PRIVILEGED_BINDINGS
+    ]
+    if privileged:
+        F.append(_mk(
+            "MANIFEST-PRIVILEGED-SERVICE",
+            "confirmed",
+            "Privileged platform services bound: " + "; ".join(
+                f'{c.get("name") or "unknown"} ({PRIVILEGED_BINDINGS[c["permission"]]})'
+                for c in privileged),
+            location="AndroidManifest.xml",
+            extra={"privileged_services": [
+                {"name": c.get("name"), "binding": PRIVILEGED_BINDINGS[c["permission"]]}
+                for c in privileged]},
+        ))
+
+    media_services = [
+        c for c in mf.get("components", [])
+        if c.get("tag") == "service"
+        and "mediaprojection" in (c.get("foregroundServiceType") or "").lower()
+    ]
+    media_permission = (
+        "android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"
+        in mf.get("uses_permissions", [])
+    )
+    if media_services or media_permission:
+        evidence = []
+        if media_services:
+            evidence.append("services: " + "; ".join(
+                str(c.get("name") or "unknown") for c in media_services))
+        if media_permission:
+            evidence.append("requests android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION")
+        F.append(_mk(
+            "PLAT-MEDIA-PROJECTION",
+            "confirmed",
+            "MediaProjection capability declared (" + ", ".join(evidence) + ")",
+            location="AndroidManifest.xml",
+            extra={"media_projection_services": [c.get("name") for c in media_services]},
+        ))
+
+    usage_perms = [
+        p for p in mf.get("uses_permissions", [])
+        if p in ("android.permission.PACKAGE_USAGE_STATS", "android.permission.GET_TASKS")
+    ]
+    if usage_perms:
+        F.append(_mk(
+            "PRIV-USAGE-STATS",
+            "confirmed",
+            "Requested usage-visibility permissions: " + "; ".join(usage_perms),
+            location="AndroidManifest.xml",
+            extra={"usage_permissions": usage_perms},
+        ))
+
+    HIGH_RISK_PERMS = (
+        "android.permission.SEND_SMS",
+        "android.permission.RECEIVE_SMS",
+        "android.permission.READ_SMS",
+        "android.permission.READ_CALL_LOG",
+        "android.permission.WRITE_CALL_LOG",
+        "android.permission.PROCESS_OUTGOING_CALLS",
+    )
+    ELEVATED_PERMS = (
+        "android.permission.SYSTEM_ALERT_WINDOW",
+        "android.permission.RECORD_AUDIO",
+    )
+    req_high = [p for p in mf.get("uses_permissions", []) if p in HIGH_RISK_PERMS]
+    if req_high:
+        F.append(_mk(
+            "MANIFEST-DANGEROUS-PERMS",
+            "confirmed",
+            "Requested high-risk permissions: " + "; ".join(req_high),
+            severity="medium",
+            location="AndroidManifest.xml",
+            extra={"dangerous_permissions": req_high},
+        ))
+    if "android.permission.REQUEST_INSTALL_PACKAGES" in mf.get("uses_permissions", []):
+        F.append(_mk(
+            "MANIFEST-INSTALL-PACKAGES",
+            "confirmed",
+            "Application requests android.permission.REQUEST_INSTALL_PACKAGES",
+            location="AndroidManifest.xml",
+        ))
+    req_elevated = [p for p in mf.get("uses_permissions", []) if p in ELEVATED_PERMS]
+    if req_elevated:
+        F.append(_mk(
+            "MANIFEST-DANGEROUS-PERMS",
+            "confirmed",
+            "Requested elevated-privilege permissions: " + "; ".join(req_elevated),
+            severity="low",
+            impact="Permits system overlay display (SYSTEM_ALERT_WINDOW) or audio recording (RECORD_AUDIO); verify legitimate app functionality.",
+            location="AndroidManifest.xml",
+            extra={"dangerous_permissions": req_elevated},
+        ))
+
+    PRIVACY_PERMS = (
+        "android.permission.QUERY_ALL_PACKAGES",
+    )
+    req_privacy = [p for p in mf.get("uses_permissions", []) if p in PRIVACY_PERMS]
+    if req_privacy:
+        F.append(_mk(
+            "MANIFEST-APP-VISIBILITY",
+            "confirmed",
+            "Requested app-visibility permission: " + "; ".join(req_privacy),
+            severity="low",
+            impact="QUERY_ALL_PACKAGES lets the app enumerate every installed package - a device fingerprinting primitive that Play policy restricts.",
+            location="AndroidManifest.xml",
+            extra={"visibility_perms": req_privacy},
+        ))
+
+    if target >= 31:
+        implicit_exported = [c for c in mf.get("components", []) if _implicit_export(c)]
+        if implicit_exported:
+            F.append(_mk(
+                "MANIFEST-EXPLICIT-EXPORT",
+                "confirmed",
+                "Components declaring intent-filter without explicit android:exported: " +
+                "; ".join(f'{c.get("tag", "component")}:{c.get("name", "unknown")}' for c in implicit_exported),
+                location="AndroidManifest.xml",
+                extra={"components": implicit_exported},
+            ))
+
+    return F
+
+
+# --------------------------------------------------------------------------
+# Framework fingerprinting
+# --------------------------------------------------------------------------
+
+# Checked in this order: a runtime's own bytecode markers are more specific
+# than the plain "bundles a .so" case, so a Flutter app that also ships an
+# incidental library is still reported as Flutter.
+_FRAMEWORK_ORDER = ("flutter", "react-native", "unity", "xamarin", "cordova", "capacitor")
+
+# Asset/director markers inside the apktool tree, per runtime.
+_FRAMEWORK_ASSET_MARKERS = {
+    "flutter": ("assets/flutter_assets", "assets/flutter_assets/kernel_blob.bin"),
+    "react-native": ("assets/index.android.bundle",),
+    "unity": ("assets/bin/Data",),
+    "xamarin": ("assemblies", "assets/xamarin"),
+    "cordova": ("assets/www", "assets/cordova.js", "assets/cordova-js-src"),
+    "capacitor": ("assets/capacitor.config.json", "assets/public"),
+}
+
+# Native libraries that only a specific runtime ships.
+_FRAMEWORK_NATIVE_LIBS = {
+    "flutter": ("libflutter.so", "libapp.so"),
+    "react-native": ("libreactnativejni.so", "libreactnativeblob.so",
+                     "libhermes.so", "libjsc.so"),
+    "unity": ("libunity.so", "libil2cpp.so"),
+    "xamarin": ("libmonodroid.so", "libmonodroid_xamarin.so"),
+}
+
+# Language the app's real logic is written in - i.e. what Java rules cannot see.
+_FRAMEWORK_LANGUAGE = {
+    "flutter": "Dart",
+    "react-native": "JavaScript",
+    "cordova": "HTML/JavaScript",
+    "capacitor": "HTML/JavaScript",
+    "unity": "C#",
+    "xamarin": "C#",
+}
+
+
+def detect_framework(ap: Path | None) -> dict:
+    """Fingerprint the runtime framework of a decoded APK.
+
+    Cross-platform apps ship their application logic as Dart/JS/C# bytecode,
+    so Java-level rules only ever see the Android platform layer.  Rather
+    than implying full coverage, the result names the detected runtime and
+    the exact markers it was derived from; `analyse_apk` persists it in
+    static.json/inventory.json and the report uses it for its coverage note.
+
+    `opaque` is true only for those runtimes: a plain Java app that merely
+    bundles a JNI library is `native`, which the native rule scan covers
+    separately.
+    """
+    result = {"name": "java", "language": "Java/Kotlin", "opaque": False,
+              "evidence": [], "native_libraries": 0}
+    if not ap or not Path(ap).exists():
+        result["name"] = "unknown"
+        result["language"] = ""
+        return result
+    root = Path(ap)
+    lib_files = sorted(str(p.relative_to(root)) for p in root.glob("lib/**/*.so") if p.is_file())
+    result["native_libraries"] = len(lib_files)
+    by_name = {Path(f).name: f for f in lib_files}
+    for name in _FRAMEWORK_ORDER:
+        found = [m for m in _FRAMEWORK_ASSET_MARKERS.get(name, ()) if (root / m).exists()]
+        found += [by_name[m] for m in _FRAMEWORK_NATIVE_LIBS.get(name, ()) if m in by_name]
+        if not found:
+            continue
+        result.update({"name": name, "language": _FRAMEWORK_LANGUAGE.get(name, ""),
+                       "opaque": True, "evidence": found})
+        return result
+    if lib_files:
+        result["name"] = "native"
+        result["evidence"] = lib_files[:5]
+    return result
+
+
+def _framework_finding(framework: dict | None) -> RM.Finding | None:
+    """Coverage note for a cross-platform runtime; nothing to report otherwise.
+
+    Emitted from analyse_apk (not manifest_findings, which only ever sees the
+    manifest) so the 3-argument signature stays intact for direct callers.
+    """
+    if not framework or not framework.get("opaque"):
+        return None
+    name = str(framework.get("name") or "unknown")
+    markers = ", ".join(framework.get("evidence") or []) or "no marker"
+    return _mk(
+        "MANIFEST-FRAMEWORK",
+        "confirmed",
+        (f"{name} detected via {markers}; application logic is "
+         f"{framework.get('language') or name}, so code-level rules covered "
+         f"only the Android platform layer"),
+        location="apktool/",
+    )
+
+
+# --------------------------------------------------------------------------
+# FileProvider <paths> resources
+# --------------------------------------------------------------------------
+
+# <root-path> maps the whole filesystem; <external-path> maps all shared
+# storage.  Both are broader than any app should share, and a path that is
+# absolute or walks out with ".." escapes its declared directory.
+_FP_BROAD_TAGS = ("root-path", "external-path")
+
+
+def _fp_attr(el, name: str) -> str:
+    """Attribute of a <paths> child element, tolerating a resource namespace."""
+    value = el.get(name)
+    return value if value is not None else (el.get(NS + name) or "")
+
+
+def _paths_findings(root: Path | None) -> list[dict]:
+    """FileProvider <paths> configurations that grant broad access.
+
+    Matches files by their root element (<paths>), not by a ``*_paths.xml``
+    filename glob, so a convention-led name is never trusted and an
+    unconventionally named file is never missed.
+    """
+    out: list[dict] = []
+    if not root or not Path(root).exists():
+        return out
+    for f in sorted(Path(root).glob("res/**/*.xml")):
+        try:
+            element = ET.parse(f).getroot()
+        except Exception:
+            continue
+        if element.tag.split("}")[-1] != "paths":
+            continue
+        rel = str(f.relative_to(root))
+        for child in element.findall("*"):
+            tag = child.tag.split("}")[-1]
+            path = _fp_attr(child, "path").strip()
+            if tag == "root-path":
+                severity, issue = "high", (f"{tag} maps the entire filesystem "
+                                           f"into the provider")
+            elif tag == "external-path":
+                severity, issue = "high" if path in ("", "/") else "medium", (
+                    f"{tag} maps shared external storage"
+                    + (" (whole volume)" if path in ("", "/") else ""))
+            elif path.startswith("/") or ".." in path:
+                severity, issue = "high", f"{tag} path escapes its declared directory"
+            else:
+                continue
+            out.append({"file": rel, "tag": tag, "path": path or "/",
+                        "issue": issue, "severity": severity})
+    return out
+
+
+def _provider_paths_refs(mf: dict) -> dict[str, str]:
+    """Map a provider's meta-data value (@xml/name) to its component name."""
+    refs: dict[str, str] = {}
+    for component in mf.get("components", []):
+        for meta in component.get("metadata") or []:
+            name = str(meta.get("name") or "")
+            if "FILE_PROVIDER_PATHS" in name:
+                refs[str(meta.get("value") or "")] = str(component.get("name") or "")
+    return refs
+
+
+def _paths_finding(root: Path | None, mf: dict) -> RM.Finding | None:
+    """One finding describing every broad grant found in <paths> resources.
+
+    Deliberately distinct from MANIFEST-EXPORTED-PROVIDER-PATH: that rule is
+    about the component declaration (exported + grantUriPermissions + no
+    guard), this one about the directory tree the provider exposes, whether or
+    not the component is exported.
+    """
+    entries = _paths_findings(root)
+    if not entries:
+        return None
+    refs = _provider_paths_refs(mf)
+    lines = []
+    for entry in entries:
+        provider = refs.get(f"@xml/{Path(entry['file']).stem}")
+        line = f"{entry['file']}: {entry['issue']} (path=\"{entry['path']}\")"
+        if provider:
+            line += f" — declared by {provider}"
+        lines.append(line)
+    return _mk(
+        "MANIFEST-FILEPROVIDER-PATHS",
+        "confirmed",
+        "; ".join(lines),
+        severity=C.max_sev([entry["severity"] for entry in entries]),
+        location=entries[0]["file"],
+        extra={"fileprovider_paths": entries},
+    )
+
+
+def _backup_rules_finding(root: Path | None, mf: dict) -> RM.Finding | None:
+    if not root or not Path(root).exists():
+        return None
+    flags = mf.get("flags", {})
+    candidates = []
+    for k in ("fullBackupContent", "dataExtractionRules"):
+        v = flags.get(k)
+        if v and v.startswith("@xml/"):
+            candidates.append((k, v.split("/")[-1].replace(".xml", "")))
+    if not candidates:
+        return None
+    res_dir = Path(root) / "res"
+    if not res_dir.exists():
+        res_dir = Path(root)
+    reports = []
+    first_file = ""
+    parsed_rules = []
+    for attr_name, xml_stem in candidates:
+        matches = list(res_dir.glob(f"**/{xml_stem}.xml"))
+        for xml_file in matches:
+            try:
+                tree = ET.parse(xml_file)
+                elem = tree.getroot()
+            except Exception:
+                continue
+            rel_file = str(xml_file.relative_to(root))
+            if not first_file:
+                first_file = rel_file
+            includes = []
+            excludes = []
+            for tag in elem.iter():
+                clean_tag = tag.tag.split("}")[-1]
+                if clean_tag in ("include", "exclude"):
+                    dom = tag.get("domain") or tag.get(NS + "domain") or "all"
+                    pth = tag.get("path") or tag.get(NS + "path") or "/"
+                    target_list = includes if clean_tag == "include" else excludes
+                    target_list.append(f"{dom}:{pth}")
+            summary = (f"{rel_file} ({attr_name}): {len(includes)} includes [{', '.join(includes[:5])}], "
+                       f"{len(excludes)} excludes [{', '.join(excludes[:5])}]")
+            reports.append(summary)
+            parsed_rules.append({
+                "file": rel_file,
+                "attribute": attr_name,
+                "includes": includes,
+                "excludes": excludes,
+            })
+    if not reports:
+        return None
+    return _mk(
+        "MANIFEST-BACKUP-RULES",
+        "confirmed",
+        "; ".join(reports),
+        severity="info",
+        location=first_file or "res/xml/",
+        extra={"backup_rules": parsed_rules},
+    )
+
+
+def _signing_scheme_finding(inv: dict) -> RM.Finding | None:
+    cert = inv.get("cert") or {}
+    if not cert:
+        return None
+    schemes = cert.get("schemes") or []
+    all_schemes = " ".join(schemes).lower()
+    if cert.get("v1_only"):
+        return _mk(
+            "MANIFEST-V1-ONLY-SIGNING",
+            "confirmed",
+            f"APK is signed with legacy v1 JAR scheme only; missing v2/v3 signature schemes (schemes: {', '.join(schemes) or 'v1'})",
+            severity="medium",
+            location="APK signature",
+            extra={"schemes": schemes, "v1_only": True},
+        )
+    if any(s in all_schemes for s in ("v2", "v3", "v4")):
+        return _mk(
+            "MANIFEST-SIGNING-MODERN",
+            "confirmed",
+            f"APK is signed with modern signature schemes: {', '.join(schemes)}",
+            severity="info",
+            location="APK signature",
+            positive=True,
+            extra={"positive": True, "schemes": schemes, "v1_only": False},
+        )
+    return None
