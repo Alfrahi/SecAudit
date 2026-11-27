@@ -579,8 +579,10 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
             C.warn("smali scan produced nothing either; code-level rules did not run")
             cov_markers["smali_empty"] = True
             cov_markers["notes"].append("smali fallback produced no findings; code-level coverage may be incomplete")
-    findings += scan_native(ap / "lib", cfg=c)
-    findings += scan_resources(ap, cfg=c)
+    # Pass the coverage sink explicitly so native and resource scan statements
+    # are recorded for every caller, not only when the ambient contextvar is set.
+    findings += scan_native(ap / "lib", cfg=c, coverage=cov_markers)
+    findings += scan_resources(ap, cfg=c, coverage=cov_markers)
     declared_perms = extract_declared_permissions(md, inv.get("badging"))
     if md.get("unparsed") and not declared_perms:
         C.warn("manifest unparsed and no badging permissions available; skipping permission reachability gating")

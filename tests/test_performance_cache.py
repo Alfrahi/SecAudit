@@ -206,7 +206,7 @@ class TestStaticArtefactCache(unittest.TestCase):
         base_kw = dict(
             apk_sha256="a" * 64,
             tool_versions={"apktool": "3.0.3", "jadx": "1.5.6"},
-            analyzer_version="static/1.0+0.1.0+deadbeef",
+            analyzer_version="static/1.1+0.1.0+deadbeef",
         )
         k0 = C.compute_cache_key(**base_kw)
         k_apk = C.compute_cache_key(**{**base_kw, "apk_sha256": "b" * 64})
@@ -259,6 +259,11 @@ class TestStaticArtefactCache(unittest.TestCase):
             self.assertEqual(calls, {"decode": 1, "decompile": 1})
             self.assertEqual(r1["findings"], r2["findings"])
             self.assertTrue(any("static cache hit" in line for line in logs))
+            # A warm hit must still carry the current native coverage statement
+            # (a cached artefact written before it existed is a cache miss, not
+            # a silent omission).
+            self.assertTrue(r2["coverage"]["native_scan"]["no_library_dir"])
+            self.assertEqual(r2["coverage"]["native_scan"]["libraries_total"], 0)
 
             # Warm run 2: copied APK bytes in removed app dir -> restores apktool & jadx from .cache
             app_dir = C.workdir_for(apk, cfg=self.cfg)
