@@ -1,0 +1,15 @@
+{
+  "name": "rizin",
+  "version": "1.0",
+  "description": "Rizin offline ELF binary symbol, unsafe libc import, weak crypto, and dynamic loader analysis over bundled native .so libraries (optional plugin)",
+  "license": "LGPL-3.0-or-later (invoked strictly via external subprocess; no LGPL code imported or bundled)",
+  "attribution": "Rizin (https://rizin.re, LGPL-3.0-or-later) is an optional external reverse-engineering framework invoked strictly via subprocess complementing native ELF inspection.",
+  "offline": true,
+  "network": "denied",
+  "command": ["rizin", "-q", "-e", "log.level=0", "-e", "scr.color=0", "-e", "bin.demangle=false", "-c", "ij;iij", "<so>"],
+  "config_key": "analyzers.rizin.enabled",
+  "artefact": "findings.rizin.json",
+  "stage": "rizin",
+  "timeout_sec": 180,
+  "entry": "audit/plugins/rizin/runner.py"
+}

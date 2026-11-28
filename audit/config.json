@@ -126,6 +126,17 @@
       "max_findings": 500,
       "skip_thirdparty": true,
       "timeout_sec": 180
+    },
+    "rizin": {
+      "enabled": false,
+      "binary": "rizin",
+      "skip_thirdparty": true,
+      "max_so_bytes": 100663296,
+      "max_total_bytes": 268435456,
+      "max_libraries": 40,
+      "max_output_bytes": 16777216,
+      "max_findings": 500,
+      "timeout_sec": 180
     }
   },
   "plugins": {
@@ -147,6 +158,7 @@
     "apkid": 60,
     "semgrep": 180,
     "androguard": 180,
+    "rizin": 180,
     "sca": 3600,
     "sbom": 300,
     "mobsf": 900,
