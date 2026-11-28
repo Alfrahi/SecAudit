@@ -43,6 +43,7 @@
     "api_key_env": "ZAP_API_KEY"
   },
   "sca": {
+    "include_dex_fingerprints": true,
     "osv": {
       "enabled": false,
       "url": "https://api.osv.dev/v1/querybatch",
@@ -50,6 +51,14 @@
       "max_response_bytes": 5242880,
       "max_details": 50
     }
+  },
+  "sbom": {
+    "enabled": true,
+    "spdx": true,
+    "include_dex_fingerprints": true,
+    "dex_max_entry_bytes": 67108864,
+    "dex_max_total_bytes": 134217728,
+    "dex_max_entries": 40
   },
   "frida": {
     "checksums": {},
@@ -95,6 +104,13 @@
     "apkid": {
       "enabled": true,
       "timeout_sec": 60
+    },
+    "osv_scanner": {
+      "enabled": false,
+      "binary": "osv-scanner",
+      "offline_db_dir": "",
+      "max_db_bytes": 2147483648,
+      "timeout_sec": 120
     }
   },
   "plugins": {
@@ -115,6 +131,7 @@
     "static": 1800,
     "apkid": 60,
     "sca": 3600,
+    "sbom": 300,
     "mobsf": 900,
     "dynamic": 600,
     "report": 300

@@ -6,6 +6,7 @@ Usage:
   audit inventory [--apk X]           # APK metadata + signer info
   audit static    [--apk X] [--no-decompile]  # apktool + jadx + rule scan
   audit sca       [--apk X]           # dependency-check (CVE)
+  audit sbom      [--apk X]           # export CycloneDX/SPDX SBOM
   audit mobsf     start|stop|status   # manage the local MobSF container
   audit mobsf     [--apk X]           # MobSF static analysis via API
   audit start     {mobsf,zap}         # alias for `<service> start`
@@ -86,6 +87,7 @@ def build_parser() -> argparse.ArgumentParser:
     stat.add_argument("--include-sdk-sources", action="store_true", default=None,
                       help="scan third-party SDK sources (tagged origin: sdk)")
     add("sca", "dependency-check known vulnerabilities", apk=True)
+    add("sbom", "export CycloneDX/SPDX software bill of materials", apk=True)
     add("apkid", "APKiD packer, obfuscator, and SDK triage (optional subprocess plugin)", apk=True)
     mob = add("mobsf", "MobSF static analysis via REST API", apk=True)
     mob_sub = mob.add_subparsers(dest="mobsf_action", metavar="{start,stop,status}")
@@ -139,7 +141,7 @@ def build_parser() -> argparse.ArgumentParser:
     allp.add_argument("--jobs", "-j", type=int, default=1,
                       help="maximum parallel APK jobs for independent stages (default: 1)")
     allp.add_argument("--skip", action="append", default=[],
-                      choices=["inventory", "static", "apkid", "sca", "mobsf", "dynamic", "report"],
+                      choices=["inventory", "static", "apkid", "sca", "sbom", "mobsf", "dynamic", "report"],
                       help="stage to skip (repeatable)")
     allp.add_argument("--no-decompile", action="store_true", help="reuse existing jadx output")
     allp.add_argument("--no-cache", action="store_true", help="bypass static artefact cache")
@@ -402,6 +404,97 @@ def _run_static_stage(
             reason=str(exc),
         )
         return 2 if strict else None
+
+
+def _run_sbom_stage(sbom_mod, apk: Path, *, cfg: C.Config, strict: bool) -> int | None:
+    """Export this app's SBOM; record an honest status either way."""
+    started = time.monotonic()
+    wd = C.workdir_for(apk, cfg=cfg)
+    try:
+        info = sbom_mod.export_sbom(apk, cfg=cfg)
+    except C.StageUnavailable as exc:
+        _record_stage_run(wd, "sbom", status="not_run", started=started, cfg=cfg, reason=str(exc))
+        C.info(f"{apk.name}: sbom not run ({exc})")
+        return None
+    except Exception as exc:
+        reason = C.redact(str(exc))
+        _record_stage_run(wd, "sbom", status="error", started=started, cfg=cfg, reason=reason)
+        C.warn(f"sbom: {reason}")
+        return 2 if strict else None
+    # Record exactly what this run wrote: SPDX output is config-gated.
+    artefacts = [Path(info["cdx"]).name]
+    if info.get("spdx"):
+        artefacts.append(Path(info["spdx"]).name)
+    inv = C.read_json(wd / "inventory.json") or {}
+    apk_sha = (inv.get("sha256") if isinstance(inv, dict) else None) or info.get("apk_sha256") or None
+    _record_stage_run(
+        wd,
+        "sbom",
+        status="ok",
+        started=started,
+        cfg=cfg,
+        artefacts=artefacts,
+        apk_sha256=apk_sha,
+    )
+    C.ok(f"{apk.name}: sbom -> {info['components']} component(s) "
+         f"({' + '.join(artefacts)})")
+    fp = info.get("fingerprinting") or {}
+    if fp.get("truncated"):
+        # A capped DEX scan means the inventory may be incomplete: say so
+        # instead of presenting a truncated fingerprint as a complete one.
+        C.warn(f"sbom: DEX fingerprinting incomplete ({C.redact(str(fp.get('reason') or ''))})")
+    return None
+
+
+def _run_osv_scanner_stage(
+    plugin_runner,
+    apk: Path,
+    *,
+    cfg: C.Config,
+    strict: bool,
+    manifest: dict,
+) -> int | None:
+    """Run the optional offline OSV-Scanner plugin when explicitly enabled."""
+    started = time.monotonic()
+    wd = C.workdir_for(apk, cfg=cfg)
+    res = plugin_runner.run_plugin(manifest, apk=apk, cfg=cfg, workdir=wd)
+    status = str(res.get("status") or "unavailable")
+    artefact = str(manifest.get("artefact") or "findings.osv_scanner.json")
+
+    if status in ("ok", "ran_no_findings"):
+        _record_stage_run(
+            wd,
+            "osv_scanner",
+            status="ok",
+            started=started,
+            cfg=cfg,
+            artefacts=[artefact],
+        )
+        C.ok(f"{apk.name}: osv_scanner -> {res.get('findings', 0)} finding(s)")
+        return None
+
+    if status == "not_run":
+        _record_stage_run(
+            wd,
+            "osv_scanner",
+            status="not_run",
+            started=started,
+            cfg=cfg,
+            reason=str(res.get("reason") or "disabled by config"),
+        )
+        return None
+
+    reason = str(res.get("reason") or f"osv_scanner {status}")
+    _record_stage_run(
+        wd,
+        "osv_scanner",
+        status=status,
+        started=started,
+        cfg=cfg,
+        reason=reason,
+    )
+    C.warn(f"osv_scanner: {reason}")
+    return 2 if strict else None
 
 
 def _run_apkid_stage(
@@ -818,6 +911,17 @@ def main(argv=None) -> int:
         rc, err_rc = _run_sca_stage(sca, apks, cfg=cfg, strict=getattr(args, "strict", False))
         return err_rc if err_rc is not None else rc
 
+    if args.cmd == "sbom":
+        from lib import sbom as SBM
+
+        for apk in apks:
+            err_rc = _run_sbom_stage(
+                SBM, apk, cfg=cfg, strict=getattr(args, "strict", False),
+            )
+            if err_rc is not None:
+                return err_rc
+        return 0
+
     if args.cmd == "apkid":
         from lib.plugins import runner as plugin_runner
 
@@ -893,7 +997,7 @@ def main(argv=None) -> int:
         return _run_report_stage(R, apks, args, cfg=cfg, strict=getattr(args, "strict", False))
 
     if args.cmd == "all":
-        from lib import dynamic as D, inventory, mobsf as M, report as R, sca, static as S
+        from lib import dynamic as D, inventory, mobsf as M, report as R, sbom as SBM, sca, static as S
         from lib.plugins import runner as plugin_runner
 
         if not getattr(args, "with_dynamic", False):
@@ -904,7 +1008,9 @@ def main(argv=None) -> int:
         strict = getattr(args, "strict", False)
         service_lock = threading.Lock()
         dyn_opts = _dynamic_opts(args)
-        apkid_manifest = None if "apkid" in args.skip else plugin_runner.discover().get("apkid")
+        manifests = plugin_runner.discover()
+        apkid_manifest = None if "apkid" in args.skip else manifests.get("apkid")
+        osv_scanner_manifest = manifests.get("osv_scanner")
 
         def _run_single_apk(apk: Path) -> int | None:
             if "inventory" not in args.skip:
@@ -934,6 +1040,18 @@ def main(argv=None) -> int:
                     return err_rc
             if "sca" not in args.skip:
                 _, err_rc = _run_sca_stage(sca, [apk], cfg=cfg, strict=strict)
+                if err_rc is not None:
+                    return err_rc
+            if "sbom" not in args.skip:
+                err_rc = _run_sbom_stage(
+                    SBM, apk, cfg=cfg, strict=strict,
+                )
+                if err_rc is not None:
+                    return err_rc
+            if osv_scanner_manifest is not None and plugin_runner.is_enabled(osv_scanner_manifest, cfg):
+                err_rc = _run_osv_scanner_stage(
+                    plugin_runner, apk, cfg=cfg, strict=strict, manifest=osv_scanner_manifest,
+                )
                 if err_rc is not None:
                     return err_rc
             if "mobsf" not in args.skip:

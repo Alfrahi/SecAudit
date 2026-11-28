@@ -17,7 +17,7 @@ discrepancy and fix the right doc — don't silently pick one.
 - Pinned dependencies in `requirements.txt` and `pyproject.toml` mirror `./.venv`;
   GitHub Actions CI runs unit tests, script syntax, rule corpus verification, suite test coverage, and the fixture smoke test.
 - Stage commands: `preflight`, `inventory`, `static [--no-decompile] [--no-cache]`, `sca`,
-  `mobsf`, `dynamic [--duration N] [--spoof|--hide-root|--unpin|--proxy]`,
+  `sbom`, `mobsf`, `dynamic [--duration N] [--spoof|--hide-root|--unpin|--proxy]`,
   `zap start|export`, `report [--format FMT] [--fail-on SEV] [--fail-on-confidence CONF] [--fail-on-coverage] [--include-potential]`,
   `all [--jobs N] [--format FMT] [--fail-on SEV] [--fail-on-confidence CONF] [--fail-on-coverage] [--include-potential] [--skip …]` (honors `--skip report`).
 - Service commands: `mobsf start|stop|status` and its top-level alias
@@ -33,7 +33,7 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 886 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 946 passed,
   5 skipped (~25s), touches no device, tool, or network. (The count is asserted
   against the real suite by the doc-count test, so update it whenever tests are
   added or removed.)
@@ -100,8 +100,10 @@ discrepancy and fix the right doc — don't silently pick one.
   its status/budget/duration into `run_manifest.json`.
 - Also in `audit/lib/`: `preflight.py` (env self-check stage), `inventory.py`
   (hashes, signer cert, manifest metadata), `sca.py` (dependency-check known-
-  vulnerability scan), `osv.py` (opt-in OSV queries, off by default to keep
-  the offline-first posture), `secrets.py` (entropy/format classification of
+  vulnerability scan), `sbom.py` (CycloneDX 1.5 primary + SPDX 2.3 serialisers,
+  DEX library fingerprinting, CVE dedupe; both documents validated against the
+  vendored schemas before anything is written), `osv.py` (opt-in OSV queries, off by default to keep
+  the offline-first posture), `osv_scanner.py` (optional offline `osv-scanner` subprocess plugin behind an offline-DB measurement gate, off by default), `secrets.py` (entropy/format classification of
   candidate secrets), `precision.py` (volume/precision stats). Not exhaustive —
   see README §2 for the full layout.
 - `audit/lib/coverage.py` — stage-coverage data (`STAGE_ARTEFACTS`, `STAGES`,
