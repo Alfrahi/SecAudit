@@ -187,7 +187,10 @@ def is_enabled(manifest: dict, cfg: C.Config | dict | None = None) -> bool:
     key = str(manifest.get("config_key") or "")
     if not key:
         return False
-    return bool(_cfg_get(cfg, key, False))
+    val = _cfg_get(cfg, key, False)
+    if isinstance(val, str):
+        return val.strip().lower() in ("1", "true", "yes", "on")
+    return bool(val)
 
 
 def network_required(manifest: dict) -> bool:

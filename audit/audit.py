@@ -89,6 +89,13 @@ def build_parser() -> argparse.ArgumentParser:
     add("sca", "dependency-check known vulnerabilities", apk=True)
     add("sbom", "export CycloneDX/SPDX software bill of materials", apk=True)
     add("apkid", "APKiD packer, obfuscator, and SDK triage (optional subprocess plugin)", apk=True)
+    plug = add("plugins", "list or run optional subprocess analyzer plugins", apk=True)
+    plug.add_argument("--list", action="store_true",
+                      help="list discovered plugins with license and enablement status")
+    plug.add_argument("--name", action="append", default=None,
+                      help="plugin name to run (repeatable; default: all enabled optional plugins)")
+    plug.add_argument("--skip", action="append", default=[],
+                      help="plugin name to skip when running optional plugins (repeatable)")
     mob = add("mobsf", "MobSF static analysis via REST API", apk=True)
     mob_sub = mob.add_subparsers(dest="mobsf_action", metavar="{start,stop,status}")
     mob_sub.add_parser("start", help="create/start the local MobSF container")
@@ -141,8 +148,8 @@ def build_parser() -> argparse.ArgumentParser:
     allp.add_argument("--jobs", "-j", type=int, default=1,
                       help="maximum parallel APK jobs for independent stages (default: 1)")
     allp.add_argument("--skip", action="append", default=[],
-                      choices=["inventory", "static", "apkid", "sca", "sbom", "mobsf", "dynamic", "report"],
-                      help="stage to skip (repeatable)")
+                      choices=["inventory", "static", "apkid", "sca", "sbom", "mobsf", "dynamic", "osv_scanner", "semgrep", "plugins", "report"],
+                      help="stage or optional plugin to skip (repeatable)")
     allp.add_argument("--no-decompile", action="store_true", help="reuse existing jadx output")
     allp.add_argument("--no-cache", action="store_true", help="bypass static artefact cache")
     allp.add_argument("--include-sdk-sources", action="store_true", default=None,
@@ -220,6 +227,10 @@ def _validate_cli_args(args) -> None:
             dir_path = Path(dir_val)
             if dir_path.exists() and not dir_path.is_dir():
                 C.die(f"{flag} must be a directory, not a file: {dir_val}")
+    if getattr(args, "cmd", None) == "plugins" and getattr(args, "list", False) and (
+        getattr(args, "name", None) or getattr(args, "skip", None)
+    ):
+        C.die("--list cannot be combined with --name or --skip")
 
 
 def targets(args) -> list[Path]:
@@ -446,6 +457,59 @@ def _run_sbom_stage(sbom_mod, apk: Path, *, cfg: C.Config, strict: bool) -> int 
     return None
 
 
+def _run_optional_plugin_stage(
+    plugin_runner,
+    apk: Path,
+    *,
+    cfg: C.Config,
+    strict: bool,
+    manifest: dict,
+) -> int | None:
+    """Run an optional subprocess analyzer plugin and record its stage outcome."""
+    started = time.monotonic()
+    wd = C.workdir_for(apk, cfg=cfg)
+    pname = str(manifest.get("name") or manifest.get("stage") or "plugin")
+    stage = str(manifest.get("stage") or pname)
+    res = plugin_runner.run_plugin(manifest, apk=apk, cfg=cfg, workdir=wd)
+    status = str(res.get("status") or "unavailable")
+    artefact = str(manifest.get("artefact") or f"findings.{pname}.json")
+
+    if status in ("ok", "ran_no_findings"):
+        _record_stage_run(
+            wd,
+            stage,
+            status="ok",
+            started=started,
+            cfg=cfg,
+            artefacts=[artefact],
+        )
+        C.ok(f"{apk.name}: {pname} -> {res.get('findings', 0)} finding(s)")
+        return None
+
+    if status == "not_run":
+        _record_stage_run(
+            wd,
+            stage,
+            status="not_run",
+            started=started,
+            cfg=cfg,
+            reason=str(res.get("reason") or "disabled by config"),
+        )
+        return None
+
+    reason = str(res.get("reason") or f"{pname} {status}")
+    _record_stage_run(
+        wd,
+        stage,
+        status=status,
+        started=started,
+        cfg=cfg,
+        reason=reason,
+    )
+    C.warn(f"{pname}: {reason}")
+    return 2 if strict else None
+
+
 def _run_osv_scanner_stage(
     plugin_runner,
     apk: Path,
@@ -455,46 +519,13 @@ def _run_osv_scanner_stage(
     manifest: dict,
 ) -> int | None:
     """Run the optional offline OSV-Scanner plugin when explicitly enabled."""
-    started = time.monotonic()
-    wd = C.workdir_for(apk, cfg=cfg)
-    res = plugin_runner.run_plugin(manifest, apk=apk, cfg=cfg, workdir=wd)
-    status = str(res.get("status") or "unavailable")
-    artefact = str(manifest.get("artefact") or "findings.osv_scanner.json")
-
-    if status in ("ok", "ran_no_findings"):
-        _record_stage_run(
-            wd,
-            "osv_scanner",
-            status="ok",
-            started=started,
-            cfg=cfg,
-            artefacts=[artefact],
-        )
-        C.ok(f"{apk.name}: osv_scanner -> {res.get('findings', 0)} finding(s)")
-        return None
-
-    if status == "not_run":
-        _record_stage_run(
-            wd,
-            "osv_scanner",
-            status="not_run",
-            started=started,
-            cfg=cfg,
-            reason=str(res.get("reason") or "disabled by config"),
-        )
-        return None
-
-    reason = str(res.get("reason") or f"osv_scanner {status}")
-    _record_stage_run(
-        wd,
-        "osv_scanner",
-        status=status,
-        started=started,
+    return _run_optional_plugin_stage(
+        plugin_runner,
+        apk,
         cfg=cfg,
-        reason=reason,
+        strict=strict,
+        manifest=manifest,
     )
-    C.warn(f"osv_scanner: {reason}")
-    return 2 if strict else None
 
 
 def _run_apkid_stage(
@@ -838,8 +869,15 @@ def main(argv=None) -> int:
         service_action = args.mobsf_action
     elif args.cmd == "preflight":
         apks = []
+    elif args.cmd == "plugins" and getattr(args, "list", False):
+        apks = []
 
-    if args.cmd not in ("preflight", "zap", "clean", "start") and not apks and not service:
+    if (
+        args.cmd not in ("preflight", "zap", "clean", "start")
+        and not (args.cmd == "plugins" and getattr(args, "list", False))
+        and not apks
+        and not service
+    ):
         C.warn(f"no APKs found in {C.apks_dir()} - drop .apk files there (or pass --apk)")
         return 1
 
@@ -937,6 +975,62 @@ def main(argv=None) -> int:
             )
             if err_rc is not None:
                 rc = err_rc
+        return rc
+
+    if args.cmd == "plugins":
+        from lib.plugins import runner as plugin_runner
+
+        manifests = plugin_runner.discover()
+        wanted = getattr(args, "name", None)
+        if getattr(args, "list", False):
+            for pname, mf in sorted(manifests.items()):
+                enabled = plugin_runner.is_enabled(mf, cfg)
+                offline = "offline" if mf.get("offline", True) else f"network:{mf.get('network', 'denied')}"
+                lic = str(mf.get("license") or "unspecified")
+                print(f"{pname}: enabled={enabled} ({offline}) license={lic}")
+            return 0
+        skip_set = set(getattr(args, "skip", []) or [])
+        if wanted:
+            missing = [n for n in wanted if n not in manifests]
+            if missing:
+                C.err(f"unknown plugin(s): {', '.join(missing)}")
+                return 2
+            selected = [manifests[n] for n in wanted if n not in skip_set]
+        else:
+            selected = [
+                mf for pname, mf in sorted(manifests.items())
+                if pname != "apkid" and pname not in skip_set and plugin_runner.is_enabled(mf, cfg)
+            ]
+        if not selected:
+            C.info("no optional plugins enabled (pass --name <plugin> or enable under analyzers.* in config.json)")
+            return 0
+        rc = 0
+        for apk in apks:
+            for mf in selected:
+                eff_cfg = cfg
+                if wanted and not plugin_runner.is_enabled(mf, cfg):
+                    eff_cfg = cfg.copy()
+                    ckey = str(mf.get("config_key") or "").strip()
+                    if ckey:
+                        cur: dict = eff_cfg
+                        parts = ckey.split(".")
+                        for part in parts[:-1]:
+                            nxt = cur.get(part)
+                            if not isinstance(nxt, dict):
+                                nxt = {}
+                                cur[part] = nxt
+                            cur = nxt
+                        cur[parts[-1]] = True
+                        C.info(f"{mf['name']}: running via explicit --name override")
+                err_rc = _run_optional_plugin_stage(
+                    plugin_runner,
+                    apk,
+                    cfg=eff_cfg,
+                    strict=getattr(args, "strict", False),
+                    manifest=mf,
+                )
+                if err_rc is not None:
+                    rc = err_rc
         return rc
 
     if args.cmd == "mobsf":
@@ -1048,12 +1142,22 @@ def main(argv=None) -> int:
                 )
                 if err_rc is not None:
                     return err_rc
-            if osv_scanner_manifest is not None and plugin_runner.is_enabled(osv_scanner_manifest, cfg):
+            if osv_scanner_manifest is not None and "plugins" not in args.skip and "osv_scanner" not in args.skip and plugin_runner.is_enabled(osv_scanner_manifest, cfg):
                 err_rc = _run_osv_scanner_stage(
                     plugin_runner, apk, cfg=cfg, strict=strict, manifest=osv_scanner_manifest,
                 )
                 if err_rc is not None:
                     return err_rc
+            if "plugins" not in args.skip:
+                for pname, p_manifest in sorted(manifests.items()):
+                    if pname in ("apkid", "osv_scanner") or pname in args.skip:
+                        continue
+                    if plugin_runner.is_enabled(p_manifest, cfg):
+                        err_rc = _run_optional_plugin_stage(
+                            plugin_runner, apk, cfg=cfg, strict=strict, manifest=p_manifest,
+                        )
+                        if err_rc is not None:
+                            return err_rc
             if "mobsf" not in args.skip:
                 _, err_rc = _run_mobsf_stage(M, [apk], cfg=cfg, strict=strict, lock=service_lock)
                 if err_rc is not None:
