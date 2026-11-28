@@ -137,6 +137,19 @@
       "max_output_bytes": 16777216,
       "max_findings": 500,
       "timeout_sec": 180
+    },
+    "exodus": {
+      "enabled": false,
+      "trackers_file": "",
+      "match_network_signatures": false,
+      "scan_workdir_sources": "auto",
+      "max_db_bytes": 16777216,
+      "max_dex_entry_bytes": 67108864,
+      "max_dex_total_bytes": 268435456,
+      "max_dex_entries": 40,
+      "max_source_files": 50000,
+      "max_findings": 500,
+      "timeout_sec": 120
     }
   },
   "plugins": {
@@ -159,6 +172,7 @@
     "semgrep": 180,
     "androguard": 180,
     "rizin": 180,
+    "exodus": 120,
     "sca": 3600,
     "sbom": 300,
     "mobsf": 900,

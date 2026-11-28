@@ -367,8 +367,9 @@ _PROVENANCE_ICONS = {
     "semgrep": "🔍",
     "androguard": "🔬",
     "rizin": "⚙️",
+    "exodus": "🏷️",
 }
-_SOURCE_DISPLAY_ORDER = ("static", "dynamic", "mobsf", "sca", "zap", "apkid", "semgrep", "androguard", "rizin")
+_SOURCE_DISPLAY_ORDER = ("static", "dynamic", "mobsf", "sca", "zap", "apkid", "semgrep", "androguard", "rizin", "exodus")
 
 
 def _format_source(f: dict) -> str:

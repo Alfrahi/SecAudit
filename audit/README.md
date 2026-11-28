@@ -286,7 +286,17 @@ machine-specific absolute paths.
                             "skip_thirdparty": true, "max_so_bytes": 100663296,
                             "max_total_bytes": 268435456, "max_libraries": 40,
                             "max_output_bytes": 16777216, "max_findings": 500,
-                            "timeout_sec": 180 } },
+                            "timeout_sec": 180 },
+                 "exodus": { "enabled": false, "trackers_file": "",
+                             "match_network_signatures": false,
+                             "scan_workdir_sources": "auto",
+                             "max_db_bytes": 16777216,
+                             "max_dex_entry_bytes": 67108864,
+                             "max_dex_total_bytes": 268435456,
+                             "max_dex_entries": 40,
+                             "max_source_files": 50000,
+                             "max_findings": 500,
+                             "timeout_sec": 120 } },
 
   "sbom":  { "enabled": true, "spdx": true, "include_dex_fingerprints": true,
              "dex_max_entry_bytes": 67108864, "dex_max_total_bytes": 134217728,
@@ -315,6 +325,7 @@ machine-specific absolute paths.
     "semgrep": 180,
     "androguard": 180,
     "rizin": 180,
+    "exodus": 120,
     "sca": 3600,
     "sbom": 300,
     "mobsf": 900,
@@ -940,6 +951,17 @@ set; children inherit the full environment only when `plugins.inherit_env` is se
   well-known third-party framework runtimes when configured (`skip_thirdparty: true`),
   redacts all output via `common.redact()`, and writes `findings.rizin.json`. Run
   directly via `./sec-audit plugins --name rizin --apk <apk>`.
+* **Optional Exodus tracker data plugin (`exodus`):** disabled by default
+  (`analyzers.exodus.enabled: false`). Runs strictly as a data-only offline
+  subprocess matching bundled curated tracker reference signatures
+  (`audit/plugins/exodus/trackers.json`, or a local `analyzers.exodus.trackers_file`
+  database) against bounded DEX `class_defs`, decoded manifest components, and
+  optional endpoint hostnames (`match_network_signatures` is `false` by default to
+  avoid false positives from benign documentation/legal URLs, and uses DNS
+  label/suffix-boundary matching when enabled) — zero `AGPL-3.0` Exodus application
+  code is bundled, imported, or executed. Emits `EXODUS-TRACKER` findings
+  (`MASVS-PRIVACY-2`, `CWE-359`) through `common.redact()` into
+  `findings.exodus.json`. Run directly via `./sec-audit plugins --name exodus --apk <apk>`.
 
 | Rule | MASVS | Severity | Description |
 |---|---|---|---|
@@ -1324,7 +1346,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (974 passed, 5 skipped, no device/network)
+.venv/bin/python -m pytest -q                # fast suite (981 passed, 5 skipped, no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .
