@@ -1,0 +1,15 @@
+{
+  "name": "androguard",
+  "version": "1.0",
+  "description": "Androguard offline APK, multi-DEX, ARSC resource table, signing cert, and bytecode xref inspection (optional plugin)",
+  "license": "Apache-2.0 (invoked strictly in an isolated subprocess; SecAudit host never imports androguard)",
+  "attribution": "Androguard (https://github.com/androguard/androguard, Apache-2.0) is an optional dependency invoked strictly via an isolated child process complementing static and inventory stages.",
+  "offline": true,
+  "network": "denied",
+  "command": ["python", "-m", "androguard"],
+  "config_key": "analyzers.androguard.enabled",
+  "artefact": "findings.androguard.json",
+  "stage": "androguard",
+  "timeout_sec": 180,
+  "entry": "audit/plugins/androguard/runner.py"
+}

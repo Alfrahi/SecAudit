@@ -276,7 +276,12 @@ machine-specific absolute paths.
                  "semgrep": { "enabled": false, "binary": "semgrep",
                               "rules_dir": "audit/plugins/semgrep/rules",
                               "max_output_bytes": 16777216,
-                              "timeout_sec": 180 } },
+                              "timeout_sec": 180 },
+                 "androguard": { "enabled": false, "python_bin": "",
+                                 "max_output_bytes": 16777216,
+                                 "max_findings": 500,
+                                 "skip_thirdparty": true,
+                                 "timeout_sec": 180 } },
 
   "sbom":  { "enabled": true, "spdx": true, "include_dex_fingerprints": true,
              "dex_max_entry_bytes": 67108864, "dex_max_total_bytes": 134217728,
@@ -303,6 +308,7 @@ machine-specific absolute paths.
     "static": 1800,
     "apkid": 60,
     "semgrep": 180,
+    "androguard": 180,
     "sca": 3600,
     "sbom": 300,
     "mobsf": 900,
@@ -907,6 +913,17 @@ set; children inherit the full environment only when `plugins.inherit_env` is se
   `--skip semgrep` or `--skip osv_scanner` skips individual optional plugins). Note that each
   plugin manifest's `command` field documents the external tool invocation while
   the plugin host executes `<venv-python> entry --apk --workdir`.
+* **Optional Androguard plugin (`androguard`):** disabled by default
+  (`analyzers.androguard.enabled: false`). Invokes `androguard` (`Apache-2.0`)
+  strictly in an isolated offline subprocess (`audit/plugins/androguard/_inspect.py`;
+  never imported into the SecAudit host process) to inspect non-root embedded DEX
+  archives, `resources.arsc` integrity, APK signer certificate digest algorithms,
+  and DEX API cross-references (`DexClassLoader`, `Runtime.exec`, `System.load`,
+  `WebView.addJavascriptInterface`). Filters third-party SDK and platform classes
+  via `rules_code.classify_path()`, redacts output through `common.redact()`, and
+  writes `findings.androguard.json`. Run directly via
+  `./sec-audit plugins --name androguard --apk <apk>` (set
+  `analyzers.androguard.python_bin` if `androguard` lives in a separate venv).
 
 | Rule | MASVS | Severity | Description |
 |---|---|---|---|
@@ -1291,7 +1308,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (955 passed, 5 skipped, no device/network)
+.venv/bin/python -m pytest -q                # fast suite (966 passed, 5 skipped, no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .
