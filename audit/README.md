@@ -281,7 +281,12 @@ machine-specific absolute paths.
                                  "max_output_bytes": 16777216,
                                  "max_findings": 500,
                                  "skip_thirdparty": true,
-                                 "timeout_sec": 180 } },
+                                 "timeout_sec": 180 },
+                 "rizin": { "enabled": false, "binary": "rizin",
+                            "skip_thirdparty": true, "max_so_bytes": 100663296,
+                            "max_total_bytes": 268435456, "max_libraries": 40,
+                            "max_output_bytes": 16777216, "max_findings": 500,
+                            "timeout_sec": 180 } },
 
   "sbom":  { "enabled": true, "spdx": true, "include_dex_fingerprints": true,
              "dex_max_entry_bytes": 67108864, "dex_max_total_bytes": 134217728,
@@ -309,6 +314,7 @@ machine-specific absolute paths.
     "apkid": 60,
     "semgrep": 180,
     "androguard": 180,
+    "rizin": 180,
     "sca": 3600,
     "sbom": 300,
     "mobsf": 900,
@@ -924,6 +930,16 @@ set; children inherit the full environment only when `plugins.inherit_env` is se
   writes `findings.androguard.json`. Run directly via
   `./sec-audit plugins --name androguard --apk <apk>` (set
   `analyzers.androguard.python_bin` if `androguard` lives in a separate venv).
+* **Optional Rizin plugin (`rizin`):** disabled by default
+  (`analyzers.rizin.enabled: false`). Invokes `rizin` (`LGPL-3.0-or-later`)
+  strictly as an external offline subprocess against bounded `lib/<abi>/*.so`
+  libraries safely streamed from the APK ZIP (with Zip Slip, symlink, entry-size,
+  total-size, and library-count caps). Analyzes ELF import tables for OS command
+  execution, banned unbounded string functions, weak crypto/PRNG imports,
+  dynamic `dlopen` loaders, and `ptrace` anti-debug indicators while skipping
+  well-known third-party framework runtimes when configured (`skip_thirdparty: true`),
+  redacts all output via `common.redact()`, and writes `findings.rizin.json`. Run
+  directly via `./sec-audit plugins --name rizin --apk <apk>`.
 
 | Rule | MASVS | Severity | Description |
 |---|---|---|---|
@@ -1308,7 +1324,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (966 passed, 5 skipped, no device/network)
+.venv/bin/python -m pytest -q                # fast suite (974 passed, 5 skipped, no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .
