@@ -1,0 +1,366 @@
+"""Optional OSV-Scanner subprocess integration behind an offline-DB measurement gate.
+
+OSV-Scanner (Apache-2.0) is invoked strictly as an external subprocess in
+offline mode (``osv-scanner --offline``) against the target's CycloneDX SBOM.
+It is disabled by default (``analyzers.osv_scanner.enabled: false``) and
+refuses to run unless a pre-populated local offline vulnerability database
+directory exists and passes the configured disk-footprint measurement gate.
+"""
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+from pathlib import Path
+from typing import Any
+
+from . import common as C
+from . import osv as OSV
+from . import sbom as SB
+from . import schema as SC
+
+ARTEFACT_NAME = "findings.osv_scanner.json"
+DEFAULT_MAX_DB_BYTES = 2 * 1024 * 1024 * 1024  # 2 GiB
+DEFAULT_TIMEOUT_SEC = 120
+MAX_STDOUT_BYTES = 16 * 1024 * 1024
+
+
+def _section(cfg: C.Config | dict | None = None) -> dict:
+    raw = C.as_config(cfg).get("analyzers.osv_scanner", {})
+    return raw if isinstance(raw, dict) else {}
+
+
+def is_enabled(cfg: C.Config | dict | None = None) -> bool:
+    """True only when ``analyzers.osv_scanner.enabled`` is explicitly truthy."""
+    val = _section(cfg).get("enabled", False)
+    if isinstance(val, str):
+        return val.strip().lower() in ("1", "true", "yes", "on")
+    return bool(val)
+
+
+def osv_scanner_bin(cfg: C.Config | dict | None = None) -> str | None:
+    """Resolve the ``osv-scanner`` executable from config or PATH."""
+    configured = str(_section(cfg).get("binary") or "osv-scanner").strip()
+    if not configured:
+        return None
+    cand = Path(configured)
+    if cand.is_file() and os.access(cand, os.X_OK):
+        return str(cand)
+    return shutil.which(configured)
+
+
+def _offline_db_limits(cfg: C.Config | dict | None) -> tuple[str, int, int]:
+    sec = _section(cfg)
+    db_dir = str(sec.get("offline_db_dir") or "").strip()
+    raw_max = sec.get("max_db_bytes", DEFAULT_MAX_DB_BYTES)
+    if isinstance(raw_max, bool):
+        max_bytes = DEFAULT_MAX_DB_BYTES
+    else:
+        try:
+            max_bytes = max(1, int(raw_max))
+        except (TypeError, ValueError):
+            max_bytes = DEFAULT_MAX_DB_BYTES
+
+    raw_timeout = sec.get("timeout_sec", DEFAULT_TIMEOUT_SEC)
+    if isinstance(raw_timeout, bool):
+        timeout = DEFAULT_TIMEOUT_SEC
+    else:
+        try:
+            timeout = max(1, int(raw_timeout))
+        except (TypeError, ValueError):
+            timeout = DEFAULT_TIMEOUT_SEC
+    return db_dir, max_bytes, timeout
+
+
+def measure_offline_db(
+    db_dir: str | Path,
+    *,
+    max_bytes: int = DEFAULT_MAX_DB_BYTES,
+) -> dict[str, Any]:
+    """Measure the local OSV offline database and enforce the footprint gate.
+
+    Raises ``common.StageUnavailable`` when the directory is unconfigured,
+    missing, empty, or exceeds ``max_bytes``.
+    """
+    raw = str(db_dir or "").strip()
+    if not raw:
+        raise C.StageUnavailable(
+            "analyzers.osv_scanner.offline_db_dir is not configured"
+        )
+    path = Path(raw).expanduser().resolve()
+    if not path.is_dir():
+        raise C.StageUnavailable(
+            f"OSV offline database directory not found: {raw}"
+        )
+
+    total_bytes = 0
+    file_count = 0
+    for root, dirs, files in os.walk(path, followlinks=False):
+        # Do not traverse symlinks out of the measured DB tree.
+        dirs[:] = [d for d in dirs if not (Path(root) / d).is_symlink()]
+        for fname in files:
+            fpath = Path(root) / fname
+            if fpath.is_symlink():
+                continue
+            try:
+                st = fpath.stat()
+            except OSError:
+                continue
+            file_count += 1
+            total_bytes += int(st.st_size)
+            if total_bytes > max_bytes:
+                raise C.StageUnavailable(
+                    f"OSV offline database exceeds measurement gate "
+                    f"({total_bytes} > {max_bytes} bytes)"
+                )
+
+    if file_count == 0 or total_bytes == 0:
+        raise C.StageUnavailable(
+            f"OSV offline database directory is empty: {raw}"
+        )
+
+    return {
+        "path": str(path),
+        "files": file_count,
+        "bytes": total_bytes,
+        "max_bytes": max_bytes,
+    }
+
+
+def _severity_from_vuln(vuln: dict) -> tuple[str, float | None]:
+    cvss_score: float | None = None
+    severities = vuln.get("severity") or []
+    if isinstance(severities, list):
+        for s_item in severities:
+            if not isinstance(s_item, dict):
+                continue
+            score_val = s_item.get("score")
+            if isinstance(score_val, (int, float)):
+                cvss_score = float(score_val)
+                break
+            if isinstance(score_val, str):
+                if score_val.startswith("CVSS:3."):
+                    cvss_score = OSV.parse_cvss_vector(score_val)
+                    if cvss_score is not None:
+                        break
+                else:
+                    try:
+                        cvss_score = float(score_val)
+                        break
+                    except ValueError:
+                        pass
+
+    db_spec = vuln.get("database_specific") or {}
+    db_sev = db_spec.get("severity") if isinstance(db_spec, dict) else None
+    sev: str | None = None
+    if isinstance(db_sev, str) and db_sev.strip():
+        s = db_sev.strip().lower()
+        if "crit" in s:
+            sev = "critical"
+        elif "high" in s:
+            sev = "high"
+        elif "med" in s or "mod" in s:
+            sev = "medium"
+        elif "low" in s:
+            sev = "low"
+
+    if sev is None:
+        if cvss_score is not None:
+            sev = (
+                "critical" if cvss_score >= 9.0
+                else "high" if cvss_score >= 7.0
+                else "medium" if cvss_score >= 4.0
+                else "low"
+            )
+        else:
+            sev = "medium"
+    return sev, cvss_score
+
+
+def parse_osv_scanner_output(payload: dict) -> list[dict]:
+    """Convert ``osv-scanner --format json`` output into SecAudit findings."""
+    findings: list[dict] = []
+    results = payload.get("results") or []
+    if not isinstance(results, list):
+        return findings
+
+    for res in results:
+        if not isinstance(res, dict):
+            continue
+        packages = res.get("packages") or []
+        if not isinstance(packages, list):
+            continue
+        for pkg_entry in packages:
+            if not isinstance(pkg_entry, dict):
+                continue
+            pkg_info = pkg_entry.get("package") or {}
+            if not isinstance(pkg_info, dict):
+                pkg_info = {}
+            dep_name = str(pkg_info.get("name") or "unknown").strip() or "unknown"
+            version = str(pkg_info.get("version") or "").strip()
+            vulns = pkg_entry.get("vulnerabilities") or []
+            if not isinstance(vulns, list):
+                continue
+            for v in vulns:
+                if not isinstance(v, dict):
+                    continue
+                vuln_id = str(v.get("id") or "").strip()
+                if not vuln_id:
+                    continue
+                aliases = [
+                    str(a).strip()
+                    for a in (v.get("aliases") or [])
+                    if str(a).strip()
+                ]
+                if vuln_id not in aliases:
+                    aliases.append(vuln_id)
+                if vuln_id.upper().startswith("CVE-"):
+                    cve = vuln_id
+                else:
+                    cve = next(
+                        (a for a in aliases if a.upper().startswith("CVE-")),
+                        vuln_id,
+                    )
+
+                sev, cvss_score = _severity_from_vuln(v)
+                summary = str(v.get("summary") or v.get("details") or "").strip()
+                evidence = f"{vuln_id}: {summary[:300]}".strip()
+                snippet = f"{dep_name} {version}".strip() if version else dep_name
+
+                refs: list[str] = []
+                for r in (v.get("references") or []):
+                    if isinstance(r, dict) and r.get("url"):
+                        refs.append(str(r["url"]))
+                    elif isinstance(r, str):
+                        refs.append(r)
+                refs = refs[:5]
+
+                db_spec = v.get("database_specific") or {}
+                cwes: list[str] = []
+                if isinstance(db_spec, dict) and isinstance(db_spec.get("cwes"), list):
+                    cwes = [str(c) for c in db_spec["cwes"]]
+
+                findings.append({
+                    "rule_id": "SCA-OSV",
+                    "title": f"{cve} in {dep_name}",
+                    "severity": sev,
+                    "masvs": "MASVS-CODE-3",
+                    "confidence": "confirmed",
+                    "evidence": evidence,
+                    "location": dep_name,
+                    "dependency": dep_name,
+                    "snippet": snippet,
+                    "cvss": cvss_score,
+                    "cve": cve,
+                    "osv_id": vuln_id,
+                    "aliases": sorted(set(aliases)),
+                    "cwes": cwes,
+                    "references": refs,
+                    "version": version,
+                    "source": "osv_scanner",
+                })
+    return findings
+
+
+def scan_apk(
+    apk: Path,
+    *,
+    cfg: C.Config | dict | None = None,
+    workdir: Path | str | None = None,
+) -> dict:
+    """Run ``osv-scanner --offline`` over an APK's SBOM and persist canonical findings."""
+    c = C.as_config(cfg)
+    if not is_enabled(c):
+        raise C.StageUnavailable(
+            "disabled by config (analyzers.osv_scanner.enabled=false)"
+        )
+
+    apk_path = Path(apk).resolve()
+    if not apk_path.is_file():
+        raise C.StageUnavailable(f"target APK not found: {apk}")
+
+    db_dir, max_bytes, timeout = _offline_db_limits(c)
+    db_stats = measure_offline_db(db_dir, max_bytes=max_bytes)
+
+    binary = osv_scanner_bin(c)
+    if not binary:
+        raise C.StageUnavailable("osv-scanner binary not found on PATH")
+
+    base = Path(workdir) if workdir is not None else C.workdir_for(apk_path, cfg=c)
+    base.mkdir(parents=True, exist_ok=True)
+    sbom_path = base / SB.CDX_FILENAME
+    if not sbom_path.is_file():
+        SB.export_sbom(apk_path, cfg=c, workdir=base)
+
+    cmd = [
+        binary,
+        "--offline",
+        "--local-db-path",
+        db_stats["path"],
+        "--format",
+        "json",
+        "--sbom",
+        str(sbom_path),
+    ]
+    try:
+        proc = C.run(
+            cmd,
+            timeout=timeout,
+            progress_label="osv-scanner",
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise C.StageUnavailable(
+            f"osv-scanner timed out after {timeout}s"
+        ) from exc
+    except OSError as exc:
+        raise C.StageUnavailable(
+            f"cannot run osv-scanner: {C.redact(str(exc))}"
+        ) from exc
+
+    if proc.returncode == 124:
+        raise C.StageUnavailable(
+            f"osv-scanner timed out after {timeout}s"
+        )
+
+    stdout = proc.stdout or ""
+    if len(stdout.encode("utf-8", errors="replace")) > MAX_STDOUT_BYTES:
+        raise C.StageUnavailable(
+            f"osv-scanner output exceeded {MAX_STDOUT_BYTES} bytes"
+        )
+
+    # osv-scanner returns 0 (no vulns) and 1 (vulns found); >1 indicates error.
+    if proc.returncode not in (0, 1):
+        detail = C.redact((proc.stderr or stdout).strip()[-200:])
+        raise C.StageUnavailable(
+            f"osv-scanner failed (exit {proc.returncode}): {detail}"
+        )
+
+    try:
+        payload = json.loads(stdout) if stdout.strip() else {}
+    except ValueError as exc:
+        raise C.StageUnavailable(
+            f"osv-scanner returned invalid JSON: {exc}"
+        ) from exc
+    if not isinstance(payload, dict):
+        raise C.StageUnavailable("osv-scanner JSON output must be an object")
+
+    findings = parse_osv_scanner_output(payload)
+    findings = SB.dedupe_cves(findings)
+    findings = C.redact_data(findings)
+    findings = SC.adapt_findings(
+        findings,
+        engine="osv_scanner",
+        artefact=ARTEFACT_NAME,
+    )
+
+    doc = {
+        "schema_version": SC.SCHEMA_VERSION,
+        "engine": "osv_scanner",
+        "offline": True,
+        "offline_db": C.redact_data(db_stats),
+        "findings": findings,
+        "generated_at": C.now_iso(),
+    }
+    C.write_json(base / ARTEFACT_NAME, C.redact_data(doc))
+    return doc

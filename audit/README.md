@@ -129,6 +129,7 @@ config file merged over `audit/config.json`), `--work-dir DIR`,
 | `inventory [--apk X]` | SHA-256, signer cert, aapt badging, SDK levels |
 | `static [--apk X] [--no-decompile] [--no-cache]` | apktool + jadx + 116 MASVS rules (Java, native `.so`, smali fallback; plus 31 manifest/resource rules — 147 entries across 132 distinct ids) |
 | `sca [--apk X]` | dependency-check (needs internet for the NVD feed) |
+| `sbom [--apk X]` | Export CycloneDX 1.5 + SPDX 2.3 SBOM (also run by `all`; skip with `--skip sbom`) |
 | `mobsf start|stop|status` | Manage the local MobSF container (create/stop/inspect) |
 | `mobsf [--apk X]` | MobSF upload/scan/report via REST API |
 | `start mobsf|zap` | Alias for `<service> start` (same code path) |
@@ -268,7 +269,14 @@ machine-specific absolute paths.
                         "09_emulator", "10_privacy", "11_deviceprivacy",
                         "12_sqlite", "13_provider_file", "14_ui_capture",
                         "15_native_load", "16_analytics"] },
-  "analyzers": { "apkid": { "enabled": true, "timeout_sec": 60 } },
+  "analyzers": { "apkid": { "enabled": true, "timeout_sec": 60 },
+                 "osv_scanner": { "enabled": false, "binary": "osv-scanner",
+                                  "offline_db_dir": "", "max_db_bytes": 2147483648,
+                                  "timeout_sec": 120 } },
+
+  "sbom":  { "enabled": true, "spdx": true, "include_dex_fingerprints": true,
+             "dex_max_entry_bytes": 67108864, "dex_max_total_bytes": 134217728,
+             "dex_max_entries": 40 },
 
   "plugins": { "allow_network": false, "inherit_env": false },
 
@@ -366,6 +374,7 @@ broken — keep that property.
 | `inventory` | `inventory.py` | APK bytes, apksigner, aapt badging | `inventory.json` |
 | `static` | `static.py` (facade) + `static_common.py`, `static_decode.py`, `static_manifest.py`, `static_scan_code.py`, `static_scan_smali.py`, `static_scan_native.py`, `static_scan_resources.py`, `static_analyse.py`, `rules_code.py`, `rules_manifest.py`, `secrets.py` | apktool tree, jadx sources, res/assets, `lib/<abi>/*.so` | `static.json` + `apktool/`, `jadx/`, `apk.path` |
 | `sca` | `sca.py` | APK / extracted jars & resources | `sca.json` + `dc-apk/`, `jars/`, `dc-jars/` |
+| `sbom` | `sbom.py` | `sca.json` inventory + APK DEX string tables | `sbom.cdx.json`, `sbom.spdx.json` |
 | `mobsf` | `mobsf.py` | APK upload via REST API (+ `mobsf start/stop/status` manage the container) | `mobsf.json` |
 | `dynamic` | `dynamic.py`, `frida_setup.py`, `device.py`, `zap.py` | device + injected hooks | `dynamic/findings.json`, `dynamic/events.json`, `dynamic/zap/` |
 | `report` | `report.py` (facade) + `report_common.py`, `report_baseline.py`, `report_arbitrate.py`, `report_load.py`, `report_score.py`, `report_render.py`, `correlate.py`, `coverage.py`, `coverage_engine.py` | every result JSON above | `reports/<slug>-report.{md,json,sarif,html}`, `reports/<slug>-findings.json`, `findings.all.json` |
@@ -930,6 +939,18 @@ tools/dependency-check/bin/dependency-check.sh --updateonly --nvdApiKey "$NVD_AP
   unconditionally on every scan, rendered in the report under "## Software Bill of
   Materials (SBOM)" (stating "No bundled libraries identified (DEX-only application)"
   when none are present).
+* **DEX fingerprinting:** a DEX-only app has no jar/aar archive to fingerprint,
+  but well-known library package-path markers are visible in the bytecode
+  string tables. The SCA stage (and the SBOM export) match a small signature
+  table inside `classes*.dex` and add each identified library to the inventory
+  with `source: "dex-fingerprint"`. Versions are reported only when a
+  version-bearing string (e.g. an `okhttp/<version>` constant) was actually
+  observed — an unmatched library keeps an empty version rather than a guessed
+  one. Scan bounds (entry/total size, entry count) are enforced, and a truncated
+  scan is warned about rather than presented as complete.
+* **CVE dedupe:** the same advisory for the same component version found by
+  several engines (dependency-check CVE names, OSV ids, cross-checked evidence)
+  is collapsed to one finding, keyed by advisory id + component + version.
 * **OSV enrichment (opt-in):** Online exact-version querying via the Open Source
   Vulnerabilities batch API (`https://api.osv.dev/v1/querybatch`) is configurable via
   `config.json: sca.osv.enabled` (default `false`). Findings are confirmed on
@@ -938,6 +959,59 @@ tools/dependency-check/bin/dependency-check.sh --updateonly --nvdApiKey "$NVD_AP
   `pom.properties`, coordinates are resolved deterministically from the first sorted entry;
   all dependencies are inventoried in the SBOM. When disabled or offline, coverage
   notes document the degradation.
+
+## SBOM export
+
+`sbom` serialises the app's library inventory into standard formats and is also
+run by `all` (skip it with `--skip sbom`):
+
+```bash
+./sec-audit sbom --apk apks/app.apk         # writes work/<slug>/sbom.cdx.json + sbom.spdx.json
+```
+
+* **CycloneDX 1.5 JSON is the primary format** (`sbom.cdx.json`); the audited
+  application is the BOM's `metadata.component` (with its APK SHA-256) and every
+  inventory entry becomes a library component with its purl and SHA-1 where
+  known. The major-version decision for SPDX is recorded at implementation time:
+  **SPDX 2.3** (`sbom.spdx.json`) is emitted because its JSON profile is the
+  mature, widely consumed one; unknown fields use the specification's
+  `NOASSERTION` convention instead of invented values.
+* **Inputs:** the SCA stage's `sca.json` inventory when it ran, plus DEX
+  fingerprinting of the APK itself. When the SCA inventory already carries
+  `source: "dex-fingerprint"` entries for this APK, they are reused instead of
+  re-decompressing every `classes*.dex` file. Dependencies can be inventoried
+  without SCA, but CVE matching still needs the SCA stage.
+* **Independent switches:** `sca.include_dex_fingerprints` (default `true`)
+  gates the SCA stage's own DEX inventory enrichment, while
+  `sbom.include_dex_fingerprints` (default `true`) gates the SBOM export's own
+  pass; disabling the SBOM never disables SCA fingerprinting.
+* **Validation:** both documents are validated against the official schemas
+  vendored in `audit/schemas/` (`cyclonedx-1.5.schema.json`, `spdx-2.3.schema.json`)
+  before anything is written; an invalid document is never persisted and the
+  stage records an `error` status in the run manifest instead.
+* **Config:** `sbom.enabled` (default `true`), `sbom.spdx` (default `true`),
+  `sbom.include_dex_fingerprints` (default `true`). The DEX scan bounds are
+  tunable via `sbom.dex_max_entry_bytes`, `sbom.dex_max_total_bytes` and
+  `sbom.dex_max_entries` (defaults 64 MB / 128 MB / 40 files; enforced on
+  decompressed bytes, never on zip metadata; an explicit keyword argument
+  beats config, which beats the default). A dedicated `budgets.sbom`
+  (default 300 s) governs the stage. Disabled or unavailable states are
+  recorded honestly in the run manifest.
+* **SCA freshness:** `sca.json` now records the `apk_sha256` it scanned, and the
+  SBOM export only uses an inventory that matches the target APK's hash — a
+  stale or foreign inventory is excluded with a warning instead of being
+  attributed to this app.
+* Every string passes through `common.redact_data()` on the write boundary, so a
+  secret-shaped library filename can never reach the artefact.
+* **Optional OSV-Scanner plugin (`osv_scanner`):** disabled by default
+  (`analyzers.osv_scanner.enabled: false`). When enabled, `audit/plugins/osv_scanner/`
+  invokes `osv-scanner --offline --local-db-path ... --sbom sbom.cdx.json` as an
+  isolated subprocess behind an offline-DB measurement gate (`offline_db_dir`
+  must exist, be non-empty, and stay within `max_db_bytes`, default 2 GiB).
+  Findings are redacted, deduplicated, and written to `findings.osv_scanner.json`,
+  which `report` merges and deduplicates against `SCA-CVE`.
+* The SBOM is an export, not a coverage stage: it adds no rows to the report's
+  stage-coverage table.
 
 ## ZAP passive proxy
 
@@ -1194,7 +1268,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (886 passed, 5 skipped, no device/network)
+.venv/bin/python -m pytest -q                # fast suite (946 passed, 5 skipped, no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .

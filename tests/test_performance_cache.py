@@ -756,7 +756,7 @@ class TestStageBudgetsAndRunManifest(unittest.TestCase):
         self.assertIn("findings.all.json", manifest["report"]["artefact_hashes"])
 
         consolidated = C.load_consolidated_run_manifest(wd)
-        self.assertEqual(set(consolidated["stages"]), {"inventory", "static", "sca", "mobsf", "report"})
+        self.assertEqual(set(consolidated["stages"]), {"inventory", "static", "sca", "sbom", "mobsf", "report"})
         self.assertFalse(consolidated["stages"]["static"]["budget_exceeded"])
 
 

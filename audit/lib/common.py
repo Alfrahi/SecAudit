@@ -314,6 +314,7 @@ DEFAULT_STAGE_BUDGETS: dict[str, float] = {
     "static": 1800.0,
     "apkid": 60.0,
     "sca": 3600.0,
+    "sbom": 300.0,
     "mobsf": 900.0,
     "dynamic": 600.0,
     "report": 300.0,
@@ -693,6 +694,14 @@ KNOWN_CONFIG_SCHEMA = {
         "boot_timeout_sec": (int,),
         "install_flags": (str,),
     },
+    "sbom": {
+        "enabled": (bool,),
+        "spdx": (bool,),
+        "include_dex_fingerprints": (bool,),
+        "dex_max_entry_bytes": (int,),
+        "dex_max_total_bytes": (int,),
+        "dex_max_entries": (int,),
+    },
     "mobsf": {
         "container": (str,),
         "image": (str,),
@@ -712,6 +721,7 @@ KNOWN_CONFIG_SCHEMA = {
         "use_system_ca": (bool,),
     },
     "sca": {
+        "include_dex_fingerprints": (bool,),
         "osv": (dict,),
     },
     "frida": {
@@ -731,6 +741,7 @@ KNOWN_CONFIG_SCHEMA = {
     },
     "analyzers": {
         "apkid": (dict,),
+        "osv_scanner": (dict,),
     },
     "dynamic": {
         "surface_unmatched_events": (bool,),
@@ -750,6 +761,7 @@ KNOWN_CONFIG_SCHEMA = {
         "static": (int, float),
         "apkid": (int, float),
         "sca": (int, float),
+        "sbom": (int, float),
         "mobsf": (int, float),
         "dynamic": (int, float),
         "report": (int, float),
@@ -1049,6 +1061,7 @@ def load_config(path: Path | str | None = None) -> Config:
                   "data_dir": ".mobsf", "startup_timeout_sec": 180},
         "zap": {"port": 8090, "mode": "safe", "scope": "observed"},
         "sca": {
+            "include_dex_fingerprints": True,
             "osv": {
                 "enabled": False,
                 "url": "https://api.osv.dev/v1/querybatch",
@@ -1056,6 +1069,14 @@ def load_config(path: Path | str | None = None) -> Config:
                 "max_response_bytes": 5242880,
                 "max_details": 50,
             }
+        },
+        "sbom": {
+            "enabled": True,
+            "spdx": True,
+            "include_dex_fingerprints": True,
+            "dex_max_entry_bytes": 67108864,
+            "dex_max_total_bytes": 134217728,
+            "dex_max_entries": 40,
         },
         "frida": {"checksums": {}, "hooks": list(DEFAULT_FRIDA_HOOKS)},
         "scan": {
@@ -1073,6 +1094,13 @@ def load_config(path: Path | str | None = None) -> Config:
         "native": {"enabled": True},
         "analyzers": {
             "apkid": {"enabled": True, "timeout_sec": 60},
+            "osv_scanner": {
+                "enabled": False,
+                "binary": "osv-scanner",
+                "offline_db_dir": "",
+                "max_db_bytes": 2147483648,
+                "timeout_sec": 120,
+            },
         },
         "plugins": {
             "allow_network": False,

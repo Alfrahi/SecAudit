@@ -1,0 +1,15 @@
+{
+  "name": "osv_scanner",
+  "version": "1.0",
+  "description": "OSV-Scanner offline vulnerability scan over CycloneDX SBOM",
+  "license": "Apache-2.0 (external CLI invoked strictly via subprocess)",
+  "attribution": "OSV-Scanner (https://github.com/google/osv-scanner) is an external optional dependency invoked strictly via subprocess (`osv-scanner --offline`).",
+  "offline": true,
+  "network": "denied",
+  "command": ["osv-scanner", "--offline", "--format", "json"],
+  "config_key": "analyzers.osv_scanner.enabled",
+  "artefact": "findings.osv_scanner.json",
+  "stage": "osv_scanner",
+  "timeout_sec": 120,
+  "entry": "audit/plugins/osv_scanner/runner.py"
+}

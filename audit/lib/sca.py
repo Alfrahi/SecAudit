@@ -32,6 +32,19 @@ class _TotalCapExceeded(Exception):
     pass
 
 
+def _dex_fingerprinting_enabled(c: C.Config | dict) -> bool:
+    """True unless DEX fingerprinting is explicitly disabled via config.
+
+    The SCA stage's inventory enrichment has its own switch
+    (``sca.include_dex_fingerprints``) so it can be tuned independently of
+    the SBOM export's own flag.
+    """
+    val = C.as_config(c).get("sca.include_dex_fingerprints", True)
+    if isinstance(val, str):
+        return val.strip().lower() in ("1", "true", "yes", "on")
+    return bool(val)
+
+
 def _extract_jars(apk: Path, dest: Path) -> list[Path]:
     """Collect everything dependency-check can fingerprint from inside an APK.
 
@@ -259,6 +272,8 @@ def run(apks: list[Path], cfg: C.Config | dict | None = None) -> int:
     if not apks:
         C.warn("no APKs for SCA")
         return 1
+    from . import sbom as SB
+
     c = C.as_config(cfg)
     rc = 0
     for apk in apks:
@@ -289,6 +304,26 @@ def run(apks: list[Path], cfg: C.Config | dict | None = None) -> int:
 
         dependencies = collect_dependencies(jars, report)
 
+        # DEX fingerprinting closes the "DEX-only" inventory gap: libraries
+        # whose classes were merged into bytecode carry no jar/aar archive,
+        # but well-known package-path markers are visible in the string
+        # tables of classes*.dex.  Coordinates-only findings are matched,
+        # versions only when a version-bearing string was observed.
+        fp_cov: dict | None = None
+        if _dex_fingerprinting_enabled(c):
+            try:
+                fingerprints, fp_cov = SB.fingerprint_dex(apk, cfg=c)
+            except Exception as exc:  # defensive: never let fingerprinting abort SCA
+                fingerprints, fp_cov = [], {"performed": False, "entries_scanned": 0,
+                                            "bytes_scanned": 0, "truncated": True,
+                                            "reason": C.redact(f"fingerprinting failed: {exc}")}
+            dependencies = SB.dedupe_dependencies(dependencies + fingerprints)
+            if fingerprints:
+                C.info(f"DEX fingerprinting: {len(fingerprints)} library marker(s) "
+                       f"across {fp_cov.get('entries_scanned', 0)} dex file(s)")
+            if fp_cov.get("truncated"):
+                C.warn(f"DEX fingerprinting incomplete: {C.redact(str(fp_cov.get('reason') or ''))}")
+
         osv_cfg = (c.get("sca") or {}).get("osv") or {}
         osv_enabled = bool(osv_cfg.get("enabled", False))
         if osv_enabled:
@@ -315,19 +350,42 @@ def run(apks: list[Path], cfg: C.Config | dict | None = None) -> int:
 
         combined_state = f"{why}; {osv_status}"
 
+        # One advisory for one component version is one finding, no matter
+        # how many engines reported it (dependency-check CVE names, OSV
+        # GHSA/CVE ids, and MobSF evidence can all carry the same key).
+        before = len(findings)
+        findings = SB.dedupe_cves(findings)
+        if len(findings) != before:
+            C.info(f"SCA dedupe: dropped {before - len(findings)} duplicate "
+                   f"known-vulnerability finding(s) (same advisory + component + version)")
+
         findings = C.redact_data(findings)
         dependencies = C.redact_data(dependencies)
         combined_state = C.redact(combined_state)
         findings = SC.adapt_findings(findings, engine="sca")
+        # The APK SHA-256 ties this inventory to the exact build it scanned,
+        # so downstream consumers (the SBOM export) can detect a stale
+        # artefact instead of attributing another build's dependencies.
+        inv = C.read_json(base / "inventory.json")
+        apk_sha = str((inv or {}).get("sha256") or "") if isinstance(inv, dict) else ""
+        if not apk_sha:
+            try:
+                apk_sha = C.sha256_file(apk)
+            except OSError:
+                apk_sha = ""
+        sca_doc = {
+            "schema_version": SC.SCHEMA_VERSION,
+            "findings": findings,
+            "dependencies": dependencies,
+            "apk_sha256": apk_sha,
+            "db_state": combined_state,
+            "generated_at": C.now_iso(),
+        }
+        if fp_cov is not None:
+            sca_doc["dex_fingerprint_coverage"] = fp_cov
         C.write_json(
             base / "sca.json",
-            C.redact_data({
-                "schema_version": SC.SCHEMA_VERSION,
-                "findings": findings,
-                "dependencies": dependencies,
-                "db_state": combined_state,
-                "generated_at": C.now_iso(),
-            }),
+            C.redact_data(sca_doc),
         )
         C.ok(f"{apk.name}: {len(findings)} known-vulnerable dependency finding(s)")
     return rc
