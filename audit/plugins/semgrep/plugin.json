@@ -1,0 +1,15 @@
+{
+  "name": "semgrep",
+  "version": "1.0",
+  "description": "Semgrep precision static analysis over decompiled Java/Kotlin and XML resources using local rules only",
+  "license": "LGPL-2.1-or-later (engine invoked strictly via subprocess; local rules only, no Semgrep Registry rules)",
+  "attribution": "Semgrep (https://semgrep.dev) is an optional external dependency invoked strictly via subprocess (`semgrep scan --json --metrics=off --config <local_rules>`). Only locally authored rules under audit/plugins/semgrep/rules/ are used; Semgrep Registry rules are never fetched or bundled.",
+  "offline": true,
+  "network": "denied",
+  "command": ["semgrep", "scan", "--json", "--metrics=off", "--no-git-ignore", "--disable-version-check"],
+  "config_key": "analyzers.semgrep.enabled",
+  "artefact": "findings.semgrep.json",
+  "stage": "semgrep",
+  "timeout_sec": 180,
+  "entry": "audit/plugins/semgrep/runner.py"
+}

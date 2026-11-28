@@ -272,7 +272,11 @@ machine-specific absolute paths.
   "analyzers": { "apkid": { "enabled": true, "timeout_sec": 60 },
                  "osv_scanner": { "enabled": false, "binary": "osv-scanner",
                                   "offline_db_dir": "", "max_db_bytes": 2147483648,
-                                  "timeout_sec": 120 } },
+                                  "timeout_sec": 120 },
+                 "semgrep": { "enabled": false, "binary": "semgrep",
+                              "rules_dir": "audit/plugins/semgrep/rules",
+                              "max_output_bytes": 16777216,
+                              "timeout_sec": 180 } },
 
   "sbom":  { "enabled": true, "spdx": true, "include_dex_fingerprints": true,
              "dex_max_entry_bytes": 67108864, "dex_max_total_bytes": 134217728,
@@ -298,7 +302,9 @@ machine-specific absolute paths.
     "inventory": 120,
     "static": 1800,
     "apkid": 60,
+    "semgrep": 180,
     "sca": 3600,
+    "sbom": 300,
     "mobsf": 900,
     "dynamic": 600,
     "report": 300
@@ -885,6 +891,23 @@ into `run_manifest.json`. A plugin declaring `network: required` is refused
 set; children inherit the full environment only when `plugins.inherit_env` is set
 (off by default, trusted first-party plugins only).
 
+* **Optional Semgrep plugin (`semgrep`):** disabled by default
+  (`analyzers.semgrep.enabled: false`). Requires the `static` stage to run
+  first (scans decoded `apktool/` and decompiled `jadx/sources/` trees). Invokes
+  `semgrep scan --json --metrics=off` strictly as a subprocess
+  (`LGPL-2.1-or-later` engine) using **local rules only**
+  (`audit/plugins/semgrep/rules/`, contained within the repository root); Semgrep
+  Registry rules and remote configs are rejected to preserve offline execution
+  and license compliance. Findings reuse `rules_code.classify_path()` for
+  third-party/platform filtering, pass through `common.redact()`, and persist to
+  `findings.semgrep.json`. Use `./sec-audit plugins --list` or
+  `./sec-audit plugins --name semgrep --apk <apk>` to run directly (explicit
+  `--name` overrides `enabled: false`, and `--skip <name>` excludes plugins; in
+  `all`, `--skip plugins` skips all optional plugins except `apkid`, while
+  `--skip semgrep` or `--skip osv_scanner` skips individual optional plugins). Note that each
+  plugin manifest's `command` field documents the external tool invocation while
+  the plugin host executes `<venv-python> entry --apk --workdir`.
+
 | Rule | MASVS | Severity | Description |
 |---|---|---|---|
 | `PACKER-PROTECTED` | `MASVS-RESILIENCE-3` | medium | Commercial packer or runtime protector wrapping DEX bytecode |
@@ -1268,7 +1291,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (946 passed, 5 skipped, no device/network)
+.venv/bin/python -m pytest -q                # fast suite (955 passed, 5 skipped, no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .

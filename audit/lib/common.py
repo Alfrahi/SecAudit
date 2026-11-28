@@ -313,6 +313,7 @@ DEFAULT_STAGE_BUDGETS: dict[str, float] = {
     "inventory": 120.0,
     "static": 1800.0,
     "apkid": 60.0,
+    "semgrep": 180.0,
     "sca": 3600.0,
     "sbom": 300.0,
     "mobsf": 900.0,
@@ -742,6 +743,7 @@ KNOWN_CONFIG_SCHEMA = {
     "analyzers": {
         "apkid": (dict,),
         "osv_scanner": (dict,),
+        "semgrep": (dict,),
     },
     "dynamic": {
         "surface_unmatched_events": (bool,),
@@ -760,6 +762,7 @@ KNOWN_CONFIG_SCHEMA = {
         "inventory": (int, float),
         "static": (int, float),
         "apkid": (int, float),
+        "semgrep": (int, float),
         "sca": (int, float),
         "sbom": (int, float),
         "mobsf": (int, float),
@@ -1100,6 +1103,13 @@ def load_config(path: Path | str | None = None) -> Config:
                 "offline_db_dir": "",
                 "max_db_bytes": 2147483648,
                 "timeout_sec": 120,
+            },
+            "semgrep": {
+                "enabled": False,
+                "binary": "semgrep",
+                "rules_dir": "audit/plugins/semgrep/rules",
+                "max_output_bytes": 16777216,
+                "timeout_sec": 180,
             },
         },
         "plugins": {

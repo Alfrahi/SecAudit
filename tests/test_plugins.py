@@ -733,6 +733,19 @@ class TestPluginHostHardening(unittest.TestCase):
             os.chdir(prev_cwd)
         self.assertEqual(resolved, str(bin_path.resolve()))
 
+    def test_is_enabled_handles_string_booleans_safely(self):
+        m = {"name": "plug", "config_key": "analyzers.plug.enabled"}
+        for falsy in (False, None, "", "false", "FALSE", "0", "no", "off", "disabled"):
+            self.assertFalse(
+                PR.is_enabled(m, {"analyzers": {"plug": {"enabled": falsy}}}),
+                f"Expected is_enabled False for {falsy!r}",
+            )
+        for truthy in (True, "true", "TRUE", "1", "yes", "on"):
+            self.assertTrue(
+                PR.is_enabled(m, {"analyzers": {"plug": {"enabled": truthy}}}),
+                f"Expected is_enabled True for {truthy!r}",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

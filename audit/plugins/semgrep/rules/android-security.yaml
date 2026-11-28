@@ -1,0 +1,91 @@
+rules:
+  - id: SEMGREP-WEBVIEW-JS-BRIDGE
+    languages: [java, kotlin]
+    severity: WARNING
+    message: "WebView exposes a JavaScript bridge via addJavascriptInterface; verify @JavascriptInterface surface and origin restrictions."
+    pattern-either:
+      - pattern: $WV.addJavascriptInterface($OBJ, $NAME)
+      - pattern: |
+          @JavascriptInterface
+          $RET $METHOD(...) { ... }
+    metadata:
+      masvs: MASVS-PLATFORM-2
+      cwe: CWE-749
+      confidence: likely
+      secaudit_severity: high
+
+  - id: SEMGREP-SQL-RAWQUERY
+    languages: [java, kotlin]
+    severity: ERROR
+    message: "SQL query constructed by string concatenation in rawQuery/execSQL; use parameterized queries."
+    pattern-either:
+      - pattern: $DB.rawQuery($Q + $X, ...)
+      - pattern: $DB.execSQL($Q + $X)
+    metadata:
+      masvs: MASVS-CODE-4
+      cwe: CWE-89
+      confidence: likely
+      secaudit_severity: high
+
+  - id: SEMGREP-EMPTY-TRUST-MANAGER
+    languages: [java]
+    severity: ERROR
+    message: "X509TrustManager checkServerTrusted implementation has an empty or trivial body and accepts any certificate."
+    pattern-either:
+      - pattern: |
+          public void checkServerTrusted(...) {
+          }
+      - pattern: |
+          public void checkServerTrusted(...) throws ... {
+          }
+      - pattern: |
+          public void checkServerTrusted(...) {
+            return;
+          }
+      - pattern: |
+          public void checkServerTrusted(...) throws ... {
+            return;
+          }
+    metadata:
+      masvs: MASVS-NETWORK-1
+      cwe: CWE-295
+      confidence: likely
+      secaudit_severity: critical
+
+  - id: SEMGREP-WORLD-MODE
+    languages: [java, kotlin]
+    severity: ERROR
+    message: "World-readable or world-writable file/SharedPreferences mode flag used; use MODE_PRIVATE."
+    pattern-either:
+      - pattern: Context.MODE_WORLD_READABLE
+      - pattern: Context.MODE_WORLD_WRITEABLE
+    metadata:
+      masvs: MASVS-STORAGE-2
+      cwe: CWE-732
+      confidence: likely
+      secaudit_severity: high
+
+  - id: SEMGREP-INSECURE-RANDOM
+    languages: [java, kotlin]
+    severity: WARNING
+    message: "java.util.Random is not cryptographically secure; use java.security.SecureRandom for security-sensitive values."
+    pattern: new java.util.Random(...)
+    metadata:
+      masvs: MASVS-CRYPTO-1
+      cwe: CWE-338
+      confidence: potential
+      secaudit_severity: medium
+
+  - id: SEMGREP-XML-ALLOW-BACKUP
+    languages: [generic]
+    paths:
+      include:
+        - "*.xml"
+    severity: INFO
+    message: "XML configuration sets android:allowBackup=\"true\"."
+    pattern: android:allowBackup="true"
+    metadata:
+      masvs: MASVS-STORAGE-2
+      cwe: CWE-921
+      confidence: confirmed
+      secaudit_severity: medium

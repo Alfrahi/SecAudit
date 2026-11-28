@@ -111,6 +111,13 @@
       "offline_db_dir": "",
       "max_db_bytes": 2147483648,
       "timeout_sec": 120
+    },
+    "semgrep": {
+      "enabled": false,
+      "binary": "semgrep",
+      "rules_dir": "audit/plugins/semgrep/rules",
+      "max_output_bytes": 16777216,
+      "timeout_sec": 180
     }
   },
   "plugins": {
@@ -130,6 +137,7 @@
     "inventory": 120,
     "static": 1800,
     "apkid": 60,
+    "semgrep": 180,
     "sca": 3600,
     "sbom": 300,
     "mobsf": 900,
