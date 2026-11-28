@@ -296,7 +296,11 @@ machine-specific absolute paths.
                              "max_dex_entries": 40,
                              "max_source_files": 50000,
                              "max_findings": 500,
-                             "timeout_sec": 120 } },
+                             "timeout_sec": 120 },
+                 "syft": { "enabled": false, "binary": "syft",
+                           "export_cyclonedx": true, "max_apk_bytes": 536870912,
+                           "max_output_bytes": 33554432, "max_findings": 500,
+                           "timeout_sec": 180 } },
 
   "sbom":  { "enabled": true, "spdx": true, "include_dex_fingerprints": true,
              "dex_max_entry_bytes": 67108864, "dex_max_total_bytes": 134217728,
@@ -326,6 +330,7 @@ machine-specific absolute paths.
     "androguard": 180,
     "rizin": 180,
     "exodus": 120,
+    "syft": 180,
     "sca": 3600,
     "sbom": 300,
     "mobsf": 900,
@@ -962,6 +967,16 @@ set; children inherit the full environment only when `plugins.inherit_env` is se
   code is bundled, imported, or executed. Emits `EXODUS-TRACKER` findings
   (`MASVS-PRIVACY-2`, `CWE-359`) through `common.redact()` into
   `findings.exodus.json`. Run directly via `./sec-audit plugins --name exodus --apk <apk>`.
+* **Optional Syft SBOM plugin (`syft`):** disabled by default
+  (`analyzers.syft.enabled: false`). Invokes `syft` (`Apache-2.0`) strictly as
+  an offline external subprocess (`syft scan -q -o syft-json file:<apk>`) with
+  update checks disabled (`SYFT_CHECK_FOR_APP_UPDATE=false`), streaming stdout
+  caps, and process-group timeouts. Catalogues bundled Maven, JavaScript, native,
+  and multi-ecosystem packages into `findings.syft.json` (`SYFT-COMPONENT`,
+  `MASVS-CODE-3`, `CWE-1357`) alongside a supplementary schema-validated
+  CycloneDX 1.5 BOM (`sbom.syft.cdx.json` when `export_cyclonedx: true`; runs
+  after the primary `sbom` stage `sbom.cdx.json`). Run
+  directly via `./sec-audit plugins --name syft --apk <apk>`.
 
 | Rule | MASVS | Severity | Description |
 |---|---|---|---|
@@ -1346,7 +1361,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (981 passed, 5 skipped, no device/network)
+.venv/bin/python -m pytest -q                # fast suite (986 passed, 5 skipped, no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .
