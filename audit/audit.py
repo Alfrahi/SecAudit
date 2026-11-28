@@ -149,7 +149,7 @@ def build_parser() -> argparse.ArgumentParser:
     allp.add_argument("--jobs", "-j", type=int, default=1,
                       help="maximum parallel APK jobs for independent stages (default: 1)")
     allp.add_argument("--skip", action="append", default=[],
-                      choices=["inventory", "static", "apkid", "sca", "sbom", "mobsf", "dynamic", "osv_scanner", "semgrep", "androguard", "rizin", "exodus", "plugins", "report"],
+                      choices=["inventory", "static", "apkid", "sca", "sbom", "mobsf", "dynamic", "osv_scanner", "semgrep", "androguard", "rizin", "exodus", "syft", "plugins", "report"],
                       help="stage or optional plugin to skip (repeatable)")
     allp.add_argument("--no-decompile", action="store_true", help="reuse existing jadx output")
     allp.add_argument("--no-cache", action="store_true", help="bypass static artefact cache")

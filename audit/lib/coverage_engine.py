@@ -75,6 +75,8 @@ def rule_stage(rule_id: str) -> str:
         return "rizin"
     if rid.startswith("EXODUS-"):
         return "exodus"
+    if rid.startswith("SYFT-"):
+        return "syft"
     if rid.startswith("SEMGREP-"):
         return "semgrep"
     if rid.startswith("ANDROGUARD-"):
@@ -174,6 +176,7 @@ def evaluate_coverage(
         ("apkid", "findings.apkid.json"),
         ("rizin", "findings.rizin.json"),
         ("exodus", "findings.exodus.json"),
+        ("syft", "findings.syft.json"),
         ("semgrep", "findings.semgrep.json"),
         ("androguard", "findings.androguard.json"),
     ):

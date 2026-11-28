@@ -1,0 +1,15 @@
+{
+  "name": "syft",
+  "version": "1.0",
+  "description": "Syft offline SBOM and bundled package/component discovery over APK archives (optional plugin)",
+  "license": "Apache-2.0 (external CLI invoked strictly via subprocess; never bundled or imported)",
+  "attribution": "Syft (https://github.com/anchore/syft, Apache-2.0) is an optional external SBOM generator invoked strictly via subprocess (`syft scan -q -o syft-json file:<apk>`).",
+  "offline": true,
+  "network": "denied",
+  "command": ["syft", "scan", "-q", "-o", "syft-json", "file:<apk>"],
+  "config_key": "analyzers.syft.enabled",
+  "artefact": "findings.syft.json",
+  "stage": "syft",
+  "timeout_sec": 180,
+  "entry": "audit/plugins/syft/runner.py"
+}
