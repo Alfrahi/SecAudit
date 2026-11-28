@@ -118,6 +118,14 @@
       "rules_dir": "audit/plugins/semgrep/rules",
       "max_output_bytes": 16777216,
       "timeout_sec": 180
+    },
+    "androguard": {
+      "enabled": false,
+      "python_bin": "",
+      "max_output_bytes": 16777216,
+      "max_findings": 500,
+      "skip_thirdparty": true,
+      "timeout_sec": 180
     }
   },
   "plugins": {
@@ -138,6 +146,7 @@
     "static": 1800,
     "apkid": 60,
     "semgrep": 180,
+    "androguard": 180,
     "sca": 3600,
     "sbom": 300,
     "mobsf": 900,
