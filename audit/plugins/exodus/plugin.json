@@ -1,0 +1,15 @@
+{
+  "name": "exodus",
+  "version": "1.0",
+  "description": "Offline third-party tracker and analytics SDK identification using curated Exodus Privacy tracker reference data (optional data-only plugin)",
+  "license": "Data-only curated reference catalogue (no AGPL-3.0 Exodus application code imported, bundled, or executed)",
+  "attribution": "Tracker signature schema compatible with Exodus Privacy (https://exodus-privacy.eu.org) reference data. Performs offline data-only signature matching inside an isolated SecAudit subprocess; no AGPL-3.0 Exodus software is bundled, imported, or run.",
+  "offline": true,
+  "network": "denied",
+  "command": ["data-only", "audit/plugins/exodus/trackers.json"],
+  "config_key": "analyzers.exodus.enabled",
+  "artefact": "findings.exodus.json",
+  "stage": "exodus",
+  "timeout_sec": 120,
+  "entry": "audit/plugins/exodus/runner.py"
+}

@@ -1,0 +1,416 @@
+{
+  "schema": "secaudit-exodus-trackers/1.0",
+  "version": "2026.11",
+  "description": "Curated offline reference catalogue of third-party Android tracker, analytics, advertising, attribution, and crash-telemetry SDK package signatures (data-only; no AGPL-3.0 code).",
+  "license": "Reference metadata only (SDK package namespace signatures); zero AGPL-3.0 code.",
+  "trackers": {
+    "appsflyer": {
+      "id": "appsflyer",
+      "name": "AppsFlyer",
+      "categories": ["Analytics"],
+      "code_signature": "com.appsflyer",
+      "network_signature": "appsflyer\\.com",
+      "website": "https://www.appsflyer.com/"
+    },
+    "adjust": {
+      "id": "adjust",
+      "name": "Adjust",
+      "categories": ["Analytics"],
+      "code_signature": "com.adjust.sdk",
+      "network_signature": "adjust\\.com",
+      "website": "https://www.adjust.com/"
+    },
+    "branch": {
+      "id": "branch",
+      "name": "Branch",
+      "categories": ["Analytics"],
+      "code_signature": "io.branch.referral|io.branch.indexing",
+      "network_signature": "branch\\.io|app\\.link",
+      "website": "https://branch.io/"
+    },
+    "mixpanel": {
+      "id": "mixpanel",
+      "name": "Mixpanel",
+      "categories": ["Analytics"],
+      "code_signature": "com.mixpanel.android",
+      "network_signature": "mixpanel\\.com",
+      "website": "https://mixpanel.com/"
+    },
+    "amplitude": {
+      "id": "amplitude",
+      "name": "Amplitude",
+      "categories": ["Analytics"],
+      "code_signature": "com.amplitude.api|com.amplitude.android|com.amplitude.core",
+      "network_signature": "amplitude\\.com",
+      "website": "https://amplitude.com/"
+    },
+    "segment": {
+      "id": "segment",
+      "name": "Segment",
+      "categories": ["Analytics"],
+      "code_signature": "com.segment.analytics",
+      "network_signature": "segment\\.io|segment\\.com",
+      "website": "https://segment.com/"
+    },
+    "flurry": {
+      "id": "flurry",
+      "name": "Flurry",
+      "categories": ["Analytics"],
+      "code_signature": "com.flurry.android|com.flurry.sdk",
+      "network_signature": "flurry\\.com",
+      "website": "https://www.flurry.com/"
+    },
+    "google-analytics": {
+      "id": "google-analytics",
+      "name": "Google Analytics",
+      "categories": ["Analytics"],
+      "code_signature": "com.google.android.gms.analytics|com.google.analytics.tracking",
+      "network_signature": "google-analytics\\.com",
+      "website": "https://analytics.google.com/"
+    },
+    "google-firebase-analytics": {
+      "id": "google-firebase-analytics",
+      "name": "Google Firebase Analytics",
+      "categories": ["Analytics"],
+      "code_signature": "com.google.firebase.analytics|com.google.android.gms.measurement",
+      "network_signature": "app-measurement\\.com|firebase-analytics\\.com",
+      "website": "https://firebase.google.com/products/analytics/"
+    },
+    "google-crashlytics": {
+      "id": "google-crashlytics",
+      "name": "Google Crashlytics",
+      "categories": ["Crash reporting"],
+      "code_signature": "com.crashlytics.android|com.google.firebase.crashlytics",
+      "network_signature": "crashlytics\\.com",
+      "website": "https://firebase.google.com/products/crashlytics/"
+    },
+    "google-admob": {
+      "id": "google-admob",
+      "name": "Google AdMob",
+      "categories": ["Advertisement"],
+      "code_signature": "com.google.android.gms.ads|com.google.ads",
+      "network_signature": "doubleclick\\.net|googlesyndication\\.com|googleadservices\\.com",
+      "website": "https://admob.google.com/"
+    },
+    "google-tag-manager": {
+      "id": "google-tag-manager",
+      "name": "Google Tag Manager",
+      "categories": ["Analytics"],
+      "code_signature": "com.google.android.gms.tagmanager",
+      "network_signature": "googletagmanager\\.com",
+      "website": "https://tagmanager.google.com/"
+    },
+    "facebook-analytics": {
+      "id": "facebook-analytics",
+      "name": "Facebook Analytics",
+      "categories": ["Analytics"],
+      "code_signature": "com.facebook.appevents",
+      "network_signature": "graph\\.facebook\\.com",
+      "website": "https://developers.facebook.com/"
+    },
+    "meta-audience-network": {
+      "id": "meta-audience-network",
+      "name": "Meta Audience Network",
+      "categories": ["Advertisement"],
+      "code_signature": "com.facebook.ads",
+      "network_signature": "an\\.facebook\\.com|audience-network\\.facebook\\.com",
+      "website": "https://www.facebook.com/audiencenetwork/"
+    },
+    "sentry": {
+      "id": "sentry",
+      "name": "Sentry",
+      "categories": ["Crash reporting"],
+      "code_signature": "io.sentry",
+      "network_signature": "sentry\\.io",
+      "website": "https://sentry.io/"
+    },
+    "bugsnag": {
+      "id": "bugsnag",
+      "name": "Bugsnag",
+      "categories": ["Crash reporting"],
+      "code_signature": "com.bugsnag.android",
+      "network_signature": "bugsnag\\.com",
+      "website": "https://www.bugsnag.com/"
+    },
+    "instabug": {
+      "id": "instabug",
+      "name": "Instabug",
+      "categories": ["Crash reporting"],
+      "code_signature": "com.instabug.library",
+      "network_signature": "instabug\\.com",
+      "website": "https://www.instabug.com/"
+    },
+    "datadog": {
+      "id": "datadog",
+      "name": "Datadog",
+      "categories": ["Analytics", "Crash reporting"],
+      "code_signature": "com.datadog.android",
+      "network_signature": "datadoghq\\.com|datadoghq\\.eu",
+      "website": "https://www.datadoghq.com/"
+    },
+    "new-relic": {
+      "id": "new-relic",
+      "name": "New Relic",
+      "categories": ["Analytics", "Crash reporting"],
+      "code_signature": "com.newrelic.agent.android",
+      "network_signature": "newrelic\\.com",
+      "website": "https://newrelic.com/"
+    },
+    "dynatrace": {
+      "id": "dynatrace",
+      "name": "Dynatrace",
+      "categories": ["Analytics", "Crash reporting"],
+      "code_signature": "com.dynatrace.android",
+      "network_signature": "dynatrace\\.com",
+      "website": "https://www.dynatrace.com/"
+    },
+    "appdynamics": {
+      "id": "appdynamics",
+      "name": "AppDynamics",
+      "categories": ["Analytics", "Crash reporting"],
+      "code_signature": "com.appdynamics.eumagent",
+      "network_signature": "appdynamics\\.com",
+      "website": "https://www.appdynamics.com/"
+    },
+    "onesignal": {
+      "id": "onesignal",
+      "name": "OneSignal",
+      "categories": ["Analytics", "Profiling"],
+      "code_signature": "com.onesignal",
+      "network_signature": "onesignal\\.com",
+      "website": "https://onesignal.com/"
+    },
+    "braze": {
+      "id": "braze",
+      "name": "Braze",
+      "categories": ["Analytics"],
+      "code_signature": "com.braze|com.appboy",
+      "network_signature": "braze\\.com|appboy\\.com",
+      "website": "https://www.braze.com/"
+    },
+    "clevertap": {
+      "id": "clevertap",
+      "name": "CleverTap",
+      "categories": ["Analytics"],
+      "code_signature": "com.clevertap.android",
+      "network_signature": "clevertap-prod\\.com|wzrkt\\.com",
+      "website": "https://clevertap.com/"
+    },
+    "moengage": {
+      "id": "moengage",
+      "name": "MoEngage",
+      "categories": ["Analytics"],
+      "code_signature": "com.moengage.core",
+      "network_signature": "moengage\\.com",
+      "website": "https://www.moengage.com/"
+    },
+    "airship": {
+      "id": "airship",
+      "name": "Airship",
+      "categories": ["Analytics"],
+      "code_signature": "com.urbanairship",
+      "network_signature": "urbanairship\\.com",
+      "website": "https://www.airship.com/"
+    },
+    "iterable": {
+      "id": "iterable",
+      "name": "Iterable",
+      "categories": ["Analytics"],
+      "code_signature": "com.iterable.iterableapi",
+      "network_signature": "iterable\\.com",
+      "website": "https://iterable.com/"
+    },
+    "customer-io": {
+      "id": "customer-io",
+      "name": "Customer.io",
+      "categories": ["Analytics"],
+      "code_signature": "io.customer.sdk",
+      "network_signature": "customer\\.io|track\\.customer\\.io",
+      "website": "https://customer.io/"
+    },
+    "countly": {
+      "id": "countly",
+      "name": "Countly",
+      "categories": ["Analytics"],
+      "code_signature": "ly.count.android",
+      "network_signature": "count\\.ly",
+      "website": "https://count.ly/"
+    },
+    "heap": {
+      "id": "heap",
+      "name": "Heap",
+      "categories": ["Analytics"],
+      "code_signature": "com.heapanalytics.android",
+      "network_signature": "heapanalytics\\.com",
+      "website": "https://www.heap.io/"
+    },
+    "fullstory": {
+      "id": "fullstory",
+      "name": "FullStory",
+      "categories": ["Analytics", "Profiling"],
+      "code_signature": "com.fullstory",
+      "network_signature": "fullstory\\.com",
+      "website": "https://www.fullstory.com/"
+    },
+    "uxcam": {
+      "id": "uxcam",
+      "name": "UXCam",
+      "categories": ["Analytics", "Profiling"],
+      "code_signature": "com.uxcam",
+      "network_signature": "uxcam\\.com",
+      "website": "https://uxcam.com/"
+    },
+    "posthog": {
+      "id": "posthog",
+      "name": "PostHog",
+      "categories": ["Analytics"],
+      "code_signature": "com.posthog.android",
+      "network_signature": "posthog\\.com",
+      "website": "https://posthog.com/"
+    },
+    "pendo": {
+      "id": "pendo",
+      "name": "Pendo",
+      "categories": ["Analytics"],
+      "code_signature": "sdk.pendo.io",
+      "network_signature": "pendo\\.io",
+      "website": "https://www.pendo.io/"
+    },
+    "unity-ads": {
+      "id": "unity-ads",
+      "name": "Unity Ads",
+      "categories": ["Advertisement"],
+      "code_signature": "com.unity3d.ads|com.unity3d.services.ads",
+      "network_signature": "unityads\\.unity3d\\.com",
+      "website": "https://unity.com/products/unity-ads"
+    },
+    "applovin": {
+      "id": "applovin",
+      "name": "AppLovin",
+      "categories": ["Advertisement"],
+      "code_signature": "com.applovin",
+      "network_signature": "applovin\\.com|applvn\\.com",
+      "website": "https://www.applovin.com/"
+    },
+    "ironsource": {
+      "id": "ironsource",
+      "name": "ironSource",
+      "categories": ["Advertisement"],
+      "code_signature": "com.ironsource.mediationsdk",
+      "network_signature": "ironsrc\\.com|ssacdn\\.com",
+      "website": "https://www.is.com/"
+    },
+    "vungle": {
+      "id": "vungle",
+      "name": "Vungle (Liftoff)",
+      "categories": ["Advertisement"],
+      "code_signature": "com.vungle.ads|com.vungle.warren",
+      "network_signature": "vungle\\.com",
+      "website": "https://liftoff.io/"
+    },
+    "chartboost": {
+      "id": "chartboost",
+      "name": "Chartboost",
+      "categories": ["Advertisement"],
+      "code_signature": "com.chartboost.sdk",
+      "network_signature": "chartboost\\.com",
+      "website": "https://www.chartboost.com/"
+    },
+    "inmobi": {
+      "id": "inmobi",
+      "name": "InMobi",
+      "categories": ["Advertisement"],
+      "code_signature": "com.inmobi.ads|com.inmobi.sdk",
+      "network_signature": "inmobi\\.com",
+      "website": "https://www.inmobi.com/"
+    },
+    "criteo": {
+      "id": "criteo",
+      "name": "Criteo",
+      "categories": ["Advertisement"],
+      "code_signature": "com.criteo.publisher",
+      "network_signature": "criteo\\.com|criteo\\.net",
+      "website": "https://www.criteo.com/"
+    },
+    "pangle": {
+      "id": "pangle",
+      "name": "Pangle",
+      "categories": ["Advertisement"],
+      "code_signature": "com.bytedance.sdk.openadsdk",
+      "network_signature": "pangleglobal\\.com|pangle\\.io",
+      "website": "https://www.pangleglobal.com/"
+    },
+    "appmetrica": {
+      "id": "appmetrica",
+      "name": "AppMetrica",
+      "categories": ["Analytics"],
+      "code_signature": "com.yandex.metrica|io.appmetrica.analytics",
+      "network_signature": "appmetrica\\.yandex\\.net",
+      "website": "https://appmetrica.yandex.com/"
+    },
+    "huawei-analytics": {
+      "id": "huawei-analytics",
+      "name": "Huawei HMS Analytics",
+      "categories": ["Analytics"],
+      "code_signature": "com.huawei.hms.analytics",
+      "network_signature": "hicloud\\.com",
+      "website": "https://developer.huawei.com/"
+    },
+    "matomo": {
+      "id": "matomo",
+      "name": "Matomo",
+      "categories": ["Analytics"],
+      "code_signature": "org.matomo.sdk|org.piwik.sdk",
+      "network_signature": "matomo\\.cloud|piwik\\.",
+      "website": "https://matomo.org/"
+    },
+    "adobe-experience": {
+      "id": "adobe-experience",
+      "name": "Adobe Experience Cloud",
+      "categories": ["Analytics"],
+      "code_signature": "com.adobe.marketing.mobile",
+      "network_signature": "omtrdc\\.net|2o7\\.net|adobedc\\.net",
+      "website": "https://business.adobe.com/"
+    },
+    "kochava": {
+      "id": "kochava",
+      "name": "Kochava",
+      "categories": ["Analytics"],
+      "code_signature": "com.kochava.tracker|com.kochava.base",
+      "network_signature": "kochava\\.com",
+      "website": "https://www.kochava.com/"
+    },
+    "singular": {
+      "id": "singular",
+      "name": "Singular",
+      "categories": ["Analytics"],
+      "code_signature": "com.singular.sdk",
+      "network_signature": "singular\\.net",
+      "website": "https://www.singular.net/"
+    },
+    "tealium": {
+      "id": "tealium",
+      "name": "Tealium",
+      "categories": ["Analytics"],
+      "code_signature": "com.tealium",
+      "network_signature": "tealiumiq\\.com",
+      "website": "https://tealium.com/"
+    },
+    "microsoft-appcenter": {
+      "id": "microsoft-appcenter",
+      "name": "Microsoft App Center",
+      "categories": ["Analytics", "Crash reporting"],
+      "code_signature": "com.microsoft.appcenter",
+      "network_signature": "appcenter\\.ms",
+      "website": "https://appcenter.ms/"
+    },
+    "qualtrics": {
+      "id": "qualtrics",
+      "name": "Qualtrics",
+      "categories": ["Analytics"],
+      "code_signature": "com.qualtrics.digital",
+      "network_signature": "qualtrics\\.com",
+      "website": "https://www.qualtrics.com/"
+    }
+  }
+}
