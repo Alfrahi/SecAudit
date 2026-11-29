@@ -185,6 +185,27 @@
       "max_output_bytes": 16777216,
       "max_findings": 500,
       "timeout_sec": 180
+    },
+    "objection": {
+      "enabled": false,
+      "binary": "objection",
+      "mode": "attach",
+      "session_file": "",
+      "serial": "",
+      "package": "",
+      "commands": [
+        "env",
+        "android keystore list",
+        "android hooking list activities",
+        "android hooking list services",
+        "android hooking list receivers",
+        "memory list modules"
+      ],
+      "command_timeout_sec": 25,
+      "max_file_bytes": 16777216,
+      "max_output_bytes": 16777216,
+      "max_findings": 500,
+      "timeout_sec": 180
     }
   },
   "plugins": {
@@ -211,6 +232,7 @@
     "syft": 180,
     "r2frida": 180,
     "mitmproxy": 180,
+    "objection": 180,
     "sca": 3600,
     "sbom": 300,
     "mobsf": 900,

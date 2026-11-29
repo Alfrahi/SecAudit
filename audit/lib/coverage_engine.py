@@ -81,6 +81,8 @@ def rule_stage(rule_id: str) -> str:
         return "r2frida"
     if rid.startswith("MITM-"):
         return "mitmproxy"
+    if rid.startswith("OBJECTION-"):
+        return "objection"
     if rid.startswith("SEMGREP-"):
         return "semgrep"
     if rid.startswith("ANDROGUARD-"):
@@ -185,6 +187,7 @@ def evaluate_coverage(
         ("semgrep", "findings.semgrep.json"),
         ("androguard", "findings.androguard.json"),
         ("mitmproxy", "findings.mitmproxy.json"),
+        ("objection", "findings.objection.json"),
     ):
         ppath = wd / partefact
         pmarker = run_manifest.get(pname) or {}

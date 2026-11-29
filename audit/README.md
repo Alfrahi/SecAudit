@@ -312,6 +312,18 @@ machine-specific absolute paths.
                                 "duration_sec": 30, "serial": "", "package": "",
                                 "max_file_bytes": 67108864,
                                 "max_output_bytes": 16777216,
+                                "max_findings": 500, "timeout_sec": 180 },
+                 "objection": { "enabled": false, "binary": "objection",
+                                "mode": "attach", "session_file": "",
+                                "serial": "", "package": "",
+                                "commands": ["env", "android keystore list",
+                                             "android hooking list activities",
+                                             "android hooking list services",
+                                             "android hooking list receivers",
+                                             "memory list modules"],
+                                "command_timeout_sec": 25,
+                                "max_file_bytes": 16777216,
+                                "max_output_bytes": 16777216,
                                 "max_findings": 500, "timeout_sec": 180 } },
 
   "sbom":  { "enabled": true, "spdx": true, "include_dex_fingerprints": true,
@@ -345,6 +357,7 @@ machine-specific absolute paths.
     "syft": 180,
     "r2frida": 180,
     "mitmproxy": 180,
+    "objection": 180,
     "sca": 3600,
     "sbom": 300,
     "mobsf": 900,
@@ -1019,6 +1032,23 @@ set; children inherit the full environment only when `plugins.inherit_env` is se
   (`findings.mitmproxy.json`) and redacted flow summaries
   (`dynamic/mitmproxy/mitmproxy_passive.json`). Run directly via
   `./sec-audit plugins --name mitmproxy --apk <apk>`.
+* **Optional Objection analyst-mode plugin (`objection`):** disabled by default
+  (`analyzers.objection.enabled: false`; SecAudit's in-house Frida hooks remain
+  the pipeline default). Invokes `objection` (`GPL-3.0-only`, strictly external
+  subprocess, never imported or bundled) on an authorized local emulator or USB
+  device using a strict read-only inspection allowlist (`env`,
+  `android keystore list`, `android hooking list activities|services|receivers`,
+  `memory list modules`; APK patching/signing, bypasses, remote `-N` targeting,
+  and shell/file transfer commands are blocked) or parses saved analyst session
+  transcripts (`dynamic/objection/session.log`, or `analyzers.objection.session_file`
+  confined within `workdir` or the repository root — external paths such as under
+  `$HOME` are rejected and should be copied into `work/<slug>/dynamic/objection/`)
+  offline. Emits redacted `OBJECTION-*` findings (`findings.objection.json`,
+  flagging shared writable `.so` loads via `OBJECTION-MUTABLE-MODULE-LOAD`,
+  app-private `.so` loads via informational `OBJECTION-APP-PRIVATE-MODULE-LOAD`,
+  and shared external `env` paths via `OBJECTION-SANDBOX-ENV`) and session
+  observations (`dynamic/objection/objection_session.json`). Run directly via
+  `./sec-audit plugins --name objection --apk <apk>`.
 
 | Rule | MASVS | Severity | Description |
 |---|---|---|---|
@@ -1403,7 +1433,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1001 passed, 5 skipped, no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1009 passed, 5 skipped, no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .

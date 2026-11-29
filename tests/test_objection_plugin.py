@@ -1,0 +1,808 @@
+"""Tests for the optional analyst-mode Objection runtime exploration plugin."""
+
+from __future__ import annotations
+
+import ast
+import copy
+import importlib.util
+import io
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+AUDIT_DIR = ROOT / "audit"
+for p in (str(ROOT), str(AUDIT_DIR)):
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
+import audit as CLI  # noqa: E402
+from lib import common as C  # noqa: E402
+from lib import coverage_engine as CE  # noqa: E402
+from lib import device as D  # noqa: E402
+from lib import objection_plugin as OBJ  # noqa: E402
+from lib import report_load as RL  # noqa: E402
+from lib import report_render as RR  # noqa: E402
+from lib import schema as SC  # noqa: E402
+from lib.plugins import runner as PR  # noqa: E402
+
+
+def _make_apk(path: Path, entries: dict[str, bytes] | None = None) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(path, "w") as z:
+        for name, payload in (entries or {"AndroidManifest.xml": b"\x03\x00\x08\x00"}).items():
+            z.writestr(name, payload)
+    return path
+
+
+class TestObjectionPlugin(unittest.TestCase):
+    """Contract, GPL-3.0 boundary, allowlist, transcript, live batch, and CLI tests."""
+
+    def setUp(self):
+        self._old_cfg = copy.deepcopy(dict(C.CONFIG))
+        self.td = tempfile.TemporaryDirectory()
+        self.root = Path(self.td.name)
+        self.work = self.root / "work"
+        self.reports = self.root / "reports"
+        self.work.mkdir()
+        self.reports.mkdir()
+        self.apk = _make_apk(self.root / "app.apk")
+
+    def tearDown(self):
+        C.CONFIG.clear()
+        C.CONFIG.update(self._old_cfg)
+        self.td.cleanup()
+
+    def _cfg(self, extra: dict | None = None) -> dict:
+        base = {
+            "paths": {"work": str(self.work), "reports": str(self.reports)},
+            "plugins": {"allow_network": False, "inherit_env": False},
+            "analyzers": {
+                "apkid": {"enabled": False},
+                "osv_scanner": {"enabled": False},
+                "semgrep": {"enabled": False},
+                "androguard": {"enabled": False},
+                "rizin": {"enabled": False},
+                "exodus": {"enabled": False},
+                "syft": {"enabled": False},
+                "r2frida": {"enabled": False},
+                "mitmproxy": {"enabled": False},
+                "objection": {
+                    "enabled": True,
+                    "binary": "objection",
+                    "mode": "attach",
+                    "commands": list(OBJ.ALLOWED_COMMANDS),
+                    "command_timeout_sec": 10,
+                    "timeout_sec": 60,
+                },
+            },
+            "budgets": {"objection": 60},
+        }
+        if extra:
+            base = C._deep_merge(base, extra)
+        return base
+
+    def test_discovery_disabled_by_default_and_gpl_import_boundary(self):
+        manifests = PR.discover()
+        self.assertIn("objection", manifests)
+        m = manifests["objection"]
+        self.assertEqual(m["name"], "objection")
+        self.assertEqual(m["config_key"], "analyzers.objection.enabled")
+        self.assertEqual(m["artefact"], "findings.objection.json")
+        self.assertIn("GPL-3.0", m["license"])
+        self.assertTrue(m["offline"])
+        self.assertEqual(m["network"], "denied")
+
+        res = PR.run_plugin(m, apk=self.apk, cfg={}, workdir=self.work / "com.example.off")
+        self.assertEqual(res["status"], PR.STATUS_NOT_RUN)
+        self.assertFalse(OBJ.is_enabled({"analyzers": {"objection": {"enabled": "false"}}}))
+        self.assertFalse(OBJ.is_enabled({"analyzers": {"objection": {"enabled": "2"}}}))
+        self.assertTrue(OBJ.is_enabled({"analyzers": {"objection": {"enabled": "true"}}}))
+
+        # GPL-3.0 strict subprocess boundary: objection must never be imported anywhere in SecAudit.
+        py_files = (
+            [AUDIT_DIR / "audit.py"]
+            + sorted((AUDIT_DIR / "lib").rglob("*.py"))
+            + sorted((AUDIT_DIR / "plugins").rglob("*.py"))
+        )
+        for py_path in py_files:
+            tree = ast.parse(py_path.read_text(encoding="utf-8"), filename=str(py_path))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Import):
+                    for alias in node.names:
+                        self.assertNotEqual(alias.name.split(".")[0], "objection", str(py_path))
+                elif isinstance(node, ast.ImportFrom):
+                    mod = (node.module or "").split(".")[0]
+                    self.assertNotEqual(mod, "objection", str(py_path))
+
+        # Ensure objection is never added to runtime dependencies
+        req_text = (ROOT / "requirements.txt").read_text(encoding="utf-8").lower()
+        pyp_text = (ROOT / "pyproject.toml").read_text(encoding="utf-8").lower()
+        self.assertNotIn("objection", req_text)
+        self.assertNotIn("objection", pyp_text)
+
+    def test_command_allowlist_mode_and_config_validation(self):
+        # Allowlisted commands normalize whitespace/case cleanly
+        self.assertEqual(OBJ.normalize_command("  Android   KeyStore   List "), "android keystore list")
+        self.assertEqual(
+            OBJ.configured_commands({"analyzers": {"objection": {"commands": ["env", "env", "memory list modules"]}}}),
+            ["env", "memory list modules"],
+        )
+
+        # Mutating, bypass, patching, shell-injected, or non-list commands must be rejected
+        for bad_cmd in (
+            "android sslpinning disable",
+            "android root disable",
+            "android shell_exec id",
+            "file download /data/data/x /tmp/y",
+            "memory write 0x1000 00",
+            "patchapk -s app.apk",
+            "env; rm -rf /",
+            "env\nid",
+        ):
+            with self.assertRaises(OBJ.ObjectionStageError) as ctx:
+                OBJ.normalize_command(bad_cmd)
+            self.assertEqual(ctx.exception.outcome, "error")
+
+        with self.assertRaises(OBJ.ObjectionStageError) as ctx_type:
+            OBJ.configured_commands({"analyzers": {"objection": {"commands": "env"}}})
+        self.assertEqual(ctx_type.exception.outcome, "error")
+
+        # validate_config warns on disallowed commands, invalid mode, or max_findings < 1
+        with mock.patch.object(C, "warn"):
+            warns = C.validate_config({
+                "analyzers": {
+                    "objection": {
+                        "mode": "patchapk",
+                        "commands": ["env", "android sslpinning disable"],
+                        "max_findings": 0,
+                    }
+                }
+            })
+        self.assertTrue(any("objection.mode" in w for w in warns))
+        self.assertTrue(any("objection.commands" in w for w in warns))
+        self.assertTrue(any("objection.max_findings" in w for w in warns))
+        self.assertEqual(
+            C.validate_config({"analyzers": {"objection": {"mode": "spawn", "commands": ["env"], "max_findings": 50}}}),
+            [],
+        )
+        with mock.patch.object(C, "warn") as m_warn:
+            self.assertEqual(OBJ.configured_mode({"analyzers": {"objection": {"mode": "patchapk"}}}), "attach")
+        m_warn.assert_called_once()
+
+    def test_binary_resolution_env_isolation_and_cli_probe(self):
+        with self.assertRaises(OBJ.ObjectionStageError) as ctx:
+            OBJ.objection_bin({"analyzers": {"objection": {"binary": "bad\x00bin"}}})
+        self.assertEqual(ctx.exception.outcome, "error")
+
+        with self.assertRaises(OBJ.ObjectionStageError) as ctx:
+            OBJ.objection_bin({"analyzers": {"objection": {"binary": "../objection"}}})
+        self.assertEqual(ctx.exception.outcome, "error")
+
+        with self.assertRaises(OBJ.ObjectionStageError) as ctx:
+            OBJ.objection_bin({"analyzers": {"objection": {"binary": str(self.work)}}})
+        self.assertEqual(ctx.exception.outcome, "error")
+
+        with self.assertRaises(OBJ.ObjectionStageError) as ctx:
+            OBJ.objection_bin({"analyzers": {"objection": {"binary": "/nonexistent/objection"}}})
+        self.assertEqual(ctx.exception.outcome, "unavailable")
+
+        with mock.patch.object(C, "which", return_value="/usr/bin/objection"), \
+                mock.patch("os.access", return_value=True):
+            self.assertEqual(OBJ.objection_bin(self._cfg()), "/usr/bin/objection")
+
+        # Env isolation strips host credentials, proxies (when allow_network=False), and HOME
+        with mock.patch.dict(
+            os.environ,
+            {
+                "PATH": "/usr/bin",
+                "HOME": "/home/realuser",
+                "MOBSF_API_KEY": "mobsf-secret",
+                "AWS_SECRET_ACCESS_KEY": "aws-secret",
+                "HTTP_PROXY": "http://127.0.0.1:9999",
+            },
+            clear=True,
+        ):
+            iso = OBJ._subprocess_env(self._cfg({"plugins": {"inherit_env": False}}), tmpdir=self.root)
+            self.assertNotIn("MOBSF_API_KEY", iso)
+            self.assertNotIn("AWS_SECRET_ACCESS_KEY", iso)
+            self.assertNotIn("HTTP_PROXY", iso)
+            self.assertTrue(iso["HOME"].endswith("objhome"))
+            self.assertEqual(iso["SECAUDIT_PLUGIN_ISOLATED"], "1")
+
+            inh = OBJ._subprocess_env(self._cfg({"plugins": {"inherit_env": True}}), tmpdir=self.root)
+            self.assertIn("PATH", inh)
+            self.assertNotIn("MOBSF_API_KEY", inh)
+            self.assertNotIn("AWS_SECRET_ACCESS_KEY", inh)
+            self.assertNotIn("HTTP_PROXY", inh)
+
+        # CLI probe detects version, legacy -g vs 1.12+ -n, and --spawn/--no-pause flags
+        def fake_sub_run_111(cmd, **kwargs):
+            if "--help" in cmd:
+                return SimpleNamespace(returncode=0, stdout="  -g, --gadget TEXT  Name", stderr="")
+            return SimpleNamespace(returncode=0, stdout="objection: 1.11.0\n", stderr="")
+
+        with mock.patch("subprocess.run", side_effect=fake_sub_run_111):
+            ver, flag, can_spawn, can_no_pause = OBJ._probe_cli_capabilities("/usr/bin/objection", cfg=self._cfg())
+        self.assertEqual((ver, flag, can_spawn, can_no_pause), ("1.11.0", "-g", False, False))
+
+        def fake_sub_run_112(cmd, **kwargs):
+            if "--help" in cmd:
+                return SimpleNamespace(
+                    returncode=0,
+                    stdout="  -n, --name TEXT  Name\n  -s, --spawn\n  -p, --no-pause",
+                    stderr="",
+                )
+            return SimpleNamespace(returncode=0, stdout="Objection version 1.12.5\n", stderr="")
+
+        with mock.patch("subprocess.run", side_effect=fake_sub_run_112):
+            ver12, flag12, spawn12, nopause12 = OBJ._probe_cli_capabilities("/usr/bin/objection", cfg=self._cfg())
+        self.assertEqual((ver12, flag12, spawn12, nopause12), ("1.12.5", "-n", True, True))
+
+        # timeout_sec accepts finite float budgets and warns when below minimum 5s
+        self.assertEqual(OBJ.timeout_sec({"budgets": {"objection": 42.0}}), 42)
+        with mock.patch.object(C, "warn") as m_to_warn:
+            self.assertEqual(OBJ.timeout_sec({"analyzers": {"objection": {"timeout_sec": 3}}}), OBJ.DEFAULT_TIMEOUT_SEC)
+        m_to_warn.assert_called_once()
+
+    def test_parsers_and_offline_transcript_scan_with_report_and_coverage(self):
+        pkg = "com.example.objapp"
+        wd = self.work / pkg
+        wd.mkdir(parents=True, exist_ok=True)
+        C.write_json(wd / "inventory.json", {"package": pkg})
+
+        # Direct 4-column, 3-column, tab-separated, headerless, double-space paths, and leading-zero decimals
+        mods_4col = OBJ.parse_modules_output(
+            "\x1b]0;objection\x07"
+            "Name               Base        Size                  Path\n"
+            "-----------------  ----------  --------------------  ------------------------------------------------\n"
+            "libpatch.so        0x72000000  65536 (64.0 KiB)      /data/local/tmp/libpatch.so\n"
+            "libc.so            0x73000000  0x1000                /apex/com.android.runtime/lib64/bionic/libc.so\n"
+            "libspace.so        0x73500000  010                   /data/local/tmp/my  spaced/libspace.so\n"
+        )
+        self.assertEqual(mods_4col[0]["size_bytes"], 65536)
+        self.assertEqual(mods_4col[0]["path"], "/data/local/tmp/libpatch.so")
+        self.assertEqual(mods_4col[1]["size_bytes"], 4096)
+        self.assertEqual(mods_4col[2]["size_bytes"], 10)
+        self.assertEqual(mods_4col[2]["path"], "/data/local/tmp/my  spaced/libspace.so")
+
+        mods_alt = OBJ.parse_modules_output(
+            "0x70000000\t4096 (4.0 KiB)\t/data/local/tmp/legacy3.so\n"
+            "libtab.so\t0x71000000\t0x2000\t/data/local/tmp/tab4.so\n"
+        )
+        self.assertEqual(len(mods_alt), 2)
+        self.assertEqual(mods_alt[0]["size_bytes"], 4096)
+        self.assertEqual(mods_alt[0]["path"], "/data/local/tmp/legacy3.so")
+        self.assertEqual(mods_alt[1]["size_bytes"], 8192)
+        self.assertEqual(mods_alt[1]["path"], "/data/local/tmp/tab4.so")
+
+        raw_tok = "ghp_ObjectionLeakSecret123456"
+        transcript = f"""
+\x1b]0;({pkg})\x07\x1b[32m({pkg}) [usb] # env\x1b[0m
+Name                 Path
+-------------------  ------------------------------------------------
+Documents Path       /data/user/0/{pkg}/files
+External Cache       /storage/emulated/0/Android/data/{pkg}/cache?token={raw_tok}
+OBB Directory        /storage/emulated/0/Android/obb/{pkg}
+
+({pkg}) [usb] # android keystore list
+Alias              Key    Certificate
+-----------------  -----  -----------
+AppMasterKey       True   False
+ClientCertAlias    False  True
+
+({pkg}) [usb] # android hooking list activities
+- {pkg}.MainActivity
+- {pkg}.SettingsActivity
+
+({pkg}) [usb] # android hooking list services
+Loaded 1 services
+- {pkg}.SyncService
+
+({pkg}) [usb] # memory list modules
+Name               Base        Size                  Path
+-----------------  ----------  --------------------  ------------------------------------------------
+libpatch.so        0x72000000  65536 (64.0 KiB)      /data/local/tmp/libpatch.so
+libnative-lib.so   0x74000000  565248 (552.0 KiB)    /data/app/{pkg}-1/lib/arm64/libnative-lib.so
+libpriv.so         0x74800000  32768 (32.0 KiB)      /data/user/0/{pkg}/cache/libpriv.so
+frida-agent-64.so  0x75000000  114688 (112.0 KiB)    /data/local/tmp/re.frida.server/frida-agent-64.so
+frida-gadget.so    0x76000000  98304 (96.0 KiB)      /data/user/0/{pkg}/lib/frida-gadget.so
+gum-js-loop        0x77000000  49152 (48.0 KiB)      /data/local/tmp/gum-js-loop.so
+"""
+        sess_path = wd / "dynamic" / "objection" / "session.log"
+        sess_path.parent.mkdir(parents=True, exist_ok=True)
+        sess_path.write_text(transcript, encoding="utf-8")
+
+        res = OBJ.scan_apk(self.apk, wd, cfg=self._cfg())
+        self.assertTrue(res["offline"])
+        self.assertEqual(
+            res["commands_run"],
+            [
+                "android hooking list activities",
+                "android hooking list services",
+                "android keystore list",
+                "env",
+                "memory list modules",
+            ],
+        )
+
+        art_text = (wd / OBJ.ARTEFACT_NAME).read_text(encoding="utf-8")
+        sess_text = (wd / OBJ.SESSION_RECORD_REL).read_text(encoding="utf-8")
+        self.assertNotIn(raw_tok, art_text)
+        self.assertNotIn(raw_tok, sess_text)
+
+        by_id = {f["rule_id"]: f for f in res["findings"]}
+        self.assertEqual(
+            set(by_id),
+            {
+                "OBJECTION-MUTABLE-MODULE-LOAD",
+                "OBJECTION-APP-PRIVATE-MODULE-LOAD",
+                "OBJECTION-SANDBOX-ENV",
+                "OBJECTION-NATIVE-MODULE-LOADED",
+                "OBJECTION-KEYSTORE-ALIASES",
+                "OBJECTION-RUNTIME-COMPONENTS",
+            },
+        )
+        self.assertEqual(by_id["OBJECTION-MUTABLE-MODULE-LOAD"]["severity"], "high")
+        self.assertEqual(by_id["OBJECTION-MUTABLE-MODULE-LOAD"]["location"], "/data/local/tmp/libpatch.so")
+        # App-private /data/user container library is informational (not high)
+        self.assertEqual(by_id["OBJECTION-APP-PRIVATE-MODULE-LOAD"]["severity"], "info")
+        self.assertEqual(by_id["OBJECTION-APP-PRIVATE-MODULE-LOAD"]["occurrences"], 1)
+        # Frida agent/gadget/gum-js-loop excluded; /data/app module stays informational
+        self.assertEqual(by_id["OBJECTION-NATIVE-MODULE-LOADED"]["occurrences"], 1)
+        # Standard app-scoped Android/data + Android/obb paths remain info in `env`
+        self.assertEqual(by_id["OBJECTION-SANDBOX-ENV"]["severity"], "info")
+
+        # Shared external path outside Android/data|obb bumps OBJECTION-SANDBOX-ENV to low
+        shared_env_findings, _ = OBJ.findings_from_observations(
+            {"package": pkg, "env_dirs": {"PublicExports": "/sdcard/Exports"}},
+            package=pkg,
+            cfg=self._cfg(),
+        )
+        self.assertEqual(shared_env_findings[0]["severity"], "low")
+
+        # Offline transcript honors configured `commands` subset and warns on ignored sections
+        with mock.patch.object(C, "warn") as m_filter_warn:
+            res_filtered = OBJ.scan_apk(
+                self.apk,
+                wd,
+                cfg=self._cfg({"analyzers": {"objection": {"commands": ["env"]}}}),
+            )
+        self.assertEqual(res_filtered["commands_run"], ["env"])
+        self.assertEqual({f["rule_id"] for f in res_filtered["findings"]}, {"OBJECTION-SANDBOX-ENV"})
+        self.assertTrue(any("ignoring parsed transcript section" in str(c.args[0]) for c in m_filter_warn.call_args_list))
+
+        # Re-run full transcript so report/coverage checks below see all findings
+        res = OBJ.scan_apk(self.apk, wd, cfg=self._cfg())
+
+        for f in res["findings"]:
+            SC.validate_finding(SC.from_plugin(f, engine="objection", artefact=OBJ.ARTEFACT_NAME))
+
+        with mock.patch.dict(C.CONFIG, self._cfg()):
+            loaded = RL.load_findings(pkg, cfg=self._cfg())
+        obj_loaded = [f for f in loaded if f.get("source") == "objection"]
+        self.assertEqual(len(obj_loaded), len(res["findings"]))
+        self.assertEqual(CE.rule_stage("OBJECTION-MUTABLE-MODULE-LOAD"), "objection")
+        self.assertIn("objection", RR._PROVENANCE_ICONS)
+        self.assertIn("objection", RR._SOURCE_DISPLAY_ORDER)
+        badge = RR._format_source({"source": "objection", "sources": ["dynamic", "objection"]})
+        self.assertIn("objection", badge)
+
+        sample_wid = str(CE.MT.load_catalog("maswe_v1.json")["weaknesses"][0]["id"])
+        with mock.patch.object(
+            CE.MT,
+            "rule_taxonomy",
+            return_value={
+                "OBJECTION-MUTABLE-MODULE-LOAD": {
+                    "masvs": "MASVS-CODE-4",
+                    "maswe": [sample_wid],
+                    "mastg_tests": [],
+                }
+            },
+        ):
+            cov_ok = CE.evaluate_coverage(wd, loaded, package=pkg)
+            w_ok = next(w for w in cov_ok["weaknesses"] if w["id"] == sample_wid)
+            self.assertEqual(w_ok["status"], "partial")
+
+    def test_session_file_safety_guards(self):
+        wd = self.work / "com.example.safe"
+        wd.mkdir(parents=True, exist_ok=True)
+        C.write_json(wd / "inventory.json", {"package": "com.example.safe"})
+
+        with self.assertRaises(OBJ.ObjectionStageError) as ctx:
+            OBJ.scan_apk(
+                self.apk,
+                wd,
+                cfg=self._cfg({"analyzers": {"objection": {"session_file": "https://evil.test/session.log"}}}),
+            )
+        self.assertEqual(ctx.exception.outcome, "error")
+
+        # Outside-root literal paths like /etc/passwd must be rejected cleanly
+        with self.assertRaises(OBJ.ObjectionStageError) as ctx:
+            OBJ.scan_apk(
+                self.apk,
+                wd,
+                cfg=self._cfg({"analyzers": {"objection": {"session_file": "/etc/passwd"}}}),
+            )
+        self.assertEqual(ctx.exception.outcome, "error")
+
+        # Missing relative path confined to workdir/repo degrades to unavailable
+        with self.assertRaises(OBJ.ObjectionStageError) as ctx:
+            OBJ.scan_apk(
+                self.apk,
+                wd,
+                cfg=self._cfg({"analyzers": {"objection": {"session_file": "missing_session.log"}}}),
+            )
+        self.assertEqual(ctx.exception.outcome, "unavailable")
+
+        real_dir = wd / "real_dir"
+        real_dir.mkdir()
+        (real_dir / "session.log").write_text("", encoding="utf-8")
+        sym_dir = wd / "sym_dir"
+        sym_dir.symlink_to(real_dir)
+        with self.assertRaises(OBJ.ObjectionStageError) as ctx:
+            OBJ.scan_apk(
+                self.apk,
+                wd,
+                cfg=self._cfg({"analyzers": {"objection": {"session_file": str(sym_dir / "session.log")}}}),
+            )
+        self.assertEqual(ctx.exception.outcome, "error")
+
+        # Symlink outside workdir pointing into workdir must also be rejected lexically
+        outside_link = self.root / "outside_link"
+        outside_link.symlink_to(real_dir)
+        with self.assertRaises(OBJ.ObjectionStageError) as ctx:
+            OBJ.scan_apk(
+                self.apk,
+                wd,
+                cfg=self._cfg({"analyzers": {"objection": {"session_file": str(outside_link / "session.log")}}}),
+            )
+        self.assertEqual(ctx.exception.outcome, "error")
+
+        big_log = wd / "big.log"
+        big_log.write_text("x" * 2048, encoding="utf-8")
+        with self.assertRaises(OBJ.ObjectionStageError) as ctx:
+            OBJ.scan_apk(
+                self.apk,
+                wd,
+                cfg=self._cfg({"analyzers": {"objection": {"session_file": str(big_log), "max_file_bytes": 1024}}}),
+            )
+        self.assertEqual(ctx.exception.outcome, "error")
+
+    def test_live_batch_execution_timeout_unavailable_and_lock(self):
+        wd = self.work / "com.example.liveobj"
+        wd.mkdir(parents=True, exist_ok=True)
+        C.write_json(wd / "inventory.json", {"package": "com.example.liveobj"})
+
+        # Build argv rejects remote/mutating flags and invalid package segments like com.example.0ne
+        argv_spawn = OBJ.build_objection_argv(
+            "/usr/bin/objection", "emulator-5554", "com.example.liveobj", "env", mode="spawn", name_flag="-n"
+        )
+        self.assertEqual(
+            argv_spawn,
+            ["/usr/bin/objection", "-S", "emulator-5554", "-s", "-p", "-n", "com.example.liveobj", "run", "env"],
+        )
+        self.assertNotIn("-N", argv_spawn)
+        argv_no_p = OBJ.build_objection_argv(
+            "/usr/bin/objection",
+            "emulator-5554",
+            "com.example.liveobj",
+            "env",
+            mode="spawn",
+            name_flag="-n",
+            supports_no_pause=False,
+        )
+        self.assertNotIn("-p", argv_no_p)
+        with self.assertRaises(OBJ.ObjectionStageError):
+            OBJ.build_objection_argv("/usr/bin/objection", "192.168.1.5:5555", "com.example.liveobj", "env")
+        with self.assertRaises(OBJ.ObjectionStageError) as ctx_pkg:
+            OBJ.build_objection_argv("/usr/bin/objection", "emulator-5554", "com.example.0ne", "env")
+        self.assertEqual(ctx_pkg.exception.outcome, "error")
+
+        # Empty commands in live mode short-circuits to not_run
+        with self.assertRaises(OBJ.ObjectionStageError) as ctx_empty_cmds:
+            OBJ.scan_apk(
+                self.apk,
+                wd,
+                cfg=self._cfg({"analyzers": {"objection": {"commands": []}}}),
+            )
+        self.assertEqual(ctx_empty_cmds.exception.outcome, "not_run")
+
+        # Legacy objection without --spawn rejects spawn mode cleanly
+        with mock.patch.object(OBJ, "objection_bin", return_value="/usr/bin/objection"), \
+                mock.patch.object(OBJ, "_probe_cli_capabilities", return_value=("1.11.0", "-g", False, False)):
+            with self.assertRaises(OBJ.ObjectionStageError) as ctx_nospawn:
+                OBJ.scan_apk(
+                    self.apk,
+                    wd,
+                    cfg=self._cfg({"analyzers": {"objection": {"mode": "spawn", "commands": ["env"]}}}),
+                )
+            self.assertEqual(ctx_nospawn.exception.outcome, "error")
+
+        # Error vs unavailable classification distinguishes CLI bugs from missing frida runtime
+        self.assertEqual(OBJ._classify_cli_failure("Class not found", "err").outcome, "error")
+        self.assertEqual(
+            OBJ._classify_cli_failure("Frida server or gadget is not running on the target!", "err").outcome,
+            "unavailable",
+        )
+
+        # Live read-only batch execution across commands (including 4-column memory list modules)
+        seen_cmds: list[list[str]] = []
+
+        def fake_popen(cmd, **kwargs):
+            seen_cmds.append(cmd)
+            subcmd = " ".join(cmd[cmd.index("run") + 1 :])
+            if subcmd == "env":
+                out = "Documents Path     /data/user/0/com.example.liveobj/files\n"
+            elif subcmd == "android keystore list":
+                out = "Alias  Key  Certificate\nAppKey  True  False\n"
+            elif subcmd == "memory list modules":
+                out = (
+                    "Name         Base        Size              Path\n"
+                    "-----------  ----------  ----------------  -----------------------------\n"
+                    "libpatch.so  0x72000000  65536 (64.0 KiB)  /data/local/tmp/libpatch.so\n"
+                )
+            else:
+                out = ""
+            proc = mock.MagicMock()
+            proc.stdout = io.BytesIO(out.encode("utf-8"))
+            proc.stderr = io.BytesIO(b"")
+            proc.wait.return_value = 0
+            return proc
+
+        cfg_live = self._cfg({
+            "analyzers": {
+                "objection": {
+                    "mode": "spawn",
+                    "commands": ["env", "android keystore list", "memory list modules"],
+                }
+            }
+        })
+        with mock.patch.object(OBJ, "objection_bin", return_value="/usr/bin/objection"), \
+                mock.patch.object(OBJ, "_probe_cli_capabilities", return_value=("1.12.5", "-n", True, True)), \
+                mock.patch.object(D, "list_devices", return_value=[{"serial": "192.168.1.9:5555"}, {"serial": "emulator-5554"}]), \
+                mock.patch.object(D, "is_emulator", side_effect=lambda s: s.startswith("emulator-")), \
+                mock.patch("subprocess.Popen", side_effect=fake_popen):
+            res = OBJ.scan_apk(self.apk, wd, cfg=cfg_live)
+        self.assertFalse(res["offline"])
+        self.assertEqual(res["objection_version"], "1.12.5")
+        # First command spawns with -s -p; second command attaches without re-spawning
+        self.assertIn("-s", seen_cmds[0])
+        self.assertNotIn("-s", seen_cmds[1])
+        self.assertEqual(
+            {f["rule_id"] for f in res["findings"]},
+            {"OBJECTION-SANDBOX-ENV", "OBJECTION-KEYSTORE-ALIASES", "OBJECTION-MUTABLE-MODULE-LOAD"},
+        )
+
+        # No local devices -> unavailable
+        with mock.patch.object(OBJ, "objection_bin", return_value="/usr/bin/objection"), \
+                mock.patch.object(OBJ, "_probe_cli_capabilities", return_value=("1.12.5", "-n", True, True)), \
+                mock.patch.object(D, "list_devices", return_value=[]):
+            with self.assertRaises(OBJ.ObjectionStageError) as ctx_unavail:
+                OBJ.scan_apk(self.apk, wd, cfg=cfg_live)
+            self.assertEqual(ctx_unavail.exception.outcome, "unavailable")
+
+        # Frida/objection connection error -> redacts full stderr and degrades to unavailable
+        sec_val = "Bearer SuperSecretObjectionErr12345"
+
+        def fake_popen_unavail(cmd, **kwargs):
+            proc = mock.MagicMock()
+            proc.stdout = io.BytesIO(b"")
+            proc.stderr = io.BytesIO(f"{sec_val} {'y' * 350} Unable to connect to frida-server".encode("utf-8"))
+            proc.wait.return_value = 1
+            return proc
+
+        with mock.patch.object(OBJ, "objection_bin", return_value="/usr/bin/objection"), \
+                mock.patch.object(OBJ, "_probe_cli_capabilities", return_value=("1.12.5", "-n", True, True)), \
+                mock.patch.object(D, "list_devices", return_value=[{"serial": "emulator-5554"}]), \
+                mock.patch.object(D, "is_emulator", return_value=True), \
+                mock.patch("subprocess.Popen", side_effect=fake_popen_unavail):
+            with self.assertRaises(OBJ.ObjectionStageError) as ctx_err:
+                OBJ.scan_apk(self.apk, wd, cfg=cfg_live)
+            self.assertEqual(ctx_err.exception.outcome, "unavailable")
+            self.assertNotIn("SuperSecretObjectionErr12345", str(ctx_err.exception))
+
+        # Timeout calls _kill_tree cleanly
+        def fake_popen_timeout(cmd, **kwargs):
+            proc = mock.MagicMock()
+            proc.pid = 73737
+            proc.stdout = io.BytesIO(b"")
+            proc.stderr = io.BytesIO(b"")
+            proc.wait.side_effect = [subprocess.TimeoutExpired(cmd, 1.0), 0]
+            return proc
+
+        with mock.patch.object(OBJ, "objection_bin", return_value="/usr/bin/objection"), \
+                mock.patch.object(OBJ, "_probe_cli_capabilities", return_value=("1.12.5", "-n", True, True)), \
+                mock.patch.object(D, "list_devices", return_value=[{"serial": "emulator-5554"}]), \
+                mock.patch.object(D, "is_emulator", return_value=True), \
+                mock.patch("subprocess.Popen", side_effect=fake_popen_timeout), \
+                mock.patch.object(OBJ, "_kill_tree") as m_kill:
+            with self.assertRaises(OBJ.ObjectionStageError) as ctx_to:
+                OBJ.scan_apk(self.apk, wd, cfg=cfg_live)
+            self.assertEqual(ctx_to.exception.outcome, "timeout")
+            m_kill.assert_called_once()
+
+        # Single canonical lockfile must fail loudly on OSError rather than falling back to /tmp
+        with mock.patch("os.open", side_effect=PermissionError("denied")):
+            with self.assertRaises(OBJ.ObjectionStageError) as ctx_lock_open:
+                with OBJ._live_objection_guard(wd, wait_budget=0.2):
+                    pass
+            self.assertEqual(ctx_lock_open.exception.outcome, "error")
+
+        # Cross-process flock blocks without deadlocking other in-process threads
+        if os.name == "posix":
+            import fcntl
+            import threading
+            import time
+
+            lock_fd = os.open(wd.parent / ".objection-live.lock", os.O_CREAT | os.O_RDWR, 0o600)
+            try:
+                fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                results: dict[str, tuple[str, float]] = {}
+
+                def _worker(tag: str, budget_s: float) -> None:
+                    t0 = time.monotonic()
+                    try:
+                        with OBJ._live_objection_guard(wd, wait_budget=budget_s):
+                            results[tag] = ("acquired", time.monotonic() - t0)
+                    except OBJ.ObjectionStageError as exc:
+                        results[tag] = (exc.outcome, time.monotonic() - t0)
+
+                t_long = threading.Thread(target=_worker, args=("long", 0.5))
+                t_short = threading.Thread(target=_worker, args=("short", 0.1))
+                t_long.start()
+                time.sleep(0.03)
+                t_short.start()
+                t_short.join(timeout=2.0)
+                t_long.join(timeout=2.0)
+                self.assertEqual(results["short"][0], "timeout")
+                self.assertLess(results["short"][1], 0.35)
+                self.assertEqual(results["long"][0], "timeout")
+            finally:
+                fcntl.flock(lock_fd, fcntl.LOCK_UN)
+                os.close(lock_fd)
+
+    def test_findings_redaction_mutable_libs_caps_and_schema(self):
+        obs = {
+            "package": "com.example.cap",
+            "modules": [
+                {"name": "libone.so", "base": "0x1000", "size": "0x2000", "path": "/data/local/tmp/libone.so"},
+                {"name": "libtwo.so", "base": "0x3000", "size": "0x2000", "path": "/sdcard/libtwo.so"},
+                {"name": "libpriv.so", "base": "0x4000", "size": "0x1000", "path": "/data/data/com.example.cap/lib/libpriv.so"},
+                {"name": "libc.so", "base": "0x5000", "size": "0x2000", "path": "/system/lib64/libc.so"},
+            ],
+            "env_dirs": {"Files": "/data/user/0/com.example.cap/files"},
+            "keystore_entries": [{"alias": "k1", "is_key": True, "is_certificate": False}],
+            "activities": ["com.example.cap.A", "Not A Valid Banner!"],
+            "services": [],
+            "receivers": [],
+        }
+        # Generated Kotlin/Java component names (_ / $) kept while invalid banners filtered out
+        self.assertEqual(
+            OBJ.parse_component_list_output(
+                "- com.example.cap.A\n"
+                "- com.example.$Proxy0\n"
+                "- com.example._Hidden\n"
+                "Found 3\nrandom_no_dot\n[info] ignored.dot"
+            ),
+            ["com.example.cap.A", "com.example.$Proxy0", "com.example._Hidden"],
+        )
+
+        # max_findings=0 or string "2" both warn in validate_config and fall back to DEFAULT_MAX_FINDINGS
+        uncapped, meta_zero = OBJ.findings_from_observations(
+            obs,
+            package="com.example.cap",
+            cfg=self._cfg({"analyzers": {"objection": {"max_findings": 0}}}),
+        )
+        self.assertFalse(meta_zero["truncated"])
+        self.assertEqual(len(uncapped), 6)
+        str_res, meta_str = OBJ.findings_from_observations(
+            obs,
+            package="com.example.cap",
+            cfg=self._cfg({"analyzers": {"objection": {"max_findings": "2"}}}),
+        )
+        self.assertFalse(meta_str["truncated"])
+        self.assertEqual(len(str_res), 6)
+        priv_finding = next(f for f in uncapped if f["rule_id"] == "OBJECTION-APP-PRIVATE-MODULE-LOAD")
+        self.assertEqual(priv_finding["severity"], "info")
+
+        capped, meta = OBJ.findings_from_observations(
+            obs,
+            package="com.example.cap",
+            cfg=self._cfg({"analyzers": {"objection": {"max_findings": 2}}}),
+        )
+        self.assertEqual(len(capped), 2)
+        self.assertTrue(meta["truncated"])
+        self.assertEqual(meta["total_before_cap"], 6)
+        for item in capped:
+            self.assertEqual(item["severity"], "high")
+            SC.validate_finding(SC.from_plugin(item, engine="objection", artefact=OBJ.ARTEFACT_NAME))
+
+    def test_runner_contract_timeout_cap_and_cli_integration(self):
+        m = PR.discover()["objection"]
+        # plugin_timeout honors analyzers.objection.timeout_sec because manifest omits timeout_sec
+        self.assertEqual(PR.plugin_timeout(m, cfg=C.Config({"analyzers": {"objection": {"timeout_sec": 42}}})), 42)
+
+        runner_spec = importlib.util.spec_from_file_location(
+            "objection_plugin_runner", ROOT / "audit" / "plugins" / "objection" / "runner.py"
+        )
+        runner_mod = importlib.util.module_from_spec(runner_spec)
+        assert runner_spec and runner_spec.loader
+        runner_spec.loader.exec_module(runner_mod)
+
+        self.assertEqual(runner_mod._outer_timeout_cap(C.Config({"analyzers": {"objection": {"timeout_sec": 30}}})), 25)
+        self.assertEqual(runner_mod._outer_timeout_cap(C.Config({"analyzers": {"objection": {"timeout_sec": 8}}})), 5)
+        self.assertEqual(runner_mod._outer_timeout_cap(C.Config({"analyzers": {"objection": {"timeout_sec": 5}}})), 4)
+
+        wd = self.work / "com.example.runner"
+        wd.mkdir(parents=True, exist_ok=True)
+        C.write_json(wd / "inventory.json", {"package": "com.example.runner"})
+        with mock.patch.object(runner_mod, "_load_plugin_config", return_value=C.Config(self._cfg())):
+            with mock.patch.object(OBJ, "scan_apk", side_effect=OBJ.ObjectionStageError("unavailable", outcome="unavailable")):
+                self.assertEqual(runner_mod.main(["--apk", str(self.apk), "--workdir", str(wd)]), 0)
+            with mock.patch.object(OBJ, "scan_apk", side_effect=OBJ.ObjectionStageError("timeout", outcome="timeout")):
+                self.assertEqual(runner_mod.main(["--apk", str(self.apk), "--workdir", str(wd)]), 124)
+            with mock.patch.object(OBJ, "scan_apk", side_effect=OBJ.ObjectionStageError("disallowed", outcome="error")):
+                self.assertEqual(runner_mod.main(["--apk", str(self.apk), "--workdir", str(wd)]), 1)
+            with mock.patch.object(OBJ, "scan_apk", side_effect=FileNotFoundError("objection")):
+                self.assertEqual(runner_mod.main(["--apk", str(self.apk), "--workdir", str(wd)]), 0)
+
+        # End-to-end plugin host run with offline session.log inside workdir
+        obj_dir = wd / "dynamic" / "objection"
+        obj_dir.mkdir(parents=True, exist_ok=True)
+        (obj_dir / "session.log").write_text(
+            "(com.example.runner) [usb] # env\nDocuments Path     /data/user/0/com.example.runner/files\n",
+            encoding="utf-8",
+        )
+        res_ok = PR.run_plugin(m, apk=self.apk, cfg=self._cfg({"analyzers": {"objection": {"enabled": True}}}), workdir=wd)
+        self.assertEqual(res_ok["status"], PR.STATUS_OK)
+        self.assertEqual(res_ok["findings"], 1)
+
+        wd_empty = self.work / "com.example.empty"
+        wd_empty.mkdir(parents=True, exist_ok=True)
+        C.write_json(wd_empty / "inventory.json", {"package": "com.example.empty"})
+        (wd_empty / "dynamic" / "objection").mkdir(parents=True, exist_ok=True)
+        (wd_empty / "dynamic" / "objection" / "session.log").write_text("", encoding="utf-8")
+        res_empty = PR.run_plugin(m, apk=self.apk, cfg=self._cfg({"analyzers": {"objection": {"enabled": True}}}), workdir=wd_empty)
+        self.assertEqual(res_empty["status"], PR.STATUS_RAN_NO_FINDINGS)
+
+        # CLI integration: plugins --list and all --skip objection
+        apks_dir = self.root / "apks"
+        apks_dir.mkdir(exist_ok=True)
+        _make_apk(apks_dir / "sample.apk")
+        cfg_file = self.root / "cfg.json"
+        cfg_file.write_text(
+            json.dumps(self._cfg({"paths": {"apks": str(apks_dir), "work": str(self.work), "reports": str(self.reports)}})),
+            encoding="utf-8",
+        )
+        buf = io.StringIO()
+        with mock.patch("sys.stdout", buf):
+            self.assertEqual(CLI.main(["plugins", "--list", "--config", str(cfg_file)]), 0)
+        self.assertIn("objection:", buf.getvalue())
+
+        rc = CLI.main([
+            "all",
+            "--config", str(cfg_file),
+            "--apk", str(apks_dir / "sample.apk"),
+            "--skip", "inventory",
+            "--skip", "static",
+            "--skip", "apkid",
+            "--skip", "sca",
+            "--skip", "sbom",
+            "--skip", "mobsf",
+            "--skip", "objection",
+            "--skip", "report",
+        ])
+        self.assertEqual(rc, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
