@@ -1,0 +1,14 @@
+{
+  "name": "objection",
+  "version": "1.0",
+  "description": "Objection analyst-mode runtime inspection via read-only batch commands or saved session transcripts (optional plugin)",
+  "license": "GPL-3.0-only (external CLI invoked strictly via subprocess; never imported or vendored)",
+  "attribution": "Objection (https://github.com/sensepost/objection, GPL-3.0-only) is an optional analyst-mode Frida toolkit invoked strictly via external subprocess (`objection -S <serial> -n <pkg> run ...`). Zero GPL-3.0 objection code is imported or bundled into SecAudit.",
+  "offline": true,
+  "network": "denied",
+  "command": ["objection", "-S", "<serial>", "-n", "<pkg>", "run", "<readonly_cmd>"],
+  "config_key": "analyzers.objection.enabled",
+  "artefact": "findings.objection.json",
+  "stage": "objection",
+  "entry": "audit/plugins/objection/runner.py"
+}

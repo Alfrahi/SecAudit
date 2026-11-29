@@ -320,6 +320,7 @@ DEFAULT_STAGE_BUDGETS: dict[str, float] = {
     "syft": 180.0,
     "r2frida": 180.0,
     "mitmproxy": 180.0,
+    "objection": 180.0,
     "sca": 3600.0,
     "sbom": 300.0,
     "mobsf": 900.0,
@@ -756,6 +757,7 @@ KNOWN_CONFIG_SCHEMA = {
         "syft": (dict,),
         "r2frida": (dict,),
         "mitmproxy": (dict,),
+        "objection": (dict,),
     },
     "dynamic": {
         "surface_unmatched_events": (bool,),
@@ -781,6 +783,7 @@ KNOWN_CONFIG_SCHEMA = {
         "syft": (int, float),
         "r2frida": (int, float),
         "mitmproxy": (int, float),
+        "objection": (int, float),
         "sca": (int, float),
         "sbom": (int, float),
         "mobsf": (int, float),
@@ -967,6 +970,33 @@ def validate_config(cfg: dict) -> list[str]:
                             warnings.append(
                                 f"invalid analyzers.mitmproxy.listen_host '{mhost}'; must be loopback-only"
                             )
+        obj = analyzers_cfg.get("objection")
+        if isinstance(obj, dict):
+            omode = obj.get("mode")
+            if omode is not None:
+                if not isinstance(omode, str) or omode.strip().lower() not in ("", "attach", "spawn"):
+                    warnings.append(
+                        f"invalid analyzers.objection.mode '{omode}'; expected attach or spawn"
+                    )
+            ocmds = obj.get("commands")
+            if ocmds is not None:
+                if not isinstance(ocmds, list):
+                    warnings.append(
+                        f"analyzers.objection.commands expected list, got {type(ocmds).__name__}"
+                    )
+                else:
+                    from .plugin_allowlists import OBJECTION_ALLOWED_COMMAND_SET
+
+                    for item in ocmds:
+                        if not isinstance(item, str) or " ".join(item.strip().lower().split()) not in OBJECTION_ALLOWED_COMMAND_SET:
+                            warnings.append(
+                                f"disallowed analyzers.objection.commands entry {item!r}; read-only allowlist only"
+                            )
+            omax = obj.get("max_findings")
+            if omax is not None and (isinstance(omax, bool) or not isinstance(omax, int) or omax < 1):
+                warnings.append(
+                    f"analyzers.objection.max_findings must be a positive integer, got {omax!r}"
+                )
 
     sca = cfg.get("sca")
     if isinstance(sca, dict):
@@ -1221,6 +1251,27 @@ def load_config(path: Path | str | None = None) -> Config:
                 "serial": "",
                 "package": "",
                 "max_file_bytes": 67108864,
+                "max_output_bytes": 16777216,
+                "max_findings": 500,
+                "timeout_sec": 180,
+            },
+            "objection": {
+                "enabled": False,
+                "binary": "objection",
+                "mode": "attach",
+                "session_file": "",
+                "serial": "",
+                "package": "",
+                "commands": [
+                    "env",
+                    "android keystore list",
+                    "android hooking list activities",
+                    "android hooking list services",
+                    "android hooking list receivers",
+                    "memory list modules",
+                ],
+                "command_timeout_sec": 25,
+                "max_file_bytes": 16777216,
                 "max_output_bytes": 16777216,
                 "max_findings": 500,
                 "timeout_sec": 180,
