@@ -1321,7 +1321,20 @@
           ],
           "partialFingerprints": {
             "primaryLocationHash": "86d838c0e7256368aa8bf0171b733a779c0f131774a5331ba75372164903f659"
-          }
+          },
+          "relatedLocations": [
+            {
+              "id": 1,
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 82
+                }
+              }
+            }
+          ]
         },
         {
           "ruleId": "SECRET-STRIPE-KEY",
@@ -1353,7 +1366,20 @@
           ],
           "partialFingerprints": {
             "primaryLocationHash": "2afd3e0381bf71a5146174a8bf8cae484717506f7586e9e781cc62e534148b2e"
-          }
+          },
+          "relatedLocations": [
+            {
+              "id": 1,
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 30
+                }
+              }
+            }
+          ]
         },
         {
           "ruleId": "NET-TRUST-ALL",
@@ -1417,7 +1443,31 @@
           ],
           "partialFingerprints": {
             "primaryLocationHash": "376b4a1fa0911d2be31bd4936ad9de9251c6bf8d2c1d39d2859ef504a6001779"
-          }
+          },
+          "relatedLocations": [
+            {
+              "id": 1,
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 98
+                }
+              }
+            },
+            {
+              "id": 2,
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 104
+                }
+              }
+            }
+          ]
         },
         {
           "ruleId": "SECRET-STRIPE-KEY",
@@ -1566,7 +1616,20 @@
           ],
           "partialFingerprints": {
             "primaryLocationHash": "8d8a77aaf85b33a253bb83b6118c8f3fe22c4cc01779471e603e3e3d5c0bbe37"
-          }
+          },
+          "relatedLocations": [
+            {
+              "id": 1,
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 71
+                }
+              }
+            }
+          ]
         },
         {
           "ruleId": "WEB-SSL-ERROR",
@@ -1686,7 +1749,20 @@
           ],
           "partialFingerprints": {
             "primaryLocationHash": "149be42fa667c1521637ac6fa2de54ed47b403532e74d8bef0b1d7437d6edf05"
-          }
+          },
+          "relatedLocations": [
+            {
+              "id": 1,
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 78
+                }
+              }
+            }
+          ]
         },
         {
           "ruleId": "IPC-DYNAMIC-LOAD",
@@ -1718,7 +1794,20 @@
           ],
           "partialFingerprints": {
             "primaryLocationHash": "82252697a7a050cd8a8664d8fb613c81e342cefff24d670c12d220256c91950c"
-          }
+          },
+          "relatedLocations": [
+            {
+              "id": 1,
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 125
+                }
+              }
+            }
+          ]
         },
         {
           "ruleId": "SECRET-JWT-TOKEN",
@@ -1750,7 +1839,20 @@
           ],
           "partialFingerprints": {
             "primaryLocationHash": "203e8ba277f938039158ae906b942ec7d789c39e360df0e88e4ffa09b28c3297"
-          }
+          },
+          "relatedLocations": [
+            {
+              "id": 1,
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 130
+                }
+              }
+            }
+          ]
         },
         {
           "ruleId": "WEB-UNIVERSAL-FILE-ACCESS",
@@ -1898,26 +2000,6 @@
             "text": "Sensitive value written to SharedPreferences without encryption: 3 occurrence(s) across 1 file(s); impact: Plaintext credentials/PII in app-private storage; readable when backup or root is available (putBoolean/putLong and metric keys are out of scope by construction)."
           },
           "locations": [
-            {
-              "physicalLocation": {
-                "artifactLocation": {
-                  "uri": "com/secaudit/fixture/VulnApp.java"
-                },
-                "region": {
-                  "startLine": 148
-                }
-              }
-            },
-            {
-              "physicalLocation": {
-                "artifactLocation": {
-                  "uri": "com/secaudit/fixture/VulnApp.java"
-                },
-                "region": {
-                  "startLine": 148
-                }
-              }
-            },
             {
               "physicalLocation": {
                 "artifactLocation": {

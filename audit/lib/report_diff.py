@@ -1,0 +1,336 @@
+"""Cross-run report comparison and evidence bundle export helpers."""
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+import os
+import tempfile
+import zipfile
+from pathlib import Path
+from typing import Any
+
+from . import common as C
+from .report_common import CONF_RANK
+
+_BUNDLE_EXACT_JSONS = frozenset({
+    "inventory.json",
+    "static.json",
+    "sca.json",
+    "mobsf.json",
+    "coverage.json",
+    "findings.all.json",
+    "run_manifest.json",
+})
+
+
+def _finding_key(f: dict[str, Any]) -> str:
+    fid = str(f.get("finding_id") or "").strip()
+    if fid:
+        return fid
+    rid = str(f.get("rule_id") or "")
+    loc = str(f.get("location") or "").strip()
+    if not loc:
+        raw_locs = f.get("locations")
+        if isinstance(raw_locs, list) and raw_locs:
+            first = raw_locs[0]
+            if isinstance(first, dict):
+                f_file = str(first.get("file") or "").strip()
+                f_line = first.get("line")
+                loc = f"{f_file}:{f_line}" if f_file and f_line else f_file
+            elif first:
+                loc = str(first).strip()
+    if loc:
+        return f"{rid}:{loc}"
+    # Deterministic digest avoids collapsing distinct unlocated findings onto `rule_id:`
+    raw_bytes = json.dumps(f, sort_keys=True, default=str).encode("utf-8")
+    return f"{rid}:sha256:{hashlib.sha256(raw_bytes).hexdigest()[:12]}"
+
+
+def _collect_bucketed_findings(doc: dict[str, Any]) -> dict[str, tuple[str, dict[str, Any]]]:
+    """Flatten ``findings``, ``leads``, and ``suppressed`` with bucket provenance."""
+    out: dict[str, tuple[str, dict[str, Any]]] = {}
+    for bucket, key in (("primary", "findings"), ("leads", "leads"), ("suppressed", "suppressed")):
+        items = doc.get(key)
+        if not isinstance(items, list):
+            continue
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            eff_bucket = "suppressed" if item.get("suppressed") else bucket
+            out[_finding_key(item)] = (eff_bucket, item)
+    return out
+
+
+def _finite_number(val: Any) -> float | None:
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        return None
+    fval = float(val)
+    return fval if math.isfinite(fval) else None
+
+
+def _doc_package(doc: dict[str, Any]) -> str:
+    meta = doc.get("metadata") if isinstance(doc.get("metadata"), dict) else {}
+    return str(meta.get("pkg") or doc.get("package") or "")
+
+
+def _doc_score(doc: dict[str, Any]) -> float | None:
+    meta = doc.get("metadata") if isinstance(doc.get("metadata"), dict) else {}
+    raw = meta.get("score") if "score" in meta else doc.get("score")
+    return _finite_number(raw)
+
+
+def compare_reports(
+    current: dict[str, Any] | Any,
+    previous: dict[str, Any] | Any,
+) -> dict[str, Any]:
+    """Compare two JSON report payloads by ``finding_id`` across primary/leads/suppressed buckets."""
+    cur_doc: dict[str, Any] = current if isinstance(current, dict) else {}
+    prev_doc: dict[str, Any] = previous if isinstance(previous, dict) else {}
+    cur_map = _collect_bucketed_findings(cur_doc)
+    prev_map = _collect_bucketed_findings(prev_doc)
+
+    new_findings: list[dict[str, Any]] = []
+    fixed_findings: list[dict[str, Any]] = []
+    regressed_findings: list[dict[str, Any]] = []
+    improved_findings: list[dict[str, Any]] = []
+    unchanged_count = 0
+    sup_new = 0
+    sup_unchanged = 0
+    sup_removed = 0
+
+    for key, (cur_bucket, f) in cur_map.items():
+        if key not in prev_map:
+            if cur_bucket == "suppressed":
+                sup_new += 1
+                unchanged_count += 1
+            else:
+                new_findings.append(f)
+            continue
+
+        prev_bucket, pf = prev_map[key]
+        was_suppressed = prev_bucket == "suppressed"
+        is_suppressed = cur_bucket == "suppressed"
+        if was_suppressed and is_suppressed:
+            sup_unchanged += 1
+            unchanged_count += 1
+            continue
+
+        cur_sev = C.SEV_ORDER.get(str(f.get("severity", "info")).lower(), 0)
+        prev_sev = C.SEV_ORDER.get(str(pf.get("severity", "info")).lower(), 0)
+        cur_conf = CONF_RANK.get(str(f.get("confidence", "potential")).lower(), 1)
+        prev_conf = CONF_RANK.get(str(pf.get("confidence", "potential")).lower(), 1)
+
+        if (
+            (was_suppressed and not is_suppressed)
+            or (prev_bucket == "leads" and cur_bucket == "primary")
+            or cur_sev > prev_sev
+            or cur_conf > prev_conf
+        ):
+            regressed_findings.append({
+                "finding_id": key,
+                "rule_id": f.get("rule_id"),
+                "title": f.get("title"),
+                "location": f.get("location"),
+                "previous_severity": pf.get("severity"),
+                "current_severity": f.get("severity"),
+                "previous_confidence": pf.get("confidence"),
+                "current_confidence": f.get("confidence"),
+                "previous_bucket": prev_bucket,
+                "current_bucket": cur_bucket,
+            })
+        elif (
+            (not was_suppressed and is_suppressed)
+            or (prev_bucket == "primary" and cur_bucket == "leads")
+            or cur_sev < prev_sev
+            or cur_conf < prev_conf
+        ):
+            improved_findings.append({
+                "finding_id": key,
+                "rule_id": f.get("rule_id"),
+                "title": f.get("title"),
+                "location": f.get("location"),
+                "previous_severity": pf.get("severity"),
+                "current_severity": f.get("severity"),
+                "previous_confidence": pf.get("confidence"),
+                "current_confidence": f.get("confidence"),
+                "previous_bucket": prev_bucket,
+                "current_bucket": cur_bucket,
+            })
+        else:
+            unchanged_count += 1
+
+    for key, (prev_bucket, pf) in prev_map.items():
+        if key not in cur_map:
+            if prev_bucket == "suppressed":
+                sup_removed += 1
+            else:
+                fixed_findings.append(pf)
+
+    cur_score = _doc_score(cur_doc)
+    prev_score = _doc_score(prev_doc)
+    score_delta = (
+        round(cur_score) - round(prev_score)
+        if cur_score is not None and prev_score is not None
+        else None
+    )
+
+    return {
+        "schema_version": "1.0",
+        "current_package": _doc_package(cur_doc),
+        "previous_package": _doc_package(prev_doc),
+        "score_delta": score_delta,
+        "summary": {
+            "new": len(new_findings),
+            "fixed": len(fixed_findings),
+            "regressed": len(regressed_findings),
+            "improved": len(improved_findings),
+            "unchanged": unchanged_count,
+        },
+        "suppressed_delta": {
+            "new": sup_new,
+            "unchanged": sup_unchanged,
+            "removed": sup_removed,
+        },
+        "new": new_findings,
+        "fixed": fixed_findings,
+        "regressed": regressed_findings,
+        "improved": improved_findings,
+    }
+
+
+def format_compare_text(diff: dict[str, Any]) -> str:
+    """Format a ``compare_reports`` dict into a concise human-readable summary."""
+    s = diff.get("summary", {})
+    lines = [
+        f"Compare: new={s.get('new', 0)}, fixed={s.get('fixed', 0)}, "
+        f"regressed={s.get('regressed', 0)}, improved={s.get('improved', 0)}, "
+        f"unchanged={s.get('unchanged', 0)}"
+    ]
+    if diff.get("score_delta") is not None:
+        delta = int(diff["score_delta"])
+        sign = "+" if delta > 0 else ""
+        lines.append(f"Score delta: {sign}{delta}")
+    for label, key in (
+        ("New", "new"),
+        ("Regressed", "regressed"),
+        ("Improved", "improved"),
+        ("Fixed", "fixed"),
+    ):
+        items = diff.get(key) or []
+        if items:
+            lines.append(f"{label} ({len(items)}):")
+            for item in items[:20]:
+                fid = item.get("finding_id") or _finding_key(item)
+                rid = item.get("rule_id", "")
+                loc = item.get("location", "")
+                lines.append(f"  - [{fid}] {rid} ({loc})")
+            if len(items) > 20:
+                lines.append(f"  ... ({len(items) - 20} more)")
+    return "\n".join(lines)
+
+
+def _allowed_bundle_files(wd: Path, *, exclude: Path | None = None) -> list[Path]:
+    """Collect canonical SecAudit JSON artefacts inside *wd*, skipping caches/intermediaries."""
+    found: list[Path] = []
+    seen: set[Path] = set()
+    wd_resolved = wd.resolve()
+
+    def _add(p: Path) -> None:
+        if not p.is_file() or p.is_symlink():
+            return
+        rp = p.resolve()
+        if not rp.is_relative_to(wd_resolved):
+            return
+        if exclude is not None and rp == exclude:
+            return
+        if rp not in seen:
+            seen.add(rp)
+            found.append(p)
+
+    for entry in sorted(wd.iterdir()):
+        if entry.name in _BUNDLE_EXACT_JSONS:
+            _add(entry)
+        elif (entry.name.startswith("sbom.") or entry.name.startswith("findings.")) and entry.name.endswith(".json"):
+            _add(entry)
+
+    dyn_dir = wd / "dynamic"
+    if dyn_dir.is_dir() and not dyn_dir.is_symlink():
+        _add(dyn_dir / "findings.json")
+        for sub in sorted(dyn_dir.iterdir()):
+            if sub.is_dir() and not sub.is_symlink():
+                for jf in sorted(sub.glob("*.json")):
+                    _add(jf)
+    return found
+
+
+def export_evidence_bundle(
+    workdir: Path,
+    out_zip: Path,
+    *,
+    extra_files: list[Path] | None = None,
+) -> Path:
+    """Package canonical JSON artefacts and extra reports into an atomic zip with SHA-256 manifest."""
+    wd = Path(workdir)
+    if not wd.is_dir():
+        raise FileNotFoundError(f"work directory not found: {wd}")
+
+    out_zip = Path(out_zip)
+    if out_zip.suffix.lower() == ".json":
+        raise ValueError(f"bundle destination must be a archive path, not .json: {out_zip}")
+
+    out_resolved = out_zip.resolve()
+    wd_resolved = wd.resolve()
+    candidates = _allowed_bundle_files(wd, exclude=out_resolved)
+    seen_resolved = {p.resolve() for p in candidates}
+    for p in extra_files or []:
+        pp = Path(p)
+        if pp.is_file() and not pp.is_symlink():
+            rp = pp.resolve()
+            if rp != out_resolved and rp not in seen_resolved:
+                seen_resolved.add(rp)
+                candidates.append(pp)
+
+    if not candidates:
+        raise ValueError(f"no canonical artefacts found to bundle in {wd}")
+
+    out_zip.parent.mkdir(parents=True, exist_ok=True)
+    manifest: list[dict[str, Any]] = []
+    used_arcnames: set[str] = set()
+
+    def _unique_arcname(p: Path) -> str:
+        rp = p.resolve()
+        base_path = rp.relative_to(wd_resolved) if rp.is_relative_to(wd_resolved) else Path(p.name)
+        base = base_path.as_posix()
+        if base not in used_arcnames and base != "bundle_manifest.json":
+            used_arcnames.add(base)
+            return base
+        idx = 2
+        while True:
+            cand_name = f"{base_path.stem}_{idx}{base_path.suffix}"
+            cand = (base_path.parent / cand_name).as_posix()
+            if cand not in used_arcnames and cand != "bundle_manifest.json":
+                used_arcnames.add(cand)
+                return cand
+            idx += 1
+
+    tmp_fd, tmp_name = tempfile.mkstemp(prefix=".secaudit-bundle-", suffix=".tmp", dir=str(out_zip.parent))
+    os.close(tmp_fd)
+    tmp_path = Path(tmp_name)
+    try:
+        with zipfile.ZipFile(tmp_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            for p in candidates:
+                arcname = _unique_arcname(p)
+                data = p.read_bytes()
+                sha = hashlib.sha256(data).hexdigest()
+                zf.writestr(arcname, data)
+                manifest.append({"path": arcname, "bytes": len(data), "sha256": sha})
+            zf.writestr(
+                "bundle_manifest.json",
+                json.dumps({"schema_version": "1.0", "files": manifest}, indent=2),
+            )
+        os.replace(tmp_path, out_zip)
+    except BaseException:
+        tmp_path.unlink(missing_ok=True)
+        raise
+    return out_zip
