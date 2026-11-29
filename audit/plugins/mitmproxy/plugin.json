@@ -1,0 +1,15 @@
+{
+  "name": "mitmproxy",
+  "version": "1.0",
+  "description": "mitmproxy passive HTTP(S) flow analysis via offline captures or read-only observer addon on loopback --mode regular (optional analyst-mode plugin; never replaces ZAP)",
+  "license": "MIT (external CLI invoked strictly via subprocess; never imported into SecAudit host)",
+  "attribution": "mitmproxy (https://mitmproxy.org, MIT) is an optional analyst-mode capture observer invoked strictly via subprocess (`mitmdump -q -n -r ...` offline or loopback `--mode regular` with a read-only observer addon and isolated confdir). Request/response mutation, active scanning, fuzzing, and replay are prohibited.",
+  "offline": false,
+  "network": "optional",
+  "command": ["mitmdump", "-q", "-n", "-r", "<capture>", "-s", "audit/plugins/mitmproxy/_passive_addon.py"],
+  "config_key": "analyzers.mitmproxy.enabled",
+  "artefact": "findings.mitmproxy.json",
+  "stage": "mitmproxy",
+  "timeout_sec": 180,
+  "entry": "audit/plugins/mitmproxy/runner.py"
+}

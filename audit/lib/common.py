@@ -319,6 +319,7 @@ DEFAULT_STAGE_BUDGETS: dict[str, float] = {
     "exodus": 120.0,
     "syft": 180.0,
     "r2frida": 180.0,
+    "mitmproxy": 180.0,
     "sca": 3600.0,
     "sbom": 300.0,
     "mobsf": 900.0,
@@ -754,6 +755,7 @@ KNOWN_CONFIG_SCHEMA = {
         "exodus": (dict,),
         "syft": (dict,),
         "r2frida": (dict,),
+        "mitmproxy": (dict,),
     },
     "dynamic": {
         "surface_unmatched_events": (bool,),
@@ -778,6 +780,7 @@ KNOWN_CONFIG_SCHEMA = {
         "exodus": (int, float),
         "syft": (int, float),
         "r2frida": (int, float),
+        "mitmproxy": (int, float),
         "sca": (int, float),
         "sbom": (int, float),
         "mobsf": (int, float),
@@ -935,6 +938,35 @@ def validate_config(cfg: dict) -> list[str]:
         scope = zap["scope"]
         if isinstance(scope, str) and scope.strip().lower() not in ("observed",):
             warnings.append(f"invalid zap.scope '{scope}'; expected observed")
+
+    analyzers_cfg = cfg.get("analyzers")
+    if isinstance(analyzers_cfg, dict):
+        mitm = analyzers_cfg.get("mitmproxy")
+        if isinstance(mitm, dict):
+            mmode = mitm.get("mode")
+            if mmode is not None:
+                if not isinstance(mmode, str) or mmode.strip().lower() not in ("", "passive", "observe", "read-only"):
+                    warnings.append(
+                        f"invalid analyzers.mitmproxy.mode '{mmode}'; mitmproxy is strictly passive-only"
+                    )
+            mhost = mitm.get("listen_host")
+            if mhost is not None:
+                if not isinstance(mhost, str):
+                    warnings.append(
+                        f"analyzers.mitmproxy.listen_host expected str, got {type(mhost).__name__}"
+                    )
+                else:
+                    h_norm = mhost.strip().lower()
+                    if h_norm and h_norm != "localhost":
+                        import ipaddress
+                        try:
+                            is_lb = ipaddress.ip_address(h_norm).is_loopback
+                        except ValueError:
+                            is_lb = False
+                        if not is_lb:
+                            warnings.append(
+                                f"invalid analyzers.mitmproxy.listen_host '{mhost}'; must be loopback-only"
+                            )
 
     sca = cfg.get("sca")
     if isinstance(sca, dict):
@@ -1174,6 +1206,21 @@ def load_config(path: Path | str | None = None) -> Config:
                 "serial": "",
                 "mode": "spawn",
                 "include_system_libs": False,
+                "max_output_bytes": 16777216,
+                "max_findings": 500,
+                "timeout_sec": 180,
+            },
+            "mitmproxy": {
+                "enabled": False,
+                "binary": "mitmdump",
+                "mode": "passive",
+                "capture_file": "",
+                "listen_host": "127.0.0.1",
+                "listen_port": 8081,
+                "duration_sec": 30,
+                "serial": "",
+                "package": "",
+                "max_file_bytes": 67108864,
                 "max_output_bytes": 16777216,
                 "max_findings": 500,
                 "timeout_sec": 180,

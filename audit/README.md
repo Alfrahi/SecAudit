@@ -305,7 +305,14 @@ machine-specific absolute paths.
                               "package": "", "serial": "", "mode": "spawn",
                               "include_system_libs": false,
                               "max_output_bytes": 16777216,
-                              "max_findings": 500, "timeout_sec": 180 } },
+                              "max_findings": 500, "timeout_sec": 180 },
+                 "mitmproxy": { "enabled": false, "binary": "mitmdump",
+                                "mode": "passive", "capture_file": "",
+                                "listen_host": "127.0.0.1", "listen_port": 8081,
+                                "duration_sec": 30, "serial": "", "package": "",
+                                "max_file_bytes": 67108864,
+                                "max_output_bytes": 16777216,
+                                "max_findings": 500, "timeout_sec": 180 } },
 
   "sbom":  { "enabled": true, "spdx": true, "include_dex_fingerprints": true,
              "dex_max_entry_bytes": 67108864, "dex_max_total_bytes": 134217728,
@@ -337,6 +344,7 @@ machine-specific absolute paths.
     "exodus": 120,
     "syft": 180,
     "r2frida": 180,
+    "mitmproxy": 180,
     "sca": 3600,
     "sbom": 300,
     "mobsf": 900,
@@ -994,6 +1002,23 @@ set; children inherit the full environment only when `plugins.inherit_env` is se
   (`R2FRIDA-NATIVE-LIB-LOADED`) while excluding Frida's own agent libraries and
   degrading cleanly to `unavailable` when `r2`, `r2frida`, `frida-server`, or a
   connected device is absent. Run directly via `./sec-audit plugins --name r2frida --apk <apk>`.
+* **Optional mitmproxy passive capture plugin (`mitmproxy`):** disabled by default
+  (`analyzers.mitmproxy.enabled: false`; ZAP remains the only default proxy).
+  Supports strictly offline `.har`/`.jsonl`/`.json` and offline `.mitm`
+  decoding (`mitmdump -q -n -r ...`), or analyst-mode IPv4 loopback live capture
+  (`--listen-host 127.0.0.1 --mode regular`; `localhost` normalizes to
+  `127.0.0.1`, and `listen_port: 0` picks an ephemeral port with bind-race retry)
+  using our bundled read-only observer addon (`_passive_addon.py`) and an
+  isolated throwaway `HOME`/`XDG_CONFIG_HOME` (so user `~/.mitmproxy/config.yaml`
+  scripts/modifiers never load). Request/response modification, active scanning,
+  fuzzing, replay, arbitrary user scripts, and `--ssl-insecure` are prohibited;
+  `mitmproxy` is never imported into the SecAudit host; and live device captures
+  are serialized across processes via a workspace file lock (recommend `--jobs 1`
+  under long durations) while restoring any prior device `http_proxy`
+  unconditionally in `finally`. Emits redacted `MITM-*` findings
+  (`findings.mitmproxy.json`) and redacted flow summaries
+  (`dynamic/mitmproxy/mitmproxy_passive.json`). Run directly via
+  `./sec-audit plugins --name mitmproxy --apk <apk>`.
 
 | Rule | MASVS | Severity | Description |
 |---|---|---|---|
@@ -1378,7 +1403,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (992 passed, 5 skipped, no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1001 passed, 5 skipped, no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .
