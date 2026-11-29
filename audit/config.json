@@ -159,6 +159,17 @@
       "max_output_bytes": 33554432,
       "max_findings": 500,
       "timeout_sec": 180
+    },
+    "r2frida": {
+      "enabled": false,
+      "binary": "r2",
+      "package": "",
+      "serial": "",
+      "mode": "spawn",
+      "include_system_libs": false,
+      "max_output_bytes": 16777216,
+      "max_findings": 500,
+      "timeout_sec": 180
     }
   },
   "plugins": {
@@ -183,6 +194,7 @@
     "rizin": 180,
     "exodus": 120,
     "syft": 180,
+    "r2frida": 180,
     "sca": 3600,
     "sbom": 300,
     "mobsf": 900,

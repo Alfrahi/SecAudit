@@ -300,7 +300,12 @@ machine-specific absolute paths.
                  "syft": { "enabled": false, "binary": "syft",
                            "export_cyclonedx": true, "max_apk_bytes": 536870912,
                            "max_output_bytes": 33554432, "max_findings": 500,
-                           "timeout_sec": 180 } },
+                           "timeout_sec": 180 },
+                 "r2frida": { "enabled": false, "binary": "r2",
+                              "package": "", "serial": "", "mode": "spawn",
+                              "include_system_libs": false,
+                              "max_output_bytes": 16777216,
+                              "max_findings": 500, "timeout_sec": 180 } },
 
   "sbom":  { "enabled": true, "spdx": true, "include_dex_fingerprints": true,
              "dex_max_entry_bytes": 67108864, "dex_max_total_bytes": 134217728,
@@ -331,6 +336,7 @@ machine-specific absolute paths.
     "rizin": 180,
     "exodus": 120,
     "syft": 180,
+    "r2frida": 180,
     "sca": 3600,
     "sbom": 300,
     "mobsf": 900,
@@ -977,6 +983,17 @@ set; children inherit the full environment only when `plugins.inherit_env` is se
   CycloneDX 1.5 BOM (`sbom.syft.cdx.json` when `export_cyclonedx: true`; runs
   after the primary `sbom` stage `sbom.cdx.json`). Run
   directly via `./sec-audit plugins --name syft --apk <apk>`.
+* **Optional r2frida native runtime plugin (`r2frida`):** disabled by default
+  (`analyzers.r2frida.enabled: false`). Invokes `r2frida` (`MIT`) strictly via
+  external sandboxed `r2` subprocess (`r2 -q -e cfg.sandbox=true ... frida://...`)
+  on an explicitly authorized local emulator or USB ADB device (remote TCP
+  targets disallowed), inspecting live shared-library loads and process memory
+  mappings (`\ij;\ilj;\dmj`). Flags mutable/writable `.so` loads
+  (`R2FRIDA-MUTABLE-LIBRARY-LOAD`), non-JIT `rwx` memory regions
+  (`R2FRIDA-RWX-MEMORY`), and active app native libraries
+  (`R2FRIDA-NATIVE-LIB-LOADED`) while excluding Frida's own agent libraries and
+  degrading cleanly to `unavailable` when `r2`, `r2frida`, `frida-server`, or a
+  connected device is absent. Run directly via `./sec-audit plugins --name r2frida --apk <apk>`.
 
 | Rule | MASVS | Severity | Description |
 |---|---|---|---|
@@ -1361,7 +1378,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (986 passed, 5 skipped, no device/network)
+.venv/bin/python -m pytest -q                # fast suite (992 passed, 5 skipped, no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .

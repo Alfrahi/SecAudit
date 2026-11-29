@@ -1,0 +1,15 @@
+{
+  "name": "r2frida",
+  "version": "1.0",
+  "description": "r2frida native runtime shared-library, memory-map RWX, and mutable library load inspection on an authorized emulator/device (optional plugin)",
+  "license": "MIT (r2frida plugin; requires external radare2 [LGPL-3.0-or-later] + r2frida IO plugin invoked strictly via subprocess)",
+  "attribution": "r2frida (https://github.com/nowsecure/r2frida, MIT) invoked via external radare2 CLI (`r2 -q -e cfg.sandbox=true ... frida://...`) as an isolated optional subprocess on an explicitly authorized emulator/device.",
+  "offline": true,
+  "network": "denied",
+  "command": ["r2", "-q", "-e", "cfg.sandbox=true", "-e", "scr.color=0", "-e", "scr.interactive=false", "-e", "log.level=0", "-c", "\\ij;\\ilj;\\dmj", "frida://spawn/usb//<pkg>"],
+  "config_key": "analyzers.r2frida.enabled",
+  "artefact": "findings.r2frida.json",
+  "stage": "r2frida",
+  "timeout_sec": 180,
+  "entry": "audit/plugins/r2frida/runner.py"
+}
