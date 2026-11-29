@@ -551,6 +551,14 @@ Every rule ships with `cwe`, `description`, `impact`, `remediation` and `verify`
 metadata in JSON and Markdown reports. Severity is the rule's default; the
 report keeps the strongest severity/confidence when engines merge.
 
+A rule lives on the surface where its defect is actually expressed. TLS cipher
+suites are one such case: neither `AndroidManifest.xml` nor
+`network_security_config.xml` can declare them — an app enables suites only at
+runtime through code such as `SSLSocket.setEnabledCipherSuites(...)` or an
+OkHttp `ConnectionSpec` — so `NET-WEAK-CIPHER-SUITE` is evaluated on the
+Java/Kotlin, native `.so` and smali surfaces and intentionally has no entry in
+the manifest rule set below.
+
 ### Native `.so` rules (18)
 
 | Rule | Title | Severity | MASVS | CWE | Confidence |
@@ -1480,7 +1488,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1035 passed, 5 skipped, no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1044 passed, 5 skipped, no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .

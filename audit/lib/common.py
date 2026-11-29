@@ -2092,17 +2092,72 @@ def workdir_for(apk, cfg: Config | dict | None = None, *, update_index: bool = T
     return wd / stem
 
 
+def _committed_tool_paths() -> dict[str, str]:
+    """Tool paths declared by the committed ``audit/config.json``.
+
+    The module-level ``CONFIG`` is only populated by ``load_config()``, so a
+    caller that passes a partial config (or none at all) must still resolve the
+    vendored tools instead of falling back to a bare command name. The file is
+    re-read on every call (it is small) so a changed or unreadable config can
+    never poison resolution for the rest of the process; ``read_json`` swallows
+    every read/parse failure and yields no defaults in that case.
+    """
+    data = read_json(AUDIT / "config.json", {})
+    tools = data.get("tools") if isinstance(data, dict) else None
+    if not isinstance(tools, dict):
+        return {}
+    return {
+        str(k): str(v).strip()
+        for k, v in tools.items()
+        if isinstance(v, str) and v.strip()
+    }
+
+
+def _configured_tool(cfg: Config | dict, name: str) -> tuple[bool, str]:
+    """Return ``(key_present, value)`` for ``tools.<name>`` in one config layer.
+
+    Presence is checked directly instead of via truthiness: a declared empty
+    string is the documented opt-out meaning "resolve this tool from PATH (or
+    JAVA_HOME) instead of a configured path" (see README), so it must not fall
+    through to the next layer.
+    """
+    tools = as_config(cfg).get("tools")
+    if not isinstance(tools, dict) or name not in tools:
+        return False, ""
+    return True, str(tools[name] or "").strip()
+
+
+def _tool_setting(name: str, cfg: Config | dict | None = None) -> tuple[bool, str]:
+    """Resolve the raw ``tools.<name>`` setting across all config layers.
+
+    Order: the supplied config, then the loaded global ``CONFIG`` (skipped when
+    the caller passed that very object), then the committed
+    ``audit/config.json`` defaults. Returns ``(present, raw)`` where ``present``
+    is True when any layer declares the key, even as ``""``.
+    """
+    c = as_config(cfg)
+    present, raw = _configured_tool(c, name)
+    if not present and c is not CONFIG:
+        present, raw = _configured_tool(CONFIG, name)
+    if not present:
+        committed = _committed_tool_paths()
+        if name in committed:
+            present, raw = True, committed[name]
+    return present, raw
+
+
 def tool(name: str, cfg: Config | dict | None = None) -> str:
     """Resolve a configured tool path.
 
     Bare command names are looked up on PATH (so a committed config never has
     to contain machine-specific absolute paths), while project-relative paths
-    are anchored at the repository root.
+    are anchored at the repository root. Resolution order is: the supplied
+    config, the loaded global config, the committed ``audit/config.json``
+    defaults, then PATH. A tool key explicitly set to ``""`` in the supplied
+    config is an opt-out that forces the PATH lookup; passing the global
+    ``CONFIG`` object itself as ``cfg`` skips the self-referential fallback.
     """
-    c = as_config(cfg)
-    raw = str(c.get(f"tools.{name}", "") or "").strip()
-    if not raw and c is not CONFIG:
-        raw = str(CONFIG.get(f"tools.{name}", "") or "").strip()
+    _present, raw = _tool_setting(name, cfg)
     val = raw or name
     if os.path.isabs(val):
         return val
@@ -2113,13 +2168,13 @@ def tool(name: str, cfg: Config | dict | None = None) -> str:
 
 def java_bin(cfg: Config | dict | None = None) -> str:
     """Locate a Java executable without hardcoding a distro-specific path."""
-    c = as_config(cfg)
-    configured = str(c.get("tools.java_jdk21", "") or "").strip()
-    if not configured and c is not CONFIG:
-        configured = str(CONFIG.get("tools.java_jdk21", "") or "").strip()
+    # Same layering as tool(): supplied config -> global CONFIG -> committed
+    # config.json. An explicit "" (or an absent key) means "no configured JDK":
+    # fall through to JAVA_HOME, the usual JDK install dirs, then PATH.
+    present, raw = _tool_setting("java_jdk21", cfg)
     candidates: list[str] = []
-    if configured:
-        candidates.append(tool("java_jdk21", cfg=c))
+    if present and raw:
+        candidates.append(tool("java_jdk21", cfg=cfg))
 
     java_home = os.environ.get("JAVA_HOME", "").strip()
     if java_home:

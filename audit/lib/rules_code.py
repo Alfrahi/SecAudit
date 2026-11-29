@@ -185,6 +185,9 @@ RULES = [
         # EXPORT (40/56-bit), RC4, single-DES/3DES, and anonymous key exchange.
         # Matching the literal is intentional: an app only names these suites
         # in an allow/deny list, and either use is worth review.
+        # Suites are runtime code configuration only - neither the manifest nor
+        # the network security config can declare them - so this rule scans the
+        # Java/Kotlin, native and smali surfaces and has no manifest entry.
         regex=(r'["\'](?:SSL|TLS)_[A-Za-z0-9_]*?_?(?:NULL|EXPORT|RC4|3DES|DES|anon)_[A-Za-z0-9_]*["\']'),
         note="NULL/EXPORT/RC4/DES and anonymous cipher suites provide no or broken confidentiality and must not be enabled.",
     ),

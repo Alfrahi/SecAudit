@@ -1474,3 +1474,19 @@ class TestManifestRuleCorpus(unittest.TestCase):
                         self._ids(sample),
                         f"{rule_id} false positive on negative sample #{idx}",
                     )
+
+
+class TestCipherSuiteRuleSurface(unittest.TestCase):
+    """Pin the surface placement of the weak TLS cipher-suite rule.
+
+    Cipher suites are runtime code configuration: the manifest and the network
+    security config have no element or attribute that can declare them, so the
+    rule must stay on the code/native/smali surfaces and out of the manifest
+    rule set.
+    """
+
+    def test_weak_cipher_suite_rule_is_code_surface_only(self):
+        rule_id = "NET-WEAK-CIPHER-SUITE"
+        self.assertNotIn(rule_id, RM.MANIFEST_RULES)
+        for rules in (RC.RULES, RC.NATIVE_RULES, RC.SMALI_RULES):
+            self.assertIn(rule_id, {r["id"] for r in rules})
