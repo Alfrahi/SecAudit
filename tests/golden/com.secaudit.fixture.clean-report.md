@@ -1,6 +1,6 @@
 # Security Assessment Report — com.secaudit.fixture.clean
 
-**Target:** com.secaudit.fixture.clean ()
+**Target:** com.secaudit.fixture.clean (1.0)
 **APK:** `apks/sec-fixture-clean.apk`
 **SHA-256:** `22eee1124d4d656cc1dda6505415cf05f5946855ae4319305524ff7e9a78b834`
 **Assessed:** 2026-01-01T00:00:00+0000
@@ -41,7 +41,7 @@ evidence is not evidence of absence._
 | Control | Group | Status | Weaknesses | Findings | Evidence Rules |
 |---|---|---|---|---|---|
 | MASVS-STORAGE-1 | MASVS-STORAGE | `not_tested` | 3/4 | 0 | `DYN-STORE-EXTERNAL`, `DYN-STORE-FILE-MODE`, `DYN-STORE-READBACK` (+15) |
-| MASVS-STORAGE-2 | MASVS-STORAGE | `not_tested` | 10/15 | 0 | `KT-COMPANION-SECRET`, `NATIVE-SECRET`, `SECRET-ASSIGN` (+7) |
+| MASVS-STORAGE-2 | MASVS-STORAGE | `not_tested` | 11/15 | 0 | `KT-COMPANION-SECRET`, `NATIVE-SECRET`, `SECRET-ASSIGN` (+7) |
 | MASVS-CRYPTO-1 | MASVS-CRYPTO | `not_tested` | 5/7 | 1 | `CRYPTO-ATTESTATION-CHALLENGE`, `CRYPTO-ECB`, `CRYPTO-HARDCODED-KEY` (+10) |
 | MASVS-CRYPTO-2 | MASVS-CRYPTO | `not_tested` | 10/13 | 0 | `CRYPTO-GCM-IV-REUSE`, `CRYPTO-LEGACY`, `CRYPTO-LOW-ITERATIONS` (+10) |
 | MASVS-AUTH-1 | MASVS-AUTH | `not_tested` | 1/3 | 0 | `DYN-AUTH-TOKEN` |
@@ -49,9 +49,9 @@ evidence is not evidence of absence._
 | MASVS-AUTH-3 | MASVS-AUTH | `not_tested` | 2/5 | 0 | — |
 | MASVS-NETWORK-1 | MASVS-NETWORK | `not_tested` | 2/4 | 0 | `DYN-NET-CLEARTEXT`, `DYN-NET-OBS`, `DYN-WEB-OBS` (+8) |
 | MASVS-NETWORK-2 | MASVS-NETWORK | `not_run` | 1/1 | 0 | `DYN-SSL-CUSTOM-TM`, `DYN-SSL-OBS`, `DYN-SSL-PINNING-ACTIVE` (+14) |
-| MASVS-PLATFORM-1 | MASVS-PLATFORM | `not_tested` | 2/5 | 0 | `DYN-CONTENT-RESOLVER`, `DYN-EXEC`, `DYN-IPC-COMPONENTS` (+7) |
+| MASVS-PLATFORM-1 | MASVS-PLATFORM | `not_tested` | 3/5 | 0 | `CHAIN-EXPORTED-PROVIDER-TRAVERSAL`, `DYN-CONTENT-RESOLVER`, `DYN-EXEC` (+8) |
 | MASVS-PLATFORM-2 | MASVS-PLATFORM | `not_run` | 4/4 | 1 | `DYN-WEB-INTENT-REDIRECT`, `DYN-WEBVIEW`, `DYN-WEBVIEW-BRIDGE` (+13) |
-| MASVS-PLATFORM-3 | MASVS-PLATFORM | `not_tested` | 5/6 | 0 | `DYN-IPC-EXTRAS`, `DYN-IPC-PENDING`, `DYN-PLAT-NOTIFICATION` (+14) |
+| MASVS-PLATFORM-3 | MASVS-PLATFORM | `not_tested` | 5/6 | 0 | `CHAIN-PENDINGINTENT-HIJACK`, `DYN-IPC-EXTRAS`, `DYN-IPC-PENDING` (+15) |
 | MASVS-CODE-1 | MASVS-CODE | `tested_no_finding` | 3/3 | 0 | `MANIFEST-SDK` |
 | MASVS-CODE-2 | MASVS-CODE | `not_tested` | 0/1 | 0 | — |
 | MASVS-CODE-3 | MASVS-CODE | `not_tested` | 1/5 | 0 | — |
@@ -94,7 +94,7 @@ the app (for example `EncryptedSharedPreferences` in use)._
 ## 3. Positive controls / public configuration
 
 - Certificate pinning configured in network_security_config — api.example.com
-- APK signed with modern signature schemes (v2/v3+) — APK is signed with modern signature schemes: v1 (JAR), v2+ (APK Sig Block)
+- APK signed with modern signature schemes (v2/v3+) — APK is signed with modern signature schemes: v2 scheme (APK Signature Scheme v2), v3 scheme (APK Signature Scheme v3)
 - Hardcoded Google API key — Hardcoded public_client_key in resource file (Google API key; public client key, verify restrictions in Google Cloud Console); surface: resource
 
 ## 4. Findings
@@ -113,6 +113,7 @@ the app (for example `EncryptedSharedPreferences` in use)._
 - **Impact:** Inventory finding for triage of the dynamic component-probing stage.
 - **Remediation:** Review each entry and confirm it is intentional.
 - **Verification:** Decoded AndroidManifest.xml export analysis.
+- **Reachability:** `launcher` — (1 internal, 1 launcher; 0 unresolved edge(s))
 
 ### 2. Certificate pinning configured in network_security_config
 
@@ -137,7 +138,7 @@ the app (for example `EncryptedSharedPreferences` in use)._
 - **Confidence:** confirmed
 - **Source:** static
 - **Location:** `APK signature`
-- **Evidence:** APK is signed with modern signature schemes: v1 (JAR), v2+ (APK Sig Block)
+- **Evidence:** APK is signed with modern signature schemes: v2 scheme (APK Signature Scheme v2), v3 scheme (APK Signature Scheme v3)
 - **CWE:** CWE-345
 - **Description:** The APK is signed with modern APK Signature Scheme v2/v3, protecting both archive contents and ZIP metadata against modification.
 - **Impact:** Positive control: APK is protected by full-archive cryptographic signing schemes against tampering and Janus attacks.
@@ -162,6 +163,22 @@ the app (for example `EncryptedSharedPreferences` in use)._
 <string name="google_api_key">[REDACTED]</string>
 ```
 
+
+
+### Component Reachability & WebView Trust Boundaries
+
+| Component | Type | Exported | Guard / Permission | Reachability | Entry Points / Extras |
+|---|---|---|---|---|---|
+| `.MainActivity` | activity | yes | none | `launcher` | — |
+| `.CleanService` | service | no | none | `internal` | — |
+
+- **Graph summary:** 2 component(s), 1 exported, 0 unresolved edge(s).
+
+#### WebView Trust-Boundary Model
+
+| Class | Verdict | Content Origins | Bridge / Settings |
+|---|---|---|---|
+| `com.secaudit.fixture.clean.MainActivity` | `clean_disabled` | none statically observed | js=false |
 
 ## 5. Methodology
 
@@ -203,7 +220,7 @@ _Potential findings represent heuristic leads that carry reduced weight (0.35) i
 - **Confidence:** potential
 - **Source:** static
 - **Location:** `com/secaudit/fixture/clean/MainActivity.java:74`
-- **Evidence:** 1 occurrence(s) across 1 file(s); impact: CBC/CTR/GCM/CFB/OFB transformation in use; confirm every Cipher.init supplies an IvParameterSpec/GCMParameterSpec.
+- **Evidence:** 1 occurrence(s) across 1 file(s); impact: CBC/CTR/GCM/CFB/OFB transformation in use; confirm every Cipher.init supplies an IvParameterSpec/GCMParameterSpec. [runtime call: encryptWithKeystore]
 **More:** `com/secaudit/fixture/clean/MainActivity.java:74`
 - **CWE:** CWE-329
 - **Description:** CBC/CTR/GCM/CFB/OFB transformation in use; confirm every Cipher.init supplies an IvParameterSpec/GCMParameterSpec.

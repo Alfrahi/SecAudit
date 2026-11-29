@@ -16,7 +16,7 @@
                 "text": "TLS trust manager accepts any certificate"
               },
               "fullDescription": {
-                "text": "Non-throwing checkServerTrusted body disables PKI validation entirely; bodies that throw on failure are the secure pattern and are excluded."
+                "text": "Non-throwing checkServerTrusted body or SSLContext.init with a trust-all manager disables PKI validation entirely; bodies that throw on failure are the secure pattern and are excluded."
               },
               "defaultConfiguration": {
                 "level": "error"
@@ -352,7 +352,7 @@
                 "text": "Weak cipher mode (ECB / no IV)"
               },
               "fullDescription": {
-                "text": "ECB leaks plaintext structure; identical blocks map to identical ciphertext."
+                "text": "ECB mode (and bare Cipher.getInstance(\"AES\"), which defaults to ECB/PKCS5 on Android) leaks plaintext structure; identical blocks map to identical ciphertext."
               },
               "defaultConfiguration": {
                 "level": "error"
@@ -731,7 +731,7 @@
                 "text": "Legacy/deprecated cipher or hash"
               },
               "fullDescription": {
-                "text": "MD5/SHA-1 and DES-family are unsuitable for passwords or integrity; non-security contexts (cache keys, filenames, download hashes) are downgraded to info."
+                "text": "MD5/SHA-1, HmacMD5, SHA1withRSA, and DES-family primitives are unsuitable for cryptographic security; non-security contexts (cache keys, filenames, download hashes) are downgraded to info."
               },
               "defaultConfiguration": {
                 "level": "warning"
@@ -768,12 +768,12 @@
             },
             {
               "id": "STORE-PLAINTEXT",
-              "name": "Sensitive_value_written_to_SharedPreferences_without_encryption",
+              "name": "Sensitive_value_written_to_SharedPreferences_or_private_file_without_encryption",
               "shortDescription": {
-                "text": "Sensitive value written to SharedPreferences without encryption"
+                "text": "Sensitive value written to SharedPreferences or private file without encryption"
               },
               "fullDescription": {
-                "text": "Plaintext credentials/PII in app-private storage; readable when backup or root is available (putBoolean/putLong and metric keys are out of scope by construction)."
+                "text": "Plaintext credentials/PII in app-private SharedPreferences, DataStore, or files; readable when backup or root is available."
               },
               "defaultConfiguration": {
                 "level": "warning"
@@ -842,6 +842,49 @@
                   "target": {
                     "id": "MASVS-STORAGE-1",
                     "index": 0,
+                    "toolComponent": {
+                      "name": "OWASP-MASVS",
+                      "index": 0
+                    }
+                  },
+                  "kinds": [
+                    "relevant"
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "MANIFEST-SDK",
+              "name": "Weak_SDK_levels_or_missing_latest_platform_protections",
+              "shortDescription": {
+                "text": "Weak SDK levels or missing latest-platform protections"
+              },
+              "fullDescription": {
+                "text": "minSdk/targetSdk levels that leave the app on outdated platform hardening."
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-CODE-1",
+              "properties": {
+                "security-severity": "2.0",
+                "tags": [
+                  "security",
+                  "android",
+                  "MASVS-CODE-1",
+                  "MASWE-0041",
+                  "MASWE-0042",
+                  "CWE-1104"
+                ]
+              },
+              "help": {
+                "text": "Raise targetSdk to a current level and retire support for legacy Android versions."
+              },
+              "relationships": [
+                {
+                  "target": {
+                    "id": "MASVS-CODE-1",
+                    "index": 12,
                     "toolComponent": {
                       "name": "OWASP-MASVS",
                       "index": 0
@@ -1168,7 +1211,7 @@
           "ruleId": "NET-TRUST-ALL",
           "level": "error",
           "message": {
-            "text": "TLS trust manager accepts any certificate: 1 occurrence(s) across 1 file(s); impact: Non-throwing checkServerTrusted body disables PKI validation entirely; bodies that throw on failure are the secure pattern and are excluded."
+            "text": "TLS trust manager accepts any certificate: 1 occurrence(s) across 1 file(s); impact: Non-throwing checkServerTrusted body or SSLContext.init with a trust-all manager disables PKI validation entirely; bodies that throw on failure are the secure pattern and are excluded."
           },
           "locations": [
             {
@@ -1206,6 +1249,24 @@
           ],
           "partialFingerprints": {
             "primaryLocationHash": "aa0b765960815a89c83960895491adc890e73a4f0cabb3f159d61a58fc843bd1"
+          },
+          "properties": {
+            "sources": [
+              "static"
+            ],
+            "runtimeJoinKey": {
+              "canonical_rule_id": "WEB-SSL-ERROR",
+              "entity_id": "com/secaudit/fixture/VulnApp.java",
+              "class_name": "com.secaudit.fixture.VulnApp",
+              "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+              "method": "configureWebView",
+              "hook_class": "",
+              "hook_method": "",
+              "discriminator": "com.secaudit.fixture.VulnApp#configureWebView",
+              "join_id": "WEB-SSL-ERROR|com.secaudit.fixture.VulnApp#configureWebView"
+            },
+            "trustBoundary": "unverified_origin",
+            "trustBoundaryAnnotation": "bridge/file surface (bridge=nativeBridge, universal/file URL access enabled, SSL error proceed()) configured without static loadUrl() origin trace; do not assume remote JS exploitability without confirming loaded origin"
           }
         },
         {
@@ -1373,6 +1434,24 @@
           ],
           "partialFingerprints": {
             "primaryLocationHash": "c08fbff66127397a72e4faf583480e33b8c10d79a8179fa2e0a7778843730fa6"
+          },
+          "properties": {
+            "sources": [
+              "static"
+            ],
+            "runtimeJoinKey": {
+              "canonical_rule_id": "MANIFEST-EXPORTED-NO-PERM",
+              "entity_id": "com.secaudit.fixture.SyncService",
+              "class_name": "com.secaudit.fixture.SyncService",
+              "smali_class": "Lcom/secaudit/fixture/SyncService;",
+              "method": "",
+              "hook_class": "",
+              "hook_method": "",
+              "discriminator": "com.secaudit.fixture.SyncService",
+              "join_id": "MANIFEST-EXPORTED-NO-PERM|com.secaudit.fixture.SyncService"
+            },
+            "reachability": "any_app",
+            "reachabilityAnnotation": "(Exported service reachable by any third-party app without permission guard)"
           }
         },
         {
@@ -1392,6 +1471,24 @@
           ],
           "partialFingerprints": {
             "primaryLocationHash": "c08fbff66127397a72e4faf583480e33b8c10d79a8179fa2e0a7778843730fa6"
+          },
+          "properties": {
+            "sources": [
+              "static"
+            ],
+            "runtimeJoinKey": {
+              "canonical_rule_id": "MANIFEST-EXPORTED-NO-PERM",
+              "entity_id": "com.secaudit.fixture.LeakyProvider",
+              "class_name": "com.secaudit.fixture.LeakyProvider",
+              "smali_class": "Lcom/secaudit/fixture/LeakyProvider;",
+              "method": "",
+              "hook_class": "",
+              "hook_method": "",
+              "discriminator": "com.secaudit.fixture.LeakyProvider",
+              "join_id": "MANIFEST-EXPORTED-NO-PERM|com.secaudit.fixture.LeakyProvider"
+            },
+            "reachability": "any_app",
+            "reachabilityAnnotation": "(Exported provider reachable by any third-party app without permission guard)"
           }
         },
         {
@@ -1417,7 +1514,7 @@
           "ruleId": "CRYPTO-ECB",
           "level": "error",
           "message": {
-            "text": "Weak cipher mode (ECB / no IV): 1 occurrence(s) across 1 file(s); impact: ECB leaks plaintext structure; identical blocks map to identical ciphertext."
+            "text": "Weak cipher mode (ECB / no IV): 1 occurrence(s) across 1 file(s); impact: ECB mode (and bare Cipher.getInstance(\"AES\"), which defaults to ECB/PKCS5 on Android) leaks plaintext structure; identical blocks map to identical ciphertext."
           },
           "locations": [
             {
@@ -1477,6 +1574,24 @@
           ],
           "partialFingerprints": {
             "primaryLocationHash": "d40cb39eed3be300c3aa4e14f6cc4bbfcc2c46b6300742ed74fe8364d7bb2269"
+          },
+          "properties": {
+            "sources": [
+              "static"
+            ],
+            "runtimeJoinKey": {
+              "canonical_rule_id": "WEB-JS-BRIDGE",
+              "entity_id": "com/secaudit/fixture/VulnApp.java",
+              "class_name": "com.secaudit.fixture.VulnApp",
+              "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+              "method": "configureWebView",
+              "hook_class": "",
+              "hook_method": "",
+              "discriminator": "com.secaudit.fixture.VulnApp#configureWebView",
+              "join_id": "WEB-JS-BRIDGE|com.secaudit.fixture.VulnApp#configureWebView"
+            },
+            "trustBoundary": "unverified_origin",
+            "trustBoundaryAnnotation": "bridge/file surface (bridge=nativeBridge, universal/file URL access enabled, SSL error proceed()) configured without static loadUrl() origin trace; do not assume remote JS exploitability without confirming loaded origin"
           }
         },
         {
@@ -1522,7 +1637,25 @@
                 }
               }
             }
-          ]
+          ],
+          "properties": {
+            "sources": [
+              "static"
+            ],
+            "runtimeJoinKey": {
+              "canonical_rule_id": "WEB-FILE-ACCESS",
+              "entity_id": "com/secaudit/fixture/VulnApp.java",
+              "class_name": "com.secaudit.fixture.VulnApp",
+              "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+              "method": "configureWebView",
+              "hook_class": "",
+              "hook_method": "",
+              "discriminator": "com.secaudit.fixture.VulnApp#configureWebView",
+              "join_id": "WEB-FILE-ACCESS|com.secaudit.fixture.VulnApp#configureWebView"
+            },
+            "trustBoundary": "unverified_origin",
+            "trustBoundaryAnnotation": "bridge/file surface (bridge=nativeBridge, universal/file URL access enabled, SSL error proceed()) configured without static loadUrl() origin trace; do not assume remote JS exploitability without confirming loaded origin"
+          }
         },
         {
           "ruleId": "IPC-DYNAMIC-LOAD",
@@ -1634,6 +1767,24 @@
           ],
           "partialFingerprints": {
             "primaryLocationHash": "04845885d95815df814aeed55b3f8a5949d475b851fcc7fdb30d873575fe2973"
+          },
+          "properties": {
+            "sources": [
+              "static"
+            ],
+            "runtimeJoinKey": {
+              "canonical_rule_id": "WEB-UNIVERSAL-FILE-ACCESS",
+              "entity_id": "com/secaudit/fixture/VulnApp.java",
+              "class_name": "com.secaudit.fixture.VulnApp",
+              "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+              "method": "configureWebView",
+              "hook_class": "",
+              "hook_method": "",
+              "discriminator": "com.secaudit.fixture.VulnApp#configureWebView",
+              "join_id": "WEB-UNIVERSAL-FILE-ACCESS|com.secaudit.fixture.VulnApp#configureWebView"
+            },
+            "trustBoundary": "unverified_origin",
+            "trustBoundaryAnnotation": "bridge/file surface (bridge=nativeBridge, universal/file URL access enabled, SSL error proceed()) configured without static loadUrl() origin trace; do not assume remote JS exploitability without confirming loaded origin"
           }
         },
         {
@@ -1672,6 +1823,24 @@
           ],
           "partialFingerprints": {
             "primaryLocationHash": "c08fbff66127397a72e4faf583480e33b8c10d79a8179fa2e0a7778843730fa6"
+          },
+          "properties": {
+            "sources": [
+              "static"
+            ],
+            "runtimeJoinKey": {
+              "canonical_rule_id": "MANIFEST-EXPORTED-NO-PERM",
+              "entity_id": "com.secaudit.fixture.SecretActivity",
+              "class_name": "com.secaudit.fixture.SecretActivity",
+              "smali_class": "Lcom/secaudit/fixture/SecretActivity;",
+              "method": "",
+              "hook_class": "",
+              "hook_method": "",
+              "discriminator": "com.secaudit.fixture.SecretActivity",
+              "join_id": "MANIFEST-EXPORTED-NO-PERM|com.secaudit.fixture.SecretActivity"
+            },
+            "reachability": "any_app",
+            "reachabilityAnnotation": "(Exported activity reachable by any third-party app without permission guard)"
           }
         },
         {
@@ -1691,6 +1860,24 @@
           ],
           "partialFingerprints": {
             "primaryLocationHash": "c08fbff66127397a72e4faf583480e33b8c10d79a8179fa2e0a7778843730fa6"
+          },
+          "properties": {
+            "sources": [
+              "static"
+            ],
+            "runtimeJoinKey": {
+              "canonical_rule_id": "MANIFEST-EXPORTED-NO-PERM",
+              "entity_id": "com.secaudit.fixture.BootReceiver",
+              "class_name": "com.secaudit.fixture.BootReceiver",
+              "smali_class": "Lcom/secaudit/fixture/BootReceiver;",
+              "method": "",
+              "hook_class": "",
+              "hook_method": "",
+              "discriminator": "com.secaudit.fixture.BootReceiver",
+              "join_id": "MANIFEST-EXPORTED-NO-PERM|com.secaudit.fixture.BootReceiver"
+            },
+            "reachability": "any_app",
+            "reachabilityAnnotation": "(Exported receiver reachable by any third-party app without permission guard)"
           }
         },
         {
@@ -1710,13 +1897,31 @@
           ],
           "partialFingerprints": {
             "primaryLocationHash": "a9762aca0aa724081131b93520b9c8594f1851afaf1ee781d6ba757c93c54a00"
+          },
+          "properties": {
+            "sources": [
+              "static"
+            ],
+            "runtimeJoinKey": {
+              "canonical_rule_id": "MANIFEST-DEEPLINK",
+              "entity_id": "AndroidManifest.xml",
+              "class_name": "",
+              "smali_class": "",
+              "method": "",
+              "hook_class": "",
+              "hook_method": "",
+              "discriminator": "AndroidManifest.xml",
+              "join_id": "MANIFEST-DEEPLINK|AndroidManifest.xml"
+            },
+            "reachability": "any_app",
+            "reachabilityAnnotation": "(Exported activity reachable by any third-party app without permission guard; consumes extras: callback, extra)"
           }
         },
         {
           "ruleId": "CRYPTO-LEGACY",
           "level": "warning",
           "message": {
-            "text": "Legacy/deprecated cipher or hash: 1 occurrence(s) across 1 file(s); impact: MD5/SHA-1 and DES-family are unsuitable for passwords or integrity; non-security contexts (cache keys, filenames, download hashes) are downgraded to info."
+            "text": "Legacy/deprecated cipher or hash: 1 occurrence(s) across 1 file(s); impact: MD5/SHA-1, HmacMD5, SHA1withRSA, and DES-family primitives are unsuitable for cryptographic security; non-security contexts (cache keys, filenames, download hashes) are downgraded to info."
           },
           "locations": [
             {
@@ -1738,7 +1943,7 @@
           "ruleId": "STORE-PLAINTEXT",
           "level": "warning",
           "message": {
-            "text": "Sensitive value written to SharedPreferences without encryption: 3 occurrence(s) across 1 file(s); impact: Plaintext credentials/PII in app-private storage; readable when backup or root is available (putBoolean/putLong and metric keys are out of scope by construction)."
+            "text": "Sensitive value written to SharedPreferences or private file without encryption: 4 occurrence(s) across 1 file(s); impact: Plaintext credentials/PII in app-private SharedPreferences, DataStore, or files; readable when backup or root is available."
           },
           "locations": [
             {
@@ -1750,11 +1955,34 @@
                   "startLine": 148
                 }
               }
+            },
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 156
+                }
+              }
             }
           ],
           "partialFingerprints": {
             "primaryLocationHash": "db3210a4c94b98bf414b48e2f44e0c03b347178f817533e28b1e78e0d2ca980e"
-          }
+          },
+          "relatedLocations": [
+            {
+              "id": 1,
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 156
+                }
+              }
+            }
+          ]
         },
         {
           "ruleId": "STORE-EXTERNAL",
@@ -1779,6 +2007,25 @@
           }
         },
         {
+          "ruleId": "MANIFEST-SDK",
+          "level": "note",
+          "message": {
+            "text": "Weak SDK levels or missing latest-platform protections: targetSdkVersion=30"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "unknown"
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "ef783b58756d49db3966990d105f7fa5d08e327156c53e1aaf349b05fe5858b0"
+          }
+        },
+        {
           "ruleId": "WEB-JS-ENABLED",
           "level": "note",
           "message": {
@@ -1798,6 +2045,24 @@
           ],
           "partialFingerprints": {
             "primaryLocationHash": "8dfa9ebf2689d9d180764c8a44b6de3dbb0265a77cdaa153720d8e0fb9f0d1d3"
+          },
+          "properties": {
+            "sources": [
+              "static"
+            ],
+            "runtimeJoinKey": {
+              "canonical_rule_id": "WEB-JS-ENABLED",
+              "entity_id": "com/secaudit/fixture/VulnApp.java",
+              "class_name": "com.secaudit.fixture.VulnApp",
+              "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+              "method": "configureWebView",
+              "hook_class": "",
+              "hook_method": "",
+              "discriminator": "com.secaudit.fixture.VulnApp#configureWebView",
+              "join_id": "WEB-JS-ENABLED|com.secaudit.fixture.VulnApp#configureWebView"
+            },
+            "trustBoundary": "unverified_origin",
+            "trustBoundaryAnnotation": "bridge/file surface (bridge=nativeBridge, universal/file URL access enabled, SSL error proceed()) configured without static loadUrl() origin trace; do not assume remote JS exploitability without confirming loaded origin"
           }
         },
         {
@@ -1817,13 +2082,31 @@
           ],
           "partialFingerprints": {
             "primaryLocationHash": "2d90535341dfe084562a7577f11c438caec3c1d3c573ac3fe1b699e5dc489ac4"
+          },
+          "properties": {
+            "sources": [
+              "static"
+            ],
+            "runtimeJoinKey": {
+              "canonical_rule_id": "MANIFEST-EXPORTED-COMPONENTS",
+              "entity_id": "AndroidManifest.xml",
+              "class_name": "",
+              "smali_class": "",
+              "method": "",
+              "hook_class": "",
+              "hook_method": "",
+              "discriminator": "AndroidManifest.xml",
+              "join_id": "MANIFEST-EXPORTED-COMPONENTS|AndroidManifest.xml"
+            },
+            "reachability": "any_app",
+            "reachabilityAnnotation": "(5 any app; 0 unresolved edge(s))"
           }
         },
         {
           "ruleId": "MANIFEST-SIGNING-MODERN",
           "level": "note",
           "message": {
-            "text": "APK signed with modern signature schemes (v2/v3+): APK is signed with modern signature schemes: v1 (JAR), v2+ (APK Sig Block)"
+            "text": "APK signed with modern signature schemes (v2/v3+): APK is signed with modern signature schemes: v2 scheme (APK Signature Scheme v2), v3 scheme (APK Signature Scheme v3)"
           },
           "locations": [
             {

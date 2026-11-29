@@ -16,6 +16,7 @@ from .report_common import CONF_RANK
 _BUNDLE_EXACT_JSONS = frozenset({
     "inventory.json",
     "static.json",
+    "component_graph.json",
     "sca.json",
     "mobsf.json",
     "coverage.json",

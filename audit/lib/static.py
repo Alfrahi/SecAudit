@@ -88,7 +88,83 @@ from .static_analyse import (
     _wipe_stale_work_dir,
     static_analyzer_version,
 )
+from .static_graph import (
+    GRAPH_SCHEMA_VERSION,
+    annotate_component_reachability,
+    build_component_graph,
+    graph_findings,
+)
+from .static_webview import (
+    WEBVIEW_RULE_IDS,
+    analyze_webview_surfaces,
+    annotate_webview_findings,
+    classify_webview_url,
+)
 
+
+
+def _fold_chain_overlaps(findings: list[RM.Finding], component_graph: dict) -> None:
+    """Drop base-rule occurrences that a CHAIN-* finding already reports.
+
+    ``CHAIN-PENDINGINTENT-HIJACK`` is a strict refinement of
+    ``IPC-PENDING-MUTABLE`` at the very same call site (same conditions plus
+    an implicit base Intent and no creator check), so reporting both would list
+    one mutable PendingIntent twice — once at ``medium``/``potential`` and once
+    at ``high``/``likely`` — and charge the score for both.  The chain finding
+    is the canonical entry for the call sites it covers; only the base rule's
+    *uncovered* locations survive, because it legitimately flags mutable
+    PendingIntents the chain conditions exclude (explicit base Intent, or a
+    creator check in the same file).
+    """
+    if not isinstance(component_graph, dict):
+        return
+    supersets = {
+        "CHAIN-PENDINGINTENT-HIJACK": "IPC-PENDING-MUTABLE",
+    }
+    if not any(f.rule_id in supersets for f in findings):
+        return
+    # (file, line) the chain findings already report, per chain rule id.
+    covered_by_rule: dict[str, set[tuple[str, int | None]]] = {}
+    for f in findings:
+        if f.rule_id not in supersets:
+            continue
+        seen = covered_by_rule.setdefault(f.rule_id, set())
+        for loc in list(f.extra.get("locations") or []) + list(f.extra.get("code_flows") or []):
+            if isinstance(loc, dict) and loc.get("file"):
+                seen.add((str(loc["file"]), loc.get("line")))
+
+    for chain_id, base_id in supersets.items():
+        covered = covered_by_rule.get(chain_id) or set()
+        if not covered:
+            continue
+        survivors: list[RM.Finding] = []
+        for f in findings:
+            if f.rule_id != base_id:
+                survivors.append(f)
+                continue
+            locs = [l for l in (f.extra.get("locations") or []) if isinstance(l, dict)]
+            remaining = [
+                l for l in locs
+                if (str(l.get("file") or ""), l.get("line")) not in covered
+            ]
+            if not remaining:
+                # Every occurrence is reported by the chain finding already.
+                continue
+            f.extra["locations"] = remaining
+            f.extra["occurrences"] = max(1, int(f.extra.get("occurrences") or 1) - (len(locs) - len(remaining)))
+            f.extra["locations_truncated"] = bool(f.extra.get("locations_truncated")) or len(remaining) < len(locs)
+            f.locations_truncated = bool(f.extra["locations_truncated"])
+            first = remaining[0]
+            line_no = first.get("line")
+            f.location = f"{first.get('file')}:{line_no}" if line_no else str(first.get("file"))
+            if first.get("cls"):
+                f.extra["cls"] = str(first["cls"])
+            if first.get("smali_class"):
+                f.extra["smali_class"] = str(first["smali_class"])
+            if first.get("method"):
+                f.extra["method"] = str(first["method"])
+            survivors.append(f)
+        findings[:] = survivors
 
 
 # --------------------------------------------------------------------------
@@ -343,6 +419,8 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
             cached_static["generated_at"] = C.now_iso()
             out = C.redact_data(cached_static)
             C.write_json(base / "static.json", out)
+            if isinstance(out.get("component_graph"), dict):
+                C.write_json(base / "component_graph.json", out["component_graph"])
             framework_out = out.get("framework") or detect_framework(base / "apktool")
             C.write_json(base / "inventory.json", C.redact_data({**inv, "package": out.get("package", pkg), "framework": framework_out}))
             _record_static_manifest(
@@ -433,6 +511,27 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
         findings.append(signing_finding)
     java_root = src if src.exists() else jd
     java_files = [p for p in java_root.rglob("*.java") if not (p.name == "R.java" or p.name.startswith("R$") or p.name == "BuildConfig.java")] if java_root.exists() else []
+    # The component/permission graph and the WebView trust-boundary model both
+    # walk and re-read the decompiled sources, so build them once here and hand
+    # the WebView model to scan_code instead of scanning the tree three times.
+    component_graph = build_component_graph(
+        md,
+        ap=ap,
+        java_src=(java_root if java_files else None),
+        smali_root=(ap / "smali" if (ap / "smali").is_dir() else None),
+        cfg=c,
+    )
+    findings += graph_findings(md, graph=component_graph, cfg=c)
+    if java_files:
+        webview_trust = analyze_webview_surfaces(
+            java_root,
+            app_package=pkg or "",
+            extra_skip=list(c.get("scan.skip_thirdparty_paths", []) or []),
+            include_sdk_sources=effective_sdk_scan,
+            component_graph=component_graph,
+        )
+    else:
+        webview_trust = {"entries": [], "by_class": {}, "summary": {"surfaces": 0, "by_verdict": {}}}
     if java_files:
         cov_markers["code_engine"] = "jadx"
         if cov_markers.get("decompile") == "skipped":
@@ -443,6 +542,7 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
             app_package=pkg or "",
             include_sdk_sources=effective_sdk_scan,
             cfg=c,
+            webview_model=webview_trust,
         )
         findings += code_findings
         undecompiled_smali = _find_undecompiled_smali(ap, java_root)
@@ -504,6 +604,9 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
             C.warn("smali scan produced nothing either; code-level rules did not run")
             cov_markers["smali_empty"] = True
             cov_markers["notes"].append("smali fallback produced no findings; code-level coverage may be incomplete")
+    # The code rules are in `findings` now, so a CHAIN-* rule can supersede the
+    # base rule's occurrences at the same call site.
+    _fold_chain_overlaps(findings, component_graph)
     # Pass the coverage sink explicitly so native and resource scan statements
     # are recorded for every caller, not only when the ambient contextvar is set.
     findings += scan_native(ap / "lib", cfg=c, coverage=cov_markers)
@@ -513,6 +616,8 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
         C.warn("manifest unparsed and no badging permissions available; skipping permission reachability gating")
     else:
         annotate_permission_reachability(findings, declared_perms)
+    annotate_component_reachability(findings, component_graph)
+    annotate_webview_findings(findings, webview_trust)
     # flat dicts
     flat = [f.as_dict() for f in findings]
     for f in flat:
@@ -547,12 +652,15 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
         "framework": framework,
         "include_sdk_scan": effective_sdk_scan,
         "manifest": md, "netcfg": netcfg, "findings": flat,
+        "component_graph": component_graph,
+        "webview_trust": webview_trust,
         "counts": _tally(flat),
         "coverage": cov_markers,
         "cache": cache_info,
         "generated_at": C.now_iso(),
     }), default=str))
     C.write_json(base / "static.json", out)
+    C.write_json(base / "component_graph.json", out["component_graph"])
     C.write_json(base / "inventory.json", C.redact_data({**inv, "package": pkg, "framework": framework}))
 
     if cache_enabled and not skip_decompile and (ap / "AndroidManifest.xml").is_file():
@@ -595,7 +703,9 @@ __all__ = [
     "NAT", "shutil",
     "ANALYZER_VERSION",
     "CRYPTO_LEGACY_NON_SECURITY_KEYWORDS",
+    "GRAPH_SCHEMA_VERSION",
     "NS",
+    "WEBVIEW_RULE_IDS",
     "_EXTERNAL_STAGE_RECORDER",
     "_NATIVE_MAX_BYTES",
     "_analyse_apk_impl",
@@ -603,6 +713,7 @@ __all__ = [
     "_evidence_locations_cap",
     "_extract_java_kotlin_context",
     "_extract_smali_context",
+    "_fold_chain_overlaps",
     "_framework_finding",
     "_get_secrets_config",
     "_has_code_pinning",
@@ -612,11 +723,17 @@ __all__ = [
     "_paths_finding",
     "_signing_scheme_finding",
     "analyse_apk",
+    "analyze_webview_surfaces",
+    "annotate_component_reachability",
     "annotate_permission_reachability",
+    "annotate_webview_findings",
+    "build_component_graph",
+    "classify_webview_url",
     "decode",
     "decompile",
     "detect_framework",
     "extract_declared_permissions",
+    "graph_findings",
     "is_launcher_exempt",
     "is_launcher_filter",
     "is_release_build",

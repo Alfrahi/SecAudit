@@ -54,7 +54,7 @@ def _rules_digest() -> str:
 # Bumped whenever the analyzer's own output shape changes (for example the
 # native_scan coverage statement), so a warm cache cannot serve an artefact
 # written by the previous behaviour.
-ANALYZER_VERSION = "static/1.1"
+ANALYZER_VERSION = "static/1.2"
 
 
 def static_analyzer_version() -> str:
@@ -71,6 +71,9 @@ def _scan_config_digest(c: C.Config, *, include_sdk_scan: bool) -> str:
         "thirdparty_weight": c.get("scan.thirdparty_weight", 0.5),
         "sdk_findings_cap": c.get("scan.sdk_findings_cap", 20),
         "secrets": dict(c.get("scan.secrets", {}) or {}),
+        "graph_enabled": bool(c.get("scan.graph_enabled", True)),
+        "graph_max_nodes": c.get("scan.graph_max_nodes", 500),
+        "graph_max_edges": c.get("scan.graph_max_edges", 2000),
         "evidence_locations": C.evidence_locations_cap(cfg=c),
     }
     raw = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str).encode("utf-8")
@@ -364,6 +367,7 @@ def _wipe_stale_work_dir(
     (dir_path / "inventory.json").unlink(missing_ok=True)
     if unlink_static:
         (dir_path / "static.json").unlink(missing_ok=True)
+        (dir_path / "component_graph.json").unlink(missing_ok=True)
     if unlink_marker:
         (dir_path / "apk.path").unlink(missing_ok=True)
     if prev_path:
@@ -384,6 +388,8 @@ def _record_static_manifest(
     duration = round(max(0.0, time.monotonic() - started), 6)
     budget = C.stage_budget("static", cfg=cfg, default=1800.0)
     artefacts = ["static.json", "inventory.json"]
+    if (base / "component_graph.json").is_file():
+        artefacts.append("component_graph.json")
     art_hashes = C.hash_stage_artefacts(base, artefacts)
     if apk_sha256:
         art_hashes["apk"] = apk_sha256

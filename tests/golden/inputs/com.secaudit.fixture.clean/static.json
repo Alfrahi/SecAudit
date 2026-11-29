@@ -28,15 +28,20 @@
               "android.intent.category.LAUNCHER"
             ],
             "schemes": [],
+            "data_entries": [],
             "has_data": false,
             "auto_verify": false
           }
         ],
         "permission": null,
+        "readPermission": null,
+        "writePermission": null,
+        "targetActivity": null,
         "grantUriPermissions": null,
-        "launchMode": "3",
+        "launchMode": "singleInstance",
         "taskAffinity": "",
         "allowTaskReparenting": null,
+        "foregroundServiceType": null,
         "authorities": null,
         "schemes": []
       },
@@ -48,10 +53,14 @@
         "has_filters": false,
         "intent_filters": [],
         "permission": null,
+        "readPermission": null,
+        "writePermission": null,
+        "targetActivity": null,
         "grantUriPermissions": null,
         "launchMode": null,
         "taskAffinity": null,
         "allowTaskReparenting": null,
+        "foregroundServiceType": null,
         "authorities": null,
         "schemes": []
       }
@@ -70,9 +79,10 @@
     },
     "unparsed": false,
     "shared_user_id": null,
+    "app_permission": null,
     "sdk": {
-      "minSdkVersion": null,
-      "targetSdkVersion": null
+      "minSdkVersion": "24",
+      "targetSdkVersion": "35"
     },
     "package_attr": "com.secaudit.fixture.clean"
   },
@@ -101,6 +111,7 @@
       "impact": "Inventory finding for triage of the dynamic component-probing stage.",
       "remediation": "Review each entry and confirm it is intentional.",
       "verify": "Decoded AndroidManifest.xml export analysis.",
+      "reachability_annotation": "(1 internal, 1 launcher; 0 unresolved edge(s))",
       "components": [
         {
           "tag": "activity",
@@ -117,15 +128,20 @@
                 "android.intent.category.LAUNCHER"
               ],
               "schemes": [],
+              "data_entries": [],
               "has_data": false,
               "auto_verify": false
             }
           ],
           "permission": null,
+          "readPermission": null,
+          "writePermission": null,
+          "targetActivity": null,
           "grantUriPermissions": null,
-          "launchMode": "3",
+          "launchMode": "singleInstance",
           "taskAffinity": "",
           "allowTaskReparenting": null,
+          "foregroundServiceType": null,
           "authorities": null,
           "schemes": []
         }
@@ -133,8 +149,17 @@
       "launcher_exempt": [
         ".MainActivity"
       ],
+      "component_reachability": {
+        "by_reachability": {
+          "launcher": 1,
+          "internal": 1
+        },
+        "exported_total": 1,
+        "unresolved_edges": 0
+      },
       "origin": "app",
       "sdk_package": "",
+      "reachability": "launcher",
       "schema_version": "1.0",
       "finding_id": "4576b50f60a9bcb5",
       "canonical_rule_id": "MANIFEST-EXPORTED-COMPONENTS",
@@ -173,6 +198,17 @@
         "run_id": "",
         "apk_sha256": "22eee1124d4d656cc1dda6505415cf05f5946855ae4319305524ff7e9a78b834",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "MANIFEST-EXPORTED-COMPONENTS",
+        "entity_id": "AndroidManifest.xml",
+        "class_name": "",
+        "smali_class": "",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "AndroidManifest.xml",
+        "join_id": "MANIFEST-EXPORTED-COMPONENTS|AndroidManifest.xml"
       }
     },
     {
@@ -213,7 +249,7 @@
         ]
       },
       "entity": {
-        "type": "manifest",
+        "type": "file",
         "id": "res/xml/",
         "package": ""
       },
@@ -235,6 +271,17 @@
         "run_id": "",
         "apk_sha256": "22eee1124d4d656cc1dda6505415cf05f5946855ae4319305524ff7e9a78b834",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "MANIFEST-PINNING",
+        "entity_id": "res/xml/",
+        "class_name": "",
+        "smali_class": "",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "res/xml/",
+        "join_id": "MANIFEST-PINNING|res/xml/"
       }
     },
     {
@@ -243,7 +290,7 @@
       "severity": "info",
       "masvs": "MASVS-RESILIENCE-1",
       "confidence": "confirmed",
-      "evidence": "APK is signed with modern signature schemes: v1 (JAR), v2+ (APK Sig Block)",
+      "evidence": "APK is signed with modern signature schemes: v2 scheme (APK Signature Scheme v2), v3 scheme (APK Signature Scheme v3)",
       "location": "APK signature",
       "snippet": "",
       "cwe": "CWE-345",
@@ -254,14 +301,14 @@
       "remediation": "Maintain modern APK signature scheme v2 and v3/v4 signing in build and release pipelines.",
       "verify": "Run `apksigner verify --verbose <apk>` and confirm v2/v3/v4 schemes are verified.",
       "schemes": [
-        "v1 (JAR)",
-        "v2+ (APK Sig Block)"
+        "v2 scheme (APK Signature Scheme v2)",
+        "v3 scheme (APK Signature Scheme v3)"
       ],
       "v1_only": false,
       "origin": "app",
       "sdk_package": "",
       "schema_version": "1.0",
-      "finding_id": "d3b21ad20698a3f1",
+      "finding_id": "cbc3cb10212ea669",
       "canonical_rule_id": "MANIFEST-SIGNING-MODERN",
       "taxonomy": {
         "masvs": [
@@ -279,11 +326,11 @@
         ]
       },
       "entity": {
-        "type": "manifest",
+        "type": "file",
         "id": "APK signature",
         "package": ""
       },
-      "evidence_sha256": "5952caa8a20f0157c82324b8b3e483bdbc991444e62cf891e4f7b921de1de048",
+      "evidence_sha256": "ab0b29e01e392d250891922319ca0886050b6cc69ff615d08a49a4a65bc1121f",
       "source_records": [
         {
           "engine": "static",
@@ -301,6 +348,17 @@
         "run_id": "",
         "apk_sha256": "22eee1124d4d656cc1dda6505415cf05f5946855ae4319305524ff7e9a78b834",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "MANIFEST-SIGNING-MODERN",
+        "entity_id": "APK signature",
+        "class_name": "",
+        "smali_class": "",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "APK signature",
+        "join_id": "MANIFEST-SIGNING-MODERN|APK signature"
       }
     },
     {
@@ -318,13 +376,19 @@
         {
           "file": "com/secaudit/fixture/clean/MainActivity.java",
           "line": 74,
-          "snippet": "Cipher cipher = Cipher.getInstance(\"AES/GCM/NoPadding\");"
+          "snippet": "Cipher cipher = Cipher.getInstance(\"AES/GCM/NoPadding\");",
+          "cls": "com.secaudit.fixture.clean.MainActivity",
+          "method": "encryptWithKeystore",
+          "smali_class": "Lcom/secaudit/fixture/clean/MainActivity;"
         }
       ],
       "description": "CBC/CTR/GCM/CFB/OFB transformation in use; confirm every Cipher.init supplies an IvParameterSpec/GCMParameterSpec.",
       "impact": "CBC/CTR/GCM/CFB/OFB transformation in use; confirm every Cipher.init supplies an IvParameterSpec/GCMParameterSpec.",
       "remediation": "Generate a cryptographically random IV for every encryption operation and prepend/store it with the ciphertext.",
       "verify": "Check that CBC/CTR/GCM/CFB/OFB encryption calls initialize with a new IvParameterSpec or GCMParameterSpec.",
+      "cls": "com.secaudit.fixture.clean.MainActivity",
+      "smali_class": "Lcom/secaudit/fixture/clean/MainActivity;",
+      "method": "encryptWithKeystore",
       "occurrences": 1,
       "origin": "app",
       "sdk_package": "",
@@ -373,6 +437,17 @@
         "run_id": "",
         "apk_sha256": "22eee1124d4d656cc1dda6505415cf05f5946855ae4319305524ff7e9a78b834",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "CRYPTO-NOIV",
+        "entity_id": "com/secaudit/fixture/clean/MainActivity.java",
+        "class_name": "com.secaudit.fixture.clean.MainActivity",
+        "smali_class": "Lcom/secaudit/fixture/clean/MainActivity;",
+        "method": "encryptWithKeystore",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "com.secaudit.fixture.clean.MainActivity#encryptWithKeystore",
+        "join_id": "CRYPTO-NOIV|com.secaudit.fixture.clean.MainActivity#encryptWithKeystore"
       }
     },
     {
@@ -437,9 +512,171 @@
         "run_id": "",
         "apk_sha256": "22eee1124d4d656cc1dda6505415cf05f5946855ae4319305524ff7e9a78b834",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "SECRET-GOOGLE-API",
+        "entity_id": "res/values/strings.xml",
+        "class_name": "",
+        "smali_class": "",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "res/values/strings.xml",
+        "join_id": "SECRET-GOOGLE-API|res/values/strings.xml"
       }
     }
   ],
+  "component_graph": {
+    "schema_version": "1.0",
+    "enabled": true,
+    "package": "com.secaudit.fixture.clean",
+    "target_sdk": 35,
+    "application": {
+      "app_permission": null,
+      "app_permission_level": null
+    },
+    "permissions": {},
+    "assetlinks": {
+      "present": false,
+      "path": null,
+      "packages": [],
+      "hosts": [],
+      "error": null
+    },
+    "components": [
+      {
+        "id": "com.secaudit.fixture.clean.MainActivity",
+        "name": ".MainActivity",
+        "tag": "activity",
+        "exported": true,
+        "effective_exported": true,
+        "launcher_exempt": true,
+        "component_permission": null,
+        "inherited_permission": null,
+        "effective_permission": null,
+        "protection_level": null,
+        "provider_read_permission": null,
+        "provider_write_permission": null,
+        "reachability": "launcher",
+        "reachability_reason": "Exported strictly as MAIN/LAUNCHER home-screen entry point",
+        "entrypoints": [],
+        "deeplinks": [],
+        "applinks": [],
+        "handler_file": "com/secaudit/fixture/clean/MainActivity.java",
+        "consumes_extras": [],
+        "uses_get_data": false,
+        "fileprovider_paths": [],
+        "open_file": {
+          "present": false,
+          "canonicalized": true,
+          "line": null
+        },
+        "grant_uri_permissions": false
+      },
+      {
+        "id": "com.secaudit.fixture.clean.CleanService",
+        "name": ".CleanService",
+        "tag": "service",
+        "exported": false,
+        "effective_exported": false,
+        "launcher_exempt": false,
+        "component_permission": null,
+        "inherited_permission": null,
+        "effective_permission": null,
+        "protection_level": null,
+        "provider_read_permission": null,
+        "provider_write_permission": null,
+        "reachability": "internal",
+        "reachability_reason": "Not exported (service); accessible only inside the same app UID",
+        "entrypoints": [],
+        "deeplinks": [],
+        "applinks": [],
+        "handler_file": "com/secaudit/fixture/clean/CleanService.java",
+        "consumes_extras": [],
+        "uses_get_data": false,
+        "fileprovider_paths": [],
+        "open_file": {
+          "present": false,
+          "canonicalized": true,
+          "line": null
+        },
+        "grant_uri_permissions": false
+      }
+    ],
+    "edges": [
+      {
+        "from": "launcher_home",
+        "to": "com.secaudit.fixture.clean.MainActivity",
+        "kind": "can_invoke",
+        "detail": "activity"
+      }
+    ],
+    "unresolved_edges": [],
+    "pending_intents": [],
+    "chains": [],
+    "summary": {
+      "components_total": 2,
+      "exported_total": 1,
+      "by_reachability": {
+        "launcher": 1,
+        "internal": 1
+      },
+      "edges_total": 1,
+      "unresolved_edges": 0,
+      "applinks_unverified": 0,
+      "provider_traversal_chains": 0,
+      "pending_intent_chains": 0,
+      "truncated": false
+    }
+  },
+  "webview_trust": {
+    "entries": [
+      {
+        "cls": "com.secaudit.fixture.clean.MainActivity",
+        "file": "com/secaudit/fixture/clean/MainActivity.java",
+        "verdict": "clean_disabled",
+        "reason": "WebView JS and file access explicitly disabled; no bridges or remote loads",
+        "bridges": [],
+        "loads": [],
+        "origin_classes": [],
+        "js_enabled": false,
+        "file_access": false,
+        "file_access_from_file_urls": false,
+        "universal_access_from_file_urls": false,
+        "has_asset_loader": false,
+        "ssl_error_proceed": false,
+        "should_override_url": false,
+        "mixed_content_unsafe": false,
+        "component_reachability": "launcher"
+      }
+    ],
+    "by_class": {
+      "com.secaudit.fixture.clean.MainActivity": {
+        "cls": "com.secaudit.fixture.clean.MainActivity",
+        "file": "com/secaudit/fixture/clean/MainActivity.java",
+        "verdict": "clean_disabled",
+        "reason": "WebView JS and file access explicitly disabled; no bridges or remote loads",
+        "bridges": [],
+        "loads": [],
+        "origin_classes": [],
+        "js_enabled": false,
+        "file_access": false,
+        "file_access_from_file_urls": false,
+        "universal_access_from_file_urls": false,
+        "has_asset_loader": false,
+        "ssl_error_proceed": false,
+        "should_override_url": false,
+        "mixed_content_unsafe": false,
+        "component_reachability": "launcher"
+      }
+    },
+    "summary": {
+      "surfaces": 1,
+      "by_verdict": {
+        "clean_disabled": 1
+      }
+    }
+  },
   "counts": {
     "info": 5
   },
@@ -448,6 +685,19 @@
     "decode": "ok",
     "decompile": "ok",
     "code_engine": "jadx",
+    "native_scan": {
+      "libraries_total": 0,
+      "libraries_scanned": 0,
+      "libraries_skipped_cap": 0,
+      "libraries_read_errors": 0,
+      "libraries_parse_errors": 0,
+      "max_bytes": 100663296,
+      "elf_enabled": true,
+      "elf_parsed": 0,
+      "elf_non_elf": 0,
+      "elf_unresolved_symbols": 0,
+      "no_library_dir": true
+    },
     "resource_scan": {
       "binary_skipped": 0,
       "file_size_skipped": 0,
@@ -455,6 +705,20 @@
       "file_bytes_limit": 2097152,
       "total_bytes_limit": 20971520
     }
+  },
+  "cache": {
+    "enabled": true,
+    "hit": false,
+    "reused_decode": false,
+    "reused_decompile": false,
+    "reused_findings": false,
+    "key": "22eee1124d4d656c_2697c17a60283b533af2710e",
+    "tool_versions": {
+      "apktool": "3.0.3",
+      "jadx": "1.5.6"
+    },
+    "analyzer_version": "static/1.2+0.1.0+4a5ec844e6d0",
+    "reason": "cold_miss"
   },
   "generated_at": "2026-01-01T00:00:00+0000"
 }

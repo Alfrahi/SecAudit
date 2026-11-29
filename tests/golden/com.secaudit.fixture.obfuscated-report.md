@@ -1,6 +1,6 @@
 # Security Assessment Report — com.secaudit.fixture.obfuscated
 
-**Target:** com.secaudit.fixture.obfuscated ()
+**Target:** com.secaudit.fixture.obfuscated (1.0)
 **APK:** `apks/sec-fixture-obfuscated.apk`
 **SHA-256:** `146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab`
 **Assessed:** 2026-01-01T00:00:00+0000
@@ -17,7 +17,7 @@ _Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); 4 p
 | Critical | 1 |
 | High | 7 |
 | Medium | 6 |
-| Low | 0 |
+| Low | 1 |
 | Informational | 2 |
 | Heuristic leads (Appendix B) | 4 |
 
@@ -28,7 +28,7 @@ _Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); 4 p
 | Stage | Result | Age | Findings | Covers |
 |---|---|---|---|---|
 | inventory | ran | today | 0 | signer certificate + manifest metadata |
-| static | ran | today | 20 | code, manifest, resource and native .so rules |
+| static | ran | today | 21 | code, manifest, resource and native .so rules |
 | sca | **not run** | — | 0 | bundled library CVEs |
 | mobsf | **not run** | — | 0 | second static engine cross-check |
 | dynamic | **not run** | — | 0 | runtime crypto/storage/network/TLS/WebView/IPC/logs/device privacy (IDs, SMS, location) |
@@ -41,7 +41,7 @@ evidence is not evidence of absence._
 | Control | Group | Status | Weaknesses | Findings | Evidence Rules |
 |---|---|---|---|---|---|
 | MASVS-STORAGE-1 | MASVS-STORAGE | `not_tested` | 3/4 | 2 | `DYN-STORE-EXTERNAL`, `DYN-STORE-FILE-MODE`, `DYN-STORE-READBACK` (+15) |
-| MASVS-STORAGE-2 | MASVS-STORAGE | `not_tested` | 10/15 | 1 | `KT-COMPANION-SECRET`, `NATIVE-SECRET`, `SECRET-ASSIGN` (+7) |
+| MASVS-STORAGE-2 | MASVS-STORAGE | `not_tested` | 11/15 | 1 | `KT-COMPANION-SECRET`, `NATIVE-SECRET`, `SECRET-ASSIGN` (+7) |
 | MASVS-CRYPTO-1 | MASVS-CRYPTO | `not_tested` | 5/7 | 1 | `CRYPTO-ATTESTATION-CHALLENGE`, `CRYPTO-ECB`, `CRYPTO-HARDCODED-KEY` (+10) |
 | MASVS-CRYPTO-2 | MASVS-CRYPTO | `not_tested` | 10/13 | 1 | `CRYPTO-GCM-IV-REUSE`, `CRYPTO-LEGACY`, `CRYPTO-LOW-ITERATIONS` (+10) |
 | MASVS-AUTH-1 | MASVS-AUTH | `not_tested` | 1/3 | 0 | `DYN-AUTH-TOKEN` |
@@ -49,10 +49,10 @@ evidence is not evidence of absence._
 | MASVS-AUTH-3 | MASVS-AUTH | `not_tested` | 2/5 | 0 | — |
 | MASVS-NETWORK-1 | MASVS-NETWORK | `not_tested` | 2/4 | 3 | `DYN-NET-CLEARTEXT`, `DYN-NET-OBS`, `DYN-WEB-OBS` (+8) |
 | MASVS-NETWORK-2 | MASVS-NETWORK | `not_run` | 1/1 | 1 | `DYN-SSL-CUSTOM-TM`, `DYN-SSL-OBS`, `DYN-SSL-PINNING-ACTIVE` (+14) |
-| MASVS-PLATFORM-1 | MASVS-PLATFORM | `not_tested` | 2/5 | 1 | `DYN-CONTENT-RESOLVER`, `DYN-EXEC`, `DYN-IPC-COMPONENTS` (+7) |
+| MASVS-PLATFORM-1 | MASVS-PLATFORM | `not_tested` | 3/5 | 1 | `CHAIN-EXPORTED-PROVIDER-TRAVERSAL`, `DYN-CONTENT-RESOLVER`, `DYN-EXEC` (+8) |
 | MASVS-PLATFORM-2 | MASVS-PLATFORM | `not_run` | 4/4 | 5 | `DYN-WEB-INTENT-REDIRECT`, `DYN-WEBVIEW`, `DYN-WEBVIEW-BRIDGE` (+13) |
-| MASVS-PLATFORM-3 | MASVS-PLATFORM | `not_tested` | 5/6 | 1 | `DYN-IPC-EXTRAS`, `DYN-IPC-PENDING`, `DYN-PLAT-NOTIFICATION` (+14) |
-| MASVS-CODE-1 | MASVS-CODE | `tested_no_finding` | 3/3 | 0 | `MANIFEST-SDK` |
+| MASVS-PLATFORM-3 | MASVS-PLATFORM | `not_tested` | 5/6 | 1 | `CHAIN-PENDINGINTENT-HIJACK`, `DYN-IPC-EXTRAS`, `DYN-IPC-PENDING` (+15) |
+| MASVS-CODE-1 | MASVS-CODE | `partial` | 3/3 | 1 | `MANIFEST-SDK` |
 | MASVS-CODE-2 | MASVS-CODE | `not_tested` | 0/1 | 0 | — |
 | MASVS-CODE-3 | MASVS-CODE | `not_tested` | 1/5 | 0 | — |
 | MASVS-CODE-4 | MASVS-CODE | `not_tested` | 5/7 | 0 | `CODE-DESERIALIZE`, `CODE-ZIP-SLIP`, `DYN-NATIVE-LOAD` (+10) |
@@ -65,7 +65,7 @@ evidence is not evidence of absence._
 | MASVS-PRIVACY-3 | MASVS-PRIVACY | `not_tested` | 0/4 | 0 | — |
 | MASVS-PRIVACY-4 | MASVS-PRIVACY | `not_tested` | 0/3 | 0 | — |
 
-_Control coverage (24 controls, pessimistic roll-up): `not_tested`: 21, `not_run`: 2, `tested_no_finding`: 1._
+_Control coverage (24 controls, pessimistic roll-up): `not_tested`: 21, `not_run`: 2, `partial`: 1._
 
 ### 1.3 Occurrences by rule
 
@@ -82,6 +82,7 @@ _Control coverage (24 controls, pessimistic roll-up): `not_tested`: 21, `not_run
 | `MANIFEST-ALLOWBACKUP` | Medium | 1 | 1 |
 | `MANIFEST-DEEPLINK` | Medium | 1 | 1 |
 | `STORE-EXTERNAL` | Medium | 1 | 1 |
+| `MANIFEST-SDK` | Low | 1 | 1 |
 | `MANIFEST-EXPORTED-COMPONENTS` | Informational | 1 | 1 |
 | `MANIFEST-SIGNING-MODERN` | Informational | 1 | 1 |
 
@@ -90,6 +91,7 @@ _Control coverage (24 controls, pessimistic roll-up): `not_tested`: 21, `not_run
 
 | Control | Findings | Worst severity | Result | Examples |
 |---|---|---|---|---|
+| MASVS-CODE-1 | 1 | Low | fail | Weak SDK levels or missing latest-platform protections |
 | MASVS-CRYPTO-1 | 1 | High | fail | Weak cipher mode (ECB / no IV) |
 | MASVS-CRYPTO-2 | 1 | Medium | fail | Legacy/deprecated cipher or hash |
 | MASVS-NETWORK-1 | 3 | High | fail | Cleartext HTTP endpoint in code; android:usesCleartextTraffic=true; network_security_config weaknesses |
@@ -108,7 +110,7 @@ the app (for example `EncryptedSharedPreferences` in use)._
 
 ## 3. Positive controls / public configuration
 
-- APK signed with modern signature schemes (v2/v3+) — APK is signed with modern signature schemes: v1 (JAR), v2+ (APK Sig Block)
+- APK signed with modern signature schemes (v2/v3+) — APK is signed with modern signature schemes: v2 scheme (APK Signature Scheme v2), v3 scheme (APK Signature Scheme v3)
 
 ## 4. Findings
 
@@ -168,12 +170,13 @@ the app (for example `EncryptedSharedPreferences` in use)._
 - **Confidence:** confirmed
 - **Source:** static
 - **Location:** `AndroidManifest.xml`
-- **Evidence:** service .SyncService is exported and declares no android:permission
+- **Evidence:** service .SyncService is exported and declares no android:permission [runtime call: com.secaudit.fixture.obfuscated.SyncService]
 - **CWE:** CWE-926
 - **Description:** Activities, services, receivers or providers marked exported are reachable by any third-party app (standard launcher activities declaring MAIN and LAUNCHER are exempt).
 - **Impact:** Unauthorized component launch, intent spoofing, data leakage or privilege escalation on-device.
 - **Remediation:** Set android:exported=false where possible; otherwise guard with android:permission and validate all inputs.
 - **Verification:** Decoded AndroidManifest.xml: exported="true" and no android:permission on the component (excluding launcher activities declaring MAIN and LAUNCHER).
+- **Reachability:** `any_app` — (Exported service reachable by any third-party app without permission guard)
 
 ### 5. Exported component without permission guard
 
@@ -183,12 +186,13 @@ the app (for example `EncryptedSharedPreferences` in use)._
 - **Confidence:** confirmed
 - **Source:** static
 - **Location:** `AndroidManifest.xml`
-- **Evidence:** provider .LeakyProvider is exported and declares no android:permission
+- **Evidence:** provider .LeakyProvider is exported and declares no android:permission [runtime call: com.secaudit.fixture.obfuscated.LeakyProvider]
 - **CWE:** CWE-926
 - **Description:** Activities, services, receivers or providers marked exported are reachable by any third-party app (standard launcher activities declaring MAIN and LAUNCHER are exempt).
 - **Impact:** Unauthorized component launch, intent spoofing, data leakage or privilege escalation on-device.
 - **Remediation:** Set android:exported=false where possible; otherwise guard with android:permission and validate all inputs.
 - **Verification:** Decoded AndroidManifest.xml: exported="true" and no android:permission on the component (excluding launcher activities declaring MAIN and LAUNCHER).
+- **Reachability:** `any_app` — (Exported provider reachable by any third-party app without permission guard)
 
 ### 6. network_security_config weaknesses
 
@@ -213,7 +217,7 @@ the app (for example `EncryptedSharedPreferences` in use)._
 - **Confidence:** likely
 - **Source:** static
 - **Location:** `smali/com/secaudit/fixture/VulnApp.smali:81`
-- **Evidence:** 1 occurrence(s) in smali; impact: Plain HTTP exposes traffic to interception on hostile networks.
+- **Evidence:** 1 occurrence(s) in smali; impact: Plain HTTP exposes traffic to interception on hostile networks. [runtime call: callApi]
 **More:** `smali/com/secaudit/fixture/VulnApp.smali:81`
 - **CWE:** CWE-319
 - **Description:** Plain HTTP exposes traffic to interception on hostile networks.
@@ -232,7 +236,7 @@ const-string v1, "http://api.sec-fixture.test/v1/balance"
 - **Confidence:** likely
 - **Source:** static
 - **Location:** `smali/com/secaudit/fixture/VulnApp.smali:138`
-- **Evidence:** 1 occurrence(s) in smali; impact: ECB leaks plaintext structure; identical blocks map to identical ciphertext.
+- **Evidence:** 1 occurrence(s) in smali; impact: ECB leaks plaintext structure; identical blocks map to identical ciphertext. [runtime call: encryptEcb]
 **More:** `smali/com/secaudit/fixture/VulnApp.smali:138`
 - **CWE:** CWE-327
 - **Description:** ECB leaks plaintext structure; identical blocks map to identical ciphertext.
@@ -266,12 +270,13 @@ const-string v0, "AES/ECB/PKCS5Padding"
 - **Confidence:** confirmed
 - **Source:** static
 - **Location:** `AndroidManifest.xml`
-- **Evidence:** activity .SecretActivity is exported and declares no android:permission
+- **Evidence:** activity .SecretActivity is exported and declares no android:permission [runtime call: com.secaudit.fixture.obfuscated.SecretActivity]
 - **CWE:** CWE-926
 - **Description:** Activities, services, receivers or providers marked exported are reachable by any third-party app (standard launcher activities declaring MAIN and LAUNCHER are exempt).
 - **Impact:** Unauthorized component launch, intent spoofing, data leakage or privilege escalation on-device.
 - **Remediation:** Set android:exported=false where possible; otherwise guard with android:permission and validate all inputs.
 - **Verification:** Decoded AndroidManifest.xml: exported="true" and no android:permission on the component (excluding launcher activities declaring MAIN and LAUNCHER).
+- **Reachability:** `any_app` — (Exported activity reachable by any third-party app without permission guard)
 
 ### 11. Exported component without permission guard
 
@@ -281,12 +286,13 @@ const-string v0, "AES/ECB/PKCS5Padding"
 - **Confidence:** confirmed
 - **Source:** static
 - **Location:** `AndroidManifest.xml`
-- **Evidence:** receiver .BootReceiver is exported and declares no android:permission
+- **Evidence:** receiver .BootReceiver is exported and declares no android:permission [runtime call: com.secaudit.fixture.obfuscated.BootReceiver]
 - **CWE:** CWE-926
 - **Description:** Activities, services, receivers or providers marked exported are reachable by any third-party app (standard launcher activities declaring MAIN and LAUNCHER are exempt).
 - **Impact:** Unauthorized component launch, intent spoofing, data leakage or privilege escalation on-device.
 - **Remediation:** Set android:exported=false where possible; otherwise guard with android:permission and validate all inputs.
 - **Verification:** Decoded AndroidManifest.xml: exported="true" and no android:permission on the component (excluding launcher activities declaring MAIN and LAUNCHER).
+- **Reachability:** `any_app` — (Exported receiver reachable by any third-party app without permission guard)
 
 ### 12. Deep link / App Link handler on exported component
 
@@ -302,6 +308,7 @@ const-string v0, "AES/ECB/PKCS5Padding"
 - **Impact:** Parameter tampering, open redirect, forced WebView loads, prompt-injection into loaded content.
 - **Remediation:** Validate origin of the caller (Android App Links with autoVerify), whitelist hosts and sanitize every parameter.
 - **Verification:** Decoded AndroidManifest.xml <intent-filter> with <data android:scheme>.
+- **Reachability:** `any_app` — (Exported activity reachable by any third-party app without permission guard)
 
 ### 13. Legacy/deprecated cipher or hash
 
@@ -311,11 +318,11 @@ const-string v0, "AES/ECB/PKCS5Padding"
 - **Confidence:** likely
 - **Source:** static
 - **Location:** `smali/com/secaudit/fixture/VulnApp.smali:377`
-- **Evidence:** 1 occurrence(s) in smali; impact: MD5/SHA-1 and DES-family are unsuitable for passwords or integrity; non-security contexts (cache keys, filenames, download hashes) are downgraded to info.
+- **Evidence:** 1 occurrence(s) in smali; impact: MD5/SHA-1, HmacMD5, SHA1withRSA, and DES-family primitives are unsuitable for cryptographic security; non-security contexts (cache keys, filenames, download hashes) are downgraded to info. [runtime call: legacyDigest]
 **More:** `smali/com/secaudit/fixture/VulnApp.smali:377`
 - **CWE:** CWE-327
-- **Description:** MD5/SHA-1 and DES-family are unsuitable for passwords or integrity; non-security contexts (cache keys, filenames, download hashes) are downgraded to info.
-- **Impact:** MD5/SHA-1 and DES-family are unsuitable for passwords or integrity; non-security contexts (cache keys, filenames, download hashes) are downgraded to info.
+- **Description:** MD5/SHA-1, HmacMD5, SHA1withRSA, and DES-family primitives are unsuitable for cryptographic security; non-security contexts (cache keys, filenames, download hashes) are downgraded to info.
+- **Impact:** MD5/SHA-1, HmacMD5, SHA1withRSA, and DES-family primitives are unsuitable for cryptographic security; non-security contexts (cache keys, filenames, download hashes) are downgraded to info.
 - **Remediation:** Replace MD5/SHA-1 and DES/RC4-family primitives with SHA-256+ or AES/GCM as appropriate for the use case.
 - **Verification:** Search decompiled sources for MessageDigest.getInstance("MD5"/"SHA-1") and DES-family Cipher instances.
 ```text
@@ -330,7 +337,7 @@ const-string v0, "MD5"
 - **Confidence:** likely
 - **Source:** static
 - **Location:** `smali/com/secaudit/fixture/VulnApp.smali:568`
-- **Evidence:** 1 occurrence(s) in smali; impact: Files on shared external storage are readable by other apps with storage permissions.
+- **Evidence:** 1 occurrence(s) in smali; impact: Files on shared external storage are readable by other apps with storage permissions. [runtime call: storeExternalImage]
 **More:** `smali/com/secaudit/fixture/VulnApp.smali:568`
 - **CWE:** CWE-522
 - **Description:** Files on shared external storage are readable by other apps with storage permissions.
@@ -341,7 +348,22 @@ const-string v0, "MD5"
 invoke-static {}, Landroid/os/Environment;->getExternalStorageDirectory()Ljava/io/File;
 ```
 
-### 15. Exported component inventory
+### 15. Weak SDK levels or missing latest-platform protections
+
+- **ID:** MANIFEST-SDK
+- **Severity:** Low
+- **MASVS:** MASVS-CODE-1
+- **Confidence:** confirmed
+- **Source:** static
+- **Location:** ``
+- **Evidence:** targetSdkVersion=30
+- **CWE:** CWE-1104
+- **Description:** minSdk/targetSdk levels that leave the app on outdated platform hardening.
+- **Impact:** Legacy permission model, cleartext defaults, and unpatched platform behaviors.
+- **Remediation:** Raise targetSdk to a current level and retire support for legacy Android versions.
+- **Verification:** Decoded AndroidManifest.xml uses-sdk.
+
+### 16. Exported component inventory
 
 - **ID:** MANIFEST-EXPORTED-COMPONENTS
 - **Severity:** Informational
@@ -355,8 +377,9 @@ invoke-static {}, Landroid/os/Environment;->getExternalStorageDirectory()Ljava/i
 - **Impact:** Inventory finding for triage of the dynamic component-probing stage.
 - **Remediation:** Review each entry and confirm it is intentional.
 - **Verification:** Decoded AndroidManifest.xml export analysis.
+- **Reachability:** `any_app` — (5 any app; 0 unresolved edge(s))
 
-### 16. APK signed with modern signature schemes (v2/v3+)
+### 17. APK signed with modern signature schemes (v2/v3+)
 
 - **ID:** MANIFEST-SIGNING-MODERN
 - **Severity:** Informational
@@ -364,13 +387,26 @@ invoke-static {}, Landroid/os/Environment;->getExternalStorageDirectory()Ljava/i
 - **Confidence:** confirmed
 - **Source:** static
 - **Location:** `APK signature`
-- **Evidence:** APK is signed with modern signature schemes: v1 (JAR), v2+ (APK Sig Block)
+- **Evidence:** APK is signed with modern signature schemes: v2 scheme (APK Signature Scheme v2), v3 scheme (APK Signature Scheme v3)
 - **CWE:** CWE-345
 - **Description:** The APK is signed with modern APK Signature Scheme v2/v3, protecting both archive contents and ZIP metadata against modification.
 - **Impact:** Positive control: APK is protected by full-archive cryptographic signing schemes against tampering and Janus attacks.
 - **Remediation:** Maintain modern APK signature scheme v2 and v3/v4 signing in build and release pipelines.
 - **Verification:** Run `apksigner verify --verbose <apk>` and confirm v2/v3/v4 schemes are verified.
 
+
+
+### Component Reachability & WebView Trust Boundaries
+
+| Component | Type | Exported | Guard / Permission | Reachability | Entry Points / Extras |
+|---|---|---|---|---|---|
+| `.MainActivity` | activity | yes | none | `any_app` | secureaudit://login, android.intent.action.VIEW |
+| `.SecretActivity` | activity | yes | none | `any_app` | — |
+| `.SyncService` | service | yes | none | `any_app` | — |
+| `.BootReceiver` | receiver | yes | none | `any_app` | android.intent.action.BOOT_COMPLETED |
+| `.LeakyProvider` | provider | yes | none | `any_app` | content://com.secaudit.fixture.leaky |
+
+- **Graph summary:** 5 component(s), 5 exported, 0 unresolved edge(s).
 
 ## 5. Methodology
 
@@ -413,7 +449,7 @@ _Potential findings represent heuristic leads that carry reduced weight (0.35) i
 - **Confidence:** potential
 - **Source:** static
 - **Location:** `smali/com/secaudit/fixture/VulnApp.smali:485`
-- **Evidence:** 1 occurrence(s) in smali; impact: Runtime.exec / ProcessBuilder shells out from the app; review arguments for attacker-controlled input.
+- **Evidence:** 1 occurrence(s) in smali; impact: Runtime.exec / ProcessBuilder shells out from the app; review arguments for attacker-controlled input. [runtime call: runRootCheck]
 **More:** `smali/com/secaudit/fixture/VulnApp.smali:485`
 - **CWE:** CWE-78
 - **Description:** Runtime.exec / ProcessBuilder shells out from the app; review arguments for attacker-controlled input.
@@ -432,7 +468,7 @@ invoke-virtual {v0, v1}, Ljava/lang/Runtime;->exec([Ljava/lang/String;)Ljava/lan
 - **Confidence:** potential
 - **Source:** static
 - **Location:** `smali/com/secaudit/fixture/VulnApp.smali:65`
-- **Evidence:** 1 occurrence(s) in smali; impact: Unprotected broadcasts are visible to any receiver-declaring app.
+- **Evidence:** 1 occurrence(s) in smali; impact: Unprotected broadcasts are visible to any receiver-declaring app. [runtime call: broadcastToken]
 **More:** `smali/com/secaudit/fixture/VulnApp.smali:65`
 - **CWE:** CWE-927
 - **Description:** Unprotected broadcasts are visible to any receiver-declaring app.

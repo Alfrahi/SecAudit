@@ -14,7 +14,15 @@ from . import rules_code as RC
 from . import rules_manifest as RM
 from . import secrets
 
-from .static_common import _evidence_locations_cap, _extract_java_kotlin_context, _get_secrets_config, _strip_comments_preserve_lines
+from .static_common import (
+    _evidence_locations_cap,
+    _extract_java_kotlin_context,
+    _get_secrets_config,
+    _matching_paren,
+    _split_top_level_args,
+    _strip_comments_preserve_lines,
+)
+from .static_webview import analyze_webview_surfaces, annotate_webview_findings
 
 
 
@@ -94,37 +102,6 @@ def _is_store_plaintext_metric_val(arg: str) -> bool:
     return False
 
 
-def _matching_paren(text: str, start: int) -> int:
-    depth = 0
-    in_quote = False
-    quote_char = None
-    escaped = False
-    for i in range(start, min(len(text), start + 800)):
-        ch = text[i]
-        if in_quote:
-            if escaped:
-                escaped = False
-                continue
-            if ch == "\\":
-                escaped = True
-                continue
-            if ch == quote_char:
-                in_quote = False
-        else:
-            if ch in ('"', "'"):
-                in_quote = True
-                quote_char = ch
-            elif ch == "(":
-                depth += 1
-            elif ch == ")":
-                depth -= 1
-                if depth == 0:
-                    return i
-            elif ch == ";":
-                break
-    return -1
-
-
 _METHOD_BOUNDARY_RE = re.compile(
     r'\n\s*(?:(?:public|private|protected|override|internal|suspend)\s+|fun\s+\w)'
 )
@@ -199,46 +176,6 @@ def _builder_lacks_config(text: str, match_start: int, required_re: re.Pattern[s
     return not bool(required_re.search(text, match_start, match_start + m_var_build.end()))
 
 
-def _split_top_level_args(arg_text: str) -> list[str]:
-    """Split comma-separated call arguments at bracket/quote depth 0."""
-    args: list[str] = []
-    cur: list[str] = []
-    depth = 0
-    in_quote = False
-    quote_char = ""
-    escaped = False
-    for ch in arg_text:
-        if in_quote:
-            cur.append(ch)
-            if escaped:
-                escaped = False
-            elif ch == "\\":
-                escaped = True
-            elif ch == quote_char:
-                in_quote = False
-            continue
-        if ch in ('"', "'"):
-            in_quote = True
-            quote_char = ch
-            cur.append(ch)
-        elif ch in ("(", "[", "{"):
-            depth += 1
-            cur.append(ch)
-        elif ch in (")", "]", "}"):
-            if depth > 0:
-                depth -= 1
-            cur.append(ch)
-        elif ch == "," and depth == 0:
-            args.append("".join(cur).strip())
-            cur = []
-        else:
-            cur.append(ch)
-    tail = "".join(cur).strip()
-    if tail or args:
-        args.append(tail)
-    return args
-
-
 def _mmkv_lacks_crypt_key(text: str, m: re.Match) -> bool:
     """Return True when MMKV.defaultMMKV / mmkvWithID omits a non-null cryptKey."""
     open_p = text.find("(", m.start())
@@ -277,7 +214,8 @@ def _notification_exposes_sensitive(text: str, m: re.Match) -> bool:
 def scan_code(src: Path, target_sdk: int | None = None,
               app_package: str = "",
               include_sdk_sources: bool | None = None,
-              cfg: C.Config | dict | None = None) -> list[RM.Finding]:
+              cfg: C.Config | dict | None = None,
+              webview_model: dict | None = None) -> list[RM.Finding]:
     if not src.exists():
         return []
     c = C.as_config(cfg)
@@ -521,4 +459,15 @@ def scan_code(src: Path, target_sdk: int | None = None,
             locations_truncated=(len(locs) > cap),
             extra=extra,
         ))
+    # The WebView trust-boundary model walks and re-reads the same source tree,
+    # so the pipeline (static._analyse_apk_impl) builds it once and passes it in;
+    # direct callers that omit it get the model computed here, unchanged.
+    if webview_model is None:
+        webview_model = analyze_webview_surfaces(
+            src,
+            app_package=app_package,
+            extra_skip=list(skip or []),
+            include_sdk_sources=bool(include_sdk_sources),
+        )
+    annotate_webview_findings(findings, webview_model)
     return findings

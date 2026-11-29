@@ -144,6 +144,12 @@
       "reason": "Expected finding on com.secaudit.fixture.v1only fixture baseline.",
       "confidence": "potential"
     },
+    "MANIFEST-SDK": {
+      "expected": "fire",
+      "severity": "low",
+      "reason": "Expected finding on com.secaudit.fixture.v1only fixture baseline (targetSdkVersion=29).",
+      "confidence": "confirmed"
+    },
     "MANIFEST-V1-ONLY-SIGNING": {
       "expected": "fire",
       "severity": "medium",
@@ -352,6 +358,14 @@
     "PRIV-USAGE-STATS": {
       "expected": "silent",
       "reason": "v1-only fixture does not access UsageStats APIs."
+    },
+    "CHAIN-EXPORTED-PROVIDER-TRAVERSAL": {
+      "expected": "silent",
+      "reason": "v1-only fixture LeakyProvider has no FileProvider <paths> root grant or openFile() traversal."
+    },
+    "CHAIN-PENDINGINTENT-HIJACK": {
+      "expected": "silent",
+      "reason": "v1-only fixture constructs no mutable PendingIntent."
     }
   }
 }

@@ -48,10 +48,11 @@ def parse_manifest(manifest: Path) -> dict:
     data["shared_user_id"] = _attr(root, "sharedUserId")
 
     app = root.find("application")
+    data["app_permission"] = _attr(app, "permission") if app is not None else None
     if app is not None:
         for flag in ("debuggable", "allowBackup", "usesCleartextTraffic",
                      "networkSecurityConfig", "requestLegacyExternalStorage",
-                     "fullBackupContent", "dataExtractionRules"):
+                     "fullBackupContent", "dataExtractionRules", "permission"):
             v = _attr(app, flag)
             if v is not None:
                 data["flags"][flag] = v
@@ -104,10 +105,20 @@ def parse_manifest(manifest: Path) -> dict:
             categories = [_attr(cat, "name") for cat in f.findall("category") if _attr(cat, "name")]
             data_els = f.findall("data")
             schemes = [(_attr(d, "scheme"), _attr(d, "host")) for d in data_els]
+            data_entries = []
+            for d in data_els:
+                de = {}
+                for k in ("scheme", "host", "port", "path", "pathPrefix", "pathPattern", "mimeType"):
+                    val = _attr(d, k)
+                    if val is not None:
+                        de[k] = val
+                if de:
+                    data_entries.append(de)
             intent_filters.append({
                 "actions": actions,
                 "categories": categories,
                 "schemes": schemes,
+                "data_entries": data_entries,
                 "has_data": bool(data_els),
                 "auto_verify": _attr(f, "autoVerify") == "true",
             })
@@ -119,6 +130,9 @@ def parse_manifest(manifest: Path) -> dict:
             "has_filters": bool(filters),
             "intent_filters": intent_filters,
             "permission": _attr(el, "permission"),
+            "readPermission": _attr(el, "readPermission"),
+            "writePermission": _attr(el, "writePermission"),
+            "targetActivity": _attr(el, "targetActivity"),
             "grantUriPermissions": _attr(el, "grantUriPermissions"),
             "launchMode": _attr(el, "launchMode"),
             "taskAffinity": _attr(el, "taskAffinity"),
@@ -134,6 +148,33 @@ def parse_manifest(manifest: Path) -> dict:
             # which provider grants access to which directory tree.
             entry["metadata"] = [{"name": _attr(m, "name"), "value": _attr(m, "value")}
                                  for m in el.findall("meta-data")]
+            path_perms = []
+            for pp in el.findall("path-permission"):
+                pp_doc = {
+                    k: _attr(pp, k)
+                    for k in ("path", "pathPrefix", "pathPattern", "permission", "readPermission", "writePermission")
+                    if _attr(pp, k) is not None
+                }
+                if pp_doc:
+                    path_perms.append(pp_doc)
+            if path_perms:
+                entry["path_permissions"] = path_perms
+            grant_uris = []
+            for gu in el.findall("grant-uri-permission"):
+                gu_doc = {
+                    k: _attr(gu, k)
+                    for k in ("path", "pathPrefix", "pathPattern")
+                    if _attr(gu, k) is not None
+                }
+                if gu_doc:
+                    grant_uris.append(gu_doc)
+            if grant_uris:
+                entry["grant_uri_permissions"] = grant_uris
+        else:
+            metas = [{"name": _attr(m, "name"), "value": _attr(m, "value")}
+                     for m in el.findall("meta-data")]
+            if metas:
+                entry["metadata"] = metas
         data["components"].append(entry)
         if exported:
             data["deeplinks"].extend(
@@ -353,10 +394,40 @@ def manifest_findings(mf: dict, netcfg: list[dict], java_src: Path | None,
             ))
 
     pkg_manifest = str(mf.get("package_attr") or "").strip()
+    app_perm = str(flags.get("permission") or mf.get("app_permission") or "").strip() or None
+
+    # Build the set of permissions that are actually declared or platform-known,
+    # so an undeclared <application android:permission> is not treated as a
+    # guard (which would silently suppress MANIFEST-EXPORTED-NO-PERM for all
+    # exported components).
+    _declared_perm_names = {
+        str(p.get("name") or "").strip()
+        for p in (mf.get("permissions_declared") or [])
+        if isinstance(p, dict) and str(p.get("name") or "").strip()
+    }
+    _declared_perm_names |= {
+        str(p).strip() for p in (mf.get("uses_permissions") or [])
+        if str(p).strip()
+    }
+    _app_perm_is_valid = (
+        app_perm is not None
+        and (
+            app_perm in _declared_perm_names
+            or app_perm.startswith("android.permission.")
+        )
+    )
+
+    def _effective_guard(c: dict) -> str | None:
+        if c.get("permission"):
+            return str(c["permission"])
+        if c.get("tag") == "provider" and c.get("readPermission") and c.get("writePermission"):
+            return f"{c['readPermission']}+{c['writePermission']}"
+        return app_perm if _app_perm_is_valid else None
+
     exported = [c for c in mf.get("components", []) if c.get("exported")]
     unguarded = [
         c for c in exported
-        if not c.get("permission") and not is_launcher_exempt(c)
+        if not _effective_guard(c) and not is_launcher_exempt(c)
     ]
     for c in unguarded:
         comp_cls = SC.normalize_class_name(str(c.get("name") or ""), package=pkg_manifest)
@@ -383,7 +454,7 @@ def manifest_findings(mf: dict, netcfg: list[dict], java_src: Path | None,
         ]
 
         def _comp_status(c: dict) -> str:
-            if c.get("permission"):
+            if _effective_guard(c):
                 return "(guarded)"
             if is_launcher_exempt(c):
                 return "(launcher-exempt)"
@@ -537,14 +608,18 @@ def manifest_findings(mf: dict, netcfg: list[dict], java_src: Path | None,
 
     bad_providers = [
         c for c in mf.get("components", [])
-        if c.get("tag") == "provider" and c.get("exported") and c.get("grantUriPermissions") == "true" and not c.get("permission")
+        if c.get("tag") == "provider" and c.get("exported") and c.get("grantUriPermissions") == "true" and not _effective_guard(c)
     ]
     for p in bad_providers:
+        pname = str(p.get("name") or "")
+        pcls = SC.normalize_class_name(pname, package=pkg_manifest)
+        p_extra = {"component": pname, "cls": pcls} if pname else {}
         F.append(_mk(
             "MANIFEST-EXPORTED-PROVIDER-PATH",
             "confirmed",
-            f'Provider {p.get("name", "unknown")} is exported with grantUriPermissions="true" and no permission guard',
+            f'Provider {pname or "unknown"} is exported with grantUriPermissions="true" and no permission guard',
             location="AndroidManifest.xml",
+            **({"extra": p_extra} if p_extra else {}),
         ))
 
     a11y = [c for c in mf.get("components", [])

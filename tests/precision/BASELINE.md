@@ -1,25 +1,27 @@
 ## Fixture Precision & Recall Harness Report
 
 - **Fixtures Evaluated:** 4
-- **Labelled Assertions:** 279
-- **Counts:** TP=100, FP=0, TN=179, FN=0
+- **Labelled Assertions:** 288
+- **Counts:** TP=103, FP=0, TN=185, FN=0
 - **Metrics:** Precision=100.0%, Recall=100.0%, F1=100.0%
 - **Metadata Mismatches:** 0 | **Unlabelled Rule Hits:** 0
-- **Active Rule Coverage:** 132/132 (100.0%) | **Positive-Asserted Rules:** 48
+- **Active Rule Coverage:** 134/134 (100.0%) | **Positive-Asserted Rules:** 49
 - **Threshold Status:** PASS
 
 ### Per-Fixture Summary
 | Fixture | TP | FP | TN | FN | Precision | Recall | Unlabelled |
 |---|---|---|---|---|---|---|---|
-| com.secaudit.fixture | 34 | 0 | 29 | 0 | 100.0% | 100.0% | 0 |
-| com.secaudit.fixture.clean | 5 | 0 | 127 | 0 | 100.0% | 100.0% | 0 |
-| com.secaudit.fixture.obfuscated | 17 | 0 | 2 | 0 | 100.0% | 100.0% | 0 |
-| com.secaudit.fixture.v1only | 44 | 0 | 21 | 0 | 100.0% | 100.0% | 0 |
+| com.secaudit.fixture | 35 | 0 | 31 | 0 | 100.0% | 100.0% | 0 |
+| com.secaudit.fixture.clean | 5 | 0 | 129 | 0 | 100.0% | 100.0% | 0 |
+| com.secaudit.fixture.obfuscated | 18 | 0 | 2 | 0 | 100.0% | 100.0% | 0 |
+| com.secaudit.fixture.v1only | 45 | 0 | 23 | 0 | 100.0% | 100.0% | 0 |
 
 ### Per-Rule FP/FN Breakdown
 | Rule ID | TP | FP | TN | FN | Precision | Recall | Mismatches |
 |---|---|---|---|---|---|---|---|
 | AUTH-BIOMETRIC-NO-CRYPTO | 0 | 0 | 3 | 0 | n/a | n/a | 0 |
+| CHAIN-EXPORTED-PROVIDER-TRAVERSAL | 0 | 0 | 3 | 0 | n/a | n/a | 0 |
+| CHAIN-PENDINGINTENT-HIJACK | 0 | 0 | 3 | 0 | n/a | n/a | 0 |
 | CODE-DESERIALIZE | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
 | CODE-ZIP-SLIP | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
 | CRYPTO-ATTESTATION-CHALLENGE | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
@@ -79,7 +81,7 @@
 | MANIFEST-NO-PINNING | 3 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |
 | MANIFEST-PINNING | 1 | 0 | 3 | 0 | 100.0% | 100.0% | 0 |
 | MANIFEST-PRIVILEGED-SERVICE | 0 | 0 | 3 | 0 | n/a | n/a | 0 |
-| MANIFEST-SDK | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
+| MANIFEST-SDK | 3 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |
 | MANIFEST-SHARED-USER-ID | 0 | 0 | 3 | 0 | n/a | n/a | 0 |
 | MANIFEST-SIGNING-MODERN | 3 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |
 | MANIFEST-TASKAFFINITY | 1 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |

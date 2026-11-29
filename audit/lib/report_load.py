@@ -65,6 +65,72 @@ def _backfill_metadata(f: dict) -> dict:
     return f
 
 
+def _corroborate_webview_trust(findings: list[dict]) -> list[dict]:
+    """Corroborate static WebView trust boundaries with runtime 06_webview observations.
+
+    Keeps confidence unchanged (merging runtime observations must not promote
+    static confidence labels on its own).
+
+    The runtime events carry no Java-class anchor for the WebView that called
+    loadUrl()/addJavascriptInterface(), so a URL observed anywhere in the app is
+    app-level evidence, not evidence about a specific finding's surface.  It
+    therefore only *annotates*, and promotes ``trust_boundary`` only where the
+    static analyser had no more specific verdict than ``unverified_origin``; the
+    annotation text says so explicitly so a reader cannot mistake it for
+    class-attributed evidence.
+    """
+    runtime_urls: list[str] = []
+    runtime_bridges: list[str] = []
+    for f in findings:
+        srcs = set(f.get("sources") or ([f.get("source")] if f.get("source") else []))
+        rid = str(f.get("rule_id") or "")
+        if "dynamic" not in srcs and not rid.startswith("DYN-"):
+            continue
+        if rid in ("DYN-WEBVIEW-LOAD", "DYN-WEBVIEW-HTTP", "DYN-WEB-OBS") or (
+            rid == "NET-CLEARTEXT" and "webview" in str(f.get("evidence") or "").lower()
+        ):
+            ev = str(f.get("evidence") or "").strip()
+            if ev and ev not in runtime_urls:
+                runtime_urls.append(C.redact(ev[:160]))
+        if rid in ("DYN-WEBVIEW-BRIDGE", "WEB-JS-BRIDGE"):
+            ev = str(f.get("evidence") or "").strip()
+            if ev and ev not in runtime_bridges:
+                runtime_bridges.append(C.redact(ev[:120]))
+
+    if not runtime_urls and not runtime_bridges:
+        return findings
+
+    has_remote_dyn = any(
+        u.startswith(("http://", "https://")) and not u.startswith("https://appassets.androidplatform.net/")
+        for u in runtime_urls
+    )
+    for f in findings:
+        canon = _canonical_rule_id(str(f.get("rule_id") or ""))
+        if canon not in ("WEB-JS-BRIDGE", "WEB-FILE-ACCESS", "WEB-UNIVERSAL-FILE-ACCESS", "WEB-INTENT-REDIRECT", "WEB-SSL-ERROR", "WEB-JS-ENABLED"):
+            continue
+        if runtime_urls:
+            f["runtime_webview_urls"] = list(runtime_urls[:5])
+        if runtime_bridges and canon == "WEB-JS-BRIDGE":
+            f["runtime_webview_bridges"] = list(runtime_bridges[:5])
+        if has_remote_dyn and canon == "WEB-JS-BRIDGE":
+            if f.get("trust_boundary") in (None, "", "unverified_origin"):
+                f["trust_boundary"] = "remote_or_untrusted_to_bridge"
+            prev_note = str(f.get("trust_boundary_annotation") or "").strip()
+            dyn_note = f"app-level runtime URL(s), not class-attributed: {', '.join(runtime_urls[:3])}"
+            f["trust_boundary_annotation"] = f"{prev_note}; {dyn_note}" if prev_note else dyn_note
+        elif runtime_urls:
+            prev_note = str(f.get("trust_boundary_annotation") or "").strip()
+            dyn_note = f"app-level runtime URL(s), not class-attributed: {', '.join(runtime_urls[:3])}"
+            if dyn_note not in prev_note:
+                f["trust_boundary_annotation"] = f"{prev_note}; {dyn_note}" if prev_note else dyn_note
+        elif runtime_bridges and canon == "WEB-JS-BRIDGE":
+            prev_note = str(f.get("trust_boundary_annotation") or "").strip()
+            dyn_note = f"app-level runtime bridge(s), not class-attributed: {', '.join(runtime_bridges[:3])}"
+            if dyn_note not in prev_note:
+                f["trust_boundary_annotation"] = f"{prev_note}; {dyn_note}" if prev_note else dyn_note
+    return findings
+
+
 def load_findings(slug: str, cfg: C.Config | dict | None = None) -> list[dict]:
     c = C.as_config(cfg)
     base = C.work_dir(cfg=c) / slug
@@ -163,4 +229,5 @@ def load_findings(slug: str, cfg: C.Config | dict | None = None) -> list[dict]:
     )
     if obs_list is not None:
         apply_arbitration(uniq, obs_list, cfg=c)
+    _corroborate_webview_trust(uniq)
     return sorted(uniq, key=lambda f: -C.SEV_ORDER.get(f.get("severity", "info"), 0))

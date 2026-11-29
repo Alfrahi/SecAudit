@@ -34,7 +34,7 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1014 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1035 passed,
   5 skipped (~25s), touches no device, tool, or network. (The count is asserted
   against the real suite by the doc-count test, so update it whenever tests are
   added or removed.)
@@ -76,7 +76,7 @@ discrepancy and fix the right doc — don't silently pick one.
   `frida_setup.py` frida-server install, `device.py` adb, `zap.py` passive proxy.
 - `report.py` and `static.py` are **facades** over split sub-modules
   (`report_{common,baseline,arbitrate,load,score,diff,render}.py` and
-  `static_{common,decode,manifest,scan_code,scan_smali,scan_native,scan_resources,analyse}.py`).
+  `static_{common,decode,manifest,scan_code,scan_smali,scan_native,scan_resources,graph,webview,analyse}.py`).
   `report.render_app`/`run` and `static.analyse_apk`/`_analyse_apk_impl` stay in the facade so
   the sub-stage calls they make resolve through it.  When monkeypatching in tests, patch the
   module that owns a helper (e.g. `mock.patch("lib.static_manifest._paths_findings", ...)` for an

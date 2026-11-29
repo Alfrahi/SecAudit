@@ -73,6 +73,7 @@ from .report_arbitrate import (
 from .report_load import (
     _CODE_RULES_BY_ID,
     _backfill_metadata,
+    _corroborate_webview_trust,
     load_findings,
 )
 from .report_score import (
@@ -114,6 +115,7 @@ from .report_render import (
     _framework_of,
     _markdown_to_html,
     _masvs_table,
+    _reachability_section,
     _sarif_dynamic_discriminator,
     _sarif_masvs_taxonomy,
     _sarif_rule_metadata,
@@ -243,6 +245,23 @@ def render_app(apk: Path, include_potential: bool = False,
     static_data = C.read_json(C.work_dir(cfg=c) / slug / "static.json") or {}
     static_cov = static_data.get("coverage") if isinstance(static_data, dict) else None
     static_limit = _static_coverage_limit(static_cov)
+    # The component graph is read from static.json first: it is always written
+    # there by the stage and survives `clean` with the other result JSON.  The
+    # standalone component_graph.json is the fallback for a static.json that
+    # predates the graph (or a bundle that carries only the standalone file);
+    # the WebView trust model has no standalone artefact, so it comes from
+    # static.json alone and is simply absent when it was never produced.
+    comp_graph = (
+        static_data.get("component_graph")
+        if isinstance(static_data, dict) and isinstance(static_data.get("component_graph"), dict)
+        else (C.read_json(C.work_dir(cfg=c) / slug / "component_graph.json") or {})
+    )
+    wv_trust = (
+        static_data.get("webview_trust")
+        if isinstance(static_data, dict) and isinstance(static_data.get("webview_trust"), dict)
+        else {}
+    )
+    reachability_summary = _reachability_section(comp_graph, wv_trust)
     arbitration_section = _arbitration_section(refuted)
     sca_file = C.work_dir(cfg=c) / slug / "sca.json"
     sca_data = C.read_json(sca_file)
@@ -291,6 +310,7 @@ def render_app(apk: Path, include_potential: bool = False,
         "framework_limit": _framework_limit(framework),
         "findings": "\n".join(_block(f, i, cfg=c) for i, f in enumerate(primary, 1)) or "None.",
         "third_party": tp_section,
+        "reachability_summary": reachability_summary,
         "third_party_limit": tp_limit,
         "static_limit": static_limit,
         "suppressed": sup_section,
@@ -567,13 +587,14 @@ __all__ = [
     "_entry_label", "_resolve_ref_date", "_expired_baseline_entries",
     "SEV_DOWNGRADE", "NO_CONFIRM_ON_INFO_RULES", "_obs_anchors",
     "_obs_matches_finding", "_arbitration_section", "_CODE_RULES_BY_ID",
-    "_backfill_metadata", "_rule_occurrences", "_rule_occurrences_section",
+    "_backfill_metadata", "_corroborate_webview_trust",
+    "_rule_occurrences", "_rule_occurrences_section",
     "_merge_into", "_merge_duplicates", "_active_weights", "_is_refuted",
     "_is_lead", "_thirdparty_weight", "_sdk_findings_cap", "_score",
     "_honesty_note", "_OPAQUE_NAMES", "_engagement_block", "_zap_scope_note",
     "_active", "_stale_after_days", "_framework_of", "_framework_block",
     "_framework_limit", "_static_coverage_limit", "_masvs_table", "_appendix_b",
-    "_thirdparty_section", "_table", "_PROVENANCE_ICONS",
+    "_thirdparty_section", "_reachability_section", "_table", "_PROVENANCE_ICONS",
     "_SOURCE_DISPLAY_ORDER", "_format_source", "_block", "_SafeDict",
     "_PRE_RENDERED_SECTIONS", "_ensure_canonical_v1", "_as_v1",
     "_sarif_masvs_taxonomy", "_sarif_rule_metadata",

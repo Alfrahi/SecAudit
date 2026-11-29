@@ -742,6 +742,9 @@ KNOWN_CONFIG_SCHEMA = {
         "thirdparty_weight": (int, float),
         "include_sdk_scan": (bool,),
         "sdk_findings_cap": (int,),
+        "graph_enabled": (bool,),
+        "graph_max_nodes": (int,),
+        "graph_max_edges": (int,),
         "secrets": (dict,),
     },
     "native": {
@@ -887,6 +890,17 @@ def validate_config(cfg: dict) -> list[str]:
                 warnings.append(
                     f"scan.sdk_findings_cap must be at least 1, got {cap}"
                 )
+        for gkey in ("graph_max_nodes", "graph_max_edges"):
+            gval = scan.get(gkey)
+            if gval is not None:
+                if isinstance(gval, bool) or not isinstance(gval, int):
+                    warnings.append(
+                        f"scan.{gkey} expected int, got {type(gval).__name__}"
+                    )
+                elif gval < 1:
+                    warnings.append(
+                        f"scan.{gkey} must be at least 1, got {gval}"
+                    )
         sec = scan.get("secrets")
         if isinstance(sec, dict):
             min_ent = sec.get("min_entropy")
@@ -993,10 +1007,20 @@ def validate_config(cfg: dict) -> list[str]:
                                 f"disallowed analyzers.objection.commands entry {item!r}; read-only allowlist only"
                             )
             omax = obj.get("max_findings")
-            if omax is not None and (isinstance(omax, bool) or not isinstance(omax, int) or omax < 1):
-                warnings.append(
-                    f"analyzers.objection.max_findings must be a positive integer, got {omax!r}"
-                )
+            if omax is not None:
+                # Accept digit-strings (e.g. "5") to mirror _positive_int in
+                # objection_plugin.py, but still reject booleans/non-numeric.
+                _omax_ok = False
+                if isinstance(omax, bool):
+                    pass
+                elif isinstance(omax, int):
+                    _omax_ok = omax >= 1
+                elif isinstance(omax, str) and omax.strip().isdigit() and int(omax.strip()) >= 1:
+                    _omax_ok = True
+                if not _omax_ok:
+                    warnings.append(
+                        f"analyzers.objection.max_findings must be a positive integer, got {omax!r}"
+                    )
 
     sca = cfg.get("sca")
     if isinstance(sca, dict):
@@ -1164,6 +1188,9 @@ def load_config(path: Path | str | None = None) -> Config:
             "thirdparty_weight": 0.5,
             "include_sdk_scan": False,
             "sdk_findings_cap": 20,
+            "graph_enabled": True,
+            "graph_max_nodes": 500,
+            "graph_max_edges": 2000,
             "secrets": {
                 "min_entropy": 3.5,
                 "min_length": 16,

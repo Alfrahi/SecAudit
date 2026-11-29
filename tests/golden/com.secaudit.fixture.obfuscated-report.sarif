@@ -395,7 +395,7 @@
                 "text": "Legacy/deprecated cipher or hash"
               },
               "fullDescription": {
-                "text": "MD5/SHA-1 and DES-family are unsuitable for passwords or integrity; non-security contexts (cache keys, filenames, download hashes) are downgraded to info."
+                "text": "MD5/SHA-1, HmacMD5, SHA1withRSA, and DES-family primitives are unsuitable for cryptographic security; non-security contexts (cache keys, filenames, download hashes) are downgraded to info."
               },
               "defaultConfiguration": {
                 "level": "warning"
@@ -463,6 +463,49 @@
                   "target": {
                     "id": "MASVS-STORAGE-1",
                     "index": 0,
+                    "toolComponent": {
+                      "name": "OWASP-MASVS",
+                      "index": 0
+                    }
+                  },
+                  "kinds": [
+                    "relevant"
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "MANIFEST-SDK",
+              "name": "Weak_SDK_levels_or_missing_latest_platform_protections",
+              "shortDescription": {
+                "text": "Weak SDK levels or missing latest-platform protections"
+              },
+              "fullDescription": {
+                "text": "minSdk/targetSdk levels that leave the app on outdated platform hardening."
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-CODE-1",
+              "properties": {
+                "security-severity": "2.0",
+                "tags": [
+                  "security",
+                  "android",
+                  "MASVS-CODE-1",
+                  "MASWE-0041",
+                  "MASWE-0042",
+                  "CWE-1104"
+                ]
+              },
+              "help": {
+                "text": "Raise targetSdk to a current level and retire support for legacy Android versions."
+              },
+              "relationships": [
+                {
+                  "target": {
+                    "id": "MASVS-CODE-1",
+                    "index": 12,
                     "toolComponent": {
                       "name": "OWASP-MASVS",
                       "index": 0
@@ -820,6 +863,24 @@
           ],
           "partialFingerprints": {
             "primaryLocationHash": "c08fbff66127397a72e4faf583480e33b8c10d79a8179fa2e0a7778843730fa6"
+          },
+          "properties": {
+            "sources": [
+              "static"
+            ],
+            "runtimeJoinKey": {
+              "canonical_rule_id": "MANIFEST-EXPORTED-NO-PERM",
+              "entity_id": "com.secaudit.fixture.obfuscated.SyncService",
+              "class_name": "com.secaudit.fixture.obfuscated.SyncService",
+              "smali_class": "Lcom/secaudit/fixture/obfuscated/SyncService;",
+              "method": "",
+              "hook_class": "",
+              "hook_method": "",
+              "discriminator": "com.secaudit.fixture.obfuscated.SyncService",
+              "join_id": "MANIFEST-EXPORTED-NO-PERM|com.secaudit.fixture.obfuscated.SyncService"
+            },
+            "reachability": "any_app",
+            "reachabilityAnnotation": "(Exported service reachable by any third-party app without permission guard)"
           }
         },
         {
@@ -839,6 +900,24 @@
           ],
           "partialFingerprints": {
             "primaryLocationHash": "c08fbff66127397a72e4faf583480e33b8c10d79a8179fa2e0a7778843730fa6"
+          },
+          "properties": {
+            "sources": [
+              "static"
+            ],
+            "runtimeJoinKey": {
+              "canonical_rule_id": "MANIFEST-EXPORTED-NO-PERM",
+              "entity_id": "com.secaudit.fixture.obfuscated.LeakyProvider",
+              "class_name": "com.secaudit.fixture.obfuscated.LeakyProvider",
+              "smali_class": "Lcom/secaudit/fixture/obfuscated/LeakyProvider;",
+              "method": "",
+              "hook_class": "",
+              "hook_method": "",
+              "discriminator": "com.secaudit.fixture.obfuscated.LeakyProvider",
+              "join_id": "MANIFEST-EXPORTED-NO-PERM|com.secaudit.fixture.obfuscated.LeakyProvider"
+            },
+            "reachability": "any_app",
+            "reachabilityAnnotation": "(Exported provider reachable by any third-party app without permission guard)"
           }
         },
         {
@@ -940,6 +1019,24 @@
           ],
           "partialFingerprints": {
             "primaryLocationHash": "c08fbff66127397a72e4faf583480e33b8c10d79a8179fa2e0a7778843730fa6"
+          },
+          "properties": {
+            "sources": [
+              "static"
+            ],
+            "runtimeJoinKey": {
+              "canonical_rule_id": "MANIFEST-EXPORTED-NO-PERM",
+              "entity_id": "com.secaudit.fixture.obfuscated.SecretActivity",
+              "class_name": "com.secaudit.fixture.obfuscated.SecretActivity",
+              "smali_class": "Lcom/secaudit/fixture/obfuscated/SecretActivity;",
+              "method": "",
+              "hook_class": "",
+              "hook_method": "",
+              "discriminator": "com.secaudit.fixture.obfuscated.SecretActivity",
+              "join_id": "MANIFEST-EXPORTED-NO-PERM|com.secaudit.fixture.obfuscated.SecretActivity"
+            },
+            "reachability": "any_app",
+            "reachabilityAnnotation": "(Exported activity reachable by any third-party app without permission guard)"
           }
         },
         {
@@ -959,6 +1056,24 @@
           ],
           "partialFingerprints": {
             "primaryLocationHash": "c08fbff66127397a72e4faf583480e33b8c10d79a8179fa2e0a7778843730fa6"
+          },
+          "properties": {
+            "sources": [
+              "static"
+            ],
+            "runtimeJoinKey": {
+              "canonical_rule_id": "MANIFEST-EXPORTED-NO-PERM",
+              "entity_id": "com.secaudit.fixture.obfuscated.BootReceiver",
+              "class_name": "com.secaudit.fixture.obfuscated.BootReceiver",
+              "smali_class": "Lcom/secaudit/fixture/obfuscated/BootReceiver;",
+              "method": "",
+              "hook_class": "",
+              "hook_method": "",
+              "discriminator": "com.secaudit.fixture.obfuscated.BootReceiver",
+              "join_id": "MANIFEST-EXPORTED-NO-PERM|com.secaudit.fixture.obfuscated.BootReceiver"
+            },
+            "reachability": "any_app",
+            "reachabilityAnnotation": "(Exported receiver reachable by any third-party app without permission guard)"
           }
         },
         {
@@ -978,13 +1093,31 @@
           ],
           "partialFingerprints": {
             "primaryLocationHash": "a9762aca0aa724081131b93520b9c8594f1851afaf1ee781d6ba757c93c54a00"
+          },
+          "properties": {
+            "sources": [
+              "static"
+            ],
+            "runtimeJoinKey": {
+              "canonical_rule_id": "MANIFEST-DEEPLINK",
+              "entity_id": "AndroidManifest.xml",
+              "class_name": "",
+              "smali_class": "",
+              "method": "",
+              "hook_class": "",
+              "hook_method": "",
+              "discriminator": "AndroidManifest.xml",
+              "join_id": "MANIFEST-DEEPLINK|AndroidManifest.xml"
+            },
+            "reachability": "any_app",
+            "reachabilityAnnotation": "(Exported activity reachable by any third-party app without permission guard)"
           }
         },
         {
           "ruleId": "CRYPTO-LEGACY",
           "level": "warning",
           "message": {
-            "text": "Legacy/deprecated cipher or hash: 1 occurrence(s) in smali; impact: MD5/SHA-1 and DES-family are unsuitable for passwords or integrity; non-security contexts (cache keys, filenames, download hashes) are downgraded to info."
+            "text": "Legacy/deprecated cipher or hash: 1 occurrence(s) in smali; impact: MD5/SHA-1, HmacMD5, SHA1withRSA, and DES-family primitives are unsuitable for cryptographic security; non-security contexts (cache keys, filenames, download hashes) are downgraded to info."
           },
           "locations": [
             {
@@ -1025,6 +1158,25 @@
           }
         },
         {
+          "ruleId": "MANIFEST-SDK",
+          "level": "note",
+          "message": {
+            "text": "Weak SDK levels or missing latest-platform protections: targetSdkVersion=30"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "unknown"
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "ef783b58756d49db3966990d105f7fa5d08e327156c53e1aaf349b05fe5858b0"
+          }
+        },
+        {
           "ruleId": "MANIFEST-EXPORTED-COMPONENTS",
           "level": "note",
           "message": {
@@ -1041,13 +1193,31 @@
           ],
           "partialFingerprints": {
             "primaryLocationHash": "2d90535341dfe084562a7577f11c438caec3c1d3c573ac3fe1b699e5dc489ac4"
+          },
+          "properties": {
+            "sources": [
+              "static"
+            ],
+            "runtimeJoinKey": {
+              "canonical_rule_id": "MANIFEST-EXPORTED-COMPONENTS",
+              "entity_id": "AndroidManifest.xml",
+              "class_name": "",
+              "smali_class": "",
+              "method": "",
+              "hook_class": "",
+              "hook_method": "",
+              "discriminator": "AndroidManifest.xml",
+              "join_id": "MANIFEST-EXPORTED-COMPONENTS|AndroidManifest.xml"
+            },
+            "reachability": "any_app",
+            "reachabilityAnnotation": "(5 any app; 0 unresolved edge(s))"
           }
         },
         {
           "ruleId": "MANIFEST-SIGNING-MODERN",
           "level": "note",
           "message": {
-            "text": "APK signed with modern signature schemes (v2/v3+): APK is signed with modern signature schemes: v1 (JAR), v2+ (APK Sig Block)"
+            "text": "APK signed with modern signature schemes (v2/v3+): APK is signed with modern signature schemes: v2 scheme (APK Signature Scheme v2), v3 scheme (APK Signature Scheme v3)"
           },
           "locations": [
             {

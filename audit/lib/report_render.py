@@ -69,6 +69,7 @@ the app (for example `EncryptedSharedPreferences` in use)._
 
 {findings}
 {third_party}
+{reachability_summary}
 ## 5. Methodology
 
 1. Inventory: certificate + manifest metadata (`audit inventory`).
@@ -464,16 +465,39 @@ def _block(f: dict, idx: int, cfg: C.Config | dict | None = None) -> str:
     if f.get("needs_review") or corr.get("needs_review") or corr.get("state") in ("conflicting", "ambiguous"):
         rev_reason = C.redact(str(corr.get("reason") or "conflicting or ambiguous correlation requires manual review"))
         lines.append(f"- **Review Status:** `needs_review` — {rev_reason}")
+    reach_val = str(f.get("reachability") or "").strip()
+    reach_note = str(f.get("reachability_annotation") or "").strip()
+    if reach_val and reach_val != "unknown" and reach_val != "permission_not_declared":
+        r_text = f"`{C.redact(reach_val)}`" + (f" — {C.redact(reach_note)}" if reach_note else "")
+        lines.append(f"- **Reachability:** {r_text}")
+    elif reach_note and reach_val != "permission_not_declared":
+        lines.append(f"- **Reachability:** {C.redact(reach_note)}")
+    tb_val = str(f.get("trust_boundary") or "").strip()
+    tb_note = str(f.get("trust_boundary_annotation") or "").strip()
+    if tb_val or tb_note:
+        tb_text = (f"`{C.redact(tb_val)}`" if tb_val else "") + (
+            f" — {C.redact(tb_note)}" if (tb_val and tb_note) else C.redact(tb_note)
+        )
+        lines.append(f"- **Trust Boundary:** {tb_text}")
+    rt_urls = [str(u) for u in (f.get("runtime_webview_urls") or []) if str(u).strip()]
+    if rt_urls:
+        lines.append(f"- **Runtime WebView URLs:** {', '.join(f'`{C.redact(u)}`' for u in rt_urls[:5])}")
+    rt_bridges = [str(b) for b in (f.get("runtime_webview_bridges") or []) if str(b).strip()]
+    if rt_bridges:
+        lines.append(f"- **Runtime WebView Bridges:** {', '.join(f'`{C.redact(b)}`' for b in rt_bridges[:5])}")
     metadata = ("\n" + "\n".join(lines)) if lines else ""
-    reach = f.get("reachability_annotation")
-    if not reach and f.get("reachability") == "permission_not_declared":
-        rid = _canonical_rule_id(str(f.get("rule_id") or ""))
-        req = RC.PERMISSION_REQUIREMENTS.get(rid)
-        if req:
-            req_perms, _ = req
-            short_names = " or ".join(p.split(".")[-1] for p in req_perms)
-            reach = f"(unreachable at runtime — no {short_names} declared)"
-    reach_suffix = f" {reach}" if reach else ""
+    reach_suffix = ""
+    if reach_val == "permission_not_declared":
+        reach_msg = reach_note
+        if not reach_msg:
+            rid = _canonical_rule_id(str(f.get("rule_id") or ""))
+            req = RC.PERMISSION_REQUIREMENTS.get(rid)
+            if req:
+                req_perms, _ = req
+                short_names = " or ".join(p.split(".")[-1] for p in req_perms)
+                reach_msg = f"(unreachable at runtime — no {short_names} declared)"
+        if reach_msg:
+            reach_suffix = f" {reach_msg}"
     title = f"{f.get('title', 'Untitled finding')}{reach_suffix}"
     note_line = f"\n- **Note:** {C.redact(str(f['note']))}" if f.get("note") else ""
     alias_line = f"\n- **Also Reported As:** {', '.join(f['also_reported_as'])}" if f.get("also_reported_as") else ""
@@ -499,7 +523,7 @@ class RenderResult(NamedTuple):
 
 
 class _SafeDict(dict):
-    _OPTIONAL_KEYS = frozenset({"rule_summary", "control_coverage", "static_limit"})
+    _OPTIONAL_KEYS = frozenset({"rule_summary", "control_coverage", "static_limit", "reachability_summary"})
 
     def __missing__(self, key: str) -> str:
         if key not in self._OPTIONAL_KEYS:
@@ -516,6 +540,7 @@ _PRE_RENDERED_SECTIONS = frozenset({
     "findings",
     "appendix_b",
     "third_party",
+    "reachability_summary",
     "suppressed",
     "arbitration_section",
     "sbom_section",
@@ -568,7 +593,13 @@ def render_json(findings: list[dict], context: dict | None = None) -> str:
     """Render findings and metadata into machine-readable JSON format."""
     raw_ctx = context or {}
     ctx = {k: v for k, v in raw_ctx.items()
-           if k not in ("suppressed_findings", "potential_leads", "rule_summary", "control_coverage")
+           if k not in (
+               "suppressed_findings",
+               "potential_leads",
+               "rule_summary",
+               "control_coverage",
+               "reachability_summary",
+           )
            and isinstance(v, (str, int, float, bool, list, dict))}
     redacted_ctx = redact_finding(ctx)
     redacted_findings = [redact_finding(_ensure_canonical_v1(f)) for f in findings]
@@ -853,7 +884,21 @@ def render_sarif(findings: list[dict], context: dict | None = None) -> str:
         corr = f.get("correlation") if isinstance(f.get("correlation"), dict) else None
         needs_rev = bool(f.get("needs_review") or (corr and corr.get("needs_review")))
         res_srcs = sorted(_sources(f))
-        if corr or needs_rev or len(res_srcs) > 1:
+        reach_prop = str(f.get("reachability") or "").strip()
+        reach_note_prop = str(f.get("reachability_annotation") or "").strip()
+        tb_prop = str(f.get("trust_boundary") or "").strip()
+        tb_note_prop = str(f.get("trust_boundary_annotation") or "").strip()
+        rt_urls_prop = [C.redact(str(u)) for u in (f.get("runtime_webview_urls") or []) if str(u).strip()][:5]
+        rt_bridges_prop = [C.redact(str(b)) for b in (f.get("runtime_webview_bridges") or []) if str(b).strip()][:5]
+        has_reach_props = bool(
+            (reach_prop and reach_prop != "unknown")
+            or reach_note_prop
+            or tb_prop
+            or tb_note_prop
+            or rt_urls_prop
+            or rt_bridges_prop
+        )
+        if corr or needs_rev or len(res_srcs) > 1 or has_reach_props:
             props: dict[str, Any] = {}
             if res_srcs:
                 props["sources"] = res_srcs
@@ -863,6 +908,18 @@ def render_sarif(findings: list[dict], context: dict | None = None) -> str:
                 props["correlation"] = corr
             if isinstance(f.get("runtime_join_key"), dict):
                 props["runtimeJoinKey"] = f["runtime_join_key"]
+            if reach_prop and reach_prop != "unknown":
+                props["reachability"] = reach_prop
+            if reach_note_prop:
+                props["reachabilityAnnotation"] = reach_note_prop
+            if tb_prop:
+                props["trustBoundary"] = tb_prop
+            if tb_note_prop:
+                props["trustBoundaryAnnotation"] = tb_note_prop
+            if rt_urls_prop:
+                props["runtimeWebviewUrls"] = rt_urls_prop
+            if rt_bridges_prop:
+                props["runtimeWebviewBridges"] = rt_bridges_prop
             result_entry["properties"] = props
         sarif_results.append(result_entry)
 
@@ -1061,3 +1118,105 @@ def _sbom_section(dependencies: list[dict], sca_ran: bool = True) -> str:
         "|---|---|---|---|---|\n"
     )
     return header + "\n".join(rows) + "\n"
+
+
+def _reachability_section(
+    component_graph: dict | None,
+    webview_trust: dict | None = None,
+) -> str:
+    """Render component/permission reachability and WebView trust-boundary tables in §4."""
+    cg = component_graph if isinstance(component_graph, dict) else {}
+    wv = webview_trust if isinstance(webview_trust, dict) else {}
+    comps = [c for c in (cg.get("components") or []) if isinstance(c, dict)]
+    wv_entries = [e for e in (wv.get("entries") or []) if isinstance(e, dict)]
+    if not comps and not wv_entries:
+        return ""
+
+    parts: list[str] = ["\n### Component Reachability & WebView Trust Boundaries\n"]
+    if comps:
+        parts.extend([
+            "| Component | Type | Exported | Guard / Permission | Reachability | Entry Points / Extras |",
+            "|---|---|---|---|---|---|",
+        ])
+        cap = 50
+        for comp in comps[:cap]:
+            cname = _clean_cell(comp.get("name") or comp.get("id"))
+            ctag = _clean_cell(comp.get("tag"))
+            exp_str = "yes" if comp.get("effective_exported") else "no"
+            perm = comp.get("effective_permission")
+            if perm:
+                lvl = comp.get("protection_level") or "declared"
+                inh = " (inherited)" if comp.get("inherited_permission") else ""
+                guard_str = _clean_cell(f"{perm} [{lvl}]{inh}")
+            elif comp.get("provider_read_permission") or comp.get("provider_write_permission"):
+                guard_str = _clean_cell(
+                    f"r={comp.get('provider_read_permission') or 'none'}, "
+                    f"w={comp.get('provider_write_permission') or 'none'}"
+                )
+            else:
+                guard_str = "none"
+            reach = _clean_cell(comp.get("reachability") or "unknown")
+            eps = list(comp.get("entrypoints") or [])
+            extras = list(comp.get("consumes_extras") or [])
+            detail_bits: list[str] = []
+            if eps:
+                detail_bits.append(", ".join(str(x) for x in eps[:3]))
+            if extras:
+                detail_bits.append("extras: " + ", ".join(str(x) for x in extras[:4]))
+            if comp.get("open_file", {}).get("present"):
+                canon = "canonicalized" if comp["open_file"].get("canonicalized") else "UNSAFE openFile()"
+                detail_bits.append(canon)
+            detail_str = _clean_cell("; ".join(detail_bits) if detail_bits else "—")
+            parts.append(f"| `{cname}` | {ctag} | {exp_str} | {guard_str} | `{reach}` | {detail_str} |")
+        if len(comps) > cap:
+            parts.append(f"\n_({len(comps) - cap} additional components omitted; see `component_graph.json`)_")
+        summary = cg.get("summary") or {}
+        trunc_note = (
+            " (graph truncated at configured node/edge cap; chains beyond cap may be omitted)"
+            if summary.get("truncated")
+            else ""
+        )
+        parts.append(
+            f"\n- **Graph summary:** {summary.get('components_total', len(comps))} component(s), "
+            f"{summary.get('exported_total', 0)} exported, "
+            f"{summary.get('unresolved_edges', 0)} unresolved edge(s)"
+            + (f", {summary.get('applinks_unverified', 0)} unverified App Link(s)" if summary.get("applinks_unverified") else "")
+            + f".{trunc_note}"
+        )
+
+    if wv_entries:
+        parts.extend([
+            "\n#### WebView Trust-Boundary Model\n",
+            "| Class | Verdict | Content Origins | Bridge / Settings |",
+            "|---|---|---|---|",
+        ])
+        for entry in wv_entries[:30]:
+            wcls = _clean_cell(entry.get("cls") or entry.get("file"))
+            verdict = _clean_cell(entry.get("verdict") or "unverified_origin")
+            origins = ", ".join(
+                str(ld.get("origin") or ld.get("origin_class"))
+                for ld in (entry.get("loads") or [])[:3]
+            ) or "none statically observed"
+            surface_bits: list[str] = []
+            bridges = [str(b.get("name") or "bridge") for b in (entry.get("bridges") or [])]
+            if bridges:
+                surface_bits.append(f"bridges: {', '.join(bridges[:3])}")
+            if entry.get("universal_access_from_file_urls"):
+                surface_bits.append("universalFromFileURLs=true")
+            elif entry.get("file_access_from_file_urls"):
+                surface_bits.append("fileAccessFromFileURLs=true")
+            elif entry.get("file_access"):
+                surface_bits.append("allowFileAccess=true")
+            if entry.get("has_asset_loader"):
+                surface_bits.append("WebViewAssetLoader")
+            if entry.get("js_enabled"):
+                surface_bits.append("js=true")
+            else:
+                surface_bits.append("js=false")
+            if entry.get("ssl_error_proceed"):
+                surface_bits.append("sslProceed")
+            parts.append(
+                f"| `{wcls}` | `{verdict}` | {_clean_cell(origins)} | {_clean_cell('; '.join(surface_bits))} |"
+            )
+
+    return "\n".join(parts) + "\n"

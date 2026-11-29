@@ -7,15 +7,37 @@
   "badging": {
     "lines": {
       "package": [
-        "name='com.secaudit.fixture.obfuscated'"
+        "name='com.secaudit.fixture.obfuscated' versionCode='1' versionName='1.0' platformBuildVersionName='16' platformBuildVersionCode='36' compileSdkVersion='36' compileSdkVersionCodename='16'"
       ],
-      "sdkVersion": [],
-      "targetSdkVersion": []
+      "sdkVersion": [
+        "24"
+      ],
+      "targetSdkVersion": [
+        "30"
+      ],
+      "uses-permission": [
+        "name='android.permission.INTERNET'",
+        "name='android.permission.READ_EXTERNAL_STORAGE'"
+      ],
+      "application-label": [
+        "'Vuln Fixture'"
+      ],
+      "application": [
+        "label='Vuln Fixture' icon=''"
+      ],
+      "launchable-activity": [
+        "name='com.secaudit.fixture.obfuscated.MainActivity'  label='' icon=''"
+      ]
     },
     "firsts": {
-      "package": "name='com.secaudit.fixture.obfuscated'",
-      "sdkVersion": null,
-      "targetSdkVersion": null
+      "package": "name='com.secaudit.fixture.obfuscated' versionCode='1' versionName='1.0' platformBuildVersionName='16' platformBuildVersionCode='36' compileSdkVersion='36' compileSdkVersionCodename='16'",
+      "launchable-activity": "name='com.secaudit.fixture.obfuscated.MainActivity'  label='' icon=''",
+      "application-label": "'Vuln Fixture'",
+      "native-code": null,
+      "sdkVersion": "24",
+      "targetSdkVersion": "30",
+      "versionName": null,
+      "versionCode": null
     }
   },
   "cert": {
@@ -23,16 +45,14 @@
       "CN=SecAudit Fixture, O=SecAudit, C=US"
     ],
     "schemes": [
-      "v1 (JAR)",
-      "v2+ (APK Sig Block)"
+      "v2 scheme (APK Signature Scheme v2)",
+      "v3 scheme (APK Signature Scheme v3)"
     ],
     "v1_only": false,
-    "date_lines": [
-      "Sun Nov 15 22:18:21 AST 2026 until: Thu Apr 02 22:18:21 AST 2054"
-    ],
+    "date_lines": [],
     "sha256_cert": "892bb6975d7ebd54d638a394bcc5d1df287a7877366b4c04764fe9983c3b95e8",
     "raw_tail": "",
-    "source": "keytool"
+    "source": "apksigner"
   },
   "package": "com.secaudit.fixture.obfuscated"
 }
