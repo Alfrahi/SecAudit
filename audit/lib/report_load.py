@@ -55,6 +55,16 @@ def _backfill_metadata(f: dict) -> dict:
         if not str(f.get("verify") or "").strip():
             f["verify"] = ("Confirm the corresponding hook installs and fires (no DYN-COVERAGE-GAP/"
                            "DYN-HOOK-ERROR) and that the event appears in dynamic/events.json.")
+    elif raw.upper().startswith("FLOW-"):
+        # Taint-analysis findings corroborate but never promote confidence; the
+        # flowspec carries their remediation, this is only a fallback.
+        if not str(f.get("remediation") or "").strip():
+            f["remediation"] = ("Review the taint path in the taint artefact (rendered as SARIF "
+                                "codeFlows); remove or validate the source->sink flow. Taint "
+                                "results are potential-confidence leads, not confirmed defects.")
+        if not str(f.get("verify") or "").strip():
+            f["verify"] = ("Re-run the taint plugin and confirm the source->sink path still "
+                           "appears; treat the finding as a lead until manually confirmed.")
     elif raw.upper().startswith("SCA-"):
         if not str(f.get("remediation") or "").strip():
             f["remediation"] = ("Upgrade the vulnerable dependency to a patched version or "

@@ -1,0 +1,335 @@
+{
+  "schema_version": "1.0",
+  "description": "Curated source/sink specification for the optional FlowDroid interprocedural taint plugin. Sources are privacy-relevant or untrusted data origins; sinks are exfiltration or dangerous-use endpoints. Each flow maps to a canonical rule id (FLOW-<SOURCE>-<SINK>), a MASWE weakness, and - where a static rule already covers the same defect class - a canonical_rule_id so the correlation engine can corroborate (never promote confidence). All taint findings are emitted at 'potential' confidence only.",
+  "confidence": "potential",
+  "sources": [
+    {
+      "id": "DEVICE-ID",
+      "category": "device-identifiers",
+      "maswe": "MASWE-0068",
+      "cwe": ["CWE-200", "CWE-359"],
+      "canonical_rule_id": "PRIV-DEVICE-ID",
+      "methods": [
+        "android.telephony.TelephonyManager.getDeviceId",
+        "android.telephony.TelephonyManager.getSubscriberId",
+        "android.telephony.TelephonyManager.getLine1Number",
+        "android.telephony.TelephonyManager.getSimSerialNumber",
+        "android.provider.Settings.Secure.getString",
+        "android.os.Build.getSerial"
+      ]
+    },
+    {
+      "id": "LOCATION",
+      "category": "location",
+      "maswe": "MASWE-0069",
+      "cwe": ["CWE-200", "CWE-359"],
+      "canonical_rule_id": "PRIV-LOCATION",
+      "methods": [
+        "android.location.LocationManager.getLastKnownLocation",
+        "android.location.LocationManager.requestLocationUpdates",
+        "android.location.Location.getLatitude",
+        "android.location.Location.getLongitude"
+      ]
+    },
+    {
+      "id": "SMS",
+      "category": "sms",
+      "maswe": "MASWE-0069",
+      "cwe": ["CWE-200", "CWE-359"],
+      "canonical_rule_id": "PRIV-SMS",
+      "methods": [
+        "android.telephony.SmsManager",
+        "content://sms"
+      ]
+    },
+    {
+      "id": "CLIPBOARD",
+      "category": "clipboard",
+      "maswe": "MASWE-0030",
+      "cwe": ["CWE-200"],
+      "canonical_rule_id": "IPC-CLIPBOARD-LEAK",
+      "methods": [
+        "android.content.ClipboardManager.getPrimaryClip",
+        "android.content.ClipData"
+      ]
+    },
+    {
+      "id": "ACCOUNTS",
+      "category": "accounts",
+      "maswe": "MASWE-0069",
+      "cwe": ["CWE-200", "CWE-359"],
+      "canonical_rule_id": null,
+      "methods": [
+        "android.accounts.AccountManager.getAccounts",
+        "android.accounts.AccountManager.getAuthToken",
+        "android.accounts.Account"
+      ]
+    },
+    {
+      "id": "CONTACTS",
+      "category": "contacts",
+      "maswe": "MASWE-0069",
+      "cwe": ["CWE-200", "CWE-359"],
+      "canonical_rule_id": null,
+      "methods": [
+        "content://com.android.contacts",
+        "android.provider.ContactsContract"
+      ]
+    },
+    {
+      "id": "STORAGE",
+      "category": "local-storage",
+      "maswe": "MASWE-0001",
+      "cwe": ["CWE-200", "CWE-312"],
+      "canonical_rule_id": "STORE-PLAINTEXT",
+      "methods": [
+        "android.content.SharedPreferences",
+        "android.database.sqlite.SQLiteDatabase",
+        "android.content.Context.openFileInput",
+        "android.content.Context.openFileOutput"
+      ]
+    },
+    {
+      "id": "INTENT-EXTRAS",
+      "category": "untrusted-ipc",
+      "maswe": "MASWE-0032",
+      "cwe": ["CWE-20", "CWE-927"],
+      "canonical_rule_id": "IPC-INTENT-REDIRECT",
+      "methods": [
+        "android.content.Intent.getStringExtra",
+        "android.content.Intent.getExtras",
+        "android.content.Intent.getDataString"
+      ]
+    }
+  ],
+  "sinks": [
+    {
+      "id": "NETWORK",
+      "category": "network",
+      "maswe": "MASWE-0026",
+      "cwe": ["CWE-200", "CWE-319"],
+      "severity": "high",
+      "methods": [
+        "java.net.URL.openConnection",
+        "java.net.HttpURLConnection",
+        "okhttp3",
+        "java.net.Socket",
+        "javax.net.ssl.HttpsURLConnection"
+      ]
+    },
+    {
+      "id": "LOG",
+      "category": "logs",
+      "maswe": "MASWE-0005",
+      "cwe": ["CWE-532"],
+      "severity": "medium",
+      "canonical_rule_id": "LOG-SENSITIVE",
+      "methods": [
+        "android.util.Log.d",
+        "android.util.Log.e",
+        "android.util.Log.i",
+        "android.util.Log.v",
+        "android.util.Log.w"
+      ]
+    },
+    {
+      "id": "FILE-EXTERNAL",
+      "category": "external-storage",
+      "maswe": "MASWE-0002",
+      "cwe": ["CWE-200", "CWE-922"],
+      "severity": "high",
+      "canonical_rule_id": "STORE-EXTERNAL",
+      "methods": [
+        "android.os.Environment.getExternalStorageDirectory",
+        "android.content.Context.getExternalFilesDir",
+        "java.io.FileOutputStream"
+      ]
+    },
+    {
+      "id": "SMS-SEND",
+      "category": "sms-send",
+      "maswe": "MASWE-0069",
+      "cwe": ["CWE-200", "CWE-927"],
+      "severity": "high",
+      "methods": [
+        "android.telephony.SmsManager.sendTextMessage",
+        "android.telephony.SmsManager.sendMultipartTextMessage"
+      ]
+    },
+    {
+      "id": "BROADCAST",
+      "category": "ipc-broadcast",
+      "maswe": "MASWE-0032",
+      "cwe": ["CWE-200", "CWE-927"],
+      "severity": "medium",
+      "canonical_rule_id": "PRIV-BROADCAST",
+      "methods": [
+        "android.content.Context.sendBroadcast",
+        "android.content.Context.sendOrderedBroadcast"
+      ]
+    },
+    {
+      "id": "WEBVIEW",
+      "category": "webview",
+      "maswe": "MASWE-0033",
+      "cwe": ["CWE-200", "CWE-79"],
+      "severity": "high",
+      "canonical_rule_id": "WEB-JS-BRIDGE",
+      "methods": [
+        "android.webkit.WebView.loadUrl",
+        "android.webkit.WebView.evaluateJavascript",
+        "android.webkit.WebView.addJavascriptInterface",
+        "android.webkit.WebView.postUrl"
+      ]
+    },
+    {
+      "id": "EXEC",
+      "category": "command-execution",
+      "maswe": "MASWE-0050",
+      "cwe": ["CWE-78"],
+      "severity": "critical",
+      "canonical_rule_id": "IPC-EXEC",
+      "methods": [
+        "java.lang.Runtime.exec",
+        "java.lang.ProcessBuilder.start"
+      ]
+    }
+  ],
+  "flows": [
+    {
+      "source": "DEVICE-ID", "sink": "NETWORK",
+      "rule_id": "FLOW-DEVICE-ID-NETWORK",
+      "severity": "high", "maswe": "MASWE-0068", "cwe": ["CWE-200", "CWE-359"],
+      "canonical_rule_id": "PRIV-DEVICE-ID",
+      "title": "Device identifier tainted into network sink",
+      "remediation": "Do not send device identifiers off-device; derive an app-scoped random identifier and treat it as sensitive.",
+      "verify": "Confirm the taint path source->sink in the flowdroid artefact and that no static PRIV-DEVICE-ID instance shares the entity."
+    },
+    {
+      "source": "LOCATION", "sink": "NETWORK",
+      "rule_id": "FLOW-LOCATION-NETWORK",
+      "severity": "high", "maswe": "MASWE-0069", "cwe": ["CWE-200", "CWE-359"],
+      "canonical_rule_id": "PRIV-LOCATION",
+      "title": "Location tainted into network sink",
+      "remediation": "Minimize location collection; never upload precise location without an explicit, declared purpose.",
+      "verify": "Confirm the taint path source->sink in the flowdroid artefact and check the privacy declaration covers the endpoint."
+    },
+    {
+      "source": "SMS", "sink": "NETWORK",
+      "rule_id": "FLOW-SMS-NETWORK",
+      "severity": "critical", "maswe": "MASWE-0069", "cwe": ["CWE-200", "CWE-359"],
+      "canonical_rule_id": "PRIV-SMS",
+      "title": "SMS content tainted into network sink",
+      "remediation": "Never read or transmit SMS content; remove the read_sms permission and the exfiltration path.",
+      "verify": "Confirm the taint path source->sink in the flowdroid artefact and that the manifest no longer requests SMS permissions."
+    },
+    {
+      "source": "CLIPBOARD", "sink": "NETWORK",
+      "rule_id": "FLOW-CLIPBOARD-NETWORK",
+      "severity": "high", "maswe": "MASWE-0030", "cwe": ["CWE-200"],
+      "canonical_rule_id": "IPC-CLIPBOARD-LEAK",
+      "title": "Clipboard content tainted into network sink",
+      "remediation": "Do not read the clipboard on background; never upload clipboard contents.",
+      "verify": "Confirm the taint path source->sink in the flowdroid artefact."
+    },
+    {
+      "source": "ACCOUNTS", "sink": "NETWORK",
+      "rule_id": "FLOW-ACCOUNTS-NETWORK",
+      "severity": "high", "maswe": "MASWE-0069", "cwe": ["CWE-200", "CWE-359"],
+      "canonical_rule_id": null,
+      "title": "Account data or auth token tainted into network sink",
+      "remediation": "Never transmit account names or auth tokens to undeclared endpoints; use scoped, short-lived tokens.",
+      "verify": "Confirm the taint path source->sink in the flowdroid artefact and that the endpoint is the app's own declared backend."
+    },
+    {
+      "source": "CONTACTS", "sink": "NETWORK",
+      "rule_id": "FLOW-CONTACTS-NETWORK",
+      "severity": "high", "maswe": "MASWE-0069", "cwe": ["CWE-200", "CWE-359"],
+      "canonical_rule_id": null,
+      "title": "Contacts tainted into network sink",
+      "remediation": "Do not upload the contact list; if sync is required, hash/anonymize and declare it.",
+      "verify": "Confirm the taint path source->sink in the flowdroid artefact."
+    },
+    {
+      "source": "STORAGE", "sink": "NETWORK",
+      "rule_id": "FLOW-STORAGE-NETWORK",
+      "severity": "high", "maswe": "MASWE-0001", "cwe": ["CWE-200", "CWE-312"],
+      "canonical_rule_id": "STORE-PLAINTEXT",
+      "title": "Locally stored data tainted into network sink",
+      "remediation": "Encrypt stored sensitive data before any transmission and review what leaves the device.",
+      "verify": "Confirm the taint path source->sink in the flowdroid artefact."
+    },
+    {
+      "source": "INTENT-EXTRAS", "sink": "NETWORK",
+      "rule_id": "FLOW-INTENT-EXTRAS-NETWORK",
+      "severity": "high", "maswe": "MASWE-0032", "cwe": ["CWE-200", "CWE-927"],
+      "canonical_rule_id": null,
+      "title": "Untrusted intent extras tainted into network sink",
+      "remediation": "Validate intent extras server-side and client-side; never forward untrusted input to network calls unchecked.",
+      "verify": "Confirm the taint path source->sink in the flowdroid artefact."
+    },
+    {
+      "source": "DEVICE-ID", "sink": "LOG",
+      "rule_id": "FLOW-DEVICE-ID-LOG",
+      "severity": "medium", "maswe": "MASWE-0005", "cwe": ["CWE-532"],
+      "canonical_rule_id": "LOG-SENSITIVE",
+      "title": "Device identifier tainted into log sink",
+      "remediation": "Never log identifiers; strip sensitive fields before logging.",
+      "verify": "Confirm the taint path source->sink in the flowdroid artefact."
+    },
+    {
+      "source": "LOCATION", "sink": "LOG",
+      "rule_id": "FLOW-LOCATION-LOG",
+      "severity": "medium", "maswe": "MASWE-0005", "cwe": ["CWE-532"],
+      "canonical_rule_id": "LOG-SENSITIVE",
+      "title": "Location tainted into log sink",
+      "remediation": "Never log precise location; log only coarse, declared events.",
+      "verify": "Confirm the taint path source->sink in the flowdroid artefact."
+    },
+    {
+      "source": "STORAGE", "sink": "FILE-EXTERNAL",
+      "rule_id": "FLOW-STORAGE-FILE-EXTERNAL",
+      "severity": "high", "maswe": "MASWE-0002", "cwe": ["CWE-200", "CWE-922"],
+      "canonical_rule_id": "STORE-EXTERNAL",
+      "title": "Stored data written to external storage",
+      "remediation": "Keep sensitive data in app-private storage; use scoped storage APIs.",
+      "verify": "Confirm the taint path source->sink in the flowdroid artefact."
+    },
+    {
+      "source": "INTENT-EXTRAS", "sink": "SMS-SEND",
+      "rule_id": "FLOW-INTENT-EXTRAS-SMS-SEND",
+      "severity": "high", "maswe": "MASWE-0032", "cwe": ["CWE-927"],
+      "canonical_rule_id": "PRIV-SMS",
+      "title": "Untrusted intent extras forwarded via SMS",
+      "remediation": "Do not send SMS based on untrusted intent input; validate and rate-limit.",
+      "verify": "Confirm the taint path source->sink in the flowdroid artefact."
+    },
+    {
+      "source": "INTENT-EXTRAS", "sink": "BROADCAST",
+      "rule_id": "FLOW-INTENT-EXTRAS-BROADCAST",
+      "severity": "medium", "maswe": "MASWE-0032", "cwe": ["CWE-200", "CWE-927"],
+      "canonical_rule_id": "PRIV-BROADCAST",
+      "title": "Untrusted intent extras re-broadcast to other apps",
+      "remediation": "Sanitize extras before re-broadcast; use explicit, permission-protected broadcasts.",
+      "verify": "Confirm the taint path source->sink in the flowdroid artefact."
+    },
+    {
+      "source": "INTENT-EXTRAS", "sink": "WEBVIEW",
+      "rule_id": "FLOW-INTENT-EXTRAS-WEBVIEW",
+      "severity": "high", "maswe": "MASWE-0033", "cwe": ["CWE-79", "CWE-927"],
+      "canonical_rule_id": "WEB-JS-BRIDGE",
+      "title": "Untrusted intent extras loaded into a WebView",
+      "remediation": "Never load untrusted URLs or inject untrusted data into WebViews with JS bridges.",
+      "verify": "Confirm the taint path source->sink in the flowdroid artefact."
+    },
+    {
+      "source": "INTENT-EXTRAS", "sink": "EXEC",
+      "rule_id": "FLOW-INTENT-EXTRAS-EXEC",
+      "severity": "critical", "maswe": "MASWE-0050", "cwe": ["CWE-78"],
+      "canonical_rule_id": "IPC-EXEC",
+      "title": "Untrusted intent extras reach command execution",
+      "remediation": "Never pass untrusted input to Runtime.exec/ProcessBuilder; remove the sink entirely.",
+      "verify": "Confirm the taint path source->sink in the flowdroid artefact."
+    }
+  ]
+}

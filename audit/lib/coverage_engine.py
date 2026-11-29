@@ -185,6 +185,7 @@ def evaluate_coverage(
         ("syft", "findings.syft.json"),
         ("r2frida", "findings.r2frida.json"),
         ("semgrep", "findings.semgrep.json"),
+        ("flowdroid", "findings.flowdroid.json"),
         ("androguard", "findings.androguard.json"),
         ("mitmproxy", "findings.mitmproxy.json"),
         ("objection", "findings.objection.json"),

@@ -182,15 +182,36 @@ def _cfg_get(cfg: C.Config | dict | None, dotted: str, default: Any = None) -> A
     return cur
 
 
+# Experimental (P3-style) plugins are double-gated: the manifest's config_key
+# must be truthy AND this environment switch must be set.  Nothing experimental
+# is ever default-on.
+EXPERIMENTAL_ENV = "SECAUDIT_EXPERIMENTAL"
+
+
+def is_experimental(manifest: dict) -> bool:
+    """True when the manifest declares ``experimental: true``."""
+    return bool(manifest.get("experimental"))
+
+
 def is_enabled(manifest: dict, cfg: C.Config | dict | None = None) -> bool:
-    """True when the manifest's ``config_key`` is set truthy (opt-in, never default-on)."""
+    """True when the manifest's ``config_key`` is set truthy (opt-in, never default-on).
+
+    Experimental manifests additionally require ``SECAUDIT_EXPERIMENTAL=1`` in
+    the environment, so a config flag alone can never turn them on.
+    """
     key = str(manifest.get("config_key") or "")
     if not key:
         return False
     val = _cfg_get(cfg, key, False)
     if isinstance(val, str):
-        return val.strip().lower() in ("1", "true", "yes", "on")
-    return bool(val)
+        enabled = val.strip().lower() in ("1", "true", "yes", "on")
+    else:
+        enabled = bool(val)
+    if not enabled:
+        return False
+    if is_experimental(manifest):
+        return os.environ.get(EXPERIMENTAL_ENV, "").strip() == "1"
+    return True
 
 
 def network_required(manifest: dict) -> bool:
@@ -230,6 +251,17 @@ def _child_env(cfg: C.Config | dict | None) -> dict:
     env = {k: os.environ[k] for k in _ENV_ALLOWLIST if k in os.environ}
     env["SECAUDIT_PLUGIN_ISOLATED"] = "1"
     return env
+
+
+def _config_key_enabled(manifest: dict, cfg: C.Config | dict | None) -> bool:
+    """True when only the manifest's config key is truthy (env gate not considered)."""
+    key = str(manifest.get("config_key") or "")
+    if not key:
+        return False
+    val = _cfg_get(cfg, key, False)
+    if isinstance(val, str):
+        return val.strip().lower() in ("1", "true", "yes", "on")
+    return bool(val)
 
 
 def _kill_tree(proc: subprocess.Popen) -> None:
@@ -329,7 +361,12 @@ def run_plugin(manifest: dict, *, apk: Path, cfg: C.Config | dict | None = None,
 
     if not is_enabled(manifest, c):
         result["status"] = STATUS_NOT_RUN
-        result["reason"] = "disabled by config"
+        if is_experimental(manifest) and _config_key_enabled(manifest, c):
+            result["reason"] = (
+                f"enabled by config but experimental env gate {EXPERIMENTAL_ENV} not set"
+            )
+        else:
+            result["reason"] = "disabled by config"
         return result
 
     if not network_allowed(manifest, c):
@@ -378,6 +415,10 @@ def run_plugin(manifest: dict, *, apk: Path, cfg: C.Config | dict | None = None,
     # Resolve both --apk and --workdir so cwd=wd never breaks relative paths.
     cmd = [sys.executable, str(entry), "--apk", str(apk_path), "--workdir", str(wd)]
     env = _child_env(c)
+    # The experimental opt-in is not a credential, but it is forwarded only to
+    # the specific experimental plugin that needs it - never to every child.
+    if is_experimental(manifest) and os.environ.get(EXPERIMENTAL_ENV, "").strip() == "1":
+        env[EXPERIMENTAL_ENV] = "1"
     cfg_tmp: Path | None = None
     try:
         safe_cfg = {k: v for k, v in dict(c).items() if k != "_secrets"}
