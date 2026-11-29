@@ -540,6 +540,14 @@
     "WEB-SAVE-PASSWORD": {
       "expected": "silent",
       "reason": "Clean fixture does not enable WebView password saving."
+    },
+    "CHAIN-EXPORTED-PROVIDER-TRAVERSAL": {
+      "expected": "silent",
+      "reason": "Clean fixture declares no exported ContentProvider or FileProvider traversal chain."
+    },
+    "CHAIN-PENDINGINTENT-HIJACK": {
+      "expected": "silent",
+      "reason": "Clean fixture constructs no mutable PendingIntent."
     }
   }
 }

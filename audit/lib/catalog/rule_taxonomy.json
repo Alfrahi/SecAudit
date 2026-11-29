@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "rule_count": 183,
+  "rule_count": 185,
   "rules": {
     "AUTH-BIOMETRIC-NO-CRYPTO": {
       "masvs": "MASVS-AUTH-2",
@@ -2332,6 +2332,32 @@
       "mastg_tests": [],
       "cwe": [
         "CWE-200"
+      ]
+    },
+    "CHAIN-EXPORTED-PROVIDER-TRAVERSAL": {
+      "masvs": "MASVS-PLATFORM-1",
+      "maswe": [
+        "MASWE-0018",
+        "MASWE-0050"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0355",
+        "MASTG-TEST-0357"
+      ],
+      "cwe": [
+        "CWE-22"
+      ]
+    },
+    "CHAIN-PENDINGINTENT-HIJACK": {
+      "masvs": "MASVS-PLATFORM-3",
+      "maswe": [
+        "MASWE-0032"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0381"
+      ],
+      "cwe": [
+        "CWE-1022"
       ]
     }
   }

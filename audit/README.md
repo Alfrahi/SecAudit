@@ -127,7 +127,7 @@ config file merged over `audit/config.json`), `--work-dir DIR`,
 |---|---|
 | `preflight` | Checks every tool, device, MobSF and ZAP (and compares versions against tool_versions.json) |
 | `inventory [--apk X]` | SHA-256, signer cert, aapt badging, SDK levels |
-| `static [--apk X] [--no-decompile] [--no-cache]` | apktool + jadx + 116 MASVS rules (Java, native `.so`, smali fallback; plus 31 manifest/resource rules — 147 entries across 132 distinct ids) |
+| `static [--apk X] [--no-decompile] [--no-cache]` | apktool + jadx + 116 MASVS rules (Java, native `.so`, smali fallback; plus 33 manifest/resource/graph rules — 149 entries across 134 distinct ids) + component/permission graph + WebView trust-boundary analysis |
 | `sca [--apk X]` | dependency-check (needs internet for the NVD feed) |
 | `sbom [--apk X]` | Export CycloneDX 1.5 + SPDX 2.3 SBOM (also run by `all`; skip with `--skip sbom`) |
 | `mobsf start|stop|status` | Manage the local MobSF container (create/stop/inspect) |
@@ -433,7 +433,7 @@ broken — keep that property.
 |---|---|---|---|
 | `preflight` | `preflight.py` | tools, adb, docker, frida, AVDs, MobSF/ZAP reachability | — |
 | `inventory` | `inventory.py` | APK bytes, apksigner, aapt badging | `inventory.json` |
-| `static` | `static.py` (facade) + `static_common.py`, `static_decode.py`, `static_manifest.py`, `static_scan_code.py`, `static_scan_smali.py`, `static_scan_native.py`, `static_scan_resources.py`, `static_analyse.py`, `rules_code.py`, `rules_manifest.py`, `secrets.py` | apktool tree, jadx sources, res/assets, `lib/<abi>/*.so` | `static.json` + `apktool/`, `jadx/`, `apk.path` |
+| `static` | `static.py` (facade) + `static_common.py`, `static_decode.py`, `static_manifest.py`, `static_scan_code.py`, `static_scan_smali.py`, `static_scan_native.py`, `static_scan_resources.py`, `static_graph.py`, `static_webview.py`, `static_analyse.py`, `rules_code.py`, `rules_manifest.py`, `secrets.py` | apktool tree, jadx sources, res/assets, `lib/<abi>/*.so` | `static.json`, `component_graph.json` + `apktool/`, `jadx/`, `apk.path` |
 | `sca` | `sca.py` | APK / extracted jars & resources | `sca.json` + `dc-apk/`, `jars/`, `dc-jars/` |
 | `sbom` | `sbom.py` | `sca.json` inventory + APK DEX string tables | `sbom.cdx.json`, `sbom.spdx.json` |
 | `mobsf` | `mobsf.py` | APK upload via REST API (+ `mobsf start/stop/status` manage the container) | `mobsf.json` |
@@ -476,8 +476,8 @@ failed decode cannot prove the APK ships no native code. Error lists name the
 full in-tree path (`lib/<abi>/name.so`) so libraries from different ABIs stay
 distinguishable.
 
-Plus 31 manifest/resource rules over the decoded `AndroidManifest.xml` and
-resource XML — 147 rule entries in total, 132 distinct rule ids.
+Plus 33 manifest/resource/graph rules over the decoded `AndroidManifest.xml` and
+resource XML — 149 rule entries in total, 134 distinct rule ids.
 
 Note on comment-level regexes: code rules match regex patterns over decompiled
 source text, so commented-out examples can still trigger regex-only heuristics
@@ -512,6 +512,38 @@ do not "fix" the exit-code handling.
 writes the fingerprint to both `static.json` and `inventory.json` so it
 survives `clean` and `--no-decompile` re-runs (report reads inventory first,
 then falls back to static.json).
+
+### Component graph and WebView trust boundaries
+
+`static_graph.build_component_graph()` builds a bounded component/permission
+graph (declared permissions, `<application android:permission>` inheritance,
+`<path-permission>` coverage, FileProvider `<paths>` roots, `openFile()`
+canonicalization, deep links and local Digital Asset Links) and
+`static_webview.analyze_webview_surfaces()` builds a per-class WebView
+trust-boundary model (URL origin class × bridge/file-access surface). The graph
+and the WebView model are both written into `static.json` (plus the standalone
+`component_graph.json`); the report reads the graph from `static.json` first and
+falls back to the standalone file, and §4 lists a truncated-at-cap notice when
+`graph_max_nodes`/`graph_max_edges` was reached.
+
+Both analyses are built **once** per APK in `_analyse_apk_impl` and the WebView
+model is handed to `scan_code(..., webview_model=...)`, because each of them
+otherwise walks and re-reads the whole decompiled tree.
+
+Notes on the two judgement calls:
+
+* `_collect_handler_facts()` attributes every match to the class that
+  physically contains it (via `_extract_java_kotlin_context`, stripping the
+  inner-class chain so manifest components match). A source file may declare
+  several classes, so keying on the file's *first* declaration would move one
+  class's IPC surface onto its sibling.
+* Digital Asset Links verdicts are `verified_local` only when the statement
+  names the app's package **and** carries a `handle_all_urls` relation covering
+  the deeplink's host; the narrower statuses are
+  `local_assetlinks_mismatch` (package not named),
+  `local_assetlinks_no_url_relation` (package named, URL handling not granted)
+  and `invalid_local_assetlinks`. A matching package name alone is not
+  verification — an app can bundle its own `assetlinks.json`.
 
 ## Rule catalogue
 
@@ -658,7 +690,7 @@ and do not reduce the score.
 | `SECRET-STRIPE-KEY` | Hardcoded Stripe live secret key | critical | MASVS-STORAGE-2 | CWE-798 | confirmed |
 | `KT-COMPANION-SECRET` | Hardcoded credential in Kotlin companion object | high | MASVS-STORAGE-2 | CWE-798 | potential |
 
-### Manifest / resource rules (31)
+### Manifest / resource / graph rules (33)
 
 `MANIFEST_RULES` in `audit/lib/rules_manifest.py` is pure data; payload
 extraction and the decision live in `static_manifest.manifest_findings()`
@@ -699,6 +731,8 @@ a long time and crashed the whole stage).
 | `MANIFEST-SHARED-USER-ID` | Application declares android:sharedUserId | medium | MASVS-PLATFORM-1 | CWE-732 |
 | `NET-PIN-STRENGTH` | Certificate pinning configuration strength analysis | low | MASVS-NETWORK-2 | CWE-295 |
 | `MANIFEST-INSTALL-PACKAGES` | App requests package install permission (REQUEST_INSTALL_PACKAGES) | medium | MASVS-PLATFORM-1 | CWE-250 |
+| `CHAIN-EXPORTED-PROVIDER-TRAVERSAL` | Reachable exported ContentProvider exposes broad paths or uncanonicalized openFile() | high | MASVS-PLATFORM-1 | CWE-22 |
+| `CHAIN-PENDINGINTENT-HIJACK` | Mutable PendingIntent with implicit base Intent and no creator validation | high | MASVS-PLATFORM-3 | CWE-1022 |
 
 Notable recent additions:
 
@@ -718,6 +752,17 @@ Notable recent additions:
   addition to AWS/Stripe; every shape carries its full suffix length so a bare
   prefix in documentation text cannot match. These shapes also became
   `common.redact()` patterns, so a detected token never reaches a report.
+* `CHAIN-EXPORTED-PROVIDER-TRAVERSAL` / `CHAIN-PENDINGINTENT-HIJACK` — reachability
+  chains composed by `static_graph.build_component_graph()` over the decoded
+  manifest plus decompiled sources. Each is a *chain* rule and is deliberately not
+  folded into the narrower rule that reported part of the same defect
+  (`MANIFEST-EXPORTED-PROVIDER-PATH`, `MANIFEST-FILEPROVIDER-PATHS`,
+  `IPC-PROVIDER-OPENFILE` for providers). The one pair that describes the *same*
+  call site is `CHAIN-PENDINGINTENT-HIJACK` over `IPC-PENDING-MUTABLE`
+  (`static._fold_chain_overlaps()`): the chain's conditions are a strict
+  refinement, so the base rule's chained occurrences are dropped and only its
+  uncovered locations survive, which keeps one mutable PendingIntent from being
+  listed and scored twice.
 
 ## Framework fingerprinting
 
@@ -1041,8 +1086,10 @@ set; children inherit the full environment only when `plugins.inherit_env` is se
   `memory list modules`; APK patching/signing, bypasses, remote `-N` targeting,
   and shell/file transfer commands are blocked) or parses saved analyst session
   transcripts (`dynamic/objection/session.log`, or `analyzers.objection.session_file`
-  confined within `workdir` or the repository root — external paths such as under
-  `$HOME` are rejected and should be copied into `work/<slug>/dynamic/objection/`)
+  confined within `workdir` or the repository root — absolute paths outside
+  these directories are rejected; transcripts under `$HOME` or elsewhere
+  must be copied into `work/<slug>/dynamic/objection/` before use; symlinks
+  and symlinked ancestor directories are also rejected)
   offline. Emits redacted `OBJECTION-*` findings (`findings.objection.json`,
   flagging shared writable `.so` loads via `OBJECTION-MUTABLE-MODULE-LOAD`,
   app-private `.so` loads via informational `OBJECTION-APP-PRIVATE-MODULE-LOAD`,
@@ -1433,7 +1480,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1014 passed, 5 skipped, no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1035 passed, 5 skipped, no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .

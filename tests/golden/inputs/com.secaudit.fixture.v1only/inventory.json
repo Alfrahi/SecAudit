@@ -7,15 +7,40 @@
   "badging": {
     "lines": {
       "package": [
-        "name='com.secaudit.fixture.v1only'"
+        "name='com.secaudit.fixture.v1only' versionCode='1' versionName='1.0' platformBuildVersionName='16' platformBuildVersionCode='36' compileSdkVersion='36' compileSdkVersionCodename='16'"
       ],
-      "sdkVersion": [],
-      "targetSdkVersion": []
+      "sdkVersion": [
+        "24"
+      ],
+      "targetSdkVersion": [
+        "29"
+      ],
+      "uses-permission": [
+        "name='android.permission.INTERNET'",
+        "name='android.permission.READ_EXTERNAL_STORAGE'"
+      ],
+      "application-label": [
+        "'Vuln Fixture'"
+      ],
+      "application": [
+        "label='Vuln Fixture' icon=''"
+      ],
+      "launchable-activity": [
+        "name='com.secaudit.fixture.v1only.MainActivity'  label='' icon=''"
+      ],
+      "native-code": [
+        "'arm64-v8a'"
+      ]
     },
     "firsts": {
-      "package": "name='com.secaudit.fixture.v1only'",
-      "sdkVersion": null,
-      "targetSdkVersion": null
+      "package": "name='com.secaudit.fixture.v1only' versionCode='1' versionName='1.0' platformBuildVersionName='16' platformBuildVersionCode='36' compileSdkVersion='36' compileSdkVersionCodename='16'",
+      "launchable-activity": "name='com.secaudit.fixture.v1only.MainActivity'  label='' icon=''",
+      "application-label": "'Vuln Fixture'",
+      "native-code": "'arm64-v8a'",
+      "sdkVersion": "24",
+      "targetSdkVersion": "29",
+      "versionName": null,
+      "versionCode": null
     }
   },
   "cert": {
@@ -23,15 +48,13 @@
       "CN=SecAudit Fixture, O=SecAudit, C=US"
     ],
     "schemes": [
-      "v1 (JAR)"
+      "v1 scheme (JAR signing)"
     ],
     "v1_only": true,
-    "date_lines": [
-      "Sun Nov 15 22:18:21 AST 2026 until: Thu Apr 02 22:18:21 AST 2054"
-    ],
+    "date_lines": [],
     "sha256_cert": "892bb6975d7ebd54d638a394bcc5d1df287a7877366b4c04764fe9983c3b95e8",
     "raw_tail": "",
-    "source": "keytool"
+    "source": "apksigner"
   },
   "package": "com.secaudit.fixture.v1only"
 }

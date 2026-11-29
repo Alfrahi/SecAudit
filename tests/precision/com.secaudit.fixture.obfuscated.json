@@ -78,6 +78,12 @@
       "reason": "Expected finding on com.secaudit.fixture.obfuscated fixture baseline.",
       "confidence": "potential"
     },
+    "MANIFEST-SDK": {
+      "expected": "fire",
+      "severity": "low",
+      "reason": "Expected finding on com.secaudit.fixture.obfuscated fixture baseline (targetSdkVersion=30).",
+      "confidence": "confirmed"
+    },
     "MANIFEST-SIGNING-MODERN": {
       "expected": "fire",
       "severity": "info",

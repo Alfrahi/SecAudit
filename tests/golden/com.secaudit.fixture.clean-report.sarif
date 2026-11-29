@@ -379,6 +379,24 @@
           ],
           "partialFingerprints": {
             "primaryLocationHash": "2d90535341dfe084562a7577f11c438caec3c1d3c573ac3fe1b699e5dc489ac4"
+          },
+          "properties": {
+            "sources": [
+              "static"
+            ],
+            "runtimeJoinKey": {
+              "canonical_rule_id": "MANIFEST-EXPORTED-COMPONENTS",
+              "entity_id": "AndroidManifest.xml",
+              "class_name": "",
+              "smali_class": "",
+              "method": "",
+              "hook_class": "",
+              "hook_method": "",
+              "discriminator": "AndroidManifest.xml",
+              "join_id": "MANIFEST-EXPORTED-COMPONENTS|AndroidManifest.xml"
+            },
+            "reachability": "launcher",
+            "reachabilityAnnotation": "(1 internal, 1 launcher; 0 unresolved edge(s))"
           }
         },
         {
@@ -404,7 +422,7 @@
           "ruleId": "MANIFEST-SIGNING-MODERN",
           "level": "note",
           "message": {
-            "text": "APK signed with modern signature schemes (v2/v3+): APK is signed with modern signature schemes: v1 (JAR), v2+ (APK Sig Block)"
+            "text": "APK signed with modern signature schemes (v2/v3+): APK is signed with modern signature schemes: v2 scheme (APK Signature Scheme v2), v3 scheme (APK Signature Scheme v3)"
           },
           "locations": [
             {

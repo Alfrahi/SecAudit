@@ -1,0 +1,1101 @@
+"""Tests for the component/permission reachability graph and WebView trust-boundary analyzer."""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import jsonschema
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+if str(ROOT / "audit") not in sys.path:
+    sys.path.insert(0, str(ROOT / "audit"))
+
+from lib import common as C  # noqa: E402
+from lib import report as R  # noqa: E402
+from lib import report_load as RL  # noqa: E402
+from lib import static as S  # noqa: E402
+from lib import static_common as SC  # noqa: E402
+from lib import static_graph as SG  # noqa: E402
+from lib import static_webview as SW  # noqa: E402
+
+
+def _write_tree(base: Path, files: dict[str, str]) -> None:
+    for rel, content in files.items():
+        target = base / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+
+
+class TestComponentPermissionGraph(unittest.TestCase):
+    """Component/permission inheritance, deep links, provider paths, and PendingIntent chains."""
+
+    def setUp(self):
+        self.old_cfg = C.CONFIG
+        C.load_config()
+
+    def tearDown(self):
+        C.CONFIG = self.old_cfg
+
+    def test_application_permission_inheritance_and_protection_levels(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            ap = root / "apktool"
+            src = root / "jadx" / "sources"
+            _write_tree(ap, {
+                "AndroidManifest.xml": (
+                    '<?xml version="1.0" encoding="utf-8"?>\n'
+                    '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.demo.app">\n'
+                    '  <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34"/>\n'
+                    '  <permission android:name="com.demo.app.SIG_PERM" android:protectionLevel="signature"/>\n'
+                    '  <permission android:name="com.demo.app.OPEN_PERM" android:protectionLevel="normal"/>\n'
+                    '  <application android:permission="com.demo.app.SIG_PERM">\n'
+                    '    <activity android:name=".MainActivity" android:exported="true">\n'
+                    '      <intent-filter>\n'
+                    '        <action android:name="android.intent.action.MAIN"/>\n'
+                    '        <category android:name="android.intent.category.LAUNCHER"/>\n'
+                    '      </intent-filter>\n'
+                    '    </activity>\n'
+                    '    <provider android:name=".InternalDocsProvider" '
+                    'android:authorities="com.demo.app.docs" android:exported="true" '
+                    'android:grantUriPermissions="true">\n'
+                    '      <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:value="@xml/fp_paths"/>\n'
+                    '    </provider>\n'
+                    '    <service android:name=".WeakService" android:exported="true" '
+                    'android:permission="com.demo.app.OPEN_PERM"/>\n'
+                    '    <receiver android:name=".PrivReceiver" android:exported="false"/>\n'
+                    '  </application>\n'
+                    '</manifest>\n'
+                ),
+                "res/xml/fp_paths.xml": '<paths><root-path name="all" path="."/></paths>',
+            })
+            src.mkdir(parents=True)
+
+            md = S.parse_manifest(ap / "AndroidManifest.xml")
+            mf_findings = S.manifest_findings(md, [], src)
+            no_perm_targets = [
+                f.extra.get("component") for f in mf_findings if f.rule_id == "MANIFEST-EXPORTED-NO-PERM"
+            ]
+            # Inherited <application android:permission> guards InternalDocsProvider
+            self.assertNotIn(".InternalDocsProvider", no_perm_targets)
+            self.assertFalse(any(f.rule_id == "MANIFEST-EXPORTED-PROVIDER-PATH" for f in mf_findings))
+
+            graph = SG.build_component_graph(md, ap=ap, java_src=src)
+            by_name = {c["name"]: c for c in graph["components"]}
+            self.assertEqual(by_name[".InternalDocsProvider"]["reachability"], "same_signer")
+            self.assertEqual(by_name[".InternalDocsProvider"]["inherited_permission"], "com.demo.app.SIG_PERM")
+            self.assertEqual(by_name[".WeakService"]["reachability"], "weak_permission_guarded")
+            self.assertEqual(by_name[".PrivReceiver"]["reachability"], "internal")
+            self.assertEqual(graph["unresolved_edges"], [])
+
+            chains = SG.graph_findings(md, graph=graph)
+            self.assertFalse(any(f.rule_id == "CHAIN-EXPORTED-PROVIDER-TRAVERSAL" for f in chains))
+
+    def test_exported_provider_traversal_and_openfile_chain(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            ap = root / "apktool"
+            src = root / "jadx" / "sources"
+            _write_tree(ap, {
+                "AndroidManifest.xml": (
+                    '<?xml version="1.0" encoding="utf-8"?>\n'
+                    '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.demo.vuln">\n'
+                    '  <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34"/>\n'
+                    '  <application>\n'
+                    '    <provider android:name=".TraversalProvider" '
+                    'android:authorities="com.demo.vuln.files" android:exported="true" '
+                    'android:grantUriPermissions="true">\n'
+                    '      <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:value="@xml/file_paths"/>\n'
+                    '    </provider>\n'
+                    '  </application>\n'
+                    '</manifest>\n'
+                ),
+                "res/xml/file_paths.xml": '<paths><external-path name="ext" path=""/></paths>',
+            })
+            _write_tree(src, {
+                "com/demo/vuln/TraversalProvider.java": (
+                    "package com.demo.vuln;\n"
+                    "import android.os.ParcelFileDescriptor;\n"
+                    "import java.io.File;\n"
+                    "public class TraversalProvider {\n"
+                    "  public ParcelFileDescriptor openFile(Uri uri, String mode) {\n"
+                    "    File f = new File(\"/data/local/tmp\", uri.getPath());\n"
+                    "    return null;\n"
+                    "  }\n"
+                    "}\n"
+                ),
+            })
+            md = S.parse_manifest(ap / "AndroidManifest.xml")
+            graph = SG.build_component_graph(md, ap=ap, java_src=src)
+            chains = SG.graph_findings(md, graph=graph)
+            trav = [f for f in chains if f.rule_id == "CHAIN-EXPORTED-PROVIDER-TRAVERSAL"]
+            self.assertEqual(len(trav), 1)
+            self.assertEqual(trav[0].severity, "high")
+            self.assertEqual(trav[0].confidence, "likely")
+            self.assertEqual(trav[0].reachability, "any_app")
+            self.assertGreaterEqual(len(trav[0].extra.get("code_flows") or []), 2)
+
+    def test_pendingintent_hijack_chain_is_likely_and_respects_mitigations(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            ap = root / "apktool"
+            src = root / "jadx" / "sources"
+            _write_tree(ap, {
+                "AndroidManifest.xml": (
+                    '<?xml version="1.0" encoding="utf-8"?>\n'
+                    '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.demo.pi">\n'
+                    '  <application><activity android:name=".VulnAct" android:exported="true"/></application>\n'
+                    '</manifest>\n'
+                ),
+            })
+            _write_tree(src, {
+                "com/demo/pi/VulnAct.java": (
+                    "package com.demo.pi;\n"
+                    "import android.app.PendingIntent;\n"
+                    "import android.content.Intent;\n"
+                    "class VulnAct {\n"
+                    "  void bad() {\n"
+                    "    Intent base = new Intent();\n"
+                    "    PendingIntent.getActivity(this, 0, base, PendingIntent.FLAG_MUTABLE);\n"
+                    "  }\n"
+                    "  void safeImmutable() {\n"
+                    "    Intent base = new Intent();\n"
+                    "    PendingIntent.getActivity(this, 0, base, PendingIntent.FLAG_IMMUTABLE);\n"
+                    "  }\n"
+                    "  void safeExplicit() {\n"
+                    "    Intent base = new Intent(this, TargetActivity.class);\n"
+                    "    PendingIntent.getActivity(this, 0, base, PendingIntent.FLAG_MUTABLE);\n"
+                    "  }\n"
+                    "}\n"
+                ),
+            })
+            md = S.parse_manifest(ap / "AndroidManifest.xml")
+            graph = SG.build_component_graph(md, ap=ap, java_src=src)
+            chains = SG.graph_findings(md, graph=graph)
+            pi_findings = [f for f in chains if f.rule_id == "CHAIN-PENDINGINTENT-HIJACK"]
+            self.assertEqual(len(pi_findings), 1)
+            self.assertEqual(pi_findings[0].confidence, "likely")
+            self.assertEqual(pi_findings[0].extra.get("occurrences"), 1)
+
+    def test_applinks_local_assetlinks_and_method_scoped_helper_extras(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            ap = root / "apktool"
+            src = root / "jadx" / "sources"
+            _write_tree(ap, {
+                "AndroidManifest.xml": (
+                    '<?xml version="1.0" encoding="utf-8"?>\n'
+                    '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.demo.links">\n'
+                    '  <application>\n'
+                    '    <activity android:name=".DeepActivity" android:exported="true">\n'
+                    '      <intent-filter android:autoVerify="true">\n'
+                    '        <action android:name="android.intent.action.VIEW"/>\n'
+                    '        <category android:name="android.intent.category.DEFAULT"/>\n'
+                    '        <category android:name="android.intent.category.BROWSABLE"/>\n'
+                    '        <data android:scheme="https" android:host="app.example.com" android:pathPrefix="/open"/>\n'
+                    '      </intent-filter>\n'
+                    '    </activity>\n'
+                    '    <service android:name=".WorkerService" android:exported="true"/>\n'
+                    '  </application>\n'
+                    '</manifest>\n'
+                ),
+                "assets/.well-known/assetlinks.json": json.dumps([
+                    {"relation": ["delegate_permission/common.handle_all_urls"], "target": {"namespace": "android_app", "package_name": "com.demo.links"}}
+                ]),
+            })
+            _write_tree(src, {
+                "com/demo/links/DeepActivity.java": (
+                    "package com.demo.links;\n"
+                    "class DeepActivity { void onCreate() { new Helper().handleDeep(); } }\n"
+                ),
+                "com/demo/links/WorkerService.java": (
+                    "package com.demo.links;\n"
+                    "class WorkerService { void onStart() { new Helper().unrelatedMethod(); } }\n"
+                ),
+                "com/demo/links/Helper.java": (
+                    "package com.demo.links;\n"
+                    "class Helper {\n"
+                    '  void handleDeep() { getIntent().getStringExtra("redirect_url"); }\n'
+                    "  void unrelatedMethod() {}\n"
+                    "}\n"
+                ),
+            })
+            md = S.parse_manifest(ap / "AndroidManifest.xml")
+            graph = SG.build_component_graph(md, ap=ap, java_src=src)
+            by_name = {c["name"]: c for c in graph["components"]}
+            self.assertEqual(by_name[".DeepActivity"]["applinks"][0]["status"], "verified_local")
+            self.assertEqual(by_name[".DeepActivity"]["consumes_extras"], ["redirect_url"])
+            # Unrelated Helper method must NOT bleed handleDeep's extras into WorkerService
+            self.assertEqual(by_name[".WorkerService"]["consumes_extras"], [])
+
+    def test_assetlinks_requires_a_url_handling_relation(self):
+        """A matching package name alone must not report App Links as verified."""
+        manifest = (
+            '<?xml version="1.0" encoding="utf-8"?>\n'
+            '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.demo.links">\n'
+            '  <uses-sdk android:targetSdkVersion="34"/>\n'
+            '  <application>\n'
+            '    <activity android:name=".Deep" android:exported="true">\n'
+            '      <intent-filter android:autoVerify="true">\n'
+            '        <action android:name="android.intent.action.VIEW"/>\n'
+            '        <category android:name="android.intent.category.BROWSABLE"/>\n'
+            '        <data android:scheme="https" android:host="app.example.com"/>\n'
+            '      </intent-filter>\n'
+            '    </activity>\n'
+            '  </application>\n'
+            '</manifest>\n'
+        )
+        # (statement, expected status)
+        cases = (
+            # Correct: relation grants URL handling.
+            (
+                [{"relation": ["delegate_permission/common.handle_all_urls"],
+                  "target": {"namespace": "android_app", "package_name": "com.demo.links"}}],
+                "verified_local",
+            ),
+            # Package matches but the relation only grants credentials.
+            (
+                [{"relation": ["delegate_permission/common.get_login_creds"],
+                  "target": {"namespace": "android_app", "package_name": "com.demo.links"}}],
+                "local_assetlinks_no_url_relation",
+            ),
+            # Package matches, relation is fine, but no relation list at all.
+            (
+                [{"target": {"namespace": "android_app", "package_name": "com.demo.links"}}],
+                "local_assetlinks_no_url_relation",
+            ),
+            # Relation grants URL handling but the web target excludes the host.
+            (
+                [{"relation": ["delegate_permission/common.handle_all_urls"],
+                  "target": {"namespace": "android_app", "package_name": "com.demo.links"}},
+                 {"relation": ["delegate_permission/common.handle_all_urls"],
+                  "target": {"namespace": "web", "site": "https://other.example.org"}}],
+                "local_assetlinks_no_url_relation",
+            ),
+        )
+        for statement, expected in cases:
+            with tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                ap = root / "apktool"
+                src = root / "jadx"
+                _write_tree(ap, {
+                    "AndroidManifest.xml": manifest,
+                    "assets/.well-known/assetlinks.json": json.dumps(statement),
+                })
+                src.mkdir(parents=True)
+                md = S.parse_manifest(ap / "AndroidManifest.xml")
+                graph = SG.build_component_graph(md, ap=ap, java_src=src)
+                status = graph["components"][0]["applinks"][0]["status"]
+                self.assertEqual(status, expected, json.dumps(statement))
+                al = graph["assetlinks"]
+                self.assertTrue(al["present"])
+                self.assertEqual(al["packages"], ["com.demo.links"])
+                # The counted "unverified App Links" summary includes the new status.
+                if expected != "verified_local":
+                    self.assertEqual(graph["summary"]["applinks_unverified"], 1)
+
+    def test_assetlinks_hosts_are_collected_from_web_targets(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            ap = root / "apktool"
+            _write_tree(ap, {
+                "AndroidManifest.xml": (
+                    '<?xml version="1.0" encoding="utf-8"?>\n'
+                    '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.demo.links"/>\n'
+                ),
+                "assets/.well-known/assetlinks.json": json.dumps([
+                    {"relation": ["delegate_permission/common.handle_all_urls"],
+                     "target": {"namespace": "web", "site": "https://App.Example.com/"}},
+                    {"relation": ["delegate_permission/common.handle_all_urls"],
+                     "target": {"namespace": "android_app", "package_name": "com.demo.links"}},
+                ]),
+            })
+            al = SG._read_local_assetlinks(ap)
+            self.assertEqual(al["hosts"], ["app.example.com"])
+            self.assertEqual(al["packages"], ["com.demo.links"])
+            self.assertEqual(al["relations"], ["delegate_permission/common.handle_all_urls"])
+
+    def test_unresolved_edges_and_graph_caps(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            ap = root / "apktool"
+            _write_tree(ap, {
+                "AndroidManifest.xml": (
+                    '<?xml version="1.0" encoding="utf-8"?>\n'
+                    '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.demo.broken">\n'
+                    '  <application>\n'
+                    '    <activity-alias android:name=".GhostAlias" android:targetActivity=".MissingActivity" android:exported="true"/>\n'
+                    '    <activity android:name=".GatedActivity" android:exported="true" android:permission="com.demo.broken.UNDECLARED"/>\n'
+                    '    <provider android:name=".MissingPathsProvider" android:authorities="com.demo.broken.p" android:exported="true">\n'
+                    '      <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:value="@xml/missing_paths"/>\n'
+                    '    </provider>\n'
+                    '  </application>\n'
+                    '</manifest>\n'
+                ),
+            })
+            md = S.parse_manifest(ap / "AndroidManifest.xml")
+            graph = SG.build_component_graph(md, ap=ap)
+            kinds = {e["kind"] for e in graph["unresolved_edges"]}
+            self.assertEqual(
+                kinds,
+                {"missing_target_activity", "undeclared_permission", "missing_fileprovider_paths_xml"},
+            )
+            capped = SG.build_component_graph(md, ap=ap, cfg={"scan": {"graph_max_nodes": 1, "graph_max_edges": 1}})
+            self.assertTrue(capped["summary"]["truncated"])
+            self.assertEqual(len(capped["components"]), 1)
+            self.assertLessEqual(len(capped["edges"]), 1)
+
+    def test_multiple_classes_in_one_file_are_attributed_to_their_owner(self):
+        """A file's IPC facts belong to the class that physically contains them.
+
+        ``primary_cls`` is the file's *first* class declaration, so attributing
+        every match to it moves one sibling class's IPC surface onto another.
+        """
+        src_java = (
+            "package com.demo.multi;\n"
+            "import android.content.Intent;\n"
+            "class Helper { }\n"
+            "class Dashboard {\n"
+            "  void onResume(Object ctx) {\n"
+            "    Intent i = new Intent();\n"
+            "    String t = i.getStringExtra(\"admin_token\");\n"
+            "  }\n"
+            "}\n"
+        )
+        src_kt = (
+            "package com.demo.multi\n"
+            "import android.content.Intent\n"
+            "class Other { fun peek(i: Intent) { i.getStringExtra(\"owner_id\") } }\n"
+            "class Screen { fun idle() {} }\n"
+        )
+        for rel, text, consumer, bystander, key in (
+            ("com/demo/multi/Dashboard.java", src_java, ".Dashboard", ".Helper", "admin_token"),
+            ("com/demo/multi/Screen.kt", src_kt, ".Other", ".Screen", "owner_id"),
+        ):
+            with tempfile.TemporaryDirectory() as td:
+                root = Path(td)
+                ap = root / "apktool"
+                src = root / "jadx"
+                _write_tree(ap, {
+                    "AndroidManifest.xml": (
+                        '<?xml version="1.0" encoding="utf-8"?>\n'
+                        '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.demo.multi">\n'
+                        '  <uses-sdk android:targetSdkVersion="34"/>\n'
+                        '  <application>\n'
+                        f'    <activity android:name="{bystander}" android:exported="true"/>\n'
+                        f'    <activity android:name="{consumer}" android:exported="true"/>\n'
+                        '  </application>\n'
+                        '</manifest>\n'
+                    ),
+                })
+                (src / Path(rel).parent).mkdir(parents=True, exist_ok=True)
+                (src / rel).write_text(text, encoding="utf-8")
+                md = S.parse_manifest(ap / "AndroidManifest.xml")
+                graph = SG.build_component_graph(md, ap=ap, java_src=src)
+                by_name = {c["name"]: c for c in graph["components"]}
+                self.assertEqual(by_name[consumer]["consumes_extras"], [key], rel)
+                self.assertEqual(by_name[bystander]["consumes_extras"], [], rel)
+
+    def test_openfile_facts_follow_the_declaring_class(self):
+        """openFile() canonicalization is decided per class, never per file."""
+        provider_src = (
+            "package com.demo.of;\n"
+            "import android.content.ContentProvider;\n"
+            "import android.net.Uri;\n"
+            "import android.os.ParcelFileDescriptor;\n"
+            "import java.io.File;\n"
+            "class Sibling {\n"
+            "  ParcelFileDescriptor openFile(Uri uri, String mode) {\n"
+            "    return open(new File(\"/data/local/tmp\", uri.getPath()));\n"
+            "  }\n"
+            "  ParcelFileDescriptor open(File f) { return null; }\n"
+            "}\n"
+            "public class RealProvider extends ContentProvider {\n"
+            "  @Override public ParcelFileDescriptor openFile(Uri uri, String mode) {\n"
+            "    File base = new File(getContext().getFilesDir(), \"docs\");\n"
+            "    File f = new File(base, uri.getLastPathSegment()).getCanonicalFile();\n"
+            "    return open(f);\n"
+            "  }\n"
+            "  @Override public boolean onCreate() { return true; }\n"
+            "  @Override public android.database.Cursor query(Uri u, String[] p, String s, String[] a, String o) { return null; }\n"
+            "  @Override public Uri insert(Uri u, android.content.ContentValues v) { return null; }\n"
+            "  @Override public int update(Uri u, android.content.ContentValues v, String s, String[] a) { return 0; }\n"
+            "  @Override public int delete(Uri u, String s, String[] a) { return 0; }\n"
+            "  @Override public String getType(Uri u) { return null; }\n"
+            "}\n"
+        )
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            ap = root / "apktool"
+            src = root / "jadx"
+            _write_tree(ap, {
+                "AndroidManifest.xml": (
+                    '<?xml version="1.0" encoding="utf-8"?>\n'
+                    '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.demo.of">\n'
+                    '  <uses-sdk android:targetSdkVersion="34"/>\n'
+                    '  <application>\n'
+                    '    <provider android:name=".RealProvider" android:authorities="com.demo.of.p" '
+                    'android:exported="true" android:grantUriPermissions="true"/>\n'
+                    '    <activity android:name=".Sibling" android:exported="true"/>\n'
+                    '  </application>\n'
+                    '</manifest>\n'
+                ),
+            })
+            (src / "com/demo/of").mkdir(parents=True)
+            (src / "com/demo/of/RealProvider.java").write_text(provider_src, encoding="utf-8")
+            md = S.parse_manifest(ap / "AndroidManifest.xml")
+            graph = SG.build_component_graph(md, ap=ap, java_src=src)
+            by_name = {c["name"]: c for c in graph["components"]}
+            # The provider's own canonicalizing body wins, and the line number
+            # is the provider's declaration, not its sibling's.
+            self.assertTrue(by_name[".RealProvider"]["open_file"]["present"])
+            self.assertTrue(by_name[".RealProvider"]["open_file"]["canonicalized"])
+            self.assertEqual(by_name[".RealProvider"]["open_file"]["line"], 13)
+            # The sibling's unsafe body is recorded against the sibling alone.
+            self.assertTrue(by_name[".Sibling"]["open_file"]["present"])
+            self.assertFalse(by_name[".Sibling"]["open_file"]["canonicalized"])
+            self.assertEqual(by_name[".Sibling"]["open_file"]["line"], 7)
+
+    def test_chain_findings_fold_overlapping_base_rule_occurrences(self):
+        """CHAIN-PENDINGINTENT-HIJACK supersedes IPC-PENDING-MUTABLE at the same call site."""
+        src = (
+            "package com.demo.fold;\n"
+            "import android.app.PendingIntent;\n"
+            "import android.content.Intent;\n"
+            "class Sender {\n"
+            "  void unsafe(android.content.Context ctx) {\n"
+            "    Intent i = new Intent();\n"
+            "    PendingIntent.getBroadcast(ctx, 0, i, PendingIntent.FLAG_MUTABLE);\n"
+            "  }\n"
+            "  void safe(android.content.Context ctx) {\n"
+            "    Intent j = new Intent(Sender.class);\n"
+            "    PendingIntent.getBroadcast(ctx, 0, j, PendingIntent.FLAG_MUTABLE);\n"
+            "  }\n"
+            "}\n"
+        )
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            ap = root / "apktool"
+            src_dir = root / "jadx"
+            _write_tree(ap, {
+                "AndroidManifest.xml": (
+                    '<?xml version="1.0" encoding="utf-8"?>\n'
+                    '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.demo.fold">\n'
+                    '  <uses-sdk android:targetSdkVersion="34"/>\n'
+                    '  <application><activity android:name=".A" android:exported="true"/></application>\n'
+                    '</manifest>\n'
+                ),
+            })
+            (src_dir / "com/demo/fold").mkdir(parents=True)
+            (src_dir / "com/demo/fold/Sender.java").write_text(src, encoding="utf-8")
+            md = S.parse_manifest(ap / "AndroidManifest.xml")
+            graph = SG.build_component_graph(md, ap=ap, java_src=src_dir)
+            webview_model = SW.analyze_webview_surfaces(
+                src_dir, app_package="com.demo.fold", component_graph=graph
+            )
+            base = {
+                f.rule_id: f
+                for f in S.scan_code(src_dir, app_package="com.demo.fold", webview_model=webview_model)
+            }
+            self.assertIn("IPC-PENDING-MUTABLE", base)
+            self.assertEqual(base["IPC-PENDING-MUTABLE"].extra.get("occurrences"), 2)
+            findings = list(base.values()) + S.graph_findings(md, graph=graph, cfg=C.CONFIG)
+            self.assertIn("CHAIN-PENDINGINTENT-HIJACK", {f.rule_id for f in findings})
+            S._fold_chain_overlaps(findings, graph)
+
+            by_id = {f.rule_id: f for f in findings}
+            self.assertIn("CHAIN-PENDINGINTENT-HIJACK", by_id)
+            self.assertIn("IPC-PENDING-MUTABLE", by_id)
+            # The chained call site is reported once, by the chain rule.
+            self.assertEqual(by_id["IPC-PENDING-MUTABLE"].extra.get("occurrences"), 1)
+            self.assertEqual(
+                [(l.get("file"), l.get("line")) for l in by_id["IPC-PENDING-MUTABLE"].extra["locations"]],
+                [("com/demo/fold/Sender.java", 11)],
+            )
+            # No location is reported by both rules.
+            chained = {(l.get("file"), l.get("line")) for l in by_id["CHAIN-PENDINGINTENT-HIJACK"].extra["locations"]}
+            for loc in by_id["IPC-PENDING-MUTABLE"].extra["locations"]:
+                self.assertNotIn((loc.get("file"), loc.get("line")), chained)
+
+    def test_fold_drops_base_rule_when_every_occurrence_is_chained(self):
+        """A fully chained mutable PendingIntent leaves only the chain finding."""
+        src = (
+            "package com.demo.full;\n"
+            "import android.app.PendingIntent;\n"
+            "import android.content.Intent;\n"
+            "class Sender {\n"
+            "  void send(android.content.Context ctx) {\n"
+            "    Intent i = new Intent();\n"
+            "    PendingIntent.getBroadcast(ctx, 0, i, PendingIntent.FLAG_MUTABLE);\n"
+            "  }\n"
+            "}\n"
+        )
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            ap = root / "apktool"
+            src_dir = root / "jadx"
+            _write_tree(ap, {
+                "AndroidManifest.xml": (
+                    '<?xml version="1.0" encoding="utf-8"?>\n'
+                    '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.demo.full">\n'
+                    '  <uses-sdk android:targetSdkVersion="34"/>\n'
+                    '  <application><activity android:name=".A" android:exported="true"/></application>\n'
+                    '</manifest>\n'
+                ),
+            })
+            (src_dir / "com/demo/full").mkdir(parents=True)
+            (src_dir / "com/demo/full/Sender.java").write_text(src, encoding="utf-8")
+            md = S.parse_manifest(ap / "AndroidManifest.xml")
+            graph = SG.build_component_graph(md, ap=ap, java_src=src_dir)
+            base = {
+                f.rule_id: f
+                for f in S.scan_code(src_dir, app_package="com.demo.full")
+            }
+            findings = list(base.values()) + S.graph_findings(md, graph=graph, cfg=C.CONFIG)
+            self.assertIn("IPC-PENDING-MUTABLE", {f.rule_id for f in findings})
+            S._fold_chain_overlaps(findings, graph)
+            ids = {f.rule_id for f in findings}
+            self.assertIn("CHAIN-PENDINGINTENT-HIJACK", ids)
+            self.assertNotIn("IPC-PENDING-MUTABLE", ids)
+
+    def test_pipeline_folds_chain_rule_after_code_findings_exist(self):
+        """_fold_chain_overlaps must run after scan_code, not before it.
+
+        The graph and the WebView model are built earlier in the pipeline (so
+        scan_code can be handed the model), which means the base rule's code
+        findings are only in `findings` once scan_code has returned. Folding
+        before that point silently does nothing.
+        """
+        import lib.inventory as INV
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            work = root / "work"
+            # _analyse_apk_impl reads the decoded/decompiled trees from
+            # work/<slug>/{apktool,jadx/sources}, so plant them there.
+            slug_dir = work / "com.demo.e2e"
+            apktool = slug_dir / "apktool"
+            jadx = slug_dir / "jadx"
+            apktool.mkdir(parents=True)
+            jadx.mkdir(parents=True)
+            (apktool / "AndroidManifest.xml").write_text(
+                '<?xml version="1.0" encoding="utf-8"?>\n'
+                '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.demo.e2e">\n'
+                '  <uses-sdk android:targetSdkVersion="34"/>\n'
+                '  <application><activity android:name=".A" android:exported="true"/></application>\n'
+                '</manifest>\n',
+                encoding="utf-8",
+            )
+            src_root = jadx / "sources" / "com" / "demo" / "e2e"
+            src_root.mkdir(parents=True)
+            (src_root / "Sender.java").write_text(
+                "package com.demo.e2e;\n"
+                "import android.app.PendingIntent;\n"
+                "import android.content.Intent;\n"
+                "class Sender {\n"
+                "  void unsafe(android.content.Context ctx) {\n"
+                "    Intent i = new Intent();\n"
+                "    PendingIntent.getBroadcast(ctx, 0, i, PendingIntent.FLAG_MUTABLE);\n"
+                "  }\n"
+                "  void safe(android.content.Context ctx) {\n"
+                "    Intent j = new Intent(Sender.class);\n"
+                "    PendingIntent.getBroadcast(ctx, 0, j, PendingIntent.FLAG_MUTABLE);\n"
+                "  }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            apk = root / "demo.apk"
+            apk.write_bytes(b"PK\x03\x04")
+
+            cfg = {
+                "paths": {"work": str(work)},
+                "cache": {"enabled": False},
+                "budgets": {"static": 1800.0},
+            }
+            inv = {"package": "com.demo.e2e", "cert": {}, "badging": {}}
+            with mock.patch.object(S, "decode", return_value=apktool), \
+                 mock.patch.object(S, "decompile", return_value=jadx), \
+                 mock.patch.object(INV, "inventory", return_value=inv):
+                res = S.analyse_apk(apk, cfg=cfg, skip_decompile=True)
+
+            by_id = {f["rule_id"]: f for f in res["findings"]}
+            self.assertIn("CHAIN-PENDINGINTENT-HIJACK", by_id)
+            self.assertIn("IPC-PENDING-MUTABLE", by_id)
+            # The chained call site is not reported twice.
+            ipc = by_id["IPC-PENDING-MUTABLE"]
+            chained = {
+                (l.get("file"), l.get("line"))
+                for l in by_id["CHAIN-PENDINGINTENT-HIJACK"].get("locations") or []
+            }
+            for loc in ipc.get("locations") or []:
+                self.assertNotIn((loc.get("file"), loc.get("line")), chained)
+            self.assertEqual(ipc.get("occurrences"), 1)
+            self.assertEqual(by_id["CHAIN-PENDINGINTENT-HIJACK"]["severity"], "high")
+            self.assertEqual(by_id["CHAIN-PENDINGINTENT-HIJACK"]["confidence"], "likely")
+
+
+class TestWebViewTrustBoundary(unittest.TestCase):
+    """WebView URL origin classification, bridge calibration, and dynamic corroboration."""
+
+    def test_url_origin_classification(self):
+        self.assertEqual(SW.classify_webview_url('"file:///android_asset/help.html"')[0], "local_asset")
+        self.assertEqual(
+            SW.classify_webview_url('"https://appassets.androidplatform.net/assets/app.html"', has_asset_loader=True)[0],
+            "local_asset",
+        )
+        self.assertEqual(SW.classify_webview_url('"https://api.example.com/portal"')[0], "remote_https")
+        self.assertEqual(SW.classify_webview_url('"http://legacy.example.com"')[0], "remote_http")
+        self.assertEqual(SW.classify_webview_url('"file:///data/data/pkg/secret.html"')[0], "file_uri")
+        self.assertEqual(SW.classify_webview_url('"content://com.other/item"')[0], "content_uri")
+        self.assertEqual(SW.classify_webview_url('getIntent().getStringExtra("url")')[0], "dynamic_untrusted")
+        self.assertEqual(SW.classify_webview_url('targetUrl', intent_vars={"targetUrl"})[0], "dynamic_untrusted")
+
+    def test_local_asset_only_bridge_downgraded_not_high_severity(self):
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td)
+            _write_tree(src, {
+                "com/demo/local/LocalHelpActivity.java": (
+                    "package com.demo.local;\n"
+                    "import android.webkit.WebView;\n"
+                    "class LocalHelpActivity {\n"
+                    "  void init(WebView wv) {\n"
+                    "    // wv.loadUrl(\"https://commented-out.example.com\");\n"
+                    "    wv.getSettings().setJavaScriptEnabled(true);\n"
+                    "    wv.addJavascriptInterface(new LocalBridge(), \"localApi\");\n"
+                    "    wv.loadUrl(\"file:///android_asset/help.html\");\n"
+                    "  }\n"
+                    "}\n"
+                ),
+            })
+            findings = S.scan_code(src, app_package="com.demo.local")
+            bridge = [f for f in findings if f.rule_id == "WEB-JS-BRIDGE"]
+            self.assertEqual(len(bridge), 1)
+            self.assertEqual(bridge[0].severity, "low")
+            self.assertEqual(bridge[0].confidence, "potential")
+            self.assertEqual(bridge[0].extra.get("trust_boundary"), "trusted_local_only")
+            self.assertNotIn("high", {f.severity for f in findings if f.rule_id == "WEB-JS-BRIDGE"})
+
+    def test_asset_loader_bridge_downgraded_and_remote_bridge_stays_high_with_flow(self):
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td)
+            _write_tree(src, {
+                "com/demo/mixed/AssetBridgeActivity.java": (
+                    "package com.demo.mixed;\n"
+                    "import android.webkit.WebView;\n"
+                    "import androidx.webkit.WebViewAssetLoader;\n"
+                    "class AssetBridgeActivity {\n"
+                    "  void init(WebView wv) {\n"
+                    "    WebViewAssetLoader loader = new WebViewAssetLoader.Builder().build();\n"
+                    "    wv.addJavascriptInterface(new SafeBridge(), \"safeApi\");\n"
+                    "    wv.loadUrl(\"https://appassets.androidplatform.net/assets/index.html\");\n"
+                    "  }\n"
+                    "}\n"
+                ),
+            })
+            local_findings = S.scan_code(src, app_package="com.demo.mixed")
+            local_bridge = next(f for f in local_findings if f.rule_id == "WEB-JS-BRIDGE")
+            self.assertEqual(local_bridge.severity, "low")
+            self.assertEqual(local_bridge.extra.get("trust_boundary"), "trusted_local_only")
+
+            _write_tree(src, {
+                "com/demo/mixed/RemoteBridgeActivity.java": (
+                    "package com.demo.mixed;\n"
+                    "import android.webkit.WebView;\n"
+                    "class RemoteBridgeActivity {\n"
+                    "  void init(WebView wv) {\n"
+                    "    wv.getSettings().setJavaScriptEnabled(true);\n"
+                    "    wv.addJavascriptInterface(new AdminBridge(), \"adminBridge\");\n"
+                    "    wv.loadUrl(\"https://untrusted.example.com/app\");\n"
+                    "  }\n"
+                    "}\n"
+                ),
+            })
+            remote_findings = S.scan_code(src, app_package="com.demo.mixed")
+            remote_bridge = next(f for f in remote_findings if f.rule_id == "WEB-JS-BRIDGE")
+            self.assertEqual(remote_bridge.severity, "high")
+            self.assertEqual(remote_bridge.confidence, "likely")
+            self.assertEqual(remote_bridge.extra.get("trust_boundary"), "remote_or_untrusted_to_bridge")
+            self.assertTrue(remote_bridge.extra.get("code_flows"))
+
+    def test_dynamic_webview_corroboration_without_confidence_promotion(self):
+        items = [
+            {
+                "rule_id": "WEB-JS-BRIDGE",
+                "title": "JavaScript bridge exposed to WebView",
+                "severity": "high",
+                "confidence": "likely",
+                "trust_boundary": "unverified_origin",
+                "trust_boundary_annotation": "no static loadUrl() trace",
+                "source": "static",
+            },
+            {
+                "rule_id": "DYN-WEBVIEW-LOAD",
+                "title": "WebView loaded URL at runtime",
+                "severity": "info",
+                "confidence": "confirmed",
+                "evidence": "https://portal.example.com/dashboard",
+                "source": "dynamic",
+                "sources": ["dynamic"],
+            },
+        ]
+        RL._corroborate_webview_trust(items)
+        self.assertEqual(items[0]["trust_boundary"], "remote_or_untrusted_to_bridge")
+        self.assertEqual(items[0]["confidence"], "likely")
+        self.assertIn("https://portal.example.com/dashboard", items[0]["trust_boundary_annotation"])
+
+
+class TestReportSection4AndGoldenInvariants(unittest.TestCase):
+    """Report §4 reachability & trust-boundary rendering, SARIF validity, redaction, and clean fixture invariants."""
+
+    def setUp(self):
+        self.old_cfg = C.CONFIG
+        C.load_config()
+
+    def tearDown(self):
+        C.CONFIG = self.old_cfg
+
+    def test_report_renders_section_4_annotations_and_tables_with_redaction(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            work = root / "work"
+            reports = root / "reports"
+            slug = "com.demo.report"
+            slug_dir = work / slug
+            slug_dir.mkdir(parents=True)
+            reports.mkdir(parents=True)
+            apk = root / "demo.apk"
+            apk.write_bytes(b"PK\x03\x04")
+            (slug_dir / "apk.path").write_text(str(apk.resolve()), encoding="utf-8")
+            (slug_dir / "inventory.json").write_text(json.dumps({"package": slug, "sha256": "a" * 64}), encoding="utf-8")
+
+            secret_tok = "sk_live_9f2a7c41b6e3d5801abf"
+            static_doc = {
+                "package": slug,
+                "component_graph": {
+                    "schema_version": "1.0",
+                    "package": slug,
+                    "components": [
+                        {
+                            "id": f"{slug}.MainActivity",
+                            "name": ".MainActivity",
+                            "tag": "activity",
+                            "effective_exported": True,
+                            "effective_permission": None,
+                            "protection_level": None,
+                            "inherited_permission": None,
+                            "reachability": "any_app",
+                            "entrypoints": [f"myapp://open?token={secret_tok}"],
+                            "consumes_extras": ["next_url"],
+                            "open_file": {"present": False, "canonicalized": True},
+                        }
+                    ],
+                    "unresolved_edges": [],
+                    "summary": {"components_total": 1, "exported_total": 1, "unresolved_edges": 0},
+                },
+                "webview_trust": {
+                    "entries": [
+                        {
+                            "cls": f"{slug}.MainActivity",
+                            "verdict": "remote_or_untrusted_to_bridge",
+                            "loads": [{"api": "loadUrl", "origin_class": "remote_https", "origin": "https://evil.example/a"}],
+                            "bridges": [{"name": "nativeBridge"}],
+                            "js_enabled": True,
+                        }
+                    ],
+                },
+                "findings": [
+                    {
+                        "rule_id": "WEB-JS-BRIDGE",
+                        "title": "JavaScript bridge exposed to WebView",
+                        "severity": "high",
+                        "masvs": "MASVS-PLATFORM-2",
+                        "confidence": "likely",
+                        "evidence": "1 occurrence(s)",
+                        "location": "MainActivity.java:20",
+                        "reachability": "any_app",
+                        "reachability_annotation": "reachable via deep link",
+                        "trust_boundary": "remote_or_untrusted_to_bridge",
+                        "trust_boundary_annotation": "https://evil.example/a reaches nativeBridge",
+                        "code_flows": [
+                            {"file": "MainActivity.java", "line": 18, "detail": "loadUrl"},
+                            {"file": "MainActivity.java", "line": 20, "detail": "addJavascriptInterface"},
+                        ],
+                        "source": "static",
+                    }
+                ],
+            }
+            (slug_dir / "static.json").write_text(json.dumps(static_doc), encoding="utf-8")
+
+            with mock.patch.dict(os.environ, {"SECAUDIT_WORK_DIR": str(work), "SECAUDIT_REPORTS_DIR": str(reports)}):
+                cfg = C.load_config()
+                cfg["paths"] = {"apks": str(root), "work": str(work), "reports": str(reports)}
+                C.CONFIG = cfg
+
+                md_text = R.render_app(apk, cfg=cfg, fmt="markdown").path.read_text(encoding="utf-8")
+                sec4 = md_text.split("## 4. Findings")[1].split("## 5. Methodology")[0]
+                self.assertIn("**Reachability:** `any_app`", sec4)
+                self.assertIn("**Trust Boundary:** `remote_or_untrusted_to_bridge`", sec4)
+                self.assertIn("Component Reachability & WebView Trust Boundaries", sec4)
+                self.assertIn("WebView Trust-Boundary Model", sec4)
+                self.assertNotIn(secret_tok, sec4)
+
+                sarif_doc = json.loads(R.render_app(apk, cfg=cfg, fmt="sarif").path.read_text(encoding="utf-8"))
+                schema = json.loads((ROOT / "audit" / "schemas" / "sarif-schema-2.1.0.json").read_text(encoding="utf-8"))
+                jsonschema.validate(instance=sarif_doc, schema=schema)
+                res0 = sarif_doc["runs"][0]["results"][0]
+                self.assertEqual(res0["properties"]["reachability"], "any_app")
+                self.assertEqual(res0["properties"]["trustBoundary"], "remote_or_untrusted_to_bridge")
+                self.assertIn("codeFlows", res0)
+
+    def test_clean_golden_fixture_has_zero_unresolved_edges(self):
+        clean_static = json.loads(
+            (ROOT / "tests" / "golden" / "inputs" / "com.secaudit.fixture.clean" / "static.json").read_text(encoding="utf-8")
+        )
+        cg = clean_static["component_graph"]
+        self.assertEqual(cg["unresolved_edges"], [])
+        self.assertEqual(cg["summary"]["unresolved_edges"], 0)
+        by_name = {c["name"]: c["reachability"] for c in cg["components"]}
+        self.assertEqual(by_name[".MainActivity"], "launcher")
+        self.assertEqual(by_name[".CleanService"], "internal")
+
+    def test_graph_and_webview_edge_cases(self):
+        # Undeclared <application android:permission> must not silence MANIFEST-EXPORTED-NO-PERM.
+        mf_undeclared = {
+            "package_attr": "com.example.undecl",
+            "flags": {"permission": "com.example.undecl.NEVER_DECLARED"},
+            "permissions_declared": [],
+            "custom_perms": [],
+            "uses_permissions": [],
+            "sdk": {"targetSdkVersion": "34"},
+            "components": [
+                {"tag": "activity", "name": ".Open", "exported": True, "exported_attr": "true", "intent_filters": []},
+                {"tag": "activity-alias", "name": ".EmptyAlias", "exported": True, "exported_attr": "true", "targetActivity": "", "intent_filters": []},
+            ],
+        }
+        mf_findings = S.manifest_findings(mf_undeclared, [], None)
+        self.assertTrue(any(f.rule_id == "MANIFEST-EXPORTED-NO-PERM" for f in mf_findings))
+        g_undecl = SG.build_component_graph(mf_undeclared)
+        self.assertTrue(any(e["kind"] == "missing_target_activity" for e in g_undecl["unresolved_edges"]))
+        self.assertEqual(SG._positive_bound(True, 500), 500)
+
+        # Provider fully guarded by signature <path-permission> downgrades reachability and suppresses chain.
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            res_xml = root / "res" / "xml"
+            res_xml.mkdir(parents=True)
+            (res_xml / "paths.xml").write_text('<paths><root-path name="all" path="."/></paths>', encoding="utf-8")
+            mf_pp = {
+                "package_attr": "com.example.pp",
+                "flags": {},
+                "permissions_declared": [{"name": "com.example.pp.SIG", "protectionLevel": "signature"}],
+                "uses_permissions": [],
+                "sdk": {"targetSdkVersion": "34"},
+                "components": [
+                    {
+                        "tag": "provider",
+                        "name": ".DocsProvider",
+                        "exported": True,
+                        "exported_attr": "true",
+                        "authorities": "com.example.pp.docs",
+                        "metadata": [{"name": "android.support.FILE_PROVIDER_PATHS", "value": "@xml/paths"}],
+                        "path_permissions": [{"pathPrefix": "/", "permission": "com.example.pp.SIG"}],
+                        "intent_filters": [],
+                    }
+                ],
+            }
+            g_pp = SG.build_component_graph(mf_pp, ap=root)
+            self.assertEqual(g_pp["components"][0]["reachability"], "same_signer")
+            self.assertFalse(any(ch["rule_id"] == "CHAIN-EXPORTED-PROVIDER-TRAVERSAL" for ch in g_pp["chains"]))
+
+            # Unslashed pathPrefix="shared/" and "shared" also match normalized exposed paths.
+            for pp_prefix in ("shared/", "shared"):
+                g_sub = SG.build_component_graph(
+                    {
+                        "package_attr": "com.example.pp",
+                        "flags": {},
+                        "permissions_declared": [{"name": "com.example.pp.SIG", "protectionLevel": "signature"}],
+                        "uses_permissions": [],
+                        "sdk": {"targetSdkVersion": "34"},
+                        "components": [
+                            {
+                                "tag": "provider",
+                                "name": ".SubProvider",
+                                "exported": True,
+                                "exported_attr": "true",
+                                "authorities": "com.example.pp.sub",
+                                "path_permissions": [{"pathPrefix": pp_prefix, "permission": "com.example.pp.SIG"}],
+                                "intent_filters": [],
+                            }
+                        ],
+                    },
+                    fileprovider_paths=[{"file": "res/xml/paths.xml", "tag": "external-path", "path": "shared/docs", "severity": "medium"}],
+                )
+                # Note: fileprovider_paths passed directly without @xml ref uses resolved_fp_by_provider only when referenced,
+                # so test _classify_path_permissions directly as well as paired read/write permissions.
+                res_pp = SG._classify_path_permissions(
+                    [{"pathPrefix": pp_prefix, "permission": "com.example.pp.SIG"}],
+                    [{"tag": "external-path", "path": "shared/docs"}],
+                    custom_map={"com.example.pp.SIG": "signature"},
+                    uses_perms=set(),
+                    app_package="com.example.pp",
+                )
+                self.assertEqual(res_pp[0], "same_signer")
+
+            # Paired readPermission (signature) + writePermission (normal) takes the weaker level.
+            g_rw = SG.build_component_graph({
+                "package_attr": "com.example.pp",
+                "flags": {},
+                "permissions_declared": [
+                    {"name": "com.example.pp.SIG", "protectionLevel": "signature"},
+                    {"name": "com.example.pp.NORM", "protectionLevel": "normal"},
+                ],
+                "uses_permissions": [],
+                "sdk": {"targetSdkVersion": "34"},
+                "components": [
+                    {
+                        "tag": "provider",
+                        "name": ".MixedProvider",
+                        "exported": True,
+                        "exported_attr": "true",
+                        "readPermission": "com.example.pp.SIG",
+                        "writePermission": "com.example.pp.NORM",
+                        "intent_filters": [],
+                    }
+                ],
+            })
+            self.assertEqual(g_rw["components"][0]["reachability"], "weak_permission_guarded")
+
+            # AssetLinks reader falls back to res/raw/assetlinks.json when assets copy is invalid JSON.
+            (root / "assets" / ".well-known").mkdir(parents=True)
+            (root / "assets" / ".well-known" / "assetlinks.json").write_text("{not-json", encoding="utf-8")
+            (root / "res" / "raw").mkdir(parents=True, exist_ok=True)
+            (root / "res" / "raw" / "assetlinks.json").write_text(
+                json.dumps([{"target": {"namespace": "android_app", "package_name": "com.example.pp"}}]),
+                encoding="utf-8",
+            )
+            al = SG._read_local_assetlinks(root)
+            self.assertTrue(al["present"])
+            self.assertIsNone(al["error"])
+            self.assertEqual(al["packages"], ["com.example.pp"])
+
+            # PendingIntent immutable constant > 600 chars away & interface openFile() without body.
+            src = root / "src" / "com" / "example" / "pp"
+            src.mkdir(parents=True)
+            padding = '    private static final String PAD = "' + ("x" * 700) + '";\n'
+            (src / "Sender.java").write_text(
+                "package com.example.pp;\n"
+                "import android.app.PendingIntent;\n"
+                "import android.content.Intent;\n"
+                "interface DocApi { android.os.ParcelFileDescriptor openFile(android.net.Uri u, String m); }\n"
+                "public class Sender {\n"
+                "    private static final int PI_FLAGS = PendingIntent.FLAG_IMMUTABLE;\n"
+                + padding +
+                "    void send(android.content.Context ctx) {\n"
+                "        Intent i = new Intent(\"com.example.ACT\");\n"
+                "        PendingIntent.getActivity(ctx, 0, i, PI_FLAGS);\n"
+                "    }\n"
+                "    String helper() { return \"ok\"; }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            facts, pis = SG._collect_handler_facts(root / "src", app_package="com.example.pp")
+            self.assertEqual(pis, [])
+            self.assertFalse(facts["com.example.pp.Sender"]["open_file"])
+
+        # Dynamic concatenation onto file:///android_asset/ with unknown variable is dynamic_unknown.
+        self.assertEqual(SW.classify_webview_url('"file:///android_asset/" + BASE')[0], "dynamic_unknown")
+        self.assertEqual(SW.classify_webview_url('"file:///android_res/" + pkg')[0], "dynamic_unknown")
+
+        # Runtime bridge-only observation annotates WEB-JS-BRIDGE without promoting trust_boundary.
+        bridge_items = [
+            {
+                "rule_id": "WEB-JS-BRIDGE",
+                "title": "JavaScript bridge exposed to WebView",
+                "severity": "high",
+                "confidence": "likely",
+                "trust_boundary": "unverified_origin",
+                "source": "static",
+            },
+            {
+                "rule_id": "DYN-WEBVIEW-BRIDGE",
+                "title": "WebView bridge registered at runtime",
+                "severity": "info",
+                "confidence": "confirmed",
+                "evidence": "AndroidBridge",
+                "source": "dynamic",
+                "sources": ["dynamic"],
+            },
+        ]
+        RL._corroborate_webview_trust(bridge_items)
+        self.assertEqual(bridge_items[0]["trust_boundary"], "unverified_origin")
+        self.assertEqual(bridge_items[0]["runtime_webview_bridges"], ["AndroidBridge"])
+        self.assertIn("AndroidBridge", bridge_items[0]["trust_boundary_annotation"])
+
+        # Rendered markdown & SARIF surface runtime_webview_bridges and graph truncation caveat.
+        md_block = R._block(bridge_items[0], 1)
+        self.assertIn("Runtime WebView Bridges:", md_block)
+        self.assertIn("AndroidBridge", md_block)
+        sarif_out = json.loads(R.render_sarif([bridge_items[0]]))
+        self.assertEqual(sarif_out["runs"][0]["results"][0]["properties"]["runtimeWebviewBridges"], ["AndroidBridge"])
+        trunc_sec = R._reachability_section(
+            {
+                "components": [{"name": ".Main", "tag": "activity", "effective_exported": True, "reachability": "any_app"}],
+                "summary": {"components_total": 1, "exported_total": 1, "unresolved_edges": 0, "truncated": True},
+            }
+        )
+        self.assertIn("truncated at configured node/edge cap", trunc_sec)
+
+
+class TestSharedParsingHelpers(unittest.TestCase):
+    """``_matching_paren`` / ``_split_top_level_args`` moved from static_scan_code to
+    static_common so all three consumers share one implementation; pin the
+    boundary semantics they all rely on."""
+
+    def test_matching_paren_quote_escape_and_depth(self):
+        self.assertEqual(SC._matching_paren("f(a, b)", 1), 6)
+        self.assertEqual(SC._matching_paren("f(g(a, b), c)", 1), 12)
+        # A ')' inside a string literal is not the end of the call.
+        self.assertEqual(SC._matching_paren("f(\"a)b\", c)", 1), 10)
+        # Escaped quote inside a literal.
+        self.assertEqual(SC._matching_paren("f(\"a\\\"b)\", c)", 1), 12)
+        # Apostrophe-quoted char literal containing ')'.
+        self.assertEqual(SC._matching_paren("f(')', b)", 1), 8)
+        # Unbalanced input returns -1.
+        self.assertEqual(SC._matching_paren("f(a, b", 1), -1)
+        # Non-zero start index is honoured.
+        self.assertEqual(SC._matching_paren("x = f(a, b) + g(c, d)", 4), 10)
+
+    def test_matching_paren_cap_and_semicolon_at_depth_zero(self):
+        helper = SC._split_top_level_args
+        self.assertEqual(helper("a, b, c"), ["a", "b", "c"])
+        self.assertEqual(helper("f(a, b), c"), ["f(a, b)", "c"])
+        self.assertEqual(helper("a, \"b, c\", d"), ["a", "\"b, c\"", "d"])
+        self.assertEqual(helper("new int[]{1, 2}, x"), ["new int[]{1, 2}", "x"])
+        # Kotlin named arguments and lambdas keep their contents intact.
+        self.assertEqual(
+            helper("ctx, 0, i, PendingIntent.FLAG_MUTABLE or 0"),
+            ["ctx", "0", "i", "PendingIntent.FLAG_MUTABLE or 0"],
+        )
+        self.assertEqual(helper("v) -> v, 2"), ["v) -> v", "2"])
+        # Trailing comma / empty tail handling.
+        self.assertEqual(helper("a,"), ["a", ""])
+        self.assertEqual(helper(""), [])
+        # A ';' nested inside brackets does not terminate the scan.
+        self.assertEqual(SC._matching_paren("f(a; g(b, c))", 1), 12)
+        # A ';' at bracket depth 0 does terminate it.
+        self.assertEqual(SC._matching_paren("f(a, b; g(c", 1), -1)
+
+        # The 1200-char cap: a call longer than that stops being resolvable.
+        pad = "a" * 1300
+        self.assertEqual(SC._matching_paren(f"f({pad})", 1), -1)
+        short = "a" * 200
+        self.assertEqual(SC._matching_paren(f"f({short})", 1), 2 + len(short))
+
+
+if __name__ == "__main__":
+    unittest.main()

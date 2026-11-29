@@ -476,6 +476,30 @@ MANIFEST_RULES = {
         verify="Decoded AndroidManifest.xml: <uses-permission android:name=\"android.permission.REQUEST_INSTALL_PACKAGES\">.",
         slots=("install_packages",),
     ),
+    "CHAIN-EXPORTED-PROVIDER-TRAVERSAL": dict(
+        id="CHAIN-EXPORTED-PROVIDER-TRAVERSAL",
+        title="Reachable exported ContentProvider exposes broad paths or uncanonicalized openFile()",
+        severity="high",
+        masvs="MASVS-PLATFORM-1",
+        cwe="CWE-22",
+        description="A reachable exported ContentProvider combines weak or absent signature-level permission enforcement with broad FileProvider <paths> roots (<root-path>, <external-path>, or escaping paths) or uncanonicalized openFile() handling.",
+        impact="Third-party apps on the device can traverse provider URIs or granted temporary URI permissions to read or overwrite arbitrary app-private or shared files.",
+        remediation="Set android:exported=\"false\" or enforce a signature-level permission (explicitly or on <application>), restrict FileProvider <paths> to dedicated subtrees, and canonicalize ParcelFileDescriptor openFile() paths.",
+        verify="Inspect the provider node in AndroidManifest.xml, its FILE_PROVIDER_PATHS <paths> XML, and openFile() implementation.",
+        slots=("provider_traversal_chains",),
+    ),
+    "CHAIN-PENDINGINTENT-HIJACK": dict(
+        id="CHAIN-PENDINGINTENT-HIJACK",
+        title="Mutable PendingIntent with implicit base Intent and no creator validation",
+        severity="high",
+        masvs="MASVS-PLATFORM-3",
+        cwe="CWE-1022",
+        description="A PendingIntent constructed without FLAG_IMMUTABLE wraps an empty or implicit Intent lacking an explicit component/package target and without creator identity verification.",
+        impact="Malicious apps receiving or intercepting the mutable PendingIntent can populate action, component, data URI, or extras and execute privileged operations with the creator's identity.",
+        remediation="Specify PendingIntent.FLAG_IMMUTABLE whenever mutability is unnecessary; when FLAG_MUTABLE is required, bind an explicit component/package on the base Intent and keep clipData restricted.",
+        verify="Inspect PendingIntent.get* call sites to confirm FLAG_IMMUTABLE or explicit target Intent configuration.",
+        slots=("pending_intent_chains",),
+    ),
 }
 
 

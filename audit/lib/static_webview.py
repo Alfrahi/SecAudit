@@ -1,0 +1,541 @@
+"""WebView trust-boundary analyzer: content origin classification x bridge surface."""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+from typing import Any
+
+from . import common as C
+from . import rules_code as RC
+from . import rules_manifest as RM
+from . import schema as SC
+from .static_common import (
+    _extract_java_kotlin_context,
+    _matching_paren,
+    _split_top_level_args,
+    _strip_comments_preserve_lines,
+)
+
+WEBVIEW_RULE_IDS = frozenset({
+    "WEB-JS-BRIDGE",
+    "WEB-JS-ENABLED",
+    "WEB-FILE-ACCESS",
+    "WEB-UNIVERSAL-FILE-ACCESS",
+    "WEB-SSL-ERROR",
+    "WEB-INTENT-REDIRECT",
+    "WEB-INTENT-SCHEME",
+    "WEB-MIXED-CONTENT",
+    "WEB-SAFEBROWSING-DISABLED",
+    "WEB-HTTPAUTH-PROCEED",
+    "WEB-SAVE-PASSWORD",
+    "WEB-ASSET-LOADER",
+    "WEB-RENDER-CRASH",
+    "KT-WEBVIEW-CLIENT",
+})
+
+_BRIDGE_CALL_RE = re.compile(r'\baddJavascriptInterface\s*\(')
+_JS_INTERFACE_METHOD_RE = re.compile(
+    r'@(?:android\.webkit\.)?JavascriptInterface\b[\s\S]{0,160}?\b([A-Za-z_][A-Za-z0-9_]*)\s*\('
+)
+_LOAD_URL_RE = re.compile(
+    r'\b(?:loadUrl|postUrl)\s*\('
+)
+_LOAD_DATA_BASE_RE = re.compile(
+    r'\bloadDataWithBaseURL\s*\('
+)
+_ASSET_LOADER_RE = re.compile(r'\bWebViewAssetLoader(?:\.Builder)?\b')
+_JS_ENABLED_RE = re.compile(r'\bsetJavaScriptEnabled\s*\(\s*(true|false)\s*\)')
+_FILE_ACCESS_RE = re.compile(r'\bsetAllowFileAccess\s*\(\s*(true|false)\s*\)')
+_FILE_URLS_RE = re.compile(r'\bsetAllowFileAccessFromFileURLs\s*\(\s*(true|false)\s*\)')
+_UNIV_URLS_RE = re.compile(r'\bsetAllowUniversalAccessFromFileURLs\s*\(\s*(true|false)\s*\)')
+_MIXED_CONTENT_RE = re.compile(r'\bsetMixedContentMode\s*\(([^)]+)\)')
+_SSL_PROCEED_RE = re.compile(r'onReceivedSslError[\s\S]{0,400}?\.proceed\s*\(')
+_OVERRIDE_URL_RE = re.compile(r'\bshouldOverrideUrlLoading\s*\(')
+_INTENT_TAINT_RE = re.compile(
+    r'\b(?:getStringExtra|getDataString|getData|getIntent|getQueryParameter|Uri\.parse)\b'
+)
+_INTENT_VAR_DEF_RE = re.compile(
+    r'\b(?:String|Uri|var|val)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?::[^=\n]+)?=[^\n;]*'
+    r'(?:getStringExtra|getDataString|getData|getQueryParameter)'
+)
+_WEBVIEW_INDICATOR_RE = re.compile(
+    r'\b(?:WebView|WebSettings|WebViewClient|WebViewAssetLoader|addJavascriptInterface'
+    r'|loadUrl|loadDataWithBaseURL|setJavaScriptEnabled|setAllowFileAccess)\b'
+)
+_STRING_LITERAL_RE = re.compile(r'^"([^"\n]*)"$')
+
+_TRUSTED_ASSET_LOADER_PREFIXES = (
+    "https://appassets.androidplatform.net/",
+    "http://appassets.androidplatform.net/",
+)
+
+
+def _first_top_level_arg(arg_text: str) -> str:
+    args = _split_top_level_args(arg_text)
+    return args[0] if args else ""
+
+
+def classify_webview_url(
+    expr: str,
+    *,
+    intent_vars: set[str] | None = None,
+    has_asset_loader: bool = False,
+) -> tuple[str, str]:
+    """Classify a WebView URL argument into ``(origin_class, redacted_sample)``."""
+    raw = str(expr or "").strip()
+    if not raw:
+        return ("dynamic_unknown", "")
+    # Unwrap simple Uri.parse("...") wrapper
+    uri_m = re.fullmatch(r'Uri\.parse\s*\(\s*([\s\S]+?)\s*\)', raw)
+    inner = uri_m.group(1).strip() if uri_m else raw
+    lit_m = _STRING_LITERAL_RE.fullmatch(inner)
+    if lit_m:
+        url = lit_m.group(1).strip()
+        low = url.lower()
+        if low.startswith(("file:///android_asset/", "file:///android_res/")):
+            return ("local_asset", C.redact(url))
+        if has_asset_loader and low.startswith(_TRUSTED_ASSET_LOADER_PREFIXES):
+            return ("local_asset", C.redact(url))
+        if low == "about:blank":
+            return ("local_blank", "about:blank")
+        if low.startswith("https://"):
+            return ("remote_https", C.redact(url))
+        if low.startswith("http://"):
+            return ("remote_http", C.redact(url))
+        if low.startswith("file://"):
+            return ("file_uri", C.redact(url))
+        if low.startswith("content://"):
+            return ("content_uri", C.redact(url))
+        if low.startswith(("javascript:", "data:")):
+            return ("javascript_or_data", C.redact(url))
+        return ("other_literal", C.redact(url))
+
+    # Concatenate check for embedded literal prefixes ("https://..." + var or "file:///android_asset/" + page)
+    if "file:///android_asset/" in raw or "file:///android_res/" in raw:
+        if _INTENT_TAINT_RE.search(raw) or any(
+            re.search(rf'\b{re.escape(v)}\b', raw) for v in (intent_vars or set())
+        ):
+            return ("dynamic_untrusted", C.redact(raw[:120]))
+        if not ("http://" in raw or "https://" in raw):
+            # Strip quoted string literals; if any identifier/expression remains,
+            # the concatenated suffix is dynamic/unknown rather than strictly local.
+            remainder = re.sub(r'"[^"\n]*"', "", raw).replace("+", "").strip()
+            if not remainder:
+                return ("local_asset", C.redact(raw[:120]))
+            return ("dynamic_unknown", C.redact(raw[:120]))
+    if re.search(r'"https://[^"]*"', raw):
+        return ("remote_https", C.redact(raw[:120]))
+    if re.search(r'"http://[^"]*"', raw):
+        return ("remote_http", C.redact(raw[:120]))
+    if re.search(r'"file://[^"]*"', raw):
+        return ("file_uri", C.redact(raw[:120]))
+    if re.search(r'"content://[^"]*"', raw):
+        return ("content_uri", C.redact(raw[:120]))
+    if _INTENT_TAINT_RE.search(raw) or any(
+        re.search(rf'\b{re.escape(v)}\b', raw) for v in (intent_vars or set())
+    ):
+        return ("dynamic_untrusted", C.redact(raw[:120]))
+    return ("dynamic_unknown", C.redact(raw[:120]))
+
+
+def _extract_js_interface_catalog(
+    files: list[Path],
+    src_root: Path,
+    app_package: str,
+    extra_skip: list[str],
+) -> dict[str, list[str]]:
+    """Collect @JavascriptInterface methods indexed by simple class name and rel path."""
+    catalog: dict[str, list[str]] = {}
+    for f in files:
+        rel = f.relative_to(src_root).as_posix()
+        origin, _ = RC.classify_path(rel, app_package=app_package, extra=extra_skip)
+        if origin == "platform":
+            continue
+        try:
+            text = f.read_text(encoding="utf-8", errors="replace")
+        except Exception:
+            continue
+        if "JavascriptInterface" not in text:
+            continue
+        masked = _strip_comments_preserve_lines(text)
+        methods = list(dict.fromkeys(m.group(1) for m in _JS_INTERFACE_METHOD_RE.finditer(masked)))
+        if methods:
+            catalog[rel] = methods
+            for cm in re.finditer(r'\bclass\s+([A-Za-z_][A-Za-z0-9_]*)\b', masked):
+                catalog.setdefault(cm.group(1), methods)
+    return catalog
+
+
+def analyze_webview_surfaces(
+    src_root: Path,
+    *,
+    app_package: str = "",
+    extra_skip: list[str] | None = None,
+    include_sdk_sources: bool = False,
+    component_graph: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Analyze per-class WebView trust boundaries (URL origin x bridge/file-access surface)."""
+    if not src_root or not Path(src_root).exists():
+        return {"entries": [], "by_class": {}, "summary": {"surfaces": 0, "by_verdict": {}}}
+
+    root = Path(src_root)
+    skip = list(extra_skip or [])
+    files = sorted(
+        p for p in root.rglob("*")
+        if p.is_file() and not p.is_symlink() and p.suffix in (".java", ".kt")
+        and p.name not in ("R.java", "BuildConfig.java") and not p.name.startswith("R$")
+    )
+    js_catalog = _extract_js_interface_catalog(files, root, app_package, skip)
+
+    comp_reach_by_cls: dict[str, dict[str, Any]] = {}
+    if isinstance(component_graph, dict):
+        for comp in component_graph.get("components") or []:
+            if isinstance(comp, dict) and comp.get("id"):
+                comp_reach_by_cls[str(comp["id"])] = comp
+
+    entries: list[dict[str, Any]] = []
+    by_class: dict[str, dict[str, Any]] = {}
+
+    for f in files:
+        rel = f.relative_to(root).as_posix()
+        origin, _ = RC.classify_path(rel, app_package=app_package, extra=skip)
+        if origin == "platform" or (origin == "sdk" and not include_sdk_sources):
+            continue
+        try:
+            raw_text = f.read_text(encoding="utf-8", errors="replace")
+        except Exception:
+            continue
+        if not _WEBVIEW_INDICATOR_RE.search(raw_text):
+            continue
+        masked = _strip_comments_preserve_lines(raw_text)
+        if not _WEBVIEW_INDICATOR_RE.search(masked):
+            continue
+
+        file_cls, _, _ = _extract_java_kotlin_context(raw_text, min(len(raw_text), 200), rel)
+        pkg_m = re.search(r"^\s*package\s+([A-Za-z_][A-Za-z0-9_.]*)", masked, re.MULTILINE)
+        pkg = pkg_m.group(1) if pkg_m else ""
+        top_cls_m = re.search(r"\bclass\s+([A-Za-z_][A-Za-z0-9_]*)\b", masked)
+        cls_name = f"{pkg}.{top_cls_m.group(1)}" if (pkg and top_cls_m) else (file_cls or SC.normalize_class_name(rel))
+
+        has_asset_loader = bool(_ASSET_LOADER_RE.search(masked))
+        intent_vars = {m.group(1) for m in _INTENT_VAR_DEF_RE.finditer(masked)}
+        file_has_intent_taint = bool(_INTENT_TAINT_RE.search(masked))
+
+        bridges: list[dict[str, Any]] = []
+        for bm in _BRIDGE_CALL_RE.finditer(masked):
+            open_p = masked.find("(", bm.start())
+            close_p = _matching_paren(masked, open_p) if open_p != -1 else -1
+            if close_p == -1:
+                continue
+            b_args = _split_top_level_args(masked[open_p + 1:close_p])
+            obj_expr = b_args[0].strip() if b_args else ""
+            raw_b_name = b_args[1].strip() if len(b_args) > 1 else ""
+            lit_b = _STRING_LITERAL_RE.fullmatch(raw_b_name)
+            b_name = lit_b.group(1).strip() if lit_b else (raw_b_name or "bridge")
+            line_no = raw_text.count("\n", 0, bm.start()) + 1
+            new_m = re.search(r'\bnew\s+([A-Za-z_][A-Za-z0-9_]*)', obj_expr)
+            bridge_cls = new_m.group(1) if new_m else ""
+            exposed_methods = js_catalog.get(bridge_cls) or js_catalog.get(rel) or []
+            bridges.append({
+                "name": C.redact(b_name),
+                "bridge_class": C.redact(bridge_cls),
+                "exposed_methods": list(exposed_methods[:15]),
+                "file": rel,
+                "line": line_no,
+            })
+
+        js_vals = [m.group(1) for m in _JS_ENABLED_RE.finditer(masked)]
+        js_enabled = "true" in js_vals
+        file_access_vals = [m.group(1) for m in _FILE_ACCESS_RE.finditer(masked)]
+        file_access_true = "true" in file_access_vals
+        from_file_true = any(m.group(1) == "true" for m in _FILE_URLS_RE.finditer(masked))
+        univ_file_true = any(m.group(1) == "true" for m in _UNIV_URLS_RE.finditer(masked))
+        has_ssl_proceed = bool(_SSL_PROCEED_RE.search(masked))
+        has_override_url = bool(_OVERRIDE_URL_RE.search(masked))
+        has_mixed_always = any("ALWAYS_ALLOW" in m.group(1) for m in _MIXED_CONTENT_RE.finditer(masked))
+
+        loads: list[dict[str, Any]] = []
+        for lm in _LOAD_URL_RE.finditer(masked):
+            open_p = masked.find("(", lm.start())
+            close_p = _matching_paren(masked, open_p) if open_p != -1 else -1
+            arg_str = masked[open_p + 1:close_p] if close_p != -1 else ""
+            first_arg = _first_top_level_arg(arg_str)
+            o_cls, sample = classify_webview_url(
+                first_arg,
+                intent_vars=intent_vars,
+                has_asset_loader=has_asset_loader,
+            )
+            # Propagate method-level intent taint if argument is an unknown local variable
+            if o_cls == "dynamic_unknown" and file_has_intent_taint and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", first_arg):
+                # Check if same method contains getStringExtra/getData before loadUrl
+                back_ctx = masked[max(0, lm.start() - 600):lm.start()]
+                if _INTENT_TAINT_RE.search(back_ctx):
+                    o_cls = "dynamic_untrusted"
+            loads.append({
+                "api": "postUrl" if "postUrl" in lm.group(0) else "loadUrl",
+                "origin_class": o_cls,
+                "origin": sample,
+                "file": rel,
+                "line": raw_text.count("\n", 0, lm.start()) + 1,
+            })
+
+        for ldm in _LOAD_DATA_BASE_RE.finditer(masked):
+            open_p = masked.find("(", ldm.start())
+            close_p = _matching_paren(masked, open_p) if open_p != -1 else -1
+            arg_str = masked[open_p + 1:close_p] if close_p != -1 else ""
+            base_arg = _first_top_level_arg(arg_str)
+            if base_arg in ("null", '""', "''", ""):
+                o_cls, sample = ("local_blank", "null")
+            else:
+                o_cls, sample = classify_webview_url(
+                    base_arg,
+                    intent_vars=intent_vars,
+                    has_asset_loader=has_asset_loader,
+                )
+            loads.append({
+                "api": "loadDataWithBaseURL",
+                "origin_class": o_cls,
+                "origin": sample,
+                "file": rel,
+                "line": raw_text.count("\n", 0, ldm.start()) + 1,
+            })
+
+        origin_classes = {ld["origin_class"] for ld in loads}
+        untrusted_origins = {"remote_https", "remote_http", "file_uri", "content_uri", "javascript_or_data", "dynamic_untrusted"}
+        trusted_origins = {"local_asset", "local_blank"}
+
+        has_untrusted_load = bool(origin_classes & untrusted_origins)
+        strictly_local_loads = (
+            bool(origin_classes & trusted_origins) or has_asset_loader
+        ) and not (origin_classes - trusted_origins)
+
+        only_basic_file_or_bridge = not (from_file_true or univ_file_true or has_ssl_proceed or has_mixed_always)
+        has_any_surface = bool(
+            bridges or js_enabled or file_access_true or from_file_true
+            or univ_file_true or has_ssl_proceed or has_asset_loader
+            or has_mixed_always or loads
+        )
+        if not has_any_surface:
+            # All configured settings are explicitly disabled (e.g., setJavaScriptEnabled(false))
+            if not js_vals and not file_access_vals:
+                continue
+            verdict = "clean_disabled"
+            reason = "WebView JS and file access explicitly disabled; no bridges or remote loads"
+        elif bridges and has_untrusted_load:
+            verdict = "remote_or_untrusted_to_bridge"
+            sample_origins = ", ".join(sorted({ld["origin"] for ld in loads if ld["origin"]})[:3])
+            reason = (
+                f"untrusted/remote origin ({sample_origins or 'dynamic URL'}) reaches "
+                f"addJavascriptInterface ({', '.join(b['name'] for b in bridges)})"
+            )
+        elif strictly_local_loads and only_basic_file_or_bridge and (bridges or file_access_true or has_asset_loader):
+            verdict = "trusted_local_only"
+            asset_note = "WebViewAssetLoader" if has_asset_loader and not origin_classes else "local asset origin only"
+            reason = f"strictly local trusted content ({asset_note}); no remote or untrusted URL loads observed"
+        elif bridges or from_file_true or univ_file_true or (file_access_true and not strictly_local_loads):
+            verdict = "unverified_origin"
+            flags_desc = []
+            if bridges:
+                flags_desc.append(f"bridge={','.join(b['name'] for b in bridges)}")
+            if univ_file_true or from_file_true:
+                flags_desc.append("universal/file URL access enabled")
+            if has_ssl_proceed:
+                flags_desc.append("SSL error proceed()")
+            reason = (
+                f"bridge/file surface ({', '.join(flags_desc)}) configured without static loadUrl() origin trace; "
+                "do not assume remote JS exploitability without confirming loaded origin"
+            )
+        elif has_untrusted_load or has_ssl_proceed or has_mixed_always or has_override_url:
+            verdict = "remote_or_untrusted_no_bridge"
+            reason = "remote/dynamic URL or TLS/redirect handler without addJavascriptInterface bridge"
+        else:
+            verdict = "clean_disabled"
+            reason = "WebView configured without bridges or untrusted loads"
+
+        comp_info = comp_reach_by_cls.get(cls_name) or {}
+        entry = {
+            "cls": cls_name,
+            "file": rel,
+            "verdict": verdict,
+            "reason": reason,
+            "bridges": bridges,
+            "loads": loads,
+            "origin_classes": sorted(origin_classes),
+            "js_enabled": js_enabled,
+            "file_access": file_access_true,
+            "file_access_from_file_urls": from_file_true,
+            "universal_access_from_file_urls": univ_file_true,
+            "has_asset_loader": has_asset_loader,
+            "ssl_error_proceed": has_ssl_proceed,
+            "should_override_url": has_override_url,
+            "mixed_content_unsafe": has_mixed_always,
+            "component_reachability": comp_info.get("reachability") or "",
+        }
+        entries.append(entry)
+        by_class[cls_name] = entry
+
+    by_verdict: dict[str, int] = {}
+    for e in entries:
+        v = e["verdict"]
+        by_verdict[v] = by_verdict.get(v, 0) + 1
+
+    return C.redact_data({
+        "entries": entries,
+        "by_class": by_class,
+        "summary": {
+            "surfaces": len(entries),
+            "by_verdict": by_verdict,
+        },
+    })
+
+
+def _finding_classes(f: RM.Finding | dict) -> list[str]:
+    out: list[str] = []
+    if isinstance(f, dict):
+        ext = f.get("extra") if isinstance(f.get("extra"), dict) else {}
+        if f.get("cls"):
+            out.append(str(f["cls"]))
+        elif ext.get("cls"):
+            out.append(str(ext["cls"]))
+        for loc in (f.get("locations") or ext.get("locations") or []):
+            if isinstance(loc, dict) and loc.get("cls"):
+                c = str(loc["cls"])
+                if c not in out:
+                    out.append(c)
+    else:
+        if f.extra.get("cls"):
+            out.append(str(f.extra["cls"]))
+        for loc in (f.extra.get("locations") or []):
+            if isinstance(loc, dict) and loc.get("cls"):
+                c = str(loc["cls"])
+                if c not in out:
+                    out.append(c)
+    return out
+
+
+def annotate_webview_findings(
+    findings: list[RM.Finding] | list[dict],
+    webview_model: dict[str, Any] | None,
+) -> list[RM.Finding] | list[dict]:
+    """Attach trust-boundary annotations and calibrate bridge/file findings."""
+    if not isinstance(webview_model, dict) or not webview_model.get("entries"):
+        return findings
+
+    by_class = webview_model.get("by_class") or {}
+    by_file = {str(e.get("file") or ""): e for e in (webview_model.get("entries") or []) if e.get("file")}
+    if not by_class and not by_file:
+        return findings
+
+    def _finding_files(item: RM.Finding | dict) -> list[str]:
+        out_f: list[str] = []
+        loc_s = str((item.get("location") if isinstance(item, dict) else item.location) or "")
+        if loc_s:
+            out_f.append(loc_s.rsplit(":", 1)[0] if ":" in loc_s else loc_s)
+        locs = (
+            (item.get("locations") or (item.get("extra") or {}).get("locations") or [])
+            if isinstance(item, dict)
+            else (item.extra.get("locations") or [])
+        )
+        for lc in locs:
+            if isinstance(lc, dict) and lc.get("file"):
+                fn = str(lc["file"])
+                if fn not in out_f:
+                    out_f.append(fn)
+        return out_f
+
+    for f in findings:
+        rid = str(f.get("rule_id") if isinstance(f, dict) else f.rule_id)
+        if rid not in WEBVIEW_RULE_IDS:
+            continue
+        classes = _finding_classes(f)
+        matched: list[dict[str, Any]] = []
+        for c in classes:
+            entry_m = by_class.get(c) or by_class.get(c.split("$", 1)[0])
+            if entry_m and entry_m not in matched:
+                matched.append(entry_m)
+        if not matched:
+            for rel_f in _finding_files(f):
+                entry_m = by_file.get(rel_f)
+                if entry_m and entry_m not in matched:
+                    matched.append(entry_m)
+        if not matched:
+            continue
+
+        verdicts = [m["verdict"] for m in matched]
+        # Worst / most specific trust-boundary verdict among affected classes
+        priority = (
+            "remote_or_untrusted_to_bridge",
+            "unverified_origin",
+            "remote_or_untrusted_no_bridge",
+            "trusted_local_only",
+            "clean_disabled",
+        )
+        verdict = next((v for v in priority if v in verdicts), verdicts[0])
+        chosen = next((m for m in matched if m["verdict"] == verdict), matched[0])
+        note = str(chosen.get("reason") or verdict)
+
+        if rid == "WEB-ASSET-LOADER":
+            verdict = "trusted_local_only"
+            note = "WebViewAssetLoader domain-scoped local asset handler"
+
+        # Downgrade JS bridge (or basic setAllowFileAccess without *FromFileURLs)
+        # when all affected WebView surfaces strictly load local asset content.
+        all_local = all(v == "trusted_local_only" for v in verdicts)
+        has_from_file = any(
+            m.get("file_access_from_file_urls") or m.get("universal_access_from_file_urls")
+            for m in matched
+        )
+        code_flows: list[dict[str, Any]] = []
+        if verdict == "remote_or_untrusted_to_bridge":
+            for m in matched:
+                if m.get("verdict") != "remote_or_untrusted_to_bridge":
+                    continue
+                for ld in (m.get("loads") or [])[:2]:
+                    code_flows.append({
+                        "file": ld.get("file") or m.get("file") or "",
+                        "line": ld.get("line"),
+                        "detail": f"{ld.get('api')}({ld.get('origin') or ld.get('origin_class')})",
+                    })
+                for br in (m.get("bridges") or [])[:2]:
+                    code_flows.append({
+                        "file": br.get("file") or m.get("file") or "",
+                        "line": br.get("line"),
+                        "detail": f"addJavascriptInterface({br.get('name')})",
+                    })
+
+        if isinstance(f, dict):
+            f["trust_boundary"] = verdict
+            f["trust_boundary_annotation"] = note
+            if code_flows and "code_flows" not in f:
+                f["code_flows"] = code_flows
+            if rid == "WEB-JS-BRIDGE" and all_local:
+                f["severity"] = "low"
+                f["confidence"] = "potential"
+                if "[trust boundary: trusted_local_only]" not in str(f.get("evidence") or ""):
+                    f["evidence"] = f"{f.get('evidence', '')} [trust boundary: trusted_local_only]".strip()
+            elif rid == "WEB-FILE-ACCESS" and all_local and not has_from_file:
+                f["severity"] = "low"
+                f["confidence"] = "potential"
+                if "[trust boundary: trusted_local_only]" not in str(f.get("evidence") or ""):
+                    f["evidence"] = f"{f.get('evidence', '')} [trust boundary: trusted_local_only]".strip()
+            elif rid == "WEB-JS-BRIDGE" and verdict == "remote_or_untrusted_to_bridge":
+                f["confidence"] = "likely"
+        else:
+            f.extra["trust_boundary"] = verdict
+            f.extra["trust_boundary_annotation"] = note
+            if code_flows and "code_flows" not in f.extra:
+                f.extra["code_flows"] = code_flows
+            if rid == "WEB-JS-BRIDGE" and all_local:
+                f.severity = "low"
+                f.confidence = "potential"
+                if "[trust boundary: trusted_local_only]" not in str(f.evidence or ""):
+                    f.evidence = f"{f.evidence} [trust boundary: trusted_local_only]".strip()
+            elif rid == "WEB-FILE-ACCESS" and all_local and not has_from_file:
+                f.severity = "low"
+                f.confidence = "potential"
+                if "[trust boundary: trusted_local_only]" not in str(f.evidence or ""):
+                    f.evidence = f"{f.evidence} [trust boundary: trusted_local_only]".strip()
+            elif rid == "WEB-JS-BRIDGE" and verdict == "remote_or_untrusted_to_bridge":
+                f.confidence = "likely"
+
+    return findings

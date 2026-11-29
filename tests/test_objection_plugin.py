@@ -174,6 +174,11 @@ class TestObjectionPlugin(unittest.TestCase):
             C.validate_config({"analyzers": {"objection": {"mode": "spawn", "commands": ["env"], "max_findings": 50}}}),
             [],
         )
+        # digit-string max_findings is accepted without warning (mirrors _positive_int)
+        self.assertEqual(
+            C.validate_config({"analyzers": {"objection": {"mode": "attach", "max_findings": "5"}}}),
+            [],
+        )
         with mock.patch.object(C, "warn") as m_warn:
             self.assertEqual(OBJ.configured_mode({"analyzers": {"objection": {"mode": "patchapk"}}}), "attach")
         m_warn.assert_called_once()
@@ -696,7 +701,7 @@ gum-js-loop        0x77000000  49152 (48.0 KiB)      /data/local/tmp/gum-js-loop
             ["com.example.cap.A", "com.example.$Proxy0", "com.example._Hidden"],
         )
 
-        # max_findings=0 or string "2" both warn in validate_config and fall back to DEFAULT_MAX_FINDINGS
+        # max_findings=0 falls back to DEFAULT_MAX_FINDINGS; digit-string "2" is accepted as int 2
         uncapped, meta_zero = OBJ.findings_from_observations(
             obs,
             package="com.example.cap",
@@ -709,8 +714,8 @@ gum-js-loop        0x77000000  49152 (48.0 KiB)      /data/local/tmp/gum-js-loop
             package="com.example.cap",
             cfg=self._cfg({"analyzers": {"objection": {"max_findings": "2"}}}),
         )
-        self.assertFalse(meta_str["truncated"])
-        self.assertEqual(len(str_res), 6)
+        self.assertEqual(len(str_res), 2)
+        self.assertTrue(meta_str["truncated"])
         priv_finding = next(f for f in uncapped if f["rule_id"] == "OBJECTION-APP-PRIVATE-MODULE-LOAD")
         self.assertEqual(priv_finding["severity"], "info")
 

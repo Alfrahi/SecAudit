@@ -28,6 +28,7 @@
               "android.intent.category.LAUNCHER"
             ],
             "schemes": [],
+            "data_entries": [],
             "has_data": false,
             "auto_verify": false
           },
@@ -45,15 +46,25 @@
                 "login"
               ]
             ],
+            "data_entries": [
+              {
+                "scheme": "secureaudit",
+                "host": "login"
+              }
+            ],
             "has_data": true,
             "auto_verify": false
           }
         ],
         "permission": null,
+        "readPermission": null,
+        "writePermission": null,
+        "targetActivity": null,
         "grantUriPermissions": null,
-        "launchMode": "0",
+        "launchMode": "standard",
         "taskAffinity": null,
         "allowTaskReparenting": null,
+        "foregroundServiceType": null,
         "authorities": null,
         "schemes": [
           [
@@ -70,10 +81,14 @@
         "has_filters": false,
         "intent_filters": [],
         "permission": null,
+        "readPermission": null,
+        "writePermission": null,
+        "targetActivity": null,
         "grantUriPermissions": null,
         "launchMode": null,
         "taskAffinity": null,
         "allowTaskReparenting": null,
+        "foregroundServiceType": null,
         "authorities": null,
         "schemes": []
       },
@@ -85,10 +100,14 @@
         "has_filters": false,
         "intent_filters": [],
         "permission": null,
+        "readPermission": null,
+        "writePermission": null,
+        "targetActivity": null,
         "grantUriPermissions": null,
         "launchMode": null,
         "taskAffinity": null,
         "allowTaskReparenting": null,
+        "foregroundServiceType": null,
         "authorities": null,
         "schemes": []
       },
@@ -105,15 +124,20 @@
             ],
             "categories": [],
             "schemes": [],
+            "data_entries": [],
             "has_data": false,
             "auto_verify": false
           }
         ],
         "permission": null,
+        "readPermission": null,
+        "writePermission": null,
+        "targetActivity": null,
         "grantUriPermissions": null,
         "launchMode": null,
         "taskAffinity": null,
         "allowTaskReparenting": null,
+        "foregroundServiceType": null,
         "authorities": null,
         "schemes": []
       },
@@ -125,10 +149,14 @@
         "has_filters": false,
         "intent_filters": [],
         "permission": null,
+        "readPermission": null,
+        "writePermission": null,
+        "targetActivity": null,
         "grantUriPermissions": null,
         "launchMode": null,
         "taskAffinity": null,
         "allowTaskReparenting": null,
+        "foregroundServiceType": null,
         "authorities": "com.secaudit.fixture.leaky",
         "schemes": [],
         "metadata": []
@@ -156,9 +184,10 @@
     },
     "unparsed": false,
     "shared_user_id": null,
+    "app_permission": null,
     "sdk": {
-      "minSdkVersion": null,
-      "targetSdkVersion": null
+      "minSdkVersion": "24",
+      "targetSdkVersion": "30"
     },
     "package_attr": "com.secaudit.fixture.obfuscated"
   },
@@ -237,6 +266,17 @@
         "run_id": "",
         "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "MANIFEST-DEBUGGABLE",
+        "entity_id": "AndroidManifest.xml",
+        "class_name": "",
+        "smali_class": "",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "AndroidManifest.xml",
+        "join_id": "MANIFEST-DEBUGGABLE|AndroidManifest.xml"
       }
     },
     {
@@ -297,6 +337,17 @@
         "run_id": "",
         "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "MANIFEST-ALLOWBACKUP",
+        "entity_id": "AndroidManifest.xml",
+        "class_name": "",
+        "smali_class": "",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "AndroidManifest.xml",
+        "join_id": "MANIFEST-ALLOWBACKUP|AndroidManifest.xml"
       }
     },
     {
@@ -360,6 +411,17 @@
         "run_id": "",
         "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "MANIFEST-CLEARTEXT",
+        "entity_id": "AndroidManifest.xml",
+        "class_name": "",
+        "smali_class": "",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "AndroidManifest.xml",
+        "join_id": "MANIFEST-CLEARTEXT|AndroidManifest.xml"
       }
     },
     {
@@ -377,10 +439,25 @@
       "impact": "Unauthorized component launch, intent spoofing, data leakage or privilege escalation on-device.",
       "remediation": "Set android:exported=false where possible; otherwise guard with android:permission and validate all inputs.",
       "verify": "Decoded AndroidManifest.xml: exported=\"true\" and no android:permission on the component (excluding launcher activities declaring MAIN and LAUNCHER).",
+      "reachability_annotation": "(Exported activity reachable by any third-party app without permission guard)",
+      "cls": "com.secaudit.fixture.obfuscated.SecretActivity",
+      "smali_class": "Lcom/secaudit/fixture/obfuscated/SecretActivity;",
+      "component": ".SecretActivity",
+      "component_reachability": {
+        "component": ".SecretActivity",
+        "tag": "activity",
+        "exported": true,
+        "effective_permission": null,
+        "protection_level": null,
+        "inherited_permission": false,
+        "entrypoints": [],
+        "consumes_extras": []
+      },
       "origin": "app",
       "sdk_package": "",
+      "reachability": "any_app",
       "schema_version": "1.0",
-      "finding_id": "0e4d43734ef8b2c1",
+      "finding_id": "8316beebfc09ae07",
       "canonical_rule_id": "MANIFEST-EXPORTED-NO-PERM",
       "taxonomy": {
         "masvs": [
@@ -395,9 +472,9 @@
         ]
       },
       "entity": {
-        "type": "manifest",
-        "id": "AndroidManifest.xml",
-        "package": ""
+        "type": "class",
+        "id": "com.secaudit.fixture.obfuscated.SecretActivity",
+        "package": "com.secaudit.fixture.obfuscated.SecretActivity"
       },
       "evidence_sha256": "479e65b01183a090671e45de41b75a56a1d0ff1eb6cf04e99ee32190b5319e15",
       "source_records": [
@@ -417,6 +494,17 @@
         "run_id": "",
         "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "MANIFEST-EXPORTED-NO-PERM",
+        "entity_id": "com.secaudit.fixture.obfuscated.SecretActivity",
+        "class_name": "com.secaudit.fixture.obfuscated.SecretActivity",
+        "smali_class": "Lcom/secaudit/fixture/obfuscated/SecretActivity;",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "com.secaudit.fixture.obfuscated.SecretActivity",
+        "join_id": "MANIFEST-EXPORTED-NO-PERM|com.secaudit.fixture.obfuscated.SecretActivity"
       }
     },
     {
@@ -434,10 +522,25 @@
       "impact": "Unauthorized component launch, intent spoofing, data leakage or privilege escalation on-device.",
       "remediation": "Set android:exported=false where possible; otherwise guard with android:permission and validate all inputs.",
       "verify": "Decoded AndroidManifest.xml: exported=\"true\" and no android:permission on the component (excluding launcher activities declaring MAIN and LAUNCHER).",
+      "reachability_annotation": "(Exported service reachable by any third-party app without permission guard)",
+      "cls": "com.secaudit.fixture.obfuscated.SyncService",
+      "smali_class": "Lcom/secaudit/fixture/obfuscated/SyncService;",
+      "component": ".SyncService",
+      "component_reachability": {
+        "component": ".SyncService",
+        "tag": "service",
+        "exported": true,
+        "effective_permission": null,
+        "protection_level": null,
+        "inherited_permission": false,
+        "entrypoints": [],
+        "consumes_extras": []
+      },
       "origin": "app",
       "sdk_package": "",
+      "reachability": "any_app",
       "schema_version": "1.0",
-      "finding_id": "7194f5e075f67a0f",
+      "finding_id": "a8a7558293c8a748",
       "canonical_rule_id": "MANIFEST-EXPORTED-NO-PERM",
       "taxonomy": {
         "masvs": [
@@ -452,9 +555,9 @@
         ]
       },
       "entity": {
-        "type": "manifest",
-        "id": "AndroidManifest.xml",
-        "package": ""
+        "type": "class",
+        "id": "com.secaudit.fixture.obfuscated.SyncService",
+        "package": "com.secaudit.fixture.obfuscated.SyncService"
       },
       "evidence_sha256": "d7276230abdbc774a72bb79880c1dcf59c8800c37426525064013efe04307185",
       "source_records": [
@@ -474,6 +577,17 @@
         "run_id": "",
         "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "MANIFEST-EXPORTED-NO-PERM",
+        "entity_id": "com.secaudit.fixture.obfuscated.SyncService",
+        "class_name": "com.secaudit.fixture.obfuscated.SyncService",
+        "smali_class": "Lcom/secaudit/fixture/obfuscated/SyncService;",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "com.secaudit.fixture.obfuscated.SyncService",
+        "join_id": "MANIFEST-EXPORTED-NO-PERM|com.secaudit.fixture.obfuscated.SyncService"
       }
     },
     {
@@ -491,10 +605,27 @@
       "impact": "Unauthorized component launch, intent spoofing, data leakage or privilege escalation on-device.",
       "remediation": "Set android:exported=false where possible; otherwise guard with android:permission and validate all inputs.",
       "verify": "Decoded AndroidManifest.xml: exported=\"true\" and no android:permission on the component (excluding launcher activities declaring MAIN and LAUNCHER).",
+      "reachability_annotation": "(Exported receiver reachable by any third-party app without permission guard)",
+      "cls": "com.secaudit.fixture.obfuscated.BootReceiver",
+      "smali_class": "Lcom/secaudit/fixture/obfuscated/BootReceiver;",
+      "component": ".BootReceiver",
+      "component_reachability": {
+        "component": ".BootReceiver",
+        "tag": "receiver",
+        "exported": true,
+        "effective_permission": null,
+        "protection_level": null,
+        "inherited_permission": false,
+        "entrypoints": [
+          "android.intent.action.BOOT_COMPLETED"
+        ],
+        "consumes_extras": []
+      },
       "origin": "app",
       "sdk_package": "",
+      "reachability": "any_app",
       "schema_version": "1.0",
-      "finding_id": "10d944ac107c033f",
+      "finding_id": "0cdf2b4ad8824724",
       "canonical_rule_id": "MANIFEST-EXPORTED-NO-PERM",
       "taxonomy": {
         "masvs": [
@@ -509,9 +640,9 @@
         ]
       },
       "entity": {
-        "type": "manifest",
-        "id": "AndroidManifest.xml",
-        "package": ""
+        "type": "class",
+        "id": "com.secaudit.fixture.obfuscated.BootReceiver",
+        "package": "com.secaudit.fixture.obfuscated.BootReceiver"
       },
       "evidence_sha256": "c2379b69a6197600ac21e41a47c7d96a1d5b8812ef1544dd067a5956212e6751",
       "source_records": [
@@ -531,6 +662,17 @@
         "run_id": "",
         "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "MANIFEST-EXPORTED-NO-PERM",
+        "entity_id": "com.secaudit.fixture.obfuscated.BootReceiver",
+        "class_name": "com.secaudit.fixture.obfuscated.BootReceiver",
+        "smali_class": "Lcom/secaudit/fixture/obfuscated/BootReceiver;",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "com.secaudit.fixture.obfuscated.BootReceiver",
+        "join_id": "MANIFEST-EXPORTED-NO-PERM|com.secaudit.fixture.obfuscated.BootReceiver"
       }
     },
     {
@@ -548,10 +690,27 @@
       "impact": "Unauthorized component launch, intent spoofing, data leakage or privilege escalation on-device.",
       "remediation": "Set android:exported=false where possible; otherwise guard with android:permission and validate all inputs.",
       "verify": "Decoded AndroidManifest.xml: exported=\"true\" and no android:permission on the component (excluding launcher activities declaring MAIN and LAUNCHER).",
+      "reachability_annotation": "(Exported provider reachable by any third-party app without permission guard)",
+      "cls": "com.secaudit.fixture.obfuscated.LeakyProvider",
+      "smali_class": "Lcom/secaudit/fixture/obfuscated/LeakyProvider;",
+      "component": ".LeakyProvider",
+      "component_reachability": {
+        "component": ".LeakyProvider",
+        "tag": "provider",
+        "exported": true,
+        "effective_permission": null,
+        "protection_level": null,
+        "inherited_permission": false,
+        "entrypoints": [
+          "content://com.secaudit.fixture.leaky"
+        ],
+        "consumes_extras": []
+      },
       "origin": "app",
       "sdk_package": "",
+      "reachability": "any_app",
       "schema_version": "1.0",
-      "finding_id": "a61da5d8ef53cf29",
+      "finding_id": "b8f606f604cb8725",
       "canonical_rule_id": "MANIFEST-EXPORTED-NO-PERM",
       "taxonomy": {
         "masvs": [
@@ -566,9 +725,9 @@
         ]
       },
       "entity": {
-        "type": "manifest",
-        "id": "AndroidManifest.xml",
-        "package": ""
+        "type": "class",
+        "id": "com.secaudit.fixture.obfuscated.LeakyProvider",
+        "package": "com.secaudit.fixture.obfuscated.LeakyProvider"
       },
       "evidence_sha256": "747139134a3f824a3090af544312a3e7e187b41311cea8d39d1a74d6b717dba2",
       "source_records": [
@@ -588,6 +747,17 @@
         "run_id": "",
         "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "MANIFEST-EXPORTED-NO-PERM",
+        "entity_id": "com.secaudit.fixture.obfuscated.LeakyProvider",
+        "class_name": "com.secaudit.fixture.obfuscated.LeakyProvider",
+        "smali_class": "Lcom/secaudit/fixture/obfuscated/LeakyProvider;",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "com.secaudit.fixture.obfuscated.LeakyProvider",
+        "join_id": "MANIFEST-EXPORTED-NO-PERM|com.secaudit.fixture.obfuscated.LeakyProvider"
       }
     },
     {
@@ -605,6 +775,7 @@
       "impact": "Inventory finding for triage of the dynamic component-probing stage.",
       "remediation": "Review each entry and confirm it is intentional.",
       "verify": "Decoded AndroidManifest.xml export analysis.",
+      "reachability_annotation": "(5 any app; 0 unresolved edge(s))",
       "components": [
         {
           "tag": "activity",
@@ -621,6 +792,7 @@
                 "android.intent.category.LAUNCHER"
               ],
               "schemes": [],
+              "data_entries": [],
               "has_data": false,
               "auto_verify": false
             },
@@ -638,15 +810,25 @@
                   "login"
                 ]
               ],
+              "data_entries": [
+                {
+                  "scheme": "secureaudit",
+                  "host": "login"
+                }
+              ],
               "has_data": true,
               "auto_verify": false
             }
           ],
           "permission": null,
+          "readPermission": null,
+          "writePermission": null,
+          "targetActivity": null,
           "grantUriPermissions": null,
-          "launchMode": "0",
+          "launchMode": "standard",
           "taskAffinity": null,
           "allowTaskReparenting": null,
+          "foregroundServiceType": null,
           "authorities": null,
           "schemes": [
             [
@@ -663,10 +845,14 @@
           "has_filters": false,
           "intent_filters": [],
           "permission": null,
+          "readPermission": null,
+          "writePermission": null,
+          "targetActivity": null,
           "grantUriPermissions": null,
           "launchMode": null,
           "taskAffinity": null,
           "allowTaskReparenting": null,
+          "foregroundServiceType": null,
           "authorities": null,
           "schemes": []
         },
@@ -678,10 +864,14 @@
           "has_filters": false,
           "intent_filters": [],
           "permission": null,
+          "readPermission": null,
+          "writePermission": null,
+          "targetActivity": null,
           "grantUriPermissions": null,
           "launchMode": null,
           "taskAffinity": null,
           "allowTaskReparenting": null,
+          "foregroundServiceType": null,
           "authorities": null,
           "schemes": []
         },
@@ -698,15 +888,20 @@
               ],
               "categories": [],
               "schemes": [],
+              "data_entries": [],
               "has_data": false,
               "auto_verify": false
             }
           ],
           "permission": null,
+          "readPermission": null,
+          "writePermission": null,
+          "targetActivity": null,
           "grantUriPermissions": null,
           "launchMode": null,
           "taskAffinity": null,
           "allowTaskReparenting": null,
+          "foregroundServiceType": null,
           "authorities": null,
           "schemes": []
         },
@@ -718,10 +913,14 @@
           "has_filters": false,
           "intent_filters": [],
           "permission": null,
+          "readPermission": null,
+          "writePermission": null,
+          "targetActivity": null,
           "grantUriPermissions": null,
           "launchMode": null,
           "taskAffinity": null,
           "allowTaskReparenting": null,
+          "foregroundServiceType": null,
           "authorities": "com.secaudit.fixture.leaky",
           "schemes": [],
           "metadata": []
@@ -730,8 +929,16 @@
       "launcher_exempt": [
         ".MainActivity"
       ],
+      "component_reachability": {
+        "by_reachability": {
+          "any_app": 5
+        },
+        "exported_total": 5,
+        "unresolved_edges": 0
+      },
       "origin": "app",
       "sdk_package": "",
+      "reachability": "any_app",
       "schema_version": "1.0",
       "finding_id": "b84e9c53cf330e6f",
       "canonical_rule_id": "MANIFEST-EXPORTED-COMPONENTS",
@@ -770,6 +977,17 @@
         "run_id": "",
         "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "MANIFEST-EXPORTED-COMPONENTS",
+        "entity_id": "AndroidManifest.xml",
+        "class_name": "",
+        "smali_class": "",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "AndroidManifest.xml",
+        "join_id": "MANIFEST-EXPORTED-COMPONENTS|AndroidManifest.xml"
       }
     },
     {
@@ -787,6 +1005,7 @@
       "impact": "Parameter tampering, open redirect, forced WebView loads, prompt-injection into loaded content.",
       "remediation": "Validate origin of the caller (Android App Links with autoVerify), whitelist hosts and sanitize every parameter.",
       "verify": "Decoded AndroidManifest.xml <intent-filter> with <data android:scheme>.",
+      "reachability_annotation": "(Exported activity reachable by any third-party app without permission guard)",
       "deeplinks": [
         {
           "component": ".MainActivity",
@@ -795,8 +1014,22 @@
           "host": "login"
         }
       ],
+      "component_reachability": {
+        "component": ".MainActivity",
+        "tag": "activity",
+        "exported": true,
+        "effective_permission": null,
+        "protection_level": null,
+        "inherited_permission": false,
+        "entrypoints": [
+          "secureaudit://login",
+          "android.intent.action.VIEW"
+        ],
+        "consumes_extras": []
+      },
       "origin": "app",
       "sdk_package": "",
+      "reachability": "any_app",
       "schema_version": "1.0",
       "finding_id": "fafcd9c27eb57075",
       "canonical_rule_id": "MANIFEST-DEEPLINK",
@@ -835,6 +1068,17 @@
         "run_id": "",
         "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "MANIFEST-DEEPLINK",
+        "entity_id": "AndroidManifest.xml",
+        "class_name": "",
+        "smali_class": "",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "AndroidManifest.xml",
+        "join_id": "MANIFEST-DEEPLINK|AndroidManifest.xml"
       }
     },
     {
@@ -855,7 +1099,7 @@
       "origin": "app",
       "sdk_package": "",
       "schema_version": "1.0",
-      "finding_id": "83b364eb010e1eae",
+      "finding_id": "e497aa508f0ac37d",
       "canonical_rule_id": "MANIFEST-NETSEC-CFG",
       "taxonomy": {
         "masvs": [
@@ -876,11 +1120,11 @@
         ]
       },
       "entity": {
-        "type": "manifest",
+        "type": "file",
         "id": "work/com.secaudit.fixture.obfuscated/apktool/res/xml/network_security_config.xml",
         "package": ""
       },
-      "evidence_sha256": "4ac086fd23351290bb529fdf62743998034cbcfd882660173fe5f7cc9db14f8a",
+      "evidence_sha256": "8c419ad5b1164dbc1632edc6359bdccad57ff7427f0898d1cc034ddfb79214f8",
       "source_records": [
         {
           "engine": "static",
@@ -898,6 +1142,17 @@
         "run_id": "",
         "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "MANIFEST-NETSEC-CFG",
+        "entity_id": "work/com.secaudit.fixture.obfuscated/apktool/res/xml/network_security_config.xml",
+        "class_name": "",
+        "smali_class": "",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "work/com.secaudit.fixture.obfuscated/apktool/res/xml/network_security_config.xml",
+        "join_id": "MANIFEST-NETSEC-CFG|work/com.secaudit.fixture.obfuscated/apktool/res/xml/network_security_config.xml"
       }
     },
     {
@@ -959,6 +1214,88 @@
         "run_id": "",
         "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "MANIFEST-NO-PINNING",
+        "entity_id": "AndroidManifest.xml",
+        "class_name": "",
+        "smali_class": "",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "AndroidManifest.xml",
+        "join_id": "MANIFEST-NO-PINNING|AndroidManifest.xml"
+      }
+    },
+    {
+      "rule_id": "MANIFEST-SDK",
+      "title": "Weak SDK levels or missing latest-platform protections",
+      "severity": "low",
+      "masvs": "MASVS-CODE-1",
+      "confidence": "confirmed",
+      "evidence": "targetSdkVersion=30",
+      "location": "",
+      "snippet": "",
+      "cwe": "CWE-1104",
+      "source": "static",
+      "description": "minSdk/targetSdk levels that leave the app on outdated platform hardening.",
+      "impact": "Legacy permission model, cleartext defaults, and unpatched platform behaviors.",
+      "remediation": "Raise targetSdk to a current level and retire support for legacy Android versions.",
+      "verify": "Decoded AndroidManifest.xml uses-sdk.",
+      "origin": "app",
+      "sdk_package": "",
+      "schema_version": "1.0",
+      "finding_id": "6a673011e8099d63",
+      "canonical_rule_id": "MANIFEST-SDK",
+      "taxonomy": {
+        "masvs": [
+          "MASVS-CODE-1"
+        ],
+        "maswe": [
+          "MASWE-0041",
+          "MASWE-0042"
+        ],
+        "mastg_tests": [
+          "MASTG-TEST-0245"
+        ],
+        "cwe": [
+          "CWE-1104"
+        ]
+      },
+      "entity": {
+        "type": "manifest",
+        "id": "AndroidManifest.xml",
+        "package": ""
+      },
+      "evidence_sha256": "d87f665beb20a26d3fece5710a078e7f24f745ef266cc5323e3f2a0b82011908",
+      "source_records": [
+        {
+          "engine": "static",
+          "rule_id": "MANIFEST-SDK",
+          "severity": "low",
+          "confidence": "confirmed",
+          "analyzer": "static/1.0",
+          "tool_version": "",
+          "raw_finding_id": "",
+          "artefact": "static.json"
+        }
+      ],
+      "provenance": {
+        "first_seen": "",
+        "run_id": "",
+        "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
+        "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "MANIFEST-SDK",
+        "entity_id": "AndroidManifest.xml",
+        "class_name": "",
+        "smali_class": "",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "AndroidManifest.xml",
+        "join_id": "MANIFEST-SDK|AndroidManifest.xml"
       }
     },
     {
@@ -1019,6 +1356,17 @@
         "run_id": "",
         "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "MANIFEST-FLAG-SECURE",
+        "entity_id": "AndroidManifest.xml",
+        "class_name": "",
+        "smali_class": "",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "AndroidManifest.xml",
+        "join_id": "MANIFEST-FLAG-SECURE|AndroidManifest.xml"
       }
     },
     {
@@ -1027,7 +1375,7 @@
       "severity": "info",
       "masvs": "MASVS-RESILIENCE-1",
       "confidence": "confirmed",
-      "evidence": "APK is signed with modern signature schemes: v1 (JAR), v2+ (APK Sig Block)",
+      "evidence": "APK is signed with modern signature schemes: v2 scheme (APK Signature Scheme v2), v3 scheme (APK Signature Scheme v3)",
       "location": "APK signature",
       "snippet": "",
       "cwe": "CWE-345",
@@ -1038,14 +1386,14 @@
       "remediation": "Maintain modern APK signature scheme v2 and v3/v4 signing in build and release pipelines.",
       "verify": "Run `apksigner verify --verbose <apk>` and confirm v2/v3/v4 schemes are verified.",
       "schemes": [
-        "v1 (JAR)",
-        "v2+ (APK Sig Block)"
+        "v2 scheme (APK Signature Scheme v2)",
+        "v3 scheme (APK Signature Scheme v3)"
       ],
       "v1_only": false,
       "origin": "app",
       "sdk_package": "",
       "schema_version": "1.0",
-      "finding_id": "d3b21ad20698a3f1",
+      "finding_id": "cbc3cb10212ea669",
       "canonical_rule_id": "MANIFEST-SIGNING-MODERN",
       "taxonomy": {
         "masvs": [
@@ -1063,11 +1411,11 @@
         ]
       },
       "entity": {
-        "type": "manifest",
+        "type": "file",
         "id": "APK signature",
         "package": ""
       },
-      "evidence_sha256": "5952caa8a20f0157c82324b8b3e483bdbc991444e62cf891e4f7b921de1de048",
+      "evidence_sha256": "ab0b29e01e392d250891922319ca0886050b6cc69ff615d08a49a4a65bc1121f",
       "source_records": [
         {
           "engine": "static",
@@ -1085,6 +1433,17 @@
         "run_id": "",
         "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "MANIFEST-SIGNING-MODERN",
+        "entity_id": "APK signature",
+        "class_name": "",
+        "smali_class": "",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "APK signature",
+        "join_id": "MANIFEST-SIGNING-MODERN|APK signature"
       }
     },
     {
@@ -1102,7 +1461,10 @@
         {
           "file": "smali/com/secaudit/fixture/VulnApp.smali",
           "line": 81,
-          "snippet": "const-string v1, \"http://api.sec-fixture.test/v1/balance\""
+          "snippet": "const-string v1, \"http://api.sec-fixture.test/v1/balance\"",
+          "cls": "com.secaudit.fixture.VulnApp",
+          "method": "callApi",
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
         }
       ],
       "description": "Plain HTTP exposes traffic to interception on hostile networks.",
@@ -1110,6 +1472,9 @@
       "remediation": "Replace http:// endpoints with https:// and remove cleartext exceptions from network_security_config.",
       "verify": "Search sources for http:// literals and confirm network_security_config permits cleartext only where unavoidable.",
       "engine": "smali",
+      "cls": "com.secaudit.fixture.VulnApp",
+      "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+      "method": "callApi",
       "occurrences": 1,
       "origin": "app",
       "sdk_package": "",
@@ -1158,6 +1523,17 @@
         "run_id": "",
         "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "NET-CLEARTEXT",
+        "entity_id": "smali/com/secaudit/fixture/VulnApp.smali",
+        "class_name": "com.secaudit.fixture.VulnApp",
+        "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+        "method": "callApi",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "com.secaudit.fixture.VulnApp#callApi",
+        "join_id": "NET-CLEARTEXT|com.secaudit.fixture.VulnApp#callApi"
       }
     },
     {
@@ -1175,7 +1551,10 @@
         {
           "file": "smali/com/secaudit/fixture/VulnApp.smali",
           "line": 138,
-          "snippet": "const-string v0, \"AES/ECB/PKCS5Padding\""
+          "snippet": "const-string v0, \"AES/ECB/PKCS5Padding\"",
+          "cls": "com.secaudit.fixture.VulnApp",
+          "method": "encryptEcb",
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
         }
       ],
       "description": "ECB leaks plaintext structure; identical blocks map to identical ciphertext.",
@@ -1183,6 +1562,9 @@
       "remediation": "Use an authenticated cipher mode such as AES/GCM/NoPadding with a fresh random IV/nonce per message.",
       "verify": "Confirm Cipher.getInstance no longer requests */ECB/* and that each encryption call passes a fresh IvParameterSpec/GCMParameterSpec.",
       "engine": "smali",
+      "cls": "com.secaudit.fixture.VulnApp",
+      "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+      "method": "encryptEcb",
       "occurrences": 1,
       "origin": "app",
       "sdk_package": "",
@@ -1231,6 +1613,17 @@
         "run_id": "",
         "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "CRYPTO-ECB",
+        "entity_id": "smali/com/secaudit/fixture/VulnApp.smali",
+        "class_name": "com.secaudit.fixture.VulnApp",
+        "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+        "method": "encryptEcb",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "com.secaudit.fixture.VulnApp#encryptEcb",
+        "join_id": "CRYPTO-ECB|com.secaudit.fixture.VulnApp#encryptEcb"
       }
     },
     {
@@ -1239,7 +1632,7 @@
       "severity": "medium",
       "masvs": "MASVS-CRYPTO-2",
       "confidence": "likely",
-      "evidence": "1 occurrence(s) in smali; impact: MD5/SHA-1 and DES-family are unsuitable for passwords or integrity; non-security contexts (cache keys, filenames, download hashes) are downgraded to info.",
+      "evidence": "1 occurrence(s) in smali; impact: MD5/SHA-1, HmacMD5, SHA1withRSA, and DES-family primitives are unsuitable for cryptographic security; non-security contexts (cache keys, filenames, download hashes) are downgraded to info.",
       "location": "smali/com/secaudit/fixture/VulnApp.smali:377",
       "snippet": "const-string v0, \"MD5\"",
       "cwe": "CWE-327",
@@ -1248,20 +1641,26 @@
         {
           "file": "smali/com/secaudit/fixture/VulnApp.smali",
           "line": 377,
-          "snippet": "const-string v0, \"MD5\""
+          "snippet": "const-string v0, \"MD5\"",
+          "cls": "com.secaudit.fixture.VulnApp",
+          "method": "legacyDigest",
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
         }
       ],
-      "description": "MD5/SHA-1 and DES-family are unsuitable for passwords or integrity; non-security contexts (cache keys, filenames, download hashes) are downgraded to info.",
-      "impact": "MD5/SHA-1 and DES-family are unsuitable for passwords or integrity; non-security contexts (cache keys, filenames, download hashes) are downgraded to info.",
+      "description": "MD5/SHA-1, HmacMD5, SHA1withRSA, and DES-family primitives are unsuitable for cryptographic security; non-security contexts (cache keys, filenames, download hashes) are downgraded to info.",
+      "impact": "MD5/SHA-1, HmacMD5, SHA1withRSA, and DES-family primitives are unsuitable for cryptographic security; non-security contexts (cache keys, filenames, download hashes) are downgraded to info.",
       "remediation": "Replace MD5/SHA-1 and DES/RC4-family primitives with SHA-256+ or AES/GCM as appropriate for the use case.",
       "verify": "Search decompiled sources for MessageDigest.getInstance(\"MD5\"/\"SHA-1\") and DES-family Cipher instances.",
       "engine": "smali",
+      "cls": "com.secaudit.fixture.VulnApp",
+      "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+      "method": "legacyDigest",
       "context": "unclassified",
       "occurrences": 1,
       "origin": "app",
       "sdk_package": "",
       "schema_version": "1.0",
-      "finding_id": "b6db1b051fb3c22c",
+      "finding_id": "08f6f8930b0ecbac",
       "canonical_rule_id": "CRYPTO-LEGACY",
       "taxonomy": {
         "masvs": [
@@ -1280,7 +1679,7 @@
         "id": "smali/com/secaudit/fixture/VulnApp.smali",
         "package": ""
       },
-      "evidence_sha256": "518d42787ce3a6901095c27a1feaafa99a6475bc8c9958536df39a5361b9eb46",
+      "evidence_sha256": "ed4eafe1ccc38d4e46abc890024b3660d5fef1b41334c64ae6c22e0ede760a3c",
       "source_records": [
         {
           "engine": "static",
@@ -1298,6 +1697,17 @@
         "run_id": "",
         "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "CRYPTO-LEGACY",
+        "entity_id": "smali/com/secaudit/fixture/VulnApp.smali",
+        "class_name": "com.secaudit.fixture.VulnApp",
+        "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+        "method": "legacyDigest",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "com.secaudit.fixture.VulnApp#legacyDigest",
+        "join_id": "CRYPTO-LEGACY|com.secaudit.fixture.VulnApp#legacyDigest"
       }
     },
     {
@@ -1315,7 +1725,10 @@
         {
           "file": "smali/com/secaudit/fixture/VulnApp.smali",
           "line": 485,
-          "snippet": "invoke-virtual {v0, v1}, Ljava/lang/Runtime;->exec([Ljava/lang/String;)Ljava/lang/Process;"
+          "snippet": "invoke-virtual {v0, v1}, Ljava/lang/Runtime;->exec([Ljava/lang/String;)Ljava/lang/Process;",
+          "cls": "com.secaudit.fixture.VulnApp",
+          "method": "runRootCheck",
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
         }
       ],
       "description": "Runtime.exec / ProcessBuilder shells out from the app; review arguments for attacker-controlled input.",
@@ -1323,6 +1736,9 @@
       "remediation": "Avoid Runtime.exec/ProcessBuilder where possible; if required, use fixed commands with allowlisted arguments and no user input.",
       "verify": "Review every Runtime/ProcessBuilder call for attacker-controlled command or argument construction.",
       "engine": "smali",
+      "cls": "com.secaudit.fixture.VulnApp",
+      "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+      "method": "runRootCheck",
       "occurrences": 1,
       "origin": "app",
       "sdk_package": "",
@@ -1368,6 +1784,17 @@
         "run_id": "",
         "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "IPC-EXEC",
+        "entity_id": "smali/com/secaudit/fixture/VulnApp.smali",
+        "class_name": "com.secaudit.fixture.VulnApp",
+        "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+        "method": "runRootCheck",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "com.secaudit.fixture.VulnApp#runRootCheck",
+        "join_id": "IPC-EXEC|com.secaudit.fixture.VulnApp#runRootCheck"
       }
     },
     {
@@ -1385,7 +1812,10 @@
         {
           "file": "smali/com/secaudit/fixture/VulnApp.smali",
           "line": 568,
-          "snippet": "invoke-static {}, Landroid/os/Environment;->getExternalStorageDirectory()Ljava/io/File;"
+          "snippet": "invoke-static {}, Landroid/os/Environment;->getExternalStorageDirectory()Ljava/io/File;",
+          "cls": "com.secaudit.fixture.VulnApp",
+          "method": "storeExternalImage",
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
         }
       ],
       "description": "Files on shared external storage are readable by other apps with storage permissions.",
@@ -1393,6 +1823,9 @@
       "remediation": "Keep app data in app-private storage or getExternalFilesDir with scoped storage; never write sensitive data to world-readable external storage.",
       "verify": "Check FileOutputStream/getExternalStorageDirectory usage for sensitive paths and permissions.",
       "engine": "smali",
+      "cls": "com.secaudit.fixture.VulnApp",
+      "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+      "method": "storeExternalImage",
       "occurrences": 1,
       "origin": "app",
       "sdk_package": "",
@@ -1447,6 +1880,17 @@
         "run_id": "",
         "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "STORE-EXTERNAL",
+        "entity_id": "smali/com/secaudit/fixture/VulnApp.smali",
+        "class_name": "com.secaudit.fixture.VulnApp",
+        "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+        "method": "storeExternalImage",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "com.secaudit.fixture.VulnApp#storeExternalImage",
+        "join_id": "STORE-EXTERNAL|com.secaudit.fixture.VulnApp#storeExternalImage"
       }
     },
     {
@@ -1464,7 +1908,10 @@
         {
           "file": "smali/com/secaudit/fixture/VulnApp.smali",
           "line": 65,
-          "snippet": "invoke-virtual {p1, v0}, Landroid/content/Context;->sendBroadcast(Landroid/content/Intent;)V"
+          "snippet": "invoke-virtual {p1, v0}, Landroid/content/Context;->sendBroadcast(Landroid/content/Intent;)V",
+          "cls": "com.secaudit.fixture.VulnApp",
+          "method": "broadcastToken",
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
         }
       ],
       "description": "Unprotected broadcasts are visible to any receiver-declaring app.",
@@ -1472,6 +1919,9 @@
       "remediation": "Use LocalBroadcastManager or protect sendBroadcast with a signature permission and validate extras; avoid broadcasting sensitive data.",
       "verify": "List sendBroadcast* call sites and confirm receiver permissions/scope.",
       "engine": "smali",
+      "cls": "com.secaudit.fixture.VulnApp",
+      "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+      "method": "broadcastToken",
       "occurrences": 1,
       "origin": "app",
       "sdk_package": "",
@@ -1515,6 +1965,17 @@
         "run_id": "",
         "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "PRIV-BROADCAST",
+        "entity_id": "smali/com/secaudit/fixture/VulnApp.smali",
+        "class_name": "com.secaudit.fixture.VulnApp",
+        "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+        "method": "broadcastToken",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "com.secaudit.fixture.VulnApp#broadcastToken",
+        "join_id": "PRIV-BROADCAST|com.secaudit.fixture.VulnApp#broadcastToken"
       }
     },
     {
@@ -1578,13 +2039,263 @@
         "run_id": "",
         "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
         "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "SECRET-STRIPE-KEY",
+        "entity_id": "res/values/strings.xml",
+        "class_name": "",
+        "smali_class": "",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "res/values/strings.xml",
+        "join_id": "SECRET-STRIPE-KEY|res/values/strings.xml"
       }
     }
   ],
+  "component_graph": {
+    "schema_version": "1.0",
+    "enabled": true,
+    "package": "com.secaudit.fixture.obfuscated",
+    "target_sdk": 30,
+    "application": {
+      "app_permission": null,
+      "app_permission_level": null
+    },
+    "permissions": {},
+    "assetlinks": {
+      "present": false,
+      "path": null,
+      "packages": [],
+      "hosts": [],
+      "error": null
+    },
+    "components": [
+      {
+        "id": "com.secaudit.fixture.obfuscated.MainActivity",
+        "name": ".MainActivity",
+        "tag": "activity",
+        "exported": true,
+        "effective_exported": true,
+        "launcher_exempt": true,
+        "component_permission": null,
+        "inherited_permission": null,
+        "effective_permission": null,
+        "protection_level": null,
+        "provider_read_permission": null,
+        "provider_write_permission": null,
+        "reachability": "any_app",
+        "reachability_reason": "Exported activity reachable by any third-party app without permission guard",
+        "entrypoints": [
+          "secureaudit://login",
+          "android.intent.action.VIEW"
+        ],
+        "deeplinks": [
+          {
+            "scheme": "secureaudit",
+            "host": "login",
+            "path": "",
+            "browsable": true,
+            "actions": [
+              "android.intent.action.VIEW"
+            ]
+          }
+        ],
+        "applinks": [],
+        "handler_file": "",
+        "consumes_extras": [],
+        "uses_get_data": false,
+        "fileprovider_paths": [],
+        "open_file": {
+          "present": false,
+          "canonicalized": true,
+          "line": null
+        },
+        "grant_uri_permissions": false
+      },
+      {
+        "id": "com.secaudit.fixture.obfuscated.SecretActivity",
+        "name": ".SecretActivity",
+        "tag": "activity",
+        "exported": true,
+        "effective_exported": true,
+        "launcher_exempt": false,
+        "component_permission": null,
+        "inherited_permission": null,
+        "effective_permission": null,
+        "protection_level": null,
+        "provider_read_permission": null,
+        "provider_write_permission": null,
+        "reachability": "any_app",
+        "reachability_reason": "Exported activity reachable by any third-party app without permission guard",
+        "entrypoints": [],
+        "deeplinks": [],
+        "applinks": [],
+        "handler_file": "",
+        "consumes_extras": [],
+        "uses_get_data": false,
+        "fileprovider_paths": [],
+        "open_file": {
+          "present": false,
+          "canonicalized": true,
+          "line": null
+        },
+        "grant_uri_permissions": false
+      },
+      {
+        "id": "com.secaudit.fixture.obfuscated.SyncService",
+        "name": ".SyncService",
+        "tag": "service",
+        "exported": true,
+        "effective_exported": true,
+        "launcher_exempt": false,
+        "component_permission": null,
+        "inherited_permission": null,
+        "effective_permission": null,
+        "protection_level": null,
+        "provider_read_permission": null,
+        "provider_write_permission": null,
+        "reachability": "any_app",
+        "reachability_reason": "Exported service reachable by any third-party app without permission guard",
+        "entrypoints": [],
+        "deeplinks": [],
+        "applinks": [],
+        "handler_file": "",
+        "consumes_extras": [],
+        "uses_get_data": false,
+        "fileprovider_paths": [],
+        "open_file": {
+          "present": false,
+          "canonicalized": true,
+          "line": null
+        },
+        "grant_uri_permissions": false
+      },
+      {
+        "id": "com.secaudit.fixture.obfuscated.BootReceiver",
+        "name": ".BootReceiver",
+        "tag": "receiver",
+        "exported": true,
+        "effective_exported": true,
+        "launcher_exempt": false,
+        "component_permission": null,
+        "inherited_permission": null,
+        "effective_permission": null,
+        "protection_level": null,
+        "provider_read_permission": null,
+        "provider_write_permission": null,
+        "reachability": "any_app",
+        "reachability_reason": "Exported receiver reachable by any third-party app without permission guard",
+        "entrypoints": [
+          "android.intent.action.BOOT_COMPLETED"
+        ],
+        "deeplinks": [],
+        "applinks": [],
+        "handler_file": "",
+        "consumes_extras": [],
+        "uses_get_data": false,
+        "fileprovider_paths": [],
+        "open_file": {
+          "present": false,
+          "canonicalized": true,
+          "line": null
+        },
+        "grant_uri_permissions": false
+      },
+      {
+        "id": "com.secaudit.fixture.obfuscated.LeakyProvider",
+        "name": ".LeakyProvider",
+        "tag": "provider",
+        "exported": true,
+        "effective_exported": true,
+        "launcher_exempt": false,
+        "component_permission": null,
+        "inherited_permission": null,
+        "effective_permission": null,
+        "protection_level": null,
+        "provider_read_permission": null,
+        "provider_write_permission": null,
+        "reachability": "any_app",
+        "reachability_reason": "Exported provider reachable by any third-party app without permission guard",
+        "entrypoints": [
+          "content://com.secaudit.fixture.leaky"
+        ],
+        "deeplinks": [],
+        "applinks": [],
+        "handler_file": "",
+        "consumes_extras": [],
+        "uses_get_data": false,
+        "fileprovider_paths": [],
+        "open_file": {
+          "present": false,
+          "canonicalized": true,
+          "line": null
+        },
+        "grant_uri_permissions": false
+      }
+    ],
+    "edges": [
+      {
+        "from": "third_party_app",
+        "to": "com.secaudit.fixture.obfuscated.MainActivity",
+        "kind": "can_invoke",
+        "detail": "secureaudit://login, android.intent.action.VIEW"
+      },
+      {
+        "from": "third_party_app",
+        "to": "com.secaudit.fixture.obfuscated.SecretActivity",
+        "kind": "can_invoke",
+        "detail": "activity"
+      },
+      {
+        "from": "third_party_app",
+        "to": "com.secaudit.fixture.obfuscated.SyncService",
+        "kind": "can_invoke",
+        "detail": "service"
+      },
+      {
+        "from": "third_party_app",
+        "to": "com.secaudit.fixture.obfuscated.BootReceiver",
+        "kind": "can_invoke",
+        "detail": "android.intent.action.BOOT_COMPLETED"
+      },
+      {
+        "from": "third_party_app",
+        "to": "com.secaudit.fixture.obfuscated.LeakyProvider",
+        "kind": "can_invoke",
+        "detail": "content://com.secaudit.fixture.leaky"
+      }
+    ],
+    "unresolved_edges": [],
+    "pending_intents": [],
+    "chains": [],
+    "summary": {
+      "components_total": 5,
+      "exported_total": 5,
+      "by_reachability": {
+        "any_app": 5
+      },
+      "edges_total": 5,
+      "unresolved_edges": 0,
+      "applinks_unverified": 0,
+      "provider_traversal_chains": 0,
+      "pending_intent_chains": 0,
+      "truncated": false
+    }
+  },
+  "webview_trust": {
+    "entries": [],
+    "by_class": {},
+    "summary": {
+      "surfaces": 0,
+      "by_verdict": {}
+    }
+  },
   "counts": {
     "high": 8,
     "medium": 7,
     "info": 4,
+    "low": 1,
     "critical": 1
   },
   "coverage": {
@@ -1595,6 +2306,19 @@
     "decompile": "failed",
     "code_engine": "smali",
     "fallback": "smali",
+    "native_scan": {
+      "libraries_total": 0,
+      "libraries_scanned": 0,
+      "libraries_skipped_cap": 0,
+      "libraries_read_errors": 0,
+      "libraries_parse_errors": 0,
+      "max_bytes": 100663296,
+      "elf_enabled": true,
+      "elf_parsed": 0,
+      "elf_non_elf": 0,
+      "elf_unresolved_symbols": 0,
+      "no_library_dir": true
+    },
     "resource_scan": {
       "binary_skipped": 0,
       "file_size_skipped": 0,
@@ -1602,6 +2326,20 @@
       "file_bytes_limit": 2097152,
       "total_bytes_limit": 20971520
     }
+  },
+  "cache": {
+    "enabled": true,
+    "hit": false,
+    "reused_decode": false,
+    "reused_decompile": false,
+    "reused_findings": false,
+    "key": "146a30145eba5b31_4036af0d0e4cd2482505e5e5",
+    "tool_versions": {
+      "apktool": "3.0.3",
+      "jadx": "1.5.6"
+    },
+    "analyzer_version": "static/1.2+0.1.0+4a5ec844e6d0",
+    "reason": "cold_miss"
   },
   "generated_at": "2026-01-01T00:00:00+0000"
 }

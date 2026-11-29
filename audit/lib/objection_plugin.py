@@ -200,6 +200,8 @@ def _positive_int(
         parsed = int(value)
     elif isinstance(value, int):
         parsed = value
+    elif isinstance(value, str) and value.strip().isdigit():
+        parsed = int(value.strip())
     else:
         return default
     return parsed if parsed >= minimum else default

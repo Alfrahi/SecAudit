@@ -20,7 +20,7 @@ ul { padding-left: 2em; }
 </head>
 <body>
 <h1>Security Assessment Report — com.secaudit.fixture.clean</h1>
-<p><strong>Target:</strong> com.secaudit.fixture.clean ()</p>
+<p><strong>Target:</strong> com.secaudit.fixture.clean (1.0)</p>
 <p><strong>APK:</strong> <code>apks/sec-fixture-clean.apk</code></p>
 <p><strong>SHA-256:</strong> <code>22eee1124d4d656cc1dda6505415cf05f5946855ae4319305524ff7e9a78b834</code></p>
 <p><strong>Assessed:</strong> 2026-01-01T00:00:00+0000</p>
@@ -54,7 +54,7 @@ ul { padding-left: 2em; }
 <table>
 <tr><th>Control</th><th>Group</th><th>Status</th><th>Weaknesses</th><th>Findings</th><th>Evidence Rules</th></tr>
 <tr><td>MASVS-STORAGE-1</td><td>MASVS-STORAGE</td><td>`not_tested`</td><td>3/4</td><td>0</td><td>`DYN-STORE-EXTERNAL`, `DYN-STORE-FILE-MODE`, `DYN-STORE-READBACK` (+15)</td></tr>
-<tr><td>MASVS-STORAGE-2</td><td>MASVS-STORAGE</td><td>`not_tested`</td><td>10/15</td><td>0</td><td>`KT-COMPANION-SECRET`, `NATIVE-SECRET`, `SECRET-ASSIGN` (+7)</td></tr>
+<tr><td>MASVS-STORAGE-2</td><td>MASVS-STORAGE</td><td>`not_tested`</td><td>11/15</td><td>0</td><td>`KT-COMPANION-SECRET`, `NATIVE-SECRET`, `SECRET-ASSIGN` (+7)</td></tr>
 <tr><td>MASVS-CRYPTO-1</td><td>MASVS-CRYPTO</td><td>`not_tested`</td><td>5/7</td><td>1</td><td>`CRYPTO-ATTESTATION-CHALLENGE`, `CRYPTO-ECB`, `CRYPTO-HARDCODED-KEY` (+10)</td></tr>
 <tr><td>MASVS-CRYPTO-2</td><td>MASVS-CRYPTO</td><td>`not_tested`</td><td>10/13</td><td>0</td><td>`CRYPTO-GCM-IV-REUSE`, `CRYPTO-LEGACY`, `CRYPTO-LOW-ITERATIONS` (+10)</td></tr>
 <tr><td>MASVS-AUTH-1</td><td>MASVS-AUTH</td><td>`not_tested`</td><td>1/3</td><td>0</td><td>`DYN-AUTH-TOKEN`</td></tr>
@@ -62,9 +62,9 @@ ul { padding-left: 2em; }
 <tr><td>MASVS-AUTH-3</td><td>MASVS-AUTH</td><td>`not_tested`</td><td>2/5</td><td>0</td><td>—</td></tr>
 <tr><td>MASVS-NETWORK-1</td><td>MASVS-NETWORK</td><td>`not_tested`</td><td>2/4</td><td>0</td><td>`DYN-NET-CLEARTEXT`, `DYN-NET-OBS`, `DYN-WEB-OBS` (+8)</td></tr>
 <tr><td>MASVS-NETWORK-2</td><td>MASVS-NETWORK</td><td>`not_run`</td><td>1/1</td><td>0</td><td>`DYN-SSL-CUSTOM-TM`, `DYN-SSL-OBS`, `DYN-SSL-PINNING-ACTIVE` (+14)</td></tr>
-<tr><td>MASVS-PLATFORM-1</td><td>MASVS-PLATFORM</td><td>`not_tested`</td><td>2/5</td><td>0</td><td>`DYN-CONTENT-RESOLVER`, `DYN-EXEC`, `DYN-IPC-COMPONENTS` (+7)</td></tr>
+<tr><td>MASVS-PLATFORM-1</td><td>MASVS-PLATFORM</td><td>`not_tested`</td><td>3/5</td><td>0</td><td>`CHAIN-EXPORTED-PROVIDER-TRAVERSAL`, `DYN-CONTENT-RESOLVER`, `DYN-EXEC` (+8)</td></tr>
 <tr><td>MASVS-PLATFORM-2</td><td>MASVS-PLATFORM</td><td>`not_run`</td><td>4/4</td><td>1</td><td>`DYN-WEB-INTENT-REDIRECT`, `DYN-WEBVIEW`, `DYN-WEBVIEW-BRIDGE` (+13)</td></tr>
-<tr><td>MASVS-PLATFORM-3</td><td>MASVS-PLATFORM</td><td>`not_tested`</td><td>5/6</td><td>0</td><td>`DYN-IPC-EXTRAS`, `DYN-IPC-PENDING`, `DYN-PLAT-NOTIFICATION` (+14)</td></tr>
+<tr><td>MASVS-PLATFORM-3</td><td>MASVS-PLATFORM</td><td>`not_tested`</td><td>5/6</td><td>0</td><td>`CHAIN-PENDINGINTENT-HIJACK`, `DYN-IPC-EXTRAS`, `DYN-IPC-PENDING` (+15)</td></tr>
 <tr><td>MASVS-CODE-1</td><td>MASVS-CODE</td><td>`tested_no_finding`</td><td>3/3</td><td>0</td><td>`MANIFEST-SDK`</td></tr>
 <tr><td>MASVS-CODE-2</td><td>MASVS-CODE</td><td>`not_tested`</td><td>0/1</td><td>0</td><td>—</td></tr>
 <tr><td>MASVS-CODE-3</td><td>MASVS-CODE</td><td>`not_tested`</td><td>1/5</td><td>0</td><td>—</td></tr>
@@ -102,7 +102,7 @@ ul { padding-left: 2em; }
 <h2>3. Positive controls / public configuration</h2>
 <ul>
 <li>Certificate pinning configured in network_security_config — api.example.com</li>
-<li>APK signed with modern signature schemes (v2/v3+) — APK is signed with modern signature schemes: v1 (JAR), v2+ (APK Sig Block)</li>
+<li>APK signed with modern signature schemes (v2/v3+) — APK is signed with modern signature schemes: v2 scheme (APK Signature Scheme v2), v3 scheme (APK Signature Scheme v3)</li>
 <li>Hardcoded Google API key — Hardcoded public_client_key in resource file (Google API key; public client key, verify restrictions in Google Cloud Console); surface: resource</li>
 </ul>
 <h2>4. Findings</h2>
@@ -120,6 +120,7 @@ ul { padding-left: 2em; }
 <li><strong>Impact:</strong> Inventory finding for triage of the dynamic component-probing stage.</li>
 <li><strong>Remediation:</strong> Review each entry and confirm it is intentional.</li>
 <li><strong>Verification:</strong> Decoded AndroidManifest.xml export analysis.</li>
+<li><strong>Reachability:</strong> <code>launcher</code> — (1 internal, 1 launcher; 0 unresolved edge(s))</li>
 </ul>
 <h3>2. Certificate pinning configured in network_security_config</h3>
 <ul>
@@ -144,7 +145,7 @@ ul { padding-left: 2em; }
 <li><strong>Confidence:</strong> confirmed</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>APK signature</code></li>
-<li><strong>Evidence:</strong> APK is signed with modern signature schemes: v1 (JAR), v2+ (APK Sig Block)</li>
+<li><strong>Evidence:</strong> APK is signed with modern signature schemes: v2 scheme (APK Signature Scheme v2), v3 scheme (APK Signature Scheme v3)</li>
 <li><strong>CWE:</strong> CWE-345</li>
 <li><strong>Description:</strong> The APK is signed with modern APK Signature Scheme v2/v3, protecting both archive contents and ZIP metadata against modification.</li>
 <li><strong>Impact:</strong> Positive control: APK is protected by full-archive cryptographic signing schemes against tampering and Janus attacks.</li>
@@ -167,6 +168,20 @@ ul { padding-left: 2em; }
 <li><strong>Verification:</strong> Check Google Cloud Console credentials page to ensure application and API restrictions are active.</li>
 </ul>
 <pre><code>&lt;string name=&quot;google_api_key&quot;&gt;[REDACTED]&lt;/string&gt;</code></pre>
+<h3>Component Reachability &amp; WebView Trust Boundaries</h3>
+<table>
+<tr><th>Component</th><th>Type</th><th>Exported</th><th>Guard / Permission</th><th>Reachability</th><th>Entry Points / Extras</th></tr>
+<tr><td>`.MainActivity`</td><td>activity</td><td>yes</td><td>none</td><td>`launcher`</td><td>—</td></tr>
+<tr><td>`.CleanService`</td><td>service</td><td>no</td><td>none</td><td>`internal`</td><td>—</td></tr>
+</table>
+<ul>
+<li><strong>Graph summary:</strong> 2 component(s), 1 exported, 0 unresolved edge(s).</li>
+</ul>
+<h4>WebView Trust-Boundary Model</h4>
+<table>
+<tr><th>Class</th><th>Verdict</th><th>Content Origins</th><th>Bridge / Settings</th></tr>
+<tr><td>`com.secaudit.fixture.clean.MainActivity`</td><td>`clean_disabled`</td><td>none statically observed</td><td>js=false</td></tr>
+</table>
 <h2>5. Methodology</h2>
 <p>1. Inventory: certificate + manifest metadata (<code>audit inventory</code>).</p>
 <p>2. Static: apktool decode + jadx decompile + MASVS-aligned rule scan.</p>
@@ -202,7 +217,7 @@ ul { padding-left: 2em; }
 <li><strong>Confidence:</strong> potential</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>com/secaudit/fixture/clean/MainActivity.java:74</code></li>
-<li><strong>Evidence:</strong> 1 occurrence(s) across 1 file(s); impact: CBC/CTR/GCM/CFB/OFB transformation in use; confirm every Cipher.init supplies an IvParameterSpec/GCMParameterSpec.</li>
+<li><strong>Evidence:</strong> 1 occurrence(s) across 1 file(s); impact: CBC/CTR/GCM/CFB/OFB transformation in use; confirm every Cipher.init supplies an IvParameterSpec/GCMParameterSpec. [runtime call: encryptWithKeystore]</li>
 </ul>
 <p><strong>More:</strong> <code>com/secaudit/fixture/clean/MainActivity.java:74</code></p>
 <ul>

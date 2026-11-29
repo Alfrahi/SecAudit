@@ -350,6 +350,76 @@ def annotate_permission_reachability(
     return findings
 
 
+def _matching_paren(text: str, start: int, *, max_scan: int = 1200) -> int:
+    """Return index of matching ')' for '(' at ``start``, or -1 if unmatched."""
+    depth = 0
+    in_quote = False
+    quote_char = ""
+    escaped = False
+    for i in range(start, min(len(text), start + max_scan)):
+        ch = text[i]
+        if in_quote:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == quote_char:
+                in_quote = False
+            continue
+        if ch in ('"', "'"):
+            in_quote = True
+            quote_char = ch
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return i
+        elif ch == ";" and depth <= 0:
+            break
+    return -1
+
+
+def _split_top_level_args(arg_text: str) -> list[str]:
+    """Split comma-separated call arguments at bracket/quote depth 0."""
+    args: list[str] = []
+    cur: list[str] = []
+    depth = 0
+    in_quote = False
+    quote_char = ""
+    escaped = False
+    for ch in arg_text:
+        if in_quote:
+            cur.append(ch)
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == quote_char:
+                in_quote = False
+            continue
+        if ch in ('"', "'"):
+            in_quote = True
+            quote_char = ch
+            cur.append(ch)
+        elif ch in ("(", "[", "{"):
+            depth += 1
+            cur.append(ch)
+        elif ch in (")", "]", "}"):
+            if depth > 0:
+                depth -= 1
+            cur.append(ch)
+        elif ch == "," and depth == 0:
+            args.append("".join(cur).strip())
+            cur = []
+        else:
+            cur.append(ch)
+    tail = "".join(cur).strip()
+    if tail or args:
+        args.append(tail)
+    return args
+
+
 def extract_declared_permissions(manifest_data: dict, badging_data: dict | None = None) -> set[str]:
     """Collect declared permissions from decoded manifest data and aapt badging lines."""
     declared = set(manifest_data.get("uses_permissions") or [])

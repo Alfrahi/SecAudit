@@ -96,6 +96,7 @@ def _eval_manifest_sample(tmp_root: Path, sample: dict) -> set[str]:
         signing_finding = S._signing_scheme_finding(inv)
         if signing_finding:
             findings.append(signing_finding)
+    findings.extend(S.graph_findings(mf, ap=ap, java_src=java_src))
 
     return {f.rule_id for f in findings}
 
@@ -1365,6 +1366,75 @@ class TestManifestRuleCorpus(unittest.TestCase):
                     "manifest": _manifest_xml(
                         manifest_body='<uses-permission android:name="android.permission.INTERNET"/>'
                     )
+                },
+            ],
+        ),
+        "CHAIN-EXPORTED-PROVIDER-TRAVERSAL": (
+            [
+                {
+                    "manifest": _manifest_xml(
+                        app_body=(
+                            '<provider android:name=".DocProvider" '
+                            'android:authorities="com.example.test.docs" '
+                            'android:exported="true" '
+                            'android:grantUriPermissions="true">'
+                            '<meta-data android:name="android.support.FILE_PROVIDER_PATHS" '
+                            'android:value="@xml/file_paths"/>'
+                            "</provider>"
+                        )
+                    ),
+                    "files": {
+                        "res/xml/file_paths.xml": '<paths><root-path name="root" path="."/></paths>'
+                    },
+                },
+            ],
+            [
+                {
+                    "manifest": _manifest_xml(
+                        manifest_body='<permission android:name="com.example.test.SIG" android:protectionLevel="signature"/>',
+                        app_body=(
+                            '<provider android:name=".DocProvider" '
+                            'android:authorities="com.example.test.docs" '
+                            'android:exported="true" '
+                            'android:permission="com.example.test.SIG">'
+                            '<meta-data android:name="android.support.FILE_PROVIDER_PATHS" '
+                            'android:value="@xml/file_paths"/>'
+                            "</provider>"
+                        ),
+                    ),
+                    "files": {
+                        "res/xml/file_paths.xml": '<paths><root-path name="root" path="."/></paths>'
+                    },
+                },
+            ],
+        ),
+        "CHAIN-PENDINGINTENT-HIJACK": (
+            [
+                {
+                    "manifest": _manifest_xml(),
+                    "java": (
+                        "package com.example.test;\n"
+                        "import android.app.PendingIntent;\n"
+                        "import android.content.Intent;\n"
+                        "class Sender { void send(Object ctx) {\n"
+                        "  Intent base = new Intent();\n"
+                        "  PendingIntent.getActivity(ctx, 0, base, PendingIntent.FLAG_MUTABLE);\n"
+                        "} }\n"
+                    ),
+                },
+            ],
+            [
+                {
+                    "manifest": _manifest_xml(),
+                    "java": (
+                        "package com.example.test;\n"
+                        "import android.app.PendingIntent;\n"
+                        "import android.content.Intent;\n"
+                        "class Sender { void send(Object ctx) {\n"
+                        "  Intent base = new Intent(ctx, TargetActivity.class);\n"
+                        "  PendingIntent.getActivity(ctx, 0, base, PendingIntent.FLAG_IMMUTABLE);\n"
+                        "} }\n"
+                    ),
                 },
             ],
         ),

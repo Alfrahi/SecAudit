@@ -120,6 +120,12 @@
       "reason": "Expected finding on com.secaudit.fixture fixture baseline.",
       "confidence": "potential"
     },
+    "MANIFEST-SDK": {
+      "expected": "fire",
+      "severity": "low",
+      "reason": "Expected finding on com.secaudit.fixture fixture baseline (targetSdkVersion=30).",
+      "confidence": "confirmed"
+    },
     "MANIFEST-SIGNING-MODERN": {
       "expected": "fire",
       "severity": "info",
@@ -324,6 +330,14 @@
     "STORE-SQLI": {
       "expected": "silent",
       "reason": "Vulnerable Java fixture contains no rawQuery/execSQL string-concatenation sink."
+    },
+    "CHAIN-EXPORTED-PROVIDER-TRAVERSAL": {
+      "expected": "silent",
+      "reason": "Vulnerable Java fixture LeakyProvider has no FileProvider <paths> root grant or openFile() traversal."
+    },
+    "CHAIN-PENDINGINTENT-HIJACK": {
+      "expected": "silent",
+      "reason": "Vulnerable Java fixture constructs no PendingIntent."
     }
   }
 }
