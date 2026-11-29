@@ -77,8 +77,10 @@ audit/
   config.json      tool paths, device policy, MobSF/ZAP settings, scan/report policy
   baseline.json    accepted risks excluded from the score (no secrets)
   lib/            stage modules (see "Stage reference")
+  lib/plugins/    subprocess plugin host (discovery, isolation, failure contract)
   frida/           hook scripts _util.js + 01_crypto .. 16_analytics
   fixtures/        synthetic vulnerable APK sources + build_testapk.sh
+  data/            curated analyzer specifications (flowspec.json for the taint plugin)
   README.md        this file
 apks/              drop the target APKs here
 work/<package>/    per-app intermediate artefacts (apktool, jadx, findings, run_manifest.json)
@@ -91,6 +93,8 @@ reports/           rendered reports (SUMMARY.md + <slug>-report.md + <slug>-find
 .env               git-ignored credentials (template: .env.example)
 tools/             apktool, dependency-check, jadx, zap, Docker (MobSF) - vendored
 tests/             unittest suite (also collected by pytest)
+scripts/           helper CLIs (rule corpus check, golden report regen, precision
+                   harness, baseline migration, benchmark protocol for gated plugins)
 ```
 
 `work/`, `reports/`, `.frida/`, `.mobsf/`, `apks/*` are git-ignored output; only
@@ -358,6 +362,9 @@ machine-specific absolute paths.
     "r2frida": 180,
     "mitmproxy": 180,
     "objection": 180,
+    "flowdroid": 300,
+    "capa": 600,
+    "ghidra": 600,
     "sca": 3600,
     "sbom": 300,
     "mobsf": 900,
@@ -1105,6 +1112,26 @@ set; children inherit the full environment only when `plugins.inherit_env` is se
   observations (`dynamic/objection/objection_session.json`). Run directly via
   `./sec-audit plugins --name objection --apk <apk>`.
 
+* **Optional experimental taint plugin (`flowdroid`):** disabled by default and
+  **double-gated** — it only runs when `analyzers.flowdroid.enabled: true` in
+  config *and* `SECAUDIT_EXPERIMENTAL=1` in the environment (manifests marked
+  `"experimental": true` never run on the config flag alone). FlowDroid
+  (LGPL-2.1) is invoked strictly as an external subprocess (`flowdroid` binary
+  via `analyzers.flowdroid.binary`, or a jar via `analyzers.flowdroid.jar` +
+  `java`); no LGPL code is imported or bundled. Sources/sinks come from the
+  curated spec `audit/data/flowspec.json` (validated against the vendored
+  MASWE catalogue). Taint results are emitted as `FLOW-<SOURCE>-<SINK>`
+  findings in `findings.flowdroid.json` at **`potential` confidence only**
+  (they corroborate static rules via `canonical_rule_id` but never promote
+  confidence), with the taint path preserved as `code_flows` so SARIF renders
+  it as `codeFlows`. Benchmark the adoption gates (≥1 true critical/high on
+  the vulnerable fixture, <5 min/APK, <4 GB RSS, <20% FP on the labelled
+  fixtures) with
+  `.venv/bin/python scripts/benchmark_protocol.py --plugin flowdroid --out bench.json`;
+  the recorded measurement lives in `audit/plugins/flowdroid/BENCHMARK.md`.
+  Run directly via
+  `SECAUDIT_EXPERIMENTAL=1 ./sec-audit plugins --name flowdroid --apk <apk>`.
+
 | Rule | MASVS | Severity | Description |
 |---|---|---|---|
 | `PACKER-PROTECTED` | `MASVS-RESILIENCE-3` | medium | Commercial packer or runtime protector wrapping DEX bytecode |
@@ -1488,7 +1515,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1044 passed, 5 skipped, no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1080 passed, 5 skipped, no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .

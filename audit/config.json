@@ -209,11 +209,52 @@
       "max_output_bytes": 16777216,
       "max_findings": 500,
       "timeout_sec": 180
+    },
+    "flowdroid": {
+      "enabled": false,
+      "binary": "",
+      "jar": "",
+      "flowspec": "audit/data/flowspec.json",
+      "max_output_bytes": 33554432,
+      "max_findings": 200,
+      "timeout_sec": 300
+    },
+    "capa": {
+      "enabled": false,
+      "analyst_mode": false,
+      "binary": "capa",
+      "max_libraries": 10,
+      "max_output_bytes": 16777216,
+      "max_findings": 300,
+      "timeout_sec": 600
+    },
+    "ghidra": {
+      "enabled": false,
+      "analyst_mode": false,
+      "binary": "analyzeHeadless",
+      "ghidra_home": "",
+      "max_libraries": 5,
+      "max_output_bytes": 33554432,
+      "max_findings": 300,
+      "timeout_sec": 600
     }
   },
   "plugins": {
     "allow_network": false,
-    "inherit_env": false
+    "inherit_env": false,
+    "ai": {
+      "allow_remote": false
+    }
+  },
+  "ai": {
+    "enabled": false,
+    "provider": "ollama",
+    "binary": "ollama",
+    "model": "",
+    "endpoint": "http://127.0.0.1:11434",
+    "timeout_sec": 120,
+    "max_leads": 10,
+    "max_prompt_chars": 4000
   },
   "dynamic": {
     "surface_unmatched_events": false,
@@ -236,6 +277,9 @@
     "r2frida": 180,
     "mitmproxy": 180,
     "objection": 180,
+    "flowdroid": 300,
+    "capa": 600,
+    "ghidra": 600,
     "sca": 3600,
     "sbom": 300,
     "mobsf": 900,
@@ -252,6 +296,7 @@
     "dynamic_arbitration": true,
     "correlation": true,
     "evidence_locations": 15,
-    "baseline_v2": true
+    "baseline_v2": true,
+    "history_enabled": false
   }
 }

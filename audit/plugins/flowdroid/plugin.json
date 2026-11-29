@@ -1,0 +1,16 @@
+{
+  "name": "flowdroid",
+  "version": "1.0",
+  "description": "Optional experimental interprocedural taint analysis (source->sink flows) via FlowDroid over the APK; double-gated (analyzers.flowdroid.enabled + SECAUDIT_EXPERIMENTAL=1), never default-on",
+  "license": "LGPL-2.1 (invoked strictly via external subprocess; no LGPL code imported or bundled)",
+  "attribution": "FlowDroid (https://github.com/secure-software-engineering/FlowDroid, LGPL-2.1) is an optional experimental external analyzer invoked strictly via subprocess. No LGPL-2.1 code is imported or redistributed in SecAudit.",
+  "offline": true,
+  "experimental": true,
+  "network": "denied",
+  "command": ["flowdroid", "--apk", "<apk>", "--output", "<out>", "--outputFormat", "json"],
+  "config_key": "analyzers.flowdroid.enabled",
+  "artefact": "findings.flowdroid.json",
+  "stage": "flowdroid",
+  "timeout_sec": 300,
+  "entry": "audit/plugins/flowdroid/runner.py"
+}
