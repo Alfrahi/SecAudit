@@ -137,6 +137,12 @@ def build_parser() -> argparse.ArgumentParser:
                      help="minimum confidence required for --fail-on to trigger (default: likely, or potential with --include-potential)")
     rep.add_argument("--include-potential", action="store_true",
                      help="weight potential findings as 1.0 and include them in primary findings")
+    rep.add_argument("--compare", default=None, metavar="PREV_JSON",
+                     help="compare findings against a previous JSON report by finding_id")
+    rep.add_argument("--explain-score", action="store_true",
+                     help="print exact arithmetic breakdown of the risk score")
+    rep.add_argument("--bundle", default=None, metavar="OUT_ZIP",
+                     help="export JSON artefacts and SHA-256 manifest into a zip evidence bundle")
     allp = add("all", "full pipeline", apk=True, pkg=True)
     allp.add_argument("--format", choices=["markdown", "json", "sarif", "html"],
                       default="markdown",
@@ -172,6 +178,12 @@ def build_parser() -> argparse.ArgumentParser:
                       help="minimum confidence required for --fail-on to trigger (default: likely, or potential with --include-potential)")
     allp.add_argument("--include-potential", action="store_true",
                       help="weight potential findings as 1.0 and include them in primary findings")
+    allp.add_argument("--compare", default=None, metavar="PREV_JSON",
+                      help="compare findings against a previous JSON report by finding_id (single APK)")
+    allp.add_argument("--explain-score", action="store_true",
+                      help="print exact arithmetic breakdown of the risk score")
+    allp.add_argument("--bundle", default=None, metavar="OUT_ZIP",
+                      help="export JSON artefacts and SHA-256 manifest into a zip evidence bundle (single APK)")
     cl = add("clean", "reclaim disk from intermediate work/ artefacts (keeps JSON)", apk=True)
     cl.add_argument("--yes", "-y", action="store_true",
                     help="skip the confirmation prompt")
@@ -232,6 +244,31 @@ def _validate_cli_args(args) -> None:
         getattr(args, "name", None) or getattr(args, "skip", None)
     ):
         C.die("--list cannot be combined with --name or --skip")
+
+    skip_report = (
+        getattr(args, "cmd", None) == "all"
+        and "report" in (getattr(args, "skip", None) or [])
+    )
+    compare_path = getattr(args, "compare", None)
+    bundle_path = getattr(args, "bundle", None)
+    if skip_report:
+        if compare_path or getattr(args, "explain_score", False) or bundle_path:
+            C.warn("--compare/--explain-score/--bundle have no effect when 'report' is in --skip")
+        return
+
+    if compare_path is not None:
+        if not str(compare_path).strip():
+            C.die("--compare requires a non-empty path")
+        args._compare_doc = _load_compare_snapshot(compare_path)
+
+    if bundle_path is not None:
+        if not str(bundle_path).strip():
+            C.die("--bundle requires a non-empty path")
+        bp = Path(bundle_path)
+        if bp.exists() and bp.is_dir():
+            C.die(f"--bundle path must be a file, not a directory: {bp}")
+        if bp.suffix.lower() == ".json":
+            C.die(f"--bundle output must be a zip archive path, not .json: {bp}")
 
 
 def targets(args) -> list[Path]:
@@ -800,17 +837,43 @@ def _run_dynamic_stage(
             return (2 if strict else 0), (2 if strict else None)
 
 
+def _load_compare_snapshot(compare_path: str) -> dict:
+    cp = Path(compare_path)
+    if not cp.is_file():
+        C.die(f"--compare report not found or not a file: {cp}")
+    try:
+        doc = json.loads(cp.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        C.die(f"cannot read --compare report {cp}: {exc}")
+    if not isinstance(doc, dict) or not isinstance(doc.get("findings"), list):
+        C.die(f"--compare report {cp} must be a SecAudit JSON object containing a 'findings' list")
+    return doc
+
+
 def _run_report_stage(report_mod, apks: list[Path], args, *, cfg: C.Config, strict: bool) -> int:
     started = time.monotonic()
+    compare_arg = getattr(args, "compare", None)
+    bundle_arg = getattr(args, "bundle", None)
+    explain_arg = getattr(args, "explain_score", False)
+    include_potential = getattr(args, "include_potential", False)
+
+    if (compare_arg or bundle_arg) and len(apks) > 1:
+        C.die("--compare and --bundle target a single APK; pass --apk <path>")
+
+    prev_doc: dict | None = getattr(args, "_compare_doc", None)
+    if prev_doc is None and compare_arg:
+        prev_doc = _load_compare_snapshot(compare_arg)
+    fmt = getattr(args, "format", "markdown")
+
     try:
         rc = report_mod.run(
             apks,
             fail_on=getattr(args, "fail_on", None),
             fail_on_confidence=getattr(args, "fail_on_confidence", None),
-            include_potential=getattr(args, "include_potential", False),
+            include_potential=include_potential,
             fail_on_coverage=getattr(args, "fail_on_coverage", False),
             coverage_gate=getattr(args, "coverage_gate", "stage"),
-            fmt=getattr(args, "format", "markdown"),
+            fmt=fmt,
             cfg=cfg,
         )
         for apk in apks:
@@ -824,6 +887,47 @@ def _run_report_stage(report_mod, apks: list[Path], args, *, cfg: C.Config, stri
                     cfg=cfg,
                     artefacts=["findings.all.json", "coverage.json"],
                 )
+        if explain_arg:
+            for apk in apks:
+                slug = C.workdir_for(apk, cfg=cfg).name
+                findings = report_mod.load_findings(slug, cfg=cfg)
+                exp = report_mod.explain_score(
+                    findings,
+                    include_potential=include_potential,
+                    cfg=cfg,
+                )
+                print(f"=== {slug} ===")
+                print(report_mod.format_explain_score_text(exp))
+        if prev_doc is not None and apks:
+            slug = C.workdir_for(apks[0], cfg=cfg).name
+            json_report_path = C.reports_dir(cfg=cfg) / f"{slug}-report.json"
+            if fmt.lower() == "json" and json_report_path.is_file():
+                cur_doc = json.loads(json_report_path.read_text(encoding="utf-8"))
+            else:
+                cur_doc = report_mod.build_json_report_doc(
+                    apks[0],
+                    include_potential=include_potential,
+                    cfg=cfg,
+                )
+            diff = report_mod.compare_reports(cur_doc, prev_doc)
+            cur_pkg = str(diff.get("current_package") or "").strip()
+            prev_pkg = str(diff.get("previous_package") or "").strip()
+            if cur_pkg and prev_pkg and cur_pkg != prev_pkg:
+                C.die(f"--compare package mismatch: current={cur_pkg!r}, previous={prev_pkg!r}")
+            print(f"=== {slug} ===")
+            print(report_mod.format_compare_text(diff))
+        if bundle_arg and apks:
+            wd = C.workdir_for(apks[0], cfg=cfg)
+            slug = wd.name
+            ext = {"markdown": "md", "md": "md", "json": "json", "sarif": "sarif", "html": "html"}.get(fmt.lower(), "md")
+            rep_file = C.reports_dir(cfg=cfg) / f"{slug}-report.{ext}"
+            if not rep_file.is_file():
+                C.die(f"bundle: rendered report not found: {rep_file}")
+            try:
+                out_zip = report_mod.export_evidence_bundle(wd, Path(bundle_arg), extra_files=[rep_file])
+            except (FileNotFoundError, ValueError, OSError) as exc:
+                C.die(f"bundle: {exc}")
+            C.ok(f"evidence bundle written: {out_zip}")
         return rc
     except C.StageUnavailable as exc:
         C.err(f"report: {exc}")

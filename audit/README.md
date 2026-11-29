@@ -135,9 +135,9 @@ config file merged over `audit/config.json`), `--work-dir DIR`,
 | `start mobsf|zap` | Alias for `<service> start` (same code path) |
 | `dynamic [--apk X] [--pkg P] [--duration N] [--spoof] [--hide-root] [--unpin] [--proxy]` | Frida hooks on device |
 | `zap start` / `zap export [--out DIR] [--apk X]` | Start passive proxy / dump findings |
-| `report [--apk X] [--format FMT] [--fail-on SEV] [--fail-on-confidence CONF] [--fail-on-coverage] [--include-potential]` | Render reports (markdown, json, sarif, html) per app, plus SUMMARY |
+| `report [--apk X] [--format FMT] [--fail-on SEV] [--fail-on-confidence CONF] [--fail-on-coverage] [--include-potential] [--compare PREV_JSON] [--explain-score] [--bundle OUT_ZIP]` | Render reports (markdown, json, sarif, html) per app, plus SUMMARY (`--compare` and `--bundle` target a single `--apk`) |
 | `clean [--apk X] [--yes]` | Reclaim work/ disk + `.cache/`; keeps every JSON result |
-| `all [--apk X] [--jobs N] [--format FMT] [--fail-on-coverage] [--skip X] [--no-decompile] [--no-cache] [--with-dynamic] ...` | Everything except `dynamic` (parallelised across APKs via --jobs) |
+| `all [--apk X] [--jobs N] [--format FMT] [--fail-on-coverage] [--skip X] [--no-decompile] [--no-cache] [--with-dynamic] [--compare PREV_JSON] [--explain-score] [--bundle OUT_ZIP] ...` | Everything except `dynamic` (parallelised across APKs via --jobs) |
 
 Exit statuses: `0` success, `1` nothing to do / no APKs found / stage failure,
 `3` only from `report --fail-on SEV`, `4` from `--fail-on-coverage` when stages are missing or stale (evaluated before `--fail-on`).
@@ -438,7 +438,7 @@ broken — keep that property.
 | `sbom` | `sbom.py` | `sca.json` inventory + APK DEX string tables | `sbom.cdx.json`, `sbom.spdx.json` |
 | `mobsf` | `mobsf.py` | APK upload via REST API (+ `mobsf start/stop/status` manage the container) | `mobsf.json` |
 | `dynamic` | `dynamic.py`, `frida_setup.py`, `device.py`, `zap.py` | device + injected hooks | `dynamic/findings.json`, `dynamic/events.json`, `dynamic/zap/` |
-| `report` | `report.py` (facade) + `report_common.py`, `report_baseline.py`, `report_arbitrate.py`, `report_load.py`, `report_score.py`, `report_render.py`, `correlate.py`, `coverage.py`, `coverage_engine.py` | every result JSON above | `reports/<slug>-report.{md,json,sarif,html}`, `reports/<slug>-findings.json`, `findings.all.json` |
+| `report` | `report.py` (facade) + `report_common.py`, `report_baseline.py`, `report_arbitrate.py`, `report_load.py`, `report_score.py`, `report_diff.py`, `report_render.py`, `correlate.py`, `coverage.py`, `coverage_engine.py` | every result JSON above | `reports/<slug>-report.{md,json,sarif,html}`, `reports/<slug>-findings.json`, `findings.all.json` |
 | `clean` | `clean.py` | `work/<package>/` | deletes reclaimables, keeps every JSON |
 
 `audit/lib/common.py` provides config/env loading, paths, subprocess, logging
@@ -1433,7 +1433,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1009 passed, 5 skipped, no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1014 passed, 5 skipped, no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .

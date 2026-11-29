@@ -786,6 +786,18 @@ def render_sarif(findings: list[dict], context: dict | None = None) -> str:
                 }
             }]
 
+        seen_locs: set[tuple[str, Any, Any]] = set()
+        unique_locs: list[dict[str, Any]] = []
+        for loc in locations:
+            phys = loc.get("physicalLocation", {})
+            uri = str(phys.get("artifactLocation", {}).get("uri") or "")
+            reg = phys.get("region", {})
+            key = (uri, reg.get("startLine"), reg.get("endLine"))
+            if key not in seen_locs:
+                seen_locs.add(key)
+                unique_locs.append(loc)
+        locations = unique_locs
+
         first_loc = locations[0]["physicalLocation"]
         loc_uri = first_loc["artifactLocation"]["uri"]
         loc_line = first_loc.get("region", {}).get("startLine", 1)
@@ -804,6 +816,40 @@ def render_sarif(findings: list[dict], context: dict | None = None) -> str:
                 "primaryLocationHash": fp_hash,
             },
         }
+        if len(locations) > 1:
+            result_entry["relatedLocations"] = [
+                {"id": idx, "physicalLocation": loc["physicalLocation"]}
+                for idx, loc in enumerate(locations[1:], 1)
+            ]
+        explicit_flows = f.get("code_flows") if isinstance(f.get("code_flows"), list) else None
+        if explicit_flows:
+            flow_locs = [
+                {
+                    "location": {
+                        "physicalLocation": {
+                            "artifactLocation": {"uri": str(step.get("file") or "unknown")},
+                            **({"region": {"startLine": int(step["line"])}} if str(step.get("line") or "").isdigit() and int(step["line"]) > 0 else {}),
+                        }
+                    }
+                }
+                for step in explicit_flows
+                if isinstance(step, dict)
+            ]
+            if flow_locs:
+                result_entry["codeFlows"] = [{"threadFlows": [{"locations": flow_locs}]}]
+        if f.get("suppressed"):
+            supp: dict[str, Any] = {"kind": "external"}
+            sup_obj = f.get("suppression") if isinstance(f.get("suppression"), dict) else {}
+            reason = str(
+                f.get("suppressed_reason")
+                or sup_obj.get("reason")
+                or f.get("suppression_reason")
+                or f.get("reason")
+                or ""
+            ).strip()
+            if reason:
+                supp["justification"] = reason
+            result_entry["suppressions"] = [supp]
         corr = f.get("correlation") if isinstance(f.get("correlation"), dict) else None
         needs_rev = bool(f.get("needs_review") or (corr and corr.get("needs_review")))
         res_srcs = sorted(_sources(f))

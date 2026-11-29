@@ -16,8 +16,10 @@ compose every stage and are the monkeypatch seams callers patch on this module.
 """
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
+from typing import Any
 
 # Module aliases kept available for callers that reach through the report
 # module (e.g. report.C.redact); the split submodules use the same objects.
@@ -85,7 +87,14 @@ from .report_score import (
     _score,
     _sdk_findings_cap,
     _thirdparty_weight,
+    explain_score,
+    format_explain_score_text,
     partition_app_findings,
+)
+from .report_diff import (
+    compare_reports,
+    export_evidence_bundle,
+    format_compare_text,
 )
 from .report_render import (
     _OPAQUE_NAMES,
@@ -305,6 +314,34 @@ def render_app(apk: Path, include_potential: bool = False,
     return RenderResult(out, findings)
 
 
+def build_json_report_doc(
+    apk: Path,
+    *,
+    include_potential: bool = False,
+    cfg: C.Config | dict | None = None,
+) -> dict[str, Any]:
+    """Build the curated SecAudit JSON report payload matching ``render_app`` schema."""
+    c = C.as_config(cfg)
+    slug = C.workdir_for(apk, cfg=c).name
+    findings = [redact_finding(f) for f in load_findings(slug, cfg=c)]
+    active = _active(findings)
+    suppressed = [f for f in findings if f.get("suppressed")]
+    inv = C.read_json(C.work_dir(cfg=c) / slug / "inventory.json") or {}
+    score, rating = _score(findings, include_potential=include_potential, cfg=c)
+    app_findings = [f for f in active if f.get("origin") != "sdk"]
+    primary, potential_leads, _ = partition_app_findings(app_findings, include_potential=include_potential)
+    context = {
+        "pkg": inv.get("package") or slug,
+        "apk": str(apk),
+        "sha": inv.get("sha256", "n/a"),
+        "score": score,
+        "rating": rating,
+        "suppressed_findings": [redact_finding(f) for f in suppressed],
+        "potential_leads": [redact_finding(f) for f in potential_leads],
+    }
+    return json.loads(render_json(primary, context=context))
+
+
 def _parse_existing_summary(text: str) -> tuple[dict[str, str], dict[str, str]]:
     """Extract existing application rows and coverage notes from SUMMARY.md."""
     rows: dict[str, str] = {}
@@ -520,7 +557,9 @@ __all__ = [
     "load_baseline", "apply_baseline", "migrate_baseline", "load_findings",
     "apply_arbitration", "partition_app_findings", "redact_finding",
     "render", "render_app", "render_markdown", "render_json", "render_sarif",
-    "render_html", "run",
+    "render_html", "run", "build_json_report_doc",
+    "compare_reports", "format_compare_text", "export_evidence_bundle",
+    "explain_score", "format_explain_score_text",
     "_canonical_rule_id", "_norm", "_sources", "_is_positive",
     "_worst_severity", "_occurrence_count", "_clean_cell", "_format_weight",
     "_evidence_locations_cap", "_known_rule_ids", "_finding_id_of",
