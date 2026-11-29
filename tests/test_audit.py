@@ -2351,6 +2351,94 @@ class TestToolingHygiene(unittest.TestCase):
             )
 
 
+class TestToolResolutionFallback(unittest.TestCase):
+    """``C.tool`` config layering and the library-call path.
+
+    Resolution order is: supplied config -> loaded global ``CONFIG`` ->
+    committed ``audit/config.json`` -> PATH, and a tool key explicitly set to
+    ``""`` (the documented opt-out) forces the PATH lookup. Stage entry points
+    are also called as a library with a partial config (or none), so tool
+    resolution must not depend on an unrelated earlier ``load_config()`` call.
+    """
+
+    def setUp(self):
+        self.old_config = C.CONFIG
+
+    def tearDown(self):
+        C.CONFIG = self.old_config
+
+    def _committed_apktool(self) -> str:
+        raw = json.loads((ROOT / "audit" / "config.json").read_text(encoding="utf-8"))["tools"]["apktool"]
+        return str(ROOT / raw) if raw else (C.which("apktool") or "apktool")
+
+    def test_committed_tool_defaults_used_when_global_config_empty(self):
+        C.CONFIG = C.Config()
+        self.assertEqual(Path(C.tool("apktool")).resolve(), Path(self._committed_apktool()).resolve())
+
+    def test_partial_config_omitting_tool_still_gets_committed_default(self):
+        C.CONFIG = C.Config()
+        cfg = C.Config({"paths": {"work": "work"}})
+        self.assertEqual(Path(C.tool("apktool", cfg=cfg)).resolve(), Path(self._committed_apktool()).resolve())
+
+    def test_explicit_tool_config_overrides_committed_default(self):
+        cfg = C.Config({"tools": {"apktool": "tools/custom/apktool.jar"}})
+        self.assertEqual(
+            C.tool("apktool", cfg=cfg),
+            str(ROOT / "tools" / "custom" / "apktool.jar"),
+        )
+
+    def test_explicit_empty_string_forces_path_lookup(self):
+        # README documents "" as "resolve from JAVA_HOME / PATH"; it must not
+        # fall through to the committed vendored path or the global config.
+        C.CONFIG = C.Config({"tools": {"apktool": "tools/apktool/apktool.jar"}})
+        cfg = C.Config({"tools": {"apktool": ""}})
+        got = C.tool("apktool", cfg=cfg)
+        self.assertEqual(got, C.which("apktool") or "apktool")
+        self.assertNotEqual(got, str(ROOT / "tools" / "apktool" / "apktool.jar"))
+
+    def test_unreadable_committed_config_falls_back_to_path(self):
+        with tempfile.TemporaryDirectory() as td:
+            (Path(td) / "config.json").write_text("not json {", encoding="utf-8")
+            with mock.patch.object(C, "AUDIT", Path(td)):
+                C.CONFIG = C.Config()
+                self.assertEqual(C._committed_tool_paths(), {})
+                self.assertEqual(C.tool("apktool"), C.which("apktool") or "apktool")
+
+    def test_committed_config_is_reread_not_cached(self):
+        with tempfile.TemporaryDirectory() as td:
+            cfg_file = Path(td) / "config.json"
+            cfg_file.write_text(json.dumps({"tools": {"apktool": "tools/a/apktool.jar"}}), encoding="utf-8")
+            with mock.patch.object(C, "AUDIT", Path(td)):
+                C.CONFIG = C.Config()
+                self.assertEqual(C.tool("apktool"), str(ROOT / "tools" / "a" / "apktool.jar"))
+                cfg_file.write_text(json.dumps({"tools": {"apktool": "tools/b/apktool.jar"}}), encoding="utf-8")
+                self.assertEqual(C.tool("apktool"), str(ROOT / "tools" / "b" / "apktool.jar"))
+
+    def test_path_lookup_resolves_real_binary(self):
+        C.CONFIG = C.Config()
+        sh = C.which("sh")
+        self.assertIsNotNone(sh)
+        self.assertEqual(C.tool("sh"), sh)
+
+    def test_decode_resolves_vendored_apktool_with_cold_global_config(self):
+        # End-to-end pin for the library path: static_decode.decode() is called
+        # with cfg=None while _ACTIVE_CFG holds a partial config and the global
+        # CONFIG was never loaded.
+        from lib import static_common, static_decode
+
+        with tempfile.TemporaryDirectory() as td:
+            partial = C.Config({"paths": {"work": td}})
+            token = static_common._ACTIVE_CFG.set(partial)
+            try:
+                C.CONFIG = C.Config()
+                with mock.patch.object(C, "run", return_value=CompletedProcess([], 0, "", "")) as run_mock:
+                    out = static_decode.decode(Path(td) / "x.apk", Path(td) / "ap")
+                self.assertIsNotNone(out)
+                cmd = run_mock.call_args[0][0]
+                self.assertIn(str(ROOT / "tools" / "apktool" / "apktool.jar"), cmd)
+            finally:
+                static_common._ACTIVE_CFG.reset(token)
+
 
 class TestConfigSchemaValidation(unittest.TestCase):
     """Warn-only schema validation on config loading."""
