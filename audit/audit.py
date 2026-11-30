@@ -139,6 +139,8 @@ def build_parser() -> argparse.ArgumentParser:
                      help="weight potential findings as 1.0 and include them in primary findings")
     rep.add_argument("--compare", default=None, metavar="PREV_JSON",
                      help="compare findings against a previous JSON report by finding_id")
+    rep.add_argument("--fail-on-regression", action="store_true",
+                     help="with --compare: exit with status 3 if any finding is new or worsened")
     rep.add_argument("--explain-score", action="store_true",
                      help="print exact arithmetic breakdown of the risk score")
     rep.add_argument("--bundle", default=None, metavar="OUT_ZIP",
@@ -180,6 +182,8 @@ def build_parser() -> argparse.ArgumentParser:
                       help="weight potential findings as 1.0 and include them in primary findings")
     allp.add_argument("--compare", default=None, metavar="PREV_JSON",
                       help="compare findings against a previous JSON report by finding_id (single APK)")
+    allp.add_argument("--fail-on-regression", action="store_true",
+                      help="with --compare: exit with status 3 if any finding is new or worsened")
     allp.add_argument("--explain-score", action="store_true",
                       help="print exact arithmetic breakdown of the risk score")
     allp.add_argument("--bundle", default=None, metavar="OUT_ZIP",
@@ -254,6 +258,8 @@ def _validate_cli_args(args) -> None:
     if skip_report:
         if compare_path or getattr(args, "explain_score", False) or bundle_path:
             C.warn("--compare/--explain-score/--bundle have no effect when 'report' is in --skip")
+        if getattr(args, "fail_on_regression", False):
+            C.warn("--fail-on-regression has no effect when 'report' is in --skip")
         return
 
     if compare_path is not None:
@@ -851,12 +857,19 @@ def _load_compare_snapshot(compare_path: str) -> dict:
 
 
 def _run_report_stage(report_mod, apks: list[Path], args, *, cfg: C.Config, strict: bool) -> int:
+    from lib import continuous
+
     started = time.monotonic()
     compare_arg = getattr(args, "compare", None)
     bundle_arg = getattr(args, "bundle", None)
     explain_arg = getattr(args, "explain_score", False)
+    fail_on_regression = getattr(args, "fail_on_regression", False)
     include_potential = getattr(args, "include_potential", False)
 
+    # Fail fast on argument shapes that only make sense for one target, before
+# any report work runs.
+    if (compare_arg or bundle_arg) and not apks:
+        C.die("--compare/--bundle require a target APK; pass --apk <path>")
     if (compare_arg or bundle_arg) and len(apks) > 1:
         C.die("--compare and --bundle target a single APK; pass --apk <path>")
 
@@ -887,6 +900,32 @@ def _run_report_stage(report_mod, apks: list[Path], args, *, cfg: C.Config, stri
                     cfg=cfg,
                     artefacts=["findings.all.json", "coverage.json"],
                 )
+        # Opt-in continuous assessment: durable finding_id -> run history.
+        if continuous.is_history_enabled(cfg):
+            for apk in apks:
+                wd = C.workdir_for(apk, cfg=cfg)
+                if not wd.is_dir():
+                    continue
+                try:
+                    # Reuse the already-loaded findings instead of re-running the
+                    # whole render pipeline for the history document.
+                    findings = report_mod.load_findings(wd.name, cfg=cfg)
+                    suppressed = [f for f in findings if f.get("suppressed")]
+                    active = [f for f in findings if not f.get("suppressed")]
+                    primary, leads, _refuted = report_mod.partition_app_findings(active)
+                    doc = {
+                        "metadata": {"pkg": wd.name},
+                        "findings": primary,
+                        "leads": leads,
+                        "suppressed": suppressed,
+                    }
+                    continuous.record_history(wd, doc, cfg=cfg)
+                    delta = continuous.trend_summary(wd, doc, cfg=cfg)
+                    C.ok(f"{wd.name}: {continuous.format_trend_text(delta).splitlines()[0]}")
+                except (OSError, ValueError, TypeError) as exc:
+                    # Programming bugs (KeyError et al.) propagate: history
+                    # recording only absorbs the environmental failures.
+                    C.warn(f"continuous: history recording failed for {wd.name}: {exc}")
         if explain_arg:
             for apk in apks:
                 slug = C.workdir_for(apk, cfg=cfg).name
@@ -914,8 +953,19 @@ def _run_report_stage(report_mod, apks: list[Path], args, *, cfg: C.Config, stri
             prev_pkg = str(diff.get("previous_package") or "").strip()
             if cur_pkg and prev_pkg and cur_pkg != prev_pkg:
                 C.die(f"--compare package mismatch: current={cur_pkg!r}, previous={prev_pkg!r}")
+            # Machine-readable diff artefact for CI trend storage (deterministic).
+            diff_path = C.reports_dir(cfg=cfg) / f"{slug}-compare.json"
+            try:
+                diff_path.parent.mkdir(parents=True, exist_ok=True)
+                diff_path.write_text(json.dumps(diff, indent=2, sort_keys=True), encoding="utf-8")
+                C.ok(f"compare diff written: {diff_path}")
+            except OSError as exc:
+                C.warn(f"could not write compare diff {diff_path}: {exc}")
             print(f"=== {slug} ===")
             print(report_mod.format_compare_text(diff))
+            if fail_on_regression and continuous.regression_findings(diff):
+                C.err("differential regression: new or worsened findings vs the previous report")
+                return 3
         if bundle_arg and apks:
             wd = C.workdir_for(apks[0], cfg=cfg)
             slug = wd.name
