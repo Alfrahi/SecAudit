@@ -1340,7 +1340,7 @@ Per-app report anatomy:
 | 6 | Limitations | plus the framework coverage statement when applicable |
 | 7 | Suppressed findings (accepted risk) | baseline entries with reason and sign-off — still listed, just not scored |
 | — | Software Bill of Materials (SBOM) | always rendered: bundled library inventory from `sca.json` when SCA ran, or a note that SCA was not run |
-| App. B | Analyst triage (unverified leads) | heuristic potential leads carrying reduced score weight (0.35) and segregated from build gates |
+| App. B | Analyst triage (unverified leads) | heuristic potential leads carrying reduced score weight (0.35) and segregated from build gates; plus optional experimental AI triage hypotheses when explicitly enabled |
 
 Finding evidence locations are sampled up to `report.evidence_locations` (default 15),
 recording `locations_truncated: true` in the finding JSON when hits exceed the cap.
@@ -1502,6 +1502,70 @@ matching APK hashes) and keeps every result (`static.json`, `sca.json`,
 `dynamic/` is deliberately **not** reclaimable — it holds `findings.json` and
 `zap/` results that `report.load_findings()` reads.
 
+## Optional AI triage (experimental, opt-in)
+
+`audit/lib/ai.py` can draft *hypotheses* about the unverified leads in
+Appendix B so an analyst can prioritise manual review. It is an assistant, not
+an analyzer:
+
+* **Disabled by default and double-gated:** `ai.enabled: true` in config
+  *and* `SECAUDIT_EXPERIMENTAL=1` in the environment, like the other
+  experimental capabilities. With the gates off, report output is
+  **byte-identical** to a run without AI (the Appendix-B subsection is simply
+  absent).
+* **Redaction-before-prompt:** every field is passed through
+  `common.redact()` before the prompt is assembled, and the assembled prompt
+  is redacted again — the same value-shape masking as every other artefact
+  (`putString("auth_token", "…")`, JSON assignments, token prefixes). A
+  unit test asserts multi-word secret values are masked in the prompt.
+* **Local-first:** the provider (Ollama, or a llama.cpp-style CLI via
+  `ai.binary`/`ai.model`) runs as an external subprocess with the shared
+  minimal environment (`common.child_env()`); no APK data leaves the host.
+* **Remote is double-gated:** a remote endpoint requires
+  `plugins.ai.allow_remote: true` *and* `SECAUDIT_AI_REMOTE=1`; without both,
+  requests stay on the local provider. The remote endpoint must be
+  **Ollama-compatible** (the request body follows the Ollama
+  `/api/generate` schema) and **HTTPS**, except on loopback
+  (`http://127.0.0.1:11434` / `localhost`) for an operator's own server;
+  TLS is always verified. With the remote gate on, a failing remote provider
+  deterministically falls back to a configured local one.
+* Boolean config values accept `true`/`false` or the strings
+  `1/0/yes/no/on/off`; integer options floor at 1 (a bad value can never
+  silently disable the feature).
+* **Hypotheses only:** every model answer is rendered as `[AI HYPOTHESIS]`
+  inside Appendix B with an explicit non-authoritative note. AI text is never
+  merged into findings, never counted in the score, never matched by the
+  baseline, and can never gate a build.
+* **Deterministic fallback:** no provider configured/unreachable/timed out
+  renders one deterministic "triage unavailable" note; repeated runs produce
+  identical output.
+
+```json
+"ai": {
+  "enabled": false,
+  "provider": "ollama",
+  "binary": "ollama",
+  "model": "",
+  "endpoint": "http://127.0.0.1:11434",
+  "timeout_sec": 120,
+  "max_leads": 10,
+  "max_prompt_chars": 4000
+}
+```
+
+Run with
+`SECAUDIT_EXPERIMENTAL=1 ./sec-audit report --apk apks/app.apk` after setting
+`ai.enabled: true` (and `ai.model`); the hypotheses appear at the end of
+Appendix B.
+
+**Recorded measurement (2026-11-30, this environment):** the Ollama binary is
+installed but no server is running and no model is pulled, so the local path
+deterministically renders the "triage unavailable" note — the fallback path is
+what the unit tests exercise (with a stub provider binary). The redaction
+precondition (`common.redact()` masking multi-word secret values, covering
+`putString`/JSON/token shapes) is merged and its property test is green
+(`tests/test_redaction_fuzz.py`), which is this feature's hard precondition.
+
 ## Fixture apps
 
 `audit/fixtures/build_testapk.sh [vuln|clean|all]` builds synthetic APKs
@@ -1540,7 +1604,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1114 passed, 5 skipped, no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1151 passed, 5 skipped, no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .

@@ -235,6 +235,18 @@ def render_app(apk: Path, include_potential: bool = False,
     )
     framework = _framework_of(inv, slug, cfg=c)
     appendix_b = _appendix_b(potential_leads, weights=weights, include_potential=include_potential, cfg=c)
+    # Optional AI triage: experimental, double-gated, rendered only inside
+    # Appendix B.  Disabled (the default) contributes nothing, so reports stay
+    # byte-identical; the module never touches findings, score, or gates.
+    # Triage targets the unverified (potential-confidence) findings: the normal
+    # partition puts them in potential_leads, while --include-potential folds
+    # them into the primary list, so fall back to that list there.
+    from . import ai as _AI
+
+    ai_leads = potential_leads or [
+        f for f in primary if str(f.get("confidence") or "").lower() == "potential"
+    ]
+    appendix_b += _AI.render_appendix(ai_leads, cfg=c)
     tp_weight = _thirdparty_weight(cfg=c)
     tp_cap = _sdk_findings_cap(cfg=c)
     tp_section = _thirdparty_section(sdk_findings, cap=tp_cap, weight=tp_weight, cfg=c)
