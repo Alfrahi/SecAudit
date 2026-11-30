@@ -74,13 +74,6 @@ _PLUGIN_ROOT = C.AUDIT / "plugins"
 _DEFAULT_TIMEOUT = 300.0
 _ALLOWED_NETWORK = frozenset({"denied", "optional", "required"})
 _REQUIRED_KEYS = ("name", "entry", "artefact")
-# Minimal child environment: enough to locate tools and run Python, but never
-# host credentials (MOBSF_API_KEY, NVD_API_KEY, .env secrets, ...).
-_ENV_ALLOWLIST = (
-    "PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR",
-    "SystemRoot", "SystemDrive", "windir",
-    "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME",
-)
 
 
 class PluginManifestError(ValueError):
@@ -193,11 +186,26 @@ def is_experimental(manifest: dict) -> bool:
     return bool(manifest.get("experimental"))
 
 
+def analyst_mode_enabled(manifest: dict, cfg: C.Config | dict | None = None) -> bool:
+    """True when ``analyzers.<name>.analyst_mode`` is explicitly set (opt-in).
+
+    Callers only consult this for manifests declaring ``analyst_mode``; a
+    manifest without the flag does not gate on it at all.
+    """
+    name = str(manifest.get("name") or "")
+    val = _cfg_get(cfg, f"analyzers.{name}.analyst_mode", False)
+    if isinstance(val, str):
+        return val.strip().lower() in ("1", "true", "yes", "on")
+    return bool(val)
+
+
 def is_enabled(manifest: dict, cfg: C.Config | dict | None = None) -> bool:
     """True when the manifest's ``config_key`` is set truthy (opt-in, never default-on).
 
     Experimental manifests additionally require ``SECAUDIT_EXPERIMENTAL=1`` in
-    the environment, so a config flag alone can never turn them on.
+    the environment, so a config flag alone can never turn them on; analyst-mode
+    manifests additionally require ``analyzers.<name>.analyst_mode: true`` so
+    only an explicit analyst decision triggers a potentially heavy deep dive.
     """
     key = str(manifest.get("config_key") or "")
     if not key:
@@ -208,6 +216,8 @@ def is_enabled(manifest: dict, cfg: C.Config | dict | None = None) -> bool:
     else:
         enabled = bool(val)
     if not enabled:
+        return False
+    if manifest.get("analyst_mode") and not analyst_mode_enabled(manifest, cfg):
         return False
     if is_experimental(manifest):
         return os.environ.get(EXPERIMENTAL_ENV, "").strip() == "1"
@@ -245,12 +255,12 @@ def plugin_timeout(manifest: dict, cfg: C.Config | dict | None = None) -> float:
 
 
 def _child_env(cfg: C.Config | dict | None) -> dict:
-    """Minimal environment for plugin children; opt back in to full env via config."""
-    if bool(_cfg_get(cfg, "plugins.inherit_env", False)):
-        return dict(os.environ)
-    env = {k: os.environ[k] for k in _ENV_ALLOWLIST if k in os.environ}
-    env["SECAUDIT_PLUGIN_ISOLATED"] = "1"
-    return env
+    """Minimal environment for plugin children; opt back in to full env via config.
+
+    Thin alias over the shared ``common.child_env`` so analyzer lib modules can
+    reuse the identical posture without a private cross-module import.
+    """
+    return C.child_env(cfg)
 
 
 def _config_key_enabled(manifest: dict, cfg: C.Config | dict | None) -> bool:
@@ -361,7 +371,13 @@ def run_plugin(manifest: dict, *, apk: Path, cfg: C.Config | dict | None = None,
 
     if not is_enabled(manifest, c):
         result["status"] = STATUS_NOT_RUN
-        if is_experimental(manifest) and _config_key_enabled(manifest, c):
+        if manifest.get("analyst_mode") and _config_key_enabled(manifest, c) \
+                and not analyst_mode_enabled(manifest, c):
+            name = str(manifest.get("name") or "")
+            result["reason"] = (
+                f"enabled by config but analyst mode off (set analyzers.{name}.analyst_mode=true)"
+            )
+        elif is_experimental(manifest) and _config_key_enabled(manifest, c):
             result["reason"] = (
                 f"enabled by config but experimental env gate {EXPERIMENTAL_ENV} not set"
             )

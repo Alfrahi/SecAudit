@@ -13,6 +13,7 @@ from typing import Any, Iterable
 
 from . import common as C
 from . import coverage as COV
+from . import deep_native as DN
 from . import masvs_taxonomy as MT
 
 SCHEMA_VERSION = "1.0"
@@ -87,6 +88,12 @@ def rule_stage(rule_id: str) -> str:
         return "semgrep"
     if rid.startswith("ANDROGUARD-"):
         return "androguard"
+    if rid.startswith("FLOW-"):
+        return "flowdroid"
+    if rid.startswith("CAPA-"):
+        return "capa"
+    if rid.startswith("GHIDRA-"):
+        return "ghidra"
     return "static"
 
 
@@ -186,6 +193,8 @@ def evaluate_coverage(
         ("r2frida", "findings.r2frida.json"),
         ("semgrep", "findings.semgrep.json"),
         ("flowdroid", "findings.flowdroid.json"),
+        ("capa", DN.CAPA_ARTEFACT),
+        ("ghidra", DN.GHIDRA_ARTEFACT),
         ("androguard", "findings.androguard.json"),
         ("mitmproxy", "findings.mitmproxy.json"),
         ("objection", "findings.objection.json"),

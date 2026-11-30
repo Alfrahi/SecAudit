@@ -556,13 +556,13 @@ def _max_output_bytes(cfg: C.Config | dict | None = None) -> int:
 
 
 def _sanitized_env(c: C.Config) -> dict[str, str]:
-    """Minimal environment for the FlowDroid child (same posture as the plugin host)."""
-    from .plugins.runner import _child_env  # local import keeps the module import graph acyclic
+    """Minimal environment for the FlowDroid child (shared posture via common.child_env).
 
-    env = _child_env(c)
-    if experimental_gate_ok():
-        env[EXPERIMENTAL_ENV] = "1"
-    return env
+    The experimental gate was already enforced in this process (the plugin
+    entry checked it before launching the tool), so the tool child needs no
+    extra variables.
+    """
+    return C.child_env(c)
 
 
 def scan_apk(

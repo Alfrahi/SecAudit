@@ -139,15 +139,23 @@ def run_benchmark(plugin_name: str, apks: list[Path], out_path: Path | None) -> 
     base_cfg = C.load_config()
     enabled_cfg = C.Config(json.loads(json.dumps(dict(base_cfg))))
     key = str(manifest.get("config_key") or "")
-    cur: dict = enabled_cfg
-    parts = key.split(".")
-    for part in parts[:-1]:
-        nxt = cur.get(part)
-        if not isinstance(nxt, dict):
-            nxt = {}
-            cur[part] = nxt
-        cur = nxt
-    cur[parts[-1]] = True
+
+    def _set_dotted(root: dict, dotted: str, value: Any) -> None:
+        cur: dict = root
+        parts = dotted.split(".")
+        for part in parts[:-1]:
+            nxt = cur.get(part)
+            if not isinstance(nxt, dict):
+                nxt = {}
+                cur[part] = nxt
+            cur = nxt
+        cur[parts[-1]] = value
+
+    _set_dotted(enabled_cfg, key, True)
+    # Analyst-mode manifests require the explicit analyst switch too; the
+    # benchmark harness opts in deliberately so the gates are measurable.
+    if manifest.get("analyst_mode"):
+        _set_dotted(enabled_cfg, f"analyzers.{manifest.get('name')}.analyst_mode", True)
 
     labels = _load_labels()
     results = []

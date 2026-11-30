@@ -331,6 +331,31 @@ DEFAULT_STAGE_BUDGETS: dict[str, float] = {
     "report": 300.0,
 }
 
+# Minimal child environment for external-tool subprocesses: enough to locate
+# tools and run Python, but never host credentials (MOBSF_API_KEY, NVD_API_KEY,
+# .env secrets, ...).  Opt back in to the full environment via config.
+_TOOL_ENV_ALLOWLIST = (
+    "PATH", "HOME", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR",
+    "SystemRoot", "SystemDrive", "windir",
+    "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME",
+)
+
+
+def child_env(cfg: "Config | dict | None" = None) -> dict[str, str]:
+    """Minimal environment for an external-tool child process.
+
+    Plugins and analyzer lib modules use this so every out-of-process tool
+    inherits the same posture: only the allowlisted variables plus a marker
+    isolating the child from ``.env`` reloading, unless
+    ``plugins.inherit_env`` explicitly opts into the full environment.
+    """
+    if bool(as_config(cfg).get("plugins", {}).get("inherit_env", False)):
+        return dict(os.environ)
+    env = {k: os.environ[k] for k in _TOOL_ENV_ALLOWLIST if k in os.environ}
+    env["SECAUDIT_PLUGIN_ISOLATED"] = "1"
+    return env
+
+
 _MANIFEST_LOCK = threading.RLock()
 _INDEX_LOCK = threading.RLock()
 _CACHE_LOCK = threading.RLock()

@@ -1,0 +1,17 @@
+{
+  "name": "capa",
+  "version": "1.0",
+  "description": "Optional analyst-mode capa capability extraction over .so libraries flagged by the in-repo ELF stage; double-gated (analyzers.capa.enabled + analyst_mode + SECAUDIT_EXPERIMENTAL=1), never default-on",
+  "license": "Apache-2.0 (invoked strictly via external subprocess; no capa code imported or bundled)",
+  "attribution": "capa (https://github.com/mandiant/capa, Apache-2.0) is an optional external capability extractor invoked strictly via subprocess against libraries the ELF hardening stage flagged.",
+  "offline": true,
+  "experimental": true,
+  "analyst_mode": true,
+  "network": "denied",
+  "command": ["capa", "--quiet", "--json", "<so>"],
+  "config_key": "analyzers.capa.enabled",
+  "artefact": "findings.capa.json",
+  "stage": "capa",
+  "timeout_sec": 600,
+  "entry": "audit/plugins/capa/runner.py"
+}
