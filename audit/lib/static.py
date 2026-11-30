@@ -42,6 +42,7 @@ from .static_common import (
     _mk,
     annotate_permission_reachability,
     extract_declared_permissions,
+    relocate_work_paths,
 )
 from .static_decode import (
     decode,
@@ -399,6 +400,14 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
         ):
             reused_findings = True
             cached_static = copy.deepcopy(cached_hit["static"])
+            # Re-establish the identity invariant on restore: the entry was
+            # written post-relocation at this very base (checked above), so this
+            # is a no-op today, but a cache entry from an older build - or a
+            # future change to what is serialised here - must not be able to put
+            # an absolute work path back into evidence_sha256/finding_id.
+            cached_static["findings"] = relocate_work_paths(
+                cached_static.get("findings") or [], base
+            )
             cache_info = {
                 "enabled": True,
                 "hit": True,
@@ -622,6 +631,9 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
     flat = [f.as_dict() for f in findings]
     for f in flat:
         f.update(f.pop("extra", {}) or {})
+    # Identity must not depend on where the work directory happens to live, so
+    # absolute work paths are relocated to their in-tree form before hashing.
+    flat = relocate_work_paths(flat, base)
     flat = SC.adapt_findings(C.redact_data(flat), engine="static", apk_sha256=str(inv.get("sha256") or ""))
     # Deduplicate notes preserving order.
     cov_markers["notes"] = list(dict.fromkeys(cov_markers.get("notes") or []))
@@ -733,6 +745,7 @@ __all__ = [
     "decompile",
     "detect_framework",
     "extract_declared_permissions",
+    "relocate_work_paths",
     "graph_findings",
     "is_launcher_exempt",
     "is_launcher_filter",

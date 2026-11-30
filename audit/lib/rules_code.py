@@ -288,7 +288,10 @@ RULES = [
         masvs="MASVS-PLATFORM-2",
         cwe="CWE-749",
         glob="*.java",
-        confidence="info",
+        # JavaScript is a configuration observation, not a defect on its own, so
+        # it carries the weakest tier of the fixed confidence vocabulary and is
+        # triaged as a lead rather than gated as a finding.
+        confidence="potential",
         regex=r'setJavaScriptEnabled\s*\(\s*true\s*\)',
         note="Only an issue when combined with remote content or bridges.",
     ),

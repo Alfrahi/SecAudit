@@ -26,16 +26,16 @@ ul { padding-left: 2em; }
 <p><strong>Assessed:</strong> 2026-01-01T00:00:00+0000</p>
 <p><strong>Method:</strong> OWASP MASVS v2 / MASTG static + dynamic (client-side only)</p>
 <p><strong>Engagement:</strong> Local Services Android App Audit</p>
-<p>_Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); 11 potential lead(s) are itemised in Appendix B and cannot gate the build._</p>
+<p>_Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); 12 potential lead(s) are itemised in Appendix B and cannot gate the build._</p>
 <h2>1. Summary</h2>
 <table>
 <tr><th>Severity</th><th>Count</th></tr>
 <tr><td>Critical</td><td>5</td></tr>
 <tr><td>High</td><td>12</td></tr>
 <tr><td>Medium</td><td>7</td></tr>
-<tr><td>Low</td><td>2</td></tr>
+<tr><td>Low</td><td>1</td></tr>
 <tr><td>Informational</td><td>2</td></tr>
-<tr><td>Heuristic leads (Appendix B)</td><td>11</td></tr>
+<tr><td>Heuristic leads (Appendix B)</td><td>12</td></tr>
 </table>
 <p><strong>Risk score: 5/100</strong> — critical</p>
 <h3>1.1 Stage coverage</h3>
@@ -103,7 +103,6 @@ ul { padding-left: 2em; }
 <tr><td>`MANIFEST-DEEPLINK`</td><td>Medium</td><td>1</td><td>1</td></tr>
 <tr><td>`STORE-EXTERNAL`</td><td>Medium</td><td>1</td><td>1</td></tr>
 <tr><td>`MANIFEST-SDK`</td><td>Low</td><td>1</td><td>1</td></tr>
-<tr><td>`WEB-JS-ENABLED`</td><td>Low</td><td>1</td><td>1</td></tr>
 <tr><td>`MANIFEST-EXPORTED-COMPONENTS`</td><td>Informational</td><td>1</td><td>1</td></tr>
 <tr><td>`MANIFEST-SIGNING-MODERN`</td><td>Informational</td><td>1</td><td>1</td></tr>
 </table>
@@ -297,8 +296,8 @@ ul { padding-left: 2em; }
 <li><strong>MASVS:</strong> MASVS-NETWORK-1</li>
 <li><strong>Confidence:</strong> confirmed</li>
 <li><strong>Source:</strong> static</li>
-<li><strong>Location:</strong> <code>work/com.secaudit.fixture/apktool/res/xml/network_security_config.xml</code></li>
-<li><strong>Evidence:</strong> base-config cleartextTrafficPermitted=true (work/com.secaudit.fixture/apktool/res/xml/network_security_config.xml); domain-config cleartextTrafficPermitted=true (work/com.secaudit.fixture/apktool/res/xml/network_security_config.xml); trusts user-installed CAs (work/com.secaudit.fixture/apktool/res/xml/network_security_config.xml)</li>
+<li><strong>Location:</strong> <code>apktool/res/xml/network_security_config.xml</code></li>
+<li><strong>Evidence:</strong> base-config cleartextTrafficPermitted=true (apktool/res/xml/network_security_config.xml); domain-config cleartextTrafficPermitted=true (apktool/res/xml/network_security_config.xml); trusts user-installed CAs (apktool/res/xml/network_security_config.xml)</li>
 <li><strong>CWE:</strong> CWE-16</li>
 <li><strong>Description:</strong> Cleartext domains, user-trust anchors, or missing certificate pinning in the app&#x27;s network security config. Sections the platform honours only in debuggable builds (debug-overrides and the user trust anchors they add) are downgraded to info on release-signed builds, where they are inert.</li>
 <li><strong>Impact:</strong> Some or all traffic remains interceptable despite a modern TLS configuration.</li>
@@ -580,27 +579,7 @@ ul { padding-left: 2em; }
 <li><strong>Remediation:</strong> Raise targetSdk to a current level and retire support for legacy Android versions.</li>
 <li><strong>Verification:</strong> Decoded AndroidManifest.xml uses-sdk.</li>
 </ul>
-<h3>26. JavaScript enabled in WebView</h3>
-<ul>
-<li><strong>ID:</strong> WEB-JS-ENABLED</li>
-<li><strong>Severity:</strong> Low</li>
-<li><strong>MASVS:</strong> MASVS-PLATFORM-2</li>
-<li><strong>Confidence:</strong> info</li>
-<li><strong>Source:</strong> static</li>
-<li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:76</code></li>
-<li><strong>Evidence:</strong> 1 occurrence(s) across 1 file(s); impact: Only an issue when combined with remote content or bridges. [runtime call: configureWebView]</li>
-</ul>
-<p><strong>More:</strong> <code>com/secaudit/fixture/VulnApp.java:76</code></p>
-<ul>
-<li><strong>CWE:</strong> CWE-749</li>
-<li><strong>Description:</strong> Only an issue when combined with remote content or bridges.</li>
-<li><strong>Impact:</strong> Only an issue when combined with remote content or bridges.</li>
-<li><strong>Remediation:</strong> Disable JavaScript unless required; when enabled, restrict file access, avoid bridges, and validate all navigations.</li>
-<li><strong>Verification:</strong> Confirm setJavaScriptEnabled(true) is paired with safe file/URL access settings and no JS bridge.</li>
-<li><strong>Trust Boundary:</strong> <code>unverified_origin</code> — bridge/file surface (bridge=nativeBridge, universal/file URL access enabled, SSL error proceed()) configured without static loadUrl() origin trace; do not assume remote JS exploitability without confirming loaded origin</li>
-</ul>
-<pre><code>settings.setJavaScriptEnabled(true);</code></pre>
-<h3>27. Exported component inventory</h3>
+<h3>26. Exported component inventory</h3>
 <ul>
 <li><strong>ID:</strong> MANIFEST-EXPORTED-COMPONENTS</li>
 <li><strong>Severity:</strong> Informational</li>
@@ -616,7 +595,7 @@ ul { padding-left: 2em; }
 <li><strong>Verification:</strong> Decoded AndroidManifest.xml export analysis.</li>
 <li><strong>Reachability:</strong> <code>any_app</code> — (5 any app; 0 unresolved edge(s))</li>
 </ul>
-<h3>28. APK signed with modern signature schemes (v2/v3+)</h3>
+<h3>27. APK signed with modern signature schemes (v2/v3+)</h3>
 <ul>
 <li><strong>ID:</strong> MANIFEST-SIGNING-MODERN</li>
 <li><strong>Severity:</strong> Informational</li>
@@ -634,11 +613,11 @@ ul { padding-left: 2em; }
 <h3>Component Reachability &amp; WebView Trust Boundaries</h3>
 <table>
 <tr><th>Component</th><th>Type</th><th>Exported</th><th>Guard / Permission</th><th>Reachability</th><th>Entry Points / Extras</th></tr>
+<tr><td>`.BootReceiver`</td><td>receiver</td><td>yes</td><td>none</td><td>`any_app`</td><td>android.intent.action.BOOT_COMPLETED</td></tr>
+<tr><td>`.LeakyProvider`</td><td>provider</td><td>yes</td><td>none</td><td>`any_app`</td><td>content://com.secaudit.fixture.leaky</td></tr>
 <tr><td>`.MainActivity`</td><td>activity</td><td>yes</td><td>none</td><td>`any_app`</td><td>secureaudit://login, android.intent.action.VIEW; extras: callback, extra</td></tr>
 <tr><td>`.SecretActivity`</td><td>activity</td><td>yes</td><td>none</td><td>`any_app`</td><td>—</td></tr>
 <tr><td>`.SyncService`</td><td>service</td><td>yes</td><td>none</td><td>`any_app`</td><td>—</td></tr>
-<tr><td>`.BootReceiver`</td><td>receiver</td><td>yes</td><td>none</td><td>`any_app`</td><td>android.intent.action.BOOT_COMPLETED</td></tr>
-<tr><td>`.LeakyProvider`</td><td>provider</td><td>yes</td><td>none</td><td>`any_app`</td><td>content://com.secaudit.fixture.leaky</td></tr>
 </table>
 <ul>
 <li><strong>Graph summary:</strong> 5 component(s), 5 exported, 0 unresolved edge(s).</li>
@@ -675,7 +654,7 @@ ul { padding-left: 2em; }
 <h2>Software Bill of Materials (SBOM)</h2>
 <p>SCA stage was not run; bundled library inventory not assessed.</p>
 <h2>Appendix B — Analyst triage (unverified leads)</h2>
-<p><strong>Count:</strong> 11</p>
+<p><strong>Count:</strong> 12</p>
 <p>_Potential findings represent heuristic leads that carry reduced weight (0.35) in the risk score and cannot gate the build._</p>
 <h3>1. Hardcoded IV / salt in crypto setup</h3>
 <ul>
@@ -824,7 +803,27 @@ ul { padding-left: 2em; }
 <li><strong>Verification:</strong> List sendBroadcast* call sites and confirm receiver permissions/scope.</li>
 </ul>
 <pre><code>context.sendBroadcast(intent);</code></pre>
-<h3>9. No certificate pinning declared</h3>
+<h3>9. JavaScript enabled in WebView</h3>
+<ul>
+<li><strong>ID:</strong> WEB-JS-ENABLED</li>
+<li><strong>Severity:</strong> Low</li>
+<li><strong>MASVS:</strong> MASVS-PLATFORM-2</li>
+<li><strong>Confidence:</strong> potential</li>
+<li><strong>Source:</strong> static</li>
+<li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:76</code></li>
+<li><strong>Evidence:</strong> 1 occurrence(s) across 1 file(s); impact: Only an issue when combined with remote content or bridges. [runtime call: configureWebView]</li>
+</ul>
+<p><strong>More:</strong> <code>com/secaudit/fixture/VulnApp.java:76</code></p>
+<ul>
+<li><strong>CWE:</strong> CWE-749</li>
+<li><strong>Description:</strong> Only an issue when combined with remote content or bridges.</li>
+<li><strong>Impact:</strong> Only an issue when combined with remote content or bridges.</li>
+<li><strong>Remediation:</strong> Disable JavaScript unless required; when enabled, restrict file access, avoid bridges, and validate all navigations.</li>
+<li><strong>Verification:</strong> Confirm setJavaScriptEnabled(true) is paired with safe file/URL access settings and no JS bridge.</li>
+<li><strong>Trust Boundary:</strong> <code>unverified_origin</code> — bridge/file surface (bridge=nativeBridge, universal/file URL access enabled, SSL error proceed()) configured without static loadUrl() origin trace; do not assume remote JS exploitability without confirming loaded origin</li>
+</ul>
+<pre><code>settings.setJavaScriptEnabled(true);</code></pre>
+<h3>10. No certificate pinning declared</h3>
 <ul>
 <li><strong>ID:</strong> MANIFEST-NO-PINNING</li>
 <li><strong>Severity:</strong> Informational</li>
@@ -839,7 +838,7 @@ ul { padding-left: 2em; }
 <li><strong>Remediation:</strong> Pin public keys for high-value hosts (with a backup pin) using the standard OkHttp CertificatePinner or network_security_config pin-set.</li>
 <li><strong>Verification:</strong> Absence of pin-set in res/xml/*.xml and CertificatePinner in decompiled code.</li>
 </ul>
-<h3>10. No FLAG_SECURE protection on activity</h3>
+<h3>11. No FLAG_SECURE protection on activity</h3>
 <ul>
 <li><strong>ID:</strong> MANIFEST-FLAG-SECURE</li>
 <li><strong>Severity:</strong> Informational</li>
@@ -854,7 +853,7 @@ ul { padding-left: 2em; }
 <li><strong>Remediation:</strong> Call getWindow().setFlags(FLAG_SECURE, FLAG_SECURE) on screens rendering credentials or financial data.</li>
 <li><strong>Verification:</strong> Absence of FLAG_SECURE in decompiled sources.</li>
 </ul>
-<h3>11. Symmetric cipher used without an IV</h3>
+<h3>12. Symmetric cipher used without an IV</h3>
 <ul>
 <li><strong>ID:</strong> CRYPTO-NOIV</li>
 <li><strong>Severity:</strong> Informational</li>

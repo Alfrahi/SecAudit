@@ -924,19 +924,19 @@
           "ruleId": "MANIFEST-NETSEC-CFG",
           "level": "error",
           "message": {
-            "text": "network_security_config weaknesses: base-config cleartextTrafficPermitted=true (work/com.secaudit.fixture.obfuscated/apktool/res/xml/network_security_config.xml); domain-config cleartextTrafficPermitted=true (work/com.secaudit.fixture.obfuscated/apktool/res/xml/network_security_config.xml); trusts user-installed CAs (work/com.secaudit.fixture.obfuscated/apktool/res/xml/network_security_config.xml)"
+            "text": "network_security_config weaknesses: base-config cleartextTrafficPermitted=true (apktool/res/xml/network_security_config.xml); domain-config cleartextTrafficPermitted=true (apktool/res/xml/network_security_config.xml); trusts user-installed CAs (apktool/res/xml/network_security_config.xml)"
           },
           "locations": [
             {
               "physicalLocation": {
                 "artifactLocation": {
-                  "uri": "work/com.secaudit.fixture.obfuscated/apktool/res/xml/network_security_config.xml"
+                  "uri": "apktool/res/xml/network_security_config.xml"
                 }
               }
             }
           ],
           "partialFingerprints": {
-            "primaryLocationHash": "95c5b1a73f9529ba00ca704805517bc72cf75be44d063aa20483ab7f85356646"
+            "primaryLocationHash": "296f556e04410d4da3a1dbe8d72421a79f6d5730b01b2444e3176256f5c1f446"
           }
         },
         {

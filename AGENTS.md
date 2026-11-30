@@ -44,10 +44,12 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1176 passed,
-  5 skipped (~25s), touches no device, tool, or network. (The count is asserted
-  against the real suite by the doc-count test, so update it whenever tests are
-  added or removed.)
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1203 passed,
+  5 skipped (~60s). No device or network is touched, but the fixture-pipeline
+  tests in `TestFindingIdentityStability` do invoke apktool/jadx, so a checkout
+  without the vendored tools is not assumed green. (The count is asserted
+  against the real suite by the doc-count test, which measures it through
+  unittest discovery, so update it whenever tests are added or removed.)
   Fixture smoke tests: `SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke`
   (runs vulnerable `TestFixtureSmoke`, clean `TestCleanFixtureSmoke`, v1-only `TestV1OnlyFixtureSmoke`, and obfuscated `TestObfuscatedFixtureSmoke`).
   Live device test: `.venv/bin/python -m pytest -q -k TestDeviceSmoke --requires-device`.
@@ -72,7 +74,11 @@ discrepancy and fix the right doc — don't silently pick one.
 - `audit/baseline.json` — accepted-risk suppressions (`rule_id`, optional
   `package`, reason/by/date); applied by `report.apply_baseline()`, excluded
   from `_score`/`_table`/`_masvs_table` but still rendered as their own report
-  section. Config only — never secrets.
+  section. `finding_id`-scoped entries hash the *relocated* evidence/location
+  (`static_common.relocate_work_paths`), so they are content-derived and
+  independent of the work directory — regenerate the baseline after a SecAudit
+  upgrade, and prefer `entity`/`rule_id` scope for anything long-lived. Config
+  only — never secrets.
 - `audit/lib/rules_code.py` + `rules_manifest.py` — pure rule data; the
   `static_*.py` modules execute them. `rules_code.py` holds three lists:
   `RULES` (Java/Kotlin),

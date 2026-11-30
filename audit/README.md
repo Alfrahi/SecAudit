@@ -429,6 +429,7 @@ machine-specific absolute paths.
               "butterknife/"],
               "thirdparty_weight": 0.5, "include_sdk_scan": false,
               "sdk_findings_cap": 20,
+              "graph_enabled": true,   // build the component/permission graph
               "secrets": { "min_entropy": 3.5, "min_length": 16,
                            "resource_file_max_bytes": 2097152,
                            "resource_total_max_bytes": 20971520 } },
@@ -761,7 +762,7 @@ and do not reduce the score.
 | `PRIV-SMS` | SMS send or inbox access | high | MASVS-PRIVACY-2 | CWE-200 | likely |
 | `PRIV-LOCATION` | Location tracking requested | medium | MASVS-PRIVACY-2 | CWE-200 | likely |
 | `WEB-JS-BRIDGE` | JavaScript bridge exposed to WebView | high | MASVS-PLATFORM-2 | CWE-749 | likely |
-| `WEB-JS-ENABLED` | JavaScript enabled in WebView | low | MASVS-PLATFORM-2 | CWE-749 | info |
+| `WEB-JS-ENABLED` | JavaScript enabled in WebView | low | MASVS-PLATFORM-2 | CWE-749 | potential |
 | `WEB-FILE-ACCESS` | WebView file/universal access from file URLs enabled | high | MASVS-PLATFORM-2 | CWE-79 | likely |
 | `WEB-UNIVERSAL-FILE-ACCESS` | WebView universal file access enabled | high | MASVS-PLATFORM-2 | CWE-79 | likely |
 | `WEB-SSL-ERROR` | WebView proceeds through TLS errors | critical | MASVS-NETWORK-2 | CWE-295 | likely |
@@ -1575,6 +1576,16 @@ rule-wide entries (`rule_id` without `finding_id`/`entity`) continue to work
 with a `legacy_scope=true` warning and can be migrated with
 `./scripts/migrate_baseline.py`.
 
+`finding_id` is content-derived: it hashes the (redacted) evidence and location,
+which is what makes it stable when line numbers shift between builds. The report
+loader also strips the absolute work-directory path out of every engine's
+findings before the hash, so the id no longer depends on where the pipeline ran
+either. A v2 entry recorded by an **older build** — whose evidence still embedded
+that path — therefore stops matching after an upgrade, and the accepted risk
+reappears as a finding with an unmatched-baseline warning. Re-generate v2
+baselines when upgrading, and prefer `entity` + `rule_id` (or plain `rule_id`)
+scope, which is immune to the evidence text changing.
+
 Omit `package` only for cross-app suppressions. Like `config.json`, this file
 carries identifiers and sign-off information only — never credentials.
 
@@ -1785,7 +1796,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1176 passed, 5 skipped, no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1203 passed, 5 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .

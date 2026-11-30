@@ -206,8 +206,8 @@ ul { padding-left: 2em; }
 <li><strong>MASVS:</strong> MASVS-NETWORK-1</li>
 <li><strong>Confidence:</strong> confirmed</li>
 <li><strong>Source:</strong> static</li>
-<li><strong>Location:</strong> <code>work/com.secaudit.fixture.obfuscated/apktool/res/xml/network_security_config.xml</code></li>
-<li><strong>Evidence:</strong> base-config cleartextTrafficPermitted=true (work/com.secaudit.fixture.obfuscated/apktool/res/xml/network_security_config.xml); domain-config cleartextTrafficPermitted=true (work/com.secaudit.fixture.obfuscated/apktool/res/xml/network_security_config.xml); trusts user-installed CAs (work/com.secaudit.fixture.obfuscated/apktool/res/xml/network_security_config.xml)</li>
+<li><strong>Location:</strong> <code>apktool/res/xml/network_security_config.xml</code></li>
+<li><strong>Evidence:</strong> base-config cleartextTrafficPermitted=true (apktool/res/xml/network_security_config.xml); domain-config cleartextTrafficPermitted=true (apktool/res/xml/network_security_config.xml); trusts user-installed CAs (apktool/res/xml/network_security_config.xml)</li>
 <li><strong>CWE:</strong> CWE-16</li>
 <li><strong>Description:</strong> Cleartext domains, user-trust anchors, or missing certificate pinning in the app&#x27;s network security config. Sections the platform honours only in debuggable builds (debug-overrides and the user trust anchors they add) are downgraded to info on release-signed builds, where they are inert.</li>
 <li><strong>Impact:</strong> Some or all traffic remains interceptable despite a modern TLS configuration.</li>
@@ -402,11 +402,11 @@ ul { padding-left: 2em; }
 <h3>Component Reachability &amp; WebView Trust Boundaries</h3>
 <table>
 <tr><th>Component</th><th>Type</th><th>Exported</th><th>Guard / Permission</th><th>Reachability</th><th>Entry Points / Extras</th></tr>
+<tr><td>`.BootReceiver`</td><td>receiver</td><td>yes</td><td>none</td><td>`any_app`</td><td>android.intent.action.BOOT_COMPLETED</td></tr>
+<tr><td>`.LeakyProvider`</td><td>provider</td><td>yes</td><td>none</td><td>`any_app`</td><td>content://com.secaudit.fixture.leaky</td></tr>
 <tr><td>`.MainActivity`</td><td>activity</td><td>yes</td><td>none</td><td>`any_app`</td><td>secureaudit://login, android.intent.action.VIEW</td></tr>
 <tr><td>`.SecretActivity`</td><td>activity</td><td>yes</td><td>none</td><td>`any_app`</td><td>—</td></tr>
 <tr><td>`.SyncService`</td><td>service</td><td>yes</td><td>none</td><td>`any_app`</td><td>—</td></tr>
-<tr><td>`.BootReceiver`</td><td>receiver</td><td>yes</td><td>none</td><td>`any_app`</td><td>android.intent.action.BOOT_COMPLETED</td></tr>
-<tr><td>`.LeakyProvider`</td><td>provider</td><td>yes</td><td>none</td><td>`any_app`</td><td>content://com.secaudit.fixture.leaky</td></tr>
 </table>
 <ul>
 <li><strong>Graph summary:</strong> 5 component(s), 5 exported, 0 unresolved edge(s).</li>

@@ -1,9 +1,13 @@
 """Shared primitives for the static stage: coverage context, config
-resolution, finding construction, comment-stripping, source scanning, and the
-AndroidManifest namespace used by every static sub-module."""
+resolution, finding construction, comment-stripping, source scanning, the
+AndroidManifest namespace used by every static sub-module, and the
+work-dir path relocation that makes finding identity independent of where the
+pipeline ran (also applied by the report loader for the other engines)."""
 from __future__ import annotations
 
 import contextvars
+import functools
+import os
 import re
 from pathlib import Path
 
@@ -432,3 +436,208 @@ def extract_declared_permissions(manifest_data: dict, badging_data: dict | None 
                     if m:
                         declared.add(m.group(1))
     return declared
+
+
+# Characters that may continue a path component.  Anything else - whitespace,
+# brackets, quotes, ``:`` ``,`` ``;`` ``=`` - *ends* the path, so a work-dir
+# reference followed by one of those is still a complete reference and must be
+# relocated (an evidence line reads ``... (work/<slug>/apktool/x.xml)``, where a
+# closing parenthesis ends the path just as a separator does).
+_PATH_CHARS = r"A-Za-z0-9_.\-~+@"
+
+# A pattern that can never match, used for a prefix that carries no component
+# (``/``) so a root-level work dir can never be turned into a strip-everything
+# substitution.
+_NO_MATCH = re.compile(r"(?!)")
+
+
+@functools.lru_cache(maxsize=64)
+def _compile_prefix(prefix: str, *, anchored: bool) -> "re.Pattern[str]":
+    """Compile one spelling of a work-directory prefix into a match pattern.
+
+    Results are cached: the report loader runs this once per engine artefact,
+    and every call otherwise recompiled the same handful of patterns.
+
+    Three properties make the pattern safe to run over evidence prose:
+
+    * every separator position accepts *either* spelling (``/`` or ``\\``), so a
+      POSIX ``base`` relocates a path that a Windows-built tool reported with
+      backslashes (and the reverse) instead of silently missing it;
+    * *all* leading separators are kept, so a UNC work dir
+      (``\\\\host\\share\\...``, which starts with two) matches; dropping them
+      would leave a stray separator behind and let the pattern match inside a
+      longer path;
+    * the match is delimited on both sides.  A preceding separator or path
+      character means the prefix sits inside a longer path
+      (``sibling/<base>/x.xml``) and is therefore *not* the work root; a
+      following path character means the prefix is only part of a longer name
+      (``<base>.bak``, ``<base>-notes``).  A following *separator* is the
+      wanted case: that is the boundary between the work dir and the in-tree
+      remainder, which is what gets kept.
+
+    ``anchored`` replaces the leading delimiter guard with ``\\A``, because
+    ``location`` and per-location ``file`` values *are* the path and start with
+    it: a work-directory name that only appears mid-string must be left alone.
+    """
+    parts = [p for p in re.split(r"[/\\]", prefix) if p]
+    if not parts:
+        return _NO_MATCH
+    # ``Path("")`` and ``"/"`` are already excluded, so ``parts`` is non-empty
+    # exactly when there is something to strip.
+    leading = re.match(r"[/\\]+", prefix)
+    body = (r"[/\\]" * len(leading.group(0)) if leading else "") + \
+        r"[/\\]".join(re.escape(p) for p in parts)
+    head = r"\A" if anchored else r"(?<![%s/\\])" % _PATH_CHARS
+    # A following separator is the boundary between the work dir and its
+    # in-tree remainder and is consumed with the prefix; a following path
+    # character means the prefix is only part of a longer name, so the whole
+    # match fails and nothing is stripped.
+    return re.compile(head + body + r"(?:[/\\]|(?![%s]))" % _PATH_CHARS)
+
+
+def relocate_work_paths(findings: list, base: Path) -> list:
+    """Rewrite work-directory paths in findings to stable in-tree ones.
+
+    Evidence and location strings are hashed into ``evidence_sha256`` and, from
+    there, ``finding_id``.  A finding whose evidence embeds the work-directory
+    path therefore gets a different identity every time the pipeline runs from a
+    different directory (a temporary work dir, another checkout, or another
+    machine), which silently breaks stable finding ids, accepted-risk
+    suppressions keyed on them, and run-to-run diffs.
+
+    Stripping the work-dir prefix leaves the in-tree path (for example
+    ``apktool/res/xml/network_security_config.xml``) so identity depends only
+    on the APK content.  Six properties keep the rewrite safe:
+
+    * the prefix is only stripped where a path ends - at a separator, at a
+      non-path character (``)``, ``:``, ``,``, ``;``, whitespace, ...) or at the
+      end of the string - so a sibling directory or file whose name merely
+      starts with the work-directory name (``com.example.app`` versus
+      ``com.example.app.bak``) is never mangled, and a reference embedded in
+      prose is still relocated;
+    * both separators are accepted at every position of the prefix, so a
+      POSIX ``base`` relocates backslash-spelled paths and vice versa, and every
+      leading separator is kept so a UNC work dir matches;
+    * four spellings are stripped - resolved, as-given, normalised and
+      absolute-but-unresolved - because a relative ``--work-dir`` leaves the
+      decoded paths relative to the current directory (the absolute form alone
+      would never match), a tool that normpaths its output disagrees with a base
+      written containing ``..``, and ``resolve`` deliberately returns the
+      *physical* path, which a tool handed the symlinked spelling never reports;
+    * location and per-location file are anchored to the start of the string,
+      because they *are* the path, while evidence, snippet and entity id embed
+      paths inside prose and must be matched wherever they appear - but never
+      *inside* a longer path, which a leading delimiter guard excludes;
+    * a degenerate base (``None``, or ``Path("")`` which pathlib folds to
+      ``Path(".")`` and which stays truthy) is a no-op, so it can never compile
+      the current working directory into a pattern and strip it out of a real
+      finding;
+    * a reference that ends the string is stripped to nothing, which is
+      deterministic: a work dir that cannot be resolved is still stable, and a
+      trailing space left in prose is far cheaper than an unstable finding id.
+
+    Only the fields that can carry a work-dir path are rewritten: ``location``,
+    ``evidence``, ``snippet``, ``locations[].file``, ``locations[].snippet`` and
+    ``entity.id``.  Rule metadata (title, description, impact, remediation,
+    verify) comes from the rule tables and never names a file, and the remaining
+    keys do not feed ``evidence_sha256``/``finding_id``, so they are left exactly
+    as their engine wrote them.
+
+    A finding whose strings were rewritten also loses any ``finding_id``,
+    ``evidence_sha256`` and ``runtime_join_key`` it arrived with, so that the
+    canonical adapter re-derives them from the rewritten text instead of reusing
+    an identity and a correlation key that were hashed over the work-directory
+    paths.  Findings that compare equal - the static stage's own output, an
+    already-relocated artefact - keep the values they carry.
+
+    The input is never mutated: the caller keeps the findings it passed in and
+    receives a new list with rewritten copies, so a shared list cannot be
+    changed underneath another caller.
+    """
+    if not findings or base is None:
+        return findings
+
+    base_path = Path(base)
+    if base_path == Path(""):
+        return findings
+
+    resolved = str(base_path.resolve())
+    as_given = str(base_path)
+    # A tool that hands back normpath'd output (``work/<slug>/...``) will not
+    # match the as-given spelling of a base written with ``..`` in it, so the
+    # normalised form is tried too.  ``abspath`` covers the absolute *logical*
+    # spelling, which ``resolve`` deliberately does not: when the work dir is
+    # reached through a symlink, ``resolve`` returns the physical path while a
+    # tool that was handed the symlinked path reports the logical one.
+    normalized = os.path.normpath(as_given)
+    absolute = os.path.abspath(as_given)
+    # dict.fromkeys keeps the first occurrence of each distinct spelling.
+    prefixes = [
+        p for p in dict.fromkeys((resolved, as_given, normalized, absolute)) if p
+    ]
+    if not prefixes:
+        return findings
+
+    _anywhere = tuple(_compile_prefix(p, anchored=False) for p in prefixes)
+    _at_start = tuple(_compile_prefix(p, anchored=True) for p in prefixes)
+
+    def _rel(text: object, patterns) -> object:
+        if not isinstance(text, str):
+            return text
+        for pattern in patterns:
+            text = pattern.sub("", text)
+        return text
+
+    def _rel_loc(loc: object) -> object:
+        if not isinstance(loc, dict):
+            return loc
+        new_loc = dict(loc)
+        if "file" in new_loc:
+            new_loc["file"] = _rel(new_loc.get("file"), _at_start)
+        if "snippet" in new_loc:
+            new_loc["snippet"] = _rel(new_loc.get("snippet"), _anywhere)
+        return new_loc
+
+    out: list = []
+    for finding in findings:
+        if not isinstance(finding, dict):
+            out.append(finding)
+            continue
+        new_finding = dict(finding)
+        if "location" in new_finding:
+            new_finding["location"] = _rel(new_finding.get("location"), _at_start)
+        for key in ("evidence", "snippet"):
+            if key in new_finding:
+                new_finding[key] = _rel(new_finding.get(key), _anywhere)
+        locs = new_finding.get("locations")
+        if isinstance(locs, list):
+            new_finding["locations"] = [_rel_loc(loc) for loc in locs]
+        entity = new_finding.get("entity")
+        if isinstance(entity, dict):
+            # ``schema._adapt_common`` *preserves* an incoming entity rather
+            # than re-deriving it from the location, so a canonical artefact
+            # whose ``entity.id`` embeds the work dir keeps an absolute path in
+            # the report, in ``runtime_join_key.entity_id`` and in correlation.
+            new_entity = dict(entity)
+            if "id" in new_entity:
+                new_entity["id"] = _rel(new_entity.get("id"), _anywhere)
+            new_finding["entity"] = new_entity
+        if new_finding != finding:
+            # The identity is hashed from the very strings that were just
+            # rewritten, so a finding that already carries one - sca.json,
+            # mobsf.json and every plugin artefact pass through
+            # ``schema.adapt_findings`` before they are written - would keep a
+            # path-dependent ``finding_id`` and defeat the rewrite entirely.
+            # Dropping both makes ``schema._adapt_common`` derive them from the
+            # rewritten text; an already-relocated finding compares equal, so the
+            # id its artefact was written with survives untouched.
+            new_finding.pop("finding_id", None)
+            new_finding.pop("evidence_sha256", None)
+            # ``runtime_join_key`` is derived (``schema.derive_runtime_join_key``
+            # preserves an incoming one, including a ``smali_class`` it built from
+            # an unrelocated location) and its ``join_id`` embeds the entity id,
+            # so it is dropped for the same reason and re-derived from the
+            # rewritten location/entity.
+            new_finding.pop("runtime_join_key", None)
+        out.append(new_finding)
+    return out
