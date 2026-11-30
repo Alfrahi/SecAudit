@@ -1,8 +1,10 @@
 """Load and canonicalise findings from every engine's result artefacts.
 
-Reads static/sca/mobsf/dynamic/zap/plugin JSON, validates each through the
-canonical schema, backfills rule metadata, applies the accepted-risk baseline
-*before* canonicalisation, then correlates and arbitrates across engines.
+Reads static/sca/mobsf/dynamic/zap/plugin JSON, relocates work-directory paths
+out of each engine's list so finding identity is content-derived, validates
+through the canonical schema, backfills rule metadata, applies the accepted-risk
+baseline *before* canonicalisation, then correlates and arbitrates across
+engines.
 """
 from __future__ import annotations
 
@@ -13,6 +15,7 @@ from . import correlate as CORR
 from . import rules_code as RC
 from . import rules_manifest as RM
 from . import schema as SC
+from .static_common import relocate_work_paths
 from .report_arbitrate import apply_arbitration
 from .report_baseline import apply_baseline
 from .report_common import _canonical_rule_id
@@ -20,6 +23,31 @@ from .report_common import _canonical_rule_id
 _CODE_RULES_BY_ID = {
     r["id"]: r for r in list(RC.NATIVE_RULES) + list(RC.SMALI_RULES) + list(RC.RULES)
 }
+
+
+def _relocate_engine_findings(items: list, base: Path) -> list:
+    """Rewrite work-directory paths out of one engine's findings.
+
+    ``finding_id`` is derived from the evidence and location strings, so a
+    finding that embeds the absolute work-directory path changes identity every
+    time the pipeline runs from another directory - silently invalidating the
+    accepted-risk suppressions keyed on that id and making every run-to-run diff
+    report the finding as both new and fixed.
+
+    The static stage relocates when it *writes* ``static.json``; the other engine
+    stages do not, and neither does an artifact restored from the static cache or
+    written by an earlier build.  Relocating every engine's list here - once,
+    before canonicalisation, so the hash is taken over the rewritten text - is
+    what makes identity content-derived for all engines rather than only for the
+    static one.  Re-running it over already-relocated findings is a no-op.
+    """
+    try:
+        return relocate_work_paths(items, base)
+    except OSError as exc:
+        # A work dir that cannot be resolved must not stop a report; the
+        # findings simply keep the paths their engine wrote.
+        C.warn(f"could not relocate work-dir paths under {base}: {exc}")
+        return items
 
 
 def _backfill_metadata(f: dict) -> dict:
@@ -151,7 +179,7 @@ def load_findings(slug: str, cfg: C.Config | dict | None = None) -> list[dict]:
             src = name.split(".")[0]
             accepted = 0
             rejected = 0
-            for f in d["findings"]:
+            for f in _relocate_engine_findings(d["findings"], base):
                 if not isinstance(f, dict):
                     C.warn(f"{src}: rejected non-object finding")
                     rejected += 1
@@ -168,7 +196,7 @@ def load_findings(slug: str, cfg: C.Config | dict | None = None) -> list[dict]:
                 C.warn(f"{src}: all {rejected} finding(s) in {name} failed validation; report counts will differ from stage summary")
     dyn = C.read_json(base / "dynamic" / "findings.json")
     if dyn:
-        dyn_items = dyn.get("findings", [])
+        dyn_items = _relocate_engine_findings(dyn.get("findings", []) or [], base)
         accepted = 0
         rejected = 0
         for f in dyn_items:
@@ -182,7 +210,7 @@ def load_findings(slug: str, cfg: C.Config | dict | None = None) -> list[dict]:
             C.warn(f"dynamic: all {rejected} finding(s) failed validation; report counts will differ from stage summary")
     zapd = C.read_json(base / "dynamic" / "zap" / "zap_passive.json")
     if zapd:
-        zap_items = zapd.get("alerts", [])
+        zap_items = _relocate_engine_findings(zapd.get("alerts", []) or [], base)
         accepted = 0
         rejected = 0
         for a in zap_items:
@@ -207,7 +235,7 @@ def load_findings(slug: str, cfg: C.Config | dict | None = None) -> list[dict]:
         eng = str(pdata.get("engine") or p.name.split(".")[1] or "plugin").strip()
         accepted = 0
         rejected = 0
-        for item in pdata.get("findings", []):
+        for item in _relocate_engine_findings(pdata.get("findings", []) or [], base):
             if not isinstance(item, dict):
                 C.warn(f"{eng}: rejected non-object plugin finding")
                 rejected += 1

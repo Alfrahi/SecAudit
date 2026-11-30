@@ -201,8 +201,8 @@ the app (for example `EncryptedSharedPreferences` in use)._
 - **MASVS:** MASVS-NETWORK-1
 - **Confidence:** confirmed
 - **Source:** static
-- **Location:** `work/com.secaudit.fixture.obfuscated/apktool/res/xml/network_security_config.xml`
-- **Evidence:** base-config cleartextTrafficPermitted=true (work/com.secaudit.fixture.obfuscated/apktool/res/xml/network_security_config.xml); domain-config cleartextTrafficPermitted=true (work/com.secaudit.fixture.obfuscated/apktool/res/xml/network_security_config.xml); trusts user-installed CAs (work/com.secaudit.fixture.obfuscated/apktool/res/xml/network_security_config.xml)
+- **Location:** `apktool/res/xml/network_security_config.xml`
+- **Evidence:** base-config cleartextTrafficPermitted=true (apktool/res/xml/network_security_config.xml); domain-config cleartextTrafficPermitted=true (apktool/res/xml/network_security_config.xml); trusts user-installed CAs (apktool/res/xml/network_security_config.xml)
 - **CWE:** CWE-16
 - **Description:** Cleartext domains, user-trust anchors, or missing certificate pinning in the app's network security config. Sections the platform honours only in debuggable builds (debug-overrides and the user trust anchors they add) are downgraded to info on release-signed builds, where they are inert.
 - **Impact:** Some or all traffic remains interceptable despite a modern TLS configuration.
@@ -400,11 +400,11 @@ invoke-static {}, Landroid/os/Environment;->getExternalStorageDirectory()Ljava/i
 
 | Component | Type | Exported | Guard / Permission | Reachability | Entry Points / Extras |
 |---|---|---|---|---|---|
+| `.BootReceiver` | receiver | yes | none | `any_app` | android.intent.action.BOOT_COMPLETED |
+| `.LeakyProvider` | provider | yes | none | `any_app` | content://com.secaudit.fixture.leaky |
 | `.MainActivity` | activity | yes | none | `any_app` | secureaudit://login, android.intent.action.VIEW |
 | `.SecretActivity` | activity | yes | none | `any_app` | — |
 | `.SyncService` | service | yes | none | `any_app` | — |
-| `.BootReceiver` | receiver | yes | none | `any_app` | android.intent.action.BOOT_COMPLETED |
-| `.LeakyProvider` | provider | yes | none | `any_app` | content://com.secaudit.fixture.leaky |
 
 - **Graph summary:** 5 component(s), 5 exported, 0 unresolved edge(s).
 

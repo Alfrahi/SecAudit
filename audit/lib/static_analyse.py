@@ -53,8 +53,11 @@ def _rules_digest() -> str:
 
 # Bumped whenever the analyzer's own output shape changes (for example the
 # native_scan coverage statement), so a warm cache cannot serve an artefact
-# written by the previous behaviour.
-ANALYZER_VERSION = "static/1.2"
+# written by the previous behaviour.  1.3 relocates work-directory paths out of
+# finding evidence/location before hashing, which changes the emitted evidence
+# text and therefore evidence_sha256/finding_id; ``_rules_digest`` cannot see
+# that, because it only covers the rule tables.
+ANALYZER_VERSION = "static/1.3"
 
 
 def static_analyzer_version() -> str:

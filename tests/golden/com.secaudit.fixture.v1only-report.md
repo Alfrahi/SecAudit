@@ -8,7 +8,7 @@
 
 **Engagement:** Local Services Android App Audit
 
-_Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); 16 potential lead(s) are itemised in Appendix B and cannot gate the build._
+_Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); 17 potential lead(s) are itemised in Appendix B and cannot gate the build._
 
 ## 1. Summary
 
@@ -17,9 +17,9 @@ _Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); 16 
 | Critical | 5 |
 | High | 14 |
 | Medium | 9 |
-| Low | 2 |
+| Low | 1 |
 | Informational | 3 |
-| Heuristic leads (Appendix B) | 16 |
+| Heuristic leads (Appendix B) | 17 |
 
 **Risk score: 5/100** — critical
 
@@ -94,7 +94,6 @@ _Control coverage (24 controls, pessimistic roll-up): `not_tested`: 21, `not_run
 | `NATIVE-CLEARTEXT` | Medium | 1 | 1 |
 | `STORE-EXTERNAL` | Medium | 1 | 1 |
 | `MANIFEST-SDK` | Low | 1 | 1 |
-| `WEB-JS-ENABLED` | Low | 1 | 1 |
 | `MANIFEST-EXPORTED-COMPONENTS` | Informational | 1 | 1 |
 | `NATIVE-CERT-PINNING` | Informational | 1 | 1 |
 | `NATIVE-KEYSTORE` | Informational | 1 | 1 |
@@ -298,8 +297,8 @@ cipher.init(1, new SecretKeySpec("[REDACTED]".getBytes(), "AES"));
 - **MASVS:** MASVS-NETWORK-1
 - **Confidence:** confirmed
 - **Source:** static
-- **Location:** `work/com.secaudit.fixture.v1only/apktool/res/xml/network_security_config.xml`
-- **Evidence:** base-config cleartextTrafficPermitted=true (work/com.secaudit.fixture.v1only/apktool/res/xml/network_security_config.xml); domain-config cleartextTrafficPermitted=true (work/com.secaudit.fixture.v1only/apktool/res/xml/network_security_config.xml); trusts user-installed CAs (work/com.secaudit.fixture.v1only/apktool/res/xml/network_security_config.xml)
+- **Location:** `apktool/res/xml/network_security_config.xml`
+- **Evidence:** base-config cleartextTrafficPermitted=true (apktool/res/xml/network_security_config.xml); domain-config cleartextTrafficPermitted=true (apktool/res/xml/network_security_config.xml); trusts user-installed CAs (apktool/res/xml/network_security_config.xml)
 - **CWE:** CWE-16
 - **Description:** Cleartext domains, user-trust anchors, or missing certificate pinning in the app's network security config. Sections the platform honours only in debuggable builds (debug-overrides and the user trust anchors they add) are downgraded to info on release-signed builds, where they are inert.
 - **Impact:** Some or all traffic remains interceptable despite a modern TLS configuration.
@@ -661,27 +660,7 @@ http://192.168.1.50:8080/data
 - **Remediation:** Raise targetSdk to a current level and retire support for legacy Android versions.
 - **Verification:** Decoded AndroidManifest.xml uses-sdk.
 
-### 30. JavaScript enabled in WebView
-
-- **ID:** WEB-JS-ENABLED
-- **Severity:** Low
-- **MASVS:** MASVS-PLATFORM-2
-- **Confidence:** info
-- **Source:** static
-- **Location:** `com/secaudit/fixture/VulnApp.java:76`
-- **Evidence:** 1 occurrence(s) across 1 file(s); impact: Only an issue when combined with remote content or bridges. [runtime call: configureWebView]
-**More:** `com/secaudit/fixture/VulnApp.java:76`
-- **CWE:** CWE-749
-- **Description:** Only an issue when combined with remote content or bridges.
-- **Impact:** Only an issue when combined with remote content or bridges.
-- **Remediation:** Disable JavaScript unless required; when enabled, restrict file access, avoid bridges, and validate all navigations.
-- **Verification:** Confirm setJavaScriptEnabled(true) is paired with safe file/URL access settings and no JS bridge.
-- **Trust Boundary:** `unverified_origin` — bridge/file surface (bridge=nativeBridge, universal/file URL access enabled, SSL error proceed()) configured without static loadUrl() origin trace; do not assume remote JS exploitability without confirming loaded origin
-```text
-settings.setJavaScriptEnabled(true);
-```
-
-### 31. Exported component inventory
+### 30. Exported component inventory
 
 - **ID:** MANIFEST-EXPORTED-COMPONENTS
 - **Severity:** Informational
@@ -697,7 +676,7 @@ settings.setJavaScriptEnabled(true);
 - **Verification:** Decoded AndroidManifest.xml export analysis.
 - **Reachability:** `any_app` — (5 any app; 0 unresolved edge(s))
 
-### 32. Certificate pinning indicator in native library
+### 31. Certificate pinning indicator in native library
 
 - **ID:** NATIVE-CERT-PINNING
 - **Severity:** Informational
@@ -716,7 +695,7 @@ settings.setJavaScriptEnabled(true);
 cert_pinner
 ```
 
-### 33. Hardware keystore integration indicator in native library
+### 32. Hardware keystore integration indicator in native library
 
 - **ID:** NATIVE-KEYSTORE
 - **Severity:** Informational
@@ -741,11 +720,11 @@ AndroidKeyStore
 
 | Component | Type | Exported | Guard / Permission | Reachability | Entry Points / Extras |
 |---|---|---|---|---|---|
+| `.BootReceiver` | receiver | yes | none | `any_app` | android.intent.action.BOOT_COMPLETED |
+| `.LeakyProvider` | provider | yes | none | `any_app` | content://com.secaudit.fixture.leaky |
 | `.MainActivity` | activity | yes | none | `any_app` | secureaudit://login, android.intent.action.VIEW; extras: callback, extra |
 | `.SecretActivity` | activity | yes | none | `any_app` | — |
 | `.SyncService` | service | yes | none | `any_app` | — |
-| `.BootReceiver` | receiver | yes | none | `any_app` | android.intent.action.BOOT_COMPLETED |
-| `.LeakyProvider` | provider | yes | none | `any_app` | content://com.secaudit.fixture.leaky |
 
 - **Graph summary:** 5 component(s), 5 exported, 0 unresolved edge(s).
 
@@ -787,7 +766,7 @@ SCA stage was not run; bundled library inventory not assessed.
 
 ## Appendix B — Analyst triage (unverified leads)
 
-**Count:** 16
+**Count:** 17
 
 _Potential findings represent heuristic leads that carry reduced weight (0.35) in the risk score and cannot gate the build._
 
@@ -1042,7 +1021,27 @@ static_iv=0123456789abcdef
 http://192.168.1.50:8080/data
 ```
 
-### 14. No certificate pinning declared
+### 14. JavaScript enabled in WebView
+
+- **ID:** WEB-JS-ENABLED
+- **Severity:** Low
+- **MASVS:** MASVS-PLATFORM-2
+- **Confidence:** potential
+- **Source:** static
+- **Location:** `com/secaudit/fixture/VulnApp.java:76`
+- **Evidence:** 1 occurrence(s) across 1 file(s); impact: Only an issue when combined with remote content or bridges. [runtime call: configureWebView]
+**More:** `com/secaudit/fixture/VulnApp.java:76`
+- **CWE:** CWE-749
+- **Description:** Only an issue when combined with remote content or bridges.
+- **Impact:** Only an issue when combined with remote content or bridges.
+- **Remediation:** Disable JavaScript unless required; when enabled, restrict file access, avoid bridges, and validate all navigations.
+- **Verification:** Confirm setJavaScriptEnabled(true) is paired with safe file/URL access settings and no JS bridge.
+- **Trust Boundary:** `unverified_origin` — bridge/file surface (bridge=nativeBridge, universal/file URL access enabled, SSL error proceed()) configured without static loadUrl() origin trace; do not assume remote JS exploitability without confirming loaded origin
+```text
+settings.setJavaScriptEnabled(true);
+```
+
+### 15. No certificate pinning declared
 
 - **ID:** MANIFEST-NO-PINNING
 - **Severity:** Informational
@@ -1057,7 +1056,7 @@ http://192.168.1.50:8080/data
 - **Remediation:** Pin public keys for high-value hosts (with a backup pin) using the standard OkHttp CertificatePinner or network_security_config pin-set.
 - **Verification:** Absence of pin-set in res/xml/*.xml and CertificatePinner in decompiled code.
 
-### 15. No FLAG_SECURE protection on activity
+### 16. No FLAG_SECURE protection on activity
 
 - **ID:** MANIFEST-FLAG-SECURE
 - **Severity:** Informational
@@ -1072,7 +1071,7 @@ http://192.168.1.50:8080/data
 - **Remediation:** Call getWindow().setFlags(FLAG_SECURE, FLAG_SECURE) on screens rendering credentials or financial data.
 - **Verification:** Absence of FLAG_SECURE in decompiled sources.
 
-### 16. Symmetric cipher used without an IV
+### 17. Symmetric cipher used without an IV
 
 - **ID:** CRYPTO-NOIV
 - **Severity:** Informational

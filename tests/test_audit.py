@@ -1589,7 +1589,9 @@ class TestReportScoringAndDeduplication(unittest.TestCase):
         """Positive controls and confirmed/likely findings stay in primary, while potential leads move to triage."""
         self.assertFalse(R._is_lead({"rule_id": "PLAT-ENCRYPTED-SP", "severity": "info", "confidence": "likely"}))
         self.assertFalse(R._is_lead({"rule_id": "PLAT-ENCRYPTED-SP", "severity": "info", "positive": True, "confidence": "confirmed"}))
-        self.assertFalse(R._is_lead({"rule_id": "WEB-JS-ENABLED", "severity": "low", "confidence": "info"}))
+        # A conditional WebView configuration observation is the weakest vocabulary
+        # tier, so it is triaged for the analyst instead of gating as a defect.
+        self.assertTrue(R._is_lead({"rule_id": "WEB-JS-ENABLED", "severity": "low", "confidence": "potential"}))
         self.assertFalse(R._is_lead({"rule_id": "MANIFEST-FRAMEWORK", "severity": "info", "confidence": "likely"}))
         # Potential leads (including informational confirmation leads) are segregated into Appendix B
         self.assertTrue(R._is_lead({"rule_id": "CRYPTO-NOIV", "severity": "info", "confidence": "potential"}))
@@ -2817,6 +2819,69 @@ class TestCodeRuleMetadata(unittest.TestCase):
     def test_every_code_rule_has_impact_or_note_fallback(self):
         for rule in RC.RULES:
             self.assertTrue(rule.get("impact") or rule.get("note"), rule["id"])
+
+    def test_every_rule_declares_a_vocabulary_confidence_and_severity(self):
+        """Rule tables must stay inside the canonical severity/confidence sets.
+
+        The canonical finding schema admits exactly ``confirmed``, ``likely``
+        and ``potential`` as confidence values (and a fixed severity set).  A
+        rule that names anything else would be rendered verbatim into reports
+        and written into ``findings.all.json``, where the schema validator
+        rejects it, so the tables are held to the same contract here.
+        """
+        from lib import schema as _SC
+
+        tables = {
+            "RULES": RC.RULES,
+            "NATIVE_RULES": RC.NATIVE_RULES,
+            "SMALI_RULES": RC.SMALI_RULES,
+        }
+        for name, rules in tables.items():
+            for rule in rules:
+                self.assertIn(
+                    str(rule.get("confidence") or "").lower(),
+                    _SC.VALID_CONFIDENCES,
+                    f"{name} rule {rule.get('id')} declares confidence "
+                    f"{rule.get('confidence')!r} outside the fixed vocabulary",
+                )
+                self.assertIn(
+                    str(rule.get("severity") or "").lower(),
+                    _SC.VALID_SEVERITIES,
+                    f"{name} rule {rule.get('id')} declares severity "
+                    f"{rule.get('severity')!r} outside the fixed set",
+                )
+        for rule_id, entry in RM.MANIFEST_RULES.items():
+            declared = entry.get("confidence")
+            if declared is None:
+                # manifest_findings() supplies a default at emission time.
+                continue
+            self.assertIn(
+                str(declared).lower(), _SC.VALID_CONFIDENCES,
+                f"MANIFEST_RULES rule {rule_id} declares confidence "
+                f"{declared!r} outside the fixed vocabulary",
+            )
+            if entry.get("severity") is not None:
+                self.assertIn(
+                    str(entry["severity"]).lower(), _SC.VALID_SEVERITIES,
+                    f"MANIFEST_RULES rule {rule_id} declares severity "
+                    f"{entry['severity']!r} outside the fixed set",
+                )
+
+    def test_scan_code_emits_only_vocabulary_confidence_values(self):
+        """Emitted findings inherit the rule table, so scanning is checked too.
+
+        The WebView JavaScript rule is a conditional configuration observation,
+        which must be carried as the weakest vocabulary tier and triaged as a
+        lead rather than presented as a defect.
+        """
+        (self.src / "Web.java").write_text(
+            'class Web { void f() { settings.setJavaScriptEnabled(true); } }')
+        findings = S.scan_code(self.src)
+        js = [f for f in findings if f.rule_id == "WEB-JS-ENABLED"]
+        self.assertEqual(len(js), 1)
+        data = js[0].as_dict()
+        self.assertEqual(data["confidence"], "potential")
+        self.assertTrue(R._is_lead(data))
 
     def test_scan_code_detects_in_kotlin_file(self):
         (self.src / "KotlinCrypto.kt").write_text(
@@ -6391,6 +6456,668 @@ class TestWorkdirResolution(unittest.TestCase):
         resolved = C.workdir_for(apk)
         self.assertEqual(resolved, self.wd / "custom_target")
 
+
+class TestFindingIdentityStability(unittest.TestCase):
+    """Finding identity must depend only on APK content, not on the work path.
+
+    ``evidence_sha256`` feeds ``finding_id``, so any finding that embeds the
+    absolute work-directory path in its evidence or location would change
+    identity every time the pipeline runs from another directory.  That would
+    silently invalidate accepted-risk suppressions keyed on a finding id and
+    make every run-to-run diff report the finding as both new and fixed.
+    """
+
+    def _analyse(self, work_root: Path, apk: Path) -> dict[str, tuple[str, str]]:
+        old_work = os.environ.get("SECAUDIT_WORK_DIR")
+        old_rep = os.environ.get("SECAUDIT_REPORTS_DIR")
+        reports = work_root / "reports"
+        work_root.mkdir(parents=True, exist_ok=True)
+        reports.mkdir(parents=True, exist_ok=True)
+        try:
+            os.environ["SECAUDIT_WORK_DIR"] = str(work_root)
+            os.environ["SECAUDIT_REPORTS_DIR"] = str(reports)
+            cfg = C.load_config()
+            cfg["paths"] = {"apks": "apks", "work": str(work_root), "reports": str(reports)}
+            res = S.analyse_apk(apk, cfg=cfg)
+        finally:
+            for key, old in (("SECAUDIT_WORK_DIR", old_work), ("SECAUDIT_REPORTS_DIR", old_rep)):
+                if old is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = old
+        return {
+            str(f.get("rule_id")): (str(f.get("finding_id")), str(f.get("evidence_sha256")))
+            for f in res.get("findings", [])
+        }
+
+    def test_netsec_finding_ids_are_identical_across_work_directories(self):
+        fixture = ROOT / "apks" / "sec-fixture-vuln.apk"
+        if not fixture.is_file():
+            self.skipTest("fixture APK not available")
+        with tempfile.TemporaryDirectory() as td_one, tempfile.TemporaryDirectory() as td_two:
+            first = self._analyse(Path(td_one) / "work", fixture)
+            second = self._analyse(Path(td_two) / "work", fixture)
+        self.assertEqual(set(first), set(second))
+        self.assertIn("MANIFEST-NETSEC-CFG", first)
+        for rule_id, identity in first.items():
+            self.assertEqual(identity, second[rule_id], f"{rule_id} identity moved with the work directory")
+
+    def test_relocate_work_paths_strips_only_absolute_work_prefixes(self):
+        from lib.static_common import relocate_work_paths
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td) / "work" / "com.example.app"
+            findings = [
+                {"rule_id": "R1", "location": f"{base}/apktool/res/xml/cfg.xml",
+                 "evidence": f"issue ({base}/apktool/res/xml/cfg.xml)",
+                 "locations": [{"file": f"{base}/apktool/res/xml/cfg.xml", "line": 3}]},
+                {"rule_id": "R2", "location": "com/example/A.java:12",
+                 "evidence": "relative already", "locations": [{"file": "com/example/A.java"}]},
+            ]
+            out = relocate_work_paths(findings, base)
+        self.assertEqual(out[0]["location"], "apktool/res/xml/cfg.xml")
+        self.assertEqual(out[0]["evidence"], "issue (apktool/res/xml/cfg.xml)")
+        self.assertEqual(out[0]["locations"][0]["file"], "apktool/res/xml/cfg.xml")
+        self.assertEqual(out[1]["location"], "com/example/A.java:12")
+        self.assertEqual(out[1]["evidence"], "relative already")
+        self.assertEqual(out[1]["locations"][0]["file"], "com/example/A.java")
+
+    def test_relocate_work_paths_never_matches_a_sibling_name_prefix(self):
+        """A sibling whose name merely starts with the work-dir name is untouched.
+
+        The work directory is named after the package, so a neighbouring app
+        directory (``com.example.app.bak``) or any file whose name starts with
+        the same characters (``com.example.app-notes.txt``) contains the prefix
+        as a bare substring.  Stripping it would corrupt the path and change the
+        evidence hash, which is the instability this helper exists to remove.
+        """
+        from lib.static_common import relocate_work_paths
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td) / "work" / "com.example.app"
+            siblings = [
+                f"{base}.bak/res/xml/cfg.xml",
+                f"{base}-notes.txt",
+                f"{base}.factory/apktool/AndroidManifest.xml",
+            ]
+            findings = [
+                {"rule_id": "R", "location": s, "evidence": f"ev ({s})",
+                 "snippet": f"path={s}", "locations": [{"file": s}]}
+                for s in siblings
+            ]
+            out = relocate_work_paths(findings, base)
+        for original, finding in zip(siblings, out):
+            self.assertEqual(finding["location"], original, original)
+            self.assertEqual(finding["evidence"], f"ev ({original})", original)
+            self.assertEqual(finding["snippet"], f"path={original}", original)
+            self.assertEqual(finding["locations"][0]["file"], original, original)
+
+    def test_relocate_work_paths_handles_a_relative_work_directory(self):
+        """A relative work dir leaves decoded paths relative to the CWD.
+
+        With ``--work-dir relwork`` the findings carry ``relwork/<slug>/...``
+        while the resolved prefix is absolute, so matching only the absolute
+        spelling would silently skip the rewrite and leave the identity
+        dependent on the current working directory.
+        """
+        from lib.static_common import relocate_work_paths
+
+        base = Path("relwork/com.example.app")
+        findings = [
+            {"rule_id": "R", "location": "relwork/com.example.app/apktool/res/xml/cfg.xml",
+             "evidence": "ev (relwork/com.example.app/apktool/res/xml/cfg.xml)",
+             "snippet": "p=relwork/com.example.app/x",
+             "locations": [{"file": "relwork/com.example.app/apktool/res/xml/cfg.xml"}]},
+        ]
+        out = relocate_work_paths(findings, base)
+        self.assertEqual(out[0]["location"], "apktool/res/xml/cfg.xml")
+        self.assertEqual(out[0]["evidence"], "ev (apktool/res/xml/cfg.xml)")
+        self.assertEqual(out[0]["snippet"], "p=x")
+        self.assertEqual(out[0]["locations"][0]["file"], "apktool/res/xml/cfg.xml")
+
+    def test_relocate_work_paths_relocates_snippet_and_leaves_other_keys(self):
+        """Snippet, location, evidence and per-location file are all relocated."""
+        from lib.static_common import relocate_work_paths
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td) / "work" / "com.example.app"
+            finding = {
+                "rule_id": "R",
+                "location": f"{base}/apktool/res/xml/cfg.xml",
+                "evidence": f"ev ({base}/apktool/res/xml/cfg.xml)",
+                "snippet": f"<pin-set>{base}/apktool/res/xml/cfg.xml</pin-set>",
+                "locations": [{"file": f"{base}/apktool/res/xml/cfg.xml"}],
+                "rule_id_untouched": f"{base}/other",
+            }
+            out = relocate_work_paths([finding], base)[0]
+        self.assertEqual(out["location"], "apktool/res/xml/cfg.xml")
+        self.assertEqual(out["evidence"], "ev (apktool/res/xml/cfg.xml)")
+        self.assertEqual(out["snippet"], "<pin-set>apktool/res/xml/cfg.xml</pin-set>")
+        self.assertEqual(out["locations"][0]["file"], "apktool/res/xml/cfg.xml")
+        self.assertEqual(out["rule_id_untouched"], f"{base}/other")
+
+    def test_relocate_work_paths_is_a_noop_without_a_base(self):
+        """A degenerate base must not rewrite anything, not even identity-wise.
+
+        ``Path("")`` folds to ``Path(".")`` and stays truthy, so an explicit
+        empty base would otherwise compile the current working directory into a
+        pattern and strip it out of real findings.  The helper returns the very
+        list it was given, so a caller that passes a degenerate base is not even
+        handed a copy.
+        """
+        from lib.static_common import relocate_work_paths
+
+        findings = [{"rule_id": "R", "location": "a/b.xml", "evidence": "e",
+                     "snippet": "s", "locations": [{"file": "a/b.xml", "snippet": "t"}]}]
+        snapshot = copy.deepcopy(findings)
+        empty: list = []
+        for base in (None, Path(""), Path(".")):
+            out = relocate_work_paths(findings, base)
+            self.assertIs(out, findings)
+            self.assertEqual(out, snapshot, f"base={base!r} mutated the findings")
+        self.assertIs(relocate_work_paths(empty, Path("/tmp/x")), empty)
+
+    def test_relocate_work_paths_does_not_strip_a_prefix_from_mid_string(self):
+        """A work-dir name that only appears *inside* a longer path is left alone.
+
+        ``location`` and per-location ``file`` are anchored to the start of the
+        string because they *are* the path.  Evidence and snippet embed paths in
+        prose, so they are matched anywhere - but only where the path actually
+        begins, not after a separator that makes the match part of a longer path
+        (``foo/<base>/bar.xml``).  Stripping that would rewrite an unrelated
+        sibling path into something that was never there, which corrupts the
+        evidence an analyst reads and moves the evidence hash for a reason that
+        has nothing to do with the work directory.
+        """
+        from lib.static_common import relocate_work_paths
+
+        base = Path("com.example.app")
+        unrelated = "foo/com.example.app/bar.xml"
+        located = relocate_work_paths(
+            [{"rule_id": "R", "location": unrelated, "evidence": f"see ({unrelated})",
+              "snippet": f"p={unrelated}", "locations": [{"file": unrelated}]}], base)[0]
+        self.assertEqual(located["location"], unrelated)
+        self.assertEqual(located["evidence"], f"see ({unrelated})")
+        self.assertEqual(located["snippet"], f"p={unrelated}")
+        self.assertEqual(located["locations"][0]["file"], unrelated)
+
+        # The same string, but the reference really is the work dir: prose that
+        # surrounds the path is kept and only the work-dir prefix goes.
+        prose = f"issue ({unrelated}) under {base}/apktool/res/x.xml"
+        ev = relocate_work_paths([{"rule_id": "R", "evidence": prose}], base)[0]["evidence"]
+        self.assertEqual(ev, f"issue ({unrelated}) under apktool/res/x.xml")
+
+        # An absolute base: the shorter spelling simply is not present, so
+        # neither the location nor the evidence mentions it.
+        abs_base = Path("/home/user/work/com.example.app")
+        untouched = relocate_work_paths(
+            [{"rule_id": "R", "location": unrelated, "evidence": prose}], abs_base)
+        self.assertEqual(untouched[0]["location"], unrelated)
+        self.assertEqual(untouched[0]["evidence"], prose)
+
+        # With the absolute spelling, the location anchors and relocates.
+        own = f"{abs_base}/apktool/res/xml/cfg.xml"
+        relocated = relocate_work_paths([{"rule_id": "R", "location": own}], abs_base)
+        self.assertEqual(relocated[0]["location"], "apktool/res/xml/cfg.xml")
+
+    def test_relocate_work_paths_matches_prose_delimiters_not_just_separators(self):
+        """A work-dir reference ends at any non-path character, not only at '/'.
+
+        Evidence reads ``base-config cleartextTrafficPermitted=true (<path>)``,
+        so the reference is followed by a closing parenthesis, a semicolon, a
+        colon, a comma, a quote or the end of the string.  Requiring a trailing
+        separator left every one of those un-relocated, which is exactly the
+        instability the helper exists to remove.
+        """
+        from lib.static_common import relocate_work_paths
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td) / "work" / "com.example.app"
+            rel = f"{base}/apktool/res/xml/cfg.xml"
+            cases = {
+                f"see ({rel})": "see (apktool/res/xml/cfg.xml)",
+                f"see {rel}; next": "see apktool/res/xml/cfg.xml; next",
+                f"file={rel}: line 4": "file=apktool/res/xml/cfg.xml: line 4",
+                f"a {rel}, b": "a apktool/res/xml/cfg.xml, b",
+                f'"{rel}"': '"apktool/res/xml/cfg.xml"',
+                f"in {rel} end": "in apktool/res/xml/cfg.xml end",
+                f"tree={rel}": "tree=apktool/res/xml/cfg.xml",
+                f"bare {base}": "bare ",
+            }
+            for text, want in cases.items():
+                got = relocate_work_paths([{"evidence": text, "snippet": text}], base)[0]
+                self.assertEqual(got["evidence"], want, text)
+                self.assertEqual(got["snippet"], want, text)
+
+    def test_relocate_work_paths_ignores_a_prefix_nested_in_a_longer_path(self):
+        """Neither separator spelling may turn a nested path into a match.
+
+        ``outer/<base>/x.xml`` contains the work dir as a bare substring, and
+        both the POSIX and the backslash spelling of it do.  Without the leading
+        delimiter guard the rewrite stripped it out of an unrelated path and the
+        evidence then described a file that does not exist.
+        """
+        from lib.static_common import relocate_work_paths
+
+        base = Path("work/com.example.app")
+        nested = [
+            "outer/work/com.example.app/other/file.xml",
+            "outer\\work\\com.example.app\\other\\file.xml",
+        ]
+        for text in nested:
+            out = relocate_work_paths(
+                [{"rule_id": "R", "location": text, "evidence": f"ev ({text})",
+                  "snippet": f"p={text}"}], base)[0]
+            self.assertEqual(out["location"], text, text)
+            self.assertEqual(out["evidence"], f"ev ({text})", text)
+            self.assertEqual(out["snippet"], f"p={text}", text)
+
+        # ... while the same spelling used as a real reference is relocated.
+        self.assertEqual(
+            relocate_work_paths([{"location": "work/com.example.app/other/file.xml"}], base)[0]["location"],
+            "other/file.xml")
+
+    def test_relocate_work_paths_normalises_both_separator_spellings(self):
+        """One pattern must relocate either spelling of the same path.
+
+        A POSIX ``base`` relocates a path a Windows-built tool reported with
+        backslashes (and the reverse); matching only the literal spelling
+        compiled into the prefix silently skipped the rewrite whenever the two
+        disagreed, leaving the identity dependent on which tool wrote the line.
+        """
+        from lib.static_common import relocate_work_paths
+
+        win_base = Path("C:\\work\\com.example.app")
+        win_target = "C:\\work\\com.example.app\\apktool\\res\\x.xml"
+        out = relocate_work_paths(
+            [{"rule_id": "R", "location": win_target, "evidence": f"ev ({win_target})"}], win_base)[0]
+        self.assertEqual(out["location"], "apktool\\res\\x.xml")
+        self.assertEqual(out["evidence"], "ev (apktool\\res\\x.xml)")
+
+        # The same work dir spelled with forward slashes is relocated too.
+        mixed = "C:/work/com.example.app/apktool/res/x.xml"
+        self.assertEqual(
+            relocate_work_paths([{"location": mixed}], win_base)[0]["location"],
+            "apktool/res/x.xml")
+
+        # ... and a POSIX base relocates a backslash-spelled path.
+        back = "work\\com.example.app\\apktool\\res\\x.xml"
+        self.assertEqual(
+            relocate_work_paths([{"location": back}], Path("work/com.example.app"))[0]["location"],
+            "apktool\\res\\x.xml")
+
+    def test_relocate_work_paths_does_not_mutate_its_input(self):
+        """The rewrite is pure: a shared findings list must not change underneath a caller.
+
+        The static stage hands over a freshly built list, but the report loader
+        now runs the same helper over findings read back from JSON that other
+        callers also hold, so in-place mutation there would be a silent
+        side-effect.  Nested ``locations`` entries are copied too.
+        """
+        from lib.static_common import relocate_work_paths
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td) / "work" / "com.example.app"
+            inner = {"file": f"{base}/apktool/A.xml", "snippet": f"from {base}/apktool/A.xml"}
+            findings = [{"rule_id": "R", "location": f"{base}/apktool/A.xml",
+                         "evidence": f"e ({base}/apktool/A.xml)", "locations": [inner]}]
+            snapshot = copy.deepcopy(findings)
+            out = relocate_work_paths(findings, base)
+            self.assertIsNot(out, findings)
+            self.assertEqual(findings, snapshot, "input findings were mutated")
+            self.assertIsNot(out[0]["locations"][0], inner)
+            self.assertEqual(out[0]["locations"][0]["file"], "apktool/A.xml")
+
+    def test_relocate_work_paths_leaves_a_root_level_work_dir_alone(self):
+        """A base of ``/`` must never become a strip-anything substitution."""
+
+        from lib.static_common import relocate_work_paths
+
+        out = relocate_work_paths(
+            [{"rule_id": "R", "location": "/etc/ssl/x.xml", "evidence": "see /etc/ssl/x.xml"}],
+            Path("/"))
+        self.assertEqual(out[0]["location"], "/etc/ssl/x.xml")
+        self.assertEqual(out[0]["evidence"], "see /etc/ssl/x.xml")
+
+    def test_relocate_work_paths_relocates_a_unc_work_directory(self):
+        """A UNC base starts with *two* separators and must keep both.
+
+        Dropping them left a pattern that demanded a single leading separator,
+        so a network work dir never matched and its findings kept an absolute
+        ``\\\\host\\share\\...`` path in the evidence hash.
+        """
+
+        from lib.static_common import relocate_work_paths
+
+        base = Path("\\\\host\\share\\work\\com.example.app")
+        target = "\\\\host\\share\\work\\com.example.app\\apktool\\res\\x.xml"
+        out = relocate_work_paths(
+            [{"rule_id": "R", "location": target, "evidence": f"ev ({target})"}], base)[0]
+        self.assertEqual(out["location"], "apktool\\res\\x.xml")
+        self.assertEqual(out["evidence"], "ev (apktool\\res\\x.xml)")
+
+    def test_relocate_work_paths_accepts_a_base_written_with_parent_refs(self):
+        """A normpath'd tool path must match a base written containing ``..``.
+
+        ``str(Path("work/../work/<pkg>"))`` keeps the ``..``, so a tool that
+        hands back ``work/<pkg>/...`` found no match and the identity stayed
+        dependent on how the base happened to be spelled.
+        """
+
+        from lib.static_common import relocate_work_paths
+
+        base = Path("work/../work/com.example.app")
+        for text in (
+            "work/../work/com.example.app/apktool/res/xml/cfg.xml",
+            "work/com.example.app/apktool/res/xml/cfg.xml",
+        ):
+            out = relocate_work_paths([{"rule_id": "R", "location": text}], base)[0]
+            self.assertEqual(out["location"], "apktool/res/xml/cfg.xml", text)
+
+    def test_relocate_work_paths_relocates_a_path_with_punctuation_in_the_base(self):
+        """A work dir may contain spaces, ``&`` and parentheses.
+
+        Those characters are only *delimiters* when they sit at the edge of the
+        reference; inside the prefix they are part of it, so they must not stop
+        the rewrite.
+        """
+
+        from lib.static_common import relocate_work_paths
+
+        with tempfile.TemporaryDirectory(prefix="Work & Audit (CI) ") as td:
+            base = Path(td) / "work" / "com.example.app"
+            target = f"{base}/apktool/res/xml/cfg.xml"
+            out = relocate_work_paths(
+                [{"rule_id": "R", "location": target, "evidence": f"see ({target})"}], base)[0]
+        self.assertEqual(out["location"], "apktool/res/xml/cfg.xml")
+        self.assertEqual(out["evidence"], "see (apktool/res/xml/cfg.xml)")
+
+    def test_relocate_work_paths_relocates_entity_id(self):
+        """``schema._adapt_common`` *preserves* an incoming entity, not re-derives it.
+
+        A canonical artefact (static.json, a plugin's findings.*.json) that
+        carries an ``entity.id`` built from an absolute work path would otherwise
+        keep that path in the report, in ``runtime_join_key.entity_id`` and in
+        cross-engine correlation, even after its location was rewritten.
+        """
+
+        from lib.static_common import relocate_work_paths
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td) / "work" / "com.example.app"
+            finding = {
+                "rule_id": "R",
+                "location": f"{base}/apktool/A.xml",
+                "entity": {"type": "file", "id": f"{base}/apktool/A.xml", "package": ""},
+            }
+            out = relocate_work_paths([finding], base)[0]
+        self.assertEqual(out["entity"]["id"], "apktool/A.xml")
+        self.assertEqual(out["entity"]["type"], "file")
+        # The caller's entity dict is a copy, not a rewrite in place.
+        self.assertEqual(finding["entity"]["id"], f"{base}/apktool/A.xml")
+
+    def test_compile_prefix_patterns_are_cached(self):
+        """The loader compiles the same prefix for every engine artefact."""
+
+        from lib import static_common as SCM
+
+        first = SCM._compile_prefix("work/com.example.app", anchored=True)
+        second = SCM._compile_prefix("work/com.example.app", anchored=True)
+        self.assertIs(first, second)
+        self.assertIsNot(first, SCM._compile_prefix("work/com.example.app", anchored=False))
+        # A cache hit must not hand back a pattern for a different prefix.
+        self.assertIsNot(first, SCM._compile_prefix("work/com.example.app.bak", anchored=True))
+
+    def test_relocate_work_paths_relocates_through_a_symlinked_work_dir(self):
+        """``resolve()`` returns the *physical* path; a tool reports the logical one.
+
+        ``base.resolve()`` cannot match output written through a symlinked
+        spelling, so the absolute-but-unresolved form is tried as well.
+        """
+        from lib.static_common import relocate_work_paths
+
+        with tempfile.TemporaryDirectory(prefix="secaudit-sym-") as td:
+            root = Path(td)
+            real = root / "real"
+            (real / "work" / "com.example.app" / "apktool").mkdir(parents=True)
+            logical = root / "logical"
+            logical.mkdir(parents=True)
+            try:
+                os.symlink(real / "work", logical / "work")
+            except OSError:  # pragma: no cover - platform without symlinks
+                self.skipTest("symlinks unavailable")
+            old_cwd = Path.cwd()
+            os.chdir(logical)
+            try:
+                base = Path("work/com.example.app")
+                self.assertNotEqual(str(base.resolve()), os.path.abspath(str(base)))
+                for text in (f"{os.path.abspath(str(base))}/apktool/x.xml",
+                             "work/com.example.app/apktool/x.xml"):
+                    out = relocate_work_paths([{"location": text}], base)[0]
+                    self.assertEqual(out["location"], "apktool/x.xml", text)
+            finally:
+                os.chdir(old_cwd)
+
+    def test_relocate_work_paths_recomputes_a_pre_stored_finding_id(self):
+        """An engine that pre-stored its id must not keep a path-dependent one.
+
+        sca/mobsf (and every plugin artefact) pass through
+        ``schema.adapt_findings`` before they are written, so their findings
+        already carry a ``finding_id``/``evidence_sha256``/``runtime_join_key``
+        hashed over the *unrelocated* absolute work path.  The loader rewrites the
+        strings, so reusing that id would leave identity - and the correlation join
+        key - dependent on the work directory, which is the whole thing this
+        helper exists to prevent.
+        """
+        from lib import schema as SC
+        from lib.static_common import relocate_work_paths
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td) / "work" / "com.example.app"
+            raw = {
+                "rule_id": "MOBSF-android_aes_ecb",
+                "title": "AES with ECB",
+                "severity": "high",
+                "masvs": "MASVS-CRYPTO-1",
+                "confidence": "likely",
+                "evidence": f"ECB mode used in {base}/apktool/smali/A.smali",
+                "location": f"{base}/apktool/smali/A.smali",
+                "source": "mobsf",
+            }
+            stored = SC.adapt_findings([dict(raw)], engine="mobsf")[0]
+            self.assertTrue(stored["finding_id"], "fixture should pre-store an id")
+
+            out = relocate_work_paths([stored], base)[0]
+        # The identity is dropped so the adapter re-derives it from the rewritten
+        # text, which is exactly what a fresh run from another directory gives.
+        self.assertNotIn("finding_id", out)
+        self.assertNotIn("evidence_sha256", out)
+        self.assertNotIn("runtime_join_key", out)
+        expected = SC.from_mobsf({
+            **raw,
+            "evidence": "ECB mode used in apktool/smali/A.smali",
+            "location": "apktool/smali/A.smali",
+        }).finding_id
+        self.assertEqual(
+            SC.adapt_finding(out, engine="mobsf").finding_id,
+            expected,
+            "pre-stored id survived relocation",
+        )
+        # ... and an already-relocated finding keeps the id it was written with.
+        again = relocate_work_paths([out], base)[0]
+        self.assertEqual(again, out)
+
+    def test_relocate_work_paths_ignores_a_prose_word_before_a_nested_path(self):
+        """A location is anchored, so a sibling named after the work dir is safe.
+
+        Evidence matching is deliberately *not* anchored - real evidence reads
+        ``(<work path>)`` - so a token that merely ends with the work-dir name and
+        is preceded by whitespace is also rewritten.  That is the price of
+        relocating prose at all, and it cannot misfire on a ``location`` (the
+        field identity is built from), which must start with the path.
+        """
+        from lib.static_common import relocate_work_paths
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td) / "work" / "com.example.app"
+            sibling = f"{base}.bak/apktool/res/xml/cfg.xml"
+            out = relocate_work_paths(
+                [{"rule_id": "R", "location": sibling, "evidence": f"ev ({sibling})"}], base)[0]
+            self.assertEqual(out["location"], sibling)
+            self.assertEqual(out["evidence"], f"ev ({sibling})")
+
+    def test_relocate_work_paths_relocates_nested_location_snippets(self):
+        """Each location carries its own snippet alongside the file path."""
+        from lib.static_common import relocate_work_paths
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td) / "work" / "com.example.app"
+            finding = {"rule_id": "R", "locations": [
+                {"file": f"{base}/apktool/A.java", "snippet": f"from {base}/apktool/A.java"},
+                {"file": "com/example/B.java", "snippet": "already relative"},
+            ]}
+            out = relocate_work_paths([finding], base)[0]
+        self.assertEqual(out["locations"][0]["file"], "apktool/A.java")
+        self.assertEqual(out["locations"][0]["snippet"], "from apktool/A.java")
+        self.assertEqual(out["locations"][1]["file"], "com/example/B.java")
+        self.assertEqual(out["locations"][1]["snippet"], "already relative")
+
+    def test_relocate_work_paths_accepts_either_path_separator(self):
+        """The boundary accepts both separator spellings, not just POSIX '/'.
+
+        A path written with backslashes has to relocate as well as a POSIX one,
+        otherwise identity would depend on which platform produced the artefact.
+        """
+        from lib.static_common import relocate_work_paths
+
+        base = Path("C:\\work\\com.example.app")
+        target = "C:\\work\\com.example.app\\apktool\\res\\x.xml"
+        out = relocate_work_paths(
+            [{"rule_id": "R", "location": target, "evidence": f"ev ({target})"}], base)
+        self.assertEqual(out[0]["location"], "apktool\\res\\x.xml")
+        self.assertEqual(out[0]["evidence"], "ev (apktool\\res\\x.xml)")
+
+    def test_finding_ids_stable_for_a_relative_work_directory(self):
+        """End-to-end: a relative --work-dir must not move finding identity."""
+        fixture = ROOT / "apks" / "sec-fixture-vuln.apk"
+        if not fixture.is_file():
+            self.skipTest("fixture APK not available")
+        old_cwd = Path.cwd()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "apks").mkdir()
+            shutil.copy(fixture, root / "apks" / fixture.name)
+            old_work = os.environ.get("SECAUDIT_WORK_DIR")
+            old_rep = os.environ.get("SECAUDIT_REPORTS_DIR")
+            try:
+                os.chdir(root)
+                os.environ["SECAUDIT_WORK_DIR"] = "relwork"
+                os.environ["SECAUDIT_REPORTS_DIR"] = "relreports"
+                cfg = C.load_config()
+                cfg["paths"] = {"apks": "apks", "work": "relwork", "reports": "relreports"}
+                res = S.analyse_apk(Path("apks") / fixture.name, cfg=cfg)
+            finally:
+                os.chdir(old_cwd)
+                for key, old in (("SECAUDIT_WORK_DIR", old_work), ("SECAUDIT_REPORTS_DIR", old_rep)):
+                    if old is None:
+                        os.environ.pop(key, None)
+                    else:
+                        os.environ[key] = old
+        ids = {f["rule_id"]: f.get("finding_id") for f in res.get("findings", [])}
+        self.assertIn("MANIFEST-NETSEC-CFG", ids)
+        # Same identity as the absolute-work-directory run.  The temp dir is a
+        # context manager so a failed comparison cannot leak a decoded tree.
+        with tempfile.TemporaryDirectory(prefix="secaudit-abs-wd-") as abs_td:
+            abs_ids = {
+                rule: fid
+                for rule, (fid, _sha) in self._analyse(Path(abs_td) / "work", fixture).items()
+            }
+        self.assertEqual(ids, abs_ids)
+
+    def test_load_findings_relocates_every_engine_not_just_static(self):
+        """A MobSF/SCA-style finding must not keep an absolute work path either.
+
+        Only the static stage relocated when it wrote its artifact, so a plugin
+        or SCA finding whose ``location``/``evidence`` embed the work directory
+        kept an absolute path, changed ``finding_id`` whenever the pipeline moved,
+        and still broke baseline suppressions and run-to-run diffs.
+        """
+        fixture = ROOT / "apks" / "sec-fixture-vuln.apk"
+        if not fixture.is_file():
+            self.skipTest("fixture APK not available")
+        with tempfile.TemporaryDirectory(prefix="secaudit-cross-engine-") as td:
+            work = Path(td) / "work"
+            slug = "com.secaudit.fixture"
+            app_dir = work / slug
+            app_dir.mkdir(parents=True)
+            (app_dir / "inventory.json").write_text(
+                json.dumps({"package": slug, "sha256": "0" * 64}), encoding="utf-8")
+            # A non-static engine that reports an absolute work-dir path, exactly
+            # like dependency-check's filePath or a plugin artifact path.  The
+            # entity is included because schema._adapt_common preserves it rather
+            # than re-deriving it from the location.
+            (app_dir / "mobsf.json").write_text(json.dumps({"findings": [
+                {
+                    "rule_id": "MOBSF-android_aes_ecb",
+                    "title": "AES with ECB",
+                    "severity": "high",
+                    "masvs": "MASVS-CRYPTO-1",
+                    "confidence": "likely",
+                    "evidence": f"ECB mode used in {app_dir}/apktool/smali/A.smali",
+                    "location": f"{app_dir}/apktool/smali/A.smali",
+                    "entity": {"type": "file", "id": f"{app_dir}/apktool/smali/A.smali",
+                               "package": ""},
+                    "source": "mobsf",
+                },
+            ]}), encoding="utf-8")
+
+            old_work = os.environ.get("SECAUDIT_WORK_DIR")
+            try:
+                os.environ["SECAUDIT_WORK_DIR"] = str(work)
+                loaded = R.load_findings(slug)
+            finally:
+                if old_work is None:
+                    os.environ.pop("SECAUDIT_WORK_DIR", None)
+                else:
+                    os.environ["SECAUDIT_WORK_DIR"] = old_work
+
+        from lib import schema as SC
+
+        f = [x for x in loaded if x.get("canonical_rule_id") == "CRYPTO-ECB"][0]
+        self.assertNotIn(str(work), json.dumps(f))
+        self.assertEqual(f["location"], "apktool/smali/A.smali")
+        self.assertEqual(f["evidence"], "ECB mode used in apktool/smali/A.smali")
+        self.assertEqual(f["entity"]["id"], "apktool/smali/A.smali")
+        self.assertEqual(f["runtime_join_key"]["entity_id"], "apktool/smali/A.smali")
+        # Identity is derived from the rewritten text, so it is byte-for-byte the
+        # id a run from any other work directory produces.  Left un-relocated the
+        # same evidence hashes to a different id, which is the instability the
+        # loader-level pass removes.
+        self.assertEqual(
+            f["finding_id"],
+            SC.from_static({
+                "rule_id": "MOBSF-android_aes_ecb",
+                "title": "AES with ECB",
+                "severity": "high",
+                "masvs": "MASVS-CRYPTO-1",
+                "confidence": "likely",
+                "evidence": "ECB mode used in apktool/smali/A.smali",
+                "location": "apktool/smali/A.smali",
+            }).finding_id,
+            "mobsf finding identity still depends on the work directory")
+
+    def test_load_findings_leaves_an_absolute_path_outside_the_work_dir_alone(self):
+        """Relocation must not rewrite paths that merely share a work-dir name."""
+
+        from lib.static_common import relocate_work_paths
+
+        with tempfile.TemporaryDirectory(prefix="secaudit-outside-") as td:
+            base = Path(td) / "work" / "com.example.app"
+            sibling = f"{base}.bak/apktool/res/xml/cfg.xml"
+            out = relocate_work_paths(
+                [{"rule_id": "R", "location": sibling, "evidence": f"ev ({sibling})"}], base)[0]
+        self.assertEqual(out["location"], sibling)
+        self.assertEqual(out["evidence"], f"ev ({sibling})")
 
 class TestSdkToolPortabilityResolution(unittest.TestCase):
     """Verify Android SDK build tool and platform jar discovery portability."""

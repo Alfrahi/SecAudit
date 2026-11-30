@@ -1087,8 +1087,8 @@
       "severity": "high",
       "masvs": "MASVS-NETWORK-1",
       "confidence": "confirmed",
-      "evidence": "base-config cleartextTrafficPermitted=true (work/com.secaudit.fixture.obfuscated/apktool/res/xml/network_security_config.xml); domain-config cleartextTrafficPermitted=true (work/com.secaudit.fixture.obfuscated/apktool/res/xml/network_security_config.xml); trusts user-installed CAs (work/com.secaudit.fixture.obfuscated/apktool/res/xml/network_security_config.xml)",
-      "location": "work/com.secaudit.fixture.obfuscated/apktool/res/xml/network_security_config.xml",
+      "evidence": "base-config cleartextTrafficPermitted=true (apktool/res/xml/network_security_config.xml); domain-config cleartextTrafficPermitted=true (apktool/res/xml/network_security_config.xml); trusts user-installed CAs (apktool/res/xml/network_security_config.xml)",
+      "location": "apktool/res/xml/network_security_config.xml",
       "snippet": "",
       "cwe": "CWE-16",
       "source": "static",
@@ -1099,7 +1099,7 @@
       "origin": "app",
       "sdk_package": "",
       "schema_version": "1.0",
-      "finding_id": "e497aa508f0ac37d",
+      "finding_id": "ca041215a6864593",
       "canonical_rule_id": "MANIFEST-NETSEC-CFG",
       "taxonomy": {
         "masvs": [
@@ -1121,10 +1121,10 @@
       },
       "entity": {
         "type": "file",
-        "id": "work/com.secaudit.fixture.obfuscated/apktool/res/xml/network_security_config.xml",
+        "id": "apktool/res/xml/network_security_config.xml",
         "package": ""
       },
-      "evidence_sha256": "8c419ad5b1164dbc1632edc6359bdccad57ff7427f0898d1cc034ddfb79214f8",
+      "evidence_sha256": "48c1c5c364ad468ccfe82a21a64cfef90f3c33b0b6dfe35a0130aac435a4273b",
       "source_records": [
         {
           "engine": "static",
@@ -1145,14 +1145,14 @@
       },
       "runtime_join_key": {
         "canonical_rule_id": "MANIFEST-NETSEC-CFG",
-        "entity_id": "work/com.secaudit.fixture.obfuscated/apktool/res/xml/network_security_config.xml",
+        "entity_id": "apktool/res/xml/network_security_config.xml",
         "class_name": "",
         "smali_class": "",
         "method": "",
         "hook_class": "",
         "hook_method": "",
-        "discriminator": "work/com.secaudit.fixture.obfuscated/apktool/res/xml/network_security_config.xml",
-        "join_id": "MANIFEST-NETSEC-CFG|work/com.secaudit.fixture.obfuscated/apktool/res/xml/network_security_config.xml"
+        "discriminator": "apktool/res/xml/network_security_config.xml",
+        "join_id": "MANIFEST-NETSEC-CFG|apktool/res/xml/network_security_config.xml"
       }
     },
     {
@@ -2068,9 +2068,72 @@
       "path": null,
       "packages": [],
       "hosts": [],
+      "relations": [],
       "error": null
     },
     "components": [
+      {
+        "id": "com.secaudit.fixture.obfuscated.BootReceiver",
+        "name": ".BootReceiver",
+        "tag": "receiver",
+        "exported": true,
+        "effective_exported": true,
+        "launcher_exempt": false,
+        "component_permission": null,
+        "inherited_permission": null,
+        "effective_permission": null,
+        "protection_level": null,
+        "provider_read_permission": null,
+        "provider_write_permission": null,
+        "reachability": "any_app",
+        "reachability_reason": "Exported receiver reachable by any third-party app without permission guard",
+        "entrypoints": [
+          "android.intent.action.BOOT_COMPLETED"
+        ],
+        "deeplinks": [],
+        "applinks": [],
+        "handler_file": "",
+        "consumes_extras": [],
+        "uses_get_data": false,
+        "fileprovider_paths": [],
+        "open_file": {
+          "present": false,
+          "canonicalized": true,
+          "line": null
+        },
+        "grant_uri_permissions": false
+      },
+      {
+        "id": "com.secaudit.fixture.obfuscated.LeakyProvider",
+        "name": ".LeakyProvider",
+        "tag": "provider",
+        "exported": true,
+        "effective_exported": true,
+        "launcher_exempt": false,
+        "component_permission": null,
+        "inherited_permission": null,
+        "effective_permission": null,
+        "protection_level": null,
+        "provider_read_permission": null,
+        "provider_write_permission": null,
+        "reachability": "any_app",
+        "reachability_reason": "Exported provider reachable by any third-party app without permission guard",
+        "entrypoints": [
+          "content://com.secaudit.fixture.leaky"
+        ],
+        "deeplinks": [],
+        "applinks": [],
+        "handler_file": "",
+        "consumes_extras": [],
+        "uses_get_data": false,
+        "fileprovider_paths": [],
+        "open_file": {
+          "present": false,
+          "canonicalized": true,
+          "line": null
+        },
+        "grant_uri_permissions": false
+      },
       {
         "id": "com.secaudit.fixture.obfuscated.MainActivity",
         "name": ".MainActivity",
@@ -2170,71 +2233,21 @@
           "line": null
         },
         "grant_uri_permissions": false
-      },
-      {
-        "id": "com.secaudit.fixture.obfuscated.BootReceiver",
-        "name": ".BootReceiver",
-        "tag": "receiver",
-        "exported": true,
-        "effective_exported": true,
-        "launcher_exempt": false,
-        "component_permission": null,
-        "inherited_permission": null,
-        "effective_permission": null,
-        "protection_level": null,
-        "provider_read_permission": null,
-        "provider_write_permission": null,
-        "reachability": "any_app",
-        "reachability_reason": "Exported receiver reachable by any third-party app without permission guard",
-        "entrypoints": [
-          "android.intent.action.BOOT_COMPLETED"
-        ],
-        "deeplinks": [],
-        "applinks": [],
-        "handler_file": "",
-        "consumes_extras": [],
-        "uses_get_data": false,
-        "fileprovider_paths": [],
-        "open_file": {
-          "present": false,
-          "canonicalized": true,
-          "line": null
-        },
-        "grant_uri_permissions": false
-      },
-      {
-        "id": "com.secaudit.fixture.obfuscated.LeakyProvider",
-        "name": ".LeakyProvider",
-        "tag": "provider",
-        "exported": true,
-        "effective_exported": true,
-        "launcher_exempt": false,
-        "component_permission": null,
-        "inherited_permission": null,
-        "effective_permission": null,
-        "protection_level": null,
-        "provider_read_permission": null,
-        "provider_write_permission": null,
-        "reachability": "any_app",
-        "reachability_reason": "Exported provider reachable by any third-party app without permission guard",
-        "entrypoints": [
-          "content://com.secaudit.fixture.leaky"
-        ],
-        "deeplinks": [],
-        "applinks": [],
-        "handler_file": "",
-        "consumes_extras": [],
-        "uses_get_data": false,
-        "fileprovider_paths": [],
-        "open_file": {
-          "present": false,
-          "canonicalized": true,
-          "line": null
-        },
-        "grant_uri_permissions": false
       }
     ],
     "edges": [
+      {
+        "from": "third_party_app",
+        "to": "com.secaudit.fixture.obfuscated.BootReceiver",
+        "kind": "can_invoke",
+        "detail": "android.intent.action.BOOT_COMPLETED"
+      },
+      {
+        "from": "third_party_app",
+        "to": "com.secaudit.fixture.obfuscated.LeakyProvider",
+        "kind": "can_invoke",
+        "detail": "content://com.secaudit.fixture.leaky"
+      },
       {
         "from": "third_party_app",
         "to": "com.secaudit.fixture.obfuscated.MainActivity",
@@ -2252,18 +2265,6 @@
         "to": "com.secaudit.fixture.obfuscated.SyncService",
         "kind": "can_invoke",
         "detail": "service"
-      },
-      {
-        "from": "third_party_app",
-        "to": "com.secaudit.fixture.obfuscated.BootReceiver",
-        "kind": "can_invoke",
-        "detail": "android.intent.action.BOOT_COMPLETED"
-      },
-      {
-        "from": "third_party_app",
-        "to": "com.secaudit.fixture.obfuscated.LeakyProvider",
-        "kind": "can_invoke",
-        "detail": "content://com.secaudit.fixture.leaky"
       }
     ],
     "unresolved_edges": [],
@@ -2333,12 +2334,12 @@
     "reused_decode": false,
     "reused_decompile": false,
     "reused_findings": false,
-    "key": "146a30145eba5b31_4036af0d0e4cd2482505e5e5",
+    "key": "146a30145eba5b31_f2791ee2a74d277dd58dc6ad",
     "tool_versions": {
       "apktool": "3.0.3",
       "jadx": "1.5.6"
     },
-    "analyzer_version": "static/1.2+0.1.0+4a5ec844e6d0",
+    "analyzer_version": "static/1.3+0.1.0+242d74832037",
     "reason": "cold_miss"
   },
   "generated_at": "2026-01-01T00:00:00+0000"
