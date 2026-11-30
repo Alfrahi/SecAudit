@@ -1132,6 +1132,31 @@ set; children inherit the full environment only when `plugins.inherit_env` is se
   Run directly via
   `SECAUDIT_EXPERIMENTAL=1 ./sec-audit plugins --name flowdroid --apk <apk>`.
 
+* **Optional analyst-mode deep-native plugins (`capa`, `ghidra`):** disabled by
+  default and **triple-gated** — `analyzers.<name>.enabled: true` *and*
+  `analyzers.<name>.analyst_mode: true` (an explicit analyst decision, because
+  a headless RE run is expensive) *and* `SECAUDIT_EXPERIMENTAL=1`. Both run
+  strictly as external subprocesses (capa is Apache-2.0; Ghidra is Apache-2.0
+  via its headless analyzer with a read-only SecAudit post-script) and analyse
+  **only the .so libraries the ELF hardening/JNI stage already flagged** under
+  `work/<slug>/static.json`, capped at `analyzers.<name>.max_libraries`
+  (deterministically sorted). capa output maps curated capability rules to
+  `CAPA-*` findings; Ghidra's import/export summary maps to `GHIDRA-*`
+  findings (dynamic-loader / command-exec / raw-SSL imports, plus a
+  corroborating `GHIDRA-JNI-EXPORTS` info finding linked via
+  `canonical_rule_id: NATIVE-JNI-EXPORT`). Everything is emitted at
+  **`potential` confidence only**, all text passes `common.redact()`, and
+  unmapped capa rules are counted in the artefact's meta instead of silently
+  dropped. Gate (<10 min per flagged library) is measured with
+  `scripts/benchmark_protocol.py --plugin capa` / `--plugin ghidra`;
+  the recorded measurements live in `audit/plugins/{capa,ghidra}/BENCHMARK.md`.
+  Like every optional analyzer's plugin-local ids (RIZIN-*, MITM-*, EXODUS-*, …),
+  `CAPA-*`/`GHIDRA-*` findings score and render normally but do not add rows to
+  the MASVS control matrix in §1.2 — only catalogue-mapped rules roll up there.
+  Run directly via
+  `SECAUDIT_EXPERIMENTAL=1 ./sec-audit plugins --name capa --apk <apk>`
+  (with `analyzers.capa.enabled` + `analyzers.capa.analyst_mode` set).
+
 | Rule | MASVS | Severity | Description |
 |---|---|---|---|
 | `PACKER-PROTECTED` | `MASVS-RESILIENCE-3` | medium | Commercial packer or runtime protector wrapping DEX bytecode |
@@ -1515,7 +1540,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1080 passed, 5 skipped, no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1114 passed, 5 skipped, no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .

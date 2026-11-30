@@ -1,0 +1,17 @@
+{
+  "name": "ghidra",
+  "version": "1.0",
+  "description": "Optional analyst-mode Ghidra headless import/export analysis over .so libraries flagged by the in-repo ELF stage; double-gated (analyzers.ghidra.enabled + analyst_mode + SECAUDIT_EXPERIMENTAL=1), never default-on",
+  "license": "Apache-2.0 (invoked strictly via external subprocess; no Ghidra code imported or bundled)",
+  "attribution": "Ghidra (https://ghidra-sre.org, Apache-2.0) is an optional external reverse-engineering framework invoked strictly via its headless analyzer with a read-only SecAudit post-script.",
+  "offline": true,
+  "experimental": true,
+  "analyst_mode": true,
+  "network": "denied",
+  "command": ["analyzeHeadless", "<project_dir>", "SecAuditDeepNative", "-import", "<so>", "-postScript", "SecAuditExports.py"],
+  "config_key": "analyzers.ghidra.enabled",
+  "artefact": "findings.ghidra.json",
+  "stage": "ghidra",
+  "timeout_sec": 600,
+  "entry": "audit/plugins/ghidra/runner.py"
+}
