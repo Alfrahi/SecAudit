@@ -21,41 +21,50 @@ attacked or probed.
 2. [Repository layout](#repository-layout)
 3. [Tools](#tools)
 4. [Commands](#commands)
-5. [Configuration reference](#configuration-reference)
-6. [Secrets, .env and redaction](#secrets-env-and-redaction)
-7. [Stage reference](#stage-reference)
-8. [Static analysis](#static-analysis)
-9. [Rule catalogue](#rule-catalogue)
-10. [Framework fingerprinting](#framework-fingerprinting)
-11. [Dynamic analysis](#dynamic-analysis)
-12. [Frida hook catalogue](#frida-hook-catalogue)
-13. [Privacy hooks (10_privacy.js)](#privacy-hooks-10_privacyjs)
-14. [Device privacy hooks (11_deviceprivacy.js)](#device-privacy-hooks-11_deviceprivacyjs)
-15. [SCA (dependency-check)](#sca-dependency-check)
-16. [ZAP passive proxy](#zap-passive-proxy)
-17. [Reports](#reports)
-18. [Stage coverage](#stage-coverage)
-19. [Dedupe and scoring](#dedupe-and-scoring)
-20. [Accepted risks (baseline)](#accepted-risks-baseline)
-21. [Emulator notes](#emulator-notes)
-22. [Confidence & honesty policy](#confidence--honesty-policy)
-23. [Disk usage](#disk-usage)
-24. [Fixture app](#fixture-app)
-25. [Tests](#tests)
-26. [Troubleshooting](#troubleshooting)
-27. [Adding a rule](#adding-a-rule)
+5. [Local services (MobSF container, ZAP daemon)](#local-services-mobsf-container-zap-daemon)
+6. [Configuration reference](#configuration-reference)
+7. [Secrets, .env and redaction](#secrets-env-and-redaction)
+8. [Stage reference](#stage-reference)
+9. [Static analysis](#static-analysis)
+10. [Rule catalogue](#rule-catalogue)
+11. [Framework fingerprinting](#framework-fingerprinting)
+12. [Dynamic analysis](#dynamic-analysis)
+13. [Frida hook catalogue](#frida-hook-catalogue)
+14. [Privacy hooks (10_privacy.js)](#privacy-hooks-10_privacyjs)
+15. [Device privacy hooks (11_deviceprivacy.js)](#device-privacy-hooks-11_deviceprivacyjs)
+16. [Binary & SDK triage plugin (APKiD)](#binary--sdk-triage-plugin-apkid)
+17. [SCA (dependency-check)](#sca-dependency-check)
+18. [SBOM export](#sbom-export)
+19. [ZAP passive proxy](#zap-passive-proxy)
+20. [Reports](#reports)
+21. [Stage coverage](#stage-coverage)
+22. [Dedupe and scoring](#dedupe-and-scoring)
+23. [Evidence arbitration](#evidence-arbitration)
+24. [Accepted risks (baseline)](#accepted-risks-baseline)
+25. [Continuous assessment (differential regression)](#continuous-assessment-differential-regression)
+26. [Emulator notes](#emulator-notes)
+27. [Confidence & honesty policy](#confidence--honesty-policy)
+28. [Disk usage](#disk-usage)
+29. [Optional AI triage (experimental, opt-in)](#optional-ai-triage-experimental-opt-in)
+30. [Fixture apps](#fixture-apps)
+31. [Tests](#tests)
+32. [Troubleshooting](#troubleshooting)
+33. [Adding a rule](#adding-a-rule)
 
 ## Quick start
 
 ```bash
 # one-time
+python3 -m venv .venv                 # Python >= 3.11 (CI runs 3.13)
+.venv/bin/python -m pip install -r requirements.txt -r requirements-dev.txt
 cp .env.example .env            # add MOBSF_API_KEY / ZAP_API_KEY / NVD_API_KEY
 ./sec-audit preflight           # java, adb, docker, apktool, jadx, frida, AVDs, MobSF, ZAP
 ./sec-audit start mobsf         # create/start the MobSF container (all settings pre-defined)
 
 # audit
 cp /path/to/target.apk apks/    # or pass --apk /path/to/target.apk
-./sec-audit all                 # inventory → static → sca → mobsf → report
+./sec-audit all                 # inventory → static → apkid → sca → sbom → mobsf → report
+                                   # (optional plugins run between sbom and mobsf when enabled)
 ./sec-audit report --fail-on high    # gate a pipeline on severity
 ```
 
@@ -76,8 +85,13 @@ audit/
   audit.py         CLI entry point (argparse only; stage logic lives in lib/)
   config.json      tool paths, device policy, MobSF/ZAP settings, scan/report policy
   baseline.json    accepted risks excluded from the score (no secrets)
+  tool_versions.json  expected tool versions preflight compares against
   lib/            stage modules (see "Stage reference")
+  lib/catalog/     vendored OWASP MASVS v2.1.0 / MASTG / MASWE data + rule taxonomy
   lib/plugins/    subprocess plugin host (discovery, isolation, failure contract)
+  plugins/<name>/  one dir per external analyzer (plugin.json + runner.py;
+                   BENCHMARK.md only for the gated plugins that were measured)
+  schemas/         vendored CycloneDX 1.5 + SPDX 2.3 JSON schemas (SBOM validation)
   frida/           hook scripts _util.js + 01_crypto .. 16_analytics
   fixtures/        synthetic vulnerable APK sources + build_testapk.sh
   data/            curated analyzer specifications (flowspec.json for the taint plugin)
@@ -86,7 +100,8 @@ apks/              drop the target APKs here
 work/<package>/    per-app intermediate artefacts (apktool, jadx, findings, run_manifest.json)
 work/.cache/       content-addressed static artefact cache (LRU-capped, cleared by clean)
 work/index.json    APK-path -> package-slug index for O(1) workdir lookup
-reports/           rendered reports (SUMMARY.md + <slug>-report.md + <slug>-findings.json)
+reports/           rendered reports (SUMMARY.md + <slug>-report.md + <slug>-findings.json,
+                   plus <slug>-compare.json when --compare was used)
 .frida/            cached frida-server binaries
 .dependency-check-data/   OWASP dependency-check CVE cache
 .mobsf/            MobSF container data
@@ -94,12 +109,16 @@ reports/           rendered reports (SUMMARY.md + <slug>-report.md + <slug>-find
 tools/             apktool, dependency-check, jadx, zap, Docker (MobSF) - vendored
 tests/             unittest suite (also collected by pytest)
 scripts/           helper CLIs (rule corpus check, golden report regen, precision
-                   harness, baseline migration, benchmark protocol for gated plugins)
+                   harness, baseline migration, benchmark protocol for gated plugins,
+                   run-to-run comparison for CI differential regression)
+.github/workflows/  CI: unit tests, script syntax, rule corpus, suite coverage,
+                    fixture smoke, and the differential-regression job
 ```
 
 `work/`, `reports/`, `.frida/`, `.mobsf/`, `apks/*` are git-ignored output; only
-the synthetic fixture APKs (`sec-fixture-vuln.apk` and `sec-fixture-clean.apk`) are
-tracked. Agents must not commit regenerated reports.
+the four synthetic fixture APKs (`sec-fixture-vuln.apk`, `sec-fixture-clean.apk`,
+`sec-fixture-v1only.apk`, `sec-fixture-obfuscated.apk`) are tracked. Agents must
+not commit regenerated reports.
 
 Note the work directory is named after the **package**, not the APK file:
 `static.analyse_apk()` moves `work/<apk-stem>/` to `work/<package-slug>/`, deleting
@@ -114,37 +133,68 @@ never by hand.
 |---|---|---|---|
 | apktool | 3.0.3 | `tools/apktool/apktool.jar` | manifest + resources decode |
 | jadx | 1.5.6 | `tools/jadx/bin/jadx` | Java decompilation |
-| OWASP dependency-check | 13 | `tools/dependency-check` | CVE matching for bundled libs |
+| OWASP dependency-check | 13.0.0 | `tools/dependency-check` | CVE matching for bundled libs |
 | MobSF | 4.6.2 | Docker `127.0.0.1:8000` | second static engine + component inventory |
 | Frida | 17.26.2 | `.venv` + `.frida/frida-server` | runtime instrumentation |
 | ZAP | 2.17.0 | `tools/zap/zap.sh` | **passive** traffic inspection |
 | Android SDK / emulator | host | auto-detected (`ANDROID_HOME`, `ANDROID_SDK_ROOT`, standard SDK paths) | devices |
 | Docker | host | `PATH` | MobSF container |
 
+Nothing else is vendored: the optional analyzer binaries driven by
+`audit/plugins/<name>/` (APKiD, semgrep, rizin, capa, Ghidra, FlowDroid,
+osv-scanner, androguard, syft, r2, mitmdump, objection) are resolved from the
+per-analyzer config key — usually `analyzers.<name>.binary`, but
+`analyzers.apkid.bin`, `analyzers.androguard.python_bin` and FlowDroid's
+`analyzers.flowdroid.jar` (launched via `java -jar`) are the exceptions —
+falling back to `PATH`, and report an honest `unavailable` status when absent.
+The pipeline never downloads or installs one.
+
 ## Commands
 
 Global options (accepted by every sub-command): `--config PATH` (extra
 config file merged over `audit/config.json`), `--work-dir DIR`,
-`--reports-dir DIR`.
+`--reports-dir DIR`, and `--strict`. Every command also accepts `--help` for
+its own flag list.
+
+`--strict` exits with status `2` instead of `0` **when a stage cannot run at
+all** — a missing tool/binary/docker raises `StageUnavailable` (recorded
+`not_run`), and an *enabled optional plugin* that fails (`error`,
+`unavailable`, `timeout`) does the same. It deliberately does **not** convert
+an ordinary stage failure into a hard error: an unreachable MobSF or a failed
+scan is recorded with an `error` status in `run_manifest.json` and `all`
+continues (the standalone stage command still exits `1`). Gate on those with
+`report`/`all --fail-on-coverage` (exit `4`), which fails when a stage's
+result is missing or stale. Commands that are not stages (`preflight`,
+`clean`) accept the flag for CLI uniformity but ignore it.
 
 | Command | Purpose |
 |---|---|
 | `preflight` | Checks every tool, device, MobSF and ZAP (and compares versions against tool_versions.json) |
 | `inventory [--apk X]` | SHA-256, signer cert, aapt badging, SDK levels |
-| `static [--apk X] [--no-decompile] [--no-cache]` | apktool + jadx + 116 MASVS rules (Java, native `.so`, smali fallback; plus 33 manifest/resource/graph rules — 149 entries across 134 distinct ids) + component/permission graph + WebView trust-boundary analysis |
+| `static [--apk X] [--no-decompile] [--no-cache] [--include-sdk-sources]` | apktool + jadx + 116 MASVS rules (Java, native `.so`, smali fallback; plus 33 manifest/resource/graph rules — 149 entries across 134 distinct ids) + component/permission graph + WebView trust-boundary analysis |
 | `sca [--apk X]` | dependency-check (needs internet for the NVD feed) |
+| `apkid [--apk X]` | APKiD packer/obfuscator/anti-analysis/tracker triage (optional subprocess plugin; also runs inside `all`) |
+| `plugins [--apk X] [--list] [--name NAME] [--skip NAME]` | List discovered optional analyzer plugins, or run them (explicit `--name` overrides `enabled: false`; `--name` and `--skip` repeatable) |
 | `sbom [--apk X]` | Export CycloneDX 1.5 + SPDX 2.3 SBOM (also run by `all`; skip with `--skip sbom`) |
-| `mobsf start|stop|status` | Manage the local MobSF container (create/stop/inspect) |
+| `mobsf start\|stop\|status` | Manage the local MobSF container (create/stop/inspect) |
 | `mobsf [--apk X]` | MobSF upload/scan/report via REST API |
-| `start mobsf|zap` | Alias for `<service> start` (same code path) |
+| `start mobsf\|zap` | Alias for `<service> start` (same code path) |
 | `dynamic [--apk X] [--pkg P] [--duration N] [--spoof] [--hide-root] [--unpin] [--proxy]` | Frida hooks on device |
 | `zap start` / `zap export [--out DIR] [--apk X]` | Start passive proxy / dump findings |
-| `report [--apk X] [--format FMT] [--fail-on SEV] [--fail-on-confidence CONF] [--fail-on-coverage] [--include-potential] [--compare PREV_JSON] [--explain-score] [--bundle OUT_ZIP]` | Render reports (markdown, json, sarif, html) per app, plus SUMMARY (`--compare` and `--bundle` target a single `--apk`) |
+| `report [--apk X] [--format FMT] [--fail-on SEV] [--fail-on-confidence CONF] [--fail-on-coverage] [--coverage-gate GATE] [--include-potential] [--compare PREV_JSON] [--fail-on-regression] [--explain-score] [--bundle OUT_ZIP]` | Render reports (markdown, json, sarif, html) per app, plus SUMMARY (`--compare` and `--bundle` target a single `--apk`) |
 | `clean [--apk X] [--yes]` | Reclaim work/ disk + `.cache/`; keeps every JSON result |
-| `all [--apk X] [--jobs N] [--format FMT] [--fail-on-coverage] [--skip X] [--no-decompile] [--no-cache] [--with-dynamic] [--compare PREV_JSON] [--explain-score] [--bundle OUT_ZIP] ...` | Everything except `dynamic` (parallelised across APKs via --jobs) |
+| `all [--apk X] [--jobs N] [--format FMT] [--fail-on-coverage] [--coverage-gate GATE] [--skip X] [--no-decompile] [--no-cache] [--include-sdk-sources] [--with-dynamic] [--duration N] [--proxy] [--compare PREV_JSON] [--fail-on-regression] [--explain-score] [--bundle OUT_ZIP] ...` | Everything except `dynamic` (parallelised across APKs via --jobs) |
 
-Exit statuses: `0` success, `1` nothing to do / no APKs found / stage failure,
-`3` only from `report --fail-on SEV`, `4` from `--fail-on-coverage` when stages are missing or stale (evaluated before `--fail-on`).
+`--format` accepts `markdown` (default), `json`, `sarif` or `html`.
+`--coverage-gate` (`stage`, `control` or `test`) selects which coverage
+dimension `--fail-on-coverage` evaluates. Exit statuses: `0` success, `1`
+nothing to do / no APKs found / stage failure, `2` from `--strict` (see above)
+and from `plugins` on an unknown plugin name, `3` from `report`/`all`
+`--fail-on SEV` **or** `--fail-on-regression`, `4` from `--fail-on-coverage`
+when the selected gate finds incomplete coverage — with `stage` that means a
+missing or stale result, with `control`/`test` a control or surface whose
+status is `not_tested`/`error`/`timeout`/`unavailable`/`not_run` (evaluated
+before `--fail-on`).
 
 `--spoof` / `--hide-root` / `--unpin` are **only** for apps that refuse to run
 in the emulator; they are recorded in the report as environment controls so the
@@ -229,6 +279,13 @@ always takes precedence).
 `all` never runs `dynamic` by itself because it needs a device;
 `all --with-dynamic [--duration 30] [--proxy]` opts in.
 
+`--explain-score` (on `report` and `all`) prints the score derivation beside the
+report: score and rating, the raw score before clamping, the per-severity
+count/weight/cap/penalty breakdown, and any severity clamp that was applied — so
+a "why is this 42 and not 80?" question is answered without reading
+`report_score.py`.  Exit statuses come from the gating flags only; an explanation
+never changes one.
+
 `clean` requires `--yes` when stdout is not a TTY.
 
 ## Configuration reference
@@ -266,6 +323,12 @@ machine-specific absolute paths.
 
   "zap":    { "port": 8090, "host": "127.0.0.1", "mode": "safe",
               "scope": "observed", "api_key_env": "ZAP_API_KEY" },
+
+  "sca":    { "include_dex_fingerprints": true,
+              "osv": { "enabled": false,          // opt-in OSV queries (offline-first)
+                       "url": "https://api.osv.dev/v1/querybatch",
+                       "timeout_sec": 10, "max_response_bytes": 5242880,
+                       "max_details": 50 } },
 
   "frida":  { "checksums": {},    // optional pinned frida-server SHA-256s
               "hooks": ["01_crypto", "02_storage", "03_network", "04_ssl",
@@ -328,13 +391,37 @@ machine-specific absolute paths.
                                 "command_timeout_sec": 25,
                                 "max_file_bytes": 16777216,
                                 "max_output_bytes": 16777216,
-                                "max_findings": 500, "timeout_sec": 180 } },
+                                "max_findings": 500, "timeout_sec": 180 },
+                                // all three below are experimental and additionally
+                                // need SECAUDIT_EXPERIMENTAL=1 in the environment;
+                                // capa/ghidra additionally need analyst_mode: true
+                                "flowdroid": { "enabled": false,
+                                               "binary": "", "jar": "",
+                                               "flowspec": "audit/data/flowspec.json",
+                                               "max_output_bytes": 33554432,
+                                               "max_findings": 200, "timeout_sec": 300 },
+                                "capa": { "enabled": false, "analyst_mode": false,
+                                          "binary": "capa", "max_libraries": 10,
+                                          "max_output_bytes": 16777216,
+                                          "max_findings": 300, "timeout_sec": 600 },
+                                "ghidra": { "enabled": false, "analyst_mode": false,
+                                            "binary": "analyzeHeadless", "ghidra_home": "",
+                                            "max_libraries": 5,
+                                            "max_output_bytes": 33554432,
+                                            "max_findings": 300, "timeout_sec": 600 } },
 
   "sbom":  { "enabled": true, "spdx": true, "include_dex_fingerprints": true,
              "dex_max_entry_bytes": 67108864, "dex_max_total_bytes": 134217728,
              "dex_max_entries": 40 },
 
-  "plugins": { "allow_network": false, "inherit_env": false },
+  "plugins": { "allow_network": false, "inherit_env": false,
+               "ai": { "allow_remote": false } },   // AI triage remote-endpoint gate
+
+  "ai":     { "enabled": false,        // experimental: also needs SECAUDIT_EXPERIMENTAL=1
+             "provider": "ollama", "binary": "ollama", "model": "",
+             "endpoint": "http://127.0.0.1:11434",
+             "timeout_sec": 120, "max_leads": 10,
+             "max_prompt_chars": 4000 },   // semantics: "Optional AI triage"
 
   "scan":   { "skip_thirdparty_paths": ["com/google/", "com/android/", "androidx/",
               "kotlin/", "okhttp3/", "com/squareup/okhttp/", "retrofit2/",
@@ -345,6 +432,8 @@ machine-specific absolute paths.
               "secrets": { "min_entropy": 3.5, "min_length": 16,
                            "resource_file_max_bytes": 2097152,
                            "resource_total_max_bytes": 20971520 } },
+
+  "native": { "enabled": true },        // pure-Python ELF hardening/JNI .so rules
 
   "dynamic": { "surface_unmatched_events": false, "uninstall_after": true },
 
@@ -377,7 +466,9 @@ machine-specific absolute paths.
     "confidence_weights": { "confirmed": 1.0, "likely": 0.75, "potential": 0.35 },
     "dynamic_arbitration": true,
     "correlation": true,
-    "evidence_locations": 15
+    "evidence_locations": 15,
+    "baseline_v2": true,              // accept baseline.json schema v2
+    "history_enabled": false          // opt-in finding history (never default-on)
   }
 }
 ```
@@ -443,6 +534,8 @@ broken — keep that property.
 | `static` | `static.py` (facade) + `static_common.py`, `static_decode.py`, `static_manifest.py`, `static_scan_code.py`, `static_scan_smali.py`, `static_scan_native.py`, `static_scan_resources.py`, `static_graph.py`, `static_webview.py`, `static_analyse.py`, `rules_code.py`, `rules_manifest.py`, `secrets.py` | apktool tree, jadx sources, res/assets, `lib/<abi>/*.so` | `static.json`, `component_graph.json` + `apktool/`, `jadx/`, `apk.path` |
 | `sca` | `sca.py` | APK / extracted jars & resources | `sca.json` + `dc-apk/`, `jars/`, `dc-jars/` |
 | `sbom` | `sbom.py` | `sca.json` inventory + APK DEX string tables | `sbom.cdx.json`, `sbom.spdx.json` |
+| `apkid` | `plugins/runner.py` + `plugins/apkid/runner.py` + `apkid.py` | APK bytes via the `apkid` subprocess (GPL, external only) | `findings.apkid.json` + `.status.json`, `run_manifest.json` |
+| `plugins` | `plugins/runner.py` (host) + per-analyzer modules in `audit/lib/` (`semgrep_plugin.py`, `androguard_plugin.py`, `rizin_plugin.py`, `exodus_plugin.py`, `syft_plugin.py`, `r2frida_plugin.py`, `mitmproxy_plugin.py`, `objection_plugin.py`, `osv_scanner.py`, `flowdroid_plugin.py`, `deep_native.py`) | APK / workdir / device, per plugin, always subprocess-isolated | `findings.<name>.json` + `.status.json`, `run_manifest.json` |
 | `mobsf` | `mobsf.py` | APK upload via REST API (+ `mobsf start/stop/status` manage the container) | `mobsf.json` |
 | `dynamic` | `dynamic.py`, `frida_setup.py`, `device.py`, `zap.py` | device + injected hooks | `dynamic/findings.json`, `dynamic/events.json`, `dynamic/zap/` |
 | `report` | `report.py` (facade) + `report_common.py`, `report_baseline.py`, `report_arbitrate.py`, `report_load.py`, `report_score.py`, `report_diff.py`, `report_render.py`, `correlate.py`, `coverage.py`, `coverage_engine.py` | every result JSON above | `reports/<slug>-report.{md,json,sarif,html}`, `reports/<slug>-findings.json`, `findings.all.json` |
@@ -1127,8 +1220,11 @@ set; children inherit the full environment only when `plugins.inherit_env` is se
   it as `codeFlows`. Benchmark the adoption gates (≥1 true critical/high on
   the vulnerable fixture, <5 min/APK, <4 GB RSS, <20% FP on the labelled
   fixtures) with
-  `.venv/bin/python scripts/benchmark_protocol.py --plugin flowdroid --out bench.json`;
-  the recorded measurement lives in `audit/plugins/flowdroid/BENCHMARK.md`.
+  `.venv/bin/python scripts/benchmark_protocol.py --plugin flowdroid --out bench.json`
+  (the harness prints the measurement as JSON and writes it to `--out`; it never
+  writes `BENCHMARK.md` — the recorded measurement there is a hand-written
+  adoption record, and in this environment it is *rejected* because the FlowDroid
+  tool is not installed).
   Run directly via
   `SECAUDIT_EXPERIMENTAL=1 ./sec-audit plugins --name flowdroid --apk <apk>`.
 
@@ -1148,8 +1244,9 @@ set; children inherit the full environment only when `plugins.inherit_env` is se
   **`potential` confidence only**, all text passes `common.redact()`, and
   unmapped capa rules are counted in the artefact's meta instead of silently
   dropped. Gate (<10 min per flagged library) is measured with
-  `scripts/benchmark_protocol.py --plugin capa` / `--plugin ghidra`;
-  the recorded measurements live in `audit/plugins/{capa,ghidra}/BENCHMARK.md`.
+  `scripts/benchmark_protocol.py --plugin capa` / `--plugin ghidra` (JSON to
+  stdout, or to `--out FILE`); the recorded measurements live in the hand-written
+  `audit/plugins/{capa,ghidra}/BENCHMARK.md` adoption records.
   Like every optional analyzer's plugin-local ids (RIZIN-*, MITM-*, EXODUS-*, …),
   `CAPA-*`/`GHIDRA-*` findings score and render normally but do not add rows to
   the MASVS control matrix in §1.2 — only catalogue-mapped rules roll up there.
@@ -1176,6 +1273,33 @@ names, which default to ECB+PKCS5), `CRYPTO-KEYSTORE-NO-AUTH` (a
 `PLAT-OVERLAY-WINDOW` (overlay window types) and the positive control
 `NET-CERT-PINNING`. On the manifest side, `MANIFEST-ACCESSIBILITY-SERVICE`
 flags any `<service>` bound with `BIND_ACCESSIBILITY_SERVICE`.
+
+### Running the optional plugins
+
+Every optional analyzer above is driven through the same two entry points:
+
+```bash
+./sec-audit plugins --list                       # name, enablement, offline/network, license
+./sec-audit plugins --name rizin --apk apks/app.apk    # run one plugin now
+./sec-audit plugins --name semgrep --name rizin   # several at once (--name repeats)
+./sec-audit plugins --skip exodus --apk apks/app.apk   # run all enabled, minus one
+```
+
+* `--name` **overrides `enabled: false`** — the config flag is the gate for
+  unattended runs (`all`, CI), an explicit `--name` is the analyst decision.
+* `--name` and `--skip` both repeat; `--skip` wins over `--name` for the same
+  plugin. An unknown `--name` exits with status `2`.
+* With neither flag the stage runs every plugin that is enabled in config —
+  `apkid` is never in that set, because it has its own stage (and always runs
+  inside `all` when its own config flag is on).
+* With an explicit `--name`, only the named plugins run and only their results
+  are written: nothing is recorded for the plugins you did not name, even when
+  they are enabled in config.
+* In `all`, `--skip plugins` skips every optional plugin (apkid still runs
+  unless skipped by name); `--skip <name>` skips one.
+* Each plugin that runs writes its own artefact under `work/<slug>/` and records
+  status/budget/duration into `run_manifest.json`, exactly as when it runs
+  inside `all`.
 
 ## SCA (dependency-check)
 
@@ -1374,8 +1498,10 @@ feeds scoring, the severity table or the MASVS coverage table.
 ## Dedupe and scoring
 
 * Findings from different engines are canonicalised and correlated before scoring
-  by `audit/lib/correlate.py` (`report.DEDUPE_ALIASES` maps aliases such as
-  `MOBSF-android_aes_ecb` → `CRYPTO-ECB` and `DYN-WEB-SSL` → `WEB-SSL-ERROR`).
+  by `audit/lib/correlate.py` (`report.DEDUPE_ALIASES` maps engine-specific ids
+  such as `mobsf-android_aes_ecb` → `CRYPTO-ECB` and `dyn-web-ssl` →
+  `WEB-SSL-ERROR`; alias lookup is case-insensitive, so the same id written
+  `MOBSF-android_aes_ecb` matches).
   When `report.correlation` is enabled (default), static and dynamic findings join
   on canonical `runtime_join_key` anchors (`exact_method` on `(class, method)`,
   with `smali_fallback` for obfuscated Smali classes and `class_fallback` when
@@ -1470,8 +1596,12 @@ versions by id rather than by line numbers that shift with every build.
 * **`scripts/compare_runs.py CURRENT.json PREVIOUS.json [--out diff.json]
   [--fail-on-regressed] [--summary-out FILE]`** is the CI entry point
   (exit codes `0` clean, `3` regressions, `2` unusable input).  Output is
-  deterministic for identical inputs, and the CI workflow's `differential`
-  job proves reproducibility by comparing a golden report against itself.
+  deterministic for identical inputs.  The CI workflow's `differential` job
+  uses it for both halves of the contract: comparing a golden report against
+  itself proves reproducibility, and comparing a golden report with one
+  injected new finding proves `--fail-on-regressed` really exits `3`.
+  `--summary-out` is a single-writer file (for example `$GITHUB_STEP_SUMMARY`) —
+  do not share one path across parallel jobs.
 * **Opt-in history:** with `report.history_enabled: true` (default `false` —
   this experimental capability is never default-on), each `report` run merges
   the current findings into `work/<slug>/finding_history.json`: a stable
@@ -1525,12 +1655,17 @@ content-addressed static cache entries up to the configured LRU limits
 (`cache.max_entries`, `cache.max_bytes`). `clean [--apk X] --yes` deletes those
 intermediates (`apktool`, `jadx`, `mobsf`, `dc-apk`, `jars`, `dc-jars`, plus the
 `dynamic/events.json` scratch file and `work/.cache/` when clearing all work or
-matching APK hashes) and keeps every result (`static.json`, `sca.json`,
-`mobsf.json`, `findings.all.json`, `run_manifest.json`, `*.status.json`,
-`work/index.json`, `dynamic/findings.json`, `dynamic/zap/`, `inventory.json`, the
-`apk.path` marker), so `report` keeps working and `static` re-decodes on demand.
-`dynamic/` is deliberately **not** reclaimable — it holds `findings.json` and
-`zap/` results that `report.load_findings()` reads.
+matching APK hashes) and keeps every result, so `report` keeps working and
+`static` re-decodes on demand. "Every result" means every JSON file in the
+package directory — `inventory.json`, `static.json`, `component_graph.json`,
+`coverage.json`, `sca.json`, `mobsf.json`/`mobsf_raw.json`, `sbom.cdx.json`,
+`sbom.spdx.json`, `findings.all.json`, `findings.<plugin>.json`, every
+`*.status.json`, `run_manifest.json`, the `apk.path` marker — plus everything
+under `dynamic/` except the scratch file (`findings.json`, `zap/`, and the
+optional `objection/` / `mitmproxy/` observer outputs) and the opt-in
+`finding_history.json`. `dynamic/` is deliberately **not** reclaimable — it holds
+`findings.json` and `zap/` results that `report.load_findings()` reads. Nothing
+outside `work/` (no `reports/`, no `.frida/`, no `.mobsf/`) is touched.
 
 ## Optional AI triage (experimental, opt-in)
 
@@ -1598,10 +1733,13 @@ precondition (`common.redact()` masking multi-word secret values, covering
 
 ## Fixture apps
 
-`audit/fixtures/build_testapk.sh [vuln|clean|all]` builds synthetic APKs
-(no gradle, no Studio; aapt2 + d8 + apksigner only) into `apks/`. Tools and JDK are
-resolved dynamically from the environment (`ANDROID_HOME`, `JAVA_HOME`, `PATH`), with a
-shared debug keystore (`audit/fixtures/debug.keystore`) ensuring reproducible builds.
+`audit/fixtures/build_testapk.sh [vuln|clean|v1only|obfuscated|all]` builds
+synthetic APKs (no gradle, no Studio; aapt2 + d8 + apksigner only) into `apks/`.
+Tools and JDK are resolved dynamically from the environment (`ANDROID_HOME`,
+`JAVA_HOME`, `PATH`), with a shared debug keystore
+(`audit/fixtures/debug.keystore`) ensuring reproducible builds. All four APKs
+(and their `.idsig`) are tracked, so the suite and the golden-report checks run
+without rebuilding anything.
 
 1. **Vulnerable fixture (`sec-fixture-vuln.apk`):**
    * debuggable, allowBackup, cleartext traffic, user-CA trust anchors
@@ -1623,6 +1761,19 @@ shared debug keystore (`audit/fixtures/debug.keystore`) ensuring reproducible bu
    * unexported services and launcher-only registration
 
    Verifies scanner precision and confirms absence of high/critical alerts on compliant code.
+
+3. **v1-only signing fixture (`sec-fixture-v1only.apk`):** the vulnerable
+   fixture's sources rebuilt with `targetSdkVersion 29`, bundled JNI libraries
+   and pre-compiled Kotlin classes, and signed with the **legacy v1 (JAR)
+   scheme only** (`--v2-signing-enabled false --v3-signing-enabled false`).
+   Exercises `MANIFEST-V1-ONLY-SIGNING` versus `MANIFEST-SIGNING-MODERN` and
+   the native `.so` hardening/JNI rules on the same APK.
+4. **Obfuscated fixture (`sec-fixture-obfuscated.apk`):** the vulnerable
+   fixture's sources with a deliberately **corrupted DEX signature** (byte 12
+   flipped), so decompilation of `classes.dex` fails and jadx yields no
+   sources. This is the fixture that proves the apktool smali fallback keeps
+   code coverage — the same canonical rule ids fire, and the report must still
+   speak for the code surface rather than silently skip it.
 
 Analyst volume and rule distribution summaries (plus optional labelled fixture
 FP/FN metrics) can be run across scanned targets with:
@@ -1649,10 +1800,21 @@ device, no tool and no network, and there is no pytest config file.
 Both direct module loading (`tests.test_audit`) and discovery (`discover -s tests -t .`)
 are supported.
 
+**Continuous integration** (`.github/workflows/ci.yml`) runs four jobs on
+pushes and pull requests targeting `main`: `test` (Frida script syntax via
+`node --check`, the strict rule-corpus check, golden-report verification, the
+advisory precision harness, then the fast suite above), `coverage` (suite
+coverage measurement), `smoke` (the four fixture smoke tests), and
+`differential` (`scripts/compare_runs.py` for reproducibility and for the
+regression gate — exit `3` on a new finding).  Everything CI needs is
+vendored, so the workflow never installs a scanner or sends an APK anywhere.
+
 Notable invariants it guards: every rule has remediation/verify metadata and an
 impact-or-note; `MANIFEST-PINNING` exists; cross-engine aliases merge without
 double-penalising the score; the privacy hooks never emit a secret value; hooks
-are listed in config *and* in `dynamic.run()`'s fallback.
+are listed in config *and* in `dynamic.run()`'s fallback; the documented test
+counts in this file and in `AGENTS.md` match the real suite (measured at test
+time, never hand-maintained).
 
 ## Troubleshooting
 
@@ -1670,6 +1832,12 @@ are listed in config *and* in `dynamic.run()`'s fallback.
 | Results land in `/tmp/secaudit-…/` | `work/`/`reports/` unwritable — fallback directory created with mode 0700 |
 | Report warns about unattributed ZAP alerts | Multiple/no dynamic targets when exporting alerts — pass `--apk <apk>` or `--out <dir>` |
 | NVD/dependency-check slow or blocked | Set `NVD_API_KEY` in `.env` (free key) |
+| `plugins` prints `unavailable` for an analyzer | The external binary/jar is not installed (or `python_bin` is wrong) — the honest default-off status; install the tool or leave the plugin disabled |
+| `plugins` prints `not_run` for flowdroid/capa/ghidra | An experimental gate is unmet, and the recorded reason names it: flowdroid needs `analyzers.flowdroid.enabled` **and** `SECAUDIT_EXPERIMENTAL=1`; capa/ghidra additionally need `analyzers.<name>.analyst_mode: true` |
+| `--compare` exits with a package mismatch error | The previous JSON report is for a different app — compare only two reports of the same package |
+| `report --compare ... --fail-on-regression` exits 3 | A finding is new or worsened versus the previous run; the diff is in `reports/<slug>-compare.json` |
+| Appendix B shows no AI hypotheses | AI triage is gated off, or no provider is reachable/stub model is missing — the deterministic "triage unavailable" note is the expected output |
+| An analyzer stage disappears from §1.1 stage coverage | Its result JSON was never written (stage skipped, errored, or `clean`-ed before it ran) — rerun the stage; `report` never assumes a stage ran |
 
 ## Adding a rule
 

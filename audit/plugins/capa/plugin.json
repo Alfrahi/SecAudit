@@ -1,7 +1,7 @@
 {
   "name": "capa",
   "version": "1.0",
-  "description": "Optional analyst-mode capa capability extraction over .so libraries flagged by the in-repo ELF stage; double-gated (analyzers.capa.enabled + analyst_mode + SECAUDIT_EXPERIMENTAL=1), never default-on",
+  "description": "Optional analyst-mode capa capability extraction over .so libraries flagged by the in-repo ELF stage; triple-gated (analyzers.capa.enabled + analyst_mode + SECAUDIT_EXPERIMENTAL=1), never default-on",
   "license": "Apache-2.0 (invoked strictly via external subprocess; no capa code imported or bundled)",
   "attribution": "capa (https://github.com/mandiant/capa, Apache-2.0) is an optional external capability extractor invoked strictly via subprocess against libraries the ELF hardening stage flagged.",
   "offline": true,
