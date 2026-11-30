@@ -2436,9 +2436,28 @@ def read_json(path: Path, default=None):
 
 
 def write_json(path: Path, data) -> Path:
+    """Write JSON atomically: serialize to a sibling temp file, then replace.
+
+    A direct ``write_text`` leaves a truncated/invalid file if the process dies
+    mid-write; readers (``read_json``) then see corruption.  The temp file lives
+    in the destination directory so ``os.replace`` is an atomic same-filesystem
+    rename, and every caller - durable histories included - gets the guarantee.
+    """
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, indent=2, default=str), encoding="utf-8")
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent),
+    )
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(data, indent=2, default=str))
+        os.replace(tmp_name, path)
+    except BaseException:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
     return path
 
 

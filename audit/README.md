@@ -1452,6 +1452,36 @@ with a `legacy_scope=true` warning and can be migrated with
 Omit `package` only for cross-app suppressions. Like `config.json`, this file
 carries identifiers and sign-off information only — never credentials.
 
+## Continuous assessment (differential regression)
+
+Repeated runs of the same app become comparable instead of anecdotal.  Because
+`finding_id` is content-derived and stable, findings can be diffed between app
+versions by id rather than by line numbers that shift with every build.
+
+* **`report --compare PREV.json`** (also on `all`) diffs the current run
+  against a previous JSON report by `finding_id`, classifying findings as
+  `new / fixed / regressed / improved / unchanged` (a package mismatch exits
+  with an error instead of reporting fake deltas).  The diff is also written to
+  `reports/<slug>-compare.json` — deterministic, machine-readable, and suitable
+  for CI trend storage.
+* **`report --compare PREV.json --fail-on-regression`** turns that into a
+  gate: exit status 3 when any finding is new or worsened (severity or
+  confidence regressions bucket changes included).
+* **`scripts/compare_runs.py CURRENT.json PREVIOUS.json [--out diff.json]
+  [--fail-on-regressed] [--summary-out FILE]`** is the CI entry point
+  (exit codes `0` clean, `3` regressions, `2` unusable input).  Output is
+  deterministic for identical inputs, and the CI workflow's `differential`
+  job proves reproducibility by comparing a golden report against itself.
+* **Opt-in history:** with `report.history_enabled: true` (default `false` —
+  this experimental capability is never default-on), each `report` run merges
+  the current findings into `work/<slug>/finding_history.json`: a stable
+  `finding_id -> {bucket, rule, last severity/confidence, runs_seen}` map.
+  `continuous.trend_summary()` classifies the current run against it
+  (`new / recurring / absent`), which is what makes version-to-version deltas
+  durable across more than two runs.
+* The history file is a JSON result, so `clean` preserves it alongside every
+  other result artefact.
+
 ## Emulator notes
 
 * Headless (`-no-window`) boots **crash** this emulator build (SIGSEGV in QEMU,
@@ -1604,7 +1634,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1151 passed, 5 skipped, no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1176 passed, 5 skipped, no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .
