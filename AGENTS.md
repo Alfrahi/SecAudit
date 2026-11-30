@@ -15,12 +15,22 @@ discrepancy and fix the right doc — don't silently pick one.
   audit/audit.py "$@"`). Never `python3 audit/audit.py` — `frida`, `frida_tools`,
   `requests` only exist in `./.venv`.
 - Pinned dependencies in `requirements.txt` and `pyproject.toml` mirror `./.venv`;
-  GitHub Actions CI runs unit tests, script syntax, rule corpus verification, suite test coverage, and the fixture smoke test.
-- Stage commands: `preflight`, `inventory`, `static [--no-decompile] [--no-cache]`, `sca`,
+  GitHub Actions CI (`.github/workflows/ci.yml`) runs unit tests, script syntax, rule corpus verification, golden-report verification and the advisory precision harness in one job, suite test coverage in a separate job, the fixture smoke test, and a differential job that gates on `scripts/compare_runs.py` exit `3`.
+- Stage commands: `preflight`, `inventory`, `static [--no-decompile] [--no-cache]
+  [--include-sdk-sources]`, `sca`,
   `sbom`, `apkid`, `plugins [--list] [--name NAME] [--skip NAME]`, `mobsf`,
   `dynamic [--duration N] [--spoof|--hide-root|--unpin|--proxy]`,
-  `zap start|export`, `report [--format FMT] [--fail-on SEV] [--fail-on-confidence CONF] [--fail-on-coverage] [--include-potential]`,
-  `all [--jobs N] [--format FMT] [--fail-on SEV] [--fail-on-confidence CONF] [--fail-on-coverage] [--include-potential] [--skip …]` (honors `--skip report`).
+  `zap start|export`, `report [--format FMT] [--fail-on SEV] [--fail-on-confidence CONF] [--fail-on-coverage] [--include-potential] [--compare PREV_JSON] [--fail-on-regression] [--explain-score] [--bundle OUT_ZIP]`,
+  `all [--jobs N] [--format FMT] [--fail-on SEV] [--fail-on-confidence CONF] [--fail-on-coverage] [--include-potential] [--compare PREV_JSON] [--fail-on-regression] [--skip …]` (honors `--skip report`).
+  Every stage also accepts the global `--config/--work-dir/--reports-dir` and
+  `--strict`, which exits `2` when a stage cannot run at all (`StageUnavailable`
+  → `not_run`, or an enabled optional plugin that fails) — deliberately **not**
+  on ordinary stage failures: an unreachable MobSF or a failed scan is recorded
+  as `error` in `run_manifest.json` and `all` continues, so gate on those with
+  `--fail-on-coverage` (exit `4`). `preflight`/`clean` accept the flag but ignore
+  it. `report`/`all` exit `3` on `--fail-on SEV` **or** `--fail-on-regression`;
+  `--compare`/`--bundle` require exactly one `--apk` (guards fire before any
+  report work).
 - Service commands: `mobsf start|stop|status` and its top-level alias
   `start mobsf|zap` (identical code paths; `zap start` also still works).
   `mobsf start` creates the container from everything pre-defined in
@@ -90,7 +100,7 @@ discrepancy and fix the right doc — don't silently pick one.
   `ok|ran_no_findings|not_run|unavailable|error|timeout|denied_network`).  Each
   plugin is a dir under `audit/plugins/<name>/` holding `plugin.json` + `runner.py`
   that writes `work/<slug>/<artefact>` in the canonical schema.  GPL/LGPL tools
-  (APKiD) run strictly as external subprocesses (`apkid -j`) — no GPL/LGPL code is
+  (APKiD, FlowDroid) run strictly as external subprocesses — no GPL/LGPL code is
   bundled or imported into the Python process; `network: required` is denied under
   the local-only posture unless `plugins.allow_network` is set, and children get a
   minimal environment (no host credentials; `SECAUDIT_PLUGIN_ISOLATED=1` blocks
@@ -99,14 +109,27 @@ discrepancy and fix the right doc — don't silently pick one.
   (forwarding sanitized config via `SECAUDIT_PLUGIN_CONFIG` to
   `audit/plugins/apkid/runner.py`, which delegates to `lib/apkid.py`) and record
   its status/budget/duration into `run_manifest.json`.
+  **Gating:** a manifest with `"experimental": true` (flowdroid, capa, ghidra)
+  needs its config key *and* `SECAUDIT_EXPERIMENTAL=1`; the analyst-mode
+  manifests (capa, ghidra) additionally need `analyzers.<name>.analyst_mode: true`
+  (flowdroid has no analyst-mode gate — it is double-gated, not triple).
+  `runner.run_plugin` forwards `SECAUDIT_EXPERIMENTAL` only to the specific
+  experimental child, never into the shared `common.child_env()`.  Plugin-local
+  rule ids (`RIZIN-*`, `MITM-*`, `CAPA-*`, `GHIDRA-*`, `FLOW-*`, …) get no
+  `RULE_META` entry.  `scripts/benchmark_protocol.py --plugin <name>` measures the
+  adoption gates against the labelled fixtures and writes the JSON measurement to
+  `--out FILE` (printing it to stdout otherwise); it never writes
+  `audit/plugins/<name>/BENCHMARK.md` — those files are hand-written adoption
+  records for the gated plugins, not generated output.
 - Also in `audit/lib/`: `preflight.py` (env self-check stage), `inventory.py`
   (hashes, signer cert, manifest metadata), `sca.py` (dependency-check known-
   vulnerability scan), `sbom.py` (CycloneDX 1.5 primary + SPDX 2.3 serialisers,
   DEX library fingerprinting, CVE dedupe; both documents validated against the
   vendored schemas before anything is written), `osv.py` (opt-in OSV queries, off by default to keep
-  the offline-first posture), `osv_scanner.py` (optional offline `osv-scanner` subprocess plugin behind an offline-DB measurement gate, off by default), `semgrep_plugin.py` (optional local-rules Semgrep subprocess plugin, off by default), `androguard_plugin.py` (optional offline Androguard subprocess plugin for DEX/ARSC/signing/xref inspection, off by default; `androguard` never imported into the host process), `rizin_plugin.py` (optional offline Rizin subprocess plugin for bundled native `.so` symbol/import analysis, off by default), `exodus_plugin.py` (optional offline data-only tracker signature matching plugin using curated `audit/plugins/exodus/trackers.json`, off by default; no AGPL-3.0 code bundled or imported), `syft_plugin.py` (optional offline Syft subprocess SBOM/component discovery plugin, off by default), `r2frida_plugin.py` (optional r2frida native runtime subprocess plugin for authorized emulator/USB targets, off by default), `mitmproxy_plugin.py` (optional offline capture + loopback `--mode regular` read-only observer mitmproxy plugin complementing ZAP without replacing it, off by default; `mitmproxy` never imported into the host process), `objection_plugin.py` (optional analyst-mode GPL-3.0 Objection runtime subprocess plugin using a strict read-only command allowlist or saved transcripts, off by default; `objection` never imported or vendored), `secrets.py` (entropy/format classification of
-  candidate secrets), `precision.py` (volume/precision stats). Not exhaustive —
-  see README §2 for the full layout.
+  the offline-first posture), `osv_scanner.py` (optional offline `osv-scanner` subprocess plugin behind an offline-DB measurement gate, off by default), `semgrep_plugin.py` (optional local-rules Semgrep subprocess plugin, off by default), `androguard_plugin.py` (optional offline Androguard subprocess plugin for DEX/ARSC/signing/xref inspection, off by default; `androguard` never imported into the host process), `rizin_plugin.py` (optional offline Rizin subprocess plugin for bundled native `.so` symbol/import analysis, off by default), `exodus_plugin.py` (optional offline data-only tracker signature matching plugin using curated `audit/plugins/exodus/trackers.json`, off by default; no AGPL-3.0 code bundled or imported), `syft_plugin.py` (optional offline Syft subprocess SBOM/component discovery plugin, off by default), `r2frida_plugin.py` (optional r2frida native runtime subprocess plugin for authorized emulator/USB targets, off by default), `mitmproxy_plugin.py` (optional offline capture + loopback `--mode regular` read-only observer mitmproxy plugin complementing ZAP without replacing it, off by default; `mitmproxy` never imported into the host process), `objection_plugin.py` (optional analyst-mode GPL-3.0 Objection runtime subprocess plugin using a strict read-only command allowlist or saved transcripts, off by default; `objection` never imported or vendored), `flowdroid_plugin.py` (optional experimental taint plugin mapping the curated `audit/data/flowspec.json` sources/sinks onto FlowDroid subprocess output into `FLOW-*` findings at `potential` confidence only; double-gated, off by default), `deep_native.py` (optional analyst-mode capa/Ghidra subprocess plugin mapping capability and import/export summaries into `CAPA-*`/`GHIDRA-*` findings over the `.so` libraries the in-repo ELF stage already flagged; triple-gated, off by default), `ai.py` (optional experimental AI *hypotheses* over Appendix-B leads — redaction-before-prompt, Appendix-B-only rendering, deterministic fallback; double-gated, off by default), `continuous.py` (opt-in finding history + version-to-version trend behind `report.history_enabled`, feeding `--fail-on-regression`), `secrets.py` (entropy/format classification of
+  candidate secrets), `precision.py` (volume/precision stats), `precision_harness.py` (labelled-fixture precision gate behind `scripts/precision_harness.py`), `apkid.py` (in-house mapping layer for the APKiD subprocess plugin), `native.py` (bundled `.so` extraction helper), `schema.py` (JSON schema helpers), `masvs_taxonomy.py` (MASVS control ↔ rule taxonomy rendered in §1.2), `coverage_engine.py` (control/row/surface coverage model behind `--fail-on-coverage`), `plugin_allowlists.py` (per-plugin capability/network allowlists).  `audit/lib/catalog/` holds the
+  vendored MASVS v2.1.0 / MASTG / MASWE data plus `rule_taxonomy.json`. Not exhaustive —
+  see README's Stage reference for the full layout.
 - `audit/lib/coverage.py` — stage-coverage data (`STAGE_ARTEFACTS`, `STAGES`,
   `COUNTS_KEY`, `NO_COUNTS`, `STAGE_COVERS`) read from the result JSON files
   under `work/<slug>/`, all of which `clean.py` preserves, so report §1.1 and
@@ -133,8 +156,8 @@ discrepancy and fix the right doc — don't silently pick one.
   crypto-bound biometric gate (`DYN-AUTH-BIOMETRIC-BOUND`) is intentionally
   *unaliased* because it is the intended use, not a defect.
 - `work/`, `reports/`, `.frida/`, `.mobsf/`, `apks/*` are git-ignored output;
-  only the synthetic fixture APK + `.idsig` are tracked. Agents must not
-  commit regenerated reports.
+  only the four synthetic fixture APKs + their `.idsig` are tracked. Agents must
+  not commit regenerated reports.
 - `tools/` is ~600MB of vendored binaries (apktool, jadx, dependency-check,
   the whole ZAP 2.17.0 distribution). Don't re-download or "clean" them.
 
@@ -228,8 +251,21 @@ discrepancy and fix the right doc — don't silently pick one.
 - Confidence vocabulary is fixed: `confirmed | likely | potential`; heuristic
   matches (e.g. a key outside Keystore) must not be promoted to `confirmed`.
 - Cross-engine duplicates are canonicalised via `report.DEDUPE_ALIASES`
-  (e.g. `MOBSF-android_aes_ecb → CRYPTO-ECB`) before scoring; the risk score
+  (e.g. `mobsf-android_aes_ecb → CRYPTO-ECB`; alias lookup is case-insensitive)
+  before scoring; the risk score
   uses per-severity caps so repetition cannot saturate it.
+- Environment gates (all opt-in, none default-on): `SECAUDIT_EXPERIMENTAL=1`
+  unlocks the `"experimental": true` plugin manifests (flowdroid, capa, ghidra)
+  on top of their config keys; `SECAUDIT_AI_REMOTE=1` plus
+  `plugins.ai.allow_remote: true` unlocks a remote AI triage endpoint (HTTPS,
+  loopback excepted, TLS always verified); `SECAUDIT_LOG_TS=1` prepends
+  timestamps to structured log lines; `SECAUDIT_SMOKE=1` enables the fixture
+  smoke tests; `SECAUDIT_PLUGIN_ISOLATED=1` (set by the host, not by an
+  operator) blocks `.env` reloading in plugin children.
+- Run-to-run comparison for CI: `scripts/compare_runs.py CURRENT.json PREVIOUS.json
+  [--out diff.json] [--fail-on-regressed] [--summary-out FILE]` exits `0` clean,
+  `3` on new/worsened findings, `2` on unusable input; `report`/`all --compare`
+  write the same diff to `reports/<slug>-compare.json`.
 
 ## Security boundaries
 
@@ -249,11 +285,17 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Fixture / end-to-end smoke test
 
 Synthetic test fixtures live under `apks/` and are built by
-`audit/fixtures/build_testapk.sh [vuln|clean|all]` (aapt2 + d8 + apksigner, no gradle):
+`audit/fixtures/build_testapk.sh [vuln|clean|v1only|obfuscated|all]` (aapt2 + d8 + apksigner, no gradle):
 - `apks/sec-fixture-vuln.apk`: deliberately vulnerable APK exercising core rule detections.
   `./sec-audit all` against it produces critical/high findings and a critical score.
 - `apks/sec-fixture-clean.apk`: well-written baseline APK verifying scanner precision
   and absence of high/critical alerts on clean patterns.
+- `apks/sec-fixture-v1only.apk`: the vulnerable sources rebuilt with targetSdk 29, bundled
+  JNI libraries and pre-compiled Kotlin classes, signed with the legacy v1 (JAR) scheme
+  only — exercises `MANIFEST-V1-ONLY-SIGNING` and the native `.so` rules.
+- `apks/sec-fixture-obfuscated.apk`: the vulnerable sources with a corrupted DEX signature,
+  so jadx yields no sources and the apktool smali fallback must carry code coverage
+  (`TestObfuscatedFixtureSmoke` asserts smali findings appear).
 Build tools, platform jar (`platforms/android-*/android.jar`), and JDK (`javac`, `keytool`)
 are resolved dynamically from the environment (`ANDROID_HOME`, `JAVA_HOME`, `PATH`), with a
 shared debug keystore (`audit/fixtures/debug.keystore`) ensuring reproducible builds.
