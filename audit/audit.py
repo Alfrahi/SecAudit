@@ -46,12 +46,14 @@ from lib import common as C  # noqa: E402
 
 def build_parser() -> argparse.ArgumentParser:
     # Global options are declared in two places on purpose.  The root parser
-    # owns the real defaults; every sub-parser re-declares the same options
-    # with suppressed defaults.  argparse copies a sub-parser's parse results
-    # over the parent namespace, so a sub-parser default (None/False) would
-    # otherwise overwrite a global that was given *before* the command;
-    # SUPPRESS leaves the attribute unset unless the option actually followed
-    # the command, which makes the globals position-independent.
+    # owns the real defaults; every sub-parser - including the nested service
+    # sub-parsers (`mobsf start|stop|status`, `zap start|export`) - re-declares
+    # the same options with suppressed defaults.  argparse copies a
+    # sub-parser's parse results over the parent namespace, so a sub-parser
+    # default (None/False) would otherwise overwrite a global that was given
+    # *before* the command; SUPPRESS leaves the attribute unset unless the
+    # option actually followed the command, which makes the globals
+    # position-independent at every command depth.
     common_p = argparse.ArgumentParser(add_help=False)
     common_p.add_argument("--config", help="path to config.json", default=None)
     common_p.add_argument("--work-dir", help="override work directory path", default=None)
@@ -114,9 +116,12 @@ def build_parser() -> argparse.ArgumentParser:
                       help="plugin name to skip when running optional plugins (repeatable)")
     mob = add("mobsf", "MobSF static analysis via REST API", apk=True)
     mob_sub = mob.add_subparsers(dest="mobsf_action", metavar="{start,stop,status}")
-    mob_sub.add_parser("start", help="create/start the local MobSF container")
-    mob_sub.add_parser("stop", help="stop the MobSF container (keeps it for reuse)")
-    mob_sub.add_parser("status", help="show MobSF container and API state")
+    mob_sub.add_parser("start", help="create/start the local MobSF container",
+                       parents=[common_p_sub])
+    mob_sub.add_parser("stop", help="stop the MobSF container (keeps it for reuse)",
+                       parents=[common_p_sub])
+    mob_sub.add_parser("status", help="show MobSF container and API state",
+                       parents=[common_p_sub])
     dyn = add("dynamic", "Frida runtime instrumentation on device", apk=True, pkg=True)
     dyn.add_argument("--duration", type=int, default=None,
                      help="seconds to observe before detaching (default: prompt)")
@@ -127,8 +132,10 @@ def build_parser() -> argparse.ArgumentParser:
                      help="mirror emulator traffic through passive ZAP")
     zap = add("zap", "passive web proxy controller")
     zap_sub = zap.add_subparsers(dest="zap_action", metavar="{start,export}")
-    zap_sub.add_parser("start", help="start the local ZAP daemon in safe/passive mode")
-    zap_export = zap_sub.add_parser("export", help="export passive alerts to JSON")
+    zap_sub.add_parser("start", help="start the local ZAP daemon in safe/passive mode",
+                       parents=[common_p_sub])
+    zap_export = zap_sub.add_parser("export", help="export passive alerts to JSON",
+                                    parents=[common_p_sub])
     zap_export.add_argument("--out", help="output directory (default: auto-attributed <workdir>/dynamic/zap)")
     zap_export.add_argument("--apk",
                             help="attribute alerts to this APK's work directory")
@@ -216,6 +223,14 @@ def _validate_cli_args(args) -> None:
     out-of-range numeric flags, and emits an advisory warning when an
     existing ``--apk`` file does not carry a ``.apk`` suffix.
     """
+    # The MobSF lifecycle sub-commands manage/inspect the container and never
+    # scan an APK, so an --apk there is dead weight; reject it (with its path
+    # requirements) before the generic --apk checks ask for a real file.
+    if (getattr(args, "cmd", None) == "mobsf"
+            and getattr(args, "mobsf_action", None)
+            and getattr(args, "apk", None)):
+        C.die("--apk cannot be combined with 'mobsf start|stop|status' "
+              "(those manage the container; the scan form takes --apk)")
     apk_arg = getattr(args, "apk", None)
     if apk_arg is not None:
         if not str(apk_arg).strip():
@@ -1068,7 +1083,7 @@ def main(argv=None) -> int:
             from lib import zap as Z
 
             try:
-                return Z.start()
+                return Z.start(cfg=cfg)
             except C.StageUnavailable as exc:
                 C.err(f"zap: {exc}")
                 if getattr(args, "strict", False):
