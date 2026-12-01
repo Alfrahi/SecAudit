@@ -62,7 +62,7 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1215 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1228 passed,
   5 skipped (~60s). No device or network is touched, but the fixture-pipeline
   tests in `TestFindingIdentityStability` do invoke apktool/jadx, so a checkout
   without the vendored tools is not assumed green. (The count is asserted
@@ -244,7 +244,11 @@ discrepancy and fix the right doc — don't silently pick one.
   last. Reordering silently disables `--spoof/--hide-root/--unpin`.
 - Hook scripts communicate only through `_util.js`'s `__send()`; turning raw
   events into findings is `dynamic._collect_keys()`. On Android 15 frida lists
-  processes by app *label*, so re-attach by PID from `adb shell pidof <pkg>`.
+  processes by app *label*, so `dynamic.run()` polls `adb shell pidof <pkg>`
+  after spawn and records the new pid in its log line. It does **not** re-
+  attach the Frida session to that pid — the session stays attached to the
+  originally spawned pid, so a process that is re-spawned after spawn is not
+  re-instrumented. Treat this as a known gap, not implemented behaviour.
 - Emulator boots must stay windowed (headless `-no-window` SIGSEGVs this QEMU
   build); AVDs `Root` (userdebug, `adb root`) and `Default` (root-detecting
   apps) per `config.json: device`.

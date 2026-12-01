@@ -750,6 +750,7 @@ KNOWN_CONFIG_SCHEMA = {
     },
     "zap": {
         "port": (int,),
+        "proxy_port": (int,),
         "host": (str,),
         "mode": (str,),
         "scope": (str,),
@@ -1209,7 +1210,7 @@ def load_config(path: Path | str | None = None) -> Config:
         "mobsf": {"enabled": False, "api_key_env": "MOBSF_API_KEY",
                   "image": "opensecurity/mobile-security-framework-mobsf:latest",
                   "data_dir": ".mobsf", "startup_timeout_sec": 180},
-        "zap": {"port": 8090, "mode": "safe", "scope": "observed"},
+        "zap": {"port": 8090, "proxy_port": 8080, "mode": "safe", "scope": "observed"},
         "sca": {
             "include_dex_fingerprints": True,
             "osv": {
