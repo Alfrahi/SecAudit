@@ -165,7 +165,12 @@ scan is recorded with an `error` status in `run_manifest.json` and `all`
 continues (the standalone stage command still exits `1`). Gate on those with
 `report`/`all --fail-on-coverage` (exit `4`), which fails when a stage's
 result is missing or stale. Commands that are not stages (`preflight`,
-`clean`) accept the flag for CLI uniformity but ignore it.
+`clean`) accept the flag for CLI uniformity but ignore it. Likewise, the
+container-lifecycle service forms (`mobsf start|stop|status`, `zap start`)
+accept `--work-dir`/`--reports-dir` for uniformity and ignore them — they read
+only the `mobsf`/`zap` config sections; `--config` and `--strict` apply there,
+`zap export` honours the path overrides, and every stage does too. The four
+globals may be given before or after the command at any nesting depth.
 
 | Command | Purpose |
 |---|---|
@@ -1796,7 +1801,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1210 passed, 5 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1215 passed, 5 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .

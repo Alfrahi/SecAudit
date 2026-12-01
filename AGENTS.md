@@ -39,12 +39,22 @@ discrepancy and fix the right doc — don't silently pick one.
   prompts on stdin and defaults to 60s when stdin is not a TTY.
 - The four globals (`--config`, `--work-dir`, `--reports-dir`, `--strict`) are
   position-independent: `./sec-audit --work-dir X clean` and
-  `./sec-audit clean --work-dir X` are equivalent. Sub-parsers re-declare the
-  same options with `default=argparse.SUPPRESS` so a sub-parser default can
+  `./sec-audit clean --work-dir X` are equivalent. Every sub-parser re-declares
+  the same options with `default=argparse.SUPPRESS` so a sub-parser default can
   never shadow a value the root parser already consumed (argparse copies the
-  sub-parser's whole namespace over the parent's). `TestCliGlobalOptionPosition`
-  latches both positions. The globals are the only cross-position flags —
-  nested service sub-commands (`mobsf start`, `zap export`) never accepted them.
+  sub-parser's whole namespace over the parent's). This holds at every command
+  depth, including the nested service sub-commands
+  (`mobsf start|stop|status`, `zap start|export`) and the `start <service>`
+  alias. Accepted is not the same as *effective*, though — on
+  `mobsf start|stop|status` and `zap start` the path overrides are read by
+  nothing (those stages only consult the `mobsf`/`zap` config sections);
+  there `--config` and `--strict` are the globals that matter, while
+  `zap export --work-dir` does steer the export destination. Stage-specific
+  flags stay with the sub-parser that consumes them: `--out`/`--apk` on
+  `zap export`, `--apk` on the `mobsf` scan form (`--apk` combined with a
+  `mobsf start|stop|status` lifecycle action is rejected outright).
+  `TestCliGlobalOptionPosition` latches both positions for top-level and
+  nested commands alike.
 - `--apk` is a filesystem path; stage output always lands in
   `work/<slugified-package>/` (see below), not in a directory named after the
   APK file.
@@ -52,7 +62,7 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1210 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1215 passed,
   5 skipped (~60s). No device or network is touched, but the fixture-pipeline
   tests in `TestFindingIdentityStability` do invoke apktool/jadx, so a checkout
   without the vendored tools is not assumed green. (The count is asserted

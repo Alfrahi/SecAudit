@@ -13275,6 +13275,116 @@ class TestCliGlobalOptionPosition(unittest.TestCase):
         self.assertEqual(C.CONFIG["paths"]["work"], str(alt_work))
         self.assertEqual(os.environ["SECAUDIT_WORK_DIR"], str(alt_work))
 
+    def test_nested_service_subcommands_accept_globals_in_both_positions(self):
+        parser = A.build_parser()
+        work = str(self.root / "nested-work")
+        cfg_path = str(self.root / "nested-config.json")
+        reports = str(self.root / "nested-reports")
+        out = str(self.root / "nested-zap-out")
+        apk = str(self.root / "nested.apk")
+        # Each nested service sub-command and the start alias accept every
+        # global before and after the command, at both nesting depths.
+        for tokens in (
+            ["--work-dir", work, "mobsf", "status"],
+            ["mobsf", "status", "--work-dir", work],
+            ["--work-dir", work, "zap", "export", "--out", out],
+            ["zap", "export", "--out", out, "--work-dir", work],
+            ["--work-dir", work, "start", "zap"],
+            ["start", "mobsf", "--work-dir", work],
+            ["--config", cfg_path, "mobsf", "stop"],
+            ["mobsf", "stop", "--config", cfg_path],
+            ["--config", cfg_path, "zap", "start"],
+            ["zap", "start", "--config", cfg_path],
+            ["--reports-dir", reports, "mobsf", "start"],
+            ["mobsf", "start", "--reports-dir", reports],
+        ):
+            with self.subTest(tokens=tokens):
+                args = parser.parse_args(tokens)
+                if "--work-dir" in tokens:
+                    self.assertEqual(args.work_dir, work)
+                if "--config" in tokens:
+                    self.assertEqual(args.config, cfg_path)
+                if "--reports-dir" in tokens:
+                    self.assertEqual(args.reports_dir, reports)
+        for tokens in (
+            ["--strict", "mobsf", "stop"],
+            ["mobsf", "stop", "--strict"],
+            ["--strict", "zap", "start"],
+            ["zap", "start", "--strict"],
+        ):
+            with self.subTest(tokens=tokens):
+                self.assertTrue(parser.parse_args(tokens).strict)
+
+    def test_nested_service_globals_do_not_clobber_leaf_flags(self):
+        # The export leaf's own flags keep working next to the globals, in
+        # either order, and the alias keeps its positional service name.
+        parser = A.build_parser()
+        apk = str(self.root / "nested.apk")
+        work = str(self.root / "nested-work")
+        for tokens in (
+            ["zap", "export", "--apk", apk, "--work-dir", work],
+            ["zap", "export", "--work-dir", work, "--apk", apk],
+        ):
+            with self.subTest(tokens=tokens):
+                args = parser.parse_args(tokens)
+                self.assertEqual(args.apk, apk)
+                self.assertEqual(args.work_dir, work)
+                self.assertEqual(args.zap_action, "export")
+        self.assertEqual(parser.parse_args(["start", "zap"]).service, "zap")
+        self.assertEqual(parser.parse_args(["start", "mobsf"]).service, "mobsf")
+
+    def test_nested_strict_dispatches_with_exit_2_on_stage_unavailable(self):
+        # A prefix or suffix --strict on a nested service sub-command reaches
+        # main()'s dispatch: an unavailable service exits 2, and without the
+        # flag the same failure is tolerated (exit 0).  The start alias shares
+        # the zap code path, so it is latched too.
+        cases = (
+            (["mobsf", "start", "--strict"], "mobsf", "start", 2),
+            (["mobsf", "start"], "mobsf", "start", 0),
+            (["--strict", "mobsf", "stop"], "mobsf", "stop", 2),
+            (["zap", "start", "--strict"], "zap", "start", 2),
+            (["zap", "start"], "zap", "start", 0),
+            (["--strict", "zap", "start"], "zap", "start", 2),
+            (["start", "zap", "--strict"], "zap", "start", 2),
+        )
+        for tokens, service, action, expected in cases:
+            with self.subTest(tokens=tokens):
+                with mock.patch("lib.mobsf.start", side_effect=C.StageUnavailable("docker missing")), \
+                     mock.patch("lib.mobsf.stop", side_effect=C.StageUnavailable("docker missing")), \
+                     mock.patch("lib.mobsf.status", return_value=0), \
+                     mock.patch("lib.zap.start", side_effect=C.StageUnavailable("zap.sh missing")):
+                    self.assertEqual(A.main(tokens), expected)
+
+    def test_nested_zap_export_work_dir_reaches_stage_configuration(self):
+        from lib import zap as Z
+
+        out_dir = self.root / "zap-out"
+        for prefix in (True, False):
+            with self.subTest(prefix=prefix):
+                alt_work = self.root / ("nested-alt-work-" + ("pre" if prefix else "suf"))
+                tokens = (["--work-dir", str(alt_work), "zap", "export", "--out", str(out_dir)]
+                          if prefix else
+                          ["zap", "export", "--out", str(out_dir), "--work-dir", str(alt_work)])
+                with mock.patch.object(Z, "export", return_value=True) as export:
+                    self.assertEqual(A.main(tokens), 0)
+                    export.assert_called_once_with(out_dir, cfg=mock.ANY)
+                    self.assertEqual(C.CONFIG["paths"]["work"], str(alt_work))
+
+    def test_mobsf_lifecycle_rejects_apk_override(self):
+        parser = A.build_parser()
+        apk = self.root / "sample.apk"
+        apk.write_bytes(b"PK")
+        for tokens in (["mobsf", "stop", "--apk", str(apk)],
+                       ["mobsf", "start", "--apk", "/nonexistent/x.apk"],
+                       ["mobsf", "status", "--apk", str(apk)]):
+            with self.subTest(tokens=tokens):
+                with self.assertRaises(SystemExit):
+                    A._validate_cli_args(parser.parse_args(tokens))
+        # The scan form (no lifecycle action) still accepts --apk.
+        args = parser.parse_args(["mobsf", "--apk", str(apk)])
+        A._validate_cli_args(args)
+        self.assertEqual(args.apk, str(apk))
+
     def test_clean_still_refuses_without_yes_off_a_tty(self):
         apk = self.root / "sample.apk"
         apk.write_bytes(b"PK")
