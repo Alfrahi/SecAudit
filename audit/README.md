@@ -1518,6 +1518,16 @@ feeds scoring, the severity table or the MASVS coverage table.
   missing-pinning or missing `FLAG_SECURE` paired with active runtime controls on
   the same target) are kept separate and marked `needs_review` across Markdown,
   HTML, JSON, and SARIF outputs.
+* An unattributable cross-engine duplicate — a report from another engine that
+  carries no entity naming one of several local findings already reporting the
+  same rule — is kept, flagged `needs_review` with the candidate findings it may
+  duplicate, and excluded from the risk score: the defect class stays counted
+  through the local findings, so one unresolved copy cannot inflate the score
+  through repetition.  Attribution is decided on the complete finding set, not
+  on the order the engines were processed in, so a copy cannot fold into (and
+  escalate the severity of) an arbitrary local finding either way round.  The
+  copy stays listed in the report tables and in `--fail-on` gating, like any
+  other real report awaiting analyst resolution.
 * The risk score uses confidence-aware evidence weighting: `confirmed` carries
   1.0 weight, `likely` carries 0.75 weight, and `potential` heuristic leads
   carry 0.35 weight (configurable via `report.confidence_weights` in `config.json`).
@@ -1802,7 +1812,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1228 passed, 5 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1233 passed, 5 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .

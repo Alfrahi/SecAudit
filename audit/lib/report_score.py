@@ -116,6 +116,23 @@ def _is_refuted(f: dict) -> bool:
     return (f.get("arbitration") or {}).get("state") == "refuted_by_observation"
 
 
+def _is_unattributed_cross_engine_duplicate(f: dict) -> bool:
+    """True for a cross-engine duplicate that could not be attributed to a site.
+
+    A report of a rule that several local findings already report stays
+    unmerged when it carries no entity naming one of them; correlation keeps
+    it, flags it ``needs_review`` and records the candidate findings it may
+    duplicate.  The underlying defect is still counted through those local
+    findings, so counting each unattributed copy again would score one defect
+    once per unresolved duplicate.  Such a copy stays visible in the report
+    (flagged for review) but never moves the score.
+    """
+    corr = f.get("correlation")
+    if not isinstance(corr, dict) or corr.get("state") != "ambiguous":
+        return False
+    return CORR.engine_sources(f) == {"mobsf"}
+
+
 def _is_lead(f: dict) -> bool:
     """True if a finding is an unverified potential defect lead for analyst triage.
 
@@ -186,6 +203,9 @@ def _score(findings: list[dict], min_confidence: str = "potential",
         if f.get("positive") or f.get("suppressed"):
             # Suppressed findings are accepted risks recorded in
             # audit/baseline.json; they must not move the risk score.
+            continue
+        if _is_unattributed_cross_engine_duplicate(f):
+            # Counted through the local findings it may duplicate; see helper.
             continue
         origin = f.get("origin", "app") or "app"
         if origin == "platform":
@@ -261,6 +281,8 @@ def explain_score(
 
     for f in _merge_duplicates(findings, cfg=cfg, log_summary=False, promote_confidence=False):
         if f.get("positive") or f.get("suppressed"):
+            continue
+        if _is_unattributed_cross_engine_duplicate(f):
             continue
         origin = f.get("origin", "app") or "app"
         if origin == "platform":
