@@ -522,6 +522,15 @@ def _cve_aliases(f: dict) -> set[str]:
     return aliases
 
 
+def _ambiguous_cross_engine_reason(canonical: str, count: int) -> str:
+    """Reviewer-facing text for a cross-engine report no local finding can absorb."""
+    return (
+        f"Ambiguous cross-engine join for {canonical}: "
+        f"{count} local findings report the same rule "
+        "and this report carries no entity anchor"
+    )
+
+
 def _mark_ambiguous(
     dyn_f: dict,
     candidates: list[dict],
@@ -723,6 +732,10 @@ def correlate_findings(
 
     # First pass: canonicalise rules, fold exact duplicates, SCA CVEs, and MobSF duplicates.
     deferred_dynamic: list[dict] = []
+    # Local finding -> cross-engine copy whose fold decision is deferred until
+    # every local finding of the rule has been placed, so processing order
+    # cannot decide whether the copy can be attributed.
+    deferred_cross_engine: list[tuple[dict, dict]] = []
     for original in findings:
         f = dict(original)
         raw_id = str(f.get("rule_id") or "")
@@ -787,7 +800,13 @@ def correlate_findings(
                             match = lc
                             break
                 if match is None and len(local_cands) == 1:
-                    match = local_cands[0]
+                    if corr_enabled and not has_entity_context(extract_anchors(f)):
+                        # A locationless report: the rule may still gain local
+                        # findings, so attribution waits until the pass ends and
+                        # the post-pass decides fold-or-flag on complete evidence.
+                        deferred_cross_engine.append((local_cands[0], f))
+                    else:
+                        match = local_cands[0]
             if match is not None:
                 _fold(match, f, "mobsf", canonical)
                 exact[key] = match
@@ -795,21 +814,29 @@ def correlate_findings(
         else:
             mobsf_cand = next((m for m in rule_hits if sources_of(m) == {"mobsf"}), None)
             if mobsf_cand is not None and not _is_dynamic_only(f):
-                # Local static finding replaces MobSF as anchor so local location,
-                # severity, and confidence are never overridden by MobSF ordering.
-                anchored = dict(f)
-                _fold(anchored, mobsf_cand, "mobsf", canonical)
-                idx_m = next((idx for idx, item in enumerate(merged) if item is mobsf_cand), -1)
-                if idx_m != -1:
-                    merged[idx_m] = anchored
-                idx_r = next((idx for idx, item in enumerate(rule_hits) if item is mobsf_cand), -1)
-                if idx_r != -1:
-                    rule_hits[idx_r] = anchored
-                for k_ex, v_ex in list(exact.items()):
-                    if v_ex is mobsf_cand:
-                        exact[k_ex] = anchored
-                exact[key] = anchored
-                continue
+                if corr_enabled and not has_entity_context(extract_anchors(mobsf_cand)):
+                    # A locationless copy reached this local finding before the
+                    # rest of the rule's local findings were placed; folding it
+                    # in now would decide attribution by processing order.
+                    # Defer the fold until the whole first pass has run.
+                    deferred_cross_engine.append((f, mobsf_cand))
+                    # fall through to the standard append so f stands alone for now
+                else:
+                    # Local static finding replaces MobSF as anchor so local location,
+                    # severity, and confidence are never overridden by MobSF ordering.
+                    anchored = dict(f)
+                    _fold(anchored, mobsf_cand, "mobsf", canonical)
+                    idx_m = next((idx for idx, item in enumerate(merged) if item is mobsf_cand), -1)
+                    if idx_m != -1:
+                        merged[idx_m] = anchored
+                    idx_r = next((idx for idx, item in enumerate(rule_hits) if item is mobsf_cand), -1)
+                    if idx_r != -1:
+                        rule_hits[idx_r] = anchored
+                    for k_ex, v_ex in list(exact.items()):
+                        if v_ex is mobsf_cand:
+                            exact[k_ex] = anchored
+                    exact[key] = anchored
+                    continue
 
         if _is_dynamic_only(f) and corr_enabled:
             deferred_dynamic.append(f)
@@ -836,7 +863,66 @@ def correlate_findings(
         exact[key] = f
         rule_hits.append(f)
 
-    # Second pass (correlation enabled): join dynamic findings to static counterparts.
+    # Second pass: settle cross-engine copies whose fold decision was deferred
+    # because they arrived before the local findings, now that every local
+    # finding of the rule is placed.
+    if corr_enabled:
+        for local_f, copy in deferred_cross_engine:
+            canon = str(local_f.get("rule_id") or "")
+            locals_of_rule = [
+                m for m in by_rule.get(canon, [])
+                if "mobsf" not in sources_of(m) and not _is_dynamic_only(m)
+            ]
+            if len(locals_of_rule) != 1:
+                # Zero locals cannot happen (the local finding itself is one),
+                # and with several locals the copy must not fold into an
+                # arbitrary site: the flag scan below marks it for review.
+                continue
+            anchored = dict(local_f)
+            _fold(anchored, copy, "mobsf", canon)
+            # The anchored finding takes the local finding's place and the
+            # copy is absorbed, mirroring the inline fold path.
+            merged[:] = [
+                anchored if item is local_f else item
+                for item in merged
+                if item is not copy
+            ]
+            hits = by_rule.get(canon, [])
+            if hits:
+                hits[:] = [
+                    anchored if item is local_f else item
+                    for item in hits
+                    if item is not copy
+                ]
+            for k_ex, v_ex in list(exact.items()):
+                if v_ex is copy or v_ex is local_f:
+                    exact[k_ex] = anchored
+
+        # A locationless copy that no single local finding can absorb: flag it
+        # (and the candidates it may duplicate) for review instead of letting
+        # it stand in as an independent finding, whatever order the engines were
+        # processed in.  Copies the first pass already flagged are left as-is.
+        for canon, hits in by_rule.items():
+            locals_of_rule = [
+                m for m in hits
+                if "mobsf" not in sources_of(m) and not _is_dynamic_only(m)
+            ]
+            if len(locals_of_rule) < 2:
+                continue
+            for m in hits:
+                if sources_of(m) != {"mobsf"} or has_entity_context(extract_anchors(m)):
+                    continue
+                existing = m.get("correlation") if isinstance(m.get("correlation"), dict) else {}
+                if existing.get("state") == "ambiguous":
+                    continue
+                _mark_ambiguous(
+                    m,
+                    locals_of_rule,
+                    "rule_fallback",
+                    _ambiguous_cross_engine_reason(canon, len(locals_of_rule)),
+                )
+
+    # Third pass (correlation enabled): join dynamic findings to static counterparts.
     if corr_enabled and deferred_dynamic:
         removed_idxs: set[int] = set()
         removed_objs: list[dict] = []

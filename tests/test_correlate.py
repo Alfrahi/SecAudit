@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import itertools
 import json
 import os
 import shutil
@@ -747,6 +748,162 @@ class TestCorrelationEngineAndFixtureFlows(unittest.TestCase):
         self.assertEqual(CORR.sources_of(alpha), {"static"})
         _ = mobsf_b
 
+    def test_unattributable_cross_engine_duplicate_is_kept_flagged_and_unscored(self):
+        st_alpha = self._static_finding(
+            "CRYPTO-ECB",
+            "sources/com/example/Alpha.java",
+            "com.example.Alpha",
+            "run",
+            confidence="likely",
+            severity="medium",
+        )
+        st_beta = self._static_finding(
+            "CRYPTO-ECB",
+            "sources/com/example/Beta.java",
+            "com.example.Beta",
+            "run",
+            confidence="likely",
+            severity="medium",
+        )
+        mobsf_no_loc = SC.from_mobsf({
+            "rule_id": "MOBSF-android_aes_ecb",
+            "title": "AES ECB",
+            "severity": "medium",
+            "masvs": "MASVS-CRYPTO-1",
+            "confidence": "likely",
+            "evidence": "AES ECB usage",
+            "location": "",
+        }).to_v1()
+
+        out = CORR.correlate_findings([st_alpha, st_beta, mobsf_no_loc], log_summary=False)
+        # The locationless cross-engine copy is neither dropped nor folded into
+        # an arbitrary site: it stays, flagged with the candidates it may duplicate.
+        self.assertEqual(len(out), 3)
+        dup = next(f for f in out if CORR.sources_of(f) == {"mobsf"})
+        self.assertTrue(dup.get("needs_review"))
+        self.assertEqual(dup["correlation"]["state"], "ambiguous")
+        self.assertEqual(dup["correlation"]["match_tier"], "rule_fallback")
+        self.assertIn("2 local findings", dup["correlation"]["reason"])
+        self.assertEqual(
+            set(dup["correlation"]["candidate_ids"]),
+            {st_alpha["finding_id"], st_beta["finding_id"]},
+        )
+        for local in out:
+            if CORR.sources_of(local) != {"mobsf"}:
+                self.assertTrue(local.get("needs_review"))
+                self.assertIn(dup["finding_id"], local["correlation"]["candidate_ids"])
+
+        # Resolving it must not add a third score contributor: the score equals
+        # the one from the two local findings alone, and no duplicate band is counted.
+        score_with, rating_with = R._score([st_alpha, st_beta, mobsf_no_loc])
+        score_wo, rating_wo = R._score([st_alpha, st_beta])
+        self.assertEqual((score_with, rating_with), (score_wo, rating_wo))
+        self.assertNotEqual(score_wo, 100)
+        exp = R.explain_score([st_alpha, st_beta, mobsf_no_loc])
+        self.assertEqual(exp["severities"].get("medium", {}).get("count"), 2)
+
+        # Contrast: with a single local site the copy folds even without a location.
+        folded = CORR.correlate_findings([st_alpha, mobsf_no_loc], log_summary=False)
+        self.assertEqual(len(folded), 1)
+        self.assertFalse(folded[0].get("needs_review"))
+        self.assertEqual(CORR.sources_of(folded[0]), {"static", "mobsf"})
+
+    def test_cross_engine_attribution_does_not_depend_on_processing_order(self):
+        def build():
+            parts = [
+                self._static_finding(
+                    "CRYPTO-ECB",
+                    f"sources/com/example/{name}.java",
+                    f"com.example.{name}",
+                    "run",
+                    confidence="likely",
+                    severity="medium",
+                )
+                for name in ("Alpha", "Beta", "Gamma")
+            ]
+            parts.append(SC.from_mobsf({
+                "rule_id": "MOBSF-android_aes_ecb",
+                "title": "AES ECB",
+                "severity": "high",
+                "masvs": "MASVS-CRYPTO-1",
+                "confidence": "likely",
+                "evidence": "AES ECB usage",
+                "location": "",
+            }).to_v1())
+            return parts
+
+        baseline_score, baseline_rating = R._score(build()[:3])
+        for perm in itertools.permutations(range(4)):
+            parts = build()
+            items = [parts[perm[i]] for i in range(4)]
+            with self.subTest(order=perm):
+                out = CORR.correlate_findings(list(items), log_summary=False)
+                # Every order keeps all four findings and flags the same join.
+                self.assertEqual(len(out), 4)
+                for f in out:
+                    self.assertTrue(f.get("needs_review"))
+                    self.assertEqual(f["correlation"]["state"], "ambiguous")
+                copy = next(f for f in out if CORR.sources_of(f) == {"mobsf"})
+                self.assertEqual(len(copy["correlation"]["candidate_ids"]), 3)
+                # The copy never launders severity into a local finding, and
+                # never counts toward the score.
+                for f in out:
+                    if CORR.sources_of(f) != {"mobsf"}:
+                        self.assertEqual(f["severity"], "medium")
+                self.assertEqual(R._score(list(items)), (baseline_score, baseline_rating))
+                exp = R.explain_score(list(items))
+                self.assertEqual(exp["severities"].get("medium", {}).get("count"), 3)
+
+    def test_ambiguous_dynamic_join_keeps_its_score_contribution(self):
+        """A runtime observation flagged for ambiguous attribution stays
+        independent evidence: unlike an unattributed cross-engine report, it
+        keeps its score contribution because no local re-scan can produce it."""
+        st_a = self._static_finding(
+            "CRYPTO-ECB", "sources/com/example/Alpha.java", "com.example.Alpha", "run",
+            confidence="likely", severity="critical",
+        )
+        st_b = self._static_finding(
+            "CRYPTO-ECB", "sources/com/example/Beta.java", "com.example.Beta", "run",
+            confidence="likely", severity="critical",
+        )
+        dyn = self._dynamic_finding(
+            "DYN-CRYPTO-ECB", severity="critical", evidence="Cipher ECB at runtime",
+        )
+        out = CORR.correlate_findings([st_a, st_b, dyn], log_summary=False)
+        self.assertEqual(len(out), 3)
+        for f in out:
+            self.assertTrue(f.get("needs_review"))
+            self.assertEqual(f["correlation"]["state"], "ambiguous")
+        exp = R.explain_score([st_a, st_b, dyn])
+        self.assertEqual(exp["severities"].get("critical", {}).get("count"), 3)
+
+    def test_locationless_copy_without_correlation_stays_unflagged_and_scored(self):
+        cfg = C.Config({"report": {"correlation": False}})
+        st_a = self._static_finding(
+            "CRYPTO-ECB", "sources/com/example/Alpha.java", "com.example.Alpha", "run",
+            confidence="likely", severity="medium",
+        )
+        st_b = self._static_finding(
+            "CRYPTO-ECB", "sources/com/example/Beta.java", "com.example.Beta", "run",
+            confidence="likely", severity="medium",
+        )
+        copy = SC.from_mobsf({
+            "rule_id": "MOBSF-android_aes_ecb",
+            "title": "AES ECB",
+            "severity": "medium",
+            "masvs": "MASVS-CRYPTO-1",
+            "confidence": "likely",
+            "evidence": "AES ECB usage",
+            "location": "",
+        }).to_v1()
+        out = CORR.correlate_findings([st_a, st_b, copy], cfg=cfg, log_summary=False)
+        # Without correlation, the non-correlation fallback folds the copy into
+        # the first local finding: no ambiguity flag and both findings score.
+        self.assertEqual(len(out), 2)
+        self.assertFalse(any(f.get("needs_review") for f in out))
+        exp = R.explain_score([st_a, st_b, copy], cfg=cfg)
+        self.assertEqual(exp["severities"].get("medium", {}).get("count"), 2)
+
     def test_multiple_exact_method_static_candidates_marked_ambiguous(self):
         st_first = self._static_finding(
             "CRYPTO-LEGACY",
@@ -1056,6 +1213,76 @@ class TestCorrelationReportRendering(unittest.TestCase):
         flag_res = next(r for r in results if r["ruleId"] == "MANIFEST-FLAG-SECURE")
         self.assertTrue(flag_res["properties"]["needsReview"])
         self.assertNotIn(secret, json.dumps(sarif_doc))
+
+    def _build_unattributed_duplicate_workdir(self, slug: str) -> tuple[Path, str]:
+        apk = self.root / f"{slug}.apk"
+        apk.write_bytes(b"PK\x03\x04fakeapk")
+        wdir = self.work_dir / slug
+        (wdir / "dynamic").mkdir(parents=True)
+        (wdir / "apk.path").write_text(str(apk.resolve()), encoding="utf-8")
+        C.write_json(wdir / "inventory.json", {
+            "package": slug,
+            "schema_version": SC.SCHEMA_VERSION,
+            "badging": {"lines": {"package": [f"name='{slug}' versionName='1.0'"]}},
+        })
+        findings = [
+            {
+                "rule_id": "CRYPTO-ECB",
+                "title": "Cipher operates in ECB mode",
+                "severity": "medium",
+                "masvs": "MASVS-CRYPTO-1",
+                "confidence": "likely",
+                "evidence": "1 occurrence",
+                "location": f"sources/com/example/{name}.java:25",
+                "snippet": 'Cipher.getInstance("AES/ECB/PKCS5Padding")',
+                "locations": [{
+                    "file": f"sources/com/example/{name}.java",
+                    "line": 25,
+                    "cls": f"com.example.{name}",
+                    "smali_class": f"Lcom/example/{name};",
+                    "method": "run",
+                }],
+            }
+            for name in ("Alpha", "Beta")
+        ]
+        C.write_json(wdir / "static.json", {"schema_version": SC.SCHEMA_VERSION, "findings": findings})
+        C.write_json(wdir / "mobsf.json", {
+            "schema_version": SC.SCHEMA_VERSION,
+            "findings": [{
+                "rule_id": "MOBSF-android_aes_ecb",
+                "title": "AES ECB",
+                "severity": "medium",
+                "masvs": "MASVS-CRYPTO-1",
+                "confidence": "likely",
+                "evidence": "AES ECB usage reported with no file attribution",
+                "location": "",
+                "source": "mobsf",
+            }],
+        })
+        return apk, slug
+
+    def test_unattributed_duplicate_review_state_survives_into_the_report(self):
+        slug = "com.example.correlator.unattributed"
+        apk, wslug = self._build_unattributed_duplicate_workdir(slug)
+
+        loaded = R.load_findings(wslug)
+        self.assertEqual(len(loaded), 3)
+        dup = next(f for f in loaded if CORR.sources_of(f) == {"mobsf"})
+        self.assertTrue(dup.get("needs_review"))
+        self.assertEqual(dup["correlation"]["state"], "ambiguous")
+        self.assertEqual(len(dup["correlation"]["candidate_ids"]), 2)
+
+        md_text = R.render_app(apk, fmt="markdown").path.read_text(encoding="utf-8")
+        # The summary row reflects the ambiguity across all parties of the join.
+        self.assertIn("| Needs review (correlation conflict/ambiguous) | 3 |", md_text)
+        self.assertIn("**Review Status:** `needs_review`", md_text)
+
+        json_doc = json.loads(R.render_app(apk, fmt="json").path.read_text(encoding="utf-8"))
+        self.assertEqual(len(json_doc["findings"]), 3)
+        dup_json = next(f for f in json_doc["findings"] if f.get("source") == "mobsf")
+        self.assertTrue(dup_json["needs_review"])
+        self.assertEqual(dup_json["correlation"]["state"], "ambiguous")
+        self.assertEqual(len(dup_json["correlation"]["candidate_ids"]), 2)
 
 
 if __name__ == "__main__":
