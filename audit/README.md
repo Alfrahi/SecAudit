@@ -326,7 +326,7 @@ machine-specific absolute paths.
               "mount_data_dir": false, "startup_timeout_sec": 180,
               "enabled": true },
 
-  "zap":    { "port": 8090, "host": "127.0.0.1", "mode": "safe",
+  "zap":    { "port": 8090, "proxy_port": 8080, "host": "127.0.0.1", "mode": "safe",
               "scope": "observed", "api_key_env": "ZAP_API_KEY" },
 
   "sca":    { "include_dex_fingerprints": true,
@@ -1435,7 +1435,8 @@ ZAP has no real passive-only *mode* — the guard is in `config_passive()`, so d
 not rely on configuration modes alone.
 
 `dynamic --proxy` / `all --with-dynamic --proxy` sets the device proxy to the
-emulator host (`10.0.2.2:8090`), mirrors traffic through the passive instance,
+emulator host (`10.0.2.2` on `zap.proxy_port`, 8080 by default — the daemon
+API stays on `zap.port`, 8090), mirrors traffic through the passive instance,
 and removes the proxy afterwards. `zap export [--apk X]` writes
 `zap_passive.json` into the application's `work/<package>/dynamic/zap/` (auto-attributed
 when exactly one dynamic target exists, or explicitly via `--apk`/`--out`, so `report` merges it).
@@ -1801,7 +1802,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1215 passed, 5 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1228 passed, 5 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .

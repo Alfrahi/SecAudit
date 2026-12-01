@@ -278,444 +278,488 @@ def _platform_trust_manager(name: str) -> bool:
 
 
 def _collect_keys(findings: list[dict], cfg: dict | None = None) -> dict:
-    """Turn raw hook events into structured dynamic findings."""
+    """Turn raw hook events into structured dynamic findings.
+
+    Each event is parsed inside its own try/except so a single malformed
+    event can never discard the whole artefact. ``counts`` reports every
+    event seen per hook (i.e. events *attempted*, including any that could
+    not be classified); ``skipped`` reports per hook how many of those were
+    dropped — a malformed event or an unrecognised hook name — and is what
+    the ``skipped_events`` total sums. The skipped counts are the coverage
+    note an operator needs to notice a degraded run.
+    """
     out: list[dict] = []
     counts: dict[str, int] = {}
+    skipped: dict[str, int] = {}
+    _warned_unknown: set[str] = set()
     config_dict = cfg if cfg is not None else (C.CONFIG if C.CONFIG else {})
     surface_unmatched = bool(config_dict.get("dynamic", {}).get("surface_unmatched_events", False))
     for ev in findings:
         h = ev.get("hook")
         d = ev.get("data") or {}
         counts[h] = counts.get(h, 0) + 1
-        sev, title, evidence, masvs, rule = "info", h, "", "", "DYN-" + h
-        confidence = "likely"
-        if h == "crypto":
-            if d.get("transformation", "").find("ECB") >= 0:
-                sev, title, confidence = "high", "ECB cipher mode used at runtime", "confirmed"
-                masvs, rule = "MASVS-CRYPTO-1", "DYN-CRYPTO-ECB"
-                evidence = f'Cipher.getInstance("{d["transformation"]}")'
-            elif d.get("algorithm") in ("MD5", "SHA-1"):
-                sev, title, confidence = "medium", f"Legacy hash ({d['algorithm']}) used at runtime", "confirmed"
-                masvs, rule = "MASVS-CRYPTO-2", "DYN-CRYPTO-LEGACY"
-                evidence = f'MessageDigest.getInstance("{d["algorithm"]}")'
-            elif d.get("fromKeystore") is False and d.get("event", "").startswith("Cipher.init"):
-                sev, title, confidence = "high", "Key material not held in Android Keystore", "potential"
-                masvs, rule = "MASVS-CRYPTO-1", "DYN-CRYPTO-KEYSTORE"
-                evidence = f'key algorithm={d.get("key")}, class outside AndroidKeyStore'
-            elif d.get("event") == "KeyGenParameterSpec.Builder":
-                sev, title, confidence = "info", "KeyGenParameterSpec authentication binding configured", "confirmed"
-                masvs, rule = "MASVS-CRYPTO-1", "DYN-CRYPTO-KEY-BINDING"
-                evidence = f"user_auth={d.get('user_auth')} biometric_invalidation={d.get('biometric_invalidation')}"
-            else:
-                sev, title, confidence = "info", f"Crypto: {d.get('event', d.get('algorithm', ''))}", "confirmed"
-                evidence = json.dumps(d)[:300]
-        elif h == "storage":
-            if d.get("sensitive"):
-                sev, title, confidence = "medium", "Sensitive value stored at runtime", "likely"
-                masvs, rule = "MASVS-STORAGE-1", "DYN-STORE-SENSITIVE"
-                evidence = f"{d.get('event')} key={d.get('key')}"
-            elif d.get("in_external"):
-                sev, title, confidence = "medium", "Data written to external storage at runtime", "confirmed"
-                masvs, rule = "MASVS-STORAGE-1", "DYN-STORE-EXTERNAL"
-                evidence = f"{d.get('event')} path={d.get('path')}"
-            else:
-                title, confidence = f"Storage: {d.get('event')}", "confirmed"
-                evidence = str(d)
-        elif h == "network":
-            if d.get("cleartext"):
-                if d.get("host_class") == "allowlisted":
-                    sev, title, confidence = "info", f"Network: cleartext to allowlisted host ({d.get('host', '')})", "confirmed"
-                    masvs, rule = "MASVS-NETWORK-1", "DYN-NET-OBS"
-                    evidence = str(d.get("url"))
+        try:
+            sev, title, evidence, masvs, rule = "info", h, "", "", "DYN-" + h
+            confidence = "likely"
+            if h == "crypto":
+                if d.get("transformation", "").find("ECB") >= 0:
+                    sev, title, confidence = "high", "ECB cipher mode used at runtime", "confirmed"
+                    masvs, rule = "MASVS-CRYPTO-1", "DYN-CRYPTO-ECB"
+                    evidence = f'Cipher.getInstance("{d["transformation"]}")'
+                elif d.get("algorithm") in ("MD5", "SHA-1"):
+                    sev, title, confidence = "medium", f"Legacy hash ({d['algorithm']}) used at runtime", "confirmed"
+                    masvs, rule = "MASVS-CRYPTO-2", "DYN-CRYPTO-LEGACY"
+                    evidence = f'MessageDigest.getInstance("{d["algorithm"]}")'
+                elif d.get("fromKeystore") is False and d.get("event", "").startswith("Cipher.init"):
+                    sev, title, confidence = "high", "Key material not held in Android Keystore", "potential"
+                    masvs, rule = "MASVS-CRYPTO-1", "DYN-CRYPTO-KEYSTORE"
+                    evidence = f'key algorithm={d.get("key")}, class outside AndroidKeyStore'
+                elif d.get("event") == "KeyGenParameterSpec.Builder":
+                    sev, title, confidence = "info", "KeyGenParameterSpec authentication binding configured", "confirmed"
+                    masvs, rule = "MASVS-CRYPTO-1", "DYN-CRYPTO-KEY-BINDING"
+                    evidence = f"user_auth={d.get('user_auth')} biometric_invalidation={d.get('biometric_invalidation')}"
                 else:
-                    sev, title, confidence = "high", "Cleartext HTTP request at runtime", "confirmed"
-                    masvs, rule = "MASVS-NETWORK-1", "DYN-NET-CLEARTEXT"
-                    evidence = str(d.get("url"))
-            else:
-                sev, title, confidence = "info", f"Network: {d.get('event')}", "confirmed"
-                evidence = json.dumps(d)[:300]
-        elif h == "ssl":
-            ev_name = str(d.get("event", ""))
-            if "unpin_accept" in ev_name:
-                sev, title, confidence = "high", "TLS validation bypassed by unpin mode", "confirmed"
-                masvs, rule = "MASVS-NETWORK-2", "DYN-SSL-UNPIN"
-                evidence = f"chain_len={d.get('chain_len')} auth={d.get('auth')}"
-            elif "unpin_hostname" in ev_name:
-                sev, title, confidence = "high", "TLS hostname verification bypassed by unpin mode", "confirmed"
-                masvs, rule = "MASVS-NETWORK-2", "DYN-SSL-UNPIN"
-                evidence = "HttpsURLConnection.setDefaultHostnameVerifier hooked"
-            elif "SslErrorHandler.proceed" in ev_name:
-                sev, title, confidence = "critical", "WebView proceeds through SSL error", "confirmed"
-                masvs, rule = "MASVS-NETWORK-2", "DYN-WEB-SSL"
-                evidence = "SslErrorHandler.proceed() invoked"
-            elif "checkServerTrusted" in ev_name:
-                outcome = str(d.get("outcome", "observed"))
-                tm = str(d.get("trust_manager", "") or "")
-                # A *missing* identity is unknown, not custom: when a hook's
-                # `this` was lost the value comes back as "undefined", and
-                # calling that a custom TrustManager fired a false positive on
-                # every accepted chain.
-                tm_known = bool(tm) and tm not in ("undefined", "null")
-                if outcome == "accepted" and tm_known and not _platform_trust_manager(tm):
-                    sev, title, confidence = "medium", "Custom TrustManager accepted a certificate", "potential"
-                    masvs, rule = "MASVS-NETWORK-2", "DYN-SSL-CUSTOM-TM"
-                    evidence = f"trust_manager={tm} chain_len={d.get('chain_len')}"
+                    sev, title, confidence = "info", f"Crypto: {d.get('event', d.get('algorithm', ''))}", "confirmed"
+                    evidence = json.dumps(d)[:300]
+            elif h == "storage":
+                if d.get("sensitive"):
+                    sev, title, confidence = "medium", "Sensitive value stored at runtime", "likely"
+                    masvs, rule = "MASVS-STORAGE-1", "DYN-STORE-SENSITIVE"
+                    evidence = f"{d.get('event')} key={d.get('key')}"
+                elif d.get("in_external"):
+                    sev, title, confidence = "medium", "Data written to external storage at runtime", "confirmed"
+                    masvs, rule = "MASVS-STORAGE-1", "DYN-STORE-EXTERNAL"
+                    evidence = f"{d.get('event')} path={d.get('path')}"
                 else:
-                    sev, title, confidence = "info", f"TLS trust check {outcome}", "confirmed"
+                    title, confidence = f"Storage: {d.get('event')}", "confirmed"
+                    evidence = str(d)
+            elif h == "network":
+                if d.get("cleartext"):
+                    if d.get("host_class") == "allowlisted":
+                        sev, title, confidence = "info", f"Network: cleartext to allowlisted host ({d.get('host', '')})", "confirmed"
+                        masvs, rule = "MASVS-NETWORK-1", "DYN-NET-OBS"
+                        evidence = str(d.get("url"))
+                    else:
+                        sev, title, confidence = "high", "Cleartext HTTP request at runtime", "confirmed"
+                        masvs, rule = "MASVS-NETWORK-1", "DYN-NET-CLEARTEXT"
+                        evidence = str(d.get("url"))
+                else:
+                    sev, title, confidence = "info", f"Network: {d.get('event')}", "confirmed"
+                    evidence = json.dumps(d)[:300]
+            elif h == "ssl":
+                ev_name = str(d.get("event", ""))
+                if "unpin_accept" in ev_name:
+                    sev, title, confidence = "high", "TLS validation bypassed by unpin mode", "confirmed"
+                    masvs, rule = "MASVS-NETWORK-2", "DYN-SSL-UNPIN"
+                    evidence = f"chain_len={d.get('chain_len')} auth={d.get('auth')}"
+                elif "unpin_hostname" in ev_name:
+                    # A hostname-verifier hook firing is only a real bypass when
+                    # the verdict is actually permissive; otherwise it is an
+                    # observation, mirroring the checkServerTrusted handling.
+                    verdict = d.get("verdict")
+                    if verdict is True or str(d.get("outcome", "")).lower() == "accepted":
+                        sev, title, confidence = "high", "TLS hostname verification bypassed by unpin mode", "confirmed"
+                        masvs, rule = "MASVS-NETWORK-2", "DYN-SSL-UNPIN"
+                        evidence = "HttpsURLConnection.setDefaultHostnameVerifier hooked"
+                    else:
+                        sev, title, confidence = "info", "TLS hostname verification observed at runtime", "confirmed"
+                        masvs, rule = "MASVS-NETWORK-2", "DYN-SSL-OBS"
+                        evidence = f"verdict={verdict} host={d.get('host')}"
+                elif "SslErrorHandler.proceed" in ev_name:
+                    sev, title, confidence = "critical", "WebView proceeds through SSL error", "confirmed"
+                    masvs, rule = "MASVS-NETWORK-2", "DYN-WEB-SSL"
+                    evidence = "SslErrorHandler.proceed() invoked"
+                elif "checkServerTrusted" in ev_name:
+                    outcome = str(d.get("outcome", "observed"))
+                    tm = str(d.get("trust_manager", "") or "")
+                    # A *missing* identity is unknown, not custom: when a hook's
+                    # `this` was lost the value comes back as "undefined", and
+                    # calling that a custom TrustManager fired a false positive on
+                    # every accepted chain.
+                    tm_known = bool(tm) and tm not in ("undefined", "null")
+                    if outcome == "accepted" and tm_known and not _platform_trust_manager(tm):
+                        sev, title, confidence = "medium", "Custom TrustManager accepted a certificate", "potential"
+                        masvs, rule = "MASVS-NETWORK-2", "DYN-SSL-CUSTOM-TM"
+                        evidence = f"trust_manager={tm} chain_len={d.get('chain_len')}"
+                    else:
+                        sev, title, confidence = "info", f"TLS trust check {outcome}", "confirmed"
+                        masvs, rule = "MASVS-NETWORK-2", "DYN-SSL-OBS"
+                        evidence = (f"trust_manager={tm or 'unknown'} "
+                                    f"chain_len={d.get('chain_len')} subject={d.get('subject')}")
+                elif "HostnameVerifier" in ev_name:
+                    sev, title, confidence = "info", f"Hostname verification verdict={d.get('verdict')}", "confirmed"
                     masvs, rule = "MASVS-NETWORK-2", "DYN-SSL-OBS"
-                    evidence = (f"trust_manager={tm or 'unknown'} "
-                                f"chain_len={d.get('chain_len')} subject={d.get('subject')}")
-            elif "HostnameVerifier" in ev_name:
-                sev, title, confidence = "info", f"Hostname verification verdict={d.get('verdict')}", "confirmed"
-                masvs, rule = "MASVS-NETWORK-2", "DYN-SSL-OBS"
-                evidence = f"host={d.get('host')} peer_host={d.get('peer_host')}"
-            elif "SslError" in ev_name:
-                # Reaching onReceivedSslError is not itself a bypass; only a
-                # subsequent SslErrorHandler.proceed() is reported as critical.
-                sev, title, confidence = "info", f"WebView SSL error observed: {ev_name}", "confirmed"
-                masvs, rule = "MASVS-NETWORK-2", "DYN-SSL-OBS"
-                evidence = str(d.get("error"))
-            elif "unpin_okhttp" in ev_name:
-                sev, title, confidence = "high", "TLS validation bypassed by unpin mode (OkHttp)", "confirmed"
-                masvs, rule = "MASVS-NETWORK-2", "DYN-SSL-UNPIN"
-                evidence = f"host={d.get('host')}"
-            elif "pinning_active" in ev_name:
-                if d.get("pins_count") == 0:
+                    evidence = f"host={d.get('host')} peer_host={d.get('peer_host')}"
+                elif "SslError" in ev_name:
+                    # Reaching onReceivedSslError is not itself a bypass; only a
+                    # subsequent SslErrorHandler.proceed() is reported as critical.
+                    sev, title, confidence = "info", f"WebView SSL error observed: {ev_name}", "confirmed"
+                    masvs, rule = "MASVS-NETWORK-2", "DYN-SSL-OBS"
+                    evidence = str(d.get("error"))
+                elif "unpin_okhttp" in ev_name:
+                    sev, title, confidence = "high", "TLS validation bypassed by unpin mode (OkHttp)", "confirmed"
+                    masvs, rule = "MASVS-NETWORK-2", "DYN-SSL-UNPIN"
+                    evidence = f"host={d.get('host')}"
+                elif "pinning_active" in ev_name:
+                    if d.get("pins_count") == 0:
+                        continue
+                    sev, title, confidence = "info", "Certificate pinning validated at runtime", "confirmed"
+                    masvs, rule = "MASVS-NETWORK-2", "DYN-SSL-PINNING-ACTIVE"
+                    evidence = f"host={d.get('host')}"
+                elif ev_name == "conscrypt_hooked":
                     continue
-                sev, title, confidence = "info", "Certificate pinning validated at runtime", "confirmed"
-                masvs, rule = "MASVS-NETWORK-2", "DYN-SSL-PINNING-ACTIVE"
-                evidence = f"host={d.get('host')}"
-            elif ev_name == "conscrypt_hooked":
-                continue
-            else:
-                title, confidence = f"TLS: {ev_name}", "confirmed"
-                evidence = json.dumps(d)[:200]
-        elif h == "root":
-            ev_name = str(d.get("event", ""))
-            if d.get("event") in ("Runtime.exec", "ProcessBuilder.start"):
-                sev, title, confidence = "high", "Native command executed at runtime", "confirmed"
-                masvs, rule = "MASVS-PLATFORM-1", "DYN-EXEC"
-                evidence = str(d.get("cmd"))
-            elif d.get("event") == "detector_present":
-                sev, title, confidence = "info", f"Integrity detector: {d.get('library')}", "confirmed"
-                masvs, rule = "MASVS-RESILIENCE-1", "DYN-DETECTOR"
-                evidence = f"{d.get('class')} is present"
-            elif (ev_name in ("RootBeer.isRooted", "RootBeerNative.checkForMagiskBinary") or
-                  (ev_name.startswith("RootBeer") and "result" in d)):
-                if surface_unmatched:
-                    sev, title, confidence = "info", f"Integrity detector verdict: {ev_name}", "confirmed"
-                    masvs, rule = "MASVS-RESILIENCE-1", "DYN-DETECTOR-VERDICT"
-                    evidence = f"result={d.get('result')}"
+                else:
+                    title, confidence = f"TLS: {ev_name}", "confirmed"
+                    evidence = json.dumps(d)[:200]
+            elif h == "root":
+                ev_name = str(d.get("event", ""))
+                if d.get("event") in ("Runtime.exec", "ProcessBuilder.start"):
+                    sev, title, confidence = "high", "Native command executed at runtime", "confirmed"
+                    masvs, rule = "MASVS-PLATFORM-1", "DYN-EXEC"
+                    evidence = str(d.get("cmd"))
+                elif d.get("event") == "detector_present":
+                    sev, title, confidence = "info", f"Integrity detector: {d.get('library')}", "confirmed"
+                    masvs, rule = "MASVS-RESILIENCE-1", "DYN-DETECTOR"
+                    evidence = f"{d.get('class')} is present"
+                elif (ev_name in ("RootBeer.isRooted", "RootBeerNative.checkForMagiskBinary") or
+                      (ev_name.startswith("RootBeer") and "result" in d)):
+                    if surface_unmatched:
+                        sev, title, confidence = "info", f"Integrity detector verdict: {ev_name}", "confirmed"
+                        masvs, rule = "MASVS-RESILIENCE-1", "DYN-DETECTOR-VERDICT"
+                        evidence = f"result={d.get('result')}"
+                    else:
+                        title, confidence = f"Root: {ev_name}", "confirmed"
+                        evidence = json.dumps(d)[:200]
                 else:
                     title, confidence = f"Root: {ev_name}", "confirmed"
                     evidence = json.dumps(d)[:200]
-            else:
-                title, confidence = f"Root: {ev_name}", "confirmed"
-                evidence = json.dumps(d)[:200]
-        elif h == "webview":
-            ev_name = str(d.get("event", ""))
-            if d.get("value") is True and "URL" in ev_name:
-                sev, title, confidence = "high", f"WebView {ev_name}=true at runtime", "confirmed"
-                masvs, rule = "MASVS-PLATFORM-2", "DYN-WEBVIEW"
-                evidence = ev_name
-            elif "javascriptinterface" in ev_name.lower():
-                sev, title, confidence = "high", "JS bridge attached at runtime", "confirmed"
-                masvs, rule = "MASVS-PLATFORM-2", "DYN-WEBVIEW-BRIDGE"
-                methods_list = d.get("methods", [])
-                methods_str = f" methods={','.join(methods_list)}" if methods_list else ""
-                evidence = f"bridge={d.get('bridge')}{methods_str}"
-            elif "loadUrl" in ev_name and d.get("cleartext"):
-                if d.get("host_class") == "allowlisted":
-                    sev, title, confidence = "info", f"WebView: cleartext to allowlisted host ({d.get('host', '')})", "confirmed"
-                    masvs, rule = "MASVS-NETWORK-1", "DYN-WEB-OBS"
+            elif h == "webview":
+                ev_name = str(d.get("event", ""))
+                if d.get("value") is True and "URL" in ev_name:
+                    sev, title, confidence = "high", f"WebView {ev_name}=true at runtime", "confirmed"
+                    masvs, rule = "MASVS-PLATFORM-2", "DYN-WEBVIEW"
+                    evidence = ev_name
+                elif "javascriptinterface" in ev_name.lower():
+                    sev, title, confidence = "high", "JS bridge attached at runtime", "confirmed"
+                    masvs, rule = "MASVS-PLATFORM-2", "DYN-WEBVIEW-BRIDGE"
+                    methods_list = d.get("methods", [])
+                    methods_str = f" methods={','.join(methods_list)}" if methods_list else ""
+                    evidence = f"bridge={d.get('bridge')}{methods_str}"
+                elif "loadUrl" in ev_name and d.get("cleartext"):
+                    if d.get("host_class") == "allowlisted":
+                        sev, title, confidence = "info", f"WebView: cleartext to allowlisted host ({d.get('host', '')})", "confirmed"
+                        masvs, rule = "MASVS-NETWORK-1", "DYN-WEB-OBS"
+                        evidence = str(d.get("url"))
+                    else:
+                        sev, title, confidence = "high", "WebView loads cleartext URL", "confirmed"
+                        masvs, rule = "MASVS-NETWORK-1", "DYN-WEBVIEW-HTTP"
+                        evidence = str(d.get("url"))
+                elif ev_name == "shouldOverrideUrlLoading" and (d.get("action") == "intent_redirect" or d.get("intent_scheme") or str(d.get("url", "")).startswith("intent:")):
+                    sev, title, confidence = "medium", "WebView handles intent: scheme redirect", "confirmed"
+                    masvs, rule = "MASVS-PLATFORM-2", "DYN-WEB-INTENT-REDIRECT"
+                    evidence = str(d.get("url"))
+                elif surface_unmatched and (ev_name.startswith("WebSettings.") or "setAllow" in ev_name or "setJavaScriptEnabled" in ev_name):
+                    sev, title, confidence = "info", f"WebView setting: {ev_name}={d.get('value')}", "confirmed"
+                    masvs, rule = "MASVS-PLATFORM-2", "DYN-WEBVIEW-SETTINGS"
+                    evidence = f"{ev_name}={d.get('value')}"
+                elif surface_unmatched and "loadUrl" in ev_name:
+                    sev, title, confidence = "info", "WebView loaded URL at runtime", "confirmed"
+                    masvs, rule = "MASVS-PLATFORM-2", "DYN-WEBVIEW-LOAD"
                     evidence = str(d.get("url"))
                 else:
-                    sev, title, confidence = "high", "WebView loads cleartext URL", "confirmed"
-                    masvs, rule = "MASVS-NETWORK-1", "DYN-WEBVIEW-HTTP"
-                    evidence = str(d.get("url"))
-            elif ev_name == "shouldOverrideUrlLoading" and (d.get("action") == "intent_redirect" or d.get("intent_scheme") or str(d.get("url", "")).startswith("intent:")):
-                sev, title, confidence = "medium", "WebView handles intent: scheme redirect", "confirmed"
-                masvs, rule = "MASVS-PLATFORM-2", "DYN-WEB-INTENT-REDIRECT"
-                evidence = str(d.get("url"))
-            elif surface_unmatched and (ev_name.startswith("WebSettings.") or "setAllow" in ev_name or "setJavaScriptEnabled" in ev_name):
-                sev, title, confidence = "info", f"WebView setting: {ev_name}={d.get('value')}", "confirmed"
-                masvs, rule = "MASVS-PLATFORM-2", "DYN-WEBVIEW-SETTINGS"
-                evidence = f"{ev_name}={d.get('value')}"
-            elif surface_unmatched and "loadUrl" in ev_name:
-                sev, title, confidence = "info", "WebView loaded URL at runtime", "confirmed"
-                masvs, rule = "MASVS-PLATFORM-2", "DYN-WEBVIEW-LOAD"
-                evidence = str(d.get("url"))
-            else:
-                title, confidence = f"WebView: {ev_name}", "confirmed"
-                evidence = json.dumps(d)[:200]
-        elif h == "ipc":
-            ev_name = str(d.get("event", ""))
-            if ev_name == "Activity.onCreate" and d.get("from_intent"):
-                fi = d["from_intent"]
-                if fi.get("extras"):
-                    sev, title, confidence = "medium", "Activity consumes Intent extras", "likely"
-                    masvs, rule = "MASVS-PLATFORM-3", "DYN-IPC-EXTRAS"
-                    evidence = json.dumps(fi["extras"])[:300]
-                else:
-                    title, confidence = "Activity entry (no extras)", "confirmed"
-                    evidence = json.dumps(fi)[:200]
-            elif ev_name == "discovered_components":
-                sev, title, confidence = "info", f"Discovered {d.get('count')} app components", "confirmed"
-                masvs, rule = "MASVS-PLATFORM-1", "DYN-IPC-COMPONENTS"
-                evidence = "enumerateLoadedClasses"
-            elif ev_name == "PendingIntent.getActivity":
-                if surface_unmatched:
-                    sev, title, confidence = "info", "PendingIntent created at runtime", "confirmed"
-                    masvs, rule = "MASVS-PLATFORM-3", "DYN-IPC-PENDING"
-                    evidence = f"flags={d.get('flags')} mutable={d.get('mutable')} target={d.get('target')}"
+                    title, confidence = f"WebView: {ev_name}", "confirmed"
+                    evidence = json.dumps(d)[:200]
+            elif h == "ipc":
+                ev_name = str(d.get("event", ""))
+                if ev_name == "Activity.onCreate" and d.get("from_intent"):
+                    fi = d["from_intent"]
+                    if fi.get("extras"):
+                        sev, title, confidence = "medium", "Activity consumes Intent extras", "likely"
+                        masvs, rule = "MASVS-PLATFORM-3", "DYN-IPC-EXTRAS"
+                        evidence = json.dumps(fi["extras"])[:300]
+                    else:
+                        title, confidence = "Activity entry (no extras)", "confirmed"
+                        evidence = json.dumps(fi)[:200]
+                elif ev_name == "discovered_components":
+                    sev, title, confidence = "info", f"Discovered {d.get('count')} app components", "confirmed"
+                    masvs, rule = "MASVS-PLATFORM-1", "DYN-IPC-COMPONENTS"
+                    evidence = "enumerateLoadedClasses"
+                elif ev_name == "PendingIntent.getActivity":
+                    if surface_unmatched:
+                        sev, title, confidence = "info", "PendingIntent created at runtime", "confirmed"
+                        masvs, rule = "MASVS-PLATFORM-3", "DYN-IPC-PENDING"
+                        evidence = f"flags={d.get('flags')} mutable={d.get('mutable')} target={d.get('target')}"
+                    else:
+                        title, confidence = f"IPC: {ev_name}", "confirmed"
+                        evidence = json.dumps(d)[:200]
+                elif ev_name == "ContentResolver.query":
+                    if surface_unmatched:
+                        sev, title, confidence = "info", "ContentResolver query executed at runtime", "confirmed"
+                        masvs, rule = "MASVS-PLATFORM-1", "DYN-CONTENT-RESOLVER"
+                        evidence = f"uri={d.get('uri')}"
+                    else:
+                        title, confidence = f"IPC: {ev_name}", "confirmed"
+                        evidence = json.dumps(d)[:200]
                 else:
                     title, confidence = f"IPC: {ev_name}", "confirmed"
                     evidence = json.dumps(d)[:200]
-            elif ev_name == "ContentResolver.query":
-                if surface_unmatched:
-                    sev, title, confidence = "info", "ContentResolver query executed at runtime", "confirmed"
-                    masvs, rule = "MASVS-PLATFORM-1", "DYN-CONTENT-RESOLVER"
-                    evidence = f"uri={d.get('uri')}"
+            elif h == "logs":
+                noisy = str(d.get("tag", "")).lower()
+                if any(noisy.startswith(p) for p in ("cr_", "chromium", "egl", "opengl",
+                                                     "chatty", "inputdispatcher", "libc",
+                                                     "art", "zygote", "system")):
+                    continue
+                if d.get("contains_sensitive"):
+                    sev, title, confidence = "medium", f"Sensitive data in {d.get('level')} log", "likely"
+                    masvs, rule = "MASVS-PRIVACY-1", "DYN-LOG-SENSITIVE"
+                    evidence = f"tag={d.get('tag')} len={d.get('len')}"
                 else:
-                    title, confidence = f"IPC: {ev_name}", "confirmed"
+                    title = f"Log {d.get('level')} (tag={d.get('tag')})"
+                    evidence = ""
+                    continue
+            elif h == "privacy":
+                ev_name = str(d.get("event", ""))
+                if ev_name == "clipboard_read":
+                    sev, title, confidence = "medium", "Clipboard contents read at runtime", "likely"
+                    masvs, rule = "MASVS-PRIVACY-1", "DYN-PRIV-CLIPBOARD"
+                    evidence = f"items={d.get('items', 1)} label_len={len(str(d.get('label', '') or ''))}"
+                    if d.get("sensitive"):
+                        evidence += " label matched a sensitive keyword"
+                elif ev_name == "biometric_authenticate":
+                    # A crypto-bound biometric gate is the intended use; presence-only
+                    # gating means a successful authentication releases no key.
+                    if d.get("crypto_object"):
+                        sev, title, confidence = "info", "Biometric gate bound to a CryptoObject", "confirmed"
+                        masvs, rule = "MASVS-AUTH-2", "DYN-AUTH-BIOMETRIC-BOUND"
+                        evidence = str(d.get("cls", ""))
+                    else:
+                        sev, title, confidence = "medium", "BiometricPrompt used without a CryptoObject", "potential"
+                        masvs, rule = "MASVS-AUTH-2", "DYN-AUTH-BIOMETRIC"
+                        evidence = f"authenticate() without CryptoObject ({d.get('cls', '')})"
+                elif ev_name == "account_token":
+                    sev, title, confidence = "medium", "Account token requested at runtime", "likely"
+                    masvs, rule = "MASVS-AUTH-1", "DYN-AUTH-TOKEN"
+                    # token_type names the account's token, never the token itself
+                    evidence = (f"{d.get('operation')} type={d.get('token_type')} "
+                                f"account={d.get('account_type')}")
+                elif ev_name == "installed_packages_query":
+                    sev, title, confidence = "info", "Installed applications enumerated at runtime", "likely"
+                    masvs, rule = "MASVS-PRIVACY-2", "DYN-PRIV-PACKAGE-QUERY"
+                    evidence = f"{d.get('operation')} returned {d.get('count')} entries"
+                else:
+                    title, confidence = f"Privacy: {ev_name}", "confirmed"
                     evidence = json.dumps(d)[:200]
-            else:
-                title, confidence = f"IPC: {ev_name}", "confirmed"
-                evidence = json.dumps(d)[:200]
-        elif h == "logs":
-            noisy = str(d.get("tag", "")).lower()
-            if any(noisy.startswith(p) for p in ("cr_", "chromium", "egl", "opengl",
-                                                 "chatty", "inputdispatcher", "libc",
-                                                 "art", "zygote", "system")):
-                continue
-            if d.get("contains_sensitive"):
-                sev, title, confidence = "medium", f"Sensitive data in {d.get('level')} log", "likely"
-                masvs, rule = "MASVS-PRIVACY-1", "DYN-LOG-SENSITIVE"
-                evidence = f"tag={d.get('tag')} len={d.get('len')}"
-            else:
-                title = f"Log {d.get('level')} (tag={d.get('tag')})"
-                evidence = ""
-                continue
-        elif h == "privacy":
-            ev_name = str(d.get("event", ""))
-            if ev_name == "clipboard_read":
-                sev, title, confidence = "medium", "Clipboard contents read at runtime", "likely"
-                masvs, rule = "MASVS-PRIVACY-1", "DYN-PRIV-CLIPBOARD"
-                evidence = f"items={d.get('items', 1)} label_len={len(str(d.get('label', '') or ''))}"
-                if d.get("sensitive"):
-                    evidence += " label matched a sensitive keyword"
-            elif ev_name == "biometric_authenticate":
-                # A crypto-bound biometric gate is the intended use; presence-only
-                # gating means a successful authentication releases no key.
-                if d.get("crypto_object"):
-                    sev, title, confidence = "info", "Biometric gate bound to a CryptoObject", "confirmed"
-                    masvs, rule = "MASVS-AUTH-2", "DYN-AUTH-BIOMETRIC-BOUND"
-                    evidence = str(d.get("cls", ""))
+            elif h == "deviceprivacy":
+                ev_name = str(d.get("event", ""))
+                if ev_name == "device_id_read":
+                    sev, title, confidence = "medium", f"Device identifier read at runtime ({d.get('method')})", "confirmed"
+                    masvs, rule = "MASVS-PRIVACY-2", "DYN-PRIV-DEVICE-ID"
+                    evidence = f"TelephonyManager.{d.get('method')}()"
+                elif ev_name == "sms_send":
+                    sev, title, confidence = "high", f"SMS sent at runtime via {d.get('method')}", "confirmed"
+                    masvs, rule = "MASVS-PRIVACY-2", "DYN-PRIV-SMS"
+                    # destination reported as a length; the body is never read
+                    evidence = f"dest_len={d.get('dest_len')}"
+                elif ev_name == "location_request":
+                    sev, title, confidence = "medium", f"Location requested at runtime ({d.get('method')})", "likely"
+                    masvs, rule = "MASVS-PRIVACY-2", "DYN-PRIV-LOCATION"
+                    evidence = f"provider={d.get('provider') or 'unknown'}"
                 else:
-                    sev, title, confidence = "medium", "BiometricPrompt used without a CryptoObject", "potential"
-                    masvs, rule = "MASVS-AUTH-2", "DYN-AUTH-BIOMETRIC"
-                    evidence = f"authenticate() without CryptoObject ({d.get('cls', '')})"
-            elif ev_name == "account_token":
-                sev, title, confidence = "medium", "Account token requested at runtime", "likely"
-                masvs, rule = "MASVS-AUTH-1", "DYN-AUTH-TOKEN"
-                # token_type names the account's token, never the token itself
-                evidence = (f"{d.get('operation')} type={d.get('token_type')} "
-                            f"account={d.get('account_type')}")
-            elif ev_name == "installed_packages_query":
-                sev, title, confidence = "info", "Installed applications enumerated at runtime", "likely"
-                masvs, rule = "MASVS-PRIVACY-2", "DYN-PRIV-PACKAGE-QUERY"
-                evidence = f"{d.get('operation')} returned {d.get('count')} entries"
-            else:
-                title, confidence = f"Privacy: {ev_name}", "confirmed"
-                evidence = json.dumps(d)[:200]
-        elif h == "deviceprivacy":
-            ev_name = str(d.get("event", ""))
-            if ev_name == "device_id_read":
-                sev, title, confidence = "medium", f"Device identifier read at runtime ({d.get('method')})", "confirmed"
-                masvs, rule = "MASVS-PRIVACY-2", "DYN-PRIV-DEVICE-ID"
-                evidence = f"TelephonyManager.{d.get('method')}()"
-            elif ev_name == "sms_send":
-                sev, title, confidence = "high", f"SMS sent at runtime via {d.get('method')}", "confirmed"
-                masvs, rule = "MASVS-PRIVACY-2", "DYN-PRIV-SMS"
-                # destination reported as a length; the body is never read
-                evidence = f"dest_len={d.get('dest_len')}"
-            elif ev_name == "location_request":
-                sev, title, confidence = "medium", f"Location requested at runtime ({d.get('method')})", "likely"
-                masvs, rule = "MASVS-PRIVACY-2", "DYN-PRIV-LOCATION"
-                evidence = f"provider={d.get('provider') or 'unknown'}"
-            else:
-                title, confidence = f"DevicePrivacy: {ev_name}", "confirmed"
-                evidence = json.dumps(d)[:200]
-        elif h == "sqlite":
-            ev_name = str(d.get("event", ""))
-            if ev_name in ("sqlite_query", "room_query"):
-                tbl = str(d.get("table") or "unknown")
-                sql_op = str(d.get("sql_op") or d.get("op") or "query")
-                args_cnt = int(d.get("args_count") or 0)
-                if d.get("inline_literal") and d.get("has_raw_sql"):
-                    sev, title, confidence = "high", "Raw SQLite query built with unparameterized inline literal", "likely"
-                    masvs, rule = "MASVS-CODE-4", "DYN-STORE-SQLI"
-                    evidence = C.redact(f"{d.get('cls')}.{d.get('method')}() op={sql_op} table={tbl} args={args_cnt}")
-                else:
-                    sev = "medium" if d.get("sensitive_hint") else "info"
-                    title = "SQLite/Room storage query or read-back observed at runtime"
-                    confidence = "confirmed"
-                    masvs, rule = "MASVS-STORAGE-1", "DYN-STORE-READBACK"
-                    rows = d.get("row_count")
-                    row_str = f" rows={rows}" if rows is not None else ""
-                    evidence = C.redact(f"{d.get('cls')}.{d.get('method')}() op={sql_op} table={tbl} args={args_cnt}{row_str}")
-            else:
-                continue
-        elif h == "provider_file":
-            ev_name = str(d.get("event", ""))
-            if ev_name == "provider_write":
-                sev = "medium" if d.get("sensitive_keys") else "info"
-                title = f"ContentResolver mutation at runtime ({d.get('method')})"
-                confidence = "likely" if d.get("sensitive_keys") else "confirmed"
-                masvs, rule = "MASVS-PLATFORM-1", "DYN-IPC-PROVIDER-WRITE"
-                uri = str(d.get("uri") or "")
-                evidence = C.redact(
-                    f"ContentResolver.{d.get('method')}() scheme={d.get('scheme') or 'unknown'} "
-                    f"keys={d.get('key_count', 0)} uri={uri}"
-                )
-            elif ev_name == "open_file_output":
-                world = bool(d.get("world_readable") or d.get("world_writable"))
-                if world:
-                    sev, title, confidence = "high", "World-accessible internal file opened via openFileOutput", "confirmed"
-                    masvs, rule = "MASVS-STORAGE-1", "DYN-STORE-FILE-MODE"
-                    evidence = C.redact(f"openFileOutput({d.get('name')}, mode={d.get('mode')}) world-accessible")
-                elif d.get("sensitive_hint"):
-                    sev, title, confidence = "info", "Sensitive internal file opened via openFileOutput", "confirmed"
-                    masvs, rule = "MASVS-STORAGE-1", "DYN-STORE-FILE-MODE"
-                    evidence = C.redact(f"openFileOutput({d.get('name')}, mode={d.get('mode')})")
+                    title, confidence = f"DevicePrivacy: {ev_name}", "confirmed"
+                    evidence = json.dumps(d)[:200]
+            elif h == "sqlite":
+                ev_name = str(d.get("event", ""))
+                if ev_name in ("sqlite_query", "room_query"):
+                    tbl = str(d.get("table") or "unknown")
+                    sql_op = str(d.get("sql_op") or d.get("op") or "query")
+                    args_cnt = int(d.get("args_count") or 0)
+                    if d.get("inline_literal") and d.get("has_raw_sql"):
+                        sev, title, confidence = "high", "Raw SQLite query built with unparameterized inline literal", "likely"
+                        masvs, rule = "MASVS-CODE-4", "DYN-STORE-SQLI"
+                        evidence = C.redact(f"{d.get('cls')}.{d.get('method')}() op={sql_op} table={tbl} args={args_cnt}")
+                    else:
+                        sev = "medium" if d.get("sensitive_hint") else "info"
+                        title = "SQLite/Room storage query or read-back observed at runtime"
+                        confidence = "confirmed"
+                        masvs, rule = "MASVS-STORAGE-1", "DYN-STORE-READBACK"
+                        rows = d.get("row_count")
+                        row_str = f" rows={rows}" if rows is not None else ""
+                        evidence = C.redact(f"{d.get('cls')}.{d.get('method')}() op={sql_op} table={tbl} args={args_cnt}{row_str}")
                 else:
                     continue
-            else:
-                continue
-        elif h == "ui_capture":
-            ev_name = str(d.get("event", ""))
-            if ev_name == "notification_post":
-                vis = d.get("visibility")
-                sens = bool(d.get("sensitive_hint"))
-                is_public = (vis == 1)
-                if is_public and sens:
-                    sev, title, confidence = "medium", "Public notification posted with sensitive-looking extras key", "likely"
-                elif sens:
-                    sev, title, confidence = "low", "Notification posted with sensitive-looking extras key", "likely"
+            elif h == "provider_file":
+                ev_name = str(d.get("event", ""))
+                if ev_name == "provider_write":
+                    sev = "medium" if d.get("sensitive_keys") else "info"
+                    title = f"ContentResolver mutation at runtime ({d.get('method')})"
+                    confidence = "likely" if d.get("sensitive_keys") else "confirmed"
+                    masvs, rule = "MASVS-PLATFORM-1", "DYN-IPC-PROVIDER-WRITE"
+                    uri = str(d.get("uri") or "")
+                    evidence = C.redact(
+                        f"ContentResolver.{d.get('method')}() scheme={d.get('scheme') or 'unknown'} "
+                        f"keys={d.get('key_count', 0)} uri={uri}"
+                    )
+                elif ev_name == "open_file_output":
+                    world = bool(d.get("world_readable") or d.get("world_writable"))
+                    if world:
+                        sev, title, confidence = "high", "World-accessible internal file opened via openFileOutput", "confirmed"
+                        masvs, rule = "MASVS-STORAGE-1", "DYN-STORE-FILE-MODE"
+                        evidence = C.redact(f"openFileOutput({d.get('name')}, mode={d.get('mode')}) world-accessible")
+                    elif d.get("sensitive_hint"):
+                        sev, title, confidence = "info", "Sensitive internal file opened via openFileOutput", "confirmed"
+                        masvs, rule = "MASVS-STORAGE-1", "DYN-STORE-FILE-MODE"
+                        evidence = C.redact(f"openFileOutput({d.get('name')}, mode={d.get('mode')})")
+                    else:
+                        continue
                 else:
-                    sev, title, confidence = "info", "Notification posted at runtime", "confirmed"
-                masvs, rule = "MASVS-PLATFORM-3", "DYN-PLAT-NOTIFICATION"
-                evidence = C.redact(
-                    f"NotificationManager.notify(id={d.get('id')}, visibility={vis}, flags={d.get('flags', 0)}, sensitive_hint={sens})"
-                )
-            elif ev_name == "clipboard_write":
-                sens = bool(d.get("sensitive"))
-                marked = bool(d.get("is_sensitive_flag"))
-                if sens and not marked:
-                    sev, title, confidence = "medium", "Sensitive-labelled clip written to clipboard without EXTRA_IS_SENSITIVE", "likely"
-                elif sens and marked:
-                    sev, title, confidence = "info", "Sensitive-labelled clip written to clipboard with EXTRA_IS_SENSITIVE", "confirmed"
+                    continue
+            elif h == "ui_capture":
+                ev_name = str(d.get("event", ""))
+                if ev_name == "notification_post":
+                    vis = d.get("visibility")
+                    sens = bool(d.get("sensitive_hint"))
+                    is_public = (vis == 1)
+                    if is_public and sens:
+                        sev, title, confidence = "medium", "Public notification posted with sensitive-looking extras key", "likely"
+                    elif sens:
+                        sev, title, confidence = "low", "Notification posted with sensitive-looking extras key", "likely"
+                    else:
+                        sev, title, confidence = "info", "Notification posted at runtime", "confirmed"
+                    masvs, rule = "MASVS-PLATFORM-3", "DYN-PLAT-NOTIFICATION"
+                    evidence = C.redact(
+                        f"NotificationManager.notify(id={d.get('id')}, visibility={vis}, flags={d.get('flags', 0)}, sensitive_hint={sens})"
+                    )
+                elif ev_name == "clipboard_write":
+                    sens = bool(d.get("sensitive"))
+                    marked = bool(d.get("is_sensitive_flag"))
+                    if sens and not marked:
+                        sev, title, confidence = "medium", "Sensitive-labelled clip written to clipboard without EXTRA_IS_SENSITIVE", "likely"
+                    elif sens and marked:
+                        sev, title, confidence = "info", "Sensitive-labelled clip written to clipboard with EXTRA_IS_SENSITIVE", "confirmed"
+                    else:
+                        sev, title, confidence = "info", "Clipboard updated via setPrimaryClip", "confirmed"
+                    masvs, rule = "MASVS-PRIVACY-1", "DYN-PRIV-CLIPBOARD-WRITE"
+                    evidence = C.redact(
+                        f"setPrimaryClip(items={d.get('items', 0)}, label_len={d.get('label_len', 0)}, "
+                        f"sensitive={sens}, is_sensitive_flag={marked})"
+                    )
+                elif ev_name == "window_flag_secure":
+                    secured = bool(d.get("flag_secure"))
+                    sev = "info" if secured else "low"
+                    title = ("Window FLAG_SECURE enabled at runtime"
+                             if secured else "Window FLAG_SECURE cleared at runtime")
+                    confidence = "confirmed"
+                    masvs, rule = "MASVS-PLATFORM-3", "DYN-PLAT-SCREEN-CAPTURE"
+                    evidence = f"Window.{d.get('op')}(FLAG_SECURE={secured})"
+                elif ev_name in ("screen_capture_api", "virtual_display"):
+                    sev = "medium" if ev_name == "screen_capture_api" else "low"
+                    title = f"Screen-capture or virtual-display API invoked ({d.get('method')})"
+                    confidence = "confirmed" if ev_name == "screen_capture_api" else "likely"
+                    masvs, rule = "MASVS-PLATFORM-3", "DYN-PLAT-SCREEN-CAPTURE"
+                    evidence = f"{d.get('cls')}.{d.get('method')}()"
                 else:
-                    sev, title, confidence = "info", "Clipboard updated via setPrimaryClip", "confirmed"
-                masvs, rule = "MASVS-PRIVACY-1", "DYN-PRIV-CLIPBOARD-WRITE"
-                evidence = C.redact(
-                    f"setPrimaryClip(items={d.get('items', 0)}, label_len={d.get('label_len', 0)}, "
-                    f"sensitive={sens}, is_sensitive_flag={marked})"
-                )
-            elif ev_name == "window_flag_secure":
-                secured = bool(d.get("flag_secure"))
-                sev = "info" if secured else "low"
-                title = ("Window FLAG_SECURE enabled at runtime"
-                         if secured else "Window FLAG_SECURE cleared at runtime")
-                confidence = "confirmed"
-                masvs, rule = "MASVS-PLATFORM-3", "DYN-PLAT-SCREEN-CAPTURE"
-                evidence = f"Window.{d.get('op')}(FLAG_SECURE={secured})"
-            elif ev_name in ("screen_capture_api", "virtual_display"):
-                sev = "medium" if ev_name == "screen_capture_api" else "low"
-                title = f"Screen-capture or virtual-display API invoked ({d.get('method')})"
-                confidence = "confirmed" if ev_name == "screen_capture_api" else "likely"
-                masvs, rule = "MASVS-PLATFORM-3", "DYN-PLAT-SCREEN-CAPTURE"
-                evidence = f"{d.get('cls')}.{d.get('method')}()"
-            else:
-                continue
-        elif h == "native_load":
-            if d.get("event") == "native_library_load":
-                op = str(d.get("op") or "loadLibrary")
-                writable = bool(d.get("writable_path"))
-                target = d.get("lib_path") or d.get("lib_name") or "unknown"
-                if writable:
-                    sev, title, confidence = "high", "Native shared library loaded from writable runtime path", "confirmed"
-                elif op == "load":
-                    sev, title, confidence = "medium", "Native shared library loaded by explicit filesystem path", "confirmed"
+                    continue
+            elif h == "native_load":
+                if d.get("event") == "native_library_load":
+                    op = str(d.get("op") or "loadLibrary")
+                    writable = bool(d.get("writable_path"))
+                    target = d.get("lib_path") or d.get("lib_name") or "unknown"
+                    if writable:
+                        sev, title, confidence = "high", "Native shared library loaded from writable runtime path", "confirmed"
+                    elif op == "load":
+                        sev, title, confidence = "medium", "Native shared library loaded by explicit filesystem path", "confirmed"
+                    else:
+                        sev, title, confidence = "info", "Native shared library loaded via loadLibrary", "confirmed"
+                    masvs, rule = "MASVS-CODE-4", "DYN-NATIVE-LOAD"
+                    evidence = C.redact(f"{d.get('cls')}.{d.get('method')}({target})")
                 else:
-                    sev, title, confidence = "info", "Native shared library loaded via loadLibrary", "confirmed"
-                masvs, rule = "MASVS-CODE-4", "DYN-NATIVE-LOAD"
-                evidence = C.redact(f"{d.get('cls')}.{d.get('method')}({target})")
+                    continue
+            elif h == "analytics":
+                if d.get("event") == "sdk_detected":
+                    sev, title, confidence = "info", f"Analytics/advertising SDK active at runtime ({d.get('sdk')})", "confirmed"
+                    masvs, rule = "MASVS-PRIVACY-2", "DYN-PRIV-ANALYTICS"
+                    evidence = C.redact(f"sdk={d.get('sdk')} cls={d.get('cls')} method={d.get('method')}")
+                else:
+                    continue
+            elif h == "_util":
+                # Bootstrap/installed heartbeats are not findings; a hook that
+                # never installed is a coverage gap and must be visible, not
+                # silently dropped ("absent evidence is not evidence of absence").
+                ev_name = str(d.get("event", ""))
+                if ev_name in ("hook_unavailable", "java_never_available"):
+                    sev, title, confidence = "info", f"Hook unavailable: {d.get('cls') or ev_name}", "confirmed"
+                    masvs, rule = "", "DYN-COVERAGE-GAP"
+                    evidence = (f"class {d.get('cls')} never loaded after retries; its hooks did not run"
+                                if d.get("cls") else "Java bridge never became available")
+                elif ev_name in ("installer_error", "perform_error", "boot_error",
+                         "java_bridge_missing", "frida_error"):
+                    sev, title, confidence = "low", f"Hook error ({ev_name})", "confirmed"
+                    masvs, rule = "", "DYN-HOOK-ERROR"
+                    evidence = C.redact(json.dumps(d)[:200])
+                else:
+                    continue
+            elif h == "emulator":
+                ev_name = str(d.get("event", ""))
+                # Older hook bundles emitted unpin telemetry on the emulator
+                # channel; classify it as a TLS bypass even if it arrives here.
+                if "unpin_accept" in ev_name:
+                    sev, title, confidence = "high", "TLS validation bypassed by unpin mode", "confirmed"
+                    masvs, rule = "MASVS-NETWORK-2", "DYN-SSL-UNPIN"
+                    evidence = f"chain_len={d.get('chain_len')} auth={d.get('auth')}"
+                elif "unpin_hostname" in ev_name:
+                    # A hostname-verifier hook firing is only a real bypass when
+                    # the verdict is actually permissive; otherwise it is an
+                    # observation, mirroring the checkServerTrusted handling.
+                    verdict = d.get("verdict")
+                    if verdict is True or str(d.get("outcome", "")).lower() == "accepted":
+                        sev, title, confidence = "high", "TLS hostname verification bypassed by unpin mode", "confirmed"
+                        masvs, rule = "MASVS-NETWORK-2", "DYN-SSL-UNPIN"
+                        evidence = "HttpsURLConnection.setDefaultHostnameVerifier hooked"
+                    else:
+                        sev, title, confidence = "info", "TLS hostname verification observed at runtime", "confirmed"
+                        masvs, rule = "MASVS-NETWORK-2", "DYN-SSL-OBS"
+                        evidence = f"verdict={verdict} host={d.get('host')}"
+                else:
+                    sev, title, confidence = "info", f"Environment control: {ev_name}", "confirmed"
+                    evidence = json.dumps(d)[:200]
             else:
+                # An unrecognised hook name produces no finding; count it as a
+                # skipped event (with a one-line note per hook) so a renamed or
+                # mis-delivered hook shows up as a coverage gap instead of
+                # vanishing without a trace.
+                if h not in _warned_unknown:
+                    _warned_unknown.add(h)
+                    C.warn(f"dynamic: no classifier for hook {h!r}; events skipped")
+                skipped[h] = skipped.get(h, 0) + 1
                 continue
-        elif h == "analytics":
-            if d.get("event") == "sdk_detected":
-                sev, title, confidence = "info", f"Analytics/advertising SDK active at runtime ({d.get('sdk')})", "confirmed"
-                masvs, rule = "MASVS-PRIVACY-2", "DYN-PRIV-ANALYTICS"
-                evidence = C.redact(f"sdk={d.get('sdk')} cls={d.get('cls')} method={d.get('method')}")
-            else:
-                continue
-        elif h == "_util":
-            # Bootstrap/installed heartbeats are not findings; a hook that
-            # never installed is a coverage gap and must be visible, not
-            # silently dropped ("absent evidence is not evidence of absence").
-            ev_name = str(d.get("event", ""))
-            if ev_name in ("hook_unavailable", "java_never_available"):
-                sev, title, confidence = "info", f"Hook unavailable: {d.get('cls') or ev_name}", "confirmed"
-                masvs, rule = "", "DYN-COVERAGE-GAP"
-                evidence = (f"class {d.get('cls')} never loaded after retries; its hooks did not run"
-                            if d.get("cls") else "Java bridge never became available")
-            elif ev_name in ("installer_error", "perform_error", "boot_error",
-                     "java_bridge_missing", "frida_error"):
-                sev, title, confidence = "low", f"Hook error ({ev_name})", "confirmed"
-                masvs, rule = "", "DYN-HOOK-ERROR"
-                evidence = C.redact(json.dumps(d)[:200])
-            else:
-                continue
-        elif h == "emulator":
-            ev_name = str(d.get("event", ""))
-            # Older hook bundles emitted unpin telemetry on the emulator
-            # channel; classify it as a TLS bypass even if it arrives here.
-            if "unpin_accept" in ev_name:
-                sev, title, confidence = "high", "TLS validation bypassed by unpin mode", "confirmed"
-                masvs, rule = "MASVS-NETWORK-2", "DYN-SSL-UNPIN"
-                evidence = f"chain_len={d.get('chain_len')} auth={d.get('auth')}"
-            elif "unpin_hostname" in ev_name:
-                sev, title, confidence = "high", "TLS hostname verification bypassed by unpin mode", "confirmed"
-                masvs, rule = "MASVS-NETWORK-2", "DYN-SSL-UNPIN"
-                evidence = "HttpsURLConnection.setDefaultHostnameVerifier hooked"
-            else:
-                sev, title, confidence = "info", f"Environment control: {ev_name}", "confirmed"
-                evidence = json.dumps(d)[:200]
-        else:
+            rec = {
+                "rule_id": rule, "title": title, "severity": sev, "masvs": masvs,
+                "confidence": confidence, "evidence": C.redact(evidence), "location": "runtime",
+                "snippet": "", "source": "dynamic",
+            }
+            if d.get("methods"):
+                rec["extra"] = {"methods": d.get("methods")}
+            # Discriminator for occurrence collapsing: hooked class/method plus
+            # app-side caller context keeps distinct call sites as distinct findings.
+            for k in ("method", "cls"):
+                if d.get(k):
+                    rec[k] = str(d[k])
+            dyn_ctx = _infer_dynamic_context(h, d, rule)
+            for k in ("hook_class", "hook_method", "caller_cls", "caller_method", "discriminator"):
+                if dyn_ctx.get(k):
+                    rec[k] = dyn_ctx[k]
+            if "cls" not in rec and dyn_ctx.get("caller_cls"):
+                rec["cls"] = dyn_ctx["caller_cls"]
+            if "method" not in rec and dyn_ctx.get("caller_method"):
+                rec["method"] = dyn_ctx["caller_method"]
+            out.append(rec)
+        except Exception as exc:
+            skipped[h] = skipped.get(h, 0) + 1
+            C.err(f"dynamic: skipped malformed {h} event: {C.redact(str(exc))[:160]}")
             continue
-        rec = {
-            "rule_id": rule, "title": title, "severity": sev, "masvs": masvs,
-            "confidence": confidence, "evidence": C.redact(evidence), "location": "runtime",
-            "snippet": "", "source": "dynamic",
-        }
-        if d.get("methods"):
-            rec["extra"] = {"methods": d.get("methods")}
-        # Discriminator for occurrence collapsing: hooked class/method plus
-        # app-side caller context keeps distinct call sites as distinct findings.
-        for k in ("method", "cls"):
-            if d.get(k):
-                rec[k] = str(d[k])
-        dyn_ctx = _infer_dynamic_context(h, d, rule)
-        for k in ("hook_class", "hook_method", "caller_cls", "caller_method", "discriminator"):
-            if dyn_ctx.get(k):
-                rec[k] = dyn_ctx[k]
-        if "cls" not in rec and dyn_ctx.get("caller_cls"):
-            rec["cls"] = dyn_ctx["caller_cls"]
-        if "method" not in rec and dyn_ctx.get("caller_method"):
-            rec["method"] = dyn_ctx["caller_method"]
-        out.append(rec)
-    return {"findings": _collapse_repeats(out), "counts": counts}
+
+    return {"findings": _collapse_repeats(out), "counts": counts, "skipped": skipped,
+            "skipped_events": sum(int(v) for v in skipped.values()) if skipped else 0}
 
 
 _CONF_RANK = {"confirmed": 3, "likely": 2, "potential": 1, "info": 0}
@@ -959,18 +1003,58 @@ def collect_observations(events: list[dict]) -> list[dict]:
 
 
 def _persist(outdir: Path, events: list[dict], cfg: C.Config | dict | None = None) -> dict:
-    """Write the dynamic stage's result JSONs and return the finding summary."""
-    C.write_json(outdir / "events.json", C.redact_data(events))
-    summary = _collect_keys(events, cfg=cfg)
-    summary["schema_version"] = SC.SCHEMA_VERSION
-    summary["findings"] = SC.adapt_findings(
-        C.redact_data(summary.get("findings", [])),
-        engine="dynamic",
-    )
-    summary = C.redact_data(summary)
-    C.write_json(outdir / "findings.json", summary)
-    observations = C.redact_data(collect_observations(events))
-    C.write_json(outdir / "observations.json", observations)
+    """Write the dynamic stage's result JSONs and return the finding summary.
+
+    events.json is written first so a later failure never loses the raw
+    events. findings.json and observations.json are then written best-effort:
+    if either write (or the derivation of findings) fails, the run is marked
+    partial and report.load_findings() still has a file to read.  ``partial``
+    is therefore strictly a persistence-failure signal; malformed events that
+    the per-event classifier skipped are recorded in ``skipped_events`` without
+    marking the run partial, because the run itself completed.
+    """
+    outdir.mkdir(parents=True, exist_ok=True)
+    partial = False
+    summary: dict = {"schema_version": SC.SCHEMA_VERSION, "findings": [],
+                     "counts": {}, "skipped_events": 0}
+    try:
+        C.write_json(outdir / "events.json", C.redact_data(events))
+        summary = _collect_keys(events, cfg=cfg)
+        skipped = summary.get("skipped", {}) or {}
+        summary["schema_version"] = SC.SCHEMA_VERSION
+        summary["findings"] = SC.adapt_findings(
+            C.redact_data(summary.get("findings", [])),
+            engine="dynamic",
+        )
+        summary["skipped_events"] = sum(int(v) for v in skipped.values()) if skipped else 0
+        summary = C.redact_data(summary)
+        C.write_json(outdir / "findings.json", summary)
+    except Exception as exc:
+        # findings.json is still written (degraded, then marked partial) so the
+        # derived stage is never silently absent from the report; the skipped
+        # count records how much of the run the summary failed to represent.
+        partial = True
+        summary["partial"] = True
+        summary["skipped_events"] = summary.get("skipped_events") or len(events)
+        C.err(f"dynamic: failed to persist findings: {C.redact(str(exc))[:160]}")
+        try:
+            C.write_json(outdir / "findings.json", summary)
+        except Exception:
+            pass
+    try:
+        observations = C.redact_data(collect_observations(events))
+        C.write_json(outdir / "observations.json", observations)
+    except Exception as exc:
+        partial = True
+        C.err(f"dynamic: failed to persist observations: {C.redact(str(exc))[:160]}")
+    if partial:
+        # findings.json may already be on disk from before this failure, so
+        # rewrite it with the flag rather than letting the two disagree.
+        summary["partial"] = True
+        try:
+            C.write_json(outdir / "findings.json", summary)
+        except Exception:
+            pass
     return summary
 
 
@@ -1006,7 +1090,7 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                 via_proxy = False
         else:
             Z.config_passive(cfg=c)
-            Z.set_proxy_on_device(serial, port=int(c.get("zap.port", 8090)))
+            Z.set_proxy_on_device(serial, port=int(c.get("zap.proxy_port", 8080)))
 
     if not apks:
         C.warn(f"no APKs found in {C.apks_dir(cfg=c)}")
@@ -1125,8 +1209,17 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
 
                 summary = _save_events()
                 if summary:
+                    if summary.get("partial"):
+                        # persistence was degraded: findings.json or
+                        # observations.json could not be written cleanly, so the
+                        # stage must be recorded as an error in the manifest.
+                        C.err(f"{package}: dynamic results were only partially persisted")
+                        failed = True
                     total_ev = sum(summary["counts"].values())
                     C.ok(f"{package}: {len(summary['findings'])} dynamic finding(s), {total_ev} hook events")
+                else:
+                    C.err(f"{package}: no events could be persisted")
+                    failed = True
                 if via_proxy:
                     Z.export(outdir / "zap", cfg=c)
             except KeyboardInterrupt:

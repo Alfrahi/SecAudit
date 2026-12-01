@@ -589,6 +589,49 @@ class TestDynamicRobustness(unittest.TestCase):
         self.assertEqual(calls["cleared"], 0)
         self.assertEqual(calls["uninstalled"], ["com.example.testapp"])
 
+    def test_proxy_uses_proxy_port_not_api_port(self):
+        # The device must be pointed at the ZAP proxy port (8080 by default),
+        # not the ZAP API port (8090).
+        calls = {"uninstalled": [], "cleared": 0}
+        with self._enter(calls):
+            rc = D.run([self.apk], duration=0, via_proxy=True, cfg=self.cfg)
+            self.assertEqual(rc, 0)
+            self.assertTrue(Z.set_proxy_on_device.called)
+            args, kwargs = Z.set_proxy_on_device.call_args
+            self.assertEqual(kwargs.get("port", args[-1] if len(args) > 1 else None), 8080)
+
+    def test_unpersistable_events_fail_the_stage(self):
+        # If nothing can be persisted, the stage must report failure (rc != 0)
+        # so the manifest records it as an error rather than a clean run.
+        calls = {"uninstalled": [], "cleared": 0}
+        with self._enter(calls), \
+                mock.patch.object(D, "_persist", side_effect=OSError("disk full")):
+            rc = D.run([self.apk], duration=0, via_proxy=False, cfg=self.cfg)
+        self.assertEqual(rc, 1)
+
+    def test_partially_persisted_results_fail_the_stage(self):
+        # A summary marked partial (findings or observations could not be
+        # written) must not be reported as a clean run either.
+        calls = {"uninstalled": [], "cleared": 0}
+        with self._enter(calls), \
+                mock.patch.object(D, "_persist",
+                                  return_value={"findings": [], "counts": {},
+                                                "skipped_events": 0,
+                                                "partial": True}):
+            rc = D.run([self.apk], duration=0, via_proxy=False, cfg=self.cfg)
+        self.assertEqual(rc, 1)
+
+    def test_skipped_events_do_not_fail_the_stage(self):
+        # Graceful skipping of malformed events is not a persistence failure:
+        # the run completed, so the stage stays green.
+        calls = {"uninstalled": [], "cleared": 0}
+        with self._enter(calls), \
+                mock.patch.object(D, "_persist",
+                                  return_value={"findings": [], "counts": {},
+                                                "skipped_events": 1}):
+            rc = D.run([self.apk], duration=0, via_proxy=False, cfg=self.cfg)
+        self.assertEqual(rc, 0)
+
     def test_observation_window_is_not_silently_capped(self):
         # A requested duration above the former cap is honoured in full and
         # announced, never truncated without a word.
@@ -1847,6 +1890,59 @@ class TestDynamicPersist(unittest.TestCase):
             self.assertIn("findings", summary)
             self.assertIn("counts", summary)
 
+    def test_persist_keeps_writing_on_malformed_event(self):
+        # A malformed event is skipped but findings.json is still written, and
+        # the run is not marked partial: skipping a bad event is graceful, not
+        # a persistence failure.
+        with tempfile.TemporaryDirectory() as td:
+            outdir = Path(td)
+            events = [{"hook": "crypto", "data": {"event": "Cipher.getInstance",
+                                                  "transformation": None}}]
+            summary = D._persist(outdir, events)
+            self.assertTrue((outdir / "findings.json").is_file())
+            self.assertTrue((outdir / "observations.json").is_file())
+            self.assertEqual(summary.get("skipped_events"), 1)
+            self.assertFalse(summary.get("partial"))
+            persisted = C.read_json(outdir / "findings.json")
+            self.assertNotIn("partial", persisted)
+            self.assertEqual(persisted.get("skipped_events"), 1)
+
+    def test_persist_writes_findings_when_persistence_fails(self):
+        # Even when _collect_keys raises, findings.json is still written and
+        # the summary is marked partial.
+        with tempfile.TemporaryDirectory() as td:
+            outdir = Path(td)
+            with mock.patch.object(D, "_collect_keys", side_effect=RuntimeError("boom")):
+                summary = D._persist(outdir, [])
+            self.assertTrue((outdir / "findings.json").is_file())
+            self.assertTrue((outdir / "observations.json").is_file())
+            self.assertTrue(summary.get("partial"))
+
+    def test_findings_file_carries_partial_flag_when_observations_fail(self):
+        # The on-disk findings.json must agree with the returned summary: an
+        # observations write failure marks the run partial on disk too.
+        with tempfile.TemporaryDirectory() as td:
+            outdir = Path(td)
+            with mock.patch.object(D, "collect_observations",
+                                   side_effect=RuntimeError("boom")):
+                summary = D._persist(outdir, [{"hook": "storage", "data": {"event": "put"}}])
+            self.assertTrue(summary.get("partial"))
+            persisted = C.read_json(outdir / "findings.json")
+            self.assertTrue(persisted.get("partial"))
+
+    def test_findings_file_records_event_loss_when_derivation_fails(self):
+        # If findings cannot be derived at all, the summary must not pretend
+        # the events were represented: skipped_events accounts for every event.
+        with tempfile.TemporaryDirectory() as td:
+            outdir = Path(td)
+            events = [{"hook": "storage", "data": {"event": "put"}}]
+            with mock.patch.object(D, "_collect_keys", side_effect=RuntimeError("boom")):
+                summary = D._persist(outdir, events)
+            self.assertEqual(summary.get("skipped_events"), 1)
+            persisted = C.read_json(outdir / "findings.json")
+            self.assertTrue(persisted.get("partial"))
+            self.assertEqual(persisted.get("skipped_events"), 1)
+
 
 class TestDynamicFindings(unittest.TestCase):
     def test_confidence_is_not_hardcoded_confirmed(self):
@@ -1888,17 +1984,70 @@ class TestDynamicFindings(unittest.TestCase):
         self.assertEqual(unpin[0]["confidence"], "confirmed")
 
     def test_unpin_event_from_ssl_channel_is_high(self):
-        for event in ("unpin_accept", "unpin_hostname"):
-            events = [{"hook": "ssl", "data": {"event": event}}]
-            finding = D._collect_keys(events)["findings"][0]
-            self.assertEqual(finding["rule_id"], "DYN-SSL-UNPIN", event)
-            self.assertEqual(finding["severity"], "high", event)
-
-    def test_unpin_hostname_from_emulator_channel_is_high(self):
-        events = [{"hook": "emulator", "data": {"event": "unpin_hostname"}}]
+        # unpin_accept with no verdict is a permissive bypass: high.
+        events = [{"hook": "ssl", "data": {"event": "unpin_accept"}}]
         finding = D._collect_keys(events)["findings"][0]
         self.assertEqual(finding["rule_id"], "DYN-SSL-UNPIN")
         self.assertEqual(finding["severity"], "high")
+
+    def test_unpin_hostname_without_permissive_verdict_is_observation(self):
+        # A hostname-verifier hook that is not demonstrably permissive is an
+        # info observation, not a high severity bypass.
+        events = [{"hook": "ssl", "data": {"event": "unpin_hostname"}}]
+        finding = D._collect_keys(events)["findings"][0]
+        self.assertEqual(finding["rule_id"], "DYN-SSL-OBS")
+        self.assertEqual(finding["severity"], "info")
+
+    def test_unpin_hostname_with_permissive_verdict_is_high(self):
+        events = [{"hook": "ssl", "data": {"event": "unpin_hostname",
+                                           "verdict": True, "outcome": "accepted"}}]
+        finding = D._collect_keys(events)["findings"][0]
+        self.assertEqual(finding["rule_id"], "DYN-SSL-UNPIN")
+        self.assertEqual(finding["severity"], "high")
+
+    def test_unpin_hostname_from_emulator_channel_is_observation(self):
+        # The emulator channel's unpin_hostname carries no verdict, so it is
+        # an info observation rather than a high bypass.
+        events = [{"hook": "emulator", "data": {"event": "unpin_hostname"}}]
+        finding = D._collect_keys(events)["findings"][0]
+        self.assertEqual(finding["rule_id"], "DYN-SSL-OBS")
+        self.assertEqual(finding["severity"], "info")
+
+    def test_malformed_event_is_skipped_without_discarding_the_run(self):
+        # transformation=None has no .find, so the crypto branch raises;
+        # the event is skipped but the run still returns a summary.
+        events = [{"hook": "crypto", "data": {"event": "Cipher.getInstance",
+                                              "transformation": None}}]
+        summary = D._collect_keys(events)
+        self.assertIn("findings", summary)
+        self.assertIn("counts", summary)
+        self.assertEqual(summary["counts"].get("crypto"), 1)
+        self.assertEqual(summary.get("skipped", {}).get("crypto"), 1)
+        self.assertEqual(summary["skipped_events"], 1)
+
+    def test_unknown_hook_events_are_counted_as_skipped(self):
+        # An unrecognised hook name must not vanish without a trace: it is
+        # recorded as a skipped event so the coverage note exposes the gap.
+        events = [{"hook": "brand_new_hook", "data": {"event": "something"}}]
+        summary = D._collect_keys(events)
+        self.assertEqual(summary["findings"], [])
+        self.assertEqual(summary["counts"].get("brand_new_hook"), 1)
+        self.assertEqual(summary.get("skipped", {}).get("brand_new_hook"), 1)
+        self.assertEqual(summary["skipped_events"], 1)
+
+    def test_good_events_survive_alongside_a_malformed_one(self):
+        # One malformed event must not take neighbouring good events with it.
+        events = [
+            {"hook": "crypto", "data": {"event": "Cipher.getInstance",
+                                        "transformation": None}},
+            {"hook": "crypto", "data": {"event": "Cipher.getInstance",
+                                        "transformation": "AES/ECB/PKCS5Padding"}},
+        ]
+        summary = D._collect_keys(events)
+        ecb = [f for f in summary["findings"] if f["rule_id"] == "DYN-CRYPTO-ECB"]
+        self.assertEqual(len(ecb), 1)
+        self.assertEqual(summary["counts"].get("crypto"), 2)
+        self.assertEqual(summary["skipped_events"], 1)
 
     def test_options_are_injected_before_hook_scripts(self):
         script, _ = D.load_scripts(["09_emulator"], {"spoof": True})
