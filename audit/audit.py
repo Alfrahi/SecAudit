@@ -45,11 +45,26 @@ from lib import common as C  # noqa: E402
 
 
 def build_parser() -> argparse.ArgumentParser:
+    # Global options are declared in two places on purpose.  The root parser
+    # owns the real defaults; every sub-parser re-declares the same options
+    # with suppressed defaults.  argparse copies a sub-parser's parse results
+    # over the parent namespace, so a sub-parser default (None/False) would
+    # otherwise overwrite a global that was given *before* the command;
+    # SUPPRESS leaves the attribute unset unless the option actually followed
+    # the command, which makes the globals position-independent.
     common_p = argparse.ArgumentParser(add_help=False)
     common_p.add_argument("--config", help="path to config.json", default=None)
     common_p.add_argument("--work-dir", help="override work directory path", default=None)
     common_p.add_argument("--reports-dir", help="override reports directory path", default=None)
     common_p.add_argument("--strict", action="store_true", help="exit with status 2 if any stage cannot run")
+
+    common_p_sub = argparse.ArgumentParser(add_help=False)
+    common_p_sub.add_argument("--config", help="path to config.json", default=argparse.SUPPRESS)
+    common_p_sub.add_argument("--work-dir", help="override work directory path", default=argparse.SUPPRESS)
+    common_p_sub.add_argument("--reports-dir", help="override reports directory path", default=argparse.SUPPRESS)
+    common_p_sub.add_argument("--strict", action="store_true",
+                              help="exit with status 2 if any stage cannot run",
+                              default=argparse.SUPPRESS)
 
     p = argparse.ArgumentParser(
         prog="audit",
@@ -71,7 +86,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = p.add_subparsers(dest="cmd", required=True)
 
     def add(name, help_text, apk=False, pkg=False):
-        s = sub.add_parser(name, help=help_text, parents=[common_p])
+        s = sub.add_parser(name, help=help_text, parents=[common_p_sub])
         if apk:
             s.add_argument("--apk", help="APK path (default: every APK in apks/)")
         if pkg:

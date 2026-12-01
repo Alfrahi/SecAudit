@@ -13197,6 +13197,104 @@ class TestCliHelpExamples(unittest.TestCase):
         self.assertIn("examples", out.getvalue().lower())
 
 
+class TestCliGlobalOptionPosition(unittest.TestCase):
+    """Global CLI options take effect before or after the stage command.
+
+    argparse copies a sub-parser's parse results over the parent namespace,
+    so without suppressed sub-parser defaults a global given before the
+    command is overwritten by the sub-parser's own default value.  These
+    tests latch the position-independent behaviour and the dispatches that
+    depend on it.
+    """
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="secaudit-test-cliglob-"))
+        self.old_config = dict(C.CONFIG)
+        self.old_env = dict(os.environ)
+        os.environ["SECAUDIT_WORK_DIR"] = str(self.root / "work")
+        os.environ["SECAUDIT_REPORTS_DIR"] = str(self.root / "reports")
+        C.load_config()
+
+    def tearDown(self):
+        os.environ.clear()
+        os.environ.update(self.old_env)
+        C.CONFIG.clear()
+        C.CONFIG.update(self.old_config)
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def test_prefix_position_preserves_path_overrides(self):
+        parser = A.build_parser()
+        args = parser.parse_args(
+            ["--work-dir", "/tmp/prefix-work", "--reports-dir", "/tmp/prefix-reports",
+             "--config", "/tmp/prefix-config.json", "clean", "--yes"])
+        self.assertEqual(args.work_dir, "/tmp/prefix-work")
+        self.assertEqual(args.reports_dir, "/tmp/prefix-reports")
+        self.assertEqual(args.config, "/tmp/prefix-config.json")
+        self.assertTrue(args.yes)
+
+    def test_suffix_position_preserves_path_overrides(self):
+        parser = A.build_parser()
+        args = parser.parse_args(
+            ["clean", "--yes", "--work-dir", "/tmp/suffix-work",
+             "--reports-dir", "/tmp/suffix-reports", "--config", "/tmp/suffix-config.json"])
+        self.assertEqual(args.work_dir, "/tmp/suffix-work")
+        self.assertEqual(args.reports_dir, "/tmp/suffix-reports")
+        self.assertEqual(args.config, "/tmp/suffix-config.json")
+
+    def test_prefix_position_preserves_strict(self):
+        parser = A.build_parser()
+        self.assertTrue(parser.parse_args(["--strict", "clean", "--yes"]).strict)
+        self.assertTrue(parser.parse_args(["--strict", "static", "--no-decompile"]).strict)
+        # The suffix position remains accepted as well.
+        self.assertTrue(parser.parse_args(["clean", "--yes", "--strict"]).strict)
+
+    def test_no_global_given_keeps_defaults(self):
+        args = A.build_parser().parse_args(["static"])
+        self.assertIsNone(args.work_dir)
+        self.assertIsNone(args.config)
+        self.assertIsNone(args.reports_dir)
+        self.assertFalse(args.strict)
+
+    def test_strict_prefix_dispatches_with_exit_2_on_stage_unavailable(self):
+        apk = self.root / "sample.apk"
+        apk.write_bytes(b"PK")
+        with mock.patch("lib.static.analyse_apk",
+                        side_effect=C.StageUnavailable("apktool missing")):
+            self.assertEqual(A.main(["--strict", "static", "--apk", str(apk)]), 2)
+            # Same flag in suffix position still reaches the dispatcher.
+            self.assertEqual(A.main(["static", "--apk", str(apk), "--strict"]), 2)
+            status = C.read_json(C.workdir_for(apk) / "static.status.json")
+            self.assertEqual(status.get("status"), "not_run")
+
+    def test_work_dir_prefix_reaches_stage_configuration(self):
+        apk = self.root / "sample.apk"
+        apk.write_bytes(b"PK")
+        alt_work = self.root / "alt-work"
+        self.assertEqual(
+            A.main(["--work-dir", str(alt_work), "clean", "--apk", str(apk), "--yes"]), 0)
+        self.assertEqual(C.CONFIG["paths"]["work"], str(alt_work))
+        self.assertEqual(os.environ["SECAUDIT_WORK_DIR"], str(alt_work))
+
+    def test_clean_still_refuses_without_yes_off_a_tty(self):
+        apk = self.root / "sample.apk"
+        apk.write_bytes(b"PK")
+        pkg_dir = C.work_dir() / C.slugify(apk.stem)
+        (pkg_dir / "apktool").mkdir(parents=True)
+        (pkg_dir / "apktool" / "res").write_text("x", encoding="utf-8")
+
+        class _NoTty:
+            def isatty(self):
+                return False
+
+        with mock.patch("sys.__stdin__", _NoTty()):
+            self.assertEqual(A.main(["clean", "--apk", str(apk)]), 1)
+        self.assertTrue((pkg_dir / "apktool").is_dir(),
+                        "an unconfirmed clean must not delete anything")
+        # With --yes the same scope is reclaimed.
+        self.assertEqual(A.main(["clean", "--apk", str(apk), "--yes"]), 0)
+        self.assertFalse((pkg_dir / "apktool").exists())
+
+
 class TestTempDirCleanup(unittest.TestCase):
     """Temporary scratch and fallback directories are cleaned reliably."""
 
