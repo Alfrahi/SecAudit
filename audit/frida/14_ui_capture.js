@@ -164,7 +164,16 @@ __register(function () {
           var self = this;
           var args = Array.prototype.slice.call(arguments);
           var flags = 0;
-          if (args.length >= 5 && typeof args[4] === 'number') flags = args[4];
+          if (args.length >= 6 && typeof args[5] === 'number') {
+            flags = args[5];
+          } else if (args.length >= 1 && args[0] && typeof args[0] !== 'string') {
+            var cfgFlags = __safe(function () {
+              return args[0].getFlags ? args[0].getFlags() : null;
+            });
+            if (typeof cfgFlags === 'number') {
+              flags = cfgFlags;
+            }
+          }
           __send('ui_capture', {
             event: 'virtual_display',
             cls: 'android.hardware.display.DisplayManager',

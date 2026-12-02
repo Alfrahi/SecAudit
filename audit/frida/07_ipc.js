@@ -87,24 +87,26 @@ __register(function () {
   // the ones that carry attacker-controlled extras.  Do NOT "fix" this by
   // hooking the launch activity early - measured: it does not work.
   setTimeout(function () {
-    try {
-      var pkgCls = [];
-      Java.enumerateLoadedClasses({
-        onMatch: function (c) {
-          if (_isAppComponent(c)) {
-            pkgCls.push(c);
+    __perf(function () {
+      try {
+        var pkgCls = [];
+        Java.enumerateLoadedClasses({
+          onMatch: function (c) {
+            if (_isAppComponent(c)) {
+              pkgCls.push(c);
+            }
+          },
+          onComplete: function () {
+            for (var i = 0; i < pkgCls.length && i < 120; i++) {
+              var c = pkgCls[i];
+              try { Java.use(c); } catch (e) {}
+              if (/Activity/.test(c)) hookActivity(c);
+            }
+            __send('ipc', { event: 'discovered_components', count: pkgCls.length });
           }
-        },
-        onComplete: function () {
-          for (var i = 0; i < pkgCls.length && i < 120; i++) {
-            var c = pkgCls[i];
-            try { Java.use(c); } catch (e) {}
-            if (/Activity/.test(c)) hookActivity(c);
-          }
-          __send('ipc', { event: 'discovered_components', count: pkgCls.length });
-        }
-      });
-    } catch (e) { __send('ipc', { event: 'error', msg: String(e) }); }
+        });
+      } catch (e) { __send('ipc', { event: 'error', msg: String(e) }); }
+    });
   }, 2500);
 
   // Content providers opened by the app
@@ -117,17 +119,44 @@ __register(function () {
       };
   });
 
-  // PendingIntent creation
+  // PendingIntent creation (PendingIntent.FLAG_MUTABLE vs PendingIntent.FLAG_IMMUTABLE)
+  var FLAG_MUTABLE = 0x02000000;
+  var FLAG_IMMUTABLE = 0x04000000;
+
+  function _emitPendingIntent(intent, flags) {
+    var f = typeof flags === 'number' ? flags : 0;
+    var explicitMutable = (f & FLAG_MUTABLE) !== 0;
+    var immutable = (f & FLAG_IMMUTABLE) !== 0 && !explicitMutable;
+    var implicitMutable = !explicitMutable && !immutable;
+    __send('ipc', {
+      event: 'PendingIntent.getActivity',
+      mutable: explicitMutable || implicitMutable,
+      explicit_mutable: explicitMutable,
+      implicit_mutable: implicitMutable,
+      immutable: immutable,
+      flags: f,
+      target: __safe(function () {
+        return intent && intent.getComponent && intent.getComponent()
+          ? intent.getComponent().getClassName()
+          : '';
+      }) || ''
+    });
+  }
+
   __install('android.app.PendingIntent', 240, function (PI) {
-    PI.getActivity.overload('android.content.Context', 'int', 'android.content.Intent', 'int')
-      .implementation = function (ctx, req, intent, flags) {
-        __send('ipc', {
-          event: 'PendingIntent.getActivity',
-          mutable: !!(flags & 0x02000000), // FLAG_IMMUTABLE
-          flags: flags,
-          target: __safe(function () { return intent.getComponent() ? intent.getComponent().getClassName() : ''; }, '')
-        });
-        return this.getActivity(ctx, req, intent, flags);
+    try {
+      var ov4 = PI.getActivity.overload('android.content.Context', 'int', 'android.content.Intent', 'int');
+      ov4.implementation = function (ctx, req, intent, flags) {
+        _emitPendingIntent(intent, flags);
+        return ov4.apply(this, arguments);
       };
+    } catch (e) {}
+    try {
+      var ov5 = PI.getActivity.overload('android.content.Context', 'int', 'android.content.Intent', 'int', 'android.os.Bundle');
+      ov5.implementation = function (ctx, req, intent, flags, options) {
+        _emitPendingIntent(intent, flags);
+        return ov5.apply(this, arguments);
+      };
+    } catch (e) {}
   });
 });

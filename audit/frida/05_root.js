@@ -67,15 +67,84 @@ __register(function () {
     };
   });
 
+  var _execThreadCls = null;
+  var _activeExecDepth = {};
+
+  __install('java.lang.Thread', 2, function (T) {
+    _execThreadCls = T;
+  }, true);
+
+  function _execTid() {
+    if (typeof Process !== 'undefined' && Process.getCurrentThreadId) {
+      try { return String(Process.getCurrentThreadId()); } catch (e) {}
+    }
+    return __safe(function () {
+      return _execThreadCls && _execThreadCls.currentThread
+        ? String(_execThreadCls.currentThread().getId())
+        : null;
+    }) || 'default';
+  }
+
+  function _formatCmdArray(argv) {
+    return __safe(function () {
+      if (!argv) return '';
+      if (typeof argv.join === 'function') return String(argv.join(' '));
+      var parts = [];
+      for (var i = 0; i < argv.length; i++) {
+        parts.push(String(argv[i]));
+      }
+      return parts.join(' ');
+    }) || '';
+  }
+
   __install('java.lang.Runtime', 240, function (RT) {
-    RT.exec.overload('java.lang.String').implementation = function (cmd) {
-      __send('root', { event: 'Runtime.exec', cmd: __clip(cmd, 120) });
-      return this.exec(cmd);
-    };
-    RT.exec.overload('[Ljava.lang.String;').implementation = function (argv) {
-      __send('root', { event: 'Runtime.exec[]',
-        cmd: __clip(__safe(function () { return String(argv.join(' ')); }, ''), 120) });
-      return this.exec(argv);
-    };
+    function hookExec(sig, isArray) {
+      try {
+        var ov = RT.exec.overload.apply(RT.exec, sig);
+        ov.implementation = function () {
+          var tid = _execTid();
+          var depth = _activeExecDepth[tid] || 0;
+          // Runtime.exec overloads delegate internally (String -> String,envp,dir -> String[],envp,dir);
+          // emit only for the outermost call on the thread.
+          if (depth > 0) {
+            return ov.apply(this, arguments);
+          }
+          var cmdArg = arguments[0];
+          var cmdStr = isArray ? _formatCmdArray(cmdArg) : cmdArg;
+          __send('root', {
+            event: isArray ? 'Runtime.exec[]' : 'Runtime.exec',
+            cmd: __clip(cmdStr, 120)
+          });
+          _activeExecDepth[tid] = depth + 1;
+          try {
+            return ov.apply(this, arguments);
+          } finally {
+            var remaining = (_activeExecDepth[tid] || 1) - 1;
+            if (remaining > 0) {
+              _activeExecDepth[tid] = remaining;
+            } else {
+              delete _activeExecDepth[tid];
+            }
+          }
+        };
+      } catch (e) {
+        __send('_util', {
+          event: 'installer_error',
+          cls: 'java.lang.Runtime',
+          method: 'exec',
+          sig: sig.join(','),
+          msg: String(e)
+        });
+      }
+    }
+
+    // Hook string and array Runtime.exec overloads (including envp and working-dir
+    // parameters) without emitting environment arrays that may contain secrets.
+    hookExec(['java.lang.String'], false);
+    hookExec(['java.lang.String', '[Ljava.lang.String;'], false);
+    hookExec(['java.lang.String', '[Ljava.lang.String;', 'java.io.File'], false);
+    hookExec(['[Ljava.lang.String;'], true);
+    hookExec(['[Ljava.lang.String;', '[Ljava.lang.String;'], true);
+    hookExec(['[Ljava.lang.String;', '[Ljava.lang.String;', 'java.io.File'], true);
   });
 });

@@ -598,3 +598,723 @@ class TestApkidPluginAndTriage(unittest.TestCase):
             self.assertTrue(RC.RULE_META[rid].get("verify"), rid)
             self.assertIn(rid, tax, f"missing taxonomy entry for {rid}")
             self.assertTrue(MT.is_valid_masvs(tax[rid]["masvs"]), rid)
+
+
+@unittest.skipUnless(shutil.which("node"), "node runtime required for JS harness verification")
+class TestFridaHookContractsAndRuntime(unittest.TestCase):
+    """Node-harness and classifier verification for Frida hook runtime behavior."""
+
+    def _run_node(self, script: str) -> list[dict] | dict:
+        node = shutil.which("node")
+        assert node is not None
+        with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as tf:
+            tf.write(script)
+            script_path = Path(tf.name)
+        try:
+            proc = subprocess.run(
+                [node, str(script_path), str(ROOT / "audit" / "frida")],
+                capture_output=True,
+                text=True,
+                timeout=20,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            return json.loads(proc.stdout)
+        finally:
+            script_path.unlink(missing_ok=True)
+
+    def test_runtime_exec_array_and_envp_overloads(self):
+        harness = r"""
+const fs = require('fs');
+const path = require('path');
+
+const emitted = [];
+global.send = (msg) => emitted.push(msg);
+
+function makeExecMethod(overloadsMap) {
+  return {
+    overload(...sig) {
+      const key = sig.join(',');
+      if (!overloadsMap[key]) throw new Error('Missing overload: ' + key);
+      return overloadsMap[key];
+    }
+  };
+}
+
+function makeOverloadEntry(fn) {
+  return {
+    implementation: null,
+    apply(self, args) { return fn.apply(self, args); }
+  };
+}
+
+const execOverloads = {
+  'java.lang.String': makeOverloadEntry((cmd) => {
+    return execOverloads['java.lang.String,[Ljava.lang.String;,java.io.File'].implementation.call({}, cmd, null, null);
+  }),
+  'java.lang.String,[Ljava.lang.String;': makeOverloadEntry(() => ({})),
+  'java.lang.String,[Ljava.lang.String;,java.io.File': makeOverloadEntry((cmd, envp, dir) => {
+    return execOverloads['[Ljava.lang.String;,[Ljava.lang.String;,java.io.File'].implementation.call({}, [cmd], envp, dir);
+  }),
+  '[Ljava.lang.String;': makeOverloadEntry(() => ({})),
+  '[Ljava.lang.String;,[Ljava.lang.String;': makeOverloadEntry(() => ({})),
+  '[Ljava.lang.String;,[Ljava.lang.String;,java.io.File': makeOverloadEntry(() => ({})),
+};
+
+const classRegistry = {
+  'java.lang.Thread': {
+    currentThread: () => ({ getId: () => 11, getStackTrace: () => [] })
+  },
+  'java.lang.ProcessBuilder': {
+    start: { implementation: null }
+  },
+  'java.lang.Runtime': {
+    exec: makeExecMethod(execOverloads)
+  }
+};
+
+global.setTimeout = (fn) => fn();
+global.Java = {
+  available: true,
+  perform(fn) { fn(); },
+  use(name) {
+    if (!Object.prototype.hasOwnProperty.call(classRegistry, name)) {
+      throw new Error('ClassNotFound: ' + name);
+    }
+    return classRegistry[name];
+  }
+};
+globalThis.__SEC = {};
+
+const fridaDir = process.argv[2];
+eval(fs.readFileSync(path.join(fridaDir, '_util.js'), 'utf8'));
+eval(fs.readFileSync(path.join(fridaDir, '05_root.js'), 'utf8'));
+__boot();
+
+function callExec(sig, ...args) {
+  return execOverloads[sig].implementation.apply({}, args);
+}
+
+// Single outer String call delegating across 3 overloads must emit 1 event
+callExec('java.lang.String', 'su');
+callExec('[Ljava.lang.String;', ['su', '-c', 'id']);
+callExec('[Ljava.lang.String;,[Ljava.lang.String;,java.io.File',
+  ['sh', '-c', 'whoami'], ['SECRET_TOKEN=ghp_EnvSecretNeverEmit123456'], {});
+callExec('java.lang.String,[Ljava.lang.String;',
+  'id', ['API_KEY=supersecret-env-value-9999']);
+
+process.stdout.write(JSON.stringify(emitted));
+"""
+        events = self._run_node(harness)
+        assert isinstance(events, list)
+        serialized = json.dumps(events)
+        self.assertNotIn("ghp_EnvSecretNeverEmit123456", serialized)
+        self.assertNotIn("supersecret-env-value-9999", serialized)
+
+        root_events = [e for e in events if e.get("hook") == "root"]
+        self.assertEqual(len(root_events), 4)
+        self.assertEqual(
+            [e["data"]["event"] for e in root_events],
+            ["Runtime.exec", "Runtime.exec[]", "Runtime.exec[]", "Runtime.exec"],
+        )
+
+        res = D._collect_keys(events)
+        exec_findings = [f for f in res["findings"] if f["rule_id"] == "DYN-EXEC"]
+        self.assertEqual(len(exec_findings), 1)
+        self.assertEqual(exec_findings[0]["severity"], "high")
+        self.assertEqual(exec_findings[0]["masvs"], "MASVS-PLATFORM-1")
+        self.assertEqual(exec_findings[0]["occurrences"], 4)
+
+        ctx = D._infer_dynamic_context("root", root_events[1]["data"], "DYN-EXEC")
+        self.assertEqual(ctx.get("hook_class"), "java.lang.Runtime")
+        self.assertEqual(ctx.get("hook_method"), "exec")
+
+        # Verify missing Runtime.exec overload emits installer_error rather than failing silently
+        missing_ov_harness = r"""
+const fs = require('fs');
+const path = require('path');
+const emitted = [];
+global.send = (msg) => emitted.push(msg);
+const classRegistry = {
+  'java.lang.Thread': { currentThread: () => ({ getId: () => 11, getStackTrace: () => [] }) },
+  'java.lang.ProcessBuilder': { start: { implementation: null } },
+  'java.lang.Runtime': {
+    exec: {
+      overload(...sig) {
+        if (sig.join(',') !== 'java.lang.String') throw new Error('missing ' + sig.join(','));
+        return { implementation: null, apply() { return {}; } };
+      }
+    }
+  }
+};
+global.setTimeout = (fn) => fn();
+global.Java = { available: true, perform(fn) { fn(); }, use(n) { return classRegistry[n]; } };
+globalThis.__SEC = {};
+const fridaDir = process.argv[2];
+eval(fs.readFileSync(path.join(fridaDir, '_util.js'), 'utf8'));
+eval(fs.readFileSync(path.join(fridaDir, '05_root.js'), 'utf8'));
+__boot();
+process.stdout.write(JSON.stringify(emitted));
+"""
+        missing_events = self._run_node(missing_ov_harness)
+        assert isinstance(missing_events, list)
+        inst_errs = [e for e in missing_events if e.get("hook") == "_util" and e["data"].get("event") == "installer_error"]
+        self.assertTrue(any(e["data"].get("method") == "exec" for e in inst_errs))
+
+    def test_unpin_mode_and_observe_only_tls_hooks(self):
+        harness = r"""
+const fs = require('fs');
+const path = require('path');
+
+function runScenario(opts, scenarioCfg) {
+  const cfg = scenarioCfg || {};
+  const emitted = [];
+  global.send = (msg) => emitted.push(msg);
+
+  let defaultVerifier = null;
+  let instanceVerifier = null;
+  let proceedCalled = 0;
+
+  function makeSingleOverload(fn) {
+    const ov = {
+      implementation: null,
+      apply(self, args) { return fn.apply(self, args); }
+    };
+    const methodObj = {
+      overloads: [ov],
+      overload() { return ov; },
+      apply(self, args) { return fn.apply(self, args); }
+    };
+    Object.defineProperty(methodObj, 'implementation', {
+      get() { return ov.implementation; },
+      set(v) { ov.implementation = v; }
+    });
+    return methodObj;
+  }
+
+  const verifyChainOv = {
+    implementation: null,
+    apply() { throw new Error('CertificateException: pin mismatch'); }
+  };
+  const tmVoidOv = {
+    returnType: { className: 'void' },
+    implementation: null,
+    apply() {}
+  };
+  const tmListOv = {
+    returnType: { className: 'java.util.List' },
+    implementation: null,
+    apply() { return null; }
+  };
+
+  const classRegistry = {
+    'java.lang.Thread': { currentThread: () => ({ getId: () => 7, getStackTrace: () => [] }) },
+    'java.util.ArrayList': {
+      $new() {
+        const items = [];
+        return { add(x) { items.push(x); }, _items: items };
+      }
+    },
+    'javax.net.ssl.X509TrustManager': {
+      checkServerTrusted: makeSingleOverload(() => undefined)
+    },
+    'javax.net.ssl.HostnameVerifier': {
+      verify: makeSingleOverload(() => false)
+    },
+    'javax.net.ssl.HttpsURLConnection': {
+      setDefaultSSLSocketFactory: makeSingleOverload(() => undefined),
+      setDefaultHostnameVerifier: {
+        overloads: [{
+          implementation: null,
+          apply(self, args) { defaultVerifier = args[0]; }
+        }]
+      },
+      setHostnameVerifier: {
+        overloads: [{
+          implementation: null,
+          apply(self, args) { instanceVerifier = args[0]; }
+        }]
+      }
+    },
+    'android.webkit.SslErrorHandler': {
+      proceed: makeSingleOverload(() => { proceedCalled += 1; }),
+      cancel: makeSingleOverload(() => undefined)
+    },
+    'android.webkit.WebViewClient': {
+      onReceivedSslError: makeSingleOverload(() => undefined)
+    },
+    'com.android.org.conscrypt.TrustManagerImpl': {
+      checkServerTrusted: {
+        overloads: [tmVoidOv, tmListOv]
+      },
+      verifyChain: {
+        overloads: [verifyChainOv],
+        overload() { return verifyChainOv; }
+      }
+    },
+    'okhttp3.CertificatePinner': {
+      check: makeSingleOverload(() => undefined)
+    }
+  };
+  if (cfg.deferArrayList) {
+    delete classRegistry['java.util.ArrayList'];
+  }
+
+  global.setTimeout = (fn) => fn();
+  global.Java = {
+    available: true,
+    perform(fn) { fn(); },
+    use(name) {
+      if (!Object.prototype.hasOwnProperty.call(classRegistry, name)) {
+        throw new Error('ClassNotFound: ' + name);
+      }
+      return classRegistry[name];
+    },
+    registerClass: cfg.noRegisterClass ? undefined : function (spec) {
+      const verifyImpl = spec.methods.verify[0].implementation;
+      return {
+        $new() {
+          return {
+            _isAcceptAll: true,
+            verify(host, session) {
+              return verifyImpl.call(this, host, session);
+            }
+          };
+        }
+      };
+    }
+  };
+
+  globalThis.__SEC = opts;
+  global.__INSTALLERS = [];
+  global._acceptAllHV = null;
+  global._hookedTrustManagers = {};
+  const fridaDir = process.argv[2];
+  eval(fs.readFileSync(path.join(fridaDir, '_util.js'), 'utf8'));
+  global.__opts = () => globalThis.__SEC;
+  eval(fs.readFileSync(path.join(fridaDir, '04_ssl.js'), 'utf8'));
+  eval(fs.readFileSync(path.join(fridaDir, '09_emulator.js'), 'utf8'));
+  __boot();
+
+  if (cfg.deferArrayList) {
+    classRegistry['java.util.ArrayList'] = {
+      $new() {
+        const items = [];
+        return { add(x) { items.push(x); }, _items: items };
+      }
+    };
+  }
+
+  // Exercise TrustManager with null chain and Conscrypt void/List overloads
+  classRegistry['javax.net.ssl.X509TrustManager']
+    .checkServerTrusted.overloads[0].implementation.call({}, null, 'RSA');
+  let tmListRet = null;
+  if (tmListOv.implementation) {
+    tmListRet = tmListOv.implementation.call({}, ['c0', 'c1'], 'RSA', 'api.example.com');
+  }
+
+  // Exercise HttpsURLConnection.setDefaultHostnameVerifier(null) and non-null verifiers
+  const customVerifier = { _isCustom: true, verify() { return false; } };
+  const setDefImpl = classRegistry['javax.net.ssl.HttpsURLConnection']
+    .setDefaultHostnameVerifier.overloads[0].implementation;
+  if (setDefImpl) {
+    setDefImpl.call({}, null);
+  }
+  const nullPassedThrough = (defaultVerifier === null);
+  if (setDefImpl) {
+    setDefImpl.call({}, customVerifier);
+  } else {
+    classRegistry['javax.net.ssl.HttpsURLConnection']
+      .setDefaultHostnameVerifier.overloads[0].apply({}, [customVerifier]);
+  }
+  const connSelf = { getURL() { return { getHost() { return 'pinned.example.com'; } }; } };
+  const setInstImpl = classRegistry['javax.net.ssl.HttpsURLConnection']
+    .setHostnameVerifier.overloads[0].implementation;
+  if (setInstImpl) {
+    setInstImpl.call(connSelf, customVerifier);
+  } else {
+    classRegistry['javax.net.ssl.HttpsURLConnection']
+      .setHostnameVerifier.overloads[0].apply(connSelf, [customVerifier]);
+  }
+
+  const installedVerifyResult = defaultVerifier ? defaultVerifier.verify('api.example.com', null) : null;
+  const interfaceVerifyResult = classRegistry['javax.net.ssl.HostnameVerifier']
+    .verify.overloads[0].implementation.call({}, 'mismatch.example.com', null);
+
+  let conscryptResult = null;
+  let conscryptThrew = false;
+  try {
+    conscryptResult = verifyChainOv.implementation.call({}, ['cert0', 'cert1'], 'RSA', 'api.example.com');
+  } catch (e) {
+    conscryptThrew = true;
+  }
+
+  const wvcObj = {
+    onReceivedSslError(v, h, e) {
+      return classRegistry['android.webkit.WebViewClient'].onReceivedSslError.apply(this, [v, h, e]);
+    }
+  };
+  const handlerObj = {
+    proceed() {
+      return classRegistry['android.webkit.SslErrorHandler'].proceed.implementation.call(this);
+    },
+    getClass() { return { getName() { return 'android.webkit.SslErrorHandler'; } }; }
+  };
+  wvcObj.onReceivedSslError = () => undefined;
+  classRegistry['android.webkit.SslErrorHandler'].proceed.implementation && (handlerObj.proceed = () => classRegistry['android.webkit.SslErrorHandler'].proceed.implementation.call({ proceed() { proceedCalled += 1; } }));
+  classRegistry['android.webkit.WebViewClient']
+    .onReceivedSslError.implementation.call(wvcObj, {}, handlerObj, { toString() { return 'SSL_UNTRUSTED'; } });
+
+  return {
+    emitted,
+    nullPassedThrough,
+    tmListLen: tmListRet && tmListRet._items ? tmListRet._items.length : 0,
+    defaultIsAcceptAll: !!(defaultVerifier && defaultVerifier._isAcceptAll),
+    instanceIsAcceptAll: !!(instanceVerifier && instanceVerifier._isAcceptAll),
+    installedVerifyResult,
+    interfaceVerifyResult,
+    conscryptThrew,
+    conscryptLen: conscryptResult && conscryptResult._items ? conscryptResult._items.length : 0,
+    proceedCalled
+  };
+}
+
+const unpinOut = runScenario({ unpin: true }, { deferArrayList: true });
+const obsOut = runScenario({});
+const unhookedHvOut = runScenario({ unpin: true }, { noRegisterClass: true });
+process.stdout.write(JSON.stringify({ unpin: unpinOut, observe: obsOut, unhookedHv: unhookedHvOut }));
+"""
+        result = self._run_node(harness)
+        assert isinstance(result, dict)
+
+        unpin = result["unpin"]
+        self.assertTrue(unpin["nullPassedThrough"])
+        self.assertEqual(unpin["tmListLen"], 2)
+        self.assertTrue(unpin["defaultIsAcceptAll"])
+        self.assertTrue(unpin["instanceIsAcceptAll"])
+        self.assertTrue(unpin["installedVerifyResult"])
+        self.assertTrue(unpin["interfaceVerifyResult"])
+        self.assertFalse(unpin["conscryptThrew"])
+        self.assertEqual(unpin["conscryptLen"], 2)
+        self.assertEqual(unpin["proceedCalled"], 1)
+
+        unpin_collected = D._collect_keys(unpin["emitted"])
+        unpin_rules = [f["rule_id"] for f in unpin_collected["findings"]]
+        self.assertIn("DYN-SSL-UNPIN", unpin_rules)
+        self.assertNotIn("DYN-SSL-OBS", unpin_rules)
+        self.assertNotIn("DYN-WEB-SSL", unpin_rules)
+        for f in unpin_collected["findings"]:
+            if f["rule_id"] == "DYN-SSL-UNPIN":
+                self.assertEqual(f["severity"], "high")
+
+        obs = result["observe"]
+        self.assertFalse(obs["defaultIsAcceptAll"])
+        self.assertFalse(obs["instanceIsAcceptAll"])
+        self.assertFalse(obs["interfaceVerifyResult"])
+        self.assertTrue(obs["conscryptThrew"])
+        self.assertEqual(obs["proceedCalled"], 0)
+
+        obs_collected = D._collect_keys(obs["emitted"])
+        obs_rules = {f["rule_id"] for f in obs_collected["findings"]}
+        self.assertNotIn("DYN-SSL-UNPIN", obs_rules)
+        self.assertIn("DYN-SSL-OBS", obs_rules)
+        emu_modes = [e["data"].get("mode") for e in obs["emitted"] if e.get("hook") == "emulator" and e["data"].get("event") == "mode"]
+        self.assertEqual(emu_modes, ["observe-only"])
+
+        unhooked = result["unhookedHv"]
+        setter_hv_events = [
+            e["data"] for e in unhooked["emitted"]
+            if e.get("hook") == "ssl"
+            and e["data"].get("event") == "unpin_hostname"
+            and e["data"].get("host") != "mismatch.example.com"
+        ]
+        self.assertEqual(len(setter_hv_events), 2)
+        self.assertTrue(all(d.get("verdict") is False and d.get("outcome") == "unchanged" for d in setter_hv_events))
+        hv_only = D._collect_keys([{"hook": "ssl", "data": d} for d in setter_hv_events])
+        self.assertEqual([f["rule_id"] for f in hv_only["findings"]], ["DYN-SSL-OBS"])
+
+    def test_virtual_display_flags_multiarg_and_config(self):
+        harness = r"""
+const fs = require('fs');
+const path = require('path');
+
+const emitted = [];
+global.send = (msg) => emitted.push(msg);
+
+function makeOverload(fn) {
+  return {
+    overloads: [{
+      implementation: null,
+      apply(self, args) { return fn.apply(self, args); }
+    }]
+  };
+}
+
+const classRegistry = {
+  'java.lang.Thread': { currentThread: () => ({ getStackTrace: () => [] }) },
+  'android.app.NotificationManager': { notify: makeOverload(() => undefined) },
+  'android.content.ClipboardManager': { setPrimaryClip: makeOverload(() => undefined) },
+  'android.view.Window': { setFlags: makeOverload(() => undefined), addFlags: makeOverload(() => undefined) },
+  'android.media.projection.MediaProjectionManager': {
+    createScreenCaptureIntent: makeOverload(() => ({})),
+    getMediaProjection: makeOverload(() => ({}))
+  },
+  'android.hardware.display.DisplayManager': {
+    createVirtualDisplay: makeOverload(() => ({}))
+  }
+};
+
+global.setTimeout = (fn) => fn();
+global.Java = {
+  available: true,
+  perform(fn) { fn(); },
+  use(name) {
+    if (!Object.prototype.hasOwnProperty.call(classRegistry, name)) {
+      throw new Error('ClassNotFound: ' + name);
+    }
+    return classRegistry[name];
+  }
+};
+globalThis.__SEC = {};
+
+const fridaDir = process.argv[2];
+eval(fs.readFileSync(path.join(fridaDir, '_util.js'), 'utf8'));
+eval(fs.readFileSync(path.join(fridaDir, '14_ui_capture.js'), 'utf8'));
+__boot();
+
+const impl = classRegistry['android.hardware.display.DisplayManager'].createVirtualDisplay.overloads[0].implementation;
+impl.call({}, 'rec', 720, 1280, 320, { _isSurface: true }, 0x10);
+impl.call({}, { getFlags() { return 0x20; } });
+impl.call({}, { getFlags() { return 0x40; } }, {});
+
+process.stdout.write(JSON.stringify(emitted));
+"""
+        events = self._run_node(harness)
+        assert isinstance(events, list)
+        vd_events = [e["data"] for e in events if e.get("hook") == "ui_capture" and e["data"].get("event") == "virtual_display"]
+        self.assertEqual([d["flags"] for d in vd_events], [0x10, 0x20, 0x40])
+
+        res = D._collect_keys(events)
+        rules = {f["rule_id"] for f in res["findings"]}
+        self.assertIn("DYN-PLAT-SCREEN-CAPTURE", rules)
+
+    def test_native_load_deduplicates_internal_runtime_delegation(self):
+        harness = r"""
+const fs = require('fs');
+const path = require('path');
+
+const emitted = [];
+global.send = (msg) => emitted.push(msg);
+
+function makeOverload(fn) {
+  return {
+    overloads: [{
+      implementation: null,
+      apply(self, args) { return fn.apply(self, args); }
+    }]
+  };
+}
+
+const classRegistry = {
+  'java.lang.Thread': {
+    currentThread() { return { getId() { return 42; }, getStackTrace: () => [] }; }
+  },
+  'java.lang.System': {
+    loadLibrary: makeOverload((name) => {
+      return classRegistry['java.lang.Runtime'].loadLibrary.overloads[0].implementation.call({}, name);
+    }),
+    load: makeOverload((p) => {
+      return classRegistry['java.lang.Runtime'].load.overloads[0].implementation.call({}, p);
+    })
+  },
+  'java.lang.Runtime': {
+    loadLibrary: makeOverload((name) => {
+      return classRegistry['java.lang.Runtime'].loadLibrary0.overloads[0].implementation.call({}, {}, name);
+    }),
+    loadLibrary0: makeOverload(() => undefined),
+    load: makeOverload((p) => {
+      return classRegistry['java.lang.Runtime'].load0.overloads[0].implementation.call({}, {}, p);
+    }),
+    load0: makeOverload(() => undefined)
+  }
+};
+
+global.setTimeout = (fn) => fn();
+global.Java = {
+  available: true,
+  perform(fn) { fn(); },
+  use(name) {
+    if (!Object.prototype.hasOwnProperty.call(classRegistry, name)) {
+      throw new Error('ClassNotFound: ' + name);
+    }
+    return classRegistry[name];
+  }
+};
+globalThis.__SEC = {};
+
+const fridaDir = process.argv[2];
+eval(fs.readFileSync(path.join(fridaDir, '_util.js'), 'utf8'));
+eval(fs.readFileSync(path.join(fridaDir, '15_native_load.js'), 'utf8'));
+__boot();
+
+classRegistry['java.lang.System'].loadLibrary.overloads[0].implementation.call({}, 'native-crypto');
+classRegistry['java.lang.System'].load.overloads[0].implementation.call({}, '/data/local/tmp/libpatch.so');
+classRegistry['java.lang.Runtime'].loadLibrary.overloads[0].implementation.call({}, 'direct-runtime');
+
+process.stdout.write(JSON.stringify(emitted));
+"""
+        events = self._run_node(harness)
+        assert isinstance(events, list)
+        native_events = [e for e in events if e.get("hook") == "native_load"]
+        self.assertEqual(len(native_events), 3)
+        self.assertEqual(
+            [(e["data"]["cls"], e["data"]["method"]) for e in native_events],
+            [
+                ("java.lang.System", "loadLibrary"),
+                ("java.lang.System", "load"),
+                ("java.lang.Runtime", "loadLibrary"),
+            ],
+        )
+
+        # Single System.loadLibrary call yields exactly 1 finding with 1 occurrence
+        single_res = D._collect_keys([native_events[0]])
+        self.assertEqual(len(single_res["findings"]), 1)
+        self.assertEqual(single_res["findings"][0]["rule_id"], "DYN-NATIVE-LOAD")
+        self.assertEqual(single_res["findings"][0]["occurrences"], 1)
+
+        # Raw delegation pair in _collect_keys also produces a single finding
+        delegated_raw = [
+            {"hook": "native_load", "data": {
+                "event": "native_library_load", "cls": "java.lang.System",
+                "method": "loadLibrary", "op": "loadLibrary", "writable_path": False,
+                "lib_name": "native-crypto",
+            }},
+            {"hook": "native_load", "data": {
+                "event": "native_library_load", "cls": "java.lang.Runtime",
+                "method": "loadLibrary0", "op": "loadLibrary", "writable_path": False,
+                "lib_name": "native-crypto",
+            }},
+        ]
+        deduped = D._collect_keys(delegated_raw)
+        self.assertEqual(len(deduped["findings"]), 1)
+        self.assertEqual(deduped["findings"][0]["occurrences"], 1)
+
+        # Direct Runtime.loadLibrary0 event without preceding wrapper is still classified
+        direct_internal = [delegated_raw[1]]
+        direct_res = D._collect_keys(direct_internal)
+        self.assertEqual(len(direct_res["findings"]), 1)
+        self.assertEqual(direct_res["findings"][0]["rule_id"], "DYN-NATIVE-LOAD")
+
+    def test_ipc_pending_intent_mutability_and_perf_enumeration(self):
+        harness = r"""
+const fs = require('fs');
+const path = require('path');
+
+const emitted = [];
+global.send = (msg) => emitted.push(msg);
+
+let performDepth = 0;
+let enumInsidePerform = false;
+
+function makeOverload(fn) {
+  return {
+    overloads: [{
+      implementation: null,
+      apply(self, args) { return fn.apply(self, args); }
+    }],
+    overload() {
+      return this.overloads[0];
+    }
+  };
+}
+
+const pendingOverloads = {
+  'android.content.Context,int,android.content.Intent,int': {
+    implementation: null,
+    apply(self, args) { return {}; }
+  },
+  'android.content.Context,int,android.content.Intent,int,android.os.Bundle': {
+    implementation: null,
+    apply(self, args) { return {}; }
+  }
+};
+
+const classRegistry = {
+  'java.lang.Thread': { currentThread: () => ({ getStackTrace: () => [] }) },
+  'android.content.ContentResolver': { query: makeOverload(() => null) },
+  'android.app.PendingIntent': {
+    getActivity: {
+      overload(...sig) {
+        return pendingOverloads[sig.join(',')];
+      }
+    }
+  },
+  'com.example.app.TargetActivity': { onCreate: makeOverload(() => undefined) }
+};
+
+global.setTimeout = (fn) => fn();
+global.Java = {
+  available: true,
+  perform(fn) {
+    performDepth += 1;
+    try { return fn(); } finally { performDepth -= 1; }
+  },
+  enumerateLoadedClasses(cbs) {
+    enumInsidePerform = performDepth > 0;
+    cbs.onMatch('com.example.app.TargetActivity');
+    cbs.onComplete();
+  },
+  use(name) {
+    if (!Object.prototype.hasOwnProperty.call(classRegistry, name)) {
+      throw new Error('ClassNotFound: ' + name);
+    }
+    return classRegistry[name];
+  }
+};
+globalThis.__SEC = {};
+
+const fridaDir = process.argv[2];
+eval(fs.readFileSync(path.join(fridaDir, '_util.js'), 'utf8'));
+eval(fs.readFileSync(path.join(fridaDir, '07_ipc.js'), 'utf8'));
+__boot();
+
+const getAct = pendingOverloads['android.content.Context,int,android.content.Intent,int'].implementation;
+const mkIntent = (cls) => ({ getComponent() { return { getClassName() { return cls; } }; } });
+getAct.call({}, {}, 1, mkIntent('com.example.app.ImplicitZero'), 0);
+getAct.call({}, {}, 2, mkIntent('com.example.app.UpdateCurrent'), 0x08000000);
+getAct.call({}, {}, 3, mkIntent('com.example.app.ExplicitMutable'), 0x02000000);
+getAct.call({}, {}, 4, mkIntent('com.example.app.Immutable'), 0x04000000);
+
+process.stdout.write(JSON.stringify({ enumInsidePerform, emitted }));
+"""
+        result = self._run_node(harness)
+        assert isinstance(result, dict)
+        self.assertTrue(result["enumInsidePerform"])
+
+        events = result["emitted"]
+        pending = [e["data"] for e in events if e.get("hook") == "ipc" and e["data"].get("event") == "PendingIntent.getActivity"]
+        self.assertEqual(len(pending), 4)
+
+        by_target = {d["target"].rsplit(".", 1)[-1]: d for d in pending}
+        self.assertTrue(by_target["ImplicitZero"]["mutable"])
+        self.assertFalse(by_target["ImplicitZero"]["explicit_mutable"])
+        self.assertTrue(by_target["ImplicitZero"]["implicit_mutable"])
+        self.assertFalse(by_target["ImplicitZero"]["immutable"])
+
+        self.assertTrue(by_target["UpdateCurrent"]["mutable"])
+        self.assertTrue(by_target["UpdateCurrent"]["implicit_mutable"])
+        self.assertFalse(by_target["UpdateCurrent"]["immutable"])
+
+        self.assertTrue(by_target["ExplicitMutable"]["mutable"])
+        self.assertTrue(by_target["ExplicitMutable"]["explicit_mutable"])
+        self.assertFalse(by_target["ExplicitMutable"]["implicit_mutable"])
+        self.assertFalse(by_target["ExplicitMutable"]["immutable"])
+
+        self.assertFalse(by_target["Immutable"]["mutable"])
+        self.assertFalse(by_target["Immutable"]["explicit_mutable"])
+        self.assertFalse(by_target["Immutable"]["implicit_mutable"])
+        self.assertTrue(by_target["Immutable"]["immutable"])
+
+        res = D._collect_keys(events, cfg={"dynamic": {"surface_unmatched_events": True}})
+        rids = {f["rule_id"] for f in res["findings"]}
+        self.assertIn("DYN-IPC-PENDING", rids)
+        self.assertIn("DYN-IPC-COMPONENTS", rids)

@@ -209,6 +209,10 @@ def _infer_dynamic_context(hook: str | None, d: dict, rule: str) -> dict[str, st
             hook_cls = hook_cls or "android.content.pm.PackageManager"
             hook_method = hook_method or str(d.get("operation") or "getInstalledPackages")
 
+    if ev_name == "Runtime.exec[]":
+        hook_cls = hook_cls or "java.lang.Runtime"
+        hook_method = "exec"
+
     app_cls = caller_cls or (
         raw_cls if raw_cls and not SC.is_framework_class(raw_cls) else ""
     )
@@ -277,6 +281,37 @@ def _platform_trust_manager(name: str) -> bool:
     ))
 
 
+def _classify_unpin_event(ev_name: str, d: dict) -> tuple[str, str, str, str, str, str] | None:
+    """Classify unpin_accept / unpin_hostname events consistently across ssl and emulator channels."""
+    if "unpin_accept" in ev_name:
+        return (
+            "high", "TLS validation bypassed by unpin mode", "confirmed",
+            "MASVS-NETWORK-2", "DYN-SSL-UNPIN",
+            f"chain_len={d.get('chain_len')} auth={d.get('auth')}",
+        )
+    if "unpin_hostname" in ev_name:
+        # A hostname-verifier hook firing is only a real bypass when
+        # the verdict is actually permissive; otherwise it is an
+        # observation, mirroring the checkServerTrusted handling.
+        verdict = d.get("verdict")
+        if verdict is True or str(d.get("outcome", "")).lower() == "accepted":
+            host = d.get("host")
+            evidence = (
+                f"HttpsURLConnection hostname verification bypassed (host={host})"
+                if host else "HttpsURLConnection.setDefaultHostnameVerifier hooked"
+            )
+            return (
+                "high", "TLS hostname verification bypassed by unpin mode", "confirmed",
+                "MASVS-NETWORK-2", "DYN-SSL-UNPIN", evidence,
+            )
+        return (
+            "info", "TLS hostname verification observed at runtime", "confirmed",
+            "MASVS-NETWORK-2", "DYN-SSL-OBS",
+            f"verdict={verdict} host={d.get('host')}",
+        )
+    return None
+
+
 def _collect_keys(findings: list[dict], cfg: dict | None = None) -> dict:
     """Turn raw hook events into structured dynamic findings.
 
@@ -292,6 +327,7 @@ def _collect_keys(findings: list[dict], cfg: dict | None = None) -> dict:
     counts: dict[str, int] = {}
     skipped: dict[str, int] = {}
     _warned_unknown: set[str] = set()
+    last_native_wrapper: tuple[str, str, str, str] | None = None
     config_dict = cfg if cfg is not None else (C.CONFIG if C.CONFIG else {})
     surface_unmatched = bool(config_dict.get("dynamic", {}).get("surface_unmatched_events", False))
     for ev in findings:
@@ -348,23 +384,9 @@ def _collect_keys(findings: list[dict], cfg: dict | None = None) -> dict:
                     evidence = json.dumps(d)[:300]
             elif h == "ssl":
                 ev_name = str(d.get("event", ""))
-                if "unpin_accept" in ev_name:
-                    sev, title, confidence = "high", "TLS validation bypassed by unpin mode", "confirmed"
-                    masvs, rule = "MASVS-NETWORK-2", "DYN-SSL-UNPIN"
-                    evidence = f"chain_len={d.get('chain_len')} auth={d.get('auth')}"
-                elif "unpin_hostname" in ev_name:
-                    # A hostname-verifier hook firing is only a real bypass when
-                    # the verdict is actually permissive; otherwise it is an
-                    # observation, mirroring the checkServerTrusted handling.
-                    verdict = d.get("verdict")
-                    if verdict is True or str(d.get("outcome", "")).lower() == "accepted":
-                        sev, title, confidence = "high", "TLS hostname verification bypassed by unpin mode", "confirmed"
-                        masvs, rule = "MASVS-NETWORK-2", "DYN-SSL-UNPIN"
-                        evidence = "HttpsURLConnection.setDefaultHostnameVerifier hooked"
-                    else:
-                        sev, title, confidence = "info", "TLS hostname verification observed at runtime", "confirmed"
-                        masvs, rule = "MASVS-NETWORK-2", "DYN-SSL-OBS"
-                        evidence = f"verdict={verdict} host={d.get('host')}"
+                unpin_cls = _classify_unpin_event(ev_name, d)
+                if unpin_cls is not None:
+                    sev, title, confidence, masvs, rule, evidence = unpin_cls
                 elif "SslErrorHandler.proceed" in ev_name:
                     sev, title, confidence = "critical", "WebView proceeds through SSL error", "confirmed"
                     masvs, rule = "MASVS-NETWORK-2", "DYN-WEB-SSL"
@@ -413,7 +435,7 @@ def _collect_keys(findings: list[dict], cfg: dict | None = None) -> dict:
                     evidence = json.dumps(d)[:200]
             elif h == "root":
                 ev_name = str(d.get("event", ""))
-                if d.get("event") in ("Runtime.exec", "ProcessBuilder.start"):
+                if ev_name in ("Runtime.exec", "Runtime.exec[]", "ProcessBuilder.start"):
                     sev, title, confidence = "high", "Native command executed at runtime", "confirmed"
                     masvs, rule = "MASVS-PLATFORM-1", "DYN-EXEC"
                     evidence = str(d.get("cmd"))
@@ -673,6 +695,21 @@ def _collect_keys(findings: list[dict], cfg: dict | None = None) -> dict:
                     op = str(d.get("op") or "loadLibrary")
                     writable = bool(d.get("writable_path"))
                     target = d.get("lib_path") or d.get("lib_name") or "unknown"
+                    nat_cls = str(d.get("cls") or "")
+                    nat_method = str(d.get("method") or "")
+                    nat_key = (
+                        op,
+                        str(target),
+                        str(d.get("caller_cls") or ""),
+                        str(d.get("caller_method") or ""),
+                    )
+                    if nat_cls == "java.lang.Runtime" and nat_method in ("loadLibrary0", "load0") and last_native_wrapper == nat_key:
+                        last_native_wrapper = None
+                        continue
+                    if nat_method in ("loadLibrary", "load"):
+                        last_native_wrapper = nat_key
+                    else:
+                        last_native_wrapper = None
                     if writable:
                         sev, title, confidence = "high", "Native shared library loaded from writable runtime path", "confirmed"
                     elif op == "load":
@@ -680,7 +717,7 @@ def _collect_keys(findings: list[dict], cfg: dict | None = None) -> dict:
                     else:
                         sev, title, confidence = "info", "Native shared library loaded via loadLibrary", "confirmed"
                     masvs, rule = "MASVS-CODE-4", "DYN-NATIVE-LOAD"
-                    evidence = C.redact(f"{d.get('cls')}.{d.get('method')}({target})")
+                    evidence = C.redact(f"{nat_cls}.{nat_method}({target})")
                 else:
                     continue
             elif h == "analytics":
@@ -711,23 +748,9 @@ def _collect_keys(findings: list[dict], cfg: dict | None = None) -> dict:
                 ev_name = str(d.get("event", ""))
                 # Older hook bundles emitted unpin telemetry on the emulator
                 # channel; classify it as a TLS bypass even if it arrives here.
-                if "unpin_accept" in ev_name:
-                    sev, title, confidence = "high", "TLS validation bypassed by unpin mode", "confirmed"
-                    masvs, rule = "MASVS-NETWORK-2", "DYN-SSL-UNPIN"
-                    evidence = f"chain_len={d.get('chain_len')} auth={d.get('auth')}"
-                elif "unpin_hostname" in ev_name:
-                    # A hostname-verifier hook firing is only a real bypass when
-                    # the verdict is actually permissive; otherwise it is an
-                    # observation, mirroring the checkServerTrusted handling.
-                    verdict = d.get("verdict")
-                    if verdict is True or str(d.get("outcome", "")).lower() == "accepted":
-                        sev, title, confidence = "high", "TLS hostname verification bypassed by unpin mode", "confirmed"
-                        masvs, rule = "MASVS-NETWORK-2", "DYN-SSL-UNPIN"
-                        evidence = "HttpsURLConnection.setDefaultHostnameVerifier hooked"
-                    else:
-                        sev, title, confidence = "info", "TLS hostname verification observed at runtime", "confirmed"
-                        masvs, rule = "MASVS-NETWORK-2", "DYN-SSL-OBS"
-                        evidence = f"verdict={verdict} host={d.get('host')}"
+                unpin_cls = _classify_unpin_event(ev_name, d)
+                if unpin_cls is not None:
+                    sev, title, confidence, masvs, rule, evidence = unpin_cls
                 else:
                     sev, title, confidence = "info", f"Environment control: {ev_name}", "confirmed"
                     evidence = json.dumps(d)[:200]
