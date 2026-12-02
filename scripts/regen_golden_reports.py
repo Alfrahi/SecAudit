@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 from contextlib import contextmanager
 import difflib
 import json
@@ -216,6 +217,114 @@ def render_fixture_report(apk_name: str, slug: str, fmt: str) -> str:
             os.environ["SECAUDIT_REPORTS_DIR"] = old_rep
 
 
+def check_canary(
+    apk_name: str | None = None,
+    slug: str | None = None,
+) -> list[str]:
+    """Run live static + inventory + report on a fixture and diff findings against golden."""
+    default_apk, default_slug = FIXTURES[0]
+    apk_name = apk_name or default_apk
+    slug = slug or default_slug
+
+    golden_path = GOLDEN_DIR / f"{slug}-report.json"
+    if not golden_path.is_file():
+        return [f"Missing golden file: {golden_path.relative_to(ROOT)}"]
+
+    apk_rel = Path("apks") / apk_name
+    apk_abs = (ROOT / apk_rel).resolve()
+    if not apk_abs.is_file():
+        return [f"Missing fixture APK: {apk_abs}"]
+
+    old_cfg = C.CONFIG
+    old_env = {
+        k: os.environ.get(k)
+        for k in ("SECAUDIT_WORK_DIR", "SECAUDIT_REPORTS_DIR", "XDG_CONFIG_HOME", "XDG_CACHE_HOME")
+    }
+    try:
+        with _scoped_chdir(ROOT), tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            work_root = td_path / "work"
+            reports_root = td_path / "reports"
+            xdg_cfg = td_path / "xdg_config"
+            xdg_cache = td_path / "xdg_cache"
+            for d in (work_root, reports_root, xdg_cfg, xdg_cache):
+                d.mkdir(parents=True, exist_ok=True)
+
+            os.environ["SECAUDIT_WORK_DIR"] = str(work_root)
+            os.environ["SECAUDIT_REPORTS_DIR"] = str(reports_root)
+            os.environ["XDG_CONFIG_HOME"] = str(xdg_cfg)
+            os.environ["XDG_CACHE_HOME"] = str(xdg_cache)
+
+            cfg = C.load_config()
+            cfg["paths"] = {"apks": "apks", "work": str(work_root), "reports": str(reports_root)}
+            C.CONFIG = cfg
+
+            S.analyse_apk(apk_abs, cfg=cfg)
+            I.inventory(apk_abs, cfg=cfg)
+            wd = C.workdir_for(apk_abs, cfg=cfg)
+            for fname in ("inventory.json", "static.json"):
+                stage_path = wd / fname
+                if stage_path.is_file():
+                    norm = _normalize_stage_data(
+                        json.loads(stage_path.read_text(encoding="utf-8")),
+                        apk_rel=str(apk_rel),
+                        slug=slug,
+                        work_root=work_root,
+                        apk_abs=apk_abs,
+                    )
+                    stage_path.write_text(
+                        json.dumps(norm, indent=2, ensure_ascii=False) + "\n",
+                        encoding="utf-8",
+                    )
+                    os.utime(stage_path, (FIXED_EPOCH, FIXED_EPOCH))
+
+            with mock.patch.object(C, "now_iso", return_value=FIXED_TS), \
+                 mock.patch.object(COV.time, "time", return_value=FIXED_EPOCH):
+                res = R.render_app(apk_rel, cfg=cfg, fmt="json")
+            fresh_doc = json.loads(res.path.read_text(encoding="utf-8"))
+    finally:
+        C.CONFIG = old_cfg
+        for k, v in old_env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+    golden_doc = json.loads(golden_path.read_text(encoding="utf-8"))
+
+    def _canonical_finding(f: dict) -> str:
+        return json.dumps(f, sort_keys=True, ensure_ascii=False)
+
+    def _finding_summary(canonical: str) -> str:
+        f = json.loads(canonical)
+        return f"{f.get('rule_id')}:{f.get('finding_id')} ({f.get('severity')}/{f.get('confidence')})"
+
+    fresh_findings = fresh_doc.get("findings") or []
+    golden_findings = golden_doc.get("findings") or []
+    fresh_counts = Counter(_canonical_finding(f) for f in fresh_findings)
+    golden_counts = Counter(_canonical_finding(f) for f in golden_findings)
+
+    mismatches: list[str] = []
+    if len(fresh_findings) != len(golden_findings):
+        mismatches.append(
+            f"Canary finding count mismatch for {slug}: "
+            f"derived {len(fresh_findings)} vs golden {len(golden_findings)}"
+        )
+    added = sorted((fresh_counts - golden_counts).elements())
+    removed = sorted((golden_counts - fresh_counts).elements())
+    if added:
+        mismatches.append(
+            f"Canary unexpected or modified derived findings for {slug}: "
+            + ", ".join(_finding_summary(c) for c in added)
+        )
+    if removed:
+        mismatches.append(
+            f"Canary missing or modified golden findings for {slug}: "
+            + ", ".join(_finding_summary(c) for c in removed)
+        )
+    return mismatches
+
+
 def sync_golden_reports(*, write: bool = False) -> list[str]:
     """Render all 16 golden reports and either write them or return mismatch descriptions."""
     GOLDEN_DIR.mkdir(parents=True, exist_ok=True)
@@ -264,6 +373,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Verify committed golden reports match freshly rendered outputs without writing.",
     )
+    mode.add_argument(
+        "--canary",
+        action="store_true",
+        help="Run live static analysis on the primary fixture APK into a temp dir and verify derived findings match the golden report.",
+    )
     parser.add_argument(
         "--render-only",
         action="store_true",
@@ -285,6 +399,15 @@ def main(argv: list[str] | None = None) -> int:
                     print(msg, file=sys.stderr)
                 return 1
             print(f"OK: Regenerated and verified {len(FIXTURES) * len(FORMATS)} golden reports in {GOLDEN_DIR.relative_to(ROOT)}/")
+            return 0
+
+        if args.canary:
+            mismatches = check_canary()
+            if mismatches:
+                for msg in mismatches:
+                    print(msg, file=sys.stderr)
+                return 1
+            print("OK: Live static-to-golden canary matches com.secaudit.fixture-report.json.")
             return 0
 
         mismatches = sync_golden_reports(write=False)

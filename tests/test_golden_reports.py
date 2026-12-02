@@ -8,6 +8,8 @@ import sys
 import unittest
 from pathlib import Path
 
+from unittest import mock
+
 import jsonschema
 
 HERE = Path(__file__).resolve().parent
@@ -15,11 +17,13 @@ ROOT = HERE.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+import scripts.regen_golden_reports as regen_golden
 from scripts.regen_golden_reports import (
     FIXTURES,
     FORMATS,
     GOLDEN_DIR,
     INPUTS_DIR,
+    check_canary,
     render_fixture_report,
 )
 
@@ -169,3 +173,79 @@ class TestGoldenReports(unittest.TestCase):
                     content,
                     f"Host path marker {marker!r} leaked into {path.relative_to(ROOT)}",
                 )
+
+
+class TestCanaryAndCiWorkflow(unittest.TestCase):
+    """Verify the live static-to-golden canary and CI job gating."""
+
+    @unittest.skipUnless(
+        os.environ.get("SECAUDIT_SMOKE") == "1",
+        "opt-in integration smoke test; run with SECAUDIT_SMOKE=1",
+    )
+    def test_canary_passes_on_primary_fixture(self):
+        self.assertEqual(check_canary(), [])
+
+    def _run_canary_with_mutated_findings(self, mutate_fn):
+        golden_path = GOLDEN_DIR / f"{FIXTURES[0][1]}-report.json"
+        golden_doc = json.loads(golden_path.read_text(encoding="utf-8"))
+        mutated_doc = dict(golden_doc)
+        mutated_doc["findings"] = mutate_fn([dict(f) for f in (golden_doc.get("findings") or [])])
+
+        def _fake_render(apk_rel, *, cfg=None, fmt="json"):
+            out_path = Path(cfg["paths"]["reports"]) / "mutated.json"
+            out_path.write_text(json.dumps(mutated_doc), encoding="utf-8")
+            return mock.Mock(path=out_path)
+
+        with mock.patch.object(regen_golden.S, "analyse_apk", return_value={}), \
+             mock.patch.object(regen_golden.I, "inventory", return_value={}), \
+             mock.patch.object(regen_golden.R, "render_app", side_effect=_fake_render):
+            return check_canary(), regen_golden.main(["--canary"])
+
+    def test_canary_detects_derived_finding_drift(self):
+        # Removal
+        mismatches, rc = self._run_canary_with_mutated_findings(lambda fs: fs[:-1])
+        self.assertEqual(rc, 1)
+        self.assertTrue(any("missing" in m.lower() for m in mismatches))
+
+        # Addition
+        mismatches, rc = self._run_canary_with_mutated_findings(
+            lambda fs: fs + [{
+                "finding_id": "deadbeef12345678",
+                "rule_id": "NET-CLEARTEXT",
+                "severity": "high",
+                "confidence": "likely",
+                "title": "Injected finding",
+                "evidence": "cleartextTrafficPermitted=true",
+                "location": "AndroidManifest.xml",
+            }]
+        )
+        self.assertEqual(rc, 1)
+        self.assertTrue(any("unexpected" in m.lower() for m in mismatches))
+
+        # Content modification with identical id/rule/severity/confidence
+        def _modify_evidence(fs):
+            fs[0]["evidence"] = "tampered evidence"
+            return fs
+
+        mismatches, rc = self._run_canary_with_mutated_findings(_modify_evidence)
+        self.assertEqual(rc, 1)
+        self.assertTrue(any("unexpected or modified" in m.lower() for m in mismatches))
+
+        # Duplicate multiplicity shift with identical set and total count
+        def _shift_duplicates(fs):
+            if len(fs) >= 2:
+                fs[-1] = dict(fs[0])
+            return fs
+
+        mismatches, rc = self._run_canary_with_mutated_findings(_shift_duplicates)
+        self.assertEqual(rc, 1)
+        self.assertTrue(mismatches)
+
+    def test_ci_workflow_runs_canary_and_parallel_smoke(self):
+        ci_text = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+        self.assertIn("scripts/regen_golden_reports.py --canary", ci_text)
+        smoke_section = ci_text.split("\n  smoke:\n", 1)[1].split("\n  differential:\n", 1)[0]
+        self.assertIn("needs: []", smoke_section)
+        self.assertIn('SECAUDIT_SMOKE: "1"', smoke_section)
+        self.assertIn("continue-on-error: true", ci_text)
+        self.assertIn("GITHUB_STEP_SUMMARY", ci_text)
