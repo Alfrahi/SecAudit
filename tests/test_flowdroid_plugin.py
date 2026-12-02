@@ -19,10 +19,13 @@ ROOT = Path(__file__).resolve().parents[1]
 import sys
 
 sys.path.insert(0, str(ROOT / "audit"))
+if str(ROOT) not in sys.path:
+    sys.path.append(str(ROOT))
 
 from lib import common as C  # noqa: E402
 from lib import flowdroid_plugin as FP  # noqa: E402
 from lib.plugins import runner as PR  # noqa: E402
+from tests._exec_tmp import exec_tempdir  # noqa: E402
 
 SYNTHETIC_SECRET = "synthetic multi word secret value 12345"
 
@@ -329,7 +332,7 @@ with open(out, "w", encoding="utf-8") as fh:
 
 class TestFlowdroidPluginHostContract(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = exec_tempdir()
         self.root = Path(self.tmp.name)
         # The runner validates an explicit --workdir against the configured
         # work root, so the test work root mirrors that contract.

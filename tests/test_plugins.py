@@ -19,6 +19,7 @@ for p in (str(ROOT), str(AUDIT_DIR)):
 
 from lib.plugins import runner as PR  # noqa: E402
 from lib.plugins.runner import PluginManifestError  # noqa: E402
+from tests._exec_tmp import exec_tempdir  # noqa: E402
 
 
 class TestPluginHost(unittest.TestCase):
@@ -751,49 +752,51 @@ class TestPluginHostHardening(unittest.TestCase):
         work_dir = self.work / "apkid_sub"
         work_dir.mkdir(parents=True, exist_ok=True)
 
-        crash_bin = self.root / "crash-apkid"
-        crash_bin.write_text("#!/bin/sh\necho 'apkid failed' >&2\nexit 2\n", encoding="utf-8")
-        crash_bin.chmod(0o755)
-        res_err = PR.run_plugin(
-            m,
-            apk=self.apk,
-            cfg={
-                "paths": {"work": str(self.work.parent)},
-                "analyzers": {"apkid": {"enabled": True, "bin": str(crash_bin)}},
-            },
-            workdir=work_dir,
-        )
-        self.assertEqual(res_err["status"], "error")
-        self.assertEqual(res_err["returncode"], 1)
+        with exec_tempdir() as bin_td:
+            bin_dir = Path(bin_td)
+            crash_bin = bin_dir / "crash-apkid"
+            crash_bin.write_text("#!/bin/sh\necho 'apkid failed' >&2\nexit 2\n", encoding="utf-8")
+            crash_bin.chmod(0o755)
+            res_err = PR.run_plugin(
+                m,
+                apk=self.apk,
+                cfg={
+                    "paths": {"work": str(self.work.parent)},
+                    "analyzers": {"apkid": {"enabled": True, "bin": str(crash_bin)}},
+                },
+                workdir=work_dir,
+            )
+            self.assertEqual(res_err["status"], "error")
+            self.assertEqual(res_err["returncode"], 1)
 
-        bad_json_bin = self.root / "badjson-apkid"
-        bad_json_bin.write_text("#!/bin/sh\nprintf '{not-json'\nexit 0\n", encoding="utf-8")
-        bad_json_bin.chmod(0o755)
-        res_bad = PR.run_plugin(
-            m,
-            apk=self.apk,
-            cfg={
-                "paths": {"work": str(self.work.parent)},
-                "analyzers": {"apkid": {"enabled": True, "bin": str(bad_json_bin)}},
-            },
-            workdir=work_dir,
-        )
-        self.assertEqual(res_bad["status"], "error")
+            bad_json_bin = bin_dir / "badjson-apkid"
+            bad_json_bin.write_text("#!/bin/sh\nprintf '{not-json'\nexit 0\n", encoding="utf-8")
+            bad_json_bin.chmod(0o755)
+            res_bad = PR.run_plugin(
+                m,
+                apk=self.apk,
+                cfg={
+                    "paths": {"work": str(self.work.parent)},
+                    "analyzers": {"apkid": {"enabled": True, "bin": str(bad_json_bin)}},
+                },
+                workdir=work_dir,
+            )
+            self.assertEqual(res_bad["status"], "error")
 
-        timeout_bin = self.root / "timeout-apkid"
-        timeout_bin.write_text("#!/bin/sh\nexit 124\n", encoding="utf-8")
-        timeout_bin.chmod(0o755)
-        res_to = PR.run_plugin(
-            m,
-            apk=self.apk,
-            cfg={
-                "paths": {"work": str(self.work.parent)},
-                "analyzers": {"apkid": {"enabled": True, "bin": str(timeout_bin)}},
-            },
-            workdir=work_dir,
-        )
-        self.assertEqual(res_to["status"], "timeout")
-        self.assertEqual(res_to["returncode"], 124)
+            timeout_bin = bin_dir / "timeout-apkid"
+            timeout_bin.write_text("#!/bin/sh\nexit 124\n", encoding="utf-8")
+            timeout_bin.chmod(0o755)
+            res_to = PR.run_plugin(
+                m,
+                apk=self.apk,
+                cfg={
+                    "paths": {"work": str(self.work.parent)},
+                    "analyzers": {"apkid": {"enabled": True, "bin": str(timeout_bin)}},
+                },
+                workdir=work_dir,
+            )
+            self.assertEqual(res_to["status"], "timeout")
+            self.assertEqual(res_to["returncode"], 124)
 
     def test_plugin_exit_code_outcome_and_missing_binary_fallback(self):
         from lib import common as C

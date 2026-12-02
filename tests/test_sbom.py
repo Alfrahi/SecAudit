@@ -19,6 +19,7 @@ for p in (str(ROOT), str(AUDIT_DIR)):
 
 from lib import common as C  # noqa: E402
 from lib import sbom as SB  # noqa: E402
+from tests._exec_tmp import exec_tempdir  # noqa: E402
 
 SHA1 = "a" * 40
 SHA256 = "b" * 64
@@ -926,65 +927,67 @@ class TestOsvScannerPlugin(unittest.TestCase):
         SB.export_sbom(self.apk, workdir=self.work)
         m = PR.discover()["osv_scanner"]
 
-        # Crash whose stderr mentions "empty" / "not found" must still map to "error".
-        crash_bin = self.root / "crash-osv"
-        crash_bin.write_text("#!/bin/sh\necho 'database index empty' >&2\nexit 2\n", encoding="utf-8")
-        crash_bin.chmod(0o755)
-        res_err = PR.run_plugin(
-            m,
-            apk=self.apk,
-            cfg={
-                "paths": {"work": str(self.root / "work")},
-                "analyzers": {"osv_scanner": {
-                    "enabled": True,
-                    "binary": str(crash_bin),
-                    "offline_db_dir": str(self.db_dir),
-                    "max_db_bytes": 1024 * 1024,
-                }},
-            },
-            workdir=self.work,
-        )
-        self.assertEqual(res_err["status"], "error")
-        self.assertEqual(res_err["returncode"], 1)
+        with exec_tempdir() as bin_td:
+            bin_dir = Path(bin_td)
+            # Crash whose stderr mentions "empty" / "not found" must still map to "error".
+            crash_bin = bin_dir / "crash-osv"
+            crash_bin.write_text("#!/bin/sh\necho 'database index empty' >&2\nexit 2\n", encoding="utf-8")
+            crash_bin.chmod(0o755)
+            res_err = PR.run_plugin(
+                m,
+                apk=self.apk,
+                cfg={
+                    "paths": {"work": str(self.root / "work")},
+                    "analyzers": {"osv_scanner": {
+                        "enabled": True,
+                        "binary": str(crash_bin),
+                        "offline_db_dir": str(self.db_dir),
+                        "max_db_bytes": 1024 * 1024,
+                    }},
+                },
+                workdir=self.work,
+            )
+            self.assertEqual(res_err["status"], "error")
+            self.assertEqual(res_err["returncode"], 1)
 
-        # Invalid JSON stdout -> "error".
-        bad_json_bin = self.root / "bad-osv"
-        bad_json_bin.write_text("#!/bin/sh\nprintf '{not-json'\nexit 0\n", encoding="utf-8")
-        bad_json_bin.chmod(0o755)
-        res_bad = PR.run_plugin(
-            m,
-            apk=self.apk,
-            cfg={
-                "paths": {"work": str(self.root / "work")},
-                "analyzers": {"osv_scanner": {
-                    "enabled": True,
-                    "binary": str(bad_json_bin),
-                    "offline_db_dir": str(self.db_dir),
-                    "max_db_bytes": 1024 * 1024,
-                }},
-            },
-            workdir=self.work,
-        )
-        self.assertEqual(res_bad["status"], "error")
+            # Invalid JSON stdout -> "error".
+            bad_json_bin = bin_dir / "bad-osv"
+            bad_json_bin.write_text("#!/bin/sh\nprintf '{not-json'\nexit 0\n", encoding="utf-8")
+            bad_json_bin.chmod(0o755)
+            res_bad = PR.run_plugin(
+                m,
+                apk=self.apk,
+                cfg={
+                    "paths": {"work": str(self.root / "work")},
+                    "analyzers": {"osv_scanner": {
+                        "enabled": True,
+                        "binary": str(bad_json_bin),
+                        "offline_db_dir": str(self.db_dir),
+                        "max_db_bytes": 1024 * 1024,
+                    }},
+                },
+                workdir=self.work,
+            )
+            self.assertEqual(res_bad["status"], "error")
 
-        # Timeout -> "timeout".
-        slow_bin = self.root / "slow-osv"
-        slow_bin.write_text("#!/bin/sh\nsleep 5\n", encoding="utf-8")
-        slow_bin.chmod(0o755)
-        res_to = PR.run_plugin(
-            m,
-            apk=self.apk,
-            cfg={
-                "paths": {"work": str(self.root / "work")},
-                "analyzers": {"osv_scanner": {
-                    "enabled": True,
-                    "binary": str(slow_bin),
-                    "offline_db_dir": str(self.db_dir),
-                    "max_db_bytes": 1024 * 1024,
-                    "timeout_sec": 1,
-                }},
-            },
-            workdir=self.work,
-        )
-        self.assertEqual(res_to["status"], "timeout")
-        self.assertEqual(res_to["returncode"], 124)
+            # Timeout -> "timeout".
+            slow_bin = bin_dir / "slow-osv"
+            slow_bin.write_text("#!/bin/sh\nsleep 5\n", encoding="utf-8")
+            slow_bin.chmod(0o755)
+            res_to = PR.run_plugin(
+                m,
+                apk=self.apk,
+                cfg={
+                    "paths": {"work": str(self.root / "work")},
+                    "analyzers": {"osv_scanner": {
+                        "enabled": True,
+                        "binary": str(slow_bin),
+                        "offline_db_dir": str(self.db_dir),
+                        "max_db_bytes": 1024 * 1024,
+                        "timeout_sec": 1,
+                    }},
+                },
+                workdir=self.work,
+            )
+            self.assertEqual(res_to["status"], "timeout")
+            self.assertEqual(res_to["returncode"], 124)

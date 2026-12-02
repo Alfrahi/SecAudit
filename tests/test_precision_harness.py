@@ -395,3 +395,83 @@ class TestPrecisionHarness(unittest.TestCase):
         self.assertTrue(thresh[0], thresh[1])
         self.assertEqual(rep["overall"]["active_rules_total"], 2)
         self.assertEqual(rep["overall"]["rule_coverage"], 1.0)
+
+    def test_synthetic_precision_corpus_verifies_high_risk_tp_and_tn_recall(self):
+        report, (passed, failures) = PH.run_synthetic_harness()
+        self.assertTrue(passed, failures)
+        overall = report["overall"]
+        self.assertEqual(overall["fixtures"], 3)
+        self.assertEqual(overall["fp"], 0)
+        self.assertEqual(overall["fn"], 0)
+        self.assertEqual(overall["mismatches"], 0)
+        self.assertEqual(overall["unlabelled_findings"], 0)
+        self.assertEqual(overall["precision"], 1.0)
+        self.assertEqual(overall["recall"], 1.0)
+
+        by_rule = report["by_rule"]
+        for rid in PH.HIGH_RISK_TP_RULES:
+            self.assertIn(rid, by_rule, f"High-risk rule {rid} missing from synthetic evaluation")
+            metrics = by_rule[rid]
+            self.assertGreaterEqual(metrics["tp"], 1, f"{rid} must have verified TP >= 1")
+            self.assertGreaterEqual(metrics["tn"], 1, f"{rid} must have verified TN >= 1")
+            self.assertEqual(metrics["fp"], 0, f"{rid} recorded false positives")
+            self.assertEqual(metrics["fn"], 0, f"{rid} recorded false negatives")
+            self.assertEqual(metrics["precision"], 1.0)
+            self.assertEqual(metrics["recall"], 1.0)
+
+        # Verify synthetic secret patterns trigger redaction and never appear raw in static findings.
+        vuln_dump = json.dumps(PH.load_synthetic_findings()["com.secaudit.synthetic.vuln"])
+        for sample_token in (
+            "AKIAIOSFODNN7EXAMPLE",
+            "T000SYNTH01",
+            "SynthTestSigValue000000",
+            "sk_live_000000000000000000000000Synth",
+            "AIzaSyD00000000000000000000000000Synth1",
+            "MIIEpAIBAAKCAQEA000SYNTHETICTESTKEYDATA000",
+        ):
+            self.assertNotIn(sample_token, vuln_dump)
+
+    def test_combined_synthetic_cli_and_required_outcome_thresholds(self):
+        out_syn = io.StringIO()
+        with mock.patch("sys.stdout", out_syn):
+            rc_syn = PH.main(["--strict", "--synthetic-only", "--format", "json"])
+        self.assertEqual(rc_syn, 0)
+        payload_syn = json.loads(out_syn.getvalue())
+        self.assertTrue(payload_syn["thresholds"]["passed"])
+        self.assertEqual(payload_syn["overall"]["fixtures"], 3)
+
+        out_all = io.StringIO()
+        with mock.patch("sys.stdout", out_all):
+            rc_all = PH.main(["--strict", "--include-synthetic", "--min-rule-coverage", "1.0", "--format", "json"])
+        self.assertEqual(rc_all, 0)
+        payload_all = json.loads(out_all.getvalue())
+        self.assertTrue(payload_all["thresholds"]["passed"])
+        self.assertEqual(payload_all["overall"]["fixtures"], 7)
+        self.assertEqual(payload_all["overall"]["fp"], 0)
+        self.assertEqual(payload_all["overall"]["fn"], 0)
+        self.assertEqual(payload_all["overall"]["mismatches"], 0)
+        self.assertEqual(payload_all["overall"]["unlabelled_findings"], 0)
+        self.assertEqual(payload_all["overall"]["rule_coverage"], 1.0)
+        self.assertGreaterEqual(payload_all["overall"]["rules_with_positive_coverage"], 100)
+
+        # Required TP/TN rule thresholds catch zero-TP or zero-TN rules explicitly.
+        base_rep, _ = PH.run_harness()
+        tp_ok, tp_failures = PH.check_thresholds(base_rep, {"required_tp_rules": ["CRYPTO-INSECURE-PRNG"]})
+        self.assertFalse(tp_ok)
+        self.assertTrue(any("Required true-positive rules missing" in f and "CRYPTO-INSECURE-PRNG" in f for f in tp_failures))
+
+        tn_ok, tn_failures = PH.check_thresholds(base_rep, {"required_tn_rules": ["CRYPTO-NOIV"]})
+        self.assertFalse(tn_ok)
+        self.assertTrue(any("Required negative-control rules missing" in f and "CRYPTO-NOIV" in f for f in tn_failures))
+
+        # Conflicting CLI flags are rejected before running evaluation.
+        for bad_args in (
+            ["--include-synthetic", "--synthetic-only"],
+            ["--synthetic-only", "--check-baseline"],
+            ["--include-synthetic", "--apks", "apks/sec-fixture.apk"],
+        ):
+            err = io.StringIO()
+            with mock.patch("sys.stderr", err):
+                rc_bad = PH.main(bad_args)
+            self.assertEqual(rc_bad, 2)
+            self.assertIn("ERROR:", err.getvalue())

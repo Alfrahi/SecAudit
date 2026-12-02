@@ -2,10 +2,15 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
 import json
+import shutil
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
+from unittest import mock
 
 from . import common as C
 
@@ -29,6 +34,26 @@ def _repo_root() -> Path:
 
 
 BASELINE_REPORT_PATH = _repo_root() / "tests" / "precision" / "BASELINE.md"
+SYNTHETIC_LABELS_DIR = _repo_root() / "tests" / "precision" / "synthetic" / "labels"
+SYNTHETIC_CASES_DIR = _repo_root() / "tests" / "precision" / "synthetic" / "cases"
+
+HIGH_RISK_TP_RULES: tuple[str, ...] = (
+    "CRYPTO-INSECURE-PRNG",
+    "STORE-SQLI",
+    "STORE-UNENCRYPTED-REALM",
+    "STORE-UNENCRYPTED-ROOM",
+    "STORE-UNENCRYPTED-MMKV",
+    "IPC-INTENT-REDIRECT",
+    "IPC-PENDING-MUTABLE",
+    "AUTH-BIOMETRIC-NO-CRYPTO",
+    "NET-TLS-VERSION",
+    "NET-WEAK-CIPHER-SUITE",
+    "WEB-INTENT-REDIRECT",
+    "WEB-INTENT-SCHEME",
+    "WEB-HTTPAUTH-PROCEED",
+    "CODE-ZIP-SLIP",
+    "CODE-DESERIALIZE",
+)
 
 
 def active_rule_ids() -> set[str]:
@@ -383,9 +408,22 @@ def _fmt_rule_list(rules: list[str], limit: int = 8) -> str:
     return f" (rules: {shown})"
 
 
+def _missing_outcome_rules(
+    by_rule: dict[str, dict[str, Any]],
+    required: Any,
+    outcome_key: str,
+) -> list[str]:
+    """Return sorted required rule IDs lacking at least one assertion in ``outcome_key``."""
+    missing: list[str] = []
+    for rid in sorted({str(r).strip() for r in (required or []) if str(r).strip()}):
+        if int((by_rule.get(rid) or {}).get(outcome_key, 0)) < 1:
+            missing.append(rid)
+    return missing
+
+
 def check_thresholds(
     report: dict[str, Any],
-    thresholds: dict[str, float | int] | None = None,
+    thresholds: dict[str, Any] | None = None,
 ) -> tuple[bool, list[str]]:
     """Verify aggregate precision/recall/FP/FN metrics against configured thresholds."""
     cfg = {**DEFAULT_THRESHOLDS, **(thresholds or {})}
@@ -446,6 +484,19 @@ def check_thresholds(
         cov_val = float(rule_cov) if rule_cov is not None else 0.0
         failures.append(
             f"Active rule assertion coverage {cov_val:.4f} is below threshold {min_rule_coverage:.4f}"
+        )
+
+    missing_tp = _missing_outcome_rules(by_rule, cfg.get("required_tp_rules"), "tp")
+    if missing_tp:
+        failures.append(
+            f"Required true-positive rules missing (TP=0): {len(missing_tp)}"
+            f"{_fmt_rule_list(missing_tp)}"
+        )
+    missing_tn = _missing_outcome_rules(by_rule, cfg.get("required_tn_rules"), "tn")
+    if missing_tn:
+        failures.append(
+            f"Required negative-control rules missing (TN=0): {len(missing_tn)}"
+            f"{_fmt_rule_list(missing_tn)}"
         )
 
     return (len(failures) == 0, failures)
@@ -539,7 +590,7 @@ def run_harness(
     inputs_dir: Path | None = None,
     apks: list[Path] | None = None,
     skip_decompile: bool = True,
-    thresholds: dict[str, float | int] | None = None,
+    thresholds: dict[str, Any] | None = None,
     known_rules: set[str] | None = None,
 ) -> tuple[dict[str, Any], tuple[bool, list[str]]]:
     """Load expectations and findings, evaluate metrics, and check thresholds."""
@@ -552,6 +603,120 @@ def run_harness(
         findings_by_app = load_findings_from_inputs(inputs_dir)
     report = evaluate_corpus(expectations, findings_by_app, known_rules=known_rules)
     return report, check_thresholds(report, thresholds)
+
+
+def load_synthetic_findings(
+    cases_dir: Path | None = None,
+    *,
+    cfg: C.Config | dict[str, Any] | None = None,
+) -> dict[str, list[dict[str, Any]]]:
+    """Evaluate decoded/decompiled synthetic source cases through ``static.analyse_apk``."""
+    from . import static as S
+
+    base = Path(cases_dir) if cases_dir is not None else SYNTHETIC_CASES_DIR
+    if not base.exists() or not base.is_dir():
+        raise ValueError(f"Synthetic cases directory not found: {base}")
+
+    case_dirs = sorted(
+        p for p in base.iterdir()
+        if p.is_dir() and (p / "apktool" / "AndroidManifest.xml").is_file()
+    )
+    if not case_dirs:
+        raise ValueError(f"No synthetic cases (with apktool/AndroidManifest.xml) found in {base}")
+
+    if cfg is None and not C.CONFIG:
+        C.load_config()
+    base_cfg = C.as_config(cfg).copy()
+    findings_by_app: dict[str, list[dict[str, Any]]] = {}
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_root = Path(tmp)
+        work_root = tmp_root / "work"
+        reports_root = tmp_root / "reports"
+        apks_root = tmp_root / "apks"
+        work_root.mkdir(parents=True, exist_ok=True)
+        reports_root.mkdir(parents=True, exist_ok=True)
+        apks_root.mkdir(parents=True, exist_ok=True)
+
+        run_cfg = dict(base_cfg)
+        run_cfg["paths"] = {
+            **dict(base_cfg.get("paths") or {}),
+            "work": str(work_root),
+            "reports": str(reports_root),
+        }
+        run_cfg["cache"] = {**dict(base_cfg.get("cache") or {}), "enabled": False}
+
+        for case_dir in case_dirs:
+            md = S.parse_manifest(case_dir / "apktool" / "AndroidManifest.xml")
+            pkg = str(md.get("package_attr") or case_dir.name)
+            if pkg in findings_by_app:
+                raise ValueError(f"{case_dir}: duplicate synthetic package '{pkg}'")
+            fake_apk = apks_root / f"{pkg}.apk"
+            fake_apk.write_bytes(b"PK\x03\x04" + pkg.encode("utf-8"))
+            apk_sha = C.sha256_file(fake_apk)
+
+            slug_dir = work_root / C.slugify(pkg)
+            shutil.copytree(case_dir / "apktool", slug_dir / "apktool")
+            if (case_dir / "jadx").is_dir():
+                shutil.copytree(case_dir / "jadx", slug_dir / "jadx")
+            (slug_dir / "apk.path").write_text(str(fake_apk.resolve()), encoding="utf-8")
+            C.write_json(slug_dir / "inventory.json", {
+                "package": pkg,
+                "sha256": apk_sha,
+                "cert": {
+                    "v1": False,
+                    "v2": True,
+                    "v3": True,
+                    "v31": False,
+                    "signers": [{"sha256": "0" * 64}],
+                },
+                "badging": {},
+            })
+
+            with mock.patch.object(S, "decode", return_value=slug_dir / "apktool"):
+                with contextlib.redirect_stdout(io.StringIO()):
+                    res = S.analyse_apk(fake_apk, skip_decompile=True, cfg=run_cfg)
+            findings_by_app[pkg] = list(res.get("findings") or [])
+
+    return findings_by_app
+
+
+def run_synthetic_harness(
+    *,
+    synthetic_labels_dir: Path | None = None,
+    synthetic_cases_dir: Path | None = None,
+    include_golden: bool = False,
+    labels_dir: Path | None = None,
+    inputs_dir: Path | None = None,
+    thresholds: dict[str, Any] | None = None,
+    known_rules: set[str] | None = None,
+    cfg: C.Config | dict[str, Any] | None = None,
+) -> tuple[dict[str, Any], tuple[bool, list[str]]]:
+    """Evaluate labelled synthetic precision cases, optionally merged with golden fixtures."""
+    syn_expectations = load_expectations(synthetic_labels_dir or SYNTHETIC_LABELS_DIR)
+    syn_findings = load_synthetic_findings(synthetic_cases_dir, cfg=cfg)
+
+    if include_golden:
+        expectations = load_expectations(labels_dir)
+        overlap = sorted(set(expectations) & set(syn_expectations))
+        if overlap:
+            raise ValueError(
+                f"Duplicate package(s) across golden and synthetic expectations: {', '.join(overlap)}"
+            )
+        expectations.update(syn_expectations)
+        findings_by_app = load_findings_from_inputs(inputs_dir)
+        findings_by_app.update(syn_findings)
+    else:
+        expectations = syn_expectations
+        findings_by_app = syn_findings
+
+    report = evaluate_corpus(expectations, findings_by_app, known_rules=known_rules)
+    effective_thresholds: dict[str, Any] = {
+        "required_tp_rules": HIGH_RISK_TP_RULES,
+        "required_tn_rules": HIGH_RISK_TP_RULES,
+        **(thresholds or {}),
+    }
+    return report, check_thresholds(report, effective_thresholds)
 
 
 def check_or_write_baseline(
@@ -633,14 +798,45 @@ def main(argv: list[str] | None = None) -> int:
         help="Optional override path for --write-baseline / --check-baseline",
     )
     parser.add_argument(
+        "--include-synthetic",
+        action="store_true",
+        help="Evaluate synthetic precision cases alongside golden fixtures",
+    )
+    parser.add_argument(
+        "--synthetic-only",
+        action="store_true",
+        help="Evaluate only the synthetic precision corpus instead of golden fixtures",
+    )
+    parser.add_argument(
+        "--synthetic-labels-dir",
+        help="Override directory of synthetic expectation JSON files",
+    )
+    parser.add_argument(
+        "--synthetic-cases-dir",
+        help="Override directory of synthetic case source trees",
+    )
+    parser.add_argument(
         "--strict",
         action="store_true",
         help="Exit non-zero when precision/recall/FP/FN thresholds fail (default: advisory)",
     )
     args = parser.parse_args(argv)
 
+    if args.include_synthetic and args.synthetic_only:
+        print("ERROR: --include-synthetic and --synthetic-only cannot be combined", file=sys.stderr)
+        return 2
+    if (args.include_synthetic or args.synthetic_only) and args.apks:
+        print("ERROR: synthetic modes cannot be combined with --apks", file=sys.stderr)
+        return 2
+    if (args.include_synthetic or args.synthetic_only) and (args.check_baseline or args.write_baseline):
+        print(
+            "ERROR: --check-baseline/--write-baseline apply only to the 4-fixture baseline",
+            file=sys.stderr,
+        )
+        return 2
+
     C.load_config()
-    thresholds: dict[str, float | int] = {
+    thresholds: dict[str, Any] = {
         "min_precision": args.min_precision,
         "min_recall": args.min_recall,
         "max_fp": args.max_fp,
@@ -650,13 +846,23 @@ def main(argv: list[str] | None = None) -> int:
         "min_rule_coverage": args.min_rule_coverage,
     }
     try:
-        report, threshold_result = run_harness(
-            labels_dir=Path(args.labels_dir) if args.labels_dir else None,
-            inputs_dir=Path(args.inputs_dir) if args.inputs_dir else None,
-            apks=[Path(p) for p in args.apks] if args.apks else None,
-            skip_decompile=not args.full_decompile,
-            thresholds=thresholds,
-        )
+        if args.include_synthetic or args.synthetic_only:
+            report, threshold_result = run_synthetic_harness(
+                synthetic_labels_dir=Path(args.synthetic_labels_dir) if args.synthetic_labels_dir else None,
+                synthetic_cases_dir=Path(args.synthetic_cases_dir) if args.synthetic_cases_dir else None,
+                include_golden=bool(args.include_synthetic),
+                labels_dir=Path(args.labels_dir) if args.labels_dir else None,
+                inputs_dir=Path(args.inputs_dir) if args.inputs_dir else None,
+                thresholds=thresholds,
+            )
+        else:
+            report, threshold_result = run_harness(
+                labels_dir=Path(args.labels_dir) if args.labels_dir else None,
+                inputs_dir=Path(args.inputs_dir) if args.inputs_dir else None,
+                apks=[Path(p) for p in args.apks] if args.apks else None,
+                skip_decompile=not args.full_decompile,
+                thresholds=thresholds,
+            )
     except ValueError as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
