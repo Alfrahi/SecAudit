@@ -12,7 +12,7 @@ __register(function () {
     });
   }
 
-  __install('android.app.NotificationManager', 20, function (NM) {
+  __install('android.app.NotificationManager', 240, function (NM) {
     if (!NM.notify || !NM.notify.overloads) return;
     var ovs = NM.notify.overloads;
     for (var i = 0; i < ovs.length; i++) {
@@ -55,7 +55,7 @@ __register(function () {
     }
   });
 
-  __install('android.content.ClipboardManager', 20, function (CM) {
+  __install('android.content.ClipboardManager', 240, function (CM) {
     if (!CM.setPrimaryClip || !CM.setPrimaryClip.overloads) return;
     var ovs = CM.setPrimaryClip.overloads;
     for (var i = 0; i < ovs.length; i++) {
@@ -87,7 +87,7 @@ __register(function () {
     }
   });
 
-  __install('android.view.Window', 20, function (Win) {
+  __install('android.view.Window', 240, function (Win) {
     if (Win.setFlags && Win.setFlags.overloads) {
       var sfOvs = Win.setFlags.overloads;
       for (var i = 0; i < sfOvs.length; i++) {

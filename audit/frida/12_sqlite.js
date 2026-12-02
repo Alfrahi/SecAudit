@@ -103,7 +103,7 @@ __register(function () {
     }
   }
 
-  __install('android.database.sqlite.SQLiteDatabase', 20, function (DB) {
+  __install('android.database.sqlite.SQLiteDatabase', 240, function (DB) {
     _hookQueryMethod(DB, 'android.database.sqlite.SQLiteDatabase', 'query', false, false);
     _hookQueryMethod(DB, 'android.database.sqlite.SQLiteDatabase', 'queryWithFactory', false, false);
     _hookQueryMethod(DB, 'android.database.sqlite.SQLiteDatabase', 'rawQuery', true, false);

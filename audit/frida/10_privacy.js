@@ -70,7 +70,9 @@ __register(function () {
         __send('privacy', {
           event: 'clipboard_read',
           items: items,
-          label: __clip(label, 40),
+          // the label is app-chosen text: only its length and a keyword
+          // flag may leave the device, never the label itself
+          label_len: String(label).length,
           // report the flag, never the value
           sensitive: SENSITIVE.test(String(label))
         });
@@ -170,6 +172,19 @@ __register(function () {
 
   // ---------------- AccountManager tokens -----------------------------------
   install('android.accounts.AccountManager', 240, function (AM) {
+    // Every getAuthToken overload: the Activity form (a foreground prompt)
+    // and the boolean notifyAuthFailure form (background work and services),
+    // plus the deprecated 5-arg form.  Hooking only one of them let an app
+    // request tokens through the others completely unobserved.
+    function sendToken(op, account, authTokenType) {
+      __send('privacy', {
+        event: 'account_token',
+        operation: op,
+        // account/token *types* name the credential, never the value
+        account_type: __clip(__val(account.type), 60),
+        token_type: __clip(__val(authTokenType), 60)
+      });
+    }
     try {
       AM.getAuthToken.overload('android.accounts.Account',
                                'java.lang.String',
@@ -178,25 +193,38 @@ __register(function () {
                                'android.accounts.AccountManagerCallback',
                                'android.os.Handler')
         .implementation = function (account, authTokenType, bundle, activity, cb, handler) {
-        __send('privacy', {
-          event: 'account_token',
-          operation: 'getAuthToken',
-          // account/token *types* name the credential, never the value
-          account_type: __clip(__val(account.type), 60),
-          token_type: __clip(__val(authTokenType), 60)
-        });
+        sendToken('getAuthToken', account, authTokenType);
         return this.getAuthToken(account, authTokenType, bundle, activity, cb, handler);
+      };
+    } catch (e) {}
+    try {
+      AM.getAuthToken.overload('android.accounts.Account',
+                               'java.lang.String',
+                               'android.os.Bundle',
+                               'boolean',
+                               'android.accounts.AccountManagerCallback',
+                               'android.os.Handler')
+        .implementation = function (account, authTokenType, bundle, notify, cb, handler) {
+        sendToken('getAuthToken', account, authTokenType);
+        return this.getAuthToken(account, authTokenType, bundle, notify, cb, handler);
+      };
+    } catch (e) {}
+    try {
+      // Deprecated since API 15, but old libraries still call it directly.
+      AM.getAuthToken.overload('android.accounts.Account',
+                               'java.lang.String',
+                               'boolean',
+                               'android.accounts.AccountManagerCallback',
+                               'android.os.Handler')
+        .implementation = function (account, authTokenType, notify, cb, handler) {
+        sendToken('getAuthToken', account, authTokenType);
+        return this.getAuthToken(account, authTokenType, notify, cb, handler);
       };
     } catch (e) {}
     try {
       AM.blockingGetAuthToken.overload('android.accounts.Account', 'java.lang.String', 'boolean')
         .implementation = function (account, authTokenType, notify) {
-        __send('privacy', {
-          event: 'account_token',
-          operation: 'blockingGetAuthToken',
-          account_type: __clip(__val(account.type), 60),
-          token_type: __clip(__val(authTokenType), 60)
-        });
+        sendToken('blockingGetAuthToken', account, authTokenType);
         return this.blockingGetAuthToken(account, authTokenType, notify);
       };
     } catch (e) {}
@@ -205,32 +233,55 @@ __register(function () {
   // ---------------- installed-app enumeration -------------------------------
   // The process's PackageManager instance is the concrete
   // ApplicationPackageManager; the interface itself cannot be hooked.
+  // API 33 added the typed, long-valued flag wrappers (PackageInfoFlags /
+  // ApplicationInfoFlags) next to the int forms, so an app compiled against
+  // them reaches the typed overload and would otherwise pass unobserved.
   install('android.app.ApplicationPackageManager', 240, function (PM) {
     try {
       PM.getInstalledPackages.overload('int').implementation = function (flags) {
-        var self = this;
+        var self = this, rv = self.getInstalledPackages(flags);
         __send('privacy', {
           event: 'installed_packages_query',
           operation: 'getInstalledPackages',
-          count: __deft(function () {
-            return self.getInstalledPackages(flags).size();
-          }, -1)
+          count: __deft(function () { return rv.size(); }, -1)
         });
-        return self.getInstalledPackages(flags);
+        return rv;
       };
     } catch (e) {}
     try {
+      PM.getInstalledPackages.overload('android.content.pm.PackageManager$PackageInfoFlags')
+        .implementation = function (flags) {
+          var self = this, rv = self.getInstalledPackages(flags);
+          __send('privacy', {
+            event: 'installed_packages_query',
+            operation: 'getInstalledPackages',
+            count: __deft(function () { return rv.size(); }, -1)
+          });
+          return rv;
+        };
+    } catch (e) {}
+    try {
       PM.getInstalledApplications.overload('int').implementation = function (flags) {
-        var self = this;
+        var self = this, rv = self.getInstalledApplications(flags);
         __send('privacy', {
           event: 'installed_packages_query',
           operation: 'getInstalledApplications',
-          count: __deft(function () {
-            return self.getInstalledApplications(flags).size();
-          }, -1)
+          count: __deft(function () { return rv.size(); }, -1)
         });
-        return self.getInstalledApplications(flags);
+        return rv;
       };
+    } catch (e) {}
+    try {
+      PM.getInstalledApplications.overload('android.content.pm.PackageManager$ApplicationInfoFlags')
+        .implementation = function (flags) {
+          var self = this, rv = self.getInstalledApplications(flags);
+          __send('privacy', {
+            event: 'installed_packages_query',
+            operation: 'getInstalledApplications',
+            count: __deft(function () { return rv.size(); }, -1)
+          });
+          return rv;
+        };
     } catch (e) {}
   });
 });

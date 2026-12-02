@@ -1025,7 +1025,7 @@ events into findings is `dynamic._collect_keys()`.
 | `04_ssl.js` | `X509TrustManager`, `HostnameVerifier`, Conscrypt `TrustManagerImpl`, `HttpsURLConnection`, WebView `SslErrorHandler`/`WebViewClient` | trust outcomes, pinning violations, SSL error handling |
 | `05_root.js` | `Runtime`, `ProcessBuilder`, and a detector inventory (RootBeer / RootBeerNative / SuperSU / Magisk / SafetyNet / Play Integrity) | `su`-style command execution, detector *presence* and verdicts (observation, not evasion) |
 | `06_webview.js` | `WebView`, `WebSettings`, `WebViewClient` | JS enabled, file access, JS bridges, loaded URLs |
-| `07_ipc.js` | `PendingIntent`, `ContentResolver`, activity lifecycle | Intent extras, component discovery |
+| `07_ipc.js` | `PendingIntent`, `ContentResolver`, activity lifecycle | Intent extras (data URI query strings stripped), component discovery over any app package prefix |
 | `08_logs.js` | `android.util.Log` | level, tag, length and a sensitive-keyword hit — never the message body |
 | `09_emulator.js` | `android.os.Build`, `Build$VERSION`, `SystemProperties`, `System`, `File`, `Unsafe`, X509/HttpsURLConnection + `RootBeerNative` (for `--unpin`/`--hide-root`) | every spoof / hide-root action actually performed |
 | `10_privacy.js` | `ClipboardManager`, `BiometricPrompt` (+androidx), legacy `FingerprintManager`, `AccountManager`, `ApplicationPackageManager` | privacy/auth events (below) |
@@ -1054,9 +1054,12 @@ their static counterparts where they describe the same issue:
 | `installed_packages_query` | `DYN-PRIV-PACKAGE-QUERY` | info | merges into `PRIV-APP-VISIBILITY` (MASVS-PRIVACY-2), not the manifest permission rule |
 
 The hook reports **flags, never secret values**: clipboard contents become a
-length and a keyword hit, tokens become an account/token type. Hook order is
-`config.json: frida.hooks`, with the same list as the fallback in
-`dynamic.run()` — keep the two in sync.
+length and a keyword hit, tokens become an account/token type. Every
+`getAuthToken` overload (the `Activity` form, the `notifyAuthFailure` form and
+the deprecated 5-arg form) and both the `int` and the API-33 typed-flag forms
+of `getInstalledPackages`/`getInstalledApplications` are hooked, so a request
+through any of them is still observed. Hook order is `config.json: frida.hooks`,
+with the same list as the fallback in `dynamic.run()` — keep the two in sync.
 
 The classes are late-loading (see above), so every hook goes through a retrying
 `install(name, attempts, apply)` and reports `hook_unavailable` when a class
@@ -1812,7 +1815,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1233 passed, 5 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1244 passed, 5 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .

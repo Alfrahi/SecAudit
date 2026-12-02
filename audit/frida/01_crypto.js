@@ -7,24 +7,61 @@
  * (DYN-COVERAGE-GAP) instead of disappearing.
  */
 __register(function () {
+  // Cipher.UNWRAP_MODE is 4 and must not be folded into WRAP: the report
+  // distinguishes wrapping (the app protects a key) from unwrapping.
+  function _modeName(m) {
+    if (m === 1) return 'ENCRYPT';
+    if (m === 2) return 'DECRYPT';
+    if (m === 3) return 'WRAP';
+    if (m === 4) return 'UNWRAP';
+    return 'MODE:' + m;
+  }
+
+  // One payload for every Cipher.init overload that takes a Key, so a
+  // SecureRandom in the signature does not lose the observation.  __safe()
+  // ignores a default argument and yields null on failure, which is the
+  // wanted outcome here: a null fromKeystore never asserts a non-Keystore
+  // key, so an instrumentation failure cannot manufacture a finding.
+  function _keyInitPayload(m, k) {
+    return {
+      event: 'Cipher.init',
+      mode: _modeName(m),
+      key: __safe(function () { return k.getAlgorithm(); }),
+      keylen: __safe(function () { return k.getEncoded() ? k.getEncoded().length : 0; }),
+      fromKeystore: __safe(function () {
+        return String(k.getClass().getName()).indexOf('AndroidKeyStore') !== -1;
+      }),
+      has_params: false
+    };
+  }
+
   __install('javax.crypto.Cipher', 240, function (Cipher) {
     Cipher.getInstance.overload('java.lang.String').implementation = function (t) {
       __send('crypto', { event: 'Cipher.getInstance', transformation: t });
       return this.getInstance(t);
     };
     Cipher.init.overload('int', 'java.security.Key').implementation = function (m, k) {
-      __send('crypto', {
-        event: 'Cipher.init',
-        mode: m === 1 ? 'ENCRYPT' : m === 2 ? 'DECRYPT' : 'WRAP:' + m,
-        key: __safe(function () { return k.getAlgorithm(); }, 'n/a'),
-        keylen: __safe(function () { return k.getEncoded() ? k.getEncoded().length : 0; }, 0),
-        fromKeystore: __safe(function () {
-          return String(k.getClass().getName()).indexOf('AndroidKeyStore') !== -1;
-        }, false),
-        has_params: false
-      });
+      __send('crypto', _keyInitPayload(m, k));
       return this.init(m, k);
     };
+    // init(int, Key, SecureRandom): same observation, random source not reported.
+    Cipher.init.overload('int', 'java.security.Key', 'java.security.SecureRandom')
+      .implementation = function (m, k, r) {
+        __send('crypto', _keyInitPayload(m, k));
+        return this.init(m, k, r);
+      };
+    // init(int, Certificate): encrypts (or wraps) to the certificate's public
+    // key - public material by definition, so report the mode and the
+    // certificate type, never a key length or key material.
+    Cipher.init.overload('int', 'java.security.Certificate')
+      .implementation = function (m, cert) {
+        __send('crypto', {
+          event: 'Cipher.init+cert',
+          mode: _modeName(m),
+          cert_type: __safe(function () { return String(cert.getType()); })
+        });
+        return this.init(m, cert);
+      };
     Cipher.init.overload('int', 'java.security.Key', 'java.security.spec.AlgorithmParameterSpec')
       .implementation = function (m, k, p) {
         var paramClass = __safe(function () {
@@ -34,7 +71,7 @@ __register(function () {
         }) || '';
         var payload = {
           event: 'Cipher.init+params',
-          mode: m === 1 ? 'ENCRYPT' : 'DECRYPT',
+          mode: _modeName(m),
           key: __safe(function () { return k.getAlgorithm(); }, 'n/a'),
           fromKeystore: __safe(function () {
             var kn = (k && k.$className) ? k.$className : (k ? k.getClass().getName() : '');
@@ -86,8 +123,9 @@ __register(function () {
       var out = this.doFinal(input);
       __send('crypto', {
         event: 'Cipher.doFinal',
-        in: __clip(__safe(function () { return Java.use('java.lang.String')
-          .$new('UTF-8').valueOf ? '' : ''; }), 20) || ('len ' + input.length),
+        // the ciphertext is never reported; its length is enough to
+        // correlate this call with the init it belongs to
+        in: 'len ' + input.length,
         out_len: __safe(function () { return out.length; }, -1)
       });
       return out;

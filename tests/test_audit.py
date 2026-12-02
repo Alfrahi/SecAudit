@@ -1731,6 +1731,34 @@ class TestPrivacyHookCollection(unittest.TestCase):
         self.assertEqual(finding["masvs"], "MASVS-PRIVACY-1")
         self.assertEqual(finding["source"], "dynamic")
 
+    def test_clipboard_read_evidence_reports_the_label_length(self):
+        # The hook reports the label length, so the evidence must quote that
+        # number instead of recomputing one from the (absent) label.
+        out = self._collect({"hook": "privacy", "data": {
+            "event": "clipboard_read", "items": 3, "label_len": 17,
+            "sensitive": True}})
+        evidence = out["findings"][0]["evidence"]
+        self.assertIn("items=3", evidence)
+        self.assertIn("label_len=17", evidence)
+        self.assertIn("matched a sensitive keyword", evidence)
+
+    def test_clipboard_read_evidence_reports_the_text_length(self):
+        # The plain-text read has no label at all; the text length is the
+        # number the hook observed and must not be replaced by a zero.
+        out = self._collect({"hook": "privacy", "data": {
+            "event": "clipboard_read", "items": 1, "len": 12, "sensitive": True}})
+        evidence = out["findings"][0]["evidence"]
+        self.assertIn("text_len=12", evidence)
+        self.assertNotIn("label_len=0", evidence)
+        self.assertIn("matched a sensitive keyword", evidence)
+
+    def test_clipboard_read_evidence_derives_the_length_without_it(self):
+        # an event that carries the label instead of the reported length
+        # still yields the length rather than a constant zero
+        out = self._collect({"hook": "privacy", "data": {
+            "event": "clipboard_read", "items": 1, "label": "short"}})
+        self.assertIn("label_len=5", out["findings"][0]["evidence"])
+
     def test_unbound_biometric_gate_is_medium_and_merges_with_static(self):
         out = self._collect({
             "hook": "privacy",
@@ -1876,6 +1904,231 @@ class TestPrivacyHookScript(unittest.TestCase):
             js, loaded = D.load_scripts(["01_crypto", "10_privacy"])
         self.assertIn("10_privacy", loaded)
         self.assertIn("__boot()", js)
+
+    def test_clipboard_read_reports_only_the_label_length(self):
+        # The clipboard label is app-chosen text: only its length and a
+        # keyword flag may reach the report, never the label itself.
+        self.assertIn("label_len: String(label).length", self.source)
+        self.assertNotIn("label: __clip(", self.source)
+        self.assertNotIn("label: label", self.source)
+
+
+def _js_call_args(src: str, open_paren: int) -> list[str]:
+    """Split a JavaScript call's arguments at bracket depth zero.
+
+    String and template literals are honoured, so a function body containing
+    commas or quotes cannot desynchronise the split.
+    """
+    args: list[str] = []
+    cur: list[str] = []
+    depth = 0
+    quote = None
+    i = open_paren
+    while i < len(src):
+        ch = src[i]
+        if quote is not None:
+            cur.append(ch)
+            if ch == "\\" and i + 1 < len(src):
+                cur.append(src[i + 1])
+                i += 2
+                continue
+            if ch == quote:
+                quote = None
+            i += 1
+            continue
+        if ch in "'\"`":
+            quote = ch
+            cur.append(ch)
+            i += 1
+            continue
+        if ch in "([{":
+            depth += 1
+            if depth > 1:
+                cur.append(ch)
+            i += 1
+            continue
+        if ch in ")]}":
+            depth -= 1
+            if depth == 0:
+                args.append("".join(cur).strip())
+                return args
+            cur.append(ch)
+            i += 1
+            continue
+        if ch == "," and depth == 1:
+            args.append("".join(cur).strip())
+            cur = []
+            i += 1
+            continue
+        cur.append(ch)
+        i += 1
+    return args
+
+
+class TestHookSurfaceCoverage(unittest.TestCase):
+    """Hook families must observe every overload an app can route through and
+    keep the telemetry to lengths, flags and metadata."""
+
+    def setUp(self):
+        self.hook_dir = ROOT / "audit" / "frida"
+
+    def test_cipher_init_covers_every_key_and_certificate_overload(self):
+        # An app can reach Cipher.init through four key-bearing signatures;
+        # hooking a subset leaves the unobserved ones silently unanalysed.
+        src = (self.hook_dir / "01_crypto.js").read_text()
+        flat = re.sub(r"\s+", " ", src)
+        for sig in ("Cipher.init.overload('int', 'java.security.Key')",
+                    "Cipher.init.overload('int', 'java.security.Key', 'java.security.SecureRandom')",
+                    "Cipher.init.overload('int', 'java.security.Certificate')",
+                    "Cipher.init.overload('int', 'java.security.Key', "
+                    "'java.security.spec.AlgorithmParameterSpec')"):
+            self.assertIn(sig, flat)
+        # the SecureRandom is never reported: it changes nothing about the
+        # material being protected
+        self.assertNotIn("random:", flat)
+        self.assertNotIn("secure_random:", flat)
+        # UNWRAP_MODE (4) is reported as UNWRAP, not folded into WRAP/DECRYPT
+        self.assertIn("function _modeName(m)", flat)
+        self.assertIn("'UNWRAP'", flat)
+        self.assertNotIn("'WRAP:' + m", flat)
+        # the ciphertext itself is never reported: lengths only, and the
+        # broken constructor expression that used to pretend otherwise is gone
+        self.assertIn("in: 'len ' + input.length,", flat)
+        self.assertNotIn("$new(", flat)
+        self.assertNotIn(".valueOf ? '' : ''", flat)
+
+    def test_auth_token_hook_covers_every_getauthtoken_overload(self):
+        # getAuthToken ships three public overloads (Activity form, boolean
+        # notifyAuthFailure form, and the deprecated 5-arg form); an app that
+        # uses the background form must not request a token unobserved.
+        flat = re.sub(r"\s+", " ", (self.hook_dir / "10_privacy.js").read_text())
+        for sig in ("AM.getAuthToken.overload('android.accounts.Account', "
+                    "'java.lang.String', 'android.os.Bundle', 'android.app.Activity', "
+                    "'android.accounts.AccountManagerCallback', 'android.os.Handler')",
+                    "AM.getAuthToken.overload('android.accounts.Account', "
+                    "'java.lang.String', 'android.os.Bundle', 'boolean', "
+                    "'android.accounts.AccountManagerCallback', 'android.os.Handler')",
+                    "AM.getAuthToken.overload('android.accounts.Account', "
+                    "'java.lang.String', 'boolean', "
+                    "'android.accounts.AccountManagerCallback', 'android.os.Handler')",
+                    "AM.blockingGetAuthToken.overload('android.accounts.Account', "
+                    "'java.lang.String', 'boolean')"):
+            self.assertIn(sig, flat)
+
+    def test_package_enumeration_covers_the_typed_flag_overloads(self):
+        # API 33 added the long-valued flag wrappers next to the int forms, so
+        # a modern app reaches the typed overload of the very same call.
+        flat = re.sub(r"\s+", " ", (self.hook_dir / "10_privacy.js").read_text())
+        self.assertIn("PM.getInstalledPackages.overload('int')", flat)
+        self.assertIn("PM.getInstalledPackages.overload("
+                      "'android.content.pm.PackageManager$PackageInfoFlags')", flat)
+        self.assertIn("PM.getInstalledApplications.overload('int')", flat)
+        self.assertIn("PM.getInstalledApplications.overload("
+                      "'android.content.pm.PackageManager$ApplicationInfoFlags')", flat)
+        # the original is invoked once per hook and the count is taken from
+        # that result: a second enumeration per observed call would double the
+        # work and could report a count that no longer matches the result
+        for method in ("getInstalledPackages", "getInstalledApplications"):
+            self.assertEqual(
+                flat.count(f"var self = this, rv = self.{method}(flags);"), 2, method)
+            self.assertNotIn(f"self.{method}(flags).size();", flat)
+        self.assertEqual(flat.count("return rv;"), 4)
+
+    def test_component_enumeration_covers_any_app_package(self):
+        # The enumeration must not be limited to a shortlist of package
+        # first-segments: an app packaged under any other prefix would lose
+        # every component hook.
+        src = (self.hook_dir / "07_ipc.js").read_text()
+        m = re.search(r"var COMPONENT_RE = (/.*/);", src)
+        self.assertIsNotNone(m, "the component filter must be a named regex")
+        rx = re.compile(m.group(1)[1:-1])
+        for cls in ("com.example.app.MainActivity",
+                    "de.blinkt.rootcheck.CheckerActivity",
+                    "tv.twitch.mobile.StreamReceiver",
+                    "uk.co.example.PaymentProvider",
+                    "io.getstream.chat.ChannelProvider",
+                    "org.apache.cordova.CordovaActivity"):
+            self.assertTrue(rx.match(cls), cls)
+        for cls in ("com.example.app.MainFragment",
+                    "com.example.app.MainActivity$Inner",
+                    "com.example.app.MainActivityKt"):
+            self.assertFalse(rx.match(cls), cls)
+
+    def test_component_enumeration_skips_platform_and_library_classes(self):
+        src = (self.hook_dir / "07_ipc.js").read_text()
+        flat = re.sub(r"\s+", " ", src)
+        # the shared _util.js prefix list is the single source of framework and
+        # library prefixes; a shorter local blocklist would re-admit them
+        self.assertIn("_isFrameworkFrame(c)", flat)
+        self.assertNotIn("PLATFORM_PREFIXES", src)
+        self.assertNotIn("_isPlatformClass", src)
+        self.assertNotIn("^(com|net|io|org|me)", src)
+        # SDK roots their owners reserve are excluded as well
+        self.assertIn("'com.google.'", src)
+        self.assertIn("'com.facebook.'", src)
+        util = re.sub(r"\s+", " ", (self.hook_dir / "_util.js").read_text())
+        m = re.search(r"_FW_FRAME_PREFIXES = \[([^\]]*)\]", util)
+        self.assertIsNotNone(m)
+        framework = re.findall(r"'([^']+)'", m.group(1))
+        for prefix in ("android.", "androidx.", "com.android.", "okhttp3.", "com.squareup.",
+                       "retrofit2.", "com.google.gson.", "org.apache.", "org.json.",
+                       "org.w3c.", "org.xml.", "junit."):
+            self.assertIn(prefix, framework)
+        # replay the hook's predicate: app components are kept, framework,
+        # library and SDK components are not
+        rx = re.compile(re.search(r"var COMPONENT_RE = (/.*/);", src).group(1)[1:-1])
+        reserved = ["com.google.", "com.facebook."]
+
+        def is_app_component(cls):
+            if any(cls.startswith(p) for p in framework + reserved):
+                return False
+            return bool(rx.match(cls))
+
+        for cls in ("com.example.app.MainActivity",
+                    "de.blinkt.rootcheck.CheckerActivity",
+                    "tv.twitch.mobile.StreamReceiver",
+                    "uk.co.example.PaymentProvider",
+                    "io.getstream.chat.ChannelProvider",
+                    # a game engine's main activity ships inside a library-ish
+                    # package but is the app's entry point
+                    "com.unity3d.player.UnityPlayerActivity"):
+            self.assertTrue(is_app_component(cls), cls)
+        for cls in ("android.app.Activity",
+                    "androidx.activity.ComponentActivity",
+                    "com.android.internal.app.AlertActivity",
+                    "com.google.android.gms.ads.AdActivity",
+                    "com.facebook.FacebookActivity",
+                    "okhttp3.internal.component.Service",
+                    "org.apache.cordova.CordovaActivity"):
+            self.assertFalse(is_app_component(cls), cls)
+
+    def test_intent_data_uri_is_query_stripped(self):
+        # The query string of an Intent data URI is where per-request
+        # credentials ride; report the path only.
+        flat = re.sub(r"\s+", " ", (self.hook_dir / "07_ipc.js").read_text())
+        self.assertIn("__clip(__stripQuery(i.getDataString()), 120)", flat)
+        self.assertNotIn("__clip(i.getDataString(), 120)", flat)
+
+    def test_non_optional_installs_share_one_retry_budget(self):
+        # A class the app loads after the installer ran needs the full retry
+        # window; a shorter one drops the hook without a trace.  Optional
+        # library probes keep their own small budget: an absent SDK is a clean
+        # app, not a coverage gap.
+        offenders = []
+        for path in sorted(self.hook_dir.glob("*.js")):
+            src = path.read_text(errors="replace")
+            for m in re.finditer(r"(?:^|[^\w.])(?:__)?install\(", src):
+                args = _js_call_args(src, m.end() - 1)
+                if len(args) < 3 or not args[0].startswith(("'", '"')):
+                    continue  # helper declaration or recursive re-entry
+                attempts = args[1].strip()
+                if not attempts.isdigit():
+                    continue
+                if any(a.strip() == "true" for a in args[3:]):
+                    continue  # optional probe: absence is the expected answer
+                if int(attempts) < 240:
+                    offenders.append(f"{path.name}: {args[0]} attempts={attempts}")
+        self.assertEqual(offenders, [], "one retry budget for required class hooks")
 
 
 class TestDynamicPersist(unittest.TestCase):
@@ -5268,8 +5521,8 @@ class TestAuditFixesRound2(unittest.TestCase):
         self.assertIn("telemetry.example.net", fs[0]["evidence"])
         # a sensitive clipboard read is not hidden by a non-sensitive first one
         events = [
-            {"hook": "privacy", "data": {"event": "clipboard_read", "items": 1, "label": "note"}},
-            {"hook": "privacy", "data": {"event": "clipboard_read", "items": 1, "label": "password copy", "sensitive": True}},
+            {"hook": "privacy", "data": {"event": "clipboard_read", "items": 1, "label_len": 4}},
+            {"hook": "privacy", "data": {"event": "clipboard_read", "items": 1, "label_len": 14, "sensitive": True}},
         ]
         fs = D._collect_keys(events)["findings"]
         self.assertEqual(len(fs), 1)
