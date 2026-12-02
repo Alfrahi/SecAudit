@@ -15,6 +15,29 @@
  * surface as hook_unavailable rather than vanish.
  */
 __register(function () {
+  var _arrayListCls = null;
+  var _sslThreadCls = null;
+  var _unpinProceedDepth = {};
+
+  __install('java.util.ArrayList', 240, function (AL) {
+    _arrayListCls = AL;
+  }, true);
+
+  __install('java.lang.Thread', 2, function (T) {
+    _sslThreadCls = T;
+  }, true);
+
+  function _sslTid() {
+    if (typeof Process !== 'undefined' && Process.getCurrentThreadId) {
+      try { return String(Process.getCurrentThreadId()); } catch (e) {}
+    }
+    return __safe(function () {
+      return _sslThreadCls && _sslThreadCls.currentThread
+        ? String(_sslThreadCls.currentThread().getId())
+        : null;
+    }) || 'default';
+  }
+
   function hookTrustManager(TM, className) {
     if (!TM || !TM.checkServerTrusted) {
       __send('_util', { event: 'installer_error', cls: className || 'TrustManager', msg: 'checkServerTrusted method not found' });
@@ -26,16 +49,27 @@ __register(function () {
         ov.implementation = function () {
           var self = this;
           var chain = arguments[0];
+          var chainLen = __safe(function () { return chain ? chain.length : 0; });
           var info = {
             event: 'checkServerTrusted',
-            chain_len: __safe(function () { return chain ? chain.length : 0; }, 0),
+            chain_len: typeof chainLen === 'number' ? chainLen : 0,
             subject: __clip(__safe(function () {
               return chain && chain.length > 0 ? chain[0].getSubjectDN().getName() : '';
-            }, ''), 120),
+            }) || '', 120),
             trust_manager: __clip(__safe(function () {
               return (self && self.$className) ? String(self.$className) : (className || '');
-            }, className || ''), 160)
+            }) || (className || ''), 160)
           };
+          var opts = __opts() || {};
+          if (opts.unpin) {
+            __send('ssl', {
+              event: 'unpin_accept',
+              chain_len: info.chain_len,
+              auth: arguments.length > 1 ? arguments[1] : null,
+              trust_manager: info.trust_manager
+            });
+            return;
+          }
           try {
             var result = ov.apply(this, arguments);
             info.outcome = 'accepted';
@@ -45,7 +79,7 @@ __register(function () {
           } catch (e) {
             info.outcome = 'rejected';
             info.verified = false;
-            info.error = __clip(__safe(function () { return String(e); }, ''), 160);
+            info.error = __clip(__safe(function () { return String(e); }) || '', 160);
             __send('ssl', info);
             throw e;
           }
@@ -71,8 +105,19 @@ __register(function () {
             peer_host: __clip(__safe(function () {
               if (session && session.getPeerHost) return String(session.getPeerHost());
               return '';
-            }, ''), 160)
+            }) || '', 160)
           };
+          var opts = __opts() || {};
+          if (opts.unpin) {
+            __send('ssl', {
+              event: 'unpin_hostname',
+              verdict: true,
+              outcome: 'accepted',
+              host: __clip(host ? String(host) : '', 120),
+              peer_host: info.peer_host
+            });
+            return true;
+          }
           try {
             var r = ov.apply(this, arguments);
             info.verdict = !!r;
@@ -84,7 +129,7 @@ __register(function () {
             info.verdict = false;
             info.outcome = 'rejected';
             info.verified = false;
-            info.error = __clip(__safe(function () { return String(e); }, ''), 160);
+            info.error = __clip(__safe(function () { return String(e); }) || '', 160);
             __send('ssl', info);
             throw e;
           }
@@ -108,7 +153,10 @@ __register(function () {
   __install('android.webkit.SslErrorHandler', 240, function (SEH) {
     SEH.proceed.implementation = function () {
       lastSslAction = 'proceed';
-      __send('ssl', { event: 'SslErrorHandler.proceed', action: 'proceed' });
+      var tid = _sslTid();
+      if (!(_unpinProceedDepth[tid] > 0)) {
+        __send('ssl', { event: 'SslErrorHandler.proceed', action: 'proceed' });
+      }
       return this.proceed();
     };
     SEH.cancel.implementation = function () {
@@ -121,19 +169,42 @@ __register(function () {
   __install('android.webkit.WebViewClient', 240, function (WVC) {
     WVC.onReceivedSslError.implementation = function (view, handler, error) {
       var self = this;
+      var opts = __opts() || {};
+      var clientCls = __clip(__safe(function () {
+        return (self && self.$className) ? String(self.$className) : '';
+      }) || '', 160) || '';
+      if (opts.unpin && handler && handler.proceed) {
+        __send('ssl', {
+          event: 'unpin_accept',
+          chain_len: 0,
+          auth: 'webview',
+          cls: clientCls || 'android.webkit.WebViewClient',
+          method: 'onReceivedSslError',
+          error: __clip(__safe(function () { return String(error.toString()); }) || '', 120)
+        });
+        var tid = _sslTid();
+        _unpinProceedDepth[tid] = (_unpinProceedDepth[tid] || 0) + 1;
+        try {
+          return handler.proceed();
+        } finally {
+          var remaining = (_unpinProceedDepth[tid] || 1) - 1;
+          if (remaining > 0) {
+            _unpinProceedDepth[tid] = remaining;
+          } else {
+            delete _unpinProceedDepth[tid];
+          }
+        }
+      }
       lastSslAction = 'unknown';
       var ret = this.onReceivedSslError(view, handler, error);
       var actionTaken = lastSslAction;
-      var clientCls = __clip(__safe(function () {
-        return (self && self.$className) ? String(self.$className) : '';
-      }, ''), 160) || '';
       __send('ssl', {
         event: 'WebViewClient.onReceivedSslError',
         action: actionTaken,
         cls: clientCls || 'android.webkit.WebViewClient',
         method: 'onReceivedSslError',
-        error: __clip(__safe(function () { return String(error.toString()); }, ''), 120),
-        handler: __clip(__safe(function () { return String(handler.getClass().getName()); }, ''), 160)
+        error: __clip(__safe(function () { return String(error.toString()); }) || '', 120),
+        handler: __clip(__safe(function () { return String(handler.getClass().getName()); }) || '', 160)
       });
       return ret;
     };
@@ -145,6 +216,52 @@ __register(function () {
       return this.setDefaultSSLSocketFactory(f);
     };
   });
+
+  function _hookConscryptVerifyChain(ov, self, args, baseInfo) {
+    var opts = __opts() || {};
+    if (opts.unpin) {
+      var untrustedChain = args[0];
+      var host = '';
+      for (var idx = 1; idx < args.length; idx++) {
+        if (typeof args[idx] === 'string') {
+          host = args[idx];
+        }
+      }
+      var chainLen = __safe(function () { return untrustedChain ? untrustedChain.length : 0; });
+      __send('ssl', {
+        event: 'unpin_accept',
+        chain_len: typeof chainLen === 'number' ? chainLen : 0,
+        auth: 'conscrypt',
+        host: __clip(host, 120)
+      });
+      var retList = __safe(function () {
+        if (!_arrayListCls) {
+          _arrayListCls = __safe(function () { return Java.use('java.util.ArrayList'); });
+        }
+        if (!_arrayListCls) return null;
+        var list = _arrayListCls.$new();
+        if (untrustedChain) {
+          for (var i = 0; i < untrustedChain.length; i++) {
+            list.add(untrustedChain[i]);
+          }
+        }
+        return list;
+      });
+      if (retList !== null) return retList;
+      return untrustedChain;
+    }
+    try {
+      var res = ov.apply(self, args);
+      baseInfo.verified = true;
+      __send('ssl', baseInfo);
+      return res;
+    } catch (e) {
+      baseInfo.verified = false;
+      baseInfo.error = __clip(__safe(function () { return String(e); }) || '', 160);
+      __send('ssl', baseInfo);
+      throw e;
+    }
+  }
 
   __install('com.android.org.conscrypt.TrustManagerImpl', 240, function (Pix) {
     if (Pix.verifyChain && Pix.verifyChain.overloads && Pix.verifyChain.overloads.length) {
@@ -162,22 +279,11 @@ __register(function () {
             (function (ov, sigStr) {
               ov.implementation = function () {
                 var args = arguments;
-                var info = {
+                return _hookConscryptVerifyChain(ov, this, args, {
                   event: 'Conscrypt.TrustManagerImpl.verifyChain',
                   signature: sigStr,
                   args_count: args.length
-                };
-                try {
-                  var res = ov.apply(this, args);
-                  info.verified = true;
-                  __send('ssl', info);
-                  return res;
-                } catch (e) {
-                  info.verified = false;
-                  info.error = __clip(__safe(function () { return String(e); }, ''), 160);
-                  __send('ssl', info);
-                  throw e;
-                }
+                });
               };
             })(methodOv, sig.join(','));
             hookedCount++;
@@ -189,22 +295,11 @@ __register(function () {
         Pix.verifyChain.overloads.forEach(function (ov, idx) {
           ov.implementation = function () {
             var args = arguments;
-            var info = {
+            return _hookConscryptVerifyChain(ov, this, args, {
               event: 'Conscrypt.TrustManagerImpl.verifyChain',
               overload_index: idx,
               args_count: args.length
-            };
-            try {
-              var res = ov.apply(this, args);
-              info.verified = true;
-              __send('ssl', info);
-              return res;
-            } catch (e) {
-              info.verified = false;
-              info.error = __clip(__safe(function () { return String(e); }, ''), 160);
-              __send('ssl', info);
-              throw e;
-            }
+            });
           };
         });
       }

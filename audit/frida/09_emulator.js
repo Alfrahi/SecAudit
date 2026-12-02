@@ -178,20 +178,183 @@ function __hideQemuPaths() {
   } catch (e) {}
 }
 
-function __unpinTLS() {
+var _acceptAllHV = null;
+var _hookedTrustManagers = {};
+
+function __getAcceptAllHostnameVerifier() {
+  if (_acceptAllHV) return _acceptAllHV;
+  _acceptAllHV = __safe(function () {
+    if (typeof Java === 'undefined' || !Java.registerClass) return null;
+    var HVInterface = Java.use('javax.net.ssl.HostnameVerifier');
+    var AcceptAllHV = Java.registerClass({
+      name: 'com.secaudit.frida.AcceptAllHostnameVerifier',
+      implements: [HVInterface],
+      methods: {
+        verify: [{
+          returnType: 'boolean',
+          argumentTypes: ['java.lang.String', 'javax.net.ssl.SSLSession'],
+          implementation: function (hostname, session) {
+            __send('ssl', {
+              event: 'unpin_hostname',
+              verdict: true,
+              outcome: 'accepted',
+              host: __clip(hostname ? String(hostname) : '', 120)
+            });
+            return true;
+          }
+        }]
+      }
+    });
+    return AcceptAllHV.$new();
+  });
+  return _acceptAllHV;
+}
+
+function __hookConcreteHostnameVerifier(v) {
+  if (!v) return false;
+  return !!__safe(function () {
+    var clsName = v.$className || (v.getClass ? String(v.getClass().getName()) : '');
+    if (!clsName) return false;
+    var VCls = Java.use(clsName);
+    if (!VCls || !VCls.verify) return false;
+    var ovs = (VCls.verify.overloads && VCls.verify.overloads.length)
+      ? VCls.verify.overloads
+      : [VCls.verify];
+    var hooked = false;
+    // Fallback class-level hook applies to any connection sharing this verifier class.
+    ovs.forEach(function (vov) {
+      if (vov.returnType && vov.returnType.className && vov.returnType.className !== 'boolean') {
+        return;
+      }
+      vov.implementation = function (hostname) {
+        __send('ssl', {
+          event: 'unpin_hostname',
+          verdict: true,
+          outcome: 'accepted',
+          host: __clip(hostname ? String(hostname) : '', 120)
+        });
+        return true;
+      };
+      hooked = true;
+    });
+    return hooked;
+  });
+}
+
+function __chainToArrayList(chain) {
+  return __safe(function () {
+    var ArrayList = Java.use('java.util.ArrayList');
+    var list = ArrayList.$new();
+    if (chain) {
+      for (var i = 0; i < chain.length; i++) {
+        list.add(chain[i]);
+      }
+    }
+    return list;
+  });
+}
+
+function __hookTrustManagerUnpin(clsName) {
+  if (!clsName || _hookedTrustManagers[clsName]) return;
   try {
-    var X509 = Java.use('javax.net.ssl.X509TrustManager');
-    X509.checkServerTrusted.implementation = function (chain, auth) {
-      __send('ssl', { event: 'unpin_accept', chain_len: chain.length, auth: auth });
-      return; // accept
-    };
+    var TM = Java.use(clsName);
+    if (!TM || !TM.checkServerTrusted) return;
+    _hookedTrustManagers[clsName] = true;
+    var m = TM.checkServerTrusted;
+    var ovs = (m.overloads && m.overloads.length) ? m.overloads : [m];
+    ovs.forEach(function (ov) {
+      var returnsList = !!(ov.returnType && ov.returnType.className === 'java.util.List');
+      ov.implementation = function (chain, auth) {
+        var chainLen = __safe(function () { return chain ? chain.length : 0; });
+        __send('ssl', {
+          event: 'unpin_accept',
+          chain_len: typeof chainLen === 'number' ? chainLen : 0,
+          auth: auth === undefined ? null : auth
+        });
+        if (returnsList) {
+          return __chainToArrayList(chain);
+        }
+        return; // accept
+      };
+    });
   } catch (e) {}
+}
+
+function __applyUnpinHostnameVerifier(ov, receiver, v, host, fallbackFn) {
+  if (v === null || v === undefined) {
+    return ov.apply ? ov.apply(receiver, [v]) : fallbackFn.call(receiver, v);
+  }
+  var permissive = __getAcceptAllHostnameVerifier();
+  var target = permissive || v;
+  var bypassed = !!permissive;
+  if (!bypassed) {
+    bypassed = __hookConcreteHostnameVerifier(v);
+  }
+  __send('ssl', {
+    event: 'unpin_hostname',
+    verdict: bypassed,
+    outcome: bypassed ? 'accepted' : 'unchanged',
+    host: __clip(host || '', 120)
+  });
+  return ov.apply ? ov.apply(receiver, [target]) : fallbackFn.call(receiver, target);
+}
+
+function __unpinTLS() {
+  __hookTrustManagerUnpin('javax.net.ssl.X509TrustManager');
+  __hookTrustManagerUnpin('javax.net.ssl.X509ExtendedTrustManager');
+  __hookTrustManagerUnpin('com.android.org.conscrypt.TrustManagerImpl');
+
   try {
-    var HV = Java.use('javax.net.ssl.HttpsURLConnection');
-    HV.setDefaultHostnameVerifier.implementation = function (v) {
-      __send('ssl', { event: 'unpin_hostname' });
-      return this.setDefaultHostnameVerifier(v);
-    };
+    var SC = Java.use('javax.net.ssl.SSLContext');
+    if (SC.init && SC.init.overloads) {
+      SC.init.overloads.forEach(function (ov) {
+        ov.implementation = function (km, tms, sr) {
+          if (tms && tms.length) {
+            for (var i = 0; i < tms.length; i++) {
+              var tm = tms[i];
+              if (!tm) continue;
+              var clsName = __safe(function () {
+                return tm.$className || (tm.getClass ? String(tm.getClass().getName()) : '');
+              });
+              if (clsName &&
+                  clsName.indexOf('java.') !== 0 &&
+                  clsName.indexOf('javax.') !== 0 &&
+                  clsName.indexOf('sun.') !== 0) {
+                __hookTrustManagerUnpin(clsName);
+              }
+            }
+          }
+          return ov.apply(this, arguments);
+        };
+      });
+    }
+  } catch (e) {}
+
+  try {
+    var HUC = Java.use('javax.net.ssl.HttpsURLConnection');
+    if (HUC.setDefaultHostnameVerifier) {
+      var defSetter = HUC.setDefaultHostnameVerifier;
+      var defOvs = (defSetter.overloads && defSetter.overloads.length) ? defSetter.overloads : [defSetter];
+      defOvs.forEach(function (ov) {
+        ov.implementation = function (v) {
+          return __applyUnpinHostnameVerifier(ov, this, v, '', this.setDefaultHostnameVerifier);
+        };
+      });
+    }
+    if (HUC.setHostnameVerifier) {
+      var instSetter = HUC.setHostnameVerifier;
+      var instOvs = (instSetter.overloads && instSetter.overloads.length) ? instSetter.overloads : [instSetter];
+      instOvs.forEach(function (ov) {
+        ov.implementation = function (v) {
+          var self = this;
+          var host = __safe(function () {
+            var u = self && self.getURL ? self.getURL() : null;
+            return u ? String(u.getHost()) : '';
+          }) || '';
+          return __applyUnpinHostnameVerifier(ov, this, v, host, this.setHostnameVerifier);
+        };
+      });
+    }
   } catch (e) {}
 }
 
