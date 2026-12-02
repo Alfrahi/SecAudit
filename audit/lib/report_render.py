@@ -219,6 +219,16 @@ def _static_coverage_limit(static_cov: dict | None) -> str:
             notes.append(
                 f"native scan skipped {nat['libraries_skipped_cap']} library/libraries exceeding size cap"
             )
+        xp = static_cov.get("crossplatform_scan")
+        if isinstance(xp, dict):
+            notes.append(
+                f"cross-platform assets ({xp.get('framework', 'unknown')}): "
+                f"{xp.get('artifacts_scanned', 0)}/{xp.get('artifacts_found', 0)} artifact(s), "
+                f"text={xp.get('text_scanned_bytes', 0)}B, "
+                f"binary_strings={xp.get('binary_strings_scanned_bytes', 0)}B, "
+                f"opaque={xp.get('opaque_bytes', 0)}B, "
+                f"cap_skipped={xp.get('skipped_cap_bytes', 0)}B"
+            )
     if not notes:
         return ""
     return "".join(f"- Static coverage limitation: {C.redact(n)}.\n" for n in notes)
@@ -591,29 +601,107 @@ def _as_v1(f: dict) -> dict:
     return f
 
 
-def render_json(findings: list[dict], context: dict | None = None) -> str:
+_MARKDOWN_CONTEXT_KEYS = frozenset({
+    "sev_table",
+    "engagement",
+    "masvs_table",
+    "positives",
+    "coverage",
+    "coverage_notes",
+    "control_coverage",
+    "rule_summary",
+    "zap_scope",
+    "framework",
+    "framework_limit",
+    "findings",
+    "third_party",
+    "reachability_summary",
+    "third_party_limit",
+    "static_limit",
+    "suppressed",
+    "arbitration_section",
+    "sbom_section",
+    "honesty_note",
+    "appendix_b",
+})
+
+_NON_METADATA_CONTEXT_KEYS = frozenset({
+    "suppressed_findings",
+    "potential_leads",
+    "rule_summary",
+    "control_coverage",
+    "reachability_summary",
+    "framework_info",
+    "positive_findings",
+    "sdk_findings_list",
+    "refuted_findings_list",
+    "coverage_data",
+    "reachability_data",
+})
+
+
+def render_json(
+    findings: list[dict],
+    context: dict | None = None,
+    *,
+    compact: bool = False,
+) -> str:
     """Render findings and metadata into machine-readable JSON format."""
     raw_ctx = context or {}
-    ctx = {k: v for k, v in raw_ctx.items()
-           if k not in (
-               "suppressed_findings",
-               "potential_leads",
-               "rule_summary",
-               "control_coverage",
-               "reachability_summary",
-           )
-           and isinstance(v, (str, int, float, bool, list, dict))}
+    excluded = _NON_METADATA_CONTEXT_KEYS | (_MARKDOWN_CONTEXT_KEYS if compact else frozenset())
+    ctx = {
+        k: v for k, v in raw_ctx.items()
+        if k not in excluded
+        and isinstance(v, (str, int, float, bool, list, dict))
+    }
+    if compact:
+        if isinstance(raw_ctx.get("framework_info"), dict):
+            ctx["framework"] = raw_ctx["framework_info"]
+        if isinstance(raw_ctx.get("reachability_data"), dict):
+            ctx["reachability"] = raw_ctx["reachability_data"]
     redacted_ctx = redact_finding(ctx)
     redacted_findings = [redact_finding(_ensure_canonical_v1(f)) for f in findings]
     doc: dict[str, Any] = {
         "schema_version": SC.SCHEMA_VERSION,
+        **({"compact": True} if compact else {}),
         "metadata": redacted_ctx,
         "findings": redacted_findings,
     }
-    if "suppressed_findings" in raw_ctx and isinstance(raw_ctx["suppressed_findings"], list):
-        doc["suppressed"] = [redact_finding(_ensure_canonical_v1(f)) for f in raw_ctx["suppressed_findings"]]
-    if "potential_leads" in raw_ctx and isinstance(raw_ctx["potential_leads"], list):
-        doc["leads"] = [redact_finding(_ensure_canonical_v1(f)) for f in raw_ctx["potential_leads"]]
+    if compact:
+        doc["positives"] = [
+            redact_finding(_ensure_canonical_v1(f))
+            for f in (raw_ctx.get("positive_findings") or [])
+            if isinstance(f, dict)
+        ]
+        doc["sdk_findings"] = [
+            redact_finding(_ensure_canonical_v1(f))
+            for f in (raw_ctx.get("sdk_findings_list") or [])
+            if isinstance(f, dict)
+        ]
+        doc["refuted_findings"] = [
+            redact_finding(_ensure_canonical_v1(f))
+            for f in (raw_ctx.get("refuted_findings_list") or [])
+            if isinstance(f, dict)
+        ]
+        doc["suppressed"] = [
+            redact_finding(_ensure_canonical_v1(f))
+            for f in (raw_ctx.get("suppressed_findings") or [])
+            if isinstance(f, dict)
+        ]
+        doc["leads"] = [
+            redact_finding(_ensure_canonical_v1(f))
+            for f in (raw_ctx.get("potential_leads") or [])
+            if isinstance(f, dict)
+        ]
+        cov_data = raw_ctx.get("coverage_data")
+        doc["coverage"] = redact_finding(cov_data) if isinstance(cov_data, dict) else {}
+    else:
+        if "suppressed_findings" in raw_ctx and isinstance(raw_ctx["suppressed_findings"], list):
+            doc["suppressed"] = [redact_finding(_ensure_canonical_v1(f)) for f in raw_ctx["suppressed_findings"]]
+        if "potential_leads" in raw_ctx and isinstance(raw_ctx["potential_leads"], list):
+            doc["leads"] = [redact_finding(_ensure_canonical_v1(f)) for f in raw_ctx["potential_leads"]]
+    if compact:
+        return json.dumps(doc, separators=(",", ":"), default=str)
     return json.dumps(doc, indent=2, default=str)
 
 
@@ -1076,14 +1164,14 @@ def render_html(findings: list[dict], context: dict | None = None,
 
 
 def render(findings: list[dict], fmt: str = "markdown", context: dict | None = None,
-           cfg: C.Config | dict | None = None) -> str:
+           cfg: C.Config | dict | None = None, *, compact_json: bool = False) -> str:
     """Render findings behind a unified format dispatch."""
     norm_findings = [_as_v1(f) for f in findings]
     fmt_norm = str(fmt).lower().strip()
     if fmt_norm in ("markdown", "md"):
         return render_markdown(norm_findings, context=context, cfg=cfg)
     elif fmt_norm == "json":
-        return render_json(norm_findings, context=context)
+        return render_json(norm_findings, context=context, compact=compact_json)
     elif fmt_norm == "sarif":
         return render_sarif(norm_findings, context=context)
     elif fmt_norm == "html":

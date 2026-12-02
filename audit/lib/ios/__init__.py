@@ -1,0 +1,35 @@
+"""iOS parity package: IPA ingestion, Info.plist/Entitlements, Mach-O parser, Frida iOS hooks."""
+from __future__ import annotations
+
+from .analyse import analyse_ipa, inventory_ipa
+from .dynamic_ios import (
+    IOS_DEFAULT_HOOKS,
+    IOS_HOOK_DIR,
+    classify_ios_event,
+    load_ios_scripts,
+    run_ios_dynamic,
+)
+from .ipa import entitlement_findings, inspect_ipa, is_ipa, plist_findings
+from .macho import MachoInfo, evaluate_macho, parse_macho, run_ipsw_info, run_rizin_macho
+from .rules_ios import IOS_POSITIVE_IDS, IOS_RULE_META
+
+__all__ = [
+    "IOS_DEFAULT_HOOKS",
+    "IOS_HOOK_DIR",
+    "IOS_POSITIVE_IDS",
+    "IOS_RULE_META",
+    "MachoInfo",
+    "analyse_ipa",
+    "classify_ios_event",
+    "entitlement_findings",
+    "evaluate_macho",
+    "inspect_ipa",
+    "inventory_ipa",
+    "is_ipa",
+    "load_ios_scripts",
+    "parse_macho",
+    "plist_findings",
+    "run_ipsw_info",
+    "run_rizin_macho",
+    "run_ios_dynamic",
+]

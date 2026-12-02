@@ -20,8 +20,8 @@ discrepancy and fix the right doc — don't silently pick one.
   [--include-sdk-sources]`, `sca`,
   `sbom`, `apkid`, `plugins [--list] [--name NAME] [--skip NAME]`, `mobsf`,
   `dynamic [--duration N] [--spoof|--hide-root|--unpin|--proxy]`,
-  `zap start|export`, `report [--format FMT] [--fail-on SEV] [--fail-on-confidence CONF] [--fail-on-coverage] [--include-potential] [--compare PREV_JSON] [--fail-on-regression] [--explain-score] [--bundle OUT_ZIP]`,
-  `all [--jobs N] [--format FMT] [--fail-on SEV] [--fail-on-confidence CONF] [--fail-on-coverage] [--include-potential] [--compare PREV_JSON] [--fail-on-regression] [--skip …]` (honors `--skip report`).
+  `zap start|export`, `report [--format FMT] [--compact-json] [--platform {auto,android,ios}] [--fail-on SEV] [--fail-on-confidence CONF] [--fail-on-coverage] [--include-potential] [--compare PREV_JSON] [--fail-on-regression] [--explain-score] [--bundle OUT_ZIP]`,
+  `all [--jobs N] [--format FMT] [--compact-json] [--platform {auto,android,ios}] [--fail-on SEV] [--fail-on-confidence CONF] [--fail-on-coverage] [--include-potential] [--compare PREV_JSON] [--fail-on-regression] [--skip …]` (honors `--skip report`).
   Every stage also accepts the global `--config/--work-dir/--reports-dir` and
   `--strict`, which exits `2` when a stage cannot run at all (`StageUnavailable`
   → `not_run`, or an enabled optional plugin that fails) — deliberately **not**
@@ -62,7 +62,7 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1276 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1296 passed,
   6 skipped (~60s). No device or network is touched, but the fixture-pipeline
   tests in `TestFindingIdentityStability` do invoke apktool/jadx, so a checkout
   without the vendored tools is not assumed green. (The count is asserted
@@ -110,7 +110,16 @@ discrepancy and fix the right doc — don't silently pick one.
   `frida_setup.py` frida-server install, `device.py` adb, `zap.py` passive proxy.
 - `report.py` and `static.py` are **facades** over split sub-modules
   (`report_{common,baseline,arbitrate,load,score,diff,render}.py` and
-  `static_{common,decode,manifest,scan_code,scan_smali,scan_native,scan_resources,graph,webview,analyse}.py`).
+  `static_{common,decode,manifest,scan_code,scan_smali,scan_native,scan_resources,crossplatform,graph,webview,analyse}.py`).
+  `static_crossplatform.py` runs bounded offline extractors for React Native
+  (`index.android.bundle` / Hermes `.hbc`), Flutter (`libapp.so` / `libflutter.so`),
+  Unity IL2CPP (`global-metadata.dat` / `libil2cpp.so`), and Xamarin assemblies
+  without duplicating Java AST rules, recording scanned vs opaque byte counts
+  into `static.json` (`coverage.crossplatform_scan`) and `coverage.json`.
+  `audit/lib/ios/` (`ipa.py`, `macho.py`, `rules_ios.py`, `analyse.py`,
+  `dynamic_ios.py`) + `audit/frida/ios/*.js` provide the opt-in `--platform ios`
+  / `.ipa` ingestion, `Info.plist`/entitlements checks, bounded Mach-O parser,
+  and iOS Frida suite without altering Android defaults.
   `report.render_app`/`run` and `static.analyse_apk`/`_analyse_apk_impl` stay in the facade so
   the sub-stage calls they make resolve through it.  When monkeypatching in tests, patch the
   module that owns a helper (e.g. `mock.patch("lib.static_manifest._paths_findings", ...)` for an
@@ -245,10 +254,12 @@ discrepancy and fix the right doc — don't silently pick one.
 - Hook scripts communicate only through `_util.js`'s `__send()`; turning raw
   events into findings is `dynamic._collect_keys()`. On Android 15 frida lists
   processes by app *label*, so `dynamic.run()` polls `adb shell pidof <pkg>`
-  after spawn and records the new pid in its log line. It does **not** re-
-  attach the Frida session to that pid — the session stays attached to the
-  originally spawned pid, so a process that is re-spawned after spawn is not
-  re-instrumented. Treat this as a known gap, not implemented behaviour.
+  after spawn and inspects `adb shell ps` for companion/WebView processes. When
+  `config.json: dynamic.enable_child_gating` is `true`, `dynamic.run()` enables
+  Frida `child-added` gating and attaches child PIDs; any uninstrumented child,
+  Zygote-forked `:remote` / `sandboxed_process`, or post-spawn PID is recorded
+  in `dynamic/findings.json` (`process_coverage`) and surfaced as an explicit
+  `DYN-COVERAGE-GAP` (`uninstrumented_child_process`) instead of failing silently.
 - Emulator boots must stay windowed (headless `-no-window` SIGSEGVs this QEMU
   build); AVDs `Root` (userdebug, `adb root`) and `Default` (root-detecting
   apps) per `config.json: device`.

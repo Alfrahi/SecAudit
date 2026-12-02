@@ -76,6 +76,15 @@ from .static_scan_native import (
 from .static_scan_resources import (
     scan_resources,
 )
+from .static_crossplatform import (
+    CROSSPLATFORM_RULE_META,
+    XPLAT_MAX_FILE_BYTES,
+    XPLAT_MAX_TOTAL_BYTES,
+    inspect_hermes_header,
+    inspect_il2cpp_metadata,
+    inspect_xamarin_blob,
+    scan_crossplatform,
+)
 from .static_analyse import (
     ANALYZER_VERSION,
     _inv_cache_digest,
@@ -637,6 +646,7 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
     # are recorded for every caller, not only when the ambient contextvar is set.
     findings += scan_native(ap / "lib", cfg=c, coverage=cov_markers)
     findings += scan_resources(ap, cfg=c, coverage=cov_markers)
+    findings += scan_crossplatform(ap, framework=framework, cfg=c, coverage=cov_markers)
     declared_perms = extract_declared_permissions(md, inv.get("badging"))
     if md.get("unparsed") and not declared_perms:
         C.warn("manifest unparsed and no badging permissions available; skipping permission reachability gating")
@@ -731,10 +741,13 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
 __all__ = [
     "NAT", "shutil",
     "ANALYZER_VERSION",
+    "CROSSPLATFORM_RULE_META",
     "CRYPTO_LEGACY_NON_SECURITY_KEYWORDS",
     "GRAPH_SCHEMA_VERSION",
     "NS",
     "WEBVIEW_RULE_IDS",
+    "XPLAT_MAX_FILE_BYTES",
+    "XPLAT_MAX_TOTAL_BYTES",
     "_EXTERNAL_STAGE_RECORDER",
     "_NATIVE_MAX_BYTES",
     "_analyse_apk_impl",
@@ -764,12 +777,16 @@ __all__ = [
     "extract_declared_permissions",
     "relocate_work_paths",
     "graph_findings",
+    "inspect_hermes_header",
+    "inspect_il2cpp_metadata",
+    "inspect_xamarin_blob",
     "is_launcher_exempt",
     "is_launcher_filter",
     "is_release_build",
     "manifest_findings",
     "parse_manifest",
     "scan_code",
+    "scan_crossplatform",
     "scan_native",
     "scan_resources",
     "scan_smali",

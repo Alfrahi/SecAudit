@@ -175,8 +175,8 @@ globals may be given before or after the command at any nesting depth.
 | Command | Purpose |
 |---|---|
 | `preflight` | Checks every tool, device, MobSF and ZAP (and compares versions against tool_versions.json) |
-| `inventory [--apk X]` | SHA-256, signer cert, aapt badging, SDK levels |
-| `static [--apk X] [--no-decompile] [--no-cache] [--include-sdk-sources]` | apktool + jadx + 116 MASVS rules (Java, native `.so`, smali fallback; plus 33 manifest/resource/graph rules — 149 entries across 134 distinct ids) + component/permission graph + WebView trust-boundary analysis |
+| `inventory [--apk X] [--platform P]` | SHA-256, signer cert, aapt badging, SDK levels (or `.ipa` `Info.plist`) |
+| `static [--apk X] [--platform P] [--no-decompile] [--no-cache] [--include-sdk-sources]` | apktool + jadx + 116 MASVS rules (Java, native `.so`, smali fallback; plus 33 manifest/resource/graph rules — 149 entries across 134 distinct ids) + component/permission graph + WebView trust-boundary analysis + bounded cross-platform asset/snapshot scan (or `.ipa` `Info.plist`/entitlements/Mach-O scan) |
 | `sca [--apk X]` | dependency-check (needs internet for the NVD feed) |
 | `apkid [--apk X]` | APKiD packer/obfuscator/anti-analysis/tracker triage (optional subprocess plugin; also runs inside `all`) |
 | `plugins [--apk X] [--list] [--name NAME] [--skip NAME]` | List discovered optional analyzer plugins, or run them (explicit `--name` overrides `enabled: false`; `--name` and `--skip` repeatable) |
@@ -184,11 +184,11 @@ globals may be given before or after the command at any nesting depth.
 | `mobsf start\|stop\|status` | Manage the local MobSF container (create/stop/inspect) |
 | `mobsf [--apk X]` | MobSF upload/scan/report via REST API |
 | `start mobsf\|zap` | Alias for `<service> start` (same code path) |
-| `dynamic [--apk X] [--pkg P] [--duration N] [--spoof] [--hide-root] [--unpin] [--proxy]` | Frida hooks on device |
+| `dynamic [--apk X] [--pkg P] [--platform P] [--duration N] [--spoof] [--hide-root] [--unpin] [--proxy]` | Frida hooks on device (Android Java or opt-in iOS ObjC) |
 | `zap start` / `zap export [--out DIR] [--apk X]` | Start passive proxy / dump findings |
-| `report [--apk X] [--format FMT] [--fail-on SEV] [--fail-on-confidence CONF] [--fail-on-coverage] [--coverage-gate GATE] [--include-potential] [--compare PREV_JSON] [--fail-on-regression] [--explain-score] [--bundle OUT_ZIP]` | Render reports (markdown, json, sarif, html) per app, plus SUMMARY (`--compare` and `--bundle` target a single `--apk`) |
+| `report [--apk X] [--platform P] [--format FMT] [--compact-json] [--fail-on SEV] [--fail-on-confidence CONF] [--fail-on-coverage] [--coverage-gate GATE] [--include-potential] [--compare PREV_JSON] [--fail-on-regression] [--explain-score] [--bundle OUT_ZIP]` | Render reports (markdown, json, sarif, html) per app, plus SUMMARY (`--compact-json` strips markdown blobs from JSON metadata; `--compare` and `--bundle` target a single `--apk`) |
 | `clean [--apk X] [--yes]` | Reclaim work/ disk + `.cache/`; keeps every JSON result |
-| `all [--apk X] [--jobs N] [--format FMT] [--fail-on-coverage] [--coverage-gate GATE] [--skip X] [--no-decompile] [--no-cache] [--include-sdk-sources] [--with-dynamic] [--duration N] [--proxy] [--compare PREV_JSON] [--fail-on-regression] [--explain-score] [--bundle OUT_ZIP] ...` | Everything except `dynamic` (parallelised across APKs via --jobs) |
+| `all [--apk X] [--platform P] [--jobs N] [--format FMT] [--compact-json] [--fail-on-coverage] [--coverage-gate GATE] [--skip X] [--no-decompile] [--no-cache] [--include-sdk-sources] [--with-dynamic] [--duration N] [--proxy] [--compare PREV_JSON] [--fail-on-regression] [--explain-score] [--bundle OUT_ZIP] ...` | Everything except `dynamic` (parallelised across targets via --jobs) |
 
 `--format` accepts `markdown` (default), `json`, `sarif` or `html`.
 `--coverage-gate` (`stage`, `control` or `test`) selects which coverage
@@ -441,7 +441,8 @@ machine-specific absolute paths.
 
   "native": { "enabled": true },        // pure-Python ELF hardening/JNI .so rules
 
-  "dynamic": { "surface_unmatched_events": false, "uninstall_after": true },
+  "dynamic": { "surface_unmatched_events": false, "uninstall_after": true,
+               "enable_child_gating": false },
 
   "cache": { "enabled": true, "max_entries": 20, "max_bytes": 2147483648 },
 
@@ -543,7 +544,7 @@ broken — keep that property.
 |---|---|---|---|
 | `preflight` | `preflight.py` | tools, adb, docker, frida, AVDs, MobSF/ZAP reachability | — |
 | `inventory` | `inventory.py` | APK bytes, apksigner, aapt badging | `inventory.json` |
-| `static` | `static.py` (facade) + `static_common.py`, `static_decode.py`, `static_manifest.py`, `static_scan_code.py`, `static_scan_smali.py`, `static_scan_native.py`, `static_scan_resources.py`, `static_graph.py`, `static_webview.py`, `static_analyse.py`, `rules_code.py`, `rules_manifest.py`, `secrets.py` | apktool tree, jadx sources, res/assets, `lib/<abi>/*.so` | `static.json`, `component_graph.json` + `apktool/`, `jadx/`, `apk.path` |
+| `static` | `static.py` (facade) + `static_common.py`, `static_decode.py`, `static_manifest.py`, `static_scan_code.py`, `static_scan_smali.py`, `static_scan_native.py`, `static_scan_resources.py`, `static_crossplatform.py`, `static_graph.py`, `static_webview.py`, `static_analyse.py`, `ios/{ipa,macho,rules_ios,analyse}.py`, `rules_code.py`, `rules_manifest.py`, `secrets.py` | apktool tree, jadx sources, res/assets, cross-platform bundles/snapshots, `lib/<abi>/*.so` (or `.ipa` zip) | `static.json`, `component_graph.json` + `apktool/`, `jadx/`, `apk.path` |
 | `sca` | `sca.py` | APK / extracted jars & resources | `sca.json` + `dc-apk/`, `jars/`, `dc-jars/` |
 | `sbom` | `sbom.py` | `sca.json` inventory + APK DEX string tables | `sbom.cdx.json`, `sbom.spdx.json` |
 | `apkid` | `plugins/runner.py` + `plugins/apkid/runner.py` + `apkid.py` | APK bytes via the `apkid` subprocess (GPL, external only) | `findings.apkid.json` + `.status.json`, `run_manifest.json` |
@@ -948,13 +949,24 @@ ever sent to a third party beyond what the app itself sends.
   first activity a process creates is therefore usually already past when its
   hook attaches.
 
-### Process naming
+### Process naming and multi-process coverage
 
 On Android 15, `frida` enumerates processes by app *label* (e.g. "Vuln
 Fixture"), not package name. The toolkit spawns the package directly, attaches
-to that spawned PID, and then polls `adb shell pidof <package>` to record the
-running PID in its log line; it does not re-attach the Frida session if the
-process re-spawns afterwards.
+to that spawned PID, and polls `adb shell pidof <package>` plus `adb shell ps`
+to detect child/companion processes (`:remote`, WebView `sandboxed_process*`) or
+re-spawned PIDs. Setting `dynamic.enable_child_gating: true` enables Frida child
+gating (`child-added`) to attach forked child PIDs; any uninstrumented child or
+Zygote-forked process is recorded in `dynamic/findings.json` (`process_coverage`)
+and emitted as a `DYN-COVERAGE-GAP` (`uninstrumented_child_process`) rather than
+omitted silently.
+
+With `--unpin`, `04_ssl.js` also covers Android Network Security Config
+(`NetworkSecurityTrustManager.checkPins` / `checkServerTrusted`), Conscrypt
+`TrustManagerImpl.checkTrustedRecursive`, and Kotlin OkHttp 4 pinning
+(`CertificatePinner['check$okhttp']` and `OkHostnameVerifier`). For `--platform
+ios`, `audit/lib/ios/dynamic_ios.py` loads `audit/frida/ios/*.js` with the
+Objective-C bridge.
 
 ### frida-server
 
@@ -1832,7 +1844,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1276 passed, 6 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1296 passed, 6 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .

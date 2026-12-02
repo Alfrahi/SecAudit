@@ -12,8 +12,10 @@ from __future__ import annotations
 import json
 import re
 import sys
+import threading
 import time
 from pathlib import Path
+from typing import Any
 
 from . import common as C
 from . import device as D
@@ -249,21 +251,28 @@ def _infer_dynamic_context(hook: str | None, d: dict, rule: str) -> dict[str, st
     return out_ctx
 
 
-def _events_to(findings: list[dict]):
+def _events_to(findings: list[dict], lock: threading.Lock | None = None):
     def on_message(msg, data):
         payload = msg.get("payload") if isinstance(msg, dict) else None
+        item: dict | None = None
         if payload and payload.get("hook"):
-            findings.append(payload)
+            item = payload
         elif isinstance(msg, dict) and msg.get("type") == "error":
             # Frida delivers script syntax errors, load() failures and agent
             # exceptions as `error` messages with no payload; dropping them
             # silently hid a broken hook from the report.  Route
             # them onto the _util channel, where they classify as
             # DYN-HOOK-ERROR, redacted and clipped like every other error.
-            findings.append({"hook": "_util", "ts": 0, "data": {
+            item = {"hook": "_util", "ts": 0, "data": {
                 "event": "frida_error",
                 "msg": C.redact(str(msg.get("description", ""))[:200]),
-            }})
+            }}
+        if item is not None:
+            if lock is not None:
+                with lock:
+                    findings.append(item)
+            else:
+                findings.append(item)
     return on_message
 
 
@@ -284,10 +293,13 @@ def _platform_trust_manager(name: str) -> bool:
 def _classify_unpin_event(ev_name: str, d: dict) -> tuple[str, str, str, str, str, str] | None:
     """Classify unpin_accept / unpin_hostname events consistently across ssl and emulator channels."""
     if "unpin_accept" in ev_name:
+        ev = f"chain_len={d.get('chain_len')} auth={d.get('auth')}"
+        if d.get("host"):
+            ev += f" host={d.get('host')}"
         return (
             "high", "TLS validation bypassed by unpin mode", "confirmed",
             "MASVS-NETWORK-2", "DYN-SSL-UNPIN",
-            f"chain_len={d.get('chain_len')} auth={d.get('auth')}",
+            ev,
         )
     if "unpin_hostname" in ev_name:
         # A hostname-verifier hook firing is only a real bypass when
@@ -391,7 +403,7 @@ def _collect_keys(findings: list[dict], cfg: dict | None = None) -> dict:
                     sev, title, confidence = "critical", "WebView proceeds through SSL error", "confirmed"
                     masvs, rule = "MASVS-NETWORK-2", "DYN-WEB-SSL"
                     evidence = "SslErrorHandler.proceed() invoked"
-                elif "checkServerTrusted" in ev_name:
+                elif "checkServerTrusted" in ev_name or "checkTrustedRecursive" in ev_name:
                     outcome = str(d.get("outcome", "observed"))
                     tm = str(d.get("trust_manager", "") or "")
                     # A *missing* identity is unknown, not custom: when a hook's
@@ -406,8 +418,18 @@ def _collect_keys(findings: list[dict], cfg: dict | None = None) -> dict:
                     else:
                         sev, title, confidence = "info", f"TLS trust check {outcome}", "confirmed"
                         masvs, rule = "MASVS-NETWORK-2", "DYN-SSL-OBS"
+                        host_note = f" host={d.get('host')}" if d.get("host") else ""
                         evidence = (f"trust_manager={tm or 'unknown'} "
-                                    f"chain_len={d.get('chain_len')} subject={d.get('subject')}")
+                                    f"chain_len={d.get('chain_len')} subject={d.get('subject')}{host_note}")
+                elif ev_name == "NetworkSecurityTrustManager.checkPins":
+                    outcome = str(d.get("outcome", "observed"))
+                    if outcome == "accepted":
+                        sev, title, confidence = "info", "Network Security Config certificate pinning validated", "confirmed"
+                        masvs, rule = "MASVS-NETWORK-2", "DYN-SSL-PINNING-ACTIVE"
+                    else:
+                        sev, title, confidence = "info", f"Network Security Config checkPins {outcome}", "confirmed"
+                        masvs, rule = "MASVS-NETWORK-2", "DYN-SSL-OBS"
+                    evidence = f"trust_manager={d.get('trust_manager')} chain_len={d.get('chain_len')}"
                 elif "HostnameVerifier" in ev_name:
                     sev, title, confidence = "info", f"Hostname verification verdict={d.get('verdict')}", "confirmed"
                     masvs, rule = "MASVS-NETWORK-2", "DYN-SSL-OBS"
@@ -421,13 +443,15 @@ def _collect_keys(findings: list[dict], cfg: dict | None = None) -> dict:
                 elif "unpin_okhttp" in ev_name:
                     sev, title, confidence = "high", "TLS validation bypassed by unpin mode (OkHttp)", "confirmed"
                     masvs, rule = "MASVS-NETWORK-2", "DYN-SSL-UNPIN"
-                    evidence = f"host={d.get('host')}"
+                    method = d.get("method")
+                    evidence = f"host={d.get('host')}" + (f" method={method}" if method else "")
                 elif "pinning_active" in ev_name:
                     if d.get("pins_count") == 0:
                         continue
                     sev, title, confidence = "info", "Certificate pinning validated at runtime", "confirmed"
                     masvs, rule = "MASVS-NETWORK-2", "DYN-SSL-PINNING-ACTIVE"
-                    evidence = f"host={d.get('host')}"
+                    method = d.get("method")
+                    evidence = f"host={d.get('host')}" + (f" method={method}" if method else "")
                 elif ev_name == "conscrypt_hooked":
                     continue
                 else:
@@ -737,6 +761,16 @@ def _collect_keys(findings: list[dict], cfg: dict | None = None) -> dict:
                     masvs, rule = "", "DYN-COVERAGE-GAP"
                     evidence = (f"class {d.get('cls')} never loaded after retries; its hooks did not run"
                                 if d.get("cls") else "Java bridge never became available")
+                elif ev_name == "uninstrumented_child_process":
+                    proc_name = str(d.get("process") or "unknown")
+                    proc_pid = d.get("pid")
+                    cg = bool(d.get("child_gating_enabled", False))
+                    sev, title, confidence = "info", f"Uninstrumented target process observed: {proc_name}", "confirmed"
+                    masvs, rule = "", "DYN-COVERAGE-GAP"
+                    evidence = (
+                        f"target spawned uninstrumented process '{proc_name}' (pid={proc_pid}); "
+                        f"dynamic.enable_child_gating={cg} (Zygote-forked or post-spawn PID not attached)"
+                    )
                 elif ev_name in ("installer_error", "perform_error", "boot_error",
                          "java_bridge_missing", "frida_error"):
                     sev, title, confidence = "low", f"Hook error ({ev_name})", "confirmed"
@@ -754,6 +788,13 @@ def _collect_keys(findings: list[dict], cfg: dict | None = None) -> dict:
                 else:
                     sev, title, confidence = "info", f"Environment control: {ev_name}", "confirmed"
                     evidence = json.dumps(d)[:200]
+            elif isinstance(h, str) and h.startswith("ios_"):
+                from .ios import dynamic_ios as IOS_DYN
+
+                ios_cls = IOS_DYN.classify_ios_event(h, d)
+                if ios_cls is None:
+                    continue
+                sev, title, confidence, masvs, rule, evidence = ios_cls
             else:
                 # An unrecognised hook name produces no finding; count it as a
                 # skipped event (with a one-line note per hook) so a renamed or
@@ -776,6 +817,8 @@ def _collect_keys(findings: list[dict], cfg: dict | None = None) -> dict:
             for k in ("method", "cls"):
                 if d.get(k):
                     rec[k] = str(d[k])
+            if h == "_util" and d.get("process") and "cls" not in rec:
+                rec["cls"] = str(d["process"])
             dyn_ctx = _infer_dynamic_context(h, d, rule)
             for k in ("hook_class", "hook_method", "caller_cls", "caller_method", "discriminator"):
                 if dyn_ctx.get(k):
@@ -925,7 +968,7 @@ def collect_observations(events: list[dict]) -> list[dict]:
                 rule_id = "WEB-SSL-ERROR"
                 obs_state = "refuted_by_observation"
                 evidence = "SslErrorHandler.cancel() invoked on SSL error"
-            elif "checkServerTrusted" in ev_name:
+            elif "checkServerTrusted" in ev_name or "checkTrustedRecursive" in ev_name:
                 outcome = str(d.get("outcome", ""))
                 tm = str(d.get("trust_manager", "") or "")
                 tm_known = bool(tm) and tm not in ("undefined", "null")
@@ -1034,7 +1077,13 @@ def collect_observations(events: list[dict]) -> list[dict]:
     return list(aggregated.values())
 
 
-def _persist(outdir: Path, events: list[dict], cfg: C.Config | dict | None = None) -> dict:
+def _persist(
+    outdir: Path,
+    events: list[dict],
+    cfg: C.Config | dict | None = None,
+    *,
+    process_coverage: dict[str, Any] | None = None,
+) -> dict:
     """Write the dynamic stage's result JSONs and return the finding summary.
 
     events.json is written first so a later failure never loses the raw
@@ -1059,6 +1108,8 @@ def _persist(outdir: Path, events: list[dict], cfg: C.Config | dict | None = Non
             engine="dynamic",
         )
         summary["skipped_events"] = sum(int(v) for v in skipped.values()) if skipped else 0
+        if process_coverage is not None:
+            summary["process_coverage"] = process_coverage
         summary = C.redact_data(summary)
         C.write_json(outdir / "findings.json", summary)
     except Exception as exc:
@@ -1088,6 +1139,81 @@ def _persist(outdir: Path, events: list[dict], cfg: C.Config | dict | None = Non
         except Exception:
             pass
     return summary
+
+
+def _discover_target_processes(serial: str, package: str) -> list[dict[str, Any]]:
+    """List running processes belonging to ``package`` (companion/:remote/WebView sandboxes)."""
+    out: list[dict[str, Any]] = []
+    seen_pids: set[int] = set()
+    try:
+        ps_res = D.adb(
+            "-s", serial, "shell", "ps", "-A", "-o", "UID,PID,PPID,NAME",
+            timeout=15,
+        )
+        rows = (ps_res.stdout or "").splitlines() if getattr(ps_res, "returncode", 1) == 0 else []
+    except Exception:
+        rows = []
+
+    parsed_rows: list[tuple[str, int, int | None, str]] = []
+    target_uids: set[str] = set()
+    for line in rows:
+        parts = line.strip().split()
+        if len(parts) < 4:
+            continue
+        uid, pid_s, ppid_s, name = parts[0], parts[1], parts[2], parts[-1]
+        if not pid_s.isdigit():
+            continue
+        pid_i = int(pid_s)
+        ppid_i = int(ppid_s) if ppid_s.isdigit() else None
+        parsed_rows.append((uid, pid_i, ppid_i, name))
+        if name == package or name.startswith(package + ":"):
+            target_uids.add(uid)
+
+    for uid, pid_i, ppid_i, name in parsed_rows:
+        name_low = name.lower()
+        is_target = (name == package or name.startswith(package + ":"))
+        is_isolated_webview = "sandboxed_process" in name_low and (
+            "webview" in name_low or package in name
+        )
+        is_uid_sandbox = (
+            uid in target_uids
+            and ("sandboxed_process" in name_low or "webview" in name_low)
+        )
+        if (is_target or is_uid_sandbox or is_isolated_webview) and pid_i not in seen_pids:
+            seen_pids.add(pid_i)
+            out.append({"pid": pid_i, "ppid": ppid_i, "uid": uid, "name": name})
+
+    if not out:
+        try:
+            probe = D.adb("-s", serial, "shell", "pidof", package, timeout=15)
+            stdout = (probe.stdout or "").strip() if getattr(probe, "returncode", 1) == 0 else ""
+            for tok in stdout.split():
+                if tok.isdigit():
+                    pid_i = int(tok)
+                    if pid_i not in seen_pids:
+                        seen_pids.add(pid_i)
+                        out.append({"pid": pid_i, "ppid": None, "uid": "", "name": package})
+        except Exception:
+            pass
+    return sorted(out, key=lambda r: int(r["pid"]))
+
+
+def _merge_discovered_processes(
+    observed: dict[int, dict[str, Any]],
+    rows: list[dict[str, Any]],
+) -> None:
+    for row in rows:
+        pid_i = int(row["pid"])
+        prev = observed.get(pid_i)
+        if prev is None:
+            observed[pid_i] = dict(row)
+        else:
+            if row.get("name") and (not prev.get("uid") or ":" in str(row.get("name"))):
+                prev["name"] = row["name"]
+            if row.get("uid") and not prev.get("uid"):
+                prev["uid"] = row["uid"]
+            if row.get("ppid") is not None and prev.get("ppid") is None:
+                prev["ppid"] = row["ppid"]
 
 
 def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
@@ -1162,7 +1288,70 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
             D.clear_data(serial, package)
 
             events: list[dict] = []
+            events_lock = threading.Lock()
+            child_lock = threading.Lock()
             saved = False
+            enable_child_gating = bool(c.get("dynamic.enable_child_gating", False))
+            instrumented_pids: set[int] = set()
+            observed_processes: dict[int, dict[str, Any]] = {}
+            child_sessions: list[tuple[Any, Any]] = []
+            spawned_pid: int | None = None
+            child_added_cb = None
+
+            def _record_pidof_tokens(stdout: str) -> list[int]:
+                pids: list[int] = []
+                for tok in (stdout or "").strip().split():
+                    if tok.isdigit():
+                        pid_val = int(tok)
+                        pids.append(pid_val)
+                        with child_lock:
+                            observed_processes.setdefault(
+                                pid_val,
+                                {"pid": pid_val, "ppid": None, "uid": "", "name": package},
+                            )
+                return pids
+
+            def _finalize_process_coverage() -> dict[str, Any]:
+                try:
+                    discovered = _discover_target_processes(serial, package)
+                    with child_lock:
+                        _merge_discovered_processes(observed_processes, discovered)
+                except Exception:
+                    pass
+                with child_lock:
+                    inst_snapshot = sorted(instrumented_pids)
+                    obs_list = sorted(observed_processes.values(), key=lambda r: int(r["pid"]))
+                uninst = [
+                    row for row in obs_list
+                    if int(row["pid"]) not in inst_snapshot
+                ]
+                with events_lock:
+                    seen_gap = {
+                        (e.get("data") or {}).get("pid")
+                        for e in events
+                        if e.get("hook") == "_util"
+                        and (e.get("data") or {}).get("event") == "uninstrumented_child_process"
+                    }
+                    for row in uninst:
+                        if row["pid"] not in seen_gap:
+                            events.append({
+                                "hook": "_util",
+                                "ts": 0,
+                                "data": {
+                                    "event": "uninstrumented_child_process",
+                                    "pid": row["pid"],
+                                    "process": row.get("name") or package,
+                                    "child_gating_enabled": enable_child_gating,
+                                },
+                            })
+                            seen_gap.add(row["pid"])
+                return {
+                    "spawned_pid": spawned_pid,
+                    "child_gating_enabled": enable_child_gating,
+                    "instrumented_pids": inst_snapshot,
+                    "observed_processes": obs_list,
+                    "uninstrumented_processes": uninst,
+                }
 
             def _save_events() -> dict | None:
                 """Persist the collected events exactly once.
@@ -1176,13 +1365,14 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                 nonlocal saved
                 if saved:
                     return None
+                proc_cov = _finalize_process_coverage() if spawned_pid is not None else None
                 try:
-                    summary = _persist(outdir, events, cfg=c)
+                    summary = _persist(outdir, events, cfg=c, process_coverage=proc_cov)
                     saved = True
                     return summary
                 except KeyboardInterrupt:
                     C.warn("interrupted while saving; retrying once")
-                    summary = _persist(outdir, events, cfg=c)
+                    summary = _persist(outdir, events, cfg=c, process_coverage=proc_cov)
                     saved = True
                     raise
                 except Exception as exc:
@@ -1197,9 +1387,77 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                 D.adb("-s", serial, "shell", "am", "force-stop", package, timeout=60)
                 activity = _launchable_activity(inv)
                 pid = dev.spawn([package])
+                spawned_pid = int(pid)
                 session = dev.attach(pid)
+                with child_lock:
+                    instrumented_pids.add(spawned_pid)
+
+                if enable_child_gating:
+                    def _on_child_added(child) -> None:
+                        cpid = int(getattr(child, "pid", 0) or 0)
+                        c_ident = str(getattr(child, "identifier", "") or "")
+                        c_origin = str(getattr(child, "origin", "") or "")
+                        c_ppid = int(getattr(child, "parent_pid", 0) or 0)
+                        if cpid <= 0:
+                            return
+                        with child_lock:
+                            if cpid in instrumented_pids:
+                                return
+                            if c_ppid and c_ppid not in instrumented_pids and package not in c_ident:
+                                return
+                        try:
+                            csess = dev.attach(cpid)
+                            if hasattr(csess, "enable_child_gating"):
+                                csess.enable_child_gating()
+                            cscript = csess.create_script(js)
+                            cscript.on("message", _events_to(events, lock=events_lock))
+                            cscript.load()
+                            dev.resume(cpid)
+                            with child_lock:
+                                instrumented_pids.add(cpid)
+                                child_sessions.append((csess, cscript))
+                                observed_processes.setdefault(
+                                    cpid,
+                                    {"pid": cpid, "ppid": c_ppid or spawned_pid, "uid": "", "name": c_ident or package},
+                                )
+                            with events_lock:
+                                events.append({
+                                    "hook": "_util",
+                                    "ts": 0,
+                                    "data": {
+                                        "event": "child_attached",
+                                        "pid": cpid,
+                                        "identifier": c_ident,
+                                        "origin": c_origin,
+                                    },
+                                })
+                        except Exception as exc:
+                            with events_lock:
+                                events.append({
+                                    "hook": "_util",
+                                    "ts": 0,
+                                    "data": {
+                                        "event": "installer_error",
+                                        "cls": f"child_pid_{cpid}",
+                                        "msg": C.redact(str(exc)[:160]),
+                                    },
+                                })
+
+                    if callable(getattr(dev, "on", None)):
+                        try:
+                            dev.on("child-added", _on_child_added)
+                            child_added_cb = _on_child_added
+                        except Exception as exc:
+                            C.warn(f"could not attach child-added handler: {exc}")
+                    if callable(getattr(session, "enable_child_gating", None)):
+                        try:
+                            session.enable_child_gating()
+                            C.log(f"enabled Frida child gating for {package}")
+                        except Exception as exc:
+                            C.warn(f"enable_child_gating failed: {exc}")
+
                 script = session.create_script(js)
-                script.on("message", _events_to(events))
+                script.on("message", _events_to(events, lock=events_lock))
                 script.load()
                 dev.resume(pid)
                 # Deliver the launch intent if the activity was not started during spawn
@@ -1209,18 +1467,24 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                     time.sleep(1)
                     probe = D.adb("-s", serial, "shell", "pidof", package, timeout=30)
                     if probe.stdout.strip():
-                        pid = int(probe.stdout.strip().split()[0])
+                        pids = _record_pidof_tokens(probe.stdout)
+                        if pids:
+                            pid = pids[0]
                         break
                 else:
                     C.warn(f"{package} never appeared; hooks may not have fired")
 
+                discovered_after_launch = _discover_target_processes(serial, package)
+                with child_lock:
+                    _merge_discovered_processes(observed_processes, discovered_after_launch)
                 C.log(f"instrumented pid {pid} - exercising {package}")
                 # Per-target wait: an interrupt on one target must not zero the
                 # requested duration for the remaining targets.
                 wait = duration
                 if wait is None:
+                    stdin = sys.__stdin__
                     try:
-                        if not sys.__stdin__.isatty():
+                        if not (stdin and stdin.isatty()):
                             wait = 60
                         else:
                             input("press Enter when finished with the app (or Ctrl-C to abort): ")
@@ -1236,6 +1500,21 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                     # Ctrl-C during the observation window must still detach and write
                     # the collected events/findings, not discard them.
                     C.warn("interrupted, detaching")
+                discovered_pre_detach = _discover_target_processes(serial, package)
+                with child_lock:
+                    _merge_discovered_processes(observed_processes, discovered_pre_detach)
+                if child_added_cb is not None and callable(getattr(dev, "off", None)):
+                    try:
+                        dev.off("child-added", child_added_cb)
+                    except Exception:
+                        pass
+                with child_lock:
+                    child_snap = list(child_sessions)
+                for csess, _cscript in child_snap:
+                    try:
+                        csess.detach()
+                    except Exception:
+                        pass
                 try:
                     session.detach()
                 except KeyboardInterrupt:

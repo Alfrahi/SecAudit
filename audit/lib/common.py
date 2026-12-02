@@ -799,6 +799,7 @@ KNOWN_CONFIG_SCHEMA = {
         "graph_max_nodes": (int,),
         "graph_max_edges": (int,),
         "secrets": (dict,),
+        "crossplatform": (dict,),
     },
     "native": {
         "enabled": (bool,),
@@ -817,6 +818,7 @@ KNOWN_CONFIG_SCHEMA = {
         "flowdroid": (dict,),
         "capa": (dict,),
         "ghidra": (dict,),
+        "ipsw": (dict,),
     },
     "ai": {
         "enabled": (bool,),
@@ -831,6 +833,7 @@ KNOWN_CONFIG_SCHEMA = {
     "dynamic": {
         "surface_unmatched_events": (bool,),
         "uninstall_after": (bool,),
+        "enable_child_gating": (bool,),
     },
     "cache": {
         "enabled": (bool,),
@@ -1421,6 +1424,7 @@ def load_config(path: Path | str | None = None) -> Config:
         "dynamic": {
             "surface_unmatched_events": False,
             "uninstall_after": True,
+            "enable_child_gating": False,
         },
         "cache": {
             "enabled": True,

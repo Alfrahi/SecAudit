@@ -327,7 +327,7 @@ def evaluate_coverage(
     weakness_counts = dict(Counter(w["status"] for w in weaknesses_out))
     test_counts = dict(Counter(t["status"] for t in tests_out))
 
-    return {
+    out_doc: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
         "package": package,
         "generated_at": C.now_iso(),
@@ -354,6 +354,12 @@ def evaluate_coverage(
         "weaknesses": weaknesses_out,
         "tests": tests_out,
     }
+    static_doc = C.read_json(wd / "static.json")
+    if isinstance(static_doc, dict):
+        static_cov = static_doc.get("coverage")
+        if isinstance(static_cov, dict) and isinstance(static_cov.get("crossplatform_scan"), dict):
+            out_doc["crossplatform"] = dict(static_cov["crossplatform_scan"])
+    return out_doc
 
 
 def write_coverage(

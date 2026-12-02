@@ -258,7 +258,8 @@
   },
   "dynamic": {
     "surface_unmatched_events": false,
-    "uninstall_after": true
+    "uninstall_after": true,
+    "enable_child_gating": false
   },
   "cache": {
     "enabled": true,
