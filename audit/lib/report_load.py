@@ -76,6 +76,18 @@ def _backfill_metadata(f: dict) -> dict:
     # Engine-local ids (DYN-*, ZAP-*) have no rule-table entry; give them a
     # generic action instead of rendering an empty Remediation/Verification.
     raw = str(f.get("rule_id") or "")
+    if raw.upper().startswith(("IOS-", "DYN-IOS-")):
+        from .ios import rules_ios as RI
+        ios_meta = RI.IOS_RULE_META.get(raw.upper(), {})
+        for key in ("title", "description", "impact", "remediation", "verify", "cwe", "masvs"):
+            if ios_meta.get(key) and not str(f.get(key) or "").strip():
+                f[key] = ios_meta[key]
+    if raw.upper().startswith("XPLAT-"):
+        from . import static_crossplatform as SX
+        xp_meta = SX.CROSSPLATFORM_RULE_META.get(raw.upper(), {})
+        for key in ("description", "impact", "remediation", "verify", "cwe"):
+            if xp_meta.get(key) and not str(f.get(key) or "").strip():
+                f[key] = xp_meta[key]
     if raw.upper().startswith(("DYN-", "ZAP-")):
         if not str(f.get("remediation") or "").strip():
             f["remediation"] = ("Re-run the dynamic/proxy stage so this surface is actually "

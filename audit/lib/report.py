@@ -136,9 +136,39 @@ from .report_render import (
 )
 
 
+def _compact_coverage_payload(cov_doc: dict) -> dict[str, Any]:
+    """Return compact structured coverage summary without full rule-list bloat."""
+    return {
+        "stages": cov_doc.get("stages", {}),
+        "summary": cov_doc.get("summary", {}),
+        "controls": [
+            {
+                "id": ctrl.get("id"),
+                "group": ctrl.get("group"),
+                "status": ctrl.get("status"),
+                "findings": ctrl.get("findings", 0),
+                "weaknesses_automated": ctrl.get("weaknesses_automated", 0),
+                "weaknesses_total": ctrl.get("weaknesses_total", 0),
+            }
+            for ctrl in (cov_doc.get("controls") or [])
+        ],
+        **({"crossplatform": cov_doc["crossplatform"]} if "crossplatform" in cov_doc else {}),
+    }
+
+
+def _compact_reachability_payload(comp_graph: dict, wv_trust: dict) -> dict[str, Any]:
+    """Return compact structured component-graph and WebView trust summaries."""
+    return {
+        **({"component_graph": comp_graph.get("summary", {})} if isinstance(comp_graph, dict) and comp_graph.get("summary") else {}),
+        **({"webview_trust": wv_trust.get("summary", {})} if isinstance(wv_trust, dict) and wv_trust.get("summary") else {}),
+    }
+
+
 def render_app(apk: Path, include_potential: bool = False,
                cfg: C.Config | dict | None = None,
-               fmt: str = "markdown") -> RenderResult:
+               fmt: str = "markdown",
+               *,
+               compact_json: bool = False) -> RenderResult:
     c = C.as_config(cfg)
     slug = C.workdir_for(apk, cfg=c).name
     findings = [redact_finding(f) for f in load_findings(slug, cfg=c)]
@@ -301,9 +331,24 @@ def render_app(apk: Path, include_potential: bool = False,
         m = re.search(r"osv:\s*queried(?:\s*\([^)]*\))?", db_state)
         reason = m.group(0) if m else "osv: queried"
         coverage_notes += f"\n\n_Coverage note (SCA): {reason}._"
+    xplat_cov = static_cov.get("crossplatform_scan") if isinstance(static_cov, dict) else None
+    if isinstance(xplat_cov, dict):
+        scanned_b = int(xplat_cov.get("text_scanned_bytes", 0)) + int(
+            xplat_cov.get("binary_strings_scanned_bytes", 0)
+        )
+        coverage_notes += (
+            f"\n\n_Coverage note (cross-platform static): framework={xplat_cov.get('framework', 'unknown')}, "
+            f"artifacts={xplat_cov.get('artifacts_scanned', 0)}/{xplat_cov.get('artifacts_found', 0)}, "
+            f"scanned={scanned_b}B (text={xplat_cov.get('text_scanned_bytes', 0)}B, "
+            f"binary_strings={xplat_cov.get('binary_strings_scanned_bytes', 0)}B), "
+            f"opaque={xplat_cov.get('opaque_bytes', 0)}B, "
+            f"cap_skipped={xplat_cov.get('skipped_cap_bytes', 0)}B._"
+        )
 
+    platform_val = str(inv.get("platform") or "").strip().lower()
     context = {
         "pkg": inv.get("package") or slug,
+        **({"platform": platform_val} if platform_val == "ios" else {}),
         "version": ver,
         "apk": str(apk),
         "sha": inv.get("sha256", "n/a"),
@@ -335,9 +380,15 @@ def render_app(apk: Path, include_potential: bool = False,
         "sbom_section": sbom_section,
         "honesty_note": honesty_note,
         "appendix_b": appendix_b,
+        "framework_info": framework if isinstance(framework, dict) else {},
+        "positive_findings": [redact_finding(f) for f in pos],
+        "sdk_findings_list": [redact_finding(f) for f in sdk_findings],
+        "refuted_findings_list": [redact_finding(f) for f in refuted],
+        "coverage_data": _compact_coverage_payload(cov_doc),
+        "reachability_data": _compact_reachability_payload(comp_graph, wv_trust),
     }
     curated_findings = primary
-    text = render(curated_findings, fmt=fmt, context=context, cfg=c)
+    text = render(curated_findings, fmt=fmt, context=context, cfg=c, compact_json=compact_json)
     ext_map = {"markdown": "md", "md": "md", "json": "json", "sarif": "sarif", "html": "html"}
     ext = ext_map.get(fmt.lower(), "md")
     out = C.reports_dir(cfg=c) / f"{slug}-report.{ext}"
@@ -354,6 +405,7 @@ def build_json_report_doc(
     *,
     include_potential: bool = False,
     cfg: C.Config | dict | None = None,
+    compact_json: bool = False,
 ) -> dict[str, Any]:
     """Build the curated SecAudit JSON report payload matching ``render_app`` schema."""
     c = C.as_config(cfg)
@@ -362,11 +414,17 @@ def build_json_report_doc(
     active = _active(findings)
     suppressed = [f for f in findings if f.get("suppressed")]
     inv = C.read_json(C.work_dir(cfg=c) / slug / "inventory.json") or {}
+    static_data = C.read_json(C.work_dir(cfg=c) / slug / "static.json") or {}
+    framework = inv.get("framework") or static_data.get("framework") or {}
     score, rating = _score(findings, include_potential=include_potential, cfg=c)
+    pos = [f for f in active if _is_positive(f)]
+    sdk_findings = [f for f in active if f.get("origin") == "sdk"]
     app_findings = [f for f in active if f.get("origin") != "sdk"]
-    primary, potential_leads, _ = partition_app_findings(app_findings, include_potential=include_potential)
-    context = {
+    primary, potential_leads, refuted = partition_app_findings(app_findings, include_potential=include_potential)
+    platform_val = str(inv.get("platform") or "").strip().lower()
+    context: dict[str, Any] = {
         "pkg": inv.get("package") or slug,
+        **({"platform": platform_val} if platform_val == "ios" else {}),
         "apk": str(apk),
         "sha": inv.get("sha256", "n/a"),
         "score": score,
@@ -374,7 +432,34 @@ def build_json_report_doc(
         "suppressed_findings": [redact_finding(f) for f in suppressed],
         "potential_leads": [redact_finding(f) for f in potential_leads],
     }
-    return json.loads(render_json(primary, context=context))
+    if compact_json:
+        stale_days = int(c.get("report.stale_after_days", 30) or 30)
+        cov_doc = CE.evaluate_coverage(
+            C.work_dir(cfg=c) / slug,
+            findings,
+            package=inv.get("package") or slug,
+            stale_after_days=stale_days,
+        )
+        comp_graph = (
+            static_data.get("component_graph")
+            if isinstance(static_data, dict) and isinstance(static_data.get("component_graph"), dict)
+            else (C.read_json(C.work_dir(cfg=c) / slug / "component_graph.json") or {})
+        )
+        wv_trust = (
+            static_data.get("webview_trust")
+            if isinstance(static_data, dict) and isinstance(static_data.get("webview_trust"), dict)
+            else {}
+        )
+        context.update({
+            "version": inv.get("version_name") or inv.get("version") or "?",
+            "framework_info": framework if isinstance(framework, dict) else {},
+            "positive_findings": [redact_finding(f) for f in pos],
+            "sdk_findings_list": [redact_finding(f) for f in sdk_findings],
+            "refuted_findings_list": [redact_finding(f) for f in refuted],
+            "coverage_data": _compact_coverage_payload(cov_doc),
+            "reachability_data": _compact_reachability_payload(comp_graph, wv_trust),
+        })
+    return json.loads(render_json(primary, context=context, compact=compact_json))
 
 
 def _parse_existing_summary(text: str) -> tuple[dict[str, str], dict[str, str]]:
@@ -417,14 +502,16 @@ def run(apks: list[Path], fail_on: str | None = None,
         fail_on_coverage: bool = False,
         coverage_gate: str = "stage",
         fmt: str = "markdown",
-        cfg: C.Config | dict | None = None) -> int:
+        cfg: C.Config | dict | None = None,
+        *,
+        compact_json: bool = False) -> int:
     if not apks:
         C.warn("no APKs to report on")
         return 1
     c = C.as_config(cfg)
     rendered: list[tuple[Path, Path, list[dict]]] = []
     for apk in apks:
-        res = render_app(apk, include_potential=include_potential, cfg=c, fmt=fmt)
+        res = render_app(apk, include_potential=include_potential, cfg=c, fmt=fmt, compact_json=compact_json)
         rendered.append((apk, res.path, res.findings))
         C.ok(f"report -> {res.path}")
     summary = C.reports_dir(cfg=c) / "SUMMARY.md"

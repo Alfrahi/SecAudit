@@ -55,7 +55,13 @@ def _sources(finding: dict) -> set[str]:
 
 
 def _is_positive(f: dict) -> bool:
-    return bool(f.get("positive")) or f.get("rule_id") in POSITIVE_IDS
+    if bool(f.get("positive")) or f.get("rule_id") in POSITIVE_IDS:
+        return True
+    rid = str(f.get("rule_id") or "")
+    if rid.startswith(("IOS-", "DYN-IOS-")):
+        from .ios import rules_ios as RI
+        return rid in RI.IOS_POSITIVE_IDS
+    return False
 
 
 def _worst_severity(findings: list[dict]) -> str:
