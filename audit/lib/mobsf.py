@@ -470,32 +470,38 @@ def run(apks: list[Path], cfg: C.Config | dict | None = None) -> int:
                f"container with `docker rm -f {container_name()} && "
                f"./sec-audit mobsf start`)")
         return 1
+    failed = False
     for apk in apks:
         C.log(f"MobSF upload {apk.name}")
         h = _upload(apk, url, headers)
         if not h:
+            failed = True
             continue
         C.log(f"MobSF scan ({h[:16]}...)")
         if not _scan(h, url, headers):
+            failed = True
             continue
         rep = _report(h, url, headers)
+        if not rep:
+            C.warn(f"{apk.name}: MobSF report returned no data")
+            failed = True
+            continue
         base = C.workdir_for(apk, cfg=c)
         base.mkdir(parents=True, exist_ok=True)
-        if rep:
-            # The raw report is evidence, so it must sit inside the same
-            # redaction boundary as `mobsf.json` and every rendered report.
-            C.write_json(base / "mobsf_raw.json", _redact_payload(rep))
-            findings = SC.adapt_findings(
-                C.redact_data(_normalise(rep, cfg=c)),
-                engine="mobsf",
-                apk_sha256=str(h or ""),
-            )
-            # `mobsf.json` is a persisted work artefact (clean keeps it), so it
-            # must sit in the same redaction boundary as mobsf_raw.json - not
-            # only be redacted later at report-render time.
-            C.write_json(base / "mobsf.json",
-                         {"schema_version": SC.SCHEMA_VERSION,
-                          "hash": h, "findings": _redact_payload(findings),
-                          "generated_at": C.now_iso()})
-            C.ok(f"{apk.name}: {len(findings)} MobSF finding(s)")
-    return 0
+        # The raw report is evidence, so it must sit inside the same
+        # redaction boundary as `mobsf.json` and every rendered report.
+        C.write_json(base / "mobsf_raw.json", _redact_payload(rep))
+        findings = SC.adapt_findings(
+            C.redact_data(_normalise(rep, cfg=c)),
+            engine="mobsf",
+            apk_sha256=str(h or ""),
+        )
+        # `mobsf.json` is a persisted work artefact (clean keeps it), so it
+        # must sit in the same redaction boundary as mobsf_raw.json - not
+        # only be redacted later at report-render time.
+        C.write_json(base / "mobsf.json",
+                     {"schema_version": SC.SCHEMA_VERSION,
+                      "hash": h, "findings": _redact_payload(findings),
+                      "generated_at": C.now_iso()})
+        C.ok(f"{apk.name}: {len(findings)} MobSF finding(s)")
+    return 1 if failed else 0

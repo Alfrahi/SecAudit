@@ -327,3 +327,97 @@ class TestReportStageIntegration(unittest.TestCase):
             self.assertTrue(diff_path.is_file())
             diff_doc = json.loads(diff_path.read_text(encoding="utf-8"))
             self.assertEqual(diff_doc["summary"]["new"], 1)
+
+    def test_report_stage_history_computes_delta_before_recording(self):
+        """History delta reports new/recurring/absent counts accurately across runs."""
+        A = CLI
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            work = root / "work"
+            reports = root / "reports"
+            slug = "com.example.hist"
+            app_dir = work / slug
+            app_dir.mkdir(parents=True)
+            reports.mkdir(parents=True)
+            apk = root / "hist.apk"
+            apk.write_bytes(b"PK\x03\x04dummy")
+            (app_dir / "apk.path").write_text(str(apk.resolve()), encoding="utf-8")
+            C.write_json(app_dir / "inventory.json", {"package": slug, "sha256": "abcd"})
+
+            def _write_static(items: list[dict]) -> None:
+                C.write_json(app_dir / "static.json", {
+                    "schema_version": "1.0",
+                    "package": slug,
+                    "findings": items,
+                })
+
+            finding_a = {
+                "rule_id": "NET-CLEARTEXT",
+                "title": "Cleartext HTTP",
+                "severity": "high",
+                "masvs": "MASVS-NETWORK-1",
+                "confidence": "likely",
+                "evidence": "http://api-a.example.test",
+                "location": "com/example/A.java:10",
+                "source": "static",
+            }
+            finding_b = {
+                "rule_id": "CRYPTO-ECB",
+                "title": "ECB Mode",
+                "severity": "high",
+                "masvs": "MASVS-CRYPTO-1",
+                "confidence": "confirmed",
+                "evidence": "AES/ECB/PKCS5Padding",
+                "location": "com/example/B.java:20",
+                "source": "static",
+            }
+            finding_c = {
+                "rule_id": "LOG-SENSITIVE",
+                "title": "Sensitive Log",
+                "severity": "medium",
+                "masvs": "MASVS-PRIVACY-1",
+                "confidence": "likely",
+                "evidence": "Log.d token=ghp_123456789012345678901234567890123456",
+                "location": "com/example/C.java:30",
+                "source": "static",
+            }
+
+            cfg = C.Config({
+                "paths": {"work": str(work), "reports": str(reports)},
+                "report": {
+                    "confidence_weights": {"confirmed": 1.0, "likely": 0.75, "potential": 0.35},
+                    "dynamic_arbitration": True,
+                    "correlation": True,
+                    "history_enabled": True,
+                },
+                "scan": {"skip_thirdparty_paths": []},
+            })
+            args = A.build_parser().parse_args(["report", "--apk", str(apk), "--format", "markdown"])
+
+            with mock.patch.object(C, "baseline_path", return_value=root / "baseline.json"), \
+                    mock.patch.object(C, "load_config", return_value=cfg), \
+                    mock.patch.object(C, "workdir_for", return_value=app_dir):
+                # Run 1: finding_a + finding_b -> 2 new, 0 recurring, 0 absent
+                _write_static([finding_a, finding_b])
+                buf1 = io.StringIO()
+                with redirect_stdout(buf1):
+                    rc1 = A._run_report_stage(R, [apk], args, cfg=cfg, strict=False)
+                self.assertEqual(rc1, 0)
+                out1 = buf1.getvalue()
+                self.assertIn("Trend: tracked=2 primary=2 leads=0 suppressed=0", out1)
+                self.assertIn("Delta: new=2 absent=0 recurring=0", out1)
+
+                # Run 2: finding_a (recurring), finding_b removed (absent), finding_c added (new)
+                _write_static([finding_a, finding_c])
+                buf2 = io.StringIO()
+                with redirect_stdout(buf2):
+                    rc2 = A._run_report_stage(R, [apk], args, cfg=cfg, strict=False)
+                self.assertEqual(rc2, 0)
+                out2 = buf2.getvalue()
+                self.assertIn("Trend: tracked=3 primary=3 leads=0 suppressed=0", out2)
+                self.assertIn("Delta: new=1 absent=1 recurring=1", out2)
+                self.assertNotIn("ghp_123456789012345678901234567890123456", out2)
+
+                history = C.read_json(CT.history_path(app_dir))
+                self.assertEqual(len(history["findings"]), 3)

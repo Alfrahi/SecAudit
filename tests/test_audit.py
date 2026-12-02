@@ -577,9 +577,48 @@ class TestDynamicRobustness(unittest.TestCase):
             stack.enter_context(mock.patch.object(DEV, "pkg_installed", return_value=False))
             stack.enter_context(mock.patch.object(DEV, "install", return_value=False))
             rc = D.run([self.apk], duration=0, via_proxy=True, cfg=self.cfg)
-        self.assertEqual(rc, 0)
+        self.assertEqual(rc, 1)
         self.assertEqual(calls["cleared"], 1)
         self.assertEqual(calls["uninstalled"], [])
+
+    def test_install_failure_returns_nonzero_and_records_error_in_manifest(self):
+        # Single-target install failure returns 1 and records error in run_manifest.json;
+        # multi-target install failure still runs remaining targets and skips uninstall
+        # for the target that never installed.
+        import contextlib
+        second = self.p / "test2.apk"
+        second.write_bytes(b"")
+        calls = {"uninstalled": [], "cleared": 0}
+        with contextlib.ExitStack() as stack:
+            for p_ in self._run_mocks(calls):
+                stack.enter_context(p_)
+            stack.enter_context(mock.patch.object(DEV, "pkg_installed", return_value=False))
+            stack.enter_context(mock.patch.object(DEV, "install", side_effect=[False, True]))
+            rc = D.run([self.apk, second], duration=0, via_proxy=False, cfg=self.cfg)
+        self.assertEqual(rc, 1)
+        self.assertFalse((self.p / "work" / "test" / "dynamic" / "findings.json").exists())
+        self.assertTrue((self.p / "work" / "test2" / "dynamic" / "findings.json").is_file())
+        self.assertEqual(calls["uninstalled"], ["com.example.testapp"])
+
+        # Via CLI._run_dynamic_stage, install failure records status='error' in run_manifest.json.
+        with contextlib.ExitStack() as stack:
+            for p_ in self._run_mocks({"uninstalled": [], "cleared": 0}):
+                stack.enter_context(p_)
+            stack.enter_context(mock.patch.object(DEV, "pkg_installed", return_value=False))
+            stack.enter_context(mock.patch.object(DEV, "install", return_value=False))
+            rc_stage, _ = A._run_dynamic_stage(
+                D,
+                [self.apk],
+                pkg=None,
+                duration=0,
+                opts=None,
+                via_proxy=False,
+                cfg=C.as_config(self.cfg),
+                strict=False,
+            )
+        self.assertEqual(rc_stage, 1)
+        manifest = C.load_run_manifest(self.p / "work" / "test")
+        self.assertEqual(manifest["dynamic"]["status"], "error")
 
     def test_no_proxy_leaves_no_residue(self):
         calls = {"uninstalled": [], "cleared": 0}
@@ -3116,6 +3155,55 @@ class TestMobsfService(unittest.TestCase):
              mock.patch.dict(os.environ, {"TEST_MOBSF_KEY": "t"}):
             self.assertEqual(M.run([]), 1)
 
+    def test_mobsf_run_returns_nonzero_on_upload_scan_report_failures(self):
+        from lib import mobsf as M
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            apk1 = root / "app1.apk"
+            apk2 = root / "app2.apk"
+            apk1.write_bytes(b"PK\x03\x04one")
+            apk2.write_bytes(b"PK\x03\x04two")
+            cfg = C.Config({
+                "paths": {"work": str(root / "work"), "reports": str(root / "reports")},
+                "mobsf": {"enabled": True, "api_url": "http://127.0.0.1:8000"},
+            })
+
+            # Single-APK failure on each stage returns 1.
+            for label, upload_ret, scan_ret, report_ret in (
+                ("upload", None, True, {"code_analysis": {}}),
+                ("scan", "a" * 32, False, {"code_analysis": {}}),
+                ("report", "a" * 32, True, None),
+            ):
+                with mock.patch.object(M, "_api", return_value=("http://127.0.0.1:8000", {"Authorization": "k"})), \
+                     mock.patch.object(M, "_api_status", return_value=200), \
+                     mock.patch.object(M, "_upload", return_value=upload_ret), \
+                     mock.patch.object(M, "_scan", return_value=scan_ret), \
+                     mock.patch.object(M, "_report", return_value=report_ret):
+                    self.assertEqual(M.run([apk1], cfg=cfg), 1, f"single-APK {label} failure should return 1")
+
+            # Multi-APK: first fails each stage, second succeeds -> writes app2 artefact and returns 1.
+            ok_rep = {"code_analysis": {"findings": {}}}
+            for label, up_se, sc_se, rp_se in (
+                ("upload", [None, "b" * 32], [True], [ok_rep]),
+                ("scan", ["a" * 32, "b" * 32], [False, True], [ok_rep]),
+                ("report", ["a" * 32, "b" * 32], [True, True], [None, ok_rep]),
+            ):
+                work_dir = root / f"work-{label}"
+                m_cfg = C.Config({
+                    "paths": {"work": str(work_dir), "reports": str(root / "reports")},
+                    "mobsf": {"enabled": True, "api_url": "http://127.0.0.1:8000"},
+                })
+                with mock.patch.object(M, "_api", return_value=("http://127.0.0.1:8000", {"Authorization": "k"})), \
+                     mock.patch.object(M, "_api_status", return_value=200), \
+                     mock.patch.object(M, "_upload", side_effect=up_se), \
+                     mock.patch.object(M, "_scan", side_effect=sc_se), \
+                     mock.patch.object(M, "_report", side_effect=rp_se):
+                    rc = M.run([apk1, apk2], cfg=m_cfg)
+                self.assertEqual(rc, 1, f"multi-APK {label} failure should return 1")
+                self.assertFalse((work_dir / "app1" / "mobsf.json").exists())
+                self.assertTrue((work_dir / "app2" / "mobsf.json").is_file())
+
     def test_generated_key_directory_is_git_ignored(self):
         raw = (ROOT / ".gitignore").read_text()
         self.assertIn(".mobsf/", raw)
@@ -3691,6 +3779,39 @@ class TestExpandedStaticRules(unittest.TestCase):
         self.assertIn("SECRET-SLACK-WEBHOOK", rids)
         self.assertIn("SECRET-JWT-TOKEN", rids)
         self.assertIn("SECRET-STRIPE-KEY", rids)
+
+    def test_scan_code_honors_caller_secrets_config(self):
+        """scan_code forwards caller cfg.scan.secrets independently of global C.CONFIG."""
+        # Low-entropy short candidate: rejected by default (min_entropy=3.5, min_length=16),
+        # accepted when caller overrides min_entropy=1.0, min_length=8.
+        (self.src / "ShortSecret.java").write_text(
+            'package com.example;\n'
+            'class ShortSecret {\n'
+            '    String cfgJson = "\\"api_key\\": \\"aaaabbbb\\"";\n'
+            '}\n',
+            encoding="utf-8",
+        )
+        self.assertFalse(
+            any(f.rule_id == "SECRET-ASSIGN" for f in S.scan_code(self.src, app_package="com.example"))
+        )
+        relaxed_cfg = {"scan": {"secrets": {"min_entropy": 1.0, "min_length": 8}}}
+        relaxed_hits = S.scan_code(self.src, app_package="com.example", cfg=relaxed_cfg)
+        self.assertTrue(any(f.rule_id == "SECRET-ASSIGN" for f in relaxed_hits))
+
+        # 16-char high-entropy candidate: accepted by default, rejected when caller raises thresholds.
+        (self.src / "ShortSecret.java").write_text(
+            'package com.example;\n'
+            'class ShortSecret {\n'
+            '    String cfgJson = "\\"api_key\\": \\"xK9mP2qR7vL4nZ8w\\"";\n'
+            '}\n',
+            encoding="utf-8",
+        )
+        self.assertTrue(
+            any(f.rule_id == "SECRET-ASSIGN" for f in S.scan_code(self.src, app_package="com.example"))
+        )
+        strict_cfg = {"scan": {"secrets": {"min_entropy": 4.5, "min_length": 32}}}
+        strict_hits = S.scan_code(self.src, app_package="com.example", cfg=strict_cfg)
+        self.assertFalse(any(f.rule_id == "SECRET-ASSIGN" for f in strict_hits))
 
     def test_code_tapjacking_positive_control_positive_and_negative(self):
         (self.src / "Tap.java").write_text(
@@ -12650,6 +12771,80 @@ class TestRuleRepairs(unittest.TestCase):
         )
         self.assertTrue(S._has_code_pinning(self.src, app_package="com.example"))
 
+    def test_manifest_findings_honors_caller_skip_thirdparty_paths(self):
+        """Custom scan.skip_thirdparty_paths excludes SDK CertificatePinner in manifest_findings and analyse_apk."""
+        sdk_pin_dir = self.src / "com" / "customsdk"
+        sdk_pin_dir.mkdir(parents=True)
+        (sdk_pin_dir / "SdkNet.java").write_text(
+            'package com.customsdk;\n'
+            'public class SdkNet {\n'
+            '    CertificatePinner p = new CertificatePinner.Builder().build();\n'
+            '}\n',
+            encoding="utf-8",
+        )
+        app_dir = self.src / "com" / "example"
+        app_dir.mkdir(parents=True)
+        (app_dir / "Main.java").write_text(
+            'package com.example;\npublic class Main {}\n',
+            encoding="utf-8",
+        )
+        mf = {
+            "package_attr": "com.example",
+            "flags": {},
+            "sdk": {"targetSdkVersion": "34"},
+            "components": [],
+            "deeplinks": [],
+            "custom_perms": [],
+            "uses_permissions": [],
+        }
+        custom_cfg = {"scan": {"skip_thirdparty_paths": ["com/customsdk/"]}}
+
+        # Without the custom skip prefix, CertificatePinner suppresses MANIFEST-NO-PINNING.
+        base_rids = {f.rule_id for f in S.manifest_findings(mf, [], self.src)}
+        self.assertNotIn("MANIFEST-NO-PINNING", base_rids)
+
+        # With caller cfg excluding com/customsdk/, MANIFEST-NO-PINNING must still be emitted.
+        cfg_rids = {f.rule_id for f in S.manifest_findings(mf, [], self.src, cfg=custom_cfg)}
+        self.assertIn("MANIFEST-NO-PINNING", cfg_rids)
+
+        # Also verify analyse_apk forwards caller cfg through _ACTIVE_CFG / manifest_findings.
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            work = root / "work"
+            slug_dir = work / "com.example"
+            ap_dir = slug_dir / "apktool"
+            jd_src = slug_dir / "jadx" / "sources"
+            (ap_dir).mkdir(parents=True)
+            (jd_src / "com" / "customsdk").mkdir(parents=True)
+            (jd_src / "com" / "example").mkdir(parents=True)
+            (jd_src / "com" / "customsdk" / "SdkNet.java").write_text(
+                'package com.customsdk;\n'
+                'public class SdkNet {\n'
+                '    CertificatePinner p = new CertificatePinner.Builder().build();\n'
+                '}\n',
+                encoding="utf-8",
+            )
+            (jd_src / "com" / "example" / "Main.java").write_text(
+                'package com.example;\npublic class Main {}\n',
+                encoding="utf-8",
+            )
+            (ap_dir / "AndroidManifest.xml").write_text(
+                '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.example">'
+                '<uses-sdk android:targetSdkVersion="34"/><application/></manifest>',
+                encoding="utf-8",
+            )
+            apk = root / "app.apk"
+            apk.write_bytes(b"PK\x03\x04dummy")
+            (slug_dir / "apk.path").write_text(str(apk.resolve()), encoding="utf-8")
+            C.write_json(slug_dir / "inventory.json", {"package": "com.example", "sha256": "abc", "cert": {"schemes": ["v2"]}, "badging": {}})
+            run_cfg = {
+                "paths": {"work": str(work), "reports": str(root / "reports")},
+                "scan": {"skip_thirdparty_paths": ["com/customsdk/"]},
+                "cache": {"enabled": False},
+            }
+            out = S.analyse_apk(apk, skip_decompile=True, cfg=run_cfg)
+            self.assertIn("MANIFEST-NO-PINNING", {f["rule_id"] for f in out["findings"]})
+
     def test_pin_set_expiration_date_comparison(self):
         """Expired or malformed pin-set expiration dates emit medium NET-PIN-STRENGTH."""
         xml_dir = self.src / "res" / "xml"
@@ -13058,6 +13253,51 @@ class TestReportRenderers(unittest.TestCase):
         sarif_str = R.render_sarif(findings)
         doc = json.loads(sarif_str)
         jsonschema.validate(instance=doc, schema=sarif_schema)
+
+    def test_sarif_preserves_uri_with_port_and_validates_schema(self):
+        try:
+            import jsonschema
+        except ImportError:
+            self.skipTest("jsonschema not installed")
+
+        schema_path = ROOT / "audit" / "schemas" / "sarif-schema-2.1.0.json"
+        sarif_schema = C.read_json(schema_path)
+        findings = [
+            {
+                "rule_id": "DYN-NET-CLEARTEXT",
+                "title": "Cleartext HTTP",
+                "severity": "high",
+                "location": "http://10.0.2.2:8080",
+            },
+            {
+                "rule_id": "NET-TLS",
+                "title": "HTTPS endpoint",
+                "severity": "info",
+                "locations": [
+                    {"file": "https://api.example.com:8443"},
+                    {"file": "ws://localhost:9000"},
+                    {"file": "content://com.example.provider/items:123"},
+                    {"file": "  src/App.java:42  "},
+                ],
+            },
+        ]
+        doc = json.loads(R.render_sarif(findings))
+        jsonschema.validate(instance=doc, schema=sarif_schema)
+
+        results = doc["runs"][0]["results"]
+        loc0 = results[0]["locations"][0]["physicalLocation"]
+        self.assertEqual(loc0["artifactLocation"]["uri"], "http://10.0.2.2:8080")
+        self.assertNotIn("region", loc0)
+
+        locs1 = [l["physicalLocation"] for l in results[1]["locations"]]
+        self.assertEqual(locs1[0]["artifactLocation"]["uri"], "https://api.example.com:8443")
+        self.assertNotIn("region", locs1[0])
+        self.assertEqual(locs1[1]["artifactLocation"]["uri"], "ws://localhost:9000")
+        self.assertNotIn("region", locs1[1])
+        self.assertEqual(locs1[2]["artifactLocation"]["uri"], "content://com.example.provider/items:123")
+        self.assertNotIn("region", locs1[2])
+        self.assertEqual(locs1[3]["artifactLocation"]["uri"], "src/App.java")
+        self.assertEqual(locs1[3]["region"]["startLine"], 42)
 
     def test_report_formats_redact_secrets(self):
         token = "ghp_123456789012345678901234567890123456"

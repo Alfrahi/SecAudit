@@ -28,6 +28,8 @@ from .report_common import (
 )
 from .report_score import _sdk_findings_cap, _thirdparty_weight
 
+_URI_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
+
 TEMPLATE = """# Security Assessment Report — {pkg}
 
 **Target:** {pkg} ({version})
@@ -780,13 +782,13 @@ def render_sarif(findings: list[dict], context: dict | None = None) -> str:
 
         for loc in raw_locs:
             if isinstance(loc, dict):
-                file_str = str(loc.get("file", ""))
+                file_str = str(loc.get("file", "")).strip()
                 line_val = loc.get("line")
             else:
-                file_str = str(loc)
+                file_str = str(loc).strip()
                 line_val = None
 
-            if ":" in file_str and not line_val:
+            if ":" in file_str and not line_val and not _URI_SCHEME_RE.match(file_str):
                 parts = file_str.rsplit(":", 1)
                 if parts[1].isdigit():
                     file_str, line_val = parts[0], int(parts[1])
