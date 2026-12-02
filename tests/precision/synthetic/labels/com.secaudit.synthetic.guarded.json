@@ -1,0 +1,118 @@
+{
+  "package": "com.secaudit.synthetic.guarded",
+  "notes": "Boundary and mitigated negative-control cases testing variable resolution, word boundaries, and Kotlin scope blocks.",
+  "rules": {
+    "AUTH-BIOMETRIC-NO-CRYPTO": {
+      "expected": "silent",
+      "reason": "Mitigated/guarded pattern (variable flags, literal SQL concat, split builders, Kotlin scope blocks, or word boundaries) must not trigger false positives."
+    },
+    "CRYPTO-INSECURE-PRNG": {
+      "expected": "silent",
+      "reason": "Mitigated/guarded pattern (variable flags, literal SQL concat, split builders, Kotlin scope blocks, or word boundaries) must not trigger false positives."
+    },
+    "CRYPTO-KEYSTORE-NO-AUTH": {
+      "expected": "silent",
+      "reason": "Mitigated/guarded pattern (variable flags, literal SQL concat, split builders, Kotlin scope blocks, or word boundaries) must not trigger false positives."
+    },
+    "IPC-CLIPBOARD-LEAK": {
+      "expected": "silent",
+      "reason": "Mitigated/guarded pattern (variable flags, literal SQL concat, split builders, Kotlin scope blocks, or word boundaries) must not trigger false positives."
+    },
+    "IPC-EXPLICIT-INTENT": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "potential",
+      "reason": "Expected informational/explicit-intent signal on synthetic guarded implementation."
+    },
+    "IPC-INTENT-REDIRECT": {
+      "expected": "silent",
+      "reason": "Mitigated/guarded pattern (variable flags, literal SQL concat, split builders, Kotlin scope blocks, or word boundaries) must not trigger false positives."
+    },
+    "IPC-PENDING-BUILDER": {
+      "expected": "silent",
+      "reason": "Mitigated/guarded pattern (variable flags, literal SQL concat, split builders, Kotlin scope blocks, or word boundaries) must not trigger false positives."
+    },
+    "IPC-PENDING-MUTABLE": {
+      "expected": "silent",
+      "reason": "Mitigated/guarded pattern (variable flags, literal SQL concat, split builders, Kotlin scope blocks, or word boundaries) must not trigger false positives."
+    },
+    "IPC-PROVIDER-OPENFILE": {
+      "expected": "silent",
+      "reason": "Mitigated/guarded pattern (variable flags, literal SQL concat, split builders, Kotlin scope blocks, or word boundaries) must not trigger false positives."
+    },
+    "IPC-RECEIVER-UNEXPORTED": {
+      "expected": "silent",
+      "reason": "Mitigated/guarded pattern (variable flags, literal SQL concat, split builders, Kotlin scope blocks, or word boundaries) must not trigger false positives."
+    },
+    "LOG-SENSITIVE": {
+      "expected": "silent",
+      "reason": "Mitigated/guarded pattern (variable flags, literal SQL concat, split builders, Kotlin scope blocks, or word boundaries) must not trigger false positives."
+    },
+    "LOG-TOKEN-DUMP": {
+      "expected": "silent",
+      "reason": "Mitigated/guarded pattern (variable flags, literal SQL concat, split builders, Kotlin scope blocks, or word boundaries) must not trigger false positives."
+    },
+    "MANIFEST-EXPORTED-COMPONENTS": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "confirmed",
+      "reason": "Expected informational/explicit-intent signal on synthetic guarded implementation."
+    },
+    "MANIFEST-FLAG-SECURE": {
+      "expected": "silent",
+      "reason": "Mitigated/guarded pattern (variable flags, literal SQL concat, split builders, Kotlin scope blocks, or word boundaries) must not trigger false positives."
+    },
+    "MANIFEST-NO-PINNING": {
+      "expected": "silent",
+      "reason": "Mitigated/guarded pattern (variable flags, literal SQL concat, split builders, Kotlin scope blocks, or word boundaries) must not trigger false positives."
+    },
+    "MANIFEST-PINNING": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "confirmed",
+      "reason": "Expected informational/explicit-intent signal on synthetic guarded implementation."
+    },
+    "PLAT-NOTIFICATION-VISIBILITY": {
+      "expected": "silent",
+      "reason": "Mitigated/guarded pattern (variable flags, literal SQL concat, split builders, Kotlin scope blocks, or word boundaries) must not trigger false positives."
+    },
+    "STORE-ENCRYPTED-DB": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "confirmed",
+      "reason": "Expected informational/explicit-intent signal on synthetic guarded implementation."
+    },
+    "STORE-PLAINTEXT-DB": {
+      "expected": "silent",
+      "reason": "Mitigated/guarded pattern (variable flags, literal SQL concat, split builders, Kotlin scope blocks, or word boundaries) must not trigger false positives."
+    },
+    "STORE-SQLI": {
+      "expected": "silent",
+      "reason": "Mitigated/guarded pattern (variable flags, literal SQL concat, split builders, Kotlin scope blocks, or word boundaries) must not trigger false positives."
+    },
+    "STORE-UNENCRYPTED-MMKV": {
+      "expected": "silent",
+      "reason": "Mitigated/guarded pattern (variable flags, literal SQL concat, split builders, Kotlin scope blocks, or word boundaries) must not trigger false positives."
+    },
+    "STORE-UNENCRYPTED-REALM": {
+      "expected": "silent",
+      "reason": "Mitigated/guarded pattern (variable flags, literal SQL concat, split builders, Kotlin scope blocks, or word boundaries) must not trigger false positives."
+    },
+    "STORE-UNENCRYPTED-ROOM": {
+      "expected": "silent",
+      "reason": "Mitigated/guarded pattern (variable flags, literal SQL concat, split builders, Kotlin scope blocks, or word boundaries) must not trigger false positives."
+    },
+    "WEB-HTTPAUTH-PROCEED": {
+      "expected": "silent",
+      "reason": "Mitigated/guarded pattern (variable flags, literal SQL concat, split builders, Kotlin scope blocks, or word boundaries) must not trigger false positives."
+    },
+    "WEB-INTENT-REDIRECT": {
+      "expected": "silent",
+      "reason": "Mitigated/guarded pattern (variable flags, literal SQL concat, split builders, Kotlin scope blocks, or word boundaries) must not trigger false positives."
+    },
+    "WEB-INTENT-SCHEME": {
+      "expected": "silent",
+      "reason": "Mitigated/guarded pattern (variable flags, literal SQL concat, split builders, Kotlin scope blocks, or word boundaries) must not trigger false positives."
+    }
+  }
+}

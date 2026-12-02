@@ -1,0 +1,380 @@
+{
+  "package": "com.secaudit.synthetic.clean",
+  "notes": "Synthetic hardened negative control verifying zero false positives across defect rules and positive control recall.",
+  "rules": {
+    "AUTH-BIOMETRIC-NO-CRYPTO": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "CODE-DESERIALIZE": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "CODE-ZIP-SLIP": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "CRYPTO-ATTESTATION-CHALLENGE": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "CRYPTO-BIOMETRIC-INVALIDATION": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "CRYPTO-ECB": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "CRYPTO-GCM-IV-REUSE": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "CRYPTO-HARDCODED-KEY": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "CRYPTO-INSECURE-PRNG": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "CRYPTO-KEY-PROTECTION": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "CRYPTO-KEYSTORE": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "CRYPTO-KEYSTORE-NO-AUTH": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "CRYPTO-LEGACY": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "CRYPTO-LOW-ITERATIONS": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "CRYPTO-NOIV": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "potential",
+      "reason": "Expected hardened/informational signal on synthetic clean implementation."
+    },
+    "CRYPTO-PRNG-STATIC-SEED": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "CRYPTO-RSA-PKCS1": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "CRYPTO-STATICIV": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "CRYPTO-TIMING-COMPARE": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "CRYPTO-WEAK-CIPHER": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "CRYPTO-WEAK-EC-CURVE": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "CRYPTO-WEAK-RSA-KEY": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "IPC-CLIPBOARD-LEAK": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "IPC-DYNAMIC-LOAD": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "IPC-EXEC": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "IPC-EXPLICIT-INTENT": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "IPC-INTENT-REDIRECT": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "IPC-PENDING-BUILDER": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "IPC-PENDING-MUTABLE": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "IPC-PROVIDER-OPENFILE": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "IPC-RECEIVER-UNEXPORTED": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "KT-CLEARTEXT": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "KT-COMPANION-SECRET": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "KT-STATIC-IV": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "KT-WEBVIEW-CLIENT": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "LOG-SENSITIVE": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "LOG-TOKEN-DUMP": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "MANIFEST-DANGEROUS-PERMS": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "MANIFEST-EXPORTED-COMPONENTS": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "confirmed",
+      "reason": "Expected hardened/informational signal on synthetic clean implementation."
+    },
+    "MANIFEST-FLAG-SECURE": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "MANIFEST-NO-PINNING": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "MANIFEST-PINNING": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "confirmed",
+      "reason": "Expected hardened/informational signal on synthetic clean implementation."
+    },
+    "NET-CERT-PINNING": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "confirmed",
+      "reason": "Expected hardened/informational signal on synthetic clean implementation."
+    },
+    "NET-CLEARTEXT": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "NET-HOSTNAME": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "NET-TLS-VERSION": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "NET-TRUST-ALL": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "NET-WEAK-CIPHER-SUITE": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "PLAT-ENCRYPTED-SP": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "confirmed",
+      "reason": "Expected hardened/informational signal on synthetic clean implementation."
+    },
+    "PLAT-NOTIFICATION-VISIBILITY": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "PLAT-OVERLAY-WINDOW": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "PLAT-TAPJACKING-PROTECTED": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "confirmed",
+      "reason": "Expected hardened/informational signal on synthetic clean implementation."
+    },
+    "PRIV-APP-VISIBILITY": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "PRIV-BROADCAST": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "PRIV-CLIPBOARD-SENSITIVE": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "PRIV-DEVICE-ID": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "PRIV-LOCATION": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "PRIV-SMS": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "SECRET-ASSIGN": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "SECRET-AWS-KEY": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "SECRET-FIREBASE-URL": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "SECRET-GOOGLE-API": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "SECRET-JWT-TOKEN": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "SECRET-PRIVATEKEY": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "SECRET-SLACK-WEBHOOK": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "SECRET-STRIPE-KEY": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "STORE-ENCRYPTED-DB": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "confirmed",
+      "reason": "Expected hardened/informational signal on synthetic clean implementation."
+    },
+    "STORE-EXTERNAL": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "STORE-MODE": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "STORE-PLAINTEXT": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "STORE-PLAINTEXT-DB": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "STORE-SQLI": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "STORE-TEMP-FILE": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "STORE-UNENCRYPTED-MMKV": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "STORE-UNENCRYPTED-REALM": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "STORE-UNENCRYPTED-ROOM": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "WEB-ASSET-LOADER": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "confirmed",
+      "reason": "Expected hardened/informational signal on synthetic clean implementation."
+    },
+    "WEB-FILE-ACCESS": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "WEB-HTTPAUTH-PROCEED": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "WEB-INTENT-REDIRECT": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "WEB-INTENT-SCHEME": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "WEB-JS-BRIDGE": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "WEB-JS-ENABLED": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "WEB-MIXED-CONTENT": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "WEB-RENDER-CRASH": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "confirmed",
+      "reason": "Expected hardened/informational signal on synthetic clean implementation."
+    },
+    "WEB-SAFEBROWSING-DISABLED": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "WEB-SAVE-PASSWORD": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "WEB-SSL-ERROR": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "WEB-UNIVERSAL-FILE-ACCESS": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    }
+  }
+}

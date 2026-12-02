@@ -106,7 +106,7 @@ RULES = [
         cwe="CWE-922",
         glob="*.java",
         confidence="potential",
-        regex=r'SecretKeySpec\s*\(\s*(?!new byte\[\])|\.getBytes\(\s*\)\s*\)\s*\)',
+        regex=r'SecretKeySpec\s*\(\s*(?!new byte\[\])',
         note="Keys derived from string literals live in the APK and are extractable.",
     ),
 
@@ -254,7 +254,7 @@ RULES = [
         cwe="CWE-532",
         glob="*.java",
         confidence="potential",
-        regex=r'Log\s*\.\s*[vdiwe]\s*\([^)]*"(?:[^"]*(?:token|password|pwd|secret|pin|otp|cvv|pan|authorization|bearer)[^"]*)"',
+        regex=r'Log\s*\.\s*[vdiwe]\s*\([^)]*"(?:[^"]*(?<![a-zA-Z])(?:token|password|pwd|secret|pin|otp|cvv|pan|authorization|bearer)(?![a-z])[^"]*)"',
         note="Logcat is readable by any app with READ_LOGS on older platforms.",
     ),
     dict(
@@ -374,7 +374,7 @@ RULES = [
         cwe="CWE-1022",
         glob="*.java",
         confidence="potential",
-        regex=r'PendingIntent\.get(?:Activity|Service|Broadcast)\s*\([^)]*FLAG_MUTABLE|PendingIntent\.get\w+\(\s*[^;]{0,300}?,\s*0\s*,',
+        regex=r'PendingIntent\s*\.\s*get(?:Activity|Activities|Service|Broadcast|ForegroundService)\s*\(',
         note="Mutable PendingIntents let third parties fill in their own target Intent.",
     ),
 
@@ -398,7 +398,7 @@ RULES = [
         cwe="CWE-798",
         glob="*.java",
         confidence="confirmed",
-        regex=r'BEGIN\s+(?:RSA\s+)?PRIVATE\s+KEY',
+        regex=r'BEGIN\s+(?:(?:RSA|EC|DSA|OPENSSH|ENCRYPTED)\s+)?PRIVATE\s+KEY',
         note="A private key shipped in the APK is fully compromised.",
     ),
 
@@ -424,7 +424,7 @@ RULES = [
         cwe="CWE-926",
         glob="*.java",
         confidence="likely",
-        regex=r'startActivity(?:ForResult)?\s*\(\s*(?:\([A-Za-z0-9_.]*Intent\)\s*)?(?:[A-Za-z0-9_.]+(?:\(\))?\s*\.\s*)?get(?:Parcelable|Serializable)Extra\s*\(',
+        regex=r'startActivity(?:ForResult)?\s*\(\s*(?:\([A-Za-z0-9_.]*Intent\)\s*)?(?:[A-Za-z0-9_.]+(?:\(\))?\s*\.\s*)?get(?:Parcelable|Serializable)Extra(?:\s*<[^>]+>)?\s*\(',
         note="Passing unvalidated Intent extras directly to startActivity allows caller apps to launch internal, unexported activities with the app's permissions.",
     ),
     dict(
@@ -459,7 +459,12 @@ RULES = [
         cwe="CWE-338",
         glob="*.java",
         confidence="likely",
-        regex=r'(?i)new\s+(?:java\.util\.)?Random\s*\([^)]*\)\s*\.\s*next(?:Bytes|Int|Long)\s*\(|Random\s+([A-Za-z0-9_]+)\s*=\s*new\s+(?:java\.util\.)?Random\s*\([^)]*\)[\s\S]{0,1000}?\b\1\s*\.\s*nextBytes\s*\(|\b(?:token|secret|session|nonce)\b[^\n;/]*?Math\s*\.\s*random\s*\(\s*\)|Math\s*\.\s*random\s*\(\s*\)[^\n;/]*?\b(?:token|secret|session|nonce)\b',
+        regex=(
+            r'(?i)(?:new\s+(?:java\.util\.)?Random|java\.util\.Random)\s*\([^)]*\)\s*\.\s*next(?:Bytes|Int|Long)\s*\('
+            r'|(?:Random|val|var)\s+([A-Za-z0-9_]+)\s*=\s*(?:new\s+(?:java\.util\.)?Random|java\.util\.Random)\s*\([^)]*\)[\s\S]{0,1000}?\b\1\s*\.\s*nextBytes\s*\('
+            r'|\b[A-Za-z0-9_]*(?:token|secret|session|nonce)[A-Za-z0-9_]*\b[^\n;/]*?Math\s*\.\s*random\s*\(\s*\)'
+            r'|Math\s*\.\s*random\s*\(\s*\)[^\n;/]*?\b[A-Za-z0-9_]*(?:token|secret|session|nonce)[A-Za-z0-9_]*\b'
+        ),
         note="java.util.Random and unseeded/seeded PRNGs are predictable and must not be used for cryptographic keys, salts, IVs, or tokens.",
     ),
     dict(
@@ -483,8 +488,12 @@ RULES = [
         cwe="CWE-89",
         glob="*.java",
         confidence="likely",
-        regex=r'(?:rawQuery|execSQL)\s*\(\s*"(?:SELECT|INSERT|UPDATE|DELETE|DROP|ALTER|CREATE)\s+[^"\n]*"\s*\+|'
-              r'=\s*"\s*(?:SELECT\b[^"\n]*\bFROM|INSERT\s+INTO|UPDATE\s+\S+\s+SET|DELETE\s+FROM|CREATE\s+TABLE|DROP\s+TABLE|ALTER\s+TABLE)\b[^"\n]*"\s*\+',
+        regex=(
+            r'(?:rawQuery|execSQL)\s*\(\s*"(?i:SELECT|INSERT|UPDATE|DELETE|DROP|ALTER|CREATE)\s+[^"\n]*"\s*\+'
+            r'|=\s*"\s*(?i:SELECT\b[^"\n]*\bFROM|INSERT\s+INTO|UPDATE\s+\S+\s+SET|DELETE\s+FROM|CREATE\s+TABLE|DROP\s+TABLE|ALTER\s+TABLE)\b[^"\n]*"\s*\+'
+            r'|(?:rawQuery|execSQL)\s*\(\s*"(?i:SELECT|INSERT|UPDATE|DELETE|DROP|ALTER|CREATE)\s+[^"\n]*(?<!\\)\$\{?[A-Za-z_][^"\n]*"'
+            r'|=\s*"\s*(?i:SELECT\b[^"\n]*\bFROM|INSERT\s+INTO|UPDATE\s+\S+\s+SET|DELETE\s+FROM|CREATE\s+TABLE|DROP\s+TABLE|ALTER\s+TABLE)\b[^"\n]*(?<!\\)\$\{?[A-Za-z_][^"\n]*"'
+        ),
         note="Dynamic SQL queries built with string concatenation are susceptible to SQL injection.",
     ),
     dict(
@@ -508,6 +517,8 @@ RULES = [
         cwe="CWE-926",
         glob="*.java",
         confidence="likely",
+        # static_scan_code suppresses only when the parsed Intent enforces
+        # CATEGORY_BROWSABLE, setComponent(null), and setSelector(null).
         regex=r'Intent\s*\.\s*parseUri\s*\(\s*[^,]+\s*,\s*(?:Intent\s*\.\s*)?URI_INTENT_SCHEME\s*\)',
         note="Parsing URLs with URI_INTENT_SCHEME allows web content to launch arbitrary internal components unless sanitized.",
     ),
@@ -637,7 +648,8 @@ RULES = [
         confidence="potential",
         # authenticate() that is not crypto-bound gates on biometric presence
         # only; a succeeding authentication does not release a key.
-        regex=r'BiometricPrompt[\s\S]{0,800}?\.authenticate\s*\((?![^;]{0,400}?(?:CryptoObject|crypto))',
+        # static_scan_code verifies the balanced call arguments for CryptoObject.
+        regex=r'BiometricPrompt[\s\S]{0,800}?\.authenticate\s*\(',
         note="BiometricPrompt.authenticate without a CryptoObject only checks presence, not identity-bound key release.",
     ),
     dict(
@@ -672,7 +684,12 @@ RULES = [
         cwe="CWE-287",
         glob="*.java",
         confidence="likely",
-        regex=r'onReceivedHttpAuthRequest[\s\S]{0,400}?\.proceed\s*\(',
+        regex=(
+            r'onReceivedHttpAuthRequest\s*\([^)]*(?:(?:final|@\w+)\s+)*(?:[A-Za-z0-9_.]+\.)?HttpAuthHandler\s+(\w+)[^)]*\)'
+            r'(?:(?!@Override|public|private|protected|fun|\bclass\b)[\s\S]){0,400}?\b\1\s*\.\s*proceed\s*\('
+            r'|onReceivedHttpAuthRequest\s*\([^)]*(\w+)\s*:\s*(?:[A-Za-z0-9_.]+\.)?HttpAuthHandler\??[^)]*\)'
+            r'(?:(?!@Override|public|private|protected|fun|\bclass\b)[\s\S]){0,400}?\b\2\s*\??\.\s*proceed\s*\('
+        ),
         note="Proceeding with HTTP auth credentials in a WebView sends them to any realm the page claims.",
     ),
     dict(
@@ -700,8 +717,8 @@ RULES = [
         # manifest declares a lower targetSdkVersion (see static.scan_code).
         min_target_sdk=34,
         # RECEIVER_EXPORTED is also an explicit (valid) answer on 34+; only a
-        # missing flags argument is a defect.
-        regex=r'registerReceiver\s*\((?![^;]{0,500}?RECEIVER_(?:NOT_)?EXPORTED)',
+        # missing flags argument is a defect (verified in static_scan_code).
+        regex=r'\bregisterReceiver\s*\(',
         note="On Android 14+ context-registered receivers must pass RECEIVER_NOT_EXPORTED or the app crashes; without it the receiver is also open to other apps.",
     ),
 
@@ -742,7 +759,7 @@ RULES = [
         confidence="likely",
         # send*Message exist only on SmsManager, so a bare call matches
         # whether the instance came from getDefault() or a field/parameter.
-        regex=r'\.send(?:Text|MultipartText|Data)Message\s*\(|content://sms',
+        regex=r'\.send(?:Text|MultipartText|Data)Message\s*\(|content://sms\b',
         note="Sending SMS can exfiltrate OTPs or trigger premium-rate charges; querying content://sms exposes the user's message history to the app.",
     ),
     dict(
@@ -832,7 +849,7 @@ RULES = [
         cwe="CWE-22",
         glob="*.java",
         confidence="potential",
-        regex=r'(?:ZipEntry|ArchiveEntry)[\s\S]{0,300}?getName\s*\(\)[\s\S]{0,350}?new\s+File\s*\(',
+        regex=r'(?:ZipEntry|ArchiveEntry)[\s\S]{0,300}?getName\s*\(\)[\s\S]{0,350}?new\s+File\s*\(|(?:ZipEntry|ArchiveEntry)[\s\S]{0,300}?new\s+File\s*\([^\n;]{0,200}?getName\s*\(\s*\)',
         note="Extracting archive entries using getName() without canonicalization allows malicious archives to overwrite arbitrary files (Zip Slip).",
     ),
     dict(

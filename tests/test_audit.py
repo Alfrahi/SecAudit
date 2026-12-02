@@ -6466,6 +6466,324 @@ class TestRuleCorpus(unittest.TestCase):
                 'Log.i("App", "starting worker");',
             ],
         ),
+        "AUTH-BIOMETRIC-NO-CRYPTO": (
+            [
+                'BiometricPrompt prompt = new BiometricPrompt(this, executor, callback);\nprompt.authenticate(promptInfo);',
+                'BiometricPrompt prompt = new BiometricPrompt(this, executor, callback);\nprompt.authenticate(noCryptoPromptInfo);',
+                'BiometricPrompt prompt = new BiometricPrompt(this, executor, callback);\nprompt.authenticate(promptInfo, cryptoManager);',
+                'new BiometricPrompt(activity, executor, callback).authenticate(promptInfo);',
+                'BiometricPrompt prompt = new BiometricPrompt(this, executor, callback);\nprompt.authenticate(promptInfo, null);',
+                ("AuthKt.kt", 'val prompt = BiometricPrompt(this, executor, callback)\nprompt.authenticate(promptInfo)\nval crypto = setupHelper()'),
+            ],
+            [
+                'BiometricPrompt prompt = new BiometricPrompt(this, executor, callback);\nprompt.authenticate(promptInfo, new BiometricPrompt.CryptoObject(cipher));',
+                'BiometricPrompt prompt = new BiometricPrompt(this, executor, callback);\nBiometricPrompt.CryptoObject keyObj = new BiometricPrompt.CryptoObject(cipher);\nprompt.authenticate(promptInfo, keyObj);',
+                'void auth(BiometricPrompt prompt, PromptInfo info, BiometricPrompt.CryptoObject crypto) {\n    prompt.authenticate(info, crypto);\n}',
+                'private BiometricPrompt.CryptoObject boundCrypto;\nvoid auth(BiometricPrompt prompt, PromptInfo info) {\n    prompt.authenticate(info, boundCrypto);\n}',
+                ("AuthKt.kt", 'val prompt = BiometricPrompt(this, executor, callback)\nprompt.authenticate(promptInfo, BiometricPrompt.CryptoObject(cipher))'),
+                ("AuthKt.kt", 'fun auth(prompt: BiometricPrompt, info: PromptInfo, crypto: BiometricPrompt.CryptoObject) {\n    prompt.authenticate(info, crypto)\n}'),
+            ],
+        ),
+        "CRYPTO-INSECURE-PRNG": (
+            [
+                'byte[] salt = new byte[16];\nnew Random().nextBytes(salt);',
+                'Random rng = new java.util.Random();\nbyte[] keyBytes = new byte[16];\nrng.nextBytes(keyBytes);',
+                'String sessionToken = "tok_" + Math.random();',
+                ("PrngKt.kt", 'val salt = ByteArray(16)\njava.util.Random().nextBytes(salt)'),
+                ("PrngKt.kt", 'val rng = java.util.Random()\nval buf = ByteArray(16)\nrng.nextBytes(buf)'),
+            ],
+            [
+                'byte[] salt = new byte[16];\nnew SecureRandom().nextBytes(salt);',
+                'SecureRandom rng = new SecureRandom();\nbyte[] keyBytes = new byte[16];\nrng.nextBytes(keyBytes);',
+                'double jitterMs = Math.random() * 500.0;',
+                'double delay = Math.random(); // token retry backoff comment',
+                ("PrngKt.kt", 'val salt = ByteArray(16)\nSecureRandom().nextBytes(salt)'),
+            ],
+        ),
+        "CRYPTO-KEYSTORE": (
+            [
+                'SecretKeySpec key = new SecretKeySpec("SyntheticKeyMaterial1".getBytes(), "AES");',
+                'SecretKeySpec key = new SecretKeySpec(rawKeyBytes, "HmacSHA256");',
+                ("KeyKt.kt", 'val spec = SecretKeySpec("SyntheticKeyMaterial1".toByteArray(), "AES")'),
+            ],
+            [
+                'KeyStore ks = KeyStore.getInstance("AndroidKeyStore");\nks.load(null);\nSecretKey key = (SecretKey) ks.getKey("alias", null);',
+                'byte[] encoded = Base64.encode(digest.digest("payload".getBytes()));',
+                'out.write(wrap("harmless".getBytes()));',
+                ("KeyKt.kt", 'val ks = KeyStore.getInstance("AndroidKeyStore")\nks.load(null)\nval key = ks.getKey("alias", null) as SecretKey'),
+            ],
+        ),
+        "IPC-DYNAMIC-LOAD": (
+            [
+                'ClassLoader cl = new DexClassLoader(dexPath, optDir, null, getClassLoader());',
+                'PathClassLoader loader = new PathClassLoader(pluginApk, parent);',
+                ("DynKt.kt", 'val loader = InMemoryDexClassLoader(ByteBuffer.wrap(dexBytes), classLoader)'),
+            ],
+            [
+                'Class<?> svc = Class.forName("com.example.app.SyncWorker");',
+                'ClassLoader cl = getClass().getClassLoader();',
+                ("DynKt.kt", 'val kClass = SyncWorker::class.java.classLoader'),
+            ],
+        ),
+        "IPC-INTENT-REDIRECT": (
+            [
+                'startActivity((Intent) getIntent().getParcelableExtra("redirect_intent"));',
+                'startActivityForResult(intent.getSerializableExtra("next"), 101);',
+                ("RedirectKt.kt", 'startActivity(intent.getParcelableExtra<Intent>("redirect"))'),
+            ],
+            [
+                'startActivity(new Intent(this, SettingsActivity.class));',
+                'Intent next = getIntent().getParcelableExtra("redirect");\nif (next != null && getPackageName().equals(next.getPackage())) {\n    startActivity(next);\n}',
+                ("RedirectKt.kt", 'startActivity(Intent(this, SettingsActivity::class.java))'),
+            ],
+        ),
+        "IPC-PENDING-MUTABLE": (
+            [
+                'PendingIntent pi = PendingIntent.getActivity(ctx, 0, intent, PendingIntent.FLAG_MUTABLE);',
+                'PendingIntent pi = PendingIntent.getActivity(ctx, 42, new Intent(ctx, DetailActivity.class), PendingIntent.FLAG_MUTABLE);',
+                'PendingIntent pi = PendingIntent.getService(ctx, 42, intent, 0);',
+                ("PendingKt.kt", 'val pi = PendingIntent.getBroadcast(ctx, 7, Intent(ctx, AlarmReceiver::class.java), PendingIntent.FLAG_MUTABLE)'),
+            ],
+            [
+                'PendingIntent pi = PendingIntent.getActivity(ctx, 0, intent, PendingIntent.FLAG_IMMUTABLE);',
+                'PendingIntent pi = PendingIntent.getActivity(ctx, 42, new Intent(ctx, DetailActivity.class), PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);',
+                'int flags = PendingIntent.FLAG_UPDATE_CURRENT;\nflags |= PendingIntent.FLAG_IMMUTABLE;\nPendingIntent pi = PendingIntent.getBroadcast(ctx, 0, intent, flags);',
+                ("PendingKt.kt", 'val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT\nval pi = PendingIntent.getActivity(ctx, 0, intent, flags)'),
+            ],
+        ),
+        "IPC-RECEIVER-UNEXPORTED": (
+            [
+                'context.registerReceiver(myReceiver, new IntentFilter("com.example.ACTION"));',
+                ("ReceiverKt.kt", 'registerReceiver(r1, filter1)\nregisterReceiver(r2, filter2, Context.RECEIVER_NOT_EXPORTED)'),
+                ("ReceiverKt.kt", 'context.registerReceiver(myReceiver, filter) // RECEIVER_NOT_EXPORTED'),
+            ],
+            [
+                'context.registerReceiver(myReceiver, filter, Context.RECEIVER_NOT_EXPORTED);',
+                'context.registerReceiver(myReceiver, filter, Context.RECEIVER_EXPORTED);',
+                'context.unregisterReceiver(myReceiver);',
+                'LocalBroadcastManager.getInstance(context).registerReceiver(myReceiver, filter);',
+                ("ReceiverKt.kt", 'ContextCompat.registerReceiver(ctx, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)'),
+            ],
+        ),
+        "LOG-SENSITIVE": (
+            [
+                'Log.d("Auth", "token=" + authToken);',
+                'Log.e("Login", "user_pin=" + pinCode);',
+                ("LogKt.kt", 'Log.i("Session", "otp=$verificationCode")'),
+            ],
+            [
+                'Log.d("UI", "Opening panel for user");',
+                'Log.i("UI", "Loading spinner started");',
+                'Log.w("Net", "ping timed out");',
+                'Log.d("Profile", "Company settings saved");',
+                ("LogKt.kt", 'Log.d("Auth", "Sign-in screen rendered")'),
+            ],
+        ),
+        "LOG-TOKEN-DUMP": (
+            [
+                'Log.d("Http", responseBody);',
+                'Log.i(TAG, token);',
+                ("DumpKt.kt", 'Log.d("Api", response)'),
+            ],
+            [
+                'Log.d("Http", "status=" + response.code());',
+                'Log.i("Http", "request completed");',
+                'Log.d(TAG, statusMessage);',
+                ("DumpKt.kt", 'Log.d("Api", "ok")'),
+            ],
+        ),
+        "PLAT-OVERLAY-WINDOW": (
+            [
+                'params.type = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY;',
+                'int t = WindowManager.LayoutParams.TYPE_SYSTEM_ALERT;',
+                ("OverlayKt.kt", 'val type = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY'),
+            ],
+            [
+                'params.type = WindowManager.LayoutParams.TYPE_APPLICATION;',
+                'params.type = WindowManager.LayoutParams.TYPE_APPLICATION_PANEL;',
+                'String kind = "TYPE_PHONE_NUMBER";',
+                ("OverlayKt.kt", 'val type = WindowManager.LayoutParams.TYPE_APPLICATION'),
+            ],
+        ),
+        "PRIV-APP-VISIBILITY": (
+            [
+                'List<PackageInfo> pkgs = getPackageManager().getInstalledPackages(0);',
+                ("VisKt.kt", 'val apps = context.packageManager.getInstalledApplications(PackageManager.GET_META_DATA)'),
+            ],
+            [
+                'PackageInfo info = getPackageManager().getPackageInfo("com.example.partner", 0);',
+                'ResolveInfo ri = pm.resolveActivity(intent, 0);',
+                ("VisKt.kt", 'val launch = packageManager.getLaunchIntentForPackage(targetPkg)'),
+            ],
+        ),
+        "PRIV-DEVICE-ID": (
+            [
+                'String imei = telephonyManager.getImei();',
+                'String devId = tm.getDeviceId();',
+                ("DevIdKt.kt", 'val subId = telephonyManager.getSubscriberId()'),
+            ],
+            [
+                'String installId = UUID.randomUUID().toString();',
+                'int phoneType = telephonyManager.getPhoneType();',
+                ("DevIdKt.kt", 'val instanceId = AppSet.getClient(ctx).appSetIdInfo'),
+            ],
+        ),
+        "PRIV-LOCATION": (
+            [
+                'locationManager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 10f, listener);',
+                ("LocKt.kt", 'val last = locationManager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)'),
+            ],
+            [
+                'boolean enabled = locationManager.isLocationEnabled();',
+                'locationManager.removeUpdates(listener);',
+                ("LocKt.kt", 'val gpsOn = locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)'),
+            ],
+        ),
+        "PRIV-SMS": (
+            [
+                'SmsManager.getDefault().sendTextMessage(dest, null, body, null, null);',
+                'Cursor c = getContentResolver().query(Uri.parse("content://sms/inbox"), null, null, null, null);',
+                ("SmsKt.kt", 'smsManager.sendMultipartTextMessage(dest, null, parts, null, null)'),
+            ],
+            [
+                'SmsRetriever.getClient(context).startSmsRetriever();',
+                'Cursor c = getContentResolver().query(Uri.parse("content://com.example.app.provider/messages"), null, null, null, null);',
+                'Uri u = Uri.parse("content://smsapp/help");',
+                ("SmsKt.kt", 'SmsRetriever.getClient(this).startSmsUserConsent(null)'),
+            ],
+        ),
+        "SECRET-AWS-KEY": (
+            [
+                'private static final String AWS_ID = "AKIA0000000000SYNTH9";',
+                ("AwsKt.kt", 'const val AWS_ACCESS_ID = "AKIA0000000000SYNTH9"'),
+            ],
+            [
+                'private static final String PREFIX = "AKIA";',
+                'private static final String LOWER = "akia0000000000synth9";',
+                'private static final String TOO_LONG = "AKIA0000000000SYNTH9EXTRA";',
+                ("AwsKt.kt", 'val roleArn = BuildConfig.AWS_ROLE_ARN'),
+            ],
+        ),
+        "SECRET-FIREBASE-URL": (
+            [
+                'String dbUrl = "https://synthetic-demo-rtdb.firebaseio.com/users.json";',
+                ("FbKt.kt", 'val db = FirebaseDatabase.getInstance("https://synthetic-demo-rtdb.firebaseio.com")'),
+            ],
+            [
+                'String docs = "https://firebase.google.com/docs/database";',
+                'String spoof = "https://example.org/x.firebaseio.com";',
+                ("FbKt.kt", 'val host = "https://firebaseio.com"'),
+            ],
+        ),
+        "SECRET-GOOGLE-API": (
+            [
+                'String mapsKey = "AIza00000000000000000000000000000000001";',
+                ("GapiKt.kt", 'const val MAPS_KEY = "AIza00000000000000000000000000000000001"'),
+            ],
+            [
+                'String placeholder = "AIza_REPLACE_WITH_KEY";',
+                'String mapsKey = getString(R.string.maps_api_key);',
+                'String tooLong = "AIza00000000000000000000000000000000001_extra";',
+                ("GapiKt.kt", 'val key = BuildConfig.MAPS_API_KEY'),
+            ],
+        ),
+        "SECRET-JWT-TOKEN": (
+            [
+                'String jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJzeW50aGV0aWMifQ.syntheticSigValue01";',
+                ("JwtKt.kt", 'val auth = "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJzeW50aGV0aWMifQ.syntheticSigValue01"'),
+            ],
+            [
+                'String headerOnly = "eyJhbGciOiJIUzI1NiJ9";',
+                'String pkg = "com.example.app.v1";',
+                'String auth = "Bearer " + sessionToken;',
+                ("JwtKt.kt", 'val auth = "Bearer $sessionToken"'),
+            ],
+        ),
+        "SECRET-PRIVATEKEY": (
+            [
+                'String pem = "-----BEGIN RSA PRIVATE KEY-----MIIBSYNTHETICKEYMATERIAL0001-----END RSA PRIVATE KEY-----";',
+                'String pkcs8 = "-----BEGIN PRIVATE KEY-----\\nMIIBSYNTHETICKEYMATERIAL0001\\n-----END PRIVATE KEY-----";',
+                ("PemKt.kt", 'const val EC_PEM = "-----BEGIN EC PRIVATE KEY-----MIIBSYNTHETICKEYMATERIAL0001-----END EC PRIVATE KEY-----"'),
+            ],
+            [
+                'String pub = "-----BEGIN PUBLIC KEY-----\\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8A\\n-----END PUBLIC KEY-----";',
+                'String cert = "-----BEGIN CERTIFICATE-----\\nMIIDSYNTHETICCERTDATA0001\\n-----END CERTIFICATE-----";',
+                ("PemKt.kt", 'val pub = "-----BEGIN RSA PUBLIC KEY-----MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8A-----END RSA PUBLIC KEY-----"'),
+            ],
+        ),
+        "SECRET-SLACK-WEBHOOK": (
+            [
+                'String hook = "https://hooks.slack.com/services/T00000000/B00000000/SyntheticWebhookTok0001";',
+                ("SlackKt.kt", 'const val WEBHOOK = "https://hooks.slack.com/services/T0000TEST/B0000TEST/SyntheticSlackTok0001"'),
+            ],
+            [
+                'String docs = "https://api.slack.com/messaging/webhooks";',
+                'String tpl = "https://hooks.slack.com/services/WORKSPACE/CHANNEL/TOKEN";',
+                ("SlackKt.kt", 'val url = "https://hooks.slack.com/services/$workspacePath"'),
+            ],
+        ),
+        "SECRET-STRIPE-KEY": (
+            [
+                'String stripeKey = "sk_live_0000SyntheticStripeKey0001";',
+                ("StripeKt.kt", 'const val STRIPE_SECRET = "sk_live_0000SyntheticStripeKey0001"'),
+            ],
+            [
+                'String pubKey = "pk_live_0000SyntheticStripePub0001";',
+                'String testKey = "sk_test_0000SyntheticStripeTest001";',
+                'String shortKey = "sk_live_short";',
+                ("StripeKt.kt", 'const val STRIPE_PUB = "pk_live_0000SyntheticStripePub0001"'),
+            ],
+        ),
+        "STORE-SQLI": (
+            [
+                'db.rawQuery("SELECT * FROM users WHERE name = \'" + userInput + "\'", null);',
+                'db.execSQL("select id from orders where ref = " + orderRef);',
+                'String q = "DELETE FROM sessions WHERE sid = \'" + sid + "\'";\ndb.execSQL(q);',
+                'String q = "SELECT id, name FROM users "\n    + "WHERE name = \'" + userName + "\'";',
+                ("SqlKt.kt", 'db.rawQuery("SELECT * FROM users WHERE name = \'$userInput\'", null)'),
+            ],
+            [
+                'db.rawQuery("SELECT * FROM users WHERE name = ?", new String[]{userInput});',
+                'db.execSQL("CREATE TABLE IF NOT EXISTS audit_logs (id INTEGER PRIMARY KEY, status TEXT)");',
+                'db.rawQuery("SELECT id, name FROM users " + "WHERE status = ?", new String[]{status});',
+                'String q = "SELECT id, name FROM users "\n    + "WHERE active = 1";',
+                'db.rawQuery("SELECT price FROM items WHERE currency = \'$usd\'", null);',
+                'String q = "SELECT price FROM items "\n    + "WHERE currency = \'$usd\'";',
+                'String msg = "Update " + count + " records";',
+                ("SqlKt.kt", 'db.rawQuery("SELECT * FROM users WHERE id = ?", arrayOf(userId))'),
+            ],
+        ),
+        "WEB-HTTPAUTH-PROCEED": (
+            [
+                'public void onReceivedHttpAuthRequest(WebView view, HttpAuthHandler handler, String host, String realm) {\n    handler.proceed("user", "pass");\n}',
+                ("HttpAuthKt.kt", 'override fun onReceivedHttpAuthRequest(view: WebView?, handler: HttpAuthHandler?, host: String?, realm: String?) {\n    handler?.proceed(user, pass)\n}'),
+                ("HttpAuthKt.kt", 'override fun onReceivedHttpAuthRequest(view: WebView?, handler: HttpAuthHandler?, host: String?, realm: String?) =\n    handler?.proceed("", "")'),
+            ],
+            [
+                'public void onReceivedHttpAuthRequest(WebView view, HttpAuthHandler handler, String host, String realm) {\n    handler.cancel();\n}',
+                'public void onReceivedHttpAuthRequest(WebView view, HttpAuthHandler handler, String host, String realm) {\n    handler.cancel();\n}\npublic void nextStep(StepHandler wizard) {\n    wizard.proceed();\n}',
+                'public void onReceivedHttpAuthRequest(WebView view, HttpAuthHandler handler, String host, String realm) {\n    handler.cancel();\n}\nvoid helper(HttpAuthHandler handler) {\n    handler.proceed("a", "b");\n}',
+                ("HttpAuthKt.kt", 'override fun onReceivedHttpAuthRequest(view: WebView?, handler: HttpAuthHandler?, host: String?, realm: String?) {\n    handler?.cancel()\n}\nfun continueFlow(wizard: StepHandler) {\n    wizard.proceed()\n}'),
+                ("HttpAuthKt.kt", 'override fun onReceivedHttpAuthRequest(view: WebView?, handler: HttpAuthHandler?, host: String?, realm: String?) =\n    handler?.cancel()\nfun nextHelper(handler: HttpAuthHandler) {\n    handler.proceed("", "")\n}'),
+            ],
+        ),
+        "WEB-INTENT-SCHEME": (
+            [
+                'Intent intent = Intent.parseUri(url, Intent.URI_INTENT_SCHEME);\nstartActivity(intent);',
+                'Intent intent = Intent.parseUri(url, Intent.URI_INTENT_SCHEME);\nintent.setComponent(null);\nstartActivity(intent);',
+                'Intent intent = Intent.parseUri(url, Intent.URI_INTENT_SCHEME);\nintent.setComponent(null);\nintent.setSelector(null);\nstartActivity(intent);',
+                'Intent intent = Intent.parseUri(url, Intent.URI_INTENT_SCHEME);\nother.addCategory(Intent.CATEGORY_BROWSABLE);\nother.setComponent(null);\nother.setSelector(null);\nstartActivity(intent);',
+                ("SchemeKt.kt", 'val intent = Intent.parseUri(url, Intent.URI_INTENT_SCHEME)\nstartActivity(intent)'),
+                ("SchemeKt.kt", 'val intent = Intent.parseUri(url, Intent.URI_INTENT_SCHEME).apply {\n    component = null\n    selector = null\n}'),
+            ],
+            [
+                'Intent intent = Intent.parseUri(url, Intent.URI_INTENT_SCHEME);\nintent.addCategory(Intent.CATEGORY_BROWSABLE);\nintent.setComponent(null);\nintent.setSelector(null);\nstartActivity(intent);',
+                'Uri parsed = Uri.parse(url);',
+                'Intent intent = Intent.parseUri(url, 0);',
+                ("SchemeKt.kt", 'val intent = Intent.parseUri(url, Intent.URI_INTENT_SCHEME)\nintent.addCategory(Intent.CATEGORY_BROWSABLE)\nintent.component = null\nintent.selector = null\nstartActivity(intent)'),
+                ("SchemeKt.kt", 'val intent = Intent.parseUri(url, Intent.URI_INTENT_SCHEME).apply {\n    addCategory(Intent.CATEGORY_BROWSABLE)\n    component = null\n    selector = null\n}'),
+            ],
+        ),
     }
 
     def setUp(self):
@@ -6478,11 +6796,15 @@ class TestRuleCorpus(unittest.TestCase):
         C.CONFIG = self.old_config
         self.td.cleanup()
 
-    def _ids(self, rule_id, text):
+    def _ids(self, rule_id, sample):
         for f in self.src.glob("*"):
             f.unlink()
-        ext = ".kt" if rule_id.startswith("KT-") else ".java"
-        (self.src / f"C{ext}").write_text(text)
+        if isinstance(sample, tuple):
+            filename, text = sample
+        else:
+            ext = ".kt" if rule_id.startswith("KT-") else ".java"
+            filename, text = f"C{ext}", sample
+        (self.src / filename).write_text(text, encoding="utf-8")
         return {f.rule_id for f in S.scan_code(self.src) if f.rule_id == rule_id}
 
     def test_corpus_rule_ids_exist(self):
@@ -6508,6 +6830,26 @@ class TestRuleCorpus(unittest.TestCase):
             "SECRET-ASSIGN",
             self._ids("SECRET-ASSIGN",
                       'Map<String, String> c = {"content_type": "application_octet_stream"};'))
+
+    def test_commented_calls_do_not_steal_subsequent_parens(self):
+        (self.src / "CommentedCalls.java").write_text(
+            "class A {\n"
+            "    void f(PromptInfo info, Cipher cipher, Context ctx, BroadcastReceiver rx) {\n"
+            "        // new BiometricPrompt(this, exec, cb).authenticate(info)\n"
+            "        helper(new BiometricPrompt.CryptoObject(cipher));\n"
+            "        // ctx.registerReceiver(rx, filter)\n"
+            "        checkFlag(Context.RECEIVER_NOT_EXPORTED);\n"
+            "        // PendingIntent.getActivity(ctx, 0, intent, 0)\n"
+            "        other(PendingIntent.FLAG_IMMUTABLE);\n"
+            "    }\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        findings = {f.rule_id: f for f in S.scan_code(self.src, target_sdk=34)}
+        for rid in ("AUTH-BIOMETRIC-NO-CRYPTO", "IPC-RECEIVER-UNEXPORTED", "IPC-PENDING-MUTABLE"):
+            self.assertIn(rid, findings, f"Commented {rid} must stay preserved rather than stealing later parens")
+            self.assertEqual(findings[rid].severity, "info")
+            self.assertTrue(findings[rid].extra.get("comment_only"))
 
 
 class TestRuleParity(unittest.TestCase):
@@ -11861,14 +12203,18 @@ class TestRuleCorpusEnforcement(unittest.TestCase):
         code, errors = mod.check_corpus(strict=True)
         self.assertEqual(code, 0, f"strict check_corpus failed: {errors}")
         self.assertEqual(errors, [])
-        self.assertLessEqual(len(mod.LEGACY_UNSAMPLED_RULES), 26)
+        self.assertEqual(len(mod.LEGACY_UNSAMPLED_RULES), 0)
         self.assertTrue(mod.LEGACY_UNSAMPLED_RULES.isdisjoint(TestRuleCorpus.CORPUS.keys()))
+        code_nb, errors_nb = mod.check_corpus(strict=True, no_burndown=True)
+        self.assertEqual(code_nb, 0, f"no-burndown check_corpus failed: {errors_nb}")
+        self.assertEqual(errors_nb, [])
 
         out = io.StringIO()
         with mock.patch("sys.stdout", out):
             rc = mod.main(["--strict"])
         self.assertEqual(rc, 0)
         text = out.getvalue()
+        self.assertIn(f"code {len(RC.RULES)}/{len(RC.RULES)} = 100.0%", text)
         self.assertIn(f"native {len(RC.NATIVE_RULES)}/{len(RC.NATIVE_RULES)} = 100.0%", text)
         self.assertIn(f"smali {len(RC.SMALI_RULES)}/{len(RC.SMALI_RULES)} = 100.0%", text)
         self.assertIn(f"manifest {len(RM.MANIFEST_RULES)}/{len(RM.MANIFEST_RULES)} = 100.0%", text)
@@ -11879,18 +12225,20 @@ class TestRuleCorpusEnforcement(unittest.TestCase):
 
     def test_check_corpus_strict_fails_when_burndown_exceeds_ceiling_or_floor(self):
         mod = self._load_corpus_checker()
-        max_gf, _, gf = mod.load_burndown()
-        code_ceil, err_ceil = mod.check_corpus(
-            strict=True, burndown=(max(0, max_gf - 1), 60.0, gf)
-        )
-        self.assertEqual(code_ceil, 1)
-        self.assertTrue(any("exceeding ratchet ceiling" in e for e in err_ceil))
+        patched = dict(TestRuleCorpus.CORPUS)
+        patched.pop("WEB-SSL-ERROR")
+        with mock.patch.object(TestRuleCorpus, "CORPUS", patched):
+            code_ceil, err_ceil = mod.check_corpus(
+                strict=True, burndown=(0, 60.0, {"WEB-SSL-ERROR": "pending"})
+            )
+            self.assertEqual(code_ceil, 1)
+            self.assertTrue(any("exceeding ratchet ceiling" in e for e in err_ceil))
 
-        code_floor, err_floor = mod.check_corpus(
-            strict=True, burndown=(max_gf, 99.0, gf)
-        )
-        self.assertEqual(code_floor, 1)
-        self.assertTrue(any("below required floor" in e for e in err_floor))
+            code_floor, err_floor = mod.check_corpus(
+                strict=True, burndown=(1, 100.0, {"WEB-SSL-ERROR": "pending"})
+            )
+            self.assertEqual(code_floor, 1)
+            self.assertTrue(any("below required floor" in e for e in err_floor))
 
     def test_check_corpus_rejects_stale_or_unknown_burndown_entries(self):
         mod = self._load_corpus_checker()

@@ -19,10 +19,13 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "audit"))
+if str(ROOT) not in sys.path:
+    sys.path.append(str(ROOT))
 
 from lib import common as C  # noqa: E402
 from lib import deep_native as DN  # noqa: E402
 from lib.plugins import runner as PR  # noqa: E402
+from tests._exec_tmp import exec_tempdir  # noqa: E402
 
 
 def _static_doc_with_flags() -> dict:
@@ -234,7 +237,7 @@ class TestToolPathResolution(unittest.TestCase):
         self.assertIsNone(DN._resolve_tool_path("../../../etc/capa"))
 
     def test_absolute_configured_binary_is_honoured(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with exec_tempdir() as tmp:
             tool = Path(tmp) / "capa"
             tool.write_text("#!/bin/sh\n", encoding="utf-8")
             tool.chmod(tool.stat().st_mode | stat.S_IEXEC)
@@ -379,7 +382,7 @@ with open(out, "w", encoding="utf-8") as fh:
 
 class TestCapaEndToEnd(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = exec_tempdir()
         self.root = Path(self.tmp.name)
         self.work_root = self.root / "work"
         self.work = self.work_root / "pkg.slug"
@@ -559,7 +562,7 @@ with open(out, "w", encoding="utf-8") as fh:
 
 class TestGhidraEndToEnd(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = exec_tempdir()
         self.root = Path(self.tmp.name)
         self.work_root = self.root / "work"
         self.work = self.work_root / "pkg.slug"

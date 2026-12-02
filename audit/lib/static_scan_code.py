@@ -19,6 +19,7 @@ from .static_common import (
     _evidence_locations_cap,
     _extract_java_kotlin_context,
     _get_secrets_config,
+    _matching_brace,
     _matching_paren,
     _split_top_level_args,
     _strip_comments_preserve_lines,
@@ -107,8 +108,8 @@ _METHOD_BOUNDARY_RE = re.compile(
     r'\n\s*(?:(?:public|private|protected|override|internal|suspend)\s+|fun\s+\w)'
 )
 _USER_AUTH_TRUE_RE = re.compile(r'setUserAuthenticationRequired\s*\(\s*true\s*\)')
-_REALM_ENC_KEY_RE = re.compile(r'\.encryptionKey\s*\(')
-_ROOM_HELPER_FACTORY_RE = re.compile(r'\.openHelperFactory\s*\(')
+_REALM_ENC_KEY_RE = re.compile(r'(?:\.|(?<![\w$]))encryptionKey\s*\(')
+_ROOM_HELPER_FACTORY_RE = re.compile(r'(?:\.|(?<![\w$]))openHelperFactory\s*\(')
 _CLIPBOARD_SENSITIVE_FLAG_RE = re.compile(
     r'(?:EXTRA_IS_SENSITIVE|"android\.content\.extra\.IS_SENSITIVE")[\s\S]{0,120}?\btrue\b'
 )
@@ -147,7 +148,7 @@ def _builder_lacks_config(text: str, match_start: int, required_re: re.Pattern[s
         return not bool(required_re.search(text, match_start, m_build.end()))
 
     # Split-statement variable assignment: Type b = new ...Builder(...); b.cfg(); b.build();
-    w_start, _ = _method_window(text, match_start, back=1500, forward=0)
+    w_start, _ = _method_window(text, match_start, back=4000, forward=0)
     stmt_start = max(
         text.rfind(";", w_start, match_start),
         text.rfind("{", w_start, match_start),
@@ -179,8 +180,8 @@ def _builder_lacks_config(text: str, match_start: int, required_re: re.Pattern[s
 
 def _mmkv_lacks_crypt_key(text: str, m: re.Match) -> bool:
     """Return True when MMKV.defaultMMKV / mmkvWithID omits a non-null cryptKey."""
-    open_p = text.find("(", m.start())
-    if open_p == -1:
+    open_p = text.find("(", m.start(), m.end() + 1)
+    if open_p < 0 or open_p >= len(text) or text[open_p] != "(":
         return False
     close_p = _matching_paren(text, open_p)
     if close_p == -1:
@@ -212,6 +213,245 @@ def _notification_exposes_sensitive(text: str, m: re.Match) -> bool:
     return bool(_NOTIF_SENSITIVE_TERM_RE.search(window))
 
 
+_KOTLIN_INTERP_RE = re.compile(r'(?<!\\)\$\{?[A-Za-z_]')
+
+
+def _sqli_concat_has_variable(text: str, plus_end: int, *, is_kt: bool = False) -> bool:
+    """Return True when a SQL ``+`` concatenation chain includes a non-literal expression."""
+    i = plus_end
+    n = len(text)
+    while i < n:
+        while i < n and text[i].isspace():
+            i += 1
+        if i >= n:
+            return True
+        if text[i] != '"':
+            return True
+        i += 1
+        lit_start = i
+        while i < n:
+            ch = text[i]
+            if ch == '\\':
+                i += 2
+                continue
+            if ch == '"':
+                break
+            i += 1
+        if i >= n:
+            return True
+        if is_kt and _KOTLIN_INTERP_RE.search(text[lit_start:i]):
+            return True
+        i += 1
+        while i < n and text[i].isspace():
+            i += 1
+        if i >= n or text[i] in (';', ',', ')'):
+            return False
+        if text[i] == '+':
+            i += 1
+            continue
+        return True
+    return False
+
+
+def _var_assigned_flag(text: str, match_start: int, var_name: str, flag_pattern: str) -> bool:
+    """Return True when ``var_name`` is assigned/updated with ``flag_pattern`` in scope or constant."""
+    if not re.match(r'^[a-zA-Z_][a-zA-Z0-9_]*$', var_name):
+        return False
+    w_start, _ = _method_window(text, match_start, back=4000, forward=0)
+    local_prior = text[w_start:match_start]
+    if re.search(rf'\b{re.escape(var_name)}\s*(?:\|=|=)[^\n;]*{flag_pattern}', local_prior):
+        return True
+    const_re = re.compile(
+        rf'(?:\bfinal\s+int|\bconst\s+val|\bval)\s+{re.escape(var_name)}\s*=[^\n;]*{flag_pattern}'
+    )
+    return bool(const_re.search(text[:match_start]))
+
+
+def _biometric_has_crypto_object(text: str, m: re.Match) -> bool:
+    """Return True when ``BiometricPrompt.authenticate(...)`` receives a CryptoObject argument."""
+    open_p = m.end() - 1
+    if open_p < 0 or open_p >= len(text) or text[open_p] != "(":
+        return False
+    close_p = _matching_paren(text, open_p)
+    arg_str = text[open_p + 1:close_p] if close_p != -1 else text[open_p + 1:open_p + 400]
+    if re.search(r'\bCryptoObject\s*\(', arg_str):
+        return True
+    args = _split_top_level_args(arg_str)
+    if len(args) < 2:
+        return False
+    w_start, _ = _method_window(text, open_p, back=2000, forward=0)
+    prior = text[w_start:open_p]
+    # Collect local variables and method parameters typed or constructed as CryptoObject.
+    crypto_vars = set(
+        re.findall(r'\bCryptoObject\s+([A-Za-z_][A-Za-z0-9_]*)\b', prior)
+    )
+    crypto_vars.update(
+        re.findall(
+            r'\b([A-Za-z_][A-Za-z0-9_]*)\s*:\s*(?:[A-Za-z0-9_.]+\.)?CryptoObject\??\b',
+            prior,
+        )
+    )
+    crypto_vars.update(
+        re.findall(
+            r'\b(?:val|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?::\s*[A-Za-z0-9_.]*CryptoObject\??)?\s*=\s*(?:BiometricPrompt\s*\.\s*)?CryptoObject\b',
+            prior,
+        )
+    )
+    # Include class fields typed as CryptoObject declared earlier in the file.
+    prefix_fields = text[:w_start]
+    crypto_vars.update(
+        re.findall(
+            r'(?m)^\s*(?:(?:private|protected|public|static|final|internal|lateinit)\s+)*(?:[A-Za-z0-9_.]+\.)?CryptoObject\??\s+([A-Za-z_][A-Za-z0-9_]*)\b',
+            prefix_fields,
+        )
+    )
+    crypto_vars.update(
+        re.findall(
+            r'(?m)^\s*(?:(?:private|protected|public|internal|lateinit)\s+)*(?:val|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*(?:[A-Za-z0-9_.]+\.)?CryptoObject\??\b',
+            prefix_fields,
+        )
+    )
+    for arg in args:
+        token = arg.strip()
+        if token.startswith("this."):
+            token = token[5:].strip()
+        token = token.rstrip("!").strip()
+        if token in crypto_vars:
+            return True
+    return False
+
+
+def _receiver_has_export_flag(text: str, m: re.Match) -> bool:
+    """Return True for LocalBroadcastManager or registerReceiver calls specifying an export flag."""
+    open_p = m.end() - 1
+    if open_p < 0 or open_p >= len(text) or text[open_p] != "(":
+        return False
+    if "LocalBroadcastManager" in text[max(0, m.start() - 120):m.start()]:
+        return True
+    close_p = _matching_paren(text, open_p)
+    call_text = text[m.start():close_p + 1] if close_p != -1 else text[m.start():m.start() + 500]
+    if re.search(r'\bRECEIVER_(?:NOT_)?EXPORTED\b', call_text):
+        return True
+    if close_p != -1:
+        args = _split_top_level_args(text[open_p + 1:close_p])
+        if len(args) >= 3:
+            last_arg = args[-1].strip()
+            if _var_assigned_flag(text, m.start(), last_arg, r'\bRECEIVER_(?:NOT_)?EXPORTED\b'):
+                return True
+    return False
+
+
+_INTENT_VAR_PREFIX_RE = re.compile(
+    r'(?:(?:final\s+)?[A-Za-z_][A-Za-z0-9_.<>?]*\s+|(?:val|var)\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*(?::[^=\n]+)?=\s*$'
+)
+
+
+def _has_sanitized_intent_calls(snippet: str, *, var_name: str | None = None) -> bool:
+    """Return True when ``snippet`` sets CATEGORY_BROWSABLE, null component, and null selector."""
+    if var_name:
+        v = rf'\b{re.escape(var_name)}\s*(?:\?\.|\.)\s*'
+        browsable_re = rf'{v}addCategory\s*\([^)]*CATEGORY_BROWSABLE'
+        comp_re = rf'{v}(?:setComponent\s*\(\s*null\s*\)|component\s*=\s*null)'
+        sel_re = rf'{v}(?:setSelector\s*\(\s*null\s*\)|selector\s*=\s*null)'
+    else:
+        prefix = r'(?:\.|(?<![\w$]))'
+        browsable_re = rf'{prefix}addCategory\s*\([^)]*CATEGORY_BROWSABLE'
+        comp_re = rf'{prefix}(?:setComponent\s*\(\s*null\s*\)|component\s*=\s*null)'
+        sel_re = rf'{prefix}(?:setSelector\s*\(\s*null\s*\)|selector\s*=\s*null)'
+    return bool(
+        re.search(browsable_re, snippet)
+        and re.search(comp_re, snippet)
+        and re.search(sel_re, snippet)
+    )
+
+
+def _intent_scheme_sanitized(text: str, m: re.Match) -> bool:
+    """Return True when parsed intent:// Intent adds CATEGORY_BROWSABLE and clears component & selector."""
+    open_p = text.find("(", m.start(), m.end() + 1)
+    if open_p < 0 or open_p >= len(text) or text[open_p] != "(":
+        return False
+    close_p = _matching_paren(text, open_p)
+    call_end = close_p + 1 if close_p != -1 else m.end()
+
+    w_start, w_end = _method_window(text, m.start(), back=300, forward=900)
+    tail = text[call_end:w_end]
+    apply_m = re.match(r'\s*(?:\?\.|\.)\s*apply\s*\{', tail)
+    if apply_m:
+        brace_start = call_end + apply_m.end() - 1
+        brace_end = _matching_brace(text, brace_start)
+        if brace_end != -1 and _has_sanitized_intent_calls(text[brace_start + 1:brace_end]):
+            return True
+
+    stmt_start = max(
+        text.rfind(";", w_start, m.start()),
+        text.rfind("{", w_start, m.start()),
+        text.rfind("}", w_start, m.start()),
+        text.rfind("\n", w_start, m.start()),
+    )
+    prefix = text[max(w_start, stmt_start + 1):m.start()]
+    m_var = _INTENT_VAR_PREFIX_RE.search(prefix)
+    if not m_var:
+        return False
+    var_name = m_var.group(1)
+
+    after = text[call_end:w_end]
+    # Ignore sanitization placed after launching the parsed Intent in the same method.
+    launch_m = re.search(rf'\bstartActivity(?:ForResult)?\s*\([^;\n]*\b{re.escape(var_name)}\b', after)
+    if launch_m:
+        after = after[:launch_m.start()]
+
+    if _has_sanitized_intent_calls(after, var_name=var_name):
+        return True
+
+    var_apply_m = re.search(rf'\b{re.escape(var_name)}\s*(?:\?\.|\.)\s*apply\s*\{{', after)
+    if var_apply_m:
+        vb_start = call_end + var_apply_m.end() - 1
+        vb_end = _matching_brace(text, vb_start)
+        if vb_end != -1:
+            apply_body = text[vb_start + 1:vb_end]
+            has_b = bool(
+                re.search(rf'\b{re.escape(var_name)}\s*(?:\?\.|\.)\s*addCategory\s*\([^)]*CATEGORY_BROWSABLE', after)
+                or re.search(r'(?:\.|(?<![\w$]))addCategory\s*\([^)]*CATEGORY_BROWSABLE', apply_body)
+            )
+            has_c = bool(
+                re.search(rf'\b{re.escape(var_name)}\s*(?:\?\.|\.)\s*(?:setComponent\s*\(\s*null\s*\)|component\s*=\s*null)', after)
+                or re.search(r'(?:\.|(?<![\w$]))(?:setComponent\s*\(\s*null\s*\)|component\s*=\s*null)', apply_body)
+            )
+            has_s = bool(
+                re.search(rf'\b{re.escape(var_name)}\s*(?:\?\.|\.)\s*(?:setSelector\s*\(\s*null\s*\)|selector\s*=\s*null)', after)
+                or re.search(r'(?:\.|(?<![\w$]))(?:setSelector\s*\(\s*null\s*\)|selector\s*=\s*null)', apply_body)
+            )
+            return has_b and has_c and has_s
+    return False
+
+
+def _httpauth_proceeds_inside_callback(text: str, m: re.Match) -> bool:
+    """Return True when the matched ``proceed()`` occurs within ``onReceivedHttpAuthRequest``'s body."""
+    open_p = text.find("(", m.start(), m.end() + 1)
+    if open_p < 0 or open_p >= len(text) or text[open_p] != "(":
+        return False
+    close_p = _matching_paren(text, open_p)
+    if close_p == -1:
+        return True
+    header_tail = text[close_p + 1:min(len(text), close_p + 200)]
+    brace_rel = -1
+    for idx, ch in enumerate(header_tail):
+        if ch == ";":
+            return False
+        if ch == "=":
+            _, w_end = _method_window(text, close_p + 1 + idx, back=0, forward=400)
+            return m.end() <= w_end
+        if ch == "{":
+            brace_rel = idx
+            break
+    if brace_rel == -1:
+        return False
+    body_end = _matching_brace(text, close_p + 1 + brace_rel)
+    if body_end == -1:
+        return True
+    return m.end() <= body_end + 1
+
+
 def scan_code(src: Path, target_sdk: int | None = None,
               app_package: str = "",
               include_sdk_sources: bool | None = None,
@@ -239,6 +479,11 @@ def scan_code(src: Path, target_sdk: int | None = None,
         except Exception:
             continue
         comment_mask = _strip_comments_preserve_lines(text)
+        is_kt_source = (
+            (f.suffix == ".kt")
+            or ("compiled from: " in text and ".kt" in text)
+            or ("@kotlin.Metadata" in text or "@Metadata" in text)
+        )
         for entry in RC.COMPILED:
             min_sdk = entry.get("min_target_sdk")
             if min_sdk and target_sdk and target_sdk < min_sdk:
@@ -247,7 +492,6 @@ def scan_code(src: Path, target_sdk: int | None = None,
                 continue
             glob_pat = entry.get("glob", "*")
             if glob_pat == "*.kt":
-                is_kt_source = (f.suffix == ".kt") or ("compiled from: " in text and ".kt" in text) or ("@kotlin.Metadata" in text or "@Metadata" in text)
                 if not is_kt_source:
                     continue
             elif glob_pat not in ("*", f"*{f.suffix}", f.suffix.lstrip(".")) and f.name != glob_pat:
@@ -323,17 +567,42 @@ def scan_code(src: Path, target_sdk: int | None = None,
                         continue
 
                 elif rule_id in ("IPC-PENDING-BUILDER", "IPC-PENDING-MUTABLE"):
-                    open_p = comment_mask.find("(", m.start())
-                    close_p = _matching_paren(comment_mask, open_p) if open_p != -1 else -1
+                    open_p = comment_mask.find("(", m.start(), m.end() + 1)
+                    close_p = (
+                        _matching_paren(comment_mask, open_p)
+                        if (open_p != -1 and comment_mask[open_p] == "(")
+                        else -1
+                    )
                     call_expr = comment_mask[m.start():close_p + 1] if close_p != -1 else m.group(0)
                     if "FLAG_IMMUTABLE" in call_expr:
                         continue
                     call_args = _split_top_level_args(comment_mask[open_p + 1:close_p]) if close_p != -1 else []
                     flags_arg = call_args[3].strip() if len(call_args) >= 4 else ""
-                    if re.match(r'^[a-zA-Z_][a-zA-Z0-9_]*$', flags_arg):
-                        prior = comment_mask[max(0, m.start() - 500):m.start()]
-                        if re.search(r'\b' + re.escape(flags_arg) + r'\s*(?:\|=|=)[^;]*FLAG_IMMUTABLE', prior):
+                    if _var_assigned_flag(comment_mask, m.start(), flags_arg, r'\bFLAG_IMMUTABLE\b'):
+                        continue
+
+                elif rule_id == "AUTH-BIOMETRIC-NO-CRYPTO":
+                    if _biometric_has_crypto_object(comment_mask, m):
+                        continue
+
+                elif rule_id == "IPC-RECEIVER-UNEXPORTED":
+                    if _receiver_has_export_flag(comment_mask, m):
+                        continue
+
+                elif rule_id == "STORE-SQLI":
+                    if m.group(0).rstrip().endswith("+"):
+                        if not _sqli_concat_has_variable(comment_mask, m.end(), is_kt=is_kt_source):
                             continue
+                    elif not is_kt_source:
+                        continue
+
+                elif rule_id == "WEB-INTENT-SCHEME":
+                    if _intent_scheme_sanitized(comment_mask, m):
+                        continue
+
+                elif rule_id == "WEB-HTTPAUTH-PROCEED":
+                    if not in_comment and not _httpauth_proceeds_inside_callback(comment_mask, m):
+                        continue
 
                 elif rule_id == "STORE-PLAINTEXT-DB":
                     w_start = max(0, m.start() - 300)

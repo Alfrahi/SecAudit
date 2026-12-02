@@ -1,0 +1,411 @@
+{
+  "package": "com.secaudit.synthetic.vuln",
+  "notes": "Synthetic vulnerable baseline verifying true-positive recall across high-risk Android rules.",
+  "rules": {
+    "AUTH-BIOMETRIC-NO-CRYPTO": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "potential",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "CODE-DESERIALIZE": {
+      "expected": "fire",
+      "severity": "high",
+      "confidence": "potential",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "CODE-ZIP-SLIP": {
+      "expected": "fire",
+      "severity": "high",
+      "confidence": "potential",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "CRYPTO-ATTESTATION-CHALLENGE": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "potential",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "CRYPTO-BIOMETRIC-INVALIDATION": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "potential",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "CRYPTO-ECB": {
+      "expected": "fire",
+      "severity": "high",
+      "confidence": "likely",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "CRYPTO-GCM-IV-REUSE": {
+      "expected": "fire",
+      "severity": "high",
+      "confidence": "potential",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "CRYPTO-INSECURE-PRNG": {
+      "expected": "fire",
+      "severity": "high",
+      "confidence": "likely",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "CRYPTO-KEY-PROTECTION": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "potential",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "CRYPTO-KEYSTORE": {
+      "expected": "fire",
+      "severity": "high",
+      "confidence": "potential",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "CRYPTO-KEYSTORE-NO-AUTH": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "potential",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "CRYPTO-LOW-ITERATIONS": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "likely",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "CRYPTO-PRNG-STATIC-SEED": {
+      "expected": "fire",
+      "severity": "high",
+      "confidence": "likely",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "CRYPTO-RSA-PKCS1": {
+      "expected": "fire",
+      "severity": "high",
+      "confidence": "likely",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "CRYPTO-TIMING-COMPARE": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "potential",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "CRYPTO-WEAK-CIPHER": {
+      "expected": "fire",
+      "severity": "high",
+      "confidence": "likely",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "CRYPTO-WEAK-EC-CURVE": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "likely",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "CRYPTO-WEAK-RSA-KEY": {
+      "expected": "fire",
+      "severity": "high",
+      "confidence": "likely",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "IPC-CLIPBOARD-LEAK": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "likely",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "IPC-EXPLICIT-INTENT": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "potential",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "IPC-INTENT-REDIRECT": {
+      "expected": "fire",
+      "severity": "high",
+      "confidence": "likely",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "IPC-PENDING-BUILDER": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "potential",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "IPC-PENDING-MUTABLE": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "potential",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "IPC-PROVIDER-OPENFILE": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "potential",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "IPC-RECEIVER-UNEXPORTED": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "potential",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "LOG-SENSITIVE": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "potential",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "LOG-TOKEN-DUMP": {
+      "expected": "fire",
+      "severity": "low",
+      "confidence": "potential",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "MANIFEST-DANGEROUS-PERMS": {
+      "expected": "fire",
+      "severity": [
+        "low",
+        "medium"
+      ],
+      "confidence": "confirmed",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "MANIFEST-EXPORTED-COMPONENTS": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "confirmed",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "MANIFEST-FLAG-SECURE": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "potential",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "MANIFEST-NO-PINNING": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "potential",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "NET-HOSTNAME": {
+      "expected": "fire",
+      "severity": "critical",
+      "confidence": "likely",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "NET-TLS-VERSION": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "potential",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "NET-WEAK-CIPHER-SUITE": {
+      "expected": "fire",
+      "severity": "high",
+      "confidence": "likely",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "PLAT-NOTIFICATION-VISIBILITY": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "potential",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "PLAT-OVERLAY-WINDOW": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "likely",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "PRIV-APP-VISIBILITY": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "potential",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "PRIV-CLIPBOARD-SENSITIVE": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "potential",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "PRIV-DEVICE-ID": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "potential",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "PRIV-LOCATION": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "likely",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "PRIV-SMS": {
+      "expected": "fire",
+      "severity": "high",
+      "confidence": "likely",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "SECRET-AWS-KEY": {
+      "expected": "fire",
+      "severity": "critical",
+      "confidence": "confirmed",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "SECRET-FIREBASE-URL": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "likely",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "SECRET-GOOGLE-API": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "likely",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "SECRET-JWT-TOKEN": {
+      "expected": "fire",
+      "severity": "high",
+      "confidence": "likely",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "SECRET-PRIVATEKEY": {
+      "expected": "fire",
+      "severity": "critical",
+      "confidence": "confirmed",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "SECRET-SLACK-WEBHOOK": {
+      "expected": "fire",
+      "severity": "high",
+      "confidence": "confirmed",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "SECRET-STRIPE-KEY": {
+      "expected": "fire",
+      "severity": "critical",
+      "confidence": "confirmed",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "STORE-MODE": {
+      "expected": "fire",
+      "severity": "high",
+      "confidence": "likely",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "STORE-PLAINTEXT-DB": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "potential",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "STORE-SQLI": {
+      "expected": "fire",
+      "severity": "high",
+      "confidence": "likely",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "STORE-TEMP-FILE": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "potential",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "STORE-UNENCRYPTED-MMKV": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "potential",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "STORE-UNENCRYPTED-REALM": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "potential",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "STORE-UNENCRYPTED-ROOM": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "potential",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "WEB-HTTPAUTH-PROCEED": {
+      "expected": "fire",
+      "severity": "high",
+      "confidence": "likely",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "WEB-INTENT-REDIRECT": {
+      "expected": "fire",
+      "severity": "high",
+      "confidence": "potential",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "WEB-INTENT-SCHEME": {
+      "expected": "fire",
+      "severity": "high",
+      "confidence": "likely",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "WEB-MIXED-CONTENT": {
+      "expected": "fire",
+      "severity": "high",
+      "confidence": "likely",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "WEB-SAFEBROWSING-DISABLED": {
+      "expected": "fire",
+      "severity": "low",
+      "confidence": "confirmed",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "WEB-SAVE-PASSWORD": {
+      "expected": "fire",
+      "severity": "low",
+      "confidence": "potential",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "MANIFEST-PINNING": {
+      "expected": "silent",
+      "reason": "Positive control not present in unhardened synthetic case."
+    },
+    "MANIFEST-SIGNING-MODERN": {
+      "expected": "silent",
+      "reason": "Positive control not present in unhardened synthetic case."
+    },
+    "NATIVE-CERT-PINNING": {
+      "expected": "silent",
+      "reason": "Positive control not present in unhardened synthetic case."
+    },
+    "NET-CERT-PINNING": {
+      "expected": "silent",
+      "reason": "Positive control not present in unhardened synthetic case."
+    },
+    "PLAT-ENCRYPTED-SP": {
+      "expected": "silent",
+      "reason": "Positive control not present in unhardened synthetic case."
+    },
+    "PLAT-TAPJACKING-PROTECTED": {
+      "expected": "silent",
+      "reason": "Positive control not present in unhardened synthetic case."
+    },
+    "STORE-ENCRYPTED-DB": {
+      "expected": "silent",
+      "reason": "Positive control not present in unhardened synthetic case."
+    },
+    "WEB-ASSET-LOADER": {
+      "expected": "silent",
+      "reason": "Positive control not present in unhardened synthetic case."
+    },
+    "WEB-RENDER-CRASH": {
+      "expected": "silent",
+      "reason": "Positive control not present in unhardened synthetic case."
+    }
+  }
+}

@@ -1,30 +1,5 @@
 {
-  "max_grandfathered": 24,
-  "min_coverage_pct": 60.0,
-  "grandfathered": {
-    "AUTH-BIOMETRIC-NO-CRYPTO": "Awaiting positive/negative samples for BiometricPrompt CryptoObject binding",
-    "CRYPTO-INSECURE-PRNG": "Awaiting positive/negative samples across Random and Math.random token contexts",
-    "CRYPTO-KEYSTORE": "Awaiting positive/negative samples distinguishing SecretKeySpec literal bytes from KeyStore keys",
-    "IPC-DYNAMIC-LOAD": "Awaiting positive/negative samples for dynamic class loader calls",
-    "IPC-INTENT-REDIRECT": "Awaiting positive/negative samples for startActivity with untrusted Intent extras",
-    "IPC-PENDING-MUTABLE": "Awaiting positive/negative samples for PendingIntent mutability flags",
-    "IPC-RECEIVER-UNEXPORTED": "Awaiting positive/negative samples for registerReceiver export flags",
-    "LOG-SENSITIVE": "Awaiting positive/negative samples for sensitive Log.* format strings",
-    "LOG-TOKEN-DUMP": "Awaiting positive/negative samples for Log.* dumping token/response variables",
-    "PLAT-OVERLAY-WINDOW": "Awaiting positive/negative samples for system overlay window types",
-    "PRIV-APP-VISIBILITY": "Awaiting positive/negative samples for installed-package enumeration",
-    "PRIV-DEVICE-ID": "Awaiting positive/negative samples for persistent hardware identifier calls",
-    "PRIV-LOCATION": "Awaiting positive/negative samples for location provider calls",
-    "PRIV-SMS": "Awaiting positive/negative samples for SMS send and inbox queries",
-    "SECRET-AWS-KEY": "Awaiting positive/negative samples for AWS access key literals",
-    "SECRET-FIREBASE-URL": "Awaiting positive/negative samples for Firebase RTDB URLs",
-    "SECRET-GOOGLE-API": "Awaiting positive/negative samples for Google API key literals",
-    "SECRET-JWT-TOKEN": "Awaiting positive/negative samples for hardcoded JWT literals",
-    "SECRET-PRIVATEKEY": "Awaiting positive/negative samples for PEM private key blocks",
-    "SECRET-SLACK-WEBHOOK": "Awaiting positive/negative samples for Slack webhook URLs",
-    "SECRET-STRIPE-KEY": "Awaiting positive/negative samples for Stripe secret key literals",
-    "STORE-SQLI": "Awaiting positive/negative samples for concatenated rawQuery/execSQL calls",
-    "WEB-HTTPAUTH-PROCEED": "Awaiting positive/negative samples for onReceivedHttpAuthRequest.proceed()",
-    "WEB-INTENT-SCHEME": "Awaiting positive/negative samples for Intent.parseUri with URI_INTENT_SCHEME"
-  }
+  "max_grandfathered": 0,
+  "min_coverage_pct": 100.0,
+  "grandfathered": {}
 }

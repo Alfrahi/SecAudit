@@ -354,8 +354,20 @@ def annotate_permission_reachability(
     return findings
 
 
-def _matching_paren(text: str, start: int, *, max_scan: int = 1200) -> int:
-    """Return index of matching ')' for '(' at ``start``, or -1 if unmatched."""
+def _matching_delim(
+    text: str,
+    start: int,
+    open_ch: str,
+    close_ch: str,
+    *,
+    require_open: bool = False,
+    max_scan: int = 1200,
+) -> int:
+    """Return index of matching ``close_ch`` for ``open_ch`` at ``start``, or -1."""
+    if start < 0 or start >= len(text):
+        return -1
+    if require_open and text[start] != open_ch:
+        return -1
     depth = 0
     in_quote = False
     quote_char = ""
@@ -373,15 +385,25 @@ def _matching_paren(text: str, start: int, *, max_scan: int = 1200) -> int:
         if ch in ('"', "'"):
             in_quote = True
             quote_char = ch
-        elif ch == "(":
+        elif ch == open_ch:
             depth += 1
-        elif ch == ")":
+        elif ch == close_ch:
             depth -= 1
             if depth == 0:
                 return i
         elif ch == ";" and depth <= 0:
             break
     return -1
+
+
+def _matching_paren(text: str, start: int, *, max_scan: int = 1200) -> int:
+    """Return index of matching ')' for '(' at ``start``, or -1 if unmatched."""
+    return _matching_delim(text, start, "(", ")", max_scan=max_scan)
+
+
+def _matching_brace(text: str, start: int, *, max_scan: int = 2500) -> int:
+    """Return index of matching '}' for '{' at ``start``, or -1 if unmatched."""
+    return _matching_delim(text, start, "{", "}", require_open=True, max_scan=max_scan)
 
 
 def _split_top_level_args(arg_text: str) -> list[str]:

@@ -18,9 +18,12 @@ from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "audit"))
+if str(ROOT) not in sys.path:
+    sys.path.append(str(ROOT))
 
 from lib import ai as AI  # noqa: E402
 from lib import common as C  # noqa: E402
+from tests._exec_tmp import exec_tempdir  # noqa: E402
 
 MULTIWORD_SECRET = "synthetic multi word secret value 12345"
 
@@ -136,7 +139,7 @@ else:
 
 class TestLocalProvider(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = exec_tempdir()
         self.root = Path(self.tmp.name)
         self.fake_bin = self.root / "fake-ollama"
         self.fake_bin.write_text(_FAKE_OLLAMA, encoding="utf-8")
@@ -248,14 +251,14 @@ class TestReportIntegration(unittest.TestCase):
                          appendix(self._render({"enabled": False})))
 
     def test_enabled_report_appends_labelled_hypotheses(self):
-        with tempfile.TemporaryDirectory() as td:
+        with exec_tempdir() as td:
             fake = Path(td) / "fake-ollama"
             fake.write_text(_FAKE_OLLAMA, encoding="utf-8")
             fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
             ai_cfg = {"enabled": True, "provider": "ollama", "model": "sec-triage",
                       "binary": str(fake), "timeout_sec": 30, "max_leads": 5}
-        with mock.patch.dict(os.environ, {AI.EXPERIMENTAL_ENV: "1"}):
-            md = self._render(ai_cfg)
+            with mock.patch.dict(os.environ, {AI.EXPERIMENTAL_ENV: "1"}):
+                md = self._render(ai_cfg)
         self.assertIn(AI.AI_LABEL, md)
         self.assertIn("LOG-SENSITIVE", md)
         # Confined to Appendix B: the hypothesis text never appears before it.
@@ -263,14 +266,14 @@ class TestReportIntegration(unittest.TestCase):
         self.assertLess(md.find("Appendix B"), idx)
 
     def test_include_potential_still_triages_leads(self):
-        with tempfile.TemporaryDirectory() as td:
+        with exec_tempdir() as td:
             fake = Path(td) / "fake-ollama"
             fake.write_text(_FAKE_OLLAMA, encoding="utf-8")
             fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
             ai_cfg = {"enabled": True, "provider": "ollama", "model": "sec-triage",
                       "binary": str(fake), "timeout_sec": 30, "max_leads": 5}
-        with mock.patch.dict(os.environ, {AI.EXPERIMENTAL_ENV: "1"}):
-            md = self._render(ai_cfg, include_potential=True)
+            with mock.patch.dict(os.environ, {AI.EXPERIMENTAL_ENV: "1"}):
+                md = self._render(ai_cfg, include_potential=True)
         self.assertIn(AI.AI_LABEL, md)
 
 
@@ -293,7 +296,7 @@ class TestRobustnessGuards(unittest.TestCase):
 
     def test_error_detail_keeps_the_actionable_head(self):
         # A failing provider whose reason is at the START of stderr.
-        with tempfile.TemporaryDirectory() as tmp:
+        with exec_tempdir() as tmp:
             bin_path = Path(tmp) / "noisy"
             bin_path.write_text("#!/bin/sh\necho 'Error: model not found'\nexit 1\n", encoding="utf-8")
             bin_path.chmod(bin_path.stat().st_mode | stat.S_IEXEC)
@@ -316,7 +319,7 @@ class TestAppendixRendering(unittest.TestCase):
     """AI output is confined to Appendix B, labelled, and non-authoritative."""
 
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
+        self.tmp = exec_tempdir()
         self.root = Path(self.tmp.name)
         self.fake_bin = self.root / "fake-ollama"
         self.fake_bin.write_text(_FAKE_OLLAMA, encoding="utf-8")
@@ -459,7 +462,7 @@ class TestRemoteProvider(unittest.TestCase):
         self.assertIn("loopback hypothesis", rec["hypothesis"])
 
     def test_remote_failure_falls_back_to_local(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with exec_tempdir() as tmp:
             fake = Path(tmp) / "fake-ollama"
             fake.write_text(_FAKE_OLLAMA, encoding="utf-8")
             fake.chmod(fake.stat().st_mode | stat.S_IEXEC)
@@ -474,7 +477,7 @@ class TestRemoteProvider(unittest.TestCase):
     def test_dual_failure_reports_both_reasons(self):
         # Remote unreachable AND a configured local provider that also fails:
         # both reasons surface so the analyst sees every hop that failed.
-        with tempfile.TemporaryDirectory() as tmp:
+        with exec_tempdir() as tmp:
             failing = Path(tmp) / "failing-provider"
             failing.write_text("#!/bin/sh\necho 'Error: model missing' >&2\nexit 1\n",
                                encoding="utf-8")
