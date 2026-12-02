@@ -1284,6 +1284,101 @@ class TestCorrelationReportRendering(unittest.TestCase):
         self.assertEqual(dup_json["correlation"]["state"], "ambiguous")
         self.assertEqual(len(dup_json["correlation"]["candidate_ids"]), 2)
 
+    def test_finding_id_scoped_suppression_does_not_leak_across_engine_merge(self):
+        """A v2 finding_id-scoped baseline suppression stays isolated to that engine instance."""
+        slug = "com.example.correlator.fidiso"
+        apk = self.root / f"{slug}.apk"
+        apk.write_bytes(b"PK\x03\x04fakeapk")
+        wdir = self.work_dir / slug
+        (wdir / "dynamic").mkdir(parents=True)
+        (wdir / "apk.path").write_text(str(apk.resolve()), encoding="utf-8")
+        C.write_json(wdir / "inventory.json", {
+            "package": slug,
+            "schema_version": SC.SCHEMA_VERSION,
+            "badging": {"lines": {"package": [f"name='{slug}' versionName='1.0'"]}},
+        })
+        static_raw = {
+            "rule_id": "CRYPTO-ECB",
+            "title": "Cipher operates in ECB mode",
+            "severity": "medium",
+            "masvs": "MASVS-CRYPTO-1",
+            "confidence": "likely",
+            "evidence": "AES/ECB",
+            "location": "sources/com/example/Crypto.java:10",
+            "snippet": 'Cipher.getInstance("AES/ECB/PKCS5Padding")',
+        }
+        mobsf_raw = {
+            "rule_id": "MOBSF-android_aes_ecb",
+            "title": "AES ECB",
+            "severity": "medium",
+            "masvs": "MASVS-CRYPTO-1",
+            "confidence": "likely",
+            "evidence": "AES/ECB",
+            "location": "sources/com/example/Crypto.java:10",
+            "source": "mobsf",
+        }
+        C.write_json(wdir / "static.json", {"schema_version": SC.SCHEMA_VERSION, "findings": [static_raw]})
+        C.write_json(wdir / "mobsf.json", {"schema_version": SC.SCHEMA_VERSION, "findings": [mobsf_raw]})
+
+        mobsf_adapted = SC.from_mobsf(mobsf_raw).to_v1()
+        static_adapted = SC.from_static(static_raw).to_v1()
+        self.assertNotEqual(mobsf_adapted["finding_id"], static_adapted["finding_id"])
+
+        baseline_path = self.root / "baseline.fid.json"
+        baseline_path.write_text(json.dumps({
+            "version": 2,
+            "suppressions": [{
+                "rule_id": "MOBSF-android_aes_ecb",
+                "finding_id": mobsf_adapted["finding_id"],
+                "scope_type": "finding_id",
+                "package": slug,
+                "reason": "mobsf instance accepted only",
+            }],
+        }), encoding="utf-8")
+
+        cfg = C.Config({
+            "paths": {"work": str(self.work_dir), "reports": str(self.reports_dir)},
+        })
+        with mock.patch.object(C, "baseline_path", return_value=baseline_path):
+            loaded = R.load_findings(slug, cfg=cfg)
+            self.assertEqual(len(loaded), 2)
+            sup_items = [f for f in loaded if f.get("suppressed")]
+            act_items = [f for f in loaded if not f.get("suppressed")]
+            self.assertEqual(len(sup_items), 1)
+            self.assertEqual(len(act_items), 1)
+            self.assertEqual(sup_items[0]["finding_id"], mobsf_adapted["finding_id"])
+            self.assertEqual(act_items[0]["finding_id"], static_adapted["finding_id"])
+
+            # Direct correlate_findings in both engine orders keeps the static instance active.
+            for order in ([dict(mobsf_adapted), dict(static_adapted)], [dict(static_adapted), dict(mobsf_adapted)]):
+                R.apply_baseline(order, package=slug, cfg=cfg)
+                corr_out = CORR.correlate_findings(order, cfg=cfg, log_summary=False)
+                self.assertEqual(len(corr_out), 2)
+                self.assertEqual(sum(1 for x in corr_out if x.get("suppressed")), 1)
+                self.assertEqual(
+                    next(x for x in corr_out if not x.get("suppressed"))["finding_id"],
+                    static_adapted["finding_id"],
+                )
+
+            # Direct merge_into(dst, src) defense-in-depth must not leak finding_id suppression onto distinct peer.
+            dst = dict(static_adapted)
+            src = dict(mobsf_adapted)
+            R.apply_baseline([src], package=slug, cfg=cfg)
+            CORR.merge_into(dst, src, cfg=cfg)
+            self.assertFalse(dst.get("suppressed", False))
+
+            # Report renders active static finding in section 4 / score and MobSF instance in section 6.
+            md_text = R.render_app(apk, cfg=cfg, fmt="markdown").path.read_text(encoding="utf-8")
+            self.assertIn("mobsf instance accepted only", md_text)
+            json_doc = json.loads(R.render_app(apk, cfg=cfg, fmt="json").path.read_text(encoding="utf-8"))
+            json_findings = json_doc.get("findings") or []
+            json_suppressed = json_doc.get("suppressed") or []
+            self.assertEqual(len(json_findings), 1)
+            self.assertEqual(len(json_suppressed), 1)
+            self.assertEqual(json_findings[0]["finding_id"], static_adapted["finding_id"])
+            self.assertEqual(json_suppressed[0]["finding_id"], mobsf_adapted["finding_id"])
+            self.assertLess(json_doc["metadata"]["score"], 100)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -328,7 +328,8 @@ def scan_code(src: Path, target_sdk: int | None = None,
                     call_expr = comment_mask[m.start():close_p + 1] if close_p != -1 else m.group(0)
                     if "FLAG_IMMUTABLE" in call_expr:
                         continue
-                    flags_arg = call_expr.rsplit(",", 1)[-1].rstrip(");").strip()
+                    call_args = _split_top_level_args(comment_mask[open_p + 1:close_p]) if close_p != -1 else []
+                    flags_arg = call_args[3].strip() if len(call_args) >= 4 else ""
                     if re.match(r'^[a-zA-Z_][a-zA-Z0-9_]*$', flags_arg):
                         prior = comment_mask[max(0, m.start() - 500):m.start()]
                         if re.search(r'\b' + re.escape(flags_arg) + r'\s*(?:\|=|=)[^;]*FLAG_IMMUTABLE', prior):

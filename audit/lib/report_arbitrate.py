@@ -66,6 +66,9 @@ def apply_arbitration(findings: list[dict], observations: list[dict] | None = No
 
     Three-state evidence arbitration:
     - corroborated: dynamic observed the defect -> keep severity, elevate confidence to confirmed
+    - corroborated + refuted_by_observation (conflicting): keep severity and preserve
+      original confidence (avoid jumping to confirmed); annotate ``conflicting`` and
+      ``needs_review=True`` when ``report.correlation`` is enabled
     - refuted_by_observation: dynamic observed the defensive control -> downgrade 1 band and annotate
     - unverified: no dynamic observation on that rule -> unchanged
 
@@ -75,8 +78,8 @@ def apply_arbitration(findings: list[dict], observations: list[dict] | None = No
 
     ``report.correlation`` only suppresses the ``conflicting``/``needs_review``
     annotation when both corroborating and refuting observations are present;
-    it does not gate the corroborated/refuted transitions themselves, which are
-    governed by ``report.dynamic_arbitration``.
+    it does not gate confidence preservation or corroborated/refuted arbitration,
+    which are governed by ``report.dynamic_arbitration``.
     """
     cfg_report = C.as_config(cfg).get("report") or {}
     if not cfg_report.get("dynamic_arbitration", True):
@@ -108,8 +111,9 @@ def apply_arbitration(findings: list[dict], observations: list[dict] | None = No
 
         corroborated_obs = [o for o in scoped_obs if o.get("observation") == "corroborated"]
         refuted_obs = [o for o in scoped_obs if o.get("observation") in ("refuted_by_observation", "refuted")]
+        has_conflict = bool(corroborated_obs and refuted_obs)
 
-        if corroborated_obs and refuted_obs and corr_enabled:
+        if has_conflict and corr_enabled:
             existing_corr = f.get("correlation") if isinstance(f.get("correlation"), dict) else {}
             f["correlation"] = {
                 **existing_corr,
@@ -122,10 +126,13 @@ def apply_arbitration(findings: list[dict], observations: list[dict] | None = No
 
         if corroborated_obs:
             best_obs = corroborated_obs[0]
-            if cid in NO_CONFIRM_ON_INFO_RULES and str(f.get("severity", "info")).lower() == "info":
-                pass
-            else:
-                f["confidence"] = "confirmed"
+            # Avoid promoting confidence to confirmed when refuting observations
+            # contradict the corroborating evidence on the same rule/entity.
+            if not has_conflict:
+                if cid in NO_CONFIRM_ON_INFO_RULES and str(f.get("severity", "info")).lower() == "info":
+                    pass
+                else:
+                    f["confidence"] = "confirmed"
             f["arbitration"] = {
                 "state": "corroborated",
                 "evidence": best_obs.get("evidence", ""),

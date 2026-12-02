@@ -496,12 +496,31 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
         else:
             cov_markers["decompile"] = "skipped"
     src = jd / "sources"
+    java_root = src if src.exists() else jd
+    java_files = [
+        p for p in java_root.rglob("*.java")
+        if not (p.name == "R.java" or p.name.startswith("R$") or p.name == "BuildConfig.java")
+    ] if java_root.exists() else []
+    has_java_surface = bool(java_files) or (java_root.exists() and any(p.is_file() for p in java_root.rglob("*.kt")))
+    has_smali_surface = ap.exists() and any(p.is_file() for p in ap.rglob("*.smali"))
+    pin_code_roots: list[Path] = []
+    if has_java_surface:
+        pin_code_roots.append(java_root)
+    if has_smali_surface:
+        pin_code_roots.append(ap)
     # targetSdkVersion gates platform-specific rules (e.g. RECEIVER_NOT_EXPORTED)
     try:
         target_sdk = int(str(md.get("sdk", {}).get("targetSdkVersion") or 0) or 0)
     except ValueError:
         target_sdk = 0
-    findings += manifest_findings(md, netcfg, src if src.exists() else None, inv=inv, cfg=c)
+    findings += manifest_findings(
+        md,
+        netcfg,
+        src if src.exists() else None,
+        inv=inv,
+        cfg=c,
+        code_roots=pin_code_roots,
+    )
     framework_finding = _framework_finding(framework)
     if framework_finding:
         findings.append(framework_finding)
@@ -518,8 +537,6 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
     signing_finding = _signing_scheme_finding(inv)
     if signing_finding:
         findings.append(signing_finding)
-    java_root = src if src.exists() else jd
-    java_files = [p for p in java_root.rglob("*.java") if not (p.name == "R.java" or p.name.startswith("R$") or p.name == "BuildConfig.java")] if java_root.exists() else []
     # The component/permission graph and the WebView trust-boundary model both
     # walk and re-read the decompiled sources, so build them once here and hand
     # the WebView model to scan_code instead of scanning the tree three times.

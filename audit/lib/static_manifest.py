@@ -89,6 +89,8 @@ def parse_manifest(manifest: Path) -> dict:
     # NB: ElementPath has no "|" union operator, so filter explicitly.
     comps = [el for el in (app if app is not None else root) if el.tag in comp_tags]
     for el in comps:
+        enabled_attr = _attr(el, "enabled")
+        enabled = enabled_attr != "false"
         exported_attr = _attr(el, "exported")
         filters = el.findall("intent-filter")
         exported = exported_attr == "true"
@@ -142,6 +144,9 @@ def parse_manifest(manifest: Path) -> dict:
             "schemes": [(_attr(d, "scheme"), _attr(d, "host")) for f in filters
                         for d in f.findall("data")],
         }
+        if enabled_attr is not None:
+            entry["enabled"] = enabled
+            entry["enabled_attr"] = enabled_attr
         if el.tag == "provider":
             # FileProvider declares its <paths> resource through meta-data, so
             # the manifest must expose it for the paths rule to cross-reference
@@ -176,7 +181,7 @@ def parse_manifest(manifest: Path) -> dict:
             if metas:
                 entry["metadata"] = metas
         data["components"].append(entry)
-        if exported:
+        if exported and enabled:
             data["deeplinks"].extend(
                 {"component": entry["name"], "type": el.tag, "scheme": s, "host": h}
                 for (s, h) in entry["schemes"] if s
@@ -346,9 +351,15 @@ def is_launcher_exempt(comp: dict) -> bool:
     return any(is_launcher_filter(f) for f in comp.get("intent_filters", []))
 
 
+def _is_component_enabled(comp: dict) -> bool:
+    """Return False when a manifest component explicitly sets ``android:enabled="false"``."""
+    return comp.get("enabled") is not False and comp.get("enabled_attr") != "false"
+
+
 def manifest_findings(mf: dict, netcfg: list[dict], java_src: Path | None = None,
                       inv: dict | None = None,
-                      *, cfg: C.Config | dict | None = None) -> list[RM.Finding]:
+                      *, cfg: C.Config | dict | None = None,
+                      code_roots: list[Path] | None = None) -> list[RM.Finding]:
     active_cfg = _effective_cfg(cfg)
     F: list[RM.Finding] = []
     flags = mf.get("flags", {})
@@ -419,14 +430,25 @@ def manifest_findings(mf: dict, netcfg: list[dict], java_src: Path | None = None
         )
     )
 
+    _declared_perm_levels = {
+        str(p.get("name") or "").strip(): (str(p.get("protectionLevel") or "").strip().lower() or "normal")
+        for p in (mf.get("permissions_declared") or [])
+        if isinstance(p, dict) and str(p.get("name") or "").strip()
+    }
+
     def _effective_guard(c: dict) -> str | None:
         if c.get("permission"):
             return str(c["permission"])
         if c.get("tag") == "provider" and c.get("readPermission") and c.get("writePermission"):
-            return f"{c['readPermission']}+{c['writePermission']}"
+            r_perm = str(c["readPermission"]).strip()
+            w_perm = str(c["writePermission"]).strip()
+            # Match reachability graph semantics: any normal-level direction leaves the provider weakly guarded.
+            if _declared_perm_levels.get(r_perm) == "normal" or _declared_perm_levels.get(w_perm) == "normal":
+                return None
+            return f"{r_perm}+{w_perm}"
         return app_perm if _app_perm_is_valid else None
 
-    exported = [c for c in mf.get("components", []) if c.get("exported")]
+    exported = [c for c in mf.get("components", []) if c.get("exported") and _is_component_enabled(c)]
     unguarded = [
         c for c in exported
         if not _effective_guard(c) and not is_launcher_exempt(c)
@@ -575,6 +597,14 @@ def manifest_findings(mf: dict, netcfg: list[dict], java_src: Path | None = None
             location=bad[0].get("file", "res/xml/network_security_config.xml"),
             **overrides,
         ))
+    # code_roots=None preserves direct-caller fallback to java_src; an explicit
+    # empty list means no Java/Kotlin/Smali surface was scanned, so suppress
+    # MANIFEST-NO-PINNING.
+    pin_roots = (
+        [r for r in code_roots if r is not None]
+        if code_roots is not None
+        else ([java_src] if java_src else [])
+    )
     if pins:
         F.append(_mk(
             "MANIFEST-PINNING",
@@ -583,10 +613,13 @@ def manifest_findings(mf: dict, netcfg: list[dict], java_src: Path | None = None
             location="res/xml/",
             extra={"positive": True},
         ))
-    elif java_src and not _has_code_pinning(
-        java_src,
-        app_package=str(mf.get("package_attr") or ""),
-        cfg=active_cfg,
+    elif pin_roots and not any(
+        _has_code_pinning(
+            code_root,
+            app_package=str(mf.get("package_attr") or ""),
+            cfg=active_cfg,
+        )
+        for code_root in pin_roots
     ):
         F.append(_mk("MANIFEST-NO-PINNING", "potential",
                      "no pin-set in network_security_config and no CertificatePinner in code"))
@@ -614,7 +647,11 @@ def manifest_findings(mf: dict, netcfg: list[dict], java_src: Path | None = None
 
     bad_providers = [
         c for c in mf.get("components", [])
-        if c.get("tag") == "provider" and c.get("exported") and c.get("grantUriPermissions") == "true" and not _effective_guard(c)
+        if c.get("tag") == "provider"
+        and c.get("exported")
+        and _is_component_enabled(c)
+        and c.get("grantUriPermissions") == "true"
+        and not _effective_guard(c)
     ]
     for p in bad_providers:
         pname = str(p.get("name") or "")

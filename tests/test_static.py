@@ -364,3 +364,62 @@ class TestCoverageMarkers(unittest.TestCase):
 
         self.assertEqual(calls["n"], 2)
         self.assertEqual(out["coverage"]["decode"], "ok")
+
+    def test_smali_fallback_and_no_decompile_manifest_no_pinning(self):
+        """MANIFEST-NO-PINNING evaluates scanned smali when jadx is absent and stays quiet when no code surface ran."""
+        manifest_xml = (
+            '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.example.pin">'
+            '<application/></manifest>'
+        )
+
+        # 1. Source-less smali fallback without CertificatePinner -> MANIFEST-NO-PINNING fires.
+        apk_unpinned = self.root / "smali_unpinned.apk"
+        apk_unpinned.write_bytes(b"PK\x03\x04a")
+        wd1 = self.work_dir / "com.example.pin.none"
+        ap1 = wd1 / "apktool"
+        smali1 = ap1 / "smali" / "com" / "example" / "pin"
+        smali1.mkdir(parents=True)
+        (ap1 / "AndroidManifest.xml").write_text(manifest_xml, encoding="utf-8")
+        (smali1 / "Net.smali").write_text(".class public Lcom/example/pin/Net;\n", encoding="utf-8")
+        (wd1 / "apk.path").write_text(str(apk_unpinned.resolve()), encoding="utf-8")
+        C.write_json(wd1 / "inventory.json", {"package": "com.example.pin", "sha256": "aaa", "cert": {"schemes": ["v2"]}})
+        with mock.patch.object(S, "decode", return_value=ap1), \
+             mock.patch.object(S, "decompile", return_value=None):
+            out1 = S.analyse_apk(apk_unpinned)
+        self.assertIn("MANIFEST-NO-PINNING", {f["rule_id"] for f in out1["findings"]})
+
+        # 2. Source-less smali fallback with app CertificatePinner -> suppressed (positive NET-CERT-PINNING emitted).
+        apk_pinned = self.root / "smali_pinned.apk"
+        apk_pinned.write_bytes(b"PK\x03\x04b")
+        wd2 = self.work_dir / "com.example.pin.ok"
+        ap2 = wd2 / "apktool"
+        smali2 = ap2 / "smali" / "com" / "example" / "pin"
+        smali2.mkdir(parents=True)
+        (ap2 / "AndroidManifest.xml").write_text(manifest_xml, encoding="utf-8")
+        (smali2 / "PinNet.smali").write_text(
+            ".class public Lcom/example/pin/PinNet;\n"
+            "invoke-virtual {v0}, Lokhttp3/CertificatePinner$Builder;->build()Lokhttp3/CertificatePinner;\n",
+            encoding="utf-8",
+        )
+        (wd2 / "apk.path").write_text(str(apk_pinned.resolve()), encoding="utf-8")
+        C.write_json(wd2 / "inventory.json", {"package": "com.example.pin", "sha256": "bbb", "cert": {"schemes": ["v2"]}})
+        with mock.patch.object(S, "decode", return_value=ap2), \
+             mock.patch.object(S, "decompile", return_value=None):
+            out2 = S.analyse_apk(apk_pinned)
+        rids2 = {f["rule_id"] for f in out2["findings"]}
+        self.assertNotIn("MANIFEST-NO-PINNING", rids2)
+        self.assertIn("NET-CERT-PINNING", rids2)
+
+        # 3. static --no-decompile with neither Java sources nor smali trees -> MANIFEST-NO-PINNING never fires.
+        apk_nodec = self.root / "nodec.apk"
+        apk_nodec.write_bytes(b"PK\x03\x04c")
+        wd3 = self.work_dir / "com.example.pin.nodec"
+        ap3 = wd3 / "apktool"
+        ap3.mkdir(parents=True)
+        (ap3 / "AndroidManifest.xml").write_text(manifest_xml, encoding="utf-8")
+        (wd3 / "jadx" / "sources").mkdir(parents=True)  # Empty stub dir, zero Java files.
+        (wd3 / "apk.path").write_text(str(apk_nodec.resolve()), encoding="utf-8")
+        C.write_json(wd3 / "inventory.json", {"package": "com.example.pin", "sha256": "ccc", "cert": {"schemes": ["v2"]}})
+        with mock.patch.object(S, "decode", return_value=ap3):
+            out3 = S.analyse_apk(apk_nodec, skip_decompile=True)
+        self.assertNotIn("MANIFEST-NO-PINNING", {f["rule_id"] for f in out3["findings"]})

@@ -188,9 +188,13 @@ def _sdk_findings_cap(cfg: C.Config | dict | None = None) -> int:
         return 20
 
 
-def _score(findings: list[dict], min_confidence: str = "potential",
-           include_potential: bool = False,
-           cfg: C.Config | dict | None = None) -> tuple[int, str]:
+def _compute_score_breakdown(
+    findings: list[dict],
+    min_confidence: str = "potential",
+    include_potential: bool = False,
+    cfg: C.Config | dict | None = None,
+) -> dict[str, Any]:
+    """Compute the severity-weighted risk score, rating, and arithmetic breakdown."""
     counts: dict[str, int] = {}
     weighted: dict[str, float] = {}
     confident: dict[str, int] = {}
@@ -200,9 +204,9 @@ def _score(findings: list[dict], min_confidence: str = "potential",
     tp_weight = _thirdparty_weight(cfg=cfg)
 
     for f in _merge_duplicates(findings, cfg=cfg, log_summary=False, promote_confidence=False):
-        if f.get("positive") or f.get("suppressed"):
-            # Suppressed findings are accepted risks recorded in
-            # audit/baseline.json; they must not move the risk score.
+        if _is_positive(f) or f.get("suppressed"):
+            # Positive controls and accepted-risk baseline suppressions
+            # recorded in audit/baseline.json must not move the risk score.
             continue
         if _is_unattributed_cross_engine_duplicate(f):
             # Counted through the local findings it may duplicate; see helper.
@@ -229,81 +233,6 @@ def _score(findings: list[dict], min_confidence: str = "potential",
                 confident[sev] = confident.get(sev, 0) + 1
 
     if not weighted or not any(v > 0 for v in weighted.values()):
-        return 100, "no material findings"
-
-    penalty = 0.0
-    for sev, count in weighted.items():
-        weight = SEV_WEIGHT[sev]
-        cap = SEV_CAP[sev]
-        # Diminishing returns: the first issue of a class matters most, while
-        # the total contribution asymptotically approaches the severity cap.
-        penalty += cap * (1.0 - math.exp(-(count * weight) / cap))
-    score = max(SCORE_FLOOR, min(100, round(100 - penalty)))
-    rating = ("critical" if score < 30 else "poor" if score < 55 else
-              "acceptable" if score < 75 else "good")
-
-    # Severity clamps: the numeric curve must never let a critical issue look
-    # acceptable (or two criticals look merely poor).  A score below 30 without
-    # a critical finding in the confident bucket is labelled "critical (score)"
-    # so the rating never asserts a critical defect that was not detected.  That
-    # label describes the score, not a finding, so --fail-on continues to gate
-    # on detected finding severity.
-    critical = confident.get("critical", 0)
-    high = confident.get("high", 0)
-    if critical >= 2 or (critical == 1 and score < 30):
-        score = min(score, 29)
-        rating = "critical"
-    elif critical == 1:
-        score = min(score, 54)
-        rating = "poor"
-    elif score < 30:
-        score = min(score, 29)
-        rating = "critical (score)"
-    elif high >= 1:
-        score = min(score, 74)
-        rating = "acceptable" if score >= 55 else "poor"
-    return score, rating
-
-
-def explain_score(
-    findings: list[dict],
-    min_confidence: str = "potential",
-    include_potential: bool = False,
-    cfg: C.Config | dict | None = None,
-) -> dict[str, Any]:
-    """Return an exact arithmetic breakdown of ``_score()``."""
-    counts: dict[str, int] = {}
-    weighted: dict[str, float] = {}
-    confident: dict[str, int] = {}
-    weights = _active_weights(include_potential=include_potential, cfg=cfg)
-    min_rank = CONF_RANK.get(str(min_confidence).lower(), 1)
-    tp_weight = _thirdparty_weight(cfg=cfg)
-
-    for f in _merge_duplicates(findings, cfg=cfg, log_summary=False, promote_confidence=False):
-        if f.get("positive") or f.get("suppressed"):
-            continue
-        if _is_unattributed_cross_engine_duplicate(f):
-            continue
-        origin = f.get("origin", "app") or "app"
-        if origin == "platform":
-            continue
-        sev = str(f.get("severity", "info")).lower()
-        if sev not in SEV_WEIGHT or sev == "info":
-            continue
-        conf = str(f.get("confidence", "potential")).lower()
-        if CONF_RANK.get(conf, 1) < min_rank:
-            continue
-
-        counts[sev] = counts.get(sev, 0) + 1
-        w = weights.get(conf, weights.get("potential", 0.35))
-        if origin == "sdk":
-            w *= tp_weight
-        weighted[sev] = weighted.get(sev, 0.0) + w
-        if include_potential or conf in ("confirmed", "likely"):
-            if origin == "app" or sev == "critical":
-                confident[sev] = confident.get(sev, 0) + 1
-
-    if not weighted or not any(v > 0 for v in weighted.values()):
         return {
             "score": 100,
             "rating": "no material findings",
@@ -318,6 +247,8 @@ def explain_score(
     for sev, weight_sum in weighted.items():
         weight = SEV_WEIGHT[sev]
         cap = SEV_CAP[sev]
+        # Diminishing returns: the first issue of a class matters most, while
+        # the total contribution asymptotically approaches the severity cap.
         p = cap * (1.0 - math.exp(-(weight_sum * weight) / cap))
         total_penalty += p
         sev_breakdown[sev] = {
@@ -332,6 +263,13 @@ def explain_score(
     score = raw_score
     rating = ("critical" if score < 30 else "poor" if score < 55 else
               "acceptable" if score < 75 else "good")
+
+    # Severity clamps: the numeric curve must never let a critical issue look
+    # acceptable (or two criticals look merely poor).  A score below 30 without
+    # a critical finding in the confident bucket is labelled "critical (score)"
+    # so the rating never asserts a critical defect that was not detected.  That
+    # label describes the score, not a finding, so --fail-on continues to gate
+    # on detected finding severity.
     clamp_applied: str | None = None
     critical = confident.get("critical", 0)
     high = confident.get("high", 0)
@@ -360,6 +298,33 @@ def explain_score(
         "clamp_applied": clamp_applied,
         "severities": sev_breakdown,
     }
+
+
+def _score(findings: list[dict], min_confidence: str = "potential",
+           include_potential: bool = False,
+           cfg: C.Config | dict | None = None) -> tuple[int, str]:
+    breakdown = _compute_score_breakdown(
+        findings,
+        min_confidence=min_confidence,
+        include_potential=include_potential,
+        cfg=cfg,
+    )
+    return int(breakdown["score"]), str(breakdown["rating"])
+
+
+def explain_score(
+    findings: list[dict],
+    min_confidence: str = "potential",
+    include_potential: bool = False,
+    cfg: C.Config | dict | None = None,
+) -> dict[str, Any]:
+    """Return an exact arithmetic breakdown of ``_score()``."""
+    return _compute_score_breakdown(
+        findings,
+        min_confidence=min_confidence,
+        include_potential=include_potential,
+        cfg=cfg,
+    )
 
 
 def format_explain_score_text(exp: dict[str, Any]) -> str:

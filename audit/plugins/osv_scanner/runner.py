@@ -54,17 +54,7 @@ def main(argv: list[str] | None = None) -> int:
         osv_scanner.scan_apk(Path(args.apk), cfg=cfg, workdir=args.workdir)
     except C.StageUnavailable as exc:
         sys.stderr.write(f"osv_scanner: {exc}\n")
-        msg = str(exc).lower()
-        if "timed out" in msg:
-            return 124
-        if (
-            "not found" in msg
-            or "not configured" in msg
-            or "empty" in msg
-            or "measurement gate" in msg
-        ):
-            return 0
-        return 1
+        return C.plugin_exit_code(exc)
     return 0
 
 

@@ -53,12 +53,7 @@ def main(argv: list[str] | None = None) -> int:
         apkid.scan_apk(Path(args.apk), cfg=cfg, workdir=args.workdir)
     except C.StageUnavailable as exc:
         sys.stderr.write(f"apkid: {exc}\n")
-        msg = str(exc)
-        if not apkid.apkid_bin(cfg) or "not found on PATH" in msg:
-            return 0
-        if "timed out" in msg.lower():
-            return 124
-        return 1
+        return C.plugin_exit_code(exc)
     return 0
 
 

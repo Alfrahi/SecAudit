@@ -92,6 +92,14 @@ def semgrep_bin(cfg: C.Config | dict | None = None) -> str | None:
     return shutil.which(raw_bin)
 
 
+class SemgrepStageError(C.StageUnavailable):
+    """Structured Semgrep stage failure carrying plugin-host outcome classification."""
+
+    def __init__(self, message: str, *, outcome: str = "error") -> None:
+        super().__init__(message)
+        self.outcome = outcome
+
+
 def resolve_rules_dir(
     cfg: C.Config | dict | None = None,
     *,
@@ -107,10 +115,14 @@ def resolve_rules_dir(
     sec = _section(cfg)
     raw = str(sec.get("rules_dir") or DEFAULT_RULES_DIR).strip()
     if not raw:
-        raise C.StageUnavailable("analyzers.semgrep.rules_dir must not be empty")
+        raise SemgrepStageError(
+            "analyzers.semgrep.rules_dir must not be empty",
+            outcome="unavailable",
+        )
     if _REMOTE_CONFIG_RE.match(raw) or "://" in raw:
-        raise C.StageUnavailable(
-            f"Semgrep remote/registry rules are forbidden (local rules only): {raw}"
+        raise SemgrepStageError(
+            f"Semgrep remote/registry rules are forbidden (local rules only): {raw}",
+            outcome="error",
         )
     boundary = (Path(_rules_root) if _rules_root is not None else C.ROOT).resolve()
     p = Path(raw).expanduser()
@@ -120,14 +132,21 @@ def resolve_rules_dir(
     try:
         resolved.relative_to(boundary)
     except ValueError as exc:
-        raise C.StageUnavailable(
-            f"Semgrep local rules path escapes repository boundary {boundary}: {raw}"
+        raise SemgrepStageError(
+            f"Semgrep local rules path escapes repository boundary {boundary}: {raw}",
+            outcome="error",
         ) from exc
     if not resolved.exists():
-        raise C.StageUnavailable(f"local Semgrep rules path not found: {raw}")
+        raise SemgrepStageError(
+            f"local Semgrep rules path not found: {raw}",
+            outcome="unavailable",
+        )
     if resolved.is_file():
         if resolved.suffix.lower() not in (".yaml", ".yml"):
-            raise C.StageUnavailable(f"local Semgrep rules file must be YAML (.yaml/.yml): {raw}")
+            raise SemgrepStageError(
+                f"local Semgrep rules file must be YAML (.yaml/.yml): {raw}",
+                outcome="error",
+            )
         return resolved
     if resolved.is_dir():
         has_yaml = any(
@@ -135,9 +154,15 @@ def resolve_rules_dir(
             for f in resolved.rglob("*")
         )
         if not has_yaml:
-            raise C.StageUnavailable(f"local Semgrep rules directory has no YAML rules: {raw}")
+            raise SemgrepStageError(
+                f"local Semgrep rules directory has no YAML rules: {raw}",
+                outcome="unavailable",
+            )
         return resolved
-    raise C.StageUnavailable(f"local Semgrep rules path is not a file or directory: {raw}")
+    raise SemgrepStageError(
+        f"local Semgrep rules path is not a file or directory: {raw}",
+        outcome="error",
+    )
 
 
 def _timeout_sec(cfg: C.Config | dict | None = None) -> int:
@@ -414,18 +439,22 @@ def scan_apk(
     """Run ``semgrep scan`` with local rules over decoded/decompiled APK trees."""
     c = C.as_config(cfg)
     if not is_enabled(c):
-        raise C.StageUnavailable("disabled by config (analyzers.semgrep.enabled=false)")
+        raise SemgrepStageError(
+            "disabled by config (analyzers.semgrep.enabled=false)",
+            outcome="unavailable",
+        )
 
     apk_path = Path(apk).resolve()
     if not apk_path.is_file():
-        raise C.StageUnavailable(f"target APK not found: {apk}")
+        raise SemgrepStageError(f"target APK not found: {apk}", outcome="unavailable")
 
     rules_path = resolve_rules_dir(c, _rules_root=_rules_root)
     binary = semgrep_bin(c)
     if not binary:
         configured = str(_section(c).get("binary") or _section(c).get("bin") or "semgrep").strip()
-        raise C.StageUnavailable(
-            f"semgrep binary not found ({_clean_text(configured or 'semgrep', limit=120)})"
+        raise SemgrepStageError(
+            f"semgrep binary not found ({_clean_text(configured or 'semgrep', limit=120)})",
+            outcome="unavailable",
         )
 
     base = (Path(workdir) if workdir is not None else C.workdir_for(apk_path, cfg=c)).resolve()
@@ -433,8 +462,9 @@ def scan_apk(
 
     targets = _apk_scan_targets(base)
     if not targets:
-        raise C.StageUnavailable(
-            "no decoded or decompiled sources found under workdir; run static stage first"
+        raise SemgrepStageError(
+            "no decoded or decompiled sources found under workdir; run static stage first",
+            outcome="unavailable",
         )
 
     timeout = _timeout_sec(c)
@@ -457,43 +487,65 @@ def scan_apk(
         ]
         try:
             proc = _run_semgrep(cmd, timeout=timeout)
+        except FileNotFoundError as exc:
+            raise SemgrepStageError(
+                f"semgrep binary not found: {C.redact(str(exc))}",
+                outcome="unavailable",
+            ) from exc
         except OSError as exc:
-            raise C.StageUnavailable(f"cannot run semgrep: {C.redact(str(exc))}") from exc
+            raise SemgrepStageError(
+                f"cannot run semgrep: {C.redact(str(exc))}",
+                outcome="error",
+            ) from exc
 
         if proc.returncode == 124:
-            raise C.StageUnavailable(f"semgrep timed out after {timeout}s")
+            raise SemgrepStageError(
+                f"semgrep timed out after {timeout}s",
+                outcome="timeout",
+            )
 
         if proc.returncode not in (0, 1):
             detail = _clean_text(
                 proc.stderr or proc.stdout or f"exit status {proc.returncode}",
                 limit=200,
             )
-            raise C.StageUnavailable(f"semgrep failed (exit {proc.returncode}): {detail}")
+            raise SemgrepStageError(
+                f"semgrep failed (exit {proc.returncode}): {detail}",
+                outcome="error",
+            )
 
         if out_file.is_file():
             out_size = out_file.stat().st_size
             if out_size > max_bytes:
-                raise C.StageUnavailable(
-                    f"semgrep output exceeded {max_bytes} bytes ({out_size})"
+                raise SemgrepStageError(
+                    f"semgrep output exceeded {max_bytes} bytes ({out_size})",
+                    outcome="error",
                 )
             raw_json = out_file.read_text(encoding="utf-8", errors="replace")
         else:
             raw_json = proc.stdout or ""
             raw_size = len(raw_json.encode("utf-8", errors="replace"))
             if raw_size > max_bytes:
-                raise C.StageUnavailable(
-                    f"semgrep output exceeded {max_bytes} bytes ({raw_size})"
+                raise SemgrepStageError(
+                    f"semgrep output exceeded {max_bytes} bytes ({raw_size})",
+                    outcome="error",
                 )
 
     try:
         payload = json.loads(raw_json) if raw_json.strip() else {}
     except ValueError as exc:
-        raise C.StageUnavailable(f"semgrep returned invalid JSON: {exc}") from exc
+        raise SemgrepStageError(
+            f"semgrep returned invalid JSON: {exc}",
+            outcome="error",
+        ) from exc
 
     try:
         raw_findings, meta = parse_semgrep_output(payload, workdir=base, cfg=c)
     except ValueError as exc:
-        raise C.StageUnavailable(f"invalid semgrep output structure: {exc}") from exc
+        raise SemgrepStageError(
+            f"invalid semgrep output structure: {exc}",
+            outcome="error",
+        ) from exc
 
     inv = C.read_json(base / "inventory.json") or {}
     apk_sha = str(inv.get("sha256") or "") if isinstance(inv, dict) else ""

@@ -912,3 +912,61 @@ class TestReportRobustness(unittest.TestCase):
         with mock.patch.object(SC, "adapt_finding", side_effect=fake_adapt):
             loaded = R.load_findings(slug)
         self.assertEqual([f["rule_id"] for f in loaded], ["CRYPTO-ECB"])
+
+    def test_dual_observation_arbitration_preserves_confidence_across_correlation_toggle(self):
+        """Dual corroborated + refuted observations avoid jumping to confirmed regardless of report.correlation."""
+        base_finding = {
+            "rule_id": "WEB-SSL-ERROR",
+            "title": "WebView proceeds through TLS errors",
+            "severity": "critical",
+            "confidence": "likely",
+            "source": "static",
+        }
+        dual_obs = [
+            {
+                "rule_id": "WEB-SSL-ERROR",
+                "observation": "refuted_by_observation",
+                "evidence": "SslErrorHandler.cancel() invoked on SSL error",
+                "count": 1,
+            },
+            {
+                "rule_id": "WEB-SSL-ERROR",
+                "observation": "corroborated",
+                "evidence": "SslErrorHandler.proceed() invoked",
+                "count": 1,
+            },
+        ]
+
+        # With correlation enabled: original confidence preserved, conflicting/needs_review annotated.
+        with_corr = R.apply_arbitration(
+            [dict(base_finding)],
+            dual_obs,
+            cfg={"report": {"dynamic_arbitration": True, "correlation": True}},
+        )[0]
+        self.assertEqual(with_corr["severity"], "critical")
+        self.assertEqual(with_corr["confidence"], "likely")
+        self.assertTrue(with_corr.get("needs_review"))
+        self.assertEqual(with_corr["correlation"]["state"], "conflicting")
+        self.assertEqual(with_corr["arbitration"]["state"], "corroborated")
+
+        # With correlation disabled: original confidence still preserved, conflict correlation annotation omitted.
+        no_corr = R.apply_arbitration(
+            [dict(base_finding)],
+            dual_obs,
+            cfg={"report": {"dynamic_arbitration": True, "correlation": False}},
+        )[0]
+        self.assertEqual(no_corr["severity"], "critical")
+        self.assertEqual(no_corr["confidence"], "likely")
+        self.assertFalse(no_corr.get("needs_review"))
+        self.assertNotIn("correlation", no_corr)
+        self.assertEqual(no_corr["arbitration"]["state"], "corroborated")
+
+        # Corroborated-only observation still elevates confidence to confirmed.
+        corr_only = R.apply_arbitration(
+            [dict(base_finding)],
+            [dual_obs[1]],
+            cfg={"report": {"dynamic_arbitration": True, "correlation": True}},
+        )[0]
+        self.assertEqual(corr_only["confidence"], "confirmed")
+        self.assertFalse(corr_only.get("needs_review"))
+        self.assertEqual(corr_only["arbitration"]["state"], "corroborated")

@@ -306,6 +306,21 @@ def _evidence_locations_cap(cfg: C.Config | dict | None = None) -> int:
     return C.evidence_locations_cap(cfg=cfg)
 
 
+def _is_finding_id_suppressed(finding: dict) -> bool:
+    """Return True when *finding* carries an active ``scope_type="finding_id"`` suppression."""
+    if not finding.get("suppressed"):
+        return False
+    sup = finding.get("suppression")
+    return isinstance(sup, dict) and sup.get("scope_type") == "finding_id"
+
+
+def _same_finding_id(a: dict, b: dict) -> bool:
+    """Return True only when both findings carry matching non-empty ``finding_id`` values."""
+    fa = str(a.get("finding_id") or "").strip()
+    fb = str(b.get("finding_id") or "").strip()
+    return bool(fa and fb and fa == fb)
+
+
 def merge_into(
     dst: dict,
     src: dict,
@@ -493,7 +508,11 @@ def merge_into(
             dst[disc_key] = src[disc_key]
 
     if src.get("suppressed"):
-        if not dst.get("suppressed"):
+        # A finding_id-scoped suppression targets only one finding instance and must
+        # never suppress a distinct-finding_id peer during cross-engine merging.
+        if _is_finding_id_suppressed(src) and not _same_finding_id(dst, src):
+            pass
+        elif not dst.get("suppressed"):
             dst["suppressed"] = True
             if isinstance(src.get("suppression"), dict):
                 dst["suppression"] = dict(src["suppression"])
@@ -732,6 +751,9 @@ def correlate_findings(
 
     # First pass: canonicalise rules, fold exact duplicates, SCA CVEs, and MobSF duplicates.
     deferred_dynamic: list[dict] = []
+    # Isolated v2 finding_id-suppressed instances keyed by finding_id so a
+    # finding_id suppression applies only to that exact engine instance.
+    isolated_by_fid: dict[str, dict] = {}
     # Local finding -> cross-engine copy whose fold decision is deferred until
     # every local finding of the rule has been placed, so processing order
     # cannot decide whether the copy can be attributed.
@@ -748,6 +770,16 @@ def correlate_findings(
             f["also_reported_as"] = existing_aliases
         if not sources_of(f):
             f["source"] = next(iter(engine_sources(original)))
+
+        if _is_finding_id_suppressed(f):
+            fid = str(f.get("finding_id") or "").strip()
+            if fid and fid in isolated_by_fid:
+                _fold(isolated_by_fid[fid], f, "exact", canonical)
+                continue
+            merged.append(f)
+            if fid:
+                isolated_by_fid[fid] = f
+            continue
 
         dyn_disc = ""
         if _is_dynamic_only(f):

@@ -1,8 +1,9 @@
 """Accepted-risk baseline loading, matching, and migration.
 
 Parses ``audit/baseline.json`` (v2 instance-scoped entries plus legacy v1
-rule-wide entries), matches entries against findings, and applies suppressions
-before canonicalisation so raw engine rule IDs and pre-merge ``finding_id``
+rule-wide entries), matches entries against schema-adapted findings, and applies
+suppressions before cross-engine correlation merges findings so raw engine rule
+IDs (via ``rule_id`` / ``also_reported_as``) and pre-merge ``finding_id``
 values resolve directly.
 """
 from __future__ import annotations

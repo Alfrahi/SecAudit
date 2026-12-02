@@ -11,6 +11,9 @@ from . import rules_code as RC
 from . import rules_manifest as RM
 from . import schema as SC
 from .static_common import (
+    _KT_FUN_RE,
+    _blank_comments_and_strings,
+    _classify_open_brace,
     _extract_java_kotlin_context,
     _matching_paren,
     _mk,
@@ -266,19 +269,219 @@ def _scan_smali_handler_facts(smali_root: Path | None) -> tuple[dict[str, dict[s
     return by_class, pending_intents
 
 
-def _enclosing_method_prefix(text: str, pos: int, *, max_back: int = 8000) -> str:
-    """Return text from the enclosing block's '{' up to *pos*, bounded by *max_back*."""
+_ARRAY_ASSIGN_PREFIX = (
+    r"(?:\b(?:final\s+)?(?:android\.content\.)?Intent\s*\[\s*\]\s+"
+    r"|\b(?:val|var)\s+|(?:^|[;{}\n]\s*))"
+)
+
+
+def _matching_brace(text: str, open_idx: int) -> int:
+    """Return index of matching ``}}`` for ``{{`` at ``open_idx``, or -1."""
+    if open_idx < 0 or open_idx >= len(text) or text[open_idx] != "{":
+        return -1
     depth = 0
-    limit = max(0, pos - max_back)
-    for i in range(pos - 1, limit - 1, -1):
+    in_quote = False
+    quote_char = ""
+    escaped = False
+    limit = min(len(text), open_idx + 2400)
+    for i in range(open_idx, limit):
         ch = text[i]
-        if ch == "}":
-            depth += 1
+        if in_quote:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == quote_char:
+                in_quote = False
+            continue
+        if ch in ('"', "'"):
+            in_quote = True
+            quote_char = ch
         elif ch == "{":
-            if depth == 0:
-                return text[i:pos]
+            depth += 1
+        elif ch == "}":
             depth -= 1
-    return text[max(0, pos - 900):pos]
+            if depth == 0:
+                return i
+    return -1
+
+
+def _collect_scope_spans(structural: str) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
+    """Return ``(method_spans, type_spans)`` as half-open brace intervals."""
+    method_spans: list[tuple[int, int]] = []
+    type_spans: list[tuple[int, int]] = []
+    stack: list[tuple[str, int]] = []
+    stmt_start = 0
+    for i, ch in enumerate(structural):
+        if ch in (";", "}"):
+            if ch == "}" and stack:
+                kind, open_pos = stack.pop()
+                if kind == "method":
+                    method_spans.append((open_pos, i + 1))
+                elif kind in ("class", "anon"):
+                    type_spans.append((open_pos, i + 1))
+            stmt_start = i + 1
+        elif ch == "{":
+            header = structural[max(stmt_start, i - 400):i]
+            kind, _ = _classify_open_brace(header)
+            # Trailing lambdas such as ``with(x) {`` or ``launch(ctx) {`` look like
+            # ``name(arg)`` at a block brace; inside an active method/block without
+            # an intervening class/anon frame, only an explicit Kotlin ``fun`` starts
+            # a nested method scope.
+            if kind == "method" and stack and stack[-1][0] in ("method", "block"):
+                if not _KT_FUN_RE.search(header):
+                    kind = "block"
+            stack.append((kind, i))
+            stmt_start = i + 1
+    end = len(structural)
+    for kind, open_pos in stack:
+        if kind == "method":
+            method_spans.append((open_pos, end))
+        elif kind in ("class", "anon"):
+            type_spans.append((open_pos, end))
+    return method_spans, type_spans
+
+
+def _fallback_statement_bounds(structural: str, pos: int, call_end: int) -> tuple[int, int]:
+    """Return containing statement bounds when ``pos`` is outside any braced method."""
+    start = 0
+    for i in range(pos - 1, -1, -1):
+        if structural[i] in (";", "{", "}"):
+            start = i + 1
+            break
+    fun_matches = list(re.finditer(
+        r"(?:^|\n)\s*(?:(?:private|public|protected|internal|override|suspend|inline)\s+)*fun\b",
+        structural[start:pos],
+    ))
+    if fun_matches:
+        start = start + fun_matches[-1].start()
+
+    end = len(structural)
+    scan_from = max(pos, call_end)
+    paren = 0
+    brace = 0
+    bracket = 0
+    for i in range(scan_from, min(len(structural), scan_from + 1200)):
+        ch = structural[i]
+        if ch == "(":
+            paren += 1
+        elif ch == ")" and paren > 0:
+            paren -= 1
+        elif ch == "{":
+            brace += 1
+        elif ch == "}":
+            if brace > 0:
+                brace -= 1
+            else:
+                end = i
+                break
+        elif ch == "[":
+            bracket += 1
+        elif ch == "]" and bracket > 0:
+            bracket -= 1
+        elif ch == ";" and paren == 0 and brace == 0 and bracket == 0:
+            end = i + 1
+            break
+        elif ch == "\n" and paren == 0 and brace == 0 and bracket == 0:
+            end = i
+            break
+    return start, end
+
+
+def _resolve_method_scope(
+    structural: str,
+    method_spans: list[tuple[int, int]],
+    type_spans: list[tuple[int, int]],
+    pos: int,
+    call_end: int,
+) -> tuple[int, int]:
+    """Return ``(start, end)`` of the innermost enclosing method body for ``pos``."""
+    enclosing_methods = [span for span in method_spans if span[0] <= pos < span[1]]
+    if enclosing_methods:
+        m_start, m_end = max(enclosing_methods, key=lambda span: span[0])
+        enclosing_types = [t for t in type_spans if t[0] <= pos < t[1]]
+        inner_type_start = max((t[0] for t in enclosing_types), default=-1)
+        if inner_type_start < m_start:
+            return m_start, m_end
+    return _fallback_statement_bounds(structural, pos, call_end)
+
+
+def _intent_expr_is_explicit(intent_arg: str, method_prior: str) -> bool:
+    """Return True when a single Intent expression targets an explicit component/package."""
+    expr = intent_arg.strip()
+    if not expr:
+        return False
+    if _INLINE_EXPLICIT_INTENT_RE.search(expr) or _EXPLICIT_INTENT_MOD_RE.search(expr):
+        return True
+    if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", expr):
+        for nm in _NEW_INTENT_VAR_RE.finditer(method_prior):
+            if nm.group(1) == expr:
+                ctor_args = nm.group(2)
+                if ".class" in ctor_args or "::class" in ctor_args or "ComponentName" in ctor_args:
+                    return True
+        if re.search(rf"\b{re.escape(expr)}\s*{_EXPLICIT_INTENT_MOD_RE.pattern}", method_prior):
+            return True
+        if re.search(
+            rf"(?:\b(?:final\s+)?(?:android\.content\.)?Intent\s+|\b(?:val|var)\s+){re.escape(expr)}\s*(?::\s*(?:android\.content\.)?Intent\s*)?=[^;{{}}\n]*{_EXPLICIT_INTENT_MOD_RE.pattern}",
+            method_prior,
+        ):
+            return True
+    return False
+
+
+def _extract_array_elements(expr: str, method_prior: str, *, _depth: int = 0) -> list[str] | None:
+    """Extract element expressions from an inline or variable ``Intent[]`` literal."""
+    s = expr.strip()
+    if not s:
+        return None
+    m_brace = re.match(r"^(?:new\s+(?:android\.content\.)?Intent\s*(?:\[\s*\])?\s*)?\{", s)
+    if m_brace:
+        open_b = m_brace.end() - 1
+        close_b = _matching_brace(s, open_b)
+        if close_b == -1:
+            return None
+        return _split_top_level_args(s[open_b + 1:close_b])
+    m_arr_of = re.match(r"^(?:kotlin\.collections\.)?arrayOf\s*(?:<[^>]*>\s*)?\(", s)
+    if m_arr_of:
+        open_p = m_arr_of.end() - 1
+        close_p = _matching_paren(s, open_p)
+        if close_p == -1:
+            return None
+        return _split_top_level_args(s[open_p + 1:close_p])
+    if _depth == 0 and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", s):
+        assign_re = re.compile(_ARRAY_ASSIGN_PREFIX + re.escape(s) + r"\s*(?::[^=\n]+)?=\s*")
+        matches = list(assign_re.finditer(method_prior))
+        if not matches:
+            return None
+        rhs_start = matches[-1].end()
+        tail = method_prior[rhs_start:rhs_start + 2400].lstrip()
+        m_lit_b = re.match(r"^(?:new\s+(?:android\.content\.)?Intent\s*(?:\[\s*\])?\s*)?\{", tail)
+        if m_lit_b:
+            open_b = m_lit_b.end() - 1
+            close_b = _matching_brace(tail, open_b)
+            if close_b != -1:
+                return _extract_array_elements(tail[:close_b + 1], method_prior, _depth=_depth + 1)
+        m_lit_a = re.match(r"^(?:kotlin\.collections\.)?arrayOf\s*(?:<[^>]*>\s*)?\(", tail)
+        if m_lit_a:
+            open_p = m_lit_a.end() - 1
+            close_p = _matching_paren(tail, open_p)
+            if close_p != -1:
+                return _extract_array_elements(tail[:close_p + 1], method_prior, _depth=_depth + 1)
+    return None
+
+
+def _intent_array_is_explicit(intent_arg: str, method_prior: str) -> bool:
+    """Return True when every Intent in an ``Intent[]`` argument is explicitly targeted."""
+    elems = _extract_array_elements(intent_arg, method_prior)
+    if not elems:
+        return False
+    cleaned = [el.strip() for el in elems]
+    # Drop a single trailing empty element allowed by Java/Kotlin trailing commas.
+    if len(cleaned) > 1 and cleaned[-1] == "":
+        cleaned = cleaned[:-1]
+    if not cleaned or any(not el for el in cleaned):
+        return False
+    return all(_intent_expr_is_explicit(el, method_prior) for el in cleaned)
 
 
 def _extract_method_body(text: str, open_brace_pos: int) -> str:
@@ -432,20 +635,30 @@ def _collect_handler_facts(
                 info["open_file_canonicalized"] = False
 
         # PendingIntent creator / mutability analysis
-        has_file_creator_check = bool(_CREATOR_VALIDATION_RE.search(masked))
-        for pm in _PI_CALL_RE.finditer(masked):
+        pi_matches = list(_PI_CALL_RE.finditer(masked))
+        if not pi_matches:
+            continue
+        structural = _blank_comments_and_strings(raw_text)
+        method_spans, type_spans = _collect_scope_spans(structural)
+        for pm in pi_matches:
             open_p = masked.find("(", pm.start())
             if open_p == -1:
                 continue
             close_p = _matching_paren(masked, open_p)
-            call_str = masked[pm.start():close_p + 1] if close_p != -1 else pm.group(0)
             args = _split_top_level_args(masked[open_p + 1:close_p]) if close_p != -1 else []
             flags_arg = args[3].strip() if len(args) >= 4 else ""
             intent_arg = args[2].strip() if len(args) >= 3 else ""
 
             if "FLAG_IMMUTABLE" in flags_arg:
                 continue
-            method_prior = _enclosing_method_prefix(masked, pm.start())
+            call_end = close_p + 1 if close_p != -1 else pm.end()
+            scope_start, scope_end = _resolve_method_scope(
+                structural, method_spans, type_spans, pm.start(), call_end,
+            )
+            method_prior = masked[scope_start:pm.start()]
+            method_body = masked[scope_start:scope_end]
+            has_method_creator_check = bool(_CREATOR_VALIDATION_RE.search(method_body))
+
             # Check variable flag assignment in enclosing method or as a class/file constant.
             is_variable_immutable = False
             if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", flags_arg):
@@ -457,19 +670,12 @@ def _collect_handler_facts(
             if is_variable_immutable:
                 continue
 
-            # Determine whether base intent is implicit/empty vs explicit component-targeted
-            explicit_target = bool(_INLINE_EXPLICIT_INTENT_RE.search(intent_arg))
-            if not explicit_target and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", intent_arg):
-                # Inspect construction and setters of that Intent variable within the enclosing method
-                for nm in _NEW_INTENT_VAR_RE.finditer(method_prior):
-                    if nm.group(1) == intent_arg:
-                        ctor_args = nm.group(2)
-                        if ".class" in ctor_args or "::class" in ctor_args or "ComponentName" in ctor_args:
-                            explicit_target = True
-                if re.search(rf"\b{re.escape(intent_arg)}\s*{_EXPLICIT_INTENT_MOD_RE.pattern}", method_prior):
-                    explicit_target = True
-            elif intent_arg and _EXPLICIT_INTENT_MOD_RE.search(intent_arg):
-                explicit_target = True
+            # Determine whether base intent (or all intents for getActivities) is explicit.
+            api_name = pm.group(1)
+            if api_name == "getActivities":
+                explicit_target = _intent_array_is_explicit(intent_arg, method_prior)
+            else:
+                explicit_target = _intent_expr_is_explicit(intent_arg, method_prior)
 
             line_no = raw_text.count("\n", 0, pm.start()) + 1
             cls_ctx, method_ctx, smali_ctx = _extract_java_kotlin_context(raw_text, pm.start(), rel)
@@ -481,11 +687,11 @@ def _collect_handler_facts(
                 "cls": cls_ctx or file_cls,
                 "smali_class": smali_ctx or SC.to_smali_class(file_cls),
                 "method": method_ctx or "",
-                "api": pm.group(1),
+                "api": api_name,
                 "mutable": True,
                 "explicit_mutable_flag": explicit_mutable,
                 "base_intent_implicit": not explicit_target,
-                "lacks_creator_check": not has_file_creator_check,
+                "lacks_creator_check": not has_method_creator_check,
                 "confidence": "likely",
             })
 
@@ -532,9 +738,24 @@ def _classify_path_permissions(
             perm = f"{pp['readPermission']}+{pp['writePermission']}"
         if not perm:
             continue
-        first_perm = perm.split("+", 1)[0].strip()
-        lvl, _ = _perm_level(first_perm, custom_map, uses_perms, app_package)
-        guarded.append((pp, perm, (lvl or "custom/external").lower()))
+        sub_levels = [
+            (_perm_level(sp.strip(), custom_map, uses_perms, app_package)[0] or "custom/external").lower()
+            for sp in perm.split("+") if sp.strip()
+        ]
+        if any(sl == "normal" for sl in sub_levels):
+            merged_lvl = "normal"
+        elif sub_levels and all("signature" in sl and "privileged" not in sl for sl in sub_levels):
+            merged_lvl = "signature"
+        elif sub_levels and all("privileged" in sl or "system" in sl for sl in sub_levels):
+            merged_lvl = "privileged"
+        elif len(sub_levels) == 1:
+            merged_lvl = sub_levels[0]
+        elif any("dangerous" in sl for sl in sub_levels):
+            # Mixed non-normal pairs (e.g. signature + dangerous/custom) must fall through to permission_guarded.
+            merged_lvl = "dangerous"
+        else:
+            merged_lvl = "custom/external"
+        guarded.append((pp, perm, merged_lvl))
     if not guarded:
         return None
 
@@ -604,6 +825,8 @@ def _determine_reachability(
 ) -> tuple[str, str]:
     """Determine (verdict, human_explanation) for one manifest component."""
     tag = str(comp.get("tag") or "component")
+    if comp.get("enabled") is False or comp.get("enabled_attr") == "false":
+        return ("internal", f'Disabled ({tag}, android:enabled="false"); not instantiable externally')
     exported = bool(comp.get("exported"))
     exported_attr = comp.get("exported_attr")
     filters = comp.get("intent_filters") or []
@@ -983,6 +1206,8 @@ def build_component_graph(
             },
             "grant_uri_permissions": grant_uri,
         }
+        if raw_c.get("enabled") is False or raw_c.get("enabled_attr") == "false":
+            node["enabled"] = False
         comp_nodes.append(node)
 
         # Build edges for this component

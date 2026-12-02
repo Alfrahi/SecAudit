@@ -79,9 +79,7 @@ def main(argv: list[str] | None = None) -> int:
         return EXIT_ERROR
     except C.StageUnavailable as exc:
         sys.stderr.write(f"capa: {exc}\n")
-        if "timed out" in str(exc).lower():
-            return EXIT_TIMEOUT
-        return EXIT_OK
+        return C.plugin_exit_code(exc)
     return EXIT_OK
 
 
