@@ -15,7 +15,7 @@ discrepancy and fix the right doc — don't silently pick one.
   audit/audit.py "$@"`). Never `python3 audit/audit.py` — `frida`, `frida_tools`,
   `requests` only exist in `./.venv`.
 - Pinned dependencies in `requirements.txt` and `pyproject.toml` mirror `./.venv`;
-  GitHub Actions CI (`.github/workflows/ci.yml`) runs unit tests, script syntax, rule corpus verification, golden-report verification and the advisory precision harness in one job, suite test coverage in a separate job, the fixture smoke test, and a differential job that gates on `scripts/compare_runs.py` exit `3`.
+  GitHub Actions CI (`.github/workflows/ci.yml`) runs unit tests, script syntax, rule corpus verification, golden-report verification, the live static-to-golden canary and the advisory precision harness in one job, suite test coverage in a separate job, the fixture smoke test in parallel (`needs: []`), and a differential job that gates on `scripts/compare_runs.py` exit `3`.
 - Stage commands: `preflight`, `inventory`, `static [--no-decompile] [--no-cache]
   [--include-sdk-sources]`, `sca`,
   `sbom`, `apkid`, `plugins [--list] [--name NAME] [--skip NAME]`, `mobsf`,
@@ -62,8 +62,8 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1244 passed,
-  5 skipped (~60s). No device or network is touched, but the fixture-pipeline
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1246 passed,
+  6 skipped (~60s). No device or network is touched, but the fixture-pipeline
   tests in `TestFindingIdentityStability` do invoke apktool/jadx, so a checkout
   without the vendored tools is not assumed green. (The count is asserted
   against the real suite by the doc-count test, which measures it through

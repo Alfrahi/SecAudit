@@ -47,6 +47,10 @@ jobs:
         run: |
           python scripts/regen_golden_reports.py --check
 
+      - name: Run static-to-golden canary
+        run: |
+          python scripts/regen_golden_reports.py --canary
+
       - name: Run fixture precision harness (advisory)
         continue-on-error: true
         run: |
@@ -92,7 +96,7 @@ jobs:
 
   smoke:
     name: Fixture Smoke Test
-    needs: test
+    needs: []
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository

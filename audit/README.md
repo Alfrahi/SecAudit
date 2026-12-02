@@ -1815,13 +1815,14 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1244 passed, 5 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1246 passed, 6 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .
 .venv/bin/coverage run -m pytest -q && .venv/bin/coverage report  # suite coverage measurement (~75% statement coverage across audit/)
 ./scripts/check_rule_corpus.py --strict     # verify code, native, smali & manifest rule corpora + burn-down ratchet
 ./scripts/regen_golden_reports.py --check   # verify golden reports for all 4 fixtures x 4 formats
+./scripts/regen_golden_reports.py --canary  # run live static analysis on the primary fixture and diff derived findings against golden
 ./scripts/precision_harness.py --strict --min-rule-coverage 1.0 --check-baseline  # advisory without --strict (continue-on-error in CI); baseline in tests/precision/BASELINE.md
 ```
 
@@ -1832,10 +1833,11 @@ are supported.
 
 **Continuous integration** (`.github/workflows/ci.yml`) runs four jobs on
 pushes and pull requests targeting `main`: `test` (Frida script syntax via
-`node --check`, the strict rule-corpus check, golden-report verification, the
-advisory precision harness, then the fast suite above), `coverage` (suite
-coverage measurement), `smoke` (the four fixture smoke tests), and
-`differential` (`scripts/compare_runs.py` for reproducibility and for the
+`node --check`, the strict rule-corpus check, golden-report verification,
+the live static-to-golden canary, the advisory precision harness with step
+summary output, then the fast suite above), `coverage` (suite coverage
+measurement), `smoke` (the four fixture smoke tests running in parallel with
+`needs: []`), and `differential` (`scripts/compare_runs.py` for reproducibility and for the
 regression gate — exit `3` on a new finding).  Everything CI needs is
 vendored, so the workflow never installs a scanner or sends an APK anywhere.
 
