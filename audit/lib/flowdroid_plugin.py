@@ -50,6 +50,14 @@ class FlowspecError(ValueError):
     """The flowspec document is malformed or references unknown taxonomy ids."""
 
 
+class FlowdroidStageError(C.StageUnavailable):
+    """Structured FlowDroid stage failure carrying plugin-host outcome classification."""
+
+    def __init__(self, message: str, *, outcome: str = "error") -> None:
+        super().__init__(message)
+        self.outcome = outcome
+
+
 def _section(cfg: C.Config | dict | None = None) -> dict[str, Any]:
     c = C.as_config(cfg)
     sec = c.get("analyzers", {}).get("flowdroid") if isinstance(c.get("analyzers"), dict) else None
@@ -582,20 +590,25 @@ def scan_apk(
     """
     c = C.as_config(cfg)
     if not is_enabled(c):
-        raise C.StageUnavailable("disabled by config (analyzers.flowdroid.enabled=false)")
+        raise FlowdroidStageError(
+            "disabled by config (analyzers.flowdroid.enabled=false)",
+            outcome="unavailable",
+        )
     if not experimental_gate_ok():
-        raise C.StageUnavailable(
-            f"experimental gate not set (export {EXPERIMENTAL_ENV}=1 to opt in)"
+        raise FlowdroidStageError(
+            f"experimental gate not set (export {EXPERIMENTAL_ENV}=1 to opt in)",
+            outcome="unavailable",
         )
 
     apk_path = Path(apk).resolve()
     if not apk_path.is_file():
-        raise C.StageUnavailable(f"target APK not found: {apk}")
+        raise FlowdroidStageError(f"target APK not found: {apk}", outcome="unavailable")
 
     cmd = flowdroid_command(c)
     if cmd is None:
-        raise C.StageUnavailable(
-            "flowdroid binary/jar not found (set analyzers.flowdroid.binary or .jar, or PATH)"
+        raise FlowdroidStageError(
+            "flowdroid binary/jar not found (set analyzers.flowdroid.binary or .jar, or PATH)",
+            outcome="unavailable",
         )
 
     flowspec = load_flowspec(c)
@@ -632,23 +645,49 @@ def scan_apk(
         except subprocess.TimeoutExpired as exc:
             # subprocess.run kills the child on timeout; the group was started
             # session-less here, so also sweep any orphaned JVM children.
-            raise C.StageUnavailable(f"flowdroid timed out after {timeout}s") from exc
+            raise FlowdroidStageError(
+                f"flowdroid timed out after {timeout}s",
+                outcome="timeout",
+            ) from exc
+        except FileNotFoundError as exc:
+            raise FlowdroidStageError(
+                f"flowdroid launcher not found: {C.redact(str(exc))}",
+                outcome="unavailable",
+            ) from exc
         except OSError as exc:
-            raise C.StageUnavailable(f"cannot run flowdroid: {C.redact(str(exc))}") from exc
+            raise FlowdroidStageError(
+                f"cannot run flowdroid: {C.redact(str(exc))}",
+                outcome="error",
+            ) from exc
+
+        if proc.returncode == 124:
+            raise FlowdroidStageError(
+                f"flowdroid timed out after {timeout}s",
+                outcome="timeout",
+            )
 
         if proc.returncode != 0:
             detail = _clean_text(proc.stderr or proc.stdout or f"exit status {proc.returncode}", limit=200)
-            raise C.StageUnavailable(f"flowdroid failed (exit {proc.returncode}): {detail}")
+            raise FlowdroidStageError(
+                f"flowdroid failed (exit {proc.returncode}): {detail}",
+                outcome="error",
+            )
 
         if out_file.is_file():
             out_size = out_file.stat().st_size
             if out_size > max_bytes:
-                raise C.StageUnavailable(f"flowdroid output exceeded {max_bytes} bytes ({out_size})")
+                raise FlowdroidStageError(
+                    f"flowdroid output exceeded {max_bytes} bytes ({out_size})",
+                    outcome="error",
+                )
             raw = out_file.read_text(encoding="utf-8", errors="replace")
         else:
             raw = proc.stdout or ""
             if len(raw.encode("utf-8", errors="replace")) > max_bytes:
-                raise C.StageUnavailable("flowdroid output exceeded max_output_bytes")
+                raise FlowdroidStageError(
+                    "flowdroid output exceeded max_output_bytes",
+                    outcome="error",
+                )
 
     try:
         payload = json.loads(raw) if raw.strip() else {}
@@ -658,7 +697,10 @@ def scan_apk(
     try:
         raw_findings, meta = parse_flowdroid_output(payload, flowspec, max_findings=cap)
     except (ValueError, ET.ParseError) as exc:
-        raise C.StageUnavailable(f"invalid flowdroid output: {C.redact(str(exc))}") from exc
+        raise FlowdroidStageError(
+            f"invalid flowdroid output: {C.redact(str(exc))}",
+            outcome="error",
+        ) from exc
     if isinstance(payload, dict):
         meta["flowdroid_version"] = _clean_text(
             payload.get("version") or payload.get("flowdroidVersion") or "", limit=32

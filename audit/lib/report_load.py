@@ -3,7 +3,7 @@
 Reads static/sca/mobsf/dynamic/zap/plugin JSON, relocates work-directory paths
 out of each engine's list so finding identity is content-derived, validates
 through the canonical schema, backfills rule metadata, applies the accepted-risk
-baseline *before* canonicalisation, then correlates and arbitrates across
+baseline prior to cross-engine merge, then correlates and arbitrates across
 engines.
 """
 from __future__ import annotations
@@ -250,8 +250,11 @@ def load_findings(slug: str, cfg: C.Config | dict | None = None) -> list[dict]:
             C.warn(f"{eng}: all {rejected} plugin finding(s) in {p.name} failed validation")
     out = [_backfill_metadata(f) for f in out]
     pkg = str((C.read_json(C.work_dir(cfg=c) / slug / "inventory.json") or {}).get("package") or "")
-    # Apply baseline before canonicalisation so raw engine rule IDs (e.g.
-    # MOBSF-* / DYN-*) and pre-merge finding_id entries match directly.
+    # Schema adaptation (SC.adapt_finding/from_*) already populated finding_id,
+    # canonical_rule_id, and source_records while keeping raw engine rule_id
+    # intact.  Apply baseline before correlate_findings() merges across engines
+    # so raw engine rule IDs (e.g. MOBSF-* / DYN-*) and per-engine finding_id
+    # entries match directly.
     apply_baseline(out, package=pkg or None, cfg=c)
     obs_file = base / "dynamic" / "observations.json"
     observations = C.read_json(obs_file) if obs_file.exists() else None

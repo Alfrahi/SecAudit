@@ -471,6 +471,65 @@ class TestCapaEndToEnd(unittest.TestCase):
         blob = art.read_text(encoding="utf-8")
         self.assertNotIn("synthetic multi word secret", blob)
 
+    def test_run_plugin_maps_all_libs_error_timeout_and_unavailable(self):
+        manifests = PR.discover()
+        m = manifests["capa"]
+
+        # 1. Tool exits non-zero on all flagged libraries -> "error"
+        crash_bin = self.root / "crash-capa"
+        crash_bin.write_text("#!/bin/sh\necho 'capa crash' >&2\nexit 2\n", encoding="utf-8")
+        crash_bin.chmod(0o755)
+        cfg_crash = C.Config({
+            "paths": {"work": str(self.work_root)},
+            "analyzers": {"capa": {"enabled": True, "analyst_mode": True,
+                                   "binary": str(crash_bin), "timeout_sec": 30}},
+        })
+        with mock.patch.dict(os.environ, {PR.EXPERIMENTAL_ENV: "1"}):
+            res_err = PR.run_plugin(m, apk=self.apk, cfg=cfg_crash, workdir=self.work)
+        self.assertEqual(res_err["status"], "error")
+        self.assertEqual(res_err["returncode"], 1)
+
+        # 2. Invalid JSON output on all flagged libraries -> "error"
+        bad_json_bin = self.root / "badjson-capa"
+        bad_json_bin.write_text(
+            "#!/usr/bin/env python3\n"
+            "import sys\n"
+            "args = sys.argv[1:]\n"
+            "out = args[args.index('--output') + 1]\n"
+            "open(out, 'w').write('{not-json')\n",
+            encoding="utf-8",
+        )
+        bad_json_bin.chmod(0o755)
+        cfg_bad = C.Config({
+            "paths": {"work": str(self.work_root)},
+            "analyzers": {"capa": {"enabled": True, "analyst_mode": True,
+                                   "binary": str(bad_json_bin), "timeout_sec": 30}},
+        })
+        with mock.patch.dict(os.environ, {PR.EXPERIMENTAL_ENV: "1"}):
+            res_bad = PR.run_plugin(m, apk=self.apk, cfg=cfg_bad, workdir=self.work)
+        self.assertEqual(res_bad["status"], "error")
+
+        # 3. Every library times out -> "timeout"
+        slow_bin = self.root / "slow-capa"
+        slow_bin.write_text("#!/bin/sh\nsleep 5\n", encoding="utf-8")
+        slow_bin.chmod(0o755)
+        cfg_slow = C.Config({
+            "paths": {"work": str(self.work_root)},
+            "analyzers": {"capa": {"enabled": True, "analyst_mode": True,
+                                   "binary": str(slow_bin), "timeout_sec": 1}},
+        })
+        with mock.patch.dict(os.environ, {PR.EXPERIMENTAL_ENV: "1"}):
+            res_to = PR.run_plugin(m, apk=self.apk, cfg=cfg_slow, workdir=self.work)
+        self.assertEqual(res_to["status"], "timeout")
+        self.assertEqual(res_to["returncode"], 124)
+
+        # 4. No flagged native libraries under workdir -> "unavailable"
+        empty_work = self.work_root / "empty.slug"
+        empty_work.mkdir(parents=True)
+        with mock.patch.dict(os.environ, {PR.EXPERIMENTAL_ENV: "1"}):
+            res_unavail = PR.run_plugin(m, apk=self.apk, cfg=self.cfg, workdir=empty_work)
+        self.assertEqual(res_unavail["status"], "unavailable")
+
 
 _FAKE_ANALYZE_HEADLESS = '''#!/usr/bin/env python3
 """Fake analyzeHeadless: mimics the headless CLI and writes a summary JSON.
@@ -577,3 +636,39 @@ class TestGhidraEndToEnd(unittest.TestCase):
         self.assertTrue(doc["findings"])
         for f in doc["findings"]:
             self.assertEqual(f["confidence"], "potential")
+
+    def test_run_plugin_maps_all_libs_error_and_corrupt_output(self):
+        manifests = PR.discover()
+        m = manifests["ghidra"]
+
+        crash_bin = self.root / "crash-ghidra"
+        crash_bin.write_text("#!/bin/sh\necho 'headless error' >&2\nexit 2\n", encoding="utf-8")
+        crash_bin.chmod(0o755)
+        cfg_crash = C.Config({
+            "paths": {"work": str(self.work_root)},
+            "analyzers": {"ghidra": {"enabled": True, "analyst_mode": True,
+                                     "binary": str(crash_bin), "timeout_sec": 30}},
+        })
+        with mock.patch.dict(os.environ, {PR.EXPERIMENTAL_ENV: "1"}):
+            res_err = PR.run_plugin(m, apk=self.apk, cfg=cfg_crash, workdir=self.work)
+        self.assertEqual(res_err["status"], "error")
+        self.assertEqual(res_err["returncode"], 1)
+
+        corrupt_bin = self.root / "corrupt-ghidra"
+        corrupt_bin.write_text(
+            "#!/usr/bin/env python3\n"
+            "import sys\n"
+            "args = sys.argv[1:]\n"
+            "out = args[args.index('SecAuditExports.py') + 1]\n"
+            "open(out, 'w').write('{corrupt')\n",
+            encoding="utf-8",
+        )
+        corrupt_bin.chmod(0o755)
+        cfg_corrupt = C.Config({
+            "paths": {"work": str(self.work_root)},
+            "analyzers": {"ghidra": {"enabled": True, "analyst_mode": True,
+                                     "binary": str(corrupt_bin), "timeout_sec": 30}},
+        })
+        with mock.patch.dict(os.environ, {PR.EXPERIMENTAL_ENV: "1"}):
+            res_bad = PR.run_plugin(m, apk=self.apk, cfg=cfg_corrupt, workdir=self.work)
+        self.assertEqual(res_bad["status"], "error")

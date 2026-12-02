@@ -174,6 +174,13 @@ class TestReportingDepth(unittest.TestCase):
         empty_exp = R.explain_score([])
         self.assertEqual(empty_exp["score"], 100)
 
+        # Positive rules identified via POSITIVE_IDS (even without positive=True or
+        # when carrying a synthetic non-info severity) are uniformly excluded from
+        # both _score() and explain_score().
+        pos_only = [{"rule_id": "MANIFEST-PINNING", "severity": "medium", "confidence": "confirmed", "location": "res/xml/net.xml"}]
+        self.assertEqual(R._score(pos_only), (100, "no material findings"))
+        self.assertEqual(R.explain_score(pos_only)["score"], 100)
+
     def test_export_evidence_bundle_allowlist_and_errors(self):
         wd = self.work / "com.example.app"
         wd.mkdir(parents=True)

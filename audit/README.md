@@ -872,6 +872,12 @@ Notable recent additions:
   addition to AWS/Stripe; every shape carries its full suffix length so a bare
   prefix in documentation text cannot match. These shapes also became
   `common.redact()` patterns, so a detected token never reaches a report.
+* `MANIFEST-EXPORTED-NO-PERM` / `MANIFEST-EXPORTED-PROVIDER-PATH` — disabled
+  components (`android:enabled="false"`) are excluded, and paired provider
+  `readPermission` + `writePermission` guards follow reachability semantics
+  (per Android specification, a `<permission>` omitting
+  `android:protectionLevel` defaults to `normal` and does not qualify as a
+  strong provider guard).
 * `CHAIN-EXPORTED-PROVIDER-TRAVERSAL` / `CHAIN-PENDINGINTENT-HIJACK` — reachability
   chains composed by `static_graph.build_component_graph()` over the decoded
   manifest plus decompiled sources. Each is a *chain* rule and is deliberately not
@@ -1567,8 +1573,9 @@ feeds scoring, the severity table or the MASVS coverage table.
 ## Evidence arbitration
 
 Findings observed on instrumented dynamic paths are corroborated or refuted:
-* Corroborated observations maintain severity and are promoted to `confirmed` confidence.
-* Refuted observations (where defensive controls are verified on the active execution path) are downgraded by one severity level and annotated with runtime evidence in a dedicated report section, never deleted outright.
+* Corroborated observations alone maintain severity and are promoted to `confirmed` confidence.
+* Conflicting observations (both corroborating and refuting evidence matched on the same rule/entity) preserve original severity and confidence rather than promoting to `confirmed`, and flag `needs_review` with `correlation.state = "conflicting"` when `report.correlation` is enabled.
+* Refuted observations alone (where defensive controls are verified on the active execution path) are downgraded by one severity level and annotated with runtime evidence in a dedicated report section, never deleted outright.
 
 ## Accepted risks (baseline)
 
@@ -1596,11 +1603,13 @@ report, so nothing is hidden:
 
 Prefer instance-scoped `finding_id` entries (or `entity` + `rule_id`) with an
 `expires` date (`YYYY-MM-DD`) so a new occurrence of the same rule is never
-silently suppressed. Baseline entries are evaluated before rule-ID
-canonicalisation (so engine-specific IDs also match), expired entries are not
-applied, and unknown `rule_id` or unmatched identifiers emit warnings. Legacy v1
-rule-wide entries (`rule_id` without `finding_id`/`entity`) continue to work
-with a `legacy_scope=true` warning and can be migrated with
+silently suppressed. Baseline entries are evaluated on schema-adapted findings
+prior to cross-engine merge (so engine-specific IDs and pre-merge `finding_id`
+values match directly, and `finding_id`-scoped suppressions stay isolated to
+that engine instance without suppressing unsuppressed peers), expired entries
+are not applied, and unknown `rule_id` or unmatched identifiers emit warnings.
+Legacy v1 rule-wide entries (`rule_id` without `finding_id`/`entity`) continue
+to work with a `legacy_scope=true` warning and can be migrated with
 `./scripts/migrate_baseline.py`.
 
 `finding_id` is content-derived: it hashes the (redacted) evidence and location,
@@ -1823,7 +1832,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1261 passed, 6 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1273 passed, 6 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .

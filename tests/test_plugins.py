@@ -746,6 +746,72 @@ class TestPluginHostHardening(unittest.TestCase):
                 f"Expected is_enabled True for {truthy!r}",
             )
 
+    def test_run_plugin_apkid_crash_corrupt_json_and_timeout(self):
+        m = PR.discover()["apkid"]
+        work_dir = self.work / "apkid_sub"
+        work_dir.mkdir(parents=True, exist_ok=True)
+
+        crash_bin = self.root / "crash-apkid"
+        crash_bin.write_text("#!/bin/sh\necho 'apkid failed' >&2\nexit 2\n", encoding="utf-8")
+        crash_bin.chmod(0o755)
+        res_err = PR.run_plugin(
+            m,
+            apk=self.apk,
+            cfg={
+                "paths": {"work": str(self.work.parent)},
+                "analyzers": {"apkid": {"enabled": True, "bin": str(crash_bin)}},
+            },
+            workdir=work_dir,
+        )
+        self.assertEqual(res_err["status"], "error")
+        self.assertEqual(res_err["returncode"], 1)
+
+        bad_json_bin = self.root / "badjson-apkid"
+        bad_json_bin.write_text("#!/bin/sh\nprintf '{not-json'\nexit 0\n", encoding="utf-8")
+        bad_json_bin.chmod(0o755)
+        res_bad = PR.run_plugin(
+            m,
+            apk=self.apk,
+            cfg={
+                "paths": {"work": str(self.work.parent)},
+                "analyzers": {"apkid": {"enabled": True, "bin": str(bad_json_bin)}},
+            },
+            workdir=work_dir,
+        )
+        self.assertEqual(res_bad["status"], "error")
+
+        timeout_bin = self.root / "timeout-apkid"
+        timeout_bin.write_text("#!/bin/sh\nexit 124\n", encoding="utf-8")
+        timeout_bin.chmod(0o755)
+        res_to = PR.run_plugin(
+            m,
+            apk=self.apk,
+            cfg={
+                "paths": {"work": str(self.work.parent)},
+                "analyzers": {"apkid": {"enabled": True, "bin": str(timeout_bin)}},
+            },
+            workdir=work_dir,
+        )
+        self.assertEqual(res_to["status"], "timeout")
+        self.assertEqual(res_to["returncode"], 124)
+
+    def test_plugin_exit_code_outcome_and_missing_binary_fallback(self):
+        from lib import common as C
+
+        class _WithOutcome(C.StageUnavailable):
+            def __init__(self, msg: str, outcome: str):
+                super().__init__(msg)
+                self.outcome = outcome
+
+        self.assertEqual(C.plugin_exit_code(_WithOutcome("missing", "unavailable")), 0)
+        self.assertEqual(C.plugin_exit_code(_WithOutcome("disabled", "not_run")), 0)
+        self.assertEqual(C.plugin_exit_code(_WithOutcome("slow", "timeout")), 124)
+        self.assertEqual(C.plugin_exit_code(_WithOutcome("rule file not found", "error")), 1)
+        # Plain StageUnavailable without outcome attribute falls back cleanly.
+        self.assertEqual(C.plugin_exit_code(C.StageUnavailable("apkid CLI not found on PATH")), 0)
+        self.assertEqual(C.plugin_exit_code(C.StageUnavailable("subprocess timed out after 30s")), 124)
+        self.assertEqual(C.plugin_exit_code(C.StageUnavailable("unexpected crash")), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

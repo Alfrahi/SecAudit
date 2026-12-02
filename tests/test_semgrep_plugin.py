@@ -592,6 +592,50 @@ class TestSemgrepPlugin(unittest.TestCase):
         m_osv2.assert_called_once()
         m_opt2.assert_not_called()
 
+    def test_run_plugin_stderr_with_unavailable_keywords_still_reports_error(self):
+        m = PR.discover()["semgrep"]
+        (self.work / "apktool").mkdir(parents=True, exist_ok=True)
+        (self.work / "apktool" / "AndroidManifest.xml").write_text("<manifest/>", encoding="utf-8")
+
+        # Subprocess exit 2 whose stderr happens to say "rule file not found" must map to "error".
+        crash_bin = self.root / "crash-semgrep"
+        crash_bin.write_text("#!/bin/sh\necho 'rule file not found' >&2\nexit 2\n", encoding="utf-8")
+        crash_bin.chmod(0o755)
+        res_err = PR.run_plugin(
+            m,
+            apk=self.apk,
+            cfg={
+                "paths": {"work": str(self.root / "work")},
+                "analyzers": {"semgrep": {"enabled": True, "binary": str(crash_bin)}},
+            },
+            workdir=self.work,
+        )
+        self.assertEqual(res_err["status"], "error")
+        self.assertEqual(res_err["returncode"], 1)
+
+        # Invalid JSON written to --output -> "error".
+        bad_json_bin = self.root / "badjson-semgrep"
+        bad_json_bin.write_text(
+            "#!/usr/bin/env python3\n"
+            "import sys\n"
+            "args = sys.argv[1:]\n"
+            "out = args[args.index('--output') + 1]\n"
+            "open(out, 'w').write('{not-json')\n",
+            encoding="utf-8",
+        )
+        bad_json_bin.chmod(0o755)
+        res_bad = PR.run_plugin(
+            m,
+            apk=self.apk,
+            cfg={
+                "paths": {"work": str(self.root / "work")},
+                "analyzers": {"semgrep": {"enabled": True, "binary": str(bad_json_bin)}},
+            },
+            workdir=self.work,
+        )
+        self.assertEqual(res_bad["status"], "error")
+        self.assertEqual(res_bad["returncode"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

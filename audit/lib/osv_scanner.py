@@ -73,6 +73,14 @@ def _offline_db_limits(cfg: C.Config | dict | None) -> tuple[str, int, int]:
     return db_dir, max_bytes, timeout
 
 
+class OsvScannerStageError(C.StageUnavailable):
+    """Structured OSV-Scanner stage failure carrying plugin-host outcome classification."""
+
+    def __init__(self, message: str, *, outcome: str = "error") -> None:
+        super().__init__(message)
+        self.outcome = outcome
+
+
 def measure_offline_db(
     db_dir: str | Path,
     *,
@@ -80,18 +88,20 @@ def measure_offline_db(
 ) -> dict[str, Any]:
     """Measure the local OSV offline database and enforce the footprint gate.
 
-    Raises ``common.StageUnavailable`` when the directory is unconfigured,
+    Raises ``OsvScannerStageError`` when the directory is unconfigured,
     missing, empty, or exceeds ``max_bytes``.
     """
     raw = str(db_dir or "").strip()
     if not raw:
-        raise C.StageUnavailable(
-            "analyzers.osv_scanner.offline_db_dir is not configured"
+        raise OsvScannerStageError(
+            "analyzers.osv_scanner.offline_db_dir is not configured",
+            outcome="unavailable",
         )
     path = Path(raw).expanduser().resolve()
     if not path.is_dir():
-        raise C.StageUnavailable(
-            f"OSV offline database directory not found: {raw}"
+        raise OsvScannerStageError(
+            f"OSV offline database directory not found: {raw}",
+            outcome="unavailable",
         )
 
     total_bytes = 0
@@ -110,14 +120,16 @@ def measure_offline_db(
             file_count += 1
             total_bytes += int(st.st_size)
             if total_bytes > max_bytes:
-                raise C.StageUnavailable(
+                raise OsvScannerStageError(
                     f"OSV offline database exceeds measurement gate "
-                    f"({total_bytes} > {max_bytes} bytes)"
+                    f"({total_bytes} > {max_bytes} bytes)",
+                    outcome="unavailable",
                 )
 
     if file_count == 0 or total_bytes == 0:
-        raise C.StageUnavailable(
-            f"OSV offline database directory is empty: {raw}"
+        raise OsvScannerStageError(
+            f"OSV offline database directory is empty: {raw}",
+            outcome="unavailable",
         )
 
     return {
@@ -272,20 +284,21 @@ def scan_apk(
     """Run ``osv-scanner --offline`` over an APK's SBOM and persist canonical findings."""
     c = C.as_config(cfg)
     if not is_enabled(c):
-        raise C.StageUnavailable(
-            "disabled by config (analyzers.osv_scanner.enabled=false)"
+        raise OsvScannerStageError(
+            "disabled by config (analyzers.osv_scanner.enabled=false)",
+            outcome="unavailable",
         )
 
     apk_path = Path(apk).resolve()
     if not apk_path.is_file():
-        raise C.StageUnavailable(f"target APK not found: {apk}")
+        raise OsvScannerStageError(f"target APK not found: {apk}", outcome="unavailable")
 
     db_dir, max_bytes, timeout = _offline_db_limits(c)
     db_stats = measure_offline_db(db_dir, max_bytes=max_bytes)
 
     binary = osv_scanner_bin(c)
     if not binary:
-        raise C.StageUnavailable("osv-scanner binary not found on PATH")
+        raise OsvScannerStageError("osv-scanner binary not found on PATH", outcome="unavailable")
 
     base = Path(workdir) if workdir is not None else C.workdir_for(apk_path, cfg=c)
     base.mkdir(parents=True, exist_ok=True)
@@ -310,40 +323,54 @@ def scan_apk(
             progress_label="osv-scanner",
         )
     except subprocess.TimeoutExpired as exc:
-        raise C.StageUnavailable(
-            f"osv-scanner timed out after {timeout}s"
+        raise OsvScannerStageError(
+            f"osv-scanner timed out after {timeout}s",
+            outcome="timeout",
+        ) from exc
+    except FileNotFoundError as exc:
+        raise OsvScannerStageError(
+            f"osv-scanner binary not found: {C.redact(str(exc))}",
+            outcome="unavailable",
         ) from exc
     except OSError as exc:
-        raise C.StageUnavailable(
-            f"cannot run osv-scanner: {C.redact(str(exc))}"
+        raise OsvScannerStageError(
+            f"cannot run osv-scanner: {C.redact(str(exc))}",
+            outcome="error",
         ) from exc
 
     if proc.returncode == 124:
-        raise C.StageUnavailable(
-            f"osv-scanner timed out after {timeout}s"
+        raise OsvScannerStageError(
+            f"osv-scanner timed out after {timeout}s",
+            outcome="timeout",
         )
 
     stdout = proc.stdout or ""
     if len(stdout.encode("utf-8", errors="replace")) > MAX_STDOUT_BYTES:
-        raise C.StageUnavailable(
-            f"osv-scanner output exceeded {MAX_STDOUT_BYTES} bytes"
+        raise OsvScannerStageError(
+            f"osv-scanner output exceeded {MAX_STDOUT_BYTES} bytes",
+            outcome="error",
         )
 
     # osv-scanner returns 0 (no vulns) and 1 (vulns found); >1 indicates error.
     if proc.returncode not in (0, 1):
         detail = C.redact((proc.stderr or stdout).strip()[-200:])
-        raise C.StageUnavailable(
-            f"osv-scanner failed (exit {proc.returncode}): {detail}"
+        raise OsvScannerStageError(
+            f"osv-scanner failed (exit {proc.returncode}): {detail}",
+            outcome="error",
         )
 
     try:
         payload = json.loads(stdout) if stdout.strip() else {}
     except ValueError as exc:
-        raise C.StageUnavailable(
-            f"osv-scanner returned invalid JSON: {exc}"
+        raise OsvScannerStageError(
+            f"osv-scanner returned invalid JSON: {exc}",
+            outcome="error",
         ) from exc
     if not isinstance(payload, dict):
-        raise C.StageUnavailable("osv-scanner JSON output must be an object")
+        raise OsvScannerStageError(
+            "osv-scanner JSON output must be an object",
+            outcome="error",
+        )
 
     findings = parse_osv_scanner_output(payload)
     findings = SB.dedupe_cves(findings)

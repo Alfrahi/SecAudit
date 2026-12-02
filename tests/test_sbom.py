@@ -829,17 +829,19 @@ class TestOsvScannerPlugin(unittest.TestCase):
             OS.measure_offline_db(self.db_dir, max_bytes=4)
 
         m = PR.discover()["osv_scanner"]
-        res = PR.run_plugin(
-            m,
-            apk=self.apk,
-            cfg={"analyzers": {"osv_scanner": {
-                "enabled": True,
-                "offline_db_dir": str(self.db_dir),
-                "max_db_bytes": 4,
-            }}},
-            workdir=self.work,
-        )
-        self.assertEqual(res["status"], "unavailable")
+        for bad_db_cfg in (
+            {"enabled": True, "offline_db_dir": ""},
+            {"enabled": True, "offline_db_dir": str(empty_db)},
+            {"enabled": True, "offline_db_dir": str(self.db_dir), "max_db_bytes": 4},
+        ):
+            res = PR.run_plugin(
+                m,
+                apk=self.apk,
+                cfg={"analyzers": {"osv_scanner": bad_db_cfg}},
+                workdir=self.work,
+            )
+            self.assertEqual(res["status"], "unavailable")
+            self.assertEqual(res["returncode"], 0)
 
     def test_osv_scanner_runs_offline_writes_canonical_findings_and_redacts(self):
         import subprocess
@@ -916,3 +918,73 @@ class TestOsvScannerPlugin(unittest.TestCase):
         self.assertEqual(len(loaded), 1)
         self.assertEqual(loaded[0]["canonical_rule_id"], "SCA-CVE")
         self.assertIn("SCA-OSV", loaded[0].get("also_reported_as", []))
+
+    def test_run_plugin_distinguishes_crash_invalid_json_and_timeout_from_unavailable(self):
+        from lib import sbom as SB
+        from lib.plugins import runner as PR
+
+        SB.export_sbom(self.apk, workdir=self.work)
+        m = PR.discover()["osv_scanner"]
+
+        # Crash whose stderr mentions "empty" / "not found" must still map to "error".
+        crash_bin = self.root / "crash-osv"
+        crash_bin.write_text("#!/bin/sh\necho 'database index empty' >&2\nexit 2\n", encoding="utf-8")
+        crash_bin.chmod(0o755)
+        res_err = PR.run_plugin(
+            m,
+            apk=self.apk,
+            cfg={
+                "paths": {"work": str(self.root / "work")},
+                "analyzers": {"osv_scanner": {
+                    "enabled": True,
+                    "binary": str(crash_bin),
+                    "offline_db_dir": str(self.db_dir),
+                    "max_db_bytes": 1024 * 1024,
+                }},
+            },
+            workdir=self.work,
+        )
+        self.assertEqual(res_err["status"], "error")
+        self.assertEqual(res_err["returncode"], 1)
+
+        # Invalid JSON stdout -> "error".
+        bad_json_bin = self.root / "bad-osv"
+        bad_json_bin.write_text("#!/bin/sh\nprintf '{not-json'\nexit 0\n", encoding="utf-8")
+        bad_json_bin.chmod(0o755)
+        res_bad = PR.run_plugin(
+            m,
+            apk=self.apk,
+            cfg={
+                "paths": {"work": str(self.root / "work")},
+                "analyzers": {"osv_scanner": {
+                    "enabled": True,
+                    "binary": str(bad_json_bin),
+                    "offline_db_dir": str(self.db_dir),
+                    "max_db_bytes": 1024 * 1024,
+                }},
+            },
+            workdir=self.work,
+        )
+        self.assertEqual(res_bad["status"], "error")
+
+        # Timeout -> "timeout".
+        slow_bin = self.root / "slow-osv"
+        slow_bin.write_text("#!/bin/sh\nsleep 5\n", encoding="utf-8")
+        slow_bin.chmod(0o755)
+        res_to = PR.run_plugin(
+            m,
+            apk=self.apk,
+            cfg={
+                "paths": {"work": str(self.root / "work")},
+                "analyzers": {"osv_scanner": {
+                    "enabled": True,
+                    "binary": str(slow_bin),
+                    "offline_db_dir": str(self.db_dir),
+                    "max_db_bytes": 1024 * 1024,
+                    "timeout_sec": 1,
+                }},
+            },
+            workdir=self.work,
+        )
+        self.assertEqual(res_to["status"], "timeout")
+        self.assertEqual(res_to["returncode"], 124)

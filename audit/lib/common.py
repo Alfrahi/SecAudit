@@ -309,6 +309,30 @@ class StageUnavailable(RuntimeError):
     pass
 
 
+def plugin_exit_code(exc: StageUnavailable) -> int:
+    """Map a plugin ``StageUnavailable`` exception to a runner exit code.
+
+    Plugins raising structured ``*StageError`` exceptions attach an ``outcome``
+    attribute (``'unavailable'`` / ``'not_run'`` -> ``0``, ``'timeout'`` -> ``124``,
+    ``'error'`` -> ``1``); generic ``StageUnavailable`` without ``outcome`` falls
+    back conservatively to ``124`` on timeouts, ``0`` on missing-tool messages,
+    and ``1`` otherwise.
+    """
+    outcome = str(getattr(exc, "outcome", "") or "").strip().lower()
+    if outcome == "timeout":
+        return 124
+    if outcome in ("unavailable", "not_run"):
+        return 0
+    if outcome == "error":
+        return 1
+    msg = str(exc).lower()
+    if "timed out" in msg:
+        return 124
+    if "not found" in msg and any(k in msg for k in ("path", "binary", "executable", "cli")):
+        return 0
+    return 1
+
+
 DEFAULT_STAGE_BUDGETS: dict[str, float] = {
     "inventory": 120.0,
     "static": 1800.0,

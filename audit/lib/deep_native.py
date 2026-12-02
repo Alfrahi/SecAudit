@@ -438,7 +438,7 @@ def _run_tool(cmd: list[str], *, cfg: C.Config, timeout: int, max_bytes: int) ->
         exe = cmd[0]
         if os.sep in exe or os.path.isabs(exe):
             if not (Path(exe).is_file() and os.access(exe, os.X_OK)):
-                raise C.StageUnavailable(f"analyzer binary not runnable: {exe}")
+                raise DeepNativeStageError(f"analyzer binary not runnable: {exe}", outcome="error")
         proc = subprocess.run(
             cmd,
             stdout=subprocess.PIPE,
@@ -450,16 +450,56 @@ def _run_tool(cmd: list[str], *, cfg: C.Config, timeout: int, max_bytes: int) ->
             env=_sanitized_env(cfg),
         )
     except subprocess.TimeoutExpired as exc:
-        raise C.StageUnavailable(f"deep-native analyzer timed out after {timeout}s") from exc
+        raise DeepNativeStageError(
+            f"deep-native analyzer timed out after {timeout}s",
+            outcome="timeout",
+        ) from exc
+    except FileNotFoundError as exc:
+        raise DeepNativeStageError(
+            f"deep-native analyzer not found: {C.redact(str(exc))}",
+            outcome="unavailable",
+        ) from exc
     except OSError as exc:
-        raise C.StageUnavailable(f"cannot run deep-native analyzer: {C.redact(str(exc))}") from exc
+        raise DeepNativeStageError(
+            f"cannot run deep-native analyzer: {C.redact(str(exc))}",
+            outcome="error",
+        ) from exc
+    if proc.returncode == 124:
+        raise DeepNativeStageError(
+            f"deep-native analyzer timed out after {timeout}s",
+            outcome="timeout",
+        )
     if proc.returncode != 0:
         detail = _clean_text(proc.stderr or proc.stdout or f"exit status {proc.returncode}", limit=200)
-        raise C.StageUnavailable(f"deep-native analyzer failed (exit {proc.returncode}): {detail}")
+        raise DeepNativeStageError(
+            f"deep-native analyzer failed (exit {proc.returncode}): {detail}",
+            outcome="error",
+        )
     out = proc.stdout or ""
     if len(out.encode("utf-8", errors="replace")) > max_bytes:
-        raise C.StageUnavailable("deep-native analyzer output exceeded max_output_bytes")
+        raise DeepNativeStageError(
+            "deep-native analyzer output exceeded max_output_bytes",
+            outcome="error",
+        )
     return out
+
+
+class DeepNativeStageError(C.StageUnavailable):
+    """Structured deep-native stage failure carrying plugin-host outcome classification."""
+
+    def __init__(self, message: str, *, outcome: str = "error") -> None:
+        super().__init__(message)
+        self.outcome = outcome
+
+
+def _raise_all_libs_failed(tool: str, libs: list[Path], per_lib: list[dict[str, Any]]) -> None:
+    """Raise ``DeepNativeStageError`` with ``timeout`` only when every library timed out."""
+    all_timed_out = bool(per_lib) and all(m.get("timed_out") for m in per_lib)
+    first_err = per_lib[0].get("error") if per_lib else "unknown"
+    raise DeepNativeStageError(
+        f"{tool} failed on every flagged library ({len(libs)}); first error: {first_err}",
+        outcome="timeout" if all_timed_out else "error",
+    )
 
 
 def _resolve_tool_path(binary: str) -> str | None:
@@ -511,20 +551,27 @@ def scan_capa(
     """Run capa over the flagged native libraries and persist findings.capa.json."""
     c = C.as_config(cfg)
     if not is_enabled_for(c, "capa"):
-        raise C.StageUnavailable("disabled by config (analyzers.capa.enabled=false)")
+        raise DeepNativeStageError(
+            "disabled by config (analyzers.capa.enabled=false)",
+            outcome="unavailable",
+        )
     if not analyst_mode_for(c, "capa"):
         raise DeepNativeError("analyst mode not enabled (analyzers.capa.analyst_mode=false)")
     if not experimental_gate_ok():
-        raise C.StageUnavailable(
-            f"experimental gate not set (export {EXPERIMENTAL_ENV}=1 to opt in)"
+        raise DeepNativeStageError(
+            f"experimental gate not set (export {EXPERIMENTAL_ENV}=1 to opt in)",
+            outcome="unavailable",
         )
 
     apk_path = Path(apk).resolve()
     if not apk_path.is_file():
-        raise C.StageUnavailable(f"target APK not found: {apk}")
+        raise DeepNativeStageError(f"target APK not found: {apk}", outcome="unavailable")
     binary = capa_bin(c)
     if binary is None:
-        raise C.StageUnavailable("capa binary not found (set analyzers.capa.binary, or PATH)")
+        raise DeepNativeStageError(
+            "capa binary not found (set analyzers.capa.binary, or PATH)",
+            outcome="unavailable",
+        )
 
     base = (Path(workdir) if workdir is not None else C.workdir_for(apk_path, cfg=c)).resolve()
     base.mkdir(parents=True, exist_ok=True)
@@ -534,7 +581,10 @@ def scan_capa(
         max_libraries=_int_opt(c, "capa", "max_libraries", DEFAULT_MAX_LIBRARIES),
     )
     if not libs:
-        raise C.StageUnavailable("no native libraries found under workdir; run static stage first")
+        raise DeepNativeStageError(
+            "no native libraries found under workdir; run static stage first",
+            outcome="unavailable",
+        )
 
     timeout = _library_timeout(c, "capa")
     max_bytes = _int_opt(c, "capa", "max_output_bytes", DEFAULT_MAX_OUTPUT_BYTES)
@@ -558,6 +608,8 @@ def scan_capa(
         except C.StageUnavailable as exc:
             # One failing library must not deny results for the rest.
             lib_meta["error"] = _clean_text(str(exc), limit=200)
+            if getattr(exc, "outcome", "") == "timeout" or "timed out" in str(exc).lower():
+                lib_meta["timed_out"] = True
             per_lib.append(lib_meta)
             continue
         except ValueError as exc:
@@ -573,10 +625,7 @@ def scan_capa(
             break
 
     if not any(m and not m.get("error") for m in per_lib):
-        raise C.StageUnavailable(
-            f"capa failed on every flagged library ({len(libs)}); first error: "
-            f"{per_lib[0]['error'] if per_lib else 'unknown'}"
-        )
+        _raise_all_libs_failed("capa", libs, per_lib)
 
     meta = {
         "libraries_flagged": len(libs),
@@ -760,25 +809,33 @@ def scan_ghidra(
     """Run Ghidra headless over the flagged native libraries and persist findings.ghidra.json."""
     c = C.as_config(cfg)
     if not is_enabled_for(c, "ghidra"):
-        raise C.StageUnavailable("disabled by config (analyzers.ghidra.enabled=false)")
+        raise DeepNativeStageError(
+            "disabled by config (analyzers.ghidra.enabled=false)",
+            outcome="unavailable",
+        )
     if not analyst_mode_for(c, "ghidra"):
         raise DeepNativeError("analyst mode not enabled (analyzers.ghidra.analyst_mode=false)")
     if not experimental_gate_ok():
-        raise C.StageUnavailable(
-            f"experimental gate not set (export {EXPERIMENTAL_ENV}=1 to opt in)"
+        raise DeepNativeStageError(
+            f"experimental gate not set (export {EXPERIMENTAL_ENV}=1 to opt in)",
+            outcome="unavailable",
         )
 
     apk_path = Path(apk).resolve()
     if not apk_path.is_file():
-        raise C.StageUnavailable(f"target APK not found: {apk}")
+        raise DeepNativeStageError(f"target APK not found: {apk}", outcome="unavailable")
     launcher = _ghidra_launcher(c)
     if launcher is None:
-        raise C.StageUnavailable(
-            "ghidra analyzeHeadless not found (set analyzers.ghidra.binary or .ghidra_home, or PATH)"
+        raise DeepNativeStageError(
+            "ghidra analyzeHeadless not found (set analyzers.ghidra.binary or .ghidra_home, or PATH)",
+            outcome="unavailable",
         )
     script_dir = C.ROOT / "audit" / "plugins" / "ghidra" / "scripts"
     if not (script_dir / _GHIDRA_SCRIPT).is_file():
-        raise C.StageUnavailable(f"ghidra post-script missing: {script_dir / _GHIDRA_SCRIPT}")
+        raise DeepNativeStageError(
+            f"ghidra post-script missing: {script_dir / _GHIDRA_SCRIPT}",
+            outcome="error",
+        )
 
     base = (Path(workdir) if workdir is not None else C.workdir_for(apk_path, cfg=c)).resolve()
     base.mkdir(parents=True, exist_ok=True)
@@ -788,7 +845,10 @@ def scan_ghidra(
         max_libraries=_int_opt(c, "ghidra", "max_libraries", DEFAULT_MAX_LIBRARIES),
     )
     if not libs:
-        raise C.StageUnavailable("no native libraries found under workdir; run static stage first")
+        raise DeepNativeStageError(
+            "no native libraries found under workdir; run static stage first",
+            outcome="unavailable",
+        )
 
     timeout = _library_timeout(c, "ghidra")
     max_bytes = _int_opt(c, "ghidra", "max_output_bytes", DEFAULT_MAX_OUTPUT_BYTES)
@@ -821,6 +881,8 @@ def scan_ghidra(
         except C.StageUnavailable as exc:
             # One failing library must not deny results for the rest.
             lib_meta["error"] = _clean_text(str(exc), limit=200)
+            if getattr(exc, "outcome", "") == "timeout" or "timed out" in str(exc).lower():
+                lib_meta["timed_out"] = True
             per_lib.append(lib_meta)
             continue
         except ValueError as exc:
@@ -836,10 +898,7 @@ def scan_ghidra(
             break
 
     if not any(m and not m.get("error") for m in per_lib):
-        raise C.StageUnavailable(
-            f"ghidra failed on every flagged library ({len(libs)}); first error: "
-            f"{per_lib[0]['error'] if per_lib else 'unknown'}"
-        )
+        _raise_all_libs_failed("ghidra", libs, per_lib)
 
     meta = {
         "libraries_flagged": len(libs),

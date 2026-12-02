@@ -293,6 +293,14 @@ def parse_apkid_json(raw_stdout: str, *, apk_name: str = "") -> tuple[list[dict[
     return findings, meta
 
 
+class ApkidStageError(C.StageUnavailable):
+    """Structured APKiD stage failure carrying plugin-host outcome classification."""
+
+    def __init__(self, message: str, *, outcome: str = "error") -> None:
+        super().__init__(message)
+        self.outcome = outcome
+
+
 def scan_apk(
     apk: Path | str,
     *,
@@ -340,7 +348,7 @@ def scan_apk(
             budget_sec=budget_sec,
             cfg=c,
         )
-        raise C.StageUnavailable(reason)
+        raise ApkidStageError(reason, outcome="unavailable")
 
     timeout_sec = max(5, int(round(budget_sec or 60)))
     cmd = [binary, "-j", os.path.abspath(str(apk_path))]
@@ -357,7 +365,19 @@ def scan_apk(
             budget_sec=budget_sec,
             cfg=c,
         )
-        raise C.StageUnavailable(reason) from exc
+        raise ApkidStageError(reason, outcome="timeout") from exc
+    except FileNotFoundError as exc:
+        reason = f"apkid CLI not found: {C.redact(str(exc))}"
+        C.record_stage_status(
+            wd,
+            "apkid",
+            "unavailable",
+            reason,
+            duration_sec=_elapsed(),
+            budget_sec=budget_sec,
+            cfg=c,
+        )
+        raise ApkidStageError(reason, outcome="unavailable") from exc
     except OSError as exc:
         reason = f"apkid invocation failed: {C.redact(str(exc))}"
         C.record_stage_status(
@@ -369,7 +389,7 @@ def scan_apk(
             budget_sec=budget_sec,
             cfg=c,
         )
-        raise C.StageUnavailable(reason) from exc
+        raise ApkidStageError(reason, outcome="error") from exc
 
     if proc.returncode == 124:
         reason = f"apkid timed out after {timeout_sec}s"
@@ -382,7 +402,7 @@ def scan_apk(
             budget_sec=budget_sec,
             cfg=c,
         )
-        raise C.StageUnavailable(reason)
+        raise ApkidStageError(reason, outcome="timeout")
 
     stdout = proc.stdout or ""
     if proc.returncode != 0 and not stdout.strip():
@@ -397,7 +417,7 @@ def scan_apk(
             budget_sec=budget_sec,
             cfg=c,
         )
-        raise C.StageUnavailable(reason)
+        raise ApkidStageError(reason, outcome="error")
 
     try:
         raw_findings, meta = parse_apkid_json(stdout, apk_name=apk_path.name)
@@ -412,7 +432,7 @@ def scan_apk(
             budget_sec=budget_sec,
             cfg=c,
         )
-        raise C.StageUnavailable(reason) from exc
+        raise ApkidStageError(reason, outcome="error") from exc
 
     canonical_findings = SC.adapt_findings(
         C.redact_data(raw_findings),

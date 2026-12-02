@@ -57,18 +57,7 @@ def main(argv: list[str] | None = None) -> int:
         semgrep_plugin.scan_apk(Path(args.apk), cfg=cfg, workdir=args.workdir)
     except C.StageUnavailable as exc:
         sys.stderr.write(f"semgrep: {exc}\n")
-        msg = str(exc).lower()
-        if "timed out" in msg:
-            return 124
-        if (
-            "not found" in msg
-            or "no decoded or decompiled" in msg
-            or "disabled by config" in msg
-            or "no yaml rules" in msg
-            or "must not be empty" in msg
-        ):
-            return 0
-        return 1
+        return C.plugin_exit_code(exc)
     return 0
 
 

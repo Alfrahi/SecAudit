@@ -1096,6 +1096,252 @@ class TestSharedParsingHelpers(unittest.TestCase):
         short = "a" * 200
         self.assertEqual(SC._matching_paren(f"f({short})", 1), 2 + len(short))
 
+    def test_pending_intent_method_scoped_creator_check_and_five_arg_variants(self):
+        """Creator validation in another method must not mask an unguarded PendingIntent,
+        and 5-arg getActivity / getActivities calls evaluate intent[] and flags accurately."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            ap = root / "apktool"
+            src = root / "jadx" / "sources"
+            _write_tree(ap, {
+                "AndroidManifest.xml": (
+                    '<?xml version="1.0" encoding="utf-8"?>\n'
+                    '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.demo.piscope">\n'
+                    '  <application><activity android:name=".SampleAct" android:exported="true"/></application>\n'
+                    '</manifest>\n'
+                ),
+            })
+            src_text = (
+                    "package com.demo.piscope;\n"
+                    "import android.app.PendingIntent;\n"
+                    "import android.content.Intent;\n"
+                    "import android.os.Binder;\n"
+                    "import android.os.Bundle;\n"
+                    "class SampleAct {\n"
+                    "  void unrelatedCallerGuard() {\n"
+                    "    if (Binder.getCallingUid() != 0 && getCallingPackage() != null) { return; }\n"
+                    "  }\n"
+                    "  void unsafeImplicit() {\n"
+                    "    Intent base = new Intent();\n"
+                    "    if (true) {\n"
+                    "      PendingIntent.getActivity(this, 0, base, PendingIntent.FLAG_MUTABLE, new Bundle());\n"
+                    "    }\n"
+                    "  }\n"
+                    "  void safeFiveArgVariableImmutable() {\n"
+                    "    int flags = PendingIntent.FLAG_UPDATE_CURRENT;\n"
+                    "    flags |= PendingIntent.FLAG_IMMUTABLE;\n"
+                    "    PendingIntent.getActivity(this, 0, new Intent(), flags, new Bundle());\n"
+                    "  }\n"
+                    "  void guardedSameMethod(boolean flag) {\n"
+                    "    Intent base = new Intent();\n"
+                    "    if (flag) {\n"
+                    "      PendingIntent.getActivity(this, 0, base, PendingIntent.FLAG_MUTABLE, null);\n"
+                    "    }\n"
+                    "    if (getCallingPackage() == null) { return; }\n"
+                    "  }\n"
+                    "  void explicitActivitiesFiveArg() {\n"
+                    "    Intent[] intents = new Intent[]{new Intent(this, TargetA.class), new Intent(this, TargetB.class)};\n"
+                    "    PendingIntent.getActivities(this, 0, intents, PendingIntent.FLAG_MUTABLE, new Bundle());\n"
+                    "  }\n"
+                    "  void mixedImplicitActivitiesFiveArg() {\n"
+                    "    PendingIntent.getActivities(this, 0, new Intent[]{new Intent(this, TargetA.class), new Intent()}, PendingIntent.FLAG_MUTABLE, new Bundle());\n"
+                    "  }\n"
+                    "  void explicitBySetterAfterCtor() {\n"
+                    "    Intent setIntent = new Intent();\n"
+                    "    setIntent.setComponent(new ComponentName(this, \"com.demo.piscope.TargetA\"));\n"
+                    "    PendingIntent.getActivity(this, 0, setIntent, PendingIntent.FLAG_MUTABLE);\n"
+                    "  }\n"
+                    "  void explicitByChainedPackage() {\n"
+                    "    Intent chained = new Intent(\"com.demo.ACT\").setPackage(getPackageName());\n"
+                    "    PendingIntent.getBroadcast(this, 0, chained, PendingIntent.FLAG_MUTABLE);\n"
+                    "  }\n"
+                    "}\n"
+            )
+            src_kt = (
+                "package com.demo.piscope\n"
+                "import android.app.PendingIntent\n"
+                "import android.content.Context\n"
+                "import android.content.Intent\n"
+                "import android.os.Binder\n"
+                "class KtSample {\n"
+                "  fun exprBodyUnsafe(ctx: Context) = PendingIntent.getActivity(ctx, 0, Intent(), PendingIntent.FLAG_MUTABLE, null)\n"
+                "  fun otherMethod() { Binder.getCallingUid() }\n"
+                "  fun explicitArrayOf(ctx: Context) {\n"
+                "    val intents = arrayOf(Intent(ctx, TargetA::class.java), Intent(ctx, TargetB::class.java))\n"
+                "    PendingIntent.getActivities(ctx, 0, intents, PendingIntent.FLAG_MUTABLE, null)\n"
+                "  }\n"
+                "}\n"
+            )
+            _write_tree(src, {
+                "com/demo/piscope/SampleAct.java": src_text,
+                "com/demo/piscope/KtSample.kt": src_kt,
+            })
+            md = S.parse_manifest(ap / "AndroidManifest.xml")
+            graph = SG.build_component_graph(md, ap=ap, java_src=src)
+            by_method = {pi["method"]: pi for pi in graph.get("pending_intents", [])}
+
+            # Unrelated creator check in sibling method must NOT set lacks_creator_check=False.
+            self.assertIn("unsafeImplicit", by_method)
+            self.assertTrue(by_method["unsafeImplicit"]["base_intent_implicit"])
+            self.assertTrue(by_method["unsafeImplicit"]["lacks_creator_check"])
+
+            # 5-arg variable FLAG_IMMUTABLE in flags (arg 3, before Bundle arg 4) must be filtered.
+            self.assertNotIn("safeFiveArgVariableImmutable", by_method)
+            safe_line = next(i + 1 for i, ln in enumerate(src_text.splitlines()) if "flags, new Bundle()" in ln)
+            code_findings = S.scan_code(src)
+            ipc_msgs = [f for f in code_findings if f.rule_id in ("IPC-PENDING-BUILDER", "IPC-PENDING-MUTABLE")]
+            self.assertFalse(any(loc.get("line") == safe_line for f in ipc_msgs for loc in (f.extra.get("locations") or [])))
+
+            # Creator check in the same enclosing method sets lacks_creator_check=False even across an inner if-block.
+            self.assertIn("guardedSameMethod", by_method)
+            self.assertTrue(by_method["guardedSameMethod"]["base_intent_implicit"])
+            self.assertFalse(by_method["guardedSameMethod"]["lacks_creator_check"])
+
+            # 5-arg getActivities with all-explicit array variable -> base_intent_implicit=False.
+            self.assertIn("explicitActivitiesFiveArg", by_method)
+            self.assertFalse(by_method["explicitActivitiesFiveArg"]["base_intent_implicit"])
+            self.assertTrue(by_method["explicitActivitiesFiveArg"]["lacks_creator_check"])
+
+            # 5-arg getActivities with any implicit element -> base_intent_implicit=True.
+            self.assertIn("mixedImplicitActivitiesFiveArg", by_method)
+            self.assertTrue(by_method["mixedImplicitActivitiesFiveArg"]["base_intent_implicit"])
+            self.assertTrue(by_method["mixedImplicitActivitiesFiveArg"]["lacks_creator_check"])
+
+            # Intent variables made explicit via post-ctor setter or chained modifier.
+            self.assertIn("explicitBySetterAfterCtor", by_method)
+            self.assertFalse(by_method["explicitBySetterAfterCtor"]["base_intent_implicit"])
+            self.assertIn("explicitByChainedPackage", by_method)
+            self.assertFalse(by_method["explicitByChainedPackage"]["base_intent_implicit"])
+
+            chains = SG.graph_findings(md, graph=graph)
+            pi_chains = [f for f in chains if f.rule_id == "CHAIN-PENDINGINTENT-HIJACK"]
+            self.assertEqual(len(pi_chains), 1)
+            self.assertEqual(pi_chains[0].extra.get("occurrences"), 3)
+            chain_methods = {loc.get("method") for loc in (pi_chains[0].extra.get("locations") or [])}
+            self.assertIn("unsafeImplicit", chain_methods)
+            self.assertIn("mixedImplicitActivitiesFiveArg", chain_methods)
+            self.assertIn("exprBodyUnsafe", chain_methods)
+            self.assertNotIn("guardedSameMethod", chain_methods)
+            self.assertNotIn("explicitActivitiesFiveArg", chain_methods)
+            self.assertNotIn("explicitArrayOf", chain_methods)
+            self.assertNotIn("explicitBySetterAfterCtor", chain_methods)
+            self.assertNotIn("explicitByChainedPackage", chain_methods)
+
+    def test_disabled_components_and_normal_read_write_provider_guards(self):
+        """android:enabled=false excludes components from exported reachability, and normal-level read/write permissions remain unguarded."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            ap = root / "apktool"
+            src = root / "jadx" / "sources"
+            _write_tree(ap, {
+                "AndroidManifest.xml": (
+                    '<?xml version="1.0" encoding="utf-8"?>\n'
+                    '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.demo.guards">\n'
+                    '  <permission android:name="com.demo.guards.SIG" android:protectionLevel="signature"/>\n'
+                    '  <permission android:name="com.demo.guards.NORM" android:protectionLevel="normal"/>\n'
+                    '  <application>\n'
+                    '    <activity android:name=".DisabledAct" android:exported="true" android:enabled="false">\n'
+                    '      <intent-filter>\n'
+                    '        <action android:name="android.intent.action.VIEW"/>\n'
+                    '        <category android:name="android.intent.category.DEFAULT"/>\n'
+                    '        <data android:scheme="demo" android:host="open"/>\n'
+                    '      </intent-filter>\n'
+                    '    </activity>\n'
+                    '    <provider android:name=".DisabledProvider" android:authorities="com.demo.guards.dis" '
+                    'android:exported="true" android:enabled="false" android:grantUriPermissions="true"/>\n'
+                    '    <provider android:name=".WeakSplitProvider" android:authorities="com.demo.guards.weak" '
+                    'android:exported="true" android:grantUriPermissions="true" '
+                    'android:readPermission="com.demo.guards.SIG" android:writePermission="com.demo.guards.NORM"/>\n'
+                    '    <provider android:name=".StrongSplitProvider" android:authorities="com.demo.guards.strong" '
+                    'android:exported="true" android:grantUriPermissions="true" '
+                    'android:readPermission="com.demo.guards.SIG" android:writePermission="com.demo.guards.SIG"/>\n'
+                    '  </application>\n'
+                    '</manifest>\n'
+                ),
+            })
+            src.mkdir(parents=True)
+
+            md = S.parse_manifest(ap / "AndroidManifest.xml")
+            mf_findings = S.manifest_findings(md, [], src)
+            by_rule: dict[str, list] = {}
+            for f in mf_findings:
+                by_rule.setdefault(f.rule_id, []).append(f)
+
+            self.assertNotIn("MANIFEST-DEEPLINK", by_rule)
+            no_perm_comps = {f.extra.get("component") for f in by_rule.get("MANIFEST-EXPORTED-NO-PERM", [])}
+            self.assertNotIn(".DisabledAct", no_perm_comps)
+            self.assertNotIn(".DisabledProvider", no_perm_comps)
+            self.assertIn(".WeakSplitProvider", no_perm_comps)
+            self.assertNotIn(".StrongSplitProvider", no_perm_comps)
+
+            prov_path_comps = {f.extra.get("component") for f in by_rule.get("MANIFEST-EXPORTED-PROVIDER-PATH", [])}
+            self.assertNotIn(".DisabledProvider", prov_path_comps)
+            self.assertIn(".WeakSplitProvider", prov_path_comps)
+            self.assertNotIn(".StrongSplitProvider", prov_path_comps)
+
+            exp_comp = by_rule["MANIFEST-EXPORTED-COMPONENTS"][0]
+            exported_names = {c["name"] for c in exp_comp.extra["components"]}
+            self.assertNotIn(".DisabledAct", exported_names)
+            self.assertNotIn(".DisabledProvider", exported_names)
+            self.assertIn(".WeakSplitProvider", exported_names)
+            self.assertNotIn(".WeakSplitProvider(guarded)", exp_comp.evidence)
+            self.assertIn(".StrongSplitProvider(guarded)", exp_comp.evidence)
+
+            graph = SG.build_component_graph(md, ap=ap, java_src=src)
+            g_by_name = {c["name"]: c for c in graph["components"]}
+            self.assertEqual(g_by_name[".DisabledAct"]["reachability"], "internal")
+            self.assertFalse(g_by_name[".DisabledAct"]["effective_exported"])
+            self.assertFalse(g_by_name[".DisabledAct"]["enabled"])
+            self.assertEqual(g_by_name[".DisabledProvider"]["reachability"], "internal")
+            self.assertFalse(g_by_name[".DisabledProvider"]["effective_exported"])
+            self.assertEqual(g_by_name[".WeakSplitProvider"]["reachability"], "weak_permission_guarded")
+            self.assertEqual(g_by_name[".StrongSplitProvider"]["reachability"], "same_signer")
+
+            # <path-permission> with normal writePermission does not masquerade as same_signer.
+            pp_res = SG._classify_path_permissions(
+                [{
+                    "pathPrefix": "/",
+                    "readPermission": "com.demo.guards.SIG",
+                    "writePermission": "com.demo.guards.NORM",
+                }],
+                [{"tag": "files-path", "path": "."}],
+                custom_map={"com.demo.guards.SIG": "signature", "com.demo.guards.NORM": "normal"},
+                uses_perms=set(),
+                app_package="com.demo.guards",
+            )
+            self.assertIsNotNone(pp_res)
+            self.assertEqual(pp_res[0], "weak_permission_guarded")
+
+            # Mixed signature + dangerous/custom <path-permission> must fall through to
+            # permission_guarded rather than escalating to same_signer or privileged.
+            pp_mixed_sig_danger = SG._classify_path_permissions(
+                [{
+                    "pathPrefix": "/",
+                    "readPermission": "com.demo.guards.SIG",
+                    "writePermission": "android.permission.CAMERA",
+                }],
+                [{"tag": "files-path", "path": "."}],
+                custom_map={"com.demo.guards.SIG": "signature"},
+                uses_perms=set(),
+                app_package="com.demo.guards",
+            )
+            self.assertIsNotNone(pp_mixed_sig_danger)
+            self.assertEqual(pp_mixed_sig_danger[0], "permission_guarded")
+
+            pp_mixed_priv_custom = SG._classify_path_permissions(
+                [{
+                    "pathPrefix": "/",
+                    "readPermission": "android.permission.BIND_ACCESSIBILITY_SERVICE",
+                    "writePermission": "com.other.CUSTOM_PERM",
+                }],
+                [{"tag": "files-path", "path": "."}],
+                custom_map={},
+                uses_perms=set(),
+                app_package="com.demo.guards",
+            )
+            self.assertIsNotNone(pp_mixed_priv_custom)
+            self.assertEqual(pp_mixed_priv_custom[0], "permission_guarded")
+
 
 if __name__ == "__main__":
     unittest.main()

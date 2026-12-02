@@ -477,3 +477,74 @@ class TestFlowdroidPluginHostContract(unittest.TestCase):
             res = PR.run_plugin(manifests["flowdroid"], apk=self.apk, cfg=cfg, workdir=self.work)
         self.assertEqual(res["status"], "unavailable")
         self.assertIn("not found", res["reason"])
+
+    def test_run_plugin_execution_failures_corrupt_output_and_timeout(self):
+        manifests = PR.discover()
+        m = manifests["flowdroid"]
+
+        # 1. Non-zero exit code -> "error" (never "unavailable")
+        crash_bin = self.root / "crash-flowdroid"
+        crash_bin.write_text("#!/bin/sh\necho 'boom' >&2\nexit 2\n", encoding="utf-8")
+        crash_bin.chmod(0o755)
+        cfg_crash = C.Config({
+            "paths": {"work": str(self.work_root)},
+            "analyzers": {"flowdroid": {
+                "enabled": True,
+                "binary": str(crash_bin),
+                "flowspec": str(ROOT / "audit" / "data" / "flowspec.json"),
+                "timeout_sec": 30,
+            }},
+        })
+        with mock.patch.dict(os.environ, {PR.EXPERIMENTAL_ENV: "1"}):
+            res_crash = PR.run_plugin(m, apk=self.apk, cfg=cfg_crash, workdir=self.work)
+        self.assertEqual(res_crash["status"], "error")
+        self.assertEqual(res_crash["returncode"], 1)
+
+        # 2. Malformed XML output -> "error"
+        corrupt_bin = self.root / "corrupt-flowdroid"
+        corrupt_bin.write_text(
+            "#!/usr/bin/env python3\n"
+            "import sys\n"
+            "args = sys.argv[1:]\n"
+            "out = args[args.index('--output') + 1]\n"
+            "open(out, 'w').write('<results><broken')\n",
+            encoding="utf-8",
+        )
+        corrupt_bin.chmod(0o755)
+        cfg_corrupt = C.Config({
+            "paths": {"work": str(self.work_root)},
+            "analyzers": {"flowdroid": {
+                "enabled": True,
+                "binary": str(corrupt_bin),
+                "flowspec": str(ROOT / "audit" / "data" / "flowspec.json"),
+                "timeout_sec": 30,
+            }},
+        })
+        with mock.patch.dict(os.environ, {PR.EXPERIMENTAL_ENV: "1"}):
+            res_corrupt = PR.run_plugin(m, apk=self.apk, cfg=cfg_corrupt, workdir=self.work)
+        self.assertEqual(res_corrupt["status"], "error")
+        self.assertEqual(res_corrupt["returncode"], 1)
+
+        # 3. Tool timeout -> "timeout" (exit 124)
+        slow_bin = self.root / "slow-flowdroid"
+        slow_bin.write_text("#!/bin/sh\nexit 124\n", encoding="utf-8")
+        slow_bin.chmod(0o755)
+        cfg_slow = C.Config({
+            "paths": {"work": str(self.work_root)},
+            "analyzers": {"flowdroid": {
+                "enabled": True,
+                "binary": str(slow_bin),
+                "flowspec": str(ROOT / "audit" / "data" / "flowspec.json"),
+                "timeout_sec": 30,
+            }},
+        })
+        with mock.patch.dict(os.environ, {PR.EXPERIMENTAL_ENV: "1"}):
+            res_to = PR.run_plugin(m, apk=self.apk, cfg=cfg_slow, workdir=self.work)
+        self.assertEqual(res_to["status"], "timeout")
+        self.assertEqual(res_to["returncode"], 124)
+
+        with mock.patch.dict(os.environ, {FP.EXPERIMENTAL_ENV: "1"}), \
+             mock.patch.object(FP.subprocess, "run", side_effect=FP.subprocess.TimeoutExpired(cmd="flowdroid", timeout=30)):
+            with self.assertRaises(FP.FlowdroidStageError) as cm_to:
+                FP.scan_apk(self.apk, cfg=cfg_slow, workdir=self.work)
+            self.assertEqual(cm_to.exception.outcome, "timeout")

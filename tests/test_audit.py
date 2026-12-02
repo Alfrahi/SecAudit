@@ -9099,7 +9099,10 @@ class TestEvidenceArbitration(unittest.TestCase):
         ]
         res = R.apply_arbitration(findings, observations)
         self.assertEqual(res[0]["severity"], "critical")
-        self.assertEqual(res[0]["confidence"], "confirmed")
+        # Dual corroborated + refuted observations preserve original confidence and flag review.
+        self.assertEqual(res[0]["confidence"], "likely")
+        self.assertTrue(res[0].get("needs_review"))
+        self.assertEqual(res[0]["correlation"]["state"], "conflicting")
         self.assertEqual(res[0]["arbitration"]["state"], "corroborated")
 
     def test_acceptance_fixture_rules_arbitration(self):
