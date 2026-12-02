@@ -285,7 +285,10 @@ def render_app(apk: Path, include_potential: bool = False,
     coverage_notes = ""
     for s in status.values():
         if not s.get("ran") and s.get("reason"):
-            coverage_notes += f"\n\n_Coverage note ({s['stage']}): not run: {s['stage']} ({s['reason']})._"
+            st_label = s.get("status")
+            prefix = st_label if st_label in ("error", "timeout", "unavailable") else "not run"
+            reason_clean = COV._clean_reason(s["reason"], escape_pipes=False)
+            coverage_notes += f"\n\n_Coverage note ({s['stage']}): {prefix}: {s['stage']} ({reason_clean})._"
     if "osv: not run" in db_state:
         m = re.search(r"osv:\s*not run(?:\s*\([^)]*\))?", db_state)
         reason = m.group(0) if m else "osv: not run (offline/disabled)"
@@ -487,8 +490,21 @@ def run(apks: list[Path], fail_on: str | None = None,
                                  f"| {COV.inline_summary(status)} |")
     for name, status in coverage_status.items():
         gaps = []
-        if COV.missing_stages(status):
-            gaps.append("not run: " + ", ".join(COV.missing_stages(status, with_reasons=True)))
+        not_run_items = []
+        failed_items = []
+        for s in status.values():
+            if s.get("ran"):
+                continue
+            reason_clean = COV._clean_reason(s.get("reason")) if s.get("reason") else ""
+            st = s.get("status")
+            if st in ("error", "timeout", "unavailable"):
+                failed_items.append(f"{s['stage']} ({st}: {reason_clean})" if reason_clean else f"{s['stage']} ({st})")
+            else:
+                not_run_items.append(f"{s['stage']} ({reason_clean})" if reason_clean else s["stage"])
+        if not_run_items:
+            gaps.append("not run: " + ", ".join(not_run_items))
+        if failed_items:
+            gaps.append("failed: " + ", ".join(failed_items))
         if COV.stale_stages(status):
             gaps.append(f"stale (older than {stale_days}d): "
                         + ", ".join(COV.stale_stages(status)))
@@ -505,7 +521,7 @@ def run(apks: list[Path], fail_on: str | None = None,
                 reason = m.group(0) if m else "osv: failed"
                 gaps.append(reason)
         if gaps:
-            current_notes[name] = f"- `{name}`: " + "; ".join(gaps)
+            current_notes[name] = C.redact(f"- `{name}`: " + "; ".join(gaps))
 
     merged_rows = dict(existing_rows)
     merged_rows.update(current_rows)
@@ -520,10 +536,12 @@ def run(apks: list[Path], fail_on: str | None = None,
     notes_block = ""
     if merged_notes:
         notes_block = ("\n### Stage coverage notes\n\n" + "\n".join(merged_notes.values()) + "\n")
-    body = ("\n# Engagement Summary\n\n"
-            "| Application | Risk | Critical | High | Medium | Total | Coverage |\n"
-            "|---|---|---|---|---|---|---|\n" + "\n".join(merged_rows.values()) + notes_block + "\n"
-            f"Generated {C.now_iso()}. Client-side assessment only.\n")
+    body = C.redact(
+        "\n# Engagement Summary\n\n"
+        "| Application | Risk | Critical | High | Medium | Total | Coverage |\n"
+        "|---|---|---|---|---|---|---|\n" + "\n".join(merged_rows.values()) + notes_block + "\n"
+        f"Generated {C.now_iso()}. Client-side assessment only.\n"
+    )
     summary.write_text(body, encoding="utf-8")
     C.ok(f"summary -> {summary}")
     if fail_on_coverage:

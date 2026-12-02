@@ -16,7 +16,7 @@ from . import common as C
 from . import rules_manifest as RM
 from . import schema as SC
 
-from .static_common import NS, _has_code_pinning, _has_flag_secure, _mk
+from .static_common import NS, _effective_cfg, _has_code_pinning, _has_flag_secure, _mk
 
 
 
@@ -346,8 +346,10 @@ def is_launcher_exempt(comp: dict) -> bool:
     return any(is_launcher_filter(f) for f in comp.get("intent_filters", []))
 
 
-def manifest_findings(mf: dict, netcfg: list[dict], java_src: Path | None,
-                      inv: dict | None = None) -> list[RM.Finding]:
+def manifest_findings(mf: dict, netcfg: list[dict], java_src: Path | None = None,
+                      inv: dict | None = None,
+                      *, cfg: C.Config | dict | None = None) -> list[RM.Finding]:
+    active_cfg = _effective_cfg(cfg)
     F: list[RM.Finding] = []
     flags = mf.get("flags", {})
     sdk = mf.get("sdk", {})
@@ -584,7 +586,7 @@ def manifest_findings(mf: dict, netcfg: list[dict], java_src: Path | None,
     elif java_src and not _has_code_pinning(
         java_src,
         app_package=str(mf.get("package_attr") or ""),
-        cfg=None,
+        cfg=active_cfg,
     ):
         F.append(_mk("MANIFEST-NO-PINNING", "potential",
                      "no pin-set in network_security_config and no CertificatePinner in code"))
@@ -603,7 +605,11 @@ def manifest_findings(mf: dict, netcfg: list[dict], java_src: Path | None,
     if target and target < 33:
         F.append(_mk("MANIFEST-SDK", "confirmed", f"targetSdkVersion={target}"))
 
-    if java_src and not _has_flag_secure(java_src):
+    if java_src and not _has_flag_secure(
+        java_src,
+        app_package=str(mf.get("package_attr") or ""),
+        cfg=active_cfg,
+    ):
         F.append(_mk("MANIFEST-FLAG-SECURE", "potential", "no FLAG_SECURE in decompiled sources"))
 
     bad_providers = [

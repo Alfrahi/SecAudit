@@ -15,6 +15,7 @@ from . import rules_manifest as RM
 from . import secrets
 
 from .static_common import (
+    _effective_cfg,
     _evidence_locations_cap,
     _extract_java_kotlin_context,
     _get_secrets_config,
@@ -218,7 +219,7 @@ def scan_code(src: Path, target_sdk: int | None = None,
               webview_model: dict | None = None) -> list[RM.Finding]:
     if not src.exists():
         return []
-    c = C.as_config(cfg)
+    c = _effective_cfg(cfg)
     if include_sdk_sources is None:
         include_sdk_sources = bool(c.get("scan.include_sdk_scan", False))
     skip = c.get("scan.skip_thirdparty_paths", [])
@@ -285,7 +286,7 @@ def scan_code(src: Path, target_sdk: int | None = None,
                 elif rule_id == "SECRET-ASSIGN":
                     key = m.group(1) if m.lastindex and m.lastindex >= 1 else ""
                     candidate = m.group(2) if m.lastindex and m.lastindex >= 2 else ""
-                    min_ent, min_len, _, _ = _get_secrets_config()
+                    min_ent, min_len, _, _ = _get_secrets_config(c)
                     kind, c_sev, c_conf, reason = secrets.classify(
                         candidate, key_hint=key, min_entropy=min_ent, min_length=min_len
                     )

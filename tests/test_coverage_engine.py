@@ -14,6 +14,7 @@ sys.path.insert(0, str(ROOT / "audit"))
 
 import audit as CLI
 from lib import common as C
+from lib import coverage as COV
 from lib import coverage_engine as CE
 from lib import masvs_taxonomy as MT
 from lib import report as R
@@ -139,6 +140,48 @@ class TestCoverageEngineEvaluation(unittest.TestCase):
             controls = {c["id"]: c for c in doc["controls"]}
             self.assertEqual(controls["MASVS-NETWORK-2"]["status"], "error")
 
+    def test_stage_status_reports_error_timeout_unavailable_over_stale_artefact(self):
+        import os
+
+        for failure_status in ("error", "timeout", "unavailable"):
+            with tempfile.TemporaryDirectory() as td:
+                _, app_dir = self._make_workdir(Path(td), with_dynamic=True)
+                sca_art = app_dir / "sca.json"
+                C.write_json(sca_art, {"findings": []})
+                # Ensure marker mtime is strictly newer than the stale artefact.
+                past = sca_art.stat().st_mtime - 5.0
+                os.utime(sca_art, (past, past))
+                C.record_stage_status(app_dir, "sca", failure_status, f"sca {failure_status}")
+
+                status = COV.stage_status(app_dir)
+                self.assertEqual(status["sca"]["status"], failure_status)
+                self.assertFalse(status["sca"]["ran"])
+                self.assertEqual(status["sca"]["reason"], f"sca {failure_status}")
+                self.assertEqual(status["sca"]["file"], str(app_dir / "sca.status.json"))
+                self.assertIn("sca", COV.missing_stages(status))
+                self.assertIn(f"sca ({failure_status})", COV.inline_summary(status))
+
+                table = COV.coverage_table(status)
+                self.assertIn(f"| sca | {failure_status} (sca {failure_status}) |", table)
+
+                doc = CE.evaluate_coverage(app_dir, [], package="com.example.app")
+                self.assertFalse(doc["stages"]["sca"]["ran"])
+                self.assertEqual(doc["stages"]["sca"]["state"], failure_status)
+                rendered_sec = CE.render_control_coverage_section(doc)
+                self.assertIn("### 1.2 Control coverage", rendered_sec)
+
+                # Also verify a stage with mapped controls (dynamic -> MASVS-NETWORK-2) propagates cleanly
+                dyn_art = app_dir / "dynamic" / "findings.json"
+                past_dyn = dyn_art.stat().st_mtime - 5.0
+                os.utime(dyn_art, (past_dyn, past_dyn))
+                C.record_stage_status(app_dir, "dynamic", failure_status, f"dynamic {failure_status}")
+                dyn_status = COV.stage_status(app_dir)
+                self.assertEqual(dyn_status["dynamic"]["status"], failure_status)
+                self.assertFalse(dyn_status["dynamic"]["ran"])
+                dyn_doc = CE.evaluate_coverage(app_dir, [], package="com.example.app")
+                controls = {c["id"]: c for c in dyn_doc["controls"]}
+                self.assertEqual(controls["MASVS-NETWORK-2"]["status"], failure_status)
+
     def test_render_app_uses_cfg_work_dir_for_stage_and_control_coverage(self):
         with tempfile.TemporaryDirectory() as td:
             p = Path(td)
@@ -197,6 +240,61 @@ class TestCoverageGate(unittest.TestCase):
             # Control and test gates fail (exit 4) because not_tested controls/tests remain
             self.assertEqual(R.run([apk], fail_on_coverage=True, coverage_gate="control", cfg=cfg), 4)
             self.assertEqual(R.run([apk], fail_on_coverage=True, coverage_gate="test", cfg=cfg), 4)
+
+    def test_coverage_gate_stage_fails_with_exit_4_when_stale_artefact_has_error_marker(self):
+        import os
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            apk, cfg = self._complete_stages_workdir(root)
+            app_dir = root / "work" / "com.example.app"
+            sca_art = app_dir / "sca.json"
+            past = sca_art.stat().st_mtime - 5.0
+            os.utime(sca_art, (past, past))
+            C.record_stage_status(app_dir, "sca", "error", "dependency-check failed", cfg=cfg)
+            self.assertEqual(R.run([apk], fail_on_coverage=True, coverage_gate="stage", cfg=cfg), 4)
+
+    def test_stage_reason_is_redacted_and_escaped_in_coverage_table_and_summary(self):
+        import os
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            apk, cfg = self._complete_stages_workdir(root)
+            app_dir = root / "work" / "com.example.app"
+            sca_art = app_dir / "sca.json"
+            past = sca_art.stat().st_mtime - 5.0
+            os.utime(sca_art, (past, past))
+            secret_tok = "ghp_123456789012345678901234567890123456"
+            C.record_stage_status(
+                app_dir,
+                "sca",
+                "error",
+                f"curl|failed\nwith token={secret_tok}",
+                cfg=cfg,
+            )
+            status = COV.stage_status(app_dir)
+            table = COV.coverage_table(status)
+            self.assertNotIn(secret_tok, table)
+            self.assertIn("curl\\|failed with", table)
+            self.assertIn("[REDACTED]", table)
+
+            # Also verify coverage_table redacts directly even if status dict carries unredacted text.
+            raw_status = {
+                **status,
+                "sca": {
+                    **status["sca"],
+                    "reason": f"bearer|{secret_tok}\nline2",
+                },
+            }
+            raw_table = COV.coverage_table(raw_status)
+            self.assertNotIn(secret_tok, raw_table)
+            self.assertIn("bearer\\|ghp_[REDACTED] line2", raw_table)
+
+            self.assertEqual(R.run([apk], cfg=cfg), 0)
+            summary_md = (root / "reports" / "SUMMARY.md").read_text(encoding="utf-8")
+            self.assertNotIn(secret_tok, summary_md)
+            self.assertIn("sca (error)", summary_md)
+            self.assertIn("failed: sca (error:", summary_md)
 
     def test_cli_parses_coverage_gate_for_report_and_all(self):
         with mock.patch("lib.report.run", return_value=0) as mock_run:

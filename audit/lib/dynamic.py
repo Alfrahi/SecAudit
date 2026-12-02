@@ -1127,11 +1127,15 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
             )
             C.log(f"loaded hooks: {', '.join(hooks)}")
 
-            if not D.pkg_installed(serial, package):
+            was_installed = D.pkg_installed(serial, package)
+            installed_here = False
+            if not was_installed:
                 C.log(f"installing {apk.name} on {serial}")
                 if not D.install(serial, apk, cfg=c):
                     C.warn("install failed, skipping")
+                    failed = True
                     continue
+                installed_here = True
             D.clear_data(serial, package)
 
             events: list[dict] = []
@@ -1247,8 +1251,8 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                 failed = True
             finally:
                 # Whatever ended this target - success, interrupt or crash - the
-                # audited app must not stay installed.
-                if bool(c.get("dynamic.uninstall_after", True)):
+                # audited app must not stay installed if it was present on device.
+                if (was_installed or installed_here) and bool(c.get("dynamic.uninstall_after", True)):
                     if not D.uninstall(serial, package):
                         C.warn(f"{package} could not be removed from the device")
     # Single proxy cleanup for every exit path (success, interrupt, crash, or

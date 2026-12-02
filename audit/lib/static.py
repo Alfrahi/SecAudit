@@ -501,7 +501,7 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
         target_sdk = int(str(md.get("sdk", {}).get("targetSdkVersion") or 0) or 0)
     except ValueError:
         target_sdk = 0
-    findings += manifest_findings(md, netcfg, src if src.exists() else None, inv=inv)
+    findings += manifest_findings(md, netcfg, src if src.exists() else None, inv=inv, cfg=c)
     framework_finding = _framework_finding(framework)
     if framework_finding:
         findings.append(framework_finding)

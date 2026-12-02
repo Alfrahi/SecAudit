@@ -233,7 +233,7 @@ def _scan_files_for_any(
 ) -> bool:
     if not path or not path.exists():
         return False
-    c = C.as_config(cfg) if skip_thirdparty else None
+    c = _effective_cfg(cfg) if skip_thirdparty else None
     skip = c.get("scan.skip_thirdparty_paths", []) if c is not None else []
     targets = (
         [path]

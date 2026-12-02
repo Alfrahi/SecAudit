@@ -949,9 +949,18 @@ def _run_report_stage(report_mod, apks: list[Path], args, *, cfg: C.Config, stri
                         "leads": leads,
                         "suppressed": suppressed,
                     }
-                    continuous.record_history(wd, doc, cfg=cfg)
                     delta = continuous.trend_summary(wd, doc, cfg=cfg)
-                    C.ok(f"{wd.name}: {continuous.format_trend_text(delta).splitlines()[0]}")
+                    continuous.record_history(wd, doc, cfg=cfg)
+                    post = continuous.trend_summary(wd, cfg=cfg)
+                    if "delta" in delta:
+                        post["delta"] = delta["delta"]
+                    trend_lines = [
+                        line.strip()
+                        for line in continuous.format_trend_text(post).splitlines()[:2]
+                        if line.strip()
+                    ]
+                    if trend_lines:
+                        C.ok(C.redact(f"{wd.name}: {' | '.join(trend_lines)}"))
                 except (OSError, ValueError, TypeError) as exc:
                     # Programming bugs (KeyError et al.) propagate: history
                     # recording only absorbs the environmental failures.
