@@ -69,14 +69,14 @@ __register(function () {
     }
   }
 
-  __install('android.content.ContentResolver', 20, function (CR) {
+  __install('android.content.ContentResolver', 240, function (CR) {
     var methods = ['insert', 'update', 'delete', 'bulkInsert', 'openOutputStream', 'openFileDescriptor'];
     for (var i = 0; i < methods.length; i++) {
       _hookResolverWrite(CR, methods[i]);
     }
   });
 
-  __install('android.content.ContextWrapper', 20, function (CW) {
+  __install('android.content.ContextWrapper', 240, function (CW) {
     if (!CW.openFileOutput || !CW.openFileOutput.overloads) return;
     var ovs = CW.openFileOutput.overloads;
     for (var i = 0; i < ovs.length; i++) {

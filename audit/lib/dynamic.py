@@ -522,9 +522,18 @@ def _collect_keys(findings: list[dict], cfg: dict | None = None) -> dict:
                 if ev_name == "clipboard_read":
                     sev, title, confidence = "medium", "Clipboard contents read at runtime", "likely"
                     masvs, rule = "MASVS-PRIVACY-1", "DYN-PRIV-CLIPBOARD"
-                    evidence = f"items={d.get('items', 1)} label_len={len(str(d.get('label', '') or ''))}"
+                    # the clip read reports the label length, the plain-text
+                    # read reports the text length, and the oldest events carry
+                    # the label itself; each keeps its own observed number
+                    evidence = f"items={d.get('items', 1)}"
+                    if isinstance(d.get("label_len"), int):
+                        evidence += f" label_len={d['label_len']}"
+                    elif isinstance(d.get("len"), int):
+                        evidence += f" text_len={d['len']}"
+                    else:
+                        evidence += f" label_len={len(str(d.get('label', '') or ''))}"
                     if d.get("sensitive"):
-                        evidence += " label matched a sensitive keyword"
+                        evidence += " matched a sensitive keyword"
                 elif ev_name == "biometric_authenticate":
                     # A crypto-bound biometric gate is the intended use; presence-only
                     # gating means a successful authentication releases no key.

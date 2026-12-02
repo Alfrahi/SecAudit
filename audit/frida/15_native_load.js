@@ -41,12 +41,12 @@ __register(function () {
     }
   }
 
-  __install('java.lang.System', 20, function (Sys) {
+  __install('java.lang.System', 240, function (Sys) {
     _hookLoadOverloads(Sys, 'java.lang.System', 'loadLibrary', 'loadLibrary');
     _hookLoadOverloads(Sys, 'java.lang.System', 'load', 'load');
   });
 
-  __install('java.lang.Runtime', 20, function (RT) {
+  __install('java.lang.Runtime', 240, function (RT) {
     _hookLoadOverloads(RT, 'java.lang.Runtime', 'loadLibrary', 'loadLibrary');
     _hookLoadOverloads(RT, 'java.lang.Runtime', 'loadLibrary0', 'loadLibrary');
     _hookLoadOverloads(RT, 'java.lang.Runtime', 'load', 'load');

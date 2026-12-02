@@ -7,6 +7,31 @@
  * `from_intent` extras DYN-IPC-EXTRAS is derived from.
  */
 __register(function () {
+  // package-shaped prefix + a component-suffixed class name
+  var COMPONENT_RE = /^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+\.(?:[A-Za-z0-9_.]*Activity|[A-Za-z0-9_.]*Service|[A-Za-z0-9_.]*Receiver|[A-Za-z0-9_.]*Provider)$/;
+
+  // SDK roots their owners reserve (com.google.*, com.facebook.*): a
+  // component under them belongs to a bundled SDK, not to the app shipping it.
+  var RESERVED_SDK_PREFIXES = ['com.google.', 'com.facebook.'];
+
+  // A class is one of the app's own components when its package prefix is any
+  // package-shaped token - the old (com|net|io|org|me) shortlist silently
+  // skipped every app packaged elsewhere (de./uk./tv./app./dev./co./...),
+  // losing its exported components entirely - and it is neither the platform
+  // itself, one of its support libraries or a language runtime (the shared
+  // _FW_FRAME_PREFIXES, which also covers okhttp3/com.squareup/retrofit2/
+  // org.apache/junit) nor a reserved SDK root.  The exclusions are not
+  // cosmetic: a library component reported as the app's own is a false
+  // positive, and enough of them can fill the 120-component enumeration cap
+  // and hide the app's real components.
+  function _isAppComponent(c) {
+    if (_isFrameworkFrame(c)) return false;
+    for (var i = 0; i < RESERVED_SDK_PREFIXES.length; i++) {
+      if (c.indexOf(RESERVED_SDK_PREFIXES[i]) === 0) return false;
+    }
+    return COMPONENT_RE.test(c);
+  }
+
   function hookActivity(name) {
     __install(name, 240, function (A) {
       if (!A.onCreate) return;
@@ -22,7 +47,9 @@ __register(function () {
             if (!i) return null;
             return {
               action: i.getAction(),
-              data: __clip(i.getDataString(), 120),
+              // the query string of a data URI is where tokens and other
+              // per-request credentials ride; report the path only
+              data: __clip(__stripQuery(i.getDataString()), 120),
               extras: __safe(function () {
                 var ex = i.getExtras();
                 if (!ex) return null;
@@ -64,7 +91,7 @@ __register(function () {
       var pkgCls = [];
       Java.enumerateLoadedClasses({
         onMatch: function (c) {
-          if (/^(com|net|io|org|me)\.[A-Za-z0-9_.]*\.(?:[A-Za-z0-9_.]*Activity|[A-Za-z0-9_.]*Service|[A-Za-z0-9_.]*Receiver|[A-Za-z0-9_.]*Provider)$/.test(c)) {
+          if (_isAppComponent(c)) {
             pkgCls.push(c);
           }
         },
