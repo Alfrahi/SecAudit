@@ -4461,6 +4461,54 @@ class TestNewRulesNativeAndFallback(unittest.TestCase):
         self.assertNotIn("SUPERSECRETVALUE1234567890", block)
         self.assertIn("[REDACTED]", block)
 
+    def test_every_redact_rule_masks_secret_values(self):
+        samples = {
+            "CRYPTO-HARDCODED-KEY": ('new SecretKeySpec(secret_key="hardcodedKeyVal99".getBytes(), "AES")', "hardcodedKeyVal99"),
+            "IPC-CLIPBOARD-LEAK": ('ClipData.newPlainText("lbl", "clipSecretVal99")', "clipSecretVal99"),
+            "PRIV-CLIPBOARD-SENSITIVE": ('ClipData.newPlainText("auth", "privClipSecret99")', "privClipSecret99"),
+            "STORE-PLAINTEXT": ('ed.putString("token", "plainStoreVal99").apply()', "plainStoreVal99"),
+            "NATIVE-SECRET": ("api_key=NATIVE_SECRET_VAL_99", "NATIVE_SECRET_VAL_99"),
+            "SECRET-ASSIGN": ('secret="assignSecretVal99"', "assignSecretVal99"),
+            "SECRET-PRIVATEKEY": ('private_key="MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBK"', "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBK"),
+            "SECRET-GOOGLE-API": ("AIzaSyDummyKeyValue1234567890abcd", "DummyKeyValue1234567890abcd"),
+            "SECRET-AWS-KEY": ("AKIAIOSFODNN7EXAMPL9", "IOSFODNN7EXAMPL9"),
+            "SECRET-FIREBASE-URL": ("firebase_token=fbSecretToken9999", "fbSecretToken9999"),
+            "SECRET-SLACK-WEBHOOK": ("https://hooks.slack.com/services/T12345/B67890/abcdefghij123456", "abcdefghij123456"),
+            "SECRET-JWT-TOKEN": ("eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.sigValueHere99", "sigValueHere99"),
+            "SECRET-STRIPE-KEY": ("sk_live_51AbCdEfGhIjKlMnOpQr", "CdEfGhIjKlMnOpQr"),
+            "KT-COMPANION-SECRET": ('const val API_KEY = "kotlinSecretVal99"', "kotlinSecretVal99"),
+            "NATIVE-CRYPTO-STATIC-IV": ("encryption_key=STATIC_IV_VAL_99", "STATIC_IV_VAL_99"),
+            "NATIVE-HARDENING-RPATH": ("secret=RPATH_SECRET_VAL_99", "RPATH_SECRET_VAL_99"),
+            "CRYPTO-ATTESTATION-CHALLENGE": ('token="attestChallengeVal99"', "attestChallengeVal99"),
+        }
+        self.assertEqual(set(samples), RC.REDACT_RULES)
+        for rid in sorted(RC.REDACT_RULES):
+            snippet, secret_val = samples[rid]
+            with self.subTest(rule_id=rid):
+                block = R._block({
+                    "rule_id": rid,
+                    "title": "Secret material",
+                    "severity": "high",
+                    "masvs": "MASVS-STORAGE-2",
+                    "confidence": "potential",
+                    "evidence": "https://api.example.test/v1?token=abcdefghijklmnop1234",
+                    "location": "src/Config.java",
+                    "files": ["src/Config.java?api_key=FILESECRETVAL99"],
+                    "locations": [{"file": "src/Other.java?secret=LOCSECRETVAL99", "line": 12}],
+                    "extra": {"note": "token=EXTRASECRETVAL99"},
+                    "description": "password=DESCSECRETVAL99",
+                    "snippet": snippet,
+                }, 1)
+                for leaked in (
+                    secret_val,
+                    "abcdefghijklmnop1234",
+                    "FILESECRETVAL99",
+                    "LOCSECRETVAL99",
+                    "DESCSECRETVAL99",
+                ):
+                    self.assertNotIn(leaked, block)
+                self.assertIn("[REDACTED", block)
+
     def test_report_redacts_evidence_and_location(self):
         # Evidence is built by every engine, and ZAP's embeds the request URL -
         # whose query string can carry a live token - so the render boundary

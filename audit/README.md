@@ -519,13 +519,19 @@ Loaded keys: `MOBSF_API_KEY`, `ZAP_API_KEY`, `NVD_API_KEY`, and the optional
 `.env`. Tool paths are project-relative or resolved from `PATH`, `JAVA_HOME`,
 `ANDROID_HOME`/`ANDROID_SDK_ROOT` and the standard SDK locations.
 
-Every text that reaches a report passes through `common.redact()`, whose
+Every text that reaches a report passes through `common.redact()` (and
+`redact_finding()` deep-redacts finding fields regardless of rule ID), whose
 patterns live in `audit/lib/common.py` (`_redact_patterns`) and cover
 assignment-style secrets, key specs, Stripe/AWS/Google/GitHub/Slack tokens and
 JWTs. Prefix-bearing token shapes keep their prefix so the reader can tell
 *which* kind of credential leaked, never the secret itself — so a new
 detection rule whose matches can carry a secret must add its shape there
-**and** list the rule id in `rules_code.REDACT_RULES`.
+**and** list the rule id in `rules_code.REDACT_RULES`. Unit tests keep
+`*SECRET*`-named rules registered in `REDACT_RULES` and verify
+rule-representative value masking across rendered finding fields for every
+entry in `REDACT_RULES`. Reports and `work/` JSON artefacts generated before a
+redaction pattern update are not retroactively scrubbed; re-run `report` (or
+re-scan/rotate exposed credentials) for previously generated outputs.
 
 ## Stage reference
 
@@ -939,8 +945,10 @@ ever sent to a third party beyond what the app itself sends.
 ### Process naming
 
 On Android 15, `frida` enumerates processes by app *label* (e.g. "Vuln
-Fixture"), not package name. Always attach by PID from
-`adb shell pidof <package>` — the toolkit does this itself.
+Fixture"), not package name. The toolkit spawns the package directly, attaches
+to that spawned PID, and then polls `adb shell pidof <package>` to record the
+running PID in its log line; it does not re-attach the Frida session if the
+process re-spawns afterwards.
 
 ### frida-server
 
@@ -1815,7 +1823,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1246 passed, 6 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1247 passed, 6 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .
