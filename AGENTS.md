@@ -62,7 +62,7 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1246 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1247 passed,
   6 skipped (~60s). No device or network is touched, but the fixture-pipeline
   tests in `TestFindingIdentityStability` do invoke apktool/jadx, so a checkout
   without the vendored tools is not assumed green. (The count is asserted
@@ -273,9 +273,14 @@ discrepancy and fix the right doc — don't silently pick one.
 - `audit/config.json` must stay free of API keys and machine-specific absolute
   paths; credentials come only from `.env` (git-ignored, template
   `.env.example`) or the environment, where existing env vars win.
-- Every text that reaches a report passes through `common.redact()`. New
-  secret-shaped patterns belong in `common._redact_patterns`, never in the
-  report templates.
+- Every text that reaches a report passes through `common.redact()` (and
+  `report_render.redact_finding()` deep-redacts finding fields regardless of
+  `rule_id`). New secret-shaped patterns belong in `common._redact_patterns`,
+  never in the report templates. `rules_code.REDACT_RULES` is the documented
+  convention for rules whose matches can carry secrets; unit tests keep
+  `*SECRET*`-named rules registered (`test_secret_shaped_rules_are_registered_for_redaction`)
+  and verify rule-representative value masking across rendered finding fields
+  for every `REDACT_RULES` entry (`test_every_redact_rule_masks_secret_values`).
 - Confidence vocabulary is fixed: `confirmed | likely | potential`; heuristic
   matches (e.g. a key outside Keystore) must not be promoted to `confirmed`.
 - Cross-engine duplicates are canonicalised via `report.DEDUPE_ALIASES`
