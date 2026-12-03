@@ -6,6 +6,7 @@ from .dynamic_ios import (
     IOS_DEFAULT_HOOKS,
     IOS_HOOK_DIR,
     classify_ios_event,
+    classify_ios_events,
     load_ios_scripts,
     run_ios_dynamic,
 )
@@ -21,6 +22,7 @@ __all__ = [
     "MachoInfo",
     "analyse_ipa",
     "classify_ios_event",
+    "classify_ios_events",
     "entitlement_findings",
     "evaluate_macho",
     "inspect_ipa",

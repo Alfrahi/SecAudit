@@ -466,13 +466,13 @@ for (const a of attaches) {
   const sym = a.addr && a.addr.sym;
   if (sym === 'SecItemAdd') {
     const ctx = {};
-    a.cb.onEnter.call(ctx, [{ objectForKey_: (k) => (k === 'pdmn' ? makeNSString('kSecAttrAccessibleAlways') : (k === 'class' ? makeNSString('genp') : null)) }]);
+    a.cb.onEnter.call(ctx, [{ objectForKey_: (k) => (k === 'pdmn' ? makeNSString('dk') : (k === 'class' ? makeNSString('genp') : null)) }]);
     a.cb.onLeave.call(ctx, ptr(0));
   } else if (sym === 'SecItemUpdate') {
     const ctx = {};
     a.cb.onEnter.call(ctx, [
       { objectForKey_: (k) => (k === 'class' ? makeNSString('genp') : null) },
-      { objectForKey_: (k) => (k === 'pdmn' ? makeNSString('kSecAttrAccessibleAlwaysThisDeviceOnly') : null) },
+      { objectForKey_: (k) => (k === 'pdmn' ? makeNSString('dku') : null) },
     ]);
     a.cb.onLeave.call(ctx, ptr(0));
   } else if (sym === 'NSURLSession.dataTask') {
@@ -539,8 +539,10 @@ console.log(JSON.stringify(emitted));
         )
         sec_obs = next(f for f in adapted if f["rule_id"] == "DYN-IOS-SSL-OBS")
         self.assertIn("trusted=True", sec_obs["evidence"])
-        kc_evs = " ".join(f["evidence"] for f in adapted if f["rule_id"] == "DYN-IOS-KEYCHAIN")
-        self.assertIn("kSecAttrAccessibleAlwaysThisDeviceOnly", kc_evs)
+        kc = next(f for f in adapted if f["rule_id"] == "DYN-IOS-KEYCHAIN")
+        self.assertEqual(kc["severity"], "medium")
+        self.assertIn("kSecAttrAccessibleAlways", kc["evidence"])
+        self.assertIn("kSecAttrAccessibleAlwaysThisDeviceOnly", kc["evidence"])
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             cfg = C.as_config({"paths": {"work": str(root / "work"), "reports": str(root / "reports")}})
@@ -555,6 +557,536 @@ console.log(JSON.stringify(emitted));
             rep_doc = json.loads(res.path.read_text(encoding="utf-8"))
             self.assertEqual(rep_doc["metadata"]["platform"], "ios")
             self.assertGreaterEqual(len(rep_doc["findings"]), 5)
+
+    def test_ios_keychain_pdmn_fourcc_symbolic_defaults_and_acl_classification(self) -> None:
+        # Both real iOS four-character 'pdmn' values and symbolic constants map cleanly.
+        pdmn_cases = [
+            ("dk", "kSecAttrAccessibleAlways", "medium"),
+            ("dku", "kSecAttrAccessibleAlwaysThisDeviceOnly", "medium"),
+            ("ck", "kSecAttrAccessibleAfterFirstUnlock", "low"),
+            ("cku", "kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly", "low"),
+            ("ak", "kSecAttrAccessibleWhenUnlocked", "info"),
+            ("aku", "kSecAttrAccessibleWhenUnlockedThisDeviceOnly", "info"),
+            ("akpu", "kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly", "info"),
+            ("kSecAttrAccessibleAlways", "kSecAttrAccessibleAlways", "medium"),
+            ("kSecAttrAccessibleAlwaysThisDeviceOnly", "kSecAttrAccessibleAlwaysThisDeviceOnly", "medium"),
+            ("kSecAttrAccessibleAfterFirstUnlock", "kSecAttrAccessibleAfterFirstUnlock", "low"),
+            ("kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly", "kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly", "low"),
+            ("kSecAttrAccessibleWhenUnlocked", "kSecAttrAccessibleWhenUnlocked", "info"),
+            ("kSecAttrAccessibleWhenUnlockedThisDeviceOnly", "kSecAttrAccessibleWhenUnlockedThisDeviceOnly", "info"),
+            ("kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly", "kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly", "info"),
+        ]
+        for raw_pdmn, expected_sym, expected_sev in pdmn_cases:
+            with self.subTest(pdmn=raw_pdmn):
+                res = IOS.classify_ios_event("ios_keychain", {
+                    "event": "SecItemAdd",
+                    "sec_class": "genp",
+                    "accessible": raw_pdmn,
+                    "access_control": False,
+                })
+                assert res is not None
+                sev, title, conf, masvs, rule_id, evidence = res
+                self.assertEqual(sev, expected_sev)
+                self.assertEqual(conf, "confirmed")
+                self.assertEqual(masvs, "MASVS-STORAGE-1")
+                self.assertEqual(rule_id, "DYN-IOS-KEYCHAIN")
+                self.assertIn(expected_sym, title)
+                self.assertIn(f"accessible={expected_sym}", evidence)
+
+        # Missing kSecAttrAccessible on SecItemAdd vs query/update.
+        add_missing = IOS.classify_ios_event("ios_keychain", {
+            "event": "SecItemAdd",
+            "sec_class": "genp",
+            "access_control": False,
+        })
+        assert add_missing is not None
+        self.assertEqual(add_missing[0], "info")
+        self.assertEqual(add_missing[4], "DYN-IOS-KEYCHAIN")
+        self.assertIn("kSecAttrAccessibleWhenUnlocked", add_missing[1])
+        self.assertIn("omitted", add_missing[5])
+
+        query_missing = IOS.classify_ios_event("ios_keychain", {
+            "event": "SecItemCopyMatching",
+            "sec_class": "genp",
+            "access_control": False,
+        })
+        assert query_missing is not None
+        self.assertEqual(query_missing[0], "info")
+        self.assertEqual(query_missing[4], "DYN-IOS-KEYCHAIN")
+        self.assertIn("not specified", query_missing[1])
+        self.assertIn("accessible=unspecified", query_missing[5])
+
+        # ACL with biometric flags -> confirmed DYN-IOS-AUTH-BIOMETRIC-BOUND (when strong/omitted).
+        for flag_name, mask, exp_title_sub in (
+            ("biometryCurrentSet", 0x8, "biometric ACL gate"),
+            ("biometryAny", 0x2, "biometric ACL gate"),
+            ("userPresence", 0x1, "user-presence (biometry or passcode) ACL gate"),
+        ):
+            with self.subTest(bio_flag=flag_name):
+                res = IOS.classify_ios_event("ios_keychain", {
+                    "event": "SecItemAdd",
+                    "sec_class": "genp",
+                    "accessible": "akpu",
+                    "access_control": True,
+                    "access_control_flags": mask,
+                    "access_control_flag_names": [flag_name],
+                })
+                assert res is not None
+                sev, title, conf, masvs, rule_id, evidence = res
+                self.assertEqual(sev, "info")
+                self.assertEqual(conf, "confirmed")
+                self.assertEqual(masvs, "MASVS-AUTH-2")
+                self.assertEqual(rule_id, "DYN-IOS-AUTH-BIOMETRIC-BOUND")
+                self.assertIn(exp_title_sub, title)
+                self.assertIn(flag_name, evidence)
+                self.assertIn("kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly", evidence)
+
+        # Weak accessibility (Always / AfterFirstUnlock) co-occurring with biometric ACL must keep
+        # BOTH the weak-accessibility defect (DYN-IOS-KEYCHAIN) and the biometric gate note.
+        for weak_acc, exp_sev, exp_sym in (
+            ("dk", "medium", "kSecAttrAccessibleAlways"),
+            ("cku", "low", "kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly"),
+        ):
+            with self.subTest(weak_bio_combo=weak_acc):
+                payload = {
+                    "event": "SecItemAdd",
+                    "sec_class": "genp",
+                    "accessible": weak_acc,
+                    "access_control": True,
+                    "access_control_flags": 0x8,
+                    "access_control_flag_names": ["biometryCurrentSet"],
+                }
+                pair = IOS.classify_ios_events("ios_keychain", payload)
+                self.assertEqual(len(pair), 2)
+                self.assertEqual(pair[0][4], "DYN-IOS-KEYCHAIN")
+                self.assertEqual(pair[0][0], exp_sev)
+                self.assertIn(exp_sym, pair[0][5])
+                self.assertEqual(pair[1][4], "DYN-IOS-AUTH-BIOMETRIC-BOUND")
+                self.assertEqual(pair[1][2], "confirmed")
+                # Single-tuple helper prioritizes the defect rather than masking it with info.
+                single = IOS.classify_ios_event("ios_keychain", payload)
+                self.assertEqual(single, pair[0])
+
+                collected = D._collect_keys([{"hook": "ios_keychain", "ts": 1, "data": payload}])
+                adapted = SC.adapt_findings(collected["findings"], engine="dynamic")
+                self.assertEqual({f["rule_id"] for f in adapted}, {"DYN-IOS-KEYCHAIN", "DYN-IOS-AUTH-BIOMETRIC-BOUND"})
+                kc_f = next(f for f in adapted if f["rule_id"] == "DYN-IOS-KEYCHAIN")
+                self.assertEqual(kc_f["severity"], exp_sev)
+
+        # Generic ACL without biometry info, combinator-only, unrecognized, or non-biometric flags
+        # must NOT claim biometric binding.
+        non_bio_cases = [
+            ("generic_unknown", {"access_control": True}, "info", "uninspected"),
+            ("zero_flags", {"access_control": True, "access_control_flags": 0, "access_control_flag_names": []}, "info", "none"),
+            ("combinator_only_mask", {"access_control": True, "access_control_flags": 0x4000, "access_control_flag_names": ["or"]}, "info", "none"),
+            ("unrecognized_constraints", {"access_control": True, "access_control_unrecognized": True}, "info", "unrecognized"),
+            ("passcode_plus_unrecognized", {"access_control": True, "access_control_flag_names": ["devicePasscode"], "access_control_unrecognized": True}, "info", "devicePasscode,+unrecognized"),
+            ("device_passcode_only", {"access_control": True, "access_control_flags": 0x10, "access_control_flag_names": ["devicePasscode"]}, "info", "devicePasscode"),
+            ("app_password_only", {"access_control": True, "access_control_flags": 0x80000000, "access_control_flag_names": ["applicationPassword"]}, "info", "applicationPassword"),
+            ("weak_cku_with_passcode", {"accessible": "cku", "access_control": True, "access_control_flags": 0x10, "access_control_flag_names": ["devicePasscode"]}, "low", "devicePasscode"),
+            ("weak_dk_with_generic_acl", {"accessible": "dk", "access_control": True}, "medium", "uninspected"),
+        ]
+        for label, extra_fields, expected_sev, expected_acl_marker in non_bio_cases:
+            with self.subTest(acl_case=label):
+                payload = {"event": "SecItemAdd", "sec_class": "genp", **extra_fields}
+                res = IOS.classify_ios_event("ios_keychain", payload)
+                assert res is not None
+                sev, title, conf, masvs, rule_id, evidence = res
+                self.assertEqual(rule_id, "DYN-IOS-KEYCHAIN")
+                self.assertEqual(masvs, "MASVS-STORAGE-1")
+                self.assertEqual(sev, expected_sev)
+                self.assertEqual(conf, "confirmed")
+                self.assertIn(expected_acl_marker, title + " " + evidence)
+
+    @unittest.skipUnless(shutil.which("node"), "node runtime required for iOS Frida harness")
+    def test_ios_keychain_hook_node_fourcc_acl_and_no_secret_leak(self) -> None:
+        node = shutil.which("node")
+        assert node is not None
+        bundle, _ = IOS.load_ios_scripts(opts={}, include_objc_bridge=False)
+
+        mock_runner = r"""
+const emitted = [];
+global.send = (msg) => emitted.push(msg);
+global.ptr = (v) => ({
+  _v: v,
+  isNull: () => v === 0,
+  toInt32: () => Number(v),
+});
+const attaches = [];
+global.Interceptor = { attach: (addr, cb) => attaches.push({ addr, cb }) };
+global.Module = { findExportByName: (_mod, sym) => ({ sym }) };
+
+function makeNSString(s) {
+  return { toString: () => s };
+}
+function makeDict(entries) {
+  return {
+    objectForKey_: (k) => (Object.prototype.hasOwnProperty.call(entries, k) ? entries[k] : null),
+  };
+}
+global.ObjC = {
+  available: true,
+  Object: function (p) { return p; },
+  classes: {},
+};
+
+eval(process.argv[1]);
+
+const bySym = {};
+for (const a of attaches) {
+  if (a.addr && a.addr.sym) bySym[a.addr.sym] = a.cb;
+}
+
+if (!bySym.SecAccessControlCreateWithFlags) {
+  throw new Error('Expected SecAccessControlCreateWithFlags hook to attach');
+}
+
+function makeAcl(prot, flags, retPtrId) {
+  const ctx = {};
+  bySym.SecAccessControlCreateWithFlags.onEnter.call(ctx, [
+    ptr(0),
+    prot ? makeNSString(prot) : ptr(0),
+    ptr(flags),
+    ptr(0),
+  ]);
+  const ret = ptr(retPtrId);
+  bySym.SecAccessControlCreateWithFlags.onLeave.call(ctx, ret);
+  return ret;
+}
+
+function callSecItemAdd(dictEntries) {
+  const ctx = {};
+  bySym.SecItemAdd.onEnter.call(ctx, [makeDict(dictEntries)]);
+  bySym.SecItemAdd.onLeave.call(ctx, ptr(0));
+}
+
+// 1. All seven real iOS fourcc 'pdmn' constants + kSecValueData present (must never be read/emitted)
+for (const pdmn of ['dk', 'dku', 'ck', 'cku', 'ak', 'aku', 'akpu']) {
+  callSecItemAdd({
+    class: makeNSString('genp'),
+    pdmn: makeNSString(pdmn),
+    v_Data: makeNSString('SuperSecretKeychainBlob98765'),
+  });
+}
+
+// 2. Omitted 'pdmn' on SecItemAdd vs SecItemCopyMatching
+callSecItemAdd({ class: makeNSString('genp'), v_Data: makeNSString('SuperSecretKeychainBlob98765') });
+{
+  const ctx = {};
+  bySym.SecItemCopyMatching.onEnter.call(ctx, [makeDict({ class: makeNSString('genp') })]);
+  bySym.SecItemCopyMatching.onLeave.call(ctx, ptr(0));
+}
+
+// 3. SecAccessControlCreateWithFlags with biometric vs non-biometric, combinator & high-bit flags
+const aclBioCurrent = makeAcl('akpu', 0x4008, 5001); // biometryCurrentSet | or (combinator omitted)
+const aclUserPres = makeAcl('aku', 0x1, 5002);
+const aclPasscode = makeAcl('akpu', 0x10, 5003);
+const aclZero = makeAcl('cku', 0, 5004);
+const aclAppPwd = makeAcl('aku', 0x80000000, 5005);
+
+callSecItemAdd({ class: makeNSString('genp'), accc: aclBioCurrent, v_Data: makeNSString('SuperSecretKeychainBlob98765') });
+callSecItemAdd({ class: makeNSString('genp'), accc: aclUserPres });
+callSecItemAdd({ class: makeNSString('genp'), accc: aclPasscode });
+callSecItemAdd({ class: makeNSString('genp'), accc: aclZero });
+callSecItemAdd({ class: makeNSString('genp'), accc: aclAppPwd });
+
+// 4. Generic pre-existing 'accc' without SecAccessControlCreateWithFlags or NativeFunction
+callSecItemAdd({ class: makeNSString('genp'), accc: ptr(5099) });
+
+// 5. SecItemUpdate where query has biometric accc and attributesToUpdate has uninspected accc:
+// stale ACL metadata from query must be cleared instead of leaking onto updated item.
+{
+  const ctx = {};
+  bySym.SecItemUpdate.onEnter.call(ctx, [
+    makeDict({ class: makeNSString('genp'), accc: aclBioCurrent }),
+    makeDict({ accc: ptr(5098) }),
+  ]);
+  bySym.SecItemUpdate.onLeave.call(ctx, ptr(0));
+}
+
+console.log(JSON.stringify(emitted));
+"""
+        proc = subprocess.run(
+            [node, "-e", mock_runner, bundle],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+        self.assertNotIn("SuperSecretKeychainBlob98765", proc.stdout)
+
+        kc_events = [e for e in json.loads(proc.stdout) if e.get("hook") == "ios_keychain"]
+        self.assertEqual(len(kc_events), 16)
+
+        expected_pdmn_sevs = [
+            ("dk", "kSecAttrAccessibleAlways", "medium"),
+            ("dku", "kSecAttrAccessibleAlwaysThisDeviceOnly", "medium"),
+            ("ck", "kSecAttrAccessibleAfterFirstUnlock", "low"),
+            ("cku", "kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly", "low"),
+            ("ak", "kSecAttrAccessibleWhenUnlocked", "info"),
+            ("aku", "kSecAttrAccessibleWhenUnlockedThisDeviceOnly", "info"),
+            ("akpu", "kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly", "info"),
+        ]
+        for ev, (raw_c, norm_c, exp_sev) in zip(kc_events[:7], expected_pdmn_sevs):
+            d = ev["data"]
+            self.assertEqual(d["accessible_raw"], raw_c)
+            self.assertEqual(d["accessible"], norm_c)
+            cls_res = IOS.classify_ios_event("ios_keychain", d)
+            assert cls_res is not None
+            self.assertEqual(cls_res[0], exp_sev)
+            self.assertEqual(cls_res[4], "DYN-IOS-KEYCHAIN")
+
+        # Omitted pdmn on SecItemAdd vs SecItemCopyMatching
+        add_omitted = IOS.classify_ios_event("ios_keychain", kc_events[7]["data"])
+        assert add_omitted is not None
+        self.assertEqual(add_omitted[4], "DYN-IOS-KEYCHAIN")
+        self.assertIn("kSecAttrAccessibleWhenUnlocked", add_omitted[1])
+
+        copy_omitted = IOS.classify_ios_event("ios_keychain", kc_events[8]["data"])
+        assert copy_omitted is not None
+        self.assertEqual(copy_omitted[4], "DYN-IOS-KEYCHAIN")
+        self.assertIn("not specified", copy_omitted[1])
+
+        # ACL cases (indices 9..15)
+        self.assertEqual(kc_events[9]["data"]["access_control_flag_names"], ["biometryCurrentSet"])
+        bio_cur = IOS.classify_ios_event("ios_keychain", kc_events[9]["data"])
+        assert bio_cur is not None
+        self.assertEqual(bio_cur[4], "DYN-IOS-AUTH-BIOMETRIC-BOUND")
+        self.assertEqual(bio_cur[2], "confirmed")
+        self.assertIn("biometryCurrentSet", bio_cur[5])
+        self.assertIn("kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly", bio_cur[5])
+
+        bio_pres = IOS.classify_ios_event("ios_keychain", kc_events[10]["data"])
+        assert bio_pres is not None
+        self.assertEqual(bio_pres[4], "DYN-IOS-AUTH-BIOMETRIC-BOUND")
+        self.assertEqual(bio_pres[2], "confirmed")
+        self.assertIn("userPresence", bio_pres[5])
+
+        passcode_only = IOS.classify_ios_event("ios_keychain", kc_events[11]["data"])
+        assert passcode_only is not None
+        self.assertEqual(passcode_only[4], "DYN-IOS-KEYCHAIN")
+        self.assertEqual(passcode_only[0], "info")
+        self.assertIn("devicePasscode", passcode_only[5])
+
+        zero_flags = IOS.classify_ios_event("ios_keychain", kc_events[12]["data"])
+        assert zero_flags is not None
+        self.assertEqual(zero_flags[4], "DYN-IOS-KEYCHAIN")
+        self.assertEqual(zero_flags[0], "low")
+        self.assertIn("kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly", zero_flags[5])
+        self.assertIn("acl_flags=none", zero_flags[5])
+
+        app_pwd = IOS.classify_ios_event("ios_keychain", kc_events[13]["data"])
+        assert app_pwd is not None
+        self.assertEqual(app_pwd[4], "DYN-IOS-KEYCHAIN")
+        self.assertEqual(app_pwd[0], "info")
+        self.assertIn("applicationPassword", app_pwd[5])
+
+        generic_acl = IOS.classify_ios_event("ios_keychain", kc_events[14]["data"])
+        assert generic_acl is not None
+        self.assertEqual(generic_acl[4], "DYN-IOS-KEYCHAIN")
+        self.assertEqual(generic_acl[0], "info")
+        self.assertIn("acl_flags=uninspected", generic_acl[5])
+
+        update_uninspected = kc_events[15]["data"]
+        self.assertTrue(update_uninspected["access_control"])
+        self.assertNotIn("access_control_flags", update_uninspected)
+        self.assertNotIn("access_control_flag_names", update_uninspected)
+        self.assertNotIn("access_control_source", update_uninspected)
+
+        # Verify end-to-end _collect_keys + schema adaptation separates biometric vs non-biometric ACLs
+        non_bio_adapted = SC.adapt_findings(
+            D._collect_keys([kc_events[11], kc_events[14]])["findings"],
+            engine="dynamic",
+        )
+        self.assertEqual({f["rule_id"] for f in non_bio_adapted}, {"DYN-IOS-KEYCHAIN"})
+
+        bio_adapted = SC.adapt_findings(
+            D._collect_keys([kc_events[9]])["findings"],
+            engine="dynamic",
+        )
+        self.assertEqual({f["rule_id"] for f in bio_adapted}, {"DYN-IOS-AUTH-BIOMETRIC-BOUND"})
+        self.assertEqual(bio_adapted[0]["confidence"], "confirmed")
+
+        mixed_bio_unrec = IOS.classify_ios_event("ios_keychain", {
+            "event": "SecItemAdd",
+            "sec_class": "genp",
+            "accessible": ".kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly",
+            "access_control": True,
+            "access_control_flag_names": ["biometryCurrentSet"],
+            "access_control_unrecognized": True,
+        })
+        assert mixed_bio_unrec is not None
+        self.assertEqual(mixed_bio_unrec[4], "DYN-IOS-AUTH-BIOMETRIC-BOUND")
+        self.assertIn("biometryCurrentSet,+unrecognized", mixed_bio_unrec[5])
+
+        # Verify SecAccessControlGetConstraints / SecAccessControlGetProtection fallback:
+        # 1) early export miss retries past 5 calls instead of disabling permanently,
+        # 2) deeply nested compound constraints (depth 5 -> pbioc) are traversed without truncation,
+        # 3) fallback result is cached in _aclCache (NativeFunction called once per ACL ptr),
+        # 4) unrecognized constraints are marked access_control_unrecognized even alongside known flags,
+        # 5) throwing SecAccessControlCreateWithFlags lookup does not abort SecItemAdd hooks,
+        # 6) throwing Interceptor.attach on SecItemCopyMatching emits _util installer_error (DYN-HOOK-ERROR).
+        fallback_runner = r"""
+const emitted = [];
+global.send = (msg) => emitted.push(msg);
+global.ptr = (v) => ({ _v: v, isNull: () => v === 0, toInt32: () => Number(v) });
+const attaches = [];
+global.Interceptor = {
+  attach: (addr, cb) => {
+    if (addr && addr.sym === 'SecItemCopyMatching') {
+      throw new Error('simulated attach failure on SecItemCopyMatching');
+    }
+    attaches.push({ addr, cb });
+  },
+};
+
+let allowConstraintsExport = false;
+let constraintCalls = 0;
+global.Module = {
+  findExportByName: (_mod, sym) => {
+    if (sym === 'SecAccessControlCreateWithFlags') {
+      throw new Error('simulated early missing symbol');
+    }
+    if ((sym === 'SecAccessControlGetConstraints' || sym === 'SecAccessControlGetProtection') && !allowConstraintsExport) {
+      return null;
+    }
+    return { sym };
+  },
+};
+
+function makeObjCDict(map) {
+  const keys = Object.keys(map);
+  return {
+    allKeys: () => ({ count: () => keys.length, objectAtIndex_: (i) => ({ toString: () => keys[i] }) }),
+    objectForKey_: (k) => {
+      const ks = k && k.toString ? k.toString() : k;
+      return Object.prototype.hasOwnProperty.call(map, ks) ? map[ks] : null;
+    },
+  };
+}
+function makeObjCArray(items) {
+  return { count: () => items.length, objectAtIndex_: (i) => items[i] };
+}
+
+// Depth 5 nested compound ACL: od(0) -> cor(1) -> array(2) -> dict(3) -> cbio(4) -> pbioc(5)
+const deepNestedConstraints = makeObjCDict({
+  od: makeObjCDict({
+    cor: makeObjCArray([
+      makeObjCDict({ cup: { enabled: true } }),
+      makeObjCDict({ cbio: makeObjCDict({ pbioc: { secretBytesShouldNotBeRead: 'DO_NOT_EMIT' } }) }),
+    ]),
+  }),
+});
+const unrecognizedConstraints = makeObjCDict({
+  od: makeObjCDict({
+    cnewfuture: { enabled: true },
+  }),
+});
+const mixedConstraints = makeObjCDict({
+  od: makeObjCDict({
+    cbio: { enabled: true },
+    cnewfuture: { enabled: true },
+  }),
+});
+const fakeProtection = { toString: () => '.kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly' };
+
+global.NativeFunction = function (addr) {
+  if (addr.sym === 'SecAccessControlGetConstraints') {
+    return (aclPtr) => {
+      constraintCalls += 1;
+      if (aclPtr && aclPtr._v === 5101) return unrecognizedConstraints;
+      if (aclPtr && aclPtr._v === 5102) return mixedConstraints;
+      return deepNestedConstraints;
+    };
+  }
+  if (addr.sym === 'SecAccessControlGetProtection') return () => fakeProtection;
+  return () => ptr(0);
+};
+global.ObjC = { available: true, Object: function (p) { return p; }, classes: {} };
+
+eval(process.argv[1]);
+const addCb = attaches.find((a) => a.addr.sym === 'SecItemAdd').cb;
+
+// Calls 0..5 (6 misses): before exports resolve -> uninspected (must still retry past 5!)
+for (let i = 0; i < 6; i += 1) {
+  const ctx = {};
+  addCb.onEnter.call(ctx, [makeObjCDict({ class: { toString: () => 'genp' }, accc: ptr(5100) })]);
+  addCb.onLeave.call(ctx, ptr(0));
+}
+
+// Enable exports and call twice with ptr(5100) -> second call must hit _aclCache
+allowConstraintsExport = true;
+for (let i = 0; i < 2; i += 1) {
+  const ctx = {};
+  addCb.onEnter.call(ctx, [makeObjCDict({ class: { toString: () => 'genp' }, accc: ptr(5100) })]);
+  addCb.onLeave.call(ctx, ptr(0));
+}
+
+// Call with unrecognized constraints ptr(5101)
+{
+  const ctx = {};
+  addCb.onEnter.call(ctx, [makeObjCDict({ class: { toString: () => 'genp' }, accc: ptr(5101) })]);
+  addCb.onLeave.call(ctx, ptr(0));
+}
+
+// Call with mixed known + unrecognized constraints ptr(5102)
+{
+  const ctx = {};
+  addCb.onEnter.call(ctx, [makeObjCDict({ class: { toString: () => 'genp' }, accc: ptr(5102) })]);
+  addCb.onLeave.call(ctx, ptr(0));
+}
+
+console.log(JSON.stringify({ emitted, constraintCalls }));
+"""
+        fb_proc = subprocess.run(
+            [node, "-e", fallback_runner, bundle],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(fb_proc.returncode, 0, fb_proc.stderr + fb_proc.stdout)
+        self.assertNotIn("DO_NOT_EMIT", fb_proc.stdout)
+        fb_payload = json.loads(fb_proc.stdout)
+        fb_all = fb_payload["emitted"]
+        fb_events = [e for e in fb_all if e.get("hook") == "ios_keychain"]
+        self.assertEqual(len(fb_events), 10)
+        # ptr(5100) inspected once + ptr(5101) once + ptr(5102) once = 3 total calls
+        self.assertEqual(fb_payload["constraintCalls"], 3)
+
+        # Attach failure on SecItemCopyMatching must surface DYN-HOOK-ERROR rather than silent swallow
+        err_collected = D._collect_keys(fb_all)
+        err_rules = {f["rule_id"] for f in err_collected["findings"]}
+        self.assertIn("DYN-HOOK-ERROR", err_rules)
+        hook_err = next(f for f in err_collected["findings"] if f["rule_id"] == "DYN-HOOK-ERROR")
+        self.assertIn("SecItemCopyMatching", hook_err["evidence"])
+
+        # Events 0..5: pre-export misses -> uninspected
+        for idx in range(6):
+            fb_pre = IOS.classify_ios_event("ios_keychain", fb_events[idx]["data"])
+            assert fb_pre is not None
+            self.assertEqual(fb_pre[4], "DYN-IOS-KEYCHAIN")
+            self.assertIn("acl_flags=uninspected", fb_pre[5])
+
+        # Events 6 & 7: nested pbioc reached at depth 5 -> biometryCurrentSet & leading-dot pdmn normalized
+        for idx in (6, 7):
+            fb_deep = IOS.classify_ios_event("ios_keychain", fb_events[idx]["data"])
+            assert fb_deep is not None
+            self.assertEqual(fb_deep[4], "DYN-IOS-AUTH-BIOMETRIC-BOUND")
+            self.assertEqual(fb_deep[2], "confirmed")
+            self.assertIn("biometryCurrentSet", fb_deep[5])
+            self.assertIn("kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly", fb_deep[5])
+
+        # Event 8: unrecognized constraint keys -> acl_flags=unrecognized (not 'none')
+        fb_unrec = IOS.classify_ios_event("ios_keychain", fb_events[8]["data"])
+        assert fb_unrec is not None
+        self.assertEqual(fb_unrec[4], "DYN-IOS-KEYCHAIN")
+        self.assertIn("acl_flags=unrecognized", fb_unrec[5])
+
+        # Event 9: mixed known + unrecognized constraint keys -> both preserved
+        fb_mixed = IOS.classify_ios_event("ios_keychain", fb_events[9]["data"])
+        assert fb_mixed is not None
+        self.assertEqual(fb_mixed[4], "DYN-IOS-AUTH-BIOMETRIC-BOUND")
+        self.assertIn("biometryAny,+unrecognized", fb_mixed[5])
 
 
 if __name__ == "__main__":

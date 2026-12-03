@@ -22,6 +22,100 @@ IOS_DEFAULT_HOOKS: list[str] = [
     "06_privacy_ios",
 ]
 
+# CoreFoundation four-character constants stored under kSecAttrAccessible ('pdmn'),
+# plus normalized symbolic aliases.
+_PDMN_MAP: dict[str, str] = {
+    "dk": "kSecAttrAccessibleAlways",
+    "dku": "kSecAttrAccessibleAlwaysThisDeviceOnly",
+    "ck": "kSecAttrAccessibleAfterFirstUnlock",
+    "cku": "kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly",
+    "ak": "kSecAttrAccessibleWhenUnlocked",
+    "aku": "kSecAttrAccessibleWhenUnlockedThisDeviceOnly",
+    "akpu": "kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly",
+    "always": "kSecAttrAccessibleAlways",
+    "alwaysthisdeviceonly": "kSecAttrAccessibleAlwaysThisDeviceOnly",
+    "afterfirstunlock": "kSecAttrAccessibleAfterFirstUnlock",
+    "afterfirstunlockthisdeviceonly": "kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly",
+    "whenunlocked": "kSecAttrAccessibleWhenUnlocked",
+    "whenunlockedthisdeviceonly": "kSecAttrAccessibleWhenUnlockedThisDeviceOnly",
+    "whenpasscodesetthisdeviceonly": "kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly",
+}
+
+_WEAK_ACCESSIBLE_MEDIUM: frozenset[str] = frozenset({
+    "kSecAttrAccessibleAlways",
+    "kSecAttrAccessibleAlwaysThisDeviceOnly",
+})
+_WEAK_ACCESSIBLE_LOW: frozenset[str] = frozenset({
+    "kSecAttrAccessibleAfterFirstUnlock",
+    "kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly",
+})
+
+# SecAccessControlCreateFlags bitmask constants (Security/SecAccessControl.h).
+# Combinator bits (or=0x4000, and=0x8000) are omitted so they are not treated as
+# standalone security mechanisms.
+_ACL_FLAG_BITS: tuple[tuple[int, str], ...] = (
+    (0x1, "userPresence"),
+    (0x2, "biometryAny"),
+    (0x8, "biometryCurrentSet"),
+    (0x10, "devicePasscode"),
+    (0x20, "watch"),
+    (0x40000000, "privateKeyUsage"),
+    (0x80000000, "applicationPassword"),
+)
+_ACL_COMBINATOR_NAMES: frozenset[str] = frozenset({"or", "and"})
+_STRICT_BIOMETRY_NAMES: frozenset[str] = frozenset({
+    "biometryAny",
+    "biometryCurrentSet",
+    "touchIDAny",
+    "touchIDCurrentSet",
+})
+_ACL_BIOMETRIC_FLAG_NAMES: frozenset[str] = _STRICT_BIOMETRY_NAMES | frozenset({"userPresence"})
+_ACL_BIOMETRIC_MASK = 0x1 | 0x2 | 0x8  # userPresence | biometryAny | biometryCurrentSet
+
+
+def _normalize_accessible(raw_value: Any) -> str:
+    """Normalize iOS ``pdmn`` four-character values or symbolic constants."""
+    val = str(raw_value or "").strip()
+    if not val:
+        return ""
+    low = val.lower().lstrip(".")
+    if low in _PDMN_MAP:
+        return _PDMN_MAP[low]
+    if low.startswith("ksecattraccessible"):
+        suffix = low[len("ksecattraccessible"):]
+        if suffix in _PDMN_MAP:
+            return _PDMN_MAP[suffix]
+    return val
+
+
+def _extract_acl_flags(d: dict[str, Any]) -> tuple[bool, list[str], bool, bool]:
+    """Return ``(flags_known, flag_names, has_biometric, constraints_unrecognized)``."""
+    raw_names = d.get("access_control_flag_names")
+    raw_mask = d.get("access_control_flags")
+    flags_known = False
+    names: list[str] = []
+
+    if isinstance(raw_names, (list, tuple)):
+        flags_known = True
+        for item in raw_names:
+            s = str(item or "").strip()
+            if s and s.lower() not in _ACL_COMBINATOR_NAMES and s not in names:
+                names.append(s)
+
+    mask_val: int | None = None
+    if isinstance(raw_mask, int) and not isinstance(raw_mask, bool) and raw_mask >= 0:
+        flags_known = True
+        mask_val = raw_mask
+        for bit, name in _ACL_FLAG_BITS:
+            if (mask_val & bit) and name not in names:
+                names.append(name)
+
+    has_biometric = any(n in _ACL_BIOMETRIC_FLAG_NAMES for n in names) or (
+        mask_val is not None and (mask_val & _ACL_BIOMETRIC_MASK) != 0
+    )
+    constraints_unrecognized = bool(d.get("access_control_unrecognized"))
+    return flags_known, names, has_biometric, constraints_unrecognized
+
 
 def _find_objc_bridge() -> Path | None:
     try:
@@ -80,144 +174,208 @@ def load_ios_scripts(
     return "\n\n".join(parts), loaded
 
 
-def classify_ios_event(
+def classify_ios_events(
     hook: str,
     d: dict[str, Any],
-) -> tuple[str, str, str, str, str, str] | None:
-    """Map an ``ios_*`` Frida event into ``(sev, title, conf, masvs, rule_id, evidence)``."""
+) -> list[tuple[str, str, str, str, str, str]]:
+    """Map an ``ios_*`` Frida event into zero or more finding tuples."""
     ev_name = str(d.get("event") or "")
     if hook == "ios_keychain":
-        accessible = str(d.get("accessible") or "")
+        raw_acc = d.get("accessible") or d.get("accessible_raw") or ""
+        accessible = _normalize_accessible(raw_acc)
         has_acl = bool(d.get("access_control"))
-        if has_acl and ev_name == "SecItemAdd":
-            return (
+        flags_known, flag_names, has_biometric_acl, constraints_unrecognized = _extract_acl_flags(d)
+        sec_class = d.get("sec_class")
+
+        if accessible in _WEAK_ACCESSIBLE_MEDIUM:
+            sev = "medium"
+        elif accessible in _WEAK_ACCESSIBLE_LOW:
+            sev = "low"
+        else:
+            sev = "info"
+
+        if has_acl:
+            if flag_names and constraints_unrecognized:
+                acl_desc = ",".join(flag_names) + ",+unrecognized"
+            elif flag_names:
+                acl_desc = ",".join(flag_names)
+            elif constraints_unrecognized:
+                acl_desc = "unrecognized"
+            elif flags_known:
+                acl_desc = "none"
+            else:
+                acl_desc = "uninspected"
+            acc_label = accessible or ("via-SecAccessControl" if ev_name == "SecItemAdd" else "unspecified")
+            title = f"iOS Keychain {ev_name} ({acc_label}; SecAccessControl flags={acl_desc})"
+            ev_text = f"{ev_name} sec_class={sec_class} accessible={acc_label} acl_flags={acl_desc}"
+        elif accessible:
+            title = f"iOS Keychain {ev_name} ({accessible})"
+            ev_text = f"{ev_name} sec_class={sec_class} accessible={accessible}"
+        elif ev_name == "SecItemAdd":
+            title = (
+                "iOS Keychain SecItemAdd "
+                "(explicit kSecAttrAccessible omitted; defaults to kSecAttrAccessibleWhenUnlocked)"
+            )
+            ev_text = (
+                f"{ev_name} sec_class={sec_class} "
+                "accessible=omitted(default:kSecAttrAccessibleWhenUnlocked)"
+            )
+        else:
+            title = f"iOS Keychain {ev_name} (kSecAttrAccessible not specified)"
+            ev_text = f"{ev_name} sec_class={sec_class} accessible=unspecified"
+
+        kc_finding = (
+            sev,
+            title,
+            "confirmed",
+            "MASVS-STORAGE-1",
+            "DYN-IOS-KEYCHAIN",
+            C.redact(ev_text),
+        )
+
+        if has_acl and ev_name == "SecItemAdd" and has_biometric_acl:
+            acc_ev = accessible or "via-SecAccessControl"
+            flag_str = ",".join(flag_names) + (",+unrecognized" if constraints_unrecognized else "")
+            strict_bio = any(n in _STRICT_BIOMETRY_NAMES for n in flag_names)
+            bio_title = (
+                "iOS Keychain item protected by SecAccessControl biometric ACL gate"
+                if strict_bio
+                else "iOS Keychain item protected by SecAccessControl user-presence (biometry or passcode) ACL gate"
+            )
+            bio_finding = (
                 "info",
-                "iOS Keychain item protected by SecAccessControl biometric/ACL gate",
+                bio_title,
                 "confirmed",
                 "MASVS-AUTH-2",
                 "DYN-IOS-AUTH-BIOMETRIC-BOUND",
-                C.redact(f"{ev_name} sec_class={d.get('sec_class')} accessible={accessible}"),
+                C.redact(
+                    f"{ev_name} sec_class={sec_class} accessible={acc_ev} acl_flags={flag_str}"
+                ),
             )
-        weak_acc = any(tok in accessible for tok in ("Always", "AfterFirstUnlock"))
-        sev = "medium" if weak_acc and "Always" in accessible else ("low" if weak_acc else "info")
-        conf = "confirmed"
-        return (
-            sev,
-            f"iOS Keychain {ev_name} ({accessible or 'default accessibility'})",
-            conf,
-            "MASVS-STORAGE-1",
-            "DYN-IOS-KEYCHAIN",
-            C.redact(f"{ev_name} sec_class={d.get('sec_class')} accessible={accessible}"),
-        )
+            # When weak accessibility (Always/AfterFirstUnlock) co-occurs with a
+            # biometric ACL, keep both: emit the weak-accessibility defect first
+            # (so single-tuple callers never miss it) alongside the ACL gate note.
+            return [bio_finding] if sev == "info" else [kc_finding, bio_finding]
+
+        return [kc_finding]
 
     if hook == "ios_network":
         url = str(d.get("url") or "")
         if d.get("cleartext"):
-            return (
+            return [(
                 "high",
                 "iOS runtime cleartext HTTP request",
                 "confirmed",
                 "MASVS-NETWORK-1",
                 "DYN-IOS-NET-CLEARTEXT",
                 C.redact(url or str(d.get("host") or "")),
-            )
-        return (
+            )]
+        return [(
             "info",
             f"iOS network request ({ev_name or 'NSURLSession'})",
             "confirmed",
             "MASVS-NETWORK-1",
             "DYN-IOS-NET-OBS",
             C.redact(url or str(d.get("host") or ev_name)),
-        )
+        )]
 
     if hook == "ios_ssl":
         if "unpin" in ev_name:
-            return (
+            return [(
                 "high",
                 "iOS TLS validation bypassed by unpin mode",
                 "confirmed",
                 "MASVS-NETWORK-2",
                 "DYN-IOS-SSL-UNPIN",
                 C.redact(f"{ev_name} host={d.get('host', '')}"),
-            )
+            )]
         if ev_name == "URLSession.challenge" and str(d.get("disposition") or "") == "cancel":
-            return (
+            return [(
                 "info",
                 "iOS URLSession challenge cancelled untrusted certificate",
                 "confirmed",
                 "MASVS-NETWORK-2",
                 "DYN-IOS-SSL-PINNING-ACTIVE",
                 C.redact(f"host={d.get('host', '')}"),
-            )
-        return (
+            )]
+        return [(
             "info",
             f"iOS TLS trust decision ({d.get('outcome') or ev_name})",
             "confirmed",
             "MASVS-NETWORK-2",
             "DYN-IOS-SSL-OBS",
             C.redact(f"{ev_name} trusted={d.get('trusted')} host={d.get('host', '')}"),
-        )
+        )]
 
     if hook == "ios_auth":
         policy = str(d.get("policy") or "")
-        return (
+        return [(
             "medium",
             "LocalAuthentication biometric evaluation observed",
             "likely",
             "MASVS-AUTH-2",
             "DYN-IOS-AUTH-BIOMETRIC",
             C.redact(f"LAContext.evaluatePolicy({policy})"),
-        )
+        )]
 
     if hook == "ios_webview":
         cls_name = str(d.get("cls") or "WKWebView")
         if cls_name == "UIWebView":
-            return (
+            return [(
                 "medium",
                 "Deprecated UIWebView invoked at runtime",
                 "confirmed",
                 "MASVS-PLATFORM-2",
                 "DYN-IOS-WEBVIEW",
                 C.redact(f"UIWebView.{ev_name} url={d.get('url', '')}"),
-            )
+            )]
         if "addScriptMessageHandler" in ev_name:
-            return (
+            return [(
                 "medium",
                 "WKUserContentController script message handler registered",
                 "confirmed",
                 "MASVS-PLATFORM-2",
                 "DYN-IOS-WEBVIEW",
                 C.redact(f"handler={d.get('name', '')}"),
-            )
-        return (
+            )]
+        return [(
             "info",
             f"WKWebView navigation ({ev_name})",
             "confirmed",
             "MASVS-PLATFORM-2",
             "DYN-IOS-WEBVIEW",
             C.redact(f"url={d.get('url', '')}"),
-        )
+        )]
 
     if hook == "ios_privacy":
         if "pasteboard" in ev_name.lower():
-            return (
+            return [(
                 "medium",
                 f"UIPasteboard accessed at runtime ({ev_name})",
                 "likely",
                 "MASVS-PRIVACY-1",
                 "DYN-IOS-PRIV-CLIPBOARD",
                 C.redact(f"{ev_name} len={d.get('len', 0)} sensitive={bool(d.get('sensitive'))}"),
-            )
-        return (
+            )]
+        return [(
             "medium",
             "Sensitive data matched in NSLog runtime call",
             "likely",
             "MASVS-PRIVACY-1",
             "DYN-IOS-LOG-SENSITIVE",
             C.redact(f"NSLog len={d.get('len', 0)} contains_sensitive={bool(d.get('contains_sensitive'))}"),
-        )
+        )]
 
-    return None
+    return []
+
+
+def classify_ios_event(
+    hook: str,
+    d: dict[str, Any],
+) -> tuple[str, str, str, str, str, str] | None:
+    """Map an ``ios_*`` Frida event into ``(sev, title, conf, masvs, rule_id, evidence)``."""
+    items = classify_ios_events(hook, d)
+    return items[0] if items else None
 
 
 def run_ios_dynamic(

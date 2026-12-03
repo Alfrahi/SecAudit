@@ -324,6 +324,42 @@ def _classify_unpin_event(ev_name: str, d: dict) -> tuple[str, str, str, str, st
     return None
 
 
+def _build_dynamic_record(
+    h: str | None,
+    d: dict,
+    sev: str,
+    title: str,
+    confidence: str,
+    masvs: str,
+    rule: str,
+    evidence: str,
+) -> dict:
+    """Build a canonical dynamic finding record with inferred hook/caller context."""
+    rec = {
+        "rule_id": rule, "title": title, "severity": sev, "masvs": masvs,
+        "confidence": confidence, "evidence": C.redact(evidence), "location": "runtime",
+        "snippet": "", "source": "dynamic",
+    }
+    if d.get("methods"):
+        rec["extra"] = {"methods": d.get("methods")}
+    # Discriminator for occurrence collapsing: hooked class/method plus
+    # app-side caller context keeps distinct call sites as distinct findings.
+    for k in ("method", "cls"):
+        if d.get(k):
+            rec[k] = str(d[k])
+    if h == "_util" and d.get("process") and "cls" not in rec:
+        rec["cls"] = str(d["process"])
+    dyn_ctx = _infer_dynamic_context(h, d, rule)
+    for k in ("hook_class", "hook_method", "caller_cls", "caller_method", "discriminator"):
+        if dyn_ctx.get(k):
+            rec[k] = dyn_ctx[k]
+    if "cls" not in rec and dyn_ctx.get("caller_cls"):
+        rec["cls"] = dyn_ctx["caller_cls"]
+    if "method" not in rec and dyn_ctx.get("caller_method"):
+        rec["method"] = dyn_ctx["caller_method"]
+    return rec
+
+
 def _collect_keys(findings: list[dict], cfg: dict | None = None) -> dict:
     """Turn raw hook events into structured dynamic findings.
 
@@ -791,10 +827,12 @@ def _collect_keys(findings: list[dict], cfg: dict | None = None) -> dict:
             elif isinstance(h, str) and h.startswith("ios_"):
                 from .ios import dynamic_ios as IOS_DYN
 
-                ios_cls = IOS_DYN.classify_ios_event(h, d)
-                if ios_cls is None:
+                ios_items = IOS_DYN.classify_ios_events(h, d)
+                if not ios_items:
                     continue
-                sev, title, confidence, masvs, rule, evidence = ios_cls
+                for sev, title, confidence, masvs, rule, evidence in ios_items:
+                    out.append(_build_dynamic_record(h, d, sev, title, confidence, masvs, rule, evidence))
+                continue
             else:
                 # An unrecognised hook name produces no finding; count it as a
                 # skipped event (with a one-line note per hook) so a renamed or
@@ -805,29 +843,7 @@ def _collect_keys(findings: list[dict], cfg: dict | None = None) -> dict:
                     C.warn(f"dynamic: no classifier for hook {h!r}; events skipped")
                 skipped[h] = skipped.get(h, 0) + 1
                 continue
-            rec = {
-                "rule_id": rule, "title": title, "severity": sev, "masvs": masvs,
-                "confidence": confidence, "evidence": C.redact(evidence), "location": "runtime",
-                "snippet": "", "source": "dynamic",
-            }
-            if d.get("methods"):
-                rec["extra"] = {"methods": d.get("methods")}
-            # Discriminator for occurrence collapsing: hooked class/method plus
-            # app-side caller context keeps distinct call sites as distinct findings.
-            for k in ("method", "cls"):
-                if d.get(k):
-                    rec[k] = str(d[k])
-            if h == "_util" and d.get("process") and "cls" not in rec:
-                rec["cls"] = str(d["process"])
-            dyn_ctx = _infer_dynamic_context(h, d, rule)
-            for k in ("hook_class", "hook_method", "caller_cls", "caller_method", "discriminator"):
-                if dyn_ctx.get(k):
-                    rec[k] = dyn_ctx[k]
-            if "cls" not in rec and dyn_ctx.get("caller_cls"):
-                rec["cls"] = dyn_ctx["caller_cls"]
-            if "method" not in rec and dyn_ctx.get("caller_method"):
-                rec["method"] = dyn_ctx["caller_method"]
-            out.append(rec)
+            out.append(_build_dynamic_record(h, d, sev, title, confidence, masvs, rule, evidence))
         except Exception as exc:
             skipped[h] = skipped.get(h, 0) + 1
             C.err(f"dynamic: skipped malformed {h} event: {C.redact(str(exc))[:160]}")
