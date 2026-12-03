@@ -9,6 +9,7 @@ import math
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -16294,6 +16295,326 @@ class TestConfigurableEvidenceLocationCap(unittest.TestCase):
         html_out = R.render([finding], fmt="html", cfg=cfg)
         self.assertIn("A9.java:10", md)
         self.assertIn("A9.java:10", html_out)
+
+
+class TestOfflineOsvAndDiscovery(unittest.TestCase):
+    """Offline OSV DB queries, META-INF/*.version R8 discovery, and cross-engine SCA dedupe."""
+
+    @staticmethod
+    def _sample_advisories() -> list[dict]:
+        return [
+            {
+                "id": "GHSA-w33c-445m-f8w7",
+                "aliases": ["CVE-2023-3635"],
+                "summary": "OkHttp GzipSource integer overflow",
+                "database_specific": {"severity": "HIGH"},
+                "affected": [
+                    {
+                        "package": {"ecosystem": "Maven", "name": "com.squareup.okhttp3:okhttp"},
+                        "ranges": [
+                            {
+                                "type": "ECOSYSTEM",
+                                "events": [
+                                    {"introduced": "4.0.0"},
+                                    {"fixed": "4.10.0"},
+                                ],
+                            }
+                        ],
+                    }
+                ],
+            },
+            {
+                "id": "OSV-OPENSSL-111",
+                "aliases": ["CVE-2023-0286"],
+                "summary": "OpenSSL X.400 type confusion",
+                "database_specific": {"severity": "HIGH"},
+                "affected": [
+                    {
+                        "package": {"ecosystem": "Generic", "name": "openssl", "purl": "pkg:generic/openssl"},
+                        "ranges": [
+                            {
+                                "type": "ECOSYSTEM",
+                                "events": [
+                                    {"introduced": "1.1.1"},
+                                    {"fixed": "1.1.1t"},
+                                ],
+                            }
+                        ],
+                    }
+                ],
+            },
+            {
+                "id": "GHSA-withdrawn-0001",
+                "aliases": ["CVE-2099-0001"],
+                "withdrawn": "2024-01-01T00:00:00Z",
+                "affected": [
+                    {
+                        "package": {"ecosystem": "Maven", "name": "androidx.core:core"},
+                        "versions": ["1.12.0"],
+                    }
+                ],
+            },
+        ]
+
+    def test_offline_osv_db_directory_zip_and_json_no_network(self):
+        from lib import osv
+
+        advisories = self._sample_advisories()
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            zip_db = root / "osv-maven.zip"
+            with zipfile.ZipFile(zip_db, "w") as z:
+                for adv in advisories:
+                    z.writestr(f"Maven/{adv['id']}.json", json.dumps(adv))
+
+            dir_db = root / "osv-dir"
+            (dir_db / "Maven").mkdir(parents=True)
+            for adv in advisories:
+                (dir_db / "Maven" / f"{adv['id']}.json").write_text(json.dumps(adv), encoding="utf-8")
+
+            json_db = root / "osv-index.json"
+            json_db.write_text(json.dumps({"vulns": advisories}), encoding="utf-8")
+
+            deps = [
+                {
+                    "fileName": "META-INF/com.squareup.okhttp3_okhttp.version",
+                    "group": "com.squareup.okhttp3",
+                    "artifact": "okhttp",
+                    "version": "4.9.0",
+                    "identifiers": ["pkg:maven/com.squareup.okhttp3/okhttp@4.9.0"],
+                },
+                {
+                    "fileName": "META-INF/androidx.core_core.version",
+                    "group": "androidx.core",
+                    "artifact": "core",
+                    "version": "1.12.0",
+                    "identifiers": ["pkg:maven/androidx.core/core@1.12.0"],
+                },
+                {
+                    "fileName": "okhttp3-4.12.0.dex",
+                    "group": "com.squareup.okhttp3",
+                    "artifact": "okhttp3",
+                    "version": "4.12.0",
+                    "identifiers": ["pkg:maven/com.squareup.okhttp3/okhttp3@4.12.0"],
+                },
+                {
+                    "fileName": "lib/arm64-v8a/libcrypto.so",
+                    "group": None,
+                    "artifact": "openssl",
+                    "version": "1.1.1q",
+                    "identifiers": ["pkg:generic/openssl@1.1.1q"],
+                },
+                {
+                    "fileName": "lib/arm64-v8a/libcrypto-patched.so",
+                    "group": None,
+                    "artifact": "openssl",
+                    "version": "1.1.1w",
+                    "identifiers": ["pkg:generic/openssl@1.1.1w"],
+                },
+            ]
+
+            with mock.patch("requests.post", side_effect=AssertionError("offline OSV DB must not call network")):
+                for db_target in (zip_db, dir_db, json_db):
+                    stats: dict = {}
+                    hits = osv.query_batch(
+                        deps,
+                        cfg={"enabled": False, "offline_db_path": str(db_target)},
+                        stats=stats,
+                    )
+                    self.assertEqual(stats["mode"], "offline_db")
+                    cves = {h["cve"] for h in hits}
+                    self.assertEqual(cves, {"CVE-2023-3635", "CVE-2023-0286"}, f"mismatch on {db_target}")
+                    # Patched okhttp@4.12.0, patched openssl@1.1.1w, and withdrawn advisory must not match.
+                    self.assertEqual(len(hits), 2)
+
+                # DEX okhttp3@4.9.0 without META-INF also matches upstream Maven com.squareup.okhttp3:okhttp advisories.
+                dex_only_hits = osv.query_batch(
+                    [{
+                        "fileName": "okhttp3-4.9.0.dex",
+                        "group": "com.squareup.okhttp3",
+                        "artifact": "okhttp3",
+                        "version": "4.9.0",
+                        "identifiers": ["pkg:maven/com.squareup.okhttp3/okhttp3@4.9.0"],
+                    }],
+                    cfg={"enabled": False, "offline_db_path": str(zip_db)},
+                )
+                self.assertEqual([h["cve"] for h in dex_only_hits], ["CVE-2023-3635"])
+
+    def test_sca_run_offline_db_on_r8_apk_with_meta_inf_and_native_banners(self):
+        from lib import sbom as SB
+        from lib import sca
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            work = root / "work"
+            db_zip = root / "offline_osv.zip"
+            with zipfile.ZipFile(db_zip, "w") as dz:
+                for adv in self._sample_advisories():
+                    dz.writestr(f"vulns/{adv['id']}.json", json.dumps(adv))
+
+            apk = root / "r8_modern.apk"
+            with zipfile.ZipFile(apk, "w") as z:
+                z.writestr("AndroidManifest.xml", b"manifest")
+                z.writestr("META-INF/com.squareup.okhttp3_okhttp.version", "4.9.0\n")
+                z.writestr("META-INF/androidx.core_core.version", "1.12.0\n")
+                z.writestr("classes.dex", b"Lokhttp3/OkHttpClient; okhttp/4.9.0 Lkotlin/jvm/internal/Intrinsics;")
+                z.writestr("lib/arm64-v8a/libcrypto.so", b"\x00OpenSSL 1.1.1q  5 Jul 2022\x00")
+
+            cfg = C.Config({
+                "paths": {"work": str(work), "reports": str(root / "reports")},
+                "sca": {
+                    "include_dex_fingerprints": True,
+                    "osv": {
+                        "enabled": False,
+                        "offline_db_path": str(db_zip),
+                    },
+                },
+                "sbom": {"enabled": True, "spdx": True, "include_dex_fingerprints": True},
+            })
+
+            with mock.patch("requests.post", side_effect=AssertionError("no network in offline mode")), \
+                 mock.patch("lib.sca._run_dc", return_value=None):
+                rc = sca.run([apk], cfg=cfg)
+                self.assertEqual(rc, 0)
+
+            app_work = C.workdir_for(apk, cfg=cfg)
+            sca_doc = C.read_json(app_work / "sca.json")
+            self.assertIn("osv: queried (offline db; 2 finding(s))", sca_doc["db_state"])
+            finding_cves = {f["cve"] for f in sca_doc["findings"]}
+            self.assertEqual(finding_cves, {"CVE-2023-3635", "CVE-2023-0286"})
+
+            dep_purls = {p for d in sca_doc["dependencies"] for p in d.get("identifiers", [])}
+            self.assertIn("pkg:maven/com.squareup.okhttp3/okhttp@4.9.0", dep_purls)
+            self.assertIn("pkg:maven/androidx.core/core@1.12.0", dep_purls)
+            self.assertIn("pkg:generic/openssl@1.1.1q", dep_purls)
+            self.assertIn("pkg:maven/org.jetbrains.kotlin/kotlin-stdlib", dep_purls)
+
+            info = SB.export_sbom(apk, cfg=cfg, workdir=app_work)
+            self.assertEqual(info["components"], 4)
+            cdx = C.read_json(app_work / SB.CDX_FILENAME)
+            spdx = C.read_json(app_work / SB.SPDX_FILENAME)
+            self.assertEqual(SB.validate_cyclonedx(cdx), [])
+            self.assertEqual(SB.validate_spdx(spdx), [])
+
+    def test_osv_scanner_inherits_sca_offline_db_dir_when_empty(self):
+        from lib import osv_scanner as OS
+
+        with tempfile.TemporaryDirectory() as td:
+            db_dir = Path(td) / "osv_db"
+            db_dir.mkdir()
+            (db_dir / "adv.json").write_text("{}", encoding="utf-8")
+            resolved, _, _ = OS._offline_db_limits({
+                "analyzers": {"osv_scanner": {"enabled": True, "offline_db_dir": ""}},
+                "sca": {"osv": {"offline_db_path": str(db_dir)}},
+            })
+            self.assertEqual(resolved, str(db_dir))
+
+    def test_correlate_deduplicates_sca_cve_across_meta_inf_and_osv_scanner(self):
+        from lib import correlate
+
+        f_osv = {
+            "rule_id": "SCA-OSV",
+            "title": "CVE-2023-3635 in META-INF/com.squareup.okhttp3_okhttp.version",
+            "severity": "high",
+            "confidence": "confirmed",
+            "dependency": "META-INF/com.squareup.okhttp3_okhttp.version",
+            "location": "META-INF/com.squareup.okhttp3_okhttp.version",
+            "cve": "CVE-2023-3635",
+            "aliases": ["CVE-2023-3635", "GHSA-w33c-445m-f8w7"],
+            "version": "4.9.0",
+            "source": "osv",
+        }
+        f_scanner = {
+            "rule_id": "SCA-OSV",
+            "title": "GHSA-w33c-445m-f8w7 in com.squareup.okhttp3:okhttp",
+            "severity": "medium",
+            "confidence": "confirmed",
+            "dependency": "com.squareup.okhttp3:okhttp",
+            "location": "com.squareup.okhttp3:okhttp",
+            "cve": "CVE-2023-3635",
+            "aliases": ["GHSA-w33c-445m-f8w7", "CVE-2023-3635"],
+            "version": "4.9.0",
+            "source": "osv_scanner",
+        }
+        # Distinct Maven groups both named "core" must not merge onto one finding.
+        f_core_a = {
+            "rule_id": "SCA-OSV",
+            "title": "CVE-2024-1111 in META-INF/androidx.core_core.version",
+            "severity": "medium",
+            "confidence": "confirmed",
+            "dependency": "META-INF/androidx.core_core.version",
+            "location": "META-INF/androidx.core_core.version",
+            "cve": "CVE-2024-1111",
+            "version": "1.12.0",
+            "source": "osv",
+        }
+        f_core_b = {
+            "rule_id": "SCA-OSV",
+            "title": "CVE-2024-1111 in com.other:core",
+            "severity": "medium",
+            "confidence": "confirmed",
+            "dependency": "com.other:core",
+            "location": "com.other:core",
+            "cve": "CVE-2024-1111",
+            "version": "1.12.0",
+            "source": "osv_scanner",
+        }
+        res = correlate.correlate_findings([f_osv, f_scanner, f_core_a, f_core_b])
+        self.assertEqual(len(res), 3)
+        merged_ok = next(r for r in res if r.get("cve") == "CVE-2023-3635")
+        self.assertIn("osv", merged_ok.get("sources", []))
+        self.assertIn("osv_scanner", merged_ok.get("sources", []))
+
+    def test_offline_osv_edge_cases_version_empty_corrupt_zip_symlinks_and_null_cap(self):
+        from lib import osv
+
+        # Empty version strings and empty OSV range events must not raise ValueError.
+        self.assertIsInstance(osv._compare_versions("1.0.0", ""), int)
+        self.assertIsInstance(osv._compare_versions("", "+build1"), int)
+        self.assertFalse(osv._version_in_range("1.0.0", {"type": "ECOSYSTEM", "events": [{"introduced": ""}]}))
+
+        adv = self._sample_advisories()[0]
+        dep = {
+            "fileName": "META-INF/com.squareup.okhttp3_okhttp.version",
+            "group": "com.squareup.okhttp3",
+            "artifact": "okhttp",
+            "version": "4.9.0",
+            "identifiers": ["pkg:maven/com.squareup.okhttp3/okhttp@4.9.0"],
+        }
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            db_dir = root / "db_dir"
+            db_dir.mkdir()
+            (db_dir / "corrupt.zip").write_bytes(b"not a zip archive")
+
+            # Zip containing symlink entries + valid advisory; symlinks must not exhaust entry cap.
+            good_zip = db_dir / "valid.zip"
+            with zipfile.ZipFile(good_zip, "w") as z:
+                for i in range(10):
+                    zi = zipfile.ZipInfo(f"Maven/sym_{i}.json")
+                    zi.create_system = 3
+                    zi.external_attr = (stat.S_IFLNK | 0o777) << 16
+                    z.writestr(zi, "/etc/passwd")
+                z.writestr("Maven/good.json", json.dumps(adv))
+
+            stats: dict = {}
+            hits = osv.query_batch(
+                [dep],
+                cfg={
+                    "enabled": False,
+                    "offline_db_path": str(db_dir),
+                    "max_offline_db_bytes": None,
+                },
+                stats=stats,
+            )
+            self.assertEqual([h["cve"] for h in hits], ["CVE-2023-3635"])
+            self.assertEqual(stats["db_entries_scanned"], 1)
+
+            # Tilde expansion must occur cleanly in query_offline_db.
+            with self.assertRaises(FileNotFoundError) as ctx:
+                osv.query_offline_db([dep], "~/nonexistent_secaudit_osv_db")
+            self.assertNotIn("~", str(ctx.exception))
 
 
 if __name__ == "__main__":

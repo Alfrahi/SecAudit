@@ -1,7 +1,8 @@
 {
   "name": "osv_scanner",
   "version": "1.0",
-  "description": "OSV-Scanner offline vulnerability scan over CycloneDX SBOM",
+  "description": "OSV-Scanner offline vulnerability scan over CycloneDX SBOM (requires pre-populated offline_db_dir; falls back cleanly to built-in sca.osv.offline_db_path when configured)",
+  "offline_guidance": "Pre-fetch OSV ecosystem zip/json dumps offline on an internet-connected builder (`osv-scanner --download-offline-databases --local-db-path /path/to/osv-db`) and set `analyzers.osv_scanner.offline_db_dir`, or set `sca.osv.offline_db_path` to use SecAudit's pure-Python offline OSV matcher without external binaries.",
   "license": "Apache-2.0 (external CLI invoked strictly via subprocess)",
   "attribution": "OSV-Scanner (https://github.com/google/osv-scanner) is an external optional dependency invoked strictly via subprocess (`osv-scanner --offline`).",
   "offline": true,

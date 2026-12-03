@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from . import common as C
+from . import sbom as SB
 from . import schema as SC
 
 CANONICAL_ALIASES = SC.CANONICAL_ALIASES
@@ -865,6 +866,7 @@ def correlate_findings(
             f_aliases = _cve_aliases(f)
             f_dep = _norm(f.get("dependency") or f.get("location") or "")
             f_ver = _norm(f.get("version") or "")
+            f_coord, f_bare = SB.cve_component_tokens(f)
             if f_aliases:
                 for candidate in rule_hits:
                     c_aliases = _cve_aliases(candidate)
@@ -873,7 +875,17 @@ def correlate_findings(
                         c_ver = _norm(candidate.get("version") or "")
                         f_base = Path(f_dep).name if f_dep else ""
                         c_base = Path(c_dep).name if c_dep else ""
-                        dep_matches = not f_dep or not c_dep or f_dep == c_dep or (f_base and c_base and f_base == c_base)
+                        c_coord, c_bare = SB.cve_component_tokens(candidate)
+                        if not f_dep or not c_dep:
+                            dep_matches = True
+                        elif f_coord and c_coord:
+                            dep_matches = (f_coord == c_coord)
+                        else:
+                            dep_matches = (
+                                f_dep == c_dep
+                                or (f_base and c_base and f_base == c_base)
+                                or (f_bare and c_bare and f_bare == c_bare)
+                            )
                         ver_matches = not f_ver or not c_ver or f_ver == c_ver
                         if dep_matches and ver_matches:
                             match = candidate
