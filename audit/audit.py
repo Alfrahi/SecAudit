@@ -12,6 +12,7 @@ Usage:
   audit start     {mobsf,zap}         # alias for `<service> start`
   audit dynamic   [--apk X] [--pkg P] [--duration N]
               [--spoof] [--hide-root] [--unpin] [--proxy]
+              [--no-clear] [--exercise [MODE]]
   audit zap start                     # start passive ZAP daemon
   audit zap export [--out DIR] [--apk X]   # export passive alerts
   audit report    [--apk X] [--fail-on SEV]   # render reports
@@ -19,6 +20,7 @@ Usage:
   audit all       [--apk X] [--skip X ...] [--no-decompile]
               [--with-dynamic] [--duration N] [--proxy]
               [--spoof] [--hide-root] [--unpin]
+              [--no-clear] [--exercise [MODE]]
 
 Every command accepts --config / --work-dir / --reports-dir; without --apk it
 targets every apks/*.apk (sorted).  Full reference: audit/README.md.
@@ -133,6 +135,11 @@ def build_parser() -> argparse.ArgumentParser:
     dyn.add_argument("--unpin", action="store_true", help="permit TLS trust failures (observe traffic)")
     dyn.add_argument("--proxy", action="store_true",
                      help="mirror emulator traffic through passive ZAP")
+    dyn.add_argument("--no-clear", action="store_true",
+                     help="preserve existing app data on device (skips pm clear and post-run uninstall)")
+    dyn.add_argument("--exercise", nargs="?", const="full", default=None,
+                     choices=["none", "components", "ui", "full"],
+                     help="automated component/UI exerciser mode (default: config dynamic.exercise or none; bare flag sets full)")
     zap = add("zap", "passive web proxy controller")
     zap_sub = zap.add_subparsers(dest="zap_action", metavar="{start,export}")
     zap_sub.add_parser("start", help="start the local ZAP daemon in safe/passive mode",
@@ -201,6 +208,11 @@ def build_parser() -> argparse.ArgumentParser:
     allp.add_argument("--spoof", action="store_true", help="with --with-dynamic: report physical-device build props")
     allp.add_argument("--hide-root", action="store_true", help="with --with-dynamic: make root checks report not-rooted")
     allp.add_argument("--unpin", action="store_true", help="with --with-dynamic: permit TLS trust failures (observe traffic)")
+    allp.add_argument("--no-clear", action="store_true",
+                      help="with --with-dynamic: preserve existing app data on device (skips pm clear and post-run uninstall)")
+    allp.add_argument("--exercise", nargs="?", const="full", default=None,
+                      choices=["none", "components", "ui", "full"],
+                      help="with --with-dynamic: automated component/UI exerciser mode (default: config or none; bare flag sets full)")
     allp.add_argument("--fail-on", choices=["critical", "high", "medium", "low"],
                       default=None,
                       help="exit with status 3 if any finding is at or above this severity")
@@ -874,6 +886,8 @@ def _run_dynamic_stage(
     strict: bool,
     lock: threading.Lock | None = None,
     platform: str = "auto",
+    no_clear: bool = False,
+    exercise: str | None = None,
 ) -> tuple[int, int | None]:
     guard = lock if lock is not None else nullcontext()
     with guard:
@@ -885,13 +899,20 @@ def _run_dynamic_stage(
         try:
             ios_apks = [a for a in apks if _resolve_is_ios(a, platform)]
             android_apks = [a for a in apks if not _resolve_is_ios(a, platform)]
+            dyn_extra: dict[str, object] = {}
+            if no_clear:
+                dyn_extra["no_clear"] = True
+            if exercise is not None:
+                dyn_extra["exercise"] = exercise
             rc = 0
             if not apks:
                 if str(platform or "auto").lower().strip() == "ios":
                     from lib.ios import run_ios_dynamic
+                    if no_clear or (exercise and exercise != "none"):
+                        C.info("iOS dynamic stage ignores Android --no-clear/--exercise flags")
                     rc = run_ios_dynamic([], pkg=pkg, duration=duration, opts=opts, cfg=cfg)
                 else:
-                    rc = dyn_mod.run([], pkg=pkg, duration=duration, opts=opts, via_proxy=via_proxy, cfg=cfg)
+                    rc = dyn_mod.run([], pkg=pkg, duration=duration, opts=opts, via_proxy=via_proxy, cfg=cfg, **dyn_extra)
             else:
                 if android_apks:
                     rc = dyn_mod.run(
@@ -901,9 +922,12 @@ def _run_dynamic_stage(
                         opts=opts,
                         via_proxy=via_proxy,
                         cfg=cfg,
+                        **dyn_extra,
                     )
                 if ios_apks:
                     from lib.ios import run_ios_dynamic
+                    if no_clear or (exercise and exercise != "none"):
+                        C.info("iOS dynamic stage ignores Android --no-clear/--exercise flags")
                     ios_rc = run_ios_dynamic(
                         ios_apks,
                         pkg=pkg,
@@ -1334,6 +1358,8 @@ def main(argv=None) -> int:
             cfg=cfg,
             strict=getattr(args, "strict", False),
             platform=getattr(args, "platform", "auto"),
+            no_clear=getattr(args, "no_clear", False),
+            exercise=getattr(args, "exercise", None),
         )
         return err_rc if err_rc is not None else rc
 
@@ -1463,6 +1489,8 @@ def main(argv=None) -> int:
                     strict=strict,
                     lock=service_lock,
                     platform=plat,
+                    no_clear=getattr(args, "no_clear", False),
+                    exercise=getattr(args, "exercise", None),
                 )
                 if err_rc is not None:
                     return err_rc

@@ -184,11 +184,11 @@ globals may be given before or after the command at any nesting depth.
 | `mobsf start\|stop\|status` | Manage the local MobSF container (create/stop/inspect) |
 | `mobsf [--apk X]` | MobSF upload/scan/report via REST API |
 | `start mobsf\|zap` | Alias for `<service> start` (same code path) |
-| `dynamic [--apk X] [--pkg P] [--platform P] [--duration N] [--spoof] [--hide-root] [--unpin] [--proxy]` | Frida hooks on device (Android Java or opt-in iOS ObjC) |
+| `dynamic [--apk X] [--pkg P] [--platform P] [--duration N] [--spoof] [--hide-root] [--unpin] [--proxy] [--no-clear] [--exercise [MODE]]` | Frida hooks on device (Android Java or opt-in iOS ObjC) |
 | `zap start` / `zap export [--out DIR] [--apk X]` | Start passive proxy / dump findings |
 | `report [--apk X] [--platform P] [--format FMT] [--compact-json] [--fail-on SEV] [--fail-on-confidence CONF] [--fail-on-coverage] [--coverage-gate GATE] [--include-potential] [--compare PREV_JSON] [--fail-on-regression] [--explain-score] [--bundle OUT_ZIP]` | Render reports (markdown, json, sarif, html) per app, plus SUMMARY (`--compact-json` strips markdown blobs from JSON metadata; `--compare` and `--bundle` target a single `--apk`) |
 | `clean [--apk X] [--yes]` | Reclaim work/ disk + `.cache/`; keeps every JSON result |
-| `all [--apk X] [--platform P] [--jobs N] [--format FMT] [--compact-json] [--fail-on-coverage] [--coverage-gate GATE] [--skip X] [--no-decompile] [--no-cache] [--include-sdk-sources] [--with-dynamic] [--duration N] [--proxy] [--compare PREV_JSON] [--fail-on-regression] [--explain-score] [--bundle OUT_ZIP] ...` | Everything except `dynamic` (parallelised across targets via --jobs) |
+| `all [--apk X] [--platform P] [--jobs N] [--format FMT] [--compact-json] [--fail-on-coverage] [--coverage-gate GATE] [--skip X] [--no-decompile] [--no-cache] [--include-sdk-sources] [--with-dynamic] [--duration N] [--proxy] [--spoof] [--hide-root] [--unpin] [--no-clear] [--exercise [MODE]] [--compare PREV_JSON] [--fail-on-regression] [--explain-score] [--bundle OUT_ZIP] ...` | Everything except `dynamic` (parallelised across targets via --jobs) |
 
 `--format` accepts `markdown` (default), `json`, `sarif` or `html`.
 `--coverage-gate` (`stage`, `control` or `test`) selects which coverage
@@ -205,6 +205,12 @@ before `--fail-on`).
 in the emulator; they are recorded in the report as environment controls so the
 reader can judge the result. `--proxy` mirrors the emulator's traffic through
 the local passive ZAP (`dynamic --proxy`, or `all --with-dynamic --proxy`).
+`--no-clear` preserves existing app data on the device (skipping both `pm clear`
+before spawn and post-run uninstall) so authenticated sessions survive across
+interactive and automated runs. `--exercise [MODE]` (`none|components|ui|full`,
+bare flag defaults to `full`) runs the bounded component and UI exerciser during
+the observation window. Both `--no-clear` and `--exercise` are Android-only
+(logged and ignored on `--platform ios` / `.ipa` targets).
 
 `zap start` launches ZAP in `safe` mode (ZAP has no `passive` mode; passive
 scanning is enabled separately and active scanners are disabled). `zap export`
@@ -442,7 +448,9 @@ machine-specific absolute paths.
   "native": { "enabled": true },        // pure-Python ELF hardening/JNI .so rules
 
   "dynamic": { "surface_unmatched_events": false, "uninstall_after": true,
-               "enable_child_gating": false },
+               "enable_child_gating": true, "clear_data": true,
+               "exercise": "none", "exercise_max_components": 25,
+               "exercise_ui_steps": 15, "exercise_monkey_events": 25 },
 
   "cache": { "enabled": true, "max_entries": 20, "max_bytes": 2147483648 },
 
@@ -988,6 +996,42 @@ the launch intent (`am start -n <pkg>/<launchActivity>`, from the inventory, wit
 a `monkey` fallback) if the process did not resume into it directly. Nothing is
 ever sent to a third party beyond what the app itself sends.
 
+### Session preservation (`--no-clear`) & automated exerciser (`--exercise`)
+
+* By default, `dynamic.run()` clears app data (`pm clear`) before spawning and
+  uninstalls the app afterwards (`dynamic.uninstall_after: true`). Passing
+  `--no-clear` (or setting `dynamic.clear_data: false`) skips both `pm clear`
+  and post-run uninstall so an analyst can authenticate once on the device or
+  emulator and keep session state across repeated runs.
+* Opting into `--exercise [none|components|ui|full]` (or setting
+  `dynamic.exercise` in `config.json`; Android-only, ignored on `--platform ios`)
+  runs a bounded, package-confined exerciser after `07_ipc.js`'s 2.5s
+  component hook installer settles (interactive `duration=0` TTY runs with
+  exercising enabled enforce a 120s deadline on the exerciser before prompting):
+  * `components`: reads extracted `static.json` / `inventory.json` (or
+    `apktool/AndroidManifest.xml`), filters fallback `manifest.deeplinks`
+    through exported and permission checks, allocates targets round-robin across
+    exported activities, `<intent-filter>` `<data>` deep-link URIs, and custom
+    (non-protected) broadcast receiver actions up to
+    `dynamic.exercise_max_components` (default 25, hard cap 200), and drives
+    validated `am start` / `am broadcast` calls. Disabled, non-exported,
+    targetSdk 31+ blocked, signature-protected, unsafe, and protected system
+    actions are skipped and recorded with explicit reasons.
+  * `ui`: runs bounded `uiautomator dump` + `input tap` traversal (up to
+    `dynamic.exercise_ui_steps`, default 15, hard cap 100) strictly restricted to
+    nodes belonging to `<package>` (ignoring SystemUI/Settings and destructive
+    labels such as logout/delete-account, and never logging password input
+    text), followed by a bounded package-constrained `monkey -p <package>` burst
+    (up to `dynamic.exercise_monkey_events`, default 25, hard cap 500) with
+    `--pct-touch 100 --pct-appswitch 0 --pct-motion 0 --pct-syskeys 0 --pct-anyevent 0 --pct-majornav 0`.
+    Foreground package checks (`dumpsys activity activities`) recover back to
+    `<package>` if a tap redirects externally.
+  * `full` (also selected by a bare `--exercise` flag): runs `components` then `ui`.
+* Exercised vs. skipped targets and UI metrics are recorded under
+  `exercise_coverage` in `dynamic/findings.json` and surfaced via `coverage.py`,
+  `coverage.json`, and §1.1 / JSON report (`metadata.dynamic_coverage`, or
+  `coverage.dynamic` under `--compact-json`).
+
 ### Java bridge realities
 
 * Frida 17 no longer injects the `Java` bridge into scripts. `dynamic.load_scripts()`
@@ -1022,11 +1066,18 @@ On Android 15, `frida` enumerates processes by app *label* (e.g. "Vuln
 Fixture"), not package name. The toolkit spawns the package directly, attaches
 to that spawned PID, and polls `adb shell pidof <package>` plus `adb shell ps`
 to detect child/companion processes (`:remote`, WebView `sandboxed_process*`) or
-re-spawned PIDs. Setting `dynamic.enable_child_gating: true` enables Frida child
-gating (`child-added`) to attach forked child PIDs; any uninstrumented child or
-Zygote-forked process is recorded in `dynamic/findings.json` (`process_coverage`)
-and emitted as a `DYN-COVERAGE-GAP` (`uninstrumented_child_process`) rather than
-omitted silently.
+re-spawned PIDs. `dynamic.enable_child_gating` defaults to `true`, enabling
+Frida child gating (`child-added`) to attach forked child PIDs; when the Frida
+device/session lacks child-gating support, `dynamic.run()` cleans up any
+registered listener, falls back gracefully to discrete process-discovery
+checkpoints (post-launch, post-exercise, pre-detach — recording
+`child_gating_fallback_reason`), and always resumes failed child-attach PIDs so
+the target never deadlocks (short-lived children that exit strictly between
+checkpoints may not be observed when child gating is unavailable). Any
+uninstrumented child or Zygote-forked process is recorded in
+`dynamic/findings.json` (`process_coverage`) and emitted as a
+`DYN-COVERAGE-GAP` (`uninstrumented_child_process`) rather than omitted
+silently.
 
 With `--unpin`, `04_ssl.js` also covers Android Network Security Config
 (`NetworkSecurityTrustManager.checkPins` / `checkServerTrusted`), Conscrypt
@@ -1551,8 +1602,8 @@ when exactly one dynamic target exists, or explicitly via `--apk`/`--out`, so `r
 
 Whatever ends a dynamic run — success, interrupt or crash — the prior device
 proxy is restored (or cleared if none existed) once at the end and the audited app is uninstalled
-(`dynamic.uninstall_after`, default `true`; set it `false` to keep the app
-installed). Events collected before a mid-run failure are still persisted, so
+(`dynamic.uninstall_after`, default `true`; set it `false`, or pass `--no-clear` /
+`dynamic.clear_data: false`, to keep the app and its data installed). Events collected before a mid-run failure are still persisted, so
 `report` sees the evidence. A single uncooperative APK (frida refuses the
 attach, an agent crash) is logged, cleaned up and skipped — the remaining
 targets still run and the stage reports failure with exit code 1 — while a
@@ -1602,7 +1653,9 @@ result JSON files themselves — `inventory.json`, `static.json`, `sca.json`,
 which `clean` preserves, so coverage stays truthful after intermediates are
 reclaimed. Each row shows whether the stage **ran**, the age of its result
 (**stale** when older than `config.json: report.stale_after_days`, default 30),
-the findings it contributed and the surfaces it speaks for. `SUMMARY.md`
+the findings it contributed and the surfaces it speaks for (including
+`dynamic/findings.json` `exercise_coverage` and `process_coverage` metrics
+under §1.1 when present). `SUMMARY.md`
 carries a per-app coverage column plus a "Stage coverage notes" list, and
 `report --fail-on` prints an extra warning when gating on incomplete or stale
 results (additive only — the exit status still depends purely on severity).
@@ -1923,7 +1976,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1347 passed, 6 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1358 passed, 6 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .

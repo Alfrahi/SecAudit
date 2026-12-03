@@ -834,6 +834,11 @@ KNOWN_CONFIG_SCHEMA = {
         "surface_unmatched_events": (bool,),
         "uninstall_after": (bool,),
         "enable_child_gating": (bool,),
+        "clear_data": (bool,),
+        "exercise": (str,),
+        "exercise_max_components": (int,),
+        "exercise_ui_steps": (int,),
+        "exercise_monkey_events": (int,),
     },
     "cache": {
         "enabled": (bool,),
@@ -1235,6 +1240,32 @@ def validate_config(cfg: dict) -> list[str]:
                             f"scan.crossplatform.{xk} expected positive integer, got {xv!r}"
                         )
 
+    dyn_cfg = cfg.get("dynamic")
+    if isinstance(dyn_cfg, dict):
+        if "exercise" in dyn_cfg and dyn_cfg["exercise"] is not None:
+            ex_mode = dyn_cfg["exercise"]
+            if isinstance(ex_mode, str) and ex_mode.strip().lower() not in ("none", "components", "ui", "full"):
+                warnings.append(
+                    f"invalid dynamic.exercise '{ex_mode}'; expected one of none|components|ui|full (falling back to 'none')"
+                )
+        for dkey, dmin, dmax in (
+            ("exercise_max_components", 1, 200),
+            ("exercise_ui_steps", 0, 100),
+            ("exercise_monkey_events", 0, 500),
+        ):
+            if dkey in dyn_cfg and dyn_cfg[dkey] is not None:
+                dval = dyn_cfg[dkey]
+                if isinstance(dval, bool) or not isinstance(dval, int):
+                    pass
+                elif dval < dmin:
+                    warnings.append(
+                        f"dynamic.{dkey} must be at least {dmin}, got {dval} (falling back to default)"
+                    )
+                elif dval > dmax:
+                    warnings.append(
+                        f"dynamic.{dkey} must be at most {dmax}, got {dval} (will be capped at {dmax})"
+                    )
+
     for w in warnings:
         warn(f"config schema warning: {w}")
 
@@ -1460,7 +1491,12 @@ def load_config(path: Path | str | None = None) -> Config:
         "dynamic": {
             "surface_unmatched_events": False,
             "uninstall_after": True,
-            "enable_child_gating": False,
+            "enable_child_gating": True,
+            "clear_data": True,
+            "exercise": "none",
+            "exercise_max_components": 25,
+            "exercise_ui_steps": 15,
+            "exercise_monkey_events": 25,
         },
         "cache": {
             "enabled": True,

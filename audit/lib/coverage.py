@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import time
 from pathlib import Path
+from typing import Any
 
 from . import common as C
 
@@ -127,8 +128,203 @@ def stage_status(base: Path, stale_after_days: int = 30) -> dict:
                 entry["age_days"] = None
             entry["stale"] = entry["age_days"] is not None and entry["age_days"] > stale_after_days
             entry["findings"] = _findings_count(stage, path)
+            if stage == "dynamic":
+                dyn_cov = dynamic_coverage_details(path)
+                if dyn_cov is not None:
+                    entry["dynamic_coverage"] = dyn_cov
         out[stage] = entry
     return out
+
+
+def _safe_int(val: Any, default: int = 0) -> int:
+    """Safely coerce an untrusted JSON integer, rejecting booleans and invalid values."""
+    if isinstance(val, bool) or val is None:
+        return default
+    try:
+        parsed = int(val)
+    except (TypeError, ValueError):
+        return default
+    return parsed if parsed >= 0 else default
+
+
+def _safe_list(val: Any) -> list:
+    return val if isinstance(val, list) else []
+
+
+def dynamic_coverage_details(path_or_base: Path) -> dict[str, Any] | None:
+    """Extract redacted exercise and multi-process coverage metrics from ``dynamic/findings.json``."""
+    p = Path(path_or_base)
+    if p.is_dir():
+        p = p / "dynamic" / "findings.json"
+    if not p.is_file():
+        return None
+    data = C.read_json(p)
+    if not isinstance(data, dict):
+        return None
+    ex = data.get("exercise_coverage")
+    pc = data.get("process_coverage")
+    if not isinstance(ex, dict) and not isinstance(pc, dict):
+        return None
+
+    out: dict[str, Any] = {}
+    if isinstance(ex, dict):
+        counts = ex.get("counts") if isinstance(ex.get("counts"), dict) else {}
+        disc = ex.get("targets_discovered") if isinstance(ex.get("targets_discovered"), dict) else {}
+        ex_list = _safe_list(ex.get("exercised"))
+        sk_list = _safe_list(ex.get("skipped"))
+        out["exercise"] = {
+            "mode": str(ex.get("mode") or "none"),
+            "clear_data": bool(ex.get("clear_data", True)),
+            "source": str(ex.get("source") or "none"),
+            "targets_discovered": {
+                "activities": _safe_int(disc.get("activities")),
+                "deeplinks": _safe_int(disc.get("deeplinks")),
+                "broadcasts": _safe_int(disc.get("broadcasts")),
+                "total": _safe_int(disc.get("total")),
+            },
+            "counts": {
+                "activities_exercised": _safe_int(counts.get("activities_exercised")),
+                "activities_skipped": _safe_int(counts.get("activities_skipped")),
+                "deeplinks_exercised": _safe_int(counts.get("deeplinks_exercised")),
+                "deeplinks_skipped": _safe_int(counts.get("deeplinks_skipped")),
+                "broadcasts_exercised": _safe_int(counts.get("broadcasts_exercised")),
+                "broadcasts_skipped": _safe_int(counts.get("broadcasts_skipped")),
+                "ui_steps": _safe_int(counts.get("ui_steps")),
+                "ui_taps": _safe_int(counts.get("ui_taps")),
+                "monkey_events": _safe_int(counts.get("monkey_events")),
+                "off_package_recoveries": _safe_int(counts.get("off_package_recoveries")),
+                "exercised_total": _safe_int(counts.get("exercised_total")),
+                "skipped_total": _safe_int(counts.get("skipped_total")),
+            },
+            "exercised_sample": [
+                C.redact_data(item) for item in ex_list[:25]
+                if isinstance(item, dict)
+            ],
+            "skipped_sample": [
+                C.redact_data(item) for item in sk_list[:25]
+                if isinstance(item, dict)
+            ],
+        }
+    if isinstance(pc, dict):
+        inst = _safe_list(pc.get("instrumented_pids"))
+        obs = _safe_list(pc.get("observed_processes"))
+        uninst = _safe_list(pc.get("uninstrumented_processes"))
+        proc_info: dict[str, Any] = {
+            "child_gating_enabled": bool(pc.get("child_gating_enabled", False)),
+            "child_gating_requested": bool(pc.get("child_gating_requested", pc.get("child_gating_enabled", False))),
+            "instrumented_count": len(inst),
+            "observed_count": len(obs),
+            "uninstrumented_count": len(uninst),
+        }
+        if pc.get("child_gating_fallback_reason"):
+            proc_info["child_gating_fallback_reason"] = C.redact(str(pc["child_gating_fallback_reason"]))
+        if uninst:
+            proc_info["uninstrumented_names"] = [
+                C.redact(str(u.get("name") or "unknown"))
+                for u in uninst[:10]
+                if isinstance(u, dict)
+            ]
+        out["process"] = proc_info
+    return C.redact_data(out)
+
+
+def dynamic_coverage_summary(details: dict[str, Any] | None) -> str:
+    """Format a compact, redacted one-line summary of dynamic exercise and process coverage."""
+    if not isinstance(details, dict):
+        return ""
+    parts: list[str] = []
+    ex = details.get("exercise")
+    if isinstance(ex, dict):
+        cnt = ex.get("counts") if isinstance(ex.get("counts"), dict) else {}
+        disc = ex.get("targets_discovered") if isinstance(ex.get("targets_discovered"), dict) else {}
+        comp_ex = (
+            _safe_int(cnt.get("activities_exercised"))
+            + _safe_int(cnt.get("deeplinks_exercised"))
+            + _safe_int(cnt.get("broadcasts_exercised"))
+        )
+        comp_tot = _safe_int(disc.get("total"))
+        ex_str = (
+            f"exercise={ex.get('mode', 'none')} "
+            f"(components={comp_ex}/{comp_tot}, "
+            f"activities={_safe_int(cnt.get('activities_exercised'))}/{_safe_int(disc.get('activities'))}, "
+            f"deeplinks={_safe_int(cnt.get('deeplinks_exercised'))}/{_safe_int(disc.get('deeplinks'))}, "
+            f"broadcasts={_safe_int(cnt.get('broadcasts_exercised'))}/{_safe_int(disc.get('broadcasts'))}, "
+            f"ui_taps={_safe_int(cnt.get('ui_taps'))}, monkey={_safe_int(cnt.get('monkey_events'))}, "
+            f"skipped={_safe_int(cnt.get('skipped_total'))})"
+        )
+        parts.append(ex_str)
+        parts.append(f"clear_data={bool(ex.get('clear_data', True))}")
+    pc = details.get("process")
+    if isinstance(pc, dict):
+        cg_label = f"child_gating={bool(pc.get('child_gating_enabled', False))}"
+        if pc.get("child_gating_fallback_reason"):
+            cg_label += f" (fallback: {pc['child_gating_fallback_reason']})"
+        parts.append(cg_label)
+        parts.append(f"pids={_safe_int(pc.get('instrumented_count'))}/{_safe_int(pc.get('observed_count'))}")
+        if _safe_int(pc.get("uninstrumented_count")):
+            parts.append(f"uninstrumented={_safe_int(pc.get('uninstrumented_count'))}")
+    return C.redact("; ".join(parts))
+
+
+def render_dynamic_coverage_section(details: dict[str, Any] | None) -> str:
+    """Render a structured Markdown breakdown of dynamic exercise and process coverage."""
+    if not isinstance(details, dict) or not details:
+        return ""
+    lines = ["\n#### Dynamic Runtime & Exercise Coverage\n", "| Metric | Value |", "|---|---|"]
+    ex = details.get("exercise")
+    if isinstance(ex, dict):
+        cnt = ex.get("counts") if isinstance(ex.get("counts"), dict) else {}
+        disc = ex.get("targets_discovered") if isinstance(ex.get("targets_discovered"), dict) else {}
+        lines.append(f"| Exerciser mode | `{_clean_reason(ex.get('mode', 'none'))}` |")
+        lines.append(f"| Clear app data (`pm clear`) | `{bool(ex.get('clear_data', True))}` |")
+        lines.append(
+            f"| Exported activities exercised | {_safe_int(cnt.get('activities_exercised'))}/{_safe_int(disc.get('activities'))} "
+            f"(skipped: {_safe_int(cnt.get('activities_skipped'))}) |"
+        )
+        lines.append(
+            f"| Deep-link URIs exercised | {_safe_int(cnt.get('deeplinks_exercised'))}/{_safe_int(disc.get('deeplinks'))} "
+            f"(skipped: {_safe_int(cnt.get('deeplinks_skipped'))}) |"
+        )
+        lines.append(
+            f"| Exported broadcasts exercised | {_safe_int(cnt.get('broadcasts_exercised'))}/{_safe_int(disc.get('broadcasts'))} "
+            f"(skipped: {_safe_int(cnt.get('broadcasts_skipped'))}) |"
+        )
+        lines.append(
+            f"| UI traversal | steps={_safe_int(cnt.get('ui_steps'))}, taps={_safe_int(cnt.get('ui_taps'))}, "
+            f"monkey={_safe_int(cnt.get('monkey_events'))}, recoveries={_safe_int(cnt.get('off_package_recoveries'))} |"
+        )
+    pc = details.get("process")
+    if isinstance(pc, dict):
+        cg_val = f"`{bool(pc.get('child_gating_enabled', False))}`"
+        if pc.get("child_gating_fallback_reason"):
+            cg_val += f" (fallback: {_clean_reason(pc['child_gating_fallback_reason'])})"
+        lines.append(f"| Frida child gating | {cg_val} |")
+        lines.append(
+            f"| Target processes instrumented | {_safe_int(pc.get('instrumented_count'))}/{_safe_int(pc.get('observed_count'))} "
+            f"(uninstrumented: {_safe_int(pc.get('uninstrumented_count'))}) |"
+        )
+
+    if isinstance(ex, dict):
+        cnt = ex.get("counts") if isinstance(ex.get("counts"), dict) else {}
+        ex_sample = [i for i in _safe_list(ex.get("exercised_sample")) if isinstance(i, dict)]
+        sk_sample = [i for i in _safe_list(ex.get("skipped_sample")) if isinstance(i, dict)]
+        if ex_sample:
+            preview = ", ".join(
+                f"`{_clean_reason(i.get('kind'), escape_pipes=False)}:{_clean_reason(i.get('target'), escape_pipes=False)}`"
+                for i in ex_sample[:10]
+            )
+            extra_n = max(0, _safe_int(cnt.get("exercised_total"), len(ex_sample)) - min(10, len(ex_sample)))
+            suffix = f" (+{extra_n} more)" if extra_n else ""
+            lines.append(f"\n- **Exercised targets:** {preview}{suffix}")
+        if sk_sample:
+            sk_preview = ", ".join(
+                f"`{_clean_reason(i.get('kind'), escape_pipes=False)}:{_clean_reason(i.get('target'), escape_pipes=False)}` ({_clean_reason(i.get('reason'), escape_pipes=False)})"
+                for i in sk_sample[:10]
+            )
+            extra_sk = max(0, _safe_int(cnt.get("skipped_total"), len(sk_sample)) - min(10, len(sk_sample)))
+            suffix_sk = f" (+{extra_sk} more)" if extra_sk else ""
+            lines.append(f"- **Skipped targets:** {sk_preview}{suffix_sk}")
+    return "\n".join(lines) + "\n"
 
 
 def _clean_reason(reason: object, *, escape_pipes: bool = True) -> str:
@@ -193,9 +389,14 @@ def coverage_table(status: dict) -> str:
             "|---|---|---|---|---|"]
     for stage in STAGES:
         entry = status.get(stage) or {}
+        covers_val = entry.get("covers", "")
+        if stage == "dynamic" and entry.get("dynamic_coverage"):
+            dyn_sum = dynamic_coverage_summary(entry["dynamic_coverage"])
+            if dyn_sum:
+                covers_val = f"{covers_val} ({_clean_reason(dyn_sum)})"
         rows.append(
             f"| {stage} | {_result_label(entry)} | {_age_label(entry)} "
-            f"| {entry.get('findings', 0)} | {entry.get('covers', '')} |"
+            f"| {entry.get('findings', 0)} | {covers_val} |"
         )
     return "\n".join(rows)
 

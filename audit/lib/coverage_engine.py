@@ -359,6 +359,9 @@ def evaluate_coverage(
         static_cov = static_doc.get("coverage")
         if isinstance(static_cov, dict) and isinstance(static_cov.get("crossplatform_scan"), dict):
             out_doc["crossplatform"] = dict(static_cov["crossplatform_scan"])
+    dyn_cov = COV.dynamic_coverage_details(wd / "dynamic" / "findings.json")
+    if isinstance(dyn_cov, dict):
+        out_doc["dynamic"] = dyn_cov
     return out_doc
 
 

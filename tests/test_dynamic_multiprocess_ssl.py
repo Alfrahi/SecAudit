@@ -316,6 +316,294 @@ class TestDynamicMultiProcessCoverage(unittest.TestCase):
             mock_ios_run.assert_called_once()
             self.assertEqual(mock_ios_run.call_args.kwargs.get("pkg"), "com.example.iospkg")
 
+    def test_default_config_enables_child_gating_with_graceful_fallback(self) -> None:
+        default_cfg = C.load_config()
+        self.assertTrue(default_cfg["dynamic"]["enable_child_gating"])
+
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            apk = _make_apk(tmp)
+            cfg = self._base_cfg(tmp, child_gating=True)
+            pkg = "com.example.cgfallback"
+            wd = C.work_dir(cfg=cfg) / pkg
+            wd.mkdir(parents=True)
+            (wd / "apk.path").write_text(str(apk), encoding="utf-8")
+            C.write_json(wd / "inventory.json", {"package": pkg, "main_activity": ".MainActivity"})
+
+            state = {"handlers": {}, "off_calls": 0}
+
+            class FakeScript:
+                def on(self, _ev, _cb):
+                    pass
+
+                def load(self):
+                    pass
+
+            class UnsupportedCgSession:
+                def enable_child_gating(self):
+                    raise RuntimeError("NotSupportedError: child gating unsupported on target")
+
+                def create_script(self, _js: str):
+                    return FakeScript()
+
+                def detach(self):
+                    pass
+
+            class FakeDevice:
+                def on(self, ev: str, cb):
+                    state["handlers"][ev] = cb
+
+                def off(self, ev: str, _cb):
+                    state["off_calls"] += 1
+                    state["handlers"].pop(ev, None)
+
+                def spawn(self, _pkg):
+                    return 5001
+
+                def attach(self, _pid: int):
+                    return UnsupportedCgSession()
+
+                def resume(self, _pid: int):
+                    pass
+
+            def fake_adb(*args, **_kwargs):
+                if "ps" in args:
+                    out = (
+                        "UID PID PPID NAME\n"
+                        "u0_a105 5001 500 com.example.cgfallback\n"
+                        "u0_a105 5055 500 com.example.cgfallback:remote\n"
+                    )
+                    return CompletedProcess(list(args), 0, out, "")
+                if "pidof" in args:
+                    return CompletedProcess(list(args), 0, "5001 5055\n", "")
+                return CompletedProcess(list(args), 0, "", "")
+
+            fake_frida = mock.MagicMock()
+            fake_frida.get_device.return_value = FakeDevice()
+
+            with (
+                mock.patch.dict(sys.modules, {"frida": fake_frida}),
+                mock.patch.object(D.D, "select_device", return_value="emulator-5554"),
+                mock.patch.object(D.D, "pkg_installed", return_value=True),
+                mock.patch.object(D.D, "clear_data"),
+                mock.patch.object(D.D, "adb", side_effect=fake_adb),
+                mock.patch.object(D, "_launch_app"),
+                mock.patch("lib.frida_setup.ensure_running", return_value=True),
+                mock.patch("time.sleep"),
+            ):
+                rc = D.run([apk], pkg=pkg, duration=0, cfg=cfg)
+
+            self.assertEqual(rc, 0)
+            self.assertEqual(state["off_calls"], 1)
+            self.assertEqual(state["handlers"], {})
+
+            findings_doc = C.read_json(wd / "dynamic" / "findings.json")
+            proc_cov = findings_doc["process_coverage"]
+            self.assertTrue(proc_cov["child_gating_requested"])
+            self.assertFalse(proc_cov["child_gating_enabled"])
+            self.assertIn("unsupported", proc_cov.get("child_gating_fallback_reason", "").lower())
+            self.assertEqual([p["pid"] for p in proc_cov["uninstrumented_processes"]], [5055])
+            gaps = [
+                f for f in findings_doc["findings"]
+                if f.get("rule_id") == "DYN-COVERAGE-GAP" and "5055" in str(f.get("evidence"))
+            ]
+            self.assertEqual(len(gaps), 1)
+
+    def test_child_attach_failure_resumes_child_and_preserves_coverage_gap(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            apk = _make_apk(tmp)
+            cfg = self._base_cfg(tmp, child_gating=True)
+            pkg = "com.example.childattachfail"
+            wd = C.work_dir(cfg=cfg) / pkg
+            wd.mkdir(parents=True)
+            (wd / "apk.path").write_text(str(apk), encoding="utf-8")
+            C.write_json(wd / "inventory.json", {"package": pkg, "main_activity": ".MainActivity"})
+
+            state = {"handlers": {}, "resumed": []}
+
+            class FakeChild:
+                pid = 6002
+                parent_pid = 6001
+                identifier = "com.example.childattachfail:webview"
+                origin = "fork"
+
+            class FakeScript:
+                def on(self, _ev, _cb):
+                    pass
+
+                def load(self):
+                    pass
+
+            class FakeSession:
+                def enable_child_gating(self):
+                    pass
+
+                def create_script(self, _js: str):
+                    return FakeScript()
+
+                def detach(self):
+                    pass
+
+            class FakeDevice:
+                def on(self, ev: str, cb):
+                    state["handlers"][ev] = cb
+
+                def off(self, ev: str, _cb):
+                    state["handlers"].pop(ev, None)
+
+                def spawn(self, _pkg):
+                    return 6001
+
+                def attach(self, pid: int):
+                    if pid == 6002:
+                        raise RuntimeError("child attach denied")
+                    return FakeSession()
+
+                def resume(self, pid: int):
+                    state["resumed"].append(pid)
+                    if pid == 6001 and "child-added" in state["handlers"]:
+                        state["handlers"]["child-added"](FakeChild())
+
+            def fake_adb(*args, **_kwargs):
+                if "ps" in args:
+                    out = (
+                        "UID PID PPID NAME\n"
+                        "u0_a106 6001 500 com.example.childattachfail\n"
+                        "u0_a106 6002 6001 com.example.childattachfail:webview\n"
+                    )
+                    return CompletedProcess(list(args), 0, out, "")
+                if "pidof" in args:
+                    return CompletedProcess(list(args), 0, "6001 6002\n", "")
+                return CompletedProcess(list(args), 0, "", "")
+
+            fake_frida = mock.MagicMock()
+            fake_frida.get_device.return_value = FakeDevice()
+
+            with (
+                mock.patch.dict(sys.modules, {"frida": fake_frida}),
+                mock.patch.object(D.D, "select_device", return_value="emulator-5554"),
+                mock.patch.object(D.D, "pkg_installed", return_value=True),
+                mock.patch.object(D.D, "clear_data"),
+                mock.patch.object(D.D, "adb", side_effect=fake_adb),
+                mock.patch.object(D, "_launch_app"),
+                mock.patch("lib.frida_setup.ensure_running", return_value=True),
+                mock.patch("time.sleep"),
+            ):
+                rc = D.run([apk], pkg=pkg, duration=0, cfg=cfg)
+
+            self.assertEqual(rc, 0)
+            # Failed child attach must still resume the suspended child so it does not deadlock
+            self.assertIn(6002, state["resumed"])
+            findings_doc = C.read_json(wd / "dynamic" / "findings.json")
+            proc_cov = findings_doc["process_coverage"]
+            self.assertEqual(proc_cov["instrumented_pids"], [6001])
+            self.assertEqual([p["pid"] for p in proc_cov["uninstrumented_processes"]], [6002])
+            self.assertTrue(
+                any(
+                    f.get("rule_id") == "DYN-COVERAGE-GAP" and "6002" in str(f.get("evidence"))
+                    for f in findings_doc["findings"]
+                )
+            )
+
+    def test_child_callback_releases_lock_before_resume_and_detaches_on_teardown_race(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            apk = _make_apk(tmp)
+            cfg = self._base_cfg(tmp, child_gating=True)
+            pkg = "com.example.lockrace"
+            wd = C.work_dir(cfg=cfg) / pkg
+            wd.mkdir(parents=True)
+            (wd / "apk.path").write_text(str(apk), encoding="utf-8")
+            C.write_json(wd / "inventory.json", {"package": pkg, "main_activity": ".MainActivity"})
+
+            state = {"handlers": {}, "resumed": [], "detached": [], "sync_reentered": False}
+
+            class UnrelatedChild:
+                pid = 7003
+                parent_pid = 9999
+                identifier = "com.other.unrelated"
+                origin = "fork"
+
+            class LateChild:
+                pid = 7004
+                parent_pid = 7001
+                identifier = "com.example.lockrace:late"
+                origin = "fork"
+
+            class FakeScript:
+                def on(self, _ev, _cb):
+                    pass
+
+                def load(self):
+                    pass
+
+            class FakeSession:
+                def __init__(self, pid: int):
+                    self.pid = pid
+
+                def enable_child_gating(self):
+                    pass
+
+                def create_script(self, _js: str):
+                    return FakeScript()
+
+                def detach(self):
+                    state["detached"].append(self.pid)
+
+            class FakeDevice:
+                def on(self, ev: str, cb):
+                    state["handlers"][ev] = cb
+
+                def off(self, ev: str, cb):
+                    # Simulate an already-in-flight child callback completing just
+                    # as teardown begins (after off() was requested, before detach).
+                    state["handlers"].pop(ev, None)
+                    cb(LateChild())
+
+                def spawn(self, _pkg):
+                    return 7001
+
+                def attach(self, pid: int):
+                    return FakeSession(pid)
+
+                def resume(self, pid: int):
+                    state["resumed"].append(pid)
+                    # If child_lock were still held across resume(7003), dispatching a
+                    # synchronous child-added callback on the same thread would deadlock.
+                    if pid == 7001 and "child-added" in state["handlers"]:
+                        state["handlers"]["child-added"](UnrelatedChild())
+                    elif pid == 7003 and not state["sync_reentered"] and "child-added" in state["handlers"]:
+                        state["sync_reentered"] = True
+                        state["handlers"]["child-added"](UnrelatedChild())
+
+            def fake_adb(*args, **_kwargs):
+                if "ps" in args:
+                    return CompletedProcess(list(args), 0, "UID PID PPID NAME\nu0_a1 7001 500 com.example.lockrace\n", "")
+                if "pidof" in args:
+                    return CompletedProcess(list(args), 0, "7001\n", "")
+                return CompletedProcess(list(args), 0, "", "")
+
+            fake_frida = mock.MagicMock()
+            fake_frida.get_device.return_value = FakeDevice()
+
+            with (
+                mock.patch.dict(sys.modules, {"frida": fake_frida}),
+                mock.patch.object(D.D, "select_device", return_value="emulator-5554"),
+                mock.patch.object(D.D, "pkg_installed", return_value=True),
+                mock.patch.object(D.D, "clear_data"),
+                mock.patch.object(D.D, "adb", side_effect=fake_adb),
+                mock.patch.object(D, "_launch_app"),
+                mock.patch("lib.frida_setup.ensure_running", return_value=True),
+                mock.patch("time.sleep"),
+            ):
+                rc = D.run([apk], pkg=pkg, duration=0, cfg=cfg)
+
+            self.assertEqual(rc, 0)
+            self.assertTrue(state["sync_reentered"])
+            self.assertIn(7003, state["resumed"])
+            self.assertIn(7004, state["detached"])
+
 
 class TestModernAndroidSslHooks(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "node runtime required for JS hook harness")

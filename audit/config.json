@@ -265,7 +265,12 @@
   "dynamic": {
     "surface_unmatched_events": false,
     "uninstall_after": true,
-    "enable_child_gating": false
+    "enable_child_gating": true,
+    "clear_data": true,
+    "exercise": "none",
+    "exercise_max_components": 25,
+    "exercise_ui_steps": 15,
+    "exercise_monkey_events": 25
   },
   "cache": {
     "enabled": true,
