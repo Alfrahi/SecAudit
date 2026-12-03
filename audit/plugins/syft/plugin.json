@@ -1,7 +1,8 @@
 {
   "name": "syft",
   "version": "1.0",
-  "description": "Syft offline SBOM and bundled package/component discovery over APK archives (optional plugin)",
+  "description": "Syft offline SBOM and bundled package/component discovery over APK archives (optional plugin enriching META-INF/*.version, DEX, BuildConfig, and native SBOMs)",
+  "offline_guidance": "Install the standalone `syft` binary (Apache-2.0) and enable `analyzers.syft.enabled: true` (or run `./sec-audit plugins --name syft`). Runs with `SYFT_CHECK_FOR_APP_UPDATE=false`; if unavailable, SecAudit's built-in `sca`/`sbom` stages still extract `META-INF/*.version`, DEX libraries, `BuildConfig`, and native ELF/banner components.",
   "license": "Apache-2.0 (external CLI invoked strictly via subprocess; never bundled or imported)",
   "attribution": "Syft (https://github.com/anchore/syft, Apache-2.0) is an optional external SBOM generator invoked strictly via subprocess (`syft scan -q -o syft-json file:<apk>`).",
   "offline": true,

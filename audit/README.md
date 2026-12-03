@@ -337,10 +337,11 @@ machine-specific absolute paths.
               "scope": "observed", "api_key_env": "ZAP_API_KEY" },
 
   "sca":    { "include_dex_fingerprints": true,
-              "osv": { "enabled": false,          // opt-in OSV queries (offline-first)
+              "osv": { "enabled": false,          // opt-in OSV API queries (offline-first)
                        "url": "https://api.osv.dev/v1/querybatch",
                        "timeout_sec": 10, "max_response_bytes": 5242880,
-                       "max_details": 50 } },
+                       "max_details": 50,
+                       "offline_db_path": "" } }, // optional local OSV .zip/.json/dir database (zero network)
 
   "frida":  { "checksums": {},    // optional pinned frida-server SHA-256s
               "hooks": ["01_crypto", "02_storage", "03_network", "04_ssl",
@@ -1313,8 +1314,12 @@ set; children inherit the full environment only when `plugins.inherit_env` is se
   and multi-ecosystem packages into `findings.syft.json` (`SYFT-COMPONENT`,
   `MASVS-CODE-3`, `CWE-1357`) alongside a supplementary schema-validated
   CycloneDX 1.5 BOM (`sbom.syft.cdx.json` when `export_cyclonedx: true`; runs
-  after the primary `sbom` stage `sbom.cdx.json`). Run
-  directly via `./sec-audit plugins --name syft --apk <apk>`.
+  after `sbom.cdx.json` in `all`, and is merged/deduplicated into `sbom.cdx.json`
+  + `sbom.spdx.json` whenever `sbom` runs afterward). If `syft` is not
+  installed, SecAudit's built-in `sca`/`sbom` discovery (`META-INF/*.version`,
+  DEX signatures, `BuildConfig`, and native `.so` banners/`DT_SONAME`) continues
+  offline without external tools. Run directly via
+  `./sec-audit plugins --name syft --apk <apk>`.
 * **Optional r2frida native runtime plugin (`r2frida`):** disabled by default
   (`analyzers.r2frida.enabled: false`). Invokes `r2frida` (`MIT`) strictly via
   external sandboxed `r2` subprocess (`r2 -q -e cfg.sandbox=true ... frida://...`)
@@ -1488,31 +1493,51 @@ tools/dependency-check/bin/dependency-check.sh --updateonly --nvdApiKey "$NVD_AP
   `.aar`/`.jar`, ships plugin jars under `assets/`, or includes native
   `lib/<abi>/*.so` (NVD has CPE entries for bundled OpenSSL and friends). The
   test fixture bundles such a jar on purpose.
-* **Unconditional SBOM:** `sca.json` gains a `dependencies` inventory list
-  (`fileName`, `group`, `artifact`, `version`, `sha1`, `identifiers`) written
-  unconditionally on every scan, rendered in the report under "## Software Bill of
-  Materials (SBOM)" (stating "No bundled libraries identified (DEX-only application)"
-  when none are present).
-* **DEX fingerprinting:** a DEX-only app has no jar/aar archive to fingerprint,
-  but well-known library package-path markers are visible in the bytecode
-  string tables. The SCA stage (and the SBOM export) match a small signature
-  table inside `classes*.dex` and add each identified library to the inventory
-  with `source: "dex-fingerprint"`. Versions are reported only when a
-  version-bearing string (e.g. an `okhttp/<version>` constant) was actually
-  observed — an unmatched library keeps an empty version rather than a guessed
-  one. Scan bounds (entry/total size, entry count) are enforced, and a truncated
-  scan is warned about rather than presented as complete.
+* **Unconditional SBOM & modern R8/Gradle discovery:** `sca.json` gains a
+  `dependencies` inventory list (`fileName`, `group`, `artifact`, `version`,
+  `sha1`, `identifiers`) written unconditionally on every scan, rendered in the
+  report under "## Software Bill of Materials (SBOM)" (stating "No bundled
+  libraries identified (DEX-only application)" when none are present). Beyond
+  JAR/AAR `pom.properties`, SecAudit extracts:
+  * **`META-INF/*.version` & root `pom.properties`:** reads Gradle/AGP
+    `META-INF/<group>_<artifact>.version` files directly inside APKs and nested
+    archives, yielding exact `pkg:maven/<group>/<artifact>@<version>` purls even
+    when bytecode is minified with R8.
+  * **Expanded DEX signatures & `BuildConfig` constants:** matches a catalog of
+    Android/Kotlin/Jetpack SDKs (`androidx.*`, Material, Kotlin stdlib/coroutines,
+    OkHttp, Retrofit, Moshi, Jackson, Coil, Glide, Firebase, Play Services,
+    BouncyCastle, Conscrypt, SQLCipher, Tink, Ktor, gRPC, etc.) plus pure-Python
+    DEX `static_values` and decompiled `jadx/sources/*BuildConfig*` constants
+    (excluding the audited app's own `BuildConfig`).
+  * **Native `.so` binary discovery:** inspects `DT_SONAME` via `native.py` and
+    bounded embedded version banners (`OpenSSL`, `BoringSSL`, `SQLCipher`,
+    `SQLite`, `libpng`, `libcurl`, `FFmpeg`, `zlib`, `libwebp`,
+    `libjpeg-turbo`, `expat`, `libxml2`) into `pkg:generic/<artifact>@<version>`
+    purls (reporting `version=null` rather than guessing ABI numbers when only
+    `DT_SONAME` is present).
 * **CVE dedupe:** the same advisory for the same component version found by
-  several engines (dependency-check CVE names, OSV ids, cross-checked evidence)
-  is collapsed to one finding, keyed by advisory id + component + version.
-* **OSV enrichment (opt-in):** Online exact-version querying via the Open Source
-  Vulnerabilities batch API (`https://api.osv.dev/v1/querybatch`) is configurable via
-  `config.json: sca.osv.enabled` (default `false`). Findings are confirmed on
-  exact match and deduplicate with `SCA-CVE` findings (reported canonically under
-  `SCA-CVE` with `also_reported_as: ["SCA-OSV"]`). For shaded JARs containing multiple
-  `pom.properties`, coordinates are resolved deterministically from the first sorted entry;
-  all dependencies are inventoried in the SBOM. When disabled or offline, coverage
-  notes document the degradation.
+  several engines (dependency-check, built-in OSV / offline DB, `osv_scanner`)
+  is collapsed to one finding, matching aliases and normalized coordinates across
+  `META-INF/*.version`, `group:artifact`, and archive filenames (when both
+  findings report Maven coordinates, distinct groups sharing an artifact name
+  never collide; archive-filename reports lacking coordinates still merge on
+  matching advisory + version).
+* **OSV enrichment & offline OSV database (air-gapped CI):**
+  * **Offline DB (`sca.osv.offline_db_path`):** set `sca.osv.offline_db_path`
+    to a local OSV ecosystem `.zip` dump (`Maven/all.zip`), a directory of
+    `.json`/`*.zip` advisories (compatible with `osv-scanner --local-db-path`),
+    or a JSON advisory bundle/index (bounded by `sca.osv.max_offline_db_bytes`,
+    default `256 MiB`). SecAudit evaluates exact versions and OSV
+    `ECOSYSTEM`/`SEMVER` ranges locally with **zero network calls** even while
+    `sca.osv.enabled` stays `false`, matching against `META-INF/*.version` Maven
+    coordinates and generic native purls. (In `sca.osv`, `offline_db_path`
+    takes priority over an `offline_db_dir` alias; whereas under
+    `analyzers.osv_scanner`, `offline_db_dir` is primary and falls back to a
+    directory `sca.osv.offline_db_path`.)
+  * **Online API (opt-in):** setting `sca.osv.enabled: true` (with
+    `offline_db_path` unset) queries `https://api.osv.dev/v1/querybatch`. When
+    both are unconfigured, no network requests occur and coverage notes record
+    the offline state.
 
 ## SBOM export
 
@@ -1561,9 +1586,13 @@ run by `all` (skip it with `--skip sbom`):
   (`analyzers.osv_scanner.enabled: false`). When enabled, `audit/plugins/osv_scanner/`
   invokes `osv-scanner --offline --local-db-path ... --sbom sbom.cdx.json` as an
   isolated subprocess behind an offline-DB measurement gate (`offline_db_dir`
+  falls back to `sca.osv.offline_db_path` if that is a directory; otherwise it
   must exist, be non-empty, and stay within `max_db_bytes`, default 2 GiB).
   Findings are redacted, deduplicated, and written to `findings.osv_scanner.json`,
-  which `report` merges and deduplicates against `SCA-CVE`.
+  which `report` merges and deduplicates against `SCA-CVE`. If `osv-scanner`
+  is not installed on air-gapped runners, set `sca.osv.offline_db_path` instead
+  to run SecAudit's built-in pure-Python offline OSV matcher against extracted
+  `META-INF/*.version` and native purls.
 * The SBOM is an export, not a coverage stage: it adds no rows to the report's
   stage-coverage table.
 
@@ -1985,7 +2014,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1370 passed, 6 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1381 passed, 6 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .

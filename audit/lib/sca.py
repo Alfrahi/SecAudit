@@ -15,6 +15,7 @@ import zipfile
 from pathlib import Path
 
 from . import common as C
+from . import osv
 from . import schema as SC
 
 
@@ -123,8 +124,6 @@ def _extract_jars(apk: Path, dest: Path) -> list[Path]:
 
 def collect_dependencies(jars: list[Path], dc_report: Path | None = None) -> list[dict]:
     """Build unconditional SBOM dependencies list from extracted artifacts and DC report."""
-    from . import osv
-
     deps: list[dict] = []
     by_name: dict[str, dict] = {}
 
@@ -290,9 +289,7 @@ def run(apks: list[Path], cfg: C.Config | dict | None = None) -> int:
         elif not jars:
             C.info("no bundled jar/aar in this APK (DEX-only); dependency-check "
                    "CVE matching has little to work on - rely on MobSF + code rules")
-        if report is None:
-            C.warn("SCA produced no report (NVD feed unreachable?) - rerun when online")
-            rc = 1
+        apk_rc = 0 if report is not None else 1
         findings = _parse(report, apk) if report else []
         usable, why = _db_usable(report) if report else (False, "no report")
         if not findings and not usable:
@@ -303,6 +300,15 @@ def run(apks: list[Path], cfg: C.Config | dict | None = None) -> int:
                    "an API key (see audit/README.md#sca).")
 
         dependencies = collect_dependencies(jars, report)
+        inv = C.read_json(base / "inventory.json")
+        app_package = str((inv or {}).get("package") or "") if isinstance(inv, dict) else ""
+
+        apk_identities = osv.extract_apk_identities(apk)
+        source_versions: list[dict] = []
+        jadx_sources = base / "jadx" / "sources"
+        if jadx_sources.is_dir():
+            source_versions = SB.extract_source_versions(jadx_sources, app_package=app_package)
+        dependencies = SB.dedupe_dependencies(dependencies + apk_identities + source_versions)
 
         # DEX fingerprinting closes the "DEX-only" inventory gap: libraries
         # whose classes were merged into bytecode carry no jar/aar archive,
@@ -312,7 +318,7 @@ def run(apks: list[Path], cfg: C.Config | dict | None = None) -> int:
         fp_cov: dict | None = None
         if _dex_fingerprinting_enabled(c):
             try:
-                fingerprints, fp_cov = SB.fingerprint_dex(apk, cfg=c)
+                fingerprints, fp_cov = SB.fingerprint_dex(apk, cfg=c, app_package=app_package)
             except Exception as exc:  # defensive: never let fingerprinting abort SCA
                 fingerprints, fp_cov = [], {"performed": False, "entries_scanned": 0,
                                             "bytes_scanned": 0, "truncated": True,
@@ -326,27 +332,35 @@ def run(apks: list[Path], cfg: C.Config | dict | None = None) -> int:
 
         osv_cfg = (c.get("sca") or {}).get("osv") or {}
         osv_enabled = bool(osv_cfg.get("enabled", False))
-        if osv_enabled:
+        osv_offline_db = str(osv_cfg.get("offline_db_path") or osv_cfg.get("offline_db_dir") or "").strip()
+        if osv_enabled or osv_offline_db:
             try:
-                from . import osv
                 osv_stats: dict = {}
                 osv_findings = osv.query_batch(dependencies, cfg=osv_cfg, stats=osv_stats)
                 findings.extend(osv_findings)
                 failed_details = osv_stats.get("details_failed", 0)
+                mode_prefix = "offline db; " if osv_stats.get("mode") == "offline_db" else ""
+                if osv_stats.get("mode") == "offline_db" and not failed_details:
+                    # Offline DB evaluated locally without requiring NVD API / dependency-check XML.
+                    apk_rc = 0
                 if osv_stats.get("queries_count", 0) == 0:
                     osv_status = "osv: not run (no coordinate-bearing dependencies)"
-                    C.info("OSV enrichment: no bundled libraries with Maven coordinates to query")
+                    C.info("OSV enrichment: no bundled libraries with Maven/package coordinates to query")
                 elif failed_details:
-                    osv_status = f"osv: queried ({len(osv_findings)} finding(s), {failed_details} detail(s) failed)"
+                    osv_status = (
+                        f"osv: queried ({mode_prefix}{len(osv_findings)} finding(s), "
+                        f"{failed_details} detail(s) failed)"
+                    )
                     C.info(f"OSV enrichment: {len(osv_findings)} finding(s) ({failed_details} detail(s) failed)")
                 else:
-                    osv_status = f"osv: queried ({len(osv_findings)} finding(s))"
-                    C.info(f"OSV enrichment: {len(osv_findings)} finding(s)")
+                    osv_status = f"osv: queried ({mode_prefix}{len(osv_findings)} finding(s))"
+                    C.info(f"OSV enrichment ({osv_stats.get('mode', 'api')}): {len(osv_findings)} finding(s)")
             except Exception as exc:
                 C.warn(f"OSV query failed: {exc}")
                 osv_status = f"osv: failed ({exc})"
         else:
             osv_status = "osv: not run (offline/disabled)"
+        rc |= apk_rc
 
         combined_state = f"{why}; {osv_status}"
 
@@ -366,7 +380,6 @@ def run(apks: list[Path], cfg: C.Config | dict | None = None) -> int:
         # The APK SHA-256 ties this inventory to the exact build it scanned,
         # so downstream consumers (the SBOM export) can detect a stale
         # artefact instead of attributing another build's dependencies.
-        inv = C.read_json(base / "inventory.json")
         apk_sha = str((inv or {}).get("sha256") or "") if isinstance(inv, dict) else ""
         if not apk_sha:
             try:

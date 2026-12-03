@@ -3,6 +3,8 @@ fingerprinting, dependency/CVE dedupe, and the export driver."""
 from __future__ import annotations
 
 import json
+import stat
+import struct
 import sys
 import tempfile
 import unittest
@@ -18,6 +20,8 @@ for p in (str(ROOT), str(AUDIT_DIR)):
         sys.path.insert(0, p)
 
 from lib import common as C  # noqa: E402
+from lib import native as N  # noqa: E402
+from lib import osv as OSV  # noqa: E402
 from lib import sbom as SB  # noqa: E402
 from tests._exec_tmp import exec_tempdir  # noqa: E402
 
@@ -991,3 +995,537 @@ class TestOsvScannerPlugin(unittest.TestCase):
             )
             self.assertEqual(res_to["status"], "timeout")
             self.assertEqual(res_to["returncode"], 124)
+
+
+def _encode_uleb128(val: int) -> bytes:
+    out = bytearray()
+    v = int(val)
+    while True:
+        b = v & 0x7F
+        v >>= 7
+        if v:
+            out.append(b | 0x80)
+        else:
+            out.append(b)
+            break
+    return bytes(out)
+
+
+def _build_dex_with_buildconfigs(
+    class_specs: list[tuple[str, list[tuple[str, str]]]],
+    extra_strings: list[str] | None = None,
+) -> bytes:
+    """Build a valid DEX image containing static string fields (e.g. BuildConfig constants)."""
+    str_type_desc = "Ljava/lang/String;"
+    strings: list[str] = []
+    seen_s: set[str] = set()
+
+    def _add_s(s: str) -> int:
+        if s not in seen_s:
+            seen_s.add(s)
+            strings.append(s)
+        return strings.index(s)
+
+    _add_s(str_type_desc)
+    for desc, fields in class_specs:
+        _add_s(desc)
+        for fname, fval in fields:
+            _add_s(fname)
+            _add_s(fval)
+    for ex in extra_strings or []:
+        _add_s(ex)
+
+    type_descs = [str_type_desc] + [desc for desc, _ in class_specs]
+    n_str = len(strings)
+    n_type = len(type_descs)
+
+    field_entries: list[tuple[int, int, int]] = []
+    class_field_ranges: list[tuple[int, list[tuple[int, int]]]] = []
+    for c_i, (_desc, fields) in enumerate(class_specs):
+        cls_type_idx = 1 + c_i
+        start_idx = len(field_entries)
+        f_list: list[tuple[int, int]] = []
+        for fname, fval in fields:
+            fidx = len(field_entries)
+            field_entries.append((cls_type_idx, 0, _add_s(fname)))
+            f_list.append((fidx, _add_s(fval)))
+        class_field_ranges.append((start_idx, f_list))
+
+    n_fld = len(field_entries)
+    n_cls = len(class_specs)
+
+    string_ids_off = 112
+    type_ids_off = string_ids_off + n_str * 4
+    field_ids_off = type_ids_off + n_type * 4
+    class_defs_off = field_ids_off + n_fld * 8
+    data_off = class_defs_off + n_cls * 32
+
+    header_tables = bytearray(data_off)
+    data_buf = bytearray()
+
+    for i, s in enumerate(strings):
+        off = data_off + len(data_buf)
+        struct.pack_into("<I", header_tables, string_ids_off + i * 4, off)
+        raw = s.encode("utf-8")
+        data_buf.extend(_encode_uleb128(len(raw)))
+        data_buf.extend(raw)
+        data_buf.append(0)
+
+    for i, td in enumerate(type_descs):
+        struct.pack_into("<I", header_tables, type_ids_off + i * 4, _add_s(td))
+
+    for i, (cidx, tidx, nidx) in enumerate(field_entries):
+        struct.pack_into("<HHI", header_tables, field_ids_off + i * 8, cidx, tidx, nidx)
+
+    for c_i, (_start_idx, f_list) in enumerate(class_field_ranges):
+        cd_off = data_off + len(data_buf) if f_list else 0
+        if f_list:
+            data_buf.extend(_encode_uleb128(len(f_list)))
+            data_buf.extend(b"\x00\x00\x00")
+            prev = 0
+            for fidx, _v_sidx in f_list:
+                diff = fidx - prev
+                prev = fidx
+                data_buf.extend(_encode_uleb128(diff))
+                data_buf.extend(_encode_uleb128(0x19))  # ACC_PUBLIC | ACC_STATIC | ACC_FINAL
+        sv_off = data_off + len(data_buf) if f_list else 0
+        if f_list:
+            data_buf.extend(_encode_uleb128(len(f_list)))
+            for _fidx, v_sidx in f_list:
+                # value_type=0x17 (STRING), value_arg=1 -> 2-byte little endian string index
+                data_buf.append((1 << 5) | 0x17)
+                data_buf.extend(struct.pack("<H", v_sidx))
+
+        struct.pack_into(
+            "<8I",
+            header_tables,
+            class_defs_off + c_i * 32,
+            1 + c_i,
+            0x1,
+            0xFFFFFFFF,
+            0,
+            0xFFFFFFFF,
+            0,
+            cd_off,
+            sv_off,
+        )
+
+    blob = bytearray(header_tables + data_buf)
+    blob[0:8] = b"dex\n035\x00"
+    struct.pack_into("<I", blob, 32, len(blob))
+    struct.pack_into("<I", blob, 36, 112)
+    struct.pack_into("<I", blob, 40, 0x12345678)
+    struct.pack_into("<II", blob, 56, n_str, string_ids_off)
+    struct.pack_into("<II", blob, 64, n_type, type_ids_off)
+    struct.pack_into("<II", blob, 80, n_fld, field_ids_off)
+    struct.pack_into("<II", blob, 96, n_cls, class_defs_off)
+    return bytes(blob)
+
+
+def _build_elf64_with_soname(soname: str, payload: bytes = b"") -> bytes:
+    """Build a minimal valid 64-bit ELF shared object carrying DT_SONAME and optional banner bytes."""
+    ehdr_size = 64
+    phdr_size = 56
+    phnum = 2
+    dynstr_off = ehdr_size + phdr_size * phnum
+    dynstr_bytes = b"\x00" + soname.encode("ascii") + b"\x00"
+    pad = (8 - ((dynstr_off + len(dynstr_bytes)) % 8)) % 8
+    dyn_off = dynstr_off + len(dynstr_bytes) + pad
+    dyn_entries = [
+        (5, dynstr_off),          # DT_STRTAB
+        (10, len(dynstr_bytes)),  # DT_STRSZ
+        (14, 1),                  # DT_SONAME -> offset 1 in dynstr
+        (0, 0),                   # DT_NULL
+    ]
+    dyn_bytes = b"".join(struct.pack("<QQ", tag, val) for tag, val in dyn_entries)
+    total_size = dyn_off + len(dyn_bytes) + len(payload)
+
+    e_ident = b"\x7fELF\x02\x01\x01" + b"\x00" * 9
+    ehdr = e_ident + struct.pack(
+        "<HHIQQQI6H",
+        3,          # ET_DYN
+        183,        # EM_AARCH64
+        1,          # EV_CURRENT
+        0,
+        ehdr_size,  # e_phoff
+        0,          # e_shoff
+        0,
+        ehdr_size,
+        phdr_size,
+        phnum,
+        64,
+        0,
+        0,
+    )
+    ph_load = struct.pack(
+        "<IIQQQQQQ",
+        1,          # PT_LOAD
+        4,          # PF_R
+        0,
+        0,
+        0,
+        total_size,
+        total_size,
+        0x1000,
+    )
+    ph_dyn = struct.pack(
+        "<IIQQQQQQ",
+        2,          # PT_DYNAMIC
+        6,
+        dyn_off,
+        dyn_off,
+        dyn_off,
+        len(dyn_bytes),
+        len(dyn_bytes),
+        8,
+    )
+    return ehdr + ph_load + ph_dyn + dynstr_bytes + (b"\x00" * pad) + dyn_bytes + payload
+
+
+class TestModernApkComponentDiscovery(unittest.TestCase):
+    """Component & version discovery for R8/Play Store APKs without raw JARs."""
+
+    def test_dex_signatures_cover_comprehensive_sdk_catalog_and_safe_purls(self):
+        self.assertGreaterEqual(len(SB.DEX_SIGNATURES), 35)
+        self.assertLessEqual(len(SB.DEX_SIGNATURES), 60)
+        seen_markers = set()
+        for sig in SB.DEX_SIGNATURES:
+            marker = sig["marker"]
+            self.assertNotIn(marker, seen_markers)
+            seen_markers.add(marker)
+            self.assertTrue(sig.get("group") and sig.get("artifact"), f"missing Maven coords on {sig}")
+            dep = SB._marker_dependency(sig, "1.2.3")
+            purl = SB._purl_for(dep)
+            self.assertEqual(purl, f"pkg:maven/{sig['group']}/{sig['artifact']}@1.2.3")
+
+    def test_meta_inf_version_parsing_and_sbom_export(self):
+        with exec_tempdir() as td:
+            root = Path(td)
+            apk = root / "r8.apk"
+            with zipfile.ZipFile(apk, "w") as z:
+                z.writestr("AndroidManifest.xml", b"manifest")
+                z.writestr("META-INF/androidx.core_core.version", "1.12.0\n")
+                z.writestr("META-INF/com.squareup.okhttp3_okhttp.version", "4.9.0\n")
+                z.writestr("META-INF/org.jetbrains.kotlinx_kotlinx-coroutines-android.version", "1.7.3\n")
+                z.writestr(
+                    "META-INF/maven/com.shaded/helper/pom.properties",
+                    "groupId=com.shaded\nartifactId=helper\nversion=3.1.4\n",
+                )
+                # Unsafe / junk version files must be ignored safely.
+                z.writestr("META-INF/.._evil.version", "1.0.0\n")
+                z.writestr("META-INF/com.example_unspec.version", "unspecified\n")
+                z.writestr("META-INF/bad\nline.version", "1.0.0\n")
+                sinfo = zipfile.ZipInfo("META-INF/com.evil_sym.version")
+                sinfo.create_system = 3
+                sinfo.external_attr = (stat.S_IFLNK | 0o777) << 16
+                z.writestr(sinfo, "/etc/passwd")
+
+            deps = OSV.extract_apk_identities(apk, include_native=False)
+            coords = {(d["group"], d["artifact"]): d["version"] for d in deps}
+            self.assertEqual(coords[("androidx.core", "core")], "1.12.0")
+            self.assertEqual(coords[("com.squareup.okhttp3", "okhttp")], "4.9.0")
+            self.assertEqual(coords[("org.jetbrains.kotlinx", "kotlinx-coroutines-android")], "1.7.3")
+            self.assertEqual(coords[("com.shaded", "helper")], "3.1.4")
+            self.assertEqual(len(deps), 4)
+            purls = {d["identifiers"][0] for d in deps}
+            self.assertIn("pkg:maven/com.squareup.okhttp3/okhttp@4.9.0", purls)
+
+            work = root / "work" / "r8"
+            work.mkdir(parents=True)
+            info = SB.export_sbom(apk, cfg={}, workdir=work)
+            self.assertEqual(info["components"], 4)
+            cdx = json.loads((work / SB.CDX_FILENAME).read_text(encoding="utf-8"))
+            spdx = json.loads((work / SB.SPDX_FILENAME).read_text(encoding="utf-8"))
+            self.assertEqual(SB.validate_cyclonedx(cdx), [])
+            self.assertEqual(SB.validate_spdx(spdx), [])
+
+    def test_dex_buildconfig_and_source_buildconfig_exclude_audited_app(self):
+        with exec_tempdir() as td:
+            root = Path(td)
+            dex_bytes = _build_dex_with_buildconfigs(
+                [
+                    ("Lcom/example/myshop/BuildConfig;", [
+                        ("APPLICATION_ID", "com.example.myshop"),
+                        ("VERSION_NAME", "9.9.9"),
+                    ]),
+                    ("Lio/sentry/BuildConfig;", [
+                        ("VERSION_NAME", "6.28.0"),
+                    ]),
+                    ("Lcom/vendor/customsdk/BuildConfig;", [
+                        ("LIBRARY_PACKAGE_NAME", "com.vendor.customsdk"),
+                        ("VERSION_NAME", "2.4.1"),
+                    ]),
+                ],
+                extra_strings=["Lkotlin/jvm/internal/Intrinsics;", "kotlin/1.9.22"],
+            )
+            apk = root / "dex_bc.apk"
+            with zipfile.ZipFile(apk, "w") as z:
+                z.writestr("classes.dex", dex_bytes)
+
+            fps, _cov = SB.fingerprint_dex(apk, app_package="com.example.myshop")
+            by_coord = {(d["group"], d["artifact"]): d["version"] for d in fps}
+            self.assertNotIn(("com.example.myshop", "myshop"), by_coord)
+            self.assertEqual(by_coord[("io.sentry", "sentry-android")], "6.28.0")
+            self.assertEqual(by_coord[("com.vendor.customsdk", "customsdk")], "2.4.1")
+            self.assertEqual(by_coord[("org.jetbrains.kotlin", "kotlin-stdlib")], "1.9.22")
+
+            src = root / "jadx" / "sources"
+            (src / "com" / "example" / "myshop").mkdir(parents=True)
+            (src / "com" / "example" / "myshop" / "BuildConfig.java").write_text(
+                'package com.example.myshop;\n'
+                'public final class BuildConfig {\n'
+                '  public static final String APPLICATION_ID = "com.example.myshop";\n'
+                '  public static final String VERSION_NAME = "9.9.9";\n'
+                '}\n',
+                encoding="utf-8",
+            )
+            (src / "com" / "squareup" / "picasso").mkdir(parents=True)
+            (src / "com" / "squareup" / "picasso" / "BuildConfig.java").write_text(
+                'package com.squareup.picasso;\n'
+                'public final class BuildConfig {\n'
+                '  public static final String VERSION_NAME = "2.71828";\n'
+                '}\n',
+                encoding="utf-8",
+            )
+            (src / "com" / "other" / "widget").mkdir(parents=True)
+            (src / "com" / "other" / "widget" / "WidgetVersion.kt").write_text(
+                'package com.other.widget\n'
+                'object WidgetVersion {\n'
+                '  const val LIBRARY_PACKAGE_NAME = "com.other.widget"\n'
+                '  const val LIBRARY_VERSION = "1.4.2"\n'
+                '}\n',
+                encoding="utf-8",
+            )
+            src_deps = SB.extract_source_versions(src, app_package="com.example.myshop")
+            src_coords = {(d["group"], d["artifact"]): d["version"] for d in src_deps}
+            self.assertEqual(src_coords[("com.squareup.picasso", "picasso")], "2.71828")
+            self.assertEqual(src_coords[("com.other.widget", "widget")], "1.4.2")
+            self.assertNotIn(("com.example.myshop", "myshop"), src_coords)
+
+    def test_native_elf_soname_and_embedded_version_banners(self):
+        with exec_tempdir() as td:
+            root = Path(td)
+            # 1) DT_SONAME alone (ABI ".4" must not become version "4")
+            curl_so = root / "libcurl.so"
+            curl_so.write_bytes(_build_elf64_with_soname("libcurl.so.4"))
+            elf_info = N.parse_elf(curl_so)
+            self.assertIsNotNone(elf_info)
+            self.assertEqual(elf_info.soname, "libcurl.so.4")
+            ident_curl = OSV.extract_identity(curl_so)
+            self.assertEqual(ident_curl["artifact"], "curl")
+            self.assertIsNone(ident_curl["version"])
+            self.assertEqual(ident_curl["identifiers"], ["pkg:generic/curl"])
+
+            # 2) DT_SONAME + OpenSSL banner inside ELF
+            ssl_so = root / "libcrypto.so"
+            ssl_so.write_bytes(_build_elf64_with_soname("libcrypto.so.1.1", b"OpenSSL 1.1.1w  11 Sep 2023\x00"))
+            ident_ssl = OSV.extract_identity(ssl_so)
+            self.assertEqual(ident_ssl["artifact"], "openssl")
+            self.assertEqual(ident_ssl["version"], "1.1.1w")
+            self.assertEqual(ident_ssl["identifiers"], ["pkg:generic/openssl@1.1.1w"])
+
+            # 3) BoringSSL banner suppresses fake OpenSSL 1.1.0 header compatibility string
+            boring = OSV.extract_native_identities_from_bytes(
+                b"\x00BoringSSL\x00OpenSSL 1.1.0\x00", file_name="libssl.so",
+            )
+            self.assertEqual([d["artifact"] for d in boring], ["boringssl"])
+
+            # 4) Multi-library APK lib/<abi>/*.so scan (SQLite + libpng + expat + zlib + ffmpeg)
+            apk = root / "native_libs.apk"
+            native_payload = (
+                b"\x00SQLite 3.42.0\x00"
+                b"libpng version 1.6.39 - April 2023\x00"
+                b"expat_2.5.0\x00"
+                b"deflate 1.2.13 Copyright 1995-2022 Mark Adler\x00"
+                b"FFmpeg version n5.1.2\x00"
+            )
+            with zipfile.ZipFile(apk, "w") as z:
+                z.writestr("lib/arm64-v8a/libengine.so", native_payload)
+                z.writestr("lib/armeabi-v7a/libengine.so", native_payload)
+
+            native_deps = OSV.extract_apk_identities(apk, include_native=True)
+            deduped = SB.dedupe_dependencies(native_deps)
+            by_art = {d["artifact"]: d for d in deduped}
+            self.assertEqual(by_art["sqlite"]["version"], "3.42.0")
+            self.assertEqual(by_art["libpng"]["version"], "1.6.39")
+            self.assertEqual(by_art["expat"]["version"], "2.5.0")
+            self.assertEqual(by_art["zlib"]["version"], "1.2.13")
+            self.assertEqual(by_art["ffmpeg"]["version"], "5.1.2")
+            self.assertEqual(len(deduped), 5, "identical native versions across ABIs must collapse cleanly")
+
+            cdx = SB.build_cyclonedx(deduped, name="com.example.native")
+            spdx = SB.build_spdx(deduped, name="com.example.native")
+            self.assertEqual(SB.validate_cyclonedx(cdx), [])
+            self.assertEqual(SB.validate_spdx(spdx), [])
+
+    def test_dedupe_across_meta_inf_dex_syft_and_osv_scanner_and_cve_sources(self):
+        with exec_tempdir() as td:
+            root = Path(td)
+            apk = root / "combo.apk"
+            with zipfile.ZipFile(apk, "w") as z:
+                z.writestr("classes.dex", b"Lokhttp3/OkHttpClient; okhttp/4.9.0")
+                z.writestr("META-INF/com.squareup.okhttp3_okhttp.version", "4.9.0\n")
+
+            app_sha = C.sha256_file(apk)
+            work = root / "work" / "combo"
+            work.mkdir(parents=True)
+            # Fresh Syft CDX matching app_sha adds coil without duplicating okhttp.
+            syft_cdx = SB.build_cyclonedx(
+                [
+                    {
+                        "fileName": "com.squareup.okhttp3:okhttp",
+                        "group": "com.squareup.okhttp3",
+                        "artifact": "okhttp",
+                        "version": "4.9.0",
+                        "sha1": "",
+                        "identifiers": ["pkg:maven/com.squareup.okhttp3/okhttp@4.9.0"],
+                        "source": "syft",
+                    },
+                    {
+                        "fileName": "coil-2.5.0.jar",
+                        "group": "io.coil-kt",
+                        "artifact": "coil",
+                        "version": "2.5.0",
+                        "sha1": "",
+                        "identifiers": ["pkg:maven/io.coil-kt/coil@2.5.0"],
+                        "source": "syft",
+                    },
+                ],
+                name="com.example.combo",
+                apk_sha256=app_sha,
+            )
+            C.write_json(work / "sbom.syft.cdx.json", syft_cdx)
+
+            # Merging jar SHA-1 + DEX okhttp3 + META-INF okhttp + native multiple versions
+            raw_deps = [
+                {
+                    "fileName": "okhttp3-4.9.0.dex",
+                    "group": "com.squareup.okhttp3",
+                    "artifact": "okhttp3",
+                    "version": "",
+                    "sha1": "",
+                    "identifiers": ["pkg:maven/com.squareup.okhttp3/okhttp3"],
+                    "source": "dex-fingerprint",
+                },
+                {
+                    "fileName": "META-INF/com.squareup.okhttp3_okhttp.version",
+                    "group": "com.squareup.okhttp3",
+                    "artifact": "okhttp",
+                    "version": "4.9.0",
+                    "sha1": "",
+                    "identifiers": ["pkg:maven/com.squareup.okhttp3/okhttp@4.9.0"],
+                    "source": "meta-inf-version",
+                },
+                {
+                    "fileName": "okhttp.jar",
+                    "group": "com.squareup.okhttp3",
+                    "artifact": "okhttp",
+                    "version": "",
+                    "sha1": SHA1,
+                    "identifiers": ["pkg:maven/com.squareup.okhttp3/okhttp"],
+                },
+                {
+                    "fileName": "lib/arm64-v8a/libcrypto.so",
+                    "group": None,
+                    "artifact": "openssl",
+                    "version": "1.1.1w",
+                    "sha1": "1" * 40,
+                    "identifiers": ["pkg:generic/openssl@1.1.1w"],
+                    "source": "native-binary",
+                },
+                {
+                    "fileName": "lib/arm64-v8a/libssl3.so",
+                    "group": None,
+                    "artifact": "openssl",
+                    "version": "3.0.12",
+                    "sha1": "2" * 40,
+                    "identifiers": ["pkg:generic/openssl@3.0.12"],
+                    "source": "native-binary",
+                },
+            ]
+            merged = SB.dedupe_dependencies(raw_deps)
+            self.assertEqual(len(merged), 3)
+            ok = next(d for d in merged if d["group"] == "com.squareup.okhttp3")
+            self.assertEqual(ok["artifact"], "okhttp")
+            self.assertEqual(ok["version"], "4.9.0")
+            self.assertEqual(ok["sha1"], SHA1)
+            self.assertEqual(ok["identifiers"], ["pkg:maven/com.squareup.okhttp3/okhttp@4.9.0"])
+
+            info = SB.export_sbom(apk, cfg={}, workdir=work)
+            self.assertEqual(info["components"], 2)  # okhttp@4.9.0 + coil@2.5.0
+            cdx = json.loads((work / SB.CDX_FILENAME).read_text(encoding="utf-8"))
+            spdx = json.loads((work / SB.SPDX_FILENAME).read_text(encoding="utf-8"))
+            self.assertEqual(SB.validate_cyclonedx(cdx), [])
+            self.assertEqual(SB.validate_spdx(spdx), [])
+
+            # Cross-engine CVE dedupe across META-INF, osv_scanner, and dc, without colliding different groups named "core".
+            cves = SB.dedupe_cves([
+                {
+                    "rule_id": "SCA-OSV",
+                    "cve": "CVE-2023-3635",
+                    "osv_id": "GHSA-w33c-445m-f8w7",
+                    "aliases": ["CVE-2023-3635", "GHSA-w33c-445m-f8w7"],
+                    "dependency": "META-INF/com.squareup.okhttp3_okhttp.version",
+                    "version": "4.9.0",
+                    "severity": "high",
+                    "source": "osv",
+                },
+                {
+                    "rule_id": "SCA-OSV",
+                    "cve": "CVE-2023-3635",
+                    "osv_id": "GHSA-w33c-445m-f8w7",
+                    "aliases": ["CVE-2023-3635"],
+                    "dependency": "com.squareup.okhttp3:okhttp",
+                    "version": "4.9.0",
+                    "severity": "medium",
+                    "source": "osv_scanner",
+                },
+                {
+                    "rule_id": "SCA-CVE",
+                    "cve": "CVE-2023-3635",
+                    "dependency": "okhttp-4.9.0.jar",
+                    "version": "4.9.0",
+                    "severity": "high",
+                    "source": "dependency-check",
+                },
+                {
+                    "rule_id": "SCA-OSV",
+                    "cve": "CVE-2024-9999",
+                    "dependency": "META-INF/androidx.core_core.version",
+                    "version": "1.12.0",
+                    "severity": "medium",
+                    "source": "osv",
+                },
+                {
+                    "rule_id": "SCA-OSV",
+                    "cve": "CVE-2024-9999",
+                    "dependency": "META-INF/com.other_core.version",
+                    "version": "1.12.0",
+                    "severity": "medium",
+                    "source": "osv",
+                },
+            ])
+            self.assertEqual(len(cves), 3)
+            self.assertEqual(cves[0]["rule_id"], "SCA-CVE")
+            self.assertEqual(sorted(cves[0]["sources"]), ["dependency-check", "osv", "osv_scanner"])
+
+    def test_load_syft_components_rejects_missing_or_mismatched_app_hash(self):
+        with exec_tempdir() as td:
+            work = Path(td) / "work"
+            work.mkdir()
+            syft_doc = SB.build_cyclonedx(
+                [{
+                    "fileName": "coil-2.5.0.jar",
+                    "group": "io.coil-kt",
+                    "artifact": "coil",
+                    "version": "2.5.0",
+                    "sha1": "",
+                    "identifiers": ["pkg:maven/io.coil-kt/coil@2.5.0"],
+                    "source": "syft",
+                }],
+                name="com.example.app",
+                apk_sha256="",  # no SHA-256 recorded on metadata.component
+            )
+            C.write_json(work / "sbom.syft.cdx.json", syft_doc)
+            self.assertEqual(SB._load_syft_components(work, apk_sha256="a" * 64), [])
+

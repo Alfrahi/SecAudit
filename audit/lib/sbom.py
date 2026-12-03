@@ -30,7 +30,9 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 import re
+import struct
 import time
 import urllib.parse
 import uuid
@@ -41,6 +43,7 @@ from typing import Any
 import jsonschema
 
 from . import common as C
+from . import osv as OSV
 
 # Format decisions recorded at implementation time (see module docstring).
 CDX_SPEC_VERSION = "1.5"
@@ -63,8 +66,26 @@ MAX_DEX_ENTRIES = 40
 # is only recorded when this matches, so an unmatched library keeps an empty
 # version rather than a guessed one.
 DEX_SIGNATURES: tuple[dict[str, Any], ...] = (
+    # Serialization & core Android/Kotlin runtimes
     {"marker": b"Lcom/google/gson/", "name": "gson",
      "group": "com.google.code.gson", "artifact": "gson"},
+    {"marker": b"Lcom/squareup/moshi/", "name": "moshi",
+     "group": "com.squareup.moshi", "artifact": "moshi"},
+    {"marker": b"Lcom/fasterxml/jackson/core/", "name": "jackson-core",
+     "group": "com.fasterxml.jackson.core", "artifact": "jackson-core",
+     "version_re": rb"jackson-core[/ ](\d+\.\d+\.\d+(?:[-.][0-9A-Za-z]{1,12})?)"},
+    {"marker": b"Lcom/fasterxml/jackson/databind/", "name": "jackson-databind",
+     "group": "com.fasterxml.jackson.core", "artifact": "jackson-databind",
+     "version_re": rb"jackson-databind[/ ](\d+\.\d+\.\d+(?:[-.][0-9A-Za-z]{1,12})?)"},
+    {"marker": b"Lkotlin/jvm/internal/", "name": "kotlin-stdlib",
+     "group": "org.jetbrains.kotlin", "artifact": "kotlin-stdlib",
+     "version_re": rb"kotlin[/ ](\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]{1,16})?)"},
+    {"marker": b"Lkotlinx/coroutines/", "name": "kotlinx-coroutines-core",
+     "group": "org.jetbrains.kotlinx", "artifact": "kotlinx-coroutines-core",
+     "version_re": rb"kotlinx-coroutines-core[/ ](\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]{1,16})?)"},
+    {"marker": b"Lkotlinx/serialization/", "name": "kotlinx-serialization-core",
+     "group": "org.jetbrains.kotlinx", "artifact": "kotlinx-serialization-core"},
+    # Networking & RPC
     {"marker": b"Lokhttp3/", "name": "okhttp3",
      "group": "com.squareup.okhttp3", "artifact": "okhttp3",
      # Two- or three-component versions with an optional pre-release suffix
@@ -72,21 +93,127 @@ DEX_SIGNATURES: tuple[dict[str, Any], ...] = (
      "version_re": rb"okhttp/(\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.-]+)?)"},
     {"marker": b"Lcom/squareup/okhttp/", "name": "okhttp (v2)",
      "group": "com.squareup.okhttp", "artifact": "okhttp"},
+    {"marker": b"Lokio/", "name": "okio",
+     "group": "com.squareup.okio", "artifact": "okio"},
     {"marker": b"Lretrofit2/", "name": "retrofit2",
-     "group": "com.squareup.retrofit2", "artifact": "retrofit"},
+     "group": "com.squareup.retrofit2", "artifact": "retrofit",
+     "version_re": rb"retrofit[/ ](\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.-]{1,24})?)"},
+    {"marker": b"Lio/ktor/client/", "name": "ktor-client-core",
+     "group": "io.ktor", "artifact": "ktor-client-core",
+     "version_re": rb"ktor-client/(\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.-]{1,16})?)"},
+    {"marker": b"Lio/grpc/", "name": "grpc-core",
+     "group": "io.grpc", "artifact": "grpc-core",
+     "version_re": rb"grpc-java-(?:okhttp|netty|core)/(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]{1,16})?)"},
+    # AndroidX / Jetpack & Material
+    {"marker": b"Landroidx/core/app/", "name": "androidx-core",
+     "group": "androidx.core", "artifact": "core"},
+    {"marker": b"Landroidx/appcompat/app/", "name": "androidx-appcompat",
+     "group": "androidx.appcompat", "artifact": "appcompat"},
+    {"marker": b"Landroidx/fragment/app/", "name": "androidx-fragment",
+     "group": "androidx.fragment", "artifact": "fragment"},
+    {"marker": b"Landroidx/lifecycle/", "name": "androidx-lifecycle-runtime",
+     "group": "androidx.lifecycle", "artifact": "lifecycle-runtime"},
+    {"marker": b"Landroidx/room/", "name": "androidx-room-runtime",
+     "group": "androidx.room", "artifact": "room-runtime"},
+    {"marker": b"Landroidx/work/", "name": "androidx-work-runtime",
+     "group": "androidx.work", "artifact": "work-runtime"},
+    {"marker": b"Landroidx/navigation/", "name": "androidx-navigation-runtime",
+     "group": "androidx.navigation", "artifact": "navigation-runtime"},
+    {"marker": b"Landroidx/security/crypto/", "name": "androidx-security-crypto",
+     "group": "androidx.security", "artifact": "security-crypto"},
+    {"marker": b"Landroidx/biometric/", "name": "androidx-biometric",
+     "group": "androidx.biometric", "artifact": "biometric"},
+    {"marker": b"Landroidx/webkit/", "name": "androidx-webkit",
+     "group": "androidx.webkit", "artifact": "webkit"},
+    {"marker": b"Landroidx/compose/ui/", "name": "androidx-compose-ui",
+     "group": "androidx.compose.ui", "artifact": "ui"},
+    {"marker": b"Lcom/google/android/material/", "name": "material",
+     "group": "com.google.android.material", "artifact": "material"},
+    # Images, UI, DI & Async
     {"marker": b"Lcom/squareup/picasso/", "name": "picasso",
      "group": "com.squareup.picasso", "artifact": "picasso"},
     {"marker": b"Lcom/bumptech/glide/", "name": "glide",
-     "group": "com.github.bumptech.glide", "artifact": "glide"},
+     "group": "com.github.bumptech.glide", "artifact": "glide",
+     "version_re": rb"glide[/ ](\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]{1,16})?)"},
+    {"marker": b"Lcoil/", "name": "coil",
+     "group": "io.coil-kt", "artifact": "coil"},
+    {"marker": b"Lcoil3/", "name": "coil3",
+     "group": "io.coil-kt.coil3", "artifact": "coil"},
+    {"marker": b"Lcom/airbnb/lottie/", "name": "lottie",
+     "group": "com.airbnb.android", "artifact": "lottie"},
+    {"marker": b"Ldagger/internal/", "name": "dagger",
+     "group": "com.google.dagger", "artifact": "dagger"},
+    {"marker": b"Ldagger/hilt/android/", "name": "hilt-android",
+     "group": "com.google.dagger", "artifact": "hilt-android"},
+    {"marker": b"Lio/reactivex/rxjava3/", "name": "rxjava3",
+     "group": "io.reactivex.rxjava3", "artifact": "rxjava"},
+    {"marker": b"Lio/reactivex/internal/", "name": "rxjava2",
+     "group": "io.reactivex.rxjava2", "artifact": "rxjava"},
     {"marker": b"Lorg/greenrobot/eventbus/", "name": "eventbus",
      "group": "org.greenrobot", "artifact": "eventbus"},
+    # Google Play / Firebase / Cryptography / Storage / Telemetry
+    {"marker": b"Lcom/google/firebase/", "name": "firebase-common",
+     "group": "com.google.firebase", "artifact": "firebase-common",
+     "version_re": rb"fire-(?:android|core|auth|messaging)/(\d+\.\d+\.\d+)"},
+    {"marker": b"Lcom/google/android/gms/", "name": "play-services-base",
+     "group": "com.google.android.gms", "artifact": "play-services-base"},
+    {"marker": b"Lorg/bouncycastle/", "name": "bcprov-jdk15on",
+     "group": "org.bouncycastle", "artifact": "bcprov-jdk15on",
+     "version_re": rb"BouncyCastle Security Provider v(\d+\.\d+(?:\.\d+)?)"},
+    {"marker": b"Lorg/conscrypt/", "name": "conscrypt-android",
+     "group": "org.conscrypt", "artifact": "conscrypt-android",
+     "version_re": rb"Conscrypt[/ ](\d+\.\d+\.\d+)"},
+    {"marker": b"Lnet/sqlcipher/", "name": "android-database-sqlcipher",
+     "group": "net.zetetic", "artifact": "android-database-sqlcipher",
+     "version_re": rb"sqlcipher[/ ](\d+\.\d+\.\d+)"},
+    {"marker": b"Lcom/google/crypto/tink/", "name": "tink-android",
+     "group": "com.google.crypto.tink", "artifact": "tink-android"},
     {"marker": b"Lio/realm/", "name": "realm-android",
      "group": "io.realm", "artifact": "realm-android"},
+    {"marker": b"Lio/sentry/", "name": "sentry-android",
+     "group": "io.sentry", "artifact": "sentry-android",
+     "version_re": rb"sentry\.java(?:\.android)?/(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]{1,16})?)"},
+    {"marker": b"Lcom/google/common/collect/", "name": "guava",
+     "group": "com.google.guava", "artifact": "guava"},
+    {"marker": b"Lorg/apache/commons/io/", "name": "commons-io",
+     "group": "commons-io", "artifact": "commons-io"},
+    # Cross-platform runtimes
     {"marker": b"Lio/flutter/", "name": "flutter",
      "group": "dev.flutter", "artifact": "flutter"},
     {"marker": b"Lcom/facebook/react/", "name": "react-native",
      "group": "com.facebook.react", "artifact": "react-native"},
 )
+
+# Package-prefix -> canonical Maven coordinate mapping shared by DEX BuildConfig
+# and decompiled BuildConfig.java/Version.java extractors (longest prefix first).
+_PACKAGE_MAVEN_PREFIXES: tuple[tuple[str, str, str], ...] = tuple(
+    sorted(
+        {
+            (
+                str(sig["marker"].decode("ascii")).lstrip("L").rstrip("/").replace("/", "."),
+                str(sig["group"]),
+                str(sig["artifact"]),
+            )
+            for sig in DEX_SIGNATURES
+            if sig.get("group") and sig.get("artifact")
+        },
+        key=lambda row: -len(row[0]),
+    )
+) + (
+    ("com.google.gson.internal", "com.google.code.gson", "gson"),
+    ("okhttp3.internal", "com.squareup.okhttp3", "okhttp"),
+)
+
+_BUILDCONFIG_VER_VALUES_IGNORE = frozenset({
+    "unspecified", "null", "none", "unknown", "n/a", "na", "debug", "release", "true", "false",
+})
+_BUILDCONFIG_JAVA_STR_RE = re.compile(
+    r'\b(?:public|private|protected|static|final|\s)+String\s+([A-Z0-9_]{2,40})\s*=\s*"([^"\r\n]{1,128})"'
+)
+_BUILDCONFIG_KT_STR_RE = re.compile(
+    r'\b(?:const\s+)?val\s+([A-Z0-9_]{2,40})\s*(?::\s*String)?\s*=\s*"([^"\r\n]{1,128})"'
+)
+_JAVA_PACKAGE_RE = re.compile(r"^\s*package\s+([A-Za-z0-9_.]+)\s*;?", re.MULTILINE)
 
 
 class SbomValidationError(ValueError):
@@ -143,6 +270,324 @@ def _utc_now() -> str:
     return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
 
 
+def _match_library_package(pkg: str) -> tuple[str, str] | None:
+    """Resolve a dotted Java/Kotlin package path to Maven ``(group, artifact)`` when known."""
+    norm = (pkg or "").strip().strip(".")
+    if not norm:
+        return None
+    for prefix, grp, art in _PACKAGE_MAVEN_PREFIXES:
+        if norm == prefix or norm.startswith(prefix + "."):
+            return grp, art
+    return None
+
+
+def _valid_version_token(val: str) -> str:
+    """Validate an extracted version literal; return empty string if noisy/invalid."""
+    text = (val or "").strip()
+    if not text or text.lower() in _BUILDCONFIG_VER_VALUES_IGNORE:
+        return ""
+    if not re.fullmatch(r"\d+(?:\.\d+)+(?:[-+.][0-9A-Za-z._-]+)?", text):
+        return ""
+    if len(text) > 64:
+        return ""
+    return text
+
+
+def _read_uleb128(data: bytes, offset: int) -> tuple[int, int]:
+    """Decode unsigned LEB128 starting at ``offset``; return ``(value, next_offset)``."""
+    result = 0
+    shift = 0
+    pos = offset
+    limit = min(len(data), offset + 5)
+    while pos < limit:
+        b = data[pos]
+        pos += 1
+        result |= (b & 0x7F) << shift
+        if (b & 0x80) == 0:
+            return result, pos
+        shift += 7
+    raise ValueError("invalid uleb128")
+
+
+def _dex_string_at(
+    data: bytes,
+    string_ids_off: int,
+    string_ids_size: int,
+    idx: int,
+    endian: str,
+) -> str:
+    """Decode one DEX MUTF-8 string at ``string_ids[idx]`` safely."""
+    if idx < 0 or idx >= string_ids_size:
+        return ""
+    id_pos = string_ids_off + idx * 4
+    if id_pos < 0 or id_pos + 4 > len(data):
+        return ""
+    (str_off,) = struct.unpack_from(f"{endian}I", data, id_pos)
+    if str_off <= 0 or str_off >= len(data):
+        return ""
+    try:
+        _utf16_len, pos = _read_uleb128(data, str_off)
+    except ValueError:
+        return ""
+    end = data.find(b"\x00", pos, min(len(data), pos + 4096))
+    if end < 0:
+        return ""
+    return data[pos:end].decode("utf-8", errors="replace")
+
+
+def _skip_dex_encoded_value(data: bytes, pos: int, depth: int = 0) -> tuple[tuple[int, int] | None, int]:
+    """Parse one DEX ``encoded_value``; return ``((vtype, raw_int_val) or None, next_pos)``."""
+    if depth > 8 or pos >= len(data):
+        raise ValueError("invalid encoded_value")
+    header = data[pos]
+    pos += 1
+    vtype = header & 0x1F
+    varg = (header >> 5) & 0x07
+
+    if vtype in (0x1E, 0x1F):  # VALUE_NULL, VALUE_BOOLEAN
+        return None, pos
+    if vtype == 0x1C:  # VALUE_ARRAY
+        cnt, pos = _read_uleb128(data, pos)
+        if cnt > 4096:
+            raise ValueError("oversized array")
+        for _ in range(cnt):
+            _, pos = _skip_dex_encoded_value(data, pos, depth + 1)
+        return None, pos
+    if vtype == 0x1D:  # VALUE_ANNOTATION
+        _type_idx, pos = _read_uleb128(data, pos)
+        cnt, pos = _read_uleb128(data, pos)
+        if cnt > 4096:
+            raise ValueError("oversized annotation")
+        for _ in range(cnt):
+            _name_idx, pos = _read_uleb128(data, pos)
+            _, pos = _skip_dex_encoded_value(data, pos, depth + 1)
+        return None, pos
+
+    nbytes = (varg + 1) if vtype != 0x00 else 1
+    if pos + nbytes > len(data):
+        raise ValueError("truncated encoded_value")
+    if vtype == 0x17:  # VALUE_STRING (unsigned LE integer of 1..4 bytes)
+        val = int.from_bytes(data[pos:pos + nbytes], "little", signed=False)
+        return (vtype, val), pos + nbytes
+    return None, pos + nbytes
+
+
+def extract_dex_buildconfigs(data: bytes, *, app_package: str = "") -> list[dict]:
+    """Extract library ``BuildConfig`` / ``*Version`` static string constants from a DEX image."""
+    if len(data) < 112 or data[:4] != b"dex\n" or data[7:8] != b"\x00":
+        return []
+    endian_tag = struct.unpack_from("<I", data, 40)[0]
+    if endian_tag == 0x12345678:
+        endian = "<"
+    elif endian_tag == 0x78563412:
+        endian = ">"
+    else:
+        return []
+
+    string_ids_size, string_ids_off = struct.unpack_from(f"{endian}2I", data, 56)
+    type_ids_size, type_ids_off = struct.unpack_from(f"{endian}2I", data, 64)
+    field_ids_size, field_ids_off = struct.unpack_from(f"{endian}2I", data, 80)
+    class_defs_size, class_defs_off = struct.unpack_from(f"{endian}2I", data, 96)
+
+    if (
+        string_ids_off + string_ids_size * 4 > len(data)
+        or type_ids_off + type_ids_size * 4 > len(data)
+        or field_ids_off + field_ids_size * 8 > len(data)
+        or class_defs_off + class_defs_size * 32 > len(data)
+    ):
+        return []
+
+    app_norm = (app_package or "").strip()
+    out: list[dict] = []
+    max_classes = min(class_defs_size, 250_000)
+
+    for i in range(max_classes):
+        off = class_defs_off + i * 32
+        class_idx, _acc, _sup, _ifaces, _src, _ann, class_data_off, static_values_off = struct.unpack_from(
+            f"{endian}8I", data, off
+        )
+        if class_data_off == 0 or static_values_off == 0:
+            continue
+        if class_data_off >= len(data) or static_values_off >= len(data):
+            continue
+        if class_idx >= type_ids_size:
+            continue
+        (desc_str_idx,) = struct.unpack_from(f"{endian}I", data, type_ids_off + class_idx * 4)
+        desc = _dex_string_at(data, string_ids_off, string_ids_size, desc_str_idx, endian)
+        if not (desc.startswith("L") and desc.endswith(";")):
+            continue
+        cls_name = desc[1:-1]
+        short_cls = cls_name.rsplit("/", 1)[-1]
+        if not (
+            short_cls == "BuildConfig"
+            or short_cls.endswith("BuildConfig")
+            or short_cls in ("Version", "SdkVersion", "LibraryVersion", "PackageVersion")
+        ):
+            continue
+
+        pkg_dot = cls_name.rsplit("/", 1)[0].replace("/", ".") if "/" in cls_name else ""
+        try:
+            pos = class_data_off
+            static_cnt, pos = _read_uleb128(data, pos)
+            _inst_cnt, pos = _read_uleb128(data, pos)
+            _dir_cnt, pos = _read_uleb128(data, pos)
+            _virt_cnt, pos = _read_uleb128(data, pos)
+            if static_cnt <= 0 or static_cnt > 128:
+                continue
+            field_indices: list[int] = []
+            cur_fidx = 0
+            for _ in range(static_cnt):
+                diff, pos = _read_uleb128(data, pos)
+                _facc, pos = _read_uleb128(data, pos)
+                cur_fidx += diff
+                field_indices.append(cur_fidx)
+
+            spos = static_values_off
+            arr_cnt, spos = _read_uleb128(data, spos)
+            constants: dict[str, str] = {}
+            for k in range(min(arr_cnt, len(field_indices))):
+                parsed_val, spos = _skip_dex_encoded_value(data, spos)
+                if parsed_val is None or parsed_val[0] != 0x17:
+                    continue
+                fidx = field_indices[k]
+                if fidx < 0 or fidx >= field_ids_size:
+                    continue
+                fname_idx = struct.unpack_from(f"{endian}I", data, field_ids_off + fidx * 8 + 4)[0]
+                fname = _dex_string_at(data, string_ids_off, string_ids_size, fname_idx, endian)
+                fval = _dex_string_at(data, string_ids_off, string_ids_size, parsed_val[1], endian)
+                if fname and fval:
+                    constants[fname] = fval
+        except (ValueError, struct.error):
+            continue
+
+        dep = _dependency_from_buildconfig_map(
+            constants,
+            pkg_dot=pkg_dot,
+            app_package=app_norm,
+            source="dex-buildconfig",
+            file_name=f"{cls_name.replace('/', '.')}.dex",
+        )
+        if dep is not None:
+            out.append(dep)
+
+    return out
+
+
+def _dependency_from_buildconfig_map(
+    constants: dict[str, str],
+    *,
+    pkg_dot: str,
+    app_package: str,
+    source: str,
+    file_name: str,
+) -> dict | None:
+    """Convert extracted ``BuildConfig``/``Version`` string constants into a dependency dict."""
+    app_id = str(constants.get("APPLICATION_ID") or "").strip()
+    lib_pkg = str(constants.get("LIBRARY_PACKAGE_NAME") or constants.get("PACKAGE_NAME") or "").strip()
+    candidate_pkg = lib_pkg or pkg_dot
+    known_coords = _match_library_package(candidate_pkg)
+
+    # Exclude the audited app's own BuildConfig unless it is unmistakably an external SDK.
+    if app_package and (candidate_pkg == app_package or app_id == app_package):
+        return None
+    if app_id and not lib_pkg and known_coords is None:
+        return None
+
+    ver = ""
+    for key in ("VERSION_NAME", "LIBRARY_VERSION", "SDK_VERSION", "VERSION", "BUILD_VERSION"):
+        raw = str(constants.get(key) or "").strip()
+        if raw:
+            ver = _valid_version_token(raw)
+            if ver:
+                break
+    if not ver:
+        # Also handle USER_AGENT strings like "okhttp/4.12.0".
+        ua = str(constants.get("USER_AGENT") or "").strip()
+        m_ua = re.search(r"/(\d+\.\d+(?:\.\d+)?(?:-[0-9A-Za-z.-]+)?)", ua)
+        if m_ua:
+            ver = _valid_version_token(m_ua.group(1))
+    if not ver:
+        return None
+
+    if known_coords is not None:
+        group, artifact = known_coords
+    elif lib_pkg and "." in lib_pkg:
+        group = lib_pkg
+        artifact = lib_pkg.rsplit(".", 1)[-1]
+    else:
+        return None
+
+    return {
+        "fileName": file_name,
+        "group": group,
+        "artifact": artifact,
+        "version": ver,
+        "sha1": "",
+        "identifiers": [f"pkg:maven/{group}/{artifact}@{ver}"],
+        "source": source,
+    }
+
+
+def extract_source_versions(
+    sources_dir: Path,
+    *,
+    app_package: str = "",
+    max_files: int = 200,
+    max_file_bytes: int = 65536,
+) -> list[dict]:
+    """Extract library ``BuildConfig.VERSION_NAME`` / version constants from decompiled sources."""
+    root = Path(sources_dir)
+    if not root.is_dir():
+        return []
+
+    deps: list[dict] = []
+    scanned = 0
+    for cur_root, dirs, files in os.walk(root, followlinks=False):
+        dirs[:] = sorted(d for d in dirs if not (Path(cur_root) / d).is_symlink())
+        for fname in sorted(files):
+            if scanned >= max_files:
+                break
+            low = fname.lower()
+            if not low.endswith((".java", ".kt")):
+                continue
+            if "buildconfig" not in low and "version" not in low:
+                continue
+            fpath = Path(cur_root) / fname
+            if fpath.is_symlink():
+                continue
+            scanned += 1
+            try:
+                with fpath.open("rb") as fp:
+                    raw = fp.read(max_file_bytes)
+            except OSError:
+                continue
+            text = raw.decode("utf-8", errors="replace")
+            m_pkg = _JAVA_PACKAGE_RE.search(text)
+            pkg_dot = m_pkg.group(1).strip() if m_pkg else ""
+            constants: dict[str, str] = {}
+            for pat in (_BUILDCONFIG_JAVA_STR_RE, _BUILDCONFIG_KT_STR_RE):
+                for m in pat.finditer(text):
+                    constants[m.group(1)] = m.group(2)
+            if not constants:
+                continue
+            try:
+                rel = fpath.relative_to(root).as_posix()
+            except ValueError:
+                rel = fname
+            dep = _dependency_from_buildconfig_map(
+                constants,
+                pkg_dot=pkg_dot,
+                app_package=app_package,
+                source="source-buildconfig",
+                file_name=rel,
+            )
+            if dep is not None:
+                deps.append(dep)
+        if scanned >= max_files:
+            break
+    return dedupe_dependencies(deps)
+
+
 def fingerprint_dex(
     apk: Path,
     *,
@@ -150,17 +595,18 @@ def fingerprint_dex(
     max_entry_bytes: int | None = None,
     max_total_bytes: int | None = None,
     max_entries: int | None = None,
+    app_package: str = "",
 ) -> tuple[list[dict], dict]:
-    """Identify libraries inside an APK's DEX files by string signature.
+    """Identify libraries inside an APK's DEX files by string signature and ``BuildConfig`` constants.
 
     Returns ``(dependencies, coverage)``.  Each dependency carries the same
     shape the SCA stage produces (fileName/group/artifact/version/sha1/
-    identifiers) plus ``source="dex-fingerprint"`` so consumers can tell
-    apart archive-derived inventory from bytecode marker evidence.  SHA-1 is
-    empty: a DEX marker identifies a library inside a merged bytecode blob,
-    not a standalone file.  ``coverage`` records how much was scanned and
-    whether any cap truncated the scan, so an incomplete fingerprint is never
-    presented as a complete one.
+    identifiers) plus ``source="dex-fingerprint"`` (or ``"dex-buildconfig"``
+    for static bytecode constants) so consumers can tell apart archive-derived
+    inventory from bytecode evidence.  SHA-1 is empty: a DEX marker identifies
+    a library inside a merged bytecode blob, not a standalone file.  ``coverage``
+    records how much was scanned and whether any cap truncated the scan, so an
+    incomplete fingerprint is never presented as a complete one.
 
     Memory safety: the APK's zip metadata is untrusted, so the caps are
     enforced on the bytes actually decompressed (each entry is read with a
@@ -225,6 +671,8 @@ def fingerprint_dex(
                         if m:
                             version = m.group(1).decode("ascii", errors="replace")
                     deps.append(_marker_dependency(sig, version))
+                if data[:4] == b"dex\n":
+                    deps.extend(extract_dex_buildconfigs(data, app_package=app_package))
     except (zipfile.BadZipFile, OSError) as exc:
         coverage["truncated"] = True
         coverage["reason"] = C.redact(f"cannot read DEX entries: {exc}")
@@ -260,22 +708,75 @@ def _marker_dependency(sig: dict[str, Any], version: str) -> dict:
     }
 
 
+def _extract_maven_from_identifiers(dep: dict) -> tuple[str, str] | None:
+    """Return ``(group, artifact)`` from a ``pkg:maven/`` identifier when explicit fields are absent."""
+    for raw in dep.get("identifiers") or []:
+        text = str(raw or "").strip()
+        if not text.startswith("pkg:maven/"):
+            continue
+        base = text[len("pkg:maven/"):].split("?", 1)[0].split("#", 1)[0]
+        base = base.rsplit("@", 1)[0] if "@" in base else base
+        if "/" in base:
+            g, a = base.split("/", 1)
+            g = urllib.parse.unquote(g).strip()
+            a = urllib.parse.unquote(a).strip()
+            if g and a:
+                return g, a
+    return None
+
+
+def _base_purl_from_identifiers(dep: dict) -> str:
+    """Return lowercase canonical base purl (without @version, ?qualifiers, #subpath), or ''."""
+    for raw in dep.get("identifiers") or []:
+        text = str(raw or "").strip()
+        if not text.startswith("pkg:"):
+            continue
+        base = text.split("?", 1)[0].split("#", 1)[0]
+        if "@" in base[4:]:
+            base = base.rsplit("@", 1)[0]
+        if base:
+            return base.lower()
+    return ""
+
+
 def _dependency_key(dep: dict) -> tuple[str, str]:
     group = str(dep.get("group") or "").strip()
     artifact = str(dep.get("artifact") or "").strip()
     file_name = str(dep.get("fileName") or "").strip()
     source = str(dep.get("source") or "").strip()
+    if not (group and artifact):
+        extracted = _extract_maven_from_identifiers(dep)
+        if extracted is not None:
+            group, artifact = extracted
     if group and artifact:
         # Version is deliberately excluded from the key: a versioned archive
         # entry and a versionless DEX marker for the same coordinates are the
         # same library and must merge (dedupe_dependencies decides when two
         # *known* versions are genuinely different components).
-        return ("maven", f"{group}:{artifact}")
+        canon = OSV.MAVEN_COORDINATE_ALIASES.get((group, artifact), (group, artifact))
+        return ("maven", f"{canon[0]}:{canon[1]}")
     if source in ("ios-framework", "cocoapods", "swift-package-manager") and artifact:
         return ("ios", artifact.lower())
+    base_purl = _base_purl_from_identifiers(dep)
+    if base_purl:
+        return ("purl", base_purl)
     if file_name:
         return ("file", file_name)
     return ("name", artifact or file_name or "unknown")
+
+
+def _source_priority(dep: dict) -> int:
+    """Lower integer means higher provenance authority for component metadata."""
+    src = str(dep.get("source") or "").strip().lower()
+    if src in ("", "pom.properties", "apk-maven-pom", "meta-inf-version"):
+        return 0
+    if src in ("syft", "osv-scanner", "native-binary", "cocoapods", "swift-package-manager"):
+        return 1
+    if src in ("source-buildconfig", "dex-buildconfig", "ios-framework"):
+        return 2
+    if src == "dex-fingerprint":
+        return 3
+    return 1
 
 
 def _merge_dependency(kept: dict, dep: dict) -> None:
@@ -289,9 +790,19 @@ def _merge_dependency(kept: dict, dep: dict) -> None:
     if not str(kept.get("sha1") or "").strip() and str(dep.get("sha1") or "").strip():
         kept["sha1"] = dep["sha1"]
 
+    kept_prio = _source_priority(kept)
+    inc_prio = _source_priority(dep)
     kept_source = str(kept.get("source") or "").strip()
     incoming_source = str(dep.get("source") or "").strip()
-    if kept_source == "dex-fingerprint" and incoming_source != "dex-fingerprint":
+
+    if inc_prio < kept_prio:
+        if dep.get("fileName"):
+            kept["fileName"] = dep["fileName"]
+        if incoming_source:
+            kept["source"] = incoming_source
+        elif str(dep.get("sha1") or "").strip() and kept_source == "dex-fingerprint":
+            kept.pop("source", None)
+    elif kept_source == "dex-fingerprint" and incoming_source != "dex-fingerprint":
         if dep.get("fileName"):
             kept["fileName"] = dep["fileName"]
         if incoming_source:
@@ -301,16 +812,44 @@ def _merge_dependency(kept: dict, dep: dict) -> None:
     elif kept_source == "ios-framework" and incoming_source in ("cocoapods", "swift-package-manager"):
         kept["source"] = incoming_source
 
+    kg = str(kept.get("group") or "").strip()
+    ka = str(kept.get("artifact") or "").strip()
+    dg = str(dep.get("group") or "").strip()
+    da = str(dep.get("artifact") or "").strip()
+    if not kg and dg:
+        kept["group"] = dg
+        kg = dg
+    if not ka and da:
+        kept["artifact"] = da
+        ka = da
+
+    # Promote aliased coordinates (e.g. DEX okhttp3) to canonical Maven (okhttp)
+    # whenever at least one merged entry carries the authoritative canonical name.
+    promoted_from: tuple[str, str] | None = None
+    if kg and ka and dg and da:
+        ck = OSV.MAVEN_COORDINATE_ALIASES.get((kg, ka), (kg, ka))
+        cd = OSV.MAVEN_COORDINATE_ALIASES.get((dg, da), (dg, da))
+        if ck == cd and ((kg, ka) == ck or (dg, da) == ck) and (kg, ka) != (dg, da):
+            promoted_from = (kg, ka) if (dg, da) == ck else (dg, da)
+            kept["group"], kept["artifact"] = ck
+            kg, ka = ck
+
     merged_ids: list[str] = []
     for src_ids in (kept.get("identifiers") or [], dep.get("identifiers") or []):
         if not isinstance(src_ids, list):
             continue
         for ident in src_ids:
             text = str(ident).strip()
-            if text and text not in merged_ids:
+            if not text:
+                continue
+            if promoted_from is not None:
+                alias_prefix = f"pkg:maven/{promoted_from[0]}/{promoted_from[1]}"
+                if text == alias_prefix or text.startswith(alias_prefix + "@"):
+                    continue
+            if text not in merged_ids:
                 merged_ids.append(text)
-    group = str(kept.get("group") or dep.get("group") or "").strip()
-    artifact = str(kept.get("artifact") or dep.get("artifact") or "").strip()
+    group = kg
+    artifact = ka
     if group and artifact and kept_version:
         bare_purl = f"pkg:maven/{group}/{artifact}"
         versioned_purl = f"{bare_purl}@{kept_version}"
@@ -318,9 +857,14 @@ def _merge_dependency(kept: dict, dep: dict) -> None:
             merged_ids.append(versioned_purl)
         merged_ids = [i for i in merged_ids if i != bare_purl]
     elif not group and merged_ids:
+        if artifact and kept_version:
+            generic_bare = f"pkg:generic/{artifact}"
+            generic_ver = f"{generic_bare}@{kept_version}"
+            if generic_bare in merged_ids and generic_ver in merged_ids:
+                merged_ids = [i for i in merged_ids if i != generic_bare]
         # Prefer authoritative package-manager PURLs (cocoapods/swift) over generic bundle IDs.
         def _purl_priority(p: str) -> int:
-            if p.startswith(("pkg:cocoapods/", "pkg:swift/")):
+            if p.startswith(("pkg:cocoapods/", "pkg:swift/", "pkg:maven/", "pkg:npm/", "pkg:pypi/")):
                 return 0
             if p.startswith("pkg:generic/"):
                 return 2
@@ -386,6 +930,51 @@ def _norm_dep_name(f: dict) -> str:
     if "/" in dep or "\\" in dep:
         return Path(dep.replace("\\", "/")).name.lower()
     return dep.lower()
+
+
+def cve_component_tokens(f: dict) -> tuple[str | None, str]:
+    """Return ``(canonical_coord, bare_artifact)`` for cross-engine CVE deduplication."""
+    dep = str(f.get("dependency") or "").strip()
+    ver = str(f.get("version") or "").strip()
+    group = str(f.get("group") or "").strip()
+    artifact = str(f.get("artifact") or "").strip()
+    if group and artifact:
+        canon = OSV.MAVEN_COORDINATE_ALIASES.get((group, artifact), (group, artifact))
+        return f"{canon[0]}:{canon[1]}".lower(), canon[1].lower()
+
+    meta_coords = OSV.parse_meta_inf_version_name(dep)
+    if meta_coords is not None:
+        canon = OSV.MAVEN_COORDINATE_ALIASES.get(meta_coords, meta_coords)
+        return f"{canon[0]}:{canon[1]}".lower(), canon[1].lower()
+
+    if dep.startswith("pkg:maven/"):
+        body = dep[len("pkg:maven/"):].split("?", 1)[0].split("#", 1)[0]
+        body = body.rsplit("@", 1)[0] if "@" in body else body
+        if "/" in body:
+            g, a = body.split("/", 1)
+            canon = OSV.MAVEN_COORDINATE_ALIASES.get((g, a), (g, a))
+            return f"{canon[0]}:{canon[1]}".lower(), canon[1].lower()
+
+    base = _norm_dep_name(f)
+    if ":" in base:
+        g, a = base.split(":", 1)
+        canon = OSV.MAVEN_COORDINATE_ALIASES.get((g, a), (g, a))
+        return f"{canon[0]}:{canon[1]}".lower(), canon[1].lower()
+
+    stem = base
+    for ext in (".jar", ".aar", ".dex", ".so"):
+        if stem.endswith(ext):
+            stem = stem[:-len(ext)]
+            break
+    if ver and stem.endswith("-" + ver.lower()):
+        stem = stem[:-(len(ver) + 1)]
+    else:
+        m_tail = re.match(r"^(.+?)-(\d+\.\d+[0-9A-Za-z._-]*)$", stem)
+        if m_tail:
+            stem = m_tail.group(1)
+    if stem == "okhttp3":
+        stem = "okhttp"
+    return None, stem or base
 
 
 def _finding_sources(f: dict) -> list[str]:
@@ -475,27 +1064,37 @@ def dedupe_cves(findings: list[dict]) -> list[dict]:
     """Collapse duplicate known-vulnerability findings, merging worst case.
 
     Two engines can report the same advisory for the same component (for
-    example dependency-check and OSV).  Matching checks all advisory ids
-    (``cve``, ``advisory_id``, ``osv_id``, ``aliases``) paired with the
-    normalized dependency name and version; a report whose component version
-    is unknown merges into the versioned report of the same advisory +
-    component, and duplicate evidence is unioned rather than discarded (see
-    ``_merge_cve_finding``).  Findings without an advisory id are never
-    deduped this way.  Order is preserved, so the result is deterministic.
+    example dependency-check, built-in OSV / offline DB, and ``osv_scanner``).
+    Matching checks all advisory ids (``cve``, ``advisory_id``, ``osv_id``,
+    ``aliases``) paired with normalized dependency tokens (canonical Maven
+    coordinate when available, plus stripped artifact stem across archive names,
+    ``META-INF/*.version`` markers, and ``group:artifact`` strings). Findings
+    carrying distinct known Maven coordinates never falsely collide on artifact
+    name alone. Findings without an advisory id are never deduped this way.
+    Order is preserved, so the result is deterministic.
     """
     out: list[dict] = []
-    by_component: dict[tuple[str, str], list[int]] = {}
-    exact: dict[tuple[str, str, str], int] = {}
+    by_coord: dict[tuple[str, str], list[int]] = {}
+    by_bare: dict[tuple[str, str], list[int]] = {}
 
-    def _index_finding(idx: int, item: dict, dep_norm: str) -> None:
-        ver = str(item.get("version") or "").strip()
+    def _index_finding(idx: int, item: dict, coord: str | None, bare: str) -> None:
         for adv in _advisory_keys(item):
-            ck = (adv, dep_norm)
-            bucket = by_component.setdefault(ck, [])
-            if idx not in bucket:
-                bucket.append(idx)
-            if ver:
-                exact[ck + (ver,)] = idx
+            if coord:
+                bkt = by_coord.setdefault((adv, coord), [])
+                if idx not in bkt:
+                    bkt.append(idx)
+            if bare:
+                bkt2 = by_bare.setdefault((adv, bare), [])
+                if idx not in bkt2:
+                    bkt2.append(idx)
+
+    def _compatible_component(kept: dict, coord: str | None, bare: str) -> bool:
+        k_coord, k_bare = cve_component_tokens(kept)
+        if coord and k_coord:
+            return coord == k_coord
+        if bare and k_bare:
+            return bare == k_bare
+        return False
 
     for f in findings:
         if not isinstance(f, dict):
@@ -504,49 +1103,54 @@ def dedupe_cves(findings: list[dict]) -> list[dict]:
         if not adv_keys:
             out.append(copy.deepcopy(f))
             continue
-        dep = _norm_dep_name(f)
+        coord, bare = cve_component_tokens(f)
         version = str(f.get("version") or "").strip()
+
+        seen_cands: list[int] = []
+        for adv in adv_keys:
+            for idx in (by_coord.get((adv, coord), []) if coord else []):
+                if idx not in seen_cands:
+                    seen_cands.append(idx)
+            for idx in (by_bare.get((adv, bare), []) if bare else []):
+                if idx not in seen_cands:
+                    seen_cands.append(idx)
+
+        compat_cands = [i for i in seen_cands if _compatible_component(out[i], coord, bare)]
         pos = None
         if version:
-            for adv in adv_keys:
-                pos = exact.get((adv, dep, version))
-                if pos is not None:
+            for idx in compat_cands:
+                if str(out[idx].get("version") or "").strip() == version:
+                    pos = idx
                     break
             if pos is None:
                 # A versioned report merges into a versionless report of the
                 # same component (which then inherits the version), but never
                 # into a report of a *different* known version.
-                for adv in adv_keys:
-                    for candidate in by_component.get((adv, dep), []):
-                        if not str(out[candidate].get("version") or "").strip():
-                            pos = candidate
-                            break
-                    if pos is not None:
+                for idx in compat_cands:
+                    if not str(out[idx].get("version") or "").strip():
+                        pos = idx
                         break
         else:
             # An unknown-version report matches any versionless report, and
             # merges into a versioned one only when exactly one version has
             # been reported: with several versions in play the advisory cannot
             # be attributed to any of them, so it stays separate.
-            seen_cands: list[int] = []
-            for adv in adv_keys:
-                for idx in by_component.get((adv, dep), []):
-                    if idx not in seen_cands:
-                        seen_cands.append(idx)
             versioned = [
-                i for i in seen_cands
+                i for i in compat_cands
                 if str(out[i].get("version") or "").strip()
             ]
             if len(versioned) == 1:
                 pos = versioned[0]
-            elif not versioned and seen_cands:
-                pos = seen_cands[0]
+            elif not versioned and compat_cands:
+                pos = compat_cands[0]
+
         if pos is not None:
             _merge_cve_finding(out[pos], f)
-            _index_finding(pos, out[pos], dep)
+            n_coord, n_bare = cve_component_tokens(out[pos])
+            _index_finding(pos, out[pos], n_coord, n_bare)
             continue
         out.append(copy.deepcopy(f))
-        _index_finding(len(out) - 1, out[-1], dep)
+        _index_finding(len(out) - 1, out[-1], coord, bare)
     return out
 
 
@@ -569,6 +1173,8 @@ def _purl_for(dep: dict) -> str:
             return text
     if group and artifact:
         return f"pkg:maven/{_encode_purl_part(group)}/{_encode_purl_part(artifact)}"
+    if artifact and version:
+        return f"pkg:generic/{_encode_purl_part(artifact)}@{_encode_purl_part(version)}"
     file_name = str(dep.get("fileName") or "").strip()
     if file_name:
         return f"pkg:generic/{_encode_purl_part(C.slugify(file_name))}"
@@ -1183,6 +1789,71 @@ def fingerprint_ipa(
     return deps, coverage
 
 
+def components_from_cyclonedx(cdx_doc: dict) -> list[dict]:
+    """Convert CycloneDX ``components`` back into SecAudit's canonical dependency dicts."""
+    if not isinstance(cdx_doc, dict):
+        return []
+    out: list[dict] = []
+    for comp in cdx_doc.get("components") or []:
+        if not isinstance(comp, dict):
+            continue
+        group = str(comp.get("group") or "").strip() or None
+        artifact = str(comp.get("name") or "").strip() or None
+        version = str(comp.get("version") or "").strip() or None
+        purl = str(comp.get("purl") or "").strip()
+        if not group and purl.startswith("pkg:maven/"):
+            body = purl[len("pkg:maven/"):].split("?", 1)[0].split("#", 1)[0]
+            body = body.rsplit("@", 1)[0] if "@" in body else body
+            if "/" in body:
+                mg, ma = body.split("/", 1)
+                group = urllib.parse.unquote(mg).strip() or group
+                artifact = urllib.parse.unquote(ma).strip() or artifact
+
+        sha1 = ""
+        for h in comp.get("hashes") or []:
+            if isinstance(h, dict) and str(h.get("alg") or "").upper() == "SHA-1":
+                sha1 = str(h.get("content") or "").strip().lower()
+                break
+
+        props = {
+            str(p.get("name") or ""): str(p.get("value") or "")
+            for p in (comp.get("properties") or [])
+            if isinstance(p, dict)
+        }
+        file_name = props.get("secaudit:fileName") or artifact or ""
+        source = props.get("secaudit:origin") or "syft"
+        identifiers = [purl] if purl else []
+        out.append({
+            "fileName": file_name,
+            "group": group,
+            "artifact": artifact,
+            "version": version,
+            "sha1": sha1,
+            "identifiers": identifiers,
+            "source": source,
+        })
+    return out
+
+
+def _load_syft_components(base: Path, *, apk_sha256: str) -> list[dict]:
+    """Load fresh ``sbom.syft.cdx.json`` components when tied to ``apk_sha256``."""
+    syft_path = base / "sbom.syft.cdx.json"
+    if not syft_path.is_file():
+        return []
+    doc = C.read_json(syft_path)
+    if not isinstance(doc, dict):
+        return []
+    app_comp = (doc.get("metadata") or {}).get("component") or {}
+    rec_sha = ""
+    for h in app_comp.get("hashes") or []:
+        if isinstance(h, dict) and str(h.get("alg") or "").upper() == "SHA-256":
+            rec_sha = str(h.get("content") or "").strip().lower()
+            break
+    if apk_sha256 and (not rec_sha or rec_sha != apk_sha256.lower()):
+        return []
+    return components_from_cyclonedx(doc)
+
+
 def export_sbom(apk: Path, cfg: C.Config | dict | None = None,
                 workdir: Path | str | None = None) -> dict:
     """Build, validate, and write this app's SBOM documents.
@@ -1267,7 +1938,9 @@ def export_sbom(apk: Path, cfg: C.Config | dict | None = None,
                     "reused dex fingerprints from the SCA stage inventory")
         else:
             try:
-                fingerprints, fingerprinting_coverage = fingerprint_dex(apk_path, cfg=c)
+                fingerprints, fingerprinting_coverage = fingerprint_dex(
+                    apk_path, cfg=c, app_package=str(meta.get("name") or ""),
+                )
                 fingerprinting_coverage["performed"] = True
                 dependencies = dedupe_dependencies(dependencies + fingerprints)
             except Exception as exc:  # defensive: never abort SBOM for fingerprinting
@@ -1275,6 +1948,23 @@ def export_sbom(apk: Path, cfg: C.Config | dict | None = None,
                     C.redact(f"fingerprinting failed: {type(exc).__name__}"),
                     truncated=True,
                 )
+
+    if not is_ios:
+        extra_deps = OSV.extract_apk_identities(apk_path)
+        jadx_sources = base / "jadx" / "sources"
+        if jadx_sources.is_dir():
+            extra_deps.extend(
+                extract_source_versions(
+                    jadx_sources, app_package=str(meta.get("name") or ""),
+                )
+            )
+        extra_deps.extend(_load_syft_components(base, apk_sha256=str(meta.get("sha256") or "")))
+        if extra_deps:
+            dependencies = dedupe_dependencies(dependencies + extra_deps)
+    else:
+        syft_deps = _load_syft_components(base, apk_sha256=str(meta.get("sha256") or ""))
+        if syft_deps:
+            dependencies = dedupe_dependencies(dependencies + syft_deps)
 
     # Redact before building: every string that reaches either document
     # (dependency metadata and the app name/version) passes the redaction
@@ -1319,3 +2009,4 @@ def export_sbom(apk: Path, cfg: C.Config | dict | None = None,
     else:
         (base / SPDX_FILENAME).unlink(missing_ok=True)
     return out
+

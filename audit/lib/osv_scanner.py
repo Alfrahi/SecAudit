@@ -53,6 +53,11 @@ def osv_scanner_bin(cfg: C.Config | dict | None = None) -> str | None:
 def _offline_db_limits(cfg: C.Config | dict | None) -> tuple[str, int, int]:
     sec = _section(cfg)
     db_dir = str(sec.get("offline_db_dir") or "").strip()
+    if not db_dir:
+        osv_sec = (C.as_config(cfg).get("sca") or {}).get("osv") or {}
+        fallback_db = str(osv_sec.get("offline_db_path") or osv_sec.get("offline_db_dir") or "").strip()
+        if fallback_db and Path(fallback_db).expanduser().is_dir():
+            db_dir = fallback_db
     raw_max = sec.get("max_db_bytes", DEFAULT_MAX_DB_BYTES)
     if isinstance(raw_max, bool):
         max_bytes = DEFAULT_MAX_DB_BYTES
@@ -94,13 +99,16 @@ def measure_offline_db(
     raw = str(db_dir or "").strip()
     if not raw:
         raise OsvScannerStageError(
-            "analyzers.osv_scanner.offline_db_dir is not configured",
+            "analyzers.osv_scanner.offline_db_dir is not configured "
+            "(point it to a pre-fetched OSV offline DB directory, or configure sca.osv.offline_db_path "
+            "for built-in offline OSV matching)",
             outcome="unavailable",
         )
     path = Path(raw).expanduser().resolve()
     if not path.is_dir():
         raise OsvScannerStageError(
-            f"OSV offline database directory not found: {raw}",
+            f"OSV offline database directory not found: {raw} "
+            "(populate with `osv-scanner --download-offline-databases` or set sca.osv.offline_db_path)",
             outcome="unavailable",
         )
 
@@ -298,7 +306,11 @@ def scan_apk(
 
     binary = osv_scanner_bin(c)
     if not binary:
-        raise OsvScannerStageError("osv-scanner binary not found on PATH", outcome="unavailable")
+        raise OsvScannerStageError(
+            "osv-scanner binary not found on PATH "
+            "(install osv-scanner or use built-in sca.osv.offline_db_path for air-gapped OSV matching)",
+            outcome="unavailable",
+        )
 
     base = Path(workdir) if workdir is not None else C.workdir_for(apk_path, cfg=c)
     base.mkdir(parents=True, exist_ok=True)

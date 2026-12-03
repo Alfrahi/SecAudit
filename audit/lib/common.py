@@ -1159,6 +1159,18 @@ def validate_config(cfg: dict) -> list[str]:
                     warnings.append(f"sca.osv.max_details expected int, got {type(max_d).__name__}")
                 elif max_d < 1:
                     warnings.append(f"sca.osv.max_details must be at least 1, got {max_d}")
+            off_db = osv.get("offline_db_path")
+            if off_db is not None and not isinstance(off_db, str):
+                warnings.append(f"sca.osv.offline_db_path expected str, got {type(off_db).__name__}")
+            off_dir = osv.get("offline_db_dir")
+            if off_dir is not None and not isinstance(off_dir, str):
+                warnings.append(f"sca.osv.offline_db_dir expected str, got {type(off_dir).__name__}")
+            max_db_b = osv.get("max_offline_db_bytes")
+            if max_db_b is not None:
+                if isinstance(max_db_b, bool) or not isinstance(max_db_b, int):
+                    warnings.append(f"sca.osv.max_offline_db_bytes expected int, got {type(max_db_b).__name__}")
+                elif max_db_b < 1:
+                    warnings.append(f"sca.osv.max_offline_db_bytes must be at least 1, got {max_db_b}")
 
     rep = cfg.get("report")
     if isinstance(rep, dict):
@@ -1316,6 +1328,7 @@ def load_config(path: Path | str | None = None) -> Config:
                 "timeout_sec": 10,
                 "max_response_bytes": 5242880,
                 "max_details": 50,
+                "offline_db_path": "",
             }
         },
         "sbom": {

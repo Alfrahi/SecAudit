@@ -10,6 +10,7 @@ so string-only fixtures never trigger structural ELF findings.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import io
 from pathlib import Path
 import struct
 from typing import BinaryIO
@@ -55,11 +56,13 @@ SHT_DYNSYM = 11
 SHN_UNDEF = 0
 
 DT_NULL = 0
+DT_NEEDED = 1
 DT_HASH = 4
 DT_STRTAB = 5
 DT_SYMTAB = 6
 DT_STRSZ = 10
 DT_SYMENT = 11
+DT_SONAME = 14
 DT_RPATH = 15
 DT_TEXTREL = 22
 DT_BIND_NOW = 24
@@ -166,6 +169,8 @@ class ElfInfo:
     jni_exports: tuple[str, ...] = ()
     all_base_symbols: frozenset[str] = field(default_factory=frozenset)
     imported_base_symbols: frozenset[str] = field(default_factory=frozenset)
+    soname: str = ""
+    needed: tuple[str, ...] = ()
 
     def header_facts(self) -> dict[str, object]:
         """Return compact JSON-serializable header/hardening facts for reporting."""
@@ -341,6 +346,399 @@ def _estimate_dynsym_count_from_hash(
     return 0
 
 
+def _parse_elf_stream(
+    fp: BinaryIO,
+    file_size: int,
+    path: Path,
+    *,
+    root_dir: Path | None = None,
+) -> ElfInfo | None:
+    """Parse an ELF binary from an already-opened bounded stream."""
+    if file_size < 52:
+        return None
+    hdr = fp.read(64)
+    if len(hdr) < 52 or hdr[:4] != b"\x7fELF":
+        return None
+
+    elf_class = hdr[4]
+    ei_data = hdr[5]
+    ei_version = hdr[6]
+    if elf_class not in (ELFCLASS32, ELFCLASS64):
+        return None
+    if ei_data not in (ELFDATA2LSB, ELFDATA2MSB) or ei_version != EV_CURRENT:
+        return None
+
+    endian = "<" if ei_data == ELFDATA2LSB else ">"
+    if elf_class == ELFCLASS64:
+        if len(hdr) < 64:
+            return None
+        (
+            e_type,
+            e_machine,
+            e_version,
+            _e_entry,
+            e_phoff,
+            e_shoff,
+            _e_flags,
+            e_ehsize,
+            e_phentsize,
+            e_phnum,
+            e_shentsize,
+            e_shnum,
+            e_shstrndx,
+        ) = struct.unpack(f"{endian}2HI3QI6H", hdr[16:64])
+        expected_ehsize = 64
+        expected_phent = 56
+        expected_shent = 64
+    else:
+        (
+            e_type,
+            e_machine,
+            e_version,
+            _e_entry,
+            e_phoff,
+            e_shoff,
+            _e_flags,
+            e_ehsize,
+            e_phentsize,
+            e_phnum,
+            e_shentsize,
+            e_shnum,
+            e_shstrndx,
+        ) = struct.unpack(f"{endian}2H5I6H", hdr[16:52])
+        expected_ehsize = 52
+        expected_phent = 32
+        expected_shent = 40
+
+    if e_version != EV_CURRENT or e_type not in _ELF_TYPE_NAMES:
+        return None
+    if e_ehsize != expected_ehsize:
+        return None
+
+    # Resolve extended ELF numbering stored in section header 0 when present.
+    sh_fmt = f"{endian}2I4Q2I2Q" if elf_class == ELFCLASS64 else f"{endian}10I"
+    if (
+        (e_shnum == 0 or e_phnum == PN_XNUM or e_shstrndx == SHN_XINDEX)
+        and e_shoff >= expected_ehsize
+        and e_shentsize == expected_shent
+    ):
+        sec0_raw = _read_slice(fp, e_shoff, expected_shent, file_size)
+        if sec0_raw is not None:
+            _s0_n, _s0_t, _s0_f, _s0_a, _s0_o, s0_sz, s0_lnk, s0_inf, _s0_al, _s0_es = struct.unpack(sh_fmt, sec0_raw)
+            if e_shnum == 0 and s0_sz > 0:
+                e_shnum = s0_sz
+            if e_phnum == PN_XNUM and s0_inf > 0:
+                e_phnum = s0_inf
+            if e_shstrndx == SHN_XINDEX:
+                e_shstrndx = s0_lnk
+
+    if e_phnum == PN_XNUM or e_phnum > _MAX_PHNUM or e_shnum > _MAX_SHNUM:
+        return None
+    if e_phnum == 0 and e_shnum == 0:
+        return None
+
+    load_segments: list[tuple[int, int, int]] = []
+    has_pt_interp = False
+    has_gnu_stack = False
+    exec_stack = False
+    has_gnu_relro = False
+    pt_dynamic: tuple[int, int] | None = None
+
+    if e_phnum > 0:
+        if e_phentsize != expected_phent or e_phoff < e_ehsize:
+            return None
+        ph_raw = _read_slice(fp, e_phoff, e_phnum * e_phentsize, file_size)
+        if ph_raw is None:
+            return None
+        ph_fmt = f"{endian}2I6Q" if elf_class == ELFCLASS64 else f"{endian}8I"
+        for i in range(e_phnum):
+            chunk = ph_raw[i * e_phentsize : (i + 1) * e_phentsize]
+            if elf_class == ELFCLASS64:
+                p_type, p_flags, p_offset, p_vaddr, _p_paddr, p_filesz, _p_memsz, _p_align = struct.unpack(ph_fmt, chunk)
+            else:
+                p_type, p_offset, p_vaddr, _p_paddr, p_filesz, _p_memsz, p_flags, _p_align = struct.unpack(ph_fmt, chunk)
+            if p_type == PT_LOAD and p_filesz > 0:
+                load_segments.append((p_vaddr, p_filesz, p_offset))
+            elif p_type == PT_DYNAMIC and p_filesz > 0:
+                pt_dynamic = (p_offset, p_filesz)
+            elif p_type == PT_INTERP:
+                has_pt_interp = True
+            elif p_type == PT_GNU_STACK:
+                has_gnu_stack = True
+                if p_flags & PF_X:
+                    exec_stack = True
+            elif p_type == PT_GNU_RELRO:
+                has_gnu_relro = True
+
+    sections: list[dict[str, int | str]] = []
+    if e_shnum > 0:
+        if e_shentsize != expected_shent or e_shoff < e_ehsize:
+            return None
+        sh_raw = _read_slice(fp, e_shoff, e_shnum * e_shentsize, file_size)
+        if sh_raw is None:
+            return None
+        sh_fmt = f"{endian}2I4Q2I2Q" if elf_class == ELFCLASS64 else f"{endian}10I"
+        for i in range(e_shnum):
+            chunk = sh_raw[i * e_shentsize : (i + 1) * e_shentsize]
+            (
+                sh_name,
+                sh_type,
+                sh_flags,
+                sh_addr,
+                sh_offset,
+                sh_size,
+                sh_link,
+                sh_info,
+                sh_addralign,
+                sh_entsize,
+            ) = struct.unpack(sh_fmt, chunk)
+            sections.append({
+                "name_idx": sh_name,
+                "type": sh_type,
+                "flags": sh_flags,
+                "addr": sh_addr,
+                "offset": sh_offset,
+                "size": sh_size,
+                "link": sh_link,
+                "info": sh_info,
+                "align": sh_addralign,
+                "entsize": sh_entsize,
+                "name": "",
+            })
+        if 0 <= e_shstrndx < len(sections):
+            shstr = sections[e_shstrndx]
+            shstr_bytes = _read_slice(fp, int(shstr["offset"]), int(shstr["size"]), file_size) or b""
+            for sec in sections:
+                sec["name"] = _read_cstr(shstr_bytes, int(sec["name_idx"]))
+
+    sec_dynamic = next((s for s in sections if int(s["type"]) == SHT_DYNAMIC and int(s["size"]) > 0), None)
+    dyn_range = pt_dynamic or (
+        (int(sec_dynamic["offset"]), int(sec_dynamic["size"])) if sec_dynamic else None
+    )
+
+    has_dynamic = dyn_range is not None
+    has_bind_now = False
+    has_textrel = False
+    has_df_1_pie = False
+    rpath_offsets: list[int] = []
+    runpath_offsets: list[int] = []
+    needed_offsets: list[int] = []
+    soname_offset: int | None = None
+    dt_strtab_vaddr: int | None = None
+    dt_strsz = 0
+    dt_syment = 16 if elf_class == ELFCLASS32 else 24
+    dt_symtab_vaddr: int | None = None
+    dt_hash_vaddr: int | None = None
+    dt_gnu_hash_vaddr: int | None = None
+
+    if dyn_range is not None:
+        dyn_off, dyn_sz = dyn_range
+        dyn_ent_sz = 16 if elf_class == ELFCLASS64 else 8
+        dyn_fmt = f"{endian}2Q" if elf_class == ELFCLASS64 else f"{endian}2I"
+        dyn_raw = _read_slice(fp, dyn_off, dyn_sz, file_size)
+        if dyn_raw is not None:
+            ent_count = len(dyn_raw) // dyn_ent_sz
+            for idx in range(ent_count):
+                d_tag, d_val = struct.unpack(dyn_fmt, dyn_raw[idx * dyn_ent_sz : (idx + 1) * dyn_ent_sz])
+                if d_tag == DT_NULL:
+                    break
+                if d_tag == DT_NEEDED:
+                    needed_offsets.append(d_val)
+                elif d_tag == DT_SONAME and soname_offset is None:
+                    soname_offset = d_val
+                elif d_tag == DT_STRTAB:
+                    dt_strtab_vaddr = d_val
+                elif d_tag == DT_SYMTAB:
+                    dt_symtab_vaddr = d_val
+                elif d_tag == DT_STRSZ:
+                    dt_strsz = d_val
+                elif d_tag == DT_SYMENT:
+                    dt_syment = d_val
+                elif d_tag == DT_HASH:
+                    dt_hash_vaddr = d_val
+                elif d_tag == DT_GNU_HASH:
+                    dt_gnu_hash_vaddr = d_val
+                elif d_tag == DT_RPATH:
+                    rpath_offsets.append(d_val)
+                elif d_tag == DT_RUNPATH:
+                    runpath_offsets.append(d_val)
+                elif d_tag == DT_BIND_NOW:
+                    has_bind_now = True
+                elif d_tag == DT_TEXTREL:
+                    has_textrel = True
+                elif d_tag == DT_FLAGS:
+                    if d_val & DF_BIND_NOW:
+                        has_bind_now = True
+                    if d_val & DF_TEXTREL:
+                        has_textrel = True
+                elif d_tag == DT_FLAGS_1:
+                    if d_val & DF_1_NOW:
+                        has_bind_now = True
+                    if d_val & DF_1_PIE:
+                        has_df_1_pie = True
+
+    # Resolve .dynstr either via SHT_DYNSYM's sh_link or PT_DYNAMIC + PT_LOAD.
+    dynsym_names: list[str] = []
+    dynsym_exported: list[str] = []
+    dynsym_imported: list[str] = []
+    dynstr_bytes = b""
+
+    sec_dynsym = next((s for s in sections if int(s["type"]) == SHT_DYNSYM), None)
+    if sec_dynsym is not None:
+        link_idx = int(sec_dynsym["link"])
+        if 0 <= link_idx < len(sections) and int(sections[link_idx]["type"]) == SHT_STRTAB:
+            str_sec = sections[link_idx]
+            dynstr_bytes = _read_slice(fp, int(str_sec["offset"]), int(str_sec["size"]), file_size) or b""
+
+    if not dynstr_bytes and sec_dynamic is not None:
+        link_idx = int(sec_dynamic["link"])
+        if 0 <= link_idx < len(sections) and int(sections[link_idx]["type"]) == SHT_STRTAB:
+            str_sec = sections[link_idx]
+            dynstr_bytes = _read_slice(fp, int(str_sec["offset"]), int(str_sec["size"]), file_size) or b""
+
+    if not dynstr_bytes and dt_strtab_vaddr is not None and dt_strsz > 0:
+        str_off = _vaddr_to_offset(dt_strtab_vaddr, load_segments)
+        if str_off is not None:
+            dynstr_bytes = _read_slice(fp, str_off, dt_strsz, file_size) or b""
+
+    if sec_dynsym is not None and int(sec_dynsym["size"]) > 0:
+        dynsym_names, dynsym_exported, dynsym_imported = _parse_symbols(
+            fp,
+            int(sec_dynsym["offset"]),
+            int(sec_dynsym["size"]),
+            int(sec_dynsym["entsize"]) or (16 if elf_class == ELFCLASS32 else 24),
+            dynstr_bytes,
+            elf_class,
+            endian,
+            file_size,
+        )
+    elif dt_symtab_vaddr is not None and dynstr_bytes:
+        sym_off = _vaddr_to_offset(dt_symtab_vaddr, load_segments)
+        sym_count = _estimate_dynsym_count_from_hash(
+            fp, dt_hash_vaddr, dt_gnu_hash_vaddr, load_segments, endian, elf_class, file_size
+        )
+        if sym_off is not None and sym_count > 0:
+            dynsym_names, dynsym_exported, dynsym_imported = _parse_symbols(
+                fp,
+                sym_off,
+                sym_count * dt_syment,
+                dt_syment,
+                dynstr_bytes,
+                elf_class,
+                endian,
+                file_size,
+            )
+
+    soname = _read_cstr(dynstr_bytes, soname_offset) if soname_offset is not None else ""
+    needed = tuple(
+        s for s in (_read_cstr(dynstr_bytes, off) for off in needed_offsets) if s
+    )
+    rpaths = tuple(
+        s for s in (_read_cstr(dynstr_bytes, off) for off in rpath_offsets) if s
+    )
+    runpaths = tuple(
+        s for s in (_read_cstr(dynstr_bytes, off) for off in runpath_offsets) if s
+    )
+
+    # Parse static .symtab when present (absent in stripped binaries).
+    symtab_names: list[str] = []
+    symtab_exported: list[str] = []
+    symtab_imported: list[str] = []
+    has_symtab = False
+    for sec in sections:
+        if int(sec["type"]) == SHT_SYMTAB and int(sec["size"]) > 0:
+            link_idx = int(sec["link"])
+            str_bytes = b""
+            if 0 <= link_idx < len(sections) and int(sections[link_idx]["type"]) == SHT_STRTAB:
+                str_sec = sections[link_idx]
+                str_bytes = _read_slice(fp, int(str_sec["offset"]), int(str_sec["size"]), file_size) or b""
+            parsed_names, parsed_exp, parsed_imp = _parse_symbols(
+                fp,
+                int(sec["offset"]),
+                int(sec["size"]),
+                int(sec["entsize"]) or (16 if elf_class == ELFCLASS32 else 24),
+                str_bytes,
+                elf_class,
+                endian,
+                file_size,
+            )
+            if parsed_names:
+                has_symtab = True
+                symtab_names.extend(parsed_names)
+                symtab_exported.extend(parsed_exp)
+                symtab_imported.extend(parsed_imp)
+            elif int(sec["size"]) > (16 if elf_class == ELFCLASS32 else 24):
+                has_symtab = True
+
+    has_debug_sections = any(
+        str(s["name"]).startswith((".debug_", ".zdebug_")) for s in sections
+    )
+    stripped = not has_symtab and not has_debug_sections
+    symbols_resolved = bool(dynsym_names or symtab_names)
+
+    # ET_EXEC is fixed-address (no PIE); ET_DYN supports ASLR unless DT_TEXTREL forces writable code
+    # or non-PIC relocations. Older toolchains emitted ET_DYN + PT_INTERP without DF_1_PIE.
+    is_pie = (e_type == ET_DYN) and not has_textrel
+
+    seen_exp: dict[str, None] = {}
+    for sym in dynsym_exported or symtab_exported:
+        seen_exp.setdefault(sym, None)
+    exported_symbols = tuple(seen_exp.keys())
+    jni_exports = tuple(
+        sym for sym in exported_symbols
+        if sym == "JNI_OnLoad" or sym.startswith("Java_")
+    )
+    base_syms = frozenset(_base_symbol(s) for s in dynsym_names + symtab_names)
+    imp_syms = frozenset(_base_symbol(s) for s in dynsym_imported + symtab_imported)
+
+    return ElfInfo(
+        path=path,
+        file_size=file_size,
+        abi=_resolve_abi(path, elf_class, e_machine, root_dir=root_dir),
+        elf_class=elf_class,
+        endian=endian,
+        e_type=e_type,
+        e_machine=e_machine,
+        has_pt_interp=has_pt_interp,
+        has_gnu_stack=has_gnu_stack,
+        exec_stack=exec_stack,
+        has_gnu_relro=has_gnu_relro,
+        has_dynamic=has_dynamic,
+        has_bind_now=has_bind_now,
+        has_textrel=has_textrel,
+        has_df_1_pie=has_df_1_pie,
+        is_pie=is_pie,
+        has_symtab=has_symtab,
+        has_debug_sections=has_debug_sections,
+        stripped=stripped,
+        symbols_resolved=symbols_resolved,
+        rpath=rpaths,
+        runpath=runpaths,
+        dynsym_names=tuple(dynsym_names),
+        symtab_names=tuple(symtab_names),
+        exported_symbols=exported_symbols,
+        jni_exports=jni_exports,
+        all_base_symbols=base_syms,
+        imported_base_symbols=imp_syms,
+        soname=soname,
+        needed=needed,
+    )
+
+
+def parse_elf_bytes(
+    data: bytes,
+    path: Path | None = None,
+    *,
+    max_bytes: int = NATIVE_MAX_BYTES,
+    root_dir: Path | None = None,
+) -> ElfInfo | None:
+    """Parse an in-memory ELF buffer using bounded reads."""
+    if not data or len(data) < 52 or len(data) > max_bytes:
+        return None
+    buf = io.BytesIO(data)
+    return _parse_elf_stream(buf, len(data), path or Path("<memory>"), root_dir=root_dir)
+
+
 def parse_elf(
     path: Path,
     *,
@@ -358,361 +756,7 @@ def parse_elf(
 
     try:
         with path.open("rb") as fp:
-            hdr = fp.read(64)
-            if len(hdr) < 52 or hdr[:4] != b"\x7fELF":
-                return None
-
-            elf_class = hdr[4]
-            ei_data = hdr[5]
-            ei_version = hdr[6]
-            if elf_class not in (ELFCLASS32, ELFCLASS64):
-                return None
-            if ei_data not in (ELFDATA2LSB, ELFDATA2MSB) or ei_version != EV_CURRENT:
-                return None
-
-            endian = "<" if ei_data == ELFDATA2LSB else ">"
-            if elf_class == ELFCLASS64:
-                if len(hdr) < 64:
-                    return None
-                (
-                    e_type,
-                    e_machine,
-                    e_version,
-                    _e_entry,
-                    e_phoff,
-                    e_shoff,
-                    _e_flags,
-                    e_ehsize,
-                    e_phentsize,
-                    e_phnum,
-                    e_shentsize,
-                    e_shnum,
-                    e_shstrndx,
-                ) = struct.unpack(f"{endian}2HI3QI6H", hdr[16:64])
-                expected_ehsize = 64
-                expected_phent = 56
-                expected_shent = 64
-            else:
-                (
-                    e_type,
-                    e_machine,
-                    e_version,
-                    _e_entry,
-                    e_phoff,
-                    e_shoff,
-                    _e_flags,
-                    e_ehsize,
-                    e_phentsize,
-                    e_phnum,
-                    e_shentsize,
-                    e_shnum,
-                    e_shstrndx,
-                ) = struct.unpack(f"{endian}2H5I6H", hdr[16:52])
-                expected_ehsize = 52
-                expected_phent = 32
-                expected_shent = 40
-
-            if e_version != EV_CURRENT or e_type not in _ELF_TYPE_NAMES:
-                return None
-            if e_ehsize != expected_ehsize:
-                return None
-
-            # Resolve extended ELF numbering stored in section header 0 when present.
-            sh_fmt = f"{endian}2I4Q2I2Q" if elf_class == ELFCLASS64 else f"{endian}10I"
-            if (
-                (e_shnum == 0 or e_phnum == PN_XNUM or e_shstrndx == SHN_XINDEX)
-                and e_shoff >= expected_ehsize
-                and e_shentsize == expected_shent
-            ):
-                sec0_raw = _read_slice(fp, e_shoff, expected_shent, file_size)
-                if sec0_raw is not None:
-                    _s0_n, _s0_t, _s0_f, _s0_a, _s0_o, s0_sz, s0_lnk, s0_inf, _s0_al, _s0_es = struct.unpack(sh_fmt, sec0_raw)
-                    if e_shnum == 0 and s0_sz > 0:
-                        e_shnum = s0_sz
-                    if e_phnum == PN_XNUM and s0_inf > 0:
-                        e_phnum = s0_inf
-                    if e_shstrndx == SHN_XINDEX:
-                        e_shstrndx = s0_lnk
-
-            if e_phnum == PN_XNUM or e_phnum > _MAX_PHNUM or e_shnum > _MAX_SHNUM:
-                return None
-            if e_phnum == 0 and e_shnum == 0:
-                return None
-
-            load_segments: list[tuple[int, int, int]] = []
-            has_pt_interp = False
-            has_gnu_stack = False
-            exec_stack = False
-            has_gnu_relro = False
-            pt_dynamic: tuple[int, int] | None = None
-
-            if e_phnum > 0:
-                if e_phentsize != expected_phent or e_phoff < e_ehsize:
-                    return None
-                ph_raw = _read_slice(fp, e_phoff, e_phnum * e_phentsize, file_size)
-                if ph_raw is None:
-                    return None
-                ph_fmt = f"{endian}2I6Q" if elf_class == ELFCLASS64 else f"{endian}8I"
-                for i in range(e_phnum):
-                    chunk = ph_raw[i * e_phentsize : (i + 1) * e_phentsize]
-                    if elf_class == ELFCLASS64:
-                        p_type, p_flags, p_offset, p_vaddr, _p_paddr, p_filesz, _p_memsz, _p_align = struct.unpack(ph_fmt, chunk)
-                    else:
-                        p_type, p_offset, p_vaddr, _p_paddr, p_filesz, _p_memsz, p_flags, _p_align = struct.unpack(ph_fmt, chunk)
-                    if p_type == PT_LOAD and p_filesz > 0:
-                        load_segments.append((p_vaddr, p_filesz, p_offset))
-                    elif p_type == PT_DYNAMIC and p_filesz > 0:
-                        pt_dynamic = (p_offset, p_filesz)
-                    elif p_type == PT_INTERP:
-                        has_pt_interp = True
-                    elif p_type == PT_GNU_STACK:
-                        has_gnu_stack = True
-                        if p_flags & PF_X:
-                            exec_stack = True
-                    elif p_type == PT_GNU_RELRO:
-                        has_gnu_relro = True
-
-            sections: list[dict[str, int | str]] = []
-            if e_shnum > 0:
-                if e_shentsize != expected_shent or e_shoff < e_ehsize:
-                    return None
-                sh_raw = _read_slice(fp, e_shoff, e_shnum * e_shentsize, file_size)
-                if sh_raw is None:
-                    return None
-                sh_fmt = f"{endian}2I4Q2I2Q" if elf_class == ELFCLASS64 else f"{endian}10I"
-                for i in range(e_shnum):
-                    chunk = sh_raw[i * e_shentsize : (i + 1) * e_shentsize]
-                    (
-                        sh_name,
-                        sh_type,
-                        sh_flags,
-                        sh_addr,
-                        sh_offset,
-                        sh_size,
-                        sh_link,
-                        sh_info,
-                        sh_addralign,
-                        sh_entsize,
-                    ) = struct.unpack(sh_fmt, chunk)
-                    sections.append({
-                        "name_idx": sh_name,
-                        "type": sh_type,
-                        "flags": sh_flags,
-                        "addr": sh_addr,
-                        "offset": sh_offset,
-                        "size": sh_size,
-                        "link": sh_link,
-                        "info": sh_info,
-                        "align": sh_addralign,
-                        "entsize": sh_entsize,
-                        "name": "",
-                    })
-                if 0 <= e_shstrndx < len(sections):
-                    shstr = sections[e_shstrndx]
-                    shstr_bytes = _read_slice(fp, int(shstr["offset"]), int(shstr["size"]), file_size) or b""
-                    for sec in sections:
-                        sec["name"] = _read_cstr(shstr_bytes, int(sec["name_idx"]))
-
-            sec_dynamic = next((s for s in sections if int(s["type"]) == SHT_DYNAMIC and int(s["size"]) > 0), None)
-            dyn_range = pt_dynamic or (
-                (int(sec_dynamic["offset"]), int(sec_dynamic["size"])) if sec_dynamic else None
-            )
-
-            has_dynamic = dyn_range is not None
-            has_bind_now = False
-            has_textrel = False
-            has_df_1_pie = False
-            rpath_offsets: list[int] = []
-            runpath_offsets: list[int] = []
-            dt_strtab_vaddr: int | None = None
-            dt_strsz = 0
-            dt_syment = 16 if elf_class == ELFCLASS32 else 24
-            dt_symtab_vaddr: int | None = None
-            dt_hash_vaddr: int | None = None
-            dt_gnu_hash_vaddr: int | None = None
-
-            if dyn_range is not None:
-                dyn_off, dyn_sz = dyn_range
-                dyn_ent_sz = 16 if elf_class == ELFCLASS64 else 8
-                dyn_fmt = f"{endian}2Q" if elf_class == ELFCLASS64 else f"{endian}2I"
-                dyn_raw = _read_slice(fp, dyn_off, dyn_sz, file_size)
-                if dyn_raw is not None:
-                    ent_count = len(dyn_raw) // dyn_ent_sz
-                    for idx in range(ent_count):
-                        d_tag, d_val = struct.unpack(dyn_fmt, dyn_raw[idx * dyn_ent_sz : (idx + 1) * dyn_ent_sz])
-                        if d_tag == DT_NULL:
-                            break
-                        if d_tag == DT_STRTAB:
-                            dt_strtab_vaddr = d_val
-                        elif d_tag == DT_SYMTAB:
-                            dt_symtab_vaddr = d_val
-                        elif d_tag == DT_STRSZ:
-                            dt_strsz = d_val
-                        elif d_tag == DT_SYMENT:
-                            dt_syment = d_val
-                        elif d_tag == DT_HASH:
-                            dt_hash_vaddr = d_val
-                        elif d_tag == DT_GNU_HASH:
-                            dt_gnu_hash_vaddr = d_val
-                        elif d_tag == DT_RPATH:
-                            rpath_offsets.append(d_val)
-                        elif d_tag == DT_RUNPATH:
-                            runpath_offsets.append(d_val)
-                        elif d_tag == DT_BIND_NOW:
-                            has_bind_now = True
-                        elif d_tag == DT_TEXTREL:
-                            has_textrel = True
-                        elif d_tag == DT_FLAGS:
-                            if d_val & DF_BIND_NOW:
-                                has_bind_now = True
-                            if d_val & DF_TEXTREL:
-                                has_textrel = True
-                        elif d_tag == DT_FLAGS_1:
-                            if d_val & DF_1_NOW:
-                                has_bind_now = True
-                            if d_val & DF_1_PIE:
-                                has_df_1_pie = True
-
-            # Resolve .dynstr either via SHT_DYNSYM's sh_link or PT_DYNAMIC + PT_LOAD.
-            dynsym_names: list[str] = []
-            dynsym_exported: list[str] = []
-            dynsym_imported: list[str] = []
-            dynstr_bytes = b""
-
-            sec_dynsym = next((s for s in sections if int(s["type"]) == SHT_DYNSYM), None)
-            if sec_dynsym is not None:
-                link_idx = int(sec_dynsym["link"])
-                if 0 <= link_idx < len(sections) and int(sections[link_idx]["type"]) == SHT_STRTAB:
-                    str_sec = sections[link_idx]
-                    dynstr_bytes = _read_slice(fp, int(str_sec["offset"]), int(str_sec["size"]), file_size) or b""
-
-            if not dynstr_bytes and sec_dynamic is not None:
-                link_idx = int(sec_dynamic["link"])
-                if 0 <= link_idx < len(sections) and int(sections[link_idx]["type"]) == SHT_STRTAB:
-                    str_sec = sections[link_idx]
-                    dynstr_bytes = _read_slice(fp, int(str_sec["offset"]), int(str_sec["size"]), file_size) or b""
-
-            if not dynstr_bytes and dt_strtab_vaddr is not None and dt_strsz > 0:
-                str_off = _vaddr_to_offset(dt_strtab_vaddr, load_segments)
-                if str_off is not None:
-                    dynstr_bytes = _read_slice(fp, str_off, dt_strsz, file_size) or b""
-
-            if sec_dynsym is not None and int(sec_dynsym["size"]) > 0:
-                dynsym_names, dynsym_exported, dynsym_imported = _parse_symbols(
-                    fp,
-                    int(sec_dynsym["offset"]),
-                    int(sec_dynsym["size"]),
-                    int(sec_dynsym["entsize"]) or (16 if elf_class == ELFCLASS32 else 24),
-                    dynstr_bytes,
-                    elf_class,
-                    endian,
-                    file_size,
-                )
-            elif dt_symtab_vaddr is not None and dynstr_bytes:
-                sym_off = _vaddr_to_offset(dt_symtab_vaddr, load_segments)
-                sym_count = _estimate_dynsym_count_from_hash(
-                    fp, dt_hash_vaddr, dt_gnu_hash_vaddr, load_segments, endian, elf_class, file_size
-                )
-                if sym_off is not None and sym_count > 0:
-                    dynsym_names, dynsym_exported, dynsym_imported = _parse_symbols(
-                        fp,
-                        sym_off,
-                        sym_count * dt_syment,
-                        dt_syment,
-                        dynstr_bytes,
-                        elf_class,
-                        endian,
-                        file_size,
-                    )
-
-            rpaths = tuple(
-                s for s in (_read_cstr(dynstr_bytes, off) for off in rpath_offsets) if s
-            )
-            runpaths = tuple(
-                s for s in (_read_cstr(dynstr_bytes, off) for off in runpath_offsets) if s
-            )
-
-            # Parse static .symtab when present (absent in stripped binaries).
-            symtab_names: list[str] = []
-            symtab_exported: list[str] = []
-            symtab_imported: list[str] = []
-            has_symtab = False
-            for sec in sections:
-                if int(sec["type"]) == SHT_SYMTAB and int(sec["size"]) > 0:
-                    link_idx = int(sec["link"])
-                    str_bytes = b""
-                    if 0 <= link_idx < len(sections) and int(sections[link_idx]["type"]) == SHT_STRTAB:
-                        str_sec = sections[link_idx]
-                        str_bytes = _read_slice(fp, int(str_sec["offset"]), int(str_sec["size"]), file_size) or b""
-                    parsed_names, parsed_exp, parsed_imp = _parse_symbols(
-                        fp,
-                        int(sec["offset"]),
-                        int(sec["size"]),
-                        int(sec["entsize"]) or (16 if elf_class == ELFCLASS32 else 24),
-                        str_bytes,
-                        elf_class,
-                        endian,
-                        file_size,
-                    )
-                    if parsed_names:
-                        has_symtab = True
-                        symtab_names.extend(parsed_names)
-                        symtab_exported.extend(parsed_exp)
-                        symtab_imported.extend(parsed_imp)
-                    elif int(sec["size"]) > (16 if elf_class == ELFCLASS32 else 24):
-                        has_symtab = True
-
-            has_debug_sections = any(
-                str(s["name"]).startswith((".debug_", ".zdebug_")) for s in sections
-            )
-            stripped = not has_symtab and not has_debug_sections
-            symbols_resolved = bool(dynsym_names or symtab_names)
-
-            # ET_EXEC is fixed-address (no PIE); ET_DYN supports ASLR unless DT_TEXTREL forces writable code
-            # or non-PIC relocations. Older toolchains emitted ET_DYN + PT_INTERP without DF_1_PIE.
-            is_pie = (e_type == ET_DYN) and not has_textrel
-
-            seen_exp: dict[str, None] = {}
-            for sym in dynsym_exported or symtab_exported:
-                seen_exp.setdefault(sym, None)
-            exported_symbols = tuple(seen_exp.keys())
-            jni_exports = tuple(
-                sym for sym in exported_symbols
-                if sym == "JNI_OnLoad" or sym.startswith("Java_")
-            )
-            base_syms = frozenset(_base_symbol(s) for s in dynsym_names + symtab_names)
-            imp_syms = frozenset(_base_symbol(s) for s in dynsym_imported + symtab_imported)
-
-            return ElfInfo(
-                path=path,
-                file_size=file_size,
-                abi=_resolve_abi(path, elf_class, e_machine, root_dir=root_dir),
-                elf_class=elf_class,
-                endian=endian,
-                e_type=e_type,
-                e_machine=e_machine,
-                has_pt_interp=has_pt_interp,
-                has_gnu_stack=has_gnu_stack,
-                exec_stack=exec_stack,
-                has_gnu_relro=has_gnu_relro,
-                has_dynamic=has_dynamic,
-                has_bind_now=has_bind_now,
-                has_textrel=has_textrel,
-                has_df_1_pie=has_df_1_pie,
-                is_pie=is_pie,
-                has_symtab=has_symtab,
-                has_debug_sections=has_debug_sections,
-                stripped=stripped,
-                symbols_resolved=symbols_resolved,
-                rpath=rpaths,
-                runpath=runpaths,
-                dynsym_names=tuple(dynsym_names),
-                symtab_names=tuple(symtab_names),
-                exported_symbols=exported_symbols,
-                jni_exports=jni_exports,
-                all_base_symbols=base_syms,
-                imported_base_symbols=imp_syms,
-            )
+            return _parse_elf_stream(fp, file_size, path, root_dir=root_dir)
     except OSError:
         return None
 

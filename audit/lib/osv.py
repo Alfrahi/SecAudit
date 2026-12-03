@@ -1,10 +1,12 @@
 """OSV (Open Source Vulnerabilities) client and dependency identity extraction.
 
-Queries the OSV batch API (https://api.osv.dev/v1/querybatch) for known
-vulnerabilities affecting bundled libraries by exact Maven coordinates.
+Extracts component coordinates from bundled JARs/AARs (`META-INF/maven/*/*/pom.properties`
+and `META-INF/*.version`), APK root `META-INF/*.version` / `pom.properties` markers,
+and bounded native `.so` version banners / ELF `DT_SONAME` headers.
 
-This integration is opt-in (sca.osv.enabled: false by default) to preserve
-the offline-first posture of the toolkit.
+Can query either a configured offline OSV JSON vulnerability database (``offline_db_path``)
+with zero network access, or the opt-in OSV batch API (``https://api.osv.dev/v1/querybatch``,
+``sca.osv.enabled: false`` by default to preserve the offline-first posture).
 """
 from __future__ import annotations
 
@@ -12,12 +14,16 @@ import hashlib
 import io
 import json
 import math
+import os
+import re
+import stat
 import time
 import urllib.parse
 import zipfile
 from pathlib import Path
 
 from . import common as C
+from . import native as N
 
 DEFAULT_OSV_URL = "https://api.osv.dev/v1/querybatch"
 DEFAULT_TIMEOUT_SEC = 10
@@ -25,6 +31,148 @@ DEFAULT_MAX_BYTES = 5 * 1024 * 1024
 DEFAULT_MAX_DETAILS = 50
 MAX_POM_ENTRY_SIZE = 1024 * 1024
 MAX_CLASSES_JAR_SIZE = 25 * 1024 * 1024
+MAX_VERSION_ENTRY_SIZE = 4096
+MAX_VERSION_FILES = 512
+MAX_APK_POM_FILES = 512
+MAX_APK_NATIVE_LIBS = 128
+MAX_NATIVE_SO_BYTES = 16 * 1024 * 1024
+MAX_APK_NATIVE_TOTAL_BYTES = 64 * 1024 * 1024
+MAX_OFFLINE_DB_BYTES = 256 * 1024 * 1024
+MAX_OFFLINE_DB_ENTRY_BYTES = 16 * 1024 * 1024
+MAX_OFFLINE_DB_FILES = 100_000
+
+_MAVEN_COORD_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9._-]{0,126}[A-Za-z0-9])?$")
+_VERSION_VALUE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.+\-_]{0,127}$")
+_IGNORED_VERSIONS = frozenset({"unspecified", "null", "none", "unknown", "n/a", "na"})
+
+# Map non-canonical DEX-fingerprint coordinates to authoritative Maven coordinates when matching advisories.
+MAVEN_COORDINATE_ALIASES: dict[tuple[str, str], tuple[str, str]] = {
+    ("com.squareup.okhttp3", "okhttp3"): ("com.squareup.okhttp3", "okhttp"),
+}
+
+_NATIVE_BANNER_CHUNK_BYTES = 1024 * 1024
+_NATIVE_BANNER_OVERLAP = 256
+
+_NATIVE_SIGNATURES: tuple[dict, ...] = (
+    {
+        "artifact": "boringssl",
+        "patterns": (
+            re.compile(rb"\bBoringSSL(?:[/\s]+([0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]+\.[0-9]+\.[0-9]+))?\b"),
+        ),
+        "sonames": (),
+    },
+    {
+        "artifact": "openssl",
+        "patterns": (
+            re.compile(rb"\bOpenSSL\s+([0-9]+\.[0-9]+\.[0-9]+[a-z0-9.\-]{0,16})"),
+        ),
+        "sonames": ("libssl.so", "libcrypto.so"),
+    },
+    {
+        "artifact": "sqlcipher",
+        "patterns": (
+            re.compile(rb"\bSQLCipher(?:\s+version)?\s+([0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?)\b"),
+            re.compile(rb"\bsqlcipher[_/-]([0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?)\b"),
+        ),
+        "sonames": ("libsqlcipher.so",),
+    },
+    {
+        "artifact": "sqlite",
+        "patterns": (
+            re.compile(rb"\bSQLite(?:\s+(?:version|library))?\s+([34]\.[0-9]{1,2}\.[0-9]{1,2}(?:\.[0-9]{1,2})?)\b"),
+            re.compile(rb"\bsqlite(?:3)?[_/-]([34]\.[0-9]{1,2}\.[0-9]{1,2}(?:\.[0-9]{1,2})?)\b"),
+        ),
+        "sonames": ("libsqlite3.so", "libsqliteX.so", "libsqlite.so"),
+    },
+    {
+        "artifact": "libpng",
+        "patterns": (
+            re.compile(rb"\blibpng\s+(?:version\s+)?([0-9]+\.[0-9]+\.[0-9]+[a-z0-9.\-]{0,12})"),
+            re.compile(rb"\blibpng[-/]([0-9]+\.[0-9]+\.[0-9]+)\b"),
+        ),
+        "sonames": ("libpng16.so", "libpng15.so", "libpng12.so", "libpng.so"),
+    },
+    {
+        "artifact": "curl",
+        "patterns": (
+            re.compile(rb"\blibcurl/([0-9]+\.[0-9]+\.[0-9]+[-_.a-zA-Z0-9]{0,12})"),
+        ),
+        "sonames": ("libcurl.so",),
+    },
+    {
+        "artifact": "ffmpeg",
+        "patterns": (
+            re.compile(rb"\bFFmpeg\s+(?:version\s+)?(?:[nNvV])?([0-9]+\.[0-9]+(?:\.[0-9]+)?[-_.a-zA-Z0-9]{0,16})"),
+            re.compile(rb"\blibav(?:codec|format|util|filter|device|swscale|swresample)\s+(?:version\s+)?([0-9]+\.[0-9]+\.[0-9]+)\b"),
+        ),
+        "sonames": ("libffmpeg.so", "libavcodec.so", "libavformat.so", "libavutil.so", "libswscale.so", "libswresample.so"),
+    },
+    {
+        "artifact": "zlib",
+        "patterns": (
+            re.compile(rb"\b(?:deflate|inflate)\s+([0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?)\s+Copyright\b"),
+            re.compile(rb"\bzlib(?:/|\s+version\s+|\s+)([0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?)\b"),
+        ),
+        "sonames": ("libz.so", "libzlib.so"),
+    },
+    {
+        "artifact": "libwebp",
+        "patterns": (
+            re.compile(rb"\blibwebp(?:\s+version)?[-/\s]+([0-9]+\.[0-9]+\.[0-9]+)\b"),
+        ),
+        "sonames": ("libwebp.so", "libwebpdemux.so", "libwebpmux.so"),
+    },
+    {
+        "artifact": "libjpeg-turbo",
+        "patterns": (
+            re.compile(rb"\blibjpeg-turbo(?:\s+version)?[-/\s]+([0-9]+\.[0-9]+\.[0-9]+(?:\.[0-9]+)?)"),
+        ),
+        "sonames": ("libturbojpeg.so", "libjpeg.so"),
+    },
+    {
+        "artifact": "expat",
+        "patterns": (
+            re.compile(rb"\bexpat_([0-9]+\.[0-9]+\.[0-9]+)\b"),
+        ),
+        "sonames": ("libexpat.so",),
+    },
+    {
+        "artifact": "libxml2",
+        "patterns": (
+            re.compile(rb"\blibxml2(?:\s+version)?[-/\s]+([0-9]+\.[0-9]+\.[0-9]+)\b"),
+        ),
+        "sonames": ("libxml2.so",),
+    },
+)
+
+_PURL_ECOSYSTEM_MAP: dict[str, str] = {
+    "maven": "Maven",
+    "npm": "npm",
+    "pypi": "PyPI",
+    "golang": "Go",
+    "cargo": "crates.io",
+    "cocoapods": "CocoaPods",
+    "pub": "Pub",
+    "nuget": "NuGet",
+    "rubygems": "RubyGems",
+    "generic": "Generic",
+}
+
+_GENERIC_ECOSYSTEMS = frozenset({"generic", "oss-fuzz", "c/c++", "linux", "android", ""})
+_PRERELEASE_RANKS: dict[str, int] = {
+    "dev": 0,
+    "snapshot": 1,
+    "pre": 2,
+    "preview": 2,
+    "a": 3,
+    "alpha": 3,
+    "b": 4,
+    "beta": 4,
+    "m": 5,
+    "milestone": 5,
+    "cr": 6,
+    "rc": 6,
+}
 
 
 def sha1_file(path: Path) -> str:
@@ -55,65 +203,321 @@ def _read_pom_properties(content: str) -> tuple[str | None, str | None, str | No
     return group, artifact, version
 
 
+def _is_valid_coord(val: str | None) -> bool:
+    """Return True if val is a well-formed Maven groupId or artifactId token."""
+    return bool(val and ".." not in val and _MAVEN_COORD_RE.match(val))
+
+
+def parse_meta_inf_version_name(entry_name: str) -> tuple[str, str] | None:
+    """Parse ``META-INF/<group>_<artifact>.version`` into ``(group, artifact)``.
+
+    Returns ``None`` for nested paths, traversal sequences, or non-coordinate stems.
+    """
+    norm = (entry_name or "").replace("\\", "/").lstrip("./")
+    if not norm.startswith("META-INF/") or not norm.lower().endswith(".version"):
+        return None
+    rel = norm[len("META-INF/"):]
+    if not rel or "/" in rel or ".." in rel:
+        return None
+    stem = rel[:-len(".version")]
+    if "_" not in stem:
+        return None
+
+    last_dot = stem.rfind(".")
+    split_idx = stem.find("_", last_dot + 1) if last_dot > 0 else -1
+    if split_idx <= 0:
+        split_idx = stem.find("_")
+    if split_idx <= 0:
+        return None
+
+    group = stem[:split_idx]
+    artifact = stem[split_idx + 1:]
+    if not (_is_valid_coord(group) and _is_valid_coord(artifact)):
+        return None
+    return group, artifact
+
+
+def _parse_version_text(raw: bytes) -> str | None:
+    """Decode and validate a plain-text version string from ``META-INF/*.version``."""
+    text = raw.decode("utf-8", errors="replace").lstrip("\ufeff").strip()
+    if not text or "\n" in text or "\r" in text:
+        lines = [ln.strip() for ln in text.splitlines() if ln.strip() and not ln.strip().startswith("#")]
+        text = lines[0] if len(lines) == 1 else ""
+    if not text or text.lower() in _IGNORED_VERSIONS:
+        return None
+    if not _VERSION_VALUE_RE.match(text):
+        return None
+    return text
+
+
+def _read_zip_entry_bounded(z: zipfile.ZipFile, zinfo: zipfile.ZipInfo, max_bytes: int) -> bytes | None:
+    """Read a zip entry up to ``max_bytes``, rejecting symlinks and zip-bomb overflows."""
+    if zinfo.is_dir():
+        return None
+    if stat.S_ISLNK(zinfo.external_attr >> 16):
+        return None
+    norm = zinfo.filename.replace("\\", "/")
+    if norm.startswith("/") or ".." in norm.split("/"):
+        return None
+    chunks: list[bytes] = []
+    total = 0
+    try:
+        with z.open(zinfo, "r") as fp:
+            while True:
+                buf = fp.read(min(65536, max_bytes + 1 - total))
+                if not buf:
+                    break
+                chunks.append(buf)
+                total += len(buf)
+                if total > max_bytes:
+                    return None
+    except Exception:
+        return None
+    return b"".join(chunks)
+
+
+def _extract_maven_from_zip(
+    z: zipfile.ZipFile,
+    *,
+    allow_version_files: bool = True,
+) -> tuple[str | None, str | None, str | None]:
+    """Read Maven coordinates from ``pom.properties`` or ``META-INF/*.version`` inside an archive."""
+    names = z.namelist()
+    pom_entries = sorted(
+        n for n in names if n.startswith("META-INF/maven/") and n.endswith("pom.properties")
+    )
+    for entry_name in pom_entries:
+        raw = _read_zip_entry_bounded(z, z.getinfo(entry_name), MAX_POM_ENTRY_SIZE)
+        if raw is None:
+            continue
+        content = raw[:65536].decode("utf-8", errors="replace")
+        g, a, v = _read_pom_properties(content)
+        if g and a:
+            return g, a, v
+
+    if allow_version_files:
+        ver_entries = sorted(n for n in names if parse_meta_inf_version_name(n) is not None)
+        for entry_name in ver_entries:
+            parsed = parse_meta_inf_version_name(entry_name)
+            if parsed is None:
+                continue
+            raw = _read_zip_entry_bounded(z, z.getinfo(entry_name), MAX_VERSION_ENTRY_SIZE)
+            if raw is None:
+                continue
+            ver = _parse_version_text(raw)
+            if ver:
+                return parsed[0], parsed[1], ver
+
+    return None, None, None
+
+
+def _soname_matches(soname: str, prefix: str) -> bool:
+    """Match an ELF DT_SONAME against an upstream shared library prefix."""
+    if not soname:
+        return False
+    base = Path(soname).name.lower()
+    pref = prefix.lower()
+    return base == pref or base.startswith(pref + ".")
+
+
+def _scan_native_banners(data: bytes) -> dict[str, str]:
+    """Scan bounded raw bytes for known C/C++ native library version banners."""
+    found: dict[str, str] = {}
+    for sig in _NATIVE_SIGNATURES:
+        art = str(sig["artifact"])
+        for pat in sig["patterns"]:
+            m = pat.search(data)
+            if not m:
+                continue
+            ver = ""
+            if m.lastindex and m.group(1):
+                ver = m.group(1).decode("ascii", errors="ignore").strip().rstrip(".-_")
+                if ver in ("0.0.0", "0.0"):
+                    ver = ""
+            # Prefer a versioned match over an unversioned marker if we encounter one later.
+            if art not in found or (ver and not found[art]):
+                found[art] = ver
+            if ver:
+                break
+    # BoringSSL embeds OpenSSL 1.1.0 compatibility constants; do not double-count as OpenSSL.
+    if "boringssl" in found and "openssl" in found and found["openssl"].startswith("1.1.0"):
+        found.pop("openssl", None)
+    return found
+
+
+def _scan_native_file_banners(path: Path, max_bytes: int = MAX_NATIVE_SO_BYTES) -> dict[str, str]:
+    """Stream-scan a native ``.so`` on disk up to ``max_bytes`` with overlap."""
+    combined: dict[str, str] = {}
+    total = 0
+    tail = b""
+    try:
+        with path.open("rb") as fp:
+            while total < max_bytes:
+                to_read = min(_NATIVE_BANNER_CHUNK_BYTES, max_bytes - total)
+                chunk = fp.read(to_read)
+                if not chunk:
+                    break
+                total += len(chunk)
+                window = tail + chunk
+                hits = _scan_native_banners(window)
+                for art, ver in hits.items():
+                    if art not in combined or (ver and not combined[art]):
+                        combined[art] = ver
+                if "boringssl" in combined and "openssl" in combined and combined["openssl"].startswith("1.1.0"):
+                    combined.pop("openssl", None)
+                tail = window[-_NATIVE_BANNER_OVERLAP:] if len(window) >= _NATIVE_BANNER_OVERLAP else window
+    except OSError:
+        return {}
+    return combined
+
+
+def extract_native_identities_from_bytes(
+    data: bytes,
+    *,
+    file_name: str = "",
+    soname: str = "",
+    sha1: str = "",
+    include_multi: bool = True,
+) -> list[dict]:
+    """Identify bundled open-source C/C++ components from native binary bytes and ``DT_SONAME``.
+
+    Returns generic purl dependency records (``pkg:generic/<artifact>@<version>`` or
+    unversioned ``pkg:generic/<artifact>`` when only ``DT_SONAME`` matches). Unrecognized
+    proprietary ``.so`` binaries return an empty list.
+    """
+    eff_soname = soname
+    if not eff_soname and len(data) >= 52 and data[:4] == b"\x7fELF":
+        info = N.parse_elf_bytes(data, path=Path(file_name or "<native.so>"))
+        if info is not None:
+            eff_soname = info.soname
+
+    banners = _scan_native_banners(data)
+    return _build_native_records(
+        banners,
+        file_name=file_name,
+        soname=eff_soname,
+        sha1=sha1,
+        include_multi=include_multi,
+    )
+
+
+def _build_native_records(
+    banners: dict[str, str],
+    *,
+    file_name: str,
+    soname: str = "",
+    sha1: str = "",
+    include_multi: bool = True,
+) -> list[dict]:
+    """Construct canonical native dependency records from detected banners and ``DT_SONAME``."""
+    matched: list[tuple[str, str, str]] = []
+    seen_art: set[str] = set()
+
+    # Check if DT_SONAME directly identifies a known upstream shared library.
+    soname_art = ""
+    if soname:
+        for sig in _NATIVE_SIGNATURES:
+            if any(_soname_matches(soname, p) for p in sig["sonames"]):
+                soname_art = str(sig["artifact"])
+                break
+
+    for sig in _NATIVE_SIGNATURES:
+        art = str(sig["artifact"])
+        if art in banners:
+            seen_art.add(art)
+            ver = banners[art] or None
+            matched.append((art, ver or "", "banner"))
+
+    if soname_art and soname_art not in seen_art:
+        # Never treat ELF ABI SONAME integers (.4, .16) as upstream library patch versions.
+        if not (soname_art == "openssl" and "boringssl" in seen_art):
+            matched.append((soname_art, "", "soname"))
+
+    if not matched:
+        return []
+
+    if soname_art:
+        # Order SONAME's own library first so single-identity callers pick the primary SONAME target.
+        matched.sort(key=lambda item: (0 if item[0] == soname_art else 1))
+
+    if not include_multi:
+        matched = matched[:1]
+
+    records: list[dict] = []
+    for art, ver, how in matched:
+        purl = f"pkg:generic/{art}@{ver}" if ver else f"pkg:generic/{art}"
+        rec: dict = {
+            "fileName": file_name or Path(soname or art).name,
+            "group": None,
+            "artifact": art,
+            "version": ver or None,
+            "sha1": sha1,
+            "identifiers": [purl],
+            "source": "native-binary",
+        }
+        if soname:
+            rec["soname"] = soname
+        if how == "soname" and not ver and soname:
+            rec["note"] = f"Identified via ELF DT_SONAME {soname} (exact version unavailable)"
+        records.append(rec)
+    return records
+
+
 def extract_identity(path: Path) -> dict:
     """Extract identity metadata and SHA-1 checksum from a bundled library.
 
-    For .jar and .aar files, attempts to read Maven coordinates from
-    META-INF/maven/*/*/pom.properties in deterministic sorted order. For .aar
-    files without root pom.properties, inspects the nested classes.jar.
-    Zip entries exceeding safe size limits are skipped for robustness.
-    For native .so files, computes SHA-1 only.
+    For ``.jar`` and ``.aar`` files, reads Maven coordinates from
+    ``META-INF/maven/*/*/pom.properties`` or falls back to ``META-INF/*.version``
+    (including nested ``classes.jar`` inside ``.aar``).
+    For ``.apk`` files, falls back to root ``META-INF/*.version`` or ``pom.properties``.
+    For native ``.so`` files, computes SHA-1 and inspects ELF ``DT_SONAME`` and
+    bounded embedded version banners (returning the primary library match under
+    this single-dict contract; callers needing all statically co-bundled native
+    libraries should call ``extract_native_identities_from_bytes()`` or
+    ``extract_apk_identities()``), leaving unrecognized ``.so`` files with
+    checksum only.
     """
     path = Path(path)
     file_name = path.name
     sha1 = sha1_file(path)
     group, artifact, version = None, None, None
+    source: str | None = None
+    soname = ""
+    identifiers: list[str] = []
 
     lower_name = file_name.lower()
-    if lower_name.endswith((".jar", ".aar")):
+    if lower_name.endswith((".jar", ".aar", ".apk")):
         try:
             with zipfile.ZipFile(path) as z:
-                pom_entries = sorted([
-                    n for n in z.namelist()
-                    if n.startswith("META-INF/maven/") and n.endswith("pom.properties")
-                ])
-                for entry_name in pom_entries:
-                    zinfo = z.getinfo(entry_name)
-                    if zinfo.file_size > MAX_POM_ENTRY_SIZE:
-                        continue
-                    content = z.read(entry_name)[:65536].decode("utf-8", errors="replace")
-                    g, a, v = _read_pom_properties(content)
-                    if g and a:
-                        group, artifact, version = g, a, v
-                        break
-
+                group, artifact, version = _extract_maven_from_zip(z, allow_version_files=True)
                 if not (group and artifact) and lower_name.endswith(".aar") and "classes.jar" in z.namelist():
-                    czinfo = z.getinfo("classes.jar")
-                    if czinfo.file_size <= MAX_CLASSES_JAR_SIZE:
-                        classes_data = z.read("classes.jar")
+                    classes_data = _read_zip_entry_bounded(z, z.getinfo("classes.jar"), MAX_CLASSES_JAR_SIZE)
+                    if classes_data is not None:
                         with zipfile.ZipFile(io.BytesIO(classes_data)) as cz:
-                            nested_poms = sorted([
-                                n for n in cz.namelist()
-                                if n.startswith("META-INF/maven/") and n.endswith("pom.properties")
-                            ])
-                            for n in nested_poms:
-                                if cz.getinfo(n).file_size <= MAX_POM_ENTRY_SIZE:
-                                    content = cz.read(n)[:65536].decode("utf-8", errors="replace")
-                                    g, a, v = _read_pom_properties(content)
-                                    if g and a:
-                                        group, artifact, version = g, a, v
-                                        break
+                            group, artifact, version = _extract_maven_from_zip(cz, allow_version_files=True)
         except Exception:
             pass
+    elif lower_name.endswith(".so"):
+        elf_info = N.parse_elf(path, max_bytes=N.NATIVE_MAX_BYTES)
+        soname = elf_info.soname if elf_info is not None else ""
+        banners = _scan_native_file_banners(path, max_bytes=MAX_NATIVE_SO_BYTES)
+        native_recs = _build_native_records(
+            banners,
+            file_name=file_name,
+            soname=soname,
+            sha1=sha1,
+            include_multi=False,
+        )
+        if native_recs:
+            return native_recs[0]
 
-    identifiers = []
     if group and artifact:
         if version:
             identifiers.append(f"pkg:maven/{group}/{artifact}@{version}")
         else:
             identifiers.append(f"pkg:maven/{group}/{artifact}")
 
-    return {
+    out: dict = {
         "fileName": file_name,
         "group": group,
         "artifact": artifact,
@@ -121,6 +525,127 @@ def extract_identity(path: Path) -> dict:
         "sha1": sha1,
         "identifiers": identifiers,
     }
+    if source:
+        out["source"] = source
+    return out
+
+
+def extract_apk_identities(
+    apk_path: Path,
+    *,
+    include_native: bool = True,
+    max_version_files: int = MAX_VERSION_FILES,
+    max_pom_files: int = MAX_APK_POM_FILES,
+    max_native_files: int = MAX_APK_NATIVE_LIBS,
+) -> list[dict]:
+    """Extract bundled component identities directly from an APK archive.
+
+    Reads:
+    1. ``META-INF/<group>_<artifact>.version`` markers written by AGP/Gradle;
+    2. Root ``META-INF/maven/*/*/pom.properties`` entries when present;
+    3. Bounded embedded version banners / ELF ``DT_SONAME`` from ``lib/<abi>/*.so``.
+    All archive reads are strictly bounded against symlinks and zip bombs.
+    """
+    apk_path = Path(apk_path)
+    if not apk_path.is_file():
+        return []
+
+    deps: list[dict] = []
+    try:
+        with zipfile.ZipFile(apk_path) as z:
+            infolist = z.infolist()
+            ver_entries = sorted(
+                (zi for zi in infolist if parse_meta_inf_version_name(zi.filename) is not None),
+                key=lambda zi: zi.filename,
+            )
+            for zi in ver_entries[:max_version_files]:
+                parsed = parse_meta_inf_version_name(zi.filename)
+                if parsed is None:
+                    continue
+                raw = _read_zip_entry_bounded(z, zi, MAX_VERSION_ENTRY_SIZE)
+                if raw is None:
+                    continue
+                ver = _parse_version_text(raw)
+                if not ver:
+                    continue
+                group, artifact = parsed
+                deps.append({
+                    "fileName": zi.filename,
+                    "group": group,
+                    "artifact": artifact,
+                    "version": ver,
+                    "sha1": "",
+                    "identifiers": [f"pkg:maven/{group}/{artifact}@{ver}"],
+                    "source": "meta-inf-version",
+                })
+
+            pom_entries = sorted(
+                (
+                    zi for zi in infolist
+                    if zi.filename.startswith("META-INF/maven/") and zi.filename.endswith("pom.properties")
+                ),
+                key=lambda zi: zi.filename,
+            )
+            for zi in pom_entries[:max_pom_files]:
+                raw = _read_zip_entry_bounded(z, zi, MAX_POM_ENTRY_SIZE)
+                if raw is None:
+                    continue
+                content = raw[:65536].decode("utf-8", errors="replace")
+                g, a, v = _read_pom_properties(content)
+                if not (g and a and _is_valid_coord(g) and _is_valid_coord(a)):
+                    continue
+                purl = f"pkg:maven/{g}/{a}@{v}" if v else f"pkg:maven/{g}/{a}"
+                deps.append({
+                    "fileName": zi.filename,
+                    "group": g,
+                    "artifact": a,
+                    "version": v,
+                    "sha1": "",
+                    "identifiers": [purl],
+                    "source": "apk-maven-pom",
+                })
+
+            if include_native:
+                native_entries = sorted(
+                    (
+                        zi for zi in infolist
+                        if zi.filename.startswith("lib/") and zi.filename.lower().endswith(".so")
+                    ),
+                    key=lambda zi: zi.filename,
+                )
+                native_total = 0
+                for zi in native_entries[:max_native_files]:
+                    if native_total >= MAX_APK_NATIVE_TOTAL_BYTES:
+                        break
+                    remaining = MAX_APK_NATIVE_TOTAL_BYTES - native_total
+                    per_cap = min(MAX_NATIVE_SO_BYTES, remaining)
+                    if per_cap <= 52:
+                        break
+                    raw = _read_zip_entry_bounded(z, zi, per_cap)
+                    if raw is None:
+                        continue
+                    native_total += len(raw)
+                    try:
+                        sha1 = hashlib.sha1(raw).hexdigest().lower()
+                        matched = extract_native_identities_from_bytes(
+                            raw,
+                            file_name=zi.filename,
+                            sha1=sha1,
+                            include_multi=True,
+                        )
+                    except Exception as exc:
+                        C.warn(f"Native identity scan skipped {zi.filename}: {exc}")
+                        continue
+                    parts = zi.filename.split("/")
+                    abi = parts[1] if len(parts) >= 3 else ""
+                    for rec in matched:
+                        if abi:
+                            rec["abi"] = abi
+                        deps.append(rec)
+    except Exception as exc:
+        C.warn(f"APK identity scan failed for {apk_path.name}: {exc}")
+
+    return deps
 
 
 def build_queries(dependencies: list[dict]) -> tuple[list[dict], list[dict]]:
@@ -448,12 +973,403 @@ def parse_osv_results(data: dict, query_deps: list[dict], details_map: dict | No
     return findings
 
 
+def _parse_version_key(ver: str) -> tuple:
+    """Convert a Maven/SemVer/OpenSSL version string into a sortable tuple key.
+
+    Distinguishes dash-separated pre-release qualifiers (``1.0.0-alpha01 < 1.0.0``)
+    from OpenSSL-style patch letters attached to digits (``1.1.1 < 1.1.1a < 1.1.1w``).
+    """
+    cleaned = (ver or "").strip().split("+", 1)[0]
+    if not cleaned:
+        return ((), (0, 0, 0, ""))
+    # Split off first hyphen suffix only when followed by non-digit (qualifier) vs build digits
+    main_part = cleaned
+    suffix_part = ""
+    if "-" in cleaned:
+        idx = cleaned.find("-")
+        main_part = cleaned[:idx]
+        suffix_part = cleaned[idx + 1:].strip()
+
+    tokens: list[tuple[int, object]] = []
+    for part in main_part.split("."):
+        part = part.strip()
+        if not part:
+            continue
+        m = re.match(r"^(\d+)([a-zA-Z][A-Za-z0-9]*)?$", part)
+        if m:
+            tokens.append((1, int(m.group(1))))
+            if m.group(2):
+                tokens.append((2, m.group(2).lower()))
+        else:
+            tokens.append((2, part.lower()))
+
+    if suffix_part:
+        lower_suf = suffix_part.lower()
+        m_pre = re.match(r"^([a-z]+)[._-]?(\d+)?(.*)$", lower_suf)
+        if m_pre and m_pre.group(1) in _PRERELEASE_RANKS:
+            rank = _PRERELEASE_RANKS[m_pre.group(1)]
+            num = int(m_pre.group(2)) if m_pre.group(2) else 0
+            tail = m_pre.group(3) or ""
+            suf_key = (0, rank, num, tail)
+        elif lower_suf in ("final", "ga", "release"):
+            suf_key = (1, 0, 0, "")
+        else:
+            suf_key = (2, 0, 0, lower_suf)
+    else:
+        suf_key = (1, 0, 0, "")
+
+    return (tuple(tokens), suf_key)
+
+
+def _compare_versions(a: str, b: str) -> int:
+    """Compare two version strings: return -1 if a < b, 0 if equal, 1 if a > b."""
+    if a == b:
+        return 0
+    ka, s_a = _parse_version_key(a)
+    kb, s_b = _parse_version_key(b)
+    # Pad shorter main token tuples with (1, 0) ONLY when suffix is identical or trailing zeros match
+    max_len = max(len(ka), len(kb))
+    pa = ka + ((1, 0),) * (max_len - len(ka))
+    pb = kb + ((1, 0),) * (max_len - len(kb))
+    if pa < pb:
+        return -1
+    if pa > pb:
+        return 1
+    if s_a < s_b:
+        return -1
+    if s_a > s_b:
+        return 1
+    return 0
+
+
+def _version_in_range(version: str, rng: dict) -> bool:
+    """Evaluate an OSV ECOSYSTEM/SEMVER range object against a version string."""
+    rtype = str(rng.get("type") or "").upper()
+    if rtype not in ("ECOSYSTEM", "SEMVER"):
+        return False
+    events = rng.get("events") or []
+    if not isinstance(events, list):
+        return False
+
+    matched = False
+    active_intro: str | None = None
+    for ev in events:
+        if not isinstance(ev, dict):
+            continue
+        if "introduced" in ev:
+            intro = str(ev["introduced"]).strip()
+            if intro == "0" or (intro and _compare_versions(version, intro) >= 0):
+                active_intro = intro
+                matched = True
+        if "fixed" in ev and active_intro is not None:
+            fixed = str(ev["fixed"]).strip()
+            if fixed and _compare_versions(version, fixed) >= 0:
+                matched = False
+                active_intro = None
+        if "last_affected" in ev and active_intro is not None:
+            last_aff = str(ev["last_affected"]).strip()
+            if last_aff and _compare_versions(version, last_aff) > 0:
+                matched = False
+                active_intro = None
+        if "limit" in ev and active_intro is not None:
+            limit = str(ev["limit"]).strip()
+            if limit and limit != "*" and _compare_versions(version, limit) >= 0:
+                matched = False
+                active_intro = None
+    return matched
+
+
+def _dep_offline_targets(dep: dict) -> tuple[str | None, set[tuple[str, str]], set[str]]:
+    """Build offline lookup keys for a dependency: ``(version, {(eco_l, name_l)}, {base_purl_l})``."""
+    ver = str(dep.get("version") or "").strip() or None
+    eco_names: set[tuple[str, str]] = set()
+    base_purls: set[str] = set()
+
+    group = str(dep.get("group") or "").strip()
+    artifact = str(dep.get("artifact") or "").strip()
+    if group and artifact:
+        eco_names.add(("maven", f"{group}:{artifact}".lower()))
+        alias = MAVEN_COORDINATE_ALIASES.get((group, artifact))
+        if alias:
+            eco_names.add(("maven", f"{alias[0]}:{alias[1]}".lower()))
+        for orig, canon in MAVEN_COORDINATE_ALIASES.items():
+            if (group, artifact) == canon:
+                eco_names.add(("maven", f"{orig[0]}:{orig[1]}".lower()))
+    elif artifact:
+        for eco in _GENERIC_ECOSYSTEMS:
+            if eco:
+                eco_names.add((eco, artifact.lower()))
+
+    for raw_ident in dep.get("identifiers") or []:
+        ident = str(raw_ident or "").strip()
+        if not ident.startswith("pkg:"):
+            continue
+        base_purl = ident.split("?", 1)[0].split("#", 1)[0]
+        if "@" in base_purl[4:]:
+            base_part, ident_ver = base_purl.rsplit("@", 1)
+            if not ver and ident_ver:
+                ver = urllib.parse.unquote(ident_ver).strip()
+        else:
+            base_part = base_purl
+        base_purls.add(base_part.lower())
+
+        rest = base_part[4:]
+        if "/" in rest:
+            ptype, path_part = rest.split("/", 1)
+            ptype_l = ptype.lower()
+            path_part = urllib.parse.unquote(path_part)
+            if ptype_l == "maven" and "/" in path_part:
+                mg, ma = path_part.split("/", 1)
+                eco_names.add(("maven", f"{mg}:{ma}".lower()))
+            elif ptype_l == "generic":
+                pkg_name = path_part.split("/")[-1].lower()
+                for eco in _GENERIC_ECOSYSTEMS:
+                    if eco:
+                        eco_names.add((eco, pkg_name))
+            elif ptype_l in _PURL_ECOSYSTEM_MAP:
+                eco_names.add((_PURL_ECOSYSTEM_MAP[ptype_l].lower(), path_part.lower()))
+
+    return ver, eco_names, base_purls
+
+
+def _iter_advisories_from_obj(obj: object):
+    """Yield individual OSV advisory dicts from a parsed JSON document or wrapper."""
+    if isinstance(obj, dict):
+        if "id" in obj and isinstance(obj.get("affected"), list):
+            yield obj
+            return
+        for key in ("vulns", "advisories", "results", "records"):
+            sub = obj.get(key)
+            if isinstance(sub, list):
+                for item in sub:
+                    yield from _iter_advisories_from_obj(item)
+                return
+        for val in obj.values():
+            if isinstance(val, list):
+                for item in val:
+                    yield from _iter_advisories_from_obj(item)
+    elif isinstance(obj, list):
+        for item in obj:
+            yield from _iter_advisories_from_obj(item)
+
+
+def _affected_matches_target(
+    aff: dict,
+    eco_names: set[tuple[str, str]],
+    base_purls: set[str],
+) -> bool:
+    """Return True if an OSV ``affected`` item refers to one of a dependency's identifiers."""
+    pkg = aff.get("package")
+    if not isinstance(pkg, dict):
+        return False
+    pkg_purl = str(pkg.get("purl") or "").strip().split("?", 1)[0].split("#", 1)[0]
+    if pkg_purl:
+        base_pkg_purl = pkg_purl.rsplit("@", 1)[0] if "@" in pkg_purl[4:] else pkg_purl
+        if base_pkg_purl.lower() in base_purls:
+            return True
+    eco = str(pkg.get("ecosystem") or "").strip().lower()
+    name = str(pkg.get("name") or "").strip().lower()
+    if (eco, name) in eco_names:
+        return True
+    # Support advisories written with Android/C/Generic names matching pkg:generic/<name>.
+    if eco in _GENERIC_ECOSYSTEMS and name and any(e in _GENERIC_ECOSYSTEMS and n == name for e, n in eco_names):
+        return True
+    return False
+
+
+def _advisory_matches_dep(
+    record: dict,
+    dep_ver: str,
+    eco_names: set[tuple[str, str]],
+    base_purls: set[str],
+) -> bool:
+    """Return True if an OSV advisory affects ``(eco_names, base_purls)`` at ``dep_ver``."""
+    if record.get("withdrawn"):
+        return False
+    affected = record.get("affected")
+    if not isinstance(affected, list):
+        return False
+    for aff in affected:
+        if not isinstance(aff, dict):
+            continue
+        if not _affected_matches_target(aff, eco_names, base_purls):
+            continue
+        versions = aff.get("versions") or []
+        if isinstance(versions, list) and any(str(v).strip() == dep_ver for v in versions):
+            return True
+        ranges = aff.get("ranges") or []
+        if isinstance(ranges, list):
+            for rng in ranges:
+                if isinstance(rng, dict) and _version_in_range(dep_ver, rng):
+                    return True
+    return False
+
+
+def query_offline_db(
+    dependencies: list[dict],
+    db_path: str | Path,
+    *,
+    max_db_bytes: int = MAX_OFFLINE_DB_BYTES,
+    stats: dict | None = None,
+) -> list[dict]:
+    """Query a local OSV JSON file, directory, or ``.zip`` archive with zero network calls.
+
+    Supports OSV ecosystem dumps (``all.zip`` / ``Maven/all.zip``), directories of
+    advisory JSON/ZIP files (compatible with ``osv-scanner --local-db-path``), and
+    single OSV JSON advisory or index files.
+    """
+    path = Path(db_path).expanduser()
+    if path.is_symlink() or not path.exists():
+        raise FileNotFoundError(f"configured offline OSV database does not exist: {path}")
+
+    dep_targets: list[tuple[int, dict, str, set[tuple[str, str]], set[str]]] = []
+    all_eco_names: set[tuple[str, str]] = set()
+    all_base_purls: set[str] = set()
+    for dep in dependencies:
+        ver, eco_names, base_purls = _dep_offline_targets(dep)
+        if not ver or (not eco_names and not base_purls):
+            continue
+        idx = len(dep_targets)
+        dep_targets.append((idx, dep, ver, eco_names, base_purls))
+        all_eco_names.update(eco_names)
+        all_base_purls.update(base_purls)
+
+    if stats is not None:
+        stats.update({
+            "mode": "offline_db",
+            "queries_count": len(dep_targets),
+            "db_entries_scanned": 0,
+        })
+
+    if not dep_targets:
+        return []
+
+    matched_vulns: list[list[dict]] = [[] for _ in dep_targets]
+    seen_ids_per_dep: list[set[str]] = [set() for _ in dep_targets]
+    total_bytes = 0
+    files_scanned = 0
+
+    def _process_raw_json(raw: bytes) -> None:
+        try:
+            doc = json.loads(raw.decode("utf-8"))
+        except Exception:
+            return
+        for rec in _iter_advisories_from_obj(doc):
+            vid = str(rec.get("id") or "").strip()
+            if not vid or rec.get("withdrawn"):
+                continue
+            affected = rec.get("affected") or []
+            if not isinstance(affected, list):
+                continue
+            # Fast coarse pre-filter before evaluating per-dependency version ranges.
+            if not any(
+                isinstance(aff, dict) and _affected_matches_target(aff, all_eco_names, all_base_purls)
+                for aff in affected
+            ):
+                continue
+            for idx, _dep, ver, eco_names, base_purls in dep_targets:
+                if vid in seen_ids_per_dep[idx]:
+                    continue
+                if _advisory_matches_dep(rec, ver, eco_names, base_purls):
+                    seen_ids_per_dep[idx].add(vid)
+                    matched_vulns[idx].append(rec)
+
+    def _scan_zip(zpath: Path, *, strict: bool = False) -> None:
+        nonlocal total_bytes, files_scanned
+        try:
+            with zipfile.ZipFile(zpath) as z:
+                inspected = 0
+                max_inspect = MAX_OFFLINE_DB_FILES * 4
+                for zi in z.infolist():
+                    if files_scanned >= MAX_OFFLINE_DB_FILES or total_bytes >= max_db_bytes or inspected >= max_inspect:
+                        break
+                    inspected += 1
+                    if zi.is_dir() or not zi.filename.lower().endswith(".json"):
+                        continue
+                    if stat.S_ISLNK(zi.external_attr >> 16):
+                        continue
+                    norm = zi.filename.replace("\\", "/")
+                    if norm.startswith("/") or ".." in norm.split("/"):
+                        continue
+                    remaining = max_db_bytes - total_bytes
+                    cap = min(MAX_OFFLINE_DB_ENTRY_BYTES, remaining)
+                    if cap <= 0:
+                        break
+                    raw = _read_zip_entry_bounded(z, zi, cap)
+                    if raw is None:
+                        continue
+                    files_scanned += 1
+                    total_bytes += len(raw)
+                    _process_raw_json(raw)
+        except (zipfile.BadZipFile, OSError) as exc:
+            if strict:
+                raise
+            C.warn(f"Skipping unreadable offline OSV archive {zpath.name}: {exc}")
+
+    def _scan_json_file(jpath: Path) -> None:
+        nonlocal total_bytes, files_scanned
+        if files_scanned >= MAX_OFFLINE_DB_FILES or total_bytes >= max_db_bytes:
+            return
+        if jpath.is_symlink():
+            return
+        try:
+            st = jpath.stat()
+        except OSError:
+            return
+        remaining = max_db_bytes - total_bytes
+        cap = min(MAX_OFFLINE_DB_ENTRY_BYTES, remaining)
+        if st.st_size > cap or cap <= 0:
+            return
+        files_scanned += 1
+        try:
+            with jpath.open("rb") as fp:
+                raw = fp.read(cap + 1)
+        except OSError:
+            return
+        if len(raw) > cap:
+            return
+        total_bytes += len(raw)
+        _process_raw_json(raw)
+
+    if path.is_file():
+        if path.suffix.lower() == ".zip":
+            _scan_zip(path, strict=True)
+        else:
+            _scan_json_file(path)
+    elif path.is_dir():
+        for root, dirs, files in os.walk(path, followlinks=False):
+            dirs[:] = sorted(d for d in dirs if not (Path(root) / d).is_symlink())
+            for fname in sorted(files):
+                if files_scanned >= MAX_OFFLINE_DB_FILES or total_bytes >= max_db_bytes:
+                    break
+                fpath = Path(root) / fname
+                if fpath.is_symlink():
+                    continue
+                low = fname.lower()
+                if low.endswith(".json"):
+                    _scan_json_file(fpath)
+                elif low.endswith(".zip"):
+                    _scan_zip(fpath, strict=False)
+
+    results = [{"vulns": vlist} for vlist in matched_vulns]
+    query_deps = [entry[1] for entry in dep_targets]
+    unique_vids = {vid for s in seen_ids_per_dep for vid in s}
+
+    if stats is not None:
+        stats["db_entries_scanned"] = files_scanned
+        stats["vuln_ids_count"] = len(unique_vids)
+        stats["details_fetched"] = 0
+        stats["details_failed"] = 0
+
+    return parse_osv_results({"results": results}, query_deps)
+
+
 def query_batch(
     dependencies: list[dict],
     cfg: dict | None = None,
     stats: dict | None = None,
 ) -> list[dict]:
-    """Execute OSV batch query for dependencies, enrich with details, and return findings."""
+    """Execute OSV vulnerability lookup (offline DB if configured, else HTTPS querybatch)."""
     if cfg is None:
         cfg = (C.CONFIG.get("sca") or {}).get("osv") or {}
     elif isinstance(cfg, (dict, C.Config)) and "sca" in cfg:
@@ -467,6 +1383,18 @@ def query_batch(
             "details_fetched": 0,
             "details_failed": 0,
         })
+
+    offline_db = str(cfg.get("offline_db_path") or cfg.get("offline_db_dir") or "").strip()
+    if offline_db:
+        raw_max = cfg.get("max_offline_db_bytes")
+        if raw_max is None or isinstance(raw_max, bool):
+            max_db_bytes = MAX_OFFLINE_DB_BYTES
+        else:
+            try:
+                max_db_bytes = max(1, int(raw_max))
+            except (TypeError, ValueError):
+                max_db_bytes = MAX_OFFLINE_DB_BYTES
+        return query_offline_db(dependencies, offline_db, max_db_bytes=max_db_bytes, stats=stats)
 
     if not cfg.get("enabled", False):
         return []
