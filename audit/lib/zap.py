@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import re
 import secrets
+import socket
 import subprocess
 import time
 from pathlib import Path
@@ -21,6 +22,9 @@ from . import schema as SC
 VALID_MODES = ("safe", "protect", "standard", "attack")
 VALID_SCOPES = ("observed",)
 VALID_KEY_RE = re.compile(r"^[0-9A-Za-z_\-]+$")
+_VALID_PROXY_HOST_RE = re.compile(r"^(?:[A-Za-z0-9._\-]+|\[[0-9A-Fa-f:.]+\])$")
+DEFAULT_HOST = "127.0.0.1"
+DEFAULT_PORT = 8090
 
 # When no operator key is configured we mint a per-session key instead of
 # running an unauthenticated daemon.  It lives only in memory.
@@ -59,9 +63,227 @@ def configured_scope(cfg: C.Config | dict | None = None) -> str:
     return raw if raw in VALID_SCOPES else VALID_SCOPES[0]
 
 
+def _zap_cfg(cfg: C.Config | dict | None = None) -> dict:
+    z = C.as_config(cfg).get("zap")
+    return z if isinstance(z, dict) else {}
+
+
+def zap_host(cfg: C.Config | dict | None = None) -> str:
+    """Configured loopback/bind host for the ZAP daemon (unbracketed)."""
+    raw = str(_zap_cfg(cfg).get("host") or DEFAULT_HOST).strip()
+    if raw.startswith("[") and raw.endswith("]"):
+        raw = raw[1:-1].strip()
+    return raw or DEFAULT_HOST
+
+
+def _parse_port(val: object, default: int, *, label: str) -> int:
+    if val is None:
+        return default
+    if isinstance(val, (bool, float)):
+        C.warn(f"invalid {label}={val!r}; using {default}")
+        return default
+    if isinstance(val, str):
+        s = val.strip()
+        if not s.isdigit():
+            C.warn(f"invalid {label}={val!r}; using {default}")
+            return default
+        port = int(s)
+    elif isinstance(val, int):
+        port = val
+    else:
+        C.warn(f"invalid {label}={val!r}; using {default}")
+        return default
+    if not (1 <= port <= 65535):
+        C.warn(f"{label}={port} out of range 1..65535; using {default}")
+        return default
+    return port
+
+
+def api_port(cfg: C.Config | dict | None = None) -> int:
+    """Configured ZAP REST API / mainProxy port (default: 8090)."""
+    return _parse_port(_zap_cfg(cfg).get("port"), DEFAULT_PORT, label="zap.port")
+
+
+def proxy_port(cfg: C.Config | dict | None = None) -> int:
+    """Configured ZAP HTTP/HTTPS passive-proxy port.
+
+    ZAP 2.17's ``mainProxy`` serves both the REST API and HTTP/HTTPS proxy on
+    ``zap.port`` (``API_AND_PROXY`` mode).  When ``zap.proxy_port`` is omitted
+    or ``None``, it defaults to ``api_port(cfg)`` so ``zap.start()`` and
+    ``dynamic --proxy`` always agree on the listening port.
+    """
+    z = _zap_cfg(cfg)
+    a_port = api_port(cfg=cfg)
+    if "proxy_port" not in z or z.get("proxy_port") is None:
+        return a_port
+    return _parse_port(z.get("proxy_port"), a_port, label="zap.proxy_port")
+
+
+def _probe_host(host: str) -> str:
+    h = host.strip()
+    if h.startswith("[") and h.endswith("]"):
+        h = h[1:-1].strip()
+    return DEFAULT_HOST if h in ("0.0.0.0", "::", "") else h
+
+
+def _url_host(host: str) -> str:
+    h = _probe_host(host)
+    return f"[{h}]" if ":" in h else h
+
+
+def is_proxy_reachable(
+    host: str | None = None,
+    port: int | None = None,
+    *,
+    timeout: float = 2.0,
+    cfg: C.Config | dict | None = None,
+) -> bool:
+    """Return True if a TCP connection succeeds to the configured ZAP proxy port."""
+    h = _probe_host(host if host is not None else zap_host(cfg=cfg))
+    p = proxy_port(cfg=cfg) if port is None else int(port)
+    try:
+        with socket.create_connection((h, p), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def _wait_proxy_reachable(
+    host: str,
+    port: int,
+    *,
+    cfg: C.Config | dict | None = None,
+    attempts: int = 8,
+    delay: float = 0.25,
+) -> bool:
+    for idx in range(max(1, attempts)):
+        if is_proxy_reachable(host, port, cfg=cfg):
+            return True
+        if idx + 1 < attempts:
+            time.sleep(delay)
+    return False
+
+
+def _addresses_compatible(configured: str, expected: str) -> bool:
+    c_low = configured.strip().strip("[]").lower()
+    e_low = expected.strip().strip("[]").lower()
+    if c_low == e_low:
+        return True
+    loopback_v4 = {"127.0.0.1", "localhost", "0.0.0.0"}
+    loopback_v6 = {"::1", "::"}
+    if e_low in loopback_v4 and (c_low in loopback_v4 or c_low == "::"):
+        return True
+    if e_low in loopback_v6 and c_low in loopback_v6:
+        return True
+    return False
+
+
+def _has_proxy_listener(servers: list, host: str, port: int) -> bool:
+    for entry in servers:
+        if not isinstance(entry, dict):
+            continue
+        enabled = entry.get("enabled", True)
+        if enabled is False or str(enabled).strip().lower() == "false":
+            continue
+        proxy_flag = entry.get("proxy", False)
+        if proxy_flag is False or str(proxy_flag).strip().lower() == "false" or not proxy_flag:
+            continue
+        try:
+            s_port = int(entry.get("port", 0))
+        except (TypeError, ValueError):
+            continue
+        if s_port != port:
+            continue
+        addr = str(entry.get("address") or "")
+        if not addr or _addresses_compatible(addr, host):
+            return True
+    return False
+
+
+def ensure_proxy_listener(cfg: C.Config | dict | None = None, *, verify_tcp: bool = False) -> bool:
+    """Ensure ZAP is serving passive proxy traffic on ``proxy_port(cfg)``.
+
+    When ``proxy_port == api_port`` (the unified default), ZAP's ``mainProxy``
+    already runs in ``API_AND_PROXY`` mode on ``zap.port``.  When they differ,
+    this verifies an enabled proxy listener on ``zap.proxy_port`` via ZAP's
+    Network API (adding it dynamically if missing) and optionally confirms TCP
+    reachability.
+    """
+    import requests
+
+    c = C.as_config(cfg)
+    h = zap_host(cfg=c)
+    a_port = api_port(cfg=c)
+    p_port = proxy_port(cfg=c)
+    if p_port == a_port:
+        if verify_tcp and not _wait_proxy_reachable(h, p_port, cfg=c):
+            C.warn(f"ZAP proxy port {h}:{p_port} is not reachable")
+            return False
+        return True
+
+    try:
+        r = requests.get(_url("/network/view/getLocalServers/", cfg=c),
+                         params=_params(cfg=c), timeout=10)
+    except Exception as exc:
+        C.warn(f"ZAP local servers check failed: {exc}")
+        return False
+    if r.status_code != 200:
+        C.warn(f"ZAP local servers check failed: HTTP {r.status_code}")
+        return False
+    try:
+        servers = (r.json() or {}).get("getLocalServers", [])
+    except ValueError:
+        servers = []
+    if not isinstance(servers, list):
+        servers = []
+
+    if _has_proxy_listener(servers, h, p_port):
+        if verify_tcp and not _wait_proxy_reachable(h, p_port, cfg=c):
+            C.warn(f"ZAP proxy port {h}:{p_port} is configured but not reachable")
+            return False
+        return True
+
+    try:
+        add_r = requests.get(
+            _url("/network/action/addLocalServer/", cfg=c),
+            params=_params(
+                {"address": h, "port": str(p_port), "api": "false", "proxy": "true"},
+                cfg=c,
+            ),
+            timeout=10,
+        )
+    except Exception as exc:
+        C.warn(f"ZAP failed to add proxy listener on {h}:{p_port}: {exc}")
+        return False
+    if add_r.status_code != 200:
+        detail = ""
+        try:
+            payload = add_r.json()
+            if isinstance(payload, dict) and payload.get("message"):
+                detail = f" ({payload['message']})"
+        except ValueError:
+            pass
+        C.warn(f"ZAP failed to start proxy listener on {h}:{p_port}: HTTP {add_r.status_code}{detail}")
+        return False
+    try:
+        payload = add_r.json()
+    except ValueError:
+        payload = {}
+    if isinstance(payload, dict) and (
+        payload.get("code")
+        or ("Result" in payload and str(payload.get("Result") or "").strip().upper() != "OK")
+    ):
+        msg = payload.get("message") or payload.get("Result") or payload.get("code")
+        C.warn(f"ZAP failed to start proxy listener on {h}:{p_port}: {msg}")
+        return False
+    if verify_tcp and not _wait_proxy_reachable(h, p_port, cfg=c):
+        C.warn(f"ZAP proxy port {h}:{p_port} is not reachable after addLocalServer")
+        return False
+    return True
+
+
 def _url(path: str, cfg: C.Config | dict | None = None) -> str:
-    z = C.as_config(cfg).get("zap", {})
-    return f"http://{z.get('host', '127.0.0.1')}:{z.get('port', 8090)}/JSON{path}"
+    return f"http://{_url_host(zap_host(cfg=cfg))}:{api_port(cfg=cfg)}/JSON{path}"
 
 
 def key_file() -> Path:
@@ -120,16 +342,20 @@ def start(cfg: C.Config | dict | None = None) -> int:
     import requests
 
     c = C.as_config(cfg)
-    z = c.get("zap", {})
-    port = z.get("port", 8090)
+    z = _zap_cfg(c)
+    host = zap_host(cfg=c)
+    port = api_port(cfg=c)
+    p_port = proxy_port(cfg=c)
 
     # Reuse an already-running instance instead of starting a second daemon
     # that would fail to bind the port.
     try:
         r = requests.get(_url("/core/view/version/", cfg=c), params=_params(cfg=c), timeout=3)
         if r.status_code == 200:
-            C.ok(f"ZAP {r.text.strip()} already running on 127.0.0.1:{port}")
+            C.ok(f"ZAP {r.text.strip()} already running on {host}:{port}")
             config_passive(cfg=c)
+            if p_port != port and not ensure_proxy_listener(cfg=c, verify_tcp=True):
+                return 1
             return 0
     except Exception:
         pass
@@ -151,26 +377,44 @@ def start(cfg: C.Config | dict | None = None) -> int:
             _write_key(key)
             globals()["_EPHEMERAL_KEY"] = key
             C.log(f"no ZAP API key configured; generated a local session key ({key_file()})")
+
+    if p_port != port and is_proxy_reachable(host, p_port, timeout=1.0, cfg=c):
+        C.warn(f"configured zap.proxy_port {host}:{p_port} is already in use by another process")
+        return 1
+
     cfg_file = config_file()
     cfg_file.parent.mkdir(parents=True, exist_ok=True)
     # Both environment and generated keys are written to the 0600 config file
     # (.zap/zap.properties) because -configfile is the only argv-safe channel.
-    cfg_props = (
-        f"api.key={key}\n"
-        "api.addrs.addr.name=127\\.0\\.0\\.1|::1|localhost\n"
-        "api.addrs.addr.regex=true\n"
-        "api.disablekey=false\n"
-        "start.check=false\n"
-    )
+    cfg_lines = [
+        f"api.key={key}",
+        "api.addrs.addr.name=127\\.0\\.0\\.1|::1|localhost",
+        "api.addrs.addr.regex=true",
+        "api.disablekey=false",
+        "start.check=false",
+        "start.checkForUpdates=false",
+    ]
+    if p_port != port:
+        cfg_lines.extend([
+            f"network.localServers.servers.server(0).address={host}",
+            f"network.localServers.servers.server(0).port={p_port}",
+            "network.localServers.servers.server(0).proxy=true",
+            "network.localServers.servers.server(0).api=false",
+            "network.localServers.servers.server(0).enabled=true",
+        ])
+    cfg_props = "\n".join(cfg_lines) + "\n"
     fd = os.open(cfg_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             f.write(cfg_props)
     except Exception:
         pass
-    cmd = [str(script), "-daemon", "-port", str(port),
+    cmd = [str(script), "-daemon", "-host", host, "-port", str(port),
            "-configfile", str(cfg_file)]
-    C.log(f"starting ZAP daemon on 127.0.0.1:{port} (passive only)")
+    if p_port != port:
+        C.log(f"starting ZAP daemon on {host}:{port} (API) and {host}:{p_port} (proxy, passive only)")
+    else:
+        C.log(f"starting ZAP daemon on {host}:{port} (passive only)")
     subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                      start_new_session=True, cwd=str(C.ROOT))
 
@@ -180,6 +424,8 @@ def start(cfg: C.Config | dict | None = None) -> int:
             if r.status_code == 200:
                 C.ok(f"ZAP {r.text.strip()} ready")
                 config_passive(cfg=c)
+                if p_port != port and not ensure_proxy_listener(cfg=c, verify_tcp=True):
+                    return 1
                 return 0
         except Exception:
             pass
@@ -278,7 +524,42 @@ def export(outdir: Path, cfg: C.Config | dict | None = None) -> bool:
     return True
 
 
-def set_proxy_on_device(serial: str, host: str = "10.0.2.2", port: int = 8090) -> bool:
+def _is_valid_proxy_val(val: str) -> bool:
+    """Validate an ``adb settings get global http_proxy`` ``host:port`` value."""
+    if not val or ":" not in val:
+        return False
+    host_part, port_part = val.rsplit(":", 1)
+    if not host_part or not _VALID_PROXY_HOST_RE.fullmatch(host_part):
+        return False
+    if not port_part.isdigit():
+        return False
+    port = int(port_part)
+    return 1 <= port <= 65535
+
+
+def get_proxy_on_device(serial: str) -> str | None:
+    """Return prior global ``http_proxy`` setting on the device.
+
+    Returns ``""`` when genuinely unset (empty, ``null``, or ``:0``), a
+    validated ``host:port`` string when set, or ``None`` when the setting could
+    not be read or parsed reliably.
+    """
+    from . import device as D
+
+    try:
+        p = D.adb("-s", serial, "shell", "settings", "get", "global", "http_proxy",
+                  timeout=20)
+    except Exception:
+        return None
+    if getattr(p, "returncode", 1) != 0:
+        return None
+    val = str(getattr(p, "stdout", "") or "").strip()
+    if not val or val.lower() == "null" or val == ":0":
+        return ""
+    return val if _is_valid_proxy_val(val) else None
+
+
+def set_proxy_on_device(serial: str, host: str = "10.0.2.2", port: int = DEFAULT_PORT) -> bool:
     """Point the emulator at the ZAP proxy (host is the emulator's alias for
     the host loopback)."""
     from . import device as D
@@ -292,12 +573,30 @@ def set_proxy_on_device(serial: str, host: str = "10.0.2.2", port: int = 8090) -
     return False
 
 
+def restore_proxy_on_device(serial: str, prev_proxy: str = "") -> bool:
+    """Restore a prior global ``http_proxy`` setting, or clear it if none existed."""
+    from . import device as D
+
+    if prev_proxy and _is_valid_proxy_val(prev_proxy):
+        p = D.adb("-s", serial, "shell", "settings", "put", "global", "http_proxy",
+                  prev_proxy, timeout=60)
+        if getattr(p, "returncode", 1) == 0:
+            C.ok(f"device proxy restored to {prev_proxy}")
+            return True
+        C.warn(f"failed to restore device proxy: {getattr(p, 'stderr', '')}")
+        return False
+    return clear_proxy_on_device(serial)
+
+
 def clear_proxy_on_device(serial: str) -> bool:
     """Clear global HTTP proxy on the device."""
     from . import device as D
 
     p = D.adb("-s", serial, "shell", "settings", "delete", "global", "http_proxy",
               timeout=60)
-    C.ok("device proxy cleared")
-    return p.returncode == 0
+    if getattr(p, "returncode", 1) == 0:
+        C.ok("device proxy cleared")
+        return True
+    C.warn(f"failed to clear device proxy: {getattr(p, 'stderr', '')}")
+    return False
 

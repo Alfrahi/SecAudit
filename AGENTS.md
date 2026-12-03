@@ -62,7 +62,7 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1296 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1316 passed,
   6 skipped (~60s). No device or network is touched, but the fixture-pipeline
   tests in `TestFindingIdentityStability` do invoke apktool/jadx, so a checkout
   without the vendored tools is not assumed green. (The count is asserted
@@ -266,6 +266,14 @@ discrepancy and fix the right doc — don't silently pick one.
 - `zap.sh` runs in `safe` mode; passive scanning is enabled separately by
   `zap.config_passive()`. ZAP has no real "passive" mode — don't rely on
   config modes alone.
+- ZAP 2.17's `-port` (`zap.port`, default `8090`) binds `mainProxy` in
+  `API_AND_PROXY` mode (serving both API and HTTP/HTTPS proxy on one port).
+  `zap.proxy_port` defaults to `zap.port` (`8090`, and tracks `zap.port`
+  overrides when omitted); only when `zap.proxy_port != zap.port` does
+  `zap.start()` configure a secondary proxy-only listener via
+  `network.localServers.servers.server(0)` / `addLocalServer`. `dynamic --proxy`
+  verifies `zap.proxy_port` reachability before spawning and restores/clears
+  device `http_proxy` in `finally`.
 - `mobsf.py` owns the container, not just the API: `_api_key()` resolves
   `MOBSF_API_KEY` (env/.env) → the generated `mobsf.data_dir/api-key` (0600,
   git-ignored) that `start()` writes, because the stage runs in a different

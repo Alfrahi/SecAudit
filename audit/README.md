@@ -326,7 +326,7 @@ machine-specific absolute paths.
               "mount_data_dir": false, "startup_timeout_sec": 180,
               "enabled": true },
 
-  "zap":    { "port": 8090, "proxy_port": 8080, "host": "127.0.0.1", "mode": "safe",
+  "zap":    { "port": 8090, "proxy_port": 8090, "host": "127.0.0.1", "mode": "safe",
               "scope": "observed", "api_key_env": "ZAP_API_KEY" },
 
   "sca":    { "include_dex_fingerprints": true,
@@ -1446,7 +1446,14 @@ run by `all` (skip it with `--skip sbom`):
 
 ## ZAP passive proxy
 
-`zap start` launches the ZAP daemon on `127.0.0.1:8090`. **Policy: only the
+`zap start` launches the ZAP daemon on `zap.host:zap.port` (`127.0.0.1:8090` by
+default). ZAP 2.17's `mainProxy` runs in `API_AND_PROXY` mode, serving both the
+REST API and the HTTP/HTTPS passive proxy on that single port; `zap.proxy_port`
+defaults to `zap.port` (`8090`, and tracks custom `zap.port` overrides when
+`proxy_port` is omitted). When `zap.proxy_port` is explicitly set to a different
+port, `zap start` configures an additional proxy-only listener via ZAP's Network
+add-on (`network.localServers.servers.server(0)` / `addLocalServer`, `api=false`,
+`proxy=true`) while keeping the API on `zap.port`. **Policy: only the
 passive scanner is ever enabled, and only against traffic from our own
 device/emulator with our own test accounts.** The API never triggers
 `activeScan`, `spider`, `fuzzer` or break on any third-party host.
@@ -1463,15 +1470,18 @@ generates an ephemeral token and binds loopback only.
 ZAP has no real passive-only *mode* — the guard is in `config_passive()`, so do
 not rely on configuration modes alone.
 
-`dynamic --proxy` / `all --with-dynamic --proxy` sets the device proxy to the
-emulator host (`10.0.2.2` on `zap.proxy_port`, 8080 by default — the daemon
-API stays on `zap.port`, 8090), mirrors traffic through the passive instance,
-and removes the proxy afterwards. `zap export [--apk X]` writes
+`dynamic --proxy` / `all --with-dynamic --proxy` verifies `zap.host:zap.proxy_port`
+is reachable before spawning the app (warning clearly and continuing without the
+proxy if unreachable), saves any prior device `http_proxy`, sets the device proxy
+to the emulator host (`10.0.2.2` on `zap.proxy_port`, `8090` by default), mirrors
+traffic through the passive instance, and always restores or clears the device
+`http_proxy` afterwards in `finally`. `preflight` checks both `ZAP API` (`zap.port`)
+and `ZAP proxy` (`zap.proxy_port`). `zap export [--apk X]` writes
 `zap_passive.json` into the application's `work/<package>/dynamic/zap/` (auto-attributed
 when exactly one dynamic target exists, or explicitly via `--apk`/`--out`, so `report` merges it).
 
-Whatever ends a dynamic run — success, interrupt or crash — the proxy is
-cleared once at the end and the audited app is uninstalled
+Whatever ends a dynamic run — success, interrupt or crash — the prior device
+proxy is restored (or cleared if none existed) once at the end and the audited app is uninstalled
 (`dynamic.uninstall_after`, default `true`; set it `false` to keep the app
 installed). Events collected before a mid-run failure are still persisted, so
 `report` sees the evidence. A single uncooperative APK (frida refuses the
@@ -1844,7 +1854,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1296 passed, 6 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1316 passed, 6 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .

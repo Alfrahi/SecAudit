@@ -307,6 +307,133 @@ class TestZapProxy(unittest.TestCase):
         finally:
             D.adb = orig_adb
 
+    def test_port_resolution_defaults_and_overrides(self):
+        loaded = C.load_config()
+        self.assertEqual(Z.api_port(loaded), 8090)
+        self.assertEqual(Z.proxy_port(loaded), 8090)
+        self.assertEqual(Z.api_port({}), 8090)
+        self.assertEqual(Z.proxy_port({}), 8090)
+
+        # Overriding only zap.port keeps proxy_port aligned on the same port.
+        self.assertEqual(Z.api_port({"zap": {"port": 9090}}), 9090)
+        self.assertEqual(Z.proxy_port({"zap": {"port": 9090}}), 9090)
+
+        with tempfile.TemporaryDirectory() as td:
+            custom_path = Path(td) / "custom.json"
+            custom_path.write_text('{"zap": {"port": 9090}}', encoding="utf-8")
+            custom_loaded = C.load_config(custom_path)
+            self.assertEqual(Z.api_port(custom_loaded), 9090)
+            self.assertEqual(Z.proxy_port(custom_loaded), 9090)
+
+            split_path = Path(td) / "split.json"
+            split_path.write_text('{"zap": {"port": 9090, "proxy_port": 9091}}', encoding="utf-8")
+            split_loaded = C.load_config(split_path)
+            self.assertEqual(Z.api_port(split_loaded), 9090)
+            self.assertEqual(Z.proxy_port(split_loaded), 9091)
+
+        # Default port of set_proxy_on_device matches default Z.proxy_port(loaded).
+        from lib import device as D
+        from subprocess import CompletedProcess
+
+        adb_calls = []
+        with mock.patch.object(D, "adb", side_effect=lambda *a, **k: (adb_calls.append(a), CompletedProcess(a, 0, "", ""))[1]):
+            self.assertTrue(Z.set_proxy_on_device("emulator-5554"))
+        self.assertIn(f"10.0.2.2:{Z.proxy_port(loaded)}", adb_calls[0])
+
+    def test_get_and_restore_proxy_on_device(self):
+        from lib import device as D
+        from subprocess import CompletedProcess
+
+        with mock.patch.object(D, "adb", return_value=CompletedProcess([], 0, "null\n", "")):
+            self.assertEqual(Z.get_proxy_on_device("emulator-5554"), "")
+        with mock.patch.object(D, "adb", return_value=CompletedProcess([], 0, ":0\n", "")):
+            self.assertEqual(Z.get_proxy_on_device("emulator-5554"), "")
+        for malformed in ("10.0.2.2:8080;id\n", "10.0.2.2:99999\n", "10.0.2.2:0\n"):
+            with mock.patch.object(D, "adb", return_value=CompletedProcess([], 0, malformed, "")):
+                self.assertIsNone(Z.get_proxy_on_device("emulator-5554"), malformed)
+        with mock.patch.object(D, "adb", return_value=CompletedProcess([], 1, "", "offline")):
+            self.assertIsNone(Z.get_proxy_on_device("emulator-5554"))
+        with mock.patch.object(D, "adb", return_value=CompletedProcess([], 0, "10.0.2.2:8888\n", "")):
+            self.assertEqual(Z.get_proxy_on_device("emulator-5554"), "10.0.2.2:8888")
+        with mock.patch.object(D, "adb", return_value=CompletedProcess([], 0, "[::1]:8090\n", "")):
+            self.assertEqual(Z.get_proxy_on_device("emulator-5554"), "[::1]:8090")
+
+        adb_calls = []
+        with mock.patch.object(D, "adb", side_effect=lambda *a, **k: (adb_calls.append(a), CompletedProcess(a, 0, "", ""))[1]):
+            self.assertTrue(Z.restore_proxy_on_device("emulator-5554", "10.0.2.2:8888"))
+            self.assertTrue(Z.restore_proxy_on_device("emulator-5554", ""))
+            self.assertTrue(Z.restore_proxy_on_device("emulator-5554", "host:99999"))
+        self.assertIn("put", adb_calls[0])
+        self.assertIn("10.0.2.2:8888", adb_calls[0])
+        self.assertIn("delete", adb_calls[1])
+        self.assertIn("delete", adb_calls[2])
+
+    def test_zap_ipv6_url_address_compat_and_float_port(self):
+        self.assertFalse(Z._addresses_compatible("127.0.0.1", "::1"))
+        self.assertFalse(Z._addresses_compatible("127.0.0.1", "::"))
+        self.assertFalse(Z._addresses_compatible("::1", "127.0.0.1"))
+        for addr in ("127.0.0.1", "localhost", "0.0.0.0", "::"):
+            self.assertTrue(Z._addresses_compatible(addr, "127.0.0.1"), addr)
+        for addr in ("::1", "[::1]", "::"):
+            self.assertTrue(Z._addresses_compatible(addr, "::1"), addr)
+
+        v6_cfg = {"zap": {"host": "[::1]", "port": 8090}}
+        self.assertEqual(Z.zap_host(v6_cfg), "::1")
+        self.assertEqual(Z._probe_host("[::1]"), "::1")
+        self.assertEqual(Z._url("/core/view/version/", cfg=v6_cfg), "http://[::1]:8090/JSON/core/view/version/")
+
+        for bad_port in (9090.5, True):
+            with mock.patch.object(C, "warn") as mock_warn:
+                self.assertEqual(Z.api_port({"zap": {"port": bad_port}}), 8090)
+                self.assertEqual(Z.proxy_port({"zap": {"port": 9090, "proxy_port": bad_port}}), 9090)
+                self.assertEqual(mock_warn.call_count, 2)
+
+    def test_ensure_proxy_listener_rejects_result_fail_and_retries_tcp(self):
+        cfg = {"zap": {"host": "127.0.0.1", "port": 8090, "proxy_port": 8085, "api_key_env": "TEST_ZAP_KEY"}}
+
+        def fake_get_fail(url, params=None, timeout=None):
+            resp = mock.MagicMock()
+            resp.status_code = 200
+            if url.endswith("/network/view/getLocalServers/"):
+                resp.json.return_value = {"getLocalServers": []}
+            elif url.endswith("/network/action/addLocalServer/"):
+                resp.json.return_value = {"Result": "FAIL", "message": "port busy"}
+            return resp
+
+        with mock.patch.dict(os.environ, {"TEST_ZAP_KEY": "tok"}), \
+             mock.patch("requests.get", side_effect=fake_get_fail), \
+             mock.patch.object(C, "warn") as mock_warn:
+            self.assertFalse(Z.ensure_proxy_listener(cfg))
+            self.assertTrue(any("port busy" in str(a) for call in mock_warn.call_args_list for a in call[0]))
+
+        def fake_get_present(url, params=None, timeout=None):
+            resp = mock.MagicMock()
+            resp.status_code = 200
+            resp.json.return_value = {
+                "getLocalServers": [{"address": "127.0.0.1", "port": 8085, "proxy": True, "api": False, "enabled": True}]
+            }
+            return resp
+
+        with mock.patch.dict(os.environ, {"TEST_ZAP_KEY": "tok"}), \
+             mock.patch("requests.get", side_effect=fake_get_present), \
+             mock.patch.object(Z, "is_proxy_reachable", side_effect=[False, True]) as mock_reach, \
+             mock.patch("time.sleep"):
+            self.assertTrue(Z.ensure_proxy_listener(cfg, verify_tcp=True))
+            self.assertEqual(mock_reach.call_count, 2)
+
+    def test_is_proxy_reachable_probes_tcp(self):
+        import socket
+
+        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(1)
+        bound_port = srv.getsockname()[1]
+        try:
+            self.assertTrue(Z.is_proxy_reachable("127.0.0.1", bound_port, timeout=1.0))
+        finally:
+            srv.close()
+        self.assertFalse(Z.is_proxy_reachable("127.0.0.1", bound_port, timeout=0.5))
+
 
 class TestZapScopeMethodology(unittest.TestCase):
     """The report declares the passive proxy's observed-host boundary."""
@@ -475,7 +602,8 @@ class TestDynamicRobustness(unittest.TestCase):
             mock.patch.object(INV, "package_of", return_value="com.example.testapp"),
             mock.patch.object(Z, "start", return_value=0),
             mock.patch.object(Z, "config_passive"),
-            mock.patch.object(Z, "set_proxy_on_device"),
+            mock.patch.object(Z, "is_proxy_reachable", return_value=True),
+            mock.patch.object(Z, "set_proxy_on_device", return_value=True),
             mock.patch.object(Z, "export"),
             mock.patch.object(Z, "clear_proxy_on_device",
                               side_effect=lambda *a, **k: calls.__setitem__("cleared", calls["cleared"] + 1)),
@@ -628,16 +756,195 @@ class TestDynamicRobustness(unittest.TestCase):
         self.assertEqual(calls["cleared"], 0)
         self.assertEqual(calls["uninstalled"], ["com.example.testapp"])
 
-    def test_proxy_uses_proxy_port_not_api_port(self):
-        # The device must be pointed at the ZAP proxy port (8080 by default),
-        # not the ZAP API port (8090).
+    def test_proxy_defaults_to_unified_zap_port_8090(self):
+        # Default config unifies ZAP API and passive proxy on port 8090.
         calls = {"uninstalled": [], "cleared": 0}
+        for cfg in (self.cfg, C.load_config()):
+            local_cfg = dict(cfg)
+            local_cfg["paths"] = {"work": str(self.p / "work")}
+            with self._enter(calls):
+                rc = D.run([self.apk], duration=0, via_proxy=True, cfg=local_cfg)
+                self.assertEqual(rc, 0)
+                self.assertTrue(Z.set_proxy_on_device.called)
+                args, kwargs = Z.set_proxy_on_device.call_args
+                self.assertEqual(kwargs.get("port", args[-1] if len(args) > 1 else None), 8090)
+
+    def test_proxy_uses_proxy_port_not_api_port(self):
+        # When zap.proxy_port is explicitly overridden separately from zap.port,
+        # dynamic --proxy must target zap.proxy_port, not the API port.
+        calls = {"uninstalled": [], "cleared": 0}
+        cfg = dict(self.cfg, zap={"port": 8090, "proxy_port": 8085})
         with self._enter(calls):
-            rc = D.run([self.apk], duration=0, via_proxy=True, cfg=self.cfg)
+            rc = D.run([self.apk], duration=0, via_proxy=True, cfg=cfg)
             self.assertEqual(rc, 0)
             self.assertTrue(Z.set_proxy_on_device.called)
             args, kwargs = Z.set_proxy_on_device.call_args
-            self.assertEqual(kwargs.get("port", args[-1] if len(args) > 1 else None), 8080)
+            self.assertEqual(kwargs.get("port", args[-1] if len(args) > 1 else None), 8085)
+
+    def test_zap_start_and_dynamic_proxy_target_same_port_across_configs(self):
+        # Under default config, zap.port-only override, and explicit zap.proxy_port
+        # override, zap.start() and dynamic --proxy must target the exact same proxy port.
+        cases = [
+            ("default", C.load_config(), 8090, 8090),
+            ("port_only_override", {"paths": {"work": str(self.p / "work")}, "zap": {"port": 9090}}, 9090, 9090),
+            ("split_proxy_override", {"paths": {"work": str(self.p / "work")}, "zap": {"port": 9090, "proxy_port": 9091}}, 9090, 9091),
+        ]
+        for name, base_cfg, expected_api, expected_proxy in cases:
+            with self.subTest(case=name):
+                cfg = dict(base_cfg)
+                cfg["paths"] = {"work": str(self.p / "work")}
+                cfg["tools"] = {"zap_sh": "/bin/zap.sh"}
+                cmd_run = []
+                props_written = {}
+
+                class FakePath:
+                    def exists(self):
+                        return True
+
+                    def __str__(self):
+                        return "/bin/zap.sh"
+
+                class FakeResp:
+                    def __init__(self, status_code=200, text='{"version":"2.17.0"}', data=None):
+                        self.status_code = status_code
+                        self.text = text
+                        self._data = data if data is not None else {}
+
+                    def json(self):
+                        return self._data
+
+                get_calls = {"version": 0}
+
+                def fake_get(url, params=None, timeout=None):
+                    if url.endswith("/core/view/version/"):
+                        get_calls["version"] += 1
+                        if get_calls["version"] == 1:
+                            raise ConnectionError("not yet running")
+                        return FakeResp(200, '{"version":"2.17.0"}')
+                    if url.endswith("/network/view/getLocalServers/"):
+                        servers = (
+                            [{"address": "127.0.0.1", "port": expected_proxy, "proxy": True, "api": False, "enabled": True}]
+                            if expected_proxy != expected_api else []
+                        )
+                        return FakeResp(200, data={"getLocalServers": servers})
+                    return FakeResp(200, data={})
+
+                def fake_popen(cmd, **kwargs):
+                    cmd_run.append(cmd)
+                    props_written["text"] = Z.config_file().read_text()
+                    return mock.MagicMock()
+
+                reach_calls = {"n": 0}
+
+                def fake_reach(host=None, port=None, **kwargs):
+                    reach_calls["n"] += 1
+                    # First probe happens before Popen when expected_proxy != expected_api.
+                    if expected_proxy != expected_api and reach_calls["n"] == 1:
+                        return False
+                    return True
+
+                calls = {"uninstalled": [], "cleared": 0}
+                with tempfile.TemporaryDirectory() as ztd, \
+                     mock.patch.object(C, "ROOT", Path(ztd)), \
+                     mock.patch.object(Z, "Path", return_value=FakePath()), \
+                     mock.patch("subprocess.Popen", side_effect=fake_popen), \
+                     mock.patch("requests.get", side_effect=fake_get), \
+                     mock.patch.object(Z, "is_proxy_reachable", side_effect=fake_reach), \
+                     mock.patch("time.sleep", return_value=None):
+                    rc_start = Z.start(cfg=cfg)
+                    self.assertEqual(rc_start, 0)
+
+                self.assertEqual(len(cmd_run), 1)
+                port_idx = cmd_run[0].index("-port") + 1
+                self.assertEqual(int(cmd_run[0][port_idx]), expected_api)
+                if expected_proxy != expected_api:
+                    self.assertIn(f"network.localServers.servers.server(0).port={expected_proxy}", props_written["text"])
+                else:
+                    self.assertNotIn("network.localServers.servers.server(0)", props_written["text"])
+
+                with self._enter(calls):
+                    rc_dyn = D.run([self.apk], duration=0, via_proxy=True, cfg=cfg)
+                    self.assertEqual(rc_dyn, 0)
+                    args, kwargs = Z.set_proxy_on_device.call_args
+                    self.assertEqual(kwargs.get("port", args[-1] if len(args) > 1 else None), expected_proxy)
+
+    def test_unreachable_proxy_warns_and_skips_device_proxy(self):
+        calls = {"uninstalled": [], "cleared": 0}
+        warnings = []
+        with self._enter(calls), \
+                mock.patch.object(Z, "is_proxy_reachable", return_value=False), \
+                mock.patch.object(C, "warn", side_effect=warnings.append):
+            rc = D.run([self.apk], duration=0, via_proxy=True, cfg=self.cfg)
+            self.assertEqual(rc, 0)
+            self.assertFalse(Z.set_proxy_on_device.called)
+            self.assertFalse(Z.export.called)
+        self.assertEqual(calls["cleared"], 0)
+        self.assertTrue(any("not reachable" in w for w in warnings), warnings)
+
+    def test_frida_get_device_failure_still_restores_or_clears_proxy(self):
+        # If frida.get_device fails after set_proxy_on_device, finally still restores/clears.
+        calls = {"uninstalled": [], "cleared": 0}
+        broken_frida = mock.MagicMock()
+        broken_frida.get_device.side_effect = RuntimeError("frida device disappeared")
+
+        with self._enter(calls), \
+                mock.patch.dict(sys.modules, {"frida": broken_frida}):
+            with self.assertRaises(RuntimeError):
+                D.run([self.apk], duration=0, via_proxy=True, cfg=self.cfg)
+            self.assertTrue(Z.set_proxy_on_device.called)
+        self.assertEqual(calls["cleared"], 1)
+
+        # When a prior device http_proxy existed, restore it instead of clearing.
+        adb_puts = []
+
+        def fake_adb_existing(*args, **kwargs):
+            if "get" in args and "http_proxy" in args:
+                return CompletedProcess(list(args), 0, "10.0.2.2:8888\n", "")
+            if "put" in args and "http_proxy" in args:
+                adb_puts.append(args)
+            return CompletedProcess(list(args), 0, "", "")
+
+        calls2 = {"uninstalled": [], "cleared": 0}
+        with self._enter(calls2), \
+                mock.patch.object(DEV, "adb", side_effect=fake_adb_existing), \
+                mock.patch.dict(sys.modules, {"frida": broken_frida}):
+            with self.assertRaises(RuntimeError):
+                D.run([self.apk], duration=0, via_proxy=True, cfg=self.cfg)
+            self.assertTrue(Z.set_proxy_on_device.called)
+        self.assertEqual(calls2["cleared"], 0)
+        self.assertTrue(any("10.0.2.2:8888" in a for a in adb_puts), adb_puts)
+
+    def test_empty_apks_does_not_touch_device_proxy(self):
+        calls = {"uninstalled": [], "cleared": 0}
+        with self._enter(calls):
+            rc = D.run([], duration=0, via_proxy=True, cfg=self.cfg)
+            self.assertEqual(rc, 1)
+            self.assertFalse(Z.set_proxy_on_device.called)
+        self.assertEqual(calls["cleared"], 0)
+
+    def test_unreadable_prior_proxy_skips_modifying_device_proxy(self):
+        calls = {"uninstalled": [], "cleared": 0}
+        with self._enter(calls), \
+                mock.patch.object(Z, "get_proxy_on_device", return_value=None), \
+                mock.patch.object(Z, "restore_proxy_on_device") as mock_restore, \
+                mock.patch.object(C, "warn") as mock_warn:
+            rc = D.run([self.apk], duration=0, via_proxy=True, cfg=self.cfg)
+            self.assertEqual(rc, 0)
+            self.assertFalse(Z.set_proxy_on_device.called)
+            mock_restore.assert_not_called()
+            self.assertTrue(any("could not read existing device http_proxy" in str(a) for call in mock_warn.call_args_list for a in call[0]))
+        self.assertEqual(calls["cleared"], 0)
+
+    def test_failed_set_proxy_restores_prior_proxy_and_skips_proxy(self):
+        calls = {"uninstalled": [], "cleared": 0}
+        with self._enter(calls), \
+                mock.patch.object(Z, "get_proxy_on_device", return_value="10.0.2.2:8888"), \
+                mock.patch.object(Z, "set_proxy_on_device", return_value=False), \
+                mock.patch.object(Z, "restore_proxy_on_device", return_value=True) as mock_restore:
+            rc = D.run([self.apk], duration=0, via_proxy=True, cfg=self.cfg)
+            self.assertEqual(rc, 0)
+            mock_restore.assert_called_once_with("emulator-5554", "10.0.2.2:8888")
+        self.assertEqual(calls["cleared"], 0)
 
     def test_unpersistable_events_fail_the_stage(self):
         # If nothing can be persisted, the stage must report failure (rc != 0)
@@ -1103,6 +1410,154 @@ class TestZapCommandLine(unittest.TestCase):
              mock.patch.dict(os.environ, {"ZAP_TEST_BAD_KEY": "injected\napi.addrs.addr.name=.*"}):
             with self.assertRaises((SystemExit, C.StageUnavailable)):
                 Z.start()
+
+    def test_start_with_custom_proxy_port_configures_secondary_listener(self):
+        cmd_run = []
+        props_seen = []
+
+        def fake_popen(cmd, **kwargs):
+            cmd_run.append(cmd)
+            props_seen.append(Z.config_file().read_text())
+            return mock.MagicMock()
+
+        class FakePath:
+            def exists(self): return True
+            def __str__(self): return "/bin/zap.sh"
+
+        class FakeResp:
+            def __init__(self, status_code=200, text='{"version":"2.17.0"}', data=None):
+                self.status_code = status_code
+                self.text = text
+                self._data = data if data is not None else {}
+
+            def json(self):
+                return self._data
+
+        calls = {"ver": 0}
+
+        def fake_get(url, params=None, timeout=None):
+            if url.endswith("/core/view/version/"):
+                calls["ver"] += 1
+                if calls["ver"] == 1:
+                    raise ConnectionError("not running")
+                return FakeResp(200, '{"version":"2.17.0"}')
+            if url.endswith("/network/view/getLocalServers/"):
+                return FakeResp(200, data={"getLocalServers": [
+                    {"address": "127.0.0.1", "port": 8085, "proxy": True, "api": False, "enabled": True}
+                ]})
+            return FakeResp(200, data={})
+
+        reach_seq = iter([False, True])
+        C.CONFIG = {
+            "tools": {"zap_sh": "/bin/zap.sh"},
+            "zap": {"host": "127.0.0.1", "port": 8090, "proxy_port": 8085, "api_key_env": "ZAP_TEST_KEY"},
+        }
+        with tempfile.TemporaryDirectory() as td, \
+             mock.patch.object(C, "ROOT", Path(td)), \
+             mock.patch("subprocess.Popen", fake_popen), \
+             mock.patch.object(Z, "Path", return_value=FakePath()), \
+             mock.patch("requests.get", side_effect=fake_get), \
+             mock.patch.object(Z, "is_proxy_reachable", side_effect=lambda *a, **k: next(reach_seq)), \
+             mock.patch("time.sleep", return_value=None), \
+             mock.patch.dict(os.environ, {"ZAP_TEST_KEY": "secret_zap_token"}):
+            rc = Z.start()
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(cmd_run), 1)
+        self.assertIn("-host", cmd_run[0])
+        self.assertEqual(cmd_run[0][cmd_run[0].index("-port") + 1], "8090")
+        props = props_seen[0]
+        self.assertIn("network.localServers.servers.server(0).address=127.0.0.1", props)
+        self.assertIn("network.localServers.servers.server(0).port=8085", props)
+        self.assertIn("network.localServers.servers.server(0).proxy=true", props)
+        self.assertIn("network.localServers.servers.server(0).api=false", props)
+        self.assertIn("network.localServers.servers.server(0).enabled=true", props)
+
+    def test_start_reusing_running_zap_adds_missing_proxy_listener(self):
+        api_calls = []
+
+        class FakeResp:
+            def __init__(self, status_code=200, text='{"version":"2.17.0"}', data=None):
+                self.status_code = status_code
+                self.text = text
+                self._data = data if data is not None else {}
+
+            def json(self):
+                return self._data
+
+        def fake_get(url, params=None, timeout=None):
+            api_calls.append((url, params or {}))
+            if url.endswith("/core/view/version/"):
+                return FakeResp(200, '{"version":"2.17.0"}')
+            if url.endswith("/network/view/getLocalServers/"):
+                return FakeResp(200, data={"getLocalServers": []})
+            if url.endswith("/network/action/addLocalServer/"):
+                return FakeResp(200, data={"Result": "OK"})
+            return FakeResp(200, data={})
+
+        C.CONFIG = {
+            "tools": {"zap_sh": "/bin/zap.sh"},
+            "zap": {"host": "127.0.0.1", "port": 8090, "proxy_port": 8085, "api_key_env": "ZAP_TEST_KEY"},
+        }
+        with mock.patch("subprocess.Popen") as mock_popen, \
+             mock.patch("requests.get", side_effect=fake_get), \
+             mock.patch.object(Z, "is_proxy_reachable", return_value=True), \
+             mock.patch.dict(os.environ, {"ZAP_TEST_KEY": "secret_zap_token"}):
+            rc = Z.start()
+        self.assertEqual(rc, 0)
+        mock_popen.assert_not_called()
+        add_calls = [p for u, p in api_calls if u.endswith("/network/action/addLocalServer/")]
+        self.assertEqual(len(add_calls), 1)
+        self.assertEqual(add_calls[0]["address"], "127.0.0.1")
+        self.assertEqual(add_calls[0]["port"], "8085")
+        self.assertEqual(add_calls[0]["proxy"], "true")
+        self.assertEqual(add_calls[0]["api"], "false")
+
+    def test_start_fails_when_proxy_port_already_occupied(self):
+        class FakePath:
+            def exists(self): return True
+            def __str__(self): return "/bin/zap.sh"
+
+        warnings = []
+        C.CONFIG = {
+            "tools": {"zap_sh": "/bin/zap.sh"},
+            "zap": {"host": "127.0.0.1", "port": 8090, "proxy_port": 8085, "api_key_env": "ZAP_TEST_KEY"},
+        }
+        with mock.patch.object(Z, "Path", return_value=FakePath()), \
+             mock.patch("subprocess.Popen") as mock_popen, \
+             mock.patch("requests.get", side_effect=ConnectionError("not running")), \
+             mock.patch.object(Z, "is_proxy_reachable", return_value=True), \
+             mock.patch.object(C, "warn", side_effect=warnings.append), \
+             mock.patch.dict(os.environ, {"ZAP_TEST_KEY": "secret_zap_token"}):
+            rc = Z.start()
+        self.assertEqual(rc, 1)
+        mock_popen.assert_not_called()
+        self.assertTrue(any("already in use" in w for w in warnings), warnings)
+
+    def test_start_with_unified_port_does_not_add_secondary_listener(self):
+        cmd_run = []
+        props_seen = []
+
+        def fake_popen(cmd, **kwargs):
+            cmd_run.append(cmd)
+            props_seen.append(Z.config_file().read_text())
+            return mock.MagicMock()
+
+        class FakePath:
+            def exists(self): return True
+            def __str__(self): return "/bin/zap.sh"
+
+        C.CONFIG = {"tools": {"zap_sh": "/bin/zap.sh"},
+                    "zap": {"port": 9090, "api_key_env": "ZAP_TEST_KEY"}}
+        with tempfile.TemporaryDirectory() as td, \
+             mock.patch.object(C, "ROOT", Path(td)), \
+             mock.patch("subprocess.Popen", fake_popen), \
+             mock.patch.object(Z, "Path", return_value=FakePath()), \
+             mock.patch("requests.get", side_effect=Exception("not running")), \
+             mock.patch("time.sleep", return_value=None), \
+             mock.patch.dict(os.environ, {"ZAP_TEST_KEY": "secret_zap_token"}):
+            Z.start()
+        self.assertEqual(cmd_run[0][cmd_run[0].index("-port") + 1], "9090")
+        self.assertNotIn("network.localServers.servers.server(0)", props_seen[0])
 
 
 class TestPkgScoping(unittest.TestCase):
@@ -2633,6 +3088,8 @@ class TestToolingHygiene(unittest.TestCase):
         self.assertNotIn("nvd_api_key", cfg.get("scan", {}))
         self.assertIn(cfg["zap"]["mode"], Z.VALID_MODES)
         self.assertEqual(cfg["zap"]["scope"], "observed")
+        self.assertEqual(cfg["zap"]["port"], 8090)
+        self.assertEqual(cfg["zap"]["proxy_port"], 8090)
         self.assertNotIn("f9d53f83003b0b57b075c2a15dabe9be4799a6e2f8937186eaf6e1a16d72f635", raw)
 
     def test_env_file_loads_keys_without_overriding_environment(self):
@@ -2747,8 +3204,81 @@ class TestToolingHygiene(unittest.TestCase):
                 self.assertIn("apks/ directory", checks_dict)
                 self.assertEqual(checks_dict["apks/ directory"][0], "PASS")
                 self.assertIn(str(custom_apk_dir), checks_dict["apks/ directory"][1])
+                self.assertIn("ZAP API", checks_dict)
+                self.assertEqual(checks_dict["ZAP API"][0], "PASS")
+                self.assertIn("ZAP proxy", checks_dict)
+                self.assertEqual(checks_dict["ZAP proxy"][0], "PASS")
         finally:
             C.CONFIG = old_cfg
+
+    def test_preflight_checks_zap_proxy_port_split_override(self):
+        from lib import preflight
+
+        def fake_get_missing(url, params=None, timeout=None):
+            resp = mock.MagicMock()
+            resp.status_code = 200
+            if url.endswith("/core/view/version/"):
+                resp.text = '{"version":"2.17.0"}'
+                resp.json.return_value = {"version": "2.17.0"}
+            elif url.endswith("/network/view/getLocalServers/"):
+                resp.text = '{"getLocalServers":[]}'
+                resp.json.return_value = {"getLocalServers": []}
+            return resp
+
+        split_cfg = {"zap": {"host": "127.0.0.1", "port": 8090, "proxy_port": 8085, "api_key_env": "PREFLIGHT_ZAP_KEY"}}
+        with mock.patch.dict(os.environ, {"PREFLIGHT_ZAP_KEY": "preflight_tok"}), \
+             mock.patch.object(preflight.D, "list_devices", return_value=[]), \
+             mock.patch.object(preflight.D, "emulator_avds", return_value=[]), \
+             mock.patch.object(Z, "is_proxy_reachable", return_value=True), \
+             mock.patch("requests.get", side_effect=fake_get_missing):
+            preflight.run(cfg=split_cfg)
+        checks_dict = {name: (status, detail) for name, status, detail in preflight.CHECKS}
+        self.assertEqual(checks_dict["ZAP API"][0], "PASS")
+        self.assertEqual(checks_dict["ZAP proxy"][0], "FAIL")
+        self.assertIn("not configured on ZAP", checks_dict["ZAP proxy"][1])
+
+        def fake_get_active(url, params=None, timeout=None):
+            resp = mock.MagicMock()
+            resp.status_code = 200
+            if url.endswith("/core/view/version/"):
+                resp.text = '{"version":"2.17.0"}'
+                resp.json.return_value = {"version": "2.17.0"}
+            elif url.endswith("/network/view/getLocalServers/"):
+                resp.json.return_value = {"getLocalServers": [
+                    {"address": "127.0.0.1", "port": 8085, "proxy": True, "api": False, "enabled": True}
+                ]}
+            return resp
+
+        with mock.patch.dict(os.environ, {"PREFLIGHT_ZAP_KEY": "preflight_tok"}), \
+             mock.patch.object(preflight.D, "list_devices", return_value=[]), \
+             mock.patch.object(preflight.D, "emulator_avds", return_value=[]), \
+             mock.patch.object(Z, "is_proxy_reachable", return_value=True), \
+             mock.patch("requests.get", side_effect=fake_get_active):
+            preflight.run(cfg=split_cfg)
+        checks_dict = {name: (status, detail) for name, status, detail in preflight.CHECKS}
+        self.assertEqual(checks_dict["ZAP API"][0], "PASS")
+        self.assertEqual(checks_dict["ZAP proxy"][0], "PASS")
+        self.assertIn("127.0.0.1:8085", checks_dict["ZAP proxy"][1])
+
+    def test_preflight_always_emits_zap_proxy_row_on_probe_error(self):
+        from lib import preflight
+        import requests
+
+        split_cfg = C.load_config()
+        split_cfg["zap"]["port"] = 8090
+        split_cfg["zap"]["proxy_port"] = 8085
+        split_cfg["zap"]["api_key_env"] = "PREFLIGHT_ZAP_KEY"
+
+        with mock.patch.dict(os.environ, {"PREFLIGHT_ZAP_KEY": "preflight_tok"}), \
+             mock.patch.object(preflight.D, "list_devices", return_value=[]), \
+             mock.patch.object(preflight.D, "emulator_avds", return_value=[]), \
+             mock.patch("requests.get", side_effect=requests.ConnectionError("down")), \
+             mock.patch.object(Z, "is_proxy_reachable", side_effect=RuntimeError("probe boom")):
+            preflight.run(cfg=split_cfg)
+        checks_dict = {name: (status, detail) for name, status, detail in preflight.CHECKS}
+        self.assertEqual(checks_dict["ZAP API"][0], "FAIL")
+        self.assertEqual(checks_dict["ZAP proxy"][0], "FAIL")
+        self.assertIn("unknown", checks_dict["ZAP proxy"][1])
 
     def test_preflight_handles_invalid_zap_key(self):
         """preflight.run() records FAIL on invalid ZAP API key instead of crashing."""
@@ -2959,6 +3489,47 @@ class TestConfigSchemaValidation(unittest.TestCase):
 
     def test_zap_scope_value_is_normalized_before_validation(self):
         self.assertEqual(C.validate_config({"zap": {"scope": " Observed "}}), [])
+
+    def test_invalid_zap_ports_warn(self):
+        cfg = {"zap": {"port": 0, "proxy_port": 70000}}
+        with mock.patch.object(C, "warn") as mock_warn:
+            warnings = C.validate_config(cfg)
+            self.assertTrue(any("zap.port must be between 1 and 65535" in w for w in warnings))
+            self.assertTrue(any("zap.proxy_port must be between 1 and 65535" in w for w in warnings))
+            mock_warn.assert_called()
+
+    def test_invalid_zap_host_warns_and_bad_port_not_copied(self):
+        with mock.patch.object(C, "warn") as mock_warn:
+            warnings = C.validate_config({"zap": {"host": "192.168.1.50"}})
+            self.assertTrue(any("invalid zap.host" in w and "loopback-only" in w for w in warnings))
+            mock_warn.assert_called()
+        with mock.patch.object(C, "warn"):
+            self.assertTrue(any("invalid zap.host" in w for w in C.validate_config({"zap": {"host": ""}})))
+            self.assertTrue(any("'zap.host' expected str" in w for w in C.validate_config({"zap": {"host": 123}})))
+            self.assertTrue(any("'zap.port' expected int, got bool" in w for w in C.validate_config({"zap": {"port": True}})))
+            self.assertTrue(any("'zap.proxy_port' expected int, got bool" in w for w in C.validate_config({"zap": {"proxy_port": True}})))
+            self.assertTrue(any("'zap.port' expected int, got float" in w for w in C.validate_config({"zap": {"port": 9090.5}})))
+        for lb in ("::1", "[::1]", "localhost"):
+            self.assertEqual(C.validate_config({"zap": {"host": lb}}), [], lb)
+
+        old_cfg = C.CONFIG
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                for raw_port, substr in (
+                    (0, "zap.port must be between 1 and 65535"),
+                    ("bad", "'zap.port' expected int"),
+                    (True, "'zap.port' expected int, got bool"),
+                ):
+                    cfg_path = Path(td) / "cfg.json"
+                    cfg_path.write_text(json.dumps({"zap": {"port": raw_port}}), encoding="utf-8")
+                    with mock.patch.object(C, "warn") as mock_warn:
+                        loaded = C.load_config(cfg_path)
+                    msgs = [str(a) for call in mock_warn.call_args_list for a in call[0]]
+                    self.assertTrue(any(substr in m for m in msgs), msgs)
+                    self.assertFalse(any("proxy_port" in m for m in msgs), msgs)
+                    self.assertEqual(loaded.get("zap.proxy_port"), 8090)
+        finally:
+            C.CONFIG = old_cfg
 
     def test_invalid_confidence_weights_warn(self):
         cfg = {"report": {"confidence_weights": {"confirmed": 1.0, "likely": "not_a_num", "invalid_band": 0.5, "potential": -0.2}}}

@@ -1234,29 +1234,58 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
     if not FS.ensure_running(serial, cfg=c):
         raise C.StageUnavailable("frida-server unavailable")
 
-    if via_proxy:
-        # Only ever passive: configure the proxy, then read what the app sends.
-        try:
-            rc = Z.start(cfg=c)
-        except C.StageUnavailable as exc:
-            C.warn(f"ZAP unavailable ({exc}); continuing without the proxy")
-            via_proxy = False
-            rc = 1
-        if rc != 0:
-            if via_proxy:
-                C.warn("ZAP unavailable; continuing without the proxy")
-                via_proxy = False
-        else:
-            Z.config_passive(cfg=c)
-            Z.set_proxy_on_device(serial, port=int(c.get("zap.proxy_port", 8080)))
-
     if not apks:
         C.warn(f"no APKs found in {C.apks_dir(cfg=c)}")
         return 1
 
     failed = False
-    dev = frida.get_device(serial, timeout=10)
+    proxy_applied = False
+    prev_proxy = ""
     try:
+        if via_proxy:
+            # Only ever passive: configure the proxy, verify its listener port
+            # is actually reachable, then mirror what the app sends.
+            try:
+                rc = Z.start(cfg=c)
+            except C.StageUnavailable as exc:
+                C.warn(f"ZAP unavailable ({exc}); continuing without the proxy")
+                via_proxy = False
+                rc = 1
+            if rc != 0:
+                if via_proxy:
+                    C.warn("ZAP unavailable; continuing without the proxy")
+                    via_proxy = False
+            else:
+                Z.config_passive(cfg=c)
+                p_host = Z.zap_host(cfg=c)
+                p_port = Z.proxy_port(cfg=c)
+                if not Z.is_proxy_reachable(p_host, p_port, cfg=c):
+                    C.warn(
+                        f"ZAP proxy port {p_host}:{p_port} is not reachable; "
+                        "continuing without the proxy"
+                    )
+                    via_proxy = False
+                else:
+                    prev_proxy = Z.get_proxy_on_device(serial)
+                    if prev_proxy is None:
+                        C.warn(
+                            f"could not read existing device http_proxy on {serial}; "
+                            "continuing without modifying device proxy"
+                        )
+                        via_proxy = False
+                    else:
+                        proxy_applied = True
+                        if not Z.set_proxy_on_device(serial, port=p_port):
+                            if prev_proxy:
+                                Z.restore_proxy_on_device(serial, prev_proxy)
+                            proxy_applied = False
+                            C.warn(
+                                f"failed to set device proxy to 10.0.2.2:{p_port}; "
+                                "continuing without the proxy"
+                            )
+                            via_proxy = False
+
+        dev = frida.get_device(serial, timeout=10)
         for apk in apks:
             base = C.workdir_for(apk, cfg=c)
             inv = C.read_json(base / "inventory.json") or {}
@@ -1557,10 +1586,10 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                 if (was_installed or installed_here) and bool(c.get("dynamic.uninstall_after", True)):
                     if not D.uninstall(serial, package):
                         C.warn(f"{package} could not be removed from the device")
-    # Single proxy cleanup for every exit path (success, interrupt, crash, or
-    # a target skipped before instrumentation): the proxy was set once before
-    # the loop, and later targets should keep being mirrored through it.
+    # Single proxy cleanup for every exit path (success, interrupt, crash,
+    # frida.get_device failure, or a target skipped before instrumentation):
+    # restore any prior http_proxy or clear it if none existed.
     finally:
-        if via_proxy:
-            Z.clear_proxy_on_device(serial)
+        if proxy_applied:
+            Z.restore_proxy_on_device(serial, prev_proxy)
     return 1 if failed else 0

@@ -37,6 +37,7 @@
   },
   "zap": {
     "port": 8090,
+    "proxy_port": 8090,
     "host": "127.0.0.1",
     "mode": "safe",
     "scope": "observed",
