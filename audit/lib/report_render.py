@@ -53,7 +53,7 @@ _{honesty_note}_
 {coverage}
 
 _Stages marked **not run** (or stale) were not part of this result; absent
-evidence is not evidence of absence._{coverage_notes}{control_coverage}{rule_summary}
+evidence is not evidence of absence._{coverage_notes}{dynamic_coverage}{control_coverage}{rule_summary}
 
 ## 2. Coverage by MASVS control
 
@@ -535,7 +535,7 @@ class RenderResult(NamedTuple):
 
 
 class _SafeDict(dict):
-    _OPTIONAL_KEYS = frozenset({"rule_summary", "control_coverage", "static_limit", "reachability_summary"})
+    _OPTIONAL_KEYS = frozenset({"rule_summary", "control_coverage", "dynamic_coverage", "static_limit", "reachability_summary"})
 
     def __missing__(self, key: str) -> str:
         if key not in self._OPTIONAL_KEYS:
@@ -559,6 +559,7 @@ _PRE_RENDERED_SECTIONS = frozenset({
     "positives",
     "masvs_table",
     "control_coverage",
+    "dynamic_coverage",
     "rule_summary",
     "coverage",
 })
@@ -608,6 +609,7 @@ _MARKDOWN_CONTEXT_KEYS = frozenset({
     "positives",
     "coverage",
     "coverage_notes",
+    "dynamic_coverage",
     "control_coverage",
     "rule_summary",
     "zap_scope",
@@ -630,6 +632,7 @@ _NON_METADATA_CONTEXT_KEYS = frozenset({
     "potential_leads",
     "rule_summary",
     "control_coverage",
+    "dynamic_coverage",
     "reachability_summary",
     "framework_info",
     "positive_findings",
@@ -637,6 +640,7 @@ _NON_METADATA_CONTEXT_KEYS = frozenset({
     "refuted_findings_list",
     "coverage_data",
     "reachability_data",
+    "dynamic_coverage_data",
 })
 
 
@@ -659,6 +663,8 @@ def render_json(
             ctx["framework"] = raw_ctx["framework_info"]
         if isinstance(raw_ctx.get("reachability_data"), dict):
             ctx["reachability"] = raw_ctx["reachability_data"]
+    elif isinstance(raw_ctx.get("dynamic_coverage_data"), dict):
+        ctx["dynamic_coverage"] = raw_ctx["dynamic_coverage_data"]
     redacted_ctx = redact_finding(ctx)
     redacted_findings = [redact_finding(_ensure_canonical_v1(f)) for f in findings]
     doc: dict[str, Any] = {
@@ -693,8 +699,10 @@ def render_json(
             for f in (raw_ctx.get("potential_leads") or [])
             if isinstance(f, dict)
         ]
-        cov_data = raw_ctx.get("coverage_data")
-        doc["coverage"] = redact_finding(cov_data) if isinstance(cov_data, dict) else {}
+        cov_data = dict(raw_ctx.get("coverage_data")) if isinstance(raw_ctx.get("coverage_data"), dict) else {}
+        if "dynamic" not in cov_data and isinstance(raw_ctx.get("dynamic_coverage_data"), dict):
+            cov_data["dynamic"] = raw_ctx["dynamic_coverage_data"]
+        doc["coverage"] = redact_finding(cov_data)
     else:
         if "suppressed_findings" in raw_ctx and isinstance(raw_ctx["suppressed_findings"], list):
             doc["suppressed"] = [redact_finding(_ensure_canonical_v1(f)) for f in raw_ctx["suppressed_findings"]]

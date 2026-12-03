@@ -153,6 +153,7 @@ def _compact_coverage_payload(cov_doc: dict) -> dict[str, Any]:
             for ctrl in (cov_doc.get("controls") or [])
         ],
         **({"crossplatform": cov_doc["crossplatform"]} if "crossplatform" in cov_doc else {}),
+        **({"dynamic": cov_doc["dynamic"]} if "dynamic" in cov_doc else {}),
     }
 
 
@@ -344,6 +345,11 @@ def render_app(apk: Path, include_potential: bool = False,
             f"opaque={xplat_cov.get('opaque_bytes', 0)}B, "
             f"cap_skipped={xplat_cov.get('skipped_cap_bytes', 0)}B._"
         )
+    dyn_cov = (status.get("dynamic") or {}).get("dynamic_coverage")
+    if isinstance(dyn_cov, dict):
+        dyn_note = COV._clean_reason(COV.dynamic_coverage_summary(dyn_cov), escape_pipes=False)
+        if dyn_note:
+            coverage_notes += f"\n\n_Coverage note (dynamic): {dyn_note}._"
 
     platform_val = str(inv.get("platform") or "").strip().lower()
     context = {
@@ -362,6 +368,7 @@ def render_app(apk: Path, include_potential: bool = False,
         "coverage": COV.coverage_table(status),
         "coverage_notes": coverage_notes,
         "control_coverage": CE.render_control_coverage_section(cov_doc),
+        **({"dynamic_coverage": COV.render_dynamic_coverage_section(dyn_cov), "dynamic_coverage_data": dyn_cov} if isinstance(dyn_cov, dict) else {}),
         "control_coverage_summary": cov_doc["summary"],
         "rule_summary": _rule_occurrences_section(primary),
         "rule_occurrences": _rule_occurrences(primary),
@@ -459,6 +466,10 @@ def build_json_report_doc(
             "coverage_data": _compact_coverage_payload(cov_doc),
             "reachability_data": _compact_reachability_payload(comp_graph, wv_trust),
         })
+    else:
+        dyn_cov = COV.dynamic_coverage_details(C.work_dir(cfg=c) / slug / "dynamic" / "findings.json")
+        if isinstance(dyn_cov, dict):
+            context["dynamic_coverage_data"] = dyn_cov
     return json.loads(render_json(primary, context=context, compact=compact_json))
 
 

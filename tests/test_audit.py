@@ -992,6 +992,482 @@ class TestDynamicRobustness(unittest.TestCase):
         self.assertNotIn(1800, slept)
         self.assertTrue(any("observation window is 2000s" in w for w in warns))
 
+    def test_default_clears_data_and_no_clear_preserves_session_and_install(self):
+        # Default behaviour still calls pm clear and uninstall_after=True;
+        # --no-clear (no_clear=True) or dynamic.clear_data=False skips both
+        # pm clear and uninstall so logged-in sessions survive across runs.
+        calls_default = {"uninstalled": [], "cleared": 0}
+        with self._enter(calls_default) as stack:
+            m_clear = stack.enter_context(mock.patch.object(DEV, "clear_data"))
+            rc = D.run([self.apk], duration=0, via_proxy=False, cfg=self.cfg)
+        self.assertEqual(rc, 0)
+        m_clear.assert_called_once_with("emulator-5554", "com.example.testapp")
+        self.assertEqual(calls_default["uninstalled"], ["com.example.testapp"])
+
+        calls_noclear = {"uninstalled": [], "cleared": 0}
+        with self._enter(calls_noclear) as stack:
+            m_clear = stack.enter_context(mock.patch.object(DEV, "clear_data"))
+            rc = D.run([self.apk], duration=0, via_proxy=False, cfg=self.cfg, no_clear=True)
+        self.assertEqual(rc, 0)
+        m_clear.assert_not_called()
+        self.assertEqual(calls_noclear["uninstalled"], [])
+        fdoc = C.read_json(self.p / "work" / "test" / "dynamic" / "findings.json")
+        self.assertFalse(fdoc["exercise_coverage"]["clear_data"])
+
+        calls_cfg = {"uninstalled": [], "cleared": 0}
+        cfg_keep = dict(self.cfg, dynamic={"uninstall_after": True, "clear_data": False})
+        with self._enter(calls_cfg) as stack:
+            m_clear = stack.enter_context(mock.patch.object(DEV, "clear_data"))
+            rc = D.run([self.apk], duration=0, via_proxy=False, cfg=cfg_keep)
+        self.assertEqual(rc, 0)
+        m_clear.assert_not_called()
+        self.assertEqual(calls_cfg["uninstalled"], [])
+
+    def test_cli_dynamic_and_all_accept_no_clear_and_exercise_flags(self):
+        parser = A.build_parser()
+        for cmd_prefix in (["dynamic"], ["all", "--with-dynamic"]):
+            args_bare = parser.parse_args([*cmd_prefix, "--no-clear", "--exercise"])
+            self.assertTrue(args_bare.no_clear)
+            self.assertEqual(args_bare.exercise, "full")
+
+            for mode in ("none", "components", "ui", "full"):
+                args_mode = parser.parse_args([*cmd_prefix, "--exercise", mode])
+                self.assertEqual(args_mode.exercise, mode)
+
+        cfg_file = self.p / "cli_cfg.json"
+        C.write_json(cfg_file, {"paths": {"apks": str(self.p), "work": str(self.p / "work"), "reports": str(self.p / "reports")}})
+        with mock.patch("lib.dynamic.run", return_value=0) as m_dyn:
+            rc = A.main([
+                "dynamic", "--config", str(cfg_file), "--apk", str(self.apk),
+                "--duration", "5", "--no-clear", "--exercise", "components",
+            ])
+        self.assertEqual(rc, 0)
+        m_dyn.assert_called_once()
+        self.assertTrue(m_dyn.call_args.kwargs.get("no_clear"))
+        self.assertEqual(m_dyn.call_args.kwargs.get("exercise"), "components")
+
+    def test_dynamic_config_validation_for_clear_data_and_exercise(self):
+        cfg = C.load_config()
+        self.assertTrue(cfg["dynamic"]["enable_child_gating"])
+        self.assertTrue(cfg["dynamic"]["clear_data"])
+        self.assertEqual(cfg["dynamic"]["exercise"], "none")
+        self.assertEqual(C.validate_config(cfg), [])
+
+        for mode in ("none", "components", "ui", "full"):
+            self.assertEqual(C.validate_config({"dynamic": {"exercise": mode, "clear_data": False}}), [])
+
+        with mock.patch.object(C, "warn"):
+            warns = C.validate_config({
+                "dynamic": {
+                    "exercise": "aggressive",
+                    "exercise_max_components": 0,
+                    "exercise_ui_steps": -1,
+                    "exercise_monkey_events": -5,
+                }
+            })
+            upper_warns = C.validate_config({
+                "dynamic": {
+                    "exercise_max_components": 999,
+                    "exercise_ui_steps": 500,
+                    "exercise_monkey_events": 1000000,
+                }
+            })
+        self.assertTrue(any("invalid dynamic.exercise" in w for w in warns), warns)
+        self.assertTrue(any("dynamic.exercise_max_components" in w for w in warns), warns)
+        self.assertTrue(any("dynamic.exercise_ui_steps" in w for w in warns), warns)
+        self.assertTrue(any("dynamic.exercise_monkey_events" in w for w in warns), warns)
+        self.assertTrue(any("exercise_max_components must be at most 200" in w for w in upper_warns), upper_warns)
+        self.assertTrue(any("exercise_ui_steps must be at most 100" in w for w in upper_warns), upper_warns)
+        self.assertTrue(any("exercise_monkey_events must be at most 500" in w for w in upper_warns), upper_warns)
+        self.assertEqual(
+            D._positive_bound(999, D.DEFAULT_EXERCISE_MAX_COMPONENTS, minimum=1, maximum=D.MAX_EXERCISE_COMPONENTS),
+            D.MAX_EXERCISE_COMPONENTS,
+        )
+        self.assertEqual(
+            D._positive_bound(1000000, D.DEFAULT_EXERCISE_MONKEY_EVENTS, minimum=0, maximum=D.MAX_EXERCISE_MONKEY_EVENTS),
+            D.MAX_EXERCISE_MONKEY_EVENTS,
+        )
+
+    def test_exerciser_components_launches_activities_deeplinks_and_broadcasts_safely(self):
+        pkg = "com.example.testapp"
+        wd = self.p / "work" / pkg
+        wd.mkdir(parents=True)
+        (wd / "apk.path").write_text(str(self.apk), encoding="utf-8")
+        C.write_json(wd / "inventory.json", {
+            "package": pkg,
+            "badging": {"lines": {"launchable-activity": ["name='.MainActivity'"], "targetSdkVersion": ["33"]}},
+        })
+        C.write_json(wd / "static.json", {
+            "package": pkg,
+            "manifest": {
+                "sdk": {"targetSdkVersion": "33"},
+                "permissions_declared": [
+                    {"name": f"{pkg}.SIG_PERM", "protectionLevel": "signature"},
+                ],
+                "components": [
+                    {
+                        "tag": "activity",
+                        "name": ".MainActivity",
+                        "exported": True,
+                        "exported_attr": "true",
+                        "has_filters": True,
+                        "intent_filters": [{
+                            "actions": ["android.intent.action.MAIN"],
+                            "categories": ["android.intent.category.LAUNCHER"],
+                            "data_entries": [],
+                            "has_data": False,
+                        }],
+                    },
+                    {
+                        "tag": "activity",
+                        "name": ".ProfileActivity",
+                        "exported": True,
+                        "exported_attr": "true",
+                        "has_filters": False,
+                        "intent_filters": [],
+                    },
+                    {
+                        "tag": "activity",
+                        "name": ".DisabledActivity",
+                        "exported": True,
+                        "exported_attr": "true",
+                        "enabled": False,
+                        "enabled_attr": "false",
+                        "intent_filters": [],
+                    },
+                    {
+                        "tag": "activity",
+                        "name": ".InternalActivity",
+                        "exported": False,
+                        "exported_attr": "false",
+                        "intent_filters": [],
+                    },
+                    {
+                        "tag": "activity",
+                        "name": ".ImplicitSdk33Activity",
+                        "exported": True,
+                        "exported_attr": None,
+                        "has_filters": True,
+                        "intent_filters": [{"actions": ["com.example.OPEN"], "categories": [], "data_entries": []}],
+                    },
+                    {
+                        "tag": "activity",
+                        "name": ".PermDeniedActivity",
+                        "exported": True,
+                        "exported_attr": "true",
+                        "intent_filters": [],
+                    },
+                    {
+                        "tag": "activity",
+                        "name": ".Evil;rm -rf /",
+                        "exported": True,
+                        "exported_attr": "true",
+                        "intent_filters": [],
+                    },
+                    {
+                        "tag": "activity",
+                        "name": ".DeepLinkActivity",
+                        "exported": True,
+                        "exported_attr": "true",
+                        "has_filters": True,
+                        "intent_filters": [
+                            {
+                                "actions": ["android.intent.action.VIEW"],
+                                "categories": ["android.intent.category.DEFAULT", "android.intent.category.BROWSABLE"],
+                                "data_entries": [
+                                    {"scheme": "myapp", "host": "open"},
+                                    {"pathPrefix": "/item"},
+                                    {"scheme": "javascript", "host": "bad"},
+                                ],
+                                "has_data": True,
+                            },
+                            {
+                                "actions": ["android.intent.action.VIEW"],
+                                "categories": ["android.intent.category.DEFAULT", "android.intent.category.BROWSABLE"],
+                                "data_entries": [
+                                    {"scheme": "https", "host": "app.example.com", "pathPrefix": "/cb"},
+                                ],
+                                "has_data": True,
+                            },
+                        ],
+                    },
+                    {
+                        "tag": "receiver",
+                        "name": ".SyncReceiver",
+                        "exported": True,
+                        "exported_attr": "true",
+                        "has_filters": True,
+                        "intent_filters": [
+                            {
+                                "actions": [
+                                    "com.example.ACTION_SYNC",
+                                    "android.intent.action.BOOT_COMPLETED",
+                                ],
+                                "categories": [],
+                                "data_entries": [],
+                            }
+                        ],
+                    },
+                    {
+                        "tag": "receiver",
+                        "name": ".SigProtectedReceiver",
+                        "exported": True,
+                        "exported_attr": "true",
+                        "permission": f"{pkg}.SIG_PERM",
+                        "intent_filters": [{"actions": ["com.example.SIG_ACT"], "data_entries": []}],
+                    },
+                ],
+            },
+        })
+
+        adb_calls = []
+
+        def fake_adb(*args, **kwargs):
+            adb_calls.append(args)
+            if "pidof" in args:
+                return CompletedProcess(list(args), 0, "4242\n", "")
+            if "dumpsys" in args:
+                return CompletedProcess(list(args), 0, f"mResumedActivity: ActivityRecord{{1 u0 {pkg}/.MainActivity t1}}\n", "")
+            if "am" in args and "start" in args and any("PermDeniedActivity" in str(a) for a in args):
+                return CompletedProcess(list(args), 0, "", "java.lang.SecurityException: Permission Denial")
+            return CompletedProcess(list(args), 0, "", "")
+
+        calls = {"uninstalled": [], "cleared": 0}
+        with self._enter(calls) as stack:
+            stack.enter_context(mock.patch.object(DEV, "adb", side_effect=fake_adb))
+            rc = D.run([self.apk], pkg=pkg, duration=0, via_proxy=False, cfg=self.cfg, exercise="components")
+
+        self.assertEqual(rc, 0)
+        # Evil shell-injection component must never reach adb
+        self.assertFalse(any("Evil" in " ".join(map(str, c)) for c in adb_calls))
+        # Protected system broadcast must never be broadcast
+        self.assertFalse(any("BOOT_COMPLETED" in " ".join(map(str, c)) for c in adb_calls))
+        # Disallowed javascript scheme must never be launched
+        self.assertFalse(any("javascript://" in " ".join(map(str, c)) for c in adb_calls))
+
+        joined_cmds = [" ".join(map(str, c)) for c in adb_calls]
+        self.assertTrue(any(f"am start -n {pkg}/{pkg}.ProfileActivity" in c for c in joined_cmds))
+        self.assertTrue(any("am start -a android.intent.action.VIEW -d myapp://open/item" in c and f"-n {pkg}/{pkg}.DeepLinkActivity" in c for c in joined_cmds))
+        self.assertTrue(any("am start -a android.intent.action.VIEW -d https://app.example.com/cb" in c and f"-n {pkg}/{pkg}.DeepLinkActivity" in c for c in joined_cmds))
+        self.assertTrue(any(f"am broadcast -a com.example.ACTION_SYNC -n {pkg}/{pkg}.SyncReceiver" in c for c in joined_cmds))
+
+        fdoc = C.read_json(wd / "dynamic" / "findings.json")
+        ex_cov = fdoc["exercise_coverage"]
+        self.assertEqual(ex_cov["mode"], "components")
+        self.assertEqual(ex_cov["source"], "static.json")
+        cnt = ex_cov["counts"]
+        self.assertEqual(cnt["activities_exercised"], 2)  # ProfileActivity + DeepLinkActivity
+        self.assertEqual(cnt["deeplinks_exercised"], 2)   # myapp://open/item + https://app.example.com/cb
+        self.assertEqual(cnt["broadcasts_exercised"], 1)  # com.example.ACTION_SYNC
+        skip_reasons = {(s["target"], s["reason"]) for s in ex_cov["skipped"]}
+        self.assertIn((f"{pkg}.MainActivity", "main_launcher_already_running"), skip_reasons)
+        self.assertIn((f"{pkg}.DisabledActivity", "disabled"), skip_reasons)
+        self.assertIn((f"{pkg}.InternalActivity", "not_exported"), skip_reasons)
+        self.assertIn((f"{pkg}.ImplicitSdk33Activity", "implicit_export_blocked_sdk31"), skip_reasons)
+        self.assertIn((f"{pkg}.PermDeniedActivity", "permission_denied"), skip_reasons)
+        self.assertIn((f"{pkg}.SigProtectedReceiver", "permission_signature_protected"), skip_reasons)
+        self.assertIn((f"{pkg}.SyncReceiver:android.intent.action.BOOT_COMPLETED", "protected_system_action"), skip_reasons)
+
+    def test_exerciser_ui_uiautomator_and_monkey_confined_to_package(self):
+        pkg = "com.example.testapp"
+        wd = self.p / "work" / pkg
+        wd.mkdir(parents=True)
+        (wd / "apk.path").write_text(str(self.apk), encoding="utf-8")
+        C.write_json(wd / "inventory.json", {
+            "package": pkg,
+            "badging": {"lines": {"launchable-activity": ["name='.MainActivity'"]}},
+        })
+        secret_pw = "SuperSecretPassword123!"
+        ui_xml = f"""<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
+<hierarchy rotation="0">
+  <node package="com.android.systemui" resource-id="com.android.systemui:id/clock" text="12:00" clickable="true" enabled="true" bounds="[0,0][150,60]" />
+  <node package="com.android.settings" resource-id="com.android.settings:id/wifi" text="Wi-Fi" clickable="true" enabled="true" bounds="[10,100][200,180]" />
+  <node package="{pkg}" resource-id="{pkg}:id/btn_logout" text="Log out" clickable="true" enabled="true" bounds="[10,200][300,260]" />
+  <node package="{pkg}" resource-id="{pkg}:id/et_pass" class="android.widget.EditText" password="true" text="{secret_pw}" clickable="true" enabled="true" bounds="[10,300][300,360]" />
+  <node package="{pkg}" resource-id="{pkg}:id/btn_profile" class="android.widget.Button" text="Profile" clickable="true" enabled="true" bounds="[100,400][300,500]" />
+</hierarchy>"""
+
+        adb_calls = []
+        state = {"tapped_profile": False, "chrome_once": False}
+
+        def fake_adb(*args, **kwargs):
+            adb_calls.append(args)
+            if "pidof" in args:
+                return CompletedProcess(list(args), 0, "4242\n", "")
+            if "dumpsys" in args:
+                # Right after tapping Profile, simulate an external redirect to Chrome
+                if state["tapped_profile"] and not state["chrome_once"]:
+                    state["chrome_once"] = True
+                    return CompletedProcess(list(args), 0, "topResumedActivity=ActivityRecord{1 u0 com.android.chrome/.Main t2}\n", "")
+                return CompletedProcess(list(args), 0, f"topResumedActivity=ActivityRecord{{1 u0 {pkg}/.MainActivity t1}}\n", "")
+            if "uiautomator" in args and "dump" in args:
+                return CompletedProcess(list(args), 0, "UI hierchary dumped", "")
+            if "cat" in args:
+                return CompletedProcess(list(args), 0, ui_xml, "")
+            if "input" in args and "tap" in args:
+                if args[-2:] == ("200", "450"):
+                    state["tapped_profile"] = True
+                return CompletedProcess(list(args), 0, "", "")
+            if "monkey" in args:
+                return CompletedProcess(list(args), 0, "Events injected: 10", "")
+            return CompletedProcess(list(args), 0, "", "")
+
+        cfg = dict(self.cfg, dynamic={
+            "uninstall_after": False,
+            "exercise": "ui",
+            "exercise_ui_steps": 4,
+            "exercise_monkey_events": 10,
+        })
+        calls = {"uninstalled": [], "cleared": 0}
+        with self._enter(calls) as stack:
+            stack.enter_context(mock.patch.object(DEV, "adb", side_effect=fake_adb))
+            rc = D.run([self.apk], pkg=pkg, duration=0, via_proxy=False, cfg=cfg)
+
+        self.assertEqual(rc, 0)
+        tap_cmds = [c for c in adb_calls if "input" in c and "tap" in c]
+        # Only password field (masked label) and Profile button belong to pkg and are safe
+        self.assertTrue(any(c[-2:] == ("200", "450") for c in tap_cmds))
+        # SystemUI (75, 30), Settings (105, 140), and Logout (155, 230) must NEVER be tapped
+        for forbidden_xy in (("75", "30"), ("105", "140"), ("155", "230")):
+            self.assertFalse(any(c[-2:] == forbidden_xy for c in tap_cmds), f"tapped forbidden {forbidden_xy}")
+
+        # Monkey must be strictly constrained to pkg with syskeys=0 and motion=0
+        monkey_cmds = [c for c in adb_calls if "monkey" in c and "--pct-syskeys" in c]
+        self.assertEqual(len(monkey_cmds), 1)
+        m_str = " ".join(monkey_cmds[0])
+        self.assertIn(f"-p {pkg}", m_str)
+        self.assertIn("--pct-touch 100", m_str)
+        self.assertIn("--pct-appswitch 0", m_str)
+        self.assertIn("--pct-syskeys 0", m_str)
+        self.assertIn("--pct-motion 0", m_str)
+        self.assertIn("--pct-anyevent 0", m_str)
+        self.assertIn("--pct-majornav 0", m_str)
+
+        # Temp UI dump must be cleaned up on device
+        self.assertTrue(any("rm" in c and D._UIDUMP_DEVICE_PATH in c for c in adb_calls))
+
+        fdoc = C.read_json(wd / "dynamic" / "findings.json")
+        self.assertNotIn(secret_pw, json.dumps(fdoc))
+        ex_cov = fdoc["exercise_coverage"]
+        self.assertEqual(ex_cov["mode"], "ui")
+        self.assertGreaterEqual(ex_cov["counts"]["ui_taps"], 1)
+        self.assertEqual(ex_cov["counts"]["monkey_events"], 10)
+        self.assertGreaterEqual(ex_cov["counts"]["off_package_recoveries"], 1)
+
+    def test_exerciser_respects_component_cap_and_duration_budget(self):
+        pkg = "com.example.capped"
+        wd = self.p / "work" / pkg
+        wd.mkdir(parents=True)
+        (wd / "apk.path").write_text(str(self.apk), encoding="utf-8")
+        C.write_json(wd / "inventory.json", {"package": pkg})
+        C.write_json(wd / "static.json", {
+            "package": pkg,
+            "manifest": {
+                "components": [
+                    {"tag": "activity", "name": f".Act{i}", "exported": True, "exported_attr": "true", "intent_filters": []}
+                    for i in range(5)
+                ],
+            },
+        })
+        plan = D._build_exercise_plan(wd, {"package": pkg}, pkg, max_components=2)
+        self.assertEqual(len(plan["activities"]), 2)
+        self.assertEqual(sum(1 for s in plan["pre_skipped"] if s["reason"] == "cap_reached"), 3)
+
+        # Also check wall-clock deadline stops execution cleanly
+        with mock.patch.object(D.D, "adb") as m_adb, \
+             mock.patch("time.monotonic", return_value=1000.0):
+            cov = D._exercise_target(
+                "emulator-5554", wd, {"package": pkg}, pkg, None,
+                mode="components", clear_data=True, cfg=C.as_config(self.cfg),
+                deadline=999.0, step_delay=0.0,
+            )
+        m_adb.assert_not_called()
+        self.assertTrue(any(s["reason"] == "duration_budget_reached" for s in cov["skipped"]))
+
+    def test_exerciser_round_robin_cap_deeplink_fallback_and_interactive_deadline(self):
+        pkg = "com.example.rr"
+        wd = self.p / "work" / pkg
+        wd.mkdir(parents=True)
+        (wd / "apk.path").write_text(str(self.apk), encoding="utf-8")
+        C.write_json(wd / "inventory.json", {"package": pkg})
+        # 5 exported activities, 2 deeplinks, 2 broadcasts -> cap=4 must allocate round-robin
+        C.write_json(wd / "static.json", {
+            "package": pkg,
+            "manifest": {
+                "components": [
+                    {"tag": "activity", "name": f".Act{i}", "exported": True, "exported_attr": "true", "intent_filters": []}
+                    for i in range(5)
+                ] + [
+                    {
+                        "tag": "activity",
+                        "name": ".DlAct",
+                        "exported": True,
+                        "exported_attr": "true",
+                        "intent_filters": [
+                            {"actions": ["android.intent.action.VIEW"], "data_entries": [{"scheme": "myapp", "host": "a", "pathPattern": "/v[0-9]+/item.*"}]},
+                            {"actions": ["android.intent.action.VIEW"], "data_entries": [{"scheme": "myapp", "host": "b", "path": "/second"}]},
+                        ],
+                    },
+                    {
+                        "tag": "receiver",
+                        "name": ".RcOne",
+                        "exported": True,
+                        "exported_attr": "true",
+                        "intent_filters": [{"actions": ["com.example.ONE", "com.example.TWO"], "data_entries": []}],
+                    },
+                ],
+            },
+        })
+        plan = D._build_exercise_plan(wd, {"package": pkg}, pkg, max_components=4)
+        self.assertEqual(len(plan["activities"]), 2)
+        self.assertEqual(len(plan["deeplinks"]), 1)
+        self.assertEqual(len(plan["broadcasts"]), 1)
+        self.assertEqual(plan["deeplinks"][0]["uri"], "myapp://a/v1/itemtest")
+
+        # Fallback manifest["deeplinks"] must filter out non-exported / signature-protected entries
+        wd_fb = self.p / "work" / "com.example.fb"
+        wd_fb.mkdir(parents=True)
+        C.write_json(wd_fb / "static.json", {
+            "package": "com.example.fb",
+            "manifest": {
+                "sdk": {"targetSdkVersion": "33"},
+                "permissions_declared": [{"name": "com.example.fb.SIG", "protectionLevel": "signature"}],
+                "components": [
+                    {"tag": "activity", "name": ".PrivAct", "exported": False, "exported_attr": "false", "intent_filters": []},
+                    {"tag": "activity", "name": ".SigAct", "exported": True, "exported_attr": "true", "permission": "com.example.fb.SIG", "intent_filters": []},
+                    {"tag": "activity", "name": ".OpenAct", "exported": True, "exported_attr": "true", "intent_filters": []},
+                ],
+                "deeplinks": [
+                    {"component": ".PrivAct", "type": "activity", "scheme": "myapp", "host": "priv"},
+                    {"component": ".SigAct", "type": "activity", "scheme": "myapp", "host": "sig"},
+                    {"component": ".OpenAct", "type": "activity", "scheme": "myapp", "host": "open"},
+                ],
+            },
+        })
+        plan_fb = D._build_exercise_plan(wd_fb, {"package": "com.example.fb"}, "com.example.fb")
+        self.assertEqual([d["uri"] for d in plan_fb["deeplinks"]], ["myapp://open"])
+
+        # Interactive TTY mode (duration=None) must pass a bounded deadline to _exercise_target
+        class FakeTty:
+            def isatty(self):
+                return True
+
+        seen_deadlines = []
+
+        def fake_ex(*args, **kwargs):
+            seen_deadlines.append(kwargs.get("deadline"))
+            return D._empty_exercise_coverage(wd_fb, {}, pkg, mode="components", clear_data=True)
+
+        calls = {"uninstalled": [], "cleared": 0}
+        with self._enter(calls) as stack:
+            stack.enter_context(mock.patch.object(sys, "__stdin__", FakeTty()))
+            stack.enter_context(mock.patch("builtins.input", return_value=""))
+            stack.enter_context(mock.patch.object(D, "_exercise_target", side_effect=fake_ex))
+            rc = D.run([self.apk], pkg="com.example.fb", duration=None, via_proxy=False, cfg=self.cfg, exercise="components")
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(seen_deadlines), 1)
+        self.assertIsNotNone(seen_deadlines[0])
+
 
 class TestInventoryCert(unittest.TestCase):
     """Signer-cert extraction; every tool invocation is mocked so the fast
@@ -5857,6 +6333,125 @@ class TestStageCoverage(unittest.TestCase):
         report = (self.root / "reports" / "com.example-report.md").read_text()
         self.assertIn("### 1.1 Stage coverage", report)
         self.assertIn("**not run**", report)
+
+    def test_dynamic_exercise_and_process_coverage_surface_in_coverage_and_reports(self):
+        work = self.root / "work"
+        reports = self.root / "reports"
+        pkg = "com.example.dyncov"
+        pkg_dir = work / pkg
+        (pkg_dir / "dynamic").mkdir(parents=True)
+        apk = self.root / "app.apk"
+        apk.write_bytes(b"PK\x03\x04")
+        (pkg_dir / "apk.path").write_text(str(apk), encoding="utf-8")
+        C.write_json(pkg_dir / "inventory.json", {"package": pkg, "sha256": "deadbeef"})
+        C.write_json(pkg_dir / "static.json", {"package": pkg, "findings": []})
+        C.write_json(pkg_dir / "dynamic" / "findings.json", {
+            "schema_version": "2.0",
+            "findings": [],
+            "counts": {},
+            "skipped_events": 0,
+            "process_coverage": {
+                "spawned_pid": 1001,
+                "child_gating_enabled": False,
+                "child_gating_requested": True,
+                "child_gating_fallback_reason": "unsupported on mock",
+                "instrumented_pids": [1001],
+                "observed_processes": [
+                    {"pid": 1001, "name": pkg},
+                    {"pid": 1002, "name": f"{pkg}:remote"},
+                ],
+                "uninstrumented_processes": [{"pid": 1002, "name": f"{pkg}:remote"}],
+            },
+            "exercise_coverage": {
+                "mode": "full",
+                "clear_data": False,
+                "source": "static.json",
+                "targets_discovered": {"activities": 2, "deeplinks": 1, "broadcasts": 1, "total": 4},
+                "exercised": [
+                    {"kind": "activity", "target": f"{pkg}.SubActivity"},
+                    {"kind": "deeplink", "target": "myapp://open/home"},
+                ],
+                "skipped": [
+                    {"kind": "broadcast", "target": f"{pkg}.BootReceiver:BOOT_COMPLETED", "reason": "protected_system_action"},
+                ],
+                "counts": {
+                    "activities_exercised": 1,
+                    "activities_skipped": 1,
+                    "deeplinks_exercised": 1,
+                    "deeplinks_skipped": 0,
+                    "broadcasts_exercised": 0,
+                    "broadcasts_skipped": 1,
+                    "ui_steps": 3,
+                    "ui_taps": 2,
+                    "monkey_events": 25,
+                    "off_package_recoveries": 0,
+                    "exercised_total": 4,
+                    "skipped_total": 2,
+                },
+            },
+        })
+
+        cfg = C.as_config({"paths": {"work": str(work), "reports": str(reports)}})
+        status = COV.stage_status(pkg_dir)
+        self.assertIn("dynamic_coverage", status["dynamic"])
+        table = COV.coverage_table(status)
+        self.assertIn("exercise=full", table)
+        self.assertIn("clear_data=False", table)
+
+        res_md = R.render_app(apk, cfg=cfg, fmt="markdown")
+        md = res_md.path.read_text(encoding="utf-8")
+        self.assertIn("_Coverage note (dynamic):", md)
+        self.assertIn("#### Dynamic Runtime & Exercise Coverage", md)
+        self.assertIn("`full`", md)
+        self.assertIn("Exported activities exercised | 1/2", md)
+        self.assertIn("Deep-link URIs exercised | 1/1", md)
+        self.assertIn("protected_system_action", md)
+
+        res_json = R.render_app(apk, cfg=cfg, fmt="json", compact_json=False)
+        jdoc = json.loads(res_json.path.read_text(encoding="utf-8"))
+        self.assertIn("dynamic_coverage", jdoc["metadata"])
+        self.assertEqual(jdoc["metadata"]["dynamic_coverage"]["exercise"]["mode"], "full")
+
+        res_compact = R.render_app(apk, cfg=cfg, fmt="json", compact_json=True)
+        cdoc = json.loads(res_compact.path.read_text(encoding="utf-8"))
+        self.assertIn("dynamic", cdoc["coverage"])
+        self.assertEqual(cdoc["coverage"]["dynamic"]["process"]["uninstrumented_count"], 1)
+
+        # Direct render_json(..., compact=True) caller passing dynamic_coverage_data must not drop it
+        direct_compact = json.loads(R.render_json(
+            [],
+            context={"pkg": pkg, "dynamic_coverage_data": {"exercise": {"mode": "ui"}}},
+            compact=True,
+        ))
+        self.assertEqual(direct_compact["coverage"]["dynamic"]["exercise"]["mode"], "ui")
+        self.assertNotIn("dynamic_coverage", direct_compact["metadata"])
+
+        # Malformed non-list / non-int untrusted values in dynamic/findings.json must not crash
+        C.write_json(pkg_dir / "dynamic" / "findings.json", {
+            "schema_version": "2.0",
+            "findings": [],
+            "process_coverage": {
+                "child_gating_enabled": True,
+                "instrumented_pids": {"bad": 1},
+                "observed_processes": "bad",
+                "uninstrumented_processes": 123,
+            },
+            "exercise_coverage": {
+                "mode": "full",
+                "clear_data": True,
+                "targets_discovered": {"activities": "not-an-int", "deeplinks": True, "broadcasts": -4, "total": None},
+                "exercised": {"not": "a list"},
+                "skipped": "not-a-list",
+                "counts": {"activities_exercised": "oops", "ui_taps": "NaN"},
+            },
+        })
+        malformed_status = COV.stage_status(pkg_dir)
+        dcov = malformed_status["dynamic"]["dynamic_coverage"]
+        self.assertEqual(dcov["exercise"]["targets_discovered"]["activities"], 0)
+        self.assertEqual(dcov["exercise"]["targets_discovered"]["deeplinks"], 0)
+        self.assertEqual(dcov["exercise"]["targets_discovered"]["broadcasts"], 0)
+        self.assertEqual(dcov["process"]["instrumented_count"], 0)
+        self.assertIn("dynamic", COV.render_dynamic_coverage_section(dcov).lower())
 
 
 class TestDevicePrivacySurfaceRules(unittest.TestCase):
