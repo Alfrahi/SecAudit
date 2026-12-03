@@ -1,0 +1,21 @@
+{
+  "package": "com.secaudit.synthetic.legacysdk",
+  "rules": {
+    "MANIFEST-USER-CA-LEGACY-SDK": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "confirmed"
+    },
+    "MANIFEST-EXPORTED-COMPONENTS": {
+      "expected": "silent"
+    },
+    "MANIFEST-SDK": {
+      "expected": "fire",
+      "severity": "low",
+      "confidence": "confirmed"
+    },
+    "CRYPTO-NOIV": {
+      "expected": "silent"
+    }
+  }
+}

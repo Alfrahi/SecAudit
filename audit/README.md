@@ -2053,7 +2053,8 @@ SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration s
 ./scripts/check_rule_corpus.py --strict     # verify code, native, smali & manifest rule corpora + burn-down ratchet
 ./scripts/regen_golden_reports.py --check   # verify golden reports for all 4 fixtures x 4 formats
 ./scripts/regen_golden_reports.py --canary  # run live static analysis on the primary fixture and diff derived findings against golden
-./scripts/precision_harness.py --strict --min-rule-coverage 1.0 --check-baseline  # advisory without --strict (continue-on-error in CI); baseline in tests/precision/BASELINE.md
+./scripts/precision_harness.py --strict --min-rule-coverage 1.0 --check-baseline  # baseline in tests/precision/BASELINE.md
+./scripts/precision_harness.py --include-synthetic --strict --min-precision 1.0 --min-recall 1.0 --max-fp 0 --max-fn 0 --max-mismatches 0 --max-unlabelled 0 --min-rule-coverage 1.0
 ```
 
 The suite is `unittest.TestCase` (pytest collects it unchanged), touches no
@@ -2064,7 +2065,7 @@ are supported.
 **Continuous integration** (`.github/workflows/ci.yml`) runs four jobs on
 pushes and pull requests targeting `main`: `test` (Frida script syntax via
 `node --check`, the strict rule-corpus check, golden-report verification,
-the live static-to-golden canary, the advisory precision harness with step
+the live static-to-golden canary, the strict precision harness with step
 summary output, then the fast suite above), `coverage` (suite coverage
 measurement), `smoke` (the four fixture smoke tests running in parallel with
 `needs: []`), and `differential` (`scripts/compare_runs.py` for reproducibility and for the

@@ -52,12 +52,6 @@
       "expected": "silent",
       "reason": "Mitigated/guarded pattern (variable flags, literal SQL concat, split builders, Kotlin scope blocks, or word boundaries) must not trigger false positives."
     },
-    "MANIFEST-EXPORTED-COMPONENTS": {
-      "expected": "fire",
-      "severity": "info",
-      "confidence": "confirmed",
-      "reason": "Expected informational/explicit-intent signal on synthetic guarded implementation."
-    },
     "MANIFEST-FLAG-SECURE": {
       "expected": "silent",
       "reason": "Mitigated/guarded pattern (variable flags, literal SQL concat, split builders, Kotlin scope blocks, or word boundaries) must not trigger false positives."
@@ -137,6 +131,14 @@
       "severity": "info",
       "confidence": "confirmed",
       "reason": "GuardedMainActivity calls getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE)."
+    },
+    "CRYPTO-NOIV": {
+      "expected": "silent"
+    },
+    "MANIFEST-EXPORTED-COMPONENTS": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "confirmed"
     }
   }
 }
