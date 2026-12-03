@@ -1727,6 +1727,14 @@ RULE_META = {
         "remediation": "Document active analytics/ad SDKs in privacy disclosures, gate initialisation on user consent, and limit identifier collection.",
         "verify": "Verify detected SDK initialisers run only after consent and emit no sensitive identifiers.",
     },
+    "DYN-CRYPTO-LOW-ITERATIONS": {
+        "remediation": "Increase PBKDF2 iteration count in PBEKeySpec to at least 100,000 iterations with a random per-credential salt.",
+        "verify": "Observe SecretKeyFactory.generateSecret(PBEKeySpec) at runtime and confirm getIterationCount() >= 100000.",
+    },
+    "DYN-CRYPTO-PRNG-STATIC-SEED": {
+        "remediation": "Instantiate SecureRandom with the default no-argument constructor new SecureRandom() and remove SecureRandom.setSeed calls.",
+        "verify": "Confirm runtime SecureRandom hooks observe no setSeed or explicit seed-constructor invocations.",
+    },
     "PACKER-PROTECTED": {
         "remediation": "Assess commercial packer/protector usage, retain un-packed CI symbols for security verification, and confirm controls hold at runtime.",
         "verify": "Run dynamic instrumentation on unpacked runtime paths and confirm APKiD triage matches expected release protection.",

@@ -48,6 +48,69 @@ def _hook_opts(opts: dict | None) -> dict:
     return dict(opts or {})
 
 
+def _normalize_component_name(name: str, package: str = "") -> str:
+    s = str(name or "").strip()
+    if not s:
+        return ""
+    if s.startswith(".") and package:
+        return f"{package}{s}"
+    if "." not in s and package:
+        return f"{package}.{s}"
+    return s
+
+
+def _extract_manifest_components(workdir: Path, package: str = "") -> dict[str, list[str]]:
+    """Load decoded manifest components from static.json or AndroidManifest.xml."""
+    static_doc = C.read_json(workdir / "static.json")
+    manifest = static_doc.get("manifest") if isinstance(static_doc, dict) else None
+    comps = manifest.get("components") if isinstance(manifest, dict) else None
+    if not isinstance(comps, list) or not comps:
+        mf_path = workdir / "apktool" / "AndroidManifest.xml"
+        if mf_path.is_file():
+            try:
+                from . import static_manifest as SM
+
+                parsed = SM.parse_manifest(mf_path)
+                comps = parsed.get("components") if isinstance(parsed, dict) else None
+            except Exception:
+                comps = None
+    if not isinstance(comps, list) or not comps:
+        return {}
+
+    tag_to_bucket = {
+        "activity": "activities",
+        "activity-alias": "activities",
+        "service": "services",
+        "receiver": "receivers",
+        "provider": "providers",
+    }
+    buckets: dict[str, list[str]] = {
+        "activities": [],
+        "services": [],
+        "receivers": [],
+        "providers": [],
+    }
+    seen: set[tuple[str, str]] = set()
+    total = 0
+    for item in comps:
+        if not isinstance(item, dict):
+            continue
+        tag = str(item.get("tag") or "").strip().lower()
+        bucket = tag_to_bucket.get(tag)
+        if not bucket:
+            continue
+        for raw_name in (item.get("name"), item.get("targetActivity")):
+            norm = _normalize_component_name(str(raw_name or ""), package=package)
+            if not norm or (bucket, norm) in seen:
+                continue
+            seen.add((bucket, norm))
+            buckets[bucket].append(norm)
+            total += 1
+            if total >= 500:
+                return {k: v for k, v in buckets.items() if v}
+    return {k: v for k, v in buckets.items() if v}
+
+
 def _launchable_activity(inv: dict) -> str | None:
     """The manifest's launchable-activity, as recorded by the inventory stage.
 
@@ -149,8 +212,13 @@ def _infer_dynamic_context(hook: str | None, d: dict, rule: str) -> dict[str, st
         prefix_map = {
             "Cipher": "javax.crypto.Cipher",
             "MessageDigest": "java.security.MessageDigest",
+            "SecretKeyFactory": "javax.crypto.SecretKeyFactory",
+            "Mac": "javax.crypto.Mac",
+            "Signature": "java.security.Signature",
+            "SecureRandom": "java.security.SecureRandom",
             "KeyGenParameterSpec": "android.security.keystore.KeyGenParameterSpec$Builder",
             "SharedPreferences": "android.app.SharedPreferencesImpl$EditorImpl",
+            "DataStore": "androidx.datastore.preferences.core.MutablePreferences",
             "MMKV": "com.tencent.mmkv.MMKV",
             "HttpURLConnection": "java.net.HttpURLConnection",
             "OkHttp": "okhttp3.internal.connection.RealCall",
@@ -162,7 +230,10 @@ def _infer_dynamic_context(hook: str | None, d: dict, rule: str) -> dict[str, st
             "HostnameVerifier": "javax.net.ssl.HostnameVerifier",
             "Runtime": "java.lang.Runtime",
             "ProcessBuilder": "java.lang.ProcessBuilder",
+            "PackageManager": "android.content.pm.PackageManager",
             "Activity": "android.app.Activity",
+            "Service": "android.app.Service",
+            "BroadcastReceiver": "android.content.BroadcastReceiver",
             "PendingIntent": "android.app.PendingIntent",
             "ContentResolver": "android.content.ContentResolver",
             "Log": "android.util.Log",
@@ -184,11 +255,12 @@ def _infer_dynamic_context(hook: str | None, d: dict, rule: str) -> dict[str, st
                 caller_cls = tm
                 caller_method = caller_method or "checkServerTrusted"
         hook_method = hook_method or "checkServerTrusted"
-    elif ev_name == "Activity.onCreate" and d.get("component"):
-        comp = str(d.get("component") or "").strip()
-        if comp and not caller_cls:
-            caller_cls = comp
-            caller_method = caller_method or "onCreate"
+    elif ev_name == "native_root_probe":
+        hook_cls = hook_cls or "libc.so"
+        hook_method = hook_method or str(d.get("symbol") or "")
+    elif ev_name in ("native_ssl_verify", "native_ssl_set_verify", "native_ssl_hook_unavailable"):
+        hook_cls = hook_cls or str(d.get("module") or "libssl.so")
+        hook_method = hook_method or str(d.get("symbol") or ev_name)
     elif ev_name == "addJavascriptInterface":
         # Hook runs on android.webkit.WebView; d["class"] is the exposed JS bridge
         # object class, not the caller registering it, so do not fabricate caller_cls.
@@ -210,6 +282,12 @@ def _infer_dynamic_context(hook: str | None, d: dict, rule: str) -> dict[str, st
         elif ev_name == "installed_packages_query":
             hook_cls = hook_cls or "android.content.pm.PackageManager"
             hook_method = hook_method or str(d.get("operation") or "getInstalledPackages")
+
+    if ev_name in ("Activity.onCreate", "Service.onStartCommand", "BroadcastReceiver.onReceive") and d.get("component"):
+        comp = str(d.get("component") or "").strip()
+        if comp and not caller_cls:
+            caller_cls = comp
+            caller_method = caller_method or ev_name.rpartition(".")[2]
 
     if ev_name == "Runtime.exec[]":
         hook_cls = hook_cls or "java.lang.Runtime"
@@ -290,12 +368,25 @@ def _platform_trust_manager(name: str) -> bool:
     ))
 
 
+def _is_legacy_crypto_alg(alg: str | None) -> bool:
+    s = str(alg or "").strip().upper()
+    if not s:
+        return False
+    if s in ("MD5", "SHA-1", "SHA1", "HMACMD5", "HMACSHA1", "HMACSHA-1"):
+        return True
+    return s.startswith(("MD5WITH", "SHA1WITH", "SHA-1WITH", "NONEWITH"))
+
+
 def _classify_unpin_event(ev_name: str, d: dict) -> tuple[str, str, str, str, str, str] | None:
     """Classify unpin_accept / unpin_hostname events consistently across ssl and emulator channels."""
     if "unpin_accept" in ev_name:
         ev = f"chain_len={d.get('chain_len')} auth={d.get('auth')}"
         if d.get("host"):
             ev += f" host={d.get('host')}"
+        if d.get("module"):
+            ev += f" module={d.get('module')}"
+        if d.get("symbol"):
+            ev += f" symbol={d.get('symbol')}"
         return (
             "high", "TLS validation bypassed by unpin mode", "confirmed",
             "MASVS-NETWORK-2", "DYN-SSL-UNPIN",
@@ -386,19 +477,43 @@ def _collect_keys(findings: list[dict], cfg: dict | None = None) -> dict:
             sev, title, evidence, masvs, rule = "info", h, "", "", "DYN-" + h
             confidence = "likely"
             if h == "crypto":
+                ev_name = str(d.get("event", ""))
                 if d.get("transformation", "").find("ECB") >= 0:
                     sev, title, confidence = "high", "ECB cipher mode used at runtime", "confirmed"
                     masvs, rule = "MASVS-CRYPTO-1", "DYN-CRYPTO-ECB"
                     evidence = f'Cipher.getInstance("{d["transformation"]}")'
-                elif d.get("algorithm") in ("MD5", "SHA-1"):
-                    sev, title, confidence = "medium", f"Legacy hash ({d['algorithm']}) used at runtime", "confirmed"
+                elif ev_name == "SecretKeyFactory.generateSecret" and (
+                    d.get("low_iterations") is True
+                    or (isinstance(d.get("iterations"), int) and not isinstance(d.get("iterations"), bool) and 0 < d["iterations"] < 10000)
+                ):
+                    sev, title, confidence = "medium", "Low PBKDF2 iteration count at runtime", "confirmed"
+                    masvs, rule = "MASVS-CRYPTO-2", "DYN-CRYPTO-LOW-ITERATIONS"
+                    evidence = (
+                        f"{d.get('algorithm') or 'PBKDF2'} iterations={d.get('iterations')} "
+                        f"key_len={d.get('key_len')} salt_len={d.get('salt_len')}"
+                    )
+                elif ev_name == "SecureRandom.setSeed":
+                    sev, title, confidence = "high", "SecureRandom explicitly seeded at runtime", "likely"
+                    masvs, rule = "MASVS-CRYPTO-1", "DYN-CRYPTO-PRNG-STATIC-SEED"
+                    evidence = f"SecureRandom.{d.get('method') or 'setSeed'}(type={d.get('seed_type')}, len={d.get('seed_len')})"
+                elif _is_legacy_crypto_alg(d.get("algorithm")) and (
+                    not ev_name
+                    or ev_name.startswith(("MessageDigest.", "Mac.", "Signature."))
+                ):
+                    alg = str(d.get("algorithm"))
+                    sev, confidence = "medium", "confirmed"
                     masvs, rule = "MASVS-CRYPTO-2", "DYN-CRYPTO-LEGACY"
-                    evidence = f'MessageDigest.getInstance("{d["algorithm"]}")'
-                elif d.get("fromKeystore") is False and d.get("event", "").startswith("Cipher.init"):
+                    if not ev_name or ev_name == "MessageDigest.getInstance":
+                        title = f"Legacy hash ({alg}) used at runtime"
+                        evidence = f'MessageDigest.getInstance("{alg}")'
+                    else:
+                        title = f"Legacy cryptographic algorithm ({alg}) used at runtime"
+                        evidence = f'{ev_name}("{alg}")'
+                elif d.get("fromKeystore") is False and ev_name.startswith("Cipher.init"):
                     sev, title, confidence = "high", "Key material not held in Android Keystore", "potential"
                     masvs, rule = "MASVS-CRYPTO-1", "DYN-CRYPTO-KEYSTORE"
                     evidence = f'key algorithm={d.get("key")}, class outside AndroidKeyStore'
-                elif d.get("event") == "KeyGenParameterSpec.Builder":
+                elif ev_name == "KeyGenParameterSpec.Builder":
                     sev, title, confidence = "info", "KeyGenParameterSpec authentication binding configured", "confirmed"
                     masvs, rule = "MASVS-CRYPTO-1", "DYN-CRYPTO-KEY-BINDING"
                     evidence = f"user_auth={d.get('user_auth')} biometric_invalidation={d.get('biometric_invalidation')}"
@@ -480,15 +595,41 @@ def _collect_keys(findings: list[dict], cfg: dict | None = None) -> dict:
                     sev, title, confidence = "high", "TLS validation bypassed by unpin mode (OkHttp)", "confirmed"
                     masvs, rule = "MASVS-NETWORK-2", "DYN-SSL-UNPIN"
                     method = d.get("method")
-                    evidence = f"host={d.get('host')}" + (f" method={method}" if method else "")
+                    cls_name = d.get("cls")
+                    evidence = (
+                        f"host={d.get('host')}"
+                        + (f" cls={cls_name}" if cls_name else "")
+                        + (f" method={method}" if method else "")
+                    )
                 elif "pinning_active" in ev_name:
                     if d.get("pins_count") == 0:
                         continue
                     sev, title, confidence = "info", "Certificate pinning validated at runtime", "confirmed"
                     masvs, rule = "MASVS-NETWORK-2", "DYN-SSL-PINNING-ACTIVE"
                     method = d.get("method")
-                    evidence = f"host={d.get('host')}" + (f" method={method}" if method else "")
-                elif ev_name == "conscrypt_hooked":
+                    cls_name = d.get("cls")
+                    evidence = (
+                        f"host={d.get('host')}"
+                        + (f" cls={cls_name}" if cls_name else "")
+                        + (f" method={method}" if method else "")
+                    )
+                elif ev_name == "pinning_failure_observed":
+                    sev, title, confidence = "info", "TLS certificate pinning rejection observed at runtime", "confirmed"
+                    masvs, rule = "MASVS-NETWORK-2", "DYN-SSL-OBS"
+                    evidence = str(d.get("message") or "SSLPeerUnverifiedException")
+                elif ev_name == "native_ssl_verify":
+                    sev, title, confidence = "info", f"Native TLS verification {d.get('outcome', 'observed')}", "confirmed"
+                    masvs, rule = "MASVS-NETWORK-2", "DYN-SSL-OBS"
+                    evidence = f"module={d.get('module')} symbol={d.get('symbol')} outcome={d.get('outcome')}"
+                elif ev_name == "native_ssl_set_verify":
+                    sev, title, confidence = "info", f"Native TLS verify callback configured (mode={d.get('mode')})", "confirmed"
+                    masvs, rule = "MASVS-NETWORK-2", "DYN-SSL-OBS"
+                    evidence = f"module={d.get('module')} symbol={d.get('symbol')} mode={d.get('mode')}"
+                elif ev_name == "native_ssl_hook_unavailable":
+                    sev, title, confidence = "info", f"Native TLS hook unavailable: {d.get('module')}", "confirmed"
+                    masvs, rule = "", "DYN-COVERAGE-GAP"
+                    evidence = f"module={d.get('module')} reason={d.get('reason')}"
+                elif ev_name in ("conscrypt_hooked", "native_ssl_hooked", "okhttp_pinner_discovered"):
                     continue
                 else:
                     title, confidence = f"TLS: {ev_name}", "confirmed"
@@ -503,6 +644,12 @@ def _collect_keys(findings: list[dict], cfg: dict | None = None) -> dict:
                     sev, title, confidence = "info", f"Integrity detector: {d.get('library')}", "confirmed"
                     masvs, rule = "MASVS-RESILIENCE-1", "DYN-DETECTOR"
                     evidence = f"{d.get('class')} is present"
+                elif ev_name in ("native_root_probe", "PackageManager.getPackageInfo", "PackageManager.getApplicationInfo"):
+                    sev, title, confidence = "info", f"Root/anti-tamper probe observed ({ev_name})", "confirmed"
+                    masvs, rule = "MASVS-RESILIENCE-1", "DYN-DETECTOR"
+                    target = d.get("path") or d.get("prop") or d.get("package") or ""
+                    sym = d.get("symbol") or d.get("method") or ev_name
+                    evidence = f"{sym} target={target}" if target else sym
                 elif (ev_name in ("RootBeer.isRooted", "RootBeerNative.checkForMagiskBinary") or
                       (ev_name.startswith("RootBeer") and "result" in d)):
                     if surface_unmatched:
@@ -553,19 +700,25 @@ def _collect_keys(findings: list[dict], cfg: dict | None = None) -> dict:
                     evidence = json.dumps(d)[:200]
             elif h == "ipc":
                 ev_name = str(d.get("event", ""))
-                if ev_name == "Activity.onCreate" and d.get("from_intent"):
+                if ev_name in ("Activity.onCreate", "Service.onStartCommand", "BroadcastReceiver.onReceive") and d.get("from_intent"):
                     fi = d["from_intent"]
+                    comp_label = ev_name.partition(".")[0]
                     if fi.get("extras"):
-                        sev, title, confidence = "medium", "Activity consumes Intent extras", "likely"
+                        sev, title, confidence = "medium", f"{comp_label} consumes Intent extras", "likely"
                         masvs, rule = "MASVS-PLATFORM-3", "DYN-IPC-EXTRAS"
                         evidence = json.dumps(fi["extras"])[:300]
                     else:
-                        title, confidence = "Activity entry (no extras)", "confirmed"
+                        title, confidence = f"{comp_label} entry (no extras)", "confirmed"
                         evidence = json.dumps(fi)[:200]
                 elif ev_name == "discovered_components":
                     sev, title, confidence = "info", f"Discovered {d.get('count')} app components", "confirmed"
                     masvs, rule = "MASVS-PLATFORM-1", "DYN-IPC-COMPONENTS"
-                    evidence = "enumerateLoadedClasses"
+                    kinds = d.get("kinds")
+                    if isinstance(kinds, dict) and kinds:
+                        kind_parts = ", ".join(f"{k}={v}" for k, v in sorted(kinds.items()) if v)
+                        evidence = f"enumerateLoadedClasses ({kind_parts})" if kind_parts else "enumerateLoadedClasses"
+                    else:
+                        evidence = "enumerateLoadedClasses"
                 elif ev_name == "PendingIntent.getActivity":
                     if surface_unmatched:
                         sev, title, confidence = "info", "PendingIntent created at runtime", "confirmed"
@@ -965,12 +1118,39 @@ def collect_observations(events: list[dict]) -> list[dict]:
                     rule_id = "CRYPTO-ECB"
                     obs_state = "corroborated"
                     evidence = f'Cipher.getInstance("{trans}")'
-            elif ev_name.startswith("MessageDigest.getInstance"):
+            elif ev_name == "SecretKeyFactory.generateSecret":
+                iters = d.get("iterations")
+                if d.get("low_iterations") is True or (
+                    isinstance(iters, int) and not isinstance(iters, bool) and 0 < iters < 10000
+                ):
+                    rule_id = "CRYPTO-LOW-ITERATIONS"
+                    obs_state = "corroborated"
+                    evidence = f"{d.get('algorithm') or 'PBKDF2'} iterations={iters}"
+                elif isinstance(iters, int) and not isinstance(iters, bool) and iters >= 100000 and d.get("has_salt") is True:
+                    rule_id = "CRYPTO-LOW-ITERATIONS"
+                    obs_state = "refuted_by_observation"
+                    evidence = f"{d.get('algorithm') or 'PBKDF2'} iterations={iters} has_salt=True"
+            elif ev_name == "SecureRandom.setSeed":
+                rule_id = "CRYPTO-PRNG-STATIC-SEED"
+                obs_state = "corroborated"
+                evidence = f"SecureRandom.{d.get('method') or 'setSeed'}(type={d.get('seed_type')}, len={d.get('seed_len')})"
+            elif ev_name.startswith(("MessageDigest.getInstance", "Mac.", "Signature.")):
                 alg = str(d.get("algorithm", ""))
-                if alg in ("MD5", "SHA-1", "SHA1"):
+                if _is_legacy_crypto_alg(alg):
                     rule_id = "CRYPTO-LEGACY"
                     obs_state = "corroborated"
-                    evidence = f'MessageDigest.getInstance("{alg}")'
+                    evidence = f'{ev_name}("{alg}")'
+
+        elif h == "storage":
+            ev_name = str(d.get("event", ""))
+            if d.get("in_external"):
+                rule_id = "STORE-EXTERNAL"
+                obs_state = "corroborated"
+                evidence = f"{ev_name} path={d.get('path')}"
+            elif d.get("sensitive") and ev_name.startswith(("SharedPreferences.", "DataStore.", "MMKV.")):
+                rule_id = "STORE-PLAINTEXT"
+                obs_state = "corroborated"
+                evidence = f"{ev_name} key={d.get('key')}"
 
         elif h == "ssl":
             ev_name = str(d.get("event", ""))
@@ -1315,9 +1495,13 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
             outdir = base / "dynamic"
             outdir.mkdir(parents=True, exist_ok=True)
 
+            run_opts = _hook_opts(opts)
+            manifest_comps = _extract_manifest_components(base, package=package)
+            if manifest_comps and "manifestComponents" not in run_opts:
+                run_opts["manifestComponents"] = manifest_comps
             js, hooks = load_scripts(
                 c.get("frida.hooks", DEFAULT_HOOKS),
-                opts=_hook_opts(opts),
+                opts=run_opts,
             )
             C.log(f"loaded hooks: {', '.join(hooks)}")
 

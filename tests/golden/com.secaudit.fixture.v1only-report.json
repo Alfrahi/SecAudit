@@ -23,17 +23,17 @@
       },
       "weaknesses_total": 78,
       "weaknesses_by_status": {
-        "not_run": 17,
+        "not_run": 19,
         "partial": 13,
         "not_tested": 34,
-        "tested_no_finding": 14
+        "tested_no_finding": 12
       },
       "tests_total": 114,
       "tests_by_status": {
         "partial": 20,
         "not_tested": 49,
-        "tested_no_finding": 14,
-        "not_run": 31
+        "not_run": 33,
+        "tested_no_finding": 12
       }
     },
     "rule_occurrences": [

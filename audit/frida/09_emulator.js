@@ -61,6 +61,7 @@ function __propMap() {
     'init.svc.qemu-props': 'stopped'
   };
 }
+globalThis.__SEC_PROP_MAP = __propMap;
 
 /**
  * Set a static Java field.  Build.* values are `static final`; reflection
@@ -95,6 +96,65 @@ function __setStaticField(cls, name, value) {
     return true;
   } catch (e) {}
   return false;
+}
+
+var _ROOT_PROP_MAP = {
+  'ro.debuggable': '0',
+  'ro.secure': '1',
+  'ro.build.tags': 'release-keys',
+  'ro.build.type': 'user',
+  'service.adb.root': '0',
+  'ro.boot.verifiedbootstate': 'green',
+  'ro.boot.flash.locked': '1',
+  'ro.boot.vbmeta.device_state': 'locked'
+};
+
+var _spHooked = false;
+var _fileExistsHooked = false;
+
+function __installSystemPropertiesHook() {
+  if (_spHooked) return;
+  try {
+    var SP = Java.use('android.os.SystemProperties');
+    _spHooked = true;
+    function _resolveProp(k) {
+      var o = __opts();
+      if (o.hideRoot && _ROOT_PROP_MAP[k] !== undefined) {
+        return { kind: 'hide_root', val: _ROOT_PROP_MAP[k] };
+      }
+      if (o.spoof) {
+        var map = __propMap();
+        if (map[k] !== undefined) {
+          return { kind: 'spoof_prop', val: map[k] };
+        }
+      }
+      return null;
+    }
+    SP.get.overload('java.lang.String').implementation = function (k) {
+      var hit = _resolveProp(k);
+      if (hit) {
+        if (hit.kind === 'hide_root') {
+          __send('emulator', { event: 'hide_root', method: 'SystemProperties.get', prop: k, value: hit.val });
+        } else {
+          __send('emulator', { event: 'spoof_prop', prop: k, value: hit.val });
+        }
+        return hit.val;
+      }
+      return this.get(k);
+    };
+    SP.get.overload('java.lang.String', 'java.lang.String').implementation = function (k, def) {
+      var hit = _resolveProp(k);
+      if (hit) {
+        if (hit.kind === 'hide_root') {
+          __send('emulator', { event: 'hide_root', method: 'SystemProperties.get', prop: k, value: hit.val });
+        } else {
+          __send('emulator', { event: 'spoof_prop', prop: k, value: hit.val });
+        }
+        return hit.val;
+      }
+      return this.get(k, def);
+    };
+  } catch (e) {}
 }
 
 function __spoofBuild() {
@@ -134,43 +194,34 @@ function __spoofBuild() {
     };
   } catch (e) {}
 
-  try {
-    var SP = Java.use('android.os.SystemProperties');
-    SP.get.overload('java.lang.String').implementation = function (k) {
-      var map = __propMap();
-      var m = map[k];
-      if (m !== undefined) {
-        __send('emulator', { event: 'spoof_prop', prop: k, value: m });
-        return m;
-      }
-      return this.get(k);
-    };
-    SP.get.overload('java.lang.String', 'java.lang.String').implementation =
-      function (k, def) {
-        var map = __propMap();
-        var m = map[k];
-        if (m !== undefined) {
-          __send('emulator', { event: 'spoof_prop', prop: k, value: m });
-          return m;
-        }
-        return this.get(k, def);
-      };
-  } catch (e) {}
+  __installSystemPropertiesHook();
 }
 
-function __hideQemuPaths() {
+function __hideQemuPaths(hideRootToo) {
+  if (_fileExistsHooked) return;
   try {
     var F = Java.use('java.io.File');
-    var paths = ['/dev/socket/qemud', '/dev/qemu_pipe',
-                 '/system/lib/libc_malloc_debug_qemu.so', '/dev/socket/genyd',
-                 '/dev/socket/baseband_genyd', '/init.qemu.rc',
-                 '/system/bin/qemu-props'];
+    _fileExistsHooked = true;
+    var qemuPaths = ['/dev/socket/qemud', '/dev/qemu_pipe',
+                     '/system/lib/libc_malloc_debug_qemu.so', '/dev/socket/genyd',
+                     '/dev/socket/baseband_genyd', '/init.qemu.rc',
+                     '/system/bin/qemu-props'];
+    var rootPaths = ['/system/bin/su', '/system/xbin/su', '/sbin/su',
+                     '/system/sd/xbin/su', '/system/bin/failsafe/su',
+                     '/data/local/su', '/data/local/bin/su', '/data/local/xbin/su',
+                     '/system/app/Superuser.apk', '/sbin/.magisk',
+                     '/data/adb/magisk', '/data/local/tmp/frida-server'];
     F.exists.implementation = function () {
       // __safe() invokes its callback with no receiver (AGENTS.md)
       var self = this;
       var p = __safe(function () { return self.getAbsolutePath(); }, '');
-      if (paths.indexOf(p) !== -1) {
+      var o = __opts();
+      if (o.spoof && qemuPaths.indexOf(p) !== -1) {
         __send('emulator', { event: 'hide_path', path: p });
+        return false;
+      }
+      if ((hideRootToo || o.hideRoot) && rootPaths.indexOf(p) !== -1) {
+        __send('emulator', { event: 'hide_root', method: 'File.exists', path: p });
         return false;
       }
       return this.exists();
@@ -300,6 +351,9 @@ function __applyUnpinHostnameVerifier(ov, receiver, v, host, fallbackFn) {
 }
 
 function __unpinTLS() {
+  if (!globalThis.__SEC_NATIVE_TLS_ATTACHED && typeof globalThis.__SEC_INIT_NATIVE_TLS === 'function') {
+    globalThis.__SEC_INIT_NATIVE_TLS();
+  }
   __hookTrustManagerUnpin('javax.net.ssl.X509TrustManager');
   __hookTrustManagerUnpin('javax.net.ssl.X509ExtendedTrustManager');
   __hookTrustManagerUnpin('com.android.org.conscrypt.TrustManagerImpl');
@@ -408,6 +462,11 @@ function __hideRoot() {
       return 0;
     };
   } catch (e) {}
+  if (!globalThis.__SEC_NATIVE_ROOT_ATTACHED && typeof globalThis.__SEC_INIT_NATIVE_ROOT === 'function') {
+    globalThis.__SEC_INIT_NATIVE_ROOT();
+  }
+  __hideQemuPaths(true);
+  __installSystemPropertiesHook();
 }
 
 __register(function () {

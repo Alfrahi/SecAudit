@@ -1065,8 +1065,10 @@ count, so a polled location API does not flood the score.
 | Rule | Title | Severity | MASVS | Confidence | Event |
 |---|---|---|---|---|---|
 | `DYN-CRYPTO-ECB` | ECB cipher mode used at runtime | high | MASVS-CRYPTO-1 | confirmed | `Cipher.getInstance("…/ECB/…")` |
-| `DYN-CRYPTO-LEGACY` | Legacy hash (MD5/SHA-1) used at runtime | medium | MASVS-CRYPTO-2 | confirmed | `MessageDigest.getInstance` |
+| `DYN-CRYPTO-LEGACY` | Legacy cryptographic algorithm (MD5/SHA-1/HmacMD5/…) used at runtime | medium | MASVS-CRYPTO-2 | confirmed | `MessageDigest`, `Mac`, `Signature` |
 | `DYN-CRYPTO-KEYSTORE` | Key material not held in Android Keystore | high | MASVS-CRYPTO-1 | potential | `Cipher.init` with non-Keystore key |
+| `DYN-CRYPTO-LOW-ITERATIONS` | Low PBKDF2 iteration count (< 10000) used at runtime | medium | MASVS-CRYPTO-2 | confirmed | `SecretKeyFactory.generateSecret(PBEKeySpec)` |
+| `DYN-CRYPTO-PRNG-STATIC-SEED` | Static seed supplied to SecureRandom at runtime | high | MASVS-CRYPTO-1 | confirmed | `SecureRandom` `$init`/`setSeed` |
 | `DYN-CRYPTO-KEY-BINDING` | KeyGenParameterSpec authentication binding configured | info | MASVS-CRYPTO-1 | confirmed | `KeyGenParameterSpec.Builder` |
 | `DYN-STORE-SENSITIVE` | Sensitive value stored at runtime | medium | MASVS-STORAGE-1 | likely | SharedPreferences / MMKV writes |
 | `DYN-STORE-EXTERNAL` | Data written to external storage at runtime | medium | MASVS-STORAGE-1 | confirmed | `FileOutputStream` on external path |
@@ -1112,15 +1114,15 @@ events into findings is `dynamic._collect_keys()`.
 
 | Hook | Classes hooked | Events |
 |---|---|---|
-| `01_crypto.js` | `javax.crypto.Cipher`, `SecretKeySpec`, `MessageDigest`, `String` | transformations, IVs, algorithms, keystore-backed keys |
-| `02_storage.js` | `SharedPreferences$Editor`(Impl), `FileOutputStream`, Tencent MMKV | sensitivity, external paths, MMKV writes |
+| `01_crypto.js` | `javax.crypto.Cipher`, `SecretKeySpec`, `SecretKeyFactory`, `Mac`, `MessageDigest`, `Signature`, `SecureRandom`, `String` | transformations, IVs, PBKDF2 iterations, MAC/signature algorithms, static PRNG seeds, keystore-backed keys |
+| `02_storage.js` | `SharedPreferences$Editor`(Impl) (`putString`/`putInt`/`putBoolean`/`putLong`/`putFloat`/`putStringSet`), Jetpack DataStore (`MutablePreferences`, `DataStoreImpl`), `FileOutputStream` overloads, Tencent MMKV | sensitivity, `in_external` file writes, DataStore & MMKV writes |
 | `03_network.js` | `java.net.URL`, OkHttp `RealCall`, `HttpURLConnectionImpl`, `SSLSocketFactory` | cleartext URLs, hosts |
-| `04_ssl.js` | `X509TrustManager`, `HostnameVerifier`, Conscrypt `TrustManagerImpl`, `HttpsURLConnection`, WebView `SslErrorHandler`/`WebViewClient` | trust outcomes, pinning violations, SSL error handling |
-| `05_root.js` | `Runtime`, `ProcessBuilder`, and a detector inventory (RootBeer / RootBeerNative / SuperSU / Magisk / SafetyNet / Play Integrity) | `su`-style command execution, detector *presence* and verdicts (observation, not evasion) |
+| `04_ssl.js` | `X509TrustManager`, `HostnameVerifier`, Conscrypt `TrustManagerImpl`, `HttpsURLConnection`, OkHttp `CertificatePinner` (including R8 subclasses/discovery), `CronetEngine$Builder`, native `libssl`/`libflutter`/`libcronet` verify hooks, WebView `SslErrorHandler`/`WebViewClient` | trust outcomes, pinning violations & bypasses, native TLS hook telemetry, SSL error handling |
+| `05_root.js` | `Runtime`, `ProcessBuilder`, `PackageManager`, `libc.so` (`openat`, `open`, `access`, `faccessat`, `stat`, `lstat`, `fstatat`, `fopen`, `strstr`, `__system_property_get`), and detector classes | `su`/root probes (observation + `--hide-root`), detector *presence* and verdicts |
 | `06_webview.js` | `WebView`, `WebSettings`, `WebViewClient` | JS enabled, file access, JS bridges, loaded URLs |
-| `07_ipc.js` | `PendingIntent`, `ContentResolver`, activity lifecycle | Intent extras (data URI query strings stripped), component discovery over any app package prefix |
+| `07_ipc.js` | `PendingIntent`, `ContentResolver`, manifest-listed / superclass-resolved `Activity`/`Service`/`BroadcastReceiver` lifecycle | Intent extras (data URI query strings stripped), component discovery across unobfuscated & R8-renamed classes |
 | `08_logs.js` | `android.util.Log` | level, tag, length and a sensitive-keyword hit — never the message body |
-| `09_emulator.js` | `android.os.Build`, `Build$VERSION`, `SystemProperties`, `System`, `File`, `Unsafe`, X509/HttpsURLConnection + `RootBeerNative` (for `--unpin`/`--hide-root`) | every spoof / hide-root action actually performed |
+| `09_emulator.js` | `android.os.Build`, `Build$VERSION`, `SystemProperties`, `System`, `File`, `Unsafe`, X509/HttpsURLConnection + `RootBeerNative`/native `libc.so` & `PackageManager` checks (for `--unpin`/`--hide-root`) | every spoof / hide-root action actually performed |
 | `10_privacy.js` | `ClipboardManager`, `BiometricPrompt` (+androidx), legacy `FingerprintManager`, `AccountManager`, `ApplicationPackageManager` | privacy/auth events (below) |
 | `11_deviceprivacy.js` | `TelephonyManager`, `SmsManager`, `LocationManager` | device-privacy events (below) |
 | `12_sqlite.js` | `SQLiteDatabase`, `SupportSQLiteDatabase`, `RoomDatabase` | SQLite/Room query shape, table hints, inline literals (`DYN-STORE-READBACK`, `DYN-STORE-SQLI`) — never row values |
@@ -1921,7 +1923,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1342 passed, 6 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1347 passed, 6 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .

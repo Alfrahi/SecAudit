@@ -23,16 +23,16 @@
       },
       "weaknesses_total": 78,
       "weaknesses_by_status": {
-        "not_run": 17,
-        "tested_no_finding": 26,
+        "not_run": 19,
+        "tested_no_finding": 24,
         "not_tested": 34,
         "partial": 1
       },
       "tests_total": 114,
       "tests_by_status": {
-        "tested_no_finding": 32,
+        "tested_no_finding": 30,
         "not_tested": 49,
-        "not_run": 31,
+        "not_run": 33,
         "partial": 2
       }
     },

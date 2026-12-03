@@ -443,6 +443,277 @@ async function runWithUnpin(unpinFlag, utilSrc, sslSrc) {
                 self.assertIn("NetworkSecurityTrustManager", ev_str)
                 self.assertIn("api.okhttp4.invalid", ev_str)
 
+    @unittest.skipUnless(shutil.which("node"), "node runtime required for JS hook harness")
+    def test_04_ssl_native_boringssl_flutter_cronet_and_r8_pinner(self) -> None:
+        node = shutil.which("node")
+        assert node is not None
+        util_js = (ROOT / "audit" / "frida" / "_util.js").read_text(encoding="utf-8")
+        ssl_js = (ROOT / "audit" / "frida" / "04_ssl.js").read_text(encoding="utf-8")
+
+        runner = r"""
+function runNativeAndR8Scenario(unpinFlag, utilSrc, sslSrc) {
+  const emitted = [];
+  global.send = (msg) => emitted.push(msg);
+  globalThis.__SEC = { unpin: unpinFlag };
+  global.__opts = () => (typeof globalThis.__SEC === 'object' && globalThis.__SEC) || {};
+  global.setTimeout = (fn) => fn();
+
+  function makePtr(val) {
+    return {
+      _val: val,
+      isNull() { return this._val === 0; },
+      toInt32() { return this._val | 0; },
+      add(off) { return makePtr(this._val + off); },
+      toString() { return '0x' + Number(this._val).toString(16); }
+    };
+  }
+  global.ptr = (v) => makePtr(v);
+
+  const attached = {};
+  global.Interceptor = {
+    attach(addr, cbs) {
+      attached[String(addr)] = cbs;
+    }
+  };
+  global.Process = {
+    arch: 'arm64',
+    getCurrentThreadId: () => 99,
+    _observer: null,
+    attachModuleObserver(obs) { this._observer = obs; },
+    enumerateModules() { return [libSslMod]; },
+    findModuleByName(name) {
+      const m = { 'libssl.so': libSslMod, 'libflutter.so': libFlutterMod, 'libcronet.120.so': libCronetStrippedMod };
+      return m[name] || null;
+    }
+  };
+  global.Module = {
+    findExportByName(modName, sym) {
+      const mods = { 'libssl.so': libSslMod, 'libflutter.so': libFlutterMod, 'libcronet.120.so': libCronetStrippedMod };
+      const m = mods[modName];
+      return m ? m.findExportByName(sym) : null;
+    }
+  };
+  global.Memory = {
+    scanSync(base, size, pat) {
+      if (String(base) === '0x20000' && pat.indexOf('ff 83 01 d1') === 0) {
+        return [{ address: makePtr(0x21234) }];
+      }
+      if (String(base) === '0x40000' && pat.indexOf('ff 83 01 d1') === 0) {
+        return [{ address: makePtr(0x41000) }, { address: makePtr(0x42000) }];
+      }
+      return [];
+    }
+  };
+
+  const libSslExports = {
+    SSL_CTX_set_verify: makePtr(0x10010),
+    SSL_CTX_set_custom_verify: makePtr(0x10020)
+  };
+  const libSslMod = {
+    name: 'libssl.so',
+    base: makePtr(0x10000),
+    size: 0x5000,
+    findExportByName: (s) => libSslExports[s] || null,
+    enumerateRanges: () => [{ base: makePtr(0x10000), size: 0x5000 }]
+  };
+  const libFlutterMod = {
+    name: 'libflutter.so',
+    base: makePtr(0x20000),
+    size: 0x8000,
+    findExportByName: () => null,
+    enumerateRanges: () => [{ base: makePtr(0x20000), size: 0x8000 }]
+  };
+  const libCronetStrippedMod = {
+    name: 'libcronet.120.so',
+    base: makePtr(0x30000),
+    size: 0x6000,
+    findExportByName: () => null,
+    enumerateRanges: () => [{ base: makePtr(0x30000), size: 0x6000 }]
+  };
+  const libCronetAmbiguousMod = {
+    name: 'libcronet.ambig.so',
+    base: makePtr(0x40000),
+    size: 0x6000,
+    findExportByName: () => null,
+    enumerateRanges: () => [{ base: makePtr(0x40000), size: 0x6000 }]
+  };
+
+  function makeOv(argTypes, retType, fn) {
+    return {
+      argumentTypes: argTypes.map((c) => ({ className: c })),
+      returnType: { className: retType },
+      implementation: null,
+      apply(self, args) { return fn.apply(self, args); }
+    };
+  }
+
+  const builderSetPinnerOv = makeOv(['okhttp3.CertificatePinner'], 'okhttp3.OkHttpClient$Builder', function () { return this; });
+  const subPinnerCheckOv = makeOv(['java.lang.String', 'java.util.List'], 'void', () => { throw new Error('Pin mismatch'); });
+  const r8CheckOv = makeOv(['java.lang.String', 'kotlin.jvm.functions.Function0'], 'void', () => { throw new Error('Pin mismatch'); });
+  const r8OtherA = makeOv(['java.security.cert.Certificate'], 'java.lang.String', () => 'sha256/abc');
+  const cronetAddPinsOv = makeOv(['java.lang.String', 'java.util.Set', 'boolean', 'java.util.Date'], 'org.chromium.net.CronetEngine$Builder', function () { return this; });
+
+  const certPinnerBaseClass = {
+    isAssignableFrom: (clsObj) => !!(clsObj && clsObj._isPinnerSub)
+  };
+  const classes = {
+    'java.lang.Thread': { currentThread: () => ({ getId: () => 5, getStackTrace: () => [] }) },
+    'okhttp3.CertificatePinner': {
+      class: certPinnerBaseClass,
+      check: { overloads: [makeOv(['java.lang.String', 'java.util.List'], 'void', () => undefined)] }
+    },
+    'okhttp3.OkHttpClient$Builder': {
+      certificatePinner: { overloads: [builderSetPinnerOv] }
+    },
+    'com.example.SubPinner': {
+      $super: 'okhttp3.CertificatePinner',
+      class: { _isPinnerSub: true },
+      a: { overloads: [subPinnerCheckOv] }
+    },
+    'o.k': {
+      a: { overloads: [r8CheckOv, r8OtherA] }
+    },
+    'org.chromium.net.CronetEngine$Builder': {
+      addPublicKeyPins: { overloads: [cronetAddPinsOv] }
+    }
+  };
+
+  global.Java = {
+    available: true,
+    perform: (fn) => fn(),
+    use(name) {
+      if (!classes[name]) throw new Error('missing ' + name);
+      return classes[name];
+    },
+    enumerateLoadedClasses(cbs) {
+      ['okhttp3.CertificatePinner', 'com.example.SubPinner', 'o.k', 'java.lang.String'].forEach((c) => cbs.onMatch(c));
+      cbs.onComplete();
+    }
+  };
+
+  eval(utilSrc + '\n' + sslSrc + '\n__boot();');
+
+  // Simulate late-loaded native modules via Module observer
+  global.Process._observer.onAdded(libFlutterMod);
+  global.Process._observer.onAdded(libCronetStrippedMod);
+  global.Process._observer.onAdded(libCronetAmbiguousMod);
+
+  // Exercise libssl SSL_CTX_set_verify + SSL_CTX_set_custom_verify
+  const setVerifyArgs = [makePtr(1), makePtr(1), makePtr(0x11111)];
+  attached['0x10010'].onEnter.call({}, setVerifyArgs);
+  const customVerifyArgs = [makePtr(1), makePtr(1), makePtr(0x11122)];
+  attached['0x10020'].onEnter.call({}, customVerifyArgs);
+  const customVerifyZeroArgs = [makePtr(2), makePtr(0), makePtr(0x11122)];
+  attached['0x10020'].onEnter.call({}, customVerifyZeroArgs);
+
+  let stdRet = makePtr(0);
+  if (attached['0x11111']) {
+    attached['0x11111'].onLeave.call({}, { replace(v) { stdRet = v; }, toInt32() { return stdRet.toInt32(); } });
+  }
+  let customRet = makePtr(1);
+  if (attached['0x11122']) {
+    attached['0x11122'].onLeave.call({}, { replace(v) { customRet = v; }, toInt32() { return customRet.toInt32(); } });
+  }
+  let flutterRet = makePtr(0);
+  if (attached['0x21234']) {
+    attached['0x21234'].onLeave.call({}, { replace(v) { flutterRet = v; }, toInt32() { return flutterRet.toInt32(); } });
+  }
+
+  // Exercise OkHttpClient$Builder -> R8 subclass and discovered o.k + Cronet Java
+  builderSetPinnerOv.implementation.call({}, { $className: 'com.example.SubPinner' });
+  let subPinnerThrew = false;
+  try {
+    subPinnerCheckOv.implementation.call({ $className: 'com.example.SubPinner', findMatchingPins: () => ({ size: () => 1 }) }, 'api.subpinner.invalid', []);
+  } catch (e) {
+    subPinnerThrew = true;
+  }
+  let r8Threw = false;
+  try {
+    r8CheckOv.implementation.call({ $className: 'o.k', findMatchingPins: () => ({ size: () => 2 }) }, 'api.r8pinner.invalid', () => []);
+  } catch (e) {
+    r8Threw = true;
+  }
+  const r8OtherUntouched = r8OtherA.implementation === null;
+  const r8OtherRet = r8OtherA.implementation ? r8OtherA.implementation.call({}, {}) : r8OtherA.apply({}, [{}]);
+  cronetAddPinsOv.implementation.call({}, 'api.cronet.invalid', { size: () => 1 }, true, {});
+
+  return {
+    emitted,
+    stdModeArg: setVerifyArgs[1].toInt32(),
+    stdRet: stdRet.toInt32(),
+    customRet: customRet.toInt32(),
+    flutterHooked: Boolean(attached['0x21234']),
+    flutterRet: flutterRet.toInt32(),
+    ambigHooked: Boolean(attached['0x41000']),
+    subPinnerThrew,
+    r8Threw,
+    r8OtherUntouched,
+    r8OtherRet
+  };
+}
+"""
+        for label, flag in (("unpin", True), ("observe", False)):
+            proc = subprocess.run(
+                [node, "-e", runner + "\nconsole.log(JSON.stringify(runNativeAndR8Scenario(JSON.parse(process.argv[1]), process.argv[2], process.argv[3])));", json.dumps(flag), util_js, ssl_js],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=20,
+            )
+            self.assertEqual(proc.returncode, 0, f"{label} harness failed: {proc.stderr}\n{proc.stdout}")
+            out = json.loads(proc.stdout)
+            events = out["emitted"]
+            res = D._collect_keys(events)
+            rules = {f["rule_id"] for f in res["findings"]}
+
+            self.assertFalse(out["ambigHooked"])
+            self.assertTrue(out["r8OtherUntouched"])
+            self.assertEqual(out["r8OtherRet"], "sha256/abc")
+            if label == "unpin":
+                self.assertFalse(out["subPinnerThrew"])
+                self.assertFalse(out["r8Threw"])
+                self.assertEqual(out["stdModeArg"], 0)
+                self.assertEqual(out["stdRet"], 1)
+                self.assertEqual(out["customRet"], 0)
+                self.assertTrue(out["flutterHooked"])
+                self.assertEqual(out["flutterRet"], 1)
+                self.assertIn("DYN-SSL-UNPIN", rules)
+                self.assertIn("DYN-COVERAGE-GAP", rules)
+                ev_str = " ".join(f["evidence"] for f in res["findings"])
+                self.assertIn("libssl.so", ev_str)
+                self.assertIn("libflutter.so", ev_str)
+                self.assertIn("api.subpinner.invalid", ev_str)
+                self.assertIn("api.r8pinner.invalid", ev_str)
+                self.assertIn("libcronet.120.so", ev_str)
+                self.assertIn("libcronet.ambig.so", ev_str)
+                unpin_auths = {e["data"].get("auth") for e in events if e.get("hook") == "ssl" and e["data"].get("event") == "unpin_accept"}
+                self.assertIn("cronet_java_pins", unpin_auths)
+                cronet_ev = [e for e in events if e.get("hook") == "ssl" and e["data"].get("auth") == "cronet_java_pins"]
+                cronet_res = D._collect_keys(cronet_ev)
+                self.assertEqual(cronet_res["findings"][0]["rule_id"], "DYN-SSL-UNPIN")
+            else:
+                self.assertTrue(out["subPinnerThrew"])
+                self.assertTrue(out["r8Threw"])
+                self.assertEqual(out["stdModeArg"], 1)
+                self.assertEqual(out["stdRet"], 0)
+                self.assertEqual(out["customRet"], 1)
+                self.assertFalse(out["flutterHooked"])
+                self.assertIn("DYN-SSL-OBS", rules)
+                self.assertIn("DYN-SSL-PINNING-ACTIVE", rules)
+                self.assertIn("DYN-COVERAGE-GAP", rules)
+                gap_ev = " ".join(f["evidence"] for f in res["findings"] if f["rule_id"] == "DYN-COVERAGE-GAP")
+                self.assertIn("stripped_symbols_unpin_disabled", gap_ev)
+                custom_zero_ev = [
+                    e["data"] for e in events
+                    if e.get("hook") == "ssl"
+                    and e["data"].get("event") == "native_ssl_set_verify"
+                    and e["data"].get("symbol") == "SSL_CTX_set_custom_verify"
+                    and e["data"].get("mode") == 0
+                ]
+                self.assertEqual(len(custom_zero_ev), 1)
+                self.assertTrue(custom_zero_ev[0].get("has_callback"))
+                self.assertFalse(custom_zero_ev[0].get("verify_peer"))
+
 
 if __name__ == "__main__":
     unittest.main()
