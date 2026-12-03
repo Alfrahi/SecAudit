@@ -272,6 +272,9 @@
     "exercise_ui_steps": 15,
     "exercise_monkey_events": 25
   },
+  "ios": {
+    "enable_optional_tools": false
+  },
   "cache": {
     "enabled": true,
     "max_entries": 20,

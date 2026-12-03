@@ -2174,19 +2174,18 @@ def _collect_xplat_artifacts(root: Path) -> list[tuple[str, str, Path]]:
 
     # Xamarin/.NET MAUI assemblies & XABA blobs: prioritize XABA blobs and non-BCL app assemblies
     # before framework BCL DLLs so BCL libraries cannot starve user assemblies.
-    for blob_cand in (
-        list(sorted((root / "assemblies").glob("assemblies*.blob"))) if (root / "assemblies").is_dir() and not (root / "assemblies").is_symlink() else []
-    ) + (
-        list(sorted((root / "assets").glob("assemblies*.blob"))) if (root / "assets").is_dir() and not (root / "assets").is_symlink() else []
-    ) + (
-        list(sorted((root / "assets" / "assemblies").glob("assemblies*.blob"))) if (root / "assets" / "assemblies").is_dir() and not (root / "assets" / "assemblies").is_symlink() else []
-    ):
-        _add("xamarin_blob", blob_cand)
+    for blob_dir in (root, root / "assemblies", root / "Assemblies", root / "assets", root / "assets" / "assemblies"):
+        if blob_dir.is_dir() and not blob_dir.is_symlink():
+            for blob_cand in sorted(blob_dir.glob("assemblies*.blob")):
+                _add("xamarin_blob", blob_cand)
 
     dlls: list[Path] = []
-    for dll_base in (root / "assemblies", root / "assets" / "assemblies"):
+    for dll_base in (root / "assemblies", root / "Assemblies", root / "assets" / "assemblies"):
         if dll_base.is_dir() and not dll_base.is_symlink():
             dlls.extend(_iter_bounded_files(dll_base, exts=(".dll",), max_depth=3, max_entries=2000))
+    for root_dll in sorted(root.glob("*.dll"))[:512]:
+        if _is_safe_regular_file(root_dll, root):
+            dlls.append(root_dll)
     dlls = sorted(set(dlls))
     user_dlls = [d for d in dlls if not _is_xamarin_bcl(d)]
     bcl_dlls = [d for d in dlls if _is_xamarin_bcl(d)]
@@ -2195,22 +2194,22 @@ def _collect_xplat_artifacts(root: Path) -> list[tuple[str, str, Path]]:
         if len(out) > 256:
             break
 
-    # Cordova configuration & web assets (config.xml prioritized before web files)
-    cordova_cfg = root / "res" / "xml" / "config.xml"
-    if _is_cordova_config_xml(cordova_cfg, root):
-        _add("cordova_config", cordova_cfg)
-    www_dir = root / "assets" / "www"
-    if www_dir.is_dir() and not www_dir.is_symlink():
-        for p in _iter_bounded_web_assets(www_dir, root=root):
-            _add("cordova_web", p)
+    # Cordova configuration & web assets (Android + iOS layouts; config.xml prioritized before web files)
+    for cordova_cfg in (root / "res" / "xml" / "config.xml", root / "config.xml"):
+        if _is_cordova_config_xml(cordova_cfg, root):
+            _add("cordova_config", cordova_cfg)
+    for www_dir in (root / "assets" / "www", root / "www"):
+        if www_dir.is_dir() and not www_dir.is_symlink():
+            for p in _iter_bounded_web_assets(www_dir, root=root):
+                _add("cordova_web", p)
 
-    # Capacitor configuration & web assets (capacitor.config.json prioritized before web files)
-    cap_cfg = root / "assets" / "capacitor.config.json"
-    _add("capacitor_config", cap_cfg)
-    public_dir = root / "assets" / "public"
-    if public_dir.is_dir() and not public_dir.is_symlink():
-        for p in _iter_bounded_web_assets(public_dir, root=root):
-            _add("capacitor_web", p)
+    # Capacitor configuration & web assets (Android + iOS layouts; capacitor.config.json before web files)
+    for cap_cfg in (root / "assets" / "capacitor.config.json", root / "capacitor.config.json"):
+        _add("capacitor_config", cap_cfg)
+    for public_dir in (root / "assets" / "public", root / "public"):
+        if public_dir.is_dir() and not public_dir.is_symlink():
+            for p in _iter_bounded_web_assets(public_dir, root=root):
+                _add("capacitor_web", p)
 
     return out
 

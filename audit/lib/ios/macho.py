@@ -7,19 +7,30 @@ slicing guarantees and provides optional offline subprocess helpers for external
 from __future__ import annotations
 
 import plistlib
+import re
 import struct
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from .. import common as C
+from .. import secrets as SEC
+from .. import static_crossplatform as SX
 from .rules_ios import IOS_RULE_META
 
 MACHO_MAX_BYTES = 96 * 1024 * 1024
 _MAX_LOAD_COMMANDS = 4096
+_MAX_SEGMENT_COMMANDS = 128
 _MAX_FAT_ARCHES = 32
 _MAX_SYMTAB_BYTES = 16 * 1024 * 1024
 _MAX_CODESIG_BYTES = 8 * 1024 * 1024
+_MAX_SECTION_BYTES = 16 * 1024 * 1024
+_MAX_TOTAL_SECTION_BYTES = 48 * 1024 * 1024
+_MAX_DYLD_BLOB_BYTES = 16 * 1024 * 1024
+_MAX_TRIE_NODES = 25000
+_MAX_TRIE_DEPTH = 256
+_MAX_STRINGS = 50000
+_MAX_IMPORTS_COUNT = 50000
 
 _MH_MAGIC = 0xFEEDFACE
 _MH_CIGAM = 0xCEFAEDFE
@@ -30,6 +41,8 @@ _FAT_CIGAM = 0xBEBAFECA
 _FAT_MAGIC_64 = 0xCAFEBABF
 _FAT_CIGAM_64 = 0xBFBECAFE
 
+_MH_DYLIB = 0x6
+
 _CPU_TYPE_ARM64 = 0x0100000C
 _CPU_NAMES = {
     0x0100000C: "arm64",
@@ -39,10 +52,20 @@ _CPU_NAMES = {
 }
 
 _MH_PIE = 0x200000
+_LC_SEGMENT = 0x1
 _LC_SYMTAB = 0x2
+_LC_SEGMENT_64 = 0x19
 _LC_CODE_SIGNATURE = 0x1D
 _LC_ENCRYPTION_INFO = 0x21
+_LC_DYLD_INFO = 0x22
 _LC_ENCRYPTION_INFO_64 = 0x2C
+_LC_DYLD_INFO_ONLY = 0x80000022
+_LC_DYLD_EXPORTS_TRIE = 0x80000033
+_LC_DYLD_CHAINED_FIXUPS = 0x80000034
+
+_DYLD_CHAINED_IMPORT = 1
+_DYLD_CHAINED_IMPORT_ADDEND = 2
+_DYLD_CHAINED_IMPORT_ADDEND64 = 3
 
 _CSMAGIC_EMBEDDED_SIGNATURE = 0xFADE0CC0
 _CSMAGIC_EMBEDDED_ENTITLEMENTS = 0xFADE7171
@@ -57,6 +80,29 @@ _UNSAFE_IMPORT_RULES: dict[str, tuple[str, ...]] = {
 _CANARY_SYMS = frozenset({"___stack_chk_guard", "__stack_chk_guard", "___stack_chk_fail", "__stack_chk_fail"})
 _ARC_SYMS = frozenset({"_objc_release", "objc_release", "_objc_retain", "objc_retain", "_objc_autoreleaseReturnValue"})
 _OBJC_INDICATOR_SYMS = frozenset({"_objc_msgSend", "objc_msgSend", "_objc_alloc", "objc_alloc", "_objc_release", "_objc_retain"})
+
+_CCRYPT_SYMS = frozenset({
+    "_CCCrypt", "CCCrypt", "_CCCryptorCreate", "CCCryptorCreate",
+    "_CCCryptorCreateWithMode", "CCCryptorCreateWithMode",
+})
+_ECB_LITERALS = ("kCCOptionECBMode", "AES/ECB", "DES/ECB", "3DES/ECB", "kCCModeECB", "CCModeECB")
+_SQL_FORMAT_RE = re.compile(
+    r"\b(?:SELECT\b.{1,80}\bFROM|INSERT\s+INTO|UPDATE\b.{1,60}\bSET|DELETE\s+FROM)\b.{0,120}(?:%@|%s|%d|%lld|%ld|%u|%f)",
+    re.IGNORECASE,
+)
+_WS_URL_RE = re.compile(r"ws://[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]{4,220}")
+_BENIGN_URL_HOSTS = frozenset({
+    "www.apple.com",
+    "apple.com",
+    "ns.apple.com",
+    "developer.apple.com",
+    "schemas.apple.com",
+    "schemas.xmlsoap.org",
+    "www.w3.org",
+    "w3.org",
+    "purl.org",
+    "opensource.org",
+})
 
 
 @dataclass
@@ -77,6 +123,13 @@ class MachoInfo:
     entitlements: dict[str, Any] = field(default_factory=dict)
     slice_offset: int = 0
     slice_size: int = 0
+    filetype: int = 2
+    exports: list[str] = field(default_factory=list)
+    imports_resolved: bool = False
+    exports_resolved: bool = False
+    objc_selectors: list[str] = field(default_factory=list)
+    objc_classes: list[str] = field(default_factory=list)
+    string_findings: list[dict[str, Any]] = field(default_factory=list)
 
 
 def _select_macho_slice(blob: bytes) -> tuple[bytes, int]:
@@ -142,6 +195,531 @@ def _parse_entitlements_codesig(slice_blob: bytes, dataoff: int, datasize: int) 
     return {}
 
 
+def _read_uleb128(buf: bytes, pos: int, end: int) -> tuple[int, int]:
+    """Decode an unsigned LEB128 integer capped to 64 bits (10 bytes)."""
+    val = 0
+    shift = 0
+    for _ in range(10):
+        if pos >= end:
+            return val, pos
+        b = buf[pos]
+        pos += 1
+        val |= (b & 0x7F) << shift
+        if (b & 0x80) == 0:
+            break
+        shift += 7
+    return val, pos
+
+
+def _read_sleb128(buf: bytes, pos: int, end: int) -> tuple[int, int]:
+    """Decode a signed LEB128 integer capped to 64 bits (10 bytes)."""
+    val = 0
+    shift = 0
+    b = 0
+    for _ in range(10):
+        if pos >= end:
+            break
+        b = buf[pos]
+        pos += 1
+        val |= (b & 0x7F) << shift
+        shift += 7
+        if (b & 0x80) == 0:
+            break
+    if shift < 64 and (b & 0x40):
+        val |= -(1 << shift)
+    return val, pos
+
+
+def _read_cstrings(blob: bytes, *, max_strings: int = _MAX_STRINGS, min_len: int = 1, max_len: int = 1024) -> list[str]:
+    """Split a bounded section byte buffer into printable ASCII/UTF-8 strings."""
+    out: list[str] = []
+    for item in blob.split(b"\x00"):
+        if len(item) < min_len:
+            continue
+        s = item[:max_len].decode("utf-8", errors="ignore").strip()
+        if len(s) >= min_len:
+            out.append(s)
+            if len(out) >= max_strings:
+                break
+    return out
+
+
+def _parse_dyld_export_trie(trie: bytes) -> set[str]:
+    """Iteratively extract exported symbol names from a bounded dyld export trie."""
+    if not trie or len(trie) > _MAX_DYLD_BLOB_BYTES:
+        return set()
+    exports: set[str] = set()
+    stack: list[tuple[int, str, frozenset[int]]] = [(0, "", frozenset({0}))]
+    nodes_visited = 0
+    total_len = len(trie)
+    while stack and nodes_visited < _MAX_TRIE_NODES and len(exports) < _MAX_STRINGS:
+        node_off, prefix, path_offsets = stack.pop()
+        if node_off < 0 or node_off >= total_len:
+            continue
+        nodes_visited += 1
+        term_size, cursor = _read_uleb128(trie, node_off, total_len)
+        if term_size > 0 and prefix:
+            exports.add(prefix)
+        child_cursor = cursor + term_size
+        if child_cursor >= total_len:
+            continue
+        child_count = trie[child_cursor]
+        child_cursor += 1
+        children_to_push: list[tuple[int, str, frozenset[int]]] = []
+        for _ in range(min(child_count, 512)):
+            if child_cursor >= total_len:
+                break
+            nul = trie.find(b"\x00", child_cursor)
+            if nul < 0 or nul - child_cursor > 512:
+                break
+            edge = trie[child_cursor:nul].decode("ascii", errors="ignore")
+            child_cursor = nul + 1
+            next_off, child_cursor = _read_uleb128(trie, child_cursor, total_len)
+            if (
+                0 < next_off < total_len
+                and next_off not in path_offsets
+                and len(path_offsets) < _MAX_TRIE_DEPTH
+            ):
+                children_to_push.append((next_off, prefix + edge, path_offsets | {next_off}))
+        for item in reversed(children_to_push):
+            stack.append(item)
+    return exports
+
+
+def _parse_dyld_bind_symbols(bind_blob: bytes) -> set[str]:
+    """Extract imported symbol names from dyld bind/weak/lazy bind opcode streams."""
+    if not bind_blob or len(bind_blob) > _MAX_DYLD_BLOB_BYTES:
+        return set()
+    syms: set[str] = set()
+    pos = 0
+    end = len(bind_blob)
+    steps = 0
+    max_steps = end + 16
+    while pos < end and steps < max_steps and len(syms) < _MAX_STRINGS:
+        steps += 1
+        op = bind_blob[pos]
+        pos += 1
+        opcode = op & 0xF0
+        imm = op & 0x0F
+        if opcode == 0x00:  # BIND_OPCODE_DONE
+            continue
+        if opcode in (0x10, 0x30, 0x50, 0x90, 0xB0):
+            continue
+        if opcode in (0x20, 0x70, 0x80, 0xA0):
+            _, pos = _read_uleb128(bind_blob, pos, end)
+            continue
+        if opcode == 0x60:
+            _, pos = _read_sleb128(bind_blob, pos, end)
+            continue
+        if opcode == 0xC0:
+            _, pos = _read_uleb128(bind_blob, pos, end)
+            _, pos = _read_uleb128(bind_blob, pos, end)
+            continue
+        if opcode == 0xD0:
+            if imm == 0:
+                _, pos = _read_uleb128(bind_blob, pos, end)
+            continue
+        if opcode == 0x40:  # BIND_OPCODE_SET_SYMBOL_TRAILING_FLAGS_IMM
+            nul = bind_blob.find(b"\x00", pos)
+            if nul < 0:
+                break
+            sym = bind_blob[pos:nul].decode("ascii", errors="ignore")
+            pos = nul + 1
+            if sym:
+                syms.add(sym)
+    return syms
+
+
+def _parse_chained_fixups_symbols(fixup_blob: bytes, endian: str) -> set[str]:
+    """Extract imported symbol names from ``LC_DYLD_CHAINED_FIXUPS`` payload."""
+    if len(fixup_blob) < 28 or len(fixup_blob) > _MAX_DYLD_BLOB_BYTES:
+        return set()
+    (
+        _version,
+        _starts_off,
+        imports_off,
+        symbols_off,
+        imports_count,
+        imports_fmt,
+        symbols_fmt,
+    ) = struct.unpack_from(f"{endian}7I", fixup_blob, 0)
+    if symbols_fmt != 0 or imports_count == 0 or imports_count > _MAX_IMPORTS_COUNT:
+        return set()
+    if symbols_off >= len(fixup_blob) or imports_off >= len(fixup_blob):
+        return set()
+    syms: set[str] = set()
+    if imports_fmt == _DYLD_CHAINED_IMPORT:
+        stride = 4
+    elif imports_fmt == _DYLD_CHAINED_IMPORT_ADDEND:
+        stride = 8
+    elif imports_fmt == _DYLD_CHAINED_IMPORT_ADDEND64:
+        stride = 16
+    else:
+        return set()
+    for idx in range(imports_count):
+        pos = imports_off + idx * stride
+        if pos + stride > len(fixup_blob):
+            break
+        if imports_fmt == _DYLD_CHAINED_IMPORT_ADDEND64:
+            raw_val = struct.unpack_from(f"{endian}Q", fixup_blob, pos)[0]
+            name_off = (raw_val >> 32) & 0xFFFFFFFF
+        else:
+            raw_val = struct.unpack_from(f"{endian}I", fixup_blob, pos)[0]
+            name_off = (raw_val >> 9) & 0x7FFFFF
+        s_pos = symbols_off + name_off
+        if s_pos >= len(fixup_blob):
+            continue
+        nul = fixup_blob.find(b"\x00", s_pos)
+        end_s = nul if nul >= 0 else min(len(fixup_blob), s_pos + 512)
+        sym = fixup_blob[s_pos:end_s].decode("ascii", errors="ignore")
+        if sym:
+            syms.add(sym)
+    return syms
+
+
+def _parse_segment_sections(
+    slice_blob: bytes,
+    cmd: int,
+    cmd_off: int,
+    cmdsize: int,
+    endian: str,
+    wanted: dict[tuple[bytes, bytes], bytearray | None],
+    budget_left: list[int],
+) -> set[tuple[bytes, bytes]]:
+    """Read bounded target Mach-O section payloads from ``LC_SEGMENT`` / ``LC_SEGMENT_64``."""
+    found_keys: set[tuple[bytes, bytes]] = set()
+    if cmd == _LC_SEGMENT_64:
+        if cmdsize < 72:
+            return found_keys
+        nsects = min(struct.unpack_from(f"{endian}I", slice_blob, cmd_off + 64)[0], 256)
+        sect_cursor = cmd_off + 72
+        sect_sz = 80
+        off_fmt = f"{endian}Q"
+        off_delta = 32  # addr(8)+size(8) followed by offset(I)
+    else:
+        if cmdsize < 56:
+            return found_keys
+        nsects = min(struct.unpack_from(f"{endian}I", slice_blob, cmd_off + 48)[0], 256)
+        sect_cursor = cmd_off + 56
+        sect_sz = 68
+        off_fmt = f"{endian}I"
+        off_delta = 32  # sectname(16)+segname(16)+addr(4)+size(4)+offset(4)
+
+    for _ in range(nsects):
+        if sect_cursor + sect_sz > cmd_off + cmdsize or sect_cursor + sect_sz > len(slice_blob):
+            break
+        sectname = slice_blob[sect_cursor : sect_cursor + 16].split(b"\x00", 1)[0]
+        segname = slice_blob[sect_cursor + 16 : sect_cursor + 32].split(b"\x00", 1)[0]
+        if cmd == _LC_SEGMENT_64:
+            size = struct.unpack_from(f"{endian}Q", slice_blob, sect_cursor + 40)[0]
+            offset = struct.unpack_from(f"{endian}I", slice_blob, sect_cursor + 48)[0]
+        else:
+            size = struct.unpack_from(f"{endian}I", slice_blob, sect_cursor + 36)[0]
+            offset = struct.unpack_from(f"{endian}I", slice_blob, sect_cursor + 40)[0]
+        key = (segname, sectname)
+        if key in wanted:
+            found_keys.add(key)
+            buf = wanted[key]
+            if (
+                buf is not None
+                and 0 < size <= _MAX_SECTION_BYTES
+                and offset < len(slice_blob)
+                and offset + size <= len(slice_blob)
+            ):
+                take = min(size, max(0, budget_left[0]))
+                if take > 0:
+                    buf.extend(slice_blob[offset : offset + take])
+                    budget_left[0] -= take
+        sect_cursor += sect_sz
+    del off_fmt, off_delta
+    return found_keys
+
+
+def _scan_macho_cstrings(
+    cstrings: list[str],
+    all_symbols: set[str],
+    objc_selectors: set[str],
+    objc_classes: set[str],
+    rel_path: str,
+) -> list[dict[str, Any]]:
+    """Scan bounded Mach-O strings and ObjC metadata into safe redacted finding dicts."""
+    hits: list[dict[str, Any]] = []
+
+    # 1. Cleartext HTTP / WS endpoints in __TEXT,__cstring
+    cleartext_urls: list[str] = []
+    seen_urls: set[str] = set()
+    for s in cstrings:
+        for m in _WS_URL_RE.finditer(s):
+            url = m.group(0)
+            host = url.split("://", 1)[1].split("/", 1)[0].split(":", 1)[0].lower()
+            if host in _BENIGN_URL_HOSTS or "PropertyList" in url:
+                continue
+            if SX._valid_cleartext_url("http://" + url[5:]) and url not in seen_urls:
+                seen_urls.add(url)
+                cleartext_urls.append(C.redact(url))
+                if len(cleartext_urls) >= 15:
+                    break
+        if len(cleartext_urls) < 15:
+            for m in SX._HTTP_URL_RE.finditer(s):
+                url = m.group(0)
+                host = url.split("://", 1)[1].split("/", 1)[0].split(":", 1)[0].lower()
+                if host in _BENIGN_URL_HOSTS or "PropertyList" in url:
+                    continue
+                if SX._valid_cleartext_url(url) and url not in seen_urls:
+                    seen_urls.add(url)
+                    cleartext_urls.append(C.redact(url))
+                    if len(cleartext_urls) >= 15:
+                        break
+        if len(cleartext_urls) >= 15:
+            break
+    if cleartext_urls:
+        hits.append({
+            "rule_id": "IOS-MACHO-CLEARTEXT",
+            "confidence": "likely",
+            "evidence": f"{rel_path} __cstring cleartext URL(s): {', '.join(cleartext_urls[:5])}",
+            "extra": {"urls": cleartext_urls, "count": len(cleartext_urls)},
+        })
+
+    # 2. Hardcoded tokens & high-entropy secret assignments (always masked immediately)
+    secret_previews: list[str] = []
+    secret_kinds: list[str] = []
+    seen_previews: set[str] = set()
+    for s in cstrings:
+        if any(ph in s for ph in ("%@", "%s", "EXAMPLE", "example", "placeholder", "xxxx")):
+            continue
+        matched_tok = False
+        for tok_kind, tok_re in SX._KNOWN_TOKEN_RES:
+            m = tok_re.search(s)
+            if m:
+                masked = SX._redact_secret_literal(m.group(0), "credential")
+                if masked not in seen_previews:
+                    seen_previews.add(masked)
+                    secret_previews.append(f"{tok_kind}:{masked}")
+                    secret_kinds.append(tok_kind)
+                matched_tok = True
+                break
+        if not matched_tok:
+            m_kv = SX._BINARY_KV_SECRET_RE.search(s)
+            if m_kv:
+                key_name, cand = m_kv.group(1), m_kv.group(2)
+                if len(cand) >= 12 and "%" not in cand:
+                    cls_kind, _cls_sev, _cls_conf, _cls_reason = SEC.classify(
+                        cand, key_hint=key_name, min_length=12
+                    )
+                    if cls_kind == "credential":
+                        masked = SX._redact_secret_literal(cand, cls_kind)
+                        preview = f"{key_name}={masked}"
+                        if preview not in seen_previews:
+                            seen_previews.add(preview)
+                            secret_previews.append(preview)
+                            secret_kinds.append(key_name)
+        if len(secret_previews) >= 10:
+            break
+    if secret_previews:
+        hits.append({
+            "rule_id": "IOS-MACHO-SECRET",
+            "confidence": "likely",
+            "evidence": f"{rel_path} __cstring credential pattern(s): {', '.join(secret_previews[:4])}",
+            "extra": {"secret_previews": secret_previews, "kinds": sorted(set(secret_kinds))},
+        })
+
+    # 3. Unparameterized SQL format strings
+    sql_hits: list[str] = []
+    for s in cstrings:
+        if _SQL_FORMAT_RE.search(s):
+            sql_hits.append(C.redact(s[:140]))
+            if len(sql_hits) >= 5:
+                break
+    if sql_hits:
+        hits.append({
+            "rule_id": "IOS-MACHO-SQL-INJECTION",
+            "confidence": "potential",
+            "evidence": f"{rel_path} __cstring SQL format string(s): {sql_hits[0]}",
+            "extra": {"sql_samples": sql_hits},
+        })
+
+    # 4. ECB mode & CommonCrypto APIs
+    ccrypt_syms = sorted({sym.lstrip("_") for sym in all_symbols if sym in _CCRYPT_SYMS})
+    if ccrypt_syms:
+        hits.append({
+            "rule_id": "IOS-MACHO-CRYPTO-CCRYPT",
+            "confidence": "potential",
+            "evidence": f"{rel_path} references CommonCrypto API(s): {', '.join(ccrypt_syms[:6])}",
+            "extra": {"symbols": ccrypt_syms},
+        })
+    ecb_hits: list[str] = []
+    if "_kCCOptionECBMode" in all_symbols or "kCCOptionECBMode" in all_symbols:
+        ecb_hits.append("kCCOptionECBMode (symbol)")
+    for s in cstrings:
+        for tok in _ECB_LITERALS:
+            if tok in s and tok not in ecb_hits:
+                ecb_hits.append(tok)
+    if ecb_hits:
+        hits.append({
+            "rule_id": "IOS-MACHO-CRYPTO-ECB",
+            "confidence": "likely" if ccrypt_syms else "potential",
+            "evidence": f"{rel_path} ECB cipher indicator(s): {', '.join(ecb_hits[:5])}",
+            "extra": {"indicators": ecb_hits, "paired_cccrypt": bool(ccrypt_syms)},
+        })
+
+    # 5. Deprecated UIWebView
+    uiwv_refs: list[str] = []
+    if any("UIWebView" in sym for sym in all_symbols) or "UIWebView" in objc_classes:
+        uiwv_refs.append("UIWebView class/symbol")
+    if "stringByEvaluatingJavaScriptFromString:" in objc_selectors:
+        uiwv_refs.append("stringByEvaluatingJavaScriptFromString:")
+    if not uiwv_refs and any("UIWebView" in s for s in cstrings):
+        uiwv_refs.append("UIWebView string")
+    if uiwv_refs:
+        strong_wv = any("class/symbol" in x or "stringByEvaluatingJavaScript" in x for x in uiwv_refs)
+        hits.append({
+            "rule_id": "IOS-MACHO-UIWEBVIEW",
+            "confidence": "likely" if strong_wv else "potential",
+            "evidence": f"{rel_path} UIWebView reference(s): {', '.join(uiwv_refs[:4])}",
+            "extra": {"references": uiwv_refs},
+        })
+
+    # 6. Deprecated NSURLRequest allowsAnyHTTPSCertificateForHost:
+    allow_any_refs = sorted(
+        {
+            sel for sel in (objc_selectors | all_symbols)
+            if "allowsAnyHTTPSCertificate" in sel
+        }
+        | {s[:80] for s in cstrings if "allowsAnyHTTPSCertificateForHost" in s}
+    )
+    if allow_any_refs:
+        hits.append({
+            "rule_id": "IOS-MACHO-ALLOW-ANY-HTTPS",
+            "confidence": "likely",
+            "evidence": f"{rel_path} dangerous TLS bypass selector: {', '.join(allow_any_refs[:4])}",
+            "extra": {"selectors": allow_any_refs[:10]},
+        })
+
+    # 7. Custom SecTrust / URLSession auth challenge surface
+    tls_refs = sorted(
+        {
+            sym.lstrip("_") for sym in all_symbols
+            if sym.lstrip("_").startswith(("SecTrustEvaluate", "SecTrustSetAnchorCertificates", "SecTrustCopyPublicKey"))
+        }
+        | {
+            sel for sel in objc_selectors
+            if sel in {
+                "URLSession:didReceiveChallenge:completionHandler:",
+                "URLSession:task:didReceiveChallenge:completionHandler:",
+                "connection:willSendRequestForAuthenticationChallenge:",
+                "connection:didReceiveAuthenticationChallenge:",
+            }
+        }
+    )
+    if tls_refs:
+        hits.append({
+            "rule_id": "IOS-MACHO-TLS-VALIDATION",
+            "confidence": "potential",
+            "evidence": f"{rel_path} custom TLS validation / challenge handler(s): {', '.join(tls_refs[:6])}",
+            "extra": {"apis": tls_refs[:16]},
+        })
+
+    # 8. UIPasteboard / NSUserDefaults / UIDocumentPickerViewController / Custom Keyboard APIs
+    pb_refs = sorted(
+        {c for c in objc_classes if c == "UIPasteboard"}
+        | {s for s in objc_selectors if s in {"generalPasteboard", "pasteboardWithName:create:", "setItems:options:"}}
+        | {sym for sym in all_symbols if "UIPasteboard" in sym}
+    )
+    if pb_refs:
+        hits.append({
+            "rule_id": "IOS-MACHO-PASTEBOARD",
+            "confidence": "potential",
+            "evidence": f"{rel_path} clipboard API reference(s): {', '.join(pb_refs[:5])}",
+            "extra": {"apis": pb_refs[:10]},
+        })
+
+    ud_refs = sorted(
+        {c for c in objc_classes if c == "NSUserDefaults"}
+        | {s for s in objc_selectors if s in {"standardUserDefaults", "initWithSuiteName:"}}
+        | {sym for sym in all_symbols if "NSUserDefaults" in sym}
+    )
+    if ud_refs:
+        hits.append({
+            "rule_id": "IOS-MACHO-NSUSERDEFAULTS",
+            "confidence": "potential",
+            "evidence": f"{rel_path} NSUserDefaults reference(s): {', '.join(ud_refs[:5])}",
+            "extra": {"apis": ud_refs[:10]},
+        })
+
+    dp_refs = sorted(
+        {c for c in objc_classes if c == "UIDocumentPickerViewController"}
+        | {
+            s for s in objc_selectors
+            if s in {
+                "documentPicker:didPickDocumentsAtURLs:",
+                "documentPicker:didPickDocumentAtURL:",
+                "initForOpeningContentTypes:",
+                "initWithDocumentTypes:inMode:",
+            }
+        }
+        | {sym for sym in all_symbols if "UIDocumentPickerViewController" in sym}
+    )
+    if dp_refs:
+        hits.append({
+            "rule_id": "IOS-MACHO-DOCUMENT-PICKER",
+            "confidence": "potential",
+            "evidence": f"{rel_path} UIDocumentPickerViewController reference(s): {', '.join(dp_refs[:5])}",
+            "extra": {"apis": dp_refs[:10]},
+        })
+
+    kb_refs = sorted(
+        {c for c in objc_classes if c == "UIInputViewController"}
+        | {
+            s for s in objc_selectors
+            if s in {
+                "application:shouldAllowExtensionPointIdentifier:",
+                "requestSupplementaryLexiconWithCompletion:",
+            }
+        }
+        | {sym for sym in all_symbols if "UIInputViewController" in sym}
+    )
+    if kb_refs:
+        hits.append({
+            "rule_id": "IOS-MACHO-CUSTOM-KEYBOARD",
+            "confidence": "potential",
+            "evidence": f"{rel_path} custom keyboard/extension API reference(s): {', '.join(kb_refs[:5])}",
+            "extra": {"apis": kb_refs[:10]},
+        })
+
+    # 9. Anti-debug symbols & indicators (strong vs sysctl-only nuance)
+    strong_ad = sorted(
+        {sym.lstrip("_") for sym in all_symbols if sym in {"_ptrace", "ptrace", "_task_get_exception_ports", "task_get_exception_ports"}}
+        | {s for s in cstrings if any(tok in s for tok in ("PT_DENY_ATTACH", "P_TRACED", "KERN_PROC"))}
+    )
+    sysctl_ad = sorted(
+        {sym.lstrip("_") for sym in all_symbols if sym in {"_sysctl", "sysctl", "_sysctlbyname", "sysctlbyname"}}
+    )
+    if strong_ad:
+        hits.append({
+            "rule_id": "IOS-MACHO-ANTIDEBUG",
+            "confidence": "likely",
+            "evidence": f"{rel_path} strong anti-debug indicator(s): {', '.join((strong_ad + sysctl_ad)[:6])}",
+            "extra": {
+                "apis": (strong_ad + sysctl_ad)[:10],
+                "antidebug_strength": "strong",
+                "positive": True,
+            },
+        })
+    elif sysctl_ad:
+        hits.append({
+            "rule_id": "IOS-MACHO-ANTIDEBUG",
+            "confidence": "potential",
+            "evidence": f"{rel_path} imports sysctl ({', '.join(sysctl_ad[:4])}); verify whether P_TRACED check is present",
+            "extra": {
+                "apis": sysctl_ad[:10],
+                "antidebug_strength": "sysctl_only",
+                "positive": False,
+            },
+        })
+
+    return hits
+
+
 def parse_macho(
     source: Path | str | bytes,
     *,
@@ -186,6 +764,7 @@ def parse_macho(
         return None
     hdr = struct.unpack_from(hdr_fmt, slice_blob, 0)
     cputype = hdr[1]
+    filetype = hdr[3]
     ncmds = min(hdr[4], _MAX_LOAD_COMMANDS)
     sizeofcmds = hdr[5]
     flags = hdr[6]
@@ -195,9 +774,21 @@ def parse_macho(
     cmds_end = min(len(slice_blob), hdr_sz + sizeofcmds)
     has_enc = False
     cryptid: int | None = None
-    symbols: set[str] = set()
-    symbols_resolved = False
+    symtab_symbols: set[str] = set()
+    bind_symbols: set[str] = set()
+    export_symbols: set[str] = set()
+    imports_resolved = False
+    exports_resolved = False
     entitlements: dict[str, Any] = {}
+
+    section_bufs: dict[tuple[bytes, bytes], bytearray] = {
+        (b"__TEXT", b"__cstring"): bytearray(),
+        (b"__TEXT", b"__objc_methnames"): bytearray(),
+        (b"__TEXT", b"__objc_classname"): bytearray(),
+    }
+    section_budget = [_MAX_TOTAL_SECTION_BYTES]
+    seen_objc_classlist = False
+    seg_cmds = 0
 
     for _ in range(ncmds):
         if cmd_cursor + 8 > cmds_end:
@@ -219,20 +810,92 @@ def parse_macho(
                 strtab = slice_blob[stroff : stroff + strsize]
                 for item in strtab.split(b"\x00"):
                     if item:
-                        symbols.add(item.decode("ascii", errors="ignore"))
-                symbols_resolved = bool(symbols or nsyms > 0)
+                        symtab_symbols.add(item.decode("ascii", errors="ignore"))
+                if symtab_symbols or nsyms > 0:
+                    imports_resolved = True
+        elif cmd in (_LC_DYLD_INFO, _LC_DYLD_INFO_ONLY) and cmdsize >= 48:
+            # dyld_info_command: rebase_off/size, bind_off/size, weak_bind_off/size,
+            # lazy_bind_off/size, export_off/size (10 uint32 fields after cmd/cmdsize)
+            vals = struct.unpack_from(f"{endian}10I", slice_blob, cmd_cursor + 8)
+            for off_idx in (2, 4, 6):  # bind, weak_bind, lazy_bind
+                b_off, b_sz = vals[off_idx], vals[off_idx + 1]
+                if 0 < b_sz <= _MAX_DYLD_BLOB_BYTES and b_off + b_sz <= len(slice_blob):
+                    parsed_b = _parse_dyld_bind_symbols(slice_blob[b_off : b_off + b_sz])
+                    if parsed_b:
+                        bind_symbols.update(parsed_b)
+                        imports_resolved = True
+            exp_off, exp_sz = vals[8], vals[9]
+            if 0 < exp_sz <= _MAX_DYLD_BLOB_BYTES and exp_off + exp_sz <= len(slice_blob):
+                parsed_e = _parse_dyld_export_trie(slice_blob[exp_off : exp_off + exp_sz])
+                export_symbols.update(parsed_e)
+                exports_resolved = True
+        elif cmd == _LC_DYLD_EXPORTS_TRIE and cmdsize >= 16:
+            dataoff, datasize = struct.unpack_from(f"{endian}II", slice_blob, cmd_cursor + 8)
+            if 0 < datasize <= _MAX_DYLD_BLOB_BYTES and dataoff + datasize <= len(slice_blob):
+                export_symbols.update(_parse_dyld_export_trie(slice_blob[dataoff : dataoff + datasize]))
+                exports_resolved = True
+        elif cmd == _LC_DYLD_CHAINED_FIXUPS and cmdsize >= 16:
+            dataoff, datasize = struct.unpack_from(f"{endian}II", slice_blob, cmd_cursor + 8)
+            if 0 < datasize <= _MAX_DYLD_BLOB_BYTES and dataoff + datasize <= len(slice_blob):
+                cf_syms = _parse_chained_fixups_symbols(slice_blob[dataoff : dataoff + datasize], endian)
+                if cf_syms:
+                    bind_symbols.update(cf_syms)
+                    imports_resolved = True
+        elif cmd in (_LC_SEGMENT, _LC_SEGMENT_64) and seg_cmds < _MAX_SEGMENT_COMMANDS:
+            seg_cmds += 1
+            # Value None marks presence-only sections so we do not allocate or burn section_budget
+            presence_only: dict[tuple[bytes, bytes], bytearray | None] = {
+                (b"__DATA", b"__objc_classlist"): None,
+                (b"__DATA_CONST", b"__objc_classlist"): None,
+                (b"__AUTH_CONST", b"__objc_classlist"): None,
+            }
+            all_wanted: dict[tuple[bytes, bytes], bytearray | None] = {**section_bufs, **presence_only}
+            found = _parse_segment_sections(slice_blob, cmd, cmd_cursor, cmdsize, endian, all_wanted, section_budget)
+            if found & set(presence_only):
+                seen_objc_classlist = True
         cmd_cursor += cmdsize
 
-    is_objc = any(sym in symbols for sym in _OBJC_INDICATOR_SYMS) if symbols_resolved else False
-    has_canary = any(sym in symbols for sym in _CANARY_SYMS) if symbols_resolved else None
-    has_arc = (any(sym in symbols for sym in _ARC_SYMS) if is_objc else None) if symbols_resolved else None
+    import_symbols = symtab_symbols | bind_symbols
+    all_symbols = import_symbols | export_symbols
+    symbols_resolved = bool(imports_resolved or exports_resolved)
+
+    # Skip encrypted __TEXT section scanning when FairPlay cryptid != 0
+    is_encrypted = has_enc and cryptid not in (None, 0)
+    cstrings: list[str] = []
+    objc_sels: list[str] = []
+    objc_cls: list[str] = []
+    if not is_encrypted:
+        if section_bufs[(b"__TEXT", b"__cstring")]:
+            cstrings = _read_cstrings(bytes(section_bufs[(b"__TEXT", b"__cstring")]), min_len=3)
+        if section_bufs[(b"__TEXT", b"__objc_methnames")]:
+            objc_sels = _read_cstrings(bytes(section_bufs[(b"__TEXT", b"__objc_methnames")]), min_len=2)
+        if section_bufs[(b"__TEXT", b"__objc_classname")]:
+            objc_cls = _read_cstrings(bytes(section_bufs[(b"__TEXT", b"__objc_classname")]), min_len=2)
+
+    is_objc = (
+        any(sym in import_symbols for sym in _OBJC_INDICATOR_SYMS)
+        or seen_objc_classlist
+        or bool(objc_sels)
+        or bool(objc_cls)
+    )
+    # Only claim stack canary / ARC absence when runtime imports were actually resolved
+    has_canary = any(sym in import_symbols for sym in _CANARY_SYMS) if imports_resolved else None
+    has_arc = (any(sym in import_symbols for sym in _ARC_SYMS) if is_objc else None) if imports_resolved else None
 
     unsafe_imports: dict[str, list[str]] = {}
-    if symbols:
+    if all_symbols:
         for rule_id, names in _UNSAFE_IMPORT_RULES.items():
-            matched = sorted({n.lstrip("_") for n in names if n in symbols})
+            matched = sorted({n.lstrip("_") for n in names if n in all_symbols})
             if matched:
                 unsafe_imports[rule_id] = matched
+
+    str_hits = _scan_macho_cstrings(
+        cstrings,
+        all_symbols,
+        set(objc_sels),
+        set(objc_cls),
+        rel_path="Mach-O",
+    )
 
     return MachoInfo(
         arch=arch,
@@ -249,6 +912,13 @@ def parse_macho(
         entitlements=entitlements,
         slice_offset=slice_offset,
         slice_size=len(slice_blob),
+        filetype=filetype,
+        exports=sorted(export_symbols)[:512],
+        imports_resolved=imports_resolved,
+        exports_resolved=exports_resolved,
+        objc_selectors=objc_sels[:2048],
+        objc_classes=objc_cls[:512],
+        string_findings=str_hits,
     )
 
 
@@ -274,9 +944,9 @@ def _mk_ios(rule_id: str, confidence: str, evidence: str, *, location: str, extr
 
 
 def evaluate_macho(info: MachoInfo, rel_path: str = "Mach-O") -> list[dict[str, Any]]:
-    """Convert ``MachoInfo`` hardening and symbol observations into findings."""
+    """Convert ``MachoInfo`` hardening, symbol, ObjC metadata, and string observations into findings."""
     findings: list[dict[str, Any]] = []
-    if not info.has_pie:
+    if not info.has_pie and info.filetype != _MH_DYLIB:
         findings.append(
             _mk_ios(
                 "IOS-MACHO-NO-PIE",
@@ -286,7 +956,7 @@ def evaluate_macho(info: MachoInfo, rel_path: str = "Mach-O") -> list[dict[str, 
                 extra={"arch": info.arch, "flags": info.flags},
             )
         )
-    if info.symbols_resolved and info.has_canary is False:
+    if info.imports_resolved and info.has_canary is False:
         findings.append(
             _mk_ios(
                 "IOS-MACHO-NO-CANARY",
@@ -296,7 +966,7 @@ def evaluate_macho(info: MachoInfo, rel_path: str = "Mach-O") -> list[dict[str, 
                 extra={"arch": info.arch},
             )
         )
-    if info.symbols_resolved and info.has_arc is False:
+    if info.imports_resolved and info.has_arc is False:
         findings.append(
             _mk_ios(
                 "IOS-MACHO-NO-ARC",
@@ -337,6 +1007,22 @@ def evaluate_macho(info: MachoInfo, rel_path: str = "Mach-O") -> list[dict[str, 
                 extra={"arch": info.arch, "symbols": syms},
             )
         )
+
+    for hit in info.string_findings:
+        ev = str(hit.get("evidence") or "")
+        if ev.startswith("Mach-O "):
+            ev = f"{rel_path} {ev[len('Mach-O '):]}"
+        extra = dict(hit.get("extra") or {})
+        extra["arch"] = info.arch
+        findings.append(
+            _mk_ios(
+                str(hit["rule_id"]),
+                str(hit["confidence"]),
+                ev,
+                location=rel_path,
+                extra=extra,
+            )
+        )
     return findings
 
 
@@ -349,14 +1035,17 @@ def run_rizin_macho(binary_path: Path, cfg: C.Config | dict | None = None) -> di
         return {"available": False, "status": "unavailable", "reason": f"{rz_bin} binary not installed"}
     if not binary_path.is_file() or binary_path.is_symlink():
         return {"available": True, "status": "error", "reason": f"invalid binary path: {binary_path}"}
-    res = C.run(
-        [resolved, "-q", "-2", "-c", "iIj;iij", str(binary_path)],
-        env=C.child_env(),
-        timeout=min(120, int(c.get("analyzers.rizin.timeout_sec", 120) or 120)),
-    )
+    try:
+        res = C.run(
+            [resolved, "-q", "-2", "-c", "iIj;iij", str(binary_path)],
+            env=C.child_env(c),
+            timeout=min(120, int(c.get("analyzers.rizin.timeout_sec", 120) or 120)),
+        )
+    except (OSError, ValueError) as exc:
+        return {"available": True, "status": "error", "reason": C.redact(str(exc)[:200])}
     if res.returncode != 0:
         return {"available": True, "status": "error", "reason": C.redact(res.stderr[:200] or "rizin failed")}
-    return {"available": True, "status": "ok", "stdout": res.stdout[:65536]}
+    return {"available": True, "status": "ok", "stdout": C.redact(res.stdout[:65536])}
 
 
 def run_ipsw_info(ipa_path: Path, cfg: C.Config | dict | None = None) -> dict[str, Any]:
@@ -368,11 +1057,14 @@ def run_ipsw_info(ipa_path: Path, cfg: C.Config | dict | None = None) -> dict[st
         return {"available": False, "status": "unavailable", "reason": f"{ipsw_bin} binary not installed"}
     if not ipa_path.is_file():
         return {"available": True, "status": "error", "reason": f"IPA not found: {ipa_path}"}
-    res = C.run(
-        [resolved, "macho", "info", str(ipa_path)],
-        env=C.child_env(),
-        timeout=120,
-    )
+    try:
+        res = C.run(
+            [resolved, "macho", "info", str(ipa_path)],
+            env=C.child_env(c),
+            timeout=120,
+        )
+    except (OSError, ValueError) as exc:
+        return {"available": True, "status": "error", "reason": C.redact(str(exc)[:200])}
     if res.returncode != 0:
         return {"available": True, "status": "error", "reason": C.redact(res.stderr[:200] or "ipsw failed")}
-    return {"available": True, "status": "ok", "stdout": res.stdout[:65536]}
+    return {"available": True, "status": "ok", "stdout": C.redact(res.stdout[:65536])}

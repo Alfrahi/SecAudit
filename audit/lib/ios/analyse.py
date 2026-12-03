@@ -60,10 +60,15 @@ def analyse_ipa(
     ipa_path: Path,
     cfg: C.Config | dict | None = None,
     *,
-    run_optional_tools: bool = False,
+    run_optional_tools: bool | None = None,
 ) -> dict[str, Any]:
-    """Run bounded static iOS inspection and write ``work/<bundle-slug>/static.json``."""
+    """Run bounded static iOS inspection across main/sub-bundles and write ``static.json``."""
     c = C.as_config(cfg)
+    eff_optional_tools = (
+        bool(c.get("ios.enable_optional_tools", False))
+        if run_optional_tools is None
+        else bool(run_optional_tools)
+    )
     p = Path(ipa_path)
     wd, inv = inventory_ipa(p, cfg=c)
     bundle_id = inv["package"]
@@ -73,7 +78,7 @@ def analyse_ipa(
     plist_loc = f"{parsed['app_prefix']}Info.plist"
     raw_findings: list[dict[str, Any]] = []
 
-    raw_findings.extend(IPA.plist_findings(plist, location=plist_loc))
+    raw_findings.extend(IPA.plist_findings(plist, location=plist_loc, bundle_role="app"))
 
     prov_ents = parsed.get("provision_entitlements") or {}
     if prov_ents:
@@ -83,6 +88,21 @@ def analyse_ipa(
                 location=f"{parsed['app_prefix']}embedded.mobileprovision",
             )
         )
+
+    def _summarize_macho(m_info: MACHO.MachoInfo, rel: str) -> dict[str, Any]:
+        return {
+            "path": rel,
+            "arch": m_info.arch,
+            "is_64bit": m_info.is_64bit,
+            "has_pie": m_info.has_pie,
+            "cryptid": m_info.cryptid,
+            "has_canary": m_info.has_canary,
+            "has_arc": m_info.has_arc,
+            "symbols_resolved": m_info.symbols_resolved,
+            "imports_resolved": m_info.imports_resolved,
+            "exports_resolved": m_info.exports_resolved,
+            "unsafe_imports": m_info.unsafe_imports,
+        }
 
     macho_summary: dict[str, Any] = {}
     macho_bytes = parsed.get("macho_bytes") or b""
@@ -99,20 +119,91 @@ def analyse_ipa(
                         location=f"{macho_rel}#LC_CODE_SIGNATURE",
                     )
                 )
-            macho_summary = {
-                "path": macho_rel,
-                "arch": m_info.arch,
-                "is_64bit": m_info.is_64bit,
-                "has_pie": m_info.has_pie,
-                "cryptid": m_info.cryptid,
-                "has_canary": m_info.has_canary,
-                "has_arc": m_info.has_arc,
-                "symbols_resolved": m_info.symbols_resolved,
-                "unsafe_imports": m_info.unsafe_imports,
-            }
+            macho_summary = _summarize_macho(m_info, macho_rel)
 
-    # Reuse cross-platform bundle visibility if the IPA ships a React Native / Flutter / Unity bundle
-    cov: dict[str, Any] = {"code_engine": "ios-ipa", "notes": []}
+    # Evaluate embedded PlugIns/*.appex extensions (Info.plist, entitlements, Mach-O)
+    ext_summaries: list[dict[str, Any]] = []
+    for ext in parsed.get("app_extensions") or []:
+        ext_loc = str(ext.get("location") or "")
+        ext_plist = ext.get("info_plist") or {}
+        if ext_plist:
+            raw_findings.extend(
+                IPA.plist_findings(ext_plist, location=f"{ext_loc}/Info.plist", bundle_role="extension")
+            )
+        ext_ents = ext.get("entitlements") or {}
+        if ext_ents:
+            raw_findings.extend(
+                IPA.entitlement_findings(ext_ents, location=f"{ext_loc}/embedded.mobileprovision")
+            )
+        ext_sum: dict[str, Any] = {
+            "name": ext.get("name", ""),
+            "extension_point": ext.get("extension_point", ""),
+            "path": ext.get("macho_rel", ""),
+            "skipped_reason": ext.get("skipped_reason", ""),
+        }
+        ext_bytes = ext.get("macho_bytes") or b""
+        if ext_bytes:
+            ext_info = MACHO.parse_macho(ext_bytes)
+            if ext_info is not None:
+                ext_m_rel = str(ext.get("macho_rel") or ext_loc)
+                raw_findings.extend(MACHO.evaluate_macho(ext_info, rel_path=ext_m_rel))
+                if ext_info.entitlements and not ext_ents:
+                    raw_findings.extend(
+                        IPA.entitlement_findings(
+                            ext_info.entitlements,
+                            location=f"{ext_m_rel}#LC_CODE_SIGNATURE",
+                        )
+                    )
+                ext_sum.update(_summarize_macho(ext_info, ext_m_rel))
+        ext_summaries.append(ext_sum)
+
+    # Evaluate embedded Frameworks/*.framework (Mach-O hardening & Info.plist)
+    fw_summaries: list[dict[str, Any]] = []
+    for fw in parsed.get("frameworks") or []:
+        fw_loc = str(fw.get("location") or "")
+        fw_plist = fw.get("info_plist") or {}
+        if fw_plist:
+            raw_findings.extend(
+                IPA.plist_findings(fw_plist, location=f"{fw_loc}/Info.plist", bundle_role="framework")
+            )
+        fw_sum: dict[str, Any] = {
+            "name": fw.get("name", ""),
+            "path": fw.get("macho_rel", ""),
+            "skipped_reason": fw.get("skipped_reason", ""),
+        }
+        fw_bytes = fw.get("macho_bytes") or b""
+        if fw_bytes:
+            fw_info = MACHO.parse_macho(fw_bytes)
+            if fw_info is not None:
+                fw_m_rel = str(fw.get("macho_rel") or fw_loc)
+                raw_findings.extend(MACHO.evaluate_macho(fw_info, rel_path=fw_m_rel))
+                fw_sum.update(_summarize_macho(fw_info, fw_m_rel))
+        fw_summaries.append(fw_sum)
+
+    # Evaluate PrivacyInfo.xcprivacy manifests across main app and SDKs
+    for pm in parsed.get("privacy_manifests") or []:
+        raw_findings.extend(
+            IPA.privacy_manifest_findings(pm.get("manifest") or {}, location=str(pm.get("location") or "PrivacyInfo.xcprivacy"))
+        )
+    if not parsed.get("has_main_privacy_manifest"):
+        raw_findings.append(IPA.missing_privacy_manifest_finding(location=plist_loc))
+
+    # Surface bundled Capacitor/Cordova native bridge plugins
+    cap_plugins = parsed.get("capacitor_plugins") or []
+    if cap_plugins:
+        assets = parsed.get("bundle_assets") or {}
+        cap_loc = next(
+            (k for k in ("capacitor.config.json", "assets/capacitor.config.json", "www/cordova_plugins.js", "public/cordova_plugins.js") if k in assets),
+            plist_loc,
+        )
+        raw_findings.extend(IPA.capacitor_plugin_findings(cap_plugins, location=cap_loc))
+
+    # Reuse cross-platform bundle visibility if the IPA ships a React Native / Flutter / Unity / Xamarin / Cordova / Capacitor bundle
+    cov: dict[str, Any] = {
+        "code_engine": "ios-ipa",
+        "notes": [],
+        **(parsed.get("subbundles_coverage") or {}),
+    }
     extracted_dir = wd / "ipa_assets"
     if parsed.get("bundle_assets") or parsed["framework"].get("opaque"):
         import shutil
@@ -133,13 +224,14 @@ def analyse_ipa(
             raw_findings.append(xf.as_dict())
 
     optional_tools: dict[str, Any] = {}
-    if run_optional_tools:
+    if eff_optional_tools:
         optional_tools["ipsw"] = MACHO.run_ipsw_info(p, cfg=c)
         if macho_bytes:
-            tmp_bin = wd / "ipa_assets" / Path(macho_rel).name
-            tmp_bin.parent.mkdir(parents=True, exist_ok=True)
-            tmp_bin.write_bytes(macho_bytes)
-            optional_tools["rizin"] = MACHO.run_rizin_macho(tmp_bin, cfg=c)
+            tmp_bin = (extracted_dir / Path(macho_rel).name).resolve()
+            if tmp_bin.is_relative_to(extracted_dir.resolve()):
+                tmp_bin.parent.mkdir(parents=True, exist_ok=True)
+                tmp_bin.write_bytes(macho_bytes)
+                optional_tools["rizin"] = MACHO.run_rizin_macho(tmp_bin, cfg=c)
 
     norm_findings = SC.adapt_findings(C.redact_data(raw_findings), engine="static")
     out = C.redact_data({
@@ -149,6 +241,12 @@ def analyse_ipa(
         "artifact": str(p.resolve()),
         "framework": parsed["framework"],
         "macho": macho_summary,
+        "sub_bundles": {
+            "app_extensions": ext_summaries,
+            "frameworks": fw_summaries,
+            "privacy_manifests": [pm.get("location") for pm in (parsed.get("privacy_manifests") or [])],
+            "capacitor_plugins": cap_plugins,
+        },
         "coverage": cov,
         "findings": norm_findings,
         **({"optional_tools": optional_tools} if optional_tools else {}),

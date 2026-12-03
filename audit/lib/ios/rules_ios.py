@@ -7,6 +7,10 @@ IOS_POSITIVE_IDS: frozenset[str] = frozenset({
     "DYN-IOS-SSL-PINNING-ACTIVE",
 })
 
+IOS_REDACT_RULES: frozenset[str] = frozenset({
+    "IOS-MACHO-SECRET",
+})
+
 IOS_RULE_META: dict[str, dict[str, str]] = {
     "IOS-PLIST-ATS-ARBITRARY-LOADS": {
         "title": "App Transport Security allows arbitrary cleartext loads",
@@ -393,5 +397,493 @@ IOS_RULE_META: dict[str, dict[str, str]] = {
         "impact": "Sensitive values written via NSLog appear in unified iOS system logs.",
         "remediation": "Remove sensitive logs or replace NSLog with privacy-annotated os_log.",
         "verify": "Review device console output with Console.app for sensitive data.",
+    },
+    "DYN-IOS-SSL-TRUST-DISABLED": {
+        "title": "iOS Network.framework TLS peer authentication disabled at runtime",
+        "severity": "high",
+        "masvs": "MASVS-NETWORK-2",
+        "cwe": "CWE-295",
+        "description": (
+            "sec_protocol_options_set_peer_authentication_required(false) disabled TLS "
+            "peer certificate validation on a Network.framework connection."
+        ),
+        "impact": (
+            "Any certificate, including attacker-controlled or self-signed certificates, "
+            "is accepted without validation, enabling trivial MITM interception."
+        ),
+        "remediation": (
+            "Remove sec_protocol_options_set_peer_authentication_required(false) and "
+            "enforce standard trust evaluation or pinning in sec_protocol_options_set_verify_block."
+        ),
+        "verify": "Re-run dynamic analysis with an untrusted proxy certificate and verify connection failure.",
+    },
+    "DYN-IOS-SSL-WEAK-TLS": {
+        "title": "iOS Network.framework configured with deprecated minimum TLS version",
+        "severity": "medium",
+        "masvs": "MASVS-NETWORK-2",
+        "cwe": "CWE-327",
+        "description": (
+            "sec_protocol_options_set_min_tls_protocol_version configured TLS 1.0, TLS 1.1, "
+            "or SSLv3 at runtime."
+        ),
+        "impact": (
+            "Permitting deprecated TLS protocol versions exposes sessions to protocol "
+            "downgrade and legacy cipher attacks."
+        ),
+        "remediation": (
+            "Set minimum TLS protocol version to tls_protocol_version_TLSv12 or "
+            "tls_protocol_version_TLSv13."
+        ),
+        "verify": "Observe sec_protocol_options_set_min_tls_protocol_version calls at runtime.",
+    },
+    # Expanded iOS static plist, entitlement, privacy manifest, and Mach-O rules
+    "IOS-PLIST-ATS-WEAK-TLS": {
+        "title": "App Transport Security weakens TLS version or forward secrecy",
+        "severity": "medium",
+        "masvs": "MASVS-NETWORK-1",
+        "cwe": "CWE-326",
+        "description": (
+            "Info.plist NSAppTransportSecurity sets NSExceptionMinimumTLSVersion to TLSv1.0/TLSv1.1, "
+            "disables NSExceptionRequiresForwardSecrecy, or permits NSAllowsArbitraryLoadsForMedia."
+        ),
+        "impact": (
+            "Weakened ATS TLS constraints allow downgrade to deprecated TLS versions or "
+            "non-forward-secret cipher suites."
+        ),
+        "remediation": (
+            "Require TLSv1.2+ with forward secrecy across all NSExceptionDomains and "
+            "remove NSAllowsArbitraryLoadsForMedia."
+        ),
+        "verify": "Inspect NSAppTransportSecurity in Info.plist and test with nscurl --ats-diagnostics.",
+    },
+    "IOS-PLIST-DOCUMENT-TYPES": {
+        "title": "Document types / external file handlers declared in Info.plist",
+        "severity": "low",
+        "masvs": "MASVS-PLATFORM-1",
+        "cwe": "CWE-20",
+        "description": (
+            "Info.plist registers CFBundleDocumentTypes or UTExportedTypeDeclarations allowing "
+            "external apps or Files/DocumentPicker flows to pass files into the application."
+        ),
+        "impact": (
+            "Malformed or untrusted external documents opened via application:openURL: or "
+            "UIDocumentPickerViewController can trigger parser bugs or path traversal."
+        ),
+        "remediation": (
+            "Validate file types, enforce strict file size bounds, and sanitize filenames "
+            "when importing external security-scoped URLs."
+        ),
+        "verify": "Review CFBundleDocumentTypes handlers and security-scoped URL handling code.",
+    },
+    "IOS-PLIST-BACKGROUND-SNAPSHOT": {
+        "title": "iOS background UI snapshotting not disabled in Info.plist",
+        "severity": "low",
+        "masvs": "MASVS-PLATFORM-3",
+        "cwe": "CWE-200",
+        "description": (
+            "Info.plist does not set UIApplicationExitsOnSuspend=true; iOS captures a visual "
+            "snapshot of the active screen when backgrounded unless hidden programmatically."
+        ),
+        "impact": (
+            "Sensitive balances, PII, or credentials displayed on screen may persist in "
+            "Library/Caches/Snapshots/ if not obscured during applicationWillResignActive:."
+        ),
+        "remediation": (
+            "Obscure sensitive UI windows/views in applicationWillResignActive: or "
+            "sceneWillResignActive: and restore them in applicationDidBecomeActive:."
+        ),
+        "verify": "Background the app from a sensitive screen and inspect the app switcher and snapshot cache.",
+    },
+    "IOS-PLIST-APP-EXTENSION": {
+        "title": "Embedded iOS app extension (.appex) surface declared",
+        "severity": "info",
+        "masvs": "MASVS-PLATFORM-1",
+        "cwe": "",
+        "description": (
+            "The IPA embeds one or more PlugIns/*.appex app extensions declaring an "
+            "NSExtensionPointIdentifier (e.g. Keyboard, FileProvider, Share, Widget, Intents)."
+        ),
+        "impact": (
+            "Each extension runs with its own Info.plist, entitlements, and IPC surface and "
+            "may access shared App Groups or Keychain items."
+        ),
+        "remediation": (
+            "Audit each .appex Info.plist and entitlements to enforce least privilege across "
+            "shared containers and ATS policies."
+        ),
+        "verify": "Inspect PlugIns/*.appex/Info.plist and extension entitlements.",
+    },
+    "IOS-PLIST-KEYBOARD-OPEN-ACCESS": {
+        "title": "Custom keyboard extension requests full Open Access",
+        "severity": "high",
+        "masvs": "MASVS-PRIVACY-1",
+        "cwe": "CWE-200",
+        "description": (
+            "A PlugIns/*.appex custom keyboard extension (com.apple.keyboard-service) sets "
+            "NSExtensionAttributes.RequestsOpenAccess=true."
+        ),
+        "impact": (
+            "RequestsOpenAccess grants the keyboard extension network access, shared container "
+            "access, and third-party API capability alongside full keystroke input."
+        ),
+        "remediation": (
+            "Set RequestsOpenAccess to false unless network features are strictly required, "
+            "and never transmit or persist sensitive typed input."
+        ),
+        "verify": "Check NSExtensionAttributes.RequestsOpenAccess in PlugIns/*.appex/Info.plist.",
+    },
+    "IOS-PLIST-PRIVACY-PERMISSIONS": {
+        "title": "Sensitive device privacy usage descriptions declared in Info.plist",
+        "severity": "info",
+        "masvs": "MASVS-PRIVACY-1",
+        "cwe": "CWE-250",
+        "description": (
+            "Info.plist declares NS*UsageDescription keys authorizing access to sensitive "
+            "hardware/user data (location, contacts, camera, tracking, local network)."
+        ),
+        "impact": (
+            "Always-on location, tracking (ATT), or broad contact/photo permissions increase "
+            "privacy exposure if collected beyond core product needs."
+        ),
+        "remediation": (
+            "Request the least-privileged usage scope (WhenInUse instead of Always) and "
+            "remove unused NS*UsageDescription entries."
+        ),
+        "verify": "Audit Info.plist NS*UsageDescription entries against documented features.",
+    },
+    "IOS-PRIVACY-MANIFEST-TRACKING": {
+        "title": "PrivacyInfo.xcprivacy declares tracking or linked data collection",
+        "severity": "low",
+        "masvs": "MASVS-PRIVACY-3",
+        "cwe": "CWE-359",
+        "description": (
+            "PrivacyInfo.xcprivacy declares NSPrivacyTracking=true, tracking domains in "
+            "NSPrivacyTrackingDomains, or NSPrivacyCollectedDataTypes marked as tracking/linked."
+        ),
+        "impact": (
+            "Cross-app tracking or cleartext tracking domains expand user profiling exposure "
+            "and require App Tracking Transparency (ATT) consent."
+        ),
+        "remediation": (
+            "Minimize linked/tracking data collection, enforce HTTPS on all tracking domains, "
+            "and gate tracking on ATTrackingManager authorization."
+        ),
+        "verify": "Inspect PrivacyInfo.xcprivacy NSPrivacyTracking and NSPrivacyTrackingDomains entries.",
+    },
+    "IOS-PRIVACY-MANIFEST-API": {
+        "title": "PrivacyInfo.xcprivacy Required Reasons API declaration",
+        "severity": "info",
+        "masvs": "MASVS-PRIVACY-1",
+        "cwe": "CWE-200",
+        "description": (
+            "PrivacyInfo.xcprivacy declares NSPrivacyAccessedAPITypes (Required Reasons APIs "
+            "such as UserDefaults, FileTimestamp, ActiveKeyboards, SystemBootTime, or DiskSpace)."
+        ),
+        "impact": (
+            "Required Reasons APIs can be abused for cross-app fingerprinting if declared "
+            "without valid Apple-approved reason codes."
+        ),
+        "remediation": (
+            "Ensure every NSPrivacyAccessedAPITypes entry carries accurate, minimal "
+            "NSPrivacyAccessedAPITypeReasons matching actual code usage."
+        ),
+        "verify": "Review PrivacyInfo.xcprivacy NSPrivacyAccessedAPITypes and reason codes.",
+    },
+    "IOS-PRIVACY-MANIFEST-MISSING": {
+        "title": "Main app bundle omits PrivacyInfo.xcprivacy manifest",
+        "severity": "info",
+        "masvs": "MASVS-PRIVACY-3",
+        "cwe": "",
+        "description": (
+            "No PrivacyInfo.xcprivacy file was found at the root of the main .app bundle."
+        ),
+        "impact": (
+            "Apps and embedded third-party SDKs using Required Reasons APIs or tracking require "
+            "a valid PrivacyInfo.xcprivacy declaration for App Store compliance and transparency."
+        ),
+        "remediation": "Add a PrivacyInfo.xcprivacy manifest documenting collected data and Required Reasons APIs.",
+        "verify": "Verify PrivacyInfo.xcprivacy is bundled inside Payload/<App>.app/.",
+    },
+    "IOS-XPLAT-CAPACITOR-PLUGINS": {
+        "title": "Capacitor/Cordova native JS bridge plugins bundled in IPA",
+        "severity": "info",
+        "masvs": "MASVS-PLATFORM-2",
+        "cwe": "",
+        "description": (
+            "Capacitor or Cordova native plugins were identified via capacitor.config.json "
+            "packageClassList/plugins, embedded Capacitor*.framework bundles, or cordova_plugins.js."
+        ),
+        "impact": (
+            "Each native plugin exposes privileged iOS functionality to the WebView JS context; "
+            "untrusted origin loads can reach exposed native bridge methods."
+        ),
+        "remediation": (
+            "Audit every bundled Capacitor/Cordova plugin and restrict WebView navigation "
+            "to trusted first-party origins."
+        ),
+        "verify": "Review capacitor.config.json packageClassList/plugins and embedded plugin frameworks.",
+    },
+    "IOS-ENT-APP-GROUPS": {
+        "title": "App Groups shared container entitlement declared",
+        "severity": "info",
+        "masvs": "MASVS-STORAGE-1",
+        "cwe": "CWE-922",
+        "description": (
+            "Entitlements declare com.apple.security.application-groups allowing shared file "
+            "and NSUserDefaults storage across the main app and its extensions/companion apps."
+        ),
+        "impact": (
+            "Secrets written unencrypted into App Group containers or shared UserDefaults "
+            "(initWithSuiteName:) are readable by every member app/extension in the group."
+        ),
+        "remediation": (
+            "Store sensitive credentials in the Keychain rather than shared App Group plists "
+            "and restrict group IDs to explicitly trusted companion targets."
+        ),
+        "verify": "Audit com.apple.security.application-groups usage across app and extension binaries.",
+    },
+    "IOS-ENT-ICLOUD": {
+        "title": "iCloud container / key-value storage entitlement declared",
+        "severity": "low",
+        "masvs": "MASVS-STORAGE-2",
+        "cwe": "CWE-312",
+        "description": (
+            "Entitlements declare iCloud services, CloudKit containers, or NSUbiquitousKeyValueStore "
+            "identifiers."
+        ),
+        "impact": (
+            "Data placed in iCloud containers or ubiquitous key-value stores syncs off-device "
+            "to Apple cloud storage and other user devices."
+        ),
+        "remediation": (
+            "Keep sensitive credentials/tokens excluded from iCloud sync and use local-only "
+            "Keychain accessibility classes (ThisDeviceOnly)."
+        ),
+        "verify": "Inspect code writing to NSUbiquitousKeyValueStore or CloudKit containers.",
+    },
+    "IOS-ENT-DEV-APS": {
+        "title": "Development push notification entitlement (aps-environment=development)",
+        "severity": "low",
+        "masvs": "MASVS-RESILIENCE-1",
+        "cwe": "CWE-489",
+        "description": (
+            "Provisioning or code-signature entitlements configure aps-environment=development."
+        ),
+        "impact": (
+            "Indicates a non-production/development signing profile rather than an App Store "
+            "or production distribution build."
+        ),
+        "remediation": "Re-sign release distributions with production provisioning profiles (aps-environment=production).",
+        "verify": "Verify aps-environment entitlement is production in release builds.",
+    },
+    "IOS-ENT-PRIVILEGED-SANDBOX": {
+        "title": "Privileged sandbox or code-signing bypass entitlement present",
+        "severity": "high",
+        "masvs": "MASVS-RESILIENCE-1",
+        "cwe": "CWE-250",
+        "description": (
+            "Entitlements enable sandbox weakening or dynamic unsigned code/library execution "
+            "(e.g. no-sandbox, task_for_pid-allow, disable-library-validation, allow-dyld-environment-variables)."
+        ),
+        "impact": (
+            "Weakened sandbox or library-validation entitlements permit dylib injection, "
+            "unsigned JIT/code execution, or elevated process inspection."
+        ),
+        "remediation": "Remove privileged debug/sandbox-bypass entitlements from production binaries.",
+        "verify": "Inspect codesign entitlements and provisioning profiles for disallowed keys.",
+    },
+    "IOS-MACHO-CLEARTEXT": {
+        "title": "Cleartext HTTP/WS endpoint in Mach-O __cstring literals",
+        "severity": "medium",
+        "masvs": "MASVS-NETWORK-1",
+        "cwe": "CWE-319",
+        "description": (
+            "Mach-O __TEXT,__cstring (or extracted binary string literals) contains a non-loopback "
+            "cleartext http:// or ws:// URL."
+        ),
+        "impact": "Cleartext endpoints risk passive eavesdropping and active MITM tampering.",
+        "remediation": "Migrate cleartext endpoints to HTTPS/WSS and enforce ATS.",
+        "verify": "Inspect the referenced URL call sites in the Mach-O binary and monitor runtime network calls.",
+    },
+    "IOS-MACHO-SECRET": {
+        "title": "Credential or secret-shaped literal in Mach-O strings",
+        "severity": "high",
+        "masvs": "MASVS-STORAGE-2",
+        "cwe": "CWE-798",
+        "description": (
+            "Mach-O __TEXT,__cstring strings matched a known credential token pattern or "
+            "high-entropy secret assignment (value redacted)."
+        ),
+        "impact": "Secrets embedded in Mach-O binaries are trivially extracted with strings/otool.",
+        "remediation": (
+            "Remove embedded credentials from the binary, rotate exposed keys, and issue "
+            "short-lived tokens server-side."
+        ),
+        "verify": "Re-scan the rebuilt Mach-O binary to confirm the credential literal is removed.",
+    },
+    "IOS-MACHO-SQL-INJECTION": {
+        "title": "Unparameterized SQL format string in Mach-O literals",
+        "severity": "medium",
+        "masvs": "MASVS-CODE-4",
+        "cwe": "CWE-89",
+        "description": (
+            "Mach-O __TEXT,__cstring contains SQL statements paired with printf/ObjC format "
+            "specifiers (%@, %s, %d) rather than bound '?' parameters."
+        ),
+        "impact": (
+            "Interpolating untrusted input into SQLite queries enables local SQL injection "
+            "and database tampering."
+        ),
+        "remediation": "Use sqlite3_prepare_v2 with sqlite3_bind_* parameter placeholders ('?').",
+        "verify": "Inspect SQLite query construction sites and confirm bound parameter APIs are used.",
+    },
+    "IOS-MACHO-CRYPTO-ECB": {
+        "title": "ECB cipher mode indicator in Mach-O strings or symbols",
+        "severity": "high",
+        "masvs": "MASVS-CRYPTO-1",
+        "cwe": "CWE-327",
+        "description": (
+            "Mach-O binary references kCCOptionECBMode or ECB cipher transformations "
+            "(AES/ECB, DES/ECB) in strings or symbols."
+        ),
+        "impact": "ECB mode leaks plaintext block patterns and is insecure for structured data.",
+        "remediation": "Use CryptoKit AES.GCM / ChaChaPoly or CommonCrypto CBC/CTR with HMAC and fresh IVs.",
+        "verify": "Audit CCCrypt/CCCryptorCreate call sites for kCCOptionECBMode.",
+    },
+    "IOS-MACHO-CRYPTO-CCRYPT": {
+        "title": "CommonCrypto symmetric cipher API (CCCrypt) imported",
+        "severity": "info",
+        "masvs": "MASVS-CRYPTO-1",
+        "cwe": "",
+        "description": (
+            "Mach-O imports CommonCrypto functions (_CCCrypt / _CCCryptorCreate / "
+            "_CCCryptorCreateWithMode)."
+        ),
+        "impact": (
+            "Low-level CommonCrypto calls require careful verification of algorithm (AES vs DES/RC4), "
+            "mode (avoiding kCCOptionECBMode), and random IV generation."
+        ),
+        "remediation": "Prefer Apple CryptoKit authenticated ciphers (AES.GCM, ChaChaPoly) where supported.",
+        "verify": "Review CCCrypt call sites to confirm AES-256 with random IVs and authenticated encryption.",
+    },
+    "IOS-MACHO-UIWEBVIEW": {
+        "title": "Deprecated UIWebView referenced in Mach-O metadata or symbols",
+        "severity": "medium",
+        "masvs": "MASVS-PLATFORM-2",
+        "cwe": "CWE-749",
+        "description": (
+            "Mach-O symbol table or Objective-C metadata references the deprecated UIWebView class."
+        ),
+        "impact": (
+            "UIWebView lacks WKWebView out-of-process isolation, content security controls, "
+            "and modern JavaScript bridge protections."
+        ),
+        "remediation": "Migrate all UIWebView instances (including embedded SDKs) to WKWebView.",
+        "verify": "Verify UIWebView is absent from Mach-O symbols and __objc_classname metadata.",
+    },
+    "IOS-MACHO-ALLOW-ANY-HTTPS": {
+        "title": "Deprecated NSURLRequest allowsAnyHTTPSCertificate selector in Mach-O",
+        "severity": "high",
+        "masvs": "MASVS-NETWORK-2",
+        "cwe": "CWE-295",
+        "description": (
+            "Mach-O Objective-C metadata references allowsAnyHTTPSCertificateForHost: or "
+            "setAllowsAnyHTTPSCertificate:forHost:."
+        ),
+        "impact": "Disables TLS certificate validation globally or per host, enabling silent MITM.",
+        "remediation": "Remove all private allowsAnyHTTPSCertificate selectors and enforce strict TLS trust.",
+        "verify": "Inspect Objective-C selectors and test with an untrusted proxy certificate.",
+    },
+    "IOS-MACHO-TLS-VALIDATION": {
+        "title": "Custom TLS trust / URLSession challenge handling in Mach-O",
+        "severity": "info",
+        "masvs": "MASVS-NETWORK-2",
+        "cwe": "",
+        "description": (
+            "Mach-O imports SecTrust* APIs or implements NSURLSession authentication challenge "
+            "selectors (URLSession:didReceiveChallenge:completionHandler:)."
+        ),
+        "impact": (
+            "Custom trust handlers can either enforce certificate pinning or inadvertently accept "
+            "untrusted certificates if SecTrustEvaluate errors are ignored."
+        ),
+        "remediation": "Verify trust handlers reject invalid chains and pair static review with dynamic TLS tests.",
+        "verify": "Run dynamic analysis with an untrusted test CA and confirm requests fail closed.",
+    },
+    "IOS-MACHO-PASTEBOARD": {
+        "title": "UIPasteboard clipboard access in Mach-O metadata",
+        "severity": "low",
+        "masvs": "MASVS-PRIVACY-1",
+        "cwe": "CWE-200",
+        "description": (
+            "Mach-O references UIPasteboard / generalPasteboard selectors in Objective-C metadata or symbols."
+        ),
+        "impact": (
+            "Data written to generalPasteboard without local-only/expiration options is readable "
+            "by other apps and Universal Clipboard."
+        ),
+        "remediation": "Avoid placing sensitive tokens on generalPasteboard or use setItems:options: with localOnly and expirationDate.",
+        "verify": "Review UIPasteboard callers statically and monitor runtime pasteboard hooks.",
+    },
+    "IOS-MACHO-NSUSERDEFAULTS": {
+        "title": "NSUserDefaults storage API referenced in Mach-O metadata",
+        "severity": "info",
+        "masvs": "MASVS-STORAGE-1",
+        "cwe": "CWE-922",
+        "description": (
+            "Mach-O references NSUserDefaults (standardUserDefaults / initWithSuiteName:) in "
+            "Objective-C metadata or symbols."
+        ),
+        "impact": (
+            "NSUserDefaults stores values in an unencrypted plist file and is unsuitable for "
+            "credentials, session tokens, or PII."
+        ),
+        "remediation": "Store sensitive secrets in the iOS Keychain instead of NSUserDefaults.",
+        "verify": "Inspect app Library/Preferences/*.plist after authentication to confirm no secrets are stored.",
+    },
+    "IOS-MACHO-DOCUMENT-PICKER": {
+        "title": "UIDocumentPickerViewController file import surface in Mach-O",
+        "severity": "info",
+        "masvs": "MASVS-PLATFORM-1",
+        "cwe": "CWE-20",
+        "description": (
+            "Mach-O references UIDocumentPickerViewController or documentPicker:didPickDocumentsAtURLs: "
+            "selectors."
+        ),
+        "impact": "Imported user documents from external providers must be sanitized before parsing or copying.",
+        "remediation": "Validate file extensions, MIME/UTI types, and canonical destination paths on import.",
+        "verify": "Review documentPicker delegate callbacks for path-traversal and size bounds checks.",
+    },
+    "IOS-MACHO-CUSTOM-KEYBOARD": {
+        "title": "Custom keyboard / extension point policy API referenced in Mach-O",
+        "severity": "info",
+        "masvs": "MASVS-PRIVACY-1",
+        "cwe": "",
+        "description": (
+            "Mach-O references UIInputViewController or application:shouldAllowExtensionPointIdentifier: "
+            "in Objective-C metadata."
+        ),
+        "impact": (
+            "Custom keyboards handle user keystrokes, while apps handling sensitive credentials should "
+            "consider restricting third-party keyboard extensions on sensitive screens."
+        ),
+        "remediation": "Disallow third-party keyboard extensions on sensitive auth screens and avoid logging keystrokes.",
+        "verify": "Test sensitive input fields with third-party keyboards and review shouldAllowExtensionPointIdentifier:.",
+    },
+    "IOS-MACHO-ANTIDEBUG": {
+        "title": "Anti-debugging APIs or indicators referenced in Mach-O",
+        "severity": "info",
+        "masvs": "MASVS-RESILIENCE-4",
+        "cwe": "",
+        "description": (
+            "Mach-O imports _ptrace / _sysctl / _sysctlbyname / _task_get_exception_ports or "
+            "references PT_DENY_ATTACH / P_TRACED / KERN_PROC anti-debug symbols."
+        ),
+        "impact": (
+            "Indicates presence of runtime debugger detection (PT_DENY_ATTACH or sysctl P_TRACED) "
+            "or system inspection; verify whether sysctl is used for P_TRACED checks."
+        ),
+        "remediation": "Ensure anti-debug checks are paired with server-side controls and do not rely solely on client checks.",
+        "verify": "Inspect _ptrace/_sysctl cross-references or verify debugger detection behavior dynamically.",
     },
 }

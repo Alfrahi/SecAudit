@@ -2728,7 +2728,7 @@
       ]
     }
   },
-  "ios_rule_count": 27,
+  "ios_rule_count": 56,
   "ios_rules": {
     "DYN-IOS-AUTH-BIOMETRIC": {
       "masvs": "MASVS-AUTH-2",
@@ -2834,6 +2834,18 @@
       ],
       "cwe": []
     },
+    "DYN-IOS-SSL-TRUST-DISABLED": {
+      "masvs": "MASVS-NETWORK-2",
+      "maswe": [
+        "MASWE-0027"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0230"
+      ],
+      "cwe": [
+        "CWE-295"
+      ]
+    },
     "DYN-IOS-SSL-UNPIN": {
       "masvs": "MASVS-NETWORK-2",
       "maswe": [
@@ -2846,6 +2858,19 @@
       ],
       "cwe": []
     },
+    "DYN-IOS-SSL-WEAK-TLS": {
+      "masvs": "MASVS-NETWORK-2",
+      "maswe": [
+        "MASWE-0026",
+        "MASWE-0027"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0230"
+      ],
+      "cwe": [
+        "CWE-327"
+      ]
+    },
     "DYN-IOS-WEBVIEW": {
       "masvs": "MASVS-PLATFORM-2",
       "maswe": [
@@ -2857,6 +2882,16 @@
       ],
       "cwe": [
         "CWE-749"
+      ]
+    },
+    "IOS-ENT-APP-GROUPS": {
+      "masvs": "MASVS-STORAGE-1",
+      "maswe": [
+        "MASWE-0001"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-922"
       ]
     },
     "IOS-ENT-ASSOCIATED-DOMAINS": {
@@ -2882,6 +2917,30 @@
         "CWE-489"
       ]
     },
+    "IOS-ENT-DEV-APS": {
+      "masvs": "MASVS-RESILIENCE-1",
+      "maswe": [
+        "MASWE-0061"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0268"
+      ],
+      "cwe": [
+        "CWE-489"
+      ]
+    },
+    "IOS-ENT-ICLOUD": {
+      "masvs": "MASVS-STORAGE-2",
+      "maswe": [
+        "MASWE-0006"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0270"
+      ],
+      "cwe": [
+        "CWE-312"
+      ]
+    },
     "IOS-ENT-KEYCHAIN-GROUPS": {
       "masvs": "MASVS-STORAGE-1",
       "maswe": [
@@ -2889,6 +2948,38 @@
       ],
       "mastg_tests": [
         "MASTG-TEST-0215"
+      ],
+      "cwe": []
+    },
+    "IOS-ENT-PRIVILEGED-SANDBOX": {
+      "masvs": "MASVS-RESILIENCE-1",
+      "maswe": [
+        "MASWE-0063"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-250"
+      ]
+    },
+    "IOS-MACHO-ALLOW-ANY-HTTPS": {
+      "masvs": "MASVS-NETWORK-2",
+      "maswe": [
+        "MASWE-0027"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0230"
+      ],
+      "cwe": [
+        "CWE-295"
+      ]
+    },
+    "IOS-MACHO-ANTIDEBUG": {
+      "masvs": "MASVS-RESILIENCE-4",
+      "maswe": [
+        "MASWE-0064"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0275"
       ],
       "cwe": []
     },
@@ -2904,6 +2995,18 @@
         "CWE-120"
       ]
     },
+    "IOS-MACHO-CLEARTEXT": {
+      "masvs": "MASVS-NETWORK-1",
+      "maswe": [
+        "MASWE-0026"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0228"
+      ],
+      "cwe": [
+        "CWE-319"
+      ]
+    },
     "IOS-MACHO-COMMAND-EXEC-IMPORT": {
       "masvs": "MASVS-CODE-4",
       "maswe": [
@@ -2914,6 +3017,46 @@
       ],
       "cwe": [
         "CWE-78"
+      ]
+    },
+    "IOS-MACHO-CRYPTO-CCRYPT": {
+      "masvs": "MASVS-CRYPTO-1",
+      "maswe": [
+        "MASWE-0007"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0210"
+      ],
+      "cwe": []
+    },
+    "IOS-MACHO-CRYPTO-ECB": {
+      "masvs": "MASVS-CRYPTO-1",
+      "maswe": [
+        "MASWE-0007"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0210"
+      ],
+      "cwe": [
+        "CWE-327"
+      ]
+    },
+    "IOS-MACHO-CUSTOM-KEYBOARD": {
+      "masvs": "MASVS-PRIVACY-1",
+      "maswe": [
+        "MASWE-0031"
+      ],
+      "mastg_tests": [],
+      "cwe": []
+    },
+    "IOS-MACHO-DOCUMENT-PICKER": {
+      "masvs": "MASVS-PLATFORM-1",
+      "maswe": [
+        "MASWE-0050"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-20"
       ]
     },
     "IOS-MACHO-DYNAMIC-LOADER-IMPORT": {
@@ -2975,6 +3118,75 @@
         "CWE-119"
       ]
     },
+    "IOS-MACHO-NSUSERDEFAULTS": {
+      "masvs": "MASVS-STORAGE-1",
+      "maswe": [
+        "MASWE-0001"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0213"
+      ],
+      "cwe": [
+        "CWE-922"
+      ]
+    },
+    "IOS-MACHO-PASTEBOARD": {
+      "masvs": "MASVS-PRIVACY-1",
+      "maswe": [
+        "MASWE-0030"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0219"
+      ],
+      "cwe": [
+        "CWE-200"
+      ]
+    },
+    "IOS-MACHO-SECRET": {
+      "masvs": "MASVS-STORAGE-2",
+      "maswe": [
+        "MASWE-0004"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-798"
+      ]
+    },
+    "IOS-MACHO-SQL-INJECTION": {
+      "masvs": "MASVS-CODE-4",
+      "maswe": [
+        "MASWE-0050"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-89"
+      ]
+    },
+    "IOS-MACHO-TLS-VALIDATION": {
+      "masvs": "MASVS-NETWORK-2",
+      "maswe": [
+        "MASWE-0027",
+        "MASWE-0028"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0230",
+        "MASTG-TEST-0240"
+      ],
+      "cwe": []
+    },
+    "IOS-MACHO-UIWEBVIEW": {
+      "masvs": "MASVS-PLATFORM-2",
+      "maswe": [
+        "MASWE-0033",
+        "MASWE-0046"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0260"
+      ],
+      "cwe": [
+        "CWE-749"
+      ]
+    },
     "IOS-MACHO-UNENCRYPTED": {
       "masvs": "MASVS-RESILIENCE-1",
       "maswe": [
@@ -2998,6 +3210,14 @@
         "CWE-327"
       ]
     },
+    "IOS-PLIST-APP-EXTENSION": {
+      "masvs": "MASVS-PLATFORM-1",
+      "maswe": [
+        "MASWE-0031"
+      ],
+      "mastg_tests": [],
+      "cwe": []
+    },
     "IOS-PLIST-ATS-ARBITRARY-LOADS": {
       "masvs": "MASVS-NETWORK-1",
       "maswe": [
@@ -3010,6 +3230,38 @@
         "CWE-319"
       ]
     },
+    "IOS-PLIST-ATS-WEAK-TLS": {
+      "masvs": "MASVS-NETWORK-1",
+      "maswe": [
+        "MASWE-0026"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0228"
+      ],
+      "cwe": [
+        "CWE-326"
+      ]
+    },
+    "IOS-PLIST-BACKGROUND-SNAPSHOT": {
+      "masvs": "MASVS-PLATFORM-3",
+      "maswe": [
+        "MASWE-0038"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-200"
+      ]
+    },
+    "IOS-PLIST-DOCUMENT-TYPES": {
+      "masvs": "MASVS-PLATFORM-1",
+      "maswe": [
+        "MASWE-0050"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-20"
+      ]
+    },
     "IOS-PLIST-FILE-SHARING": {
       "masvs": "MASVS-STORAGE-1",
       "maswe": [
@@ -3020,6 +3272,26 @@
       ],
       "cwe": [
         "CWE-922"
+      ]
+    },
+    "IOS-PLIST-KEYBOARD-OPEN-ACCESS": {
+      "masvs": "MASVS-PRIVACY-1",
+      "maswe": [
+        "MASWE-0031"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-200"
+      ]
+    },
+    "IOS-PLIST-PRIVACY-PERMISSIONS": {
+      "masvs": "MASVS-PRIVACY-1",
+      "maswe": [
+        "MASWE-0066"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-250"
       ]
     },
     "IOS-PLIST-QUERY-SCHEMES": {
@@ -3046,6 +3318,45 @@
       "cwe": [
         "CWE-926"
       ]
+    },
+    "IOS-PRIVACY-MANIFEST-API": {
+      "masvs": "MASVS-PRIVACY-1",
+      "maswe": [
+        "MASWE-0073"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-200"
+      ]
+    },
+    "IOS-PRIVACY-MANIFEST-MISSING": {
+      "masvs": "MASVS-PRIVACY-3",
+      "maswe": [
+        "MASWE-0073"
+      ],
+      "mastg_tests": [],
+      "cwe": []
+    },
+    "IOS-PRIVACY-MANIFEST-TRACKING": {
+      "masvs": "MASVS-PRIVACY-3",
+      "maswe": [
+        "MASWE-0073",
+        "MASWE-0074"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-359"
+      ]
+    },
+    "IOS-XPLAT-CAPACITOR-PLUGINS": {
+      "masvs": "MASVS-PLATFORM-2",
+      "maswe": [
+        "MASWE-0033"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0260"
+      ],
+      "cwe": []
     }
   }
 }
