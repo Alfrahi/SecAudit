@@ -74,6 +74,7 @@ def _scan_config_digest(c: C.Config, *, include_sdk_scan: bool) -> str:
         "thirdparty_weight": c.get("scan.thirdparty_weight", 0.5),
         "sdk_findings_cap": c.get("scan.sdk_findings_cap", 20),
         "secrets": dict(c.get("scan.secrets", {}) or {}),
+        "crossplatform": dict(c.get("scan.crossplatform", {}) or {}),
         "graph_enabled": bool(c.get("scan.graph_enabled", True)),
         "graph_max_nodes": c.get("scan.graph_max_nodes", 500),
         "graph_max_edges": c.get("scan.graph_max_edges", 2000),

@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "rule_count": 185,
+  "rule_count": 206,
   "rules": {
     "AUTH-BIOMETRIC-NO-CRYPTO": {
       "masvs": "MASVS-AUTH-2",
@@ -2358,6 +2358,284 @@
       ],
       "cwe": [
         "CWE-1022"
+      ]
+    },
+    "XPLAT-RN-HERMES": {
+      "masvs": "MASVS-RESILIENCE-1",
+      "maswe": [
+        "MASWE-0051"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0324",
+        "MASTG-TEST-0325"
+      ],
+      "cwe": []
+    },
+    "XPLAT-RN-CLEARTEXT": {
+      "masvs": "MASVS-NETWORK-1",
+      "maswe": [
+        "MASWE-0026"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0233",
+        "MASTG-TEST-0235"
+      ],
+      "cwe": [
+        "CWE-319"
+      ]
+    },
+    "XPLAT-RN-SECRET": {
+      "masvs": "MASVS-STORAGE-2",
+      "maswe": [
+        "MASWE-0001"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0207",
+        "MASTG-TEST-0287",
+        "MASTG-TEST-0320"
+      ],
+      "cwe": [
+        "CWE-798"
+      ]
+    },
+    "XPLAT-RN-ASYNCSTORAGE": {
+      "masvs": "MASVS-STORAGE-1",
+      "maswe": [
+        "MASWE-0001"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0207",
+        "MASTG-TEST-0287",
+        "MASTG-TEST-0320"
+      ],
+      "cwe": [
+        "CWE-922"
+      ]
+    },
+    "XPLAT-FLUTTER-METADATA": {
+      "masvs": "MASVS-RESILIENCE-1",
+      "maswe": [
+        "MASWE-0051"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0324",
+        "MASTG-TEST-0325"
+      ],
+      "cwe": []
+    },
+    "XPLAT-FLUTTER-CLEARTEXT": {
+      "masvs": "MASVS-NETWORK-1",
+      "maswe": [
+        "MASWE-0026"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0233",
+        "MASTG-TEST-0235"
+      ],
+      "cwe": [
+        "CWE-319"
+      ]
+    },
+    "XPLAT-FLUTTER-SECRET": {
+      "masvs": "MASVS-STORAGE-2",
+      "maswe": [
+        "MASWE-0001"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0207",
+        "MASTG-TEST-0287",
+        "MASTG-TEST-0320"
+      ],
+      "cwe": [
+        "CWE-798"
+      ]
+    },
+    "XPLAT-UNITY-IL2CPP": {
+      "masvs": "MASVS-RESILIENCE-1",
+      "maswe": [
+        "MASWE-0051"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0324",
+        "MASTG-TEST-0325"
+      ],
+      "cwe": []
+    },
+    "XPLAT-UNITY-CLEARTEXT": {
+      "masvs": "MASVS-NETWORK-1",
+      "maswe": [
+        "MASWE-0026"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0233",
+        "MASTG-TEST-0235"
+      ],
+      "cwe": [
+        "CWE-319"
+      ]
+    },
+    "XPLAT-UNITY-SECRET": {
+      "masvs": "MASVS-STORAGE-2",
+      "maswe": [
+        "MASWE-0001"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0207",
+        "MASTG-TEST-0287",
+        "MASTG-TEST-0320"
+      ],
+      "cwe": [
+        "CWE-798"
+      ]
+    },
+    "XPLAT-XAMARIN-ASSEMBLIES": {
+      "masvs": "MASVS-RESILIENCE-1",
+      "maswe": [
+        "MASWE-0051"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0324",
+        "MASTG-TEST-0325"
+      ],
+      "cwe": []
+    },
+    "XPLAT-XAMARIN-CLEARTEXT": {
+      "masvs": "MASVS-NETWORK-1",
+      "maswe": [
+        "MASWE-0026"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0233",
+        "MASTG-TEST-0235"
+      ],
+      "cwe": [
+        "CWE-319"
+      ]
+    },
+    "XPLAT-XAMARIN-SECRET": {
+      "masvs": "MASVS-STORAGE-2",
+      "maswe": [
+        "MASWE-0001"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0207",
+        "MASTG-TEST-0287",
+        "MASTG-TEST-0320"
+      ],
+      "cwe": [
+        "CWE-798"
+      ]
+    },
+    "XPLAT-CORDOVA-CONFIG": {
+      "masvs": "MASVS-PLATFORM-2",
+      "maswe": [
+        "MASWE-0033",
+        "MASWE-0035"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0398",
+        "MASTG-TEST-0399",
+        "MASTG-TEST-0400"
+      ],
+      "cwe": [
+        "CWE-749"
+      ]
+    },
+    "XPLAT-CORDOVA-CLEARTEXT": {
+      "masvs": "MASVS-NETWORK-1",
+      "maswe": [
+        "MASWE-0026"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0233",
+        "MASTG-TEST-0235"
+      ],
+      "cwe": [
+        "CWE-319"
+      ]
+    },
+    "XPLAT-CORDOVA-SECRET": {
+      "masvs": "MASVS-STORAGE-2",
+      "maswe": [
+        "MASWE-0001"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0207",
+        "MASTG-TEST-0287",
+        "MASTG-TEST-0320"
+      ],
+      "cwe": [
+        "CWE-798"
+      ]
+    },
+    "XPLAT-CORDOVA-STORAGE": {
+      "masvs": "MASVS-STORAGE-1",
+      "maswe": [
+        "MASWE-0001"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0207",
+        "MASTG-TEST-0287",
+        "MASTG-TEST-0320"
+      ],
+      "cwe": [
+        "CWE-922"
+      ]
+    },
+    "XPLAT-CAPACITOR-CONFIG": {
+      "masvs": "MASVS-PLATFORM-2",
+      "maswe": [
+        "MASWE-0033",
+        "MASWE-0035"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0398",
+        "MASTG-TEST-0399",
+        "MASTG-TEST-0400"
+      ],
+      "cwe": [
+        "CWE-749"
+      ]
+    },
+    "XPLAT-CAPACITOR-CLEARTEXT": {
+      "masvs": "MASVS-NETWORK-1",
+      "maswe": [
+        "MASWE-0026"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0233",
+        "MASTG-TEST-0235"
+      ],
+      "cwe": [
+        "CWE-319"
+      ]
+    },
+    "XPLAT-CAPACITOR-SECRET": {
+      "masvs": "MASVS-STORAGE-2",
+      "maswe": [
+        "MASWE-0001"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0207",
+        "MASTG-TEST-0287",
+        "MASTG-TEST-0320"
+      ],
+      "cwe": [
+        "CWE-798"
+      ]
+    },
+    "XPLAT-CAPACITOR-STORAGE": {
+      "masvs": "MASVS-STORAGE-1",
+      "maswe": [
+        "MASWE-0001"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0207",
+        "MASTG-TEST-0287",
+        "MASTG-TEST-0320"
+      ],
+      "cwe": [
+        "CWE-922"
       ]
     }
   }

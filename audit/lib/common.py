@@ -1223,6 +1223,18 @@ def validate_config(cfg: dict) -> list[str]:
             elif float(budget_v) <= 0.0:
                 warnings.append(f"budgets.{stage_k} must be positive, got {budget_v}")
 
+    scan_cfg = cfg.get("scan")
+    if isinstance(scan_cfg, dict):
+        xplat_cfg = scan_cfg.get("crossplatform")
+        if isinstance(xplat_cfg, dict):
+            for xk in ("max_file_bytes", "max_total_bytes", "chunk_bytes", "max_decompressed_bytes"):
+                if xk in xplat_cfg and xplat_cfg[xk] is not None:
+                    xv = xplat_cfg[xk]
+                    if isinstance(xv, bool) or not isinstance(xv, int) or xv <= 0:
+                        warnings.append(
+                            f"scan.crossplatform.{xk} expected positive integer, got {xv!r}"
+                        )
+
     for w in warnings:
         warn(f"config schema warning: {w}")
 

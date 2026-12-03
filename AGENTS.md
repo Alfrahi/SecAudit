@@ -62,7 +62,7 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1318 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1334 passed,
   6 skipped (~60s). No device or network is touched, but the fixture-pipeline
   tests in `TestFindingIdentityStability` do invoke apktool/jadx, so a checkout
   without the vendored tools is not assumed green. (The count is asserted
@@ -111,9 +111,12 @@ discrepancy and fix the right doc — don't silently pick one.
 - `report.py` and `static.py` are **facades** over split sub-modules
   (`report_{common,baseline,arbitrate,load,score,diff,render}.py` and
   `static_{common,decode,manifest,scan_code,scan_smali,scan_native,scan_resources,crossplatform,graph,webview,analyse}.py`).
-  `static_crossplatform.py` runs bounded offline extractors for React Native
+  `static_crossplatform.py` runs chunked bounded offline extractors (`config.json: scan.crossplatform`) for React Native
   (`index.android.bundle` / Hermes `.hbc`), Flutter (`libapp.so` / `libflutter.so`),
-  Unity IL2CPP (`global-metadata.dat` / `libil2cpp.so`), and Xamarin assemblies
+  Unity IL2CPP (`global-metadata.dat` / `libil2cpp.so`), Xamarin / .NET MAUI
+  (`assemblies/*.dll`, `assemblies.blob` `XABA`/`XALZ` LZ4 + UTF-16LE / `#US`),
+  Cordova (`res/xml/config.xml` + `assets/www/`), and Capacitor
+  (`assets/capacitor.config.json` + `assets/public/`)
   without duplicating Java AST rules, recording scanned vs opaque byte counts
   into `static.json` (`coverage.crossplatform_scan`) and `coverage.json`.
   `audit/lib/ios/` (`ipa.py`, `macho.py`, `rules_ios.py`, `analyse.py`,

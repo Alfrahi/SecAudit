@@ -2,17 +2,24 @@
 
 Complements ``static_manifest.detect_framework()`` (``MANIFEST-FRAMEWORK``) by
 extracting concrete security signals and honest byte-level coverage accounting
-from bundled React Native, Flutter, Unity IL2CPP, and Xamarin/.NET artifacts
+from bundled React Native, Flutter, Unity IL2CPP, Xamarin/.NET MAUI (including
+``XABA`` assembly stores, ``XALZ`` LZ4-compressed blocks, and UTF-16LE ``#US``
+user strings), Cordova (``res/xml/config.xml`` + ``assets/www/**``), and
+Capacitor (``assets/capacitor.config.json`` + ``assets/public/**``) artifacts
 without executing any APK-derived binaries or claiming full bytecode
 decompilation.
 """
 from __future__ import annotations
 
+import codecs
+import ipaddress
+import json
 import os
 import re
 import struct
+import xml.etree.ElementTree as ET
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 from urllib.parse import urlparse
 
 from . import common as C
@@ -21,20 +28,38 @@ from . import secrets
 
 from .static_common import _cov_sink, _effective_cfg, _evidence_locations_cap, _get_secrets_config
 
-XPLAT_MAX_FILE_BYTES = 16 * 1024 * 1024
-XPLAT_MAX_TOTAL_BYTES = 32 * 1024 * 1024
+XPLAT_MAX_FILE_BYTES = 64 * 1024 * 1024
+XPLAT_MAX_TOTAL_BYTES = 128 * 1024 * 1024
+XPLAT_CHUNK_BYTES = 1024 * 1024
+XPLAT_MAX_DECOMPRESSED_BYTES = 64 * 1024 * 1024
+XPLAT_MAX_XABA_ENTRIES = 4096
+XPLAT_CONFIG_MAX_BYTES = 4 * 1024 * 1024
+XPLAT_MAX_WEB_FILES = 256
 
 _HERMES_MAGIC = b"\xc6\x1f\xbc\x03\xc1\x03\x19\x1f"
 _IL2CPP_METADATA_MAGIC = b"\xaf\x1b\xb1\xfa"
 _XAMARIN_BLOB_MAGICS = (b"XABA", b"XALZ")
+_DOTNET_BSJB_MAGIC = b"BSJB"
 
 _PRINTABLE_ASCII_RE = re.compile(rb"[\x20-\x7e]{6,512}")
+_PRINTABLE_UTF16LE_RE = re.compile(rb"(?:[\x20-\x7e]\x00){6,512}")
 _HTTP_URL_RE = re.compile(r"http://[A-Za-z0-9._~:/?#\[\]@!$&'()*+,;=%-]{4,220}")
 _JS_KV_SECRET_RE = re.compile(
-    r"""(?i)\b([A-Za-z_][A-Za-z0-9_]{1,48}(?:key|secret|token|password|passwd|auth|credential|api_?key|access_?key)[A-Za-z0-9_]{0,24})\b\s*[:=]\s*['"]([^'"\n\\]{8,180})['"]"""
+    r"""(?i)(?:^|(?<=[^A-Za-z0-9_]))['"]?([A-Za-z_][A-Za-z0-9_]{1,48}(?:key|secret|token|password|passwd|auth|credential|api_?key|access_?key)[A-Za-z0-9_]{0,24})['"]?\s*[:=]\s*['"]([^'"\n\\]{8,180})['"]"""
+)
+_BINARY_KV_SECRET_RE = re.compile(
+    r"""(?i)\b([A-Za-z_][A-Za-z0-9_]{1,48}(?:key|secret|token|password|passwd|auth|credential|api_?key|access_?key)[A-Za-z0-9_]{0,24})\b\s*[:=]\s*['"]?([^\s'"\\]{8,180})['"]?"""
 )
 _JS_ASYNC_STORAGE_RE = re.compile(
     r"""AsyncStorage\.(?:setItem|multiSet|getItem)\s*\(\s*(?:\[\s*\[\s*)?['"]([^'"\n\\]{2,120})['"]"""
+)
+_WEB_STORAGE_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"""(?:window\.)?(?:localStorage|sessionStorage)\.(?:setItem|getItem)\s*\(\s*['"]([^'"\n\\]{2,120})['"]"""),
+    re.compile(r"""(?:window\.)?(?:localStorage|sessionStorage)\s*\[\s*['"]([^'"\n\\]{2,120})['"]\s*\]\s*="""),
+    re.compile(r"""(?:window\.)?(?:localStorage|sessionStorage)\.([A-Za-z_][A-Za-z0-9_]{2,80})\s*="""),
+    re.compile(r"""(?:Preferences|Storage|CapacitorStorage)\.(?:set|get)\s*\(\s*\{\s*key\s*:\s*['"]([^'"\n\\]{2,120})['"]"""),
+    re.compile(r"""NativeStorage\.(?:setItem|getItem)\s*\(\s*['"]([^'"\n\\]{2,120})['"]"""),
+    _JS_ASYNC_STORAGE_RE,
 )
 _KNOWN_TOKEN_RES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("stripe", re.compile(r"\b(?:sk|pk)_live_[0-9A-Za-z]{16,}\b")),
@@ -82,9 +107,42 @@ _BENIGN_HTTP_HOSTS = frozenset({
     "www.example.com",
     "example.org",
     "example.net",
+    "schema.org",
+    "ogp.me",
+    "xmlns.com",
+    "cordova.io",
+    "ionicframework.com",
+    "capacitorjs.com",
+    "mozilla.org",
+    "developer.mozilla.org",
+    "jquery.com",
+    "jquery.org",
+    "angularjs.org",
+    "getbootstrap.com",
 })
 
+_LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
+
 _BORINGSSL_MARKERS = (b"BoringSSL", b"boringssl", b"dart:io", b"Dart VM", b"flutter/")
+
+_SKIP_WEB_DIRS = frozenset({
+    "node_modules",
+    "bower_components",
+    ".git",
+    "cordova-js-src",
+})
+
+_VENDOR_MINIFIED_NAME_RE = re.compile(
+    r"^(?:"
+    r"(?:cordova|cordova_plugins)(?:\.min)?|"
+    r"(?:jquery|bootstrap|angular|react|react-dom|vue|lodash|moment|ionic\.bundle)"
+    r"(?:[.-]\d[\w.-]*)?(?:\.production)?(?:\.min)?|"
+    r"(?:polyfills?|zone|vendor)(?:[.-](?:\d[\w.-]*|[0-9a-f]{6,}))?(?:\.min)?"
+    r")\.(?:m|c)?js$",
+    re.IGNORECASE,
+)
+
+_WEB_ASSET_EXTS = (".js", ".mjs", ".cjs", ".html", ".htm", ".json")
 
 CROSSPLATFORM_RULE_META: dict[str, dict[str, str]] = {
     "XPLAT-RN-HERMES": {
@@ -296,11 +354,12 @@ CROSSPLATFORM_RULE_META: dict[str, dict[str, str]] = {
         "cwe": "",
         "description": (
             "Xamarin/.NET MAUI assembly files (assemblies/*.dll or "
-            "assemblies.blob) were detected and inspected under a bounded size cap."
+            "assemblies.blob XABA/XALZ stores) were unpacked and inspected under "
+            "a bounded size budget."
         ),
         "impact": (
             "C#/.NET IL assemblies contain application logic outside Java/Kotlin "
-            "rules and may embed endpoints or credentials."
+            "rules and may embed endpoints or credentials in ASCII or UTF-16LE #US heaps."
         ),
         "remediation": (
             "Protect sensitive server communication with TLS, avoid client secrets "
@@ -315,7 +374,7 @@ CROSSPLATFORM_RULE_META: dict[str, dict[str, str]] = {
         "cwe": "CWE-319",
         "description": (
             "A cleartext http:// URL was extracted from Xamarin/.NET user "
-            "assembly strings."
+            "assembly ASCII or UTF-16LE (#US) strings."
         ),
         "impact": "Cleartext HTTP communication exposes data in transit.",
         "remediation": "Use HTTPS endpoints in HttpClient/WebClient calls.",
@@ -328,11 +387,170 @@ CROSSPLATFORM_RULE_META: dict[str, dict[str, str]] = {
         "cwe": "CWE-798",
         "description": (
             "A credential-shaped token format was detected inside Xamarin/.NET "
-            "user assembly strings."
+            "user assembly ASCII or UTF-16LE (#US) strings."
         ),
         "impact": "Managed .NET assemblies can be decompiled directly to C# source.",
         "remediation": "Remove client-side secrets from managed assemblies and rotate exposed tokens.",
         "verify": "Confirm the credential literal is removed from packaged assemblies.",
+    },
+    "XPLAT-CORDOVA-CONFIG": {
+        "title": "Insecure Cordova WebView or origin configuration",
+        "severity": "medium",
+        "masvs": "MASVS-PLATFORM-2",
+        "cwe": "CWE-749",
+        "description": (
+            "Cordova res/xml/config.xml permits wildcard origins or navigations, "
+            "cleartext remote origins, permissive allow-intent rules, or insecure "
+            "WebView/cleartext preferences."
+        ),
+        "impact": (
+            "Overly permissive origins or navigations let untrusted or MITM-tampered "
+            "pages execute inside the Cordova WebView with access to native plugins."
+        ),
+        "remediation": (
+            "Restrict <access origin> and <allow-navigation> to explicit https:// origins, "
+            "scope <allow-intent> tightly, disable AndroidInsecureFileModeEnabled and "
+            "AllowUntrustedCerts, and remove cleartext plugins/preferences."
+        ),
+        "verify": (
+            "Inspect res/xml/config.xml for <access>, <allow-navigation>, "
+            "<allow-intent>, <content>, and security <preference> directives."
+        ),
+    },
+    "XPLAT-CORDOVA-CLEARTEXT": {
+        "title": "Cleartext HTTP endpoint in Cordova web assets",
+        "severity": "medium",
+        "masvs": "MASVS-NETWORK-1",
+        "cwe": "CWE-319",
+        "description": (
+            "A cleartext http:// URL was extracted from bundled Cordova HTML or "
+            "JavaScript assets under assets/www/."
+        ),
+        "impact": (
+            "Cleartext HTTP requests from the Cordova WebView can be intercepted "
+            "or modified on untrusted networks."
+        ),
+        "remediation": "Migrate all remote API and resource URLs in assets/www/ to HTTPS.",
+        "verify": "Search assets/www/ for http:// URLs and confirm dynamic traffic uses TLS.",
+    },
+    "XPLAT-CORDOVA-SECRET": {
+        "title": "Credential or API token in Cordova web assets",
+        "severity": "high",
+        "masvs": "MASVS-STORAGE-2",
+        "cwe": "CWE-798",
+        "description": (
+            "A credential-shaped literal or secret token format was extracted from "
+            "Cordova assets under assets/www/ or res/xml/config.xml."
+        ),
+        "impact": (
+            "Secrets embedded in Cordova web assets or config.xml are directly "
+            "readable after unpacking the APK."
+        ),
+        "remediation": (
+            "Remove private credentials from Cordova assets, issue short-lived "
+            "server-backed tokens, and rotate any exposed values."
+        ),
+        "verify": "Search assets/www/ and res/xml/config.xml to confirm the secret literal is removed.",
+    },
+    "XPLAT-CORDOVA-STORAGE": {
+        "title": "Sensitive key stored in unencrypted Cordova WebView storage",
+        "severity": "medium",
+        "masvs": "MASVS-STORAGE-1",
+        "cwe": "CWE-922",
+        "description": (
+            "Cordova web assets reference a sensitive key in unencrypted Web Storage "
+            "(localStorage/sessionStorage) or plain NativeStorage/AsyncStorage."
+        ),
+        "impact": (
+            "Tokens, credentials, or session state written to plain WebView storage "
+            "are persisted unencrypted on disk."
+        ),
+        "remediation": (
+            "Store sensitive tokens in Android Keystore-backed encrypted storage "
+            "plugins rather than localStorage or sessionStorage."
+        ),
+        "verify": (
+            "Inspect WebView Local Storage and app storage directories on-device "
+            "after sign-in to confirm sensitive values are absent or encrypted."
+        ),
+    },
+    "XPLAT-CAPACITOR-CONFIG": {
+        "title": "Insecure Capacitor server or WebView configuration",
+        "severity": "medium",
+        "masvs": "MASVS-PLATFORM-2",
+        "cwe": "CWE-749",
+        "description": (
+            "Capacitor assets/capacitor.config.json enables cleartext traffic, "
+            "androidScheme='http', remote server.url loading, permissive allowNavigation, "
+            "mixed content, or WebView debugging."
+        ),
+        "impact": (
+            "Cleartext schemes, remote server.url overrides, or wildcard allowNavigation "
+            "expose the Capacitor WebView and its native plugin bridge to untrusted origins."
+        ),
+        "remediation": (
+            "Set server.androidScheme to 'https', remove dev server.url and "
+            "server.cleartext=true, restrict server.allowNavigation to trusted HTTPS hosts, "
+            "and disable allowMixedContent and webContentsDebuggingEnabled."
+        ),
+        "verify": "Inspect assets/capacitor.config.json server and android sections before release.",
+    },
+    "XPLAT-CAPACITOR-CLEARTEXT": {
+        "title": "Cleartext HTTP endpoint in Capacitor web assets",
+        "severity": "medium",
+        "masvs": "MASVS-NETWORK-1",
+        "cwe": "CWE-319",
+        "description": (
+            "A cleartext http:// URL was extracted from bundled Capacitor HTML or "
+            "JavaScript assets under assets/public/."
+        ),
+        "impact": (
+            "Cleartext HTTP requests issued from the Capacitor WebView or native HTTP "
+            "layer are vulnerable to interception and tampering."
+        ),
+        "remediation": "Upgrade all remote API and asset endpoints in assets/public/ to HTTPS.",
+        "verify": "Search assets/public/ for http:// URLs and capture dynamic traffic to confirm TLS.",
+    },
+    "XPLAT-CAPACITOR-SECRET": {
+        "title": "Credential or API token in Capacitor web assets",
+        "severity": "high",
+        "masvs": "MASVS-STORAGE-2",
+        "cwe": "CWE-798",
+        "description": (
+            "A credential-shaped literal or secret token format was extracted from "
+            "Capacitor assets under assets/public/ or assets/capacitor.config.json."
+        ),
+        "impact": (
+            "Secrets embedded in Capacitor web bundles or configuration files can "
+            "be recovered by anyone inspecting the APK."
+        ),
+        "remediation": (
+            "Remove embedded credentials from Capacitor assets, fetch ephemeral tokens "
+            "from an authenticated backend, and revoke exposed secrets."
+        ),
+        "verify": "Search assets/public/ and assets/capacitor.config.json to confirm the secret is gone.",
+    },
+    "XPLAT-CAPACITOR-STORAGE": {
+        "title": "Sensitive key stored in unencrypted Capacitor storage",
+        "severity": "medium",
+        "masvs": "MASVS-STORAGE-1",
+        "cwe": "CWE-922",
+        "description": (
+            "Capacitor web assets reference a sensitive key in unencrypted Web Storage "
+            "(localStorage/sessionStorage) or Capacitor Preferences/Storage."
+        ),
+        "impact": (
+            "Capacitor Preferences (SharedPreferences) and WebView localStorage store "
+            "items unencrypted and extractable via backups or rooted devices."
+        ),
+        "remediation": (
+            "Encrypt sensitive credentials and tokens with Android Keystore-backed "
+            "secure storage instead of plain Preferences or localStorage."
+        ),
+        "verify": (
+            "Inspect CapacitorStorage SharedPreferences XML and WebView Local Storage "
+            "after authentication to confirm sensitive values are encrypted or absent."
+        ),
     },
 }
 
@@ -374,14 +592,115 @@ def inspect_xamarin_blob(blob: bytes) -> dict[str, Any] | None:
     return None
 
 
-def _xplat_caps(cfg: C.Config | dict | None) -> tuple[int, int]:
+def lz4_decompress_block(src: bytes, *, max_out: int = XPLAT_MAX_DECOMPRESSED_BYTES, expected_size: int | None = None) -> bytes:
+    """Pure-Python bounded LZ4 raw block decoder with decompression-bomb guards.
+
+    Implements the standard LZ4 block format used by Xamarin/MAUI ``XALZ``
+    assembly payloads. Enforces strict bounds against truncated inputs, invalid
+    back-reference offsets, and outputs exceeding ``max_out``.
+    """
+    if max_out <= 0:
+        raise ValueError("max_out must be positive")
+    cap = min(max_out, expected_size) if (expected_size is not None and expected_size > 0) else max_out
+    if expected_size is not None and expected_size > max_out:
+        raise ValueError(f"XALZ declared uncompressed size {expected_size} exceeds cap {max_out}")
+
+    n = len(src)
+    pos = 0
+    out = bytearray()
+
+    while pos < n:
+        token = src[pos]
+        pos += 1
+        lit_len = (token >> 4) & 0x0F
+        match_base = token & 0x0F
+
+        if lit_len == 15:
+            while True:
+                if pos >= n:
+                    raise ValueError("truncated LZ4 literal length")
+                extra = src[pos]
+                pos += 1
+                lit_len += extra
+                if lit_len > cap:
+                    raise ValueError("LZ4 literal length exceeds output cap")
+                if extra != 255:
+                    break
+
+        if pos + lit_len > n:
+            raise ValueError("truncated LZ4 literal payload")
+        if len(out) + lit_len > cap:
+            raise ValueError("LZ4 decompressed output exceeds cap")
+        if lit_len:
+            out.extend(src[pos : pos + lit_len])
+            pos += lit_len
+
+        if pos == n:
+            break
+        if pos + 2 > n:
+            raise ValueError("truncated LZ4 match offset")
+
+        offset = src[pos] | (src[pos + 1] << 8)
+        pos += 2
+        if offset == 0 or offset > len(out):
+            raise ValueError(f"invalid LZ4 match offset {offset}")
+
+        match_len = match_base + 4
+        if match_base == 15:
+            while True:
+                if pos >= n:
+                    raise ValueError("truncated LZ4 match length")
+                extra = src[pos]
+                pos += 1
+                match_len += extra
+                if len(out) + match_len > cap:
+                    raise ValueError("LZ4 match length exceeds output cap")
+                if extra != 255:
+                    break
+
+        if len(out) + match_len > cap:
+            raise ValueError("LZ4 decompressed output exceeds cap")
+
+        if offset >= match_len:
+            start = len(out) - offset
+            out.extend(out[start : start + match_len])
+        else:
+            unit = bytes(out[-offset:])
+            q, r = divmod(match_len, offset)
+            out.extend(unit * q + unit[:r])
+
+    return bytes(out)
+
+
+def decompress_xalz(blob: bytes, *, max_out: int = XPLAT_MAX_DECOMPRESSED_BYTES) -> bytes:
+    """Decompress a Xamarin/MAUI ``XALZ`` assembly payload safely."""
+    if not blob or len(blob) < 12 or not blob.startswith(b"XALZ"):
+        raise ValueError("not an XALZ payload")
+    _desc_idx, uncomp_len = struct.unpack_from("<II", blob, 4)
+    if uncomp_len == 0:
+        raise ValueError("XALZ header declares zero uncompressed length")
+    if uncomp_len > max_out:
+        raise ValueError(f"XALZ uncompressed length {uncomp_len} exceeds cap {max_out}")
+    out = lz4_decompress_block(blob[12:], max_out=max_out, expected_size=uncomp_len)
+    if len(out) != uncomp_len:
+        raise ValueError(f"XALZ decompressed length mismatch ({len(out)} != {uncomp_len})")
+    return out
+
+
+def _xplat_caps(cfg: C.Config | dict | None) -> tuple[int, int, int, int]:
     c = _effective_cfg(cfg)
     raw = c.get("scan.crossplatform", {}) or {}
     if not isinstance(raw, dict):
         raw = {}
     max_file = max(4096, int(raw.get("max_file_bytes", XPLAT_MAX_FILE_BYTES) or XPLAT_MAX_FILE_BYTES))
     max_total = max(max_file, int(raw.get("max_total_bytes", XPLAT_MAX_TOTAL_BYTES) or XPLAT_MAX_TOTAL_BYTES))
-    return max_file, max_total
+    chunk_bytes = max(512, min(max_file, int(raw.get("chunk_bytes", XPLAT_CHUNK_BYTES) or XPLAT_CHUNK_BYTES)))
+    raw_decomp = raw.get("max_decompressed_bytes")
+    if raw_decomp is not None:
+        max_decomp = min(XPLAT_MAX_DECOMPRESSED_BYTES, max(1024, int(raw_decomp)))
+    else:
+        max_decomp = min(XPLAT_MAX_DECOMPRESSED_BYTES, max(max_file * 4, 65536))
+    return max_file, max_total, chunk_bytes, max_decomp
 
 
 def _mk_xplat(
@@ -422,6 +741,8 @@ def _valid_cleartext_url(url: str) -> bool:
         return False
     if parsed.scheme != "http":
         return False
+    if _is_loopback_origin(u):
+        return False
     host = (parsed.hostname or "").lower().strip(".")
     if not host or len(host) < 3:
         return False
@@ -429,7 +750,6 @@ def _valid_cleartext_url(url: str) -> bool:
         return False
     if "." not in host:
         return False
-    # Filter obvious placeholder/binary garbage strings like http://a.b or http://---
     labels = host.split(".")
     if any(not lbl or not re.match(r"^[a-z0-9-]+$", lbl) for lbl in labels):
         return False
@@ -441,8 +761,193 @@ def _valid_cleartext_url(url: str) -> bool:
     return True
 
 
+def _is_loopback_origin(url_or_origin: str) -> bool:
+    s = str(url_or_origin or "").strip()
+    if not s:
+        return False
+    try:
+        parsed = urlparse(s)
+        host = (parsed.hostname or "").lower().strip(".")
+    except Exception:
+        host = ""
+    if host in _LOOPBACK_HOSTS:
+        return True
+    try:
+        return bool(host and ipaddress.ip_address(host).is_loopback)
+    except ValueError:
+        return False
+
+
 def _extract_ascii_strings(blob: bytes) -> list[str]:
     return [m.group(0).decode("ascii", errors="replace") for m in _PRINTABLE_ASCII_RE.finditer(blob)]
+
+
+def _extract_utf16le_strings(blob: bytes) -> list[str]:
+    return [m.group(0).decode("utf-16-le", errors="replace") for m in _PRINTABLE_UTF16LE_RE.finditer(blob)]
+
+
+def _read_compressed_uint(buf: bytes, pos: int) -> tuple[int, int] | None:
+    """Decode an ECMA-335 compressed unsigned integer from ``buf[pos:]``."""
+    if pos >= len(buf):
+        return None
+    b0 = buf[pos]
+    if (b0 & 0x80) == 0:
+        return b0, pos + 1
+    if (b0 & 0xC0) == 0x80 and pos + 1 < len(buf):
+        return ((b0 & 0x3F) << 8) | buf[pos + 1], pos + 2
+    if (b0 & 0xE0) == 0xC0 and pos + 3 < len(buf):
+        val = ((b0 & 0x1F) << 24) | (buf[pos + 1] << 16) | (buf[pos + 2] << 8) | buf[pos + 3]
+        return val, pos + 4
+    return None
+
+
+def _parse_dotnet_bsjb_streams(
+    blob: bytes,
+    bsjb_off: int,
+    *,
+    clamp_to_blob: bool = True,
+) -> dict[str, tuple[int, int]]:
+    """Return ``{stream_name: (offset_in_blob, size)}`` for a .NET ``BSJB`` metadata header."""
+    if bsjb_off < 0 or bsjb_off + 20 > len(blob) or blob[bsjb_off : bsjb_off + 4] != _DOTNET_BSJB_MAGIC:
+        return {}
+    ver_len = struct.unpack_from("<I", blob, bsjb_off + 12)[0]
+    if ver_len > 256:
+        return {}
+    aligned_ver = (ver_len + 3) & ~3
+    hdr_off = bsjb_off + 16 + aligned_ver
+    if hdr_off + 4 > len(blob):
+        return {}
+    _flags, stream_count = struct.unpack_from("<HH", blob, hdr_off)
+    if stream_count == 0 or stream_count > 32:
+        return {}
+
+    streams: dict[str, tuple[int, int]] = {}
+    cur = hdr_off + 4
+    for _ in range(stream_count):
+        if cur + 8 > len(blob):
+            break
+        s_off, s_size = struct.unpack_from("<II", blob, cur)
+        cur += 8
+        nul = blob.find(b"\x00", cur, min(len(blob), cur + 32))
+        if nul < 0:
+            break
+        name = blob[cur:nul].decode("ascii", errors="replace")
+        name_padded = ((nul - cur + 1) + 3) & ~3
+        cur += name_padded
+        abs_off = bsjb_off + s_off
+        if s_size == 0 or abs_off < bsjb_off:
+            continue
+        if clamp_to_blob:
+            if s_off <= len(blob) and abs_off < len(blob):
+                streams[name] = (abs_off, min(s_size, len(blob) - abs_off))
+        else:
+            streams[name] = (abs_off, s_size)
+    return streams
+
+
+def _parse_us_heap_bytes(us_blob: bytes) -> list[str]:
+    """Extract printable string literals from a .NET ``#US`` metadata heap."""
+    if not us_blob or len(us_blob) < 4:
+        return []
+    out: list[str] = []
+    pos = 1 if us_blob[0] == 0 else 0
+    n = len(us_blob)
+    while pos < n:
+        res = _read_compressed_uint(us_blob, pos)
+        if res is None:
+            break
+        length, pos = res
+        if length == 0:
+            continue
+        if pos + length > n:
+            break
+        entry = us_blob[pos : pos + length]
+        pos += length
+        if len(entry) < 3:
+            continue
+        # Last byte in each #US entry is a terminal byte; preceding bytes are UTF-16LE.
+        raw_utf16 = entry[:-1]
+        if len(raw_utf16) % 2 != 0:
+            raw_utf16 = raw_utf16[:-1]
+        if len(raw_utf16) < 12:
+            continue
+        decoded = raw_utf16.decode("utf-16-le", errors="replace").strip("\x00")
+        if len(decoded) >= 6 and any(ch.isprintable() and not ch.isspace() for ch in decoded):
+            out.append(decoded[:512])
+    return out
+
+
+def _extract_dotnet_user_strings(blob: bytes) -> list[str]:
+    """Extract .NET ``#US`` heap literals from a PE assembly blob."""
+    pos = blob.find(_DOTNET_BSJB_MAGIC)
+    if pos < 0:
+        return []
+    streams = _parse_dotnet_bsjb_streams(blob, pos)
+    us_loc = streams.get("#US")
+    if not us_loc:
+        return []
+    off, sz = us_loc
+    return _parse_us_heap_bytes(blob[off : off + sz])
+
+
+def _extract_dotnet_module_name(blob: bytes) -> str:
+    """Return the ECMA-335 ``Module`` table name if ``blob`` contains valid CLI metadata."""
+    pos = blob.find(_DOTNET_BSJB_MAGIC)
+    if pos < 0:
+        return ""
+    streams = _parse_dotnet_bsjb_streams(blob, pos)
+    tbl_loc = streams.get("#~") or streams.get("#-")
+    str_loc = streams.get("#Strings")
+    if not tbl_loc or not str_loc:
+        return ""
+    t_off, t_sz = tbl_loc
+    s_off, s_sz = str_loc
+    if t_sz < 24:
+        return ""
+    heap_sizes = blob[t_off + 6]
+    str_idx_4 = bool(heap_sizes & 0x01)
+    valid_mask = struct.unpack_from("<Q", blob, t_off + 8)[0]
+    if (valid_mask & 1) == 0:
+        return ""
+    row_counts_n = valid_mask.bit_count()
+    mod_row_off = t_off + 24 + row_counts_n * 4
+    idx_sz = 4 if str_idx_4 else 2
+    if mod_row_off + 2 + idx_sz > t_off + t_sz:
+        return ""
+    name_idx = struct.unpack_from("<I" if str_idx_4 else "<H", blob, mod_row_off + 2)[0]
+    if name_idx >= s_sz:
+        return ""
+    abs_str = s_off + name_idx
+    nul = blob.find(b"\x00", abs_str, min(s_off + s_sz, abs_str + 260))
+    if nul <= abs_str:
+        return ""
+    return blob[abs_str:nul].decode("utf-8", errors="replace").strip()
+
+
+def _extract_pe_dotnet_strings(blob: bytes) -> list[str]:
+    """Extract ASCII, UTF-16LE, and .NET ``#US`` strings while preserving order without bloat."""
+    seen: set[str] = set()
+    out: list[str] = []
+    for item in _extract_dotnet_user_strings(blob) + _extract_ascii_strings(blob) + _extract_utf16le_strings(blob):
+        if item not in seen:
+            seen.add(item)
+            out.append(item)
+    return out
+
+
+def _is_safe_regular_file(path: Path, root: Path) -> bool:
+    """True when ``path`` is a regular non-symlink file inside ``root``."""
+    try:
+        if path.is_symlink() or not path.is_file():
+            return False
+        cur = path
+        while cur != root and cur != cur.parent:
+            if cur.is_symlink():
+                return False
+            cur = cur.parent
+        return path.resolve().is_relative_to(root.resolve())
+    except OSError:
+        return False
 
 
 def _read_bounded(path: Path, cap: int) -> tuple[bytes, int, bool]:
@@ -462,6 +967,177 @@ def _read_bounded(path: Path, cap: int) -> tuple[bytes, int, bool]:
     return data, total, total > cap
 
 
+def _iter_binary_chunks(
+    path: Path,
+    *,
+    max_bytes: int,
+    chunk_bytes: int,
+    overlap: int = 1024,
+) -> Iterator[tuple[bytes, int, int]]:
+    """Yield ``(window_bytes, unique_bytes_read, file_offset)`` up to ``max_bytes``."""
+    if path.is_symlink() or max_bytes <= 0:
+        return
+    try:
+        f_size = path.stat().st_size
+    except OSError:
+        return
+    remaining = min(f_size, max_bytes)
+    tail = b""
+    offset = 0
+    try:
+        with open(path, "rb") as fh:
+            while remaining > 0:
+                to_read = min(chunk_bytes, remaining)
+                raw = fh.read(to_read)
+                if not raw:
+                    break
+                win_off = max(0, offset - len(tail))
+                window = tail + raw
+                yield window, len(raw), win_off
+                offset += len(raw)
+                remaining -= len(raw)
+                if remaining > 0 and overlap > 0:
+                    tail = window[-overlap:]
+                else:
+                    tail = b""
+    except OSError:
+        return
+
+
+def _redact_secret_literal(cand: str, kind: str) -> str:
+    """Redact credential literals, falling back to ``[REDACTED]`` if unpatterned."""
+    red = C.redact(cand)
+    if kind == "credential" and red == cand:
+        return "[REDACTED]"
+    return red
+
+
+def _snippet_around(
+    line: str,
+    start: int,
+    end: int,
+    *,
+    secret_val: str = "",
+    redacted_val: str = "",
+) -> str:
+    """Return a bounded, redacted snippet window centered on a match."""
+    stripped = line.strip()
+    if len(stripped) <= 160:
+        win = stripped
+    else:
+        win = line[max(0, start - 40) : min(len(line), end + 40)].strip()[:160]
+    if secret_val and secret_val in win:
+        win = win.replace(secret_val, redacted_val or "[REDACTED]")
+    return C.redact(win)[:160]
+
+
+def _scan_text_line(
+    line: str,
+    line_no: int,
+    *,
+    rel_path: str,
+    secret_rule: str,
+    min_ent: float,
+    min_len: int,
+    seen_urls: list[str],
+    seen_secrets: set[tuple[str, str]],
+    secret_findings: list[RM.Finding],
+    scan_urls: bool = True,
+) -> None:
+    if scan_urls:
+        for m_url in _HTTP_URL_RE.finditer(line):
+            raw_url = m_url.group(0).rstrip(".,;:'\")]}<>")
+            if _valid_cleartext_url(raw_url) and raw_url not in seen_urls:
+                seen_urls.append(raw_url)
+
+    for tok_kind, tok_re in _KNOWN_TOKEN_RES:
+        for m_tok in tok_re.finditer(line):
+            cand = m_tok.group(0)
+            kind, sev, conf, reason = secrets.classify(
+                cand, key_hint=tok_kind, min_entropy=min_ent, min_length=min_len
+            )
+            if kind == "non_secret":
+                continue
+            dedupe = (tok_kind, cand)
+            if dedupe in seen_secrets:
+                continue
+            seen_secrets.add(dedupe)
+            final_sev = "info" if kind == "public_client_key" else sev
+            red_cand = _redact_secret_literal(cand, kind)
+            snip = _snippet_around(
+                line,
+                m_tok.start(),
+                m_tok.end(),
+                secret_val=cand if kind == "credential" else "",
+                redacted_val=red_cand,
+            )
+            secret_findings.append(
+                _mk_xplat(
+                    secret_rule,
+                    conf,
+                    f"{reason} in {rel_path}:{line_no} ({red_cand})",
+                    location=f"{rel_path}:{line_no}",
+                    severity=final_sev,
+                    snippet=snip,
+                    extra={"secret_kind": kind, "token_type": tok_kind},
+                )
+            )
+
+    for m_kv in _JS_KV_SECRET_RE.finditer(line):
+        key, val = m_kv.group(1), m_kv.group(2)
+        kind, sev, conf, reason = secrets.classify(
+            val, key_hint=key, min_entropy=min_ent, min_length=min_len
+        )
+        if kind == "non_secret":
+            continue
+        dedupe = (key.lower(), val)
+        if dedupe in seen_secrets:
+            continue
+        seen_secrets.add(dedupe)
+        final_sev = "info" if kind == "public_client_key" else sev
+        secret_findings.append(
+            _mk_xplat(
+                secret_rule,
+                conf,
+                f"{reason} at {rel_path}:{line_no}",
+                location=f"{rel_path}:{line_no}",
+                severity=final_sev,
+                snippet=C.redact(f"{key} = [value redacted]"),
+                extra={"secret_kind": kind, "key_name": key},
+            )
+        )
+
+
+def _finalize_cleartext_finding(
+    seen_urls: list[str],
+    *,
+    rel_path: str,
+    cleartext_rule: str,
+    url_conf: str,
+    cap_locs: int,
+    from_binary: bool = False,
+) -> list[RM.Finding]:
+    if not seen_urls:
+        return []
+    locs = [f"{rel_path} ({u})" for u in seen_urls[:cap_locs]]
+    noun = "in binary strings: " if from_binary else ""
+    return [
+        _mk_xplat(
+            cleartext_rule,
+            url_conf,
+            f"{len(seen_urls)} cleartext HTTP URL(s) {noun}{', '.join(seen_urls[:4])}",
+            location=rel_path,
+            snippet=seen_urls[0],
+            extra={
+                "occurrences": len(seen_urls),
+                "locations": locs,
+                "locations_truncated": len(seen_urls) > cap_locs,
+                "urls": seen_urls[:cap_locs],
+            },
+        )
+    ]
+
+
 def _scan_text_secrets_and_urls(
     text: str,
     *,
@@ -472,106 +1148,45 @@ def _scan_text_secrets_and_urls(
     min_len: int,
     cap_locs: int,
     url_conf: str = "likely",
+    scan_urls: bool = True,
 ) -> list[RM.Finding]:
     """Extract redacted secret matches and unique cleartext HTTP URLs from JS/asset text."""
-    findings: list[RM.Finding] = []
     seen_urls: list[str] = []
     seen_secrets: set[tuple[str, str]] = set()
-    lines = text.splitlines()
-
-    for idx, line in enumerate(lines, 1):
-        for m_url in _HTTP_URL_RE.finditer(line):
-            raw_url = m_url.group(0).rstrip(".,;:'\")]}<>")
-            if _valid_cleartext_url(raw_url) and raw_url not in seen_urls:
-                seen_urls.append(raw_url)
-
-        # Known token formats first
-        for tok_kind, tok_re in _KNOWN_TOKEN_RES:
-            for m_tok in tok_re.finditer(line):
-                cand = m_tok.group(0)
-                kind, sev, conf, reason = secrets.classify(
-                    cand, key_hint=tok_kind, min_entropy=min_ent, min_length=min_len
-                )
-                if kind == "non_secret":
-                    continue
-                dedupe = (tok_kind, cand)
-                if dedupe in seen_secrets:
-                    continue
-                seen_secrets.add(dedupe)
-                final_sev = "info" if kind == "public_client_key" else sev
-                findings.append(
-                    _mk_xplat(
-                        secret_rule,
-                        conf,
-                        f"{reason} in {rel_path}:{idx} ({C.redact(cand)})",
-                        location=f"{rel_path}:{idx}",
-                        severity=final_sev,
-                        snippet=C.redact(line.strip()[:160]),
-                        extra={"secret_kind": kind, "token_type": tok_kind},
-                    )
-                )
-
-        # JS/config assignment secret heuristics
-        for m_kv in _JS_KV_SECRET_RE.finditer(line):
-            key, val = m_kv.group(1), m_kv.group(2)
-            kind, sev, conf, reason = secrets.classify(
-                val, key_hint=key, min_entropy=min_ent, min_length=min_len
-            )
-            if kind == "non_secret":
-                continue
-            dedupe = (key.lower(), val)
-            if dedupe in seen_secrets:
-                continue
-            seen_secrets.add(dedupe)
-            final_sev = "info" if kind == "public_client_key" else sev
-            findings.append(
-                _mk_xplat(
-                    secret_rule,
-                    conf,
-                    f"{reason} at {rel_path}:{idx}",
-                    location=f"{rel_path}:{idx}",
-                    severity=final_sev,
-                    snippet=C.redact(f"{key} = [value redacted]"),
-                    extra={"secret_kind": kind, "key_name": key},
-                )
-            )
-
-    if seen_urls:
-        locs = [f"{rel_path} ({u})" for u in seen_urls[:cap_locs]]
-        findings.append(
-            _mk_xplat(
-                cleartext_rule,
-                url_conf,
-                f"{len(seen_urls)} cleartext HTTP URL(s): {', '.join(seen_urls[:4])}",
-                location=rel_path,
-                snippet=seen_urls[0],
-                extra={
-                    "occurrences": len(seen_urls),
-                    "locations": locs,
-                    "locations_truncated": len(seen_urls) > cap_locs,
-                    "urls": seen_urls[:cap_locs],
-                },
-            )
+    secret_findings: list[RM.Finding] = []
+    for idx, line in enumerate(text.splitlines(), 1):
+        _scan_text_line(
+            line,
+            idx,
+            rel_path=rel_path,
+            secret_rule=secret_rule,
+            min_ent=min_ent,
+            min_len=min_len,
+            seen_urls=seen_urls,
+            seen_secrets=seen_secrets,
+            secret_findings=secret_findings,
+            scan_urls=scan_urls,
         )
-    return findings
+    return secret_findings + _finalize_cleartext_finding(
+        seen_urls,
+        rel_path=rel_path,
+        cleartext_rule=cleartext_rule,
+        url_conf=url_conf,
+        cap_locs=cap_locs,
+    )
 
 
-def _scan_binary_strings(
+def _scan_binary_strings_into(
     strings: list[str],
     *,
     rel_path: str,
-    cleartext_rule: str,
     secret_rule: str,
-    url_conf: str,
     min_ent: float,
     min_len: int,
-    cap_locs: int,
-) -> list[RM.Finding]:
-    """Scan printable strings extracted from binary/bytecode blobs."""
-    findings: list[RM.Finding] = []
-    seen_urls: list[str] = []
-    seen_tokens: set[str] = set()
-
+    seen_urls: list[str],
+    seen_tokens: set[str],
+    secret_findings: list[RM.Finding],
+) -> None:
     for s in strings:
         for m_url in _HTTP_URL_RE.finditer(s):
             raw_url = m_url.group(0).rstrip(".,;:'\")]}<>")
@@ -589,44 +1204,87 @@ def _scan_binary_strings(
                 if kind == "non_secret":
                     continue
                 final_sev = "info" if kind == "public_client_key" else sev
-                findings.append(
+                red_cand = _redact_secret_literal(cand, kind)
+                secret_findings.append(
                     _mk_xplat(
                         secret_rule,
                         conf,
-                        f"{reason} in {rel_path} ({C.redact(cand)})",
+                        f"{reason} in {rel_path} ({red_cand})",
                         location=rel_path,
                         severity=final_sev,
-                        snippet=C.redact(cand),
+                        snippet=red_cand,
                         extra={"secret_kind": kind, "token_type": tok_kind},
                     )
                 )
-
-    if seen_urls:
-        locs = [f"{rel_path} ({u})" for u in seen_urls[:cap_locs]]
-        findings.append(
-            _mk_xplat(
-                cleartext_rule,
-                url_conf,
-                f"{len(seen_urls)} cleartext HTTP URL(s) in binary strings: {', '.join(seen_urls[:4])}",
-                location=rel_path,
-                snippet=seen_urls[0],
-                extra={
-                    "occurrences": len(seen_urls),
-                    "locations": locs,
-                    "locations_truncated": len(seen_urls) > cap_locs,
-                    "urls": seen_urls[:cap_locs],
-                },
+        for m_kv in _BINARY_KV_SECRET_RE.finditer(s):
+            key, val = m_kv.group(1), m_kv.group(2)
+            dedupe_k = f"{key.lower()}={val}"
+            if val in seen_tokens or dedupe_k in seen_tokens:
+                continue
+            kind, sev, conf, reason = secrets.classify(
+                val, key_hint=key, min_entropy=min_ent, min_length=min_len
             )
-        )
-    return findings
+            if kind == "non_secret":
+                continue
+            seen_tokens.add(dedupe_k)
+            seen_tokens.add(val)
+            final_sev = "info" if kind == "public_client_key" else sev
+            secret_findings.append(
+                _mk_xplat(
+                    secret_rule,
+                    conf,
+                    f"{reason} in {rel_path}",
+                    location=rel_path,
+                    severity=final_sev,
+                    snippet=C.redact(f"{key} = [value redacted]"),
+                    extra={"secret_kind": kind, "key_name": key},
+                )
+            )
 
 
-def _asyncstorage_findings(text: str, *, rel_path: str, cap_locs: int) -> list[RM.Finding]:
-    keys: list[str] = []
+def _scan_binary_strings(
+    strings: list[str],
+    *,
+    rel_path: str,
+    cleartext_rule: str,
+    secret_rule: str,
+    url_conf: str,
+    min_ent: float,
+    min_len: int,
+    cap_locs: int,
+) -> list[RM.Finding]:
+    """Scan printable strings extracted from binary/bytecode blobs."""
+    seen_urls: list[str] = []
+    seen_tokens: set[str] = set()
+    secret_findings: list[RM.Finding] = []
+    _scan_binary_strings_into(
+        strings,
+        rel_path=rel_path,
+        secret_rule=secret_rule,
+        min_ent=min_ent,
+        min_len=min_len,
+        seen_urls=seen_urls,
+        seen_tokens=seen_tokens,
+        secret_findings=secret_findings,
+    )
+    return secret_findings + _finalize_cleartext_finding(
+        seen_urls,
+        rel_path=rel_path,
+        cleartext_rule=cleartext_rule,
+        url_conf=url_conf,
+        cap_locs=cap_locs,
+        from_binary=True,
+    )
+
+
+def _collect_asyncstorage_keys(text: str, keys: list[str]) -> None:
     for m in _JS_ASYNC_STORAGE_RE.finditer(text):
         key_name = m.group(1).strip()
         if key_name and key_name not in keys:
             keys.append(key_name)
+
+
+def _finalize_asyncstorage_findings(keys: list[str], *, rel_path: str, cap_locs: int) -> list[RM.Finding]:
     if not keys:
         return []
     sensitive = [k for k in keys if _SENSITIVE_STORAGE_KEY_RE.search(k)]
@@ -651,8 +1309,751 @@ def _asyncstorage_findings(text: str, *, rel_path: str, cap_locs: int) -> list[R
     ]
 
 
+def _asyncstorage_findings(text: str, *, rel_path: str, cap_locs: int) -> list[RM.Finding]:
+    keys: list[str] = []
+    _collect_asyncstorage_keys(text, keys)
+    return _finalize_asyncstorage_findings(keys, rel_path=rel_path, cap_locs=cap_locs)
+
+
+def _collect_web_storage_keys(text: str, sensitive_keys: list[str]) -> None:
+    for pat in _WEB_STORAGE_PATTERNS:
+        for m in pat.finditer(text):
+            key_name = m.group(1).strip()
+            if key_name and _SENSITIVE_STORAGE_KEY_RE.search(key_name) and key_name not in sensitive_keys:
+                sensitive_keys.append(key_name)
+
+
+def _finalize_web_storage_findings(
+    sensitive_keys: list[str],
+    *,
+    rel_path: str,
+    rule_id: str,
+    cap_locs: int,
+) -> list[RM.Finding]:
+    if not sensitive_keys:
+        return []
+    summary = ", ".join(sensitive_keys[:5])
+    return [
+        _mk_xplat(
+            rule_id,
+            "likely",
+            f"{len(sensitive_keys)} sensitive unencrypted storage key(s) in {rel_path}: {summary}",
+            location=rel_path,
+            severity="medium",
+            extra={
+                "sensitive_keys": sensitive_keys[:cap_locs],
+                "occurrences": len(sensitive_keys),
+            },
+        )
+    ]
+
+
+def _stream_text_scan(
+    path: Path,
+    *,
+    rel_path: str,
+    max_bytes: int,
+    chunk_bytes: int,
+    cleartext_rule: str,
+    secret_rule: str,
+    storage_rule: str | None,
+    rn_asyncstorage: bool,
+    min_ent: float,
+    min_len: int,
+    cap_locs: int,
+) -> tuple[list[RM.Finding], int]:
+    """Stream plaintext JS/HTML files in bounded chunks with line tracking and overlap."""
+    if path.is_symlink() or max_bytes <= 0:
+        return [], 0
+    try:
+        f_size = path.stat().st_size
+    except OSError:
+        return [], 0
+    remaining = min(f_size, max_bytes)
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="replace")
+
+    seen_urls: list[str] = []
+    seen_secrets: set[tuple[str, str]] = set()
+    secret_findings: list[RM.Finding] = []
+    storage_keys: list[str] = []
+    bytes_read = 0
+    line_no = 1
+    carry = ""
+    single_line_limit = max(chunk_bytes, 65536)
+
+    def _process_segment(seg: str, *, advance_lines: bool) -> None:
+        nonlocal line_no
+        if rn_asyncstorage:
+            _collect_asyncstorage_keys(seg, storage_keys)
+        elif storage_rule:
+            _collect_web_storage_keys(seg, storage_keys)
+        lines = seg.splitlines()
+        if advance_lines:
+            for line in lines:
+                _scan_text_line(
+                    line,
+                    line_no,
+                    rel_path=rel_path,
+                    secret_rule=secret_rule,
+                    min_ent=min_ent,
+                    min_len=min_len,
+                    seen_urls=seen_urls,
+                    seen_secrets=seen_secrets,
+                    secret_findings=secret_findings,
+                )
+                line_no += 1
+        else:
+            _scan_text_line(
+                seg,
+                line_no,
+                rel_path=rel_path,
+                secret_rule=secret_rule,
+                min_ent=min_ent,
+                min_len=min_len,
+                seen_urls=seen_urls,
+                seen_secrets=seen_secrets,
+                secret_findings=secret_findings,
+            )
+
+    try:
+        with open(path, "rb") as fh:
+            while remaining > 0:
+                raw = fh.read(min(chunk_bytes, remaining))
+                if not raw:
+                    break
+                bytes_read += len(raw)
+                remaining -= len(raw)
+                text_chunk = decoder.decode(raw, final=(remaining == 0))
+                buf = carry + text_chunk
+                if remaining > 0:
+                    last_nl = buf.rfind("\n")
+                    if last_nl >= 0:
+                        _process_segment(buf[: last_nl + 1], advance_lines=True)
+                        carry = buf[last_nl + 1 :]
+                    elif len(buf) > single_line_limit:
+                        _process_segment(buf, advance_lines=False)
+                        carry = buf[-512:]
+                    else:
+                        carry = buf
+                else:
+                    if buf:
+                        _process_segment(buf, advance_lines=True)
+                    carry = ""
+    except OSError:
+        return [], bytes_read
+
+    if carry:
+        _process_segment(carry, advance_lines=True)
+
+    out = secret_findings + _finalize_cleartext_finding(
+        seen_urls,
+        rel_path=rel_path,
+        cleartext_rule=cleartext_rule,
+        url_conf="likely",
+        cap_locs=cap_locs,
+    )
+    if rn_asyncstorage:
+        out += _finalize_asyncstorage_findings(storage_keys, rel_path=rel_path, cap_locs=cap_locs)
+    elif storage_rule:
+        out += _finalize_web_storage_findings(
+            storage_keys, rel_path=rel_path, rule_id=storage_rule, cap_locs=cap_locs
+        )
+    return out, bytes_read
+
+
+def _extract_us_from_file_at_bsjb(
+    path: Path,
+    bsjb_file_offset: int,
+    *,
+    max_decompressed_bytes: int,
+) -> list[str]:
+    """Seek-read a .NET ``BSJB`` header and ``#US`` stream directly from ``path``."""
+    try:
+        with open(path, "rb") as fh:
+            fh.seek(bsjb_file_offset)
+            hdr = fh.read(1024)
+            streams = _parse_dotnet_bsjb_streams(hdr, 0, clamp_to_blob=False)
+            us_loc = streams.get("#US")
+            if not us_loc:
+                return []
+            us_off, us_size = us_loc
+            fh.seek(bsjb_file_offset + us_off)
+            us_blob = fh.read(min(us_size, max_decompressed_bytes))
+            return _parse_us_heap_bytes(us_blob)
+    except OSError:
+        return []
+
+
+def _stream_binary_scan(
+    path: Path,
+    *,
+    rel_path: str,
+    max_bytes: int,
+    chunk_bytes: int,
+    cleartext_rule: str,
+    secret_rule: str,
+    url_conf: str,
+    min_ent: float,
+    min_len: int,
+    cap_locs: int,
+    extract_utf16: bool = False,
+    parse_dotnet_us: bool = False,
+    max_decompressed_bytes: int = XPLAT_MAX_DECOMPRESSED_BYTES,
+    collect_markers: tuple[bytes, ...] = (),
+    collect_asyncstorage: bool = False,
+) -> tuple[list[RM.Finding], int, list[str]]:
+    """Stream binary/bytecode files in bounded chunks with overlap."""
+    seen_urls: list[str] = []
+    seen_tokens: set[str] = set()
+    secret_findings: list[RM.Finding] = []
+    async_keys: list[str] = []
+    found_markers: list[str] = []
+    bytes_read = 0
+    seen_bsjb_offsets: set[int] = set()
+
+    for window, chunk_read, win_off in _iter_binary_chunks(
+        path, max_bytes=max_bytes, chunk_bytes=chunk_bytes, overlap=1024
+    ):
+        bytes_read += chunk_read
+        for marker in collect_markers:
+            if marker in window:
+                m_s = marker.decode("ascii", errors="replace")
+                if m_s not in found_markers:
+                    found_markers.append(m_s)
+
+        strs = _extract_ascii_strings(window)
+        if extract_utf16:
+            strs = strs + _extract_utf16le_strings(window)
+        if parse_dotnet_us and len(seen_bsjb_offsets) < 512:
+            search_from = 0
+            extra_us: list[str] = []
+            while len(seen_bsjb_offsets) < 512:
+                bsjb_idx = window.find(_DOTNET_BSJB_MAGIC, search_from)
+                if bsjb_idx < 0:
+                    break
+                search_from = bsjb_idx + 4
+                abs_bsjb_off = win_off + bsjb_idx
+                if abs_bsjb_off in seen_bsjb_offsets:
+                    continue
+                seen_bsjb_offsets.add(abs_bsjb_off)
+                extra_us.extend(
+                    _extract_us_from_file_at_bsjb(
+                        path,
+                        abs_bsjb_off,
+                        max_decompressed_bytes=max_decompressed_bytes,
+                    )
+                )
+            if extra_us:
+                strs = extra_us + strs
+
+        if collect_asyncstorage and strs:
+            _collect_asyncstorage_keys("\n".join(strs), async_keys)
+
+        _scan_binary_strings_into(
+            strs,
+            rel_path=rel_path,
+            secret_rule=secret_rule,
+            min_ent=min_ent,
+            min_len=min_len,
+            seen_urls=seen_urls,
+            seen_tokens=seen_tokens,
+            secret_findings=secret_findings,
+        )
+
+    out = secret_findings + _finalize_cleartext_finding(
+        seen_urls,
+        rel_path=rel_path,
+        cleartext_rule=cleartext_rule,
+        url_conf=url_conf,
+        cap_locs=cap_locs,
+        from_binary=True,
+    )
+    if collect_asyncstorage:
+        out += _finalize_asyncstorage_findings(async_keys, rel_path=rel_path, cap_locs=cap_locs)
+    return out, bytes_read, found_markers
+
+
+def _safe_assembly_label(raw_name: str) -> str:
+    """Sanitize untrusted assembly labels from ``assemblies.manifest`` or metadata."""
+    cleaned = re.sub(r"[\x00-\x1f\x7f]+", "", str(raw_name or "").strip())
+    cleaned = cleaned.replace("\\", "/").split("/")[-1]
+    cleaned = cleaned.lstrip(".")
+    if not cleaned or cleaned in (".", ".."):
+        return "unknown.dll"
+    return cleaned if cleaned.lower().endswith(".dll") else f"{cleaned}.dll"
+
+
+def _is_xamarin_bcl_name(name: str) -> bool:
+    return Path(name).name.lower().startswith(("system.", "microsoft.", "mono.", "mscorlib.", "netstandard."))
+
+
 def _is_xamarin_bcl(path: Path) -> bool:
-    return path.name.lower().startswith(("system.", "microsoft.", "mono.", "mscorlib.", "netstandard."))
+    return _is_xamarin_bcl_name(path.name)
+
+
+def parse_assemblies_manifest(manifest_path: Path) -> dict[tuple[int, int], str]:
+    """Parse Xamarin/MAUI ``assemblies.manifest`` mapping ``(blob_id, blob_idx) -> name``."""
+    out: dict[tuple[int, int], str] = {}
+    if not manifest_path.is_file() or manifest_path.is_symlink():
+        return out
+    blob, _, _ = _read_bounded(manifest_path, 2 * 1024 * 1024)
+    if not blob:
+        return out
+    for line in blob.decode("utf-8", errors="replace").splitlines():
+        s = line.strip()
+        if not s or s.startswith(("#", "Hash")):
+            continue
+        parts = s.split()
+        if len(parts) < 5:
+            continue
+        try:
+            blob_id = int(parts[2], 0)
+            blob_idx = int(parts[3], 0)
+        except ValueError:
+            continue
+        label = _safe_assembly_label(" ".join(parts[4:]))
+        out[(blob_id, blob_idx)] = label
+        out.setdefault((-1, blob_idx), label)
+    return out
+
+
+def _scan_xaba_blob(
+    path: Path,
+    *,
+    rel_path: str,
+    f_size: int,
+    max_file_bytes: int,
+    remaining_budget: int,
+    max_decomp: int,
+    chunk_bytes: int,
+    min_ent: float,
+    min_len: int,
+    cap_locs: int,
+) -> tuple[list[RM.Finding], int, int]:
+    """Unpack a Xamarin/MAUI ``XABA`` assembly store safely under bounded caps.
+
+    Returns ``(findings, raw_bytes_scanned, skipped_cap_bytes)``.
+    """
+    try:
+        with open(path, "rb") as fh:
+            hdr = fh.read(20)
+    except OSError:
+        return [], 0, f_size
+
+    if len(hdr) < 20 or not hdr.startswith(b"XABA"):
+        cap_for_file = min(max_file_bytes, remaining_budget)
+        findings, scanned, _ = _stream_binary_scan(
+            path,
+            rel_path=rel_path,
+            max_bytes=cap_for_file,
+            chunk_bytes=chunk_bytes,
+            cleartext_rule="XPLAT-XAMARIN-CLEARTEXT",
+            secret_rule="XPLAT-XAMARIN-SECRET",
+            url_conf="potential",
+            min_ent=min_ent,
+            min_len=min_len,
+            cap_locs=cap_locs,
+            extract_utf16=True,
+            parse_dotnet_us=True,
+            max_decompressed_bytes=max_decomp,
+        )
+        return findings, scanned, max(0, f_size - scanned)
+
+    version, local_count, global_count, store_id = struct.unpack_from("<4I", hdr, 4)
+    if version != 1 or local_count == 0 or local_count > XPLAT_MAX_XABA_ENTRIES or (20 + local_count * 24) > f_size:
+        cap_for_file = min(max_file_bytes, remaining_budget)
+        findings, scanned, _ = _stream_binary_scan(
+            path,
+            rel_path=rel_path,
+            max_bytes=cap_for_file,
+            chunk_bytes=chunk_bytes,
+            cleartext_rule="XPLAT-XAMARIN-CLEARTEXT",
+            secret_rule="XPLAT-XAMARIN-SECRET",
+            url_conf="potential",
+            min_ent=min_ent,
+            min_len=min_len,
+            cap_locs=cap_locs,
+            extract_utf16=True,
+            parse_dotnet_us=True,
+            max_decompressed_bytes=max_decomp,
+        )
+        x_meta = inspect_xamarin_blob(hdr) or {"magic": "XABA", "header_word": version}
+        info_finding = _mk_xplat(
+            "XPLAT-XAMARIN-ASSEMBLIES",
+            "confirmed",
+            f"Xamarin blob ({x_meta['magic']}) at {rel_path} inspected under bounded cap ({f_size} bytes)",
+            location=rel_path,
+            extra={"bytes": f_size, "blob": {**x_meta, "local_entries": local_count, "global_entries": global_count}},
+        )
+        return [info_finding] + findings, scanned, max(0, f_size - scanned)
+
+    manifest_map = parse_assemblies_manifest(path.parent / "assemblies.manifest")
+    table_bytes_len = local_count * 24
+    try:
+        with open(path, "rb") as fh:
+            fh.seek(20)
+            table_raw = fh.read(table_bytes_len)
+    except OSError:
+        return [], 0, f_size
+
+    if len(table_raw) < table_bytes_len:
+        return [], 0, f_size
+
+    entries: list[tuple[int, int]] = []
+    for idx in range(local_count):
+        data_off, data_sz, _dbg_off, _dbg_sz, _cfg_off, _cfg_sz = struct.unpack_from("<6I", table_raw, idx * 24)
+        entries.append((data_off, data_sz))
+
+    budget = remaining_budget
+    raw_scanned = min(budget, 20 + table_bytes_len)
+    budget = max(0, budget - raw_scanned)
+    skipped_cap = 0
+
+    bcl_skipped = 0
+    user_scanned = 0
+    xalz_decompressed = 0
+    xalz_errors = 0
+    user_names: list[str] = []
+    entry_findings: list[RM.Finding] = []
+
+    try:
+        with open(path, "rb") as fh:
+            for idx, (data_off, data_sz) in enumerate(entries):
+                if data_off < 20 or data_sz == 0 or data_off + data_sz > f_size:
+                    continue
+                entry_name = manifest_map.get((store_id, idx)) or manifest_map.get((-1, idx)) or f"entry_{idx:04d}.dll"
+                if (store_id, idx) in manifest_map or (-1, idx) in manifest_map:
+                    if _is_xamarin_bcl_name(entry_name):
+                        bcl_skipped += 1
+                        continue
+                if budget <= 0:
+                    skipped_cap += data_sz
+                    continue
+                read_cap = min(data_sz, max_file_bytes, budget)
+                fh.seek(data_off)
+                entry_raw = fh.read(read_cap)
+                budget -= len(entry_raw)
+                raw_scanned += len(entry_raw)
+                if data_sz > len(entry_raw):
+                    skipped_cap += data_sz - len(entry_raw)
+                if not entry_raw:
+                    continue
+
+                pe_blob = entry_raw
+                if entry_raw.startswith(b"XALZ") and len(entry_raw) >= 12:
+                    if len(entry_raw) < data_sz:
+                        xalz_errors += 1
+                        continue
+                    try:
+                        pe_blob = decompress_xalz(entry_raw, max_out=max_decomp)
+                        xalz_decompressed += 1
+                    except ValueError as exc:
+                        C.warn(f"xamarin XALZ decompression skipped for {rel_path}:{entry_name}: {exc}")
+                        xalz_errors += 1
+                        continue
+
+                if entry_name.startswith("entry_"):
+                    mod_name = _extract_dotnet_module_name(pe_blob)
+                    if mod_name:
+                        entry_name = _safe_assembly_label(mod_name)
+                        if _is_xamarin_bcl_name(entry_name):
+                            bcl_skipped += 1
+                            continue
+
+                user_scanned += 1
+                user_names.append(entry_name)
+                strs = _extract_pe_dotnet_strings(pe_blob)
+                entry_findings += _scan_binary_strings(
+                    strs,
+                    rel_path=f"{rel_path}:{entry_name}",
+                    cleartext_rule="XPLAT-XAMARIN-CLEARTEXT",
+                    secret_rule="XPLAT-XAMARIN-SECRET",
+                    url_conf="potential",
+                    min_ent=min_ent,
+                    min_len=min_len,
+                    cap_locs=cap_locs,
+                )
+    except OSError:
+        return [], raw_scanned, max(0, f_size - raw_scanned)
+
+    info_finding = _mk_xplat(
+        "XPLAT-XAMARIN-ASSEMBLIES",
+        "confirmed",
+        (
+            f"Xamarin/.NET XABA store at {rel_path} unpacked: {local_count} entries "
+            f"({user_scanned} user scanned, {xalz_decompressed} XALZ decompressed, "
+            f"{bcl_skipped} BCL skipped, {f_size} bytes)"
+        ),
+        location=rel_path,
+        extra={
+            "bytes": f_size,
+            "blob": {
+                "magic": "XABA",
+                "version": version,
+                "local_entries": local_count,
+                "global_entries": global_count,
+                "store_id": store_id,
+                "user_scanned": user_scanned,
+                "xalz_decompressed": xalz_decompressed,
+                "xalz_errors": xalz_errors,
+                "bcl_skipped": bcl_skipped,
+                "user_assemblies": user_names[:cap_locs],
+            },
+        },
+    )
+    return [info_finding] + entry_findings, min(f_size, raw_scanned), skipped_cap
+
+
+def _parse_xml_safely(text: str) -> ET.Element | None:
+    """Parse XML while refusing DTD/entity declarations (billion-laughs guard)."""
+    lowered = text.lower()
+    if "<!doctype" in lowered or "<!entity" in lowered:
+        C.warn("xplat XML parser skipped payload containing DTD/entity declaration")
+        return None
+    try:
+        return ET.fromstring(text)
+    except ET.ParseError:
+        return None
+
+
+def _is_cordova_config_xml(path: Path, root: Path) -> bool:
+    """True when ``path`` is a regular XML file with a ``<widget>`` root element."""
+    if not _is_safe_regular_file(path, root):
+        return False
+    blob, _, _ = _read_bounded(path, XPLAT_CONFIG_MAX_BYTES)
+    if not blob:
+        return False
+    elem = _parse_xml_safely(blob.decode("utf-8", errors="replace"))
+    if elem is None:
+        return False
+    return elem.tag.split("}")[-1].lower() == "widget"
+
+
+def _analyze_cordova_config(
+    path: Path,
+    *,
+    rel_path: str,
+    max_bytes: int,
+    min_ent: float,
+    min_len: int,
+    cap_locs: int,
+) -> tuple[list[RM.Finding], int]:
+    """Parse Cordova ``res/xml/config.xml`` for origin, navigation, intent, and cleartext risks."""
+    blob, _, _ = _read_bounded(path, min(max_bytes, XPLAT_CONFIG_MAX_BYTES))
+    if not blob:
+        return [], 0
+    text = blob.decode("utf-8", errors="replace")
+    findings: list[RM.Finding] = []
+    # Scan embedded preferences/values for hardcoded secret shapes without duplicating URL checks.
+    findings += _scan_text_secrets_and_urls(
+        text,
+        rel_path=rel_path,
+        cleartext_rule="XPLAT-CORDOVA-CLEARTEXT",
+        secret_rule="XPLAT-CORDOVA-SECRET",
+        min_ent=min_ent,
+        min_len=min_len,
+        cap_locs=cap_locs,
+        scan_urls=False,
+    )
+
+    root_el = _parse_xml_safely(text)
+    if root_el is None or root_el.tag.split("}")[-1].lower() != "widget":
+        return findings, len(blob)
+
+    issues: list[str] = []
+    severities: list[str] = []
+
+    def _add_issue(desc: str, sev: str) -> None:
+        if desc not in issues:
+            issues.append(desc)
+            severities.append(sev)
+
+    for el in root_el.iter():
+        tag = el.tag.split("}")[-1].lower()
+        if tag == "access":
+            origin = (el.get("origin") or "").strip()
+            o_low = origin.lower()
+            if origin in ("*", "*://*", "*://*/*"):
+                _add_issue(f"<access origin='{origin}'>", "medium")
+            elif o_low in ("http://*", "http://*/*") or o_low.startswith("*://"):
+                _add_issue(f"<access origin='{origin}'>", "high")
+            elif o_low in ("https://*", "https://*/*"):
+                _add_issue(f"<access origin='{origin}'>", "medium")
+            elif o_low.startswith("http://") and not _is_loopback_origin(origin):
+                _add_issue(f"<access origin='{origin}'>", "medium")
+
+        elif tag == "allow-navigation":
+            href = (el.get("href") or "").strip()
+            h_low = href.lower()
+            if href in ("*", "*://*", "*://*/*", "http://*", "http://*/*", "https://*", "https://*/*"):
+                _add_issue(f"<allow-navigation href='{href}'>", "high")
+            elif h_low.startswith("*://"):
+                _add_issue(f"<allow-navigation href='{href}'>", "high")
+            elif h_low.startswith("http://") and not _is_loopback_origin(href):
+                _add_issue(f"<allow-navigation href='{href}'>", "high")
+
+        elif tag == "allow-intent":
+            href = (el.get("href") or "").strip()
+            h_low = href.lower()
+            if href in ("*", "*://*", "*://*/*") or h_low.startswith("*://"):
+                _add_issue(f"<allow-intent href='{href}'>", "high")
+            elif h_low.startswith(("intent:", "file:", "content:")):
+                _add_issue(f"<allow-intent href='{href}'>", "medium")
+            elif h_low.startswith("http://") and not _is_loopback_origin(href):
+                _add_issue(f"<allow-intent href='{href}'>", "medium")
+            elif h_low in ("https://*", "https://*/*") or h_low.startswith(("tel:", "sms:")):
+                _add_issue(f"<allow-intent href='{href}'>", "low")
+
+        elif tag == "content":
+            src = (el.get("src") or "").strip()
+            s_low = src.lower()
+            if s_low.startswith("http://"):
+                _add_issue(f"<content src='{src}'>", "high")
+            elif s_low.startswith("https://"):
+                _add_issue(f"<content src='{src}'>", "medium")
+
+        elif tag == "preference":
+            pname = (el.get("name") or "").strip()
+            pval = (el.get("value") or "").strip()
+            plow = pname.lower()
+            vlow = pval.lower()
+            if plow == "androidinsecurefilemodeenabled" and vlow == "true":
+                _add_issue("preference AndroidInsecureFileModeEnabled=true", "high")
+            elif plow == "allowuntrustedcerts" and vlow == "true":
+                _add_issue("preference AllowUntrustedCerts=true", "high")
+            elif plow in ("cleartexttrafficpermitted", "androidcleartexttrafficpermitted") and vlow == "true":
+                _add_issue(f"preference {pname}=true", "high")
+            elif plow == "scheme" and vlow == "http":
+                _add_issue("preference Scheme=http", "medium")
+            elif plow == "mixedcontentmode" and vlow in ("0", "always", "mixed_content_always_allow"):
+                _add_issue(f"preference MixedContentMode={pval}", "high")
+
+        elif tag in ("feature", "plugin"):
+            fname = (el.get("name") or "").strip()
+            fspec = (el.get("spec") or "").strip()
+            param_vals = [
+                (p.get("value") or "").strip()
+                for p in el.findall("*")
+                if p.tag.split("}")[-1].lower() == "param"
+            ]
+            if any("cleartext" in v.lower() for v in (fname, fspec, *param_vals) if v):
+                _add_issue(f"cleartext plugin declared ({fname or fspec})", "high")
+
+    if issues:
+        worst_sev = C.max_sev(severities)
+        findings.append(
+            _mk_xplat(
+                "XPLAT-CORDOVA-CONFIG",
+                "confirmed",
+                f"{len(issues)} insecure Cordova directive(s) in {rel_path}: {'; '.join(issues[:6])}",
+                location=rel_path,
+                severity=worst_sev,
+                snippet="; ".join(issues[:3]),
+                extra={"issues": issues[:cap_locs], "occurrences": len(issues)},
+            )
+        )
+    return findings, len(blob)
+
+
+def _analyze_capacitor_config(
+    path: Path,
+    *,
+    rel_path: str,
+    max_bytes: int,
+    min_ent: float,
+    min_len: int,
+    cap_locs: int,
+) -> tuple[list[RM.Finding], int]:
+    """Parse Capacitor ``assets/capacitor.config.json`` for insecure server/WebView settings."""
+    blob, _, _ = _read_bounded(path, min(max_bytes, XPLAT_CONFIG_MAX_BYTES))
+    if not blob:
+        return [], 0
+    text = blob.decode("utf-8", errors="replace")
+    findings: list[RM.Finding] = []
+    findings += _scan_text_secrets_and_urls(
+        text,
+        rel_path=rel_path,
+        cleartext_rule="XPLAT-CAPACITOR-CLEARTEXT",
+        secret_rule="XPLAT-CAPACITOR-SECRET",
+        min_ent=min_ent,
+        min_len=min_len,
+        cap_locs=cap_locs,
+        scan_urls=False,
+    )
+
+    try:
+        doc = json.loads(text)
+    except ValueError:
+        return findings, len(blob)
+    if not isinstance(doc, dict):
+        return findings, len(blob)
+
+    issues: list[str] = []
+    severities: list[str] = []
+
+    def _add_issue(desc: str, sev: str) -> None:
+        if desc not in issues:
+            issues.append(desc)
+            severities.append(sev)
+
+    server = doc.get("server")
+    if isinstance(server, dict):
+        cleartext = server.get("cleartext")
+        if cleartext is True or str(cleartext).strip().lower() == "true":
+            _add_issue("server.cleartext=true", "high")
+
+        android_scheme = str(server.get("androidScheme") or "").strip().lower()
+        if android_scheme == "http":
+            _add_issue('server.androidScheme="http"', "medium")
+
+        ios_scheme = str(server.get("iosScheme") or "").strip().lower()
+        if ios_scheme == "http":
+            _add_issue('server.iosScheme="http"', "medium")
+
+        srv_url = str(server.get("url") or "").strip()
+        if srv_url:
+            if srv_url.lower().startswith("http://"):
+                _add_issue(f'server.url="{srv_url}"', "high")
+            elif srv_url.lower().startswith("https://"):
+                _add_issue(f'server.url="{srv_url}"', "medium")
+            else:
+                _add_issue(f'server.url="{srv_url}"', "medium")
+
+        allow_nav = server.get("allowNavigation")
+        if isinstance(allow_nav, list):
+            for pat in allow_nav:
+                s = str(pat or "").strip()
+                if not s:
+                    continue
+                s_low = s.lower()
+                if s in ("*", "*://*", "*://*/*", "http://*", "http://*/*", "https://*", "https://*/*") or s_low.startswith(("http://", "*://")):
+                    _add_issue(f'server.allowNavigation contains "{s}"', "high")
+                elif "*" in s:
+                    _add_issue(f'server.allowNavigation wildcard "{s}"', "medium")
+
+    android = doc.get("android")
+    if isinstance(android, dict):
+        allow_mixed = android.get("allowMixedContent")
+        if allow_mixed is True or str(allow_mixed).strip().lower() == "true":
+            _add_issue("android.allowMixedContent=true", "high")
+        web_debug = android.get("webContentsDebuggingEnabled")
+        if web_debug is True or str(web_debug).strip().lower() == "true":
+            _add_issue("android.webContentsDebuggingEnabled=true", "medium")
+
+    if issues:
+        worst_sev = C.max_sev(severities)
+        findings.append(
+            _mk_xplat(
+                "XPLAT-CAPACITOR-CONFIG",
+                "confirmed",
+                f"{len(issues)} insecure Capacitor setting(s) in {rel_path}: {'; '.join(issues[:6])}",
+                location=rel_path,
+                severity=worst_sev,
+                snippet="; ".join(issues[:3]),
+                extra={"issues": issues[:cap_locs], "occurrences": len(issues)},
+            )
+        )
+    return findings, len(blob)
 
 
 def _iter_bounded_files(base: Path, *, exts: tuple[str, ...], max_depth: int = 4, max_entries: int = 2000) -> list[Path]:
@@ -677,13 +2078,55 @@ def _iter_bounded_files(base: Path, *, exts: tuple[str, ...], max_depth: int = 4
     return sorted(hits)
 
 
+def _iter_bounded_web_assets(
+    base: Path,
+    *,
+    root: Path,
+    max_depth: int = 6,
+    max_entries: int = 2000,
+    max_files: int = XPLAT_MAX_WEB_FILES,
+) -> list[Path]:
+    """Walk Cordova/Capacitor web directories while skipping ``node_modules`` and sourcemaps."""
+    if not base.is_dir() or base.is_symlink():
+        return []
+    hits: list[Path] = []
+    seen = 0
+    base_parts = len(base.parts)
+    for dirpath, dirnames, filenames in os.walk(base, followlinks=False):
+        cur = Path(dirpath)
+        depth = len(cur.parts) - base_parts
+        dirnames[:] = sorted(
+            d for d in dirnames
+            if d.lower() not in _SKIP_WEB_DIRS and not (cur / d).is_symlink()
+        )
+        if depth >= max_depth:
+            dirnames[:] = []
+        for fn in sorted(filenames):
+            seen += 1
+            if seen > max_entries:
+                break
+            low = fn.lower()
+            if low.endswith(".map") or _VENDOR_MINIFIED_NAME_RE.match(low):
+                continue
+            if not low.endswith(_WEB_ASSET_EXTS):
+                continue
+            fp = cur / fn
+            if _is_safe_regular_file(fp, root):
+                hits.append(fp)
+        if seen > max_entries:
+            break
+    # Prioritize shallow app entrypoints (index.html, app.js, main.js) before deep chunks.
+    hits.sort(key=lambda p: (len(p.relative_to(base).parts), p.as_posix()))
+    return hits[:max_files]
+
+
 def _collect_xplat_artifacts(root: Path) -> list[tuple[str, str, Path]]:
     """Return deterministic ``(kind, rel_path, Path)`` entries for cross-platform assets."""
     out: list[tuple[str, str, Path]] = []
     seen_paths: set[Path] = set()
 
     def _add(kind: str, p: Path) -> None:
-        if not p.is_file() or p.is_symlink() or p in seen_paths:
+        if p in seen_paths or not _is_safe_regular_file(p, root):
             return
         seen_paths.add(p)
         try:
@@ -696,33 +2139,62 @@ def _collect_xplat_artifacts(root: Path) -> list[tuple[str, str, Path]]:
     for rel in ("assets/index.android.bundle", "assets/main.jsbundle"):
         _add("rn_bundle", root / rel)
     assets_dir = root / "assets"
-    if assets_dir.is_dir():
+    if assets_dir.is_dir() and not assets_dir.is_symlink():
         for p in _iter_bounded_files(assets_dir, exts=(".bundle", ".hbc")):
             _add("rn_bundle", p)
 
     # Flutter snapshots & assets (scan libflutter.so first so BoringSSL/engine metadata merges cleanly)
     lib_dir = root / "lib"
-    for so in sorted(lib_dir.glob("*/libflutter.so")) + sorted(lib_dir.glob("*/libapp.so")) if lib_dir.is_dir() else []:
+    for so in sorted(lib_dir.glob("*/libflutter.so")) + sorted(lib_dir.glob("*/libapp.so")) if lib_dir.is_dir() and not lib_dir.is_symlink() else []:
         _add("flutter_so", so)
     for kblob in (root / "assets" / "flutter_assets" / "kernel_blob.bin",):
         _add("flutter_blob", kblob)
 
     # Unity IL2CPP metadata & engine libs
     _add("unity_meta", root / "assets" / "bin" / "Data" / "Managed" / "Metadata" / "global-metadata.dat")
-    for so in sorted(lib_dir.glob("*/libil2cpp.so")) if lib_dir.is_dir() else []:
+    for so in sorted(lib_dir.glob("*/libil2cpp.so")) if lib_dir.is_dir() and not lib_dir.is_symlink() else []:
         _add("unity_so", so)
 
-    # Xamarin assemblies & blobs: prioritize non-BCL app assemblies before framework BCL DLLs
-    # so BCL libraries cannot exhaust the 256-entry cap before user assemblies are added.
-    _add("xamarin_blob", root / "assemblies" / "assemblies.blob")
-    _add("xamarin_blob", root / "assets" / "assemblies.blob")
-    dlls = sorted(root.glob("assemblies/*.dll")) + sorted(root.glob("assets/assemblies/*.dll"))
+    # Xamarin/.NET MAUI assemblies & XABA blobs: prioritize XABA blobs and non-BCL app assemblies
+    # before framework BCL DLLs so BCL libraries cannot starve user assemblies.
+    for blob_cand in (
+        list(sorted((root / "assemblies").glob("assemblies*.blob"))) if (root / "assemblies").is_dir() and not (root / "assemblies").is_symlink() else []
+    ) + (
+        list(sorted((root / "assets").glob("assemblies*.blob"))) if (root / "assets").is_dir() and not (root / "assets").is_symlink() else []
+    ) + (
+        list(sorted((root / "assets" / "assemblies").glob("assemblies*.blob"))) if (root / "assets" / "assemblies").is_dir() and not (root / "assets" / "assemblies").is_symlink() else []
+    ):
+        _add("xamarin_blob", blob_cand)
+
+    dlls: list[Path] = []
+    for dll_base in (root / "assemblies", root / "assets" / "assemblies"):
+        if dll_base.is_dir() and not dll_base.is_symlink():
+            dlls.extend(_iter_bounded_files(dll_base, exts=(".dll",), max_depth=3, max_entries=2000))
+    dlls = sorted(set(dlls))
     user_dlls = [d for d in dlls if not _is_xamarin_bcl(d)]
     bcl_dlls = [d for d in dlls if _is_xamarin_bcl(d)]
     for dll in user_dlls + bcl_dlls:
         _add("xamarin_dll", dll)
         if len(out) > 256:
             break
+
+    # Cordova configuration & web assets (config.xml prioritized before web files)
+    cordova_cfg = root / "res" / "xml" / "config.xml"
+    if _is_cordova_config_xml(cordova_cfg, root):
+        _add("cordova_config", cordova_cfg)
+    www_dir = root / "assets" / "www"
+    if www_dir.is_dir() and not www_dir.is_symlink():
+        for p in _iter_bounded_web_assets(www_dir, root=root):
+            _add("cordova_web", p)
+
+    # Capacitor configuration & web assets (capacitor.config.json prioritized before web files)
+    cap_cfg = root / "assets" / "capacitor.config.json"
+    _add("capacitor_config", cap_cfg)
+    public_dir = root / "assets" / "public"
+    if public_dir.is_dir() and not public_dir.is_symlink():
+        for p in _iter_bounded_web_assets(public_dir, root=root):
+            _add("capacitor_web", p)
+
     return out
 
 
@@ -733,7 +2205,7 @@ def scan_crossplatform(
     *,
     coverage: dict | None = None,
 ) -> list[RM.Finding]:
-    """Bounded offline extractor for React Native, Flutter, Unity IL2CPP, and Xamarin."""
+    """Bounded offline extractor for React Native, Flutter, Unity, Xamarin/MAUI, Cordova, and Capacitor."""
     if not ap or not Path(ap).exists():
         return []
     root = Path(ap)
@@ -743,7 +2215,7 @@ def scan_crossplatform(
         return []
 
     c = _effective_cfg(cfg)
-    max_file_bytes, max_total_bytes = _xplat_caps(c)
+    max_file_bytes, max_total_bytes, chunk_bytes, max_decomp = _xplat_caps(c)
     min_ent, min_len, _, _ = _get_secrets_config(c)
     cap_locs = _evidence_locations_cap(c)
 
@@ -755,7 +2227,9 @@ def scan_crossplatform(
     opaque_bytes = 0
     skipped_cap_bytes = 0
     artifacts_scanned = 0
-    flutter_meta_finding: RM.Finding | None = None
+    flutter_meta_pos: int | None = None
+    flutter_meta_location = ""
+    flutter_total_bytes = 0
     flutter_markers: list[str] = []
     flutter_files: list[str] = []
     unity_meta_reported = False
@@ -768,6 +2242,7 @@ def scan_crossplatform(
         except OSError:
             continue
         total_bytes += f_size
+
         if kind == "xamarin_dll" and _is_xamarin_bcl(path):
             # System/BCL assemblies stay un-read so they never consume the scan byte budget,
             # while their sizes remain accounted for in total_bytes and opaque_bytes.
@@ -792,69 +2267,73 @@ def scan_crossplatform(
             continue
 
         cap_for_file = min(max_file_bytes, remaining_budget)
-        blob, _, truncated = _read_bounded(path, cap_for_file)
-        if not blob and f_size > 0:
+        head, _, _ = _read_bounded(path, 512)
+        if not head and f_size > 0:
             opaque_bytes += f_size
             continue
 
         artifacts_scanned += 1
-        remaining_budget -= len(blob)
-        if truncated or f_size > len(blob):
-            skipped_cap_bytes += max(0, f_size - len(blob))
 
         if kind == "rn_bundle":
-            hermes = inspect_hermes_header(blob)
+            hermes = inspect_hermes_header(head)
             if hermes is not None:
-                binary_strings_scanned_bytes += len(blob)
+                bin_findings, scanned, _ = _stream_binary_scan(
+                    path,
+                    rel_path=rel,
+                    max_bytes=cap_for_file,
+                    chunk_bytes=chunk_bytes,
+                    cleartext_rule="XPLAT-RN-CLEARTEXT",
+                    secret_rule="XPLAT-RN-SECRET",
+                    url_conf="potential",
+                    min_ent=min_ent,
+                    min_len=min_len,
+                    cap_locs=cap_locs,
+                    collect_asyncstorage=True,
+                )
+                remaining_budget -= scanned
+                binary_strings_scanned_bytes += scanned
                 opaque_bytes += f_size
+                if f_size > scanned:
+                    skipped_cap_bytes += f_size - scanned
                 findings.append(
                     _mk_xplat(
                         "XPLAT-RN-HERMES",
                         "confirmed",
                         (
                             f"Hermes bytecode v{hermes['version']} detected in {rel} "
-                            f"({f_size} bytes; {len(blob)} bytes string-scanned)"
+                            f"({f_size} bytes; {scanned} bytes string-scanned)"
                         ),
                         location=rel,
                         extra={"hermes_version": hermes["version"], "bytes": f_size},
                     )
                 )
-                strs = _extract_ascii_strings(blob)
-                joined = "\n".join(strs)
-                findings += _scan_binary_strings(
-                    strs,
+                findings += bin_findings
+            elif b"\x00" not in head:
+                txt_findings, scanned = _stream_text_scan(
+                    path,
                     rel_path=rel,
+                    max_bytes=cap_for_file,
+                    chunk_bytes=chunk_bytes,
                     cleartext_rule="XPLAT-RN-CLEARTEXT",
                     secret_rule="XPLAT-RN-SECRET",
-                    url_conf="potential",
+                    storage_rule=None,
+                    rn_asyncstorage=True,
                     min_ent=min_ent,
                     min_len=min_len,
                     cap_locs=cap_locs,
                 )
-                findings += _asyncstorage_findings(joined, rel_path=rel, cap_locs=cap_locs)
-            elif b"\x00" not in blob[:512]:
-                text_scanned_bytes += len(blob)
-                if f_size > len(blob):
-                    opaque_bytes += f_size - len(blob)
-                text = blob.decode("utf-8", errors="replace")
-                findings += _scan_text_secrets_and_urls(
-                    text,
-                    rel_path=rel,
-                    cleartext_rule="XPLAT-RN-CLEARTEXT",
-                    secret_rule="XPLAT-RN-SECRET",
-                    min_ent=min_ent,
-                    min_len=min_len,
-                    cap_locs=cap_locs,
-                    url_conf="likely",
-                )
-                findings += _asyncstorage_findings(text, rel_path=rel, cap_locs=cap_locs)
+                remaining_budget -= scanned
+                text_scanned_bytes += scanned
+                if f_size > scanned:
+                    opaque_bytes += f_size - scanned
+                    skipped_cap_bytes += f_size - scanned
+                findings += txt_findings
             else:
-                binary_strings_scanned_bytes += len(blob)
-                opaque_bytes += f_size
-                strs = _extract_ascii_strings(blob)
-                findings += _scan_binary_strings(
-                    strs,
+                bin_findings, scanned, _ = _stream_binary_scan(
+                    path,
                     rel_path=rel,
+                    max_bytes=cap_for_file,
+                    chunk_bytes=chunk_bytes,
                     cleartext_rule="XPLAT-RN-CLEARTEXT",
                     secret_rule="XPLAT-RN-SECRET",
                     url_conf="potential",
@@ -862,58 +2341,62 @@ def scan_crossplatform(
                     min_len=min_len,
                     cap_locs=cap_locs,
                 )
+                remaining_budget -= scanned
+                binary_strings_scanned_bytes += scanned
+                opaque_bytes += f_size
+                if f_size > scanned:
+                    skipped_cap_bytes += f_size - scanned
+                findings += bin_findings
 
         elif kind in ("flutter_so", "flutter_blob"):
-            binary_strings_scanned_bytes += len(blob)
-            opaque_bytes += f_size
-            boring_markers = [
-                m.decode("ascii", errors="replace")
-                for m in _BORINGSSL_MARKERS
-                if m in blob
-            ]
-            if rel not in flutter_files:
-                flutter_files.append(rel)
-            for bm in boring_markers:
-                if bm not in flutter_markers:
-                    flutter_markers.append(bm)
-            if flutter_meta_finding is None and (kind == "flutter_so" or boring_markers):
-                note_markers = ", ".join(flutter_markers) if flutter_markers else "Dart/Flutter binary"
-                flutter_meta_finding = _mk_xplat(
-                    "XPLAT-FLUTTER-METADATA",
-                    "confirmed",
-                    (
-                        f"Flutter artifact {', '.join(flutter_files)} inspected ({f_size} bytes; markers: {note_markers}; "
-                        f"Dart snapshot logic remains opaque to Java AST rules)"
-                    ),
-                    location=rel,
-                    extra={"markers": list(flutter_markers), "artifacts": list(flutter_files), "bytes": f_size},
-                )
-                findings.append(flutter_meta_finding)
-            elif flutter_meta_finding is not None:
-                note_markers = ", ".join(flutter_markers) if flutter_markers else "Dart/Flutter binary"
-                flutter_meta_finding.evidence = C.redact(
-                    f"Flutter artifacts {', '.join(flutter_files)} inspected (markers: {note_markers}; "
-                    f"Dart snapshot logic remains opaque to Java AST rules)"
-                )
-                flutter_meta_finding.extra["markers"] = list(flutter_markers)
-                flutter_meta_finding.extra["artifacts"] = list(flutter_files)
-                flutter_meta_finding.extra["bytes"] = int(flutter_meta_finding.extra.get("bytes", 0)) + f_size
-            strs = _extract_ascii_strings(blob)
-            findings += _scan_binary_strings(
-                strs,
+            bin_findings, scanned, boring_markers = _stream_binary_scan(
+                path,
                 rel_path=rel,
+                max_bytes=cap_for_file,
+                chunk_bytes=chunk_bytes,
                 cleartext_rule="XPLAT-FLUTTER-CLEARTEXT",
                 secret_rule="XPLAT-FLUTTER-SECRET",
                 url_conf="likely" if kind == "flutter_blob" else "potential",
                 min_ent=min_ent,
                 min_len=min_len,
                 cap_locs=cap_locs,
+                collect_markers=_BORINGSSL_MARKERS,
             )
+            remaining_budget -= scanned
+            binary_strings_scanned_bytes += scanned
+            opaque_bytes += f_size
+            if f_size > scanned:
+                skipped_cap_bytes += f_size - scanned
+            if rel not in flutter_files:
+                flutter_files.append(rel)
+            for bm in boring_markers:
+                if bm not in flutter_markers:
+                    flutter_markers.append(bm)
+            flutter_total_bytes += f_size
+            if flutter_meta_pos is None and (kind == "flutter_so" or boring_markers):
+                flutter_meta_pos = len(findings)
+                flutter_meta_location = rel
+            findings += bin_findings
 
         elif kind in ("unity_meta", "unity_so"):
-            binary_strings_scanned_bytes += len(blob)
+            il_meta = inspect_il2cpp_metadata(head) if kind == "unity_meta" else None
+            bin_findings, scanned, _ = _stream_binary_scan(
+                path,
+                rel_path=rel,
+                max_bytes=cap_for_file,
+                chunk_bytes=chunk_bytes,
+                cleartext_rule="XPLAT-UNITY-CLEARTEXT",
+                secret_rule="XPLAT-UNITY-SECRET",
+                url_conf="potential",
+                min_ent=min_ent,
+                min_len=min_len,
+                cap_locs=cap_locs,
+            )
+            remaining_budget -= scanned
+            binary_strings_scanned_bytes += scanned
             opaque_bytes += f_size
-            il_meta = inspect_il2cpp_metadata(blob) if kind == "unity_meta" else None
+            if f_size > scanned:
+                skipped_cap_bytes += f_size - scanned
             if il_meta is not None and not unity_meta_reported:
                 unity_meta_reported = True
                 findings.append(
@@ -939,54 +2422,242 @@ def scan_crossplatform(
                         extra={"bytes": f_size},
                     )
                 )
-            strs = _extract_ascii_strings(blob)
-            findings += _scan_binary_strings(
-                strs,
-                rel_path=rel,
-                cleartext_rule="XPLAT-UNITY-CLEARTEXT",
-                secret_rule="XPLAT-UNITY-SECRET",
-                url_conf="potential",
-                min_ent=min_ent,
-                min_len=min_len,
-                cap_locs=cap_locs,
-            )
+            findings += bin_findings
 
-        elif kind in ("xamarin_blob", "xamarin_dll"):
-            binary_strings_scanned_bytes += len(blob)
-            opaque_bytes += f_size
-            x_meta = inspect_xamarin_blob(blob) if kind == "xamarin_blob" else None
+        elif kind == "xamarin_blob":
+            x_meta = inspect_xamarin_blob(head)
             xamarin_names.append(Path(rel).name)
-            if not xamarin_reported and (x_meta or kind == "xamarin_dll"):
-                xamarin_reported = True
-                desc = (
-                    f"Xamarin blob ({x_meta['magic']}) at {rel}"
-                    if x_meta
-                    else f"Xamarin/.NET assembly {rel}"
-                )
-                findings.append(
-                    _mk_xplat(
-                        "XPLAT-XAMARIN-ASSEMBLIES",
-                        "confirmed",
-                        f"{desc} inspected under bounded cap ({f_size} bytes)",
-                        location=rel,
-                        extra={"bytes": f_size, **({"blob": x_meta} if x_meta else {})},
-                    )
-                )
-            base_low = Path(rel).name.lower()
-            is_system_bcl = base_low.startswith(("system.", "microsoft.", "mono.", "mscorlib.", "netstandard."))
-            if not is_system_bcl:
-                strs = _extract_ascii_strings(blob)
-                findings += _scan_binary_strings(
-                    strs,
+            opaque_bytes += f_size
+            if x_meta and x_meta["magic"] == "XABA":
+                blob_findings, scanned, blob_skipped = _scan_xaba_blob(
+                    path,
                     rel_path=rel,
+                    f_size=f_size,
+                    max_file_bytes=max_file_bytes,
+                    remaining_budget=remaining_budget,
+                    max_decomp=max_decomp,
+                    chunk_bytes=chunk_bytes,
+                    min_ent=min_ent,
+                    min_len=min_len,
+                    cap_locs=cap_locs,
+                )
+                remaining_budget = max(0, remaining_budget - scanned)
+                binary_strings_scanned_bytes += scanned
+                skipped_cap_bytes += blob_skipped
+                if any(f.rule_id == "XPLAT-XAMARIN-ASSEMBLIES" for f in blob_findings):
+                    xamarin_reported = True
+                findings += blob_findings
+            else:
+                bin_findings, scanned, _ = _stream_binary_scan(
+                    path,
+                    rel_path=rel,
+                    max_bytes=cap_for_file,
+                    chunk_bytes=chunk_bytes,
                     cleartext_rule="XPLAT-XAMARIN-CLEARTEXT",
                     secret_rule="XPLAT-XAMARIN-SECRET",
                     url_conf="potential",
                     min_ent=min_ent,
                     min_len=min_len,
                     cap_locs=cap_locs,
+                    extract_utf16=True,
+                    parse_dotnet_us=True,
+                    max_decompressed_bytes=max_decomp,
                 )
+                remaining_budget -= scanned
+                binary_strings_scanned_bytes += scanned
+                if f_size > scanned:
+                    skipped_cap_bytes += f_size - scanned
+                if not xamarin_reported:
+                    xamarin_reported = True
+                    desc = f"Xamarin blob ({x_meta['magic']}) at {rel}" if x_meta else f"Xamarin blob at {rel}"
+                    findings.append(
+                        _mk_xplat(
+                            "XPLAT-XAMARIN-ASSEMBLIES",
+                            "confirmed",
+                            f"{desc} inspected under bounded cap ({f_size} bytes)",
+                            location=rel,
+                            extra={"bytes": f_size, **({"blob": x_meta} if x_meta else {})},
+                        )
+                    )
+                findings += bin_findings
 
+        elif kind == "xamarin_dll":
+            xamarin_names.append(Path(rel).name)
+            opaque_bytes += f_size
+            if head.startswith(b"XALZ") and len(head) >= 12:
+                raw_dll, _, truncated = _read_bounded(path, cap_for_file)
+                scanned = len(raw_dll)
+                remaining_budget -= scanned
+                binary_strings_scanned_bytes += scanned
+                if f_size > scanned:
+                    skipped_cap_bytes += f_size - scanned
+                if not xamarin_reported:
+                    xamarin_reported = True
+                    findings.append(
+                        _mk_xplat(
+                            "XPLAT-XAMARIN-ASSEMBLIES",
+                            "confirmed",
+                            f"Xamarin/.NET XALZ assembly {rel} inspected under bounded cap ({f_size} bytes)",
+                            location=rel,
+                            extra={"bytes": f_size, "xalz": True},
+                        )
+                    )
+                xalz_err = False
+                pe_blob = b""
+                if not truncated:
+                    try:
+                        pe_blob = decompress_xalz(raw_dll, max_out=max_decomp)
+                    except ValueError as exc:
+                        C.warn(f"xamarin XALZ decompression skipped for {rel}: {exc}")
+                        xalz_err = True
+                else:
+                    xalz_err = True
+                if pe_blob:
+                    strs = _extract_pe_dotnet_strings(pe_blob)
+                    findings += _scan_binary_strings(
+                        strs,
+                        rel_path=rel,
+                        cleartext_rule="XPLAT-XAMARIN-CLEARTEXT",
+                        secret_rule="XPLAT-XAMARIN-SECRET",
+                        url_conf="potential",
+                        min_ent=min_ent,
+                        min_len=min_len,
+                        cap_locs=cap_locs,
+                    )
+                if xalz_err:
+                    for f in findings:
+                        if f.rule_id == "XPLAT-XAMARIN-ASSEMBLIES" and f.location == rel:
+                            f.extra["xalz_decompression_error"] = True
+            else:
+                bin_findings, scanned, _ = _stream_binary_scan(
+                    path,
+                    rel_path=rel,
+                    max_bytes=cap_for_file,
+                    chunk_bytes=chunk_bytes,
+                    cleartext_rule="XPLAT-XAMARIN-CLEARTEXT",
+                    secret_rule="XPLAT-XAMARIN-SECRET",
+                    url_conf="potential",
+                    min_ent=min_ent,
+                    min_len=min_len,
+                    cap_locs=cap_locs,
+                    extract_utf16=True,
+                    parse_dotnet_us=True,
+                    max_decompressed_bytes=max_decomp,
+                )
+                remaining_budget -= scanned
+                binary_strings_scanned_bytes += scanned
+                if f_size > scanned:
+                    skipped_cap_bytes += f_size - scanned
+                if not xamarin_reported:
+                    xamarin_reported = True
+                    findings.append(
+                        _mk_xplat(
+                            "XPLAT-XAMARIN-ASSEMBLIES",
+                            "confirmed",
+                            f"Xamarin/.NET assembly {rel} inspected under bounded cap ({f_size} bytes)",
+                            location=rel,
+                            extra={"bytes": f_size},
+                        )
+                    )
+                findings += bin_findings
+
+        elif kind == "cordova_config":
+            cfg_findings, scanned = _analyze_cordova_config(
+                path,
+                rel_path=rel,
+                max_bytes=cap_for_file,
+                min_ent=min_ent,
+                min_len=min_len,
+                cap_locs=cap_locs,
+            )
+            remaining_budget -= scanned
+            text_scanned_bytes += scanned
+            if f_size > scanned:
+                opaque_bytes += f_size - scanned
+                skipped_cap_bytes += f_size - scanned
+            findings += cfg_findings
+
+        elif kind == "capacitor_config":
+            cfg_findings, scanned = _analyze_capacitor_config(
+                path,
+                rel_path=rel,
+                max_bytes=cap_for_file,
+                min_ent=min_ent,
+                min_len=min_len,
+                cap_locs=cap_locs,
+            )
+            remaining_budget -= scanned
+            text_scanned_bytes += scanned
+            if f_size > scanned:
+                opaque_bytes += f_size - scanned
+                skipped_cap_bytes += f_size - scanned
+            findings += cfg_findings
+
+        elif kind in ("cordova_web", "capacitor_web"):
+            is_cap = kind == "capacitor_web"
+            c_rule = "XPLAT-CAPACITOR-CLEARTEXT" if is_cap else "XPLAT-CORDOVA-CLEARTEXT"
+            s_rule = "XPLAT-CAPACITOR-SECRET" if is_cap else "XPLAT-CORDOVA-SECRET"
+            st_rule = "XPLAT-CAPACITOR-STORAGE" if is_cap else "XPLAT-CORDOVA-STORAGE"
+            if b"\x00" not in head:
+                web_findings, scanned = _stream_text_scan(
+                    path,
+                    rel_path=rel,
+                    max_bytes=cap_for_file,
+                    chunk_bytes=chunk_bytes,
+                    cleartext_rule=c_rule,
+                    secret_rule=s_rule,
+                    storage_rule=st_rule,
+                    rn_asyncstorage=False,
+                    min_ent=min_ent,
+                    min_len=min_len,
+                    cap_locs=cap_locs,
+                )
+                remaining_budget -= scanned
+                text_scanned_bytes += scanned
+                if f_size > scanned:
+                    opaque_bytes += f_size - scanned
+                    skipped_cap_bytes += f_size - scanned
+                findings += web_findings
+            else:
+                bin_findings, scanned, _ = _stream_binary_scan(
+                    path,
+                    rel_path=rel,
+                    max_bytes=cap_for_file,
+                    chunk_bytes=chunk_bytes,
+                    cleartext_rule=c_rule,
+                    secret_rule=s_rule,
+                    url_conf="potential",
+                    min_ent=min_ent,
+                    min_len=min_len,
+                    cap_locs=cap_locs,
+                )
+                remaining_budget -= scanned
+                binary_strings_scanned_bytes += scanned
+                opaque_bytes += f_size
+                if f_size > scanned:
+                    skipped_cap_bytes += f_size - scanned
+                findings += bin_findings
+
+    if flutter_meta_pos is not None:
+        note_markers = ", ".join(flutter_markers) if flutter_markers else "Dart/Flutter binary"
+        art_word = "artifact" if len(flutter_files) == 1 else "artifacts"
+        flutter_meta = _mk_xplat(
+            "XPLAT-FLUTTER-METADATA",
+            "confirmed",
+            (
+                f"Flutter {art_word} {', '.join(flutter_files)} inspected ({flutter_total_bytes} bytes; "
+                f"markers: {note_markers}; Dart snapshot logic remains opaque to Java AST rules)"
+            ),
+            location=flutter_meta_location,
+            extra={
+                "markers": list(flutter_markers),
+                "artifacts": list(flutter_files),
+                "bytes": flutter_total_bytes,
+            },
+        )
+        findings.insert(flutter_meta_pos, flutter_meta)
+
+    scanned_total = text_scanned_bytes + binary_strings_scanned_bytes
     cov = _cov_sink(coverage)
     if cov is not None and (artifacts or is_opaque_fw):
         fw_name = str((framework or {}).get("name") or "cross-platform")
@@ -995,12 +2666,14 @@ def scan_crossplatform(
             "artifacts_found": len(artifacts),
             "artifacts_scanned": artifacts_scanned,
             "total_bytes": total_bytes,
+            "scanned_bytes": scanned_total,
             "text_scanned_bytes": text_scanned_bytes,
             "binary_strings_scanned_bytes": binary_strings_scanned_bytes,
             "opaque_bytes": opaque_bytes,
             "skipped_cap_bytes": skipped_cap_bytes,
             "max_file_bytes": max_file_bytes,
             "max_total_bytes": max_total_bytes,
+            "chunk_bytes": chunk_bytes,
         }
         cov.setdefault("notes", []).append(
             f"cross-platform assets ({fw_name}): {artifacts_scanned}/{len(artifacts)} artifact(s), "

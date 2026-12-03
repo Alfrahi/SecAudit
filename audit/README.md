@@ -912,6 +912,68 @@ that merely bundles a JNI library is reported as `native`, which the native
 It is a coverage statement, not a control — deliberately not a positive control
 (`POSITIVE_IDS`).
 
+### Cross-platform asset & binary scanners (`audit/lib/static_crossplatform.py`)
+
+When an APK bundles cross-platform assets or binaries, `static_crossplatform.py`
+runs bounded offline extractors without duplicating Java AST rules:
+
+* **React Native** — `assets/index.android.bundle` (plus raw `.hbc` bundles) and
+  plain JS assets: parses Hermes bytecode headers and extracts printable strings
+  for cleartext HTTP, redacted secrets, and unencrypted `AsyncStorage` keys.
+* **Flutter** — `lib/<abi>/libapp.so`, `lib/<abi>/libflutter.so`, and
+  `flutter_assets/`: checks BoringSSL/Dart VM runtime markers and extracts
+  printable strings for cleartext endpoints and secrets.
+* **Unity IL2CPP** — `assets/bin/Data/Managed/Metadata/global-metadata.dat` and
+  `lib/<abi>/libil2cpp.so`: parses IL2CPP metadata header versions and scans
+  bounded printable string pools.
+* **Xamarin / .NET MAUI** — `assemblies/*.dll`, `assemblies.manifest`, and
+  `assemblies.blob` / `assemblies.*.blob`: parses `XABA` directories, skips BCL
+  assemblies using `assemblies.manifest` / ECMA-335 `Module` names, safely
+  decompresses `XALZ` LZ4 payloads with a bounded pure-Python LZ4 block decoder
+  (`XPLAT_MAX_DECOMPRESSED_BYTES`, 64 MiB default), and scans ASCII, UTF-16LE,
+  and `.NET` `BSJB` `#US` user-string heap literals while masking credentials.
+* **Cordova** — `res/xml/config.xml` (only when root is `<widget>`) for
+  insecure `<access>`, `<allow-navigation>`, `<allow-intent>`, `<content>`, and
+  cleartext/WebView `<preference>`/`<feature>` directives, plus bounded JS/HTML
+  assets under `assets/www/` (skipping `node_modules/`, vendor minified bundles,
+  and `.map` source maps).
+* **Capacitor** — `assets/capacitor.config.json` (`server.url`, `server.cleartext`,
+  `server.androidScheme`/`iosScheme`, `server.allowNavigation`,
+  `android.allowMixedContent`, `android.webContentsDebuggingEnabled`), plus
+  bounded JS/HTML assets under `assets/public/`.
+
+Large bundles and native snapshots are processed with **chunked bounded streaming**
+configured via `config.json: scan.crossplatform` (`max_file_bytes` default
+64 MiB, `max_total_bytes` default 128 MiB, `chunk_bytes` default 1 MiB) using
+overlap buffers across chunk boundaries so secrets/URLs straddling chunk edges
+are never missed. `static.json` (`coverage.crossplatform_scan`) and
+`coverage.json` record `scanned_bytes` (`text_scanned_bytes + binary_strings_scanned_bytes`),
+`opaque_bytes`, `skipped_cap_bytes`, and the active chunk/budget limits.
+
+| Rule | Title | Severity | MASVS | CWE |
+|---|---|---|---|---|
+| `XPLAT-RN-HERMES` | React Native Hermes bytecode bundle | info | MASVS-RESILIENCE-1 | — |
+| `XPLAT-RN-CLEARTEXT` | Cleartext HTTP endpoint in React Native bundle | medium | MASVS-NETWORK-1 | CWE-319 |
+| `XPLAT-RN-SECRET` | Credential or API token in React Native bundle | high | MASVS-STORAGE-2 | CWE-798 |
+| `XPLAT-RN-ASYNCSTORAGE` | React Native AsyncStorage key usage | medium | MASVS-STORAGE-1 | CWE-922 |
+| `XPLAT-FLUTTER-METADATA` | Flutter Dart snapshot & BoringSSL engine metadata | info | MASVS-RESILIENCE-1 | — |
+| `XPLAT-FLUTTER-CLEARTEXT` | Cleartext HTTP endpoint in Flutter snapshot or assets | medium | MASVS-NETWORK-1 | CWE-319 |
+| `XPLAT-FLUTTER-SECRET` | Credential or API token in Flutter snapshot or assets | high | MASVS-STORAGE-2 | CWE-798 |
+| `XPLAT-UNITY-IL2CPP` | Unity IL2CPP compiled metadata detected | info | MASVS-RESILIENCE-1 | — |
+| `XPLAT-UNITY-CLEARTEXT` | Cleartext HTTP endpoint in Unity IL2CPP metadata | medium | MASVS-NETWORK-1 | CWE-319 |
+| `XPLAT-UNITY-SECRET` | Credential or API token in Unity IL2CPP assets | high | MASVS-STORAGE-2 | CWE-798 |
+| `XPLAT-XAMARIN-ASSEMBLIES` | Xamarin / .NET assembly bundle detected | info | MASVS-RESILIENCE-1 | — |
+| `XPLAT-XAMARIN-CLEARTEXT` | Cleartext HTTP endpoint in Xamarin/.NET assemblies | medium | MASVS-NETWORK-1 | CWE-319 |
+| `XPLAT-XAMARIN-SECRET` | Credential or API token in Xamarin/.NET assemblies | high | MASVS-STORAGE-2 | CWE-798 |
+| `XPLAT-CORDOVA-CONFIG` | Insecure Cordova WebView or origin configuration | medium | MASVS-PLATFORM-2 | CWE-749 |
+| `XPLAT-CORDOVA-CLEARTEXT` | Cleartext HTTP endpoint in Cordova web assets | medium | MASVS-NETWORK-1 | CWE-319 |
+| `XPLAT-CORDOVA-SECRET` | Credential or API token in Cordova web assets | high | MASVS-STORAGE-2 | CWE-798 |
+| `XPLAT-CORDOVA-STORAGE` | Sensitive key stored in unencrypted Cordova WebView storage | medium | MASVS-STORAGE-1 | CWE-922 |
+| `XPLAT-CAPACITOR-CONFIG` | Insecure Capacitor server or WebView configuration | medium | MASVS-PLATFORM-2 | CWE-749 |
+| `XPLAT-CAPACITOR-CLEARTEXT` | Cleartext HTTP endpoint in Capacitor web assets | medium | MASVS-NETWORK-1 | CWE-319 |
+| `XPLAT-CAPACITOR-SECRET` | Credential or API token in Capacitor web assets | high | MASVS-STORAGE-2 | CWE-798 |
+| `XPLAT-CAPACITOR-STORAGE` | Sensitive key stored in unencrypted Capacitor storage | medium | MASVS-STORAGE-1 | CWE-922 |
+
 ## Dynamic analysis
 
 Frida hooks run in a *suspended spawn*: the app is installed, its process is
@@ -1854,7 +1916,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1318 passed, 6 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1334 passed, 6 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .
