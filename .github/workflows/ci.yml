@@ -35,7 +35,7 @@ jobs:
 
       - name: Validate Frida scripts syntax
         run: |
-          for f in audit/frida/*.js; do
+          for f in audit/frida/*.js audit/frida/ios/*.js; do
             node --check "$f"
           done
 
@@ -51,14 +51,15 @@ jobs:
         run: |
           python scripts/regen_golden_reports.py --canary
 
-      - name: Run fixture precision harness (advisory)
-        continue-on-error: true
+      - name: Run fixture precision harness
         run: |
-          set -o pipefail
+          set -euo pipefail
           if [ -n "$GITHUB_STEP_SUMMARY" ]; then
             python scripts/precision_harness.py --strict --min-rule-coverage 1.0 --check-baseline | tee -a "$GITHUB_STEP_SUMMARY"
+            python scripts/precision_harness.py --include-synthetic --strict --min-precision 1.0 --min-recall 1.0 --max-fp 0 --max-fn 0 --max-mismatches 0 --max-unlabelled 0 --min-rule-coverage 1.0 | tee -a "$GITHUB_STEP_SUMMARY"
           else
             python scripts/precision_harness.py --strict --min-rule-coverage 1.0 --check-baseline
+            python scripts/precision_harness.py --include-synthetic --strict --min-precision 1.0 --min-recall 1.0 --max-fp 0 --max-fn 0 --max-mismatches 0 --max-unlabelled 0 --min-rule-coverage 1.0
           fi
 
       - name: Run test suite

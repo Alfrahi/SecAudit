@@ -247,5 +247,4 @@ class TestCanaryAndCiWorkflow(unittest.TestCase):
         smoke_section = ci_text.split("\n  smoke:\n", 1)[1].split("\n  differential:\n", 1)[0]
         self.assertIn("needs: []", smoke_section)
         self.assertIn('SECAUDIT_SMOKE: "1"', smoke_section)
-        self.assertIn("continue-on-error: true", ci_text)
         self.assertIn("GITHUB_STEP_SUMMARY", ci_text)

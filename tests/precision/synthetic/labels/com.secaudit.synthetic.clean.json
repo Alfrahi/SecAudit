@@ -58,12 +58,6 @@
       "expected": "silent",
       "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
     },
-    "CRYPTO-NOIV": {
-      "expected": "fire",
-      "severity": "info",
-      "confidence": "potential",
-      "reason": "Expected hardened/informational signal on synthetic clean implementation."
-    },
     "CRYPTO-PRNG-STATIC-SEED": {
       "expected": "silent",
       "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
@@ -156,12 +150,6 @@
       "expected": "silent",
       "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
     },
-    "MANIFEST-EXPORTED-COMPONENTS": {
-      "expected": "fire",
-      "severity": "info",
-      "confidence": "confirmed",
-      "reason": "Expected hardened/informational signal on synthetic clean implementation."
-    },
     "MANIFEST-FLAG-SECURE": {
       "expected": "silent",
       "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
@@ -173,14 +161,12 @@
     "MANIFEST-PINNING": {
       "expected": "fire",
       "severity": "info",
-      "confidence": "confirmed",
-      "reason": "Expected hardened/informational signal on synthetic clean implementation."
+      "confidence": "confirmed"
     },
     "NET-CERT-PINNING": {
       "expected": "fire",
       "severity": "info",
-      "confidence": "confirmed",
-      "reason": "Expected hardened/informational signal on synthetic clean implementation."
+      "confidence": "confirmed"
     },
     "NET-CLEARTEXT": {
       "expected": "silent",
@@ -205,8 +191,7 @@
     "PLAT-ENCRYPTED-SP": {
       "expected": "fire",
       "severity": "info",
-      "confidence": "confirmed",
-      "reason": "Expected hardened/informational signal on synthetic clean implementation."
+      "confidence": "confirmed"
     },
     "PLAT-NOTIFICATION-VISIBILITY": {
       "expected": "silent",
@@ -219,8 +204,7 @@
     "PLAT-TAPJACKING-PROTECTED": {
       "expected": "fire",
       "severity": "info",
-      "confidence": "confirmed",
-      "reason": "Expected hardened/informational signal on synthetic clean implementation."
+      "confidence": "confirmed"
     },
     "PRIV-APP-VISIBILITY": {
       "expected": "silent",
@@ -281,8 +265,7 @@
     "STORE-ENCRYPTED-DB": {
       "expected": "fire",
       "severity": "info",
-      "confidence": "confirmed",
-      "reason": "Expected hardened/informational signal on synthetic clean implementation."
+      "confidence": "confirmed"
     },
     "STORE-EXTERNAL": {
       "expected": "silent",
@@ -323,8 +306,7 @@
     "WEB-ASSET-LOADER": {
       "expected": "fire",
       "severity": "info",
-      "confidence": "confirmed",
-      "reason": "Expected hardened/informational signal on synthetic clean implementation."
+      "confidence": "confirmed"
     },
     "WEB-FILE-ACCESS": {
       "expected": "silent",
@@ -357,8 +339,7 @@
     "WEB-RENDER-CRASH": {
       "expected": "fire",
       "severity": "info",
-      "confidence": "confirmed",
-      "reason": "Expected hardened/informational signal on synthetic clean implementation."
+      "confidence": "confirmed"
     },
     "WEB-SAFEBROWSING-DISABLED": {
       "expected": "silent",
@@ -395,62 +376,52 @@
     "AUTH-CREDENTIAL-AUTOFILL": {
       "expected": "fire",
       "severity": "info",
-      "confidence": "confirmed",
-      "reason": "Expected hardened/positive control in com.secaudit.synthetic.clean."
+      "confidence": "confirmed"
     },
     "CODE-ENFORCED-UPDATE": {
       "expected": "fire",
       "severity": "info",
-      "confidence": "confirmed",
-      "reason": "Expected hardened/positive control in com.secaudit.synthetic.clean."
+      "confidence": "confirmed"
     },
     "CRYPTO-DEVICE-LOCK-CHECK": {
       "expected": "fire",
       "severity": "info",
-      "confidence": "confirmed",
-      "reason": "Expected hardened/positive control in com.secaudit.synthetic.clean."
+      "confidence": "confirmed"
     },
     "NET-GMS-PROVIDER-UPDATED": {
       "expected": "fire",
       "severity": "info",
-      "confidence": "confirmed",
-      "reason": "Expected hardened/positive control in com.secaudit.synthetic.clean."
+      "confidence": "confirmed"
     },
     "PLAT-KEYBOARD-CACHE-DISABLED": {
       "expected": "fire",
       "severity": "info",
-      "confidence": "confirmed",
-      "reason": "Expected hardened/positive control in com.secaudit.synthetic.clean."
+      "confidence": "confirmed"
     },
     "PLAT-SCREEN-PROTECTION": {
       "expected": "fire",
       "severity": "info",
-      "confidence": "confirmed",
-      "reason": "Expected hardened/positive control in com.secaudit.synthetic.clean."
+      "confidence": "confirmed"
     },
     "RES-APP-INTEGRITY-CHECK": {
       "expected": "fire",
       "severity": "info",
-      "confidence": "confirmed",
-      "reason": "Expected hardened/positive control in com.secaudit.synthetic.clean."
+      "confidence": "confirmed"
     },
     "RES-DEBUGGER-DETECTION": {
       "expected": "fire",
       "severity": "info",
-      "confidence": "confirmed",
-      "reason": "Expected hardened/positive control in com.secaudit.synthetic.clean."
+      "confidence": "confirmed"
     },
     "RES-DEVICE-ATTESTATION": {
       "expected": "fire",
       "severity": "info",
-      "confidence": "confirmed",
-      "reason": "Expected hardened/positive control in com.secaudit.synthetic.clean."
+      "confidence": "confirmed"
     },
     "RES-EMULATOR-DETECTION": {
       "expected": "fire",
       "severity": "info",
-      "confidence": "likely",
-      "reason": "Expected hardened/positive control in com.secaudit.synthetic.clean."
+      "confidence": "likely"
     },
     "AUTH-AUTOFILL-BLOCKED": {
       "expected": "silent",
@@ -499,6 +470,16 @@
     "PLAT-TAPJACKING-DISABLED": {
       "expected": "silent",
       "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure pattern."
+    },
+    "CRYPTO-NOIV": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "potential"
+    },
+    "MANIFEST-EXPORTED-COMPONENTS": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "confirmed"
     }
   }
 }
