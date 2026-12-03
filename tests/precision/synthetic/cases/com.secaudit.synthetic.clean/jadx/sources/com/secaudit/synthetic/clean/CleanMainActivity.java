@@ -216,4 +216,56 @@ public class CleanMainActivity extends Activity {
                 .setContentText("Your OTP confirmation succeeded")
                 .setVisibility(Notification.VISIBILITY_PRIVATE);
     }
+
+    public boolean onFilterTouchEventForSecurity(android.view.MotionEvent event) {
+        if ((event.getFlags() & android.view.MotionEvent.FLAG_WINDOW_IS_OBSCURED) != 0) {
+            return false;
+        }
+        return super.onFilterTouchEventForSecurity(event);
+    }
+
+    public void hardenedControlsAndResilience(Context ctx, android.widget.EditText pwdField,
+                                              android.widget.EditText otpField) throws Exception {
+        pwdField.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        otpField.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        otpField.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        pwdField.setAutofillHints(View.AUTOFILL_HINT_PASSWORD);
+
+        new BiometricPrompt.PromptInfo.Builder()
+                .setAllowedAuthenticators(android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_STRONG)
+                .build();
+
+        android.app.KeyguardManager km = (android.app.KeyguardManager) ctx.getSystemService(Context.KEYGUARD_SERVICE);
+        if (km != null && !km.isDeviceSecure()) {
+            return;
+        }
+
+        java.security.Signature sig = java.security.Signature.getInstance("SHA256withECDSA");
+        if (!sig.verify(new byte[0])) {
+            throw new SecurityException("bad signature");
+        }
+
+        SSLSocket sock = (SSLSocket) javax.net.ssl.SSLSocketFactory.getDefault().createSocket("api.secaudit.example", 443);
+        javax.net.ssl.SSLParameters sslParams = sock.getSSLParameters();
+        sslParams.setEndpointIdentificationAlgorithm("HTTPS");
+        sock.setSSLParameters(sslParams);
+
+        com.google.android.gms.security.ProviderInstaller.installIfNeeded(ctx);
+        ctx.startService(new Intent(ctx, CleanMainActivity.class));
+
+        Uri safeLink = getIntent().getData();
+        if (safeLink != null && "https".equals(safeLink.getScheme()) && "api.secaudit.example".equals(safeLink.getHost())) {
+            startActivity(new Intent(Intent.ACTION_VIEW, safeLink));
+        }
+
+        com.google.android.play.core.appupdate.AppUpdateManagerFactory.create(ctx);
+        if (BuildConfig.DEBUG) {
+            android.os.StrictMode.enableDefaults();
+        }
+        ctx.getPackageManager().getPackageInfo(ctx.getPackageName(), android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES);
+        com.google.android.play.core.integrity.IntegrityManagerFactory.createStandard(ctx);
+        if (android.os.Debug.isDebuggerConnected() || android.os.Build.HARDWARE.contains("goldfish")) {
+            finish();
+        }
+    }
 }

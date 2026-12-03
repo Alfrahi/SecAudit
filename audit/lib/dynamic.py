@@ -691,6 +691,20 @@ def _collect_keys(findings: list[dict], cfg: dict | None = None) -> dict:
                     target = d.get("path") or d.get("prop") or d.get("package") or ""
                     sym = d.get("symbol") or d.get("method") or ev_name
                     evidence = f"{sym} target={target}" if target else sym
+                elif ev_name == "emulator_probe":
+                    sev, title, confidence = "info", f"Emulator-detection probe observed ({d.get('method') or ev_name})", "confirmed"
+                    masvs, rule = "MASVS-RESILIENCE-1", "DYN-RES-EMULATOR-DETECT"
+                    target = d.get("path") or d.get("prop") or ""
+                    sym = d.get("symbol") or d.get("method") or ev_name
+                    evidence = f"{sym} target={target}" if target else sym
+                elif ev_name == "debugger_check":
+                    sev, title, confidence = "info", f"Runtime debugger check observed (Debug.{d.get('method')})", "confirmed"
+                    masvs, rule = "MASVS-RESILIENCE-4", "DYN-RES-DEBUGGER-DETECT"
+                    evidence = f"android.os.Debug.{d.get('method')}()={bool(d.get('detected'))}"
+                elif ev_name == "enforced_update_api":
+                    sev, title, confidence = "info", "Play In-App Update API invoked at runtime", "confirmed"
+                    masvs, rule = "MASVS-CODE-2", "DYN-CODE-ENFORCED-UPDATE"
+                    evidence = f"{d.get('cls')}.{d.get('method')}()"
                 elif (ev_name in ("RootBeer.isRooted", "RootBeerNative.checkForMagiskBinary") or
                       (ev_name.startswith("RootBeer") and "result" in d)):
                     if surface_unmatched:
@@ -780,19 +794,24 @@ def _collect_keys(findings: list[dict], cfg: dict | None = None) -> dict:
                     title, confidence = f"IPC: {ev_name}", "confirmed"
                     evidence = json.dumps(d)[:200]
             elif h == "logs":
-                noisy = str(d.get("tag", "")).lower()
-                if any(noisy.startswith(p) for p in ("cr_", "chromium", "egl", "opengl",
-                                                     "chatty", "inputdispatcher", "libc",
-                                                     "art", "zygote", "system")):
-                    continue
-                if d.get("contains_sensitive"):
-                    sev, title, confidence = "medium", f"Sensitive data in {d.get('level')} log", "likely"
-                    masvs, rule = "MASVS-PRIVACY-1", "DYN-LOG-SENSITIVE"
-                    evidence = f"tag={d.get('tag')} len={d.get('len')}"
+                if d.get("event") == "strictmode_policy":
+                    sev, title, confidence = "low", f"StrictMode policy configured at runtime ({d.get('method')})", "confirmed"
+                    masvs, rule = "MASVS-RESILIENCE-3", "DYN-RES-STRICTMODE"
+                    evidence = f"android.os.StrictMode.{d.get('method')}()"
                 else:
-                    title = f"Log {d.get('level')} (tag={d.get('tag')})"
-                    evidence = ""
-                    continue
+                    noisy = str(d.get("tag", "")).lower()
+                    if any(noisy.startswith(p) for p in ("cr_", "chromium", "egl", "opengl",
+                                                         "chatty", "inputdispatcher", "libc",
+                                                         "art", "zygote", "system")):
+                        continue
+                    if d.get("contains_sensitive"):
+                        sev, title, confidence = "medium", f"Sensitive data in {d.get('level')} log", "likely"
+                        masvs, rule = "MASVS-PRIVACY-1", "DYN-LOG-SENSITIVE"
+                        evidence = f"tag={d.get('tag')} len={d.get('len')}"
+                    else:
+                        title = f"Log {d.get('level')} (tag={d.get('tag')})"
+                        evidence = ""
+                        continue
             elif h == "privacy":
                 ev_name = str(d.get("event", ""))
                 if ev_name == "clipboard_read":
@@ -831,6 +850,10 @@ def _collect_keys(findings: list[dict], cfg: dict | None = None) -> dict:
                     sev, title, confidence = "info", "Installed applications enumerated at runtime", "likely"
                     masvs, rule = "MASVS-PRIVACY-2", "DYN-PRIV-PACKAGE-QUERY"
                     evidence = f"{d.get('operation')} returned {d.get('count')} entries"
+                elif ev_name == "device_lock_check":
+                    sev, title, confidence = "info", f"Secure screen lock checked at runtime ({d.get('method')})", "confirmed"
+                    masvs, rule = "MASVS-CRYPTO-2", "DYN-CRYPTO-DEVICE-LOCK"
+                    evidence = f"KeyguardManager.{d.get('method')}()={bool(d.get('secure'))}"
                 else:
                     title, confidence = f"Privacy: {ev_name}", "confirmed"
                     evidence = json.dumps(d)[:200]

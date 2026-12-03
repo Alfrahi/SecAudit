@@ -391,6 +391,114 @@
     "WEB-EVALUATE-JS": {
       "expected": "silent",
       "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "AUTH-CREDENTIAL-AUTOFILL": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "confirmed",
+      "reason": "Expected hardened/positive control in com.secaudit.synthetic.clean."
+    },
+    "CODE-ENFORCED-UPDATE": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "confirmed",
+      "reason": "Expected hardened/positive control in com.secaudit.synthetic.clean."
+    },
+    "CRYPTO-DEVICE-LOCK-CHECK": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "confirmed",
+      "reason": "Expected hardened/positive control in com.secaudit.synthetic.clean."
+    },
+    "NET-GMS-PROVIDER-UPDATED": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "confirmed",
+      "reason": "Expected hardened/positive control in com.secaudit.synthetic.clean."
+    },
+    "PLAT-KEYBOARD-CACHE-DISABLED": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "confirmed",
+      "reason": "Expected hardened/positive control in com.secaudit.synthetic.clean."
+    },
+    "PLAT-SCREEN-PROTECTION": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "confirmed",
+      "reason": "Expected hardened/positive control in com.secaudit.synthetic.clean."
+    },
+    "RES-APP-INTEGRITY-CHECK": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "confirmed",
+      "reason": "Expected hardened/positive control in com.secaudit.synthetic.clean."
+    },
+    "RES-DEBUGGER-DETECTION": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "confirmed",
+      "reason": "Expected hardened/positive control in com.secaudit.synthetic.clean."
+    },
+    "RES-DEVICE-ATTESTATION": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "confirmed",
+      "reason": "Expected hardened/positive control in com.secaudit.synthetic.clean."
+    },
+    "RES-EMULATOR-DETECTION": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "likely",
+      "reason": "Expected hardened/positive control in com.secaudit.synthetic.clean."
+    },
+    "AUTH-AUTOFILL-BLOCKED": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure pattern."
+    },
+    "AUTH-BIOMETRIC-CREDENTIAL-FALLBACK": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure pattern."
+    },
+    "CODE-STRICTMODE-LEAK": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure pattern."
+    },
+    "CRYPTO-SIGNATURE-WEAK": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure pattern."
+    },
+    "IPC-IMPLICIT-SERVICE-INTENT": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure pattern."
+    },
+    "MANIFEST-APPLINK-MISMATCH": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure pattern."
+    },
+    "MANIFEST-DEEPLINK": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure pattern."
+    },
+    "NET-SSLSOCKET-NO-HOSTNAME": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure pattern."
+    },
+    "PLAT-DEEPLINK-UNVALIDATED": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure pattern."
+    },
+    "PLAT-KEYBOARD-CACHE": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure pattern."
+    },
+    "PLAT-SCREEN-CAPTURE-DISABLED": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure pattern."
+    },
+    "PLAT-TAPJACKING-DISABLED": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure pattern."
     }
   }
 }

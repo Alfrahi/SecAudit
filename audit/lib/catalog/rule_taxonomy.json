@@ -1,7 +1,29 @@
 {
   "schema_version": "1.0.0",
-  "rule_count": 213,
+  "rule_count": 241,
   "rules": {
+    "AUTH-AUTOFILL-BLOCKED": {
+      "masvs": "MASVS-AUTH-1",
+      "maswe": [
+        "MASWE-0019"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-287"
+      ]
+    },
+    "AUTH-BIOMETRIC-CREDENTIAL-FALLBACK": {
+      "masvs": "MASVS-AUTH-2",
+      "maswe": [
+        "MASWE-0021"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0326"
+      ],
+      "cwe": [
+        "CWE-287"
+      ]
+    },
     "AUTH-BIOMETRIC-NO-CRYPTO": {
       "masvs": "MASVS-AUTH-2",
       "maswe": [
@@ -10,6 +32,16 @@
       "mastg_tests": [],
       "cwe": [
         "CWE-307"
+      ]
+    },
+    "AUTH-CREDENTIAL-AUTOFILL": {
+      "masvs": "MASVS-AUTH-1",
+      "maswe": [
+        "MASWE-0019"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-287"
       ]
     },
     "CHAIN-EXPORTED-PROVIDER-TRAVERSAL": {
@@ -50,6 +82,31 @@
       ],
       "cwe": [
         "CWE-502"
+      ]
+    },
+    "CODE-ENFORCED-UPDATE": {
+      "masvs": "MASVS-CODE-2",
+      "maswe": [
+        "MASWE-0043"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0392"
+      ],
+      "cwe": [
+        "CWE-1104"
+      ]
+    },
+    "CODE-STRICTMODE-LEAK": {
+      "masvs": "MASVS-RESILIENCE-3",
+      "maswe": [
+        "MASWE-0061"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0263",
+        "MASTG-TEST-0265"
+      ],
+      "cwe": [
+        "CWE-215"
       ]
     },
     "CODE-ZIP-SLIP": {
@@ -96,6 +153,18 @@
         "CWE-287"
       ]
     },
+    "CRYPTO-DEVICE-LOCK-CHECK": {
+      "masvs": "MASVS-CRYPTO-2",
+      "maswe": [
+        "MASWE-0017"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0247"
+      ],
+      "cwe": [
+        "CWE-287"
+      ]
+    },
     "CRYPTO-ECB": {
       "masvs": "MASVS-CRYPTO-1",
       "maswe": [
@@ -126,7 +195,8 @@
     "CRYPTO-HARDCODED-KEY": {
       "masvs": "MASVS-CRYPTO-1",
       "maswe": [
-        "MASWE-0003"
+        "MASWE-0003",
+        "MASWE-0004"
       ],
       "mastg_tests": [
         "MASTG-TEST-0212"
@@ -200,7 +270,8 @@
     "CRYPTO-LEGACY": {
       "masvs": "MASVS-CRYPTO-2",
       "maswe": [
-        "MASWE-0008"
+        "MASWE-0008",
+        "MASWE-0046"
       ],
       "mastg_tests": [],
       "cwe": [
@@ -265,6 +336,16 @@
         "CWE-327"
       ]
     },
+    "CRYPTO-SIGNATURE-WEAK": {
+      "masvs": "MASVS-CRYPTO-1",
+      "maswe": [
+        "MASWE-0011"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-347"
+      ]
+    },
     "CRYPTO-STATICIV": {
       "masvs": "MASVS-CRYPTO-2",
       "maswe": [
@@ -319,7 +400,9 @@
       "maswe": [
         "MASWE-0013"
       ],
-      "mastg_tests": [],
+      "mastg_tests": [
+        "MASTG-TEST-0208"
+      ],
       "cwe": [
         "CWE-326"
       ]
@@ -329,7 +412,9 @@
       "maswe": [
         "MASWE-0013"
       ],
-      "mastg_tests": [],
+      "mastg_tests": [
+        "MASTG-TEST-0208"
+      ],
       "cwe": [
         "CWE-326"
       ]
@@ -365,6 +450,18 @@
       ],
       "cwe": []
     },
+    "DYN-CODE-ENFORCED-UPDATE": {
+      "masvs": "MASVS-CODE-2",
+      "maswe": [
+        "MASWE-0043"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0382"
+      ],
+      "cwe": [
+        "CWE-1104"
+      ]
+    },
     "DYN-CONTENT-RESOLVER": {
       "masvs": "MASVS-PLATFORM-1",
       "maswe": [
@@ -385,6 +482,18 @@
       "maswe": [],
       "mastg_tests": [],
       "cwe": []
+    },
+    "DYN-CRYPTO-DEVICE-LOCK": {
+      "masvs": "MASVS-CRYPTO-2",
+      "maswe": [
+        "MASWE-0017"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0249"
+      ],
+      "cwe": [
+        "CWE-287"
+      ]
     },
     "DYN-CRYPTO-ECB": {
       "masvs": "MASVS-CRYPTO-1",
@@ -469,11 +578,13 @@
     "DYN-DETECTOR": {
       "masvs": "MASVS-RESILIENCE-1",
       "maswe": [
-        "MASWE-0051"
+        "MASWE-0051",
+        "MASWE-0065"
       ],
       "mastg_tests": [
         "MASTG-TEST-0324",
-        "MASTG-TEST-0325"
+        "MASTG-TEST-0325",
+        "MASTG-TEST-0341"
       ],
       "cwe": []
     },
@@ -555,10 +666,12 @@
     "DYN-LOG-SENSITIVE": {
       "masvs": "MASVS-PRIVACY-1",
       "maswe": [
-        "MASWE-0066"
+        "MASWE-0066",
+        "MASWE-0005"
       ],
       "mastg_tests": [
-        "MASTG-TEST-0254"
+        "MASTG-TEST-0254",
+        "MASTG-TEST-0203"
       ],
       "cwe": []
     },
@@ -605,7 +718,9 @@
       "maswe": [
         "MASWE-0037"
       ],
-      "mastg_tests": [],
+      "mastg_tests": [
+        "MASTG-TEST-0315"
+      ],
       "cwe": [
         "CWE-200"
       ]
@@ -626,9 +741,12 @@
       "masvs": "MASVS-PRIVACY-2",
       "maswe": [
         "MASWE-0067",
-        "MASWE-0068"
+        "MASWE-0068",
+        "MASWE-0073"
       ],
-      "mastg_tests": [],
+      "mastg_tests": [
+        "MASTG-TEST-0319"
+      ],
       "cwe": [
         "CWE-359"
       ]
@@ -658,44 +776,94 @@
     "DYN-PRIV-DEVICE-ID": {
       "masvs": "MASVS-PRIVACY-2",
       "maswe": [
-        "MASWE-0067"
+        "MASWE-0067",
+        "MASWE-0073"
       ],
-      "mastg_tests": [],
+      "mastg_tests": [
+        "MASTG-TEST-0319"
+      ],
       "cwe": []
     },
     "DYN-PRIV-LOCATION": {
       "masvs": "MASVS-PRIVACY-2",
       "maswe": [
-        "MASWE-0067"
+        "MASWE-0067",
+        "MASWE-0073"
       ],
-      "mastg_tests": [],
+      "mastg_tests": [
+        "MASTG-TEST-0319"
+      ],
       "cwe": []
     },
     "DYN-PRIV-PACKAGE-QUERY": {
       "masvs": "MASVS-PRIVACY-2",
       "maswe": [
-        "MASWE-0067"
+        "MASWE-0067",
+        "MASWE-0073"
       ],
-      "mastg_tests": [],
+      "mastg_tests": [
+        "MASTG-TEST-0319"
+      ],
       "cwe": []
     },
     "DYN-PRIV-SMS": {
       "masvs": "MASVS-PRIVACY-2",
       "maswe": [
-        "MASWE-0067"
+        "MASWE-0067",
+        "MASWE-0073"
       ],
-      "mastg_tests": [],
+      "mastg_tests": [
+        "MASTG-TEST-0319"
+      ],
       "cwe": []
+    },
+    "DYN-RES-DEBUGGER-DETECT": {
+      "masvs": "MASVS-RESILIENCE-4",
+      "maswe": [
+        "MASWE-0064"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0353"
+      ],
+      "cwe": [
+        "CWE-489"
+      ]
+    },
+    "DYN-RES-EMULATOR-DETECT": {
+      "masvs": "MASVS-RESILIENCE-1",
+      "maswe": [
+        "MASWE-0053"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0351"
+      ],
+      "cwe": [
+        "CWE-693"
+      ]
+    },
+    "DYN-RES-STRICTMODE": {
+      "masvs": "MASVS-RESILIENCE-3",
+      "maswe": [
+        "MASWE-0061"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0264"
+      ],
+      "cwe": [
+        "CWE-215"
+      ]
     },
     "DYN-SSL-CUSTOM-TM": {
       "masvs": "MASVS-NETWORK-2",
       "maswe": [
-        "MASWE-0028"
+        "MASWE-0028",
+        "MASWE-0027"
       ],
       "mastg_tests": [
         "MASTG-TEST-0242",
         "MASTG-TEST-0243",
-        "MASTG-TEST-0244"
+        "MASTG-TEST-0244",
+        "MASTG-TEST-0282"
       ],
       "cwe": []
     },
@@ -820,12 +988,14 @@
     "DYN-WEB-SSL": {
       "masvs": "MASVS-NETWORK-2",
       "maswe": [
-        "MASWE-0028"
+        "MASWE-0028",
+        "MASWE-0027"
       ],
       "mastg_tests": [
         "MASTG-TEST-0242",
         "MASTG-TEST-0243",
-        "MASTG-TEST-0244"
+        "MASTG-TEST-0244",
+        "MASTG-TEST-0284"
       ],
       "cwe": []
     },
@@ -921,6 +1091,18 @@
         "CWE-20"
       ]
     },
+    "IPC-IMPLICIT-SERVICE-INTENT": {
+      "masvs": "MASVS-PLATFORM-1",
+      "maswe": [
+        "MASWE-0032"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0372"
+      ],
+      "cwe": [
+        "CWE-927"
+      ]
+    },
     "IPC-INTENT-REDIRECT": {
       "masvs": "MASVS-PLATFORM-3",
       "maswe": [
@@ -998,7 +1180,8 @@
     "IPC-UNTYPED-PARCELABLE": {
       "masvs": "MASVS-PLATFORM-1",
       "maswe": [
-        "MASWE-0032"
+        "MASWE-0032",
+        "MASWE-0046"
       ],
       "mastg_tests": [
         "MASTG-TEST-0375"
@@ -1027,7 +1210,8 @@
     "KT-COMPANION-SECRET": {
       "masvs": "MASVS-STORAGE-2",
       "maswe": [
-        "MASWE-0001"
+        "MASWE-0001",
+        "MASWE-0004"
       ],
       "mastg_tests": [
         "MASTG-TEST-0207",
@@ -1055,12 +1239,14 @@
     "KT-WEBVIEW-CLIENT": {
       "masvs": "MASVS-NETWORK-2",
       "maswe": [
-        "MASWE-0028"
+        "MASWE-0028",
+        "MASWE-0027"
       ],
       "mastg_tests": [
         "MASTG-TEST-0242",
         "MASTG-TEST-0243",
-        "MASTG-TEST-0244"
+        "MASTG-TEST-0244",
+        "MASTG-TEST-0284"
       ],
       "cwe": [
         "CWE-295"
@@ -1069,10 +1255,12 @@
     "LOG-SENSITIVE": {
       "masvs": "MASVS-PRIVACY-1",
       "maswe": [
-        "MASWE-0066"
+        "MASWE-0066",
+        "MASWE-0005"
       ],
       "mastg_tests": [
-        "MASTG-TEST-0254"
+        "MASTG-TEST-0254",
+        "MASTG-TEST-0231"
       ],
       "cwe": [
         "CWE-532"
@@ -1081,10 +1269,12 @@
     "LOG-TOKEN-DUMP": {
       "masvs": "MASVS-PRIVACY-1",
       "maswe": [
-        "MASWE-0066"
+        "MASWE-0066",
+        "MASWE-0005"
       ],
       "mastg_tests": [
-        "MASTG-TEST-0254"
+        "MASTG-TEST-0254",
+        "MASTG-TEST-0231"
       ],
       "cwe": [
         "CWE-532"
@@ -1127,12 +1317,27 @@
         "CWE-200"
       ]
     },
+    "MANIFEST-APPLINK-MISMATCH": {
+      "masvs": "MASVS-PLATFORM-3",
+      "maswe": [
+        "MASWE-0029"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0393"
+      ],
+      "cwe": [
+        "CWE-939"
+      ]
+    },
     "MANIFEST-AUTOVERIFY": {
       "masvs": "MASVS-PLATFORM-3",
       "maswe": [
-        "MASWE-0023"
+        "MASWE-0023",
+        "MASWE-0029"
       ],
-      "mastg_tests": [],
+      "mastg_tests": [
+        "MASTG-TEST-0393"
+      ],
       "cwe": [
         "CWE-939"
       ]
@@ -1211,7 +1416,8 @@
     "MANIFEST-DEEPLINK": {
       "masvs": "MASVS-PLATFORM-3",
       "maswe": [
-        "MASWE-0023"
+        "MASWE-0023",
+        "MASWE-0029"
       ],
       "mastg_tests": [],
       "cwe": [
@@ -1285,7 +1491,8 @@
     "MANIFEST-FLAG-SECURE": {
       "masvs": "MASVS-PRIVACY-1",
       "maswe": [
-        "MASWE-0038"
+        "MASWE-0038",
+        "MASWE-0036"
       ],
       "mastg_tests": [
         "MASTG-TEST-0289",
@@ -1337,14 +1544,16 @@
     "MANIFEST-NETSEC-CFG": {
       "masvs": "MASVS-NETWORK-1",
       "maswe": [
-        "MASWE-0026"
+        "MASWE-0026",
+        "MASWE-0027"
       ],
       "mastg_tests": [
         "MASTG-TEST-0217",
         "MASTG-TEST-0218",
         "MASTG-TEST-0233",
         "MASTG-TEST-0235",
-        "MASTG-TEST-0236"
+        "MASTG-TEST-0236",
+        "MASTG-TEST-0286"
       ],
       "cwe": [
         "CWE-16"
@@ -1406,7 +1615,8 @@
     "MANIFEST-SHARED-USER-ID": {
       "masvs": "MASVS-PLATFORM-1",
       "maswe": [
-        "MASWE-0018"
+        "MASWE-0018",
+        "MASWE-0046"
       ],
       "mastg_tests": [
         "MASTG-TEST-0355",
@@ -1441,6 +1651,18 @@
       "mastg_tests": [],
       "cwe": [
         "CWE-1021"
+      ]
+    },
+    "MANIFEST-USER-CA-LEGACY-SDK": {
+      "masvs": "MASVS-NETWORK-1",
+      "maswe": [
+        "MASWE-0027"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0285"
+      ],
+      "cwe": [
+        "CWE-295"
       ]
     },
     "MANIFEST-V1-ONLY-SIGNING": {
@@ -1673,7 +1895,8 @@
     "NATIVE-SECRET": {
       "masvs": "MASVS-STORAGE-2",
       "maswe": [
-        "MASWE-0001"
+        "MASWE-0001",
+        "MASWE-0004"
       ],
       "mastg_tests": [
         "MASTG-TEST-0207",
@@ -1715,15 +1938,29 @@
         "CWE-319"
       ]
     },
+    "NET-GMS-PROVIDER-UPDATED": {
+      "masvs": "MASVS-NETWORK-1",
+      "maswe": [
+        "MASWE-0027"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0295"
+      ],
+      "cwe": [
+        "CWE-327"
+      ]
+    },
     "NET-HOSTNAME": {
       "masvs": "MASVS-NETWORK-2",
       "maswe": [
-        "MASWE-0028"
+        "MASWE-0028",
+        "MASWE-0027"
       ],
       "mastg_tests": [
         "MASTG-TEST-0242",
         "MASTG-TEST-0243",
-        "MASTG-TEST-0244"
+        "MASTG-TEST-0244",
+        "MASTG-TEST-0283"
       ],
       "cwe": [
         "CWE-297"
@@ -1743,6 +1980,18 @@
         "CWE-295"
       ]
     },
+    "NET-SSLSOCKET-NO-HOSTNAME": {
+      "masvs": "MASVS-NETWORK-1",
+      "maswe": [
+        "MASWE-0027"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0234"
+      ],
+      "cwe": [
+        "CWE-297"
+      ]
+    },
     "NET-TLS-VERSION": {
       "masvs": "MASVS-NETWORK-2",
       "maswe": [
@@ -1760,12 +2009,14 @@
     "NET-TRUST-ALL": {
       "masvs": "MASVS-NETWORK-2",
       "maswe": [
-        "MASWE-0028"
+        "MASWE-0028",
+        "MASWE-0027"
       ],
       "mastg_tests": [
         "MASTG-TEST-0242",
         "MASTG-TEST-0243",
-        "MASTG-TEST-0244"
+        "MASTG-TEST-0244",
+        "MASTG-TEST-0282"
       ],
       "cwe": [
         "CWE-295"
@@ -1816,11 +2067,24 @@
         "CWE-693"
       ]
     },
+    "PLAT-DEEPLINK-UNVALIDATED": {
+      "masvs": "MASVS-PLATFORM-3",
+      "maswe": [
+        "MASWE-0029"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0394"
+      ],
+      "cwe": [
+        "CWE-939"
+      ]
+    },
     "PLAT-ENCRYPTED-SP": {
       "masvs": "MASVS-STORAGE-1",
       "maswe": [
         "MASWE-0001",
-        "MASWE-0002"
+        "MASWE-0002",
+        "MASWE-0046"
       ],
       "mastg_tests": [
         "MASTG-TEST-0200",
@@ -1832,6 +2096,30 @@
       ],
       "cwe": [
         "CWE-312"
+      ]
+    },
+    "PLAT-KEYBOARD-CACHE": {
+      "masvs": "MASVS-PLATFORM-3",
+      "maswe": [
+        "MASWE-0036"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0258"
+      ],
+      "cwe": [
+        "CWE-200"
+      ]
+    },
+    "PLAT-KEYBOARD-CACHE-DISABLED": {
+      "masvs": "MASVS-PLATFORM-3",
+      "maswe": [
+        "MASWE-0036"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0258"
+      ],
+      "cwe": [
+        "CWE-200"
       ]
     },
     "PLAT-MEDIA-PROJECTION": {
@@ -1850,7 +2138,9 @@
       "maswe": [
         "MASWE-0037"
       ],
-      "mastg_tests": [],
+      "mastg_tests": [
+        "MASTG-TEST-0315"
+      ],
       "cwe": [
         "CWE-200"
       ]
@@ -1858,9 +2148,47 @@
     "PLAT-OVERLAY-WINDOW": {
       "masvs": "MASVS-PLATFORM-3",
       "maswe": [
-        "MASWE-0039"
+        "MASWE-0039",
+        "MASWE-0036"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0340"
+      ],
+      "cwe": [
+        "CWE-1021"
+      ]
+    },
+    "PLAT-SCREEN-CAPTURE-DISABLED": {
+      "masvs": "MASVS-PRIVACY-1",
+      "maswe": [
+        "MASWE-0036",
+        "MASWE-0038"
       ],
       "mastg_tests": [],
+      "cwe": [
+        "CWE-200"
+      ]
+    },
+    "PLAT-SCREEN-PROTECTION": {
+      "masvs": "MASVS-PRIVACY-1",
+      "maswe": [
+        "MASWE-0036",
+        "MASWE-0038"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-200"
+      ]
+    },
+    "PLAT-TAPJACKING-DISABLED": {
+      "masvs": "MASVS-PLATFORM-3",
+      "maswe": [
+        "MASWE-0036",
+        "MASWE-0039"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0340"
+      ],
       "cwe": [
         "CWE-1021"
       ]
@@ -1868,9 +2196,12 @@
     "PLAT-TAPJACKING-PROTECTED": {
       "masvs": "MASVS-PLATFORM-3",
       "maswe": [
-        "MASWE-0039"
+        "MASWE-0039",
+        "MASWE-0036"
       ],
-      "mastg_tests": [],
+      "mastg_tests": [
+        "MASTG-TEST-0340"
+      ],
       "cwe": [
         "CWE-1021"
       ]
@@ -1878,9 +2209,12 @@
     "PRIV-APP-VISIBILITY": {
       "masvs": "MASVS-PRIVACY-2",
       "maswe": [
-        "MASWE-0067"
+        "MASWE-0067",
+        "MASWE-0073"
       ],
-      "mastg_tests": [],
+      "mastg_tests": [
+        "MASTG-TEST-0318"
+      ],
       "cwe": [
         "CWE-200"
       ]
@@ -1888,10 +2222,12 @@
     "PRIV-BROADCAST": {
       "masvs": "MASVS-PRIVACY-1",
       "maswe": [
-        "MASWE-0066"
+        "MASWE-0066",
+        "MASWE-0032"
       ],
       "mastg_tests": [
-        "MASTG-TEST-0254"
+        "MASTG-TEST-0254",
+        "MASTG-TEST-0374"
       ],
       "cwe": [
         "CWE-927"
@@ -1900,10 +2236,12 @@
     "PRIV-CLIPBOARD-SENSITIVE": {
       "masvs": "MASVS-PRIVACY-1",
       "maswe": [
-        "MASWE-0030"
+        "MASWE-0030",
+        "MASWE-0073"
       ],
       "mastg_tests": [
-        "MASTG-TEST-0254"
+        "MASTG-TEST-0254",
+        "MASTG-TEST-0318"
       ],
       "cwe": [
         "CWE-200"
@@ -1912,9 +2250,12 @@
     "PRIV-DEVICE-ID": {
       "masvs": "MASVS-PRIVACY-2",
       "maswe": [
-        "MASWE-0067"
+        "MASWE-0067",
+        "MASWE-0073"
       ],
-      "mastg_tests": [],
+      "mastg_tests": [
+        "MASTG-TEST-0318"
+      ],
       "cwe": [
         "CWE-200"
       ]
@@ -1922,9 +2263,12 @@
     "PRIV-LOCATION": {
       "masvs": "MASVS-PRIVACY-2",
       "maswe": [
-        "MASWE-0067"
+        "MASWE-0067",
+        "MASWE-0073"
       ],
-      "mastg_tests": [],
+      "mastg_tests": [
+        "MASTG-TEST-0318"
+      ],
       "cwe": [
         "CWE-200"
       ]
@@ -1932,9 +2276,12 @@
     "PRIV-SMS": {
       "masvs": "MASVS-PRIVACY-2",
       "maswe": [
-        "MASWE-0067"
+        "MASWE-0067",
+        "MASWE-0073"
       ],
-      "mastg_tests": [],
+      "mastg_tests": [
+        "MASTG-TEST-0318"
+      ],
       "cwe": [
         "CWE-200"
       ]
@@ -1943,17 +2290,78 @@
       "masvs": "MASVS-PRIVACY-2",
       "maswe": [
         "MASWE-0067",
-        "MASWE-0069"
+        "MASWE-0069",
+        "MASWE-0073"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0318"
+      ],
+      "cwe": [
+        "CWE-359"
+      ]
+    },
+    "RES-APP-INTEGRITY-CHECK": {
+      "masvs": "MASVS-RESILIENCE-2",
+      "maswe": [
+        "MASWE-0057"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0338"
+      ],
+      "cwe": [
+        "CWE-353"
+      ]
+    },
+    "RES-DEBUGGER-DETECTION": {
+      "masvs": "MASVS-RESILIENCE-4",
+      "maswe": [
+        "MASWE-0064"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0352"
+      ],
+      "cwe": [
+        "CWE-489"
+      ]
+    },
+    "RES-DEVICE-ATTESTATION": {
+      "masvs": "MASVS-RESILIENCE-1",
+      "maswe": [
+        "MASWE-0054"
       ],
       "mastg_tests": [],
       "cwe": [
-        "CWE-359"
+        "CWE-345"
+      ]
+    },
+    "RES-EMULATOR-DETECTION": {
+      "masvs": "MASVS-RESILIENCE-1",
+      "maswe": [
+        "MASWE-0053"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-693"
+      ]
+    },
+    "SCA-CVE": {
+      "masvs": "MASVS-CODE-3",
+      "maswe": [
+        "MASWE-0044"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0272",
+        "MASTG-TEST-0274"
+      ],
+      "cwe": [
+        "CWE-1395"
       ]
     },
     "SECRET-ASSIGN": {
       "masvs": "MASVS-STORAGE-2",
       "maswe": [
-        "MASWE-0001"
+        "MASWE-0001",
+        "MASWE-0004"
       ],
       "mastg_tests": [
         "MASTG-TEST-0207",
@@ -1967,7 +2375,8 @@
     "SECRET-AWS-KEY": {
       "masvs": "MASVS-STORAGE-2",
       "maswe": [
-        "MASWE-0001"
+        "MASWE-0001",
+        "MASWE-0004"
       ],
       "mastg_tests": [
         "MASTG-TEST-0207",
@@ -1981,7 +2390,8 @@
     "SECRET-FIREBASE-URL": {
       "masvs": "MASVS-STORAGE-2",
       "maswe": [
-        "MASWE-0001"
+        "MASWE-0001",
+        "MASWE-0004"
       ],
       "mastg_tests": [
         "MASTG-TEST-0207",
@@ -1995,7 +2405,8 @@
     "SECRET-GOOGLE-API": {
       "masvs": "MASVS-STORAGE-2",
       "maswe": [
-        "MASWE-0001"
+        "MASWE-0001",
+        "MASWE-0004"
       ],
       "mastg_tests": [
         "MASTG-TEST-0207",
@@ -2009,7 +2420,8 @@
     "SECRET-JWT-TOKEN": {
       "masvs": "MASVS-STORAGE-2",
       "maswe": [
-        "MASWE-0001"
+        "MASWE-0001",
+        "MASWE-0004"
       ],
       "mastg_tests": [
         "MASTG-TEST-0207",
@@ -2023,7 +2435,8 @@
     "SECRET-PRIVATEKEY": {
       "masvs": "MASVS-STORAGE-2",
       "maswe": [
-        "MASWE-0001"
+        "MASWE-0001",
+        "MASWE-0004"
       ],
       "mastg_tests": [
         "MASTG-TEST-0207",
@@ -2037,7 +2450,8 @@
     "SECRET-SLACK-WEBHOOK": {
       "masvs": "MASVS-STORAGE-2",
       "maswe": [
-        "MASWE-0001"
+        "MASWE-0001",
+        "MASWE-0004"
       ],
       "mastg_tests": [
         "MASTG-TEST-0207",
@@ -2051,7 +2465,8 @@
     "SECRET-STRIPE-KEY": {
       "masvs": "MASVS-STORAGE-2",
       "maswe": [
-        "MASWE-0001"
+        "MASWE-0001",
+        "MASWE-0004"
       ],
       "mastg_tests": [
         "MASTG-TEST-0207",
@@ -2405,7 +2820,8 @@
       "masvs": "MASVS-STORAGE-1",
       "maswe": [
         "MASWE-0001",
-        "MASWE-0002"
+        "MASWE-0002",
+        "MASWE-0046"
       ],
       "mastg_tests": [
         "MASTG-TEST-0200",
@@ -2422,12 +2838,14 @@
     "WEB-SSL-ERROR": {
       "masvs": "MASVS-NETWORK-2",
       "maswe": [
-        "MASWE-0028"
+        "MASWE-0028",
+        "MASWE-0027"
       ],
       "mastg_tests": [
         "MASTG-TEST-0242",
         "MASTG-TEST-0243",
-        "MASTG-TEST-0244"
+        "MASTG-TEST-0244",
+        "MASTG-TEST-0284"
       ],
       "cwe": [
         "CWE-295"
@@ -2480,7 +2898,8 @@
     "XPLAT-CAPACITOR-SECRET": {
       "masvs": "MASVS-STORAGE-2",
       "maswe": [
-        "MASWE-0001"
+        "MASWE-0001",
+        "MASWE-0004"
       ],
       "mastg_tests": [
         "MASTG-TEST-0207",
@@ -2536,7 +2955,8 @@
     "XPLAT-CORDOVA-SECRET": {
       "masvs": "MASVS-STORAGE-2",
       "maswe": [
-        "MASWE-0001"
+        "MASWE-0001",
+        "MASWE-0004"
       ],
       "mastg_tests": [
         "MASTG-TEST-0207",
@@ -2588,7 +3008,8 @@
     "XPLAT-FLUTTER-SECRET": {
       "masvs": "MASVS-STORAGE-2",
       "maswe": [
-        "MASWE-0001"
+        "MASWE-0001",
+        "MASWE-0004"
       ],
       "mastg_tests": [
         "MASTG-TEST-0207",
@@ -2640,7 +3061,8 @@
     "XPLAT-RN-SECRET": {
       "masvs": "MASVS-STORAGE-2",
       "maswe": [
-        "MASWE-0001"
+        "MASWE-0001",
+        "MASWE-0004"
       ],
       "mastg_tests": [
         "MASTG-TEST-0207",
@@ -2678,7 +3100,8 @@
     "XPLAT-UNITY-SECRET": {
       "masvs": "MASVS-STORAGE-2",
       "maswe": [
-        "MASWE-0001"
+        "MASWE-0001",
+        "MASWE-0004"
       ],
       "mastg_tests": [
         "MASTG-TEST-0207",
@@ -2716,7 +3139,8 @@
     "XPLAT-XAMARIN-SECRET": {
       "masvs": "MASVS-STORAGE-2",
       "maswe": [
-        "MASWE-0001"
+        "MASWE-0001",
+        "MASWE-0004"
       ],
       "mastg_tests": [
         "MASTG-TEST-0207",

@@ -7628,6 +7628,7 @@ class TestRuleCorpus(unittest.TestCase):
         "PLAT-TAPJACKING-PROTECTED": (
             [
                 'view.setFilterTouchesWhenObscured(true);',
+                'getWindow().setHideOverlayWindows(true);',
             ],
             [
                 'view.setFilterTouchesWhenObscured(false);',
@@ -8020,6 +8021,222 @@ class TestRuleCorpus(unittest.TestCase):
                 'MyData data = IntentCompat.getParcelableExtra(intent, "payload", MyData.class);',
                 'if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {\n    data = intent.getParcelableExtra("payload", MyData.class);\n} else {\n    data = intent.getParcelableExtra("payload");\n}',
                 ("ParcelKt.kt", 'val data = intent.getParcelableExtra("payload", MyData::class.java)'),
+            ],
+        ),
+        "PLAT-SCREEN-PROTECTION": (
+            [
+                'getWindow().setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE);',
+                'getWindow().setFlags(8192, 8192);',
+                'setRecentsScreenshotEnabled(false);',
+                'surfaceView.setSecure(true);',
+                ("ScreenKt.kt", 'DialogProperties(securePolicy = SecureFlagPolicy.SecureOn)'),
+            ],
+            [
+                'getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);',
+                'getWindow().clearFlags(8192);',
+                'setRecentsScreenshotEnabled(true);',
+                'HttpCookie cookie = new HttpCookie("sid", token);\ncookie.setSecure(true);',
+                '// getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);',
+            ],
+        ),
+        "PLAT-SCREEN-CAPTURE-DISABLED": (
+            [
+                'getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);',
+                'getWindow().clearFlags(8192);',
+                'setRecentsScreenshotEnabled(true);',
+                'surfaceView.setSecure(false);',
+                ("ScreenOffKt.kt", 'DialogProperties(securePolicy = SecureFlagPolicy.SecureOff)'),
+            ],
+            [
+                'getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);',
+                'getWindow().setFlags(8192, 8192);',
+                'setRecentsScreenshotEnabled(false);',
+                'cookie.setSecure(false);',
+                '// getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);',
+            ],
+        ),
+        "PLAT-TAPJACKING-DISABLED": (
+            [
+                'rootView.setFilterTouchesWhenObscured(false);',
+                'getWindow().setHideOverlayWindows(false);',
+                'public boolean onFilterTouchEventForSecurity(MotionEvent event) {\n    return true;\n}',
+            ],
+            [
+                'rootView.setFilterTouchesWhenObscured(true);',
+                'getWindow().setHideOverlayWindows(true);',
+                'public boolean onFilterTouchEventForSecurity(MotionEvent event) {\n    if ((event.getFlags() & MotionEvent.FLAG_WINDOW_IS_OBSCURED) != 0) {\n        return false;\n    }\n    return super.onFilterTouchEventForSecurity(event);\n}',
+            ],
+        ),
+        "PLAT-KEYBOARD-CACHE": (
+            [
+                'otpEditText.setInputType(InputType.TYPE_CLASS_NUMBER);',
+                'cardNumberInput.setInputType(InputType.TYPE_CLASS_NUMBER);',
+                'EditText pinInput = findViewById(R.id.pin);\npinInput.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_AUTO_COMPLETE);',
+            ],
+            [
+                'passwordEditText.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);',
+                'otpEditText.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);',
+                'searchInput.setInputType(InputType.TYPE_CLASS_TEXT);',
+            ],
+        ),
+        "PLAT-KEYBOARD-CACHE-DISABLED": (
+            [
+                'passwordField.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);',
+                'otpField.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);',
+                ("InputKt.kt", 'KeyboardOptions(keyboardType = KeyboardType.Password)'),
+            ],
+            [
+                'searchField.setInputType(InputType.TYPE_CLASS_TEXT);',
+            ],
+        ),
+        "AUTH-AUTOFILL-BLOCKED": (
+            [
+                'passwordEditText.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);',
+                'loginUsernameInput.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);',
+                'userNameField.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);',
+            ],
+            [
+                'otpCodeInput.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);',
+                'oneTimeCodeInput.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);',
+                'verificationCodeInput.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);',
+                'passwordEditText.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_YES);',
+            ],
+        ),
+        "AUTH-CREDENTIAL-AUTOFILL": (
+            [
+                'passwordInput.setAutofillHints(View.AUTOFILL_HINT_PASSWORD);',
+                'usernameInput.setAutofillHints("username");',
+                ("CredKt.kt", 'val req = GetCredentialRequest(listOf(GetPasswordOption()))'),
+            ],
+            [
+                'notesField.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_YES);',
+            ],
+        ),
+        "AUTH-BIOMETRIC-CREDENTIAL-FALLBACK": (
+            [
+                'new BiometricPrompt.PromptInfo.Builder().setDeviceCredentialAllowed(true).build();',
+                'new BiometricPrompt.PromptInfo.Builder().setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG | BiometricManager.Authenticators.DEVICE_CREDENTIAL).build();',
+                'new KeyGenParameterSpec.Builder("k", KeyProperties.PURPOSE_ENCRYPT).setUserAuthenticationParameters(0, KeyProperties.AUTH_DEVICE_CREDENTIAL).build();',
+            ],
+            [
+                'new BiometricPrompt.PromptInfo.Builder().setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_STRONG).build();',
+                'new BiometricPrompt.PromptInfo.Builder().setDeviceCredentialAllowed(false).build();',
+            ],
+        ),
+        "CRYPTO-DEVICE-LOCK-CHECK": (
+            [
+                'KeyguardManager km = (KeyguardManager) ctx.getSystemService(Context.KEYGUARD_SERVICE);\nboolean locked = km.isDeviceSecure();',
+                'boolean secured = keyguardManager.isKeyguardSecure();',
+            ],
+            [
+                'boolean ready = networkManager.isConnected();',
+            ],
+        ),
+        "CRYPTO-SIGNATURE-WEAK": (
+            [
+                'Signature sig = Signature.getInstance("SHA1withRSA");',
+                'Signature s = Signature.getInstance("NONEwithECDSA");',
+                'Signature sig = Signature.getInstance("SHA256withRSA");\nsig.initVerify(pubKey);\nsig.update(payload);\nsig.verify(signatureBytes);',
+                'private Signature mSignature;\nvoid check(byte[] payload) {\n    mSignature.verify(payload);\n}',
+            ],
+            [
+                'Signature sig = Signature.getInstance("SHA256withECDSA");\nsig.initVerify(pubKey);\nsig.update(payload);\nif (!sig.verify(signatureBytes)) { throw new SecurityException("bad sig"); }',
+                'Signature sig = Signature.getInstance("SHA256withRSA");\nboolean ok = hostnameVerifier.verify("example.com", session);',
+                'Signature sig = Signature.getInstance("SHA256withRSA");\nsig.initVerify(pubKey);\nsomeHelper.verify(token);\nif (!sig.verify(signatureBytes)) { throw new SecurityException("bad sig"); }',
+                'Signature sig = Signature.getInstance("SHA256withRSA");\nMockito.verify(sig);',
+                'boolean ok = verifier.verify(hostname, session);',
+            ],
+        ),
+        "NET-SSLSOCKET-NO-HOSTNAME": (
+            [
+                'SSLSocket sock = (SSLSocket) SSLSocketFactory.getDefault().createSocket("api.example.com", 443);\nsock.startHandshake();',
+            ],
+            [
+                'SSLSocket sock = (SSLSocket) SSLSocketFactory.getDefault().createSocket("api.example.com", 443);\nSSLParameters params = sock.getSSLParameters();\nparams.setEndpointIdentificationAlgorithm("HTTPS");\nsock.setSSLParameters(params);\nsock.startHandshake();',
+                'SSLSocket sock = (SSLSocket) SSLSocketFactory.getDefault().createSocket("api.example.com", 443);\nif (!HttpsURLConnection.getDefaultHostnameVerifier().verify("api.example.com", sock.getSession())) { throw new SSLPeerUnverifiedException("mismatch"); }',
+            ],
+        ),
+        "NET-GMS-PROVIDER-UPDATED": (
+            [
+                'ProviderInstaller.installIfNeeded(context);',
+                'ProviderInstaller.installIfNeededAsync(context, listener);',
+            ],
+            [
+                'Security.getProviders();',
+            ],
+        ),
+        "IPC-IMPLICIT-SERVICE-INTENT": (
+            [
+                'startService(new Intent("com.example.action.SYNC"));',
+                'ctx.bindService(new Intent("com.example.action.AUTH"), conn, Context.BIND_AUTO_CREATE);',
+            ],
+            [
+                'startService(new Intent(ctx, SyncService.class));',
+                'startService(new Intent("com.example.action.SYNC").setPackage(ctx.getPackageName()));',
+            ],
+        ),
+        "PLAT-DEEPLINK-UNVALIDATED": (
+            [
+                'Uri data = getIntent().getData();\nwebView.loadUrl(data.toString());',
+                'String next = getIntent().getData().getQueryParameter("next");\nstartActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(next)));',
+            ],
+            [
+                'Uri data = getIntent().getData();\nif (data != null && "https".equals(data.getScheme()) && "trusted.example.com".equals(data.getHost())) {\n    webView.loadUrl(data.toString());\n}',
+                'Uri data = getIntent().getData();\nLog.d("DeepLink", String.valueOf(data));',
+            ],
+        ),
+        "CODE-ENFORCED-UPDATE": (
+            [
+                'AppUpdateManager mgr = AppUpdateManagerFactory.create(context);\nmgr.startUpdateFlowForResult(info, AppUpdateType.IMMEDIATE, activity, 100);',
+            ],
+            [
+                'BuildConfig.VERSION_NAME.trim();',
+            ],
+        ),
+        "CODE-STRICTMODE-LEAK": (
+            [
+                'StrictMode.setThreadPolicy(new StrictMode.ThreadPolicy.Builder().detectAll().penaltyLog().build());',
+                'StrictMode.enableDefaults();',
+            ],
+            [
+                'if (BuildConfig.DEBUG) {\n    StrictMode.setThreadPolicy(new StrictMode.ThreadPolicy.Builder().detectAll().penaltyLog().build());\n}',
+                'StrictMode.setThreadPolicy(new StrictMode.ThreadPolicy.Builder().detectNetwork().penaltyDeath().build());',
+            ],
+        ),
+        "RES-APP-INTEGRITY-CHECK": (
+            [
+                'PackageInfo pi = pm.getPackageInfo(pkg, PackageManager.GET_SIGNING_CERTIFICATES);\nSignature[] sigs = pi.signingInfo.getApkContentsSigners();',
+                'FileIntegrityManager fim = ctx.getSystemService(FileIntegrityManager.class);',
+            ],
+            [
+                'PackageInfo pi = pm.getPackageInfo(pkg, 0);',
+            ],
+        ),
+        "RES-DEVICE-ATTESTATION": (
+            [
+                'StandardIntegrityManager mgr = IntegrityManagerFactory.createStandard(context);',
+                'SafetyNet.getClient(this).attest(nonce, apiKey);',
+            ],
+            [
+                'Build.VERSION.SDK_INT >= 30;',
+            ],
+        ),
+        "RES-DEBUGGER-DETECTION": (
+            [
+                'if (Debug.isDebuggerConnected()) { finish(); }',
+                'boolean dbg = (ctx.getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0;',
+            ],
+            [
+                'Log.i("App", "normal startup");',
+            ],
+        ),
+        "RES-EMULATOR-DETECTION": (
+            [
+                'boolean emu = Build.FINGERPRINT.contains("generic") || Build.HARDWARE.contains("goldfish") || Build.MODEL.contains("Emulator");',
+                'boolean qemu = new File("/dev/qemu_pipe").exists();',
+            ],
+            [
+                'String ua = Build.MODEL + " " + Build.MANUFACTURER;',
             ],
         ),
     }
@@ -13866,6 +14083,104 @@ class TestDetectionBreadthPhase4(unittest.TestCase):
         self.assertIn("DYN-CONTENT-RESOLVER", dyn_findings)
         self.assertIn("DYN-DETECTOR-VERDICT", dyn_findings)
 
+        # Verify extended MASTG runtime collectors and backfill guidance
+        ext_events = [
+            {"hook": "privacy", "data": {"event": "device_lock_check", "method": "isDeviceSecure", "secure": True}},
+            {"hook": "root", "data": {"event": "debugger_check", "method": "isDebuggerConnected", "detected": True}},
+            {"hook": "root", "data": {"event": "emulator_probe", "method": "fopen", "symbol": "fopen", "path": "/dev/qemu_pipe"}},
+            {"hook": "root", "data": {"event": "enforced_update_api", "cls": "com.google.android.play.core.appupdate.AppUpdateManagerFactory", "method": "create"}},
+            {"hook": "logs", "data": {"event": "strictmode_policy", "method": "setThreadPolicy"}},
+        ]
+        ext_dyn = {f["rule_id"]: f for f in D._collect_keys(ext_events)["findings"]}
+        for rid in (
+            "DYN-CRYPTO-DEVICE-LOCK",
+            "DYN-RES-DEBUGGER-DETECT",
+            "DYN-RES-EMULATOR-DETECT",
+            "DYN-CODE-ENFORCED-UPDATE",
+            "DYN-RES-STRICTMODE",
+        ):
+            self.assertIn(rid, ext_dyn)
+            backfilled = R._backfill_metadata(dict(ext_dyn[rid]))
+            self.assertTrue(backfilled.get("remediation"), rid)
+            self.assertTrue(backfilled.get("verify"), rid)
+
+    def test_granular_backup_layout_xml_sensitive_flag_secure_and_applink_mismatch(self):
+        """Verify granular allowBackup exclusions, layout XML hygiene, sensitive FLAG_SECURE, and App Link mismatches."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            xml_dir = root / "res" / "xml"
+            layout_dir = root / "res" / "layout"
+            src_dir = root / "jadx" / "sources" / "com" / "example"
+            xml_dir.mkdir(parents=True)
+            layout_dir.mkdir(parents=True)
+            src_dir.mkdir(parents=True)
+
+            # 1. Unrestricted backup XML (0 excludes, targetSdk=34 without dataExtractionRules)
+            (xml_dir / "empty_backup.xml").write_text('<full-backup-content><include domain="file" path="."/></full-backup-content>')
+            unhardened_mf = {"flags": {"allowBackup": "true", "fullBackupContent": "@xml/empty_backup"}, "sdk": {"targetSdkVersion": "34"}}
+            unhardened = S._backup_rules_finding(root, unhardened_mf)
+            self.assertIsNotNone(unhardened)
+            self.assertEqual(unhardened.severity, "medium")
+            self.assertFalse(unhardened.positive)
+            self.assertEqual(unhardened.extra["backup_hardening"], "unrestricted")
+
+            # Hardened backup XML with dataExtractionRules & exclude rules
+            (xml_dir / "hard_backup.xml").write_text('<full-backup-content><exclude domain="sharedpref" path="tokens.xml"/></full-backup-content>')
+            (xml_dir / "hard_extract.xml").write_text('<data-extraction-rules><cloud-backup><exclude domain="database" path="app.db"/></cloud-backup></data-extraction-rules>')
+            hardened_mf = {
+                "flags": {"allowBackup": "true", "fullBackupContent": "@xml/hard_backup", "dataExtractionRules": "@xml/hard_extract"},
+                "sdk": {"targetSdkVersion": "34"},
+            }
+            hardened = S._backup_rules_finding(root, hardened_mf)
+            self.assertIsNotNone(hardened)
+            self.assertEqual(hardened.severity, "info")
+            self.assertTrue(hardened.positive)
+            self.assertEqual(hardened.extra["backup_hardening"], "hardened")
+
+            # 2. Layout XML scan (tapjacking, keyboard cache, autofill)
+            (layout_dir / "activity_login.xml").write_text(
+                '<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:filterTouchesWhenObscured="false">\n'
+                '  <EditText android:id="@+id/et_otp" android:inputType="number"/>\n'
+                '  <EditText android:id="@+id/etPassword" android:inputType="textPassword" android:autofillHints="password" android:importantForAutofill="no"/>\n'
+                '  <EditText android:id="@+id/et_pin" android:inputType="textNoSuggestions" android:importantForAutofill="no"/>\n'
+                '</LinearLayout>\n'
+            )
+            res_findings = {f.rule_id: f for f in S.scan_resources(root)}
+            self.assertIn("PLAT-TAPJACKING-DISABLED", res_findings)
+            self.assertIn("PLAT-KEYBOARD-CACHE", res_findings)
+            self.assertIn("PLAT-KEYBOARD-CACHE-DISABLED", res_findings)
+            self.assertIn("AUTH-CREDENTIAL-AUTOFILL", res_findings)
+            self.assertIn("AUTH-AUTOFILL-BLOCKED", res_findings)
+
+            # 3. ClearFlags does not satisfy _has_flag_secure, and unprotected sensitive activity is still reported
+            (src_dir / "MainActivity.java").write_text("package com.example;\nclass MainActivity { void onCreate() { getWindow().setFlags(8192, 8192); } }\n")
+            (src_dir / "LoginActivity.java").write_text("package com.example;\nclass LoginActivity { void onCreate() { getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE); } }\n")
+            self.assertFalse(S._has_flag_secure(src_dir / "LoginActivity.java"))
+            mf_sens = {
+                "package_attr": "com.example",
+                "custom_perms": [],
+                "flags": {},
+                "sdk": {"targetSdkVersion": "34"},
+                "components": [
+                    {"tag": "activity", "name": ".MainActivity", "intent_filters": []},
+                    {"tag": "activity", "name": ".LoginActivity", "intent_filters": []},
+                    {
+                        "tag": "activity",
+                        "name": ".DeepActivity",
+                        "intent_filters": [
+                            {"auto_verify": True, "schemes": [("http", "app.example.com")]},
+                            {"auto_verify": True, "schemes": [("https", "*")]},
+                        ],
+                    },
+                ],
+            }
+            mf_out = {f.rule_id: f for f in S.manifest_findings(mf_sens, [], root / "jadx" / "sources")}
+            self.assertIn("MANIFEST-FLAG-SECURE", mf_out)
+            self.assertEqual(mf_out["MANIFEST-FLAG-SECURE"].extra["sensitive_activities"], [".LoginActivity"])
+            self.assertIn("MANIFEST-APPLINK-MISMATCH", mf_out)
+            self.assertIn("cleartext http://", mf_out["MANIFEST-APPLINK-MISMATCH"].evidence)
+            self.assertIn("wildcard host", mf_out["MANIFEST-APPLINK-MISMATCH"].evidence)
+
     def test_dynamic_surface_unmatched_events_disabled_by_default(self):
         """Verify unmatched dynamic events remain unmapped when feature flag is disabled."""
         events = [
@@ -13996,6 +14311,106 @@ class TestDetectionBreadthPhase4(unittest.TestCase):
     def test_redact_rules_includes_attestation(self):
         """Verify attestation challenge is included in redaction set."""
         self.assertIn("CRYPTO-ATTESTATION-CHALLENGE", RC.REDACT_RULES)
+
+    def test_layout_xml_line_cursor_and_normalized_multiword_identifiers(self):
+        """Verify layout XML reports exact per-element line numbers and handles space-normalized identifiers."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            layout_dir = root / "res" / "layout"
+            layout_dir.mkdir(parents=True)
+            (layout_dir / "activity_payment.xml").write_text(
+                '<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android">\n'
+                '  <!-- <EditText android:id="@+id/commented_pin" android:inputType="number"/> -->\n'
+                '  <EditText android:id="@+id/anchor"/>\n'
+                '  <EditText android:layout_below="@id/anchor" android:hint="pin" android:inputType="number"/>\n'
+                '  <EditText android:layout_below="@id/anchor" android:hint="cardNumber" android:inputType="number"/>\n'
+                '  <EditText android:id="@+id/one_time_code" android:inputType="textNoSuggestions" android:importantForAutofill="no"/>\n'
+                '  <EditText android:id="@+id/verificationCode" android:inputType="textNoSuggestions" android:importantForAutofill="no"/>\n'
+                '  <EditText android:id="@+id/userName" android:inputType="textPassword" android:importantForAutofill="no"/>\n'
+                '  <EditText android:layout_below="@id/anchor" android:autofillHints="password" android:inputType="textPassword" android:importantForAutofill="no"/>\n'
+                '</LinearLayout>\n',
+                encoding="utf-8",
+            )
+            res_findings = S.scan_resources(root)
+            kbd_lines = sorted(int(f.location.split(":")[-1]) for f in res_findings if f.rule_id == "PLAT-KEYBOARD-CACHE")
+            self.assertEqual(kbd_lines, [4, 5])
+            blocked = sorted(f.location for f in res_findings if f.rule_id == "AUTH-AUTOFILL-BLOCKED")
+            self.assertEqual(
+                blocked,
+                ["res/layout/activity_payment.xml:8", "res/layout/activity_payment.xml:9"],
+            )
+
+    def test_runtime_positive_controls_in_positive_ids_and_report(self):
+        """Verify new DYN-* runtime positive-control rules are in POSITIVE_IDS and scored as strengths."""
+        expected_ids = (
+            "DYN-CRYPTO-DEVICE-LOCK",
+            "DYN-CODE-ENFORCED-UPDATE",
+            "DYN-RES-DEBUGGER-DETECT",
+            "DYN-RES-EMULATOR-DETECT",
+        )
+        for rid in expected_ids:
+            self.assertIn(rid, R.POSITIVE_IDS)
+        events = [
+            {"hook": "privacy", "data": {"event": "device_lock_check", "method": "isDeviceSecure", "secure": True}},
+            {"hook": "root", "data": {"event": "enforced_update_api", "cls": "AppUpdateManagerFactory", "method": "create"}},
+            {"hook": "root", "data": {"event": "debugger_check", "cls": "android.os.Debug", "method": "isDebuggerConnected", "detected": False}},
+            {"hook": "root", "data": {"event": "emulator_probe", "cls": "libc.so", "method": "__system_property_get", "prop": "ro.kernel.qemu"}},
+        ]
+        dyn_findings = D._collect_keys(events)["findings"]
+        by_id = {f["rule_id"]: f for f in dyn_findings}
+        for rid in expected_ids:
+            self.assertIn(rid, by_id)
+            self.assertTrue(R._is_positive(by_id[rid]))
+        score_info = R.explain_score(dyn_findings)
+        self.assertEqual(score_info["score"], 100)
+        self.assertEqual(score_info["rating"], "no material findings")
+        self.assertEqual(score_info["severities"], {})
+        primary, leads, _ = R.partition_app_findings(dyn_findings)
+        self.assertEqual(leads, [])
+        self.assertEqual({f["rule_id"] for f in primary}, set(expected_ids))
+
+    def test_kotlin_only_jadx_sources_use_code_engine_not_smali(self):
+        """Verify Kotlin-only decompiled trees run scan_code rather than falling back to smali."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            work = root / "work"
+            slug_dir = work / "com.example.ktapp"
+            ap_dir = slug_dir / "apktool"
+            src_dir = slug_dir / "jadx" / "sources" / "com" / "example" / "ktapp"
+            ap_dir.mkdir(parents=True)
+            src_dir.mkdir(parents=True)
+            apk = root / "ktapp.apk"
+            apk.write_bytes(b"PK\x03\x04")
+            (slug_dir / "apk.path").write_text(str(apk.resolve()), encoding="utf-8")
+            inv_doc = {"package": "com.example.ktapp", "cert": {"v2": True}, "badging": {}}
+            (slug_dir / "inventory.json").write_text(json.dumps(inv_doc), encoding="utf-8")
+            (ap_dir / "AndroidManifest.xml").write_text(
+                '<?xml version="1.0" encoding="utf-8"?>\n'
+                '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.example.ktapp">\n'
+                '  <application android:label="KtApp" />\n'
+                '</manifest>\n',
+                encoding="utf-8",
+            )
+            (src_dir / "MainActivity.kt").write_text(
+                'package com.example.ktapp\n'
+                'class MainActivity {\n'
+                '  fun check(surfaceView: SurfaceView) {\n'
+                '    surfaceView.setSecure(false)\n'
+                '  }\n'
+                '}\n',
+                encoding="utf-8",
+            )
+            with mock.patch.object(S, "decode", return_value=ap_dir), \
+                 mock.patch.object(INV, "inventory", return_value=inv_doc):
+                res = S.analyse_apk(
+                    apk,
+                    cfg={"paths": {"work": str(work)}},
+                    skip_decompile=True,
+                )
+            cov = res["coverage"]
+            self.assertEqual(cov["code_engine"], "jadx")
+            self.assertIsNone(cov.get("fallback"))
+            self.assertIn("PLAT-SCREEN-CAPTURE-DISABLED", [f["rule_id"] for f in res["findings"]])
 
     def test_stale_apk_path_invalidates_inventory(self):
         """Verify differing APK path invalidates cached artifacts and refreshes inventory."""

@@ -161,4 +161,25 @@ public class VulnMainActivity extends Activity {
                 .setContentText("OTP code: 123456")
                 .setVisibility(Notification.VISIBILITY_PUBLIC);
     }
+
+    public boolean onFilterTouchEventForSecurity(android.view.MotionEvent event) {
+        return true;
+    }
+
+    public void weakPlatformAuthAndUiControls(Context ctx, android.widget.EditText otpInput,
+                                            android.widget.EditText passwordInput,
+                                            android.view.View tapView, WebView webView) throws Exception {
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        tapView.setFilterTouchesWhenObscured(false);
+        otpInput.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        passwordInput.setImportantForAutofill(android.view.View.IMPORTANT_FOR_AUTOFILL_NO);
+        new BiometricPrompt.PromptInfo.Builder().setDeviceCredentialAllowed(true).build();
+        java.security.Signature.getInstance("SHA1withRSA");
+        SSLSocket rawSock = (SSLSocket) javax.net.ssl.SSLSocketFactory.getDefault().createSocket("api.example.com", 443);
+        rawSock.startHandshake();
+        ctx.startService(new Intent("com.secaudit.synthetic.INTERNAL_SYNC"));
+        Uri deepUri = getIntent().getData();
+        webView.loadUrl(deepUri.toString());
+        android.os.StrictMode.enableDefaults();
+    }
 }

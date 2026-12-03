@@ -184,9 +184,18 @@ class TestMasvsTaxonomyValidity(unittest.TestCase):
             self.assertIn(rid, tax, f"Missing {rid} in rule_taxonomy.json")
             self.assertEqual(tax[rid]["masvs"], masvs, f"MASVS mismatch for {rid}")
 
+        sca_src = (ROOT / "audit" / "lib" / "sca.py").read_text(encoding="utf-8")
+        sca_by_id = {"SCA-CVE": "MASVS-CODE-3"}
+        for rid, masvs in sca_by_id.items():
+            self.assertIn(f'"{rid}"', sca_src, f"Expected {rid} in sca.py")
+            self.assertIn(rid, tax, f"Missing {rid} in rule_taxonomy.json")
+            self.assertEqual(tax[rid]["masvs"], masvs, f"MASVS mismatch for {rid}")
+
         for rid, entry in tax.items():
             if rid.startswith("DYN-"):
                 self.assertIn(rid, dyn_by_id, f"Orphaned dynamic taxonomy key {rid}")
+            elif rid.startswith("SCA-"):
+                self.assertIn(rid, sca_by_id, f"Orphaned SCA taxonomy key {rid}")
             else:
                 self.assertIn(rid, static_by_id, f"Orphaned static taxonomy key {rid}")
             self.assertTrue(
@@ -245,6 +254,20 @@ class TestMasvsTaxonomyValidity(unittest.TestCase):
             self.assertIn(expected, emitted)
         self.assertIn("MASVS-AUTH-1", {entry["masvs"] for entry in T.rule_taxonomy().values()})
         self.assertIn("MASVS-AUTH-2", {entry["masvs"] for entry in T.rule_taxonomy().values()})
+
+    def test_catalog_coverage_meets_verified_thresholds(self):
+        maswe = T.load_catalog("maswe_v1.json")["weaknesses"]
+        mastg = T.load_catalog("mastg_v2_android.json")["tests"]
+        tax = T.rule_taxonomy()
+        mapped_we = {wid for entry in tax.values() for wid in entry.get("maswe", [])}
+        mapped_tg = {tid for entry in tax.values() for tid in entry.get("mastg_tests", [])}
+        active_tests = [t for t in mastg if t.get("status") != "placeholder"]
+        mapped_active = [t for t in active_tests if t["id"] in mapped_tg]
+
+        self.assertGreaterEqual(len(mapped_we), 62)
+        self.assertGreaterEqual(len(mapped_active), 99)
+        self.assertEqual(len(maswe), 78)
+        self.assertEqual(len(active_tests), 100)
 
     def test_ios_catalog_and_rule_taxonomy_valid(self):
         from lib.ios import rules_ios as RI

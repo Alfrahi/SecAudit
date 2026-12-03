@@ -131,6 +131,12 @@
     "WEB-EVALUATE-JS": {
       "expected": "silent",
       "reason": "Guarded fixture does not invoke dynamic evaluateJavascript."
+    },
+    "PLAT-SCREEN-PROTECTION": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "confirmed",
+      "reason": "GuardedMainActivity calls getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE)."
     }
   }
 }

@@ -40,32 +40,32 @@ evidence is not evidence of absence._
 
 | Control | Group | Status | Weaknesses | Findings | Evidence Rules |
 |---|---|---|---|---|---|
-| MASVS-STORAGE-1 | MASVS-STORAGE | `not_tested` | 3/4 | 3 | `DYN-STORE-EXTERNAL`, `DYN-STORE-FILE-MODE`, `DYN-STORE-READBACK` (+19) |
-| MASVS-STORAGE-2 | MASVS-STORAGE | `not_tested` | 11/15 | 4 | `KT-COMPANION-SECRET`, `NATIVE-SECRET`, `SECRET-ASSIGN` (+13) |
-| MASVS-CRYPTO-1 | MASVS-CRYPTO | `not_tested` | 5/7 | 4 | `CRYPTO-ATTESTATION-CHALLENGE`, `CRYPTO-ECB`, `CRYPTO-HARDCODED-KEY` (+11) |
-| MASVS-CRYPTO-2 | MASVS-CRYPTO | `not_tested` | 10/13 | 2 | `CRYPTO-GCM-IV-REUSE`, `CRYPTO-LEGACY`, `CRYPTO-LOW-ITERATIONS` (+11) |
-| MASVS-AUTH-1 | MASVS-AUTH | `not_tested` | 1/3 | 0 | `DYN-AUTH-TOKEN` |
-| MASVS-AUTH-2 | MASVS-AUTH | `not_tested` | 3/4 | 0 | `AUTH-BIOMETRIC-NO-CRYPTO`, `CRYPTO-BIOMETRIC-INVALIDATION`, `CRYPTO-KEYSTORE-NO-AUTH` (+2) |
-| MASVS-AUTH-3 | MASVS-AUTH | `not_tested` | 2/5 | 0 | — |
-| MASVS-NETWORK-1 | MASVS-NETWORK | `not_tested` | 2/4 | 3 | `DYN-NET-CLEARTEXT`, `DYN-NET-OBS`, `DYN-WEB-OBS` (+14) |
+| MASVS-STORAGE-1 | MASVS-STORAGE | `not_run` | 4/4 | 3 | `DYN-STORE-EXTERNAL`, `DYN-STORE-FILE-MODE`, `DYN-STORE-READBACK` (+19) |
+| MASVS-STORAGE-2 | MASVS-STORAGE | `not_tested` | 14/15 | 4 | `KT-COMPANION-SECRET`, `NATIVE-SECRET`, `SECRET-ASSIGN` (+13) |
+| MASVS-CRYPTO-1 | MASVS-CRYPTO | `not_tested` | 6/7 | 4 | `CRYPTO-ATTESTATION-CHALLENGE`, `CRYPTO-ECB`, `CRYPTO-HARDCODED-KEY` (+12) |
+| MASVS-CRYPTO-2 | MASVS-CRYPTO | `not_tested` | 12/13 | 2 | `CRYPTO-DEVICE-LOCK-CHECK`, `CRYPTO-GCM-IV-REUSE`, `CRYPTO-LEGACY` (+13) |
+| MASVS-AUTH-1 | MASVS-AUTH | `not_tested` | 2/3 | 0 | `AUTH-AUTOFILL-BLOCKED`, `AUTH-CREDENTIAL-AUTOFILL`, `DYN-AUTH-TOKEN` |
+| MASVS-AUTH-2 | MASVS-AUTH | `not_run` | 4/4 | 0 | `AUTH-BIOMETRIC-CREDENTIAL-FALLBACK`, `AUTH-BIOMETRIC-NO-CRYPTO`, `CRYPTO-BIOMETRIC-INVALIDATION` (+3) |
+| MASVS-AUTH-3 | MASVS-AUTH | `not_tested` | 3/5 | 0 | — |
+| MASVS-NETWORK-1 | MASVS-NETWORK | `not_tested` | 3/4 | 3 | `DYN-NET-CLEARTEXT`, `DYN-NET-OBS`, `DYN-WEB-OBS` (+17) |
 | MASVS-NETWORK-2 | MASVS-NETWORK | `not_run` | 1/1 | 3 | `DYN-SSL-CUSTOM-TM`, `DYN-SSL-OBS`, `DYN-SSL-PINNING-ACTIVE` (+14) |
-| MASVS-PLATFORM-1 | MASVS-PLATFORM | `not_tested` | 3/5 | 1 | `CHAIN-EXPORTED-PROVIDER-TRAVERSAL`, `DYN-CONTENT-RESOLVER`, `DYN-EXEC` (+9) |
+| MASVS-PLATFORM-1 | MASVS-PLATFORM | `not_tested` | 4/5 | 1 | `CHAIN-EXPORTED-PROVIDER-TRAVERSAL`, `DYN-CONTENT-RESOLVER`, `DYN-EXEC` (+10) |
 | MASVS-PLATFORM-2 | MASVS-PLATFORM | `not_run` | 4/4 | 9 | `DYN-WEB-INTENT-REDIRECT`, `DYN-WEBVIEW`, `DYN-WEBVIEW-BRIDGE` (+17) |
-| MASVS-PLATFORM-3 | MASVS-PLATFORM | `not_tested` | 5/6 | 3 | `CHAIN-PENDINGINTENT-HIJACK`, `DYN-IPC-EXTRAS`, `DYN-IPC-PENDING` (+16) |
+| MASVS-PLATFORM-3 | MASVS-PLATFORM | `not_run` | 6/6 | 3 | `CHAIN-PENDINGINTENT-HIJACK`, `DYN-IPC-EXTRAS`, `DYN-IPC-PENDING` (+21) |
 | MASVS-CODE-1 | MASVS-CODE | `partial` | 3/3 | 1 | `MANIFEST-SDK` |
-| MASVS-CODE-2 | MASVS-CODE | `not_tested` | 0/1 | 0 | — |
-| MASVS-CODE-3 | MASVS-CODE | `not_tested` | 1/5 | 0 | — |
-| MASVS-CODE-4 | MASVS-CODE | `not_tested` | 5/7 | 0 | `CODE-DESERIALIZE`, `CODE-ZIP-SLIP`, `DYN-NATIVE-LOAD` (+10) |
-| MASVS-RESILIENCE-1 | MASVS-RESILIENCE | `not_tested` | 1/4 | 1 | `DYN-DETECTOR`, `DYN-DETECTOR-VERDICT`, `MANIFEST-DEBUGGABLE` (+9) |
-| MASVS-RESILIENCE-2 | MASVS-RESILIENCE | `not_tested` | 3/4 | 1 | `IPC-DYNAMIC-LOAD`, `NATIVE-JNI-EXPORT`, `WEB-SAFEBROWSING-DISABLED` |
-| MASVS-RESILIENCE-3 | MASVS-RESILIENCE | `not_tested` | 3/4 | 0 | `NATIVE-HARDENING-NOT-STRIPPED`, `PACKER-OBFUSCATOR`, `PACKER-PROTECTED` |
-| MASVS-RESILIENCE-4 | MASVS-RESILIENCE | `not_tested` | 2/5 | 0 | — |
-| MASVS-PRIVACY-1 | MASVS-PRIVACY | `not_tested` | 1/2 | 3 | `DYN-LOG-SENSITIVE`, `DYN-PRIV-CLIPBOARD`, `DYN-PRIV-CLIPBOARD-WRITE` (+7) |
+| MASVS-CODE-2 | MASVS-CODE | `not_run` | 1/1 | 0 | `CODE-ENFORCED-UPDATE`, `DYN-CODE-ENFORCED-UPDATE` |
+| MASVS-CODE-3 | MASVS-CODE | `not_tested` | 3/5 | 0 | `SCA-CVE` |
+| MASVS-CODE-4 | MASVS-CODE | `not_run` | 7/7 | 0 | `CODE-DESERIALIZE`, `CODE-ZIP-SLIP`, `DYN-NATIVE-LOAD` (+10) |
+| MASVS-RESILIENCE-1 | MASVS-RESILIENCE | `not_tested` | 3/4 | 1 | `DYN-DETECTOR`, `DYN-DETECTOR-VERDICT`, `DYN-RES-EMULATOR-DETECT` (+12) |
+| MASVS-RESILIENCE-2 | MASVS-RESILIENCE | `partial` | 4/4 | 1 | `IPC-DYNAMIC-LOAD`, `NATIVE-JNI-EXPORT`, `RES-APP-INTEGRITY-CHECK` (+1) |
+| MASVS-RESILIENCE-3 | MASVS-RESILIENCE | `not_tested` | 3/4 | 0 | `CODE-STRICTMODE-LEAK`, `DYN-RES-STRICTMODE`, `NATIVE-HARDENING-NOT-STRIPPED` (+2) |
+| MASVS-RESILIENCE-4 | MASVS-RESILIENCE | `not_run` | 5/5 | 0 | `DYN-RES-DEBUGGER-DETECT`, `RES-DEBUGGER-DETECTION` |
+| MASVS-PRIVACY-1 | MASVS-PRIVACY | `not_run` | 2/2 | 3 | `DYN-LOG-SENSITIVE`, `DYN-PRIV-CLIPBOARD`, `DYN-PRIV-CLIPBOARD-WRITE` (+9) |
 | MASVS-PRIVACY-2 | MASVS-PRIVACY | `not_tested` | 3/5 | 0 | `DYN-PRIV-ANALYTICS`, `DYN-PRIV-DEVICE-ID`, `DYN-PRIV-LOCATION` (+9) |
-| MASVS-PRIVACY-3 | MASVS-PRIVACY | `not_tested` | 0/4 | 0 | — |
+| MASVS-PRIVACY-3 | MASVS-PRIVACY | `not_tested` | 1/4 | 0 | — |
 | MASVS-PRIVACY-4 | MASVS-PRIVACY | `not_tested` | 0/3 | 0 | — |
 
-_Control coverage (24 controls, pessimistic roll-up): `not_tested`: 21, `not_run`: 2, `partial`: 1._
+_Control coverage (24 controls, pessimistic roll-up): `not_tested`: 13, `not_run`: 9, `partial`: 2._
 
 ### 1.3 Occurrences by rule
 
@@ -851,7 +851,7 @@ settings.setJavaScriptEnabled(true);
 - **Confidence:** potential
 - **Source:** static
 - **Location:** ``
-- **Evidence:** no FLAG_SECURE in decompiled sources
+- **Evidence:** no FLAG_SECURE in decompiled sources; sensitive activities without screen-capture protection: .SecretActivity
 - **CWE:** CWE-200
 - **Description:** No window FLAG_SECURE usage found in code.
 - **Impact:** Screenshots and screen-recording of sensitive screens are possible.

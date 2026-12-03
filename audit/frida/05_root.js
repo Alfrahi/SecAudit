@@ -274,6 +274,43 @@ __register(function () {
 
   _hookPackageManagerClass('android.app.ApplicationPackageManager');
   _hookPackageManagerClass('android.content.pm.PackageManager');
+
+  __install('android.os.Debug', 240, function (D) {
+    ['isDebuggerConnected', 'waitingForDebugger'].forEach(function (mName) {
+      var m = D[mName];
+      if (!m || !m.overloads) return;
+      for (var i = 0; i < m.overloads.length; i++) {
+        (function (ov) {
+          ov.implementation = function () {
+            var rv = ov.apply(this, arguments);
+            __send('root', {
+              event: 'debugger_check',
+              cls: 'android.os.Debug',
+              method: mName,
+              detected: !!rv
+            });
+            return rv;
+          };
+        })(m.overloads[i]);
+      }
+    });
+  }, true);
+
+  __install('com.google.android.play.core.appupdate.AppUpdateManagerFactory', 60, function (F) {
+    if (!F.create || !F.create.overloads) return;
+    for (var i = 0; i < F.create.overloads.length; i++) {
+      (function (ov) {
+        ov.implementation = function () {
+          __send('root', {
+            event: 'enforced_update_api',
+            cls: 'com.google.android.play.core.appupdate.AppUpdateManagerFactory',
+            method: 'create'
+          });
+          return ov.apply(this, arguments);
+        };
+      })(F.create.overloads[i]);
+    }
+  }, true);
 });
 
 // ---------------- Native libc root / anti-tamper observation & hiding -------
@@ -369,6 +406,19 @@ __registerNative(function () {
             _seenProbes[probeKey] = true;
             __send('root', {
               event: 'native_root_probe',
+              cls: 'libc.so',
+              method: sym,
+              symbol: sym,
+              path: __clip(p, 120),
+              hidden: false
+            });
+          }
+        } else if (kind === 'qemu') {
+          var qemuKey = sym + ':' + p;
+          if (!_seenProbes[qemuKey]) {
+            _seenProbes[qemuKey] = true;
+            __send('root', {
+              event: 'emulator_probe',
               cls: 'libc.so',
               method: sym,
               symbol: sym,
@@ -486,11 +536,12 @@ __registerNative(function () {
             });
           }
         } else if (!opts.hideRoot && _ROOT_PROP_MAP[prop] !== undefined) {
+          var isQemuProp = (prop === 'ro.kernel.qemu' || prop === 'ro.boot.qemu');
           var pKey = '__system_property_get:' + prop;
-          if (!_seenProbes[pKey]) {
+          if (!_seenProbes[pKey] && !(isQemuProp && opts.spoof)) {
             _seenProbes[pKey] = true;
             __send('root', {
-              event: 'native_root_probe',
+              event: isQemuProp ? 'emulator_probe' : 'native_root_probe',
               cls: 'libc.so',
               method: '__system_property_get',
               symbol: '__system_property_get',

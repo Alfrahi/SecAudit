@@ -651,8 +651,8 @@ RULES = [
         cwe="CWE-1021",
         glob="*.java",
         confidence="confirmed",
-        regex=r'setFilterTouchesWhenObscured\s*\(\s*true\s*\)',
-        note="Positive control: view filters touches when obscured by another window.",
+        regex=r'\bsetFilterTouchesWhenObscured\s*\(\s*true\s*\)|\bsetHideOverlayWindows\s*\(\s*true\s*\)',
+        note="Positive control: view filters obscured touches or hides non-system overlay windows.",
     ),
     dict(
         id="PLAT-ENCRYPTED-SP",
@@ -1217,6 +1217,264 @@ RULES = [
         ),
         note="Setting VISIBILITY_PUBLIC or building sensitive notifications without VISIBILITY_PRIVATE/VISIBILITY_SECRET exposes OTPs, balances, or tokens on the lock screen.",
     ),
+
+    # ---------------- UI / Tapjacking / Keyboard Hygiene ----------------
+    dict(
+        id="PLAT-SCREEN-PROTECTION",
+        title="Screen capture and recents snapshot protection enabled",
+        severity="info",
+        masvs="MASVS-PRIVACY-1",
+        cwe="CWE-200",
+        glob="*.java",
+        confidence="confirmed",
+        regex=(
+            r'(?:setFlags|addFlags)\s*\([^)]*(?:\bFLAG_SECURE\b|\b(?:8192|0x2000)\s*,\s*(?:8192|0x2000)\b)'
+            r'|getWindow\s*\(\s*\)\s*(?:\.|->)?\s*(?:setFlags|addFlags)\s*\([^)]*\b(?:8192|0x2000)\b'
+            r'|\.flags\b[^;\n]{0,40}\bFLAG_SECURE\b'
+            r'|\bsetRecentsScreenshotEnabled\s*\(\s*false\s*\)'
+            r'|\b(?:GL)?SurfaceView\b[^;\n]{0,60}\.setSecure\s*\(\s*true\s*\)'
+            r'|\b(?:[A-Za-z_]*[Ss]urface\w*|[A-Za-z_]*[Gg]l(?:[Ss]urface)?[Vv]iew)\s*\.\s*setSecure\s*\(\s*true\s*\)'
+            r'|SecureFlagPolicy\s*\.\s*SecureOn\b'
+        ),
+        note="Positive control: screen capture or recent-apps task snapshot capture is restricted on the UI surface.",
+    ),
+    dict(
+        id="PLAT-SCREEN-CAPTURE-DISABLED",
+        title="Screen capture or recents snapshot protection explicitly disabled",
+        severity="low",
+        masvs="MASVS-PRIVACY-1",
+        cwe="CWE-200",
+        glob="*.java",
+        confidence="likely",
+        regex=(
+            r'\.clearFlags\s*\([^)]*(?:\bFLAG_SECURE\b|\b(?:8192|0x2000)\b)'
+            r'|\bsetRecentsScreenshotEnabled\s*\(\s*true\s*\)'
+            r'|\b(?:GL)?SurfaceView\b[^;\n]{0,60}\.setSecure\s*\(\s*false\s*\)'
+            r'|\b(?:[A-Za-z_]*[Ss]urface\w*|[A-Za-z_]*[Gg]l(?:[Ss]urface)?[Vv]iew)\s*\.\s*setSecure\s*\(\s*false\s*\)'
+            r'|SecureFlagPolicy\s*\.\s*SecureOff\b'
+        ),
+        note="Explicitly clearing FLAG_SECURE, enabling recents screenshots, or disabling SurfaceView secure mode allows UI frames to be captured; intentionally rated low/likely because legitimate callers may toggle capture protection on non-sensitive screens.",
+    ),
+    dict(
+        id="PLAT-TAPJACKING-DISABLED",
+        title="Tapjacking / obscured-touch filtering explicitly disabled or bypassed",
+        severity="low",
+        masvs="MASVS-PLATFORM-3",
+        cwe="CWE-1021",
+        glob="*.java",
+        confidence="likely",
+        regex=(
+            r'\bsetFilterTouchesWhenObscured\s*\(\s*false\s*\)'
+            r'|\bsetHideOverlayWindows\s*\(\s*false\s*\)'
+            r'|\bonFilterTouchEventForSecurity\s*\([^)]*\)'
+        ),
+        note="Disabling filterTouchesWhenObscured/setHideOverlayWindows or returning true in onFilterTouchEventForSecurity allows overlay tapjacking.",
+    ),
+    dict(
+        id="PLAT-KEYBOARD-CACHE",
+        title="Sensitive UI input lacks keyboard cache suppression",
+        severity="medium",
+        masvs="MASVS-PLATFORM-3",
+        cwe="CWE-200",
+        glob="*.java",
+        confidence="likely",
+        regex=r'\.setInputType\s*\([^)]+\)',
+        note="Sensitive inputs (password, PIN, OTP, CVV, passphrase) without password variation or TYPE_TEXT_FLAG_NO_SUGGESTIONS risk IME dictionary caching and autocomplete leakage.",
+    ),
+    dict(
+        id="PLAT-KEYBOARD-CACHE-DISABLED",
+        title="Keyboard dictionary caching suppressed on sensitive input",
+        severity="info",
+        masvs="MASVS-PLATFORM-3",
+        cwe="CWE-200",
+        glob="*.java",
+        confidence="confirmed",
+        regex=(
+            r'\bTYPE_(?:TEXT|NUMBER)_VARIATION_(?:PASSWORD|VISIBLE_PASSWORD|WEB_PASSWORD)\b'
+            r'|\bTYPE_TEXT_FLAG_NO_SUGGESTIONS\b'
+            r'|KeyboardType\s*\.\s*Password\b'
+        ),
+        note="Positive control: password inputType variations or TYPE_TEXT_FLAG_NO_SUGGESTIONS suppress IME dictionary learning.",
+    ),
+    dict(
+        id="AUTH-AUTOFILL-BLOCKED",
+        title="Autofill explicitly disabled on credential input field",
+        severity="low",
+        masvs="MASVS-AUTH-1",
+        cwe="CWE-287",
+        glob="*.java",
+        confidence="likely",
+        regex=r'\.setImportantForAutofill\s*\([^)]*\bIMPORTANT_FOR_AUTOFILL_NO(?:_EXCLUDE_DESCENDANTS)?\b',
+        note="Disabling autofill on persistent credential fields (username, email, password, passphrase) hinders credential-manager integration and encourages weak password reuse; transient OTP/PIN/CVV/CAPTCHA fields are excluded.",
+    ),
+    dict(
+        id="AUTH-CREDENTIAL-AUTOFILL",
+        title="Credential-provider autofill hints configured",
+        severity="info",
+        masvs="MASVS-AUTH-1",
+        cwe="CWE-287",
+        glob="*.java",
+        confidence="confirmed",
+        regex=(
+            r'\bAUTOFILL_HINT_(?:PASSWORD|NEW_PASSWORD|USERNAME|EMAIL_ADDRESS|CREDIT_CARD_NUMBER|CREDIT_CARD_SECURITY_CODE)\b'
+            r'|\.setAutofillHints\s*\([^)]*(?:AUTOFILL_HINT_|"(?:password|newPassword|username|emailAddress)")'
+            r'|\b(?:GetCredentialRequest|CreatePasswordRequest)\b'
+        ),
+        note="Positive control: credential autofill hints or CredentialManager APIs enable secure password manager integration.",
+    ),
+    dict(
+        id="AUTH-BIOMETRIC-CREDENTIAL-FALLBACK",
+        title="Biometric authentication allows non-biometric device credential fallback",
+        severity="medium",
+        masvs="MASVS-AUTH-2",
+        cwe="CWE-287",
+        glob="*.java",
+        confidence="confirmed",
+        regex=(
+            r'\.setDeviceCredentialAllowed\s*\(\s*true\s*\)'
+            r'|\.setAllowedAuthenticators\s*\([^)]*\bDEVICE_CREDENTIAL\b'
+            r'|\.canAuthenticate\s*\([^)]*\bDEVICE_CREDENTIAL\b'
+            r'|\bAUTH_DEVICE_CREDENTIAL\b'
+        ),
+        note="Allowing DEVICE_CREDENTIAL fallback permits PIN, pattern, or password bypass of biometric-only requirements.",
+    ),
+    dict(
+        id="CRYPTO-DEVICE-LOCK-CHECK",
+        title="Device secure lock-screen verification performed",
+        severity="info",
+        masvs="MASVS-CRYPTO-2",
+        cwe="CWE-287",
+        glob="*.java",
+        confidence="confirmed",
+        regex=r'\.(?:isDeviceSecure|isKeyguardSecure)\s*\(',
+        note="Positive control: verifies that the device enforces a secure PIN/pattern/password lock screen before handling sensitive operations.",
+    ),
+    dict(
+        id="CRYPTO-SIGNATURE-WEAK",
+        title="Weak signature algorithm or unchecked cryptographic verification",
+        severity="high",
+        masvs="MASVS-CRYPTO-1",
+        cwe="CWE-347",
+        glob="*.java",
+        confidence="likely",
+        regex=(
+            r'Signature\s*\.\s*getInstance\s*\(\s*"(?:NONE|MD[245]|SHA1)with(?:RSA|ECDSA|DSA)"'
+            r'|^[ \t]*(?:this\s*\.\s*)?(?!Mockito\b|[A-Za-z_]*[Hh]ostname[Vv]erifier\b)[A-Za-z_]\w*\s*\.\s*verify\s*\([^;\n]+\)\s*;'
+        ),
+        note="Deprecated hash/NONE signature algorithms or ignoring Signature.verify() return status allows forged signatures to pass.",
+    ),
+    dict(
+        id="NET-SSLSOCKET-NO-HOSTNAME",
+        title="SSLSocket connection without explicit hostname verification",
+        severity="high",
+        masvs="MASVS-NETWORK-1",
+        cwe="CWE-297",
+        glob="*.java",
+        confidence="likely",
+        regex=(
+            r'(?:SSLSocketFactory\s*\.\s*getDefault\s*\(\s*\)|(?:SSLSocketFactory|sslSocketFactory|\(\s*SSLSocket\s*\))[^;\n]{0,120})\.createSocket\s*\('
+        ),
+        note="Raw SSLSocketFactory.createSocket() does not verify server hostnames unless HostnameVerifier.verify() or HTTPS endpoint identification is explicitly enforced.",
+    ),
+    dict(
+        id="NET-GMS-PROVIDER-UPDATED",
+        title="GMS dynamic security provider updater invoked",
+        severity="info",
+        masvs="MASVS-NETWORK-1",
+        cwe="CWE-327",
+        glob="*.java",
+        confidence="confirmed",
+        regex=r'ProviderInstaller\s*\.\s*installIfNeeded(?:Async)?\s*\(',
+        note="Positive control: invokes Google Play Services ProviderInstaller to patch legacy TLS and OpenSSL security providers.",
+    ),
+    dict(
+        id="IPC-IMPLICIT-SERVICE-INTENT",
+        title="Implicit Intent used to start or bind a Service",
+        severity="high",
+        masvs="MASVS-PLATFORM-1",
+        cwe="CWE-927",
+        glob="*.java",
+        confidence="likely",
+        regex=r'\b(?:startService|startForegroundService|bindService)\s*\(\s*new\s+Intent\s*\(\s*"[^"]+"\s*\)',
+        note="Starting or binding a Service with an implicit action Intent allows malicious apps with matching intent-filters to intercept it.",
+    ),
+    dict(
+        id="PLAT-DEEPLINK-UNVALIDATED",
+        title="Deep-link URI routed to dangerous sink without scheme or host validation",
+        severity="medium",
+        masvs="MASVS-PLATFORM-3",
+        cwe="CWE-939",
+        glob="*.java",
+        confidence="likely",
+        regex=r'getIntent\s*\(\s*\)\s*\.\s*getData(?:String)?\s*\(|\.\s*getData\s*\(\s*\)\s*\.\s*getQueryParameter\s*\(',
+        note="Passing unvalidated deep-link URI data to WebViews, Intents, SQL, or file APIs lets external links inject untrusted targets.",
+    ),
+    dict(
+        id="CODE-ENFORCED-UPDATE",
+        title="Play In-App Update enforcement configured",
+        severity="info",
+        masvs="MASVS-CODE-2",
+        cwe="CWE-1104",
+        glob="*.java",
+        confidence="confirmed",
+        regex=r'AppUpdateManagerFactory\s*\.\s*create\s*\(|\bAppUpdateType\s*\.\s*IMMEDIATE\b|startUpdateFlow(?:ForResult)?\s*\(',
+        note="Positive control: integrates Google Play In-App Updates API to enforce mandatory security updates.",
+    ),
+    dict(
+        id="CODE-STRICTMODE-LEAK",
+        title="StrictMode policy left active in non-debug build",
+        severity="low",
+        masvs="MASVS-RESILIENCE-3",
+        cwe="CWE-215",
+        glob="*.java",
+        confidence="likely",
+        regex=r'StrictMode\s*\.\s*(?:setThreadPolicy|setVmPolicy|enableDefaults)\s*\(',
+        note="StrictMode policies using penaltyLog() or enableDefaults() outside BuildConfig.DEBUG guards log internal paths, cursors, and stack traces.",
+    ),
+    dict(
+        id="RES-APP-INTEGRITY-CHECK",
+        title="APK signature or storage integrity check implemented",
+        severity="info",
+        masvs="MASVS-RESILIENCE-2",
+        cwe="CWE-353",
+        glob="*.java",
+        confidence="confirmed",
+        regex=r'\b(?:GET_SIGNING_CERTIFICATES|getApkContentsSigners|getSigningCertificateHistory|FileIntegrityManager)\b',
+        note="Positive control: performs runtime APK signing certificate or file-system integrity verification.",
+    ),
+    dict(
+        id="RES-DEVICE-ATTESTATION",
+        title="Device hardware or Play Integrity attestation invoked",
+        severity="info",
+        masvs="MASVS-RESILIENCE-1",
+        cwe="CWE-345",
+        glob="*.java",
+        confidence="confirmed",
+        regex=r'\b(?:StandardIntegrityManager|IntegrityManagerFactory|IntegrityTokenRequest)\b|SafetyNet\s*\.\s*getClient\s*\(',
+        note="Positive control: verifies device and app integrity with Google Play Integrity or SafetyNet attestation APIs.",
+    ),
+    dict(
+        id="RES-DEBUGGER-DETECTION",
+        title="Runtime debugger detection implemented",
+        severity="info",
+        masvs="MASVS-RESILIENCE-4",
+        cwe="CWE-489",
+        glob="*.java",
+        confidence="confirmed",
+        regex=r'Debug\s*\.\s*(?:isDebuggerConnected|waitingForDebugger)\s*\(|ApplicationInfo\s*\.\s*FLAG_DEBUGGABLE|["\']TracerPid["\']',
+        note="Positive control: inspects runtime debugger attachment state or TracerPid to resist interactive debugging.",
+    ),
+    dict(
+        id="RES-EMULATOR-DETECTION",
+        title="Runtime emulator / virtual-device detection implemented",
+        severity="info",
+        masvs="MASVS-RESILIENCE-1",
+        cwe="CWE-693",
+        glob="*.java",
+        confidence="likely",
+        regex=r'(?:Build\s*\.\s*(?:FINGERPRINT|MODEL|MANUFACTURER|HARDWARE|PRODUCT|BRAND|DEVICE)[^;\n]{0,80}(?:goldfish|ranchu|generic|sdk_gphone|vbox|genymotion|emulator|qemu)|/dev/(?:qemu_pipe|socket/qemud)|init\.svc\.qemud|ro\.kernel\.qemu)',
+        note="Positive control: inspects device build properties or QEMU artifacts to detect emulated execution environments.",
+    ),
 ]
 
 COMPILED = [
@@ -1603,6 +1861,10 @@ SMALI_COMPILED = [dict(r, regex_c=re.compile(r["regex"], re.MULTILINE)) for r in
 POSITIVE = {
     "STORE-ENCRYPTED-DATASTORE", "PLAT-TAPJACKING-PROTECTED", "NET-CERT-PINNING", "SECRET-GOOGLE-API",
     "NATIVE-CERT-PINNING", "STORE-ENCRYPTED-DB", "WEB-ASSET-LOADER", "WEB-RENDER-CRASH",
+    "PLAT-SCREEN-PROTECTION", "PLAT-KEYBOARD-CACHE-DISABLED", "AUTH-CREDENTIAL-AUTOFILL",
+    "CRYPTO-DEVICE-LOCK-CHECK", "NET-GMS-PROVIDER-UPDATED", "CODE-ENFORCED-UPDATE",
+    "RES-APP-INTEGRITY-CHECK", "RES-DEVICE-ATTESTATION", "RES-DEBUGGER-DETECTION",
+    "RES-EMULATOR-DETECTION",
 }
 
 # Public client identifiers and configuration patterns for classification
@@ -1726,6 +1988,26 @@ RULE_META = {
     "DYN-PRIV-ANALYTICS": {
         "remediation": "Document active analytics/ad SDKs in privacy disclosures, gate initialisation on user consent, and limit identifier collection.",
         "verify": "Verify detected SDK initialisers run only after consent and emit no sensitive identifiers.",
+    },
+    "DYN-CRYPTO-DEVICE-LOCK": {
+        "remediation": "Pair KeyguardManager device-lock checks with hardware-backed Keystore keys requiring user authentication.",
+        "verify": "Exercise sensitive flows with and without a device PIN/pattern/password configured and confirm fail-closed gating.",
+    },
+    "DYN-RES-DEBUGGER-DETECT": {
+        "remediation": "Pair runtime debugger detection with server-side integrity verification for tamper-sensitive operations.",
+        "verify": "Attach a debugger and observe the anti-debugging response path at runtime.",
+    },
+    "DYN-RES-EMULATOR-DETECT": {
+        "remediation": "Complement runtime emulator property/artifact checks with Play Integrity verdicts when anti-automation is required.",
+        "verify": "Exercise the flow on an emulated device and confirm tamper telemetry or fail-closed policy.",
+    },
+    "DYN-RES-STRICTMODE": {
+        "remediation": "Disable StrictMode policies and penaltyLog() in release builds via BuildConfig.DEBUG gating.",
+        "verify": "Launch release builds and confirm StrictMode runtime hooks record no policy activation.",
+    },
+    "DYN-CODE-ENFORCED-UPDATE": {
+        "remediation": "Ensure immediate In-App Update flows verify update completion before continuing critical sessions.",
+        "verify": "Simulate an available mandatory update and verify immediate prompt/blocking enforcement.",
     },
     "DYN-CRYPTO-LOW-ITERATIONS": {
         "remediation": "Increase PBKDF2 iteration count in PBEKeySpec to at least 100,000 iterations with a random per-credential salt.",
@@ -2256,6 +2538,86 @@ RULE_META = {
         "verify": "Inspect CapacitorStorage SharedPreferences XML and WebView Local Storage after authentication to confirm sensitive values are encrypted or absent.",
         "impact": "Capacitor Preferences (SharedPreferences) and WebView localStorage store items unencrypted and extractable via backups or rooted devices.",
         "note": "Triggered when Capacitor JS assets access sensitive keys via Preferences/Storage or Web Storage.",
+    },
+    "PLAT-SCREEN-PROTECTION": {
+        "remediation": "Maintain FLAG_SECURE, setRecentsScreenshotEnabled(false), and SecureFlagPolicy.SecureOn across all authentication, payment, and secret screens.",
+        "verify": "Confirm sensitive activities and dialogs retain FLAG_SECURE / setRecentsScreenshotEnabled(false) and test task switcher thumbnails.",
+    },
+    "PLAT-SCREEN-CAPTURE-DISABLED": {
+        "remediation": "Remove clearFlags(FLAG_SECURE), setRecentsScreenshotEnabled(true), and setSecure(false) from views or activities displaying sensitive data.",
+        "verify": "Search sources for clearFlags(FLAG_SECURE) and setRecentsScreenshotEnabled(true) and confirm screens fail closed against capture.",
+    },
+    "PLAT-TAPJACKING-DISABLED": {
+        "remediation": "Remove setFilterTouchesWhenObscured(false) / android:filterTouchesWhenObscured=\"false\", enable obscured-touch filtering, and avoid returning true unconditionally in onFilterTouchEventForSecurity().",
+        "verify": "Inspect sensitive views/layouts and confirm filterTouchesWhenObscured=\"true\" or FLAG_WINDOW_IS_OBSCURED rejection.",
+    },
+    "PLAT-KEYBOARD-CACHE": {
+        "remediation": "Configure password inputType variations (TYPE_TEXT_VARIATION_PASSWORD / numberPassword) or TYPE_TEXT_FLAG_NO_SUGGESTIONS (android:inputType=\"textNoSuggestions\") on sensitive inputs.",
+        "verify": "Inspect layout XML and EditText.setInputType() calls for OTP, PIN, password, CVV, and secret fields to confirm dictionary caching is suppressed.",
+    },
+    "PLAT-KEYBOARD-CACHE-DISABLED": {
+        "remediation": "Maintain password inputType variations or TYPE_TEXT_FLAG_NO_SUGGESTIONS across all credential and transient-secret fields.",
+        "verify": "Confirm sensitive input elements carry Password or textNoSuggestions attributes.",
+    },
+    "AUTH-AUTOFILL-BLOCKED": {
+        "remediation": "Remove IMPORTANT_FOR_AUTOFILL_NO from reusable username/password fields and declare android:autofillHints=\"username\" / \"password\" for credential managers.",
+        "verify": "Inspect login EditText views and verify password managers can autofill username and password fields.",
+    },
+    "AUTH-CREDENTIAL-AUTOFILL": {
+        "remediation": "Maintain explicit autofillHints (username/password) or CredentialManager integration on authentication forms while keeping transient OTP/CVV fields excluded.",
+        "verify": "Test authentication forms with an Android AutofillService / CredentialManager provider.",
+    },
+    "AUTH-BIOMETRIC-CREDENTIAL-FALLBACK": {
+        "remediation": "Remove setDeviceCredentialAllowed(true) and DEVICE_CREDENTIAL from setAllowedAuthenticators() on sensitive operations requiring BIOMETRIC_STRONG with a CryptoObject.",
+        "verify": "Inspect BiometricPrompt.PromptInfo and KeyGenParameterSpec configuration to ensure only BIOMETRIC_STRONG is permitted for critical flows.",
+    },
+    "CRYPTO-DEVICE-LOCK-CHECK": {
+        "remediation": "Pair KeyguardManager.isDeviceSecure() checks with AndroidKeyStore keys configured via setUserAuthenticationRequired(true).",
+        "verify": "Confirm lock-screen checks enforce fail-closed behavior and bind sensitive cryptographic keys to authentication.",
+    },
+    "CRYPTO-SIGNATURE-WEAK": {
+        "remediation": "Use SHA256withECDSA or SHA256withRSA/PSS and enforce fail-closed checks on the boolean return value of Signature.verify().",
+        "verify": "Search sources for Signature.getInstance and .verify() calls and verify strong algorithms and conditional enforcement.",
+    },
+    "NET-SSLSOCKET-NO-HOSTNAME": {
+        "remediation": "Invoke SSLParameters.setEndpointIdentificationAlgorithm(\"HTTPS\") on connected SSLSockets or validate peer hostnames via HttpsURLConnection.getDefaultHostnameVerifier().verify(host, session).",
+        "verify": "Connect to a certificate with an unmatched CN/SAN and verify the SSLSocket handshake fails.",
+    },
+    "NET-GMS-PROVIDER-UPDATED": {
+        "remediation": "Handle ProviderInstaller failures cleanly (fail closed on unrecoverable errors) and maintain minimum TLS requirements in Network Security Config.",
+        "verify": "Confirm ProviderInstaller.installIfNeeded/installIfNeededAsync is invoked during early app initialization or before network calls.",
+    },
+    "IPC-IMPLICIT-SERVICE-INTENT": {
+        "remediation": "Construct explicit Service Intents naming the target component class or call .setPackage(getPackageName()) before startService()/bindService().",
+        "verify": "Inspect every startService/bindService call site to confirm an explicit component or package restriction is bound.",
+    },
+    "PLAT-DEEPLINK-UNVALIDATED": {
+        "remediation": "Validate deep-link URI scheme, host, and path against an explicit allowlist before routing to WebView.loadUrl(), startActivity(), file, or database APIs.",
+        "verify": "Pass crafted scheme/host/query payloads to the deep-link handler and confirm untrusted inputs are rejected.",
+    },
+    "CODE-ENFORCED-UPDATE": {
+        "remediation": "Maintain AppUpdateType.IMMEDIATE flows alongside server-side minimum-version enforcement so critical security patches cannot be bypassed.",
+        "verify": "Test Play In-App Update handling when a critical/immediate update is flagged.",
+    },
+    "CODE-STRICTMODE-LEAK": {
+        "remediation": "Wrap StrictMode policy setup and penaltyLog() inside if (BuildConfig.DEBUG) guards so release APKs never log diagnostics or crash paths.",
+        "verify": "Confirm StrictMode setup does not run in release builds.",
+    },
+    "RES-APP-INTEGRITY-CHECK": {
+        "remediation": "Cross-check verified signing certificate digests and enforce fail-closed server attestation where tampering creates fraud risk.",
+        "verify": "Re-sign the APK with a test key and verify the integrity check detects the mismatch.",
+    },
+    "RES-DEVICE-ATTESTATION": {
+        "remediation": "Verify Play Integrity API verdicts server-side with single-use nonces before granting high-value operations.",
+        "verify": "Inspect server-side token verification and nonce binding for Play Integrity requests.",
+    },
+    "RES-DEBUGGER-DETECTION": {
+        "remediation": "Combine Java/native debugger checks with server-side integrity controls if the threat model requires anti-tampering.",
+        "verify": "Attach a Java/native debugger (JDWP/ptrace) in test builds and verify expected response.",
+    },
+    "RES-EMULATOR-DETECTION": {
+        "remediation": "Supplement static property/file emulator checks with Play Integrity device verdict validation when anti-automation matters.",
+        "verify": "Launch on an emulator vs physical device and observe tamper-detection telemetry.",
     },
 }
 

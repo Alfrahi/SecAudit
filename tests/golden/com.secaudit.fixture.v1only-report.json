@@ -17,23 +17,23 @@
     "control_coverage_summary": {
       "controls_total": 24,
       "controls_by_status": {
-        "not_tested": 21,
-        "not_run": 2,
-        "partial": 1
+        "not_run": 9,
+        "not_tested": 13,
+        "partial": 2
       },
       "weaknesses_total": 78,
       "weaknesses_by_status": {
-        "not_run": 19,
-        "partial": 13,
-        "not_tested": 34,
-        "tested_no_finding": 12
+        "not_run": 29,
+        "partial": 18,
+        "tested_no_finding": 15,
+        "not_tested": 16
       },
       "tests_total": 114,
       "tests_by_status": {
-        "partial": 20,
-        "not_tested": 49,
-        "not_run": 33,
-        "tested_no_finding": 12
+        "partial": 23,
+        "not_run": 46,
+        "not_tested": 15,
+        "tested_no_finding": 30
       }
     },
     "rule_occurrences": [
@@ -205,7 +205,7 @@
     "arbitration_section": "",
     "sbom_section": "\n## Software Bill of Materials (SBOM)\n\nSCA stage was not run; bundled library inventory not assessed.\n",
     "honesty_note": "Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); 17 potential lead(s) are itemised in Appendix B and cannot gate the build.",
-    "appendix_b": "\n## Appendix B \u2014 Analyst triage (unverified leads)\n\n**Count:** 17\n\n_Potential findings represent heuristic leads that carry reduced weight (0.35) in the risk score and cannot gate the build._\n\n### 1. Hardcoded credential in Kotlin companion object\n\n- **ID:** SECRET-ASSIGN\n- **Also Reported As:** KT-COMPANION-SECRET\n- **Severity:** High\n- **MASVS:** MASVS-STORAGE-2\n- **Confidence:** potential\n- **Source:** static\n- **Location:** `com/secaudit/fixture/KotlinSample.java:15`\n- **Evidence:** 1 occurrence(s) across 1 file(s); impact: Hardcoded credential constant defined in Kotlin companion object. [runtime call: com.secaudit.fixture.KotlinSample]\n**More:** `com/secaudit/fixture/KotlinSample.java:15`\n- **CWE:** CWE-798\n- **Description:** Hardcoded credential constant defined in Kotlin companion object.\n- **Impact:** Hardcoded credential constant defined in Kotlin companion object.\n- **Remediation:** Move sensitive credentials out of Kotlin companion objects into secure backend services or Android KeyStore.\n- **Verification:** Inspect companion objects in Kotlin source files to ensure no API keys or secrets are embedded.\n```text\n@Metadata(d1 = {\"\\u0000$\\n\\u0002\\u0018\\u0002\\n\\u0002\\u0010\\u0000\\n\\u0002\\b\\u0003\\n\\u0002\\u0010\\u0012\\n\\u0002\\b\\u0003\\n\\u0002\\u0018\\u0002\\n\\u0002\\b\\u0003\\n\\u0002\\u0010\\u000e\\n\\u0002\\b\\u0002\\u0018\\u0000 \\u000f2\\u00020\\u0001:\\u0001\\u000fB\\u0007\u00a2\\u0006\\u0004\\b\\u0002\\u0010\\u0003J\\u000e\\u0010\\f\\u001a\\u000\n```\n\n### 2. Hardcoded IV / salt in crypto setup\n\n- **ID:** CRYPTO-STATICIV\n- **Severity:** High\n- **MASVS:** MASVS-CRYPTO-2\n- **Confidence:** potential\n- **Source:** static\n- **Location:** `com/secaudit/fixture/VulnApp.java:104`\n- **Evidence:** 1 occurrence(s) across 1 file(s); impact: Static IV/salt defeats semantic security; must be random per record. [runtime call: encryptStaticIv]\n**More:** `com/secaudit/fixture/VulnApp.java:104`\n- **CWE:** CWE-1204\n- **Description:** Static IV/salt defeats semantic security; must be random per record.\n- **Impact:** Static IV/salt defeats semantic security; must be random per record.\n- **Remediation:** Never hardcode IVs or salts; generate them with SecureRandom and store only the per-record IV with the ciphertext.\n- **Verification:** Inspect crypto setup for byte[] constants passed to IvParameterSpec/Arrays.copyOf.\n```text\ncipher.init(1, new SecretKeySpec(\"[REDACTED]\".getBytes(), \"AES\"), new IvParameterSpec(new byte[]{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}));\n```\n\n### 3. Key material stored outside Android Keystore\n\n- **ID:** CRYPTO-KEYSTORE\n- **Severity:** High\n- **MASVS:** MASVS-CRYPTO-1\n- **Confidence:** potential\n- **Source:** static\n- **Location:** `com/secaudit/fixture/VulnApp.java:90`\n- **Occurrences:** 3\n- **Evidence:** 3 occurrence(s) across 1 file(s); impact: Keys derived from string literals live in the APK and are extractable. [runtime call: com.secaudit.fixture.VulnApp]\n**More:** `com/secaudit/fixture/VulnApp.java:90`, `com/secaudit/fixture/VulnApp.java:98`, `com/secaudit/fixture/VulnApp.java:104`\n- **CWE:** CWE-922\n- **Description:** Keys derived from string literals live in the APK and are extractable.\n- **Impact:** Keys derived from string literals live in the APK and are extractable.\n- **Remediation:** Create keys inside AndroidKeyStore (KeyGenParameterSpec) or derive them from a keystore-held master key; never build SecretKeySpec from a literal.\n- **Verification:** Confirm SecretKeySpec is not constructed from hardcoded bytes and Cipher.init uses a KeyStore key.\n```text\ncipher.init(1, new SecretKeySpec(\"[REDACTED]\".getBytes(), \"AES\"));\n```\n\n### 4. Runtime command execution\n\n- **ID:** IPC-EXEC\n- **Severity:** High\n- **MASVS:** MASVS-PLATFORM-1\n- **Confidence:** potential\n- **Source:** static\n- **Location:** `com/secaudit/fixture/VulnApp.java:142`\n- **Evidence:** 1 occurrence(s) across 1 file(s); impact: Native execution widens impact of any code-exec flaw. [runtime call: runRootCheck]\n**More:** `com/secaudit/fixture/VulnApp.java:142`\n- **CWE:** CWE-78\n- **Description:** Native execution widens impact of any code-exec flaw.\n- **Impact:** Native execution widens impact of any code-exec flaw.\n- **Remediation:** Avoid Runtime.exec/ProcessBuilder where possible; if required, use fixed commands with allowlisted arguments and no user input.\n- **Verification:** Review every Runtime/ProcessBuilder call for attacker-controlled command or argument construction.\n```text\nRuntime.getRuntime().exec(new String[]{\"su\", \"-c\", \"id\"});\n```\n\n### 5. Hardcoded credential-shaped literal\n\n- **ID:** SECRET-ASSIGN\n- **Severity:** High\n- **MASVS:** MASVS-STORAGE-2\n- **Confidence:** potential\n- **Source:** static\n- **Location:** `assets/config.json:3`\n- **Evidence:** Hardcoded credential in resource file (High-entropy (3.91 bits/char) credential literal assigned to sensitive key 'client_secret'); surface: resource\n- **CWE:** CWE-798\n- **Description:** Credential-shaped literal assigned to a sensitive key name; verify whether key is restricted or public configuration.\n- **Impact:** Credential-shaped literal assigned to a sensitive key name; verify whether key is restricted or public configuration.\n- **Remediation:** Move credentials out of source/APK into server-issued tokens, Android Keystore, or build-time injection excluded from artifacts; rotate any exposed value.\n- **Verification:** Manually triage each match to confirm whether it is a real secret; rotate confirmed secrets.\n```text\n\"client_secret\": \"[REDACTED]\"\n```\n\n### 6. Hardcoded initialization vector in Kotlin (byteArrayOf)\n\n- **ID:** CRYPTO-STATICIV\n- **Also Reported As:** KT-STATIC-IV\n- **Severity:** Medium\n- **MASVS:** MASVS-CRYPTO-2\n- **Confidence:** potential\n- **Source:** static\n- **Location:** `com/secaudit/fixture/KotlinSample.java:18`\n- **Evidence:** 1 occurrence(s) across 1 file(s); impact: Hardcoded byte array used as initialization vector or cryptographic parameter in Kotlin. [runtime call: com.secaudit.fixture.KotlinSample]\n**More:** `com/secaudit/fixture/KotlinSample.java:18`\n- **CWE:** CWE-1204\n- **Description:** Hardcoded byte array used as initialization vector or cryptographic parameter in Kotlin.\n- **Impact:** Hardcoded byte array used as initialization vector or cryptographic parameter in Kotlin.\n- **Remediation:** Generate random IVs for encryption with SecureRandom; do not use hardcoded byteArrayOf.\n- **Verification:** Confirm IvParameterSpec is initialized with dynamically generated random bytes.\n```text\nprivate final byte[] insecureIv = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};\n```\n\n### 7. Possibly sensitive data written to logcat\n\n- **ID:** LOG-SENSITIVE\n- **Severity:** Medium\n- **MASVS:** MASVS-PRIVACY-1\n- **Confidence:** potential\n- **Source:** static\n- **Location:** `com/secaudit/fixture/VulnApp.java:129`\n- **Evidence:** 1 occurrence(s) across 1 file(s); impact: Logcat is readable by any app with READ_LOGS on older platforms. [runtime call: logSession]\n**More:** `com/secaudit/fixture/VulnApp.java:129`\n- **CWE:** CWE-532\n- **Description:** Logcat is readable by any app with READ_LOGS on older platforms.\n- **Impact:** Logcat is readable by any app with READ_LOGS on older platforms.\n- **Remediation:** Remove sensitive values from Log.* calls or gate them behind a debug-only, redacted logger.\n- **Verification:** Search Log.* calls for tokens/passwords/PII and confirm release builds disable verbose logging.\n```text\nLog.d(\"Session\", \"token=\"[REDACTED]\"callback\");\n```\n\n### 9. Sensitive data broadcast without permission\n\n- **ID:** PRIV-BROADCAST\n- **Severity:** Medium\n- **MASVS:** MASVS-PRIVACY-1\n- **Confidence:** potential\n- **Source:** static\n- **Location:** `com/secaudit/fixture/VulnApp.java:67`\n- **Evidence:** 1 occurrence(s) across 1 file(s); impact: Unprotected broadcasts are visible to any receiver-declaring app. [runtime call: broadcastToken]\n**More:** `com/secaudit/fixture/VulnApp.java:67`\n- **CWE:** CWE-927\n- **Description:** Unprotected broadcasts are visible to any receiver-declaring app.\n- **Impact:** Unprotected broadcasts are visible to any receiver-declaring app.\n- **Remediation:** Use LocalBroadcastManager or protect sendBroadcast with a signature permission and validate extras; avoid broadcasting sensitive data.\n- **Verification:** List sendBroadcast* call sites and confirm receiver permissions/scope.\n```text\ncontext.sendBroadcast(intent);\n```\n\n### 10. ECB cipher mode pattern in native library\n\n- **ID:** NATIVE-CRYPTO-ECB\n- **Severity:** Medium\n- **MASVS:** MASVS-CRYPTO-1\n- **Confidence:** potential\n- **Source:** static\n- **Location:** `lib/arm64-v8a/libnative-test.so`\n- **Evidence:** 1 literal(s) in 1 library(ies); impact: ECB mode pattern identified in native library strings; ECB mode lacks semantic security.\n**More:** `lib/arm64-v8a/libnative-test.so`\n- **CWE:** CWE-327\n- **Description:** ECB mode pattern identified in native library strings; ECB mode lacks semantic security.\n- **Impact:** ECB mode pattern identified in native library strings; ECB mode lacks semantic security.\n- **Remediation:** Use authenticated ciphers like AES-GCM; avoid ECB mode in native code.\n- **Verification:** Verify native cipher configurations do not specify ECB mode.\n```text\nEVP_aes_128_ecb\n```\n\n### 11. Weak or legacy cryptographic primitive in native library\n\n- **ID:** NATIVE-CRYPTO-WEAK\n- **Severity:** Medium\n- **MASVS:** MASVS-CRYPTO-2\n- **Confidence:** potential\n- **Source:** static\n- **Location:** `lib/arm64-v8a/libnative-test.so`\n- **Evidence:** 1 literal(s) in 1 library(ies); impact: Deprecated or weak cryptographic primitive identified in native library strings.\n**More:** `lib/arm64-v8a/libnative-test.so`\n- **CWE:** CWE-327\n- **Description:** Deprecated or weak cryptographic primitive identified in native library strings.\n- **Impact:** Deprecated or weak cryptographic primitive identified in native library strings.\n- **Remediation:** Replace legacy ciphers with AES-256 or ChaCha20 in native code.\n- **Verification:** Confirm weak cipher primitives are removed from native source and binaries.\n```text\nDES_ecb_encrypt\n```\n\n### 12. Hardcoded initialization vector pattern in native library\n\n- **ID:** NATIVE-CRYPTO-STATIC-IV\n- **Severity:** Medium\n- **MASVS:** MASVS-CRYPTO-2\n- **Confidence:** potential\n- **Source:** static\n- **Location:** `lib/arm64-v8a/libnative-test.so`\n- **Evidence:** 1 literal(s) in 1 library(ies); impact: Hardcoded initialization vector pattern identified in native library strings.\n**More:** `lib/arm64-v8a/libnative-test.so`\n- **CWE:** CWE-1204\n- **Description:** Hardcoded initialization vector pattern identified in native library strings.\n- **Impact:** Hardcoded initialization vector pattern identified in native library strings.\n- **Remediation:** Generate random IVs using a cryptographically secure random generator in native code.\n- **Verification:** Inspect native crypto initialization to ensure static IVs are replaced with fresh random bytes.\n```text\nstatic_iv=0123456789abcdef\n```\n\n### 13. Cleartext IP address endpoint in native library\n\n- **ID:** NATIVE-CLEARTEXT\n- **Also Reported As:** NATIVE-CLEARTEXT-IP\n- **Severity:** Medium\n- **MASVS:** MASVS-NETWORK-1\n- **Confidence:** potential\n- **Source:** static\n- **Location:** `lib/arm64-v8a/libnative-test.so`\n- **Evidence:** 1 literal(s) in 1 library(ies); impact: Hardcoded cleartext IP endpoint identified in native library strings.\n**More:** `lib/arm64-v8a/libnative-test.so`\n- **CWE:** CWE-319\n- **Description:** Hardcoded cleartext IP endpoint identified in native library strings.\n- **Impact:** Hardcoded cleartext IP endpoint identified in native library strings.\n- **Remediation:** Use HTTPS endpoints with valid domain names instead of cleartext IP addresses.\n- **Verification:** Search native strings for http:// and ws:// IP addresses and replace with HTTPS domains.\n```text\nhttp://192.168.1.50:8080/data\n```\n\n### 14. JavaScript enabled in WebView\n\n- **ID:** WEB-JS-ENABLED\n- **Severity:** Low\n- **MASVS:** MASVS-PLATFORM-2\n- **Confidence:** potential\n- **Source:** static\n- **Location:** `com/secaudit/fixture/VulnApp.java:76`\n- **Evidence:** 1 occurrence(s) across 1 file(s); impact: Only an issue when combined with remote content or bridges. [runtime call: configureWebView]\n**More:** `com/secaudit/fixture/VulnApp.java:76`\n- **CWE:** CWE-749\n- **Description:** Only an issue when combined with remote content or bridges.\n- **Impact:** Only an issue when combined with remote content or bridges.\n- **Remediation:** Disable JavaScript unless required; when enabled, restrict file access, avoid bridges, and validate all navigations.\n- **Verification:** Confirm setJavaScriptEnabled(true) is paired with safe file/URL access settings and no JS bridge.\n- **Trust Boundary:** `unverified_origin` \u2014 bridge/file surface (bridge=nativeBridge, universal/file URL access enabled, SSL error proceed()) configured without static loadUrl() origin trace; do not assume remote JS exploitability without confirming loaded origin\n```text\nsettings.setJavaScriptEnabled(true);\n```\n\n### 15. No certificate pinning declared\n\n- **ID:** MANIFEST-NO-PINNING\n- **Severity:** Informational\n- **MASVS:** MASVS-NETWORK-2\n- **Confidence:** potential\n- **Source:** static\n- **Location:** ``\n- **Evidence:** no pin-set in network_security_config and no CertificatePinner in code\n- **CWE:** CWE-295\n- **Description:** No pin-set / CertificatePinner evidence found in config or code.\n- **Impact:** TLS interception with any CA cert would succeed where the client trusts it.\n- **Remediation:** Pin public keys for high-value hosts (with a backup pin) using the standard OkHttp CertificatePinner or network_security_config pin-set.\n- **Verification:** Absence of pin-set in res/xml/*.xml and CertificatePinner in decompiled code.\n\n### 16. No FLAG_SECURE protection on activity\n\n- **ID:** MANIFEST-FLAG-SECURE\n- **Severity:** Informational\n- **MASVS:** MASVS-PRIVACY-1\n- **Confidence:** potential\n- **Source:** static\n- **Location:** ``\n- **Evidence:** no FLAG_SECURE in decompiled sources\n- **CWE:** CWE-200\n- **Description:** No window FLAG_SECURE usage found in code.\n- **Impact:** Screenshots and screen-recording of sensitive screens are possible.\n- **Remediation:** Call getWindow().setFlags(FLAG_SECURE, FLAG_SECURE) on screens rendering credentials or financial data.\n- **Verification:** Absence of FLAG_SECURE in decompiled sources.\n\n### 17. Symmetric cipher used without an IV\n\n- **ID:** CRYPTO-NOIV\n- **Severity:** Informational\n- **MASVS:** MASVS-CRYPTO-1\n- **Confidence:** potential\n- **Source:** static\n- **Location:** `com/secaudit/fixture/VulnApp.java:95`\n- **Occurrences:** 2\n- **Evidence:** 2 occurrence(s) across 1 file(s); impact: CBC/CTR/GCM/CFB/OFB transformation in use; confirm every Cipher.init supplies an IvParameterSpec/GCMParameterSpec. [runtime call: com.secaudit.fixture.VulnApp]\n**More:** `com/secaudit/fixture/VulnApp.java:95`, `com/secaudit/fixture/VulnApp.java:103`\n- **CWE:** CWE-329\n- **Description:** CBC/CTR/GCM/CFB/OFB transformation in use; confirm every Cipher.init supplies an IvParameterSpec/GCMParameterSpec.\n- **Impact:** CBC/CTR/GCM/CFB/OFB transformation in use; confirm every Cipher.init supplies an IvParameterSpec/GCMParameterSpec.\n- **Remediation:** Generate a cryptographically random IV for every encryption operation and prepend/store it with the ciphertext.\n- **Verification:** Check that CBC/CTR/GCM/CFB/OFB encryption calls initialize with a new IvParameterSpec or GCMParameterSpec.\n```text\nCipher cipher = Cipher.getInstance(\"AES/CBC/PKCS5Padding\");\n```\n"
+    "appendix_b": "\n## Appendix B \u2014 Analyst triage (unverified leads)\n\n**Count:** 17\n\n_Potential findings represent heuristic leads that carry reduced weight (0.35) in the risk score and cannot gate the build._\n\n### 1. Hardcoded credential in Kotlin companion object\n\n- **ID:** SECRET-ASSIGN\n- **Also Reported As:** KT-COMPANION-SECRET\n- **Severity:** High\n- **MASVS:** MASVS-STORAGE-2\n- **Confidence:** potential\n- **Source:** static\n- **Location:** `com/secaudit/fixture/KotlinSample.java:15`\n- **Evidence:** 1 occurrence(s) across 1 file(s); impact: Hardcoded credential constant defined in Kotlin companion object. [runtime call: com.secaudit.fixture.KotlinSample]\n**More:** `com/secaudit/fixture/KotlinSample.java:15`\n- **CWE:** CWE-798\n- **Description:** Hardcoded credential constant defined in Kotlin companion object.\n- **Impact:** Hardcoded credential constant defined in Kotlin companion object.\n- **Remediation:** Move sensitive credentials out of Kotlin companion objects into secure backend services or Android KeyStore.\n- **Verification:** Inspect companion objects in Kotlin source files to ensure no API keys or secrets are embedded.\n```text\n@Metadata(d1 = {\"\\u0000$\\n\\u0002\\u0018\\u0002\\n\\u0002\\u0010\\u0000\\n\\u0002\\b\\u0003\\n\\u0002\\u0010\\u0012\\n\\u0002\\b\\u0003\\n\\u0002\\u0018\\u0002\\n\\u0002\\b\\u0003\\n\\u0002\\u0010\\u000e\\n\\u0002\\b\\u0002\\u0018\\u0000 \\u000f2\\u00020\\u0001:\\u0001\\u000fB\\u0007\u00a2\\u0006\\u0004\\b\\u0002\\u0010\\u0003J\\u000e\\u0010\\f\\u001a\\u000\n```\n\n### 2. Hardcoded IV / salt in crypto setup\n\n- **ID:** CRYPTO-STATICIV\n- **Severity:** High\n- **MASVS:** MASVS-CRYPTO-2\n- **Confidence:** potential\n- **Source:** static\n- **Location:** `com/secaudit/fixture/VulnApp.java:104`\n- **Evidence:** 1 occurrence(s) across 1 file(s); impact: Static IV/salt defeats semantic security; must be random per record. [runtime call: encryptStaticIv]\n**More:** `com/secaudit/fixture/VulnApp.java:104`\n- **CWE:** CWE-1204\n- **Description:** Static IV/salt defeats semantic security; must be random per record.\n- **Impact:** Static IV/salt defeats semantic security; must be random per record.\n- **Remediation:** Never hardcode IVs or salts; generate them with SecureRandom and store only the per-record IV with the ciphertext.\n- **Verification:** Inspect crypto setup for byte[] constants passed to IvParameterSpec/Arrays.copyOf.\n```text\ncipher.init(1, new SecretKeySpec(\"[REDACTED]\".getBytes(), \"AES\"), new IvParameterSpec(new byte[]{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}));\n```\n\n### 3. Key material stored outside Android Keystore\n\n- **ID:** CRYPTO-KEYSTORE\n- **Severity:** High\n- **MASVS:** MASVS-CRYPTO-1\n- **Confidence:** potential\n- **Source:** static\n- **Location:** `com/secaudit/fixture/VulnApp.java:90`\n- **Occurrences:** 3\n- **Evidence:** 3 occurrence(s) across 1 file(s); impact: Keys derived from string literals live in the APK and are extractable. [runtime call: com.secaudit.fixture.VulnApp]\n**More:** `com/secaudit/fixture/VulnApp.java:90`, `com/secaudit/fixture/VulnApp.java:98`, `com/secaudit/fixture/VulnApp.java:104`\n- **CWE:** CWE-922\n- **Description:** Keys derived from string literals live in the APK and are extractable.\n- **Impact:** Keys derived from string literals live in the APK and are extractable.\n- **Remediation:** Create keys inside AndroidKeyStore (KeyGenParameterSpec) or derive them from a keystore-held master key; never build SecretKeySpec from a literal.\n- **Verification:** Confirm SecretKeySpec is not constructed from hardcoded bytes and Cipher.init uses a KeyStore key.\n```text\ncipher.init(1, new SecretKeySpec(\"[REDACTED]\".getBytes(), \"AES\"));\n```\n\n### 4. Runtime command execution\n\n- **ID:** IPC-EXEC\n- **Severity:** High\n- **MASVS:** MASVS-PLATFORM-1\n- **Confidence:** potential\n- **Source:** static\n- **Location:** `com/secaudit/fixture/VulnApp.java:142`\n- **Evidence:** 1 occurrence(s) across 1 file(s); impact: Native execution widens impact of any code-exec flaw. [runtime call: runRootCheck]\n**More:** `com/secaudit/fixture/VulnApp.java:142`\n- **CWE:** CWE-78\n- **Description:** Native execution widens impact of any code-exec flaw.\n- **Impact:** Native execution widens impact of any code-exec flaw.\n- **Remediation:** Avoid Runtime.exec/ProcessBuilder where possible; if required, use fixed commands with allowlisted arguments and no user input.\n- **Verification:** Review every Runtime/ProcessBuilder call for attacker-controlled command or argument construction.\n```text\nRuntime.getRuntime().exec(new String[]{\"su\", \"-c\", \"id\"});\n```\n\n### 5. Hardcoded credential-shaped literal\n\n- **ID:** SECRET-ASSIGN\n- **Severity:** High\n- **MASVS:** MASVS-STORAGE-2\n- **Confidence:** potential\n- **Source:** static\n- **Location:** `assets/config.json:3`\n- **Evidence:** Hardcoded credential in resource file (High-entropy (3.91 bits/char) credential literal assigned to sensitive key 'client_secret'); surface: resource\n- **CWE:** CWE-798\n- **Description:** Credential-shaped literal assigned to a sensitive key name; verify whether key is restricted or public configuration.\n- **Impact:** Credential-shaped literal assigned to a sensitive key name; verify whether key is restricted or public configuration.\n- **Remediation:** Move credentials out of source/APK into server-issued tokens, Android Keystore, or build-time injection excluded from artifacts; rotate any exposed value.\n- **Verification:** Manually triage each match to confirm whether it is a real secret; rotate confirmed secrets.\n```text\n\"client_secret\": \"[REDACTED]\"\n```\n\n### 6. Hardcoded initialization vector in Kotlin (byteArrayOf)\n\n- **ID:** CRYPTO-STATICIV\n- **Also Reported As:** KT-STATIC-IV\n- **Severity:** Medium\n- **MASVS:** MASVS-CRYPTO-2\n- **Confidence:** potential\n- **Source:** static\n- **Location:** `com/secaudit/fixture/KotlinSample.java:18`\n- **Evidence:** 1 occurrence(s) across 1 file(s); impact: Hardcoded byte array used as initialization vector or cryptographic parameter in Kotlin. [runtime call: com.secaudit.fixture.KotlinSample]\n**More:** `com/secaudit/fixture/KotlinSample.java:18`\n- **CWE:** CWE-1204\n- **Description:** Hardcoded byte array used as initialization vector or cryptographic parameter in Kotlin.\n- **Impact:** Hardcoded byte array used as initialization vector or cryptographic parameter in Kotlin.\n- **Remediation:** Generate random IVs for encryption with SecureRandom; do not use hardcoded byteArrayOf.\n- **Verification:** Confirm IvParameterSpec is initialized with dynamically generated random bytes.\n```text\nprivate final byte[] insecureIv = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};\n```\n\n### 7. Possibly sensitive data written to logcat\n\n- **ID:** LOG-SENSITIVE\n- **Severity:** Medium\n- **MASVS:** MASVS-PRIVACY-1\n- **Confidence:** potential\n- **Source:** static\n- **Location:** `com/secaudit/fixture/VulnApp.java:129`\n- **Evidence:** 1 occurrence(s) across 1 file(s); impact: Logcat is readable by any app with READ_LOGS on older platforms. [runtime call: logSession]\n**More:** `com/secaudit/fixture/VulnApp.java:129`\n- **CWE:** CWE-532\n- **Description:** Logcat is readable by any app with READ_LOGS on older platforms.\n- **Impact:** Logcat is readable by any app with READ_LOGS on older platforms.\n- **Remediation:** Remove sensitive values from Log.* calls or gate them behind a debug-only, redacted logger.\n- **Verification:** Search Log.* calls for tokens/passwords/PII and confirm release builds disable verbose logging.\n```text\nLog.d(\"Session\", \"token=\"[REDACTED]\"callback\");\n```\n\n### 9. Sensitive data broadcast without permission\n\n- **ID:** PRIV-BROADCAST\n- **Severity:** Medium\n- **MASVS:** MASVS-PRIVACY-1\n- **Confidence:** potential\n- **Source:** static\n- **Location:** `com/secaudit/fixture/VulnApp.java:67`\n- **Evidence:** 1 occurrence(s) across 1 file(s); impact: Unprotected broadcasts are visible to any receiver-declaring app. [runtime call: broadcastToken]\n**More:** `com/secaudit/fixture/VulnApp.java:67`\n- **CWE:** CWE-927\n- **Description:** Unprotected broadcasts are visible to any receiver-declaring app.\n- **Impact:** Unprotected broadcasts are visible to any receiver-declaring app.\n- **Remediation:** Use LocalBroadcastManager or protect sendBroadcast with a signature permission and validate extras; avoid broadcasting sensitive data.\n- **Verification:** List sendBroadcast* call sites and confirm receiver permissions/scope.\n```text\ncontext.sendBroadcast(intent);\n```\n\n### 10. ECB cipher mode pattern in native library\n\n- **ID:** NATIVE-CRYPTO-ECB\n- **Severity:** Medium\n- **MASVS:** MASVS-CRYPTO-1\n- **Confidence:** potential\n- **Source:** static\n- **Location:** `lib/arm64-v8a/libnative-test.so`\n- **Evidence:** 1 literal(s) in 1 library(ies); impact: ECB mode pattern identified in native library strings; ECB mode lacks semantic security.\n**More:** `lib/arm64-v8a/libnative-test.so`\n- **CWE:** CWE-327\n- **Description:** ECB mode pattern identified in native library strings; ECB mode lacks semantic security.\n- **Impact:** ECB mode pattern identified in native library strings; ECB mode lacks semantic security.\n- **Remediation:** Use authenticated ciphers like AES-GCM; avoid ECB mode in native code.\n- **Verification:** Verify native cipher configurations do not specify ECB mode.\n```text\nEVP_aes_128_ecb\n```\n\n### 11. Weak or legacy cryptographic primitive in native library\n\n- **ID:** NATIVE-CRYPTO-WEAK\n- **Severity:** Medium\n- **MASVS:** MASVS-CRYPTO-2\n- **Confidence:** potential\n- **Source:** static\n- **Location:** `lib/arm64-v8a/libnative-test.so`\n- **Evidence:** 1 literal(s) in 1 library(ies); impact: Deprecated or weak cryptographic primitive identified in native library strings.\n**More:** `lib/arm64-v8a/libnative-test.so`\n- **CWE:** CWE-327\n- **Description:** Deprecated or weak cryptographic primitive identified in native library strings.\n- **Impact:** Deprecated or weak cryptographic primitive identified in native library strings.\n- **Remediation:** Replace legacy ciphers with AES-256 or ChaCha20 in native code.\n- **Verification:** Confirm weak cipher primitives are removed from native source and binaries.\n```text\nDES_ecb_encrypt\n```\n\n### 12. Hardcoded initialization vector pattern in native library\n\n- **ID:** NATIVE-CRYPTO-STATIC-IV\n- **Severity:** Medium\n- **MASVS:** MASVS-CRYPTO-2\n- **Confidence:** potential\n- **Source:** static\n- **Location:** `lib/arm64-v8a/libnative-test.so`\n- **Evidence:** 1 literal(s) in 1 library(ies); impact: Hardcoded initialization vector pattern identified in native library strings.\n**More:** `lib/arm64-v8a/libnative-test.so`\n- **CWE:** CWE-1204\n- **Description:** Hardcoded initialization vector pattern identified in native library strings.\n- **Impact:** Hardcoded initialization vector pattern identified in native library strings.\n- **Remediation:** Generate random IVs using a cryptographically secure random generator in native code.\n- **Verification:** Inspect native crypto initialization to ensure static IVs are replaced with fresh random bytes.\n```text\nstatic_iv=0123456789abcdef\n```\n\n### 13. Cleartext IP address endpoint in native library\n\n- **ID:** NATIVE-CLEARTEXT\n- **Also Reported As:** NATIVE-CLEARTEXT-IP\n- **Severity:** Medium\n- **MASVS:** MASVS-NETWORK-1\n- **Confidence:** potential\n- **Source:** static\n- **Location:** `lib/arm64-v8a/libnative-test.so`\n- **Evidence:** 1 literal(s) in 1 library(ies); impact: Hardcoded cleartext IP endpoint identified in native library strings.\n**More:** `lib/arm64-v8a/libnative-test.so`\n- **CWE:** CWE-319\n- **Description:** Hardcoded cleartext IP endpoint identified in native library strings.\n- **Impact:** Hardcoded cleartext IP endpoint identified in native library strings.\n- **Remediation:** Use HTTPS endpoints with valid domain names instead of cleartext IP addresses.\n- **Verification:** Search native strings for http:// and ws:// IP addresses and replace with HTTPS domains.\n```text\nhttp://192.168.1.50:8080/data\n```\n\n### 14. JavaScript enabled in WebView\n\n- **ID:** WEB-JS-ENABLED\n- **Severity:** Low\n- **MASVS:** MASVS-PLATFORM-2\n- **Confidence:** potential\n- **Source:** static\n- **Location:** `com/secaudit/fixture/VulnApp.java:76`\n- **Evidence:** 1 occurrence(s) across 1 file(s); impact: Only an issue when combined with remote content or bridges. [runtime call: configureWebView]\n**More:** `com/secaudit/fixture/VulnApp.java:76`\n- **CWE:** CWE-749\n- **Description:** Only an issue when combined with remote content or bridges.\n- **Impact:** Only an issue when combined with remote content or bridges.\n- **Remediation:** Disable JavaScript unless required; when enabled, restrict file access, avoid bridges, and validate all navigations.\n- **Verification:** Confirm setJavaScriptEnabled(true) is paired with safe file/URL access settings and no JS bridge.\n- **Trust Boundary:** `unverified_origin` \u2014 bridge/file surface (bridge=nativeBridge, universal/file URL access enabled, SSL error proceed()) configured without static loadUrl() origin trace; do not assume remote JS exploitability without confirming loaded origin\n```text\nsettings.setJavaScriptEnabled(true);\n```\n\n### 15. No certificate pinning declared\n\n- **ID:** MANIFEST-NO-PINNING\n- **Severity:** Informational\n- **MASVS:** MASVS-NETWORK-2\n- **Confidence:** potential\n- **Source:** static\n- **Location:** ``\n- **Evidence:** no pin-set in network_security_config and no CertificatePinner in code\n- **CWE:** CWE-295\n- **Description:** No pin-set / CertificatePinner evidence found in config or code.\n- **Impact:** TLS interception with any CA cert would succeed where the client trusts it.\n- **Remediation:** Pin public keys for high-value hosts (with a backup pin) using the standard OkHttp CertificatePinner or network_security_config pin-set.\n- **Verification:** Absence of pin-set in res/xml/*.xml and CertificatePinner in decompiled code.\n\n### 16. No FLAG_SECURE protection on activity\n\n- **ID:** MANIFEST-FLAG-SECURE\n- **Severity:** Informational\n- **MASVS:** MASVS-PRIVACY-1\n- **Confidence:** potential\n- **Source:** static\n- **Location:** ``\n- **Evidence:** no FLAG_SECURE in decompiled sources; sensitive activities without screen-capture protection: .SecretActivity\n- **CWE:** CWE-200\n- **Description:** No window FLAG_SECURE usage found in code.\n- **Impact:** Screenshots and screen-recording of sensitive screens are possible.\n- **Remediation:** Call getWindow().setFlags(FLAG_SECURE, FLAG_SECURE) on screens rendering credentials or financial data.\n- **Verification:** Absence of FLAG_SECURE in decompiled sources.\n\n### 17. Symmetric cipher used without an IV\n\n- **ID:** CRYPTO-NOIV\n- **Severity:** Informational\n- **MASVS:** MASVS-CRYPTO-1\n- **Confidence:** potential\n- **Source:** static\n- **Location:** `com/secaudit/fixture/VulnApp.java:95`\n- **Occurrences:** 2\n- **Evidence:** 2 occurrence(s) across 1 file(s); impact: CBC/CTR/GCM/CFB/OFB transformation in use; confirm every Cipher.init supplies an IvParameterSpec/GCMParameterSpec. [runtime call: com.secaudit.fixture.VulnApp]\n**More:** `com/secaudit/fixture/VulnApp.java:95`, `com/secaudit/fixture/VulnApp.java:103`\n- **CWE:** CWE-329\n- **Description:** CBC/CTR/GCM/CFB/OFB transformation in use; confirm every Cipher.init supplies an IvParameterSpec/GCMParameterSpec.\n- **Impact:** CBC/CTR/GCM/CFB/OFB transformation in use; confirm every Cipher.init supplies an IvParameterSpec/GCMParameterSpec.\n- **Remediation:** Generate a cryptographically random IV for every encryption operation and prepend/store it with the ciphertext.\n- **Verification:** Check that CBC/CTR/GCM/CFB/OFB encryption calls initialize with a new IvParameterSpec or GCMParameterSpec.\n```text\nCipher cipher = Cipher.getInstance(\"AES/CBC/PKCS5Padding\");\n```\n"
   },
   "findings": [
     {
@@ -254,12 +254,14 @@
           "MASVS-NETWORK-2"
         ],
         "maswe": [
-          "MASWE-0028"
+          "MASWE-0028",
+          "MASWE-0027"
         ],
         "mastg_tests": [
           "MASTG-TEST-0242",
           "MASTG-TEST-0243",
-          "MASTG-TEST-0244"
+          "MASTG-TEST-0244",
+          "MASTG-TEST-0284"
         ],
         "cwe": [
           "CWE-295"
@@ -343,7 +345,8 @@
           "MASVS-STORAGE-2"
         ],
         "maswe": [
-          "MASWE-0001"
+          "MASWE-0001",
+          "MASWE-0004"
         ],
         "mastg_tests": [
           "MASTG-TEST-0207",
@@ -429,12 +432,14 @@
           "MASVS-NETWORK-2"
         ],
         "maswe": [
-          "MASWE-0028"
+          "MASWE-0028",
+          "MASWE-0027"
         ],
         "mastg_tests": [
           "MASTG-TEST-0242",
           "MASTG-TEST-0243",
-          "MASTG-TEST-0244"
+          "MASTG-TEST-0244",
+          "MASTG-TEST-0282"
         ],
         "cwe": [
           "CWE-295"
@@ -530,7 +535,8 @@
           "MASVS-CRYPTO-1"
         ],
         "maswe": [
-          "MASWE-0003"
+          "MASWE-0003",
+          "MASWE-0004"
         ],
         "mastg_tests": [
           "MASTG-TEST-0212"
@@ -602,7 +608,8 @@
           "MASVS-STORAGE-2"
         ],
         "maswe": [
-          "MASWE-0001"
+          "MASWE-0001",
+          "MASWE-0004"
         ],
         "mastg_tests": [
           "MASTG-TEST-0207",
@@ -987,14 +994,16 @@
           "MASVS-NETWORK-1"
         ],
         "maswe": [
-          "MASWE-0026"
+          "MASWE-0026",
+          "MASWE-0027"
         ],
         "mastg_tests": [
           "MASTG-TEST-0217",
           "MASTG-TEST-0218",
           "MASTG-TEST-0233",
           "MASTG-TEST-0235",
-          "MASTG-TEST-0236"
+          "MASTG-TEST-0236",
+          "MASTG-TEST-0286"
         ],
         "cwe": [
           "CWE-16"
@@ -1169,12 +1178,14 @@
           "MASVS-NETWORK-2"
         ],
         "maswe": [
-          "MASWE-0028"
+          "MASWE-0028",
+          "MASWE-0027"
         ],
         "mastg_tests": [
           "MASTG-TEST-0242",
           "MASTG-TEST-0243",
-          "MASTG-TEST-0244"
+          "MASTG-TEST-0244",
+          "MASTG-TEST-0284"
         ],
         "cwe": [
           "CWE-295"
@@ -1715,7 +1726,8 @@
           "MASVS-STORAGE-2"
         ],
         "maswe": [
-          "MASWE-0001"
+          "MASWE-0001",
+          "MASWE-0004"
         ],
         "mastg_tests": [
           "MASTG-TEST-0207",
@@ -2142,7 +2154,8 @@
           "MASVS-PLATFORM-3"
         ],
         "maswe": [
-          "MASWE-0023"
+          "MASWE-0023",
+          "MASWE-0029"
         ],
         "mastg_tests": [],
         "cwe": [
@@ -2300,7 +2313,8 @@
           "MASVS-CRYPTO-2"
         ],
         "maswe": [
-          "MASWE-0008"
+          "MASWE-0008",
+          "MASWE-0046"
         ],
         "mastg_tests": [],
         "cwe": [
@@ -3149,7 +3163,8 @@
           "MASVS-STORAGE-2"
         ],
         "maswe": [
-          "MASWE-0001"
+          "MASWE-0001",
+          "MASWE-0004"
         ],
         "mastg_tests": [
           "MASTG-TEST-0207",
@@ -3502,7 +3517,8 @@
           "MASVS-STORAGE-2"
         ],
         "maswe": [
-          "MASWE-0001"
+          "MASWE-0001",
+          "MASWE-0004"
         ],
         "mastg_tests": [
           "MASTG-TEST-0207",
@@ -3675,10 +3691,12 @@
           "MASVS-PRIVACY-1"
         ],
         "maswe": [
-          "MASWE-0066"
+          "MASWE-0066",
+          "MASWE-0005"
         ],
         "mastg_tests": [
-          "MASTG-TEST-0254"
+          "MASTG-TEST-0254",
+          "MASTG-TEST-0231"
         ],
         "cwe": [
           "CWE-532"
@@ -3849,10 +3867,12 @@
           "MASVS-PRIVACY-1"
         ],
         "maswe": [
-          "MASWE-0066"
+          "MASWE-0066",
+          "MASWE-0032"
         ],
         "mastg_tests": [
-          "MASTG-TEST-0254"
+          "MASTG-TEST-0254",
+          "MASTG-TEST-0374"
         ],
         "cwe": [
           "CWE-927"
@@ -4406,7 +4426,7 @@
       "severity": "info",
       "masvs": "MASVS-PRIVACY-1",
       "confidence": "potential",
-      "evidence": "no FLAG_SECURE in decompiled sources",
+      "evidence": "no FLAG_SECURE in decompiled sources; sensitive activities without screen-capture protection: .SecretActivity",
       "location": "",
       "snippet": "",
       "cwe": "CWE-200",
@@ -4415,17 +4435,21 @@
       "impact": "Screenshots and screen-recording of sensitive screens are possible.",
       "remediation": "Call getWindow().setFlags(FLAG_SECURE, FLAG_SECURE) on screens rendering credentials or financial data.",
       "verify": "Absence of FLAG_SECURE in decompiled sources.",
+      "sensitive_activities": [
+        ".SecretActivity"
+      ],
       "origin": "app",
       "sdk_package": "",
       "schema_version": "1.0",
-      "finding_id": "a91dc468e77f6b00",
+      "finding_id": "01f65438d3f20d0d",
       "canonical_rule_id": "MANIFEST-FLAG-SECURE",
       "taxonomy": {
         "masvs": [
           "MASVS-PRIVACY-1"
         ],
         "maswe": [
-          "MASWE-0038"
+          "MASWE-0038",
+          "MASWE-0036"
         ],
         "mastg_tests": [
           "MASTG-TEST-0289",
@@ -4440,7 +4464,7 @@
         "id": "AndroidManifest.xml",
         "package": ""
       },
-      "evidence_sha256": "8092e93fac2e8e6c557b4eadad5e4b14c9cd3bd9bfd3603f7d0f9cc0058ec472",
+      "evidence_sha256": "f7fa8d918840b22e95ce2d1a857efb5a4c6821b36683cf0905c7376b1f3bd871",
       "source_records": [
         {
           "engine": "static",

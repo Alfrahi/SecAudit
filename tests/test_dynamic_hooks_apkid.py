@@ -2063,3 +2063,71 @@ process.stdout.write(JSON.stringify(emitted));
             self.assertEqual(caller_opts, {"unpin": True})
             self.assertEqual(len(captured_opts), 1)
             self.assertEqual(captured_opts[0]["manifestComponents"], {"activities": ["a.b.c"]})
+
+    @unittest.skipUnless(shutil.which("node"), "node runtime required for JS harness verification")
+    def test_05_root_java_hooks_registered_in_java_phase_not_native_phase(self):
+        """Verify Debug and AppUpdateManagerFactory install in __register rather than __registerNative."""
+        harness = r"""
+const fs = require('fs');
+const path = require('path');
+const emitted = [];
+let javaPhase = false;
+const usedBeforeJava = [];
+global.send = (msg) => emitted.push(msg);
+const _origSetTimeout = global.setTimeout;
+global.setTimeout = () => 0;
+const classRegistry = {
+  'android.os.Debug': {
+    isDebuggerConnected: { overloads: [{ implementation: null, apply() { return false; } }] },
+    waitingForDebugger: { overloads: [{ implementation: null, apply() { return false; } }] }
+  },
+  'com.google.android.play.core.appupdate.AppUpdateManagerFactory': {
+    create: { overloads: [{ implementation: null, apply() { return {}; } }] }
+  }
+};
+global.Java = {
+  available: false,
+  perform(fn) { fn(); },
+  use(name) {
+    if (!javaPhase) usedBeforeJava.push(name);
+    if (!classRegistry[name]) throw new Error('ClassNotFound: ' + name);
+    return classRegistry[name];
+  }
+};
+global.Process = { findModuleByName() { return null; } };
+global.__SEC = {};
+const utilSrc = fs.readFileSync(path.join(process.argv[1], '_util.js'), 'utf8');
+const rootSrc = fs.readFileSync(path.join(process.argv[1], '05_root.js'), 'utf8');
+eval(utilSrc + '\n' + rootSrc);
+
+for (let i = 0; i < __NATIVE_INSTALLERS.length; i++) __NATIVE_INSTALLERS[i]();
+javaPhase = true;
+global.Java.available = true;
+for (let j = 0; j < __INSTALLERS.length; j++) __INSTALLERS[j]();
+
+const dbgCls = classRegistry['android.os.Debug'];
+const updCls = classRegistry['com.google.android.play.core.appupdate.AppUpdateManagerFactory'];
+dbgCls.isDebuggerConnected.overloads[0].implementation.call(dbgCls);
+updCls.create.overloads[0].implementation.call(updCls);
+
+process.stdout.write(JSON.stringify({
+  usedBeforeJava,
+  nativeInstallersCount: __NATIVE_INSTALLERS.length,
+  installersCount: __INSTALLERS.length,
+  emitted
+}));
+"""
+        node = shutil.which("node")
+        assert node is not None
+        proc = subprocess.run(
+            [node, "-e", harness, str(ROOT / "audit" / "frida")],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        out = json.loads(proc.stdout)
+        self.assertEqual(out["usedBeforeJava"], [])
+        self.assertGreater(out["installersCount"], 0)
+        events = [e.get("data", {}).get("event") for e in out["emitted"] if e.get("hook") == "root"]
+        self.assertIn("debugger_check", events)
+        self.assertIn("enforced_update_api", events)

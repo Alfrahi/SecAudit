@@ -284,4 +284,26 @@ __register(function () {
         };
     } catch (e) {}
   });
+
+  // ---------------- device secure lock checks -------------------------------
+  install('android.app.KeyguardManager', 240, function (KM) {
+    ['isDeviceSecure', 'isKeyguardSecure'].forEach(function (mName) {
+      var m = KM[mName];
+      if (!m || !m.overloads) return;
+      for (var i = 0; i < m.overloads.length; i++) {
+        (function (ov) {
+          ov.implementation = function () {
+            var self = this, isSecure = ov.apply(self, arguments);
+            __send('privacy', {
+              event: 'device_lock_check',
+              cls: 'android.app.KeyguardManager',
+              method: mName,
+              secure: !!isSecure
+            });
+            return isSecure;
+          };
+        })(m.overloads[i]);
+      }
+    });
+  }, true);
 });
