@@ -1019,16 +1019,40 @@ def validate_config(cfg: dict) -> list[str]:
                     )
 
     zap = cfg.get("zap")
-    if isinstance(zap, dict) and "mode" in zap:
-        mode = zap["mode"]
-        if mode not in ("safe", "protect", "standard", "attack"):
-            warnings.append(
-                f"invalid zap.mode '{mode}'; expected one of safe|protect|standard|attack"
-            )
-    if isinstance(zap, dict) and "scope" in zap:
-        scope = zap["scope"]
-        if isinstance(scope, str) and scope.strip().lower() not in ("observed",):
-            warnings.append(f"invalid zap.scope '{scope}'; expected observed")
+    if isinstance(zap, dict):
+        if "host" in zap:
+            zhost = zap["host"]
+            if isinstance(zhost, str):
+                h_norm = zhost.strip().strip("[]").lower()
+                if not h_norm:
+                    warnings.append("invalid zap.host ''; must be loopback-only")
+                elif h_norm != "localhost":
+                    import ipaddress
+                    try:
+                        is_lb = ipaddress.ip_address(h_norm).is_loopback
+                    except ValueError:
+                        is_lb = False
+                    if not is_lb:
+                        warnings.append(
+                            f"invalid zap.host '{zhost}'; must be loopback-only"
+                        )
+        for pkey in ("port", "proxy_port"):
+            if pkey in zap:
+                pval = zap[pkey]
+                if not isinstance(pval, bool) and isinstance(pval, int) and not (1 <= pval <= 65535):
+                    warnings.append(
+                        f"zap.{pkey} must be between 1 and 65535, got {pval}"
+                    )
+        if "mode" in zap:
+            mode = zap["mode"]
+            if mode not in ("safe", "protect", "standard", "attack"):
+                warnings.append(
+                    f"invalid zap.mode '{mode}'; expected one of safe|protect|standard|attack"
+                )
+        if "scope" in zap:
+            scope = zap["scope"]
+            if isinstance(scope, str) and scope.strip().lower() not in ("observed",):
+                warnings.append(f"invalid zap.scope '{scope}'; expected observed")
 
     analyzers_cfg = cfg.get("analyzers")
     if isinstance(analyzers_cfg, dict):
@@ -1237,7 +1261,7 @@ def load_config(path: Path | str | None = None) -> Config:
         "mobsf": {"enabled": False, "api_key_env": "MOBSF_API_KEY",
                   "image": "opensecurity/mobile-security-framework-mobsf:latest",
                   "data_dir": ".mobsf", "startup_timeout_sec": 180},
-        "zap": {"port": 8090, "proxy_port": 8080, "mode": "safe", "scope": "observed"},
+        "zap": {"port": 8090, "proxy_port": 8090, "mode": "safe", "scope": "observed"},
         "sca": {
             "include_dex_fingerprints": True,
             "osv": {
@@ -1445,7 +1469,21 @@ def load_config(path: Path | str | None = None) -> Config:
     cfg = Config(json.loads(json.dumps(defaults)))
     if cfg_path.exists():
         try:
-            _deep_merge(cfg, json.loads(cfg_path.read_text(encoding="utf-8")))
+            file_data = json.loads(cfg_path.read_text(encoding="utf-8"))
+            _deep_merge(cfg, file_data)
+            # If the loaded config overrides zap.port without specifying
+            # zap.proxy_port, keep proxy_port aligned with zap.port because
+            # ZAP's mainProxy serves both API and proxy on one port by default.
+            if (
+                isinstance(file_data, dict)
+                and isinstance(file_data.get("zap"), dict)
+                and "port" in file_data["zap"]
+                and "proxy_port" not in file_data["zap"]
+                and isinstance(cfg.get("zap"), dict)
+            ):
+                port_val = file_data["zap"]["port"]
+                if not isinstance(port_val, bool) and isinstance(port_val, int) and 1 <= port_val <= 65535:
+                    cfg["zap"]["proxy_port"] = port_val
         except (OSError, ValueError) as exc:
             warn(f"cannot read {cfg_path}: {exc}; using defaults")
     validate_config(cfg)

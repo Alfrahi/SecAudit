@@ -141,15 +141,56 @@ def run(cfg: C.Config | dict | None = None) -> int:
             check("MobSF API", False, str(exc))
 
     # ZAP
-    zap_cfg = c.get("zap", {})
+    from . import zap as Z
+
+    zap_host = Z.zap_host(cfg=c)
+    zap_api_port = Z.api_port(cfg=c)
+    zap_proxy_port = Z.proxy_port(cfg=c)
     try:
         import requests
-        from . import zap as Z
 
-        zap_key = Z._api_key()
-        r = requests.get(f"http://{zap_cfg.get('host', '127.0.0.1')}:{zap_cfg.get('port', 8090)}/JSON/core/view/version/",
-                         params={"apikey": zap_key}, timeout=10)
-        check("ZAP API", r.status_code == 200, r.text[:40])
+        zap_key = Z._api_key(cfg=c)
+        r = requests.get(
+            Z._url("/core/view/version/", cfg=c),
+            params={"apikey": zap_key},
+            timeout=10,
+        )
+        api_ok = r.status_code == 200
+        check("ZAP API", api_ok, r.text[:40])
+        if zap_proxy_port == zap_api_port:
+            if api_ok:
+                check("ZAP proxy", True, f"{zap_host}:{zap_proxy_port} (shared API+proxy listener)")
+            elif Z.is_proxy_reachable(zap_host, zap_proxy_port, cfg=c):
+                check("ZAP proxy", False, f"TCP port {zap_proxy_port} open on {zap_host}, but ZAP API failed")
+            else:
+                check("ZAP proxy", False, f"not reachable on {zap_host}:{zap_proxy_port} (start with: ./sec-audit zap start)")
+        else:
+            proxy_tcp_ok = Z.is_proxy_reachable(zap_host, zap_proxy_port, cfg=c)
+            if api_ok:
+                try:
+                    ls_r = requests.get(
+                        Z._url("/network/view/getLocalServers/", cfg=c),
+                        params={"apikey": zap_key},
+                        timeout=10,
+                    )
+                    servers = (ls_r.json() or {}).get("getLocalServers", []) if ls_r.status_code == 200 else []
+                except Exception:
+                    servers = []
+                configured = Z._has_proxy_listener(
+                    servers if isinstance(servers, list) else [],
+                    zap_host,
+                    zap_proxy_port,
+                )
+                if configured and proxy_tcp_ok:
+                    check("ZAP proxy", True, f"{zap_host}:{zap_proxy_port} (secondary proxy listener)")
+                elif not configured:
+                    check("ZAP proxy", False, f"not configured on ZAP ({zap_host}:{zap_proxy_port}; run: ./sec-audit zap start)")
+                else:
+                    check("ZAP proxy", False, f"not reachable on {zap_host}:{zap_proxy_port} (start with: ./sec-audit zap start)")
+            elif proxy_tcp_ok:
+                check("ZAP proxy", False, f"TCP port {zap_proxy_port} open on {zap_host}, but ZAP API on {zap_api_port} failed")
+            else:
+                check("ZAP proxy", False, f"not reachable on {zap_host}:{zap_proxy_port} (start with: ./sec-audit zap start)")
     except (Exception, SystemExit) as exc:
         if "invalid" in str(exc).lower():
             check("ZAP API", False, "invalid API key")
@@ -157,6 +198,13 @@ def run(cfg: C.Config | dict | None = None) -> int:
             check("ZAP API", False, str(exc))
         else:
             check("ZAP API", False, "not running (start with: audit zap start)")
+        try:
+            if Z.is_proxy_reachable(zap_host, zap_proxy_port, cfg=c):
+                check("ZAP proxy", False, f"TCP port {zap_proxy_port} open on {zap_host}, but ZAP API failed")
+            else:
+                check("ZAP proxy", False, f"not reachable on {zap_host}:{zap_proxy_port} (start with: ./sec-audit zap start)")
+        except Exception:
+            check("ZAP proxy", False, "unknown (ZAP API check failed)")
 
     print()
     for name, status, detail in CHECKS:
