@@ -70,6 +70,21 @@ CANONICAL_ALIASES: dict[str, str] = {
     "dyn-store-file-mode": "STORE-MODE",
     "dyn-priv-clipboard-write": "IPC-CLIPBOARD-LEAK",
     "sca-osv": "SCA-CVE",
+    "semgrep-webview-js-bridge": "WEB-JS-BRIDGE",
+    "semgrep-webview-evaluate-js": "WEB-EVALUATE-JS",
+    "semgrep-sql-rawquery": "STORE-SQLI",
+    "semgrep-sql-content-provider": "STORE-SQLI",
+    "semgrep-empty-trust-manager": "NET-TRUST-ALL",
+    "semgrep-world-mode": "STORE-MODE",
+    "semgrep-insecure-random": "CRYPTO-INSECURE-PRNG",
+    "semgrep-xml-allow-backup": "MANIFEST-ALLOWBACKUP",
+    "semgrep-pending-intent-mutable": "IPC-PENDING-MUTABLE",
+    "semgrep-pending-intent-unsafe-implicit": "IPC-PENDING-UNSAFE-IMPLICIT",
+    "semgrep-intent-redirect": "IPC-INTENT-REDIRECT",
+    "semgrep-zip-slip": "CODE-ZIP-SLIP",
+    "semgrep-crypto-ecb": "CRYPTO-ECB",
+    "semgrep-weak-cipher": "CRYPTO-WEAK-CIPHER",
+    "semgrep-static-iv": "CRYPTO-STATICIV",
 }
 
 _TRAILING_LINE_RE = re.compile(r":\d+$")

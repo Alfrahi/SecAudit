@@ -208,7 +208,7 @@ RULES = [
     # ---------------- Storage ----------------
     dict(
         id="STORE-PLAINTEXT",
-        title="Sensitive value written to SharedPreferences or private file without encryption",
+        title="Sensitive value written to SharedPreferences, DataStore, or private file without encryption",
         severity="medium",
         masvs="MASVS-STORAGE-1",
         cwe="CWE-312",
@@ -216,11 +216,14 @@ RULES = [
         confidence="likely",
         regex=(
             r'\.putString(?:Set)?\(\s*"((?!(?:[^"]*[._])?(?:is_|has_|last_|next_|ts_|timestamp_|count_|total_|num_|first_|prev_)[^"]*?(?:token|password|pwd|secret|pin|otp|cvv|card|account))[^"]*(?:token|password|pwd|secret|pin|otp|cvv|card|account)[^"]*)"'
-            r'|(?:string|stringSet)PreferencesKey\s*\(\s*"((?!(?:[^"]*[._])?(?:is_|has_|last_|next_|ts_|timestamp_|count_|total_|num_|first_|prev_)[^"]*?(?:token|password|pwd|secret|pin|otp|cvv|card|account))[^"]*(?:token|password|pwd|secret|pin|otp|cvv|card|account)[^"]*)"\s*\)'
+            r'|(?:string|stringSet|int|long|boolean|float|double)PreferencesKey\s*\(\s*"((?!(?:[^"]*[._])?(?:is_|has_|last_|next_|ts_|timestamp_|count_|total_|num_|first_|prev_)[^"]*?(?:token|password|pwd|secret|pin|otp|cvv|card|account))[^"]*(?:token|password|pwd|secret|pin|otp|cvv|card|account)[^"]*)"\s*\)'
+            r'|DataStoreFactory(?:\s*\.\s*INSTANCE)?\s*\.\s*create\s*\('
+            r'|\bby\s+dataStore\s*\('
+            r'|\bdataStore\s*\([^;\n]{0,200}(?:serializer|fileName)'
             r'|openFileOutput\s*\(\s*"([^"]*(?:token|password|pwd|secret|pin|otp|cvv|cred)[^"]*)"'
             r'|new\s+FileOutputStream\s*\([^;\n]*(?:token|password|pwd|secret|pin|otp|cvv|cred)[^;\n]*\)'
         ),
-        note="Plaintext credentials/PII in app-private SharedPreferences, DataStore, or files; readable when backup or root is available.",
+        note="Plaintext credentials/PII in app-private SharedPreferences, unencrypted Jetpack DataStore, or files; readable when backup or root is available.",
     ),
     dict(
         id="STORE-EXTERNAL",
@@ -305,6 +308,32 @@ RULES = [
         confidence="likely",
         regex=r'setAllow(?:FileAccessFromFileURLs|UniversalAccessFromFileURLs|FileAccess)\s*\(\s*true\s*\)',
         note="Allows file:// pages to reach local data and other origins.",
+    ),
+    dict(
+        id="WEB-CONTENT-ACCESS",
+        title="WebView content:// provider access enabled with untrusted content",
+        severity="medium",
+        masvs="MASVS-PLATFORM-2",
+        cwe="CWE-200",
+        glob="*.java",
+        confidence="potential",
+        # Anchors on explicit setAllowContentAccess(true) or WebView load sites;
+        # static_scan_code.py suppresses unless setAllowContentAccess(true) or
+        # untrusted content loads with Android's default contentAccess=true.
+        regex=r'\bsetAllowContentAccess\s*\(\s*true\s*\)|(?:loadUrl|postUrl|loadData(?:WithBaseURL)?)\s*\(',
+        note="WebSettings.allowContentAccess defaults to true on Android, letting untrusted pages fetch content:// URIs unless setAllowContentAccess(false) is set.",
+    ),
+    dict(
+        id="WEB-EVALUATE-JS",
+        title="WebView evaluateJavascript with dynamic script expression",
+        severity="high",
+        masvs="MASVS-PLATFORM-2",
+        cwe="CWE-79",
+        glob="*.java",
+        confidence="potential",
+        # static_scan_code.py skips static script literals and JSONObject.quote wrappers.
+        regex=r'\bevaluateJavascript\s*\(',
+        note="Dynamic or intent-influenced strings passed into WebView.evaluateJavascript() create a DOM/JavaScript injection (XSS) sink.",
     ),
     dict(
         id="WEB-SSL-ERROR",
@@ -627,14 +656,32 @@ RULES = [
     ),
     dict(
         id="PLAT-ENCRYPTED-SP",
-        title="EncryptedSharedPreferences used",
+        title="Deprecated EncryptedSharedPreferences / MasterKey used",
         severity="info",
         masvs="MASVS-STORAGE-1",
         cwe="CWE-312",
         glob="*.java",
         confidence="confirmed",
         regex=r'EncryptedSharedPreferences|MasterKey',
-        note="Positive control: Jetpack Security crypto is present.",
+        note="Deprecated API: androidx.security:security-crypto (EncryptedSharedPreferences/MasterKey) is deprecated by Google; migrate to Jetpack DataStore encrypted with Tink AEAD backed by AndroidKeyStore.",
+    ),
+    dict(
+        id="STORE-ENCRYPTED-DATASTORE",
+        title="Encrypted Jetpack DataStore (Tink AEAD / Keystore-backed)",
+        severity="info",
+        masvs="MASVS-STORAGE-1",
+        cwe="CWE-312",
+        glob="*.java",
+        confidence="confirmed",
+        # Anchors on Jetpack DataStore creation/delegate/Serializer; static.scan_code()
+        # requires Tink (Aead/StreamingAead/AndroidKeysetManager) or AndroidKeyStore+Cipher.
+        regex=(
+            r'DataStoreFactory(?:\s*\.\s*INSTANCE)?\s*\.\s*create\s*\('
+            r'|\bby\s+(?:preferencesDataStore|dataStore)\s*\('
+            r'|\bdataStore\s*\([^;\n]{0,200}(?:serializer|fileName)'
+            r'|(?:class|object)\s+[A-Za-z_][A-Za-z0-9_]*[^{;\n]{0,120}\bSerializer\s*<'
+        ),
+        note="Positive control: Jetpack DataStore paired with Tink AEAD or AndroidKeyStore encryption.",
     ),
 
     # ---------------- Authentication & privacy ----------------
@@ -720,6 +767,32 @@ RULES = [
         # missing flags argument is a defect (verified in static_scan_code).
         regex=r'\bregisterReceiver\s*\(',
         note="On Android 14+ context-registered receivers must pass RECEIVER_NOT_EXPORTED or the app crashes; without it the receiver is also open to other apps.",
+    ),
+    dict(
+        id="IPC-PENDING-UNSAFE-IMPLICIT",
+        title="PendingIntent opts into FLAG_ALLOW_UNSAFE_IMPLICIT_INTENT (Android 14+)",
+        severity="high",
+        masvs="MASVS-PLATFORM-3",
+        cwe="CWE-1022",
+        glob="*.java",
+        confidence="likely",
+        min_target_sdk=34,
+        regex=r'\bFLAG_ALLOW_UNSAFE_IMPLICIT_INTENT\b',
+        note="Android 14+ blocks mutable implicit PendingIntents by default; setting FLAG_ALLOW_UNSAFE_IMPLICIT_INTENT re-exposes the PendingIntent to hijacking.",
+    ),
+    dict(
+        id="IPC-UNTYPED-PARCELABLE",
+        title="Legacy untyped getParcelableExtra/getSerializableExtra used on Android 13+",
+        severity="medium",
+        masvs="MASVS-PLATFORM-1",
+        cwe="CWE-502",
+        glob="*.java",
+        confidence="potential",
+        min_target_sdk=33,
+        # Android 13 (API 33) introduced type-safe (String, Class<T>) overloads;
+        # static_scan_code.py skips 2-arg type-safe calls and SDK_INT>=33 branches.
+        regex=r'\.(?:getParcelable(?:Array(?:List)?)?Extra|getSerializableExtra)\s*(?:<[^>]+>\s*)?\(',
+        note="Android 13+ deprecates untyped getParcelableExtra(String)/getSerializableExtra(String); pass the expected Class<T> via getParcelableExtra(name, Clazz.class) or IntentCompat.",
     ),
 
     # ---------------- Deserialization ----------------
@@ -1528,7 +1601,7 @@ SMALI_COMPILED = [dict(r, regex_c=re.compile(r["regex"], re.MULTILINE)) for r in
 
 # "Good" rules are informational controls; they are reported as strengths, not defects.
 POSITIVE = {
-    "PLAT-ENCRYPTED-SP", "PLAT-TAPJACKING-PROTECTED", "NET-CERT-PINNING", "SECRET-GOOGLE-API",
+    "STORE-ENCRYPTED-DATASTORE", "PLAT-TAPJACKING-PROTECTED", "NET-CERT-PINNING", "SECRET-GOOGLE-API",
     "NATIVE-CERT-PINNING", "STORE-ENCRYPTED-DB", "WEB-ASSET-LOADER", "WEB-RENDER-CRASH",
 }
 
@@ -1615,8 +1688,8 @@ RULE_META = {
         "verify": "List every setEnabledCipherSuites/ConnectionSpec cipher-suite literal and confirm no suite name contains NULL, EXPORT, RC4, DES/3DES, or anon.",
     },
     "STORE-PLAINTEXT": {
-        "remediation": "Encrypt sensitive values with EncryptedSharedPreferences or AndroidKeyStore-backed encryption before putString/putInt.",
-        "verify": "Confirm token/password/secret keys are written only through EncryptedSharedPreferences or equivalent.",
+        "remediation": "Encrypt sensitive values using Jetpack DataStore with Google Tink AEAD backed by AndroidKeyStore before persisting keys or files.",
+        "verify": "Confirm token/password/secret keys are written only through Tink/AndroidKeyStore-encrypted DataStore or equivalent.",
     },
     "DYN-STORE-READBACK": {
         "remediation": "Encrypt sensitive SQLite/Room tables with SQLCipher or avoid storing unencrypted tokens and PII locally.",
@@ -1731,8 +1804,12 @@ RULE_META = {
         "verify": "List sendBroadcast* call sites and confirm receiver permissions/scope.",
     },
     "PLAT-ENCRYPTED-SP": {
-        "remediation": "Positive control: keep using EncryptedSharedPreferences/MasterKey for sensitive preferences.",
-        "verify": "Confirm sensitive keys are read/written through EncryptedSharedPreferences.",
+        "remediation": "Migrate away from deprecated androidx.security:security-crypto; encrypt Jetpack DataStore with Google Tink (Aead/StreamingAead via AndroidKeysetManager) backed by AndroidKeyStore.",
+        "verify": "Confirm MasterKey/EncryptedSharedPreferences usage is inventoried for migration to Tink/Keystore-backed DataStore and that no unencrypted keys remain.",
+    },
+    "STORE-ENCRYPTED-DATASTORE": {
+        "remediation": "Positive control: keep protecting Jetpack DataStore payloads with Tink AEAD / StreamingAead keys managed via AndroidKeyStore.",
+        "verify": "Confirm sensitive preferences and Proto DataStore serializers continue to delegate encryption to Tink AEAD or AndroidKeyStore.",
     },
     "IPC-INTENT-REDIRECT": {
         "remediation": "Validate the target component of incoming Intent extras against an allowlist before passing to startActivity/startService, or use explicit Intents.",
@@ -1825,6 +1902,14 @@ RULE_META = {
     "IPC-RECEIVER-UNEXPORTED": {
         "remediation": "Pass Context.RECEIVER_NOT_EXPORTED (or RECEIVER_EXPORTED only when the receiver must receive external broadcasts) to every registerReceiver call.",
         "verify": "List registerReceiver call sites and confirm the flags argument is explicit on targetSdk 34+.",
+    },
+    "IPC-PENDING-UNSAFE-IMPLICIT": {
+        "remediation": "Remove FLAG_ALLOW_UNSAFE_IMPLICIT_INTENT and use PendingIntent.FLAG_IMMUTABLE or assign an explicit target component/package on the base Intent.",
+        "verify": "Search for FLAG_ALLOW_UNSAFE_IMPLICIT_INTENT and confirm every mutable PendingIntent uses an explicit target Intent.",
+    },
+    "IPC-UNTYPED-PARCELABLE": {
+        "remediation": "Use type-safe Android 13+ overloads (intent.getParcelableExtra(key, MyParcelable.class) or IntentCompat.getParcelableExtra) guarded by Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU for older SDKs.",
+        "verify": "Search getParcelableExtra/getSerializableExtra calls on targetSdk 33+ and confirm Class<T> arguments or SDK_INT compatibility branches are used.",
     },
     "NATIVE-CLEARTEXT": {
         "remediation": "Move the endpoint to https:// and rebuild the native library; enforce TLS at the platform network stack.",
@@ -1921,6 +2006,14 @@ RULE_META = {
     "WEB-RENDER-CRASH": {
         "remediation": "Implement onRenderProcessGone to gracefully handle WebView renderer termination.",
         "verify": "Confirm onRenderProcessGone returns true and handles renderer recovery.",
+    },
+    "WEB-CONTENT-ACCESS": {
+        "remediation": "Call webSettings.setAllowContentAccess(false) on WebViews that load remote or dynamic content unless content:// URI fetching is strictly required.",
+        "verify": "Inspect WebSettings initialization in classes loading untrusted URLs/HTML to confirm setAllowContentAccess(false) is enforced.",
+    },
+    "WEB-EVALUATE-JS": {
+        "remediation": "Never concatenate untrusted input into WebView.evaluateJavascript(); pass fixed function calls with arguments escaped via JSONObject.quote() or WebViewCompat.postWebMessage.",
+        "verify": "Review evaluateJavascript call sites and verify dynamic inputs are JSON-encoded/allowlisted rather than interpolated directly.",
     },
     "CRYPTO-ATTESTATION-CHALLENGE": {
         "remediation": "Generate unique, cryptographically random attestation challenges on a secure server for key attestation.",

@@ -375,6 +375,22 @@
     "WEB-UNIVERSAL-FILE-ACCESS": {
       "expected": "silent",
       "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "IPC-PENDING-UNSAFE-IMPLICIT": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "IPC-UNTYPED-PARCELABLE": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "WEB-CONTENT-ACCESS": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
+    },
+    "WEB-EVALUATE-JS": {
+      "expected": "silent",
+      "reason": "Hardened implementation in com.secaudit.synthetic.clean avoids insecure API pattern."
     }
   }
 }

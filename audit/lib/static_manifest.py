@@ -106,24 +106,51 @@ def parse_manifest(manifest: Path) -> dict:
             actions = [_attr(a, "name") for a in f.findall("action") if _attr(a, "name")]
             categories = [_attr(cat, "name") for cat in f.findall("category") if _attr(cat, "name")]
             data_els = f.findall("data")
-            schemes = [(_attr(d, "scheme"), _attr(d, "host")) for d in data_els]
+            _DATA_KEYS = (
+                "scheme", "host", "port", "path", "pathPrefix", "pathPattern",
+                "pathSuffix", "pathAdvancedPattern", "mimeType",
+                "query", "queryPrefix", "queryPattern", "querySuffix", "queryAdvancedPattern",
+                "fragment", "fragmentPrefix", "fragmentPattern", "fragmentSuffix", "fragmentAdvancedPattern",
+            )
             data_entries = []
             for d in data_els:
                 de = {}
-                for k in ("scheme", "host", "port", "path", "pathPrefix", "pathPattern", "mimeType"):
+                for k in _DATA_KEYS:
                     val = _attr(d, k)
                     if val is not None:
                         de[k] = val
                 if de:
                     data_entries.append(de)
-            intent_filters.append({
+            uri_groups = []
+            for g in f.findall("uri-relative-filter-group"):
+                allow_attr = _attr(g, "allow")
+                allow = (allow_attr or "true").lower() != "false"
+                g_data = []
+                for gd_el in g.findall("data"):
+                    gde = {}
+                    for k in _DATA_KEYS:
+                        val = _attr(gd_el, k)
+                        if val is not None:
+                            gde[k] = val
+                    if gde:
+                        g_data.append(gde)
+                uri_groups.append({"allow": allow, "data": g_data})
+            schemes = [(_attr(d, "scheme"), _attr(d, "host")) for d in data_els]
+            for g in uri_groups:
+                for gde in g["data"]:
+                    if gde.get("scheme"):
+                        schemes.append((gde.get("scheme"), gde.get("host")))
+            f_entry: dict[str, Any] = {
                 "actions": actions,
                 "categories": categories,
                 "schemes": schemes,
                 "data_entries": data_entries,
-                "has_data": bool(data_els),
+                "has_data": bool(data_els or uri_groups),
                 "auto_verify": _attr(f, "autoVerify") == "true",
-            })
+            }
+            if uri_groups:
+                f_entry["uri_relative_filter_groups"] = uri_groups
+            intent_filters.append(f_entry)
         entry = {
             "tag": el.tag,
             "name": _attr(el, "name"),
@@ -141,8 +168,7 @@ def parse_manifest(manifest: Path) -> dict:
             "allowTaskReparenting": _attr(el, "allowTaskReparenting"),
             "foregroundServiceType": _attr(el, "foregroundServiceType"),
             "authorities": _attr(el, "authorities"),
-            "schemes": [(_attr(d, "scheme"), _attr(d, "host")) for f in filters
-                        for d in f.findall("data")],
+            "schemes": [s for f_it in intent_filters for s in f_it.get("schemes", [])],
         }
         if enabled_attr is not None:
             entry["enabled"] = enabled
@@ -182,10 +208,15 @@ def parse_manifest(manifest: Path) -> dict:
                 entry["metadata"] = metas
         data["components"].append(entry)
         if exported and enabled:
-            data["deeplinks"].extend(
-                {"component": entry["name"], "type": el.tag, "scheme": s, "host": h}
-                for (s, h) in entry["schemes"] if s
-            )
+            for f_it in entry["intent_filters"]:
+                f_groups = f_it.get("uri_relative_filter_groups") or []
+                for (s, h) in f_it.get("schemes", []):
+                    if not s:
+                        continue
+                    dl_doc: dict[str, Any] = {"component": entry["name"], "type": el.tag, "scheme": s, "host": h}
+                    if f_groups:
+                        dl_doc["uri_relative_filter_groups"] = f_groups
+                    data["deeplinks"].append(dl_doc)
     data["custom_perms"] = data["permissions_declared"]
     data["package_attr"] = root.get("package") or _attr(root, "package")
     return data

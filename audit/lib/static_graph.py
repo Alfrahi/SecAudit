@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections import deque
 from pathlib import Path
 from typing import Any
 
@@ -59,8 +60,14 @@ _CANONICAL_PATH_RE = re.compile(
     r'\b(?:canonicalPath|getCanonicalPath|getCanonicalFile|normalize)\b|startsWith\s*\('
 )
 _HELPER_CALL_RE = re.compile(
-    r'(?:new\s+([A-Z][A-Za-z0-9_]*)\s*\([^)]*\)\s*\.\s*([a-zA-Z_][A-Za-z0-9_]*)\s*\('
+    r'(?:(?:new\s+)?([A-Z][A-Za-z0-9_]*)\s*\([^)]*\)\s*\.\s*([a-zA-Z_][A-Za-z0-9_]*)\s*\('
     r'|\b([A-Z][A-Za-z0-9_]*)\s*\.\s*([a-zA-Z_][A-Za-z0-9_]*)\s*\()'
+)
+_VAR_METHOD_CALL_RE = re.compile(r'\b([a-z_][A-Za-z0-9_]*)\s*(?:\?\.|\.)\s*([a-zA-Z_][A-Za-z0-9_]*)\s*\(')
+_VAR_TYPE_DECL_RE = re.compile(
+    r'\b([A-Z][A-Za-z0-9_]*)\s+([a-z_][A-Za-z0-9_]*)\b'
+    r'|\b(?:val|var)\s+([a-z_][A-Za-z0-9_]*)\s*(?::\s*([A-Z][A-Za-z0-9_]*))?\s*=\s*(?:new\s+)?([A-Z][A-Za-z0-9_]*)\s*\('
+    r'|\b([a-z_][A-Za-z0-9_]*)\s*:\s*([A-Z][A-Za-z0-9_]*)\b'
 )
 _PI_CALL_RE = re.compile(
     r'PendingIntent\s*\.\s*(get(?:Activity|Activities|Service|Broadcast|ForegroundService))\s*\('
@@ -76,6 +83,29 @@ _NEW_INTENT_VAR_RE = re.compile(
 )
 _INLINE_EXPLICIT_INTENT_RE = re.compile(
     r'(?:new\s+)?Intent\s*\([^)]*(?:\.class\b|::class\b|ComponentName\b)'
+)
+_MAX_HELPER_HOPS = 3
+_SMALI_PI_CALL_RE = re.compile(
+    r'invoke-static(?:/range)?\s+\{([^}]+)\}\s*,\s*'
+    r'Landroid/app/PendingIntent;->(get(?:Activity|Activities|Service|Broadcast|ForegroundService))\('
+)
+_SMALI_CONST_INT_RE = re.compile(
+    r'^\s*const(?:/4|/16|/high16)?\s+([vp]\d+)\s*,\s*(-?(?:0x[0-9a-fA-F]+|\d+))'
+)
+_SMALI_SGET_FLAG_RE = re.compile(
+    r'^\s*sget\s+([vp]\d+)\s*,\s*Landroid/app/PendingIntent;->(FLAG_IMMUTABLE|FLAG_MUTABLE|FLAG_ALLOW_UNSAFE_IMPLICIT_INTENT):I'
+)
+_SMALI_MOVE_RE = re.compile(r'^\s*move(?:/from16|/16)?\s+([vp]\d+)\s*,\s*([vp]\d+)')
+_SMALI_OR_INT_2_RE = re.compile(r'^\s*or-int/2addr\s+([vp]\d+)\s*,\s*([vp]\d+)')
+_SMALI_OR_INT_3_RE = re.compile(r'^\s*or-int\s+([vp]\d+)\s*,\s*([vp]\d+)\s*,\s*([vp]\d+)')
+_SMALI_OR_LIT_RE = re.compile(
+    r'^\s*or-int/lit(?:8|16)\s+([vp]\d+)\s*,\s*([vp]\d+)\s*,\s*(-?(?:0x[0-9a-fA-F]+|\d+))'
+)
+_SMALI_EXPLICIT_INTENT_RE = re.compile(
+    r'Landroid/content/Intent;->(?:<init>\(Landroid/content/Context;Ljava/lang/Class;\)|set(?:Class|ClassName|Component|Package)\()'
+)
+_SMALI_CREATOR_CHECK_RE = re.compile(
+    r'(?:getCallingUid|getCallingPackage|getCallingActivity|checkCallingPermission|checkCallingOrSelfPermission|getCreatorPackage|getCreatorUid)'
 )
 
 
@@ -230,12 +260,28 @@ def _perm_level(
     return ("undeclared_custom" if is_app_scoped else "external_permission", is_app_scoped)
 
 
-def _scan_smali_handler_facts(smali_root: Path | None) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]]]:
-    """Lightweight smali fallback scan for consumed extras and openFile presence.
+def _expand_smali_regs(raw_regs: str) -> list[str]:
+    """Expand Smali invoke register list ``v0, v1`` or ``v0 .. v3``."""
+    s = raw_regs.strip()
+    if ".." in s:
+        m = re.match(r'^([vp])(\d+)\s*\.\.\s*([vp])(\d+)$', s)
+        if m and m.group(1) == m.group(3):
+            pfx = m.group(1)
+            lo, hi = int(m.group(2)), int(m.group(4))
+            if hi >= lo and hi - lo < 32:
+                return [f"{pfx}{n}" for n in range(lo, hi + 1)]
+    return [r.strip() for r in s.split(",") if r.strip()]
 
-    PendingIntent mutability detection requires Java/Kotlin source and is not
-    available in the smali fallback path.
-    """
+
+def _parse_smali_int(lit: str) -> int | None:
+    try:
+        return int(lit, 0)
+    except ValueError:
+        return None
+
+
+def _scan_smali_handler_facts(smali_root: Path | None) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]]]:
+    """Smali fallback scan for consumed extras, openFile, and PendingIntent mutability."""
     by_class: dict[str, dict[str, Any]] = {}
     pending_intents: list[dict[str, Any]] = []
     if not smali_root or not smali_root.is_dir():
@@ -250,7 +296,8 @@ def _scan_smali_handler_facts(smali_root: Path | None) -> tuple[dict[str, dict[s
         cls_m = re.search(r"^\s*\.class\b[^\n]*?\s(L[^;\s]+;)", text, re.MULTILINE)
         if not cls_m:
             continue
-        cls_name = SC.normalize_class_name(cls_m.group(1))
+        raw_smali_cls = cls_m.group(1)
+        cls_name = SC.normalize_class_name(raw_smali_cls)
         rel = sf.relative_to(smali_root).as_posix()
         info = by_class.setdefault(cls_name, {
             "file": rel,
@@ -266,6 +313,116 @@ def _scan_smali_handler_facts(smali_root: Path | None) -> tuple[dict[str, dict[s
             val = C.redact(em.group(1))
             if val not in info["extras"]:
                 info["extras"].append(val)
+
+        if "Landroid/app/PendingIntent;->get" not in text:
+            continue
+
+        lines = text.splitlines()
+        cur_method = ""
+        reg_ints: dict[str, int] = {}
+        reg_syms: dict[str, set[str]] = {}
+        method_start_idx = 0
+        for idx, line in enumerate(lines, start=1):
+            stripped = line.strip()
+            if stripped.startswith(".method "):
+                cur_method = stripped.rsplit(" ", 1)[-1].split("(", 1)[0]
+                reg_ints = {}
+                reg_syms = {}
+                method_start_idx = idx
+                continue
+            if stripped.startswith(".end method"):
+                cur_method = ""
+                reg_ints = {}
+                reg_syms = {}
+                continue
+
+            cm = _SMALI_CONST_INT_RE.match(line)
+            if cm:
+                val = _parse_smali_int(cm.group(2))
+                if val is not None:
+                    reg_ints[cm.group(1)] = val
+                    reg_syms.pop(cm.group(1), None)
+                continue
+            sm_flag = _SMALI_SGET_FLAG_RE.match(line)
+            if sm_flag:
+                reg_syms[sm_flag.group(1)] = {sm_flag.group(2)}
+                reg_ints.pop(sm_flag.group(1), None)
+                continue
+            mm = _SMALI_MOVE_RE.match(line)
+            if mm:
+                dst, src_r = mm.group(1), mm.group(2)
+                if src_r in reg_ints:
+                    reg_ints[dst] = reg_ints[src_r]
+                if src_r in reg_syms:
+                    reg_syms[dst] = set(reg_syms[src_r])
+                continue
+            o2 = _SMALI_OR_INT_2_RE.match(line)
+            if o2:
+                r1, r2 = o2.group(1), o2.group(2)
+                if r1 in reg_ints and r2 in reg_ints:
+                    reg_ints[r1] = reg_ints[r1] | reg_ints[r2]
+                if r1 in reg_syms or r2 in reg_syms:
+                    reg_syms[r1] = set(reg_syms.get(r1, ())) | set(reg_syms.get(r2, ()))
+                continue
+            o3 = _SMALI_OR_INT_3_RE.match(line)
+            if o3:
+                dst, r1, r2 = o3.group(1), o3.group(2), o3.group(3)
+                if r1 in reg_ints and r2 in reg_ints:
+                    reg_ints[dst] = reg_ints[r1] | reg_ints[r2]
+                if r1 in reg_syms or r2 in reg_syms:
+                    reg_syms[dst] = set(reg_syms.get(r1, ())) | set(reg_syms.get(r2, ()))
+                continue
+            ol = _SMALI_OR_LIT_RE.match(line)
+            if ol:
+                dst, src_r, raw_l = ol.group(1), ol.group(2), ol.group(3)
+                lv = _parse_smali_int(raw_l)
+                if lv is not None and src_r in reg_ints:
+                    reg_ints[dst] = reg_ints[src_r] | lv
+                continue
+
+            pim = _SMALI_PI_CALL_RE.search(line)
+            if not pim:
+                continue
+            regs = _expand_smali_regs(pim.group(1))
+            api_name = pim.group(2)
+            flags_reg = regs[3] if len(regs) >= 4 else ""
+            f_val = reg_ints.get(flags_reg)
+            f_sym = reg_syms.get(flags_reg, set())
+
+            if (f_val is not None and (f_val & 0x04000000) != 0) or ("FLAG_IMMUTABLE" in f_sym):
+                continue
+
+            has_mutable_const = (f_val is not None and (f_val & 0x02000000) != 0) or ("FLAG_MUTABLE" in f_sym)
+            has_unsafe_implicit = (
+                (f_val is not None and (f_val & 0x01000000) != 0)
+                or ("FLAG_ALLOW_UNSAFE_IMPLICIT_INTENT" in f_sym)
+            )
+            explicit_mutable = has_mutable_const or has_unsafe_implicit or (f_val == 0)
+
+            method_slice = "\n".join(lines[max(0, method_start_idx - 1):idx])
+            method_full_end = idx
+            while method_full_end < len(lines) and not lines[method_full_end].strip().startswith(".end method"):
+                method_full_end += 1
+            method_full = "\n".join(lines[max(0, method_start_idx - 1):method_full_end])
+            explicit_target = bool(_SMALI_EXPLICIT_INTENT_RE.search(method_slice))
+            has_creator_check = bool(_SMALI_CREATOR_CHECK_RE.search(method_full))
+
+            pending_intents.append({
+                "file": rel,
+                "line": idx,
+                "location": f"{rel}:{idx}",
+                "cls": cls_name,
+                "smali_class": raw_smali_cls,
+                "method": cur_method,
+                "api": api_name,
+                "mutable": True,
+                "explicit_mutable_flag": explicit_mutable,
+                "allow_unsafe_implicit_intent": has_unsafe_implicit,
+                "base_intent_implicit": not explicit_target,
+                "lacks_creator_check": not has_creator_check,
+                "confidence": "likely",
+                "smali": True,
+            })
     return by_class, pending_intents
 
 
@@ -564,6 +721,7 @@ def _collect_handler_facts(
 
     method_extras: dict[tuple[str, str], list[str]] = {}
     method_uses_data: dict[tuple[str, str], bool] = {}
+    method_helpers: dict[tuple[str, str], set[tuple[str, str]]] = {}
 
     def _blank_facts() -> dict[str, Any]:
         return {
@@ -590,9 +748,34 @@ def _collect_handler_facts(
         info = by_class.setdefault(owner, {**_blank_facts(), "file": rel})
         return owner, enc_meth, info
 
+    def _var_has_flag(non_method_txt: str, method_prior_txt: str, flags_arg: str, flag_name: str) -> bool:
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", flags_arg):
+            return False
+        if re.search(rf"\b{re.escape(flags_arg)}\s*(?:\|=|=)[^;\n]*\b{re.escape(flag_name)}\b", method_prior_txt):
+            return True
+        return bool(re.search(
+            rf"\b(?:static|final|val|const)\b[^;\n]*\b{re.escape(flags_arg)}\s*(?::[^=\n]+)?=[^;\n]*\b{re.escape(flag_name)}\b",
+            non_method_txt,
+        ))
+
     for rel, raw_text, masked in file_records:
         file_cls = simple_to_fqcn.get(Path(rel).stem) or SC.normalize_class_name(rel)
         by_class.setdefault(file_cls, {**_blank_facts(), "file": rel})
+        var_types: dict[str, str] = {}
+        for tm in _VAR_TYPE_DECL_RE.finditer(masked):
+            if tm.group(1) and tm.group(2):
+                fq = simple_to_fqcn.get(tm.group(1))
+                if fq:
+                    var_types.setdefault(tm.group(2), fq)
+            elif tm.group(3) and (tm.group(4) or tm.group(5)):
+                fq = simple_to_fqcn.get(tm.group(4) or tm.group(5))
+                if fq:
+                    var_types.setdefault(tm.group(3), fq)
+            elif tm.group(6) and tm.group(7):
+                fq = simple_to_fqcn.get(tm.group(7))
+                if fq:
+                    var_types.setdefault(tm.group(6), fq)
+
         for m in _EXTRA_KEY_RE.finditer(masked):
             val = C.redact(m.group(1))
             owner_cls, enc_meth, info = _owner_at(m.start(), rel, raw_text, file_cls)
@@ -613,9 +796,22 @@ def _collect_handler_facts(
             callee_simple = hm.group(1) or hm.group(3)
             callee_meth = hm.group(2) or hm.group(4) or ""
             callee_fq = simple_to_fqcn.get(callee_simple)
-            owner_cls, _, info = _owner_at(hm.start(), rel, raw_text, file_cls)
-            if callee_fq and callee_fq != owner_cls and callee_meth:
+            owner_cls, enc_meth, info = _owner_at(hm.start(), rel, raw_text, file_cls)
+            if callee_fq and callee_meth:
+                if callee_fq != owner_cls or (enc_meth and callee_meth != enc_meth):
+                    info["helpers"].add((callee_fq, callee_meth))
+                    if enc_meth:
+                        method_helpers.setdefault((owner_cls, enc_meth), set()).add((callee_fq, callee_meth))
+        for vm in _VAR_METHOD_CALL_RE.finditer(masked):
+            var_name, callee_meth = vm.group(1), vm.group(2)
+            callee_fq = var_types.get(var_name)
+            if not callee_fq:
+                continue
+            owner_cls, enc_meth, info = _owner_at(vm.start(), rel, raw_text, file_cls)
+            if callee_fq != owner_cls or (enc_meth and callee_meth != enc_meth):
                 info["helpers"].add((callee_fq, callee_meth))
+                if enc_meth:
+                    method_helpers.setdefault((owner_cls, enc_meth), set()).add((callee_fq, callee_meth))
 
         # ContentProvider openFile() analysis — skip interface/abstract declarations
         for om in _OPENFILE_METHOD_RE.finditer(masked):
@@ -640,6 +836,15 @@ def _collect_handler_facts(
             continue
         structural = _blank_comments_and_strings(raw_text)
         method_spans, type_spans = _collect_scope_spans(structural)
+        if method_spans:
+            non_method_chars = list(masked)
+            for ms, me in method_spans:
+                for idx_c in range(max(0, ms), min(len(non_method_chars), me)):
+                    if non_method_chars[idx_c] != "\n":
+                        non_method_chars[idx_c] = " "
+            non_method_masked = "".join(non_method_chars)
+        else:
+            non_method_masked = masked
         for pm in pi_matches:
             open_p = masked.find("(", pm.start())
             if open_p == -1:
@@ -660,14 +865,7 @@ def _collect_handler_facts(
             has_method_creator_check = bool(_CREATOR_VALIDATION_RE.search(method_body))
 
             # Check variable flag assignment in enclosing method or as a class/file constant.
-            is_variable_immutable = False
-            if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", flags_arg):
-                if re.search(rf"\b{re.escape(flags_arg)}\s*(?:\|=|=)[^;]*FLAG_IMMUTABLE", method_prior) or re.search(
-                    rf"\b(?:static|final|val|const)\b[^;\n]*\b{re.escape(flags_arg)}\s*(?::[^=\n]+)?=[^;]*FLAG_IMMUTABLE",
-                    masked,
-                ):
-                    is_variable_immutable = True
-            if is_variable_immutable:
+            if _var_has_flag(non_method_masked, method_prior, flags_arg, "FLAG_IMMUTABLE"):
                 continue
 
             # Determine whether base intent (or all intents for getActivities) is explicit.
@@ -679,7 +877,15 @@ def _collect_handler_facts(
 
             line_no = raw_text.count("\n", 0, pm.start()) + 1
             cls_ctx, method_ctx, smali_ctx = _extract_java_kotlin_context(raw_text, pm.start(), rel)
-            explicit_mutable = "FLAG_MUTABLE" in flags_arg or flags_arg == "0"
+            has_unsafe_implicit_flag = (
+                "FLAG_ALLOW_UNSAFE_IMPLICIT_INTENT" in flags_arg
+                or _var_has_flag(non_method_masked, method_prior, flags_arg, "FLAG_ALLOW_UNSAFE_IMPLICIT_INTENT")
+            )
+            has_mutable_flag = (
+                "FLAG_MUTABLE" in flags_arg
+                or _var_has_flag(non_method_masked, method_prior, flags_arg, "FLAG_MUTABLE")
+            )
+            explicit_mutable = has_mutable_flag or has_unsafe_implicit_flag or flags_arg == "0"
             pending_intents.append({
                 "file": rel,
                 "line": line_no,
@@ -690,22 +896,50 @@ def _collect_handler_facts(
                 "api": api_name,
                 "mutable": True,
                 "explicit_mutable_flag": explicit_mutable,
+                "allow_unsafe_implicit_intent": has_unsafe_implicit_flag,
                 "base_intent_implicit": not explicit_target,
                 "lacks_creator_check": not has_method_creator_check,
                 "confidence": "likely",
             })
 
-    # Merge 1-hop helper extras into component classes cleanly (method-scoped).
+    # Merge bounded multi-hop intra-package helpers (max depth 3, cycle-guarded, method-scoped).
     for cls_name, info in by_class.items():
         merged_extras = list(info["extras"])
         uses_data = bool(info["uses_get_data"])
-        for h_cls, h_meth in sorted(info.get("helpers") or ()):
+        queue: deque[tuple[str, str, int]] = deque(
+            (h_cls, h_meth, 1) for h_cls, h_meth in sorted(info.get("helpers") or ())
+        )
+        visited: set[tuple[str, str]] = set()
+        while queue:
+            h_cls, h_meth, depth = queue.popleft()
+            if (h_cls, h_meth) in visited or depth > _MAX_HELPER_HOPS:
+                continue
+            visited.add((h_cls, h_meth))
             for ex in method_extras.get((h_cls, h_meth)) or []:
                 if ex not in merged_extras and len(merged_extras) < 25:
                     merged_extras.append(ex)
             uses_data = uses_data or bool(method_uses_data.get((h_cls, h_meth)))
+            if depth < _MAX_HELPER_HOPS:
+                for nxt_cls, nxt_meth in sorted(method_helpers.get((h_cls, h_meth)) or ()):
+                    if (nxt_cls, nxt_meth) not in visited:
+                        queue.append((nxt_cls, nxt_meth, depth + 1))
         info["resolved_extras"] = merged_extras
         info["resolved_uses_get_data"] = uses_data
+
+    # Enrich classes absent from jadx with smali fallback facts when available.
+    if smali_root and smali_root.is_dir():
+        smali_by_cls, smali_pis = _scan_smali_handler_facts(smali_root)
+        decompiled_clses = set(by_class)
+        for s_cls, s_info in smali_by_cls.items():
+            if s_cls not in decompiled_clses:
+                by_class[s_cls] = {
+                    **s_info,
+                    "resolved_extras": list(s_info.get("extras") or []),
+                    "resolved_uses_get_data": bool(s_info.get("uses_get_data")),
+                }
+        for spi in smali_pis:
+            if spi.get("cls") not in decompiled_clses:
+                pending_intents.append(spi)
 
     # Also register unique simple-name aliases for variant/renamed packages.
     simple_counts: dict[str, list[str]] = {}
@@ -1051,10 +1285,20 @@ def build_component_graph(
                     dl_item = {
                         "scheme": scheme,
                         "host": host or "*",
-                        "path": de.get("path") or de.get("pathPrefix") or de.get("pathPattern") or "",
+                        "path": (
+                            de.get("path")
+                            or de.get("pathPrefix")
+                            or de.get("pathPattern")
+                            or de.get("pathSuffix")
+                            or de.get("pathAdvancedPattern")
+                            or ""
+                        ),
                         "browsable": "android.intent.category.BROWSABLE" in cats,
                         "actions": actions,
                     }
+                    uri_groups = filt.get("uri_relative_filter_groups") or []
+                    if uri_groups:
+                        dl_item["uri_relative_filter_groups"] = uri_groups
                     deeplinks.append(dl_item)
                     if scheme in ("http", "https"):
                         if not is_auto:
@@ -1081,6 +1325,31 @@ def build_component_graph(
                             "auto_verify": is_auto,
                             "status": al_status,
                         })
+            # Android 15 <uri-relative-filter-group> ordering check: an unconstrained
+            # or wildcard allow=true group before an allow=false exclusion shadows it.
+            uri_groups = filt.get("uri_relative_filter_groups") or []
+            saw_broad_allow = False
+            for g in uri_groups:
+                g_data = g.get("data") or []
+                is_broad_allow = bool(g.get("allow")) and (
+                    not g_data
+                    or any(
+                        d.get("pathPattern") == ".*"
+                        or d.get("queryPattern") == ".*"
+                        or d.get("fragmentPattern") == ".*"
+                        for d in g_data
+                    )
+                )
+                if is_broad_allow:
+                    saw_broad_allow = True
+                elif not g.get("allow") and saw_broad_allow:
+                    unresolved_edges.append({
+                        "from": cls_norm,
+                        "to": "uri-relative-filter-group",
+                        "kind": "uri_relative_filter_shadowed_deny",
+                        "reason": "broad allow=true uri-relative-filter-group precedes allow=false rule (Android 15 first-match semantics)",
+                    })
+                    break
             # Fallback if data_entries wasn't populated (direct parse_manifest mock dicts)
             if not filt.get("data_entries"):
                 for scheme, host in (filt.get("schemes") or []):
@@ -1093,6 +1362,8 @@ def build_component_graph(
                         "browsable": "android.intent.category.BROWSABLE" in cats,
                         "actions": actions,
                     }
+                    if uri_groups:
+                        dl_item["uri_relative_filter_groups"] = uri_groups
                     deeplinks.append(dl_item)
                     if scheme in ("http", "https"):
                         applink_entries.append({
@@ -1295,6 +1566,11 @@ def build_component_graph(
         seen_pi_keys.add(pi_key)
         comp_node = comp_by_id.get(str(pi.get("cls") or ""))
         comp_reach = comp_node["reachability"] if comp_node else "any_app"
+        step_detail = (
+            f"PendingIntent.{pi['api']} mutable with implicit base Intent"
+            + (" + FLAG_ALLOW_UNSAFE_IMPLICIT_INTENT" if pi.get("allow_unsafe_implicit_intent") else "")
+            + " and no creator check"
+        )
         chains.append({
             "rule_id": "CHAIN-PENDINGINTENT-HIJACK",
             "cls": pi["cls"],
@@ -1304,11 +1580,12 @@ def build_component_graph(
             "file": pi["file"],
             "line": pi["line"],
             "api": pi["api"],
+            "allow_unsafe_implicit_intent": bool(pi.get("allow_unsafe_implicit_intent")),
             "reachability": comp_reach,
             "severity": "high",
             "confidence": "likely",
             "steps": [
-                {"file": pi["file"], "line": pi["line"], "detail": f"PendingIntent.{pi['api']} mutable with implicit base Intent and no creator check"},
+                {"file": pi["file"], "line": pi["line"], "detail": step_detail},
             ],
         })
 

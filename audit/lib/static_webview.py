@@ -21,6 +21,8 @@ WEBVIEW_RULE_IDS = frozenset({
     "WEB-JS-ENABLED",
     "WEB-FILE-ACCESS",
     "WEB-UNIVERSAL-FILE-ACCESS",
+    "WEB-CONTENT-ACCESS",
+    "WEB-EVALUATE-JS",
     "WEB-SSL-ERROR",
     "WEB-INTENT-REDIRECT",
     "WEB-INTENT-SCHEME",
@@ -34,6 +36,7 @@ WEBVIEW_RULE_IDS = frozenset({
 })
 
 _BRIDGE_CALL_RE = re.compile(r'\baddJavascriptInterface\s*\(')
+_WEB_MESSAGE_LISTENER_RE = re.compile(r'\baddWebMessageListener\s*\(')
 _JS_INTERFACE_METHOD_RE = re.compile(
     r'@(?:android\.webkit\.)?JavascriptInterface\b[\s\S]{0,160}?\b([A-Za-z_][A-Za-z0-9_]*)\s*\('
 )
@@ -43,26 +46,47 @@ _LOAD_URL_RE = re.compile(
 _LOAD_DATA_BASE_RE = re.compile(
     r'\bloadDataWithBaseURL\s*\('
 )
+_LOAD_DATA_RE = re.compile(
+    r'\bloadData\s*\('
+)
+_EVALUATE_JS_RE = re.compile(
+    r'\bevaluateJavascript\s*\('
+)
 _ASSET_LOADER_RE = re.compile(r'\bWebViewAssetLoader(?:\.Builder)?\b')
 _JS_ENABLED_RE = re.compile(r'\bsetJavaScriptEnabled\s*\(\s*(true|false)\s*\)')
 _FILE_ACCESS_RE = re.compile(r'\bsetAllowFileAccess\s*\(\s*(true|false)\s*\)')
+_CONTENT_ACCESS_RE = re.compile(r'\bsetAllowContentAccess\s*\(\s*(true|false)\s*\)')
 _FILE_URLS_RE = re.compile(r'\bsetAllowFileAccessFromFileURLs\s*\(\s*(true|false)\s*\)')
 _UNIV_URLS_RE = re.compile(r'\bsetAllowUniversalAccessFromFileURLs\s*\(\s*(true|false)\s*\)')
 _MIXED_CONTENT_RE = re.compile(r'\bsetMixedContentMode\s*\(([^)]+)\)')
 _SSL_PROCEED_RE = re.compile(r'onReceivedSslError[\s\S]{0,400}?\.proceed\s*\(')
 _OVERRIDE_URL_RE = re.compile(r'\bshouldOverrideUrlLoading\s*\(')
 _INTENT_TAINT_RE = re.compile(
-    r'\b(?:getStringExtra|getDataString|getData|getIntent|getQueryParameter|Uri\.parse)\b'
+    r'\b(?:getStringExtra|getDataString|getData|getIntent|getQueryParameter|Uri\.parse|getUrl)\b'
 )
 _INTENT_VAR_DEF_RE = re.compile(
     r'\b(?:String|Uri|var|val)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?::[^=\n]+)?=[^\n;]*'
     r'(?:getStringExtra|getDataString|getData|getQueryParameter)'
 )
 _WEBVIEW_INDICATOR_RE = re.compile(
-    r'\b(?:WebView|WebSettings|WebViewClient|WebViewAssetLoader|addJavascriptInterface'
-    r'|loadUrl|loadDataWithBaseURL|setJavaScriptEnabled|setAllowFileAccess)\b'
+    r'\b(?:WebView|WebSettings|WebViewClient|WebViewAssetLoader|WebViewCompat|addJavascriptInterface'
+    r'|addWebMessageListener|loadUrl|loadData|loadDataWithBaseURL|evaluateJavascript'
+    r'|setJavaScriptEnabled|setAllowFileAccess|setAllowContentAccess)\b'
 )
 _STRING_LITERAL_RE = re.compile(r'^"([^"\n]*)"$')
+_QUOTED_LIT_RE = re.compile(r'"(?:\\.|[^"\\\n])*"')
+_KT_TEMPLATE_VAR_RE = re.compile(r'\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[^}]+\})')
+_HTML_ACTIVE_RE = re.compile(r'(?i)(?:<script\b|\bon[a-z]+\s*=|javascript\s*:)')
+_JSON_QUOTE_PREFIX_RE = re.compile(r'\bJSONObject\s*\.\s*quote\s*\(')
+
+_UNTRUSTED_ORIGIN_CLASSES = frozenset({
+    "remote_https",
+    "remote_http",
+    "file_uri",
+    "content_uri",
+    "javascript_or_data",
+    "dynamic_untrusted",
+})
 
 _TRUSTED_ASSET_LOADER_PREFIXES = (
     "https://appassets.androidplatform.net/",
@@ -73,6 +97,104 @@ _TRUSTED_ASSET_LOADER_PREFIXES = (
 def _first_top_level_arg(arg_text: str) -> str:
     args = _split_top_level_args(arg_text)
     return args[0] if args else ""
+
+
+def _is_static_string_expr(expr: str, *, is_kt: bool = False) -> bool:
+    """Return True when *expr* contains only string literals concatenated with ``+``."""
+    raw = str(expr or "").strip()
+    if not raw:
+        return False
+    if is_kt and _KT_TEMPLATE_VAR_RE.search(raw):
+        return False
+    if re.search(r'\$\{[A-Za-z_][^}]*\}', raw):
+        return False
+    lits = _QUOTED_LIT_RE.findall(raw)
+    if not lits:
+        return False
+    stripped = _QUOTED_LIT_RE.sub("", raw).replace("+", "").strip()
+    return stripped == ""
+
+
+def _classify_webview_data_html(
+    expr: str,
+    *,
+    intent_vars: set[str] | None = None,
+    has_taint_ctx: bool = False,
+    is_kt: bool = False,
+) -> tuple[str, str]:
+    """Classify a ``loadData(data, ...)`` first argument expression."""
+    raw = str(expr or "").strip()
+    if not raw or raw == '""':
+        return ("local_blank", "loadData(empty)")
+    if _is_static_string_expr(raw, is_kt=is_kt):
+        if _HTML_ACTIVE_RE.search(raw):
+            return ("javascript_or_data", C.redact(raw[:120]))
+        return ("local_blank", "loadData(static_html)")
+    if (
+        has_taint_ctx
+        or _INTENT_TAINT_RE.search(raw)
+        or any(re.search(rf'\b{re.escape(v)}\b', raw) for v in (intent_vars or set()))
+        or "+" in raw
+        or (is_kt and bool(_KT_TEMPLATE_VAR_RE.search(raw)))
+    ):
+        return ("dynamic_untrusted", C.redact(raw[:120]))
+    return ("dynamic_unknown", C.redact(raw[:120]))
+
+
+def _strip_json_quote_calls(expr: str) -> tuple[str, bool]:
+    """Replace balanced ``JSONObject.quote(...)`` call spans with ``\"\"`` placeholders.
+
+    Returns ``(stripped_expr, unsafe_single_quote_context)``. ``JSONObject.quote``
+    outputs double-quoted JSON literals without escaping ``'``, so splicing its
+    output directly between JS single quotes (e.g. ``'cb(\'' + JSONObject.quote(x) + '\')'``)
+    still permits quote breakout.
+    """
+    out: list[str] = []
+    pos = 0
+    unsafe_single_quote = False
+    while pos < len(expr):
+        m = _JSON_QUOTE_PREFIX_RE.search(expr, pos)
+        if not m:
+            out.append(expr[pos:])
+            break
+        open_p = m.end() - 1
+        close_p = _matching_paren(expr, open_p)
+        if close_p == -1:
+            out.append(expr[pos:])
+            break
+        before_tail = expr[:m.start()].rstrip()
+        after_head = expr[close_p + 1:].lstrip()
+        if re.search(r"'\s*\"\s*\+$", before_tail) and re.match(r"^\+\s*\"\s*'", after_head):
+            unsafe_single_quote = True
+        out.append(expr[pos:m.start()])
+        out.append('""')
+        pos = close_p + 1
+    return "".join(out), unsafe_single_quote
+
+
+def _is_dynamic_js_expr(
+    expr: str,
+    *,
+    is_kt: bool = False,
+    intent_vars: set[str] | None = None,
+    has_taint_ctx: bool = False,
+) -> tuple[bool, bool]:
+    """Return ``(is_dynamic_sink, is_tainted)`` for ``evaluateJavascript(expr, ...)``."""
+    raw = str(expr or "").strip()
+    if not raw or _is_static_string_expr(raw, is_kt=is_kt):
+        return (False, False)
+    sanitized, unsafe_sq = _strip_json_quote_calls(raw)
+    if not unsafe_sq and _is_static_string_expr(sanitized, is_kt=is_kt):
+        return (False, False)
+    tainted = bool(
+        has_taint_ctx
+        or _INTENT_TAINT_RE.search(raw)
+        or any(re.search(rf'\b{re.escape(v)}\b', raw) for v in (intent_vars or set()))
+        or "+" in raw
+        or (is_kt and bool(_KT_TEMPLATE_VAR_RE.search(raw)))
+        or re.search(r'\bString\.format\s*\(', raw)
+    )
+    return (True, tainted)
 
 
 def classify_webview_url(
@@ -220,6 +342,11 @@ def analyze_webview_surfaces(
         has_asset_loader = bool(_ASSET_LOADER_RE.search(masked))
         intent_vars = {m.group(1) for m in _INTENT_VAR_DEF_RE.finditer(masked)}
         file_has_intent_taint = bool(_INTENT_TAINT_RE.search(masked))
+        is_kt_source = (
+            (f.suffix == ".kt")
+            or ("compiled from: " in raw_text and ".kt" in raw_text)
+            or ("@kotlin.Metadata" in raw_text or "@Metadata" in raw_text)
+        )
 
         bridges: list[dict[str, Any]] = []
         for bm in _BRIDGE_CALL_RE.finditer(masked):
@@ -244,10 +371,40 @@ def analyze_webview_surfaces(
                 "line": line_no,
             })
 
+        message_listeners: list[dict[str, Any]] = []
+        for mlm in _WEB_MESSAGE_LISTENER_RE.finditer(masked):
+            open_p = masked.find("(", mlm.start())
+            close_p = _matching_paren(masked, open_p) if open_p != -1 else -1
+            if close_p == -1:
+                continue
+            m_args = _split_top_level_args(masked[open_p + 1:close_p])
+            # WebViewCompat.addWebMessageListener(webView, jsObjectName, allowedOriginRules, listener)
+            raw_name = m_args[1].strip() if len(m_args) > 1 else ""
+            origins_expr = m_args[2].strip() if len(m_args) > 2 else ""
+            lit_n = _STRING_LITERAL_RE.fullmatch(raw_name)
+            m_name = lit_n.group(1).strip() if lit_n else (raw_name or "webMessage")
+            allowed_origins = [o.strip() for o in re.findall(r'"([^"]+)"', origins_expr) if o.strip()]
+            has_wildcard = (
+                "*" in allowed_origins
+                or bool(re.search(r'(?:"\*"|http://\*)', origins_expr))
+            )
+            message_listeners.append({
+                "name": C.redact(m_name),
+                "allowed_origins": [C.redact(o) for o in allowed_origins[:6]],
+                "wildcard_origin": has_wildcard,
+                "file": rel,
+                "line": raw_text.count("\n", 0, mlm.start()) + 1,
+            })
+
         js_vals = [m.group(1) for m in _JS_ENABLED_RE.finditer(masked)]
         js_enabled = "true" in js_vals
         file_access_vals = [m.group(1) for m in _FILE_ACCESS_RE.finditer(masked)]
         file_access_true = "true" in file_access_vals
+        content_access_vals = [m.group(1) for m in _CONTENT_ACCESS_RE.finditer(masked)]
+        content_access_explicit = (
+            "false" if "false" in content_access_vals
+            else ("true" if "true" in content_access_vals else "default")
+        )
         from_file_true = any(m.group(1) == "true" for m in _FILE_URLS_RE.finditer(masked))
         univ_file_true = any(m.group(1) == "true" for m in _UNIV_URLS_RE.finditer(masked))
         has_ssl_proceed = bool(_SSL_PROCEED_RE.search(masked))
@@ -300,54 +457,156 @@ def analyze_webview_surfaces(
                 "line": raw_text.count("\n", 0, ldm.start()) + 1,
             })
 
+        for ldm in _LOAD_DATA_RE.finditer(masked):
+            open_p = masked.find("(", ldm.start())
+            close_p = _matching_paren(masked, open_p) if open_p != -1 else -1
+            arg_str = masked[open_p + 1:close_p] if close_p != -1 else ""
+            data_arg = _first_top_level_arg(arg_str)
+            back_ctx = masked[max(0, ldm.start() - 600):ldm.start()]
+            o_cls, sample = _classify_webview_data_html(
+                data_arg,
+                intent_vars=intent_vars,
+                has_taint_ctx=bool(_INTENT_TAINT_RE.search(back_ctx)),
+                is_kt=is_kt_source,
+            )
+            loads.append({
+                "api": "loadData",
+                "origin_class": o_cls,
+                "origin": sample,
+                "file": rel,
+                "line": raw_text.count("\n", 0, ldm.start()) + 1,
+            })
+
+        js_injections: list[dict[str, Any]] = []
+        for ejm in _EVALUATE_JS_RE.finditer(masked):
+            open_p = masked.find("(", ejm.start())
+            close_p = _matching_paren(masked, open_p) if open_p != -1 else -1
+            arg_str = masked[open_p + 1:close_p] if close_p != -1 else ""
+            script_arg = _first_top_level_arg(arg_str)
+            back_ctx = masked[max(0, ejm.start() - 600):ejm.start()]
+            is_dyn, is_tainted = _is_dynamic_js_expr(
+                script_arg,
+                is_kt=is_kt_source,
+                intent_vars=intent_vars,
+                has_taint_ctx=bool(_INTENT_TAINT_RE.search(back_ctx)),
+            )
+            if is_dyn:
+                js_injections.append({
+                    "api": "evaluateJavascript",
+                    "tainted": is_tainted,
+                    "sample": C.redact(script_arg[:120]),
+                    "file": rel,
+                    "line": raw_text.count("\n", 0, ejm.start()) + 1,
+                })
+
         origin_classes = {ld["origin_class"] for ld in loads}
-        untrusted_origins = {"remote_https", "remote_http", "file_uri", "content_uri", "javascript_or_data", "dynamic_untrusted"}
         trusted_origins = {"local_asset", "local_blank"}
 
-        has_untrusted_load = bool(origin_classes & untrusted_origins)
+        has_untrusted_load = bool(origin_classes & _UNTRUSTED_ORIGIN_CLASSES)
         strictly_local_loads = (
             bool(origin_classes & trusted_origins) or has_asset_loader
         ) and not (origin_classes - trusted_origins)
+        content_access_exposed = ("true" in content_access_vals) or (
+            has_untrusted_load and "false" not in content_access_vals
+        )
+        origin_scoped_messaging = bool(message_listeners) and not any(
+            ml.get("wildcard_origin") for ml in message_listeners
+        )
+        wildcard_message_listener = any(
+            ml.get("wildcard_origin") for ml in message_listeners
+        )
 
         only_basic_file_or_bridge = not (from_file_true or univ_file_true or has_ssl_proceed or has_mixed_always)
         has_any_surface = bool(
-            bridges or js_enabled or file_access_true or from_file_true
+            bridges or message_listeners or js_enabled or file_access_true or from_file_true
             or univ_file_true or has_ssl_proceed or has_asset_loader
-            or has_mixed_always or loads
+            or has_mixed_always or loads or js_injections or ("true" in content_access_vals)
         )
         if not has_any_surface:
             # All configured settings are explicitly disabled (e.g., setJavaScriptEnabled(false))
-            if not js_vals and not file_access_vals:
+            if not js_vals and not file_access_vals and not content_access_vals:
                 continue
             verdict = "clean_disabled"
             reason = "WebView JS and file access explicitly disabled; no bridges or remote loads"
-        elif bridges and has_untrusted_load:
+        elif (bridges or wildcard_message_listener) and has_untrusted_load:
             verdict = "remote_or_untrusted_to_bridge"
             sample_origins = ", ".join(sorted({ld["origin"] for ld in loads if ld["origin"]})[:3])
-            reason = (
-                f"untrusted/remote origin ({sample_origins or 'dynamic URL'}) reaches "
-                f"addJavascriptInterface ({', '.join(b['name'] for b in bridges)})"
+            bridge_names = [b["name"] for b in bridges]
+            if wildcard_message_listener:
+                bridge_names.extend(
+                    f"addWebMessageListener({ml['name']}, *)"
+                    for ml in message_listeners if ml.get("wildcard_origin")
+                )
+            bridge_desc = (
+                f"addJavascriptInterface ({', '.join(bridge_names)})"
+                if bridges
+                else ", ".join(bridge_names)
             )
-        elif strictly_local_loads and only_basic_file_or_bridge and (bridges or file_access_true or has_asset_loader):
+            reason = (
+                f"untrusted/remote origin ({sample_origins or 'dynamic URL'}) reaches {bridge_desc}"
+            )
+        elif (
+            strictly_local_loads
+            and only_basic_file_or_bridge
+            and not js_injections
+            and not content_access_exposed
+            and (bridges or file_access_true or has_asset_loader or origin_scoped_messaging)
+        ):
             verdict = "trusted_local_only"
             asset_note = "WebViewAssetLoader" if has_asset_loader and not origin_classes else "local asset origin only"
             reason = f"strictly local trusted content ({asset_note}); no remote or untrusted URL loads observed"
-        elif bridges or from_file_true or univ_file_true or (file_access_true and not strictly_local_loads):
+        elif (
+            origin_scoped_messaging
+            and not bridges
+            and not from_file_true
+            and not univ_file_true
+            and not file_access_true
+            and not has_ssl_proceed
+            and not has_mixed_always
+            and not js_injections
+            and not content_access_exposed
+        ):
+            verdict = "origin_scoped_messaging"
+            scoped = ", ".join(
+                o for ml in message_listeners for o in (ml.get("allowed_origins") or [])
+            )[:120]
+            reason = (
+                f"origin-scoped WebViewCompat.addWebMessageListener ({scoped or 'restricted origins'}) "
+                "replaces @JavascriptInterface"
+            )
+        elif (
+            bridges
+            or wildcard_message_listener
+            or from_file_true
+            or univ_file_true
+            or (file_access_true and not strictly_local_loads)
+            or ("true" in content_access_vals and not strictly_local_loads)
+        ):
             verdict = "unverified_origin"
             flags_desc = []
             if bridges:
                 flags_desc.append(f"bridge={','.join(b['name'] for b in bridges)}")
+            if wildcard_message_listener:
+                flags_desc.append("wildcard addWebMessageListener('*')")
             if univ_file_true or from_file_true:
                 flags_desc.append("universal/file URL access enabled")
             if has_ssl_proceed:
                 flags_desc.append("SSL error proceed()")
+            if "true" in content_access_vals:
+                flags_desc.append("setAllowContentAccess(true)")
             reason = (
                 f"bridge/file surface ({', '.join(flags_desc)}) configured without static loadUrl() origin trace; "
                 "do not assume remote JS exploitability without confirming loaded origin"
             )
-        elif has_untrusted_load or has_ssl_proceed or has_mixed_always or has_override_url:
+        elif has_untrusted_load or has_ssl_proceed or has_mixed_always or has_override_url or js_injections or content_access_exposed:
             verdict = "remote_or_untrusted_no_bridge"
-            reason = "remote/dynamic URL or TLS/redirect handler without addJavascriptInterface bridge"
+            details: list[str] = []
+            if js_injections:
+                details.append("dynamic evaluateJavascript sink")
+            if content_access_exposed:
+                details.append("allowContentAccess enabled with untrusted load")
+            suffix = f" ({'; '.join(details)})" if details else ""
+            reason = f"remote/dynamic URL or TLS/redirect handler without addJavascriptInterface bridge{suffix}"
         else:
             verdict = "clean_disabled"
             reason = "WebView configured without bridges or untrusted loads"
@@ -359,10 +618,15 @@ def analyze_webview_surfaces(
             "verdict": verdict,
             "reason": reason,
             "bridges": bridges,
+            "message_listeners": message_listeners,
+            "origin_scoped_messaging": origin_scoped_messaging,
             "loads": loads,
+            "js_injections": js_injections,
             "origin_classes": sorted(origin_classes),
             "js_enabled": js_enabled,
             "file_access": file_access_true,
+            "allow_content_access": content_access_explicit,
+            "content_access_exposed": content_access_exposed,
             "file_access_from_file_urls": from_file_true,
             "universal_access_from_file_urls": univ_file_true,
             "has_asset_loader": has_asset_loader,
@@ -467,6 +731,7 @@ def annotate_webview_findings(
             "remote_or_untrusted_to_bridge",
             "unverified_origin",
             "remote_or_untrusted_no_bridge",
+            "origin_scoped_messaging",
             "trusted_local_only",
             "clean_disabled",
         )
@@ -501,6 +766,14 @@ def annotate_webview_findings(
                         "file": br.get("file") or m.get("file") or "",
                         "line": br.get("line"),
                         "detail": f"addJavascriptInterface({br.get('name')})",
+                    })
+        elif rid == "WEB-EVALUATE-JS":
+            for m in matched:
+                for inj in (m.get("js_injections") or [])[:2]:
+                    code_flows.append({
+                        "file": inj.get("file") or m.get("file") or "",
+                        "line": inj.get("line"),
+                        "detail": f"evaluateJavascript({inj.get('sample')})",
                     })
 
         if isinstance(f, dict):

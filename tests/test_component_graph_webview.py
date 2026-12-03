@@ -1342,6 +1342,321 @@ class TestSharedParsingHelpers(unittest.TestCase):
             self.assertIsNotNone(pp_mixed_priv_custom)
             self.assertEqual(pp_mixed_priv_custom[0], "permission_guarded")
 
+    def test_webview_loaddata_evaljs_content_access_and_message_listener(self):
+        """static_webview handles loadData, evaluateJavascript, setAllowContentAccess, and addWebMessageListener cleanly."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            src = root / "jadx" / "sources"
+            pkg_dir = src / "com" / "demo" / "wv"
+            pkg_dir.mkdir(parents=True)
+
+            # 1. Hardened WebView using addWebMessageListener + static evaluateJavascript + AssetLoader
+            (pkg_dir / "HardenedWv.kt").write_text(
+                "package com.demo.wv\n"
+                "import android.webkit.WebView\n"
+                "import androidx.webkit.WebViewCompat\n"
+                "import androidx.webkit.WebViewAssetLoader\n"
+                "class HardenedWv {\n"
+                "    fun init(wv: WebView) {\n"
+                "        val s = wv.settings\n"
+                "        s.javaScriptEnabled = false\n"
+                "        s.setAllowFileAccess(false)\n"
+                "        val loader = WebViewAssetLoader.Builder().build()\n"
+                "        WebViewCompat.addWebMessageListener(wv, \"appBridge\", setOf(\"https://app.example.com\")) { _, _, _, _, _ -> }\n"
+                "        wv.evaluateJavascript(\"window.ready()\", null)\n"
+                "        wv.loadData(\"<html><body>Static</body></html>\", \"text/html\", \"UTF-8\")\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            # 2. Vulnerable loadData + default allowContentAccess + dynamic evaluateJavascript
+            (pkg_dir / "VulnDataWv.java").write_text(
+                "package com.demo.wv;\n"
+                "import android.content.Intent;\n"
+                "import android.webkit.WebView;\n"
+                "class VulnDataWv {\n"
+                "    class NativeApi { @android.webkit.JavascriptInterface public void ping() {} }\n"
+                "    void open(WebView wv, Intent i) {\n"
+                "        String html = i.getStringExtra(\"html\");\n"
+                "        wv.addJavascriptInterface(new NativeApi(), \"nativeApi\");\n"
+                "        wv.loadData(html, \"text/html\", \"UTF-8\");\n"
+                "        wv.evaluateJavascript(\"render('\" + html + \"')\", null);\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+
+            wv_model = SW.analyze_webview_surfaces(src, app_package="com.demo.wv")
+            by_cls = wv_model["by_class"]
+
+            hard = by_cls["com.demo.wv.HardenedWv"]
+            self.assertEqual(hard["verdict"], "trusted_local_only")
+            self.assertTrue(hard["origin_scoped_messaging"])
+            self.assertFalse(hard["content_access_exposed"])
+            self.assertEqual(hard["js_injections"], [])
+            self.assertEqual(hard["message_listeners"][0]["allowed_origins"], ["https://app.example.com"])
+
+            vuln = by_cls["com.demo.wv.VulnDataWv"]
+            self.assertEqual(vuln["verdict"], "remote_or_untrusted_to_bridge")
+            self.assertTrue(vuln["content_access_exposed"])
+            self.assertEqual(len(vuln["js_injections"]), 1)
+            self.assertTrue(vuln["js_injections"][0]["tainted"])
+            self.assertEqual(vuln["loads"][0]["api"], "loadData")
+
+            code_findings = {
+                f.rule_id: f
+                for f in S.scan_code(src, app_package="com.demo.wv", webview_model=wv_model)
+            }
+            self.assertIn("WEB-EVALUATE-JS", code_findings)
+            self.assertIn("WEB-CONTENT-ACCESS", code_findings)
+            self.assertNotIn("HardenedWv.kt", code_findings["WEB-CONTENT-ACCESS"].location)
+            self.assertNotIn("HardenedWv.kt", code_findings["WEB-EVALUATE-JS"].location)
+
+    def test_multihop_helper_resolution_and_cycle_guard(self):
+        """static_graph resolves intra-package helpers up to depth 3, ignores unrelated methods, and breaks cycles."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            ap = root / "apktool"
+            src = root / "jadx"
+            _write_tree(ap, {
+                "AndroidManifest.xml": (
+                    '<?xml version="1.0" encoding="utf-8"?>\n'
+                    '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.demo.hops">\n'
+                    '  <uses-sdk android:targetSdkVersion="35"/>\n'
+                    '  <application>\n'
+                    '    <activity android:name=".EntryActivity" android:exported="true">\n'
+                    '      <intent-filter>\n'
+                    '        <action android:name="android.intent.action.VIEW"/>\n'
+                    '        <category android:name="android.intent.category.DEFAULT"/>\n'
+                    '        <category android:name="android.intent.category.BROWSABLE"/>\n'
+                    '        <data android:scheme="https" android:host="app.example.com"/>\n'
+                    '        <uri-relative-filter-group android:allow="true">\n'
+                    '          <data android:pathPattern=".*"/>\n'
+                    '        </uri-relative-filter-group>\n'
+                    '        <uri-relative-filter-group android:allow="false">\n'
+                    '          <data android:pathPrefix="/admin"/>\n'
+                    '        </uri-relative-filter-group>\n'
+                    '      </intent-filter>\n'
+                    '    </activity>\n'
+                    '  </application>\n'
+                    '</manifest>\n'
+                ),
+            })
+            pkg_dir = src / "com" / "demo" / "hops"
+            pkg_dir.mkdir(parents=True)
+            (pkg_dir / "EntryActivity.java").write_text(
+                "package com.demo.hops;\n"
+                "import android.app.Activity;\n"
+                "import android.content.Intent;\n"
+                "public class EntryActivity extends Activity {\n"
+                "    protected void onCreate() {\n"
+                "        Intent i = getIntent();\n"
+                "        String s1 = i.getStringExtra(\"hop0_key\");\n"
+                "        HopOne.stepOne(i);\n"
+                "        CycleA.ping(i);\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (pkg_dir / "HopOne.java").write_text(
+                "package com.demo.hops;\n"
+                "import android.content.Intent;\n"
+                "public class HopOne {\n"
+                "    static void stepOne(Intent i) {\n"
+                "        i.getStringExtra(\"hop1_key\");\n"
+                "        HopTwo.stepTwo(i);\n"
+                "    }\n"
+                "    static void unrelated(Intent i) {\n"
+                "        i.getStringExtra(\"unrelated_key\");\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (pkg_dir / "HopTwo.java").write_text(
+                "package com.demo.hops;\n"
+                "import android.content.Intent;\n"
+                "public class HopTwo {\n"
+                "    static void stepTwo(Intent i) {\n"
+                "        i.getStringExtra(\"hop2_key\");\n"
+                "        HopThree.stepThree(i);\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (pkg_dir / "HopThree.java").write_text(
+                "package com.demo.hops;\n"
+                "import android.content.Intent;\n"
+                "public class HopThree {\n"
+                "    static void stepThree(Intent i) {\n"
+                "        i.getStringExtra(\"hop3_key\");\n"
+                "        i.getData();\n"
+                "        HopFour.stepFour(i);\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (pkg_dir / "HopFour.java").write_text(
+                "package com.demo.hops;\n"
+                "import android.content.Intent;\n"
+                "public class HopFour {\n"
+                "    static void stepFour(Intent i) {\n"
+                "        i.getStringExtra(\"hop4_beyond_cap\");\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (pkg_dir / "CycleA.java").write_text(
+                "package com.demo.hops;\n"
+                "import android.content.Intent;\n"
+                "public class CycleA {\n"
+                "    static void ping(Intent i) {\n"
+                "        i.getStringExtra(\"cycle_a\");\n"
+                "        CycleB.pong(i);\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (pkg_dir / "CycleB.java").write_text(
+                "package com.demo.hops;\n"
+                "import android.content.Intent;\n"
+                "public class CycleB {\n"
+                "    static void pong(Intent i) {\n"
+                "        i.getStringExtra(\"cycle_b\");\n"
+                "        CycleA.ping(i);\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+
+            md = S.parse_manifest(ap / "AndroidManifest.xml")
+            graph = SG.build_component_graph(md, ap=ap, java_src=src)
+            entry_node = [c for c in graph["components"] if c["name"] == ".EntryActivity"][0]
+            extras = set(entry_node["consumes_extras"])
+            self.assertIn("hop0_key", extras)
+            self.assertIn("hop1_key", extras)
+            self.assertIn("hop2_key", extras)
+            self.assertIn("hop3_key", extras)
+            self.assertIn("cycle_a", extras)
+            self.assertIn("cycle_b", extras)
+            self.assertNotIn("hop4_beyond_cap", extras)
+            self.assertNotIn("unrelated_key", extras)
+            self.assertTrue(entry_node["uses_get_data"])
+
+            # Verify <uri-relative-filter-group> propagation + shadowed deny rule check
+            self.assertTrue(entry_node["deeplinks"][0].get("uri_relative_filter_groups"))
+            self.assertIn(
+                "uri_relative_filter_shadowed_deny",
+                {u["kind"] for u in graph["unresolved_edges"]},
+            )
+
+    def test_smali_pending_intent_mutability_and_unsafe_implicit(self):
+        """Smali fallback detects 0x2000000/0x0/0x1000000 mutable PendingIntents and respects 0x4000000 immutable."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            ap = root / "apktool"
+            smali_dir = ap / "smali" / "com" / "demo" / "smalipi"
+            smali_dir.mkdir(parents=True)
+            (ap / "AndroidManifest.xml").write_text(
+                '<?xml version="1.0" encoding="utf-8"?>\n'
+                '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.demo.smalipi">\n'
+                '  <uses-sdk android:targetSdkVersion="34"/>\n'
+                '  <application><activity android:name=".PiActivity" android:exported="true"/></application>\n'
+                '</manifest>\n',
+                encoding="utf-8",
+            )
+            (smali_dir / "PiActivity.smali").write_text(
+                ".class public Lcom/demo/smalipi/PiActivity;\n"
+                ".super Landroid/app/Activity;\n"
+                "\n"
+                ".method public sendMutable(Landroid/content/Context;)V\n"
+                "    const/4 v0, 0x0\n"
+                "    new-instance v1, Landroid/content/Intent;\n"
+                "    invoke-direct {v1}, Landroid/content/Intent;-><init>()V\n"
+                "    const/high16 v2, 0x2000000\n"
+                "    const/high16 v3, 0x1000000\n"
+                "    or-int v2, v2, v3\n"
+                "    invoke-static {p1, v0, v1, v2}, Landroid/app/PendingIntent;->getBroadcast(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;\n"
+                "    return-void\n"
+                ".end method\n"
+                "\n"
+                ".method public sendImmutable(Landroid/content/Context;)V\n"
+                "    const/4 v0, 0x0\n"
+                "    new-instance v1, Landroid/content/Intent;\n"
+                "    invoke-direct {v1}, Landroid/content/Intent;-><init>()V\n"
+                "    const/high16 v2, 0x4000000\n"
+                "    invoke-static {p1, v0, v1, v2}, Landroid/app/PendingIntent;->getBroadcast(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;\n"
+                "    return-void\n"
+                ".end method\n",
+                encoding="utf-8",
+            )
+            md = S.parse_manifest(ap / "AndroidManifest.xml")
+            graph = SG.build_component_graph(md, ap=ap, java_src=None, smali_root=ap / "smali")
+            pis = graph["pending_intents"]
+            self.assertEqual(len(pis), 1)
+            self.assertTrue(pis[0]["smali"])
+            self.assertTrue(pis[0]["explicit_mutable_flag"])
+            self.assertTrue(pis[0]["allow_unsafe_implicit_intent"])
+            self.assertEqual(pis[0]["method"], "sendMutable")
+            chains = [c for c in graph["chains"] if c["rule_id"] == "CHAIN-PENDINGINTENT-HIJACK"]
+            self.assertEqual(len(chains), 1)
+            self.assertTrue(chains[0]["allow_unsafe_implicit_intent"])
+
+    def test_graph_var_flag_isolation_and_nested_json_quote_evaluate_js(self):
+        """_var_has_flag stays within method scope & statement newlines; JSONObject.quote with nested parens is allowed unless single-quoted."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            ap = root / "apktool"
+            src = root / "jadx"
+            _write_tree(ap, {
+                "AndroidManifest.xml": (
+                    '<?xml version="1.0" encoding="utf-8"?>\n'
+                    '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.demo.variso">\n'
+                    '  <uses-sdk android:targetSdkVersion="34"/>\n'
+                    '  <application><activity android:name=".IsoAct" android:exported="true"/></application>\n'
+                    '</manifest>\n'
+                ),
+            })
+            pkg_dir = src / "com" / "demo" / "variso"
+            pkg_dir.mkdir(parents=True)
+            (pkg_dir / "IsoAct.kt").write_text(
+                "package com.demo.variso\n"
+                "import android.app.PendingIntent\n"
+                "import android.content.Context\n"
+                "import android.content.Intent\n"
+                "import android.webkit.WebView\n"
+                "import org.json.JSONObject\n"
+                "class IsoAct {\n"
+                "    fun safeMethod(ctx: Context) {\n"
+                "        val flags = PendingIntent.FLAG_IMMUTABLE\n"
+                "        PendingIntent.getActivity(ctx, 1, Intent(), flags)\n"
+                "    }\n"
+                "    fun crossMethodMutable(ctx: Context) {\n"
+                "        val uninitialized = PendingIntent.FLAG_UPDATE_CURRENT\n"
+                "        val flags = 0\n"
+                "        val other = PendingIntent.FLAG_IMMUTABLE\n"
+                "        PendingIntent.getBroadcast(ctx, 2, Intent(), flags)\n"
+                "    }\n"
+                "    fun safeEvalNestedQuote(wv: WebView, i: Intent) {\n"
+                "        wv.evaluateJavascript(\"cb(\" + JSONObject.quote(i.getStringExtra(\"x\")) + \")\", null)\n"
+                "    }\n"
+                "    fun unsafeEvalSingleQuote(wv: WebView, i: Intent) {\n"
+                "        wv.evaluateJavascript(\"cb('\" + JSONObject.quote(i.getStringExtra(\"x\")) + \"')\", null)\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            md = S.parse_manifest(ap / "AndroidManifest.xml")
+            graph = SG.build_component_graph(md, ap=ap, java_src=src)
+            pis = graph["pending_intents"]
+            self.assertEqual(len(pis), 1)
+            self.assertEqual(pis[0]["method"], "crossMethodMutable")
+
+            code_findings = {f.rule_id: f for f in S.scan_code(src, app_package="com.demo.variso")}
+            self.assertIn("WEB-EVALUATE-JS", code_findings)
+            eval_locs = code_findings["WEB-EVALUATE-JS"].extra["locations"]
+            self.assertEqual(len(eval_locs), 1)
+            self.assertIn("cb('", eval_locs[0]["snippet"])
+
 
 if __name__ == "__main__":
     unittest.main()

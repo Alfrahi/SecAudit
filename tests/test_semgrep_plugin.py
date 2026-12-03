@@ -639,6 +639,206 @@ class TestSemgrepPlugin(unittest.TestCase):
             self.assertEqual(res_bad["status"], "error")
             self.assertEqual(res_bad["returncode"], 1)
 
+    def test_expanded_semgrep_rules_and_canonical_correlation_dedup(self):
+        """android-security.yaml covers expanded Java/Kotlin rule set and deduplicates against static in correlate."""
+        from lib import correlate as CORR
+
+        rule_text = (ROOT / "audit" / "plugins" / "semgrep" / "rules" / "android-security.yaml").read_text(encoding="utf-8")
+        expected_ids = (
+            "SEMGREP-WEBVIEW-JS-BRIDGE",
+            "SEMGREP-WEBVIEW-EVALUATE-JS",
+            "SEMGREP-SQL-RAWQUERY",
+            "SEMGREP-SQL-CONTENT-PROVIDER",
+            "SEMGREP-EMPTY-TRUST-MANAGER",
+            "SEMGREP-WORLD-MODE",
+            "SEMGREP-INSECURE-RANDOM",
+            "SEMGREP-XML-ALLOW-BACKUP",
+            "SEMGREP-PENDING-INTENT-MUTABLE",
+            "SEMGREP-PENDING-INTENT-UNSAFE-IMPLICIT",
+            "SEMGREP-INTENT-REDIRECT",
+            "SEMGREP-ZIP-SLIP",
+            "SEMGREP-CRYPTO-ECB",
+            "SEMGREP-WEAK-CIPHER",
+            "SEMGREP-STATIC-IV",
+        )
+        for rid in expected_ids:
+            self.assertIn(f"- id: {rid}", rule_text)
+            self.assertIn(rid.lower(), SC.CANONICAL_ALIASES)
+
+        # On-disk source context + same-scan dedup in parse_semgrep_output
+        java_dir = self.work / "jadx" / "sources" / "com" / "example" / "app"
+        java_dir.mkdir(parents=True)
+        main_java = java_dir / "BridgeAct.java"
+        main_java.write_text(
+            "package com.example.app;\n"
+            "import android.webkit.WebView;\n"
+            "public class BridgeAct {\n"
+            "    void setup(WebView wv) {\n"
+            "        wv.addJavascriptInterface(this, \"api\");\n"
+            "    }\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        payload = {
+            "version": "1.186.0",
+            "results": [
+                {
+                    "check_id": "SEMGREP-WEBVIEW-JS-BRIDGE",
+                    "path": str(main_java),
+                    "start": {"line": 5},
+                    "extra": {
+                        "message": "Bridge exposed",
+                        "severity": "WARNING",
+                        "lines": 'wv.addJavascriptInterface(this, "api");',
+                        "metadata": {
+                            "canonical_rule_id": "WEB-JS-BRIDGE",
+                            "masvs": "MASVS-PLATFORM-2",
+                            "cwe": "CWE-749",
+                            "confidence": "likely",
+                            "secaudit_severity": "high",
+                        },
+                    },
+                },
+                # Duplicate pattern hit at same canonical rule & file:line collapses cleanly
+                {
+                    "check_id": "SEMGREP-WEBVIEW-JS-BRIDGE",
+                    "path": str(main_java),
+                    "start": {"line": 5},
+                    "extra": {
+                        "message": "Bridge exposed",
+                        "severity": "WARNING",
+                        "lines": 'wv.addJavascriptInterface(this, "api");',
+                        "metadata": {
+                            "canonical_rule_id": "WEB-JS-BRIDGE",
+                            "masvs": "MASVS-PLATFORM-2",
+                            "cwe": "CWE-749",
+                            "confidence": "likely",
+                            "secaudit_severity": "high",
+                        },
+                    },
+                },
+            ],
+            "errors": [],
+        }
+        sg_findings, _ = SG.parse_semgrep_output(payload, workdir=self.work, app_package="com.example.app")
+        self.assertEqual(len(sg_findings), 1)
+        self.assertEqual(sg_findings[0]["cls"], "com.example.app.BridgeAct")
+        self.assertEqual(sg_findings[0]["method"], "setup")
+        self.assertEqual(sg_findings[0]["canonical_rule_id"], "WEB-JS-BRIDGE")
+
+        # Cross-engine deduplication with static finding preserves provenance without confidence boost
+        static_finding = {
+            "rule_id": "WEB-JS-BRIDGE",
+            "title": "JavaScript bridge exposed",
+            "severity": "high",
+            "masvs": "MASVS-PLATFORM-2",
+            "confidence": "potential",
+            "evidence": "static evidence",
+            "location": "com/example/app/BridgeAct.java:5",
+            "locations": [{"file": "com/example/app/BridgeAct.java", "line": 5, "cls": "com.example.app.BridgeAct", "method": "setup"}],
+            "cls": "com.example.app.BridgeAct",
+            "method": "setup",
+            "source": "static",
+        }
+        sg_dict = SC.from_plugin(sg_findings[0], engine="semgrep", artefact=SG.ARTEFACT_NAME).to_v1()
+        correlated = CORR.correlate_findings([static_finding, sg_dict], cfg={"report": {"correlation": True}})
+        self.assertEqual(len(correlated), 1)
+        merged = correlated[0]
+        self.assertEqual(merged["rule_id"], "WEB-JS-BRIDGE")
+        self.assertEqual(set(merged["sources"]), {"semgrep", "static"})
+        self.assertIn("SEMGREP-WEBVIEW-JS-BRIDGE", merged.get("also_reported_as", []))
+        self.assertEqual(merged["confidence"], "potential")
+
+        # SEMGREP-PENDING-INTENT-MUTABLE excludes FLAG_IMMUTABLE across all 5 PendingIntent.get* creators
+        for clause in (
+            "PendingIntent.$METHOD($CTX, $RC, $INTENT, $FLAGS, ...)",
+            "PendingIntent.$METHOD($CTX, $RC, $INTENT, PendingIntent.FLAG_IMMUTABLE, ...)",
+            "PendingIntent.$METHOD($CTX, $RC, $INTENT, $FLAGS | PendingIntent.FLAG_IMMUTABLE, ...)",
+            "PendingIntent.$METHOD($CTX, $RC, $INTENT, $FLAGS or PendingIntent.FLAG_IMMUTABLE, ...)",
+        ):
+            self.assertIn(clause, rule_text)
+
+        # Anchor precedence & full 3-engine dedup when MobSF + Semgrep arrive BEFORE static
+        mobsf_finding = {
+            "rule_id": "mobsf-android_webview_js_bridge",
+            "canonical_rule_id": "WEB-JS-BRIDGE",
+            "title": "MobSF Bridge",
+            "severity": "medium",
+            "masvs": "MASVS-PLATFORM-2",
+            "confidence": "likely",
+            "evidence": "mobsf evidence",
+            "location": "com/example/app/BridgeAct.java:5",
+            "cls": "com.example.app.BridgeAct",
+            "method": "setup",
+            "source": "mobsf",
+        }
+        triple = CORR.correlate_findings(
+            [mobsf_finding, sg_dict, static_finding],
+            cfg={"report": {"correlation": True}},
+        )
+        self.assertEqual(len(triple), 1)
+        self.assertEqual(triple[0]["title"], "JavaScript bridge exposed")
+        self.assertEqual(triple[0]["confidence"], "potential")
+        self.assertEqual(set(triple[0]["sources"]), {"mobsf", "semgrep", "static"})
+
+        # Also verify canonical alias lookup across native MobSF + Semgrep + static rules (CRYPTO-ECB)
+        mobsf_ecb = {
+            "rule_id": "mobsf-android_aes_ecb",
+            "title": "MobSF AES ECB",
+            "severity": "medium",
+            "masvs": "MASVS-CRYPTO-1",
+            "confidence": "likely",
+            "evidence": "mobsf ecb",
+            "location": "com/example/app/BridgeAct.java:9",
+            "cls": "com.example.app.BridgeAct",
+            "method": "encrypt",
+            "source": "mobsf",
+        }
+        sg_ecb = {
+            "rule_id": "SEMGREP-CRYPTO-ECB",
+            "title": "Semgrep ECB",
+            "severity": "high",
+            "masvs": "MASVS-CRYPTO-1",
+            "confidence": "likely",
+            "evidence": "semgrep ecb",
+            "location": "com/example/app/BridgeAct.java:9",
+            "cls": "com.example.app.BridgeAct",
+            "method": "encrypt",
+            "source": "semgrep",
+        }
+        static_ecb = {
+            "rule_id": "CRYPTO-ECB",
+            "title": "Static ECB",
+            "severity": "high",
+            "masvs": "MASVS-CRYPTO-1",
+            "confidence": "confirmed",
+            "evidence": "Cipher.getInstance(\"AES/ECB/PKCS5Padding\")",
+            "location": "com/example/app/BridgeAct.java:9",
+            "cls": "com.example.app.BridgeAct",
+            "method": "encrypt",
+            "source": "static",
+        }
+        ecb_triple = CORR.correlate_findings([mobsf_ecb, sg_ecb, static_ecb], cfg={"report": {"correlation": True}})
+        self.assertEqual(len(ecb_triple), 1)
+        self.assertEqual(ecb_triple[0]["rule_id"], "CRYPTO-ECB")
+        self.assertEqual(ecb_triple[0]["title"], "Static ECB")
+        self.assertEqual(set(ecb_triple[0]["sources"]), {"mobsf", "semgrep", "static"})
+
+        # Exact key collision with auxiliary finding arriving first still yields static anchor
+        sg_exact = dict(sg_dict)
+        sg_exact.update({
+            "rule_id": "WEB-JS-BRIDGE",
+            "evidence": static_finding["evidence"],
+            "location": static_finding["location"],
+            "title": "Semgrep Should Not Anchor",
+            "confidence": "confirmed",
+        })
+        exact_order = CORR.correlate_findings([sg_exact, static_finding], cfg={"report": {"correlation": True}})
+        self.assertEqual(len(exact_order), 1)
+        self.assertEqual(exact_order[0]["title"], "JavaScript bridge exposed")
+        self.assertEqual(exact_order[0]["confidence"], "potential")
+        self.assertEqual(set(exact_order[0]["sources"]), {"semgrep", "static"})
+
 
 if __name__ == "__main__":
     unittest.main()

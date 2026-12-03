@@ -113,6 +113,24 @@
     "WEB-INTENT-SCHEME": {
       "expected": "silent",
       "reason": "Mitigated/guarded pattern (variable flags, literal SQL concat, split builders, Kotlin scope blocks, or word boundaries) must not trigger false positives."
+    },
+    "IPC-PENDING-UNSAFE-IMPLICIT": {
+      "expected": "silent",
+      "reason": "Mitigated/guarded pattern does not use FLAG_ALLOW_UNSAFE_IMPLICIT_INTENT."
+    },
+    "IPC-UNTYPED-PARCELABLE": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "potential",
+      "reason": "GuardedMainActivity targets SDK 35 and calls legacy 1-arg getParcelableExtra(\"target\") without Class<T>."
+    },
+    "WEB-CONTENT-ACCESS": {
+      "expected": "silent",
+      "reason": "Guarded WebView does not load untrusted origins or setAllowContentAccess(true)."
+    },
+    "WEB-EVALUATE-JS": {
+      "expected": "silent",
+      "reason": "Guarded fixture does not invoke dynamic evaluateJavascript."
     }
   }
 }

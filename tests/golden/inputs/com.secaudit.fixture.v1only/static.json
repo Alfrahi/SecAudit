@@ -2612,11 +2612,11 @@
     },
     {
       "rule_id": "STORE-PLAINTEXT",
-      "title": "Sensitive value written to SharedPreferences or private file without encryption",
+      "title": "Sensitive value written to SharedPreferences, DataStore, or private file without encryption",
       "severity": "medium",
       "masvs": "MASVS-STORAGE-1",
       "confidence": "likely",
-      "evidence": "4 occurrence(s) across 1 file(s); impact: Plaintext credentials/PII in app-private SharedPreferences, DataStore, or files; readable when backup or root is available.",
+      "evidence": "4 occurrence(s) across 1 file(s); impact: Plaintext credentials/PII in app-private SharedPreferences, unencrypted Jetpack DataStore, or files; readable when backup or root is available.",
       "location": "com/secaudit/fixture/VulnApp.java:148",
       "snippet": "context.getSharedPreferences(\"creds\", 0).edit().putString(\"auth_token\", [REDACTED]).putString(\"user_pin\", [REDACTED]).putString(\"password\", [REDACTED]).commit();",
       "cwe": "CWE-312",
@@ -2655,10 +2655,10 @@
           "smali_class": "Lcom/secaudit/fixture/VulnApp;"
         }
       ],
-      "description": "Plaintext credentials/PII in app-private SharedPreferences, DataStore, or files; readable when backup or root is available.",
-      "impact": "Plaintext credentials/PII in app-private SharedPreferences, DataStore, or files; readable when backup or root is available.",
-      "remediation": "Encrypt sensitive values with EncryptedSharedPreferences or AndroidKeyStore-backed encryption before putString/putInt.",
-      "verify": "Confirm token/password/secret keys are written only through EncryptedSharedPreferences or equivalent.",
+      "description": "Plaintext credentials/PII in app-private SharedPreferences, unencrypted Jetpack DataStore, or files; readable when backup or root is available.",
+      "impact": "Plaintext credentials/PII in app-private SharedPreferences, unencrypted Jetpack DataStore, or files; readable when backup or root is available.",
+      "remediation": "Encrypt sensitive values using Jetpack DataStore with Google Tink AEAD backed by AndroidKeyStore before persisting keys or files.",
+      "verify": "Confirm token/password/secret keys are written only through Tink/AndroidKeyStore-encrypted DataStore or equivalent.",
       "cls": "com.secaudit.fixture.VulnApp",
       "smali_class": "Lcom/secaudit/fixture/VulnApp;",
       "key": "auth_token",
@@ -2666,7 +2666,7 @@
       "origin": "app",
       "sdk_package": "",
       "schema_version": "1.0",
-      "finding_id": "c418f7ae29598ab7",
+      "finding_id": "3d15debbae34c2c2",
       "canonical_rule_id": "STORE-PLAINTEXT",
       "taxonomy": {
         "masvs": [
@@ -2693,7 +2693,7 @@
         "id": "com/secaudit/fixture/VulnApp.java",
         "package": ""
       },
-      "evidence_sha256": "28abaf7cfb0afb8bd0e4e0ba5d49c025091624e6c9dc332ff07671319bf42937",
+      "evidence_sha256": "7ebbea3f399f8eb057d7d4516ffcf33d833d29ec236d40c6f7d1dae1e1a5ffff",
       "source_records": [
         {
           "engine": "static",
@@ -4806,10 +4806,15 @@
         "verdict": "remote_or_untrusted_no_bridge",
         "reason": "remote/dynamic URL or TLS/redirect handler without addJavascriptInterface bridge",
         "bridges": [],
+        "message_listeners": [],
+        "origin_scoped_messaging": false,
         "loads": [],
+        "js_injections": [],
         "origin_classes": [],
         "js_enabled": false,
         "file_access": false,
+        "allow_content_access": "default",
+        "content_access_exposed": false,
         "file_access_from_file_urls": false,
         "universal_access_from_file_urls": false,
         "has_asset_loader": false,
@@ -4834,10 +4839,15 @@
             "line": 79
           }
         ],
+        "message_listeners": [],
+        "origin_scoped_messaging": false,
         "loads": [],
+        "js_injections": [],
         "origin_classes": [],
         "js_enabled": true,
         "file_access": false,
+        "allow_content_access": "default",
+        "content_access_exposed": false,
         "file_access_from_file_urls": true,
         "universal_access_from_file_urls": true,
         "has_asset_loader": false,
@@ -4854,10 +4864,15 @@
         "verdict": "remote_or_untrusted_no_bridge",
         "reason": "remote/dynamic URL or TLS/redirect handler without addJavascriptInterface bridge",
         "bridges": [],
+        "message_listeners": [],
+        "origin_scoped_messaging": false,
         "loads": [],
+        "js_injections": [],
         "origin_classes": [],
         "js_enabled": false,
         "file_access": false,
+        "allow_content_access": "default",
+        "content_access_exposed": false,
         "file_access_from_file_urls": false,
         "universal_access_from_file_urls": false,
         "has_asset_loader": false,
@@ -4882,10 +4897,15 @@
             "line": 79
           }
         ],
+        "message_listeners": [],
+        "origin_scoped_messaging": false,
         "loads": [],
+        "js_injections": [],
         "origin_classes": [],
         "js_enabled": true,
         "file_access": false,
+        "allow_content_access": "default",
+        "content_access_exposed": false,
         "file_access_from_file_urls": true,
         "universal_access_from_file_urls": true,
         "has_asset_loader": false,
@@ -4949,12 +4969,12 @@
     "reused_decode": false,
     "reused_decompile": false,
     "reused_findings": false,
-    "key": "9fca83cbe061b706_abcd396067d52a6f7d12cbea",
+    "key": "9fca83cbe061b706_6f87b35d1a45e1ee0d4f3277",
     "tool_versions": {
       "apktool": "3.0.3",
       "jadx": "1.5.6"
     },
-    "analyzer_version": "static/1.3+0.1.0+242d74832037",
+    "analyzer_version": "static/1.3+0.1.0+f63059d53a85",
     "reason": "cold_miss"
   },
   "generated_at": "2026-01-01T00:00:00+0000"

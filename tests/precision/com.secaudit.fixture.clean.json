@@ -548,6 +548,26 @@
     "CHAIN-PENDINGINTENT-HIJACK": {
       "expected": "silent",
       "reason": "Clean fixture constructs no mutable PendingIntent."
+    },
+    "IPC-PENDING-UNSAFE-IMPLICIT": {
+      "expected": "silent",
+      "reason": "Clean fixture does not contain this vulnerability pattern."
+    },
+    "IPC-UNTYPED-PARCELABLE": {
+      "expected": "silent",
+      "reason": "Clean fixture does not contain this vulnerability pattern."
+    },
+    "STORE-ENCRYPTED-DATASTORE": {
+      "expected": "silent",
+      "reason": "Clean fixture uses KeyStore directly rather than Jetpack DataStore."
+    },
+    "WEB-CONTENT-ACCESS": {
+      "expected": "silent",
+      "reason": "Clean fixture does not contain this vulnerability pattern."
+    },
+    "WEB-EVALUATE-JS": {
+      "expected": "silent",
+      "reason": "Clean fixture does not contain this vulnerability pattern."
     }
   }
 }

@@ -8,27 +8,75 @@ rules:
       - pattern: |
           @JavascriptInterface
           $RET $METHOD(...) { ... }
+      - pattern: |
+          @JavascriptInterface
+          fun $METHOD(...) { ... }
     metadata:
+      canonical_rule_id: WEB-JS-BRIDGE
       masvs: MASVS-PLATFORM-2
       cwe: CWE-749
       confidence: likely
       secaudit_severity: high
 
+  - id: SEMGREP-WEBVIEW-EVALUATE-JS
+    languages: [java, kotlin]
+    severity: WARNING
+    message: "WebView.evaluateJavascript receives a dynamically constructed script expression; validate or JSON-encode inputs to prevent XSS."
+    patterns:
+      - pattern: $WV.evaluateJavascript($SCRIPT, ...)
+      - pattern-not: $WV.evaluateJavascript("...", ...)
+    metadata:
+      canonical_rule_id: WEB-EVALUATE-JS
+      masvs: MASVS-PLATFORM-2
+      cwe: CWE-79
+      confidence: potential
+      secaudit_severity: high
+
   - id: SEMGREP-SQL-RAWQUERY
     languages: [java, kotlin]
     severity: ERROR
-    message: "SQL query constructed by string concatenation in rawQuery/execSQL; use parameterized queries."
+    message: "SQL query constructed by string concatenation or interpolation in rawQuery/execSQL; use parameterized queries."
     pattern-either:
       - pattern: $DB.rawQuery($Q + $X, ...)
       - pattern: $DB.execSQL($Q + $X)
+      - pattern: $DB.rawQuery(String.format(...), ...)
+      - pattern: $DB.execSQL(String.format(...))
+      - patterns:
+          - pattern: |
+              $SQL = $A + $B;
+              ...
+              $DB.rawQuery($SQL, ...);
+      - patterns:
+          - pattern: |
+              val $SQL = $A + $B
+              ...
+              $DB.rawQuery($SQL, ...)
     metadata:
+      canonical_rule_id: STORE-SQLI
+      masvs: MASVS-CODE-4
+      cwe: CWE-89
+      confidence: likely
+      secaudit_severity: high
+
+  - id: SEMGREP-SQL-CONTENT-PROVIDER
+    languages: [java, kotlin]
+    severity: ERROR
+    message: "ContentProvider or SQLiteDatabase query/update/delete selection constructed with unsafely concatenated SQL."
+    pattern-either:
+      - pattern: $DB.query($TBL, $COLS, $SEL + $X, ...)
+      - pattern: $CR.query($URI, $PROJ, $SEL + $X, ...)
+      - pattern: $CR.delete($URI, $SEL + $X, ...)
+      - pattern: $CR.update($URI, $VALS, $SEL + $X, ...)
+      - pattern: $QB.appendWhere($CLAUSE + $X)
+    metadata:
+      canonical_rule_id: STORE-SQLI
       masvs: MASVS-CODE-4
       cwe: CWE-89
       confidence: likely
       secaudit_severity: high
 
   - id: SEMGREP-EMPTY-TRUST-MANAGER
-    languages: [java]
+    languages: [java, kotlin]
     severity: ERROR
     message: "X509TrustManager checkServerTrusted implementation has an empty or trivial body and accepts any certificate."
     pattern-either:
@@ -46,7 +94,15 @@ rules:
           public void checkServerTrusted(...) throws ... {
             return;
           }
+      - pattern: |
+          override fun checkServerTrusted(...) {
+          }
+      - pattern: |
+          override fun checkServerTrusted(...) {
+            return
+          }
     metadata:
+      canonical_rule_id: NET-TRUST-ALL
       masvs: MASVS-NETWORK-1
       cwe: CWE-295
       confidence: likely
@@ -60,6 +116,7 @@ rules:
       - pattern: Context.MODE_WORLD_READABLE
       - pattern: Context.MODE_WORLD_WRITEABLE
     metadata:
+      canonical_rule_id: STORE-MODE
       masvs: MASVS-STORAGE-2
       cwe: CWE-732
       confidence: likely
@@ -71,6 +128,7 @@ rules:
     message: "java.util.Random is not cryptographically secure; use java.security.SecureRandom for security-sensitive values."
     pattern: new java.util.Random(...)
     metadata:
+      canonical_rule_id: CRYPTO-INSECURE-PRNG
       masvs: MASVS-CRYPTO-1
       cwe: CWE-338
       confidence: potential
@@ -85,7 +143,193 @@ rules:
     message: "XML configuration sets android:allowBackup=\"true\"."
     pattern: android:allowBackup="true"
     metadata:
+      canonical_rule_id: MANIFEST-ALLOWBACKUP
       masvs: MASVS-STORAGE-2
       cwe: CWE-921
       confidence: confirmed
       secaudit_severity: medium
+
+  - id: SEMGREP-PENDING-INTENT-MUTABLE
+    languages: [java, kotlin]
+    severity: WARNING
+    message: "PendingIntent created with FLAG_MUTABLE or without FLAG_IMMUTABLE; third parties may mutate the wrapped Intent."
+    pattern-either:
+      - pattern: PendingIntent.FLAG_MUTABLE
+      - patterns:
+          - pattern: PendingIntent.$METHOD($CTX, $RC, $INTENT, $FLAGS, ...)
+          - metavariable-regex:
+              metavariable: $METHOD
+              regex: '^(?:getActivity|getActivities|getService|getBroadcast|getForegroundService)$'
+          - pattern-not: PendingIntent.$METHOD($CTX, $RC, $INTENT, PendingIntent.FLAG_IMMUTABLE, ...)
+          - pattern-not: PendingIntent.$METHOD($CTX, $RC, $INTENT, $FLAGS | PendingIntent.FLAG_IMMUTABLE, ...)
+          - pattern-not: PendingIntent.$METHOD($CTX, $RC, $INTENT, PendingIntent.FLAG_IMMUTABLE | $FLAGS, ...)
+          - pattern-not: PendingIntent.$METHOD($CTX, $RC, $INTENT, $FLAGS or PendingIntent.FLAG_IMMUTABLE, ...)
+          - pattern-not: PendingIntent.$METHOD($CTX, $RC, $INTENT, PendingIntent.FLAG_IMMUTABLE or $FLAGS, ...)
+          - pattern-not-inside: |
+              $FLAGS = ... | PendingIntent.FLAG_IMMUTABLE;
+              ...
+          - pattern-not-inside: |
+              $FLAGS = PendingIntent.FLAG_IMMUTABLE | ...;
+              ...
+          - pattern-not-inside: |
+              $FLAGS |= PendingIntent.FLAG_IMMUTABLE;
+              ...
+          - pattern-not-inside: |
+              val $FLAGS = ... or PendingIntent.FLAG_IMMUTABLE
+              ...
+          - pattern-not-inside: |
+              val $FLAGS = PendingIntent.FLAG_IMMUTABLE or ...
+              ...
+          - pattern-not-inside: |
+              var $FLAGS = ... or PendingIntent.FLAG_IMMUTABLE
+              ...
+    metadata:
+      canonical_rule_id: IPC-PENDING-MUTABLE
+      masvs: MASVS-PLATFORM-3
+      cwe: CWE-1022
+      confidence: potential
+      secaudit_severity: medium
+
+  - id: SEMGREP-PENDING-INTENT-UNSAFE-IMPLICIT
+    languages: [java, kotlin]
+    severity: ERROR
+    message: "PendingIntent uses FLAG_ALLOW_UNSAFE_IMPLICIT_INTENT on Android 14+, re-enabling implicit Intent hijacking."
+    pattern: PendingIntent.FLAG_ALLOW_UNSAFE_IMPLICIT_INTENT
+    metadata:
+      canonical_rule_id: IPC-PENDING-UNSAFE-IMPLICIT
+      masvs: MASVS-PLATFORM-3
+      cwe: CWE-1022
+      confidence: likely
+      secaudit_severity: high
+
+  - id: SEMGREP-INTENT-REDIRECT
+    languages: [java, kotlin]
+    severity: ERROR
+    message: "Nested Intent extracted from incoming extras is launched via startActivity/startService without component or package validation."
+    pattern-either:
+      - patterns:
+          - pattern: |
+              $NEXT = $SRC.getParcelableExtra(...);
+              ...
+              startActivity($NEXT);
+          - pattern-not-inside: |
+              ...
+              $NEXT.resolveActivity(...)
+              ...
+          - pattern-not-inside: |
+              ...
+              $NEXT.getPackage(...)
+              ...
+          - pattern-not-inside: |
+              ...
+              $NEXT.getComponent(...)
+              ...
+      - patterns:
+          - pattern: startActivity((Intent) $SRC.getParcelableExtra(...))
+      - patterns:
+          - pattern: startActivity($SRC.getParcelableExtra(...))
+    metadata:
+      canonical_rule_id: IPC-INTENT-REDIRECT
+      masvs: MASVS-PLATFORM-3
+      cwe: CWE-926
+      confidence: likely
+      secaudit_severity: high
+
+  - id: SEMGREP-ZIP-SLIP
+    languages: [java, kotlin]
+    severity: ERROR
+    message: "ZipEntry name joined into File path without canonicalPath or Path.normalize traversal validation."
+    pattern-either:
+      - patterns:
+          - pattern: |
+              $NAME = $ENTRY.getName();
+              ...
+              new File($DIR, $NAME);
+          - pattern-not-inside: |
+              ...
+              $OUT.getCanonicalPath()
+              ...
+          - pattern-not-inside: |
+              ...
+              $OUT.normalize()
+              ...
+      - patterns:
+          - pattern: new File($DIR, $ENTRY.getName())
+          - pattern-not-inside: |
+              ...
+              getCanonicalPath()
+              ...
+      - patterns:
+          - pattern: File($DIR, $ENTRY.name)
+          - pattern-not-inside: |
+              ...
+              canonicalPath
+              ...
+    metadata:
+      canonical_rule_id: CODE-ZIP-SLIP
+      masvs: MASVS-CODE-4
+      cwe: CWE-22
+      confidence: likely
+      secaudit_severity: high
+
+  - id: SEMGREP-CRYPTO-ECB
+    languages: [java, kotlin]
+    severity: ERROR
+    message: "Cipher configured with ECB mode or bare \"AES\" algorithm (defaults to ECB)."
+    pattern-either:
+      - pattern: Cipher.getInstance("AES")
+      - patterns:
+          - pattern: Cipher.getInstance($ALG)
+          - metavariable-regex:
+              metavariable: $ALG
+              regex: '^".*/ECB/.*"$'
+    metadata:
+      canonical_rule_id: CRYPTO-ECB
+      masvs: MASVS-CRYPTO-1
+      cwe: CWE-327
+      confidence: likely
+      secaudit_severity: high
+
+  - id: SEMGREP-WEAK-CIPHER
+    languages: [java, kotlin]
+    severity: ERROR
+    message: "Weak or deprecated symmetric cipher transformation (DES, 3DES, RC2, RC4, or Blowfish)."
+    patterns:
+      - pattern: Cipher.getInstance($ALG)
+      - metavariable-regex:
+          metavariable: $ALG
+          regex: '^"(?:DES|DESede|3DES|RC2|RC4|ARCFOUR|Blowfish)(?:/.*)?\"$'
+    metadata:
+      canonical_rule_id: CRYPTO-WEAK-CIPHER
+      masvs: MASVS-CRYPTO-1
+      cwe: CWE-327
+      confidence: likely
+      secaudit_severity: high
+
+  - id: SEMGREP-STATIC-IV
+    languages: [java, kotlin]
+    severity: ERROR
+    message: "Hardcoded byte array or constant passed to IvParameterSpec / GCMParameterSpec."
+    pattern-either:
+      - pattern: new IvParameterSpec(new byte[] { ... })
+      - pattern: new GCMParameterSpec($TAG, new byte[] { ... })
+      - pattern: IvParameterSpec(byteArrayOf(...))
+      - pattern: GCMParameterSpec($TAG, byteArrayOf(...))
+      - pattern: |
+          $IV = new byte[] { ... };
+          ...
+          new IvParameterSpec($IV)
+      - pattern: |
+          val $IV = byteArrayOf(...)
+          ...
+          IvParameterSpec($IV)
+      - pattern: |
+          $IV = new byte[] { ... };
+          ...
+          new GCMParameterSpec($TAG, $IV)
+    metadata:
+      canonical_rule_id: CRYPTO-STATICIV
+      masvs: MASVS-CRYPTO-2
+      cwe: CWE-1204
+      confidence: likely
+      secaudit_severity: high

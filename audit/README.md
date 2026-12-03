@@ -176,7 +176,7 @@ globals may be given before or after the command at any nesting depth.
 |---|---|
 | `preflight` | Checks every tool, device, MobSF and ZAP (and compares versions against tool_versions.json) |
 | `inventory [--apk X] [--platform P]` | SHA-256, signer cert, aapt badging, SDK levels (or `.ipa` `Info.plist`) |
-| `static [--apk X] [--platform P] [--no-decompile] [--no-cache] [--include-sdk-sources]` | apktool + jadx + 116 MASVS rules (Java, native `.so`, smali fallback; plus 33 manifest/resource/graph rules — 149 entries across 134 distinct ids) + component/permission graph + WebView trust-boundary analysis + bounded cross-platform asset/snapshot scan (or `.ipa` `Info.plist`/entitlements/Mach-O scan) |
+| `static [--apk X] [--platform P] [--no-decompile] [--no-cache] [--include-sdk-sources]` | apktool + jadx + 121 MASVS rules (Java, native `.so`, smali fallback; plus 33 manifest/resource/graph rules — 154 entries across 139 distinct ids) + component/permission graph + WebView trust-boundary analysis + bounded cross-platform asset/snapshot scan (or `.ipa` `Info.plist`/entitlements/Mach-O scan) |
 | `sca [--apk X]` | dependency-check (needs internet for the NVD feed) |
 | `apkid [--apk X]` | APKiD packer/obfuscator/anti-analysis/tracker triage (optional subprocess plugin; also runs inside `all`) |
 | `plugins [--apk X] [--list] [--name NAME] [--skip NAME]` | List discovered optional analyzer plugins, or run them (explicit `--name` overrides `enabled: false`; `--name` and `--skip` repeatable) |
@@ -566,9 +566,9 @@ and the ZAP API.
 
 ## Static analysis
 
-`static` scans three surfaces: jadx-decompiled Java/Kotlin (the 84-rule code
+`static` scans three surfaces: jadx-decompiled Java/Kotlin (the 89-rule code
 set — a `*.java` glob also matches `.kt` — including SDK-gated rules such as
-`IPC-RECEIVER-UNEXPORTED` on targetSdk 34+, whose regexes cross statement
+`IPC-RECEIVER-UNEXPORTED` / `IPC-PENDING-UNSAFE-IMPLICIT` on targetSdk 34+ and `IPC-UNTYPED-PARCELABLE` on targetSdk 33+, whose regexes cross statement
 boundaries and are gated by `min_target_sdk` against the decoded manifest's
 `targetSdkVersion` rather than by guesswork; an unknown SDK means the rule
 applies), bundled `lib/<abi>/*.so` (18 native rules: 9 ASCII string literal rules
@@ -590,7 +590,7 @@ full in-tree path (`lib/<abi>/name.so`) so libraries from different ABIs stay
 distinguishable.
 
 Plus 33 manifest/resource/graph rules over the decoded `AndroidManifest.xml` and
-resource XML — 149 rule entries in total, 134 distinct rule ids.
+resource XML — 154 rule entries in total, 139 distinct rule ids.
 
 Note on comment-level regexes: code rules match regex patterns over decompiled
 source text, so commented-out examples can still trigger regex-only heuristics
@@ -631,9 +631,9 @@ then falls back to static.json).
 `static_graph.build_component_graph()` builds a bounded component/permission
 graph (declared permissions, `<application android:permission>` inheritance,
 `<path-permission>` coverage, FileProvider `<paths>` roots, `openFile()`
-canonicalization, deep links and local Digital Asset Links) and
+canonicalization, deep links including Android 15 `<uri-relative-filter-group>`, bounded multi-hop intra-package helper resolution up to depth 3, Smali/Java `PendingIntent` mutability/`FLAG_ALLOW_UNSAFE_IMPLICIT_INTENT`, and local Digital Asset Links) and
 `static_webview.analyze_webview_surfaces()` builds a per-class WebView
-trust-boundary model (URL origin class × bridge/file-access surface). The graph
+trust-boundary model (URL/`loadData` origin class × `addJavascriptInterface` bridge / `evaluateJavascript` XSS sink / default `allowContentAccess` / origin-scoped `WebViewCompat.addWebMessageListener` / file-access surface). The graph
 and the WebView model are both written into `static.json` (plus the standalone
 `component_graph.json`); the report reads the graph from `static.json` first and
 falls back to the standalone file, and §4 lists a truncated-at-cap notice when
@@ -753,7 +753,8 @@ and do not reduce the score.
 | `NET-WEAK-CIPHER-SUITE` | Weak TLS cipher suite selected | high | MASVS-NETWORK-2 | CWE-327 | likely |
 | `KT-WEBVIEW-CLIENT` | Insecure WebViewClient object expression in Kotlin | high | MASVS-NETWORK-2 | CWE-295 | likely |
 | `NET-CERT-PINNING` | Certificate pinning in code (CertificatePinner) | info | MASVS-NETWORK-2 | CWE-295 | confirmed |
-| `STORE-PLAINTEXT` | Sensitive value written to SharedPreferences without encryption | medium | MASVS-STORAGE-1 | CWE-312 | likely |
+| `STORE-PLAINTEXT` | Sensitive value written to SharedPreferences, DataStore, or private file without encryption | medium | MASVS-STORAGE-1 | CWE-312 | likely |
+| `STORE-ENCRYPTED-DATASTORE` | Encrypted Jetpack DataStore (Tink AEAD / Keystore-backed) | info | MASVS-STORAGE-1 | CWE-312 | confirmed |
 | `STORE-EXTERNAL` | Data written to external storage | medium | MASVS-STORAGE-1 | CWE-312 | likely |
 | `STORE-MODE` | World-readable/writable SharedPreferences mode | high | MASVS-STORAGE-1 | CWE-732 | likely |
 | `STORE-SQLI` | SQL query constructed via string concatenation (SQLi risk) | high | MASVS-CODE-4 | CWE-89 | likely |
@@ -763,7 +764,7 @@ and do not reduce the score.
 | `STORE-UNENCRYPTED-REALM` | Realm database configured without encryptionKey | medium | MASVS-STORAGE-1 | CWE-312 | potential |
 | `STORE-UNENCRYPTED-ROOM` | Room database created without SQLCipher openHelperFactory | medium | MASVS-STORAGE-1 | CWE-312 | potential |
 | `STORE-UNENCRYPTED-MMKV` | MMKV store initialized without encryption cryptKey | medium | MASVS-STORAGE-1 | CWE-312 | potential |
-| `PLAT-ENCRYPTED-SP` | EncryptedSharedPreferences used | info | MASVS-STORAGE-1 | CWE-312 | confirmed |
+| `PLAT-ENCRYPTED-SP` | Deprecated EncryptedSharedPreferences / MasterKey used | info | MASVS-STORAGE-1 | CWE-312 | confirmed |
 | `LOG-SENSITIVE` | Possibly sensitive data written to logcat | medium | MASVS-PRIVACY-1 | CWE-532 | potential |
 | `LOG-TOKEN-DUMP` | Entire object/token dumped to log | low | MASVS-PRIVACY-1 | CWE-532 | potential |
 | `PRIV-BROADCAST` | Sensitive data broadcast without permission | medium | MASVS-PRIVACY-1 | CWE-927 | potential |
@@ -777,6 +778,8 @@ and do not reduce the score.
 | `WEB-JS-ENABLED` | JavaScript enabled in WebView | low | MASVS-PLATFORM-2 | CWE-749 | potential |
 | `WEB-FILE-ACCESS` | WebView file/universal access from file URLs enabled | high | MASVS-PLATFORM-2 | CWE-79 | likely |
 | `WEB-UNIVERSAL-FILE-ACCESS` | WebView universal file access enabled | high | MASVS-PLATFORM-2 | CWE-79 | likely |
+| `WEB-CONTENT-ACCESS` | WebView content:// provider access enabled with untrusted content | medium | MASVS-PLATFORM-2 | CWE-200 | potential |
+| `WEB-EVALUATE-JS` | WebView evaluateJavascript with dynamic script expression | high | MASVS-PLATFORM-2 | CWE-79 | potential |
 | `WEB-SSL-ERROR` | WebView proceeds through TLS errors | critical | MASVS-NETWORK-2 | CWE-295 | likely |
 | `WEB-INTENT-SCHEME` | Unsanitized intent:// scheme handling in WebView | high | MASVS-PLATFORM-2 | CWE-926 | likely |
 | `WEB-INTENT-REDIRECT` | Arbitrary intent redirection or URL load in shouldOverrideUrlLoading | high | MASVS-PLATFORM-2 | CWE-926 | potential |
@@ -793,6 +796,8 @@ and do not reduce the score.
 | `IPC-INTENT-REDIRECT` | Intent redirection / reflection vulnerability | high | MASVS-PLATFORM-3 | CWE-926 | likely |
 | `IPC-DYNAMIC-LOAD` | Dynamic code loading (DexClassLoader) | high | MASVS-RESILIENCE-2 | CWE-470 | likely |
 | `IPC-RECEIVER-UNEXPORTED` | registerReceiver without RECEIVER_NOT_EXPORTED | medium | MASVS-PLATFORM-2 | CWE-925 | potential |
+| `IPC-PENDING-UNSAFE-IMPLICIT` | PendingIntent opts into FLAG_ALLOW_UNSAFE_IMPLICIT_INTENT (Android 14+) | high | MASVS-PLATFORM-3 | CWE-1022 | likely |
+| `IPC-UNTYPED-PARCELABLE` | Legacy untyped getParcelableExtra/getSerializableExtra used on Android 13+ | medium | MASVS-PLATFORM-1 | CWE-502 | potential |
 | `IPC-PROVIDER-OPENFILE` | ContentProvider openFile path traversal exposure | medium | MASVS-CODE-4 | CWE-22 | potential |
 | `CODE-ZIP-SLIP` | Arbitrary file overwrite via Zip Slip traversal | high | MASVS-CODE-4 | CWE-22 | potential |
 | `PLAT-OVERLAY-WINDOW` | System overlay window type used | medium | MASVS-PLATFORM-3 | CWE-1021 | likely |
@@ -1201,10 +1206,10 @@ set; children inherit the full environment only when `plugins.inherit_env` is se
   first (scans decoded `apktool/` and decompiled `jadx/sources/` trees). Invokes
   `semgrep scan --json --metrics=off` strictly as a subprocess
   (`LGPL-2.1-or-later` engine) using **local rules only**
-  (`audit/plugins/semgrep/rules/`, contained within the repository root); Semgrep
+  (`audit/plugins/semgrep/rules/`, curated Java/Kotlin rules for SQLi/ContentProvider injection, WebView JS bridge/`evaluateJavascript`, PendingIntent mutability/`FLAG_ALLOW_UNSAFE_IMPLICIT_INTENT`, Intent redirection, Zip Slip, insecure TrustManager, and weak cipher/static IV, contained within the repository root); Semgrep
   Registry rules and remote configs are rejected to preserve offline execution
   and license compliance. Findings reuse `rules_code.classify_path()` for
-  third-party/platform filtering, pass through `common.redact()`, and persist to
+  third-party/platform filtering, pass through `common.redact()`, map onto SecAudit canonical rule IDs via `schema.CANONICAL_ALIASES` for cross-engine deduplication, and persist to
   `findings.semgrep.json`. Use `./sec-audit plugins --list` or
   `./sec-audit plugins --name semgrep --apk <apk>` to run directly (explicit
   `--name` overrides `enabled: false`, and `--skip <name>` excludes plugins; in
@@ -1566,7 +1571,7 @@ Per-app report anatomy:
 | — | Header | package, version, APK path, SHA-256, timestamp, framework line, engagement metadata |
 | 1 | Summary | severity counts, **risk score/100** + rating, §1.1 stage coverage, §1.2 control coverage (MASVS v2.1.0), §1.3 occurrences by rule |
 | 2 | Coverage by MASVS control | findings, worst severity, verdict and examples per control |
-| 3 | Positive controls | controls observed in the app (`EncryptedSharedPreferences`, `CertificatePinner`, …) |
+| 3 | Positive controls | controls observed in the app (`CertificatePinner`, encrypted DataStore, …) |
 | 4 | Findings | numbered blocks: rule, severity, confidence, CWE, evidence, impact, remediation, verify |
 | 5 | Methodology | what ran and how |
 | 6 | Limitations | plus the framework coverage statement when applicable |
@@ -1916,7 +1921,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1334 passed, 6 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1342 passed, 6 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .
