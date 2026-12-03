@@ -99,6 +99,11 @@
       "min_length": 16,
       "resource_file_max_bytes": 2097152,
       "resource_total_max_bytes": 20971520
+    },
+    "crossplatform": {
+      "max_file_bytes": 67108864,
+      "max_total_bytes": 134217728,
+      "chunk_bytes": 1048576
     }
   },
   "native": {

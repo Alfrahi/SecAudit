@@ -14,6 +14,7 @@ from lib import dynamic as D
 from lib import masvs_taxonomy as T
 from lib import rules_code as RC
 from lib import rules_manifest as RM
+from lib import static_crossplatform as SX
 
 
 class TestMasvsTaxonomyValidity(unittest.TestCase):
@@ -165,6 +166,14 @@ class TestMasvsTaxonomyValidity(unittest.TestCase):
             self.assertEqual(tax[rid]["masvs"], r["masvs"], f"MASVS mismatch for {rid}")
             if r.get("cwe"):
                 self.assertIn(r["cwe"], tax[rid]["cwe"], f"CWE mismatch for {rid}")
+
+        for rid, r in SX.CROSSPLATFORM_RULE_META.items():
+            static_by_id[rid] = r
+            self.assertIn(rid, tax, f"Missing {rid} in rule_taxonomy.json")
+            self.assertEqual(tax[rid]["masvs"], r["masvs"], f"MASVS mismatch for {rid}")
+            if r.get("cwe"):
+                self.assertIn(r["cwe"], tax[rid]["cwe"], f"CWE mismatch for {rid}")
+            self.assertTrue(r.get("impact"), f"Missing impact for {rid}")
 
         dyn_src = (ROOT / "audit" / "lib" / "dynamic.py").read_text(encoding="utf-8")
         dyn_by_id = {

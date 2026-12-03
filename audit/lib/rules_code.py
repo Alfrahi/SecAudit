@@ -1562,6 +1562,12 @@ REDACT_RULES = {
     "NATIVE-CRYPTO-STATIC-IV",
     "NATIVE-HARDENING-RPATH",
     "CRYPTO-ATTESTATION-CHALLENGE",
+    "XPLAT-RN-SECRET",
+    "XPLAT-FLUTTER-SECRET",
+    "XPLAT-UNITY-SECRET",
+    "XPLAT-XAMARIN-SECRET",
+    "XPLAT-CORDOVA-SECRET",
+    "XPLAT-CAPACITOR-SECRET",
 }
 
 # Remediation/verification guidance for report rendering.  `note` already
@@ -2023,6 +2029,132 @@ RULE_META = {
     "NATIVE-JNI-EXPORT": {
         "remediation": "Audit each exported Java_* and JNI_OnLoad entrypoint for input bounds checks, integer overflows, and anti-tampering assumptions.",
         "verify": "Review exported .dynsym Java_* functions against documented JNI interfaces and ensure unneeded internal symbols use hidden visibility.",
+    },
+    "XPLAT-RN-HERMES": {
+        "remediation": "Verify sensitive secrets are never embedded in JS/Hermes bundles and pair static string scanning with runtime dynamic instrumentation.",
+        "verify": "Confirm no hardcoded secrets or insecure cleartext API URLs appear in the Hermes string table or dynamic network captures.",
+        "impact": "Java/Kotlin AST rules cannot inspect Hermes bytecode logic; embedded constants may still expose endpoints, feature flags, or tokens.",
+        "note": "React Native Hermes bytecode bundle inspection coverage marker (bounded header and string table scan).",
+    },
+    "XPLAT-RN-CLEARTEXT": {
+        "remediation": "Migrate API and asset endpoints to HTTPS with valid TLS validation.",
+        "verify": "Inspect the React Native bundle network configuration and capture traffic during dynamic execution to verify HTTPS enforcement.",
+        "impact": "Network traffic over cleartext HTTP can be intercepted or tampered with by an on-path attacker.",
+        "note": "Extracted from bundled React Native JavaScript source or Hermes bytecode string table.",
+    },
+    "XPLAT-RN-SECRET": {
+        "remediation": "Remove private credentials from client bundles, issue short-lived user-scoped tokens from a backend, and revoke exposed secrets.",
+        "verify": "Search the rebuilt React Native bundle to confirm the secret literal has been removed.",
+        "impact": "Secrets embedded in client JS bundles or Hermes string tables are accessible to anyone inspecting the APK.",
+        "note": "Credential-shaped literal or secret token format extracted from a React Native bundle.",
+    },
+    "XPLAT-RN-ASYNCSTORAGE": {
+        "remediation": "Store sensitive tokens in Android Keystore-backed encrypted storage (such as react-native-keychain) rather than plain AsyncStorage.",
+        "verify": "Inspect on-device RKStorage SQLite/SharedPreferences after sign-in to confirm sensitive values are absent or encrypted.",
+        "impact": "Sensitive session tokens, credentials, or PII stored in plain AsyncStorage can be extracted from device backups or rooted devices.",
+        "note": "Triggered on AsyncStorage key usage matching sensitive credential/token names.",
+    },
+    "XPLAT-FLUTTER-METADATA": {
+        "remediation": "Treat Dart snapshot string constants as public to attackers and verify dynamic TLS behavior with BoringSSL-aware instrumentation during authorised testing.",
+        "verify": "Check libapp.so/flutter_assets extracted literals and verify API transport security under dynamic traffic observation.",
+        "impact": "Dart application logic compiled into libapp.so is opaque to Java AST rules, and dynamic HTTPS interception requires Flutter BoringSSL hooks.",
+        "note": "Flutter AOT Dart snapshot and BoringSSL runtime metadata coverage marker.",
+    },
+    "XPLAT-FLUTTER-CLEARTEXT": {
+        "remediation": "Upgrade all production Flutter endpoints to HTTPS.",
+        "verify": "Confirm live Flutter network connections use TLS and reject cleartext fallback.",
+        "impact": "Traffic sent over plain HTTP exposes requests and responses to interception and tampering.",
+        "note": "Extracted from Flutter Dart snapshot (libapp.so), kernel blob, or flutter_assets bundle.",
+    },
+    "XPLAT-FLUTTER-SECRET": {
+        "remediation": "Move private credentials server-side, rotate any exposed token, and use ephemeral per-session credentials on the client.",
+        "verify": "Verify the token string is no longer present in libapp.so or assets.",
+        "impact": "Keys embedded in libapp.so or bundled Flutter assets can be recovered with simple string extraction.",
+        "note": "Credential-shaped token format matched inside extracted strings from Flutter snapshot or flutter_assets.",
+    },
+    "XPLAT-UNITY-IL2CPP": {
+        "remediation": "Avoid embedding secrets in C# string literals stored in global-metadata.dat and enforce transport security at runtime.",
+        "verify": "Review extracted metadata strings for exposed endpoints or credentials and test network traffic dynamically.",
+        "impact": "C# game/application logic is compiled to native IL2CPP code and is not covered by Java/Kotlin AST checks.",
+        "note": "Unity IL2CPP global-metadata.dat header and bounded string scan coverage marker.",
+    },
+    "XPLAT-UNITY-CLEARTEXT": {
+        "remediation": "Switch UnityWebRequest/network calls to HTTPS endpoints.",
+        "verify": "Capture live Unity runtime traffic and confirm HTTPS usage.",
+        "impact": "Cleartext Unity HTTP requests are vulnerable to passive observation and active manipulation.",
+        "note": "Extracted from Unity IL2CPP global-metadata.dat or libil2cpp.so printable strings.",
+    },
+    "XPLAT-UNITY-SECRET": {
+        "remediation": "Remove embedded secrets from client builds and rotate exposed keys.",
+        "verify": "Re-scan built global-metadata.dat and libil2cpp.so after remediation.",
+        "impact": "Secrets embedded in global-metadata.dat or libil2cpp.so are trivial to dump statically from the APK.",
+        "note": "Credential-shaped token format matched in Unity IL2CPP metadata or native strings.",
+    },
+    "XPLAT-XAMARIN-ASSEMBLIES": {
+        "remediation": "Protect sensitive server communication with TLS, avoid client secrets in managed assemblies, and pair static scans with dynamic runtime checks.",
+        "verify": "Inspect decompiled user assemblies and verify dynamic API traffic.",
+        "impact": "C#/.NET IL assemblies contain application logic outside Java/Kotlin rules and may embed endpoints or credentials in ASCII or UTF-16LE #US heaps.",
+        "note": "Xamarin/.NET MAUI assemblies.blob (XABA/XALZ) or assemblies/*.dll bounded inspection marker.",
+    },
+    "XPLAT-XAMARIN-CLEARTEXT": {
+        "remediation": "Use HTTPS endpoints in HttpClient/WebClient calls.",
+        "verify": "Inspect managed assembly HTTP configuration and live traffic.",
+        "impact": "Cleartext HTTP communication exposes data in transit.",
+        "note": "Extracted from Xamarin/.NET user assembly ASCII or UTF-16LE (#US) strings.",
+    },
+    "XPLAT-XAMARIN-SECRET": {
+        "remediation": "Remove client-side secrets from managed assemblies and rotate exposed tokens.",
+        "verify": "Confirm the credential literal is removed from packaged assemblies.",
+        "impact": "Managed .NET assemblies can be decompiled directly to C# source.",
+        "note": "Credential-shaped token format detected in Xamarin/.NET user assembly ASCII or UTF-16LE (#US) strings.",
+    },
+    "XPLAT-CORDOVA-CONFIG": {
+        "remediation": "Restrict <access origin> and <allow-navigation> to explicit https:// origins, scope <allow-intent> tightly, disable AndroidInsecureFileModeEnabled and AllowUntrustedCerts, and remove cleartext plugins/preferences.",
+        "verify": "Inspect res/xml/config.xml for <access>, <allow-navigation>, <allow-intent>, <content>, and security <preference> directives.",
+        "impact": "Overly permissive origins or navigations let untrusted or MITM-tampered pages execute inside the Cordova WebView with access to native plugins.",
+        "note": "Cordova res/xml/config.xml widget security directive audit.",
+    },
+    "XPLAT-CORDOVA-CLEARTEXT": {
+        "remediation": "Migrate all remote API and resource URLs in assets/www/ to HTTPS.",
+        "verify": "Search assets/www/ for http:// URLs and confirm dynamic traffic uses TLS.",
+        "impact": "Cleartext HTTP requests from the Cordova WebView can be intercepted or modified on untrusted networks.",
+        "note": "Extracted from Cordova web assets under assets/www/.",
+    },
+    "XPLAT-CORDOVA-SECRET": {
+        "remediation": "Remove private credentials from Cordova assets, issue short-lived server-backed tokens, and rotate any exposed values.",
+        "verify": "Search assets/www/ and res/xml/config.xml to confirm the secret literal is removed.",
+        "impact": "Secrets embedded in Cordova web assets or config.xml are directly readable after unpacking the APK.",
+        "note": "Credential-shaped literal or secret token format extracted from Cordova assets or config.xml.",
+    },
+    "XPLAT-CORDOVA-STORAGE": {
+        "remediation": "Store sensitive tokens in Android Keystore-backed encrypted storage plugins rather than localStorage or sessionStorage.",
+        "verify": "Inspect WebView Local Storage and app storage directories on-device after sign-in to confirm sensitive values are absent or encrypted.",
+        "impact": "Tokens, credentials, or session state written to plain WebView storage are persisted unencrypted on disk.",
+        "note": "Triggered when Cordova JS assets access sensitive keys via localStorage, sessionStorage, or NativeStorage.",
+    },
+    "XPLAT-CAPACITOR-CONFIG": {
+        "remediation": "Set server.androidScheme to 'https', remove dev server.url and server.cleartext=true, restrict server.allowNavigation to trusted HTTPS hosts, and disable allowMixedContent and webContentsDebuggingEnabled.",
+        "verify": "Inspect assets/capacitor.config.json server and android sections before release.",
+        "impact": "Cleartext schemes, remote server.url overrides, or wildcard allowNavigation expose the Capacitor WebView and its native plugin bridge to untrusted origins.",
+        "note": "Capacitor assets/capacitor.config.json configuration audit.",
+    },
+    "XPLAT-CAPACITOR-CLEARTEXT": {
+        "remediation": "Upgrade all remote API and asset endpoints in assets/public/ to HTTPS.",
+        "verify": "Search assets/public/ for http:// URLs and capture dynamic traffic to confirm TLS.",
+        "impact": "Cleartext HTTP requests issued from the Capacitor WebView or native HTTP layer are vulnerable to interception and tampering.",
+        "note": "Extracted from Capacitor web assets under assets/public/.",
+    },
+    "XPLAT-CAPACITOR-SECRET": {
+        "remediation": "Remove embedded credentials from Capacitor assets, fetch ephemeral tokens from an authenticated backend, and revoke exposed secrets.",
+        "verify": "Search assets/public/ and assets/capacitor.config.json to confirm the secret is gone.",
+        "impact": "Secrets embedded in Capacitor web bundles or configuration files can be recovered by anyone inspecting the APK.",
+        "note": "Credential-shaped literal or secret token format extracted from Capacitor web assets or config JSON.",
+    },
+    "XPLAT-CAPACITOR-STORAGE": {
+        "remediation": "Encrypt sensitive credentials and tokens with Android Keystore-backed secure storage instead of plain Preferences or localStorage.",
+        "verify": "Inspect CapacitorStorage SharedPreferences XML and WebView Local Storage after authentication to confirm sensitive values are encrypted or absent.",
+        "impact": "Capacitor Preferences (SharedPreferences) and WebView localStorage store items unencrypted and extractable via backups or rooted devices.",
+        "note": "Triggered when Capacitor JS assets access sensitive keys via Preferences/Storage or Web Storage.",
     },
 }
 

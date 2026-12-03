@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import struct
 import sys
 import tempfile
@@ -13,7 +14,9 @@ sys.path.insert(0, str(ROOT / "audit"))
 
 from lib import common as C  # noqa: E402
 from lib import coverage_engine as CE  # noqa: E402
+from lib import masvs_taxonomy as MT  # noqa: E402
 from lib import report as R  # noqa: E402
+from lib import rules_code as RC  # noqa: E402
 from lib import schema as SC  # noqa: E402
 from lib import static as S  # noqa: E402
 from lib import static_crossplatform as SX  # noqa: E402
@@ -260,6 +263,650 @@ class TestCrossPlatformExtractors(unittest.TestCase):
             self.assertIn("Coverage note (cross-platform static)", md)
             self.assertIn("opaque=1024B", md)
             self.assertIn("Static coverage limitation: cross-platform assets (react_native)", md)
+
+
+def _compress_lz4_literals_only(raw: bytes) -> bytes:
+    """Encode ``raw`` as a valid literal-only raw LZ4 block."""
+    n = len(raw)
+    if n < 15:
+        return bytes([n << 4]) + raw
+    out = bytearray([0xF0])
+    rem = n - 15
+    while rem >= 255:
+        out.append(255)
+        rem -= 255
+    out.append(rem)
+    out.extend(raw)
+    return bytes(out)
+
+
+def _make_xalz(raw: bytes, *, desc_idx: int = 1, payload: bytes | None = None) -> bytes:
+    comp = payload if payload is not None else _compress_lz4_literals_only(raw)
+    return b"XALZ" + struct.pack("<II", desc_idx, len(raw)) + comp
+
+
+def _encode_compressed_uint(val: int) -> bytes:
+    if val <= 0x7F:
+        return bytes([val])
+    if val <= 0x3FFF:
+        return struct.pack(">H", val | 0x8000)
+    return struct.pack(">I", val | 0xC0000000)
+
+
+def _make_dotnet_pe_with_us(
+    user_strings: list[str],
+    *,
+    module_name: str = "",
+    ascii_extras: tuple[str, ...] = (),
+) -> bytes:
+    """Build a minimal MZ+BSJB .NET PE binary with optional #~ Module name and #US heap."""
+    us_buf = bytearray(b"\x00")
+    for s in user_strings:
+        encoded = s.encode("utf-16-le") + b"\x00"
+        us_buf.extend(_encode_compressed_uint(len(encoded)))
+        us_buf.extend(encoded)
+
+    str_heap = bytearray(b"\x00")
+    mod_idx = 0
+    if module_name:
+        mod_idx = len(str_heap)
+        str_heap.extend(module_name.encode("utf-8") + b"\x00")
+
+    streams: list[tuple[str, bytes]] = []
+    if module_name:
+        # Minimal #~ tables header: only Module table (bit 0) valid, 1 row.
+        tbl_hdr = bytearray(24)
+        tbl_hdr[6] = 0x00  # 2-byte heap indices
+        struct.pack_into("<Q", tbl_hdr, 8, 1)  # Valid bit 0 = Module
+        tbl_hdr.extend(struct.pack("<I", 1))  # 1 Module row
+        # Module row: Generation(2), Name(2), Mvid(2), EncId(2), EncBaseId(2)
+        tbl_hdr.extend(struct.pack("<HHHHH", 0, mod_idx, 0, 0, 0))
+        streams.append(("#~", bytes(tbl_hdr)))
+        streams.append(("#Strings", bytes(str_heap)))
+    streams.append(("#US", bytes(us_buf)))
+
+    ver_str = b"v4.0.30319\x00\x00"  # 12 bytes, 4-byte aligned
+    bsjb_prefix = b"BSJB" + struct.pack("<HHII", 1, 1, 0, len(ver_str)) + ver_str + struct.pack("<HH", 0, len(streams))
+    hdr_entries_size = 0
+    for name, _ in streams:
+        name_len = len(name.encode("ascii")) + 1
+        hdr_entries_size += 8 + ((name_len + 3) & ~3)
+
+    data_cursor = len(bsjb_prefix) + hdr_entries_size
+    stream_headers = bytearray()
+    stream_payloads = bytearray()
+    for name, sdata in streams:
+        stream_headers.extend(struct.pack("<II", data_cursor, len(sdata)))
+        raw_name = name.encode("ascii") + b"\x00"
+        pad = (-len(raw_name)) & 3
+        stream_headers.extend(raw_name + b"\x00" * pad)
+        stream_payloads.extend(sdata)
+        data_cursor += len(sdata)
+
+    bsjb = bsjb_prefix + bytes(stream_headers) + bytes(stream_payloads)
+    tail = b"\x00" + b"\x00".join(s.encode("ascii") for s in ascii_extras) + b"\x00" if ascii_extras else b""
+    return b"MZ" + b"\x00" * 62 + bsjb + tail
+
+
+def _make_xaba_blob(
+    entries: list[bytes],
+    *,
+    store_id: int = 0x12345678,
+    global_count: int = 0,
+) -> bytes:
+    """Build a synthetic Xamarin/MAUI XABA blob header + entry table + payloads."""
+    header = b"XABA" + struct.pack("<4I", 1, len(entries), global_count, store_id)
+    table_size = len(entries) * 24
+    offset = len(header) + table_size
+    table = bytearray()
+    body = bytearray()
+    for data in entries:
+        table.extend(struct.pack("<6I", offset, len(data), 0, 0, 0, 0))
+        body.extend(data)
+        offset += len(data)
+    return header + bytes(table) + bytes(body)
+
+
+class TestCordovaAndCapacitorExtraction(unittest.TestCase):
+    """Tests for Cordova & Capacitor config and web-asset static analyzers."""
+
+    def test_cordova_config_and_www_assets_findings_and_redaction(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            xml_dir = root / "res" / "xml"
+            www_dir = root / "assets" / "www"
+            (www_dir / "js").mkdir(parents=True)
+            (www_dir / "node_modules" / "evil-dep").mkdir(parents=True)
+            xml_dir.mkdir(parents=True)
+
+            (xml_dir / "config.xml").write_text(
+                """<?xml version='1.0' encoding='utf-8'?>
+<widget id="com.example.cordova" version="1.0.0" xmlns="http://www.w3.org/ns/widgets">
+  <name>DemoCordova</name>
+  <content src="http://staging.cordova-demo.test:8080/index.html" />
+  <access origin="*" />
+  <access origin="http://legacy.cordova-demo.test" />
+  <allow-navigation href="http://*/*" />
+  <allow-intent href="sms:*" />
+  <preference name="AndroidInsecureFileModeEnabled" value="true" />
+  <preference name="cleartextTrafficPermitted" value="true" />
+  <feature name="Cleartext">
+    <param name="android-package" value="com.example.CordovaHttpCleartextPlugin" />
+  </feature>
+</widget>
+""",
+                encoding="utf-8",
+            )
+            (www_dir / "js" / "app.js").write_text(
+                'const endpoint = "http://api.cordova-demo.test/v2/auth";\n'
+                'const api_key = "CordovaTopSecretValue_99";\n'
+                'const slackTok = "xoxb-1234567890abcd";\n'
+                'localStorage.setItem("auth_token", userJwt);\n',
+                encoding="utf-8",
+            )
+            # Noise directories/files that must be skipped cleanly
+            (www_dir / "node_modules" / "evil-dep" / "index.js").write_text(
+                'const u = "http://ignored-node-modules.test/v1";\n'
+                'const api_secret = "ShouldBeSkippedNodeModSecret1";\n',
+                encoding="utf-8",
+            )
+            (www_dir / "js" / "jquery.min.js").write_text(
+                'const u = "http://ignored-vendor-jquery.test/v1";\n',
+                encoding="utf-8",
+            )
+            (www_dir / "js" / "app.js.map").write_text(
+                '{"sourcesContent":["http://ignored-sourcemap.test/v1"]}',
+                encoding="utf-8",
+            )
+
+            cov: dict = {}
+            fw = {"name": "cordova", "language": "JavaScript", "opaque": True, "evidence": ["assets/www/cordova.js"]}
+            findings = SX.scan_crossplatform(root, framework=fw, coverage=cov)
+            by_id: dict[str, list] = {}
+            for f in findings:
+                by_id.setdefault(f.rule_id, []).append(f)
+
+            self.assertIn("XPLAT-CORDOVA-CONFIG", by_id)
+            cfg_f = by_id["XPLAT-CORDOVA-CONFIG"][0]
+            cfg_ev = cfg_f.evidence
+            cfg_issues = " ".join(cfg_f.extra.get("issues", []))
+            self.assertIn("access origin='*'", cfg_ev)
+            self.assertIn("allow-navigation", cfg_ev)
+            self.assertIn("AndroidInsecureFileModeEnabled", cfg_ev)
+            self.assertIn("cleartext", cfg_issues.lower())
+
+            self.assertIn("XPLAT-CORDOVA-CLEARTEXT", by_id)
+            clear_ev = " ".join(f.evidence for f in by_id["XPLAT-CORDOVA-CLEARTEXT"])
+            self.assertIn("http://api.cordova-demo.test/v2/auth", clear_ev)
+            self.assertNotIn("ignored-node-modules.test", clear_ev)
+            self.assertNotIn("ignored-vendor-jquery.test", clear_ev)
+            self.assertNotIn("ignored-sourcemap.test", clear_ev)
+
+            self.assertIn("XPLAT-CORDOVA-SECRET", by_id)
+            for sf in by_id["XPLAT-CORDOVA-SECRET"]:
+                self.assertNotIn("CordovaTopSecretValue_99", sf.evidence)
+                self.assertNotIn("xoxb-1234567890abcd", sf.evidence)
+                self.assertNotIn("ShouldBeSkippedNodeModSecret1", sf.evidence)
+
+            self.assertIn("XPLAT-CORDOVA-STORAGE", by_id)
+            self.assertIn("auth_token", by_id["XPLAT-CORDOVA-STORAGE"][0].evidence)
+            self.assertIn("crossplatform_scan", cov)
+            self.assertGreater(cov["crossplatform_scan"]["scanned_bytes"], 0)
+
+    def test_cordova_clean_config_and_unrelated_xml_ignored(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            xml_dir = root / "res" / "xml"
+            xml_dir.mkdir(parents=True)
+            # Non-Cordova Android PreferenceScreen in res/xml/config.xml must NOT fire
+            (xml_dir / "config.xml").write_text(
+                '<PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android">'
+                '<SwitchPreference android:key="enable" android:title="On" />'
+                "</PreferenceScreen>",
+                encoding="utf-8",
+            )
+            self.assertFalse(SX._is_cordova_config_xml(xml_dir / "config.xml", root))
+            findings = SX.scan_crossplatform(root, framework={"name": "native", "opaque": False})
+            self.assertEqual([f for f in findings if f.rule_id == "XPLAT-CORDOVA-CONFIG"], [])
+
+            # Clean Cordova <widget> with HTTPS and localhost only
+            (xml_dir / "config.xml").write_text(
+                '<?xml version="1.0" encoding="utf-8"?>\n'
+                '<widget id="com.example.clean" xmlns="http://www.w3.org/ns/widgets">\n'
+                '  <content src="index.html" />\n'
+                '  <access origin="https://api.clean-cordova.example" />\n'
+                '  <allow-navigation href="http://localhost/*" />\n'
+                '  <preference name="AndroidInsecureFileModeEnabled" value="false" />\n'
+                "</widget>\n",
+                encoding="utf-8",
+            )
+            fw = {"name": "cordova", "language": "JavaScript", "opaque": True, "evidence": ["res/xml/config.xml"]}
+            findings_clean = SX.scan_crossplatform(root, framework=fw)
+            self.assertEqual([f for f in findings_clean if f.rule_id == "XPLAT-CORDOVA-CONFIG"], [])
+
+    def test_capacitor_config_and_public_assets_findings_and_clean(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pub_dir = root / "assets" / "public"
+            (pub_dir / "assets").mkdir(parents=True)
+            (pub_dir / "node_modules" / "x").mkdir(parents=True)
+
+            (root / "assets" / "capacitor.config.json").write_text(
+                json.dumps({
+                    "appId": "com.example.cap",
+                    "server": {
+                        "url": "http://192.168.10.25:8100",
+                        "cleartext": True,
+                        "androidScheme": "http",
+                        "allowNavigation": ["*", "http://dev.cap-demo.test"],
+                    },
+                    "android": {
+                        "allowMixedContent": True,
+                        "webContentsDebuggingEnabled": True,
+                    },
+                }),
+                encoding="utf-8",
+            )
+            (pub_dir / "main.js").write_text(
+                'const url = "http://api.cap-demo.test/graphql";\n'
+                'const client_secret = "CapRawSecretToken_8812";\n'
+                'Preferences.set({ key: "refresh_token", value: rt });\n'
+                'Preferences.set({ key: "ui_theme", value: "dark" });\n',
+                encoding="utf-8",
+            )
+            (pub_dir / "node_modules" / "x" / "mod.js").write_text(
+                'const bad = "http://ignored-cap-nodemod.test/api";',
+                encoding="utf-8",
+            )
+            (pub_dir / "assets" / "bundle.js.map").write_text(
+                'const bad = "http://ignored-cap-map.test/api";',
+                encoding="utf-8",
+            )
+
+            cov: dict = {}
+            fw = {"name": "capacitor", "language": "JavaScript", "opaque": True, "evidence": ["assets/capacitor.config.json"]}
+            findings = SX.scan_crossplatform(root, framework=fw, coverage=cov)
+            ids = {f.rule_id for f in findings}
+            self.assertIn("XPLAT-CAPACITOR-CONFIG", ids)
+            self.assertIn("XPLAT-CAPACITOR-CLEARTEXT", ids)
+            self.assertIn("XPLAT-CAPACITOR-SECRET", ids)
+            self.assertIn("XPLAT-CAPACITOR-STORAGE", ids)
+
+            cap_cfg = [f for f in findings if f.rule_id == "XPLAT-CAPACITOR-CONFIG"]
+            cfg_ev = " ".join(f.evidence for f in cap_cfg)
+            cfg_issues = " ".join(i for f in cap_cfg for i in f.extra.get("issues", []))
+            self.assertIn("cleartext=true", cfg_ev)
+            self.assertIn('server.androidScheme="http"', cfg_ev)
+            self.assertIn("allowMixedContent=true", cfg_issues)
+            self.assertIn("webContentsDebuggingEnabled=true", cfg_issues)
+
+            for f in findings:
+                if f.rule_id == "XPLAT-CAPACITOR-SECRET":
+                    self.assertNotIn("CapRawSecretToken_8812", f.evidence)
+            storage_ev = " ".join(f.evidence for f in findings if f.rule_id == "XPLAT-CAPACITOR-STORAGE")
+            self.assertIn("refresh_token", storage_ev)
+            self.assertNotIn("ui_theme", storage_ev)
+
+            # Clean Capacitor config emits no XPLAT-CAPACITOR-CONFIG
+            (root / "assets" / "capacitor.config.json").write_text(
+                json.dumps({
+                    "appId": "com.example.cap.clean",
+                    "server": {
+                        "androidScheme": "https",
+                        "cleartext": False,
+                        "allowNavigation": ["api.example.com"],
+                    },
+                    "android": {"allowMixedContent": False, "webContentsDebuggingEnabled": False},
+                }),
+                encoding="utf-8",
+            )
+            (pub_dir / "main.js").write_text('console.log("ok");\n', encoding="utf-8")
+            clean_findings = SX.scan_crossplatform(root, framework=fw)
+            self.assertEqual([f for f in clean_findings if f.rule_id == "XPLAT-CAPACITOR-CONFIG"], [])
+
+
+class TestXamarinXabaXalzAndUtf16Extraction(unittest.TestCase):
+    """Tests for Xamarin/MAUI XABA unpacking, bounded LZ4 XALZ decoding, and UTF-16LE/#US extraction."""
+
+    def test_lz4_block_matches_rle_and_long_literals_roundtrip(self):
+        # 1) Long literal (>280 bytes so 255 length-extension loop triggers)
+        long_raw = bytes((i % 251) + 1 for i in range(320))
+        self.assertEqual(SX.lz4_decompress_block(_compress_lz4_literals_only(long_raw)), long_raw)
+
+        # 2) Literals + back-reference match (4 literals "ABCD" + match offset=4 len=6 -> "ABCDABCDAB")
+        # token = (4 << 4) | 2  -> 4 literals, match_len = 2 + 4 = 6
+        with_match = bytes([0x42]) + b"ABCD" + struct.pack("<H", 4)
+        self.assertEqual(SX.lz4_decompress_block(with_match), b"ABCDABCDAB")
+
+        # 3) Overlapping RLE-style match (1 literal "Z" + match offset=1 len=5 -> "ZZZZZZ")
+        rle_block = bytes([0x11]) + b"Z" + struct.pack("<H", 1)
+        self.assertEqual(SX.lz4_decompress_block(rle_block), b"ZZZZZZ")
+
+    def test_lz4_and_xalz_bomb_and_corruption_guards(self):
+        # Decompression bomb via declared uncompressed size > max_out
+        hdr_bomb = b"XALZ" + struct.pack("<II", 0, 1024 * 1024) + bytes([0x10]) + b"A"
+        with self.assertRaises(ValueError):
+            SX.decompress_xalz(hdr_bomb, max_out=4096)
+
+        # Decompression bomb via repeated match exceeding max_out despite small input
+        # token=(1<<4)|15, literal='A', offset=1, match extra=200 => wants 220 bytes
+        bomb_block = bytes([0x1F]) + b"A" + struct.pack("<H", 1) + bytes([200])
+        with self.assertRaises(ValueError):
+            SX.lz4_decompress_block(bomb_block, max_out=64)
+
+        # Invalid match offset (0 or > output size)
+        with self.assertRaises(ValueError):
+            SX.lz4_decompress_block(bytes([0x10]) + b"A" + struct.pack("<H", 0))
+        with self.assertRaises(ValueError):
+            SX.lz4_decompress_block(bytes([0x10]) + b"A" + struct.pack("<H", 99))
+
+        # Truncated literal & wrong magic
+        with self.assertRaises(ValueError):
+            SX.lz4_decompress_block(bytes([0x50]) + b"AB")
+        with self.assertRaises(ValueError):
+            SX.decompress_xalz(b"BAD!" + b"\x00" * 16)
+
+    def test_xaba_xalz_unpacking_us_heap_utf16le_and_bcl_skip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            asm_dir = root / "assemblies"
+            asm_dir.mkdir(parents=True)
+
+            # Entry 0: BCL assembly mapped in manifest -> must be skipped
+            bcl_pe = _make_dotnet_pe_with_us(
+                ["http://ignored-bcl-mono.example.test/v1"],
+                module_name="Mono.Android.dll",
+            )
+            # Entry 1: User assembly in manifest, XALZ-compressed with #US UTF-16LE URL + secret
+            user_pe_1 = _make_dotnet_pe_with_us(
+                [
+                    "http://maui-backend.example.test/api/orders",
+                    'api_secret="MauiSecretToken_7766"',
+                ],
+                ascii_extras=("normalUserConfig",),
+            )
+            # Entry 2: No manifest entry, resolves Module name via BSJB #~ -> AppCore.dll + raw UTF-16LE URL
+            raw_utf16_extra = b"http://raw-utf16.example.test/v2".decode("ascii").encode("utf-16-le") + b"\x00\x00"
+            user_pe_2 = _make_dotnet_pe_with_us(
+                ["SafeUserPrompt"],
+                module_name="AppCore.dll",
+            ) + raw_utf16_extra
+
+            store_id = 0x11223344
+            blob_bytes = _make_xaba_blob(
+                [
+                    _make_xalz(bcl_pe, desc_idx=0),
+                    _make_xalz(user_pe_1, desc_idx=1),
+                    _make_xalz(user_pe_2, desc_idx=2),
+                ],
+                store_id=store_id,
+            )
+            (asm_dir / "assemblies.blob").write_bytes(blob_bytes)
+            (asm_dir / "assemblies.manifest").write_text(
+                "Hash 32 Hash 64 Blob ID Blob idx Name\n"
+                f"0x1111 0x2222 0x{store_id:08x} 0 Mono.Android\n"
+                f"0x3333 0x4444 0x{store_id:08x} 1 MyMauiCustomerApp.dll\n",
+                encoding="utf-8",
+            )
+
+            # Also include a standalone XALZ-compressed DLL file
+            standalone_pe = _make_dotnet_pe_with_us(["http://standalone-xalz.example.test/health"])
+            (asm_dir / "StandaloneXalz.dll").write_bytes(_make_xalz(standalone_pe, desc_idx=9))
+
+            fw = {"name": "xamarin", "language": "C#", "opaque": True, "evidence": ["assemblies/assemblies.blob"]}
+            cov: dict = {}
+            findings = SX.scan_crossplatform(root, framework=fw, coverage=cov)
+
+            by_id: dict[str, list] = {}
+            for f in findings:
+                by_id.setdefault(f.rule_id, []).append(f)
+
+            self.assertIn("XPLAT-XAMARIN-ASSEMBLIES", by_id)
+            blob_note = " ".join(f.evidence for f in by_id["XPLAT-XAMARIN-ASSEMBLIES"])
+            self.assertIn("XALZ decompressed", blob_note)
+            self.assertIn("1 BCL skipped", blob_note)
+
+            self.assertIn("XPLAT-XAMARIN-CLEARTEXT", by_id)
+            clear_ev = " ".join(f.evidence for f in by_id["XPLAT-XAMARIN-CLEARTEXT"])
+            self.assertIn("http://maui-backend.example.test/api/orders", clear_ev)
+            self.assertIn("http://raw-utf16.example.test/v2", clear_ev)
+            self.assertIn("http://standalone-xalz.example.test/health", clear_ev)
+            self.assertNotIn("ignored-bcl-mono.example.test", clear_ev)
+
+            self.assertIn("XPLAT-XAMARIN-SECRET", by_id)
+            for sf in by_id["XPLAT-XAMARIN-SECRET"]:
+                self.assertNotIn("MauiSecretToken_7766", sf.evidence)
+
+            # Corrupt standalone XALZ file falls back cleanly without raising
+            (asm_dir / "CorruptXalz.dll").write_bytes(b"XALZ" + struct.pack("<II", 1, 50) + b"\xFF\xFF")
+            fallback_findings = SX.scan_crossplatform(root, framework=fw)
+            self.assertTrue(any(f.rule_id == "XPLAT-XAMARIN-ASSEMBLIES" for f in fallback_findings))
+
+
+class TestChunkedBoundedStreamingAndParity(unittest.TestCase):
+    """Tests for chunked streaming >16MB cap removal, safety guards, and rule parity."""
+
+    def test_default_caps_raised_and_chunked_streaming_across_boundaries(self):
+        self.assertEqual(SX.XPLAT_MAX_FILE_BYTES, 64 * 1024 * 1024)
+        self.assertEqual(SX.XPLAT_MAX_TOTAL_BYTES, 128 * 1024 * 1024)
+        self.assertEqual(SX.XPLAT_CHUNK_BYTES, 1024 * 1024)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            assets = root / "assets"
+            lib_dir = root / "lib" / "arm64-v8a"
+            assets.mkdir(parents=True)
+            lib_dir.mkdir(parents=True)
+
+            # Build a JS bundle exceeding multiple chunks (chunk_bytes=512) and cap (max_file_bytes=4096)
+            # Place a cleartext URL right across byte offset 512 (boundary of chunk 0 & chunk 1),
+            # and a second tail URL beyond the 4096-byte per-file scan budget.
+            pad_a = "var _a = '" + ("x" * 490) + "';\n"
+            boundary_line = 'const boundaryUrl = "http://chunk-boundary.example.test/v1";\n'
+            pad_b = "// " + ("y" * 4200) + "\n"
+            beyond_cap = 'const beyond = "http://beyond-cap.example.test/v9";\n'
+            (assets / "index.android.bundle").write_text(pad_a + boundary_line + pad_b + beyond_cap, encoding="utf-8")
+
+            # Also build a binary Hermes/Flutter file exceeding chunk_bytes=512 with straddling string
+            bin_prefix = b"\x00" * 500
+            bin_url = b"http://bin-chunk.example.test/v2\x00"
+            bin_tail = b"\x00" * 5000
+            (lib_dir / "libapp.so").write_bytes(bin_prefix + bin_url + bin_tail)
+
+            cfg = {
+                "scan": {
+                    "crossplatform": {
+                        "max_file_bytes": 4096,
+                        "max_total_bytes": 16384,
+                        "chunk_bytes": 512,
+                    }
+                }
+            }
+            cov: dict = {}
+            fw = {"name": "react_native", "language": "JavaScript", "opaque": True, "evidence": ["assets/index.android.bundle"]}
+            findings = SX.scan_crossplatform(root, framework=fw, cfg=cfg, coverage=cov)
+            clear_ev = " ".join(f.evidence for f in findings if f.rule_id == "XPLAT-RN-CLEARTEXT")
+            self.assertIn("http://chunk-boundary.example.test/v1", clear_ev)
+            self.assertNotIn("beyond-cap.example.test", clear_ev)
+
+            xcov = cov["crossplatform_scan"]
+            self.assertEqual(xcov["chunk_bytes"], 512)
+            self.assertEqual(xcov["max_file_bytes"], 4096)
+            self.assertEqual(xcov["max_total_bytes"], 16384)
+            # Partial chunks were scanned instead of skipping the whole file as 0 bytes
+            self.assertEqual(xcov["scanned_bytes"], xcov["text_scanned_bytes"] + xcov["binary_strings_scanned_bytes"])
+            self.assertGreater(xcov["text_scanned_bytes"], 0)
+            self.assertGreater(xcov["skipped_cap_bytes"], 0)
+
+            # Binary chunk test via flutter fw
+            cov_fl: dict = {}
+            fw_fl = {"name": "flutter", "language": "Dart", "opaque": True, "evidence": ["lib/arm64-v8a/libapp.so"]}
+            fl_findings = SX.scan_crossplatform(root, framework=fw_fl, cfg=cfg, coverage=cov_fl)
+            fl_clear = " ".join(f.evidence for f in fl_findings if f.rule_id == "XPLAT-FLUTTER-CLEARTEXT")
+            self.assertIn("http://bin-chunk.example.test/v2", fl_clear)
+            self.assertGreater(cov_fl["crossplatform_scan"]["binary_strings_scanned_bytes"], 0)
+
+    def test_xplat_symlinks_rejected_safely(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            secret_outside = base / "outside_secret.js"
+            secret_outside.write_text('const api_key = "OutsideSecretValue9999";\n', encoding="utf-8")
+            outside_dir = base / "outside_dir"
+            outside_dir.mkdir()
+            (outside_dir / "nested.js").write_text(
+                'const api_secret = "OutsideDirSecretVal99";\n'
+                'const u = "http://outside-dir-symlink.example.test/v1";\n',
+                encoding="utf-8",
+            )
+            outside_asm_dir = base / "outside_asm"
+            outside_asm_dir.mkdir()
+            (outside_asm_dir / "Leak.dll").write_bytes(b"MZ\x00http://outside-asm-symlink.example.test/api\x00")
+
+            root = base / "apk"
+            www = root / "assets" / "www"
+            pub = root / "assets" / "public"
+            asm = root / "assemblies"
+            www.mkdir(parents=True)
+            pub.mkdir(parents=True)
+            try:
+                os.symlink(secret_outside, www / "leak.js")
+                os.symlink(outside_dir, www / "linked_dir")
+                os.symlink(outside_dir, pub / "linked_pub_dir")
+                os.symlink(outside_asm_dir, asm)
+            except OSError:
+                self.skipTest("symlinks not supported in test environment")
+
+            fw_c = {"name": "cordova", "language": "JavaScript", "opaque": True, "evidence": ["assets/www/"]}
+            findings_c = SX.scan_crossplatform(root, framework=fw_c)
+            self.assertEqual([f for f in findings_c if f.rule_id in ("XPLAT-CORDOVA-SECRET", "XPLAT-CORDOVA-CLEARTEXT")], [])
+
+            fw_p = {"name": "capacitor", "language": "JavaScript", "opaque": True, "evidence": ["assets/public/"]}
+            findings_p = SX.scan_crossplatform(root, framework=fw_p)
+            self.assertEqual([f for f in findings_p if f.rule_id in ("XPLAT-CAPACITOR-SECRET", "XPLAT-CAPACITOR-CLEARTEXT")], [])
+
+            fw_x = {"name": "xamarin", "language": "C#", "opaque": True, "evidence": ["assemblies/"]}
+            findings_x = SX.scan_crossplatform(root, framework=fw_x)
+            self.assertEqual([f for f in findings_x if f.rule_id == "XPLAT-XAMARIN-CLEARTEXT"], [])
+
+    def test_single_line_minified_js_overlap_catches_boundary_matches(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            assets = root / "assets"
+            assets.mkdir(parents=True)
+            # Chunk size = 65536 triggers single-line overlap when len(buf) > 65536 without newlines.
+            # Position the URL right across 65536 - 512 (the old disjoint cut offset!).
+            prefix = "var _a='" + ("a" * (65536 - 524)) + "';"
+            boundary_url = 'var u="http://singleline-overlap.example.test/api";'
+            tail = "var _b='" + ("b" * 1024) + "';"
+            payload = prefix + boundary_url + tail
+            self.assertNotIn("\n", payload)
+            (assets / "index.android.bundle").write_text(payload, encoding="utf-8")
+
+            cfg = {"scan": {"crossplatform": {"chunk_bytes": 65536, "max_file_bytes": 262144, "max_total_bytes": 262144}}}
+            fw = {"name": "react_native", "language": "JavaScript", "opaque": True, "evidence": ["assets/index.android.bundle"]}
+            findings = SX.scan_crossplatform(root, framework=fw, cfg=cfg)
+            urls = " ".join(f.evidence for f in findings if f.rule_id == "XPLAT-RN-CLEARTEXT")
+            self.assertIn("http://singleline-overlap.example.test/api", urls)
+
+    def test_cordova_xml_rejects_doctype_and_entity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            xml_dir = root / "res" / "xml"
+            xml_dir.mkdir(parents=True)
+            cfg_xml = xml_dir / "config.xml"
+            cfg_xml.write_text(
+                '<?xml version="1.0"?>\n'
+                '<!DOCTYPE widget [<!ENTITY lol "lol">]>\n'
+                '<widget id="com.example.xxe"><access origin="*" />&lol;</widget>\n',
+                encoding="utf-8",
+            )
+            self.assertFalse(SX._is_cordova_config_xml(cfg_xml, root))
+            findings = SX.scan_crossplatform(root, framework={"name": "cordova", "opaque": True})
+            self.assertEqual([f for f in findings if f.rule_id == "XPLAT-CORDOVA-CONFIG"], [])
+
+    def test_incidental_bsjb_before_dotnet_us_does_not_suppress_extraction(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            asm_dir = root / "assemblies"
+            asm_dir.mkdir(parents=True)
+            real_pe = _make_dotnet_pe_with_us(["http://after-incidental-bsjb.example.test/v1"])
+            # Prepend garbage containing an incidental BSJB 4-byte sequence followed by padding > 1KB
+            blob = b"MZ" + b"\x00" * 32 + b"BSJB\xff\xff\xff\xff\x00\x00" + b"\x00" * 1200 + real_pe
+            (asm_dir / "MultiBsjb.dll").write_bytes(blob)
+
+            fw = {"name": "xamarin", "language": "C#", "opaque": True, "evidence": ["assemblies/MultiBsjb.dll"]}
+            findings = SX.scan_crossplatform(root, framework=fw)
+            clear_ev = " ".join(f.evidence for f in findings if f.rule_id == "XPLAT-XAMARIN-CLEARTEXT")
+            self.assertIn("http://after-incidental-bsjb.example.test/v1", clear_ev)
+
+    def test_corrupt_xalz_skips_compressed_garbage_strings(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            asm_dir = root / "assemblies"
+            asm_dir.mkdir(parents=True)
+            # Crafted XALZ header with invalid LZ4 payload carrying an ASCII URL inside corrupted tail:
+            # decompression must reject and NOT scan raw payload bytes as valid PE strings.
+            fake_tail = b"\xff\xff" + b"http://compressed-noise.example.test/ignored" + b"\x00"
+            (asm_dir / "Broken.dll").write_bytes(b"XALZ" + struct.pack("<II", 1, 500) + fake_tail)
+
+            fw = {"name": "xamarin", "language": "C#", "opaque": True, "evidence": ["assemblies/Broken.dll"]}
+            findings = SX.scan_crossplatform(root, framework=fw)
+            x_meta = [f for f in findings if f.rule_id == "XPLAT-XAMARIN-ASSEMBLIES"]
+            self.assertTrue(x_meta and x_meta[0].extra.get("xalz_decompression_error") is True)
+            self.assertEqual([f for f in findings if f.rule_id == "XPLAT-XAMARIN-CLEARTEXT"], [])
+
+    def test_max_decompressed_bytes_config_capped_and_validated(self):
+        cfg_huge = C.as_config({"scan": {"crossplatform": {"max_decompressed_bytes": 10**12}}})
+        _mf, _mt, _ck, max_decomp = SX._xplat_caps(cfg_huge)
+        self.assertEqual(max_decomp, SX.XPLAT_MAX_DECOMPRESSED_BYTES)
+
+        warns = C.validate_config({"scan": {"crossplatform": {"max_decompressed_bytes": -5, "chunk_bytes": True}}})
+        self.assertTrue(any("scan.crossplatform.max_decompressed_bytes" in w for w in warns))
+        self.assertTrue(any("scan.crossplatform.chunk_bytes" in w for w in warns))
+
+    def test_vendor_filter_preserves_app_files_with_framework_prefixes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            js_dir = root / "assets" / "www" / "js"
+            js_dir.mkdir(parents=True)
+            (js_dir / "react-app.js").write_text('const u = "http://react-app-own.example.test/v1";\n', encoding="utf-8")
+            (js_dir / "angular-auth.js").write_text('const u = "http://angular-auth-own.example.test/v1";\n', encoding="utf-8")
+            (js_dir / "app.min.js").write_text('const u = "http://minified-own-app.example.test/v1";\n', encoding="utf-8")
+            (js_dir / "cordova.js").write_text('const u = "http://cordova-shim-skip.example.test/v1";\n', encoding="utf-8")
+            (js_dir / "vendor.a1b2c3d4.js").write_text('const u = "http://vendor-hash-skip.example.test/v1";\n', encoding="utf-8")
+
+            fw = {"name": "cordova", "language": "JavaScript", "opaque": True, "evidence": ["assets/www/"]}
+            findings = SX.scan_crossplatform(root, framework=fw)
+            clear_ev = " ".join(f.evidence for f in findings if f.rule_id == "XPLAT-CORDOVA-CLEARTEXT")
+            self.assertIn("http://react-app-own.example.test/v1", clear_ev)
+            self.assertIn("http://angular-auth-own.example.test/v1", clear_ev)
+            self.assertIn("http://minified-own-app.example.test/v1", clear_ev)
+            self.assertNotIn("cordova-shim-skip.example.test", clear_ev)
+            self.assertNotIn("vendor-hash-skip.example.test", clear_ev)
+
+    def test_loopback_urls_ignored_in_cleartext_scanner(self):
+        for loopback in (
+            "http://localhost:8080/api",
+            "http://127.0.0.1:8080/api",
+            "http://127.0.0.2/local",
+            "http://[::1]:8080/v1",
+        ):
+            self.assertFalse(SX._valid_cleartext_url(loopback), loopback)
+        self.assertTrue(SX._valid_cleartext_url("http://api.nonloopback.test/v1"))
+
+    def test_xplat_rule_metadata_redaction_and_taxonomy_parity(self):
+        tax = MT.rule_taxonomy()
+        for rid, meta in SX.CROSSPLATFORM_RULE_META.items():
+            self.assertIn(rid, RC.RULE_META, f"Missing RC.RULE_META entry for {rid}")
+            self.assertTrue(RC.RULE_META[rid].get("remediation"), f"Missing remediation for {rid}")
+            self.assertTrue(RC.RULE_META[rid].get("verify"), f"Missing verify for {rid}")
+            self.assertTrue(RC.RULE_META[rid].get("impact"), f"Missing impact for {rid}")
+            if rid.endswith("-SECRET"):
+                self.assertIn(rid, RC.REDACT_RULES, f"Secret rule {rid} missing from RC.REDACT_RULES")
+            self.assertIn(rid, tax, f"Missing rule_taxonomy.json entry for {rid}")
+            self.assertEqual(tax[rid]["masvs"], meta["masvs"])
+            if meta.get("cwe"):
+                self.assertIn(meta["cwe"], tax[rid]["cwe"])
 
 
 if __name__ == "__main__":

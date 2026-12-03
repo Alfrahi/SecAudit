@@ -5172,6 +5172,12 @@ class TestNewRulesNativeAndFallback(unittest.TestCase):
             "NATIVE-CRYPTO-STATIC-IV": ("encryption_key=STATIC_IV_VAL_99", "STATIC_IV_VAL_99"),
             "NATIVE-HARDENING-RPATH": ("secret=RPATH_SECRET_VAL_99", "RPATH_SECRET_VAL_99"),
             "CRYPTO-ATTESTATION-CHALLENGE": ('token="attestChallengeVal99"', "attestChallengeVal99"),
+            "XPLAT-RN-SECRET": ('const api_token = "xplatRnSecretVal_99"', "xplatRnSecretVal_99"),
+            "XPLAT-FLUTTER-SECRET": ('const client_secret = "xplatFlutterSecret_99"', "xplatFlutterSecret_99"),
+            "XPLAT-UNITY-SECRET": ('const auth_secret = "xplatUnitySecret_99"', "xplatUnitySecret_99"),
+            "XPLAT-XAMARIN-SECRET": ('const db_password = "xplatXamarinSecret_99"', "xplatXamarinSecret_99"),
+            "XPLAT-CORDOVA-SECRET": ('const app_secret = "xplatCordovaSecret_99"', "xplatCordovaSecret_99"),
+            "XPLAT-CAPACITOR-SECRET": ('const api_secret = "xplatCapacitorSecret_99"', "xplatCapacitorSecret_99"),
         }
         self.assertEqual(set(samples), RC.REDACT_RULES)
         for rid in sorted(RC.REDACT_RULES):
