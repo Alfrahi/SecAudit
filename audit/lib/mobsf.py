@@ -139,8 +139,13 @@ def _container_state(name: str) -> str:
 def _upload(apk: Path, url: str, headers: dict) -> str | None:
     import requests
 
+    mime = (
+        "application/octet-stream"
+        if Path(apk).suffix.lower() == ".ipa"
+        else "application/vnd.android.package-archive"
+    )
     with open(apk, "rb") as fh:
-        files = {"file": (apk.name, fh, "application/vnd.android.package-archive")}
+        files = {"file": (apk.name, fh, mime)}
         r = requests.post(f"{url}/api/v1/upload", headers=headers, files=files, timeout=600)
     if r.status_code != 200:
         C.warn(f"MobSF upload failed: {r.status_code} {r.text[:200]}")
@@ -181,13 +186,20 @@ def _redact_payload(value):
 _evidence_locations_cap = C.evidence_locations_cap
 
 
-def _normalise(rep: dict, cfg: C.Config | dict | None = None) -> list[dict]:
+def _normalise(rep: dict, cfg: C.Config | dict | None = None, *, platform: str = "") -> list[dict]:
     """Flatten MobSF's report into finding dicts.
 
     MobSF emits code_analysis as {rule_key: {files: {path: lines},
     metadata: {...}}} keyed by its own rule identifiers.  We keep those
     identifiers so the report can be cross-referenced with our own rules.
     """
+    is_ios = (
+        platform.lower() == "ios"
+        or str(rep.get("app_type") or "").lower() == "ipa"
+        or "macho_analysis" in rep
+        or "ats_analysis" in rep
+    )
+    default_manifest_loc = "Info.plist" if is_ios else "AndroidManifest.xml"
     out: list[dict] = []
     sev_rank = {
         "critical": "critical",
@@ -247,10 +259,59 @@ def _normalise(rep: dict, cfg: C.Config | dict | None = None) -> list[dict]:
 
     ca = rep.get("code_analysis")
     if isinstance(ca, dict):
-        _bucket(ca.get("findings"))
+        if isinstance(ca.get("findings"), dict):
+            _bucket(ca.get("findings"))
+        elif is_ios:
+            _bucket(ca)
     ba = rep.get("binary_analysis")
     if isinstance(ba, dict):
-        _bucket(ba.get("findings"))
+        if isinstance(ba.get("findings"), dict):
+            _bucket(ba.get("findings"))
+        elif is_ios:
+            _bucket(ba)
+
+    if is_ios and isinstance(rep.get("macho_analysis"), dict):
+        for key, item in (rep.get("macho_analysis") or {}).items():
+            if not isinstance(item, dict):
+                continue
+            raw_sev = str(item.get("severity") or "info").lower()
+            sev = sev_rank.get(raw_sev, "medium")
+            out.append({
+                "rule_id": f"MOBSF-MACHO-{str(key).upper()}",
+                "title": f"MobSF Mach-O {str(key).replace('_', ' ').strip()}",
+                "severity": sev,
+                "masvs": item.get("masvs") or "MASVS-CODE-4",
+                "confidence": "likely",
+                "evidence": str(item.get("description") or "")[:400],
+                "location": str(rep.get("file_name") or default_manifest_loc),
+                "snippet": "",
+                "cwe": str(item.get("cwe") or "").split(":")[0],
+                "source": "mobsf",
+            })
+
+    if is_ios and isinstance(rep.get("ats_analysis"), (list, dict)):
+        ats_items = (
+            rep["ats_analysis"].get("ats_findings")
+            if isinstance(rep["ats_analysis"], dict) and isinstance(rep["ats_analysis"].get("ats_findings"), list)
+            else rep["ats_analysis"]
+        )
+        if isinstance(ats_items, list):
+            for item in ats_items:
+                if not isinstance(item, dict):
+                    continue
+                raw_sev = str(item.get("severity") or "info").lower()
+                sev = sev_rank.get(raw_sev, "medium")
+                out.append({
+                    "rule_id": "MOBSF-IOS-ATS",
+                    "title": str(item.get("issue") or "MobSF App Transport Security issue"),
+                    "severity": sev,
+                    "masvs": item.get("masvs") or "MASVS-NETWORK-1",
+                    "confidence": "likely",
+                    "evidence": str(item.get("description") or item.get("issue") or "")[:400],
+                    "location": "Info.plist",
+                    "snippet": "",
+                    "source": "mobsf",
+                })
 
     # permissions and interesting structural data
     perms = rep.get("permissions") or {}
@@ -268,7 +329,7 @@ def _normalise(rep: dict, cfg: C.Config | dict | None = None) -> list[dict]:
                 "masvs": "MASVS-PRIVACY-1",
                 "confidence": "confirmed",
                 "evidence": p.get("description", ""),
-                "location": "AndroidManifest.xml",
+                "location": default_manifest_loc,
                 "snippet": name,
                 "source": "mobsf",
             })
@@ -293,7 +354,7 @@ def _normalise(rep: dict, cfg: C.Config | dict | None = None) -> list[dict]:
             "masvs": "MASVS-PLATFORM-2",
             "confidence": "confirmed",
             "evidence": "; ".join(str(v) for v in val[:20]) or "none",
-            "location": "AndroidManifest.xml",
+            "location": default_manifest_loc,
             "snippet": "",
             "source": "mobsf",
         })
@@ -472,13 +533,19 @@ def run(apks: list[Path], cfg: C.Config | dict | None = None) -> int:
         return 1
     failed = False
     for apk in apks:
+        base = C.workdir_for(apk, cfg=c)
+        inv_doc = C.read_json(base / "inventory.json")
+        is_ios = Path(apk).suffix.lower() == ".ipa" or (
+            isinstance(inv_doc, dict) and str(inv_doc.get("platform") or "").strip().lower() == "ios"
+        )
         C.log(f"MobSF upload {apk.name}")
         h = _upload(apk, url, headers)
         if not h:
             failed = True
             continue
         C.log(f"MobSF scan ({h[:16]}...)")
-        if not _scan(h, url, headers):
+        scan_ok = _scan(h, url, headers, scan_type="ipa") if is_ios else _scan(h, url, headers)
+        if not scan_ok:
             failed = True
             continue
         rep = _report(h, url, headers)
@@ -486,13 +553,12 @@ def run(apks: list[Path], cfg: C.Config | dict | None = None) -> int:
             C.warn(f"{apk.name}: MobSF report returned no data")
             failed = True
             continue
-        base = C.workdir_for(apk, cfg=c)
         base.mkdir(parents=True, exist_ok=True)
         # The raw report is evidence, so it must sit inside the same
         # redaction boundary as `mobsf.json` and every rendered report.
         C.write_json(base / "mobsf_raw.json", _redact_payload(rep))
         findings = SC.adapt_findings(
-            C.redact_data(_normalise(rep, cfg=c)),
+            C.redact_data(_normalise(rep, cfg=c, platform=("ios" if is_ios else "android"))),
             engine="mobsf",
             apk_sha256=str(h or ""),
         )

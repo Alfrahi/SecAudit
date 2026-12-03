@@ -79,8 +79,8 @@ def _detect_ios_framework(names: list[str], app_prefix: str) -> dict[str, Any]:
     if any("Flutter.framework/" in r or r.startswith("Frameworks/App.framework") for r in rel_names):
         markers = [r for r in rel_names if "Flutter.framework/" in r or "App.framework/" in r][:4]
         return {"name": "flutter", "language": "Dart", "opaque": True, "evidence": markers}
-    if any(r == "main.jsbundle" or r.endswith(".jsbundle") for r in rel_names):
-        markers = [r for r in rel_names if r.endswith(".jsbundle")][:4]
+    if any(r == "main.jsbundle" or r.endswith((".jsbundle", ".hbc")) for r in rel_names):
+        markers = [r for r in rel_names if r.endswith((".jsbundle", ".hbc"))][:4]
         return {"name": "react-native", "language": "JavaScript", "opaque": True, "evidence": markers}
     if any("global-metadata.dat" in r or "UnityFramework.framework" in r for r in rel_names):
         markers = [r for r in rel_names if "global-metadata.dat" in r or "UnityFramework.framework" in r][:4]
@@ -144,13 +144,48 @@ def inspect_ipa(ipa_path: Path, *, max_binary_bytes: int = IPA_MAX_BINARY_BYTES)
                 macho_bytes = _read_member_bounded(zf, by_name[candidate_bin], max_binary_bytes)
 
         framework = _detect_ios_framework(safe_names, app_prefix)
-        for cand_rel in ("main.jsbundle",):
+        xplat_exact = (
+            "main.jsbundle",
+            "assets/main.jsbundle",
+            "Frameworks/App.framework/App",
+            "Frameworks/Flutter.framework/Flutter",
+            "Frameworks/App.framework/flutter_assets/kernel_blob.bin",
+            "flutter_assets/kernel_blob.bin",
+            "Data/Managed/Metadata/global-metadata.dat",
+            "Assets/bin/Data/Managed/Metadata/global-metadata.dat",
+            "Frameworks/UnityFramework.framework/UnityFramework",
+        )
+        xplat_rels: list[str] = []
+        seen_xplat: set[str] = set()
+        for cand_rel in xplat_exact:
+            if (app_prefix + cand_rel) in by_name and cand_rel not in seen_xplat:
+                seen_xplat.add(cand_rel)
+                xplat_rels.append(cand_rel)
+        extra_bundles = sorted(
+            n[len(app_prefix) :]
+            for n in safe_names
+            if n.startswith(app_prefix)
+            and n[len(app_prefix) :] not in seen_xplat
+            and n.endswith((".jsbundle", ".hbc"))
+        )[:16]
+        xplat_rels.extend(extra_bundles)
+
+        total_xplat_bytes = 0
+        max_xplat_total = 128 * 1024 * 1024
+        for cand_rel in xplat_rels:
             full = app_prefix + cand_rel
-            if full in by_name and not by_name[full].is_dir():
-                try:
-                    bundle_assets[cand_rel] = _read_member_bounded(zf, by_name[full], 16 * 1024 * 1024)
-                except ValueError:
-                    pass
+            zi = by_name.get(full)
+            if zi is None or zi.is_dir():
+                continue
+            per_cap = min(max_binary_bytes, max_xplat_total - total_xplat_bytes)
+            if per_cap <= 0:
+                break
+            try:
+                blob = _read_member_bounded(zf, zi, per_cap)
+            except ValueError:
+                continue
+            bundle_assets[cand_rel] = blob
+            total_xplat_bytes += len(blob)
 
     return {
         "app_prefix": app_prefix,

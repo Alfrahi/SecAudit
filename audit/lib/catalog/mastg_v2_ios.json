@@ -1,0 +1,317 @@
+{
+  "standard": "OWASP MASTG",
+  "version": "2.0.0",
+  "platform": "ios",
+  "source": "https://github.com/OWASP/mastg",
+  "release_tag": "v2.0.0",
+  "test_count": 24,
+  "active_count": 24,
+  "placeholder_count": 0,
+  "tests": [
+    {
+      "id": "MASTG-TEST-0209",
+      "title": "Runtime Use of iOS Logging APIs (NSLog / os_log)",
+      "maswe": [
+        "MASWE-0005"
+      ],
+      "types": [
+        "dynamic",
+        "hooks",
+        "logs"
+      ],
+      "status": "active"
+    },
+    {
+      "id": "MASTG-TEST-0210",
+      "title": "Legacy Cryptographic Hash Imports (CC_MD5 / CC_SHA1) in Mach-O Binaries",
+      "maswe": [
+        "MASWE-0008",
+        "MASWE-0046"
+      ],
+      "types": [
+        "static",
+        "code"
+      ],
+      "status": "active"
+    },
+    {
+      "id": "MASTG-TEST-0213",
+      "title": "Sensitive Data Stored Unencrypted in iOS Local Storage and File Sharing",
+      "maswe": [
+        "MASWE-0001",
+        "MASWE-0002"
+      ],
+      "types": [
+        "static",
+        "config",
+        "filesystem"
+      ],
+      "status": "active"
+    },
+    {
+      "id": "MASTG-TEST-0214",
+      "title": "iOS Keychain Accessibility Class (kSecAttrAccessible)",
+      "maswe": [
+        "MASWE-0001",
+        "MASWE-0003"
+      ],
+      "types": [
+        "dynamic",
+        "hooks"
+      ],
+      "status": "active"
+    },
+    {
+      "id": "MASTG-TEST-0215",
+      "title": "iOS Shared Keychain Access Groups Entitlements",
+      "maswe": [
+        "MASWE-0003"
+      ],
+      "types": [
+        "static",
+        "config"
+      ],
+      "status": "active"
+    },
+    {
+      "id": "MASTG-TEST-0219",
+      "title": "iOS Pasteboard (UIPasteboard) Sensitive Data Exposure",
+      "maswe": [
+        "MASWE-0030"
+      ],
+      "types": [
+        "dynamic",
+        "hooks"
+      ],
+      "status": "active"
+    },
+    {
+      "id": "MASTG-TEST-0220",
+      "title": "LSApplicationQueriesSchemes App Enumeration Visibility",
+      "maswe": [
+        "MASWE-0066",
+        "MASWE-0068"
+      ],
+      "types": [
+        "static",
+        "config"
+      ],
+      "status": "active"
+    },
+    {
+      "id": "MASTG-TEST-0228",
+      "title": "App Transport Security (NSAppTransportSecurity) Cleartext Exceptions",
+      "maswe": [
+        "MASWE-0026"
+      ],
+      "types": [
+        "static",
+        "config"
+      ],
+      "status": "active"
+    },
+    {
+      "id": "MASTG-TEST-0229",
+      "title": "Runtime Cleartext Network Connections on iOS (NSURLSession / CFNetwork)",
+      "maswe": [
+        "MASWE-0026"
+      ],
+      "types": [
+        "dynamic",
+        "hooks",
+        "network"
+      ],
+      "status": "active"
+    },
+    {
+      "id": "MASTG-TEST-0230",
+      "title": "iOS TLS Certificate Evaluation (SecTrustEvaluate / SecTrustEvaluateWithError)",
+      "maswe": [
+        "MASWE-0027",
+        "MASWE-0028"
+      ],
+      "types": [
+        "dynamic",
+        "hooks",
+        "network"
+      ],
+      "status": "active"
+    },
+    {
+      "id": "MASTG-TEST-0240",
+      "title": "iOS Identity and Certificate Pinning Validation (URLSessionDelegate)",
+      "maswe": [
+        "MASWE-0028"
+      ],
+      "types": [
+        "dynamic",
+        "hooks",
+        "network"
+      ],
+      "status": "active"
+    },
+    {
+      "id": "MASTG-TEST-0241",
+      "title": "iOS LocalAuthentication Evaluation (LAContext) and Fallback Controls",
+      "maswe": [
+        "MASWE-0020",
+        "MASWE-0021"
+      ],
+      "types": [
+        "dynamic",
+        "hooks"
+      ],
+      "status": "active"
+    },
+    {
+      "id": "MASTG-TEST-0246",
+      "title": "Crypto-Bound Keychain Access Control (SecAccessControlCreateWithFlags)",
+      "maswe": [
+        "MASWE-0016",
+        "MASWE-0020"
+      ],
+      "types": [
+        "dynamic",
+        "hooks"
+      ],
+      "status": "active"
+    },
+    {
+      "id": "MASTG-TEST-0248",
+      "title": "iOS Custom URL Schemes (CFBundleURLTypes) Deep-Link Handling",
+      "maswe": [
+        "MASWE-0029"
+      ],
+      "types": [
+        "static",
+        "config"
+      ],
+      "status": "active"
+    },
+    {
+      "id": "MASTG-TEST-0259",
+      "title": "iOS Universal Links and Associated Domains Entitlements",
+      "maswe": [
+        "MASWE-0029"
+      ],
+      "types": [
+        "static",
+        "config"
+      ],
+      "status": "active"
+    },
+    {
+      "id": "MASTG-TEST-0260",
+      "title": "Deprecated UIWebView Usage and WKWebView Script Message Handlers",
+      "maswe": [
+        "MASWE-0033",
+        "MASWE-0035"
+      ],
+      "types": [
+        "dynamic",
+        "hooks"
+      ],
+      "status": "active"
+    },
+    {
+      "id": "MASTG-TEST-0261",
+      "title": "Mach-O Binary Hardening (PIE, Stack Canaries, and Objective-C ARC)",
+      "maswe": [
+        "MASWE-0045"
+      ],
+      "types": [
+        "static",
+        "code"
+      ],
+      "status": "active"
+    },
+    {
+      "id": "MASTG-TEST-0266",
+      "title": "Unsafe C String and Memory Functions Imported in Mach-O Binaries",
+      "maswe": [
+        "MASWE-0050"
+      ],
+      "types": [
+        "static",
+        "code"
+      ],
+      "status": "active"
+    },
+    {
+      "id": "MASTG-TEST-0267",
+      "title": "Command Execution and Dynamic Loader Imports (_dlopen / _system) in Mach-O",
+      "maswe": [
+        "MASWE-0049",
+        "MASWE-0050"
+      ],
+      "types": [
+        "static",
+        "code"
+      ],
+      "status": "active"
+    },
+    {
+      "id": "MASTG-TEST-0268",
+      "title": "iOS Debugging Entitlement (get-task-allow) Verification",
+      "maswe": [
+        "MASWE-0061",
+        "MASWE-0063"
+      ],
+      "types": [
+        "static",
+        "config"
+      ],
+      "status": "active"
+    },
+    {
+      "id": "MASTG-TEST-0269",
+      "title": "Mach-O FairPlay Binary Encryption (LC_ENCRYPTION_INFO_64 cryptid)",
+      "maswe": [
+        "MASWE-0058",
+        "MASWE-0059"
+      ],
+      "types": [
+        "static",
+        "code"
+      ],
+      "status": "active"
+    },
+    {
+      "id": "MASTG-TEST-0270",
+      "title": "iOS Backup Exclusion Attributes (NSURLIsExcludedFromBackupKey)",
+      "maswe": [
+        "MASWE-0006"
+      ],
+      "types": [
+        "static",
+        "manual"
+      ],
+      "status": "active"
+    },
+    {
+      "id": "MASTG-TEST-0273",
+      "title": "Jailbreak Detection Controls on iOS",
+      "maswe": [
+        "MASWE-0051"
+      ],
+      "types": [
+        "static",
+        "dynamic",
+        "manual"
+      ],
+      "status": "active"
+    },
+    {
+      "id": "MASTG-TEST-0275",
+      "title": "Runtime Debugger Detection (sysctl / PT_DENY_ATTACH)",
+      "maswe": [
+        "MASWE-0064"
+      ],
+      "types": [
+        "dynamic",
+        "manual"
+      ],
+      "status": "active"
+    }
+  ]
+}

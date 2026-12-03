@@ -264,12 +264,15 @@ def _dependency_key(dep: dict) -> tuple[str, str]:
     group = str(dep.get("group") or "").strip()
     artifact = str(dep.get("artifact") or "").strip()
     file_name = str(dep.get("fileName") or "").strip()
+    source = str(dep.get("source") or "").strip()
     if group and artifact:
         # Version is deliberately excluded from the key: a versioned archive
         # entry and a versionless DEX marker for the same coordinates are the
         # same library and must merge (dedupe_dependencies decides when two
         # *known* versions are genuinely different components).
         return ("maven", f"{group}:{artifact}")
+    if source in ("ios-framework", "cocoapods", "swift-package-manager") and artifact:
+        return ("ios", artifact.lower())
     if file_name:
         return ("file", file_name)
     return ("name", artifact or file_name or "unknown")
@@ -295,6 +298,8 @@ def _merge_dependency(kept: dict, dep: dict) -> None:
             kept["source"] = incoming_source
         elif str(dep.get("sha1") or "").strip():
             kept.pop("source", None)
+    elif kept_source == "ios-framework" and incoming_source in ("cocoapods", "swift-package-manager"):
+        kept["source"] = incoming_source
 
     merged_ids: list[str] = []
     for src_ids in (kept.get("identifiers") or [], dep.get("identifiers") or []):
@@ -312,6 +317,15 @@ def _merge_dependency(kept: dict, dep: dict) -> None:
         if versioned_purl not in merged_ids:
             merged_ids.append(versioned_purl)
         merged_ids = [i for i in merged_ids if i != bare_purl]
+    elif not group and merged_ids:
+        # Prefer authoritative package-manager PURLs (cocoapods/swift) over generic bundle IDs.
+        def _purl_priority(p: str) -> int:
+            if p.startswith(("pkg:cocoapods/", "pkg:swift/")):
+                return 0
+            if p.startswith("pkg:generic/"):
+                return 2
+            return 1
+        merged_ids.sort(key=_purl_priority)
     if merged_ids:
         kept["identifiers"] = merged_ids
 
@@ -849,6 +863,9 @@ def _app_metadata(base: Path, apk: Path | None = None) -> dict:
         # aapt keeps versionName on the package line; the badging "firsts"
         # map is the structured fallback when the line shape differs.
         version = str(firsts.get("versionName") or "")
+    if not version:
+        # iOS inventory stores CFBundleShortVersionString / CFBundleVersion here.
+        version = str(inv.get("version_name") or inv.get("version") or "")
     sha256 = str(inv.get("sha256") or "")
     if not sha256 and apk is not None:
         try:
@@ -873,12 +890,306 @@ def _no_fingerprint_coverage(reason: str, *, truncated: bool = False) -> dict[st
             "truncated": truncated, "reason": reason}
 
 
+_IOS_FW_PLIST_RE = re.compile(
+    r"^Payload/[^/]+\.app/Frameworks/([^/]+\.framework)/Info\.plist$"
+)
+_POD_ENTRY_RE = re.compile(
+    r"""^\s{1,4}-\s+["']?([^"'\s(:]+)(?:/[^"'\s(:]+)?["']?\s*\(([^()\s=<>~!]+)\)["']?:?\s*$"""
+)
+
+
+def _swift_purl(identity: str, location: str, version: str) -> str:
+    slug = C.slugify(identity or "swift-package")
+    ns_parts: list[str] = []
+    pkg_name = slug
+    if location:
+        parsed = urllib.parse.urlsplit(location)
+        host = (parsed.hostname or "").strip().lower()
+        path_parts = [p for p in parsed.path.split("/") if p]
+        if path_parts and path_parts[-1].endswith(".git"):
+            path_parts[-1] = path_parts[-1][:-4]
+        if host and len(path_parts) >= 2:
+            ns_parts = [host, *path_parts[:-1]]
+            pkg_name = path_parts[-1]
+        elif path_parts:
+            pkg_name = path_parts[-1]
+    enc_name = _encode_purl_part(pkg_name)
+    if ns_parts:
+        enc_ns = "/".join(_encode_purl_part(p) for p in ns_parts)
+        base = f"pkg:swift/{enc_ns}/{enc_name}"
+    else:
+        base = f"pkg:swift/{enc_name}"
+    return f"{base}@{_encode_purl_part(version)}" if version else base
+
+
+def _parse_podfile_lock(blob: bytes, rel_path: str) -> list[dict]:
+    text = blob.decode("utf-8", errors="replace")
+    deps: list[dict] = []
+    seen_pods: set[tuple[str, str]] = set()
+    in_pods = False
+    for raw_line in text.splitlines():
+        stripped = raw_line.strip()
+        if not raw_line.startswith(" ") and stripped.endswith(":"):
+            in_pods = stripped == "PODS:"
+            continue
+        if not in_pods:
+            continue
+        # Only parse top-level pod lines (`  - Name (1.2.3)`), skip nested transitive lines (`    - Dep`).
+        indent = len(raw_line) - len(raw_line.lstrip(" "))
+        if indent > 2:
+            continue
+        m = _POD_ENTRY_RE.match(raw_line)
+        if not m:
+            continue
+        pod_name = m.group(1).strip()
+        version = m.group(2).strip()
+        key = (pod_name, version)
+        if not pod_name or key in seen_pods:
+            continue
+        seen_pods.add(key)
+        purl = (
+            f"pkg:cocoapods/{_encode_purl_part(pod_name)}@{_encode_purl_part(version)}"
+            if version
+            else f"pkg:cocoapods/{_encode_purl_part(pod_name)}"
+        )
+        deps.append({
+            "fileName": rel_path,
+            "group": "",
+            "artifact": pod_name,
+            "version": version,
+            "sha1": "",
+            "identifiers": [purl],
+            "source": "cocoapods",
+        })
+    return deps
+
+
+def _parse_package_resolved(blob: bytes, rel_path: str) -> list[dict]:
+    try:
+        doc = json.loads(blob.decode("utf-8", errors="replace"))
+    except ValueError:
+        return []
+    if not isinstance(doc, dict):
+        return []
+    raw_pins = doc.get("pins")
+    if not isinstance(raw_pins, list) and isinstance(doc.get("object"), dict):
+        raw_pins = doc["object"].get("pins")
+    if not isinstance(raw_pins, list):
+        return []
+    deps: list[dict] = []
+    for pin in raw_pins:
+        if not isinstance(pin, dict):
+            continue
+        state = pin.get("state") if isinstance(pin.get("state"), dict) else {}
+        identity = str(pin.get("identity") or pin.get("package") or "").strip()
+        location = str(pin.get("location") or pin.get("repositoryURL") or "").strip()
+        version = str(state.get("version") or "").strip()
+        if not version:
+            rev = str(state.get("revision") or "").strip()
+            if rev:
+                version = rev[:12]
+        if not identity and location:
+            identity = Path(location.rstrip("/")).stem
+        if not identity:
+            continue
+        purl = _swift_purl(identity, location, version)
+        deps.append({
+            "fileName": rel_path,
+            "group": "",
+            "artifact": identity,
+            "version": version,
+            "sha1": "",
+            "identifiers": [purl],
+            "source": "swift-package-manager",
+        })
+    return deps
+
+
+def _read_zip_bounded(zf: zipfile.ZipFile, info: zipfile.ZipInfo, cap: int) -> bytes:
+    if info.file_size > cap:
+        raise ValueError(f"ZIP entry {info.filename!r} exceeds cap ({info.file_size} > {cap})")
+    with zf.open(info, "r") as fh:
+        data = fh.read(cap + 1)
+    if len(data) > cap:
+        raise ValueError(f"ZIP entry {info.filename!r} expanded past {cap} bytes")
+    return data
+
+
+def fingerprint_ipa(
+    ipa_path: Path,
+    cfg: C.Config | dict | None = None,
+    *,
+    max_entries: int | None = None,
+    max_entry_bytes: int | None = None,
+    max_total_bytes: int | None = None,
+) -> tuple[list[dict], dict[str, Any]]:
+    """Inspect bundled iOS frameworks and CocoaPods/SPM manifests inside an ``.ipa``.
+
+    Extracts ``Frameworks/*.framework/Info.plist`` components (plus framework binary
+    SHA-1 when within cap) and ``Podfile.lock`` / ``Manifest.lock`` / ``Package.resolved``
+    entries under strict zip-bomb bounds.
+    """
+    import hashlib
+    import plistlib
+    from pathlib import PurePosixPath
+
+    c = C.as_config(cfg) if cfg is not None else C.load_config()
+    eff_entry_bytes, eff_total_bytes, eff_entries = _dex_bounds(
+        c, max_entry_bytes, max_total_bytes, max_entries
+    )
+
+    coverage: dict[str, Any] = {
+        "performed": True,
+        "entries_scanned": 0,
+        "bytes_scanned": 0,
+        "truncated": False,
+        "reason": "",
+    }
+    deps: list[dict] = []
+    issues: list[str] = []
+
+    try:
+        with zipfile.ZipFile(ipa_path, "r") as zf:
+            infos = zf.infolist()
+            if len(infos) > 50_000:
+                coverage["truncated"] = True
+                coverage["reason"] = f"IPA entry count {len(infos)} exceeds 50000 cap"
+                return [], coverage
+            by_name: dict[str, zipfile.ZipInfo] = {}
+            app_prefix = ""
+            for zi in infos:
+                norm = zi.filename.replace("\\", "/").lstrip("/")
+                if ".." in PurePosixPath(norm).parts:
+                    continue
+                by_name[norm] = zi
+            plist_cands = sorted(
+                n for n in by_name
+                if n.startswith("Payload/") and n.endswith(".app/Info.plist") and n.count("/") == 2
+            )
+            if plist_cands:
+                app_prefix = plist_cands[0][: -len("Info.plist")]
+
+            fw_plists = sorted(
+                (n, by_name[n]) for n in by_name
+                if _IOS_FW_PLIST_RE.match(n) and not by_name[n].is_dir()
+            )
+            podfiles = sorted(
+                (n, by_name[n]) for n in by_name
+                if (not app_prefix or n.startswith(app_prefix))
+                and Path(n).name in ("Podfile.lock", "Manifest.lock")
+                and not by_name[n].is_dir()
+            )
+            spm_files = sorted(
+                (n, by_name[n]) for n in by_name
+                if (not app_prefix or n.startswith(app_prefix))
+                and Path(n).name == "Package.resolved"
+                and not by_name[n].is_dir()
+            )
+
+            total_bytes = 0
+            scanned = 0
+            for norm, info in podfiles + spm_files + fw_plists:
+                if scanned >= eff_entries:
+                    coverage["truncated"] = True
+                    issues.append(f"stopped after {eff_entries} entries")
+                    break
+                if total_bytes >= eff_total_bytes:
+                    coverage["truncated"] = True
+                    issues.append(f"stopped after {eff_total_bytes} bytes cap")
+                    break
+                cap = min(eff_entry_bytes, 2 * 1024 * 1024, max(0, eff_total_bytes - total_bytes))
+                if cap <= 0:
+                    coverage["truncated"] = True
+                    issues.append(f"stopped after {eff_total_bytes} bytes cap")
+                    break
+                try:
+                    blob = _read_zip_bounded(zf, info, cap)
+                except ValueError as exc:
+                    coverage["truncated"] = True
+                    issues.append(C.redact(str(exc)))
+                    continue
+                total_bytes += len(blob)
+                scanned += 1
+                coverage["entries_scanned"] = scanned
+                coverage["bytes_scanned"] = total_bytes
+
+                rel = norm[len(app_prefix):] if app_prefix and norm.startswith(app_prefix) else norm
+                fname = Path(norm).name
+                if fname in ("Podfile.lock", "Manifest.lock"):
+                    deps.extend(_parse_podfile_lock(blob, rel))
+                    continue
+                if fname == "Package.resolved":
+                    deps.extend(_parse_package_resolved(blob, rel))
+                    continue
+
+                m_fw = _IOS_FW_PLIST_RE.match(norm)
+                if not m_fw:
+                    continue
+                try:
+                    plist = plistlib.loads(blob)
+                except Exception:
+                    continue
+                if not isinstance(plist, dict):
+                    continue
+                fw_dir = m_fw.group(1)
+                fw_stem = fw_dir[: -len(".framework")]
+                bundle_id = str(plist.get("CFBundleIdentifier") or "").strip()
+                artifact = str(plist.get("CFBundleName") or plist.get("CFBundleExecutable") or fw_stem).strip()
+                version = str(
+                    plist.get("CFBundleShortVersionString") or plist.get("CFBundleVersion") or ""
+                ).strip()
+                exe_name = str(plist.get("CFBundleExecutable") or fw_stem).strip()
+                sha1 = ""
+                if exe_name and "/" not in exe_name and "\\" not in exe_name and ".." not in PurePosixPath(exe_name).parts:
+                    bin_name = f"{norm[:-len('Info.plist')]}{exe_name}"
+                    bin_zi = by_name.get(bin_name)
+                    if bin_zi is not None and not bin_zi.is_dir():
+                        rem = min(eff_entry_bytes, max(0, eff_total_bytes - total_bytes))
+                        if rem > 0 and bin_zi.file_size <= rem:
+                            try:
+                                bin_blob = _read_zip_bounded(zf, bin_zi, rem)
+                                sha1 = hashlib.sha1(bin_blob).hexdigest()
+                                total_bytes += len(bin_blob)
+                                coverage["bytes_scanned"] = total_bytes
+                            except ValueError:
+                                pass
+                if bundle_id.startswith("org.cocoapods."):
+                    base_purl = f"pkg:cocoapods/{_encode_purl_part(fw_stem)}"
+                else:
+                    base_purl = f"pkg:generic/{_encode_purl_part(bundle_id or fw_stem)}"
+                purl = f"{base_purl}@{_encode_purl_part(version)}" if version else base_purl
+                deps.append({
+                    "fileName": rel,
+                    "group": "",
+                    "artifact": artifact,
+                    "version": version,
+                    "sha1": sha1,
+                    "identifiers": [purl],
+                    "source": "ios-framework",
+                })
+    except (zipfile.BadZipFile, OSError) as exc:
+        coverage["truncated"] = True
+        coverage["reason"] = C.redact(f"cannot read IPA entries: {exc}")
+        return [], coverage
+
+    if coverage["truncated"]:
+        coverage["reason"] = "; ".join(issues)
+    else:
+        coverage["reason"] = (
+            f"completed: {coverage['entries_scanned']} iOS metadata file(s), "
+            f"{coverage['bytes_scanned']} bytes"
+        )
+    deps = dedupe_dependencies(deps)
+    return deps, coverage
+
+
 def export_sbom(apk: Path, cfg: C.Config | dict | None = None,
                 workdir: Path | str | None = None) -> dict:
     """Build, validate, and write this app's SBOM documents.
 
     Dependencies come from the SCA stage's inventory (``sca.json``) plus DEX
-    fingerprinting of the APK itself (config-gated).  An SCA inventory is only
+    fingerprinting (Android) or bundled framework/CocoaPods/SPM inspection
+    (iOS ``.ipa``).  An SCA inventory is only
     used when it was produced for *this* APK: the stage records the APK
     SHA-256 it scanned, and a stale or foreign inventory would otherwise
     attribute another build's dependencies to this app.
@@ -897,6 +1208,10 @@ def export_sbom(apk: Path, cfg: C.Config | dict | None = None,
     write_spdx = _cfg_flag(c, "spdx", True)
     base = Path(workdir) if workdir is not None else C.workdir_for(apk_path, cfg=c)
     meta = _app_metadata(base, apk=apk_path)
+    inv_doc = C.read_json(base / "inventory.json") or {}
+    is_ios = apk_path.suffix.lower() == ".ipa" or (
+        isinstance(inv_doc, dict) and str(inv_doc.get("platform") or "").lower() == "ios"
+    )
 
     dependencies: list[dict] = []
     sca_ran = False
@@ -922,7 +1237,18 @@ def export_sbom(apk: Path, cfg: C.Config | dict | None = None,
 
     fingerprinting_coverage: dict[str, Any] = _no_fingerprint_coverage(
         "disabled by config")
-    if _cfg_flag(c, "include_dex_fingerprints", True):
+    if is_ios:
+        if _cfg_flag(c, "include_dex_fingerprints", True):
+            try:
+                fingerprints, fingerprinting_coverage = fingerprint_ipa(apk_path, cfg=c)
+                fingerprinting_coverage["performed"] = True
+                dependencies = dedupe_dependencies(dependencies + fingerprints)
+            except Exception as exc:
+                fingerprinting_coverage = _no_fingerprint_coverage(
+                    C.redact(f"iOS framework fingerprinting failed: {type(exc).__name__}"),
+                    truncated=True,
+                )
+    elif _cfg_flag(c, "include_dex_fingerprints", True):
         if sca_ran and any(
                 str(d.get("source") or "") == "dex-fingerprint"
                 for d in dependencies):

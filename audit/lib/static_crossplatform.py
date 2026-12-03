@@ -2136,24 +2136,41 @@ def _collect_xplat_artifacts(root: Path) -> list[tuple[str, str, Path]]:
         out.append((kind, rel, p))
 
     # React Native JS / Hermes bundles (bounded depth walk avoids adversarial dir bombs)
-    for rel in ("assets/index.android.bundle", "assets/main.jsbundle"):
+    for rel in ("assets/index.android.bundle", "assets/main.jsbundle", "main.jsbundle"):
         _add("rn_bundle", root / rel)
     assets_dir = root / "assets"
     if assets_dir.is_dir() and not assets_dir.is_symlink():
-        for p in _iter_bounded_files(assets_dir, exts=(".bundle", ".hbc")):
+        for p in _iter_bounded_files(assets_dir, exts=(".bundle", ".jsbundle", ".hbc")):
             _add("rn_bundle", p)
+    for p in _iter_bounded_files(root, exts=(".jsbundle",), max_depth=3, max_entries=500):
+        _add("rn_bundle", p)
 
-    # Flutter snapshots & assets (scan libflutter.so first so BoringSSL/engine metadata merges cleanly)
+    # Flutter snapshots & assets (scan engine binary first so BoringSSL/engine metadata merges cleanly)
     lib_dir = root / "lib"
     for so in sorted(lib_dir.glob("*/libflutter.so")) + sorted(lib_dir.glob("*/libapp.so")) if lib_dir.is_dir() and not lib_dir.is_symlink() else []:
         _add("flutter_so", so)
-    for kblob in (root / "assets" / "flutter_assets" / "kernel_blob.bin",):
+    for ios_flutter in (
+        root / "Frameworks" / "Flutter.framework" / "Flutter",
+        root / "Frameworks" / "App.framework" / "App",
+    ):
+        _add("flutter_so", ios_flutter)
+    for kblob in (
+        root / "assets" / "flutter_assets" / "kernel_blob.bin",
+        root / "Frameworks" / "App.framework" / "flutter_assets" / "kernel_blob.bin",
+        root / "flutter_assets" / "kernel_blob.bin",
+    ):
         _add("flutter_blob", kblob)
 
     # Unity IL2CPP metadata & engine libs
-    _add("unity_meta", root / "assets" / "bin" / "Data" / "Managed" / "Metadata" / "global-metadata.dat")
+    for um in (
+        root / "assets" / "bin" / "Data" / "Managed" / "Metadata" / "global-metadata.dat",
+        root / "Data" / "Managed" / "Metadata" / "global-metadata.dat",
+        root / "Assets" / "bin" / "Data" / "Managed" / "Metadata" / "global-metadata.dat",
+    ):
+        _add("unity_meta", um)
     for so in sorted(lib_dir.glob("*/libil2cpp.so")) if lib_dir.is_dir() and not lib_dir.is_symlink() else []:
         _add("unity_so", so)
+    _add("unity_so", root / "Frameworks" / "UnityFramework.framework" / "UnityFramework")
 
     # Xamarin/.NET MAUI assemblies & XABA blobs: prioritize XABA blobs and non-BCL app assemblies
     # before framework BCL DLLs so BCL libraries cannot starve user assemblies.

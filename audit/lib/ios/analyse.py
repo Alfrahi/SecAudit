@@ -111,12 +111,22 @@ def analyse_ipa(
                 "unsafe_imports": m_info.unsafe_imports,
             }
 
-    # Reuse cross-platform bundle visibility if the IPA ships a React Native / Flutter bundle
+    # Reuse cross-platform bundle visibility if the IPA ships a React Native / Flutter / Unity bundle
     cov: dict[str, Any] = {"code_engine": "ios-ipa", "notes": []}
     extracted_dir = wd / "ipa_assets"
-    if parsed.get("bundle_assets"):
-        for rel_asset, blob in parsed["bundle_assets"].items():
-            dest = (extracted_dir / "assets" / Path(rel_asset).name)
+    if parsed.get("bundle_assets") or parsed["framework"].get("opaque"):
+        import shutil
+        from pathlib import PurePosixPath
+
+        shutil.rmtree(extracted_dir, ignore_errors=True)
+        extracted_dir.mkdir(parents=True, exist_ok=True)
+        for rel_asset, blob in (parsed.get("bundle_assets") or {}).items():
+            pure = PurePosixPath(str(rel_asset).replace("\\", "/").lstrip("/"))
+            if not pure.parts or ".." in pure.parts:
+                continue
+            dest = (extracted_dir / Path(*pure.parts)).resolve()
+            if not dest.is_relative_to(extracted_dir.resolve()):
+                continue
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_bytes(blob)
         for xf in SX.scan_crossplatform(extracted_dir, framework=parsed["framework"], cfg=c, coverage=cov):

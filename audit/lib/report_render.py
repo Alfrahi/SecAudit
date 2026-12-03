@@ -96,6 +96,68 @@ the app (for example `CertificatePinner` or encrypted DataStore in use)._
 {framework_limit}{third_party_limit}{static_limit}{suppressed}{arbitration_section}{sbom_section}{appendix_b}
 """
 
+IOS_TEMPLATE = """# Security Assessment Report — {pkg}
+
+**Target:** {pkg} ({version})
+**IPA:** `{apk}`
+**SHA-256:** `{sha}`
+**Assessed:** {ts}
+**Method:** OWASP MASVS v2 / MASTG static + dynamic (client-side only)
+{framework}{engagement}
+_{honesty_note}_
+
+## 1. Summary
+
+| Severity | Count |
+|---|---|
+{sev_table}
+
+**Risk score: {score}/100** — {rating}
+
+### 1.1 Stage coverage
+
+{coverage}
+
+_Stages marked **not run** (or stale) were not part of this result; absent
+evidence is not evidence of absence._{coverage_notes}{dynamic_coverage}{control_coverage}{rule_summary}
+
+## 2. Coverage by MASVS control
+
+{masvs_table}
+
+_No failures for a control means no defect was *detected*, not that the
+control was exhaustively verified; "positive" rows are controls observed in
+the app (for example encrypted Mach-O binary or biometric Keychain ACLs in use)._
+
+## 3. Positive controls / public configuration
+
+{positives}
+
+## 4. Findings
+
+{findings}
+{third_party}
+{reachability_summary}
+## 5. Methodology
+
+1. Inventory: Info.plist, provisioning entitlements, and Mach-O binary metadata (`audit inventory --platform ios`).
+2. Static: bounded ZIP inspection of `Info.plist`, entitlements, Mach-O headers/load commands, and MASVS-aligned iOS rules.
+3. Native: bounded Mach-O binary inspection (PIE, FairPlay `cryptid`, stack canaries, ARC, banned C string/memory imports, plus optional `rizin`/`ipsw`) and cross-platform bundle extraction (`Frameworks/App.framework/App`, Unity `global-metadata.dat`, `*.jsbundle`).
+4. Dependency inventory (SBOM): `Frameworks/*.framework/Info.plist`, CocoaPods (`Podfile.lock`/`Manifest.lock`), and Swift Package Manager (`Package.resolved`), plus optional offline OSV/Syft plugins.
+5. Static cross-check: MobSF `.ipa` rule engine (Docker, REST API).
+6. Dynamic: Frida ObjC/Swift hooks on USB iOS device, Simulator, or Frida-Gadget attach — Keychain, NSURLSession/CFNetwork, SecTrust/SSL, LocalAuthentication, WKWebView/UIWebView, pasteboard/NSLog.
+7. Proxy: ZAP in **passive** mode only (or optional read-only mitmproxy capture); no active scanning of third parties.
+   Observation scope: {zap_scope}.
+
+## 6. Limitations
+
+- Client-side assessment: server-side behaviour was not attacked or probed.
+- Mach-O static inspection covers binary hardening, load commands, and string/symbol imports; full ARM64 decompilation is outside the core static stage.
+- Non-native frameworks (Flutter/React Native/Unity) yield partial coverage over extracted bundles/metadata.
+- Runtime testing was performed with test accounts owned by the operator.
+{framework_limit}{third_party_limit}{static_limit}{suppressed}{arbitration_section}{sbom_section}{appendix_b}
+"""
+
 # Frameworks whose application logic is not Java.  They are a coverage
 # statement, never a defect, and `info` severity keeps them out of the score.
 _OPAQUE_NAMES = {"flutter", "react-native", "cordova", "capacitor", "unity", "xamarin"}
@@ -177,12 +239,16 @@ def _framework_block(framework: dict) -> str:
     return line + "\n"
 
 
-def _framework_limit(framework: dict) -> str:
-    """Limitations bullet for runtimes Java-level rules cannot see into."""
+def _framework_limit(framework: dict, *, platform: str = "") -> str:
+    """Limitations bullet for runtimes platform-bytecode rules cannot see into."""
     if not framework or framework.get("name") not in _OPAQUE_NAMES:
         return ""
+    lang = framework.get("language") or framework["name"]
+    if str(platform or "").strip().lower() == "ios":
+        return (f"\n- Application logic is {lang} bytecode/bundle; "
+                f"static rules covered Info.plist, entitlements, Mach-O headers, and extracted bundle strings only.")
     return (f"\n- Application logic is "
-            f"{framework.get('language') or framework['name']} bytecode; "
+            f"{lang} bytecode; "
             f"code-level rules covered the Android platform layer only.")
 
 
@@ -575,7 +641,8 @@ def render_markdown(findings: list[dict], context: dict | None = None,
                 safe_ctx[k] = v
             else:
                 safe_ctx[k] = C.redact_data(v)
-        return TEMPLATE.format_map(_SafeDict(safe_ctx))
+        tmpl = IOS_TEMPLATE if str(safe_ctx.get("platform") or "").strip().lower() == "ios" else TEMPLATE
+        return tmpl.format_map(_SafeDict(safe_ctx))
     lines = ["# SecAudit Report", "", f"Total findings: {len(findings)}", ""]
     for i, f in enumerate(findings, 1):
         lines.append(_block(f, i, cfg=cfg))
@@ -755,6 +822,8 @@ def _sarif_rule_metadata(
     sev: str,
     level: str,
     masvs_idx: dict[str, int],
+    *,
+    platform: str = "",
 ) -> dict[str, Any]:
     """Build a SARIF reportingDescriptor with helpUri, tags, and MASVS relationship."""
     title = str(f.get("title", rule_id))
@@ -773,15 +842,20 @@ def _sarif_rule_metadata(
             cwe_list = [raw_cwe]
 
     primary_masvs = next((m for m in masvs_list if m.startswith("MASVS-")), "")
+    help_uri = ""
     if primary_masvs:
         help_uri = f"https://mas.owasp.org/MASVS/controls/{primary_masvs}"
     elif cwe_list and re.search(r"(\d+)", cwe_list[0]):
         cwe_num = re.search(r"(\d+)", cwe_list[0]).group(1)
         help_uri = f"https://cwe.mitre.org/data/definitions/{cwe_num}.html"
-    else:
-        help_uri = "https://github.com/0Dev/SecAudit#rules"
+    elif (info_uri := C.package_url()):
+        help_uri = f"{info_uri.rstrip('/')}#rules"
 
-    tags: list[str] = ["security", "android"]
+    is_ios_rule = (
+        str(platform or "").strip().lower() == "ios"
+        or str(rule_id).upper().startswith(("IOS-", "DYN-IOS-"))
+    )
+    tags: list[str] = ["security", "ios" if is_ios_rule else "android"]
     for item in masvs_list + maswe_list + cwe_list:
         if item and item not in tags:
             tags.append(item)
@@ -792,7 +866,7 @@ def _sarif_rule_metadata(
         "shortDescription": {"text": title},
         "fullDescription": {"text": desc},
         "defaultConfiguration": {"level": level},
-        "helpUri": help_uri,
+        **({"helpUri": help_uri} if help_uri else {}),
         "properties": {
             "security-severity": (
                 "9.0" if sev == "critical"
@@ -857,6 +931,7 @@ def render_sarif(findings: list[dict], context: dict | None = None) -> str:
         "low": "note",
         "info": "note",
     }
+    ctx_platform = str((context or {}).get("platform") or "").strip().lower()
     masvs_taxonomy, masvs_idx = _sarif_masvs_taxonomy()
     sarif_rules: dict[str, dict] = {}
     sarif_results: list[dict] = []
@@ -869,7 +944,9 @@ def render_sarif(findings: list[dict], context: dict | None = None) -> str:
         level = sev_map.get(sev, "note")
 
         if rule_id not in sarif_rules:
-            sarif_rules[rule_id] = _sarif_rule_metadata(f, rule_id, sev, level, masvs_idx)
+            sarif_rules[rule_id] = _sarif_rule_metadata(
+                f, rule_id, sev, level, masvs_idx, platform=ctx_platform,
+            )
 
         locations = []
         raw_locs = f.get("locations") or []
@@ -1021,18 +1098,20 @@ def render_sarif(findings: list[dict], context: dict | None = None) -> str:
             result_entry["properties"] = props
         sarif_results.append(result_entry)
 
+    info_uri = C.package_url()
+    driver: dict[str, Any] = {
+        "name": "SecAudit",
+        "version": C.package_version(),
+        **({"informationUri": info_uri} if info_uri else {}),
+        "rules": list(sarif_rules.values()),
+    }
     sarif_doc = {
         "$schema": "https://docs.oasis-open.org/sarif/sarif/v2.1.0/cos02/schemas/sarif-schema-2.1.0.json",
         "version": "2.1.0",
         "runs": [
             {
                 "tool": {
-                    "driver": {
-                        "name": "SecAudit",
-                        "version": C.package_version(),
-                        "informationUri": "https://github.com/0Dev/SecAudit",
-                        "rules": list(sarif_rules.values()),
-                    }
+                    "driver": driver,
                 },
                 "taxonomies": [masvs_taxonomy],
                 "results": sarif_results,
@@ -1187,18 +1266,23 @@ def render(findings: list[dict], fmt: str = "markdown", context: dict | None = N
     raise ValueError(f"unsupported report format: '{fmt}' (supported: markdown, json, sarif, html)")
 
 
-def _sbom_section(dependencies: list[dict], sca_ran: bool = True) -> str:
+def _sbom_section(dependencies: list[dict], sca_ran: bool = True, *, platform: str = "") -> str:
     """Render the Software Bill of Materials (SBOM) section."""
+    is_ios = str(platform or "").strip().lower() == "ios"
     if not sca_ran:
-        return (
-            "\n## Software Bill of Materials (SBOM)\n\n"
-            "SCA stage was not run; bundled library inventory not assessed.\n"
+        msg = (
+            "SBOM stage was not run; bundled framework inventory not assessed.\n"
+            if is_ios
+            else "SCA stage was not run; bundled library inventory not assessed.\n"
         )
+        return "\n## Software Bill of Materials (SBOM)\n\n" + msg
     if not dependencies:
-        return (
-            "\n## Software Bill of Materials (SBOM)\n\n"
-            "No bundled libraries identified (DEX-only application).\n"
+        msg = (
+            "No bundled libraries identified (native iOS application without embedded frameworks or lockfiles).\n"
+            if is_ios
+            else "No bundled libraries identified (DEX-only application).\n"
         )
+        return "\n## Software Bill of Materials (SBOM)\n\n" + msg
     rows = []
     for d in dependencies:
         fn = _clean_cell(d.get("fileName"))
