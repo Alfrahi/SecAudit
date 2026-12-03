@@ -378,14 +378,100 @@ def classify_ios_event(
     return items[0] if items else None
 
 
+def _acquire_ios_device(frida_mod, *, attach: bool = False):
+    """Acquire a USB iOS device, or fall back to an enumerated local/remote Frida target."""
+    try:
+        return frida_mod.get_usb_device(timeout=10)
+    except Exception as usb_exc:
+        try:
+            mgr = frida_mod.get_device_manager()
+            devs = mgr.enumerate_devices() if mgr is not None else None
+        except Exception:
+            devs = None
+        if isinstance(devs, (list, tuple)):
+            for want_type in (("usb", "remote", "local") if attach else ("usb", "remote")):
+                for d in devs:
+                    if str(getattr(d, "type", "")).lower() == want_type:
+                        return d
+            if not attach:
+                for d in devs:
+                    if str(getattr(d, "type", "")).lower() == "local":
+                        try:
+                            procs = d.enumerate_processes()
+                            if isinstance(procs, (list, tuple)) and any(
+                                str(getattr(p, "name", "") or "").lower() == "gadget"
+                                for p in procs
+                            ):
+                                return d
+                        except Exception:
+                            pass
+        raise C.StageUnavailable(f"no USB iOS device / Frida Gadget available: {usb_exc}") from usb_exc
+
+
+def _resolve_attach_pid(
+    dev,
+    *,
+    bundle_id: str,
+    app_name: str = "",
+    executable: str = "",
+) -> int | None:
+    """Resolve an already-running process PID by bundle ID, app/binary name, or Frida ``Gadget``."""
+    try:
+        procs = dev.enumerate_processes()
+    except Exception:
+        return None
+    if not isinstance(procs, (list, tuple)):
+        return None
+
+    # 1. Exact bundle identifier match via process parameters when Frida exposes it
+    for proc in procs:
+        params = getattr(proc, "parameters", None)
+        ident = (
+            params.get("identifier")
+            if isinstance(params, dict)
+            else getattr(proc, "identifier", None)
+        )
+        if ident and str(ident).strip() == bundle_id:
+            return int(proc.pid)
+
+    candidates = [
+        c.strip()
+        for c in (
+            executable,
+            app_name,
+            bundle_id,
+            bundle_id.rsplit(".", 1)[-1] if "." in bundle_id else "",
+        )
+        if c and c.strip()
+    ]
+    # 2. Exact process name match
+    for cand in candidates:
+        for proc in procs:
+            if str(getattr(proc, "name", "") or "").strip() == cand:
+                return int(proc.pid)
+    # 3. Case-insensitive process name match
+    lower_cands = [c.lower() for c in candidates]
+    for cand_l in lower_cands:
+        for proc in procs:
+            if str(getattr(proc, "name", "") or "").strip().lower() == cand_l:
+                return int(proc.pid)
+    # 4. Non-jailbroken Frida-Gadget embedded builds expose process name "Gadget"
+    for proc in procs:
+        if str(getattr(proc, "name", "") or "").strip().lower() == "gadget":
+            return int(proc.pid)
+    return None
+
+
 def run_ios_dynamic(
     ipas: list[Path],
     pkg: str | None = None,
     duration: int | None = None,
     opts: dict[str, Any] | None = None,
     cfg: C.Config | dict | None = None,
+    *,
+    attach: bool = False,
 ) -> int:
-    """Attach Frida iOS hooks to USB iOS device / Gadget and persist findings."""
+    """Attach Frida iOS hooks to USB/Simulator iOS device or Frida-Gadget and persist findings."""
     import frida  # type: ignore
 
     c = C.as_config(cfg)
@@ -393,47 +479,113 @@ def run_ios_dynamic(
         C.warn("no IPAs or --pkg provided for iOS dynamic run")
         return 1
 
-    try:
-        dev = frida.get_usb_device(timeout=10)
-    except Exception as exc:
-        raise C.StageUnavailable(f"no USB iOS device / Frida Gadget available: {exc}") from exc
+    use_attach = bool(attach or (opts or {}).get("attach"))
+    dev = _acquire_ios_device(frida, attach=use_attach)
 
-    targets_list: list[tuple[Path | None, str]] = []
+    targets_list: list[tuple[Path | None, str, str, str]] = []
     if ipas:
         for ipa_p in ipas:
             wd = C.workdir_for(ipa_p, cfg=c)
             inv = C.read_json(wd / "inventory.json") or {}
             bid = pkg or inv.get("bundle_id") or inv.get("package")
-            if not bid and ipa_p.exists():
+            app_name = str(inv.get("app_name") or "")
+            executable = str(inv.get("executable") or "")
+            if (not bid or not executable) and ipa_p.exists():
                 try:
-                    bid = str(IPA.inspect_ipa(ipa_p)["info_plist"].get("CFBundleIdentifier") or "")
+                    plist = IPA.inspect_ipa(ipa_p)["info_plist"]
+                    bid = bid or str(plist.get("CFBundleIdentifier") or "")
+                    app_name = app_name or str(plist.get("CFBundleDisplayName") or plist.get("CFBundleName") or "")
+                    executable = executable or str(plist.get("CFBundleExecutable") or "")
                 except Exception:
-                    bid = ""
+                    bid = bid or ""
             bid = bid or C.slugify(ipa_p.stem)
-            targets_list.append((ipa_p, bid))
+            targets_list.append((ipa_p, bid, app_name, executable))
     else:
         if not pkg:
             C.warn("no IPAs or --pkg provided for iOS dynamic run")
             return 1
-        targets_list.append((None, pkg))
+        targets_list.append((None, pkg, "", ""))
 
-    js, hooks = load_ios_scripts(opts=opts)
+    script_opts = {k: v for k, v in (opts or {}).items() if k != "attach"} or None
+    js, hooks = load_ios_scripts(opts=script_opts)
     C.log(f"loaded iOS hooks: {', '.join(hooks)}")
 
     failed = False
-    for ipa_p, bundle_id in targets_list:
+    for ipa_p, bundle_id, app_name, executable in targets_list:
         slug = C.slugify(bundle_id)
         base = C.workdir_for(ipa_p, cfg=c) if ipa_p is not None else (C.work_dir(cfg=c) / slug)
         outdir = base / "dynamic"
         outdir.mkdir(parents=True, exist_ok=True)
         events: list[dict[str, Any]] = []
         try:
-            pid = dev.spawn([bundle_id])
-            session = dev.attach(pid)
-            script = session.create_script(js)
-            script.on("message", DYN._events_to(events))
-            script.load()
-            dev.resume(pid)
+            spawned_pid: int | None = None
+            resumed = False
+            session = None
+            if use_attach:
+                pid = _resolve_attach_pid(
+                    dev, bundle_id=bundle_id, app_name=app_name, executable=executable,
+                )
+                if pid is None:
+                    raise RuntimeError(
+                        f"attach failed: no running process matching {bundle_id!r} or 'Gadget'"
+                    )
+                C.log(f"{bundle_id} (iOS): attaching to running PID {pid}")
+                session = dev.attach(pid)
+            else:
+                try:
+                    pid = dev.spawn([bundle_id])
+                    spawned_pid = pid
+                except Exception as spawn_exc:
+                    pid = _resolve_attach_pid(
+                        dev, bundle_id=bundle_id, app_name=app_name, executable=executable,
+                    )
+                    if pid is None:
+                        raise
+                    C.info(
+                        f"{bundle_id} (iOS): spawn failed ({C.redact(str(spawn_exc))}); "
+                        f"attached to running PID {pid}"
+                    )
+                    session = dev.attach(pid)
+                else:
+                    try:
+                        session = dev.attach(pid)
+                    except Exception as attach_exc:
+                        # Resume freshly spawned suspended PID before attempting attach fallback.
+                        try:
+                            dev.resume(spawned_pid)
+                            resumed = True
+                        except Exception:
+                            pass
+                        pid = _resolve_attach_pid(
+                            dev, bundle_id=bundle_id, app_name=app_name, executable=executable,
+                        )
+                        if pid is None:
+                            raise
+                        C.info(
+                            f"{bundle_id} (iOS): attach after spawn failed ({C.redact(str(attach_exc))}); "
+                            f"attached to running PID {pid}"
+                        )
+                        session = dev.attach(pid)
+
+            try:
+                script = session.create_script(js)
+                script.on("message", DYN._events_to(events))
+                script.load()
+            except Exception:
+                if spawned_pid is not None and not resumed:
+                    try:
+                        dev.resume(spawned_pid)
+                        resumed = True
+                    except Exception:
+                        pass
+                try:
+                    session.detach()
+                except Exception:
+                    pass
+                raise
+            if spawned_pid is not None and not resumed:
+                dev.resume(spawned_pid)
+                resumed = True
 
             wait = duration
             if wait is None:

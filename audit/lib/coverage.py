@@ -59,6 +59,15 @@ STAGE_COVERS = {
     "zap": "passive proxy traffic alerts",
 }
 
+IOS_STAGE_COVERS = {
+    "inventory": "Info.plist, provisioning entitlements + Mach-O metadata",
+    "static": "Info.plist, entitlements, Mach-O hardening/imports + iOS cross-platform assets",
+    "sca": "OWASP dependency-check (Android JAR/DEX; iOS uses SBOM frameworks/CocoaPods/SPM)",
+    "mobsf": "second static engine cross-check (.ipa)",
+    "dynamic": "runtime Keychain, NSURLSession/CFNetwork, SecTrust/SSL, LocalAuthentication, WKWebView, pasteboard/NSLog",
+    "zap": "passive proxy traffic alerts",
+}
+
 
 def _findings_count(stage: str, path: Path) -> int:
     """Number of items a result file reports for its stage."""
@@ -383,13 +392,16 @@ def _result_label(entry: dict) -> str:
     return "ran"
 
 
-def coverage_table(status: dict) -> str:
+def coverage_table(status: dict, *, platform: str = "") -> str:
     """Markdown table of stage coverage, ready to drop into a report."""
+    is_ios = str(platform or "").strip().lower() == "ios"
     rows = ["| Stage | Result | Age | Findings | Covers |",
             "|---|---|---|---|---|"]
     for stage in STAGES:
         entry = status.get(stage) or {}
-        covers_val = entry.get("covers", "")
+        covers_val = IOS_STAGE_COVERS.get(stage, "") if is_ios else entry.get("covers", "")
+        if not covers_val:
+            covers_val = entry.get("covers", "")
         if stage == "dynamic" and entry.get("dynamic_coverage"):
             dyn_sum = dynamic_coverage_summary(entry["dynamic_coverage"])
             if dyn_sum:

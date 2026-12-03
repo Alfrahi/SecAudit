@@ -126,6 +126,7 @@ def _write_synthetic_ipa(
     mobileprovision_ents: dict | None = None,
     jsbundle: bytes | None = None,
     bad_member: str | None = None,
+    extra_files: dict[str, bytes] | None = None,
 ) -> None:
     app_prefix = "Payload/TestApp.app/"
     with zipfile.ZipFile(dest, "w") as zf:
@@ -143,6 +144,9 @@ def _write_synthetic_ipa(
             zf.writestr(app_prefix + "embedded.mobileprovision", prov)
         if jsbundle is not None:
             zf.writestr(app_prefix + "main.jsbundle", jsbundle)
+        if extra_files:
+            for rel, blob in extra_files.items():
+                zf.writestr(app_prefix + rel.lstrip("/"), blob)
         if bad_member is not None:
             zf.writestr(bad_member, b"evil")
 
@@ -285,14 +289,25 @@ class TestIosStaticAndMacho(unittest.TestCase):
                 jsbundle=b'const API = "http://rn-ios.invalid/v1";\n',
             )
 
-            # Android default behavior: zero APKs in apks/ returns exit 1 even when .ipa sits in apks/
-            proc_android_default = subprocess.run(
+            # Explicit --platform android filters *.apk only -> exit 1 when only .ipa exists
+            proc_android_only = subprocess.run(
+                [str(ROOT / "sec-audit"), "inventory", "--platform", "android", "--config", str(cfg_file)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc_android_only.returncode, 1)
+
+            # Default --platform auto discovers *.ipa in apks/ and routes it to iOS inventory
+            proc_auto = subprocess.run(
                 [str(ROOT / "sec-audit"), "inventory", "--config", str(cfg_file)],
                 capture_output=True,
                 text=True,
                 check=False,
             )
-            self.assertEqual(proc_android_default.returncode, 1)
+            self.assertEqual(proc_auto.returncode, 0, proc_auto.stderr + proc_auto.stdout)
+            auto_inv = C.read_json(work_dir / "com.example.iosapp" / "inventory.json") or {}
+            self.assertEqual(auto_inv.get("platform"), "ios")
 
             # Opt-in iOS pipeline end-to-end via CLI
             proc_all = subprocess.run(
@@ -1087,6 +1102,513 @@ console.log(JSON.stringify({ emitted, constraintCalls }));
         assert fb_mixed is not None
         self.assertEqual(fb_mixed[4], "DYN-IOS-AUTH-BIOMETRIC-BOUND")
         self.assertIn("biometryAny,+unrecognized", fb_mixed[5])
+
+
+class TestIosPipelineParityExtensions(unittest.TestCase):
+    """Tests for iOS target auto-discovery, xplat extraction, SBOM, MobSF, Gadget attach, observations, SARIF, and MASTG iOS coverage."""
+
+    def test_cli_targets_platform_auto_android_and_ios(self) -> None:
+        import audit as CLI
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            apks_dir = root / "apks"
+            apks_dir.mkdir()
+            (apks_dir / "app_a.apk").write_bytes(b"PK")
+            (apks_dir / "app_b.ipa").write_bytes(b"PK")
+            (apks_dir / "notes.txt").write_text("ignore", encoding="utf-8")
+
+            old_cfg = dict(C.CONFIG)
+            try:
+                C.CONFIG = {"paths": {"apks": str(apks_dir)}}
+                parser = CLI.build_parser()
+                t_auto = CLI.targets(parser.parse_args(["inventory"]))
+                t_and = CLI.targets(parser.parse_args(["inventory", "--platform", "android"]))
+                t_ios = CLI.targets(parser.parse_args(["inventory", "--platform", "ios"]))
+                self.assertEqual([p.name for p in t_auto], ["app_a.apk", "app_b.ipa"])
+                self.assertEqual([p.name for p in t_and], ["app_a.apk"])
+                self.assertEqual([p.name for p in t_ios], ["app_b.ipa"])
+            finally:
+                C.CONFIG.clear()
+                C.CONFIG.update(old_cfg)
+
+    def test_ios_crossplatform_flutter_and_unity_extraction(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cfg = C.as_config({"paths": {"work": str(root / "work"), "reports": str(root / "reports")}})
+            macho = _build_macho64(pie=True, cryptid=0, symbols=("_objc_release",))
+
+            # Flutter IPA with Frameworks/App.framework/App + Flutter.framework/Flutter
+            flutter_ipa = root / "FlutterApp.ipa"
+            _write_synthetic_ipa(
+                flutter_ipa,
+                plist_obj={
+                    "CFBundleIdentifier": "com.example.iosflutter",
+                    "CFBundleExecutable": "Runner",
+                    "CFBundleShortVersionString": "1.2.3",
+                },
+                macho_blob=macho,
+                extra_files={
+                    "Frameworks/Flutter.framework/Flutter": b"\x00boringssl\x00ssl_crypto_x509_session_verify_cert_chain\x00",
+                    "Frameworks/App.framework/App": b"\x00http://flutter-api.invalid/v1\x00dart_snapshot\x00",
+                },
+            )
+            parsed_fl = IOS.inspect_ipa(flutter_ipa)
+            self.assertEqual(parsed_fl["framework"]["name"], "flutter")
+            self.assertIn("Frameworks/App.framework/App", parsed_fl["bundle_assets"])
+            res_fl = IOS.analyse_ipa(flutter_ipa, cfg=cfg)
+            fl_rules = {f["rule_id"]: f for f in res_fl["findings"]}
+            self.assertIn("XPLAT-FLUTTER-METADATA", fl_rules)
+            self.assertIn("XPLAT-FLUTTER-CLEARTEXT", fl_rules)
+            self.assertEqual(fl_rules["XPLAT-FLUTTER-CLEARTEXT"]["location"], "Frameworks/App.framework/App")
+
+            # Unity IPA with Data/Managed/Metadata/global-metadata.dat
+            unity_ipa = root / "UnityApp.ipa"
+            il2cpp_meta = struct.pack("<II", 0xFAB11BAF, 29) + b"\x00http://unity-cleartext.invalid/track\x00"
+            _write_synthetic_ipa(
+                unity_ipa,
+                plist_obj={
+                    "CFBundleIdentifier": "com.example.iosunity",
+                    "CFBundleExecutable": "UnityApp",
+                },
+                macho_blob=macho,
+                extra_files={
+                    "Data/Managed/Metadata/global-metadata.dat": il2cpp_meta,
+                    "Frameworks/UnityFramework.framework/UnityFramework": b"\x00libil2cpp\x00",
+                },
+            )
+            parsed_un = IOS.inspect_ipa(unity_ipa)
+            self.assertEqual(parsed_un["framework"]["name"], "unity")
+            self.assertIn("Data/Managed/Metadata/global-metadata.dat", parsed_un["bundle_assets"])
+            res_un = IOS.analyse_ipa(unity_ipa, cfg=cfg)
+            un_rules = {f["rule_id"]: f for f in res_un["findings"]}
+            self.assertIn("XPLAT-UNITY-IL2CPP", un_rules)
+            self.assertIn("XPLAT-UNITY-CLEARTEXT", un_rules)
+            self.assertEqual(un_rules["XPLAT-UNITY-IL2CPP"]["location"], "Data/Managed/Metadata/global-metadata.dat")
+
+    def test_ios_sbom_frameworks_cocoapods_and_spm(self) -> None:
+        from lib import sbom as SB
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cfg = C.as_config({"paths": {"work": str(root / "work"), "reports": str(root / "reports")}})
+            ipa_path = root / "DepsApp.ipa"
+            fw_alamo_plist = plistlib.dumps({
+                "CFBundleIdentifier": "org.cocoapods.Alamofire",
+                "CFBundleName": "Alamofire",
+                "CFBundleExecutable": "Alamofire",
+                "CFBundleShortVersionString": "5.9.1",
+            })
+            fw_acme_plist = plistlib.dumps({
+                "CFBundleIdentifier": "com.acme.AcmeSDK",
+                "CFBundleName": "AcmeSDK",
+                "CFBundleExecutable": "AcmeSDK",
+                "CFBundleShortVersionString": "2.4.0",
+            })
+            podfile_lock = (
+                b"PODS:\n"
+                b"  - Alamofire (5.9.1):\n"
+                b"    - Alamofire/Core\n"
+                b'  - "KeychainAccess (4.2.2)"\n'
+                b"  - 'SwiftyJSON (5.0.2)':\n"
+                b"DEPENDENCIES:\n"
+                b"  - Alamofire (~> 5.9)\n"
+            )
+            pkg_resolved = json.dumps({
+                "pins": [
+                    {
+                        "identity": "swift-crypto",
+                        "location": "https://github.com/apple/swift-crypto.git",
+                        "state": {"version": "3.2.0"},
+                    }
+                ],
+                "version": 2,
+            }).encode("utf-8")
+
+            _write_synthetic_ipa(
+                ipa_path,
+                plist_obj={
+                    "CFBundleIdentifier": "com.example.iosdeps",
+                    "CFBundleShortVersionString": "4.5.6",
+                    "CFBundleExecutable": "DepsApp",
+                },
+                macho_blob=_build_macho64(),
+                extra_files={
+                    "Frameworks/Alamofire.framework/Info.plist": fw_alamo_plist,
+                    "Frameworks/Alamofire.framework/Alamofire": b"AF-BIN-DATA",
+                    "Frameworks/AcmeSDK.framework/Info.plist": fw_acme_plist,
+                    "Podfile.lock": podfile_lock,
+                    "Package.resolved": pkg_resolved,
+                },
+            )
+            IOS.inventory_ipa(ipa_path, cfg=cfg)
+            res = SB.export_sbom(ipa_path, cfg=cfg)
+            self.assertGreaterEqual(res["components"], 4)
+            cdx = json.loads(Path(res["cdx"]).read_text(encoding="utf-8"))
+            spdx = json.loads(Path(res["spdx"]).read_text(encoding="utf-8"))
+            self.assertEqual(SB.validate_cyclonedx(cdx), [])
+            self.assertEqual(SB.validate_spdx(spdx), [])
+            self.assertEqual(cdx["metadata"]["component"]["version"], "4.5.6")
+            comps = {c["name"]: c for c in cdx["components"]}
+            self.assertIn("Alamofire", comps)
+            self.assertEqual(comps["Alamofire"]["version"], "5.9.1")
+            self.assertTrue(comps["Alamofire"]["purl"].startswith("pkg:cocoapods/Alamofire@5.9.1"))
+            self.assertTrue(comps["Alamofire"].get("hashes"), "Framework binary SHA-1 should merge with Podfile.lock")
+            self.assertIn("KeychainAccess", comps)
+            self.assertIn("SwiftyJSON", comps)
+            self.assertIn("swift-crypto", comps)
+            self.assertEqual(comps["swift-crypto"]["purl"], "pkg:swift/github.com/apple/swift-crypto@3.2.0")
+            self.assertIn("AcmeSDK", comps)
+            self.assertTrue(comps["AcmeSDK"]["purl"].startswith("pkg:generic/com.acme.AcmeSDK@2.4.0"))
+
+            # Verify strict max_total_bytes cap never overshoots budget across metadata reads
+            capped_deps, capped_cov = SB.fingerprint_ipa(ipa_path, cfg=cfg, max_total_bytes=64)
+            self.assertTrue(capped_cov["truncated"])
+            self.assertLessEqual(capped_cov["bytes_scanned"], 64)
+
+    def test_mobsf_ipa_upload_scan_and_all_routing(self) -> None:
+        import audit as CLI
+        from lib import mobsf as M
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            apks_dir = root / "apks"
+            work_dir = root / "work"
+            reports_dir = root / "reports"
+            apks_dir.mkdir(parents=True)
+            ipa_path = apks_dir / "MobSFApp.ipa"
+            _write_synthetic_ipa(
+                ipa_path,
+                plist_obj={
+                    "CFBundleIdentifier": "com.example.mobsfios",
+                    "CFBundleExecutable": "MobSFApp",
+                    "CFBundleShortVersionString": "1.0.0",
+                },
+                macho_blob=_build_macho64(pie=False, cryptid=0),
+                extra_files={
+                    "Frameworks/Kingfisher.framework/Info.plist": plistlib.dumps({
+                        "CFBundleIdentifier": "org.cocoapods.Kingfisher",
+                        "CFBundleName": "Kingfisher",
+                        "CFBundleShortVersionString": "7.10.0",
+                    }),
+                },
+            )
+            cfg_file = root / "cfg.json"
+            C.write_json(cfg_file, {
+                "paths": {"apks": str(apks_dir), "work": str(work_dir), "reports": str(reports_dir)},
+                "mobsf": {"enabled": True, "api_url": "http://127.0.0.1:8000"},
+                "sbom": {"enabled": True, "spdx": True},
+            })
+
+            fake_mobsf_report = {
+                "app_type": "ipa",
+                "file_name": "MobSFApp.ipa",
+                "macho_analysis": {
+                    "pie": {"severity": "high", "description": "PIE disabled in Mach-O", "cwe": "CWE-119"},
+                    "nx": {"severity": None, "description": "NX bit status null"},
+                },
+                "ats_analysis": [
+                    {"issue": "NSAllowsArbitraryLoads", "severity": "high", "description": "Allows HTTP loads"},
+                    {"issue": "ATS Note", "severity": None, "description": "Informational ATS note"},
+                ],
+                "code_analysis": {
+                    "findings": {
+                        "ios_insecure_random": {
+                            "files": {"ViewController.m": "42"},
+                            "metadata": {"severity": "warning", "masvs": "MASVS-CRYPTO-1", "cwe": "CWE-330", "description": "rand()"},
+                        }
+                    }
+                },
+            }
+
+            post_calls: list[tuple[str, dict]] = []
+
+            def _fake_post(url: str, **kwargs):
+                resp = mock.MagicMock()
+                resp.status_code = 200
+                if url.endswith("/api/v1/upload"):
+                    file_tuple = kwargs["files"]["file"]
+                    post_calls.append(("upload", {"name": file_tuple[0], "mime": file_tuple[2]}))
+                    resp.json.return_value = {"hash": "f" * 32}
+                elif url.endswith("/api/v1/scan"):
+                    post_calls.append(("scan", dict(kwargs.get("data") or {})))
+                    resp.json.return_value = {"status": "ok"}
+                elif url.endswith("/api/v1/report_json"):
+                    resp.json.return_value = fake_mobsf_report
+                return resp
+
+            with mock.patch("requests.post", side_effect=_fake_post), \
+                 mock.patch.object(M, "_api", return_value=("http://127.0.0.1:8000", {"Authorization": "testkey"})), \
+                 mock.patch.object(M, "_api_status", return_value=200):
+                rc = CLI.main(["all", "--config", str(cfg_file), "--format", "json"])
+
+            self.assertEqual(rc, 0)
+            self.assertTrue(any(k == "upload" and d["mime"] == "application/octet-stream" for k, d in post_calls))
+            self.assertTrue(any(k == "scan" and d.get("scan_type") == "ipa" for k, d in post_calls))
+            wd = work_dir / "com.example.mobsfios"
+            self.assertTrue((wd / "sbom.cdx.json").is_file())
+            self.assertTrue((wd / "sbom.spdx.json").is_file())
+            self.assertTrue((wd / "mobsf.json").is_file())
+            manifest = C.load_run_manifest(wd)
+            self.assertEqual(manifest.get("sbom", {}).get("status"), "ok")
+            self.assertEqual(manifest.get("mobsf", {}).get("status"), "ok")
+            mobsf_doc = C.read_json(wd / "mobsf.json")
+            mobsf_by_id = {f["rule_id"]: f for f in mobsf_doc["findings"]}
+            self.assertIn("MOBSF-MACHO-PIE", mobsf_by_id)
+            self.assertIn("MOBSF-IOS-ATS", mobsf_by_id)
+            self.assertEqual(mobsf_by_id["MOBSF-MACHO-NX"]["severity"], "info")
+            self.assertEqual(mobsf_by_id["MOBSF-MACHO-NX"]["masvs"], "MASVS-CODE-4")
+            self.assertIn(
+                "info",
+                [f["severity"] for f in mobsf_doc["findings"] if f["rule_id"] == "MOBSF-IOS-ATS"],
+            )
+
+    def test_ios_dynamic_attach_gadget_and_collect_observations_arbitration(self) -> None:
+        import audit as CLI
+        from lib import report_arbitrate as ARB
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cfg = C.as_config({"paths": {"work": str(root / "work"), "reports": str(root / "reports")}})
+            fake_proc_gadget = mock.MagicMock()
+            fake_proc_gadget.pid = 4321
+            fake_proc_gadget.name = "Gadget"
+            fake_proc_gadget.parameters = {}
+            fake_dev = mock.MagicMock()
+            fake_dev.type = "usb"
+            fake_dev.enumerate_processes.return_value = [fake_proc_gadget]
+            fake_dev.spawn.side_effect = RuntimeError("spawn not supported on jailed Frida-Gadget")
+
+            # Test --attach flag parsing via CLI
+            parser = CLI.build_parser()
+            dyn_args = parser.parse_args(["dynamic", "--platform", "ios", "--attach", "--pkg", "com.example.gadget", "--duration", "0"])
+            self.assertTrue(dyn_args.attach)
+
+            fake_frida = mock.MagicMock()
+            fake_frida.get_usb_device.return_value = fake_dev
+            with mock.patch.dict(sys.modules, {"frida": fake_frida}), \
+                 mock.patch("time.sleep"):
+                rc = IOS.run_ios_dynamic([], pkg="com.example.gadget", duration=0, cfg=cfg, attach=True)
+            self.assertEqual(rc, 0)
+            fake_dev.spawn.assert_not_called()
+            fake_dev.attach.assert_called_with(4321)
+            fake_dev.resume.assert_not_called()
+
+            # Spawn failure automatically falls back to attach without resume()
+            fake_dev.attach.reset_mock()
+            with mock.patch.dict(sys.modules, {"frida": fake_frida}), \
+                 mock.patch("time.sleep"):
+                rc_fb = IOS.run_ios_dynamic([], pkg="com.example.gadget", duration=0, cfg=cfg, attach=False)
+            self.assertEqual(rc_fb, 0)
+            fake_dev.spawn.assert_called_once()
+            fake_dev.attach.assert_called_with(4321)
+            fake_dev.resume.assert_not_called()
+
+        # Verify ios_* events produce observations.json entries that feed arbitration
+        ios_events = [
+            {"hook": "ios_network", "ts": 10, "data": {"event": "NSURLSession.dataTask", "url": "http://api.example.invalid/login", "cleartext": True}},
+            {"hook": "ios_keychain", "ts": 20, "data": {"event": "SecItemAdd", "sec_class": "genp", "accessible": "akpu", "access_control": True, "access_control_flag_names": ["biometryCurrentSet"], "access_control_flags": 0x8}},
+            {"hook": "ios_auth", "ts": 30, "data": {"event": "LAContext.evaluatePolicy", "cls": "LAContext", "policy": "1"}},
+            {"hook": "ios_ssl", "ts": 40, "data": {"event": "URLSession.challenge", "disposition": "cancel", "host": "pin.example.invalid"}},
+            {"hook": "ios_webview", "ts": 50, "data": {"event": "loadRequest", "cls": "UIWebView", "url": "https://legacy.invalid"}},
+            {"hook": "ios_privacy", "ts": 60, "data": {"event": "UIPasteboard.setString", "len": 12, "sensitive": True}},
+        ]
+        obs = D.collect_observations(ios_events)
+        obs_pairs = {(o["rule_id"], o["observation"]) for o in obs}
+        self.assertIn(("DYN-IOS-NET-CLEARTEXT", "corroborated"), obs_pairs)
+        self.assertIn(("IOS-PLIST-ATS-ARBITRARY-LOADS", "corroborated"), obs_pairs)
+        self.assertIn(("DYN-IOS-AUTH-BIOMETRIC-BOUND", "corroborated"), obs_pairs)
+        self.assertIn(("DYN-IOS-AUTH-BIOMETRIC", "refuted_by_observation"), obs_pairs)
+        self.assertIn(("DYN-IOS-SSL-PINNING-ACTIVE", "corroborated"), obs_pairs)
+        self.assertIn(("DYN-IOS-WEBVIEW", "corroborated"), obs_pairs)
+        self.assertIn(("DYN-IOS-PRIV-CLIPBOARD", "corroborated"), obs_pairs)
+
+        sample_findings = [
+            {"rule_id": "IOS-PLIST-ATS-ARBITRARY-LOADS", "severity": "high", "confidence": "likely", "masvs": "MASVS-NETWORK-1", "location": "Info.plist"},
+            {"rule_id": "DYN-IOS-AUTH-BIOMETRIC", "severity": "medium", "confidence": "likely", "masvs": "MASVS-AUTH-2", "location": "runtime"},
+        ]
+        ARB.apply_arbitration(sample_findings, obs)
+        self.assertEqual(sample_findings[0]["confidence"], "confirmed")
+        self.assertEqual(sample_findings[0]["arbitration"]["state"], "corroborated")
+        self.assertEqual(sample_findings[1]["correlation"]["state"], "conflicting")
+        self.assertTrue(sample_findings[1]["needs_review"])
+        self.assertEqual(sample_findings[1]["confidence"], "likely")
+
+        # Verify Simulator / local device fallback when get_usb_device() raises
+        # AND spawn->attach failure or script.load() failure always resumes suspended spawn_pid
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cfg = C.as_config({"paths": {"work": str(root / "work"), "reports": str(root / "reports")}})
+            fake_proc_gadget = mock.MagicMock()
+            fake_proc_gadget.pid = 4321
+            fake_proc_gadget.name = "Gadget"
+            fake_proc_gadget.parameters = {}
+
+            sim_proc = mock.MagicMock()
+            sim_proc.pid = 777
+            sim_proc.name = "SimApp"
+            sim_proc.parameters = {"identifier": "com.example.sim"}
+            sim_dev = mock.MagicMock()
+            sim_dev.type = "local"
+            sim_dev.enumerate_processes.return_value = [sim_proc]
+            fake_mgr = mock.MagicMock()
+            fake_mgr.enumerate_devices.return_value = [sim_dev]
+            fake_frida_sim = mock.MagicMock()
+            fake_frida_sim.get_usb_device.side_effect = RuntimeError("no usb device")
+            fake_frida_sim.get_device_manager.return_value = fake_mgr
+            with mock.patch.dict(sys.modules, {"frida": fake_frida_sim}), \
+                 mock.patch("time.sleep"):
+                rc_sim = IOS.run_ios_dynamic([], pkg="com.example.sim", duration=0, cfg=cfg, attach=True)
+            self.assertEqual(rc_sim, 0)
+            sim_dev.attach.assert_called_once_with(777)
+
+            # Attach failure after dev.spawn succeeds must resume spawned PID before falling back
+            spawn_then_fail_dev = mock.MagicMock()
+            spawn_then_fail_dev.type = "usb"
+            spawn_then_fail_dev.spawn.return_value = 999
+            spawn_then_fail_dev.enumerate_processes.return_value = [fake_proc_gadget]
+            fallback_sess = mock.MagicMock()
+            spawn_then_fail_dev.attach.side_effect = [RuntimeError("attach failed"), fallback_sess]
+            fake_frida_af = mock.MagicMock()
+            fake_frida_af.get_usb_device.return_value = spawn_then_fail_dev
+            with mock.patch.dict(sys.modules, {"frida": fake_frida_af}), \
+                 mock.patch("time.sleep"):
+                rc_af = IOS.run_ios_dynamic([], pkg="com.example.spawncleanup", duration=0, cfg=cfg, attach=False)
+            self.assertEqual(rc_af, 0)
+            spawn_then_fail_dev.resume.assert_called_once_with(999)
+            spawn_then_fail_dev.attach.assert_any_call(4321)
+
+            # script.load failure after dev.spawn+attach must still resume suspended spawned PID
+            load_fail_dev = mock.MagicMock()
+            load_fail_dev.type = "usb"
+            load_fail_dev.spawn.return_value = 888
+            bad_sess = mock.MagicMock()
+            bad_script = mock.MagicMock()
+            bad_script.load.side_effect = RuntimeError("script error")
+            bad_sess.create_script.return_value = bad_script
+            load_fail_dev.attach.return_value = bad_sess
+            fake_frida_lf = mock.MagicMock()
+            fake_frida_lf.get_usb_device.return_value = load_fail_dev
+            with mock.patch.dict(sys.modules, {"frida": fake_frida_lf}):
+                rc_lf = IOS.run_ios_dynamic([], pkg="com.example.loadfail", duration=0, cfg=cfg, attach=False)
+            self.assertEqual(rc_lf, 1)
+            load_fail_dev.resume.assert_called_once_with(888)
+
+            # ios_privacy unknown/status event must not emit DYN-IOS-LOG-SENSITIVE
+            status_obs = D.collect_observations([
+                {"hook": "ios_privacy", "ts": 1, "data": {"event": "hook_unavailable", "cls": "UIPasteboard"}},
+            ])
+            self.assertEqual(status_obs, [])
+
+            # CLI `dynamic --pkg ...` under `--platform auto` detects existing iOS workdir
+            ios_wd = root / "work" / "com.example.autopkg"
+            ios_wd.mkdir(parents=True, exist_ok=True)
+            C.write_json(ios_wd / "inventory.json", {"platform": "ios", "package": "com.example.autopkg"})
+            cfg_auto_file = root / "cfg_auto.json"
+            C.write_json(cfg_auto_file, {"paths": {"apks": str(root / "empty_apks"), "work": str(root / "work"), "reports": str(root / "reports")}})
+            (root / "empty_apks").mkdir(exist_ok=True)
+            old_cfg_auto = dict(C.CONFIG)
+            try:
+                with mock.patch("lib.ios.run_ios_dynamic", return_value=0) as mock_ios_dyn:
+                    rc_auto_pkg = CLI.main(["dynamic", "--pkg", "com.example.autopkg", "--duration", "1", "--config", str(cfg_auto_file)])
+                self.assertEqual(rc_auto_pkg, 0)
+                mock_ios_dyn.assert_called_once()
+
+                # --attach on Android target emits a clear warning and continues without passing attach to dynamic.run
+                android_apk = root / "empty_apks" / "sample.apk"
+                android_apk.write_bytes(b"PK")
+                with mock.patch("lib.dynamic.run", return_value=0) as mock_and_dyn, \
+                     mock.patch.object(C, "warn") as mock_warn:
+                    rc_and_att = CLI.main(["dynamic", "--apk", str(android_apk), "--platform", "android", "--attach", "--duration", "1", "--config", str(cfg_auto_file)])
+                self.assertEqual(rc_and_att, 0)
+                mock_and_dyn.assert_called_once()
+                self.assertTrue(any("--attach is iOS-only" in str(a) for call in mock_warn.call_args_list for a in call[0]))
+            finally:
+                C.CONFIG.clear()
+                C.CONFIG.update(old_cfg_auto)
+
+    def test_ios_report_methodology_sarif_tags_uris_and_coverage_catalog(self) -> None:
+        from lib import coverage_engine as CE
+        from lib import report_render as RR
+
+        jsonschema = __import__("jsonschema")
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cfg = C.as_config({"paths": {"work": str(root / "work"), "reports": str(root / "reports")}})
+            ipa_path = root / "ReportApp.ipa"
+            _write_synthetic_ipa(
+                ipa_path,
+                plist_obj={
+                    "CFBundleIdentifier": "com.example.iosrep",
+                    "CFBundleShortVersionString": "7.8.9",
+                    "CFBundleExecutable": "ReportApp",
+                    "NSAppTransportSecurity": {"NSAllowsArbitraryLoads": True},
+                },
+                macho_blob=_build_macho64(pie=False, cryptid=0),
+                extra_files={"Frameworks/App.framework/App": b"\x00http://clear.invalid\x00"},
+            )
+            IOS.inventory_ipa(ipa_path, cfg=cfg)
+            IOS.analyse_ipa(ipa_path, cfg=cfg)
+
+            res_md = R.render_app(ipa_path, cfg=cfg, fmt="markdown")
+            md_text = res_md.path.read_text(encoding="utf-8")
+            self.assertIn("**IPA:**", md_text)
+            self.assertIn("(7.8.9)", md_text)
+            self.assertIn("Mach-O", md_text)
+            self.assertNotIn("apktool decode + jadx decompile", md_text)
+            self.assertNotIn("local emulator", md_text)
+            self.assertNotIn("DEX-only application", md_text)
+
+            res_html = R.render_app(ipa_path, cfg=cfg, fmt="html")
+            html_text = res_html.path.read_text(encoding="utf-8")
+            self.assertIn("Mach-O", html_text)
+            self.assertNotIn("apktool decode + jadx decompile", html_text)
+
+            res_sarif = R.render_app(ipa_path, cfg=cfg, fmt="sarif")
+            sarif_doc = json.loads(res_sarif.path.read_text(encoding="utf-8"))
+            schema = json.loads((ROOT / "audit" / "schemas" / "sarif-schema-2.1.0.json").read_text(encoding="utf-8"))
+            jsonschema.validate(instance=sarif_doc, schema=schema)
+            driver = sarif_doc["runs"][0]["tool"]["driver"]
+            self.assertNotIn("0Dev/SecAudit", json.dumps(sarif_doc))
+            for rule in driver["rules"]:
+                self.assertIn("ios", rule["properties"]["tags"])
+                self.assertNotIn("android", rule["properties"]["tags"])
+            # Rule with unknown MASVS/CWE without repo URL omits stale #rules fallback safely
+            unmapped_sarif = json.loads(RR.render_sarif([{
+                "rule_id": "IOS-CUSTOM-CHECK",
+                "title": "Custom iOS check",
+                "severity": "low",
+                "masvs": "",
+                "cwe": "",
+                "confidence": "likely",
+                "evidence": "e",
+                "location": "Info.plist",
+            }]))
+            jsonschema.validate(instance=unmapped_sarif, schema=schema)
+            custom_rule = unmapped_sarif["runs"][0]["tool"]["driver"]["rules"][0]
+            self.assertNotIn("helpUri", custom_rule)
+            self.assertIn("ios", custom_rule["properties"]["tags"])
+
+            # Verify coverage_engine selected mastg_v2_ios.json for this iOS target
+            cov_doc = C.read_json(root / "work" / "com.example.iosrep" / "coverage.json")
+            self.assertEqual(cov_doc.get("platform"), "ios")
+            self.assertEqual(cov_doc["summary"]["tests_total"], 24)
+            test_ids = {t["id"] for t in cov_doc["tests"]}
+            self.assertIn("MASTG-TEST-0228", test_ids)
+            self.assertNotIn("MASTG-TEST-0200", test_ids)
+            direct_cov = CE.evaluate_coverage(root / "work" / "com.example.iosrep", res_md.findings, package="com.example.iosrep")
+            self.assertEqual(direct_cov["summary"]["tests_total"], 24)
+
+            # Even without inventory.json (--skip inventory), render_app/SARIF resolve iOS via .ipa + static.json
+            (root / "work" / "com.example.iosrep" / "inventory.json").unlink()
+            res_no_inv_md = R.render_app(ipa_path, cfg=cfg, fmt="markdown")
+            self.assertIn("**IPA:**", res_no_inv_md.path.read_text(encoding="utf-8"))
+            res_no_inv_sarif = json.loads(R.render_app(ipa_path, cfg=cfg, fmt="sarif").path.read_text(encoding="utf-8"))
+            for rule in res_no_inv_sarif["runs"][0]["tool"]["driver"]["rules"]:
+                self.assertIn("ios", rule["properties"]["tags"])
+                self.assertNotIn("android", rule["properties"]["tags"])
+            compact_no_inv = R.build_json_report_doc(ipa_path, cfg=cfg, compact_json=True)
+            self.assertEqual(compact_no_inv["metadata"]["platform"], "ios")
 
 
 if __name__ == "__main__":

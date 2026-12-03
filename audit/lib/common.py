@@ -2687,3 +2687,25 @@ def package_version() -> str:
     except Exception:
         pass
     return "0.0.0"
+
+
+@lru_cache(maxsize=1)
+def package_url() -> str:
+    """Return a repository/homepage URL from pyproject.toml ``[project.urls]``, or '' if unset."""
+    pyproject = ROOT / "pyproject.toml"
+    try:
+        if pyproject.is_file():
+            data = tomllib.loads(pyproject.read_text(encoding="utf-8"))
+            urls = (data.get("project") or {}).get("urls") or {}
+            if isinstance(urls, dict):
+                lower_map = {str(k).strip().lower(): str(v).strip() for k, v in urls.items() if isinstance(v, str)}
+                for key in ("repository", "homepage", "source", "url", "documentation"):
+                    val = lower_map.get(key, "")
+                    if val.startswith(("http://", "https://")):
+                        return val
+                for val in lower_map.values():
+                    if val.startswith(("http://", "https://")):
+                        return val
+    except Exception:
+        pass
+    return ""

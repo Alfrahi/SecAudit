@@ -132,6 +132,7 @@ from .report_render import (
     render_json,
     render_markdown,
     render_sarif,
+    IOS_TEMPLATE,
     TEMPLATE,
 )
 
@@ -163,6 +164,65 @@ def _compact_reachability_payload(comp_graph: dict, wv_trust: dict) -> dict[str,
         **({"component_graph": comp_graph.get("summary", {})} if isinstance(comp_graph, dict) and comp_graph.get("summary") else {}),
         **({"webview_trust": wv_trust.get("summary", {})} if isinstance(wv_trust, dict) and wv_trust.get("summary") else {}),
     }
+
+
+def _resolve_report_platform(
+    apk: Path,
+    inv: dict[str, Any],
+    static_data: dict[str, Any],
+    findings: list[dict[str, Any]],
+) -> str:
+    """Resolve target platform from inventory, static metadata, path, or rule prefixes."""
+    inv_plat = str(inv.get("platform") or "").strip().lower()
+    if inv_plat in ("ios", "android"):
+        return inv_plat
+    if isinstance(static_data, dict):
+        st_plat = str(static_data.get("platform") or "").strip().lower()
+        if st_plat in ("ios", "android"):
+            return st_plat
+        cov = static_data.get("coverage") if isinstance(static_data.get("coverage"), dict) else {}
+        if str(cov.get("code_engine") or "").strip().lower() == "ios-ipa":
+            return "ios"
+    if str(apk).lower().endswith(".ipa"):
+        return "ios"
+    if any(str(f.get("rule_id") or "").upper().startswith(("IOS-", "DYN-IOS-")) for f in findings):
+        return "ios"
+    return "android"
+
+
+def _deps_from_cdx(path: Path) -> list[dict] | None:
+    """Read CycloneDX library components for SBOM rendering when ``sca.json`` is absent."""
+    doc = C.read_json(path)
+    if not isinstance(doc, dict):
+        return None
+    raw_comps = doc.get("components")
+    if not isinstance(raw_comps, list):
+        return []
+    out: list[dict] = []
+    for comp in raw_comps:
+        if not isinstance(comp, dict):
+            continue
+        props = {
+            str(p.get("name") or ""): str(p.get("value") or "")
+            for p in (comp.get("properties") or [])
+            if isinstance(p, dict)
+        }
+        hashes = comp.get("hashes") or []
+        sha1 = ""
+        for h in hashes:
+            if isinstance(h, dict) and str(h.get("alg") or "").upper() == "SHA-1":
+                sha1 = str(h.get("content") or "")
+                break
+        purl = str(comp.get("purl") or "").strip()
+        out.append({
+            "fileName": props.get("secaudit:fileName") or str(comp.get("name") or ""),
+            "group": str(comp.get("group") or ""),
+            "artifact": str(comp.get("name") or ""),
+            "version": str(comp.get("version") or ""),
+            "sha1": sha1,
+            "identifiers": [purl] if purl else [],
+        })
+    return out
 
 
 def render_app(apk: Path, include_potential: bool = False,
@@ -253,6 +313,12 @@ def render_app(apk: Path, include_potential: bool = False,
         ver = m.group(1)
     elif badging.get("versionName"):
         ver = badging["versionName"][0]
+    elif inv.get("version_name"):
+        ver = str(inv.get("version_name") or "")
+    elif inv.get("version"):
+        ver = str(inv.get("version") or "")
+    static_data = C.read_json(C.work_dir(cfg=c) / slug / "static.json") or {}
+    platform_val = _resolve_report_platform(apk, inv, static_data if isinstance(static_data, dict) else {}, findings)
     # Which engines produced this app's results, and how old they are.  The
     # apktool/jadx trees are gone after `clean`, but every stage's result JSON
     # survives it, so coverage stays truthful through the whole lifecycle.
@@ -263,6 +329,7 @@ def render_app(apk: Path, include_potential: bool = False,
         package=inv.get("package") or slug,
         stage_status=status,
         stale_after_days=_stale_after_days(cfg=c),
+        platform=platform_val,
     )
     framework = _framework_of(inv, slug, cfg=c)
     appendix_b = _appendix_b(potential_leads, weights=weights, include_potential=include_potential, cfg=c)
@@ -285,7 +352,6 @@ def render_app(apk: Path, include_potential: bool = False,
     if sdk_findings:
         tp_limit = (f"- Third-party SDK findings are weighted at {_format_weight(tp_weight)} "
                     f"and itemisation is capped at {tp_cap} findings per package.\n")
-    static_data = C.read_json(C.work_dir(cfg=c) / slug / "static.json") or {}
     static_cov = static_data.get("coverage") if isinstance(static_data, dict) else None
     static_limit = _static_coverage_limit(static_cov)
     # The component graph is read from static.json first: it is always written
@@ -311,7 +377,13 @@ def render_app(apk: Path, include_potential: bool = False,
     has_sca = bool(sca_file.exists() and isinstance(sca_data, dict))
     has_dependencies = bool(has_sca and "dependencies" in sca_data)
     dependencies = (sca_data.get("dependencies") or []) if has_dependencies else []
-    sbom_section = _sbom_section(dependencies, sca_ran=has_dependencies)
+    sbom_ran_or_sca = has_dependencies
+    if platform_val == "ios" and not has_dependencies:
+        cdx_deps = _deps_from_cdx(C.work_dir(cfg=c) / slug / "sbom.cdx.json")
+        if cdx_deps is not None:
+            dependencies = cdx_deps
+            sbom_ran_or_sca = True
+    sbom_section = _sbom_section(dependencies, sca_ran=sbom_ran_or_sca, platform=platform_val)
     db_state = str(sca_data.get("db_state") or "") if has_sca else ""
     coverage_notes = ""
     for s in status.values():
@@ -351,7 +423,6 @@ def render_app(apk: Path, include_potential: bool = False,
         if dyn_note:
             coverage_notes += f"\n\n_Coverage note (dynamic): {dyn_note}._"
 
-    platform_val = str(inv.get("platform") or "").strip().lower()
     context = {
         "pkg": inv.get("package") or slug,
         **({"platform": platform_val} if platform_val == "ios" else {}),
@@ -365,7 +436,7 @@ def render_app(apk: Path, include_potential: bool = False,
         "score": score,
         "rating": rating,
         "positives": pos_block,
-        "coverage": COV.coverage_table(status),
+        "coverage": COV.coverage_table(status, platform=platform_val),
         "coverage_notes": coverage_notes,
         "control_coverage": CE.render_control_coverage_section(cov_doc),
         **({"dynamic_coverage": COV.render_dynamic_coverage_section(dyn_cov), "dynamic_coverage_data": dyn_cov} if isinstance(dyn_cov, dict) else {}),
@@ -374,7 +445,7 @@ def render_app(apk: Path, include_potential: bool = False,
         "rule_occurrences": _rule_occurrences(primary),
         "zap_scope": _zap_scope_note(cfg=c),
         "framework": _framework_block(framework),
-        "framework_limit": _framework_limit(framework),
+        "framework_limit": _framework_limit(framework, platform=platform_val),
         "findings": "\n".join(_block(f, i, cfg=c) for i, f in enumerate(primary, 1)) or "None.",
         "third_party": tp_section,
         "reachability_summary": reachability_summary,
@@ -428,7 +499,7 @@ def build_json_report_doc(
     sdk_findings = [f for f in active if f.get("origin") == "sdk"]
     app_findings = [f for f in active if f.get("origin") != "sdk"]
     primary, potential_leads, refuted = partition_app_findings(app_findings, include_potential=include_potential)
-    platform_val = str(inv.get("platform") or "").strip().lower()
+    platform_val = _resolve_report_platform(apk, inv, static_data if isinstance(static_data, dict) else {}, findings)
     context: dict[str, Any] = {
         "pkg": inv.get("package") or slug,
         **({"platform": platform_val} if platform_val == "ios" else {}),
@@ -446,6 +517,7 @@ def build_json_report_doc(
             findings,
             package=inv.get("package") or slug,
             stale_after_days=stale_days,
+            platform=platform_val,
         )
         comp_graph = (
             static_data.get("component_graph")
@@ -701,7 +773,7 @@ def run(apks: list[Path], fail_on: str | None = None,
 __all__ = [
     "C", "CORR", "COV", "CE", "RC", "RM", "SC",
     "POSITIVE_IDS", "DEDUPE_ALIASES", "SEV_WEIGHT", "SEV_CAP", "SCORE_FLOOR",
-    "CONF_RANK", "CONF_WEIGHT", "TEMPLATE", "RenderResult",
+    "CONF_RANK", "CONF_WEIGHT", "IOS_TEMPLATE", "TEMPLATE", "RenderResult",
     "load_baseline", "apply_baseline", "migrate_baseline", "load_findings",
     "apply_arbitration", "partition_app_findings", "redact_finding",
     "render", "render_app", "render_markdown", "render_json", "render_sarif",

@@ -245,3 +245,38 @@ class TestMasvsTaxonomyValidity(unittest.TestCase):
             self.assertIn(expected, emitted)
         self.assertIn("MASVS-AUTH-1", {entry["masvs"] for entry in T.rule_taxonomy().values()})
         self.assertIn("MASVS-AUTH-2", {entry["masvs"] for entry in T.rule_taxonomy().values()})
+
+    def test_ios_catalog_and_rule_taxonomy_valid(self):
+        from lib.ios import rules_ios as RI
+
+        mastg_ios = T.load_catalog("mastg_v2_ios.json")
+        self.assertEqual(mastg_ios["platform"], "ios")
+        self.assertEqual(mastg_ios["test_count"], len(mastg_ios["tests"]))
+        valid_ios_mastg = T.valid_ios_mastg_tests()
+        self.assertEqual(len(valid_ios_mastg), mastg_ios["test_count"])
+        # iOS test IDs should stay disjoint from Android MASTG test IDs
+        self.assertEqual(valid_ios_mastg & T.valid_mastg_tests(), frozenset())
+
+        valid_maswe = T.valid_maswe_ids()
+        for t in mastg_ios["tests"]:
+            self.assertTrue(t["maswe"], f"iOS test {t['id']} missing maswe")
+            for wid in t["maswe"]:
+                self.assertIn(wid, valid_maswe, f"mastg_v2_ios.json:{t['id']} invalid maswe={wid}")
+
+        tax_doc = T.load_catalog("rule_taxonomy.json")
+        ios_tax = T.rule_taxonomy(platform="ios")
+        self.assertEqual(tax_doc["ios_rule_count"], len(ios_tax))
+        self.assertEqual(set(ios_tax), set(RI.IOS_RULE_META))
+        for rid, meta in RI.IOS_RULE_META.items():
+            entry = ios_tax[rid]
+            self.assertEqual(entry["masvs"], meta["masvs"])
+            if meta.get("cwe"):
+                self.assertIn(meta["cwe"], entry["cwe"])
+            self.assertTrue(T.is_valid_masvs(entry["masvs"], allow_empty=False))
+            for wid in entry.get("maswe", []):
+                self.assertIn(wid, valid_maswe)
+            for tid in entry.get("mastg_tests", []):
+                self.assertIn(tid, valid_ios_mastg)
+            looked_up = T.lookup_rule(rid)
+            self.assertIsNotNone(looked_up)
+            self.assertEqual(looked_up["masvs"], meta["masvs"])

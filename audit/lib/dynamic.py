@@ -1128,9 +1128,7 @@ def collect_observations(events: list[dict]) -> list[dict]:
         d = ev.get("data") or {}
         ts = ev.get("ts") or 0
 
-        rule_id = None
-        obs_state = None
-        evidence = None
+        candidates: list[tuple[str, str, str]] = []
 
         if h == "crypto":
             ev_name = str(d.get("event", ""))
@@ -1141,132 +1139,222 @@ def collect_observations(events: list[dict]) -> list[dict]:
             if ev_name == "Cipher.init+params" or d.get("has_params") is True:
                 if "IvParameterSpec" in param_cls:
                     if isinstance(iv_len, int) and iv_len > 0 and iv_all_zero is False:
-                        rule_id = "CRYPTO-NOIV"
-                        obs_state = "refuted_by_observation"
-                        evidence = f"Cipher.init+params with IvParameterSpec({iv_len})"
+                        candidates.append(("CRYPTO-NOIV", "refuted_by_observation", f"Cipher.init+params with IvParameterSpec({iv_len})"))
                     elif iv_all_zero is True and isinstance(iv_len, int):
-                        rule_id = "CRYPTO-STATICIV"
-                        obs_state = "corroborated"
-                        evidence = f"Cipher.init+params with all-zero IvParameterSpec({iv_len})"
+                        candidates.append(("CRYPTO-STATICIV", "corroborated", f"Cipher.init+params with all-zero IvParameterSpec({iv_len})"))
                 elif "GCMParameterSpec" in param_cls:
                     if isinstance(iv_len, int) and iv_len > 0 and iv_all_zero is False:
-                        rule_id = "CRYPTO-NOIV"
-                        obs_state = "refuted_by_observation"
-                        evidence = f"Cipher.init+params with GCMParameterSpec({iv_len})"
+                        candidates.append(("CRYPTO-NOIV", "refuted_by_observation", f"Cipher.init+params with GCMParameterSpec({iv_len})"))
             elif ev_name.startswith("Cipher.getInstance"):
                 trans = str(d.get("transformation", ""))
                 if "ECB" in trans:
-                    rule_id = "CRYPTO-ECB"
-                    obs_state = "corroborated"
-                    evidence = f'Cipher.getInstance("{trans}")'
+                    candidates.append(("CRYPTO-ECB", "corroborated", f'Cipher.getInstance("{trans}")'))
             elif ev_name == "SecretKeyFactory.generateSecret":
                 iters = d.get("iterations")
                 if d.get("low_iterations") is True or (
                     isinstance(iters, int) and not isinstance(iters, bool) and 0 < iters < 10000
                 ):
-                    rule_id = "CRYPTO-LOW-ITERATIONS"
-                    obs_state = "corroborated"
-                    evidence = f"{d.get('algorithm') or 'PBKDF2'} iterations={iters}"
+                    candidates.append(("CRYPTO-LOW-ITERATIONS", "corroborated", f"{d.get('algorithm') or 'PBKDF2'} iterations={iters}"))
                 elif isinstance(iters, int) and not isinstance(iters, bool) and iters >= 100000 and d.get("has_salt") is True:
-                    rule_id = "CRYPTO-LOW-ITERATIONS"
-                    obs_state = "refuted_by_observation"
-                    evidence = f"{d.get('algorithm') or 'PBKDF2'} iterations={iters} has_salt=True"
+                    candidates.append(("CRYPTO-LOW-ITERATIONS", "refuted_by_observation", f"{d.get('algorithm') or 'PBKDF2'} iterations={iters} has_salt=True"))
             elif ev_name == "SecureRandom.setSeed":
-                rule_id = "CRYPTO-PRNG-STATIC-SEED"
-                obs_state = "corroborated"
-                evidence = f"SecureRandom.{d.get('method') or 'setSeed'}(type={d.get('seed_type')}, len={d.get('seed_len')})"
+                candidates.append(("CRYPTO-PRNG-STATIC-SEED", "corroborated", f"SecureRandom.{d.get('method') or 'setSeed'}(type={d.get('seed_type')}, len={d.get('seed_len')})"))
             elif ev_name.startswith(("MessageDigest.getInstance", "Mac.", "Signature.")):
                 alg = str(d.get("algorithm", ""))
                 if _is_legacy_crypto_alg(alg):
-                    rule_id = "CRYPTO-LEGACY"
-                    obs_state = "corroborated"
-                    evidence = f'{ev_name}("{alg}")'
+                    candidates.append(("CRYPTO-LEGACY", "corroborated", f'{ev_name}("{alg}")'))
 
         elif h == "storage":
             ev_name = str(d.get("event", ""))
             if d.get("in_external"):
-                rule_id = "STORE-EXTERNAL"
-                obs_state = "corroborated"
-                evidence = f"{ev_name} path={d.get('path')}"
+                candidates.append(("STORE-EXTERNAL", "corroborated", f"{ev_name} path={d.get('path')}"))
             elif d.get("sensitive") and ev_name.startswith(("SharedPreferences.", "DataStore.", "MMKV.")):
-                rule_id = "STORE-PLAINTEXT"
-                obs_state = "corroborated"
-                evidence = f"{ev_name} key={d.get('key')}"
+                candidates.append(("STORE-PLAINTEXT", "corroborated", f"{ev_name} key={d.get('key')}"))
 
         elif h == "ssl":
             ev_name = str(d.get("event", ""))
             action = str(d.get("action", "")).lower()
 
             if ev_name == "SslErrorHandler.proceed":
-                rule_id = "WEB-SSL-ERROR"
-                obs_state = "corroborated"
-                evidence = "SslErrorHandler.proceed() invoked"
+                candidates.append(("WEB-SSL-ERROR", "corroborated", "SslErrorHandler.proceed() invoked"))
             elif ev_name == "SslErrorHandler.cancel":
-                rule_id = "WEB-SSL-ERROR"
-                obs_state = "refuted_by_observation"
-                evidence = "SslErrorHandler.cancel() invoked on SSL error"
+                candidates.append(("WEB-SSL-ERROR", "refuted_by_observation", "SslErrorHandler.cancel() invoked on SSL error"))
             elif "checkServerTrusted" in ev_name or "checkTrustedRecursive" in ev_name:
                 outcome = str(d.get("outcome", ""))
                 tm = str(d.get("trust_manager", "") or "")
                 tm_known = bool(tm) and tm not in ("undefined", "null")
                 if outcome == "accepted" and tm_known and not _platform_trust_manager(tm):
-                    rule_id = "NET-TRUST-ALL"
-                    obs_state = "corroborated"
-                    evidence = f"Custom TrustManager accepted certificate: {tm}"
+                    candidates.append(("NET-TRUST-ALL", "corroborated", f"Custom TrustManager accepted certificate: {tm}"))
                 elif (outcome == "rejected" or d.get("verified") is False) and tm_known and not _platform_trust_manager(tm):
-                    rule_id = "NET-TRUST-ALL"
-                    obs_state = "refuted_by_observation"
-                    evidence = f"Custom TrustManager rejected invalid certificate: {tm}"
+                    candidates.append(("NET-TRUST-ALL", "refuted_by_observation", f"Custom TrustManager rejected invalid certificate: {tm}"))
             elif "HostnameVerifier" in ev_name:
                 verdict = d.get("verdict")
                 host = str(d.get("host", ""))
                 peer_host = str(d.get("peer_host", ""))
                 if verdict is True and host and peer_host and host != peer_host:
-                    rule_id = "NET-TRUST-ALL"
-                    obs_state = "corroborated"
-                    evidence = f"HostnameVerifier accepted mismatched host ({host} vs {peer_host})"
+                    candidates.append(("NET-TRUST-ALL", "corroborated", f"HostnameVerifier accepted mismatched host ({host} vs {peer_host})"))
 
         elif h == "network":
             if d.get("cleartext"):
                 host_class = str(d.get("host_class", ""))
                 if host_class != "allowlisted":
-                    rule_id = "NET-CLEARTEXT"
-                    obs_state = "corroborated"
                     host = d.get("host") or d.get("url") or "cleartext endpoint"
-                    evidence = f"Cleartext HTTP request to {host}"
+                    candidates.append(("NET-CLEARTEXT", "corroborated", f"Cleartext HTTP request to {host}"))
 
         elif h == "webview":
             ev_name = str(d.get("event", ""))
             if "loadUrl" in ev_name and d.get("cleartext"):
                 host_class = str(d.get("host_class", ""))
                 if host_class != "allowlisted":
-                    rule_id = "NET-CLEARTEXT"
-                    obs_state = "corroborated"
                     host = d.get("host") or d.get("url") or "cleartext endpoint"
-                    evidence = f"Cleartext HTTP request loaded in WebView: {host}"
+                    candidates.append(("NET-CLEARTEXT", "corroborated", f"Cleartext HTTP request loaded in WebView: {host}"))
         elif h == "sqlite":
             if d.get("inline_literal") and d.get("has_raw_sql"):
-                rule_id = "STORE-SQLI"
-                obs_state = "corroborated"
-                evidence = f"{d.get('cls')}.{d.get('method')}() raw SQL inline literal on table={d.get('table') or 'unknown'}"
+                candidates.append(("STORE-SQLI", "corroborated", f"{d.get('cls')}.{d.get('method')}() raw SQL inline literal on table={d.get('table') or 'unknown'}"))
         elif h == "provider_file":
             if d.get("event") == "open_file_output" and (d.get("world_readable") or d.get("world_writable")):
-                rule_id = "STORE-MODE"
-                obs_state = "corroborated"
-                evidence = f"openFileOutput({d.get('name')}, mode={d.get('mode')})"
+                candidates.append(("STORE-MODE", "corroborated", f"openFileOutput({d.get('name')}, mode={d.get('mode')})"))
         elif h == "ui_capture":
             if d.get("event") == "clipboard_write" and d.get("sensitive") and not d.get("is_sensitive_flag"):
-                rule_id = "IPC-CLIPBOARD-LEAK"
-                obs_state = "corroborated"
-                evidence = f"ClipboardManager.setPrimaryClip sensitive label_len={d.get('label_len', 0)} without EXTRA_IS_SENSITIVE"
+                candidates.append(("IPC-CLIPBOARD-LEAK", "corroborated", f"ClipboardManager.setPrimaryClip sensitive label_len={d.get('label_len', 0)} without EXTRA_IS_SENSITIVE"))
             elif d.get("event") == "notification_post" and d.get("visibility") == 1 and d.get("sensitive_hint"):
-                rule_id = "PLAT-NOTIFICATION-VISIBILITY"
-                obs_state = "corroborated"
-                evidence = (
-                    f"NotificationManager.notify(id={d.get('id')}, visibility=1, sensitive_hint=True)"
-                )
+                candidates.append(("PLAT-NOTIFICATION-VISIBILITY", "corroborated", f"NotificationManager.notify(id={d.get('id')}, visibility=1, sensitive_hint=True)"))
 
-        if rule_id and obs_state and evidence:
+        elif h and str(h).startswith("ios_"):
+            from .ios import dynamic_ios as DI
+
+            ev_name = str(d.get("event", ""))
+            if h == "ios_keychain":
+                raw_acc = d.get("accessible") or d.get("accessible_raw") or ""
+                accessible = DI._normalize_accessible(raw_acc)
+                has_acl = bool(d.get("access_control"))
+                _, flag_names, has_biometric_acl, _ = DI._extract_acl_flags(d)
+                sec_class = d.get("sec_class")
+                if accessible in (DI._WEAK_ACCESSIBLE_MEDIUM | DI._WEAK_ACCESSIBLE_LOW):
+                    candidates.append((
+                        "DYN-IOS-KEYCHAIN",
+                        "corroborated",
+                        f"{ev_name} sec_class={sec_class} accessible={accessible}",
+                    ))
+                elif accessible or ev_name == "SecItemAdd":
+                    candidates.append((
+                        "DYN-IOS-KEYCHAIN",
+                        "refuted_by_observation",
+                        f"{ev_name} sec_class={sec_class} accessible={accessible or 'kSecAttrAccessibleWhenUnlocked'}",
+                    ))
+                if has_acl and ev_name == "SecItemAdd" and has_biometric_acl:
+                    flag_str = ",".join(flag_names)
+                    candidates.append((
+                        "DYN-IOS-AUTH-BIOMETRIC-BOUND",
+                        "corroborated",
+                        f"{ev_name} sec_class={sec_class} acl_flags={flag_str}",
+                    ))
+                    candidates.append((
+                        "DYN-IOS-AUTH-BIOMETRIC",
+                        "refuted_by_observation",
+                        f"Keychain item protected by SecAccessControl ACL ({flag_str})",
+                    ))
+            elif h == "ios_network":
+                target = d.get("url") or d.get("host") or ev_name or "NSURLSession"
+                if d.get("cleartext"):
+                    candidates.append((
+                        "DYN-IOS-NET-CLEARTEXT",
+                        "corroborated",
+                        f"Cleartext iOS HTTP request to {target}",
+                    ))
+                    candidates.append((
+                        "IOS-PLIST-ATS-ARBITRARY-LOADS",
+                        "corroborated",
+                        f"Runtime cleartext iOS HTTP request observed to {target}",
+                    ))
+                elif target:
+                    candidates.append((
+                        "DYN-IOS-NET-OBS",
+                        "corroborated",
+                        f"HTTPS iOS network request to {target}",
+                    ))
+            elif h == "ios_ssl":
+                host = str(d.get("host") or "")
+                if "unpin" in ev_name:
+                    candidates.append((
+                        "DYN-IOS-SSL-UNPIN",
+                        "corroborated",
+                        f"{ev_name} host={host}",
+                    ))
+                elif ev_name == "URLSession.challenge" and str(d.get("disposition") or "") == "cancel":
+                    candidates.append((
+                        "DYN-IOS-SSL-PINNING-ACTIVE",
+                        "corroborated",
+                        f"URLSession challenge cancelled untrusted cert host={host}",
+                    ))
+                    candidates.append((
+                        "DYN-IOS-SSL-OBS",
+                        "refuted_by_observation",
+                        f"URLSession challenge cancelled untrusted cert host={host}",
+                    ))
+                elif d.get("trusted") is False or str(d.get("outcome") or "") == "rejected":
+                    candidates.append((
+                        "DYN-IOS-SSL-OBS",
+                        "refuted_by_observation",
+                        f"{ev_name} rejected untrusted cert host={host}",
+                    ))
+                elif d.get("trusted") is True or str(d.get("outcome") or "") == "accepted":
+                    candidates.append((
+                        "DYN-IOS-SSL-OBS",
+                        "corroborated",
+                        f"{ev_name} trusted=True host={host}",
+                    ))
+            elif h == "ios_auth":
+                policy = str(d.get("policy") or "")
+                candidates.append((
+                    "DYN-IOS-AUTH-BIOMETRIC",
+                    "corroborated",
+                    f"LAContext.evaluatePolicy({policy})",
+                ))
+            elif h == "ios_webview":
+                cls_name = str(d.get("cls") or "WKWebView")
+                url = str(d.get("url") or "")
+                if cls_name == "UIWebView":
+                    candidates.append((
+                        "DYN-IOS-WEBVIEW",
+                        "corroborated",
+                        f"UIWebView.{ev_name} url={url}",
+                    ))
+                elif "addScriptMessageHandler" in ev_name:
+                    candidates.append((
+                        "DYN-IOS-WEBVIEW",
+                        "corroborated",
+                        f"WKUserContentController.addScriptMessageHandler({d.get('name', '')})",
+                    ))
+                elif d.get("cleartext") or url.lower().startswith("http://"):
+                    candidates.append((
+                        "DYN-IOS-WEBVIEW",
+                        "corroborated",
+                        f"WKWebView cleartext navigation url={url}",
+                    ))
+                    candidates.append((
+                        "DYN-IOS-NET-CLEARTEXT",
+                        "corroborated",
+                        f"WKWebView cleartext navigation url={url}",
+                    ))
+            elif h == "ios_privacy":
+                ev_low = ev_name.lower()
+                if "pasteboard" in ev_low:
+                    candidates.append((
+                        "DYN-IOS-PRIV-CLIPBOARD",
+                        "corroborated",
+                        f"{ev_name} len={d.get('len', 0)} sensitive={bool(d.get('sensitive'))}",
+                    ))
+                elif "nslog" in ev_low or "os_log" in ev_low or d.get("contains_sensitive"):
+                    candidates.append((
+                        "DYN-IOS-LOG-SENSITIVE",
+                        "corroborated",
+                        f"NSLog len={d.get('len', 0)} contains_sensitive={bool(d.get('contains_sensitive'))}",
+                    ))
+
+        for rule_id, obs_state, evidence in candidates:
+            if not (rule_id and obs_state and evidence):
+                continue
             redacted_ev = C.redact(evidence)
             obs_ctx = _infer_dynamic_context(h, d, rule_id)
             obs_cls = SC.normalize_class_name(obs_ctx.get("caller_cls") or "")
@@ -1277,7 +1365,9 @@ def collect_observations(events: list[dict]) -> list[dict]:
                 hook_cls_norm and not SC.is_framework_class(hook_cls_norm) and obs_cls == hook_cls_norm
             )
             obs_method = C.redact(
-                obs_ctx.get("caller_method") or (obs_ctx.get("hook_method") if allow_hook_method else "")
+                obs_ctx.get("caller_method")
+                or (obs_ctx.get("hook_method") if allow_hook_method else "")
+                or ""
             ).strip()
             key = (rule_id, obs_state, redacted_ev, obs_cls, obs_method)
             if key not in aggregated:

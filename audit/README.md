@@ -177,18 +177,18 @@ globals may be given before or after the command at any nesting depth.
 | `preflight` | Checks every tool, device, MobSF and ZAP (and compares versions against tool_versions.json) |
 | `inventory [--apk X] [--platform P]` | SHA-256, signer cert, aapt badging, SDK levels (or `.ipa` `Info.plist`) |
 | `static [--apk X] [--platform P] [--no-decompile] [--no-cache] [--include-sdk-sources]` | apktool + jadx + 121 MASVS rules (Java, native `.so`, smali fallback; plus 33 manifest/resource/graph rules — 154 entries across 139 distinct ids) + component/permission graph + WebView trust-boundary analysis + bounded cross-platform asset/snapshot scan (or `.ipa` `Info.plist`/entitlements/Mach-O scan) |
-| `sca [--apk X]` | dependency-check (needs internet for the NVD feed) |
-| `apkid [--apk X]` | APKiD packer/obfuscator/anti-analysis/tracker triage (optional subprocess plugin; also runs inside `all`) |
-| `plugins [--apk X] [--list] [--name NAME] [--skip NAME]` | List discovered optional analyzer plugins, or run them (explicit `--name` overrides `enabled: false`; `--name` and `--skip` repeatable) |
-| `sbom [--apk X]` | Export CycloneDX 1.5 + SPDX 2.3 SBOM (also run by `all`; skip with `--skip sbom`) |
+| `sca [--apk X] [--platform P]` | dependency-check (needs internet for the NVD feed; Android JAR/DEX) |
+| `apkid [--apk X] [--platform P]` | APKiD packer/obfuscator/anti-analysis/tracker triage (optional subprocess plugin; also runs inside `all` on Android targets) |
+| `plugins [--apk X] [--platform P] [--list] [--name NAME] [--skip NAME]` | List discovered optional analyzer plugins, or run them (explicit `--name` overrides `enabled: false`; `--name` and `--skip` repeatable; `.ipa` runs compatible plugins such as `osv_scanner`/`syft`/`mitmproxy`) |
+| `sbom [--apk X] [--platform P]` | Export CycloneDX 1.5 + SPDX 2.3 SBOM (DEX fingerprints on Android; `Frameworks/*.framework/Info.plist`, CocoaPods, SPM on `.ipa`; also run by `all`; skip with `--skip sbom`) |
 | `mobsf start\|stop\|status` | Manage the local MobSF container (create/stop/inspect) |
-| `mobsf [--apk X]` | MobSF upload/scan/report via REST API |
+| `mobsf [--apk X] [--platform P]` | MobSF upload/scan/report via REST API (`.apk` and `.ipa`) |
 | `start mobsf\|zap` | Alias for `<service> start` (same code path) |
-| `dynamic [--apk X] [--pkg P] [--platform P] [--duration N] [--spoof] [--hide-root] [--unpin] [--proxy] [--no-clear] [--exercise [MODE]]` | Frida hooks on device (Android Java or opt-in iOS ObjC) |
+| `dynamic [--apk X] [--pkg P] [--platform P] [--duration N] [--spoof] [--hide-root] [--unpin] [--proxy] [--attach] [--no-clear] [--exercise [MODE]]` | Frida hooks on device (Android Java or iOS ObjC; `--attach` targets running process or Frida-Gadget) |
 | `zap start` / `zap export [--out DIR] [--apk X]` | Start passive proxy / dump findings |
 | `report [--apk X] [--platform P] [--format FMT] [--compact-json] [--fail-on SEV] [--fail-on-confidence CONF] [--fail-on-coverage] [--coverage-gate GATE] [--include-potential] [--compare PREV_JSON] [--fail-on-regression] [--explain-score] [--bundle OUT_ZIP]` | Render reports (markdown, json, sarif, html) per app, plus SUMMARY (`--compact-json` strips markdown blobs from JSON metadata; `--compare` and `--bundle` target a single `--apk`) |
 | `clean [--apk X] [--yes]` | Reclaim work/ disk + `.cache/`; keeps every JSON result |
-| `all [--apk X] [--platform P] [--jobs N] [--format FMT] [--compact-json] [--fail-on-coverage] [--coverage-gate GATE] [--skip X] [--no-decompile] [--no-cache] [--include-sdk-sources] [--with-dynamic] [--duration N] [--proxy] [--spoof] [--hide-root] [--unpin] [--no-clear] [--exercise [MODE]] [--compare PREV_JSON] [--fail-on-regression] [--explain-score] [--bundle OUT_ZIP] ...` | Everything except `dynamic` (parallelised across targets via --jobs) |
+| `all [--apk X] [--platform P] [--jobs N] [--format FMT] [--compact-json] [--fail-on-coverage] [--coverage-gate GATE] [--skip X] [--no-decompile] [--no-cache] [--include-sdk-sources] [--with-dynamic] [--duration N] [--proxy] [--spoof] [--hide-root] [--unpin] [--attach] [--no-clear] [--exercise [MODE]] [--compare PREV_JSON] [--fail-on-regression] [--explain-score] [--bundle OUT_ZIP] ...` | Full pipeline (`--platform auto` discovers `*.apk` and `*.ipa`; Android-only stages/plugins are skipped cleanly for `.ipa`) |
 
 `--format` accepts `markdown` (default), `json`, `sarif` or `html`.
 `--coverage-gate` (`stage`, `control` or `test`) selects which coverage
@@ -210,7 +210,8 @@ before spawn and post-run uninstall) so authenticated sessions survive across
 interactive and automated runs. `--exercise [MODE]` (`none|components|ui|full`,
 bare flag defaults to `full`) runs the bounded component and UI exerciser during
 the observation window. Both `--no-clear` and `--exercise` are Android-only
-(logged and ignored on `--platform ios` / `.ipa` targets).
+(logged and ignored on `--platform ios` / `.ipa` targets), while `--attach` is
+iOS-only (warns and is ignored on Android targets).
 
 `zap start` launches ZAP in `safe` mode (ZAP has no `passive` mode; passive
 scanning is enabled separately and active scanners are disabled). `zap export`
@@ -554,12 +555,12 @@ broken — keep that property.
 | `inventory` | `inventory.py` | APK bytes, apksigner, aapt badging | `inventory.json` |
 | `static` | `static.py` (facade) + `static_common.py`, `static_decode.py`, `static_manifest.py`, `static_scan_code.py`, `static_scan_smali.py`, `static_scan_native.py`, `static_scan_resources.py`, `static_crossplatform.py`, `static_graph.py`, `static_webview.py`, `static_analyse.py`, `ios/{ipa,macho,rules_ios,analyse}.py`, `rules_code.py`, `rules_manifest.py`, `secrets.py` | apktool tree, jadx sources, res/assets, cross-platform bundles/snapshots, `lib/<abi>/*.so` (or `.ipa` zip) | `static.json`, `component_graph.json` + `apktool/`, `jadx/`, `apk.path` |
 | `sca` | `sca.py` | APK / extracted jars & resources | `sca.json` + `dc-apk/`, `jars/`, `dc-jars/` |
-| `sbom` | `sbom.py` | `sca.json` inventory + APK DEX string tables | `sbom.cdx.json`, `sbom.spdx.json` |
+| `sbom` | `sbom.py` | `sca.json` + APK DEX string tables (Android) or `.ipa` `Frameworks/*.framework/Info.plist` / `Podfile.lock` / `Package.resolved` (iOS) | `sbom.cdx.json`, `sbom.spdx.json` |
 | `apkid` | `plugins/runner.py` + `plugins/apkid/runner.py` + `apkid.py` | APK bytes via the `apkid` subprocess (GPL, external only) | `findings.apkid.json` + `.status.json`, `run_manifest.json` |
 | `plugins` | `plugins/runner.py` (host) + per-analyzer modules in `audit/lib/` (`semgrep_plugin.py`, `androguard_plugin.py`, `rizin_plugin.py`, `exodus_plugin.py`, `syft_plugin.py`, `r2frida_plugin.py`, `mitmproxy_plugin.py`, `objection_plugin.py`, `osv_scanner.py`, `flowdroid_plugin.py`, `deep_native.py`) | APK / workdir / device, per plugin, always subprocess-isolated | `findings.<name>.json` + `.status.json`, `run_manifest.json` |
-| `mobsf` | `mobsf.py` | APK upload via REST API (+ `mobsf start/stop/status` manage the container) | `mobsf.json` |
-| `dynamic` | `dynamic.py`, `frida_setup.py`, `device.py`, `zap.py` | device + injected hooks | `dynamic/findings.json`, `dynamic/events.json`, `dynamic/zap/` |
-| `report` | `report.py` (facade) + `report_common.py`, `report_baseline.py`, `report_arbitrate.py`, `report_load.py`, `report_score.py`, `report_diff.py`, `report_render.py`, `correlate.py`, `coverage.py`, `coverage_engine.py` | every result JSON above | `reports/<slug>-report.{md,json,sarif,html}`, `reports/<slug>-findings.json`, `findings.all.json` |
+| `mobsf` | `mobsf.py` | `.apk` or `.ipa` upload via REST API (+ `mobsf start/stop/status` manage the container) | `mobsf.json` |
+| `dynamic` | `dynamic.py`, `ios/dynamic_ios.py`, `frida_setup.py`, `device.py`, `zap.py` | device/Simulator/Gadget + injected hooks | `dynamic/findings.json`, `dynamic/events.json`, `dynamic/observations.json`, `dynamic/zap/` |
+| `report` | `report.py` (facade) + `report_common.py`, `report_baseline.py`, `report_arbitrate.py`, `report_load.py`, `report_score.py`, `report_diff.py`, `report_render.py`, `correlate.py`, `coverage.py`, `coverage_engine.py`, `catalog/mastg_v2_{android,ios}.json` | every result JSON above | `reports/<slug>-report.{md,json,sarif,html}`, `reports/<slug>-findings.json`, `findings.all.json`, `coverage.json` |
 | `clean` | `clean.py` | `work/<package>/` | deletes reclaimables, keeps every JSON |
 
 `audit/lib/common.py` provides config/env loading, paths, subprocess, logging
@@ -1083,8 +1084,10 @@ With `--unpin`, `04_ssl.js` also covers Android Network Security Config
 (`NetworkSecurityTrustManager.checkPins` / `checkServerTrusted`), Conscrypt
 `TrustManagerImpl.checkTrustedRecursive`, and Kotlin OkHttp 4 pinning
 (`CertificatePinner['check$okhttp']` and `OkHostnameVerifier`). For `--platform
-ios`, `audit/lib/ios/dynamic_ios.py` loads `audit/frida/ios/*.js` with the
-Objective-C bridge.
+ios` (or `.ipa` targets), `audit/lib/ios/dynamic_ios.py` loads `audit/frida/ios/*.js` with the
+Objective-C bridge, supports `--attach` (and automatic attach fallback to a running PID or
+Frida-Gadget when `spawn()` is unsupported on non-jailbroken builds), and feeds
+`dynamic.collect_observations()` for `observations.json` arbitration.
 
 ### frida-server
 
@@ -1632,6 +1635,12 @@ Per-app report anatomy:
 | — | Software Bill of Materials (SBOM) | always rendered: bundled library inventory from `sca.json` when SCA ran, or a note that SCA was not run |
 | App. B | Analyst triage (unverified leads) | heuristic potential leads carrying reduced score weight (0.35) and segregated from build gates; plus optional experimental AI triage hypotheses when explicitly enabled |
 
+SARIF 2.1.0 outputs emit `MASVS-*` / `CWE-*` rule `helpUri` links when mapped
+and read tool `informationUri` (and unmapped rule `#rules` fallback) from
+`pyproject.toml` `[project.urls]` via `common.package_url()`; when no URL is
+configured in `pyproject.toml`, `informationUri` and unmapped `helpUri` fields
+are omitted rather than emitting placeholder repository links.
+
 Finding evidence locations are sampled up to `report.evidence_locations` (default 15),
 recording `locations_truncated: true` in the finding JSON when hits exceed the cap.
 Per-rule finding and pre-cap occurrence totals appear in §1.3 (`Occurrences by rule`)
@@ -1976,7 +1985,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1358 passed, 6 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1365 passed, 6 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .

@@ -24,7 +24,7 @@ def _known_rule_ids() -> set[str]:
     ids: set[str] = {"SCA-CVE"}
     try:
         from . import masvs_taxonomy as MT
-        ids.update(MT.rule_taxonomy().keys())
+        ids.update(MT.rule_taxonomy(platform="all").keys())
     except (ImportError, FileNotFoundError, OSError, AttributeError):
         pass
     for r in list(RC.RULES) + list(RC.NATIVE_RULES) + list(RC.SMALI_RULES):

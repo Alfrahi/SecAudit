@@ -43,10 +43,34 @@ def valid_mastg_tests() -> frozenset[str]:
     return frozenset(t["id"] for t in doc["tests"])
 
 
-def rule_taxonomy() -> dict[str, dict[str, Any]]:
-    """Return a fresh copy of the per-rule taxonomy map keyed by canonical rule ID."""
+@lru_cache(maxsize=1)
+def valid_ios_mastg_tests() -> frozenset[str]:
+    """Return the curated set of OWASP MASTG v2.0.0 iOS test IDs."""
+    doc = _load_catalog_raw("mastg_v2_ios.json")
+    return frozenset(t["id"] for t in doc["tests"])
+
+
+def rule_taxonomy(platform: str | None = None) -> dict[str, dict[str, Any]]:
+    """Return a fresh copy of the per-rule taxonomy map keyed by canonical rule ID.
+
+    ``platform`` defaults to ``None`` (Android/shared rules for backward
+    compatibility with existing callers); ``"ios"`` returns the iOS rule map,
+    and ``"all"`` returns both merged.
+    """
     doc = load_catalog("rule_taxonomy.json")
+    plat = str(platform or "").strip().lower()
+    if plat == "ios":
+        return dict(doc.get("ios_rules", {}))
+    if plat == "all":
+        merged = dict(doc.get("rules", {}))
+        merged.update(doc.get("ios_rules", {}))
+        return merged
     return dict(doc.get("rules", {}))
+
+
+def ios_rule_taxonomy() -> dict[str, dict[str, Any]]:
+    """Return a fresh copy of the iOS per-rule taxonomy map."""
+    return rule_taxonomy(platform="ios")
 
 
 def is_valid_masvs(control_id: str, *, allow_empty: bool = False) -> bool:
@@ -58,4 +82,4 @@ def is_valid_masvs(control_id: str, *, allow_empty: bool = False) -> bool:
 
 def lookup_rule(rule_id: str) -> dict[str, Any] | None:
     """Return taxonomy metadata (masvs, maswe, mastg_tests, cwe) for ``rule_id``."""
-    return rule_taxonomy().get(rule_id)
+    return rule_taxonomy(platform="all").get(rule_id)

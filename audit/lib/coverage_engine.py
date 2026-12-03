@@ -167,6 +167,31 @@ def _evaluate_rule_status(
     return "partial" if has_finding else "tested_no_finding"
 
 
+def _resolve_coverage_platform(
+    wd: Path,
+    findings: list[dict],
+    static_doc: dict[str, Any] | None,
+    platform: str | None = None,
+) -> str:
+    """Determine target platform (``'ios'`` or ``'android'``) for MASTG catalog selection."""
+    explicit = str(platform or "").strip().lower()
+    if explicit in ("ios", "android"):
+        return explicit
+    inv_doc = C.read_json(wd / "inventory.json")
+    if isinstance(inv_doc, dict):
+        inv_plat = str(inv_doc.get("platform") or "").strip().lower()
+        if inv_plat == "ios":
+            return "ios"
+    if isinstance(static_doc, dict):
+        st_plat = str(static_doc.get("platform") or "").strip().lower()
+        code_engine = str(((static_doc.get("coverage") or {}) if isinstance(static_doc.get("coverage"), dict) else {}).get("code_engine") or "").strip().lower()
+        if st_plat == "ios" or code_engine == "ios-ipa":
+            return "ios"
+    if any(str(f.get("rule_id") or "").upper().startswith(("IOS-", "DYN-IOS-")) for f in findings):
+        return "ios"
+    return "android"
+
+
 def evaluate_coverage(
     workdir: Path | str,
     findings: list[dict],
@@ -174,6 +199,7 @@ def evaluate_coverage(
     package: str = "",
     stage_status: dict[str, dict] | None = None,
     stale_after_days: int = 30,
+    platform: str | None = None,
 ) -> dict[str, Any]:
     """Compute control, weakness, and MASTG test coverage for one app."""
     wd = Path(workdir)
@@ -211,10 +237,19 @@ def evaluate_coverage(
         else:
             stage_states[pname] = "not_run"
 
+    static_doc = C.read_json(wd / "static.json")
+    resolved_platform = _resolve_coverage_platform(
+        wd,
+        findings,
+        static_doc if isinstance(static_doc, dict) else None,
+        platform=platform,
+    )
+    is_ios = resolved_platform == "ios"
+
     masvs_doc = MT.load_catalog("masvs_v2.json")
     maswe_doc = MT.load_catalog("maswe_v1.json")
-    mastg_doc = MT.load_catalog("mastg_v2_android.json")
-    rule_tax = MT.rule_taxonomy()
+    mastg_doc = MT.load_catalog("mastg_v2_ios.json" if is_ios else "mastg_v2_android.json")
+    rule_tax = MT.rule_taxonomy(platform=resolved_platform)
 
     defects_by_rule, positives_by_rule, suppressed_by_rule = _index_findings_by_rule(findings)
 
@@ -329,6 +364,7 @@ def evaluate_coverage(
 
     out_doc: dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
+        **({"platform": "ios"} if is_ios else {}),
         "package": package,
         "generated_at": C.now_iso(),
         "status_vocabulary": list(STATUS_VOCAB),
@@ -354,7 +390,6 @@ def evaluate_coverage(
         "weaknesses": weaknesses_out,
         "tests": tests_out,
     }
-    static_doc = C.read_json(wd / "static.json")
     if isinstance(static_doc, dict):
         static_cov = static_doc.get("coverage")
         if isinstance(static_cov, dict) and isinstance(static_cov.get("crossplatform_scan"), dict):
@@ -372,6 +407,7 @@ def write_coverage(
     package: str = "",
     stage_status: dict[str, dict] | None = None,
     stale_after_days: int = 30,
+    platform: str | None = None,
 ) -> tuple[Path, dict[str, Any]]:
     """Evaluate coverage and persist ``coverage.json`` inside ``workdir``."""
     wd = Path(workdir)
@@ -381,6 +417,7 @@ def write_coverage(
         package=package,
         stage_status=stage_status,
         stale_after_days=stale_after_days,
+        platform=platform,
     )
     doc = C.redact_data(doc)
     out = wd / "coverage.json"

@@ -7,7 +7,6 @@
         "driver": {
           "name": "SecAudit",
           "version": "0.1.0",
-          "informationUri": "https://github.com/0Dev/SecAudit",
           "rules": [
             {
               "id": "SECRET-STRIPE-KEY",
