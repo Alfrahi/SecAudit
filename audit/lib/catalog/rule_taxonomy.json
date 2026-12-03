@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "rule_count": 211,
+  "rule_count": 213,
   "rules": {
     "AUTH-BIOMETRIC-NO-CRYPTO": {
       "masvs": "MASVS-AUTH-2",
@@ -442,6 +442,29 @@
         "MASTG-TEST-0320"
       ],
       "cwe": []
+    },
+    "DYN-CRYPTO-LOW-ITERATIONS": {
+      "masvs": "MASVS-CRYPTO-2",
+      "maswe": [
+        "MASWE-0014"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-916"
+      ]
+    },
+    "DYN-CRYPTO-PRNG-STATIC-SEED": {
+      "masvs": "MASVS-CRYPTO-1",
+      "maswe": [
+        "MASWE-0012"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0204",
+        "MASTG-TEST-0205"
+      ],
+      "cwe": [
+        "CWE-337"
+      ]
     },
     "DYN-DETECTOR": {
       "masvs": "MASVS-RESILIENCE-1",

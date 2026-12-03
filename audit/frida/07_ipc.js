@@ -14,6 +14,15 @@ __register(function () {
   // component under them belongs to a bundled SDK, not to the app shipping it.
   var RESERVED_SDK_PREFIXES = ['com.google.', 'com.facebook.'];
 
+  function _isExcludedPrefix(c) {
+    if (!c || typeof c !== 'string') return true;
+    if (_isFrameworkFrame(c)) return true;
+    for (var i = 0; i < RESERVED_SDK_PREFIXES.length; i++) {
+      if (c.indexOf(RESERVED_SDK_PREFIXES[i]) === 0) return true;
+    }
+    return false;
+  }
+
   // A class is one of the app's own components when its package prefix is any
   // package-shaped token - the old (com|net|io|org|me) shortlist silently
   // skipped every app packaged elsewhere (de./uk./tv./app./dev./co./...),
@@ -25,17 +34,136 @@ __register(function () {
   // positive, and enough of them can fill the 120-component enumeration cap
   // and hide the app's real components.
   function _isAppComponent(c) {
-    if (_isFrameworkFrame(c)) return false;
-    for (var i = 0; i < RESERVED_SDK_PREFIXES.length; i++) {
-      if (c.indexOf(RESERVED_SDK_PREFIXES[i]) === 0) return false;
-    }
+    if (_isExcludedPrefix(c)) return false;
     return COMPONENT_RE.test(c);
+  }
+
+  var _BASE_SUPERCLASSES = {
+    'android.app.Activity': 'activity',
+    'androidx.appcompat.app.AppCompatActivity': 'activity',
+    'androidx.fragment.app.FragmentActivity': 'activity',
+    'androidx.activity.ComponentActivity': 'activity',
+    'android.app.Service': 'service',
+    'android.app.IntentService': 'service',
+    'androidx.core.app.JobIntentService': 'service',
+    'android.content.BroadcastReceiver': 'receiver',
+    'android.content.ContentProvider': 'provider',
+    'androidx.core.content.FileProvider': 'provider'
+  };
+
+  var _baseClasses = {};
+  __install('android.app.Activity', 240, function (C) { _baseClasses.activity = C; }, true);
+  __install('android.app.Service', 240, function (C) { _baseClasses.service = C; }, true);
+  __install('android.content.BroadcastReceiver', 240, function (C) { _baseClasses.receiver = C; }, true);
+  __install('android.content.ContentProvider', 240, function (C) { _baseClasses.provider = C; }, true);
+
+  function _useLoadedClass(name) {
+    return __safe(function () {
+      return Java.use(name);
+    });
+  }
+
+  function _buildManifestComponentMap() {
+    var map = {};
+    var opts = (typeof __opts === 'function' ? __opts() : globalThis.__SEC) || {};
+    var mc = opts.manifestComponents;
+    if (!mc || typeof mc !== 'object') return map;
+    var bucketKinds = [
+      ['activities', 'activity'],
+      ['services', 'service'],
+      ['receivers', 'receiver'],
+      ['providers', 'provider']
+    ];
+    for (var i = 0; i < bucketKinds.length; i++) {
+      var list = mc[bucketKinds[i][0]];
+      var kind = bucketKinds[i][1];
+      if (!Array.isArray(list)) continue;
+      for (var j = 0; j < list.length; j++) {
+        var nm = list[j];
+        if (nm && typeof nm === 'string' && !_isExcludedPrefix(nm)) {
+          map[nm] = kind;
+        }
+      }
+    }
+    return map;
+  }
+
+  function _suffixKind(c) {
+    if (/Activity$/.test(c) || /Activity/.test(c)) return 'activity';
+    if (/Service$/.test(c) || /Service/.test(c)) return 'service';
+    if (/Receiver$/.test(c) || /Receiver/.test(c)) return 'receiver';
+    if (/Provider$/.test(c) || /Provider/.test(c)) return 'provider';
+    return null;
+  }
+
+  function _superclassKind(c) {
+    var cand = _useLoadedClass(c);
+    if (!cand) return null;
+    if (cand.$super && _BASE_SUPERCLASSES[cand.$super]) return _BASE_SUPERCLASSES[cand.$super];
+    if (cand.superclass && _BASE_SUPERCLASSES[cand.superclass]) return _BASE_SUPERCLASSES[cand.superclass];
+    if (cand.superClass && _BASE_SUPERCLASSES[cand.superClass]) return _BASE_SUPERCLASSES[cand.superClass];
+
+    var canAssign = true;
+    var kinds = ['activity', 'service', 'receiver', 'provider'];
+    if (cand.class) {
+      for (var i = 0; i < kinds.length; i++) {
+        var k = kinds[i];
+        var base = _baseClasses[k];
+        if (base && base.class && typeof base.class.isAssignableFrom === 'function') {
+          var isSub = __safe(function () { return base.class.isAssignableFrom(cand.class); });
+          if (isSub === true) return k;
+        } else {
+          canAssign = false;
+        }
+      }
+      var walked = __safe(function () {
+        if (!cand.class.getSuperclass) return null;
+        var cur = cand.class.getSuperclass();
+        var depth = 0;
+        while (cur && depth < 16) {
+          var nm = cur.getName ? String(cur.getName()) : '';
+          if (_BASE_SUPERCLASSES[nm]) return _BASE_SUPERCLASSES[nm];
+          cur = cur.getSuperclass ? cur.getSuperclass() : null;
+          depth++;
+        }
+        return null;
+      });
+      if (walked) return walked;
+      if (canAssign) return 'none';
+    }
+    return null;
+  }
+
+  function _extractIntentInfo(i, callingAct) {
+    if (!i) return null;
+    return {
+      action: __safe(function () { return i.getAction(); }),
+      // the query string of a data URI is where tokens and other
+      // per-request credentials ride; report the path only
+      data: __clip(__stripQuery(i.getDataString()), 120),
+      extras: __safe(function () {
+        var ex = i.getExtras();
+        if (!ex) return null;
+        var ks = ex.keySet();
+        var out = [];
+        for (var idx = 0; idx < ks.size(); idx++) {
+          var key = String(ks.toArray()[idx]);
+          out.push({ key: key, sensitive: SENSITIVE.test(key) });
+        }
+        return out;
+      }, null),
+      caller: callingAct ? __safe(function () {
+        var a = callingAct.getCallingActivity();
+        return a ? String(a.getClassName()) : '';
+      }, '') : ''
+    };
   }
 
   function hookActivity(name) {
     __install(name, 240, function (A) {
       if (!A.onCreate) return;
-      A.onCreate.overload('android.os.Bundle').implementation = function (b) {
+      var ov = A.onCreate.overload('android.os.Bundle');
+      ov.implementation = function (b) {
         // __safe() invokes its callback with no receiver, so a callback
         // reading `this` must capture the instance first (see AGENTS.md).
         var self = this;
@@ -43,34 +171,52 @@ __register(function () {
           event: 'Activity.onCreate',
           component: name,
           from_intent: __safe(function () {
-            var i = self.getIntent();
-            if (!i) return null;
-            return {
-              action: i.getAction(),
-              // the query string of a data URI is where tokens and other
-              // per-request credentials ride; report the path only
-              data: __clip(__stripQuery(i.getDataString()), 120),
-              extras: __safe(function () {
-                var ex = i.getExtras();
-                if (!ex) return null;
-                var ks = ex.keySet();
-                var out = [];
-                for (var i = 0; i < ks.size(); i++) {
-                  var key = String(ks.toArray()[i]);
-                  out.push({ key: key, sensitive: SENSITIVE.test(key) });
-                }
-                return out;
-              }, null),
-              caller: __safe(function () {
-                var a = self.getCallingActivity();
-                return a ? String(a.getClassName()) : '';
-              }, '')
-            };
+            return _extractIntentInfo(self.getIntent(), self);
           })
         });
-        return this.onCreate(b);
+        return ov.apply(this, arguments);
       };
     });
+  }
+
+  function hookService(name) {
+    __install(name, 240, function (S) {
+      if (!S.onStartCommand || !S.onStartCommand.overloads) return;
+      for (var i = 0; i < S.onStartCommand.overloads.length; i++) {
+        (function (ov) {
+          ov.implementation = function (intent) {
+            __send('ipc', {
+              event: 'Service.onStartCommand',
+              component: name,
+              from_intent: __safe(function () {
+                return _extractIntentInfo(intent, null);
+              })
+            });
+            return ov.apply(this, arguments);
+          };
+        })(S.onStartCommand.overloads[i]);
+      }
+    }, true);
+  }
+
+  function hookReceiver(name) {
+    __install(name, 240, function (R) {
+      if (!R.onReceive || !R.onReceive.overloads) return;
+      for (var i = 0; i < R.onReceive.overloads.length; i++) {
+        (function (ov) {
+          ov.implementation = function (ctx, intent) {
+            __send('ipc', {
+              event: 'BroadcastReceiver.onReceive',
+              component: name,
+              from_intent: __safe(function () {
+                return _extractIntentInfo(intent, null);
+              })
+            });
+            return ov.apply(this, arguments);
+          };
+        })(R.onReceive.overloads[i]);
+      }
+    }, true);
   }
 
   // Discover every activity/service/receiver in the app's package.
@@ -89,20 +235,51 @@ __register(function () {
   setTimeout(function () {
     __perf(function () {
       try {
-        var pkgCls = [];
+        var manifestMap = _buildManifestComponentMap();
+        var candidates = [];
         Java.enumerateLoadedClasses({
           onMatch: function (c) {
-            if (_isAppComponent(c)) {
-              pkgCls.push(c);
+            if (!c || typeof c !== 'string' || c.charAt(0) === '[') return;
+            if (_isExcludedPrefix(c)) return;
+            if (manifestMap[c] || _isAppComponent(c)) {
+              candidates.push(c);
+              return;
+            }
+            if (c.indexOf('$') === -1 && !/\.(?:R|BuildConfig)$/.test(c)) {
+              candidates.push(c);
             }
           },
           onComplete: function () {
-            for (var i = 0; i < pkgCls.length && i < 120; i++) {
-              var c = pkgCls[i];
-              try { Java.use(c); } catch (e) {}
-              if (/Activity/.test(c)) hookActivity(c);
+            var pkgCls = [];
+            var kindCounts = { activity: 0, service: 0, receiver: 0, provider: 0 };
+            var inspected = 0;
+            for (var i = 0; i < candidates.length && pkgCls.length < 120; i++) {
+              var c = candidates[i];
+              var kind = manifestMap[c] || null;
+              if (!kind) {
+                if (inspected >= 1500 && !COMPONENT_RE.test(c)) continue;
+                inspected++;
+                var sup = _superclassKind(c);
+                if (sup && sup !== 'none') {
+                  kind = sup;
+                } else if (sup !== 'none' && COMPONENT_RE.test(c)) {
+                  kind = _suffixKind(c);
+                }
+              }
+              if (!kind) continue;
+              pkgCls.push(c);
+              kindCounts[kind] = (kindCounts[kind] || 0) + 1;
+              _useLoadedClass(c);
+              if (kind === 'activity') hookActivity(c);
+              else if (kind === 'service') hookService(c);
+              else if (kind === 'receiver') hookReceiver(c);
             }
-            __send('ipc', { event: 'discovered_components', count: pkgCls.length });
+            __send('ipc', {
+              event: 'discovered_components',
+              count: pkgCls.length,
+              components: pkgCls,
+              kinds: kindCounts
+            });
           }
         });
       } catch (e) { __send('ipc', { event: 'error', msg: String(e) }); }

@@ -1318,3 +1318,748 @@ process.stdout.write(JSON.stringify({ enumInsidePerform, emitted }));
         rids = {f["rule_id"] for f in res["findings"]}
         self.assertIn("DYN-IPC-PENDING", rids)
         self.assertIn("DYN-IPC-COMPONENTS", rids)
+
+    def test_01_crypto_pbkdf2_mac_signature_securerandom_and_observations(self):
+        harness = r"""
+const fs = require('fs');
+const path = require('path');
+const emitted = [];
+global.send = (msg) => emitted.push(msg);
+
+function makeOverload(fn) {
+  return {
+    implementation: null,
+    apply(self, args) { return fn.apply(self, args); }
+  };
+}
+function makeMethod(map) {
+  return {
+    overload(...sig) {
+      const k = sig.join(',');
+      if (!map[k]) throw new Error('Missing overload: ' + k);
+      return map[k];
+    }
+  };
+}
+
+let currentSkfAlg = 'PBKDF2WithHmacSHA256';
+let currentMacAlg = 'HmacMD5';
+let currentSigAlg = 'SHA1withRSA';
+
+const skfGetInst = {
+  'java.lang.String': makeOverload((alg) => { currentSkfAlg = alg; return skfObj; }),
+  'java.lang.String,java.lang.String': makeOverload((alg) => { currentSkfAlg = alg; return skfObj; })
+};
+const skfGen = { 'java.security.spec.KeySpec': makeOverload(() => ({})) };
+const skfObj = { getAlgorithm: () => currentSkfAlg };
+
+const macGetInst = {
+  'java.lang.String': makeOverload((alg) => { currentMacAlg = alg; return macObj; }),
+  'java.lang.String,java.lang.String': makeOverload((alg) => { currentMacAlg = alg; return macObj; })
+};
+const macInit = {
+  'java.security.Key': makeOverload(() => undefined),
+  'java.security.Key,java.security.spec.AlgorithmParameterSpec': makeOverload(() => undefined)
+};
+const macObj = { getAlgorithm: () => currentMacAlg };
+
+const sigGetInst = {
+  'java.lang.String': makeOverload((alg) => { currentSigAlg = alg; return sigObj; }),
+  'java.lang.String,java.lang.String': makeOverload((alg) => { currentSigAlg = alg; return sigObj; })
+};
+const sigInitVerify = {
+  'java.security.PublicKey': makeOverload(() => undefined),
+  'java.security.cert.Certificate': makeOverload(() => undefined)
+};
+const sigInitSign = {
+  'java.security.PrivateKey': makeOverload(() => undefined),
+  'java.security.PrivateKey,java.security.SecureRandom': makeOverload(() => undefined)
+};
+const sigVerify = {
+  '[B': makeOverload(() => true),
+  '[B,int,int': makeOverload(() => true)
+};
+const sigObj = { getAlgorithm: () => currentSigAlg };
+
+const srInit = {
+  '[B': makeOverload(function (seed) {
+    return srSetSeed['[B'].implementation.call(this, seed);
+  })
+};
+const srSetSeed = {
+  '[B': makeOverload(() => undefined),
+  'long': makeOverload(() => undefined)
+};
+
+const classRegistry = {
+  'java.lang.Thread': { currentThread: () => ({ getId: () => 3, getStackTrace: () => [] }) },
+  'javax.crypto.Cipher': {
+    getInstance: makeMethod({ 'java.lang.String': makeOverload(() => ({})) }),
+    init: makeMethod({
+      'int,java.security.Key': makeOverload(() => undefined),
+      'int,java.security.Key,java.security.SecureRandom': makeOverload(() => undefined),
+      'int,java.security.Certificate': makeOverload(() => undefined),
+      'int,java.security.Key,java.security.spec.AlgorithmParameterSpec': makeOverload(() => undefined)
+    }),
+    doFinal: makeMethod({ '[B': makeOverload(() => []) })
+  },
+  'javax.crypto.spec.SecretKeySpec': { $init: makeMethod({ '[B,java.lang.String': makeOverload(() => ({})) }) },
+  'java.security.MessageDigest': {
+    getInstance: makeMethod({
+      'java.lang.String': makeOverload(() => ({})),
+      'java.lang.String,java.lang.String': makeOverload(() => ({}))
+    })
+  },
+  'android.security.keystore.KeyGenParameterSpec$Builder': {},
+  'javax.crypto.spec.PBEKeySpec': {},
+  'javax.crypto.SecretKeyFactory': {
+    getInstance: makeMethod(skfGetInst),
+    generateSecret: makeMethod(skfGen)
+  },
+  'javax.crypto.Mac': {
+    getInstance: makeMethod(macGetInst),
+    init: makeMethod(macInit)
+  },
+  'java.security.Signature': {
+    getInstance: makeMethod(sigGetInst),
+    initVerify: makeMethod(sigInitVerify),
+    initSign: makeMethod(sigInitSign),
+    verify: makeMethod(sigVerify)
+  },
+  'java.security.SecureRandom': {
+    $init: makeMethod(srInit),
+    setSeed: makeMethod(srSetSeed)
+  }
+};
+
+global.setTimeout = (fn) => fn();
+global.Java = {
+  available: true,
+  perform: (fn) => fn(),
+  use: (n) => classRegistry[n]
+};
+globalThis.__SEC = {};
+
+const fridaDir = process.argv[2];
+eval(fs.readFileSync(path.join(fridaDir, '_util.js'), 'utf8'));
+eval(fs.readFileSync(path.join(fridaDir, '01_crypto.js'), 'utf8'));
+__boot();
+
+skfGetInst['java.lang.String'].implementation.call({}, 'PBKDF2WithHmacSHA256');
+const weakPbe = {
+  $className: 'javax.crypto.spec.PBEKeySpec',
+  getIterationCount: () => 1000,
+  getKeyLength: () => 256,
+  getSalt: () => new Array(16).fill(1),
+  getPassword() { throw new Error('PBEKeySpec.getPassword must never be called'); }
+};
+const strongPbe = {
+  $className: 'javax.crypto.spec.PBEKeySpec',
+  getIterationCount: () => 150000,
+  getKeyLength: () => 256,
+  getSalt: () => new Array(16).fill(2),
+  getPassword() { throw new Error('PBEKeySpec.getPassword must never be called'); }
+};
+skfGen['java.security.spec.KeySpec'].implementation.call(skfObj, weakPbe);
+skfGen['java.security.spec.KeySpec'].implementation.call(skfObj, strongPbe);
+
+macGetInst['java.lang.String'].implementation.call({}, 'HmacMD5');
+macInit['java.security.Key'].implementation.call(macObj, {
+  $className: 'javax.crypto.spec.SecretKeySpec',
+  getAlgorithm: () => 'HmacMD5',
+  getEncoded: () => Buffer.from('SecretMacBytesNeverLeak')
+});
+macInit['java.security.Key,java.security.spec.AlgorithmParameterSpec'].implementation.call(
+  macObj,
+  { $className: 'android.security.keystore2.AndroidKeyStoreSecretKey', getAlgorithm: () => 'HmacSHA256' },
+  { $className: 'javax.crypto.spec.PBEParameterSpec' }
+);
+
+sigGetInst['java.lang.String'].implementation.call({}, 'SHA1withRSA');
+sigInitSign['java.security.PrivateKey'].implementation.call(sigObj, {
+  $className: 'java.security.interfaces.RSAPrivateKey',
+  getAlgorithm: () => 'RSA',
+  getEncoded() { throw new Error('PrivateKey.getEncoded must never be called'); }
+});
+sigInitVerify['java.security.PublicKey'].implementation.call(sigObj, { getAlgorithm: () => 'RSA' });
+sigVerify['[B'].implementation.call(sigObj, Buffer.from('SignatureBytesNeverLeak'));
+
+srInit['[B'].implementation.call({ getAlgorithm: () => 'SHA1PRNG' }, Buffer.from('StaticSeedBytesNeverLeak'));
+srSetSeed['long'].implementation.call({ getAlgorithm: () => 'SHA1PRNG' }, 987654321);
+
+process.stdout.write(JSON.stringify(emitted));
+"""
+        events = self._run_node(harness)
+        assert isinstance(events, list)
+        mac_param_evs = [
+            e["data"] for e in events
+            if e.get("hook") == "crypto" and e["data"].get("event") == "Mac.init" and e["data"].get("has_params")
+        ]
+        self.assertEqual(len(mac_param_evs), 1)
+        self.assertTrue(mac_param_evs[0].get("fromKeystore"))
+        self.assertEqual(mac_param_evs[0].get("param_class"), "javax.crypto.spec.PBEParameterSpec")
+        serialized = json.dumps(events)
+        for forbidden in ("SecretMacBytesNeverLeak", "SignatureBytesNeverLeak", "StaticSeedBytesNeverLeak", "987654321"):
+            self.assertNotIn(forbidden, serialized)
+
+        res = D._collect_keys(events)
+        by_rule = {f["rule_id"]: f for f in res["findings"]}
+        self.assertIn("DYN-CRYPTO-LOW-ITERATIONS", by_rule)
+        self.assertEqual(by_rule["DYN-CRYPTO-LOW-ITERATIONS"]["severity"], "medium")
+        self.assertIn("iterations=1000", by_rule["DYN-CRYPTO-LOW-ITERATIONS"]["evidence"])
+
+        prng_findings = [f for f in res["findings"] if f["rule_id"] == "DYN-CRYPTO-PRNG-STATIC-SEED"]
+        self.assertEqual(len(prng_findings), 2)
+        self.assertTrue(all(f["severity"] == "high" for f in prng_findings))
+        self.assertEqual(sum(f["occurrences"] for f in prng_findings), 2)
+        self.assertEqual({f.get("method") for f in prng_findings}, {"$init", "setSeed"})
+
+        legacy_findings = [f for f in res["findings"] if f["rule_id"] == "DYN-CRYPTO-LEGACY"]
+        self.assertTrue(legacy_findings)
+        legacy_blob = " ".join(f["evidence"] + " " + f.get("title", "") for f in legacy_findings)
+        self.assertIn("HmacMD5", legacy_blob)
+        self.assertIn("SHA1withRSA", legacy_blob)
+
+        obs = D.collect_observations(events)
+        obs_pairs = {(o["rule_id"], o["observation"]) for o in obs}
+        self.assertIn(("CRYPTO-LOW-ITERATIONS", "corroborated"), obs_pairs)
+        self.assertIn(("CRYPTO-LOW-ITERATIONS", "refuted_by_observation"), obs_pairs)
+        self.assertIn(("CRYPTO-PRNG-STATIC-SEED", "corroborated"), obs_pairs)
+        self.assertIn(("CRYPTO-LEGACY", "corroborated"), obs_pairs)
+
+        for item in res["findings"]:
+            adapted = SC.adapt_findings([item], engine="dynamic")[0]
+            backfilled = R._backfill_metadata(dict(adapted))
+            if adapted["rule_id"] in ("DYN-CRYPTO-LOW-ITERATIONS", "DYN-CRYPTO-PRNG-STATIC-SEED"):
+                self.assertTrue(backfilled.get("remediation"), adapted["rule_id"])
+                self.assertTrue(backfilled.get("verify"), adapted["rule_id"])
+
+    def test_02_storage_all_put_types_datastore_and_external_file_overloads(self):
+        harness = r"""
+const fs = require('fs');
+const path = require('path');
+const emitted = [];
+global.send = (msg) => emitted.push(msg);
+
+function makeOverload(fn) {
+  return {
+    overloads: [{ implementation: null, apply(self, args) { return fn.apply(self, args); } }]
+  };
+}
+const fosOv = {
+  'java.lang.String': { implementation: null, apply: () => ({}) },
+  'java.lang.String,boolean': { implementation: null, apply: () => ({}) },
+  'java.io.File': { implementation: null, apply: () => ({}) },
+  'java.io.File,boolean': { implementation: null, apply: () => ({}) }
+};
+
+const classRegistry = {
+  'java.lang.Thread': { currentThread: () => ({ getStackTrace: () => [] }) },
+  'android.app.SharedPreferencesImpl$EditorImpl': {
+    putString: makeOverload(() => ({})),
+    putInt: makeOverload(() => ({})),
+    putBoolean: makeOverload(() => ({})),
+    putLong: makeOverload(() => ({})),
+    putFloat: makeOverload(() => ({})),
+    putStringSet: makeOverload(() => ({}))
+  },
+  'androidx.datastore.preferences.core.MutablePreferences': {
+    set: makeOverload(() => undefined),
+    putAll: makeOverload(() => undefined)
+  },
+  'androidx.datastore.core.DataStoreImpl': {
+    updateData: makeOverload(() => ({}))
+  },
+  'java.io.FileOutputStream': {
+    $init: {
+      overload(...sig) { return fosOv[sig.join(',')]; }
+    }
+  }
+};
+
+global.setTimeout = (fn) => fn();
+global.Java = {
+  available: true,
+  perform: (fn) => fn(),
+  use(n) {
+    if (!classRegistry[n]) throw new Error('ClassNotFound: ' + n);
+    return classRegistry[n];
+  }
+};
+globalThis.__SEC = {};
+
+const fridaDir = process.argv[2];
+eval(fs.readFileSync(path.join(fridaDir, '_util.js'), 'utf8'));
+eval(fs.readFileSync(path.join(fridaDir, '02_storage.js'), 'utf8'));
+__boot();
+
+const sp = classRegistry['android.app.SharedPreferencesImpl$EditorImpl'];
+sp.putString.overloads[0].implementation.call({}, 'api_token', 'ghp_SecretTokenNeverLeak1234567890');
+sp.putString.overloads[0].implementation.call({}, 'wallet_mnemonic', 'SecretMnemonicWordsNeverLeak');
+sp.putString.overloads[0].implementation.call({}, 'user_jwt', 'eyJSecretJwtWordsNeverLeak');
+sp.putInt.overloads[0].implementation.call({}, 'pin_code', 432199);
+sp.putBoolean.overloads[0].implementation.call({}, 'auth_bypass', true);
+sp.putLong.overloads[0].implementation.call({}, 'session_secret_id', 888777666);
+sp.putFloat.overloads[0].implementation.call({}, 'secret_score', 9.25);
+sp.putStringSet.overloads[0].implementation.call({}, 'auth_cookies', { size: () => 2, toArray() { throw new Error('set values must never be read'); } });
+
+const ds = classRegistry['androidx.datastore.preferences.core.MutablePreferences'];
+ds.set.overloads[0].implementation.call({}, { getName: () => 'refresh_token' }, 'eyJSuperSecretDataStoreValueNeverLeak');
+ds.putAll.overloads[0].implementation.call({}, [{ getKey: () => ({ getName: () => 'password_hash' }), getValue() { throw new Error('value must not be read'); } }]);
+classRegistry['androidx.datastore.core.DataStoreImpl'].updateData.overloads[0].implementation.call({}, () => ({}), {});
+
+fosOv['java.lang.String'].implementation.call({}, '/storage/1A2B-3C4D/Android/data/export.bin');
+fosOv['java.lang.String,boolean'].implementation.call({}, '/storage/emulated/0/Download/dump.txt', true);
+fosOv['java.io.File'].implementation.call({}, { getAbsolutePath: () => '/sdcard/export.json' });
+fosOv['java.io.File,boolean'].implementation.call({}, { getAbsolutePath: () => '/storage/self/primary/ext.log' }, true);
+fosOv['java.io.File,boolean'].implementation.call({}, { getAbsolutePath: () => '/data/user/0/com.example/files/private.dat' }, false);
+
+process.stdout.write(JSON.stringify(emitted));
+"""
+        events = self._run_node(harness)
+        assert isinstance(events, list)
+        serialized = json.dumps(events)
+        for secret in ("ghp_SecretTokenNeverLeak1234567890", "SecretMnemonicWordsNeverLeak", "eyJSecretJwtWordsNeverLeak", "432199", "888777666", "9.25", "eyJSuperSecretDataStoreValueNeverLeak"):
+            self.assertNotIn(secret, serialized)
+
+        sens_ev_keys = {e["data"].get("key") for e in events if e.get("hook") == "storage" and e["data"].get("sensitive")}
+        self.assertIn("wallet_mnemonic", sens_ev_keys)
+        self.assertIn("user_jwt", sens_ev_keys)
+
+        res = D._collect_keys(events)
+        sens = [f for f in res["findings"] if f["rule_id"] == "DYN-STORE-SENSITIVE"]
+        self.assertTrue(len(sens) >= 8)
+        sens_ev = " ".join(f["evidence"] for f in sens)
+        for expected in ("SharedPreferences.putInt", "SharedPreferences.putBoolean", "SharedPreferences.putLong", "SharedPreferences.putFloat", "SharedPreferences.putStringSet", "DataStore.set", "DataStore.putAll"):
+            self.assertIn(expected, sens_ev)
+
+        ext = [f for f in res["findings"] if f["rule_id"] == "DYN-STORE-EXTERNAL"]
+        self.assertEqual(len(ext), 1)
+        self.assertEqual(ext[0]["occurrences"], 4)
+        self.assertNotIn("/data/user/0/com.example/files/private.dat", ext[0]["evidence"])
+
+        obs = D.collect_observations(events)
+        obs_pairs = {(o["rule_id"], o["observation"]) for o in obs}
+        self.assertIn(("STORE-EXTERNAL", "corroborated"), obs_pairs)
+        self.assertIn(("STORE-PLAINTEXT", "corroborated"), obs_pairs)
+
+    def test_05_root_and_09_emulator_libc_and_packagemanager_hide_root(self):
+        harness = r"""
+const fs = require('fs');
+const path = require('path');
+
+function runScenario(opts, utilSrc, rootSrc, emuSrc) {
+  const emitted = [];
+  global.send = (msg) => emitted.push(msg);
+  globalThis.__SEC = opts;
+  global.__opts = () => (typeof globalThis.__SEC === 'object' && globalThis.__SEC) || {};
+  global.setTimeout = (fn) => fn();
+
+  function makePtr(val, strVal) {
+    return {
+      _val: val,
+      _str: strVal !== undefined ? strVal : '',
+      isNull() { return this._val === 0; },
+      toInt32() { return this._val | 0; },
+      readCString(maxLen) { return maxLen ? this._str.slice(0, maxLen) : this._str; },
+      writeUtf8String(s) { this._str = s; },
+      toString() { return '0x' + Number(this._val).toString(16); }
+    };
+  }
+  global.ptr = (v) => makePtr(v);
+
+  let errnoVal = 0;
+  const errnoCell = makePtr(0x9000);
+  const exportsMap = {
+    openat: makePtr(0x5001),
+    access: makePtr(0x5002),
+    faccessat: makePtr(0x5003),
+    stat: makePtr(0x5004),
+    fstatat: makePtr(0x5005),
+    fopen: makePtr(0x5006),
+    strstr: makePtr(0x5007),
+    __system_property_get: makePtr(0x5008),
+    __errno: makePtr(0x5009)
+  };
+  const attached = {};
+  global.Interceptor = { attach(addr, cbs) { attached[String(addr)] = cbs; } };
+  global.NativeFunction = function () { return () => errnoCell; };
+  global.Memory = {
+    allocUtf8String: (s) => makePtr(0x8888, s),
+    readCString: (p, n) => p.readCString(n),
+    writeUtf8String: (p, s) => { p._str = s; },
+    writeS32: (p, v) => { if (p === errnoCell) errnoVal = v; }
+  };
+  global.Process = {
+    getCurrentThreadId: () => 17,
+    attachModuleObserver() {},
+    enumerateModules: () => [{ name: 'libc.so', base: makePtr(0x5000), findExportByName: (s) => exportsMap[s] || null }],
+    findModuleByName: (n) => n === 'libc.so' ? { name: 'libc.so', base: makePtr(0x5000), findExportByName: (s) => exportsMap[s] || null } : null
+  };
+  global.Module = { findExportByName: (m, s) => exportsMap[s] || null };
+
+  const concretePmOv = {
+    implementation: null,
+    apply(self, args) { return { packageName: args[0] }; }
+  };
+  const getPkgInfoOv = {
+    implementation: null,
+    apply(self, args) {
+      if (concretePmOv.implementation) {
+        return concretePmOv.implementation.apply(self, args);
+      }
+      return { packageName: args[0] };
+    }
+  };
+  const abstractPkgOv = {};
+  Object.defineProperty(abstractPkgOv, 'implementation', {
+    get() { return null; },
+    set() { throw new Error('Cannot implement abstract method'); }
+  });
+  const spImpls = {};
+  const makeSpMethod = () => ({
+    overload(...sig) {
+      const k = sig.join(',');
+      if (!spImpls[k]) {
+        spImpls[k] = {
+          _impl: null,
+          get implementation() { return this._impl; },
+          set implementation(v) { this._impl = v; }
+        };
+      }
+      return spImpls[k];
+    }
+  });
+  const classRegistry = {
+    'java.lang.Thread': { currentThread: () => ({ getId: () => 17, getStackTrace: () => [] }) },
+    'java.lang.ProcessBuilder': { start: { implementation: null } },
+    'java.lang.Runtime': {
+      exec: { overload: () => ({ implementation: null, apply() { return {}; } }) }
+    },
+    'java.lang.System': { getProperty: { overload: () => ({ implementation: null }) } },
+    'android.os.Build': { MODEL: 'sdk_gphone', class: { getDeclaredField: () => { throw new Error('no field'); } } },
+    'android.os.Build$VERSION': { class: { getDeclaredField: () => { throw new Error('no field'); } } },
+    'android.os.SystemProperties': { get: makeSpMethod() },
+    'java.io.File': { exists: { implementation: null } },
+    'android.content.pm.PackageManager$NameNotFoundException': {
+      $new: (msg) => { const err = new Error('NameNotFound: ' + msg); err.isNnf = true; return err; }
+    },
+    'android.app.ApplicationPackageManager': {
+      getPackageInfo: { overloads: [getPkgInfoOv] },
+      getApplicationInfo: { overloads: [] }
+    },
+    'android.content.pm.PackageManager': {
+      getPackageInfo: { overloads: [abstractPkgOv, concretePmOv] },
+      getApplicationInfo: { overloads: [abstractPkgOv] }
+    }
+  };
+  global.Java = {
+    available: true,
+    perform: (fn) => fn(),
+    use(n) {
+      if (!classRegistry[n]) throw new Error('ClassNotFound: ' + n);
+      return classRegistry[n];
+    }
+  };
+  global.__INSTALLERS = [];
+  global.__NATIVE_INSTALLERS = [];
+
+  eval(utilSrc + '\n' + rootSrc + '\n' + emuSrc + '\n__boot();');
+
+  function callLibcPath(sym, idx, p, isPtrRet) {
+    const args = idx === 1 ? [makePtr(-100), makePtr(0x7001, p), makePtr(0)] : [makePtr(0x7001, p), makePtr(0)];
+    let ret = isPtrRet ? makePtr(0x1234) : makePtr(0);
+    errnoVal = 0;
+    const ctx = {};
+    const cbs = attached[String(exportsMap[sym])];
+    if (cbs && cbs.onEnter) cbs.onEnter.call(ctx, args);
+    if (cbs && cbs.onLeave) cbs.onLeave.call(ctx, { replace(v) { ret = v; } });
+    return { ret: ret.toInt32(), redirectedTo: args[idx]._str, errno: errnoVal };
+  }
+
+  function callStrstr(hay, needle) {
+    if (!attached[String(exportsMap.strstr)]) return { hooked: false, ret: 1 };
+    const args = [makePtr(0x7100, hay), makePtr(0x7101, needle)];
+    let ret = makePtr(0x7105, hay);
+    const ctx = {};
+    attached[String(exportsMap.strstr)].onEnter.call(ctx, args);
+    attached[String(exportsMap.strstr)].onLeave.call(ctx, {
+      replace(v) { ret = v; },
+      isNull() { return ret.isNull(); },
+      readCString(n) { return ret.readCString(n); }
+    });
+    return { hooked: true, isNull: ret.isNull() };
+  }
+
+  function callPropGet(name) {
+    const buf = makePtr(0x7200, '');
+    const args = [makePtr(0x7201, name), buf];
+    let ret = makePtr(0);
+    const ctx = {};
+    attached[String(exportsMap.__system_property_get)].onEnter.call(ctx, args);
+    attached[String(exportsMap.__system_property_get)].onLeave.call(ctx, { replace(v) { ret = v; } });
+    return { val: buf._str, len: ret.toInt32() };
+  }
+
+  const openSu = callLibcPath('openat', 1, '/system/xbin/su', false);
+  const accessMagisk = callLibcPath('access', 0, '/sbin/.magisk', false);
+  const faccessatFrida = callLibcPath('faccessat', 1, '/data/local/tmp/frida-server', false);
+  const statSu = callLibcPath('stat', 0, '/system/app/Superuser.apk', false);
+  const fstatatMagisk = callLibcPath('fstatat', 1, '/data/adb/magisk', false);
+  const fopenSu = callLibcPath('fopen', 0, '/sbin/su', true);
+  const openProcMaps = callLibcPath('openat', 1, '/proc/self/maps', false);
+
+  const strstrFrida = callStrstr('7f00-frida-agent.so', 'frida');
+  const strstrTracerNonZero = callStrstr('TracerPid:\t4242\n', 'TracerPid');
+  const strstrTracerZero = callStrstr('TracerPid:\t0\n', 'TracerPid');
+  const strstrSuccessSu = callStrstr('{"status":"success"}', 'su');
+
+  const propDebug = callPropGet('ro.debuggable');
+  const propTags = callPropGet('ro.build.tags');
+
+  const sp1 = spImpls['java.lang.String'] && spImpls['java.lang.String'].implementation;
+  const spCtx = { get: (k) => 'orig:' + k };
+  const javaProps = {
+    adbRoot: sp1 ? sp1.call(spCtx, 'service.adb.root') : null,
+    vbState: sp1 ? sp1.call(spCtx, 'ro.boot.verifiedbootstate') : null,
+    flashLocked: sp1 ? sp1.call(spCtx, 'ro.boot.flash.locked') : null,
+    vbmetaState: sp1 ? sp1.call(spCtx, 'ro.boot.vbmeta.device_state') : null,
+    buildType: sp1 ? sp1.call(spCtx, 'ro.build.type') : null,
+    qemuProp: sp1 ? sp1.call(spCtx, 'ro.kernel.qemu') : null
+  };
+  const fileExistsFn = classRegistry['java.io.File'].exists.implementation;
+  const suFileExists = fileExistsFn ? fileExistsFn.call({ getAbsolutePath: () => '/system/xbin/su', exists: () => true }) : true;
+  const qemuFileExists = fileExistsFn ? fileExistsFn.call({ getAbsolutePath: () => '/dev/qemu_pipe', exists: () => true }) : true;
+
+  let magiskPkgThrew = false;
+  try {
+    getPkgInfoOv.implementation.call({}, 'com.topjohnwu.magisk', 0);
+  } catch (e) {
+    magiskPkgThrew = !!e.isNnf;
+  }
+  const benignPkg = getPkgInfoOv.implementation.call({}, 'com.example.benign', 0);
+  const concretePmHooked = concretePmOv.implementation !== null;
+
+  return {
+    emitted,
+    openSu, accessMagisk, faccessatFrida, statSu, fstatatMagisk, fopenSu, openProcMaps,
+    strstrFrida, strstrTracerNonZero, strstrTracerZero, strstrSuccessSu,
+    propDebug, propTags, javaProps, suFileExists, qemuFileExists,
+    magiskPkgThrew, benignPkg, concretePmHooked
+  };
+}
+
+const utilSrc = fs.readFileSync(path.join(process.argv[2], '_util.js'), 'utf8');
+const rootSrc = fs.readFileSync(path.join(process.argv[2], '05_root.js'), 'utf8');
+const emuSrc = fs.readFileSync(path.join(process.argv[2], '09_emulator.js'), 'utf8');
+process.stdout.write(JSON.stringify({
+  hidden: runScenario({ hideRoot: true }, utilSrc, rootSrc, emuSrc),
+  combined: runScenario({ spoof: true, hideRoot: true }, utilSrc, rootSrc, emuSrc),
+  observe: runScenario({}, utilSrc, rootSrc, emuSrc)
+}));
+"""
+        out = self._run_node(harness)
+        assert isinstance(out, dict)
+        hidden = out["hidden"]
+        self.assertTrue(hidden["concretePmHooked"])
+        hidden_res = D._collect_keys(hidden["emitted"])
+        self.assertNotIn("DYN-HOOK-ERROR", {f["rule_id"] for f in hidden_res["findings"]})
+
+        comb = out["combined"]
+        self.assertEqual(comb["javaProps"]["adbRoot"], "0")
+        self.assertEqual(comb["javaProps"]["vbState"], "green")
+        self.assertEqual(comb["javaProps"]["flashLocked"], "1")
+        self.assertEqual(comb["javaProps"]["vbmetaState"], "locked")
+        self.assertEqual(comb["javaProps"]["buildType"], "user")
+        self.assertEqual(comb["javaProps"]["qemuProp"], "0")
+        self.assertFalse(comb["suFileExists"])
+        self.assertFalse(comb["qemuFileExists"])
+        for key in ("openSu", "accessMagisk", "faccessatFrida", "statSu", "fstatatMagisk"):
+            self.assertEqual(hidden[key]["ret"], -1, key)
+            self.assertEqual(hidden[key]["errno"], 2, key)
+        self.assertEqual(hidden["fopenSu"]["ret"], 0)
+        self.assertEqual(hidden["openProcMaps"]["ret"], 0)
+        self.assertEqual(hidden["openProcMaps"]["redirectedTo"], "/proc/self/maps")
+
+        self.assertTrue(hidden["strstrFrida"]["isNull"])
+        self.assertTrue(hidden["strstrTracerNonZero"]["isNull"])
+        self.assertFalse(hidden["strstrTracerZero"]["isNull"])
+        self.assertFalse(hidden["strstrSuccessSu"]["isNull"])
+
+        self.assertEqual(hidden["propDebug"], {"val": "0", "len": 1})
+        self.assertEqual(hidden["propTags"], {"val": "release-keys", "len": 12})
+        self.assertTrue(hidden["magiskPkgThrew"])
+        self.assertEqual(hidden["benignPkg"]["packageName"], "com.example.benign")
+
+        obs = out["observe"]
+        self.assertEqual(obs["openSu"]["ret"], 0)
+        self.assertFalse(obs["strstrFrida"]["hooked"])
+        self.assertFalse(obs["magiskPkgThrew"])
+        obs_res = D._collect_keys(obs["emitted"])
+        self.assertIn("DYN-DETECTOR", {f["rule_id"] for f in obs_res["findings"]})
+        pm_obs = [
+            e for e in obs["emitted"]
+            if e.get("hook") == "root" and e["data"].get("event") == "PackageManager.getPackageInfo"
+        ]
+        self.assertEqual(len(pm_obs), 1)
+
+    def test_07_ipc_obfuscated_components_manifest_superclass_and_run_injection(self):
+        harness = r"""
+const fs = require('fs');
+const path = require('path');
+const emitted = [];
+global.send = (msg) => emitted.push(msg);
+
+function makeOverload(fn) {
+  return {
+    overloads: [{ implementation: null, apply(self, args) { return fn.apply(self, args); } }],
+    overload() { return this.overloads[0]; }
+  };
+}
+const actBaseClass = { isAssignableFrom: (c) => !!(c && c._kind === 'activity') };
+const svcBaseClass = { isAssignableFrom: (c) => !!(c && c._kind === 'service') };
+const rcvBaseClass = { isAssignableFrom: (c) => !!(c && c._kind === 'receiver') };
+const prvBaseClass = { isAssignableFrom: (c) => !!(c && c._kind === 'provider') };
+
+const classRegistry = {
+  'java.lang.Thread': { currentThread: () => ({ getStackTrace: () => [] }) },
+  'android.content.ContentResolver': { query: makeOverload(() => null) },
+  'android.app.PendingIntent': {
+    getActivity: { overload: () => ({ implementation: null, apply: () => ({}) }) }
+  },
+  'android.app.Activity': { class: actBaseClass },
+  'android.app.Service': { class: svcBaseClass },
+  'android.content.BroadcastReceiver': { class: rcvBaseClass },
+  'android.content.ContentProvider': { class: prvBaseClass },
+  'a.b.c': { onCreate: makeOverload(() => undefined) },
+  'x.y.z': { class: { _kind: 'activity' }, onCreate: makeOverload(() => undefined) },
+  'p.q.r': { class: { _kind: 'receiver' }, onReceive: makeOverload(() => undefined) },
+  'com.example.Helper': { class: { _kind: 'other' } }
+};
+
+global.setTimeout = (fn) => fn();
+global.Java = {
+  available: true,
+  perform: (fn) => fn(),
+  enumerateLoadedClasses(cbs) {
+    ['a.b.c', 'x.y.z', 'p.q.r', 'com.example.Helper', 'androidx.appcompat.app.AppCompatActivity'].forEach((c) => cbs.onMatch(c));
+    cbs.onComplete();
+  },
+  use(n) {
+    if (!Object.prototype.hasOwnProperty.call(classRegistry, n)) throw new Error('ClassNotFound: ' + n);
+    return classRegistry[n];
+  }
+};
+globalThis.__SEC = {
+  manifestComponents: { activities: ['a.b.c'], services: [], receivers: [], providers: [] }
+};
+
+const fridaDir = process.argv[2];
+eval(fs.readFileSync(path.join(fridaDir, '_util.js'), 'utf8'));
+eval(fs.readFileSync(path.join(fridaDir, '07_ipc.js'), 'utf8'));
+__boot();
+
+const mkIntent = (uri, keys) => ({
+  getAction: () => 'android.intent.action.VIEW',
+  getDataString: () => uri,
+  getExtras: () => ({ keySet: () => ({ size: () => keys.length, toArray: () => keys }) })
+});
+classRegistry['a.b.c'].onCreate.overloads[0].implementation.call({
+  getIntent: () => mkIntent('myapp://open?token=ghp_SecretQueryNeverLeak', ['redirect_url']),
+  getCallingActivity: () => null
+}, {});
+classRegistry['p.q.r'].onReceive.overloads[0].implementation.call({}, {}, mkIntent('myapp://rx?secret=xyz', ['auth_code']));
+
+process.stdout.write(JSON.stringify(emitted));
+"""
+        events = self._run_node(harness)
+        assert isinstance(events, list)
+        self.assertNotIn("ghp_SecretQueryNeverLeak", json.dumps(events))
+
+        disc = next(e["data"] for e in events if e.get("hook") == "ipc" and e["data"].get("event") == "discovered_components")
+        self.assertEqual(disc["count"], 3)
+        self.assertEqual(set(disc["components"]), {"a.b.c", "x.y.z", "p.q.r"})
+        self.assertEqual(disc["kinds"]["activity"], 2)
+        self.assertEqual(disc["kinds"]["receiver"], 1)
+
+        res = D._collect_keys(events)
+        extras_findings = [f for f in res["findings"] if f["rule_id"] == "DYN-IPC-EXTRAS"]
+        self.assertEqual(len(extras_findings), 2)
+        self.assertEqual({f.get("caller_cls") for f in extras_findings}, {"a.b.c", "p.q.r"})
+
+        # Verify _extract_manifest_components from static.json and AndroidManifest.xml
+        with tempfile.TemporaryDirectory() as td:
+            wd = Path(td)
+            C.write_json(wd / "static.json", {
+                "manifest": {
+                    "components": [
+                        {"tag": "activity", "name": ".Main"},
+                        {"tag": "activity-alias", "name": ".Alias", "targetActivity": "a.b.c"},
+                        {"tag": "service", "name": "p.q.S"},
+                    ]
+                }
+            })
+            mc = D._extract_manifest_components(wd, package="com.example.app")
+            self.assertEqual(mc["activities"], ["com.example.app.Main", "com.example.app.Alias", "a.b.c"])
+            self.assertEqual(mc["services"], ["p.q.S"])
+
+            # Fallback to apktool/AndroidManifest.xml when static.json absent
+            (wd / "static.json").unlink()
+            (wd / "apktool").mkdir()
+            (wd / "apktool" / "AndroidManifest.xml").write_text(
+                '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.example.app">'
+                '<application><receiver android:name="r.x.Y"/></application></manifest>',
+                encoding="utf-8",
+            )
+            mc2 = D._extract_manifest_components(wd, package="com.example.app")
+            self.assertEqual(mc2["receivers"], ["r.x.Y"])
+
+            # Verify D.run() injects manifestComponents without mutating caller opts
+            apk = Path(td) / "app.apk"
+            apk.write_bytes(b"PK\x03\x04")
+            work_root = Path(td) / "work"
+            pkg_wd = work_root / "com.example.obf"
+            pkg_wd.mkdir(parents=True)
+            (pkg_wd / "apk.path").write_text(str(apk), encoding="utf-8")
+            C.write_json(pkg_wd / "inventory.json", {"package": "com.example.obf"})
+            C.write_json(pkg_wd / "static.json", {
+                "manifest": {"components": [{"tag": "activity", "name": "a.b.c"}]}
+            })
+            cfg = C.as_config({
+                "paths": {"work": str(work_root), "reports": str(Path(td) / "reports")},
+                "frida": {"hooks": ["07_ipc"]},
+                "dynamic": {"uninstall_after": False},
+            })
+            captured_opts = []
+            orig_load = D.load_scripts
+
+            def _capture_load(names, opts=None):
+                captured_opts.append(opts)
+                return orig_load(names, opts=opts)
+
+            fake_script = mock.MagicMock()
+            fake_session = mock.MagicMock()
+            fake_session.create_script.return_value = fake_script
+            fake_dev = mock.MagicMock()
+            fake_dev.spawn.return_value = 1234
+            fake_dev.attach.return_value = fake_session
+            fake_frida = mock.MagicMock()
+            fake_frida.get_device.return_value = fake_dev
+            caller_opts = {"unpin": True}
+
+            with (
+                mock.patch.dict(sys.modules, {"frida": fake_frida}),
+                mock.patch.object(D.D, "select_device", return_value="emulator-5554"),
+                mock.patch.object(D.D, "pkg_installed", return_value=True),
+                mock.patch.object(D.D, "clear_data"),
+                mock.patch.object(D.D, "adb", return_value=subprocess.CompletedProcess([], 0, "1234\n", "")),
+                mock.patch.object(D, "_launch_app"),
+                mock.patch.object(D, "load_scripts", side_effect=_capture_load),
+                mock.patch("lib.frida_setup.ensure_running", return_value=True),
+                mock.patch("time.sleep"),
+            ):
+                rc = D.run([apk], pkg="com.example.obf", duration=0, opts=caller_opts, cfg=cfg)
+            self.assertEqual(rc, 0)
+            self.assertEqual(caller_opts, {"unpin": True})
+            self.assertEqual(len(captured_opts), 1)
+            self.assertEqual(captured_opts[0]["manifestComponents"], {"activities": ["a.b.c"]})

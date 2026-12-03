@@ -28,9 +28,7 @@ __register(function () {
       mode: _modeName(m),
       key: __safe(function () { return k.getAlgorithm(); }),
       keylen: __safe(function () { return k.getEncoded() ? k.getEncoded().length : 0; }),
-      fromKeystore: __safe(function () {
-        return String(k.getClass().getName()).indexOf('AndroidKeyStore') !== -1;
-      }),
+      fromKeystore: _keyStoreFlag(k),
       has_params: false
     };
   }
@@ -69,14 +67,12 @@ __register(function () {
           if (p.$className) return String(p.$className);
           return String(p.getClass().getName());
         }) || '';
+        var ksFlag = _keyStoreFlag(k);
         var payload = {
           event: 'Cipher.init+params',
           mode: _modeName(m),
           key: __safe(function () { return k.getAlgorithm(); }, 'n/a'),
-          fromKeystore: __safe(function () {
-            var kn = (k && k.$className) ? k.$className : (k ? k.getClass().getName() : '');
-            return String(kn).indexOf('AndroidKeyStore') !== -1;
-          }, false),
+          fromKeystore: ksFlag === true,
           params: __clip(__safe(function () { return p ? p.toString() : ''; }, ''), 120),
           has_params: true,
           param_class: paramClass
@@ -183,6 +179,403 @@ __register(function () {
           return this.setInvalidatedByBiometricEnrollment(inv);
         };
       } catch (e2) {}
+    }
+  });
+
+  var _pbeKeySpecCls = null;
+  var _cryptoThreadCls = null;
+  var _activeSeedDepth = {};
+
+  __install('javax.crypto.spec.PBEKeySpec', 240, function (PBE) {
+    _pbeKeySpecCls = PBE;
+  }, true);
+
+  __install('java.lang.Thread', 2, function (T) {
+    _cryptoThreadCls = T;
+  }, true);
+
+  function _cryptoTid() {
+    if (typeof Process !== 'undefined' && Process.getCurrentThreadId) {
+      try { return String(Process.getCurrentThreadId()); } catch (e) {}
+    }
+    return __safe(function () {
+      return _cryptoThreadCls && _cryptoThreadCls.currentThread
+        ? String(_cryptoThreadCls.currentThread().getId())
+        : null;
+    }) || 'default';
+  }
+
+  function _useCryptoClass(name) {
+    return __safe(function () {
+      return Java.use(name);
+    });
+  }
+
+  function _keyStoreFlag(k) {
+    return __safe(function () {
+      if (!k) return null;
+      var kn = String(k.$className ? k.$className : (k.getClass ? k.getClass().getName() : ''));
+      return kn.indexOf('AndroidKeyStore') !== -1 ||
+        kn.indexOf('android.security.keystore') === 0 ||
+        kn.indexOf('StrongBox') !== -1;
+    });
+  }
+
+  __install('javax.crypto.SecretKeyFactory', 240, function (SKF) {
+    if (SKF.getInstance) {
+      try {
+        var skfGet1 = SKF.getInstance.overload('java.lang.String');
+        skfGet1.implementation = function (alg) {
+          __send('crypto', {
+            event: 'SecretKeyFactory.getInstance',
+            cls: 'javax.crypto.SecretKeyFactory',
+            method: 'getInstance',
+            algorithm: alg
+          });
+          return skfGet1.apply(this, arguments);
+        };
+      } catch (e1) {}
+      try {
+        var skfGet2 = SKF.getInstance.overload('java.lang.String', 'java.lang.String');
+        skfGet2.implementation = function (alg, provider) {
+          __send('crypto', {
+            event: 'SecretKeyFactory.getInstance',
+            cls: 'javax.crypto.SecretKeyFactory',
+            method: 'getInstance',
+            algorithm: alg,
+            provider: provider
+          });
+          return skfGet2.apply(this, arguments);
+        };
+      } catch (e2) {}
+    }
+    if (SKF.generateSecret) {
+      try {
+        var skfGenOv = SKF.generateSecret.overload('java.security.spec.KeySpec');
+        skfGenOv.implementation = function (spec) {
+          var self = this;
+          var skfAlg = __safe(function () { return self.getAlgorithm ? String(self.getAlgorithm()) : ''; }) || '';
+          var specCls = __safe(function () {
+            if (!spec) return '';
+            return spec.$className ? String(spec.$className) : String(spec.getClass().getName());
+          }) || '';
+          var payload = {
+            event: 'SecretKeyFactory.generateSecret',
+            cls: 'javax.crypto.SecretKeyFactory',
+            method: 'generateSecret',
+            algorithm: skfAlg,
+            key_spec_class: specCls
+          };
+          if (spec && (specCls.indexOf('PBEKeySpec') !== -1 || typeof spec.getIterationCount === 'function')) {
+            var pbeInfo = __safe(function () {
+              var pbe = spec;
+              if (typeof pbe.getIterationCount !== 'function') {
+                var castCls = _pbeKeySpecCls || _useCryptoClass('javax.crypto.spec.PBEKeySpec');
+                if (castCls) {
+                  _pbeKeySpecCls = castCls;
+                  if (typeof Java !== 'undefined' && Java.cast) {
+                    pbe = Java.cast(spec, castCls);
+                  }
+                }
+              }
+              var iters = pbe.getIterationCount ? pbe.getIterationCount() : null;
+              var klen = pbe.getKeyLength ? pbe.getKeyLength() : null;
+              var salt = pbe.getSalt ? pbe.getSalt() : null;
+              var slen = (salt && salt.length !== undefined) ? salt.length : 0;
+              return {
+                iterations: typeof iters === 'number' ? iters : null,
+                key_len: typeof klen === 'number' ? klen : null,
+                salt_len: slen
+              };
+            });
+            if (pbeInfo) {
+              if (pbeInfo.iterations !== null) {
+                payload.iterations = pbeInfo.iterations;
+                payload.low_iterations = pbeInfo.iterations > 0 && pbeInfo.iterations < 10000;
+              }
+              if (pbeInfo.key_len !== null) payload.key_len = pbeInfo.key_len;
+              payload.salt_len = pbeInfo.salt_len;
+              payload.has_salt = pbeInfo.salt_len > 0;
+            }
+          }
+          __send('crypto', payload);
+          return skfGenOv.apply(this, arguments);
+        };
+      } catch (e3) {}
+    }
+  });
+
+  __install('javax.crypto.Mac', 240, function (Mac) {
+    if (Mac.getInstance) {
+      try {
+        var macGet1 = Mac.getInstance.overload('java.lang.String');
+        macGet1.implementation = function (alg) {
+          __send('crypto', {
+            event: 'Mac.getInstance',
+            cls: 'javax.crypto.Mac',
+            method: 'getInstance',
+            algorithm: alg
+          });
+          return macGet1.apply(this, arguments);
+        };
+      } catch (e1) {}
+      try {
+        var macGet2 = Mac.getInstance.overload('java.lang.String', 'java.lang.String');
+        macGet2.implementation = function (alg, provider) {
+          __send('crypto', {
+            event: 'Mac.getInstance',
+            cls: 'javax.crypto.Mac',
+            method: 'getInstance',
+            algorithm: alg,
+            provider: provider
+          });
+          return macGet2.apply(this, arguments);
+        };
+      } catch (e2) {}
+    }
+    if (Mac.init) {
+      function _emitMacInit(selfObj, k, params) {
+        var encLen = __safe(function () {
+          var enc = k && k.getEncoded ? k.getEncoded() : null;
+          return enc && enc.length !== undefined ? enc.length : 0;
+        });
+        var paramClass = params ? (__safe(function () {
+          return params.$className ? String(params.$className) : String(params.getClass().getName());
+        }) || '') : '';
+        var payload = {
+          event: 'Mac.init',
+          cls: 'javax.crypto.Mac',
+          method: 'init',
+          algorithm: __safe(function () { return selfObj.getAlgorithm ? String(selfObj.getAlgorithm()) : ''; }) || '',
+          key: __safe(function () { return k && k.getAlgorithm ? String(k.getAlgorithm()) : null; }),
+          keylen: typeof encLen === 'number' ? encLen : 0,
+          fromKeystore: _keyStoreFlag(k),
+          has_params: !!params
+        };
+        if (paramClass) payload.param_class = paramClass;
+        __send('crypto', payload);
+      }
+      try {
+        var macInit1 = Mac.init.overload('java.security.Key');
+        macInit1.implementation = function (k) {
+          _emitMacInit(this, k, null);
+          return macInit1.apply(this, arguments);
+        };
+      } catch (e3) {}
+      try {
+        var macInit2 = Mac.init.overload('java.security.Key', 'java.security.spec.AlgorithmParameterSpec');
+        macInit2.implementation = function (k, p) {
+          _emitMacInit(this, k, p);
+          return macInit2.apply(this, arguments);
+        };
+      } catch (e4) {}
+    }
+  });
+
+  __install('java.security.Signature', 240, function (Sig) {
+    if (Sig.getInstance) {
+      try {
+        var sigGet1 = Sig.getInstance.overload('java.lang.String');
+        sigGet1.implementation = function (alg) {
+          __send('crypto', {
+            event: 'Signature.getInstance',
+            cls: 'java.security.Signature',
+            method: 'getInstance',
+            algorithm: alg
+          });
+          return sigGet1.apply(this, arguments);
+        };
+      } catch (e1) {}
+      try {
+        var sigGet2 = Sig.getInstance.overload('java.lang.String', 'java.lang.String');
+        sigGet2.implementation = function (alg, provider) {
+          __send('crypto', {
+            event: 'Signature.getInstance',
+            cls: 'java.security.Signature',
+            method: 'getInstance',
+            algorithm: alg,
+            provider: provider
+          });
+          return sigGet2.apply(this, arguments);
+        };
+      } catch (e2) {}
+    }
+    if (Sig.initVerify) {
+      try {
+        var sigVerifyPk = Sig.initVerify.overload('java.security.PublicKey');
+        sigVerifyPk.implementation = function (pk) {
+          var self = this;
+          __send('crypto', {
+            event: 'Signature.initVerify',
+            cls: 'java.security.Signature',
+            method: 'initVerify',
+            algorithm: __safe(function () { return self.getAlgorithm ? String(self.getAlgorithm()) : ''; }) || '',
+            key: __safe(function () { return pk && pk.getAlgorithm ? String(pk.getAlgorithm()) : null; })
+          });
+          return sigVerifyPk.apply(this, arguments);
+        };
+      } catch (e3) {}
+      try {
+        var sigVerifyCert = Sig.initVerify.overload('java.security.cert.Certificate');
+        sigVerifyCert.implementation = function (cert) {
+          var self = this;
+          __send('crypto', {
+            event: 'Signature.initVerify',
+            cls: 'java.security.Signature',
+            method: 'initVerify',
+            algorithm: __safe(function () { return self.getAlgorithm ? String(self.getAlgorithm()) : ''; }) || '',
+            cert_type: __safe(function () { return cert && cert.getType ? String(cert.getType()) : null; })
+          });
+          return sigVerifyCert.apply(this, arguments);
+        };
+      } catch (e4) {}
+    }
+    if (Sig.initSign) {
+      function _emitSigInitSign(selfObj, k) {
+        __send('crypto', {
+          event: 'Signature.initSign',
+          cls: 'java.security.Signature',
+          method: 'initSign',
+          algorithm: __safe(function () { return selfObj.getAlgorithm ? String(selfObj.getAlgorithm()) : ''; }) || '',
+          key: __safe(function () { return k && k.getAlgorithm ? String(k.getAlgorithm()) : null; }),
+          fromKeystore: _keyStoreFlag(k)
+        });
+      }
+      try {
+        var sigSign1 = Sig.initSign.overload('java.security.PrivateKey');
+        sigSign1.implementation = function (pk) {
+          _emitSigInitSign(this, pk);
+          return sigSign1.apply(this, arguments);
+        };
+      } catch (e5) {}
+      try {
+        var sigSign2 = Sig.initSign.overload('java.security.PrivateKey', 'java.security.SecureRandom');
+        sigSign2.implementation = function (pk, sr) {
+          _emitSigInitSign(this, pk);
+          return sigSign2.apply(this, arguments);
+        };
+      } catch (e6) {}
+    }
+    if (Sig.verify) {
+      try {
+        var sigVer1 = Sig.verify.overload('[B');
+        sigVer1.implementation = function (sigBytes) {
+          var self = this;
+          var ok = sigVer1.apply(this, arguments);
+          __send('crypto', {
+            event: 'Signature.verify',
+            cls: 'java.security.Signature',
+            method: 'verify',
+            algorithm: __safe(function () { return self.getAlgorithm ? String(self.getAlgorithm()) : ''; }) || '',
+            sig_len: sigBytes && sigBytes.length !== undefined ? sigBytes.length : 0,
+            verified: !!ok
+          });
+          return ok;
+        };
+      } catch (e7) {}
+      try {
+        var sigVer3 = Sig.verify.overload('[B', 'int', 'int');
+        sigVer3.implementation = function (sigBytes, off, len) {
+          var self = this;
+          var ok = sigVer3.apply(this, arguments);
+          __send('crypto', {
+            event: 'Signature.verify',
+            cls: 'java.security.Signature',
+            method: 'verify',
+            algorithm: __safe(function () { return self.getAlgorithm ? String(self.getAlgorithm()) : ''; }) || '',
+            sig_len: typeof len === 'number' ? len : 0,
+            verified: !!ok
+          });
+          return ok;
+        };
+      } catch (e8) {}
+    }
+  });
+
+  __install('java.security.SecureRandom', 240, function (SR) {
+    function _enterSeed() {
+      var tid = _cryptoTid();
+      var depth = _activeSeedDepth[tid] || 0;
+      _activeSeedDepth[tid] = depth + 1;
+      return { tid: tid, depth: depth };
+    }
+    function _exitSeed(tid) {
+      var remaining = (_activeSeedDepth[tid] || 1) - 1;
+      if (remaining > 0) {
+        _activeSeedDepth[tid] = remaining;
+      } else {
+        delete _activeSeedDepth[tid];
+      }
+    }
+    if (SR.$init) {
+      try {
+        var srInitOv = SR.$init.overload('[B');
+        srInitOv.implementation = function (seed) {
+          var self = this;
+          var st = _enterSeed();
+          if (st.depth === 0) {
+            __send('crypto', {
+              event: 'SecureRandom.setSeed',
+              cls: 'java.security.SecureRandom',
+              method: '$init',
+              seed_type: 'bytes',
+              seed_len: seed && seed.length !== undefined ? seed.length : 0,
+              algorithm: __safe(function () { return self.getAlgorithm ? String(self.getAlgorithm()) : ''; }) || ''
+            });
+          }
+          try {
+            return srInitOv.apply(this, arguments);
+          } finally {
+            _exitSeed(st.tid);
+          }
+        };
+      } catch (e1) {}
+    }
+    if (SR.setSeed) {
+      try {
+        var srSeedBytes = SR.setSeed.overload('[B');
+        srSeedBytes.implementation = function (seed) {
+          var self = this;
+          var st = _enterSeed();
+          if (st.depth === 0) {
+            __send('crypto', {
+              event: 'SecureRandom.setSeed',
+              cls: 'java.security.SecureRandom',
+              method: 'setSeed',
+              seed_type: 'bytes',
+              seed_len: seed && seed.length !== undefined ? seed.length : 0,
+              algorithm: __safe(function () { return self.getAlgorithm ? String(self.getAlgorithm()) : ''; }) || ''
+            });
+          }
+          try {
+            return srSeedBytes.apply(this, arguments);
+          } finally {
+            _exitSeed(st.tid);
+          }
+        };
+      } catch (e2) {}
+      try {
+        var srSeedLong = SR.setSeed.overload('long');
+        srSeedLong.implementation = function (seed) {
+          var self = this;
+          var st = _enterSeed();
+          if (st.depth === 0) {
+            __send('crypto', {
+              event: 'SecureRandom.setSeed',
+              cls: 'java.security.SecureRandom',
+              method: 'setSeed',
+              seed_type: 'long',
+              seed_len: 8,
+              algorithm: __safe(function () { return self.getAlgorithm ? String(self.getAlgorithm()) : ''; }) || ''
+            });
+          }
+          try {
+            return srSeedLong.apply(this, arguments);
+          } finally {
+            _exitSeed(st.tid);
+          }
+        };
+      } catch (e3) {}
     }
   });
 });

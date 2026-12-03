@@ -6,9 +6,14 @@
  * loop that starts as soon as `Java.available` becomes true.
  */
 var __INSTALLERS = [];
+var __NATIVE_INSTALLERS = [];
 
 function __register(fn) {
   __INSTALLERS.push(fn);
+}
+
+function __registerNative(fn) {
+  __NATIVE_INSTALLERS.push(fn);
 }
 
 var _FW_FRAME_PREFIXES = [
@@ -163,7 +168,7 @@ function __clip(v, n) {
   return s;
 }
 
-var SENSITIVE = /token|password|passwd|pwd|secret|pin|otp|cvv|pan|key|auth|bearer|credential|session|cookie/i;
+var SENSITIVE = /token|password|passwd|pwd|passphrase|mnemonic|recovery_phrase|seed_phrase|jwt|secret|pin|otp|cvv|pan|key|auth|bearer|credential|session|cookie/i;
 // NOTE: hooks never emit a secret *value* - only flags, lengths and types
 // (see AGENTS.md).  There is deliberately no value-masking helper here: if a
 // hook ever needs to reference a credential shape, report a flag/length instead.
@@ -199,12 +204,194 @@ function __javaReady(fn) {
   return function () { __perf(fn); };
 }
 
+function __isNullPtr(p) {
+  if (p === null || p === undefined || p === 0) return true;
+  if (typeof p === 'object' && typeof p.isNull === 'function') return !!p.isNull();
+  var s = String(p);
+  return s === '0x0' || s === '0' || s === 'NULL';
+}
+
+function __toInt32(v) {
+  if (typeof v === 'number') return v | 0;
+  if (v && typeof v.toInt32 === 'function') return v.toInt32();
+  var n = Number(v);
+  return isNaN(n) ? 0 : (n | 0);
+}
+
+function __readCStr(p, maxLen) {
+  if (__isNullPtr(p)) return '';
+  if (typeof p === 'string') return maxLen && p.length > maxLen ? p.slice(0, maxLen) : p;
+  return __safe(function () {
+    if (typeof p.readCString === 'function') {
+      return maxLen ? p.readCString(maxLen) : p.readCString();
+    }
+    if (typeof Memory !== 'undefined') {
+      if (typeof Memory.readCString === 'function') {
+        return maxLen ? Memory.readCString(p, maxLen) : Memory.readCString(p);
+      }
+      if (typeof Memory.readUtf8String === 'function') {
+        return maxLen ? Memory.readUtf8String(p, maxLen) : Memory.readUtf8String(p);
+      }
+    }
+    return '';
+  }) || '';
+}
+
+function __writeCStr(p, str) {
+  if (__isNullPtr(p)) return false;
+  return !!__safe(function () {
+    if (typeof p.writeUtf8String === 'function') {
+      p.writeUtf8String(str);
+      return true;
+    }
+    if (typeof Memory !== 'undefined' && typeof Memory.writeUtf8String === 'function') {
+      Memory.writeUtf8String(p, str);
+      return true;
+    }
+    return false;
+  });
+}
+
+function __allocCStr(str) {
+  return __safe(function () {
+    if (typeof Memory !== 'undefined' && typeof Memory.allocUtf8String === 'function') {
+      return Memory.allocUtf8String(str);
+    }
+    return null;
+  });
+}
+
+function __findExport(mod, symName) {
+  var addr = __safe(function () {
+    if (mod && typeof mod.findExportByName === 'function') {
+      return mod.findExportByName(symName);
+    }
+    if (typeof Module !== 'undefined' && typeof Module.findExportByName === 'function') {
+      var modName = mod ? (mod.name || null) : null;
+      return Module.findExportByName(modName, symName);
+    }
+    if (mod && typeof mod.getExportByName === 'function') {
+      return mod.getExportByName(symName);
+    }
+    return null;
+  });
+  return __isNullPtr(addr) ? null : addr;
+}
+
+var _moduleWatchers = [];
+var _moduleObserverInstalled = false;
+var _dlopenObserverInstalled = false;
+
+function _notifyModuleWatchers(mod) {
+  if (!mod || !mod.name) return;
+  for (var i = 0; i < _moduleWatchers.length; i++) {
+    var w = _moduleWatchers[i];
+    try {
+      if (!w.matchFn || w.matchFn(mod)) {
+        w.onModuleFn(mod);
+      }
+    } catch (e) {
+      __send('_util', { event: 'installer_error', cls: mod.name, msg: String(e) });
+    }
+  }
+}
+
+function _ensureModuleObserver() {
+  if (!_moduleObserverInstalled && typeof Process !== 'undefined' && typeof Process.attachModuleObserver === 'function') {
+    _moduleObserverInstalled = true;
+    try {
+      Process.attachModuleObserver({
+        onAdded: function (mod) {
+          _notifyModuleWatchers(mod);
+        }
+      });
+      return;
+    } catch (e) {
+      _moduleObserverInstalled = false;
+    }
+  }
+  if (_dlopenObserverInstalled || _moduleObserverInstalled) return;
+  if (typeof Interceptor === 'undefined' || typeof Interceptor.attach !== 'function') return;
+  _dlopenObserverInstalled = true;
+  var dlSyms = ['android_dlopen_ext', 'dlopen'];
+  for (var i = 0; i < dlSyms.length; i++) {
+    var sym = dlSyms[i];
+    var addr = __findExport(null, sym);
+    if (!addr) continue;
+    try {
+      Interceptor.attach(addr, {
+        onEnter: function (args) {
+          this._dlPath = __readCStr(args[0], 256);
+        },
+        onLeave: function (retval) {
+          var libPath = this._dlPath;
+          if (__isNullPtr(retval) || !libPath) return;
+          var slash = libPath.lastIndexOf('/');
+          var baseName = slash !== -1 ? libPath.slice(slash + 1) : libPath;
+          var mod = __safe(function () {
+            if (typeof Process !== 'undefined' && typeof Process.findModuleByName === 'function') {
+              return Process.findModuleByName(baseName) || Process.findModuleByName(libPath);
+            }
+            return null;
+          });
+          if (mod) {
+            _notifyModuleWatchers(mod);
+          } else {
+            _notifyModuleWatchers({ name: baseName, path: libPath, base: retval });
+          }
+        }
+      });
+    } catch (e) {}
+  }
+}
+
+function __watchModules(matchFn, onModuleFn, knownNames) {
+  _moduleWatchers.push({ matchFn: matchFn, onModuleFn: onModuleFn });
+  var seen = {};
+  if (typeof Process !== 'undefined' && typeof Process.enumerateModules === 'function') {
+    var mods = __safe(function () { return Process.enumerateModules(); }) || [];
+    for (var i = 0; i < mods.length; i++) {
+      var m = mods[i];
+      if (!m || !m.name) continue;
+      var k = String(m.name) + '@' + String(m.base || '');
+      if (seen[k]) continue;
+      seen[k] = true;
+      try {
+        if (!matchFn || matchFn(m)) onModuleFn(m);
+      } catch (e) {
+        __send('_util', { event: 'installer_error', cls: m.name, msg: String(e) });
+      }
+    }
+  }
+  if (knownNames && typeof Process !== 'undefined' && typeof Process.findModuleByName === 'function') {
+    for (var j = 0; j < knownNames.length; j++) {
+      var nm = knownNames[j];
+      var found = __safe(function () { return Process.findModuleByName(nm); });
+      if (!found || !found.name) continue;
+      var fk = String(found.name) + '@' + String(found.base || '');
+      if (seen[fk]) continue;
+      seen[fk] = true;
+      try {
+        if (!matchFn || matchFn(found)) onModuleFn(found);
+      } catch (e2) {
+        __send('_util', { event: 'installer_error', cls: found.name, msg: String(e2) });
+      }
+    }
+  }
+  _ensureModuleObserver();
+}
+
 /*
  * Exported: __boot() must be called LAST, after every __register() has run.
  */
 function __boot() {
   var tries = 0;
-  __send('_util', { event: 'bootstrap', installers: __INSTALLERS.length });
+  __send('_util', { event: 'bootstrap', installers: __INSTALLERS.length, native_installers: __NATIVE_INSTALLERS.length });
+  for (var ni = 0; ni < __NATIVE_INSTALLERS.length; ni++) {
+    try { __NATIVE_INSTALLERS[ni](); } catch (ne) {
+      __send('_util', { event: 'installer_error', msg: String(ne) });
+    }
+  }
   function poll() {
     if (typeof Java !== 'undefined' && Java.available) {
       try {

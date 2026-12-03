@@ -48,6 +48,8 @@ CANONICAL_ALIASES: dict[str, str] = {
     "mobsf-android_debuggable": "MANIFEST-DEBUGGABLE",
     "dyn-crypto-ecb": "CRYPTO-ECB",
     "dyn-crypto-legacy": "CRYPTO-LEGACY",
+    "dyn-crypto-low-iterations": "CRYPTO-LOW-ITERATIONS",
+    "dyn-crypto-prng-static-seed": "CRYPTO-PRNG-STATIC-SEED",
     "dyn-net-cleartext": "NET-CLEARTEXT",
     "dyn-store-external": "STORE-EXTERNAL",
     "dyn-log-sensitive": "LOG-SENSITIVE",
