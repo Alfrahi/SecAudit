@@ -15,12 +15,16 @@ from . import rules_manifest as RM
 from . import secrets
 
 from .static_common import (
+    _AUTOFILL_CREDENTIAL_RE,
+    _AUTOFILL_TRANSIENT_RE,
+    _INPUT_SENSITIVE_RE,
     _effective_cfg,
     _evidence_locations_cap,
     _extract_java_kotlin_context,
     _get_secrets_config,
     _matching_brace,
     _matching_paren,
+    _normalize_ident_words,
     _split_top_level_args,
     _strip_comments_preserve_lines,
 )
@@ -309,6 +313,172 @@ def _notification_exposes_sensitive(text: str, m: re.Match) -> bool:
     if _NOTIF_PRIVATE_VIS_RE.search(window):
         return False
     return bool(_NOTIF_SENSITIVE_TERM_RE.search(window))
+
+
+_TAPJACKING_OBSCURED_GUARD_RE = re.compile(
+    r'\bFLAG_WINDOW_IS_OBSCURED\b|\bFLAG_WINDOW_IS_PARTIALLY_OBSCURED\b'
+    r'|super\s*\.\s*onFilterTouchEventForSecurity\s*\('
+)
+_TAPJACKING_RETURN_TRUE_RE = re.compile(r'\breturn\s+true\s*;')
+_INPUT_KEYBOARD_SAFE_RE = re.compile(
+    r'\bTYPE_(?:TEXT|NUMBER)_VARIATION_(?:PASSWORD|VISIBLE_PASSWORD|WEB_PASSWORD)\b'
+    r'|\bTYPE_TEXT_FLAG_NO_SUGGESTIONS\b'
+)
+_INPUT_KEYBOARD_UNSAFE_RE = re.compile(
+    r'\bTYPE_(?:CLASS_TEXT|CLASS_NUMBER|TEXT_FLAG_AUTO_COMPLETE|TEXT_FLAG_AUTO_CORRECT)\b'
+)
+_HOSTNAME_GUARD_RE = re.compile(
+    r'\bHostnameVerifier\b|\.verify\s*\(|setEndpointIdentificationAlgorithm\s*\(|"HTTPS"'
+)
+_SERVICE_EXPLICIT_GUARD_RE = re.compile(
+    r'\.(?:setPackage|setComponent|setClass|setClassName)\s*\('
+)
+_DEEPLINK_SINK_RE = re.compile(
+    r'\.(?:loadUrl|evaluateJavascript|rawQuery|execSQL|openFileOutput)\s*\('
+    r'|\bstartActivity(?:ForResult)?\s*\('
+    r'|new\s+File\s*\('
+    r'|Intent\s*\.\s*parseUri\s*\('
+)
+_DEEPLINK_VALIDATE_RE = re.compile(
+    r'\.(?:getScheme|getHost|getAuthority)\s*\(\s*\)'
+    r'|\.startsWith\s*\(\s*"https://"'
+)
+_STRICTMODE_LEAK_RE = re.compile(r'\.penaltyLog\s*\(|StrictMode\s*\.\s*enableDefaults\s*\(')
+_STRICTMODE_DEBUG_GUARD_RE = re.compile(
+    r'\bBuildConfig\s*\.\s*DEBUG\b|\bFLAG_DEBUGGABLE\b'
+)
+
+
+def _tapjacking_callback_bypasses(text: str, m: re.Match) -> bool:
+    """Return True when onFilterTouchEventForSecurity overrides and unconditionally returns true."""
+    if "onFilterTouchEventForSecurity" not in m.group(0):
+        return True
+    open_p = text.find("(", m.start(), m.end() + 1)
+    if open_p < 0:
+        return False
+    close_p = _matching_paren(text, open_p)
+    if close_p == -1:
+        return False
+    tail = text[close_p + 1:min(len(text), close_p + 120)]
+    brace_rel = -1
+    for idx, ch in enumerate(tail):
+        if ch == ";":
+            return False
+        if ch == "{":
+            brace_rel = idx
+            break
+    if brace_rel == -1:
+        return False
+    brace_start = close_p + 1 + brace_rel
+    brace_end = _matching_brace(text, brace_start)
+    if brace_end == -1:
+        return False
+    body = text[brace_start + 1:brace_end]
+    if _TAPJACKING_OBSCURED_GUARD_RE.search(body):
+        return False
+    return bool(_TAPJACKING_RETURN_TRUE_RE.search(body))
+
+
+def _input_lacks_keyboard_cache_suppression(text: str, m: re.Match) -> bool:
+    """Return True when a sensitive input sets text/number inputType without password/no-suggestions flags."""
+    open_p = text.find("(", m.start(), m.end() + 1)
+    if open_p < 0:
+        return False
+    close_p = _matching_paren(text, open_p)
+    if close_p == -1:
+        return False
+    arg_expr = text[open_p + 1:close_p]
+    if _INPUT_KEYBOARD_SAFE_RE.search(arg_expr):
+        return False
+    if not _INPUT_KEYBOARD_UNSAFE_RE.search(arg_expr):
+        return False
+    w_start, w_end = _method_window(text, m.start(), back=250, forward=200)
+    return bool(_INPUT_SENSITIVE_RE.search(_normalize_ident_words(text[w_start:w_end])))
+
+
+def _autofill_blocked_on_credential(text: str, m: re.Match) -> bool:
+    """Return True when autofill is blocked on a reusable credential field (ignoring OTP/PIN/CVV)."""
+    stmt_start = max(
+        text.rfind(";", 0, m.start()),
+        text.rfind("{", 0, m.start()),
+        text.rfind("}", 0, m.start()),
+        text.rfind("\n", 0, m.start()),
+    ) + 1
+    line_end = text.find("\n", m.end())
+    stmt = _normalize_ident_words(
+        text[stmt_start:min(len(text), (line_end if line_end > 0 else len(text)))]
+    )
+    if _AUTOFILL_TRANSIENT_RE.search(stmt):
+        return False
+    if _AUTOFILL_CREDENTIAL_RE.search(stmt):
+        return True
+    w_start, w_end = _method_window(text, m.start(), back=250, forward=200)
+    window = _normalize_ident_words(text[w_start:w_end])
+    return bool(_AUTOFILL_CREDENTIAL_RE.search(window) and not _AUTOFILL_TRANSIENT_RE.search(window))
+
+
+def _signature_verify_unchecked(text: str, m: re.Match) -> bool:
+    """Return True for Signature.getInstance weak algs or unchecked Signature.verify() calls."""
+    if "getInstance" in m.group(0):
+        return True
+    open_p = text.find("(", m.start(), m.end() + 1)
+    if open_p < 0:
+        return False
+    close_p = _matching_paren(text, open_p)
+    if close_p == -1:
+        return False
+    args = _split_top_level_args(text[open_p + 1:close_p])
+    # HostnameVerifier.verify(host, session) takes 2 args; Signature.verify takes 1 or 3 args.
+    if len(args) not in (1, 3):
+        return False
+    m_recv = re.match(r'^\s*(?:this\s*\.\s*)?([A-Za-z_]\w*)\s*\.\s*verify\b', m.group(0))
+    if not m_recv:
+        return False
+    recv = re.escape(m_recv.group(1))
+    w_start, w_end = _method_window(text, m.start(), back=600, forward=200)
+    window = text[w_start:w_end]
+    # Require receiver-level Signature affinity (type declaration/field, getInstance
+    # assignment, or initVerify/update call) so unrelated helper.verify(token) calls
+    # in the same method as a Signature object do not false-positive.
+    recv_sig_re = re.compile(
+        rf'\bSignature\s+(?:\w+\s*,\s*)*{recv}\b'
+        rf'|\b{recv}\s*:\s*(?:java\.security\.)?Signature\b'
+        rf'|\b{recv}\s*=\s*[^;\n]{{0,60}}\bSignature\s*\.\s*getInstance\b'
+        rf'|\b{recv}\s*\.\s*(?:initVerify|update)\s*\('
+    )
+    return bool(recv_sig_re.search(window) or recv_sig_re.search(text))
+
+
+def _sslsocket_missing_hostname_verify(text: str, m: re.Match) -> bool:
+    """Return True when raw SSLSocket creation lacks HostnameVerifier or HTTPS endpoint identification."""
+    w_start, w_end = _method_window(text, m.start(), back=300, forward=900)
+    return not bool(_HOSTNAME_GUARD_RE.search(text[w_start:w_end]))
+
+
+def _implicit_service_lacks_target(text: str, m: re.Match) -> bool:
+    """Return True when implicit service Intent lacks setPackage/setComponent."""
+    open_p = text.find("(", m.start(), m.end() + 1)
+    close_p = _matching_paren(text, open_p) if open_p >= 0 else -1
+    tail = text[m.start():close_p + 1 if close_p != -1 else m.end() + 160]
+    return not bool(_SERVICE_EXPLICIT_GUARD_RE.search(tail))
+
+
+def _deeplink_unvalidated_sink(text: str, m: re.Match) -> bool:
+    """Return True when getIntent().getData() flows into a dangerous sink without scheme/host check."""
+    w_start, w_end = _method_window(text, m.start(), back=150, forward=1000)
+    window = text[w_start:w_end]
+    if not _DEEPLINK_SINK_RE.search(window):
+        return False
+    return not bool(_DEEPLINK_VALIDATE_RE.search(window))
+
+
+def _strictmode_unguarded(text: str, m: re.Match) -> bool:
+    """Return True when StrictMode penaltyLog/enableDefaults runs outside BuildConfig.DEBUG."""
+    w_start, w_end = _method_window(text, m.start(), back=400, forward=450)
+    window = text[w_start:w_end]
+    if not _STRICTMODE_LEAK_RE.search(window):
+        return False
+    return not bool(_STRICTMODE_DEBUG_GUARD_RE.search(window))
 
 
 _KOTLIN_INTERP_RE = re.compile(r'(?<!\\)\$\{?[A-Za-z_]')
@@ -830,6 +1000,36 @@ def scan_code(src: Path, target_sdk: int | None = None,
                         if not untrusted_here or (rel, line_here) in content_access_seen_sites:
                             continue
                         content_access_seen_sites.add((rel, line_here))
+
+                elif rule_id in (
+                    "PLAT-SCREEN-CAPTURE-DISABLED",
+                    "PLAT-TAPJACKING-DISABLED",
+                    "PLAT-KEYBOARD-CACHE",
+                    "AUTH-AUTOFILL-BLOCKED",
+                    "CRYPTO-SIGNATURE-WEAK",
+                    "NET-SSLSOCKET-NO-HOSTNAME",
+                    "IPC-IMPLICIT-SERVICE-INTENT",
+                    "PLAT-DEEPLINK-UNVALIDATED",
+                    "CODE-STRICTMODE-LEAK",
+                ):
+                    if in_comment:
+                        continue
+                    if rule_id == "PLAT-TAPJACKING-DISABLED" and not _tapjacking_callback_bypasses(comment_mask, m):
+                        continue
+                    elif rule_id == "PLAT-KEYBOARD-CACHE" and not _input_lacks_keyboard_cache_suppression(comment_mask, m):
+                        continue
+                    elif rule_id == "AUTH-AUTOFILL-BLOCKED" and not _autofill_blocked_on_credential(comment_mask, m):
+                        continue
+                    elif rule_id == "CRYPTO-SIGNATURE-WEAK" and not _signature_verify_unchecked(comment_mask, m):
+                        continue
+                    elif rule_id == "NET-SSLSOCKET-NO-HOSTNAME" and not _sslsocket_missing_hostname_verify(comment_mask, m):
+                        continue
+                    elif rule_id == "IPC-IMPLICIT-SERVICE-INTENT" and not _implicit_service_lacks_target(comment_mask, m):
+                        continue
+                    elif rule_id == "PLAT-DEEPLINK-UNVALIDATED" and not _deeplink_unvalidated_sink(comment_mask, m):
+                        continue
+                    elif rule_id == "CODE-STRICTMODE-LEAK" and not _strictmode_unguarded(comment_mask, m):
+                        continue
 
                 start = text.rfind("\n", 0, m.start()) + 1
                 end = text.find("\n", m.end())

@@ -27,4 +27,23 @@ __register(function () {
         };
     });
   });
+
+  ['setThreadPolicy', 'setVmPolicy', 'enableDefaults'].forEach(function (mName) {
+    __install('android.os.StrictMode', 60, function (SM) {
+      var fn = SM[mName];
+      if (!fn || !fn.overloads) return;
+      for (var i = 0; i < fn.overloads.length; i++) {
+        (function (ov) {
+          ov.implementation = function () {
+            __send('logs', {
+              event: 'strictmode_policy',
+              cls: 'android.os.StrictMode',
+              method: mName
+            });
+            return ov.apply(this, arguments);
+          };
+        })(fn.overloads[i]);
+      }
+    }, true);
+  });
 });

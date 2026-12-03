@@ -1408,6 +1408,78 @@ class TestManifestRuleCorpus(unittest.TestCase):
                 },
             ],
         ),
+        "MANIFEST-APPLINK-MISMATCH": (
+            [
+                {
+                    "manifest": _manifest_xml(
+                        app_body=(
+                            '<activity android:name=".WebLink" android:exported="true">'
+                            '<intent-filter android:autoVerify="true">'
+                            '<action android:name="android.intent.action.VIEW"/>'
+                            '<category android:name="android.intent.category.DEFAULT"/>'
+                            '<category android:name="android.intent.category.BROWSABLE"/>'
+                            '<data android:scheme="http" android:host="app.example.com"/>'
+                            "</intent-filter>"
+                            "</activity>"
+                        )
+                    )
+                },
+                {
+                    "manifest": _manifest_xml(
+                        app_body=(
+                            '<activity android:name=".Deep" android:exported="true">'
+                            '<intent-filter android:autoVerify="true">'
+                            '<action android:name="android.intent.action.VIEW"/>'
+                            '<category android:name="android.intent.category.DEFAULT"/>'
+                            '<category android:name="android.intent.category.BROWSABLE"/>'
+                            '<data android:scheme="https" android:host="app.example.com"/>'
+                            "</intent-filter>"
+                            "</activity>"
+                        )
+                    ),
+                    "files": {
+                        "assets/.well-known/assetlinks.json": (
+                            '[{"relation":["delegate_permission/common.get_login_creds"],'
+                            '"target":{"namespace":"android_app","package_name":"com.example.test"}}]'
+                        )
+                    },
+                },
+            ],
+            [
+                {
+                    "manifest": _manifest_xml(
+                        app_body=(
+                            '<activity android:name=".Deep" android:exported="true">'
+                            '<intent-filter android:autoVerify="true">'
+                            '<action android:name="android.intent.action.VIEW"/>'
+                            '<category android:name="android.intent.category.DEFAULT"/>'
+                            '<category android:name="android.intent.category.BROWSABLE"/>'
+                            '<data android:scheme="https" android:host="app.example.com"/>'
+                            "</intent-filter>"
+                            "</activity>"
+                        )
+                    ),
+                    "files": {
+                        "assets/.well-known/assetlinks.json": (
+                            '[{"relation":["delegate_permission/common.handle_all_urls"],'
+                            '"target":{"namespace":"android_app","package_name":"com.example.test"}}]'
+                        )
+                    },
+                },
+            ],
+        ),
+        "MANIFEST-USER-CA-LEGACY-SDK": (
+            [
+                {
+                    "manifest": _manifest_xml(min_sdk=21, target_sdk=23),
+                },
+            ],
+            [
+                {
+                    "manifest": _manifest_xml(min_sdk=24, target_sdk=34),
+                },
+            ],
+        ),
         "CHAIN-PENDINGINTENT-HIJACK": (
             [
                 {

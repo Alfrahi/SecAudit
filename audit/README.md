@@ -176,7 +176,7 @@ globals may be given before or after the command at any nesting depth.
 |---|---|
 | `preflight` | Checks every tool, device, MobSF and ZAP (and compares versions against tool_versions.json) |
 | `inventory [--apk X] [--platform P]` | SHA-256, signer cert, aapt badging, SDK levels (or `.ipa` `Info.plist`) |
-| `static [--apk X] [--platform P] [--no-decompile] [--no-cache] [--include-sdk-sources]` | apktool + jadx + 121 MASVS rules (Java, native `.so`, smali fallback; plus 33 manifest/resource/graph rules — 154 entries across 139 distinct ids) + component/permission graph + WebView trust-boundary analysis + bounded cross-platform asset/snapshot scan (or `.ipa` `Info.plist`/entitlements/Mach-O scan) |
+| `static [--apk X] [--platform P] [--no-decompile] [--no-cache] [--include-sdk-sources]` | apktool + jadx + 141 MASVS rules (Java, native `.so`, smali fallback; plus 35 manifest/resource/graph rules — 176 entries across 161 distinct ids) + component/permission graph + WebView trust-boundary analysis + bounded cross-platform asset/snapshot scan (or `.ipa` `Info.plist`/entitlements/Mach-O scan) |
 | `sca [--apk X] [--platform P]` | dependency-check (needs internet for the NVD feed; Android JAR/DEX) |
 | `apkid [--apk X] [--platform P]` | APKiD packer/obfuscator/anti-analysis/tracker triage (optional subprocess plugin; also runs inside `all` on Android targets) |
 | `plugins [--apk X] [--platform P] [--list] [--name NAME] [--skip NAME]` | List discovered optional analyzer plugins, or run them (explicit `--name` overrides `enabled: false`; `--name` and `--skip` repeatable; `.ipa` runs compatible plugins such as `osv_scanner`/`syft`/`mitmproxy`) |
@@ -576,7 +576,7 @@ and the ZAP API.
 
 ## Static analysis
 
-`static` scans three surfaces: jadx-decompiled Java/Kotlin (the 89-rule code
+`static` scans three surfaces: jadx-decompiled Java/Kotlin (the 109-rule code
 set — a `*.java` glob also matches `.kt` — including SDK-gated rules such as
 `IPC-RECEIVER-UNEXPORTED` / `IPC-PENDING-UNSAFE-IMPLICIT` on targetSdk 34+ and `IPC-UNTYPED-PARCELABLE` on targetSdk 33+, whose regexes cross statement
 boundaries and are gated by `min_target_sdk` against the decoded manifest's
@@ -599,8 +599,12 @@ failed decode cannot prove the APK ships no native code. Error lists name the
 full in-tree path (`lib/<abi>/name.so`) so libraries from different ABIs stay
 distinguishable.
 
-Plus 33 manifest/resource/graph rules over the decoded `AndroidManifest.xml` and
-resource XML — 154 rule entries in total, 139 distinct rule ids.
+Plus 35 manifest/resource/graph rules over the decoded `AndroidManifest.xml` and
+resource XML — 176 rule entries in total, 161 distinct rule ids. The OWASP
+catalogue taxonomy (`audit/lib/catalog/rule_taxonomy.json`) maps 241 Android
+rules (static, manifest, SCA, and dynamic) covering 62 / 78 (79.5%) MASWE v1.0.0
+weaknesses and 99 / 100 (99.0%) active Android MASTG v2.0.0 tests (`MASVS` §1.2
+control coverage).
 
 Note on comment-level regexes: code rules match regex patterns over decompiled
 source text, so commented-out examples can still trigger regex-only heuristics
@@ -727,7 +731,7 @@ with the equivalent Java findings in this catalogue.
 | `PRIV-BROADCAST` | medium | MASVS-PRIVACY-1 | CWE-927 | potential |
 | `NET-WEAK-CIPHER-SUITE` | high | MASVS-NETWORK-2 | CWE-327 | likely |
 
-### Code rules — Java/Kotlin (84)
+### Code rules — Java/Kotlin (109)
 
 `RULES` in `audit/lib/rules_code.py`. Informational rows describing defensive
 controls or public configuration (such as certificate pinning, encrypted storage,
@@ -825,8 +829,28 @@ and do not reduce the score.
 | `SECRET-JWT-TOKEN` | Hardcoded JSON Web Token (JWT) | high | MASVS-STORAGE-2 | CWE-798 | likely |
 | `SECRET-STRIPE-KEY` | Hardcoded Stripe live secret key | critical | MASVS-STORAGE-2 | CWE-798 | confirmed |
 | `KT-COMPANION-SECRET` | Hardcoded credential in Kotlin companion object | high | MASVS-STORAGE-2 | CWE-798 | potential |
+| `PLAT-SCREEN-PROTECTION` | Screen capture and recents snapshot protection enabled | info | MASVS-PRIVACY-1 | CWE-200 | confirmed |
+| `PLAT-SCREEN-CAPTURE-DISABLED` | Screen capture or recents snapshot protection explicitly disabled | low | MASVS-PRIVACY-1 | CWE-200 | likely |
+| `PLAT-TAPJACKING-DISABLED` | Tapjacking / obscured-touch filtering explicitly disabled or bypassed | low | MASVS-PLATFORM-3 | CWE-1021 | likely |
+| `PLAT-KEYBOARD-CACHE` | Sensitive UI input lacks keyboard cache suppression | medium | MASVS-PLATFORM-3 | CWE-200 | likely |
+| `PLAT-KEYBOARD-CACHE-DISABLED` | Keyboard dictionary caching suppressed on sensitive input | info | MASVS-PLATFORM-3 | CWE-200 | confirmed |
+| `AUTH-AUTOFILL-BLOCKED` | Autofill explicitly disabled on credential input field | low | MASVS-AUTH-1 | CWE-287 | likely |
+| `AUTH-CREDENTIAL-AUTOFILL` | Credential-provider autofill hints configured | info | MASVS-AUTH-1 | CWE-287 | confirmed |
+| `AUTH-BIOMETRIC-CREDENTIAL-FALLBACK` | Biometric authentication allows non-biometric device credential fallback | medium | MASVS-AUTH-2 | CWE-287 | confirmed |
+| `CRYPTO-DEVICE-LOCK-CHECK` | Device secure lock-screen verification performed | info | MASVS-CRYPTO-2 | CWE-287 | confirmed |
+| `CRYPTO-SIGNATURE-WEAK` | Weak signature algorithm or unchecked cryptographic verification | high | MASVS-CRYPTO-1 | CWE-347 | likely |
+| `NET-SSLSOCKET-NO-HOSTNAME` | SSLSocket connection without explicit hostname verification | high | MASVS-NETWORK-1 | CWE-297 | likely |
+| `NET-GMS-PROVIDER-UPDATED` | GMS dynamic security provider updater invoked | info | MASVS-NETWORK-1 | CWE-327 | confirmed |
+| `IPC-IMPLICIT-SERVICE-INTENT` | Implicit Intent used to start or bind a Service | high | MASVS-PLATFORM-1 | CWE-927 | likely |
+| `PLAT-DEEPLINK-UNVALIDATED` | Deep-link URI routed to dangerous sink without scheme or host validation | medium | MASVS-PLATFORM-3 | CWE-939 | likely |
+| `CODE-ENFORCED-UPDATE` | Play In-App Update enforcement configured | info | MASVS-CODE-2 | CWE-1104 | confirmed |
+| `CODE-STRICTMODE-LEAK` | StrictMode policy left active in non-debug build | low | MASVS-RESILIENCE-3 | CWE-215 | likely |
+| `RES-APP-INTEGRITY-CHECK` | APK signature or storage integrity check implemented | info | MASVS-RESILIENCE-2 | CWE-353 | confirmed |
+| `RES-DEVICE-ATTESTATION` | Device hardware or Play Integrity attestation invoked | info | MASVS-RESILIENCE-1 | CWE-345 | confirmed |
+| `RES-DEBUGGER-DETECTION` | Runtime debugger detection implemented | info | MASVS-RESILIENCE-4 | CWE-489 | confirmed |
+| `RES-EMULATOR-DETECTION` | Runtime emulator / virtual-device detection implemented | info | MASVS-RESILIENCE-1 | CWE-693 | likely |
 
-### Manifest / resource / graph rules (33)
+### Manifest / resource / graph rules (35)
 
 `MANIFEST_RULES` in `audit/lib/rules_manifest.py` is pure data; payload
 extraction and the decision live in `static_manifest.manifest_findings()`
@@ -869,6 +893,8 @@ a long time and crashed the whole stage).
 | `MANIFEST-INSTALL-PACKAGES` | App requests package install permission (REQUEST_INSTALL_PACKAGES) | medium | MASVS-PLATFORM-1 | CWE-250 |
 | `CHAIN-EXPORTED-PROVIDER-TRAVERSAL` | Reachable exported ContentProvider exposes broad paths or uncanonicalized openFile() | high | MASVS-PLATFORM-1 | CWE-22 |
 | `CHAIN-PENDINGINTENT-HIJACK` | Mutable PendingIntent with implicit base Intent and no creator validation | high | MASVS-PLATFORM-3 | CWE-1022 |
+| `MANIFEST-APPLINK-MISMATCH` | App Link autoVerify configuration or assetlinks mismatch | medium | MASVS-PLATFORM-3 | CWE-939 |
+| `MANIFEST-USER-CA-LEGACY-SDK` | Legacy targetSdkVersion (< 24) trusts user-installed CAs by default | medium | MASVS-NETWORK-1 | CWE-295 |
 
 Notable recent additions:
 
@@ -1149,6 +1175,11 @@ count, so a polled location API does not flood the score.
 | `DYN-IPC-PENDING` | PendingIntent created at runtime | info | MASVS-PLATFORM-3 | confirmed | `PendingIntent.getActivity` (`surface_unmatched_events`) |
 | `DYN-CONTENT-RESOLVER` | ContentResolver query executed at runtime | info | MASVS-PLATFORM-1 | confirmed | `ContentResolver.query` (`surface_unmatched_events`) |
 | `DYN-LOG-SENSITIVE` | Sensitive data in log | medium | MASVS-PRIVACY-1 | likely | `android.util.Log` with sensitive pattern |
+| `DYN-CRYPTO-DEVICE-LOCK` | Secure screen lock checked at runtime | info | MASVS-CRYPTO-2 | confirmed | `KeyguardManager.isDeviceSecure/isKeyguardSecure` |
+| `DYN-RES-DEBUGGER-DETECT` | Runtime debugger check observed | info | MASVS-RESILIENCE-4 | confirmed | `android.os.Debug.isDebuggerConnected/waitingForDebugger` |
+| `DYN-RES-EMULATOR-DETECT` | Emulator-detection probe observed | info | MASVS-RESILIENCE-1 | confirmed | `libc.so` QEMU / `ro.kernel.qemu` probes |
+| `DYN-RES-STRICTMODE` | StrictMode policy configured at runtime | low | MASVS-RESILIENCE-3 | confirmed | `StrictMode.setThreadPolicy/setVmPolicy/enableDefaults` |
+| `DYN-CODE-ENFORCED-UPDATE` | Play In-App Update API invoked at runtime | info | MASVS-CODE-2 | confirmed | `AppUpdateManagerFactory.create` |
 | `DYN-COVERAGE-GAP` | Hook unavailable (class never loaded) | info | — | confirmed | `hook_unavailable` |
 | `DYN-HOOK-ERROR` | Hook installer error | low | — | confirmed | installer/perform/boot errors |
 
@@ -2014,7 +2045,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1381 passed, 6 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1387 passed, 6 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .

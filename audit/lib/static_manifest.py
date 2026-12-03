@@ -16,7 +16,44 @@ from . import common as C
 from . import rules_manifest as RM
 from . import schema as SC
 
-from .static_common import NS, _effective_cfg, _has_code_pinning, _has_flag_secure, _mk
+from .static_common import (
+    NS,
+    _effective_cfg,
+    _file_has_screen_protection,
+    _has_code_pinning,
+    _has_flag_secure,
+    _mk,
+)
+
+
+_SENSITIVE_ACTIVITY_RE = re.compile(
+    r'(?:login|signin|sign_?in|auth|oauth|sso|otp|mfa|2fa|pin|passcode|password|pay|payment|checkout|wallet|card|bank|transfer|vault|secret|biometric)',
+    re.I,
+)
+
+
+def _find_unprotected_sensitive_activities(
+    mf: dict, java_src: Path | None, pkg: str,
+) -> tuple[list[str], list[str]]:
+    """Return (all_sensitive_activities, sensitive_activities_with_unprotected_source)."""
+    all_sens: list[str] = []
+    unprotected: list[str] = []
+    for comp in mf.get("components", []):
+        if not comp.get("tag", "").startswith("activity"):
+            continue
+        cname = str(comp.get("name") or "").strip()
+        if not cname or not _SENSITIVE_ACTIVITY_RE.search(cname):
+            continue
+        all_sens.append(cname)
+        if java_src and Path(java_src).exists():
+            norm = SC.normalize_class_name(cname, package=pkg)
+            rel_base = norm.replace(".", "/")
+            for ext in (".java", ".kt"):
+                cand = Path(java_src) / f"{rel_base}{ext}"
+                if cand.is_file() and not _file_has_screen_protection(cand):
+                    unprotected.append(cname)
+                    break
+    return all_sens, unprotected
 
 
 
@@ -562,6 +599,36 @@ def manifest_findings(mf: dict, netcfg: list[dict], java_src: Path | None = None
             extra={"unverified_applinks": unverified_applinks},
         ))
 
+    applink_mismatches = []
+    for comp in mf.get("components", []):
+        cname = str(comp.get("name") or "unknown")
+        for f in comp.get("intent_filters", []):
+            if not f.get("auto_verify"):
+                continue
+            scheme_pairs = [(s or "", h or "") for (s, h) in f.get("schemes", []) if s]
+            issues: list[str] = []
+            if any(s == "http" for s, _ in scheme_pairs):
+                issues.append("accepts cleartext http:// scheme under autoVerify=\"true\"")
+            if any(s in ("http", "https") and h.strip() in ("", "*") for s, h in scheme_pairs):
+                issues.append("missing or bare wildcard host under autoVerify=\"true\"")
+            if scheme_pairs and not any(s in ("http", "https") for s, _ in scheme_pairs):
+                issues.append("declares autoVerify=\"true\" on non-web scheme without HTTPS domain")
+            if issues:
+                applink_mismatches.append({
+                    "component": cname,
+                    "schemes": [s for s, _ in scheme_pairs],
+                    "hosts": [h or "*" for _, h in scheme_pairs],
+                    "issues": issues,
+                })
+    if applink_mismatches:
+        F.append(_mk(
+            "MANIFEST-APPLINK-MISMATCH",
+            "confirmed",
+            "; ".join(f"{m['component']}: {', '.join(m['issues'])}" for m in applink_mismatches),
+            location="AndroidManifest.xml",
+            extra={"applink_mismatches": applink_mismatches},
+        ))
+
     # Task hijacking needs a correlation of signals, not any single attribute:
     # an explicit allowTaskReparenting="true" (which lets an activity move
     # into a task launched by another app), or a custom taskAffinity combined
@@ -668,13 +735,35 @@ def manifest_findings(mf: dict, netcfg: list[dict], java_src: Path | None = None
 
     if target and target < 33:
         F.append(_mk("MANIFEST-SDK", "confirmed", f"targetSdkVersion={target}"))
+    if 0 < target < 24 and not flags.get("networkSecurityConfig"):
+        F.append(_mk(
+            "MANIFEST-USER-CA-LEGACY-SDK",
+            "confirmed",
+            f"targetSdkVersion={target} (< 24) trusts user-installed CAs without networkSecurityConfig",
+            location="AndroidManifest.xml",
+            extra={"target_sdk": target},
+        ))
 
-    if java_src and not _has_flag_secure(
-        java_src,
-        app_package=str(mf.get("package_attr") or ""),
-        cfg=active_cfg,
-    ):
-        F.append(_mk("MANIFEST-FLAG-SECURE", "potential", "no FLAG_SECURE in decompiled sources"))
+    if java_src:
+        all_sens, unprotected_sens = _find_unprotected_sensitive_activities(mf, java_src, pkg_manifest)
+        if not _has_flag_secure(
+            java_src,
+            app_package=str(mf.get("package_attr") or ""),
+            cfg=active_cfg,
+        ):
+            ev = "no FLAG_SECURE in decompiled sources"
+            extra_fs: dict = {}
+            if all_sens:
+                ev += f"; sensitive activities without screen-capture protection: {', '.join(all_sens)}"
+                extra_fs["sensitive_activities"] = all_sens
+            F.append(_mk("MANIFEST-FLAG-SECURE", "potential", ev, **({"extra": extra_fs} if extra_fs else {})))
+        elif unprotected_sens:
+            F.append(_mk(
+                "MANIFEST-FLAG-SECURE",
+                "likely",
+                f"sensitive activities lack FLAG_SECURE or setRecentsScreenshotEnabled(false): {', '.join(unprotected_sens)}",
+                extra={"sensitive_activities": unprotected_sens, "partial_coverage": True},
+            ))
 
     bad_providers = [
         c for c in mf.get("components", [])
@@ -1038,6 +1127,12 @@ def _backup_rules_finding(root: Path | None, mf: dict) -> RM.Finding | None:
     if not root or not Path(root).exists():
         return None
     flags = mf.get("flags", {})
+    sdk = mf.get("sdk") or {}
+    try:
+        target = int(sdk.get("targetSdkVersion") or 0)
+    except ValueError:
+        target = 0
+    allow_backup = flags.get("allowBackup") == "true"
     candidates = []
     for k in ("fullBackupContent", "dataExtractionRules"):
         v = flags.get(k)
@@ -1051,6 +1146,7 @@ def _backup_rules_finding(root: Path | None, mf: dict) -> RM.Finding | None:
     reports = []
     first_file = ""
     parsed_rules = []
+    total_meaningful_excludes = 0
     for attr_name, xml_stem in candidates:
         matches = list(res_dir.glob(f"**/{xml_stem}.xml"))
         for xml_file in matches:
@@ -1064,13 +1160,20 @@ def _backup_rules_finding(root: Path | None, mf: dict) -> RM.Finding | None:
                 first_file = rel_file
             includes = []
             excludes = []
+            meaningful_excludes = []
             for tag in elem.iter():
                 clean_tag = tag.tag.split("}")[-1]
                 if clean_tag in ("include", "exclude"):
-                    dom = tag.get("domain") or tag.get(NS + "domain") or "all"
-                    pth = tag.get("path") or tag.get(NS + "path") or "/"
-                    target_list = includes if clean_tag == "include" else excludes
-                    target_list.append(f"{dom}:{pth}")
+                    dom = (tag.get("domain") or tag.get(NS + "domain") or "").strip()
+                    pth = (tag.get("path") or tag.get(NS + "path") or "").strip()
+                    item = f"{dom or 'all'}:{pth or '/'}"
+                    if clean_tag == "include":
+                        includes.append(item)
+                    else:
+                        excludes.append(item)
+                        if dom or pth:
+                            meaningful_excludes.append(item)
+            total_meaningful_excludes += len(meaningful_excludes)
             summary = (f"{rel_file} ({attr_name}): {len(includes)} includes [{', '.join(includes[:5])}], "
                        f"{len(excludes)} excludes [{', '.join(excludes[:5])}]")
             reports.append(summary)
@@ -1079,16 +1182,36 @@ def _backup_rules_finding(root: Path | None, mf: dict) -> RM.Finding | None:
                 "attribute": attr_name,
                 "includes": includes,
                 "excludes": excludes,
+                "meaningful_excludes": meaningful_excludes,
             })
     if not reports:
         return None
+
+    unhardened_reasons: list[str] = []
+    if total_meaningful_excludes == 0:
+        unhardened_reasons.append("no meaningful <exclude> rules configured")
+    if target >= 31 and allow_backup and flags.get("fullBackupContent") and not flags.get("dataExtractionRules"):
+        unhardened_reasons.append("targetSdk>=31 configures fullBackupContent without dataExtractionRules")
+
+    hardened = not unhardened_reasons
+    sev = "info" if hardened else ("medium" if allow_backup else "info")
+    evidence = "; ".join(reports)
+    if unhardened_reasons:
+        evidence += f" ({'; '.join(unhardened_reasons)})"
+
     return _mk(
         "MANIFEST-BACKUP-RULES",
         "confirmed",
-        "; ".join(reports),
-        severity="info",
+        evidence,
+        severity=sev,
         location=first_file or "res/xml/",
-        extra={"backup_rules": parsed_rules},
+        positive=hardened,
+        extra={
+            "backup_rules": parsed_rules,
+            "backup_hardening": "hardened" if hardened else "unrestricted",
+            "meaningful_excludes": total_meaningful_excludes,
+            **({"positive": True} if hardened else {}),
+        },
     )
 
 

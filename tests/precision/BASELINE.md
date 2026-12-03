@@ -1,31 +1,37 @@
 ## Fixture Precision & Recall Harness Report
 
 - **Fixtures Evaluated:** 4
-- **Labelled Assertions:** 293
-- **Counts:** TP=103, FP=0, TN=190, FN=0
+- **Labelled Assertions:** 381
+- **Counts:** TP=104, FP=0, TN=277, FN=0
 - **Metrics:** Precision=100.0%, Recall=100.0%, F1=100.0%
 - **Metadata Mismatches:** 0 | **Unlabelled Rule Hits:** 0
-- **Active Rule Coverage:** 139/139 (100.0%) | **Positive-Asserted Rules:** 49
+- **Active Rule Coverage:** 161/161 (100.0%) | **Positive-Asserted Rules:** 50
 - **Threshold Status:** PASS
 
 ### Per-Fixture Summary
 | Fixture | TP | FP | TN | FN | Precision | Recall | Unlabelled |
 |---|---|---|---|---|---|---|---|
-| com.secaudit.fixture | 35 | 0 | 31 | 0 | 100.0% | 100.0% | 0 |
-| com.secaudit.fixture.clean | 5 | 0 | 134 | 0 | 100.0% | 100.0% | 0 |
-| com.secaudit.fixture.obfuscated | 18 | 0 | 2 | 0 | 100.0% | 100.0% | 0 |
-| com.secaudit.fixture.v1only | 45 | 0 | 23 | 0 | 100.0% | 100.0% | 0 |
+| com.secaudit.fixture | 35 | 0 | 53 | 0 | 100.0% | 100.0% | 0 |
+| com.secaudit.fixture.clean | 6 | 0 | 155 | 0 | 100.0% | 100.0% | 0 |
+| com.secaudit.fixture.obfuscated | 18 | 0 | 24 | 0 | 100.0% | 100.0% | 0 |
+| com.secaudit.fixture.v1only | 45 | 0 | 45 | 0 | 100.0% | 100.0% | 0 |
 
 ### Per-Rule FP/FN Breakdown
 | Rule ID | TP | FP | TN | FN | Precision | Recall | Mismatches |
 |---|---|---|---|---|---|---|---|
+| AUTH-AUTOFILL-BLOCKED | 0 | 0 | 4 | 0 | n/a | n/a | 0 |
+| AUTH-BIOMETRIC-CREDENTIAL-FALLBACK | 0 | 0 | 4 | 0 | n/a | n/a | 0 |
 | AUTH-BIOMETRIC-NO-CRYPTO | 0 | 0 | 3 | 0 | n/a | n/a | 0 |
+| AUTH-CREDENTIAL-AUTOFILL | 0 | 0 | 4 | 0 | n/a | n/a | 0 |
 | CHAIN-EXPORTED-PROVIDER-TRAVERSAL | 0 | 0 | 3 | 0 | n/a | n/a | 0 |
 | CHAIN-PENDINGINTENT-HIJACK | 0 | 0 | 3 | 0 | n/a | n/a | 0 |
 | CODE-DESERIALIZE | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
+| CODE-ENFORCED-UPDATE | 0 | 0 | 4 | 0 | n/a | n/a | 0 |
+| CODE-STRICTMODE-LEAK | 0 | 0 | 4 | 0 | n/a | n/a | 0 |
 | CODE-ZIP-SLIP | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
 | CRYPTO-ATTESTATION-CHALLENGE | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
 | CRYPTO-BIOMETRIC-INVALIDATION | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
+| CRYPTO-DEVICE-LOCK-CHECK | 0 | 0 | 4 | 0 | n/a | n/a | 0 |
 | CRYPTO-ECB | 3 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |
 | CRYPTO-GCM-IV-REUSE | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
 | CRYPTO-HARDCODED-KEY | 2 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |
@@ -38,6 +44,7 @@
 | CRYPTO-NOIV | 3 | 0 | 0 | 0 | 100.0% | 100.0% | 0 |
 | CRYPTO-PRNG-STATIC-SEED | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
 | CRYPTO-RSA-PKCS1 | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
+| CRYPTO-SIGNATURE-WEAK | 0 | 0 | 4 | 0 | n/a | n/a | 0 |
 | CRYPTO-STATICIV | 2 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |
 | CRYPTO-TIMING-COMPARE | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
 | CRYPTO-WEAK-CIPHER | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
@@ -47,6 +54,7 @@
 | IPC-DYNAMIC-LOAD | 2 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |
 | IPC-EXEC | 3 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |
 | IPC-EXPLICIT-INTENT | 2 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |
+| IPC-IMPLICIT-SERVICE-INTENT | 0 | 0 | 4 | 0 | n/a | n/a | 0 |
 | IPC-INTENT-REDIRECT | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
 | IPC-PENDING-BUILDER | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
 | IPC-PENDING-MUTABLE | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
@@ -63,6 +71,7 @@
 | MANIFEST-ACCESSIBILITY-SERVICE | 0 | 0 | 3 | 0 | n/a | n/a | 0 |
 | MANIFEST-ALLOWBACKUP | 3 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |
 | MANIFEST-APP-VISIBILITY | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
+| MANIFEST-APPLINK-MISMATCH | 0 | 0 | 4 | 0 | n/a | n/a | 0 |
 | MANIFEST-AUTOVERIFY | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
 | MANIFEST-BACKUP-RULES | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
 | MANIFEST-CLEARTEXT | 3 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |
@@ -87,6 +96,7 @@
 | MANIFEST-SHARED-USER-ID | 0 | 0 | 3 | 0 | n/a | n/a | 0 |
 | MANIFEST-SIGNING-MODERN | 3 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |
 | MANIFEST-TASKAFFINITY | 1 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |
+| MANIFEST-USER-CA-LEGACY-SDK | 0 | 0 | 4 | 0 | n/a | n/a | 0 |
 | MANIFEST-V1-ONLY-SIGNING | 1 | 0 | 3 | 0 | 100.0% | 100.0% | 0 |
 | NATIVE-CERT-PINNING | 1 | 0 | 2 | 0 | 100.0% | 100.0% | 0 |
 | NATIVE-CLEARTEXT | 1 | 0 | 2 | 0 | 100.0% | 100.0% | 0 |
@@ -107,15 +117,23 @@
 | NATIVE-SECRET | 0 | 0 | 3 | 0 | n/a | n/a | 0 |
 | NET-CERT-PINNING | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
 | NET-CLEARTEXT | 3 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |
+| NET-GMS-PROVIDER-UPDATED | 0 | 0 | 4 | 0 | n/a | n/a | 0 |
 | NET-HOSTNAME | 0 | 0 | 3 | 0 | n/a | n/a | 0 |
 | NET-PIN-STRENGTH | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
+| NET-SSLSOCKET-NO-HOSTNAME | 0 | 0 | 4 | 0 | n/a | n/a | 0 |
 | NET-TLS-VERSION | 0 | 0 | 3 | 0 | n/a | n/a | 0 |
 | NET-TRUST-ALL | 2 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |
 | NET-WEAK-CIPHER-SUITE | 0 | 0 | 3 | 0 | n/a | n/a | 0 |
+| PLAT-DEEPLINK-UNVALIDATED | 0 | 0 | 4 | 0 | n/a | n/a | 0 |
 | PLAT-ENCRYPTED-SP | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
+| PLAT-KEYBOARD-CACHE | 0 | 0 | 4 | 0 | n/a | n/a | 0 |
+| PLAT-KEYBOARD-CACHE-DISABLED | 0 | 0 | 4 | 0 | n/a | n/a | 0 |
 | PLAT-MEDIA-PROJECTION | 0 | 0 | 3 | 0 | n/a | n/a | 0 |
 | PLAT-NOTIFICATION-VISIBILITY | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
 | PLAT-OVERLAY-WINDOW | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
+| PLAT-SCREEN-CAPTURE-DISABLED | 0 | 0 | 4 | 0 | n/a | n/a | 0 |
+| PLAT-SCREEN-PROTECTION | 1 | 0 | 3 | 0 | 100.0% | 100.0% | 0 |
+| PLAT-TAPJACKING-DISABLED | 0 | 0 | 4 | 0 | n/a | n/a | 0 |
 | PLAT-TAPJACKING-PROTECTED | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
 | PRIV-APP-VISIBILITY | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
 | PRIV-BROADCAST | 3 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |
@@ -124,6 +142,10 @@
 | PRIV-LOCATION | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
 | PRIV-SMS | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
 | PRIV-USAGE-STATS | 0 | 0 | 3 | 0 | n/a | n/a | 0 |
+| RES-APP-INTEGRITY-CHECK | 0 | 0 | 4 | 0 | n/a | n/a | 0 |
+| RES-DEBUGGER-DETECTION | 0 | 0 | 4 | 0 | n/a | n/a | 0 |
+| RES-DEVICE-ATTESTATION | 0 | 0 | 4 | 0 | n/a | n/a | 0 |
+| RES-EMULATOR-DETECTION | 0 | 0 | 4 | 0 | n/a | n/a | 0 |
 | SECRET-ASSIGN | 2 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |
 | SECRET-AWS-KEY | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
 | SECRET-FIREBASE-URL | 0 | 0 | 1 | 0 | n/a | n/a | 0 |

@@ -366,6 +366,94 @@
     "CHAIN-PENDINGINTENT-HIJACK": {
       "expected": "silent",
       "reason": "v1-only fixture constructs no mutable PendingIntent."
+    },
+    "AUTH-AUTOFILL-BLOCKED": {
+      "expected": "silent",
+      "reason": "Fixture does not contain this pattern."
+    },
+    "AUTH-BIOMETRIC-CREDENTIAL-FALLBACK": {
+      "expected": "silent",
+      "reason": "Fixture does not contain this pattern."
+    },
+    "AUTH-CREDENTIAL-AUTOFILL": {
+      "expected": "silent",
+      "reason": "Fixture does not contain this pattern."
+    },
+    "CODE-ENFORCED-UPDATE": {
+      "expected": "silent",
+      "reason": "Fixture does not contain this pattern."
+    },
+    "CODE-STRICTMODE-LEAK": {
+      "expected": "silent",
+      "reason": "Fixture does not contain this pattern."
+    },
+    "CRYPTO-DEVICE-LOCK-CHECK": {
+      "expected": "silent",
+      "reason": "Fixture does not contain this pattern."
+    },
+    "CRYPTO-SIGNATURE-WEAK": {
+      "expected": "silent",
+      "reason": "Fixture does not contain this pattern."
+    },
+    "IPC-IMPLICIT-SERVICE-INTENT": {
+      "expected": "silent",
+      "reason": "Fixture does not contain this pattern."
+    },
+    "MANIFEST-APPLINK-MISMATCH": {
+      "expected": "silent",
+      "reason": "Fixture does not contain this pattern."
+    },
+    "MANIFEST-USER-CA-LEGACY-SDK": {
+      "expected": "silent",
+      "reason": "Fixture does not contain this pattern."
+    },
+    "NET-GMS-PROVIDER-UPDATED": {
+      "expected": "silent",
+      "reason": "Fixture does not contain this pattern."
+    },
+    "NET-SSLSOCKET-NO-HOSTNAME": {
+      "expected": "silent",
+      "reason": "Fixture does not contain this pattern."
+    },
+    "PLAT-DEEPLINK-UNVALIDATED": {
+      "expected": "silent",
+      "reason": "Fixture does not contain this pattern."
+    },
+    "PLAT-KEYBOARD-CACHE": {
+      "expected": "silent",
+      "reason": "Fixture does not contain this pattern."
+    },
+    "PLAT-KEYBOARD-CACHE-DISABLED": {
+      "expected": "silent",
+      "reason": "Fixture does not contain this pattern."
+    },
+    "PLAT-SCREEN-CAPTURE-DISABLED": {
+      "expected": "silent",
+      "reason": "Fixture does not contain this pattern."
+    },
+    "PLAT-SCREEN-PROTECTION": {
+      "expected": "silent",
+      "reason": "Fixture does not contain this pattern."
+    },
+    "PLAT-TAPJACKING-DISABLED": {
+      "expected": "silent",
+      "reason": "Fixture does not contain this pattern."
+    },
+    "RES-APP-INTEGRITY-CHECK": {
+      "expected": "silent",
+      "reason": "Fixture does not contain this pattern."
+    },
+    "RES-DEBUGGER-DETECTION": {
+      "expected": "silent",
+      "reason": "Fixture does not contain this pattern."
+    },
+    "RES-DEVICE-ATTESTATION": {
+      "expected": "silent",
+      "reason": "Fixture does not contain this pattern."
+    },
+    "RES-EMULATOR-DETECTION": {
+      "expected": "silent",
+      "reason": "Fixture does not contain this pattern."
     }
   }
 }

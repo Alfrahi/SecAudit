@@ -516,9 +516,15 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
     java_root = src if src.exists() else jd
     java_files = [
         p for p in java_root.rglob("*.java")
-        if not (p.name == "R.java" or p.name.startswith("R$") or p.name == "BuildConfig.java")
+        if p.is_file() and not p.is_symlink()
+        and not (p.name == "R.java" or p.name.startswith("R$") or p.name == "BuildConfig.java")
     ] if java_root.exists() else []
-    has_java_surface = bool(java_files) or (java_root.exists() and any(p.is_file() for p in java_root.rglob("*.kt")))
+    kt_files = [
+        p for p in java_root.rglob("*.kt")
+        if p.is_file() and not p.is_symlink()
+        and not (p.name in ("R.kt", "BuildConfig.kt") or p.name.startswith("R$"))
+    ] if java_root.exists() else []
+    has_java_surface = bool(java_files or kt_files)
     has_smali_surface = ap.exists() and any(p.is_file() for p in ap.rglob("*.smali"))
     pin_code_roots: list[Path] = []
     if has_java_surface:
@@ -547,10 +553,17 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
     backup_finding = _backup_rules_finding(ap, md)
     if backup_finding:
         findings.append(backup_finding)
+        hardened = backup_finding.extra.get("backup_hardening") == "hardened"
+        n_excl = int(backup_finding.extra.get("meaningful_excludes") or 0)
         for f in findings:
             if f.rule_id == "MANIFEST-ALLOWBACKUP":
-                f.evidence += f" (custom backup rules defined in {backup_finding.location})"
-                f.extra["backup_rules_configured"] = True
+                f.extra["backup_exclusions_configured"] = hardened
+                f.extra["backup_hardening"] = "hardened" if hardened else "unrestricted"
+                if hardened:
+                    f.severity = "low"
+                    f.evidence += f" (hardened with {n_excl} <exclude> rule(s) in {backup_finding.location})"
+                else:
+                    f.evidence += f" (custom backup rules in {backup_finding.location} lack effective <exclude> protection)"
     signing_finding = _signing_scheme_finding(inv)
     if signing_finding:
         findings.append(signing_finding)
@@ -560,12 +573,12 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
     component_graph = build_component_graph(
         md,
         ap=ap,
-        java_src=(java_root if java_files else None),
+        java_src=(java_root if has_java_surface else None),
         smali_root=(ap / "smali" if (ap / "smali").is_dir() else None),
         cfg=c,
     )
     findings += graph_findings(md, graph=component_graph, cfg=c)
-    if java_files:
+    if has_java_surface:
         webview_trust = analyze_webview_surfaces(
             java_root,
             app_package=pkg or "",
@@ -575,7 +588,7 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
         )
     else:
         webview_trust = {"entries": [], "by_class": {}, "summary": {"surfaces": 0, "by_verdict": {}}}
-    if java_files:
+    if has_java_surface:
         cov_markers["code_engine"] = "jadx"
         if cov_markers.get("decompile") == "skipped":
             cov_markers["decompile"] = "reused"

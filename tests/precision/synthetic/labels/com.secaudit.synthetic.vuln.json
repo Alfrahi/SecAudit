@@ -68,6 +68,12 @@
       "confidence": "potential",
       "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
     },
+    "CRYPTO-LEGACY": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "likely",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
     "CRYPTO-LOW-ITERATIONS": {
       "expected": "fire",
       "severity": "medium",
@@ -418,6 +424,118 @@
       "severity": "medium",
       "confidence": "potential",
       "reason": "Synthetic vulnerable WebView loads request.getUrl() without setAllowContentAccess(false)."
+    },
+    "AUTH-AUTOFILL-BLOCKED": {
+      "expected": "fire",
+      "severity": "low",
+      "confidence": "likely",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "AUTH-BIOMETRIC-CREDENTIAL-FALLBACK": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "confirmed",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "CODE-STRICTMODE-LEAK": {
+      "expected": "fire",
+      "severity": "low",
+      "confidence": "likely",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "CRYPTO-SIGNATURE-WEAK": {
+      "expected": "fire",
+      "severity": "high",
+      "confidence": "likely",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "IPC-IMPLICIT-SERVICE-INTENT": {
+      "expected": "fire",
+      "severity": "high",
+      "confidence": "likely",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "MANIFEST-APPLINK-MISMATCH": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "confirmed",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "MANIFEST-DEEPLINK": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "confirmed",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "NET-SSLSOCKET-NO-HOSTNAME": {
+      "expected": "fire",
+      "severity": "high",
+      "confidence": "likely",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "PLAT-DEEPLINK-UNVALIDATED": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "likely",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "PLAT-KEYBOARD-CACHE": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "likely",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "PLAT-SCREEN-CAPTURE-DISABLED": {
+      "expected": "fire",
+      "severity": "low",
+      "confidence": "likely",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "PLAT-TAPJACKING-DISABLED": {
+      "expected": "fire",
+      "severity": "low",
+      "confidence": "likely",
+      "reason": "Intentional synthetic vulnerability/manifest pattern in com.secaudit.synthetic.vuln."
+    },
+    "AUTH-CREDENTIAL-AUTOFILL": {
+      "expected": "silent",
+      "reason": "Positive control not present in unhardened synthetic case."
+    },
+    "CODE-ENFORCED-UPDATE": {
+      "expected": "silent",
+      "reason": "Positive control not present in unhardened synthetic case."
+    },
+    "CRYPTO-DEVICE-LOCK-CHECK": {
+      "expected": "silent",
+      "reason": "Positive control not present in unhardened synthetic case."
+    },
+    "NET-GMS-PROVIDER-UPDATED": {
+      "expected": "silent",
+      "reason": "Positive control not present in unhardened synthetic case."
+    },
+    "PLAT-KEYBOARD-CACHE-DISABLED": {
+      "expected": "silent",
+      "reason": "Positive control not present in unhardened synthetic case."
+    },
+    "PLAT-SCREEN-PROTECTION": {
+      "expected": "silent",
+      "reason": "Positive control not present in unhardened synthetic case."
+    },
+    "RES-APP-INTEGRITY-CHECK": {
+      "expected": "silent",
+      "reason": "Positive control not present in unhardened synthetic case."
+    },
+    "RES-DEBUGGER-DETECTION": {
+      "expected": "silent",
+      "reason": "Positive control not present in unhardened synthetic case."
+    },
+    "RES-DEVICE-ATTESTATION": {
+      "expected": "silent",
+      "reason": "Positive control not present in unhardened synthetic case."
+    },
+    "RES-EMULATOR-DETECTION": {
+      "expected": "silent",
+      "reason": "Positive control not present in unhardened synthetic case."
     }
   }
 }

@@ -34,7 +34,7 @@ ul { padding-left: 2em; }
 <tr><td>High</td><td>0</td></tr>
 <tr><td>Medium</td><td>0</td></tr>
 <tr><td>Low</td><td>0</td></tr>
-<tr><td>Informational</td><td>4</td></tr>
+<tr><td>Informational</td><td>5</td></tr>
 <tr><td>Heuristic leads (Appendix B)</td><td>1</td></tr>
 </table>
 <p><strong>Risk score: 100/100</strong> — no material findings</p>
@@ -42,7 +42,7 @@ ul { padding-left: 2em; }
 <table>
 <tr><th>Stage</th><th>Result</th><th>Age</th><th>Findings</th><th>Covers</th></tr>
 <tr><td>inventory</td><td>ran</td><td>today</td><td>0</td><td>signer certificate + manifest metadata</td></tr>
-<tr><td>static</td><td>ran</td><td>today</td><td>5</td><td>code, manifest, resource and native .so rules</td></tr>
+<tr><td>static</td><td>ran</td><td>today</td><td>6</td><td>code, manifest, resource and native .so rules</td></tr>
 <tr><td>sca</td><td>**not run**</td><td>—</td><td>0</td><td>bundled library CVEs</td></tr>
 <tr><td>mobsf</td><td>**not run**</td><td>—</td><td>0</td><td>second static engine cross-check</td></tr>
 <tr><td>dynamic</td><td>**not run**</td><td>—</td><td>0</td><td>runtime crypto/storage/network/TLS/WebView/IPC/logs/device privacy (IDs, SMS, location)</td></tr>
@@ -53,38 +53,39 @@ ul { padding-left: 2em; }
 <h3>1.2 Control coverage (MASVS v2.1.0)</h3>
 <table>
 <tr><th>Control</th><th>Group</th><th>Status</th><th>Weaknesses</th><th>Findings</th><th>Evidence Rules</th></tr>
-<tr><td>MASVS-STORAGE-1</td><td>MASVS-STORAGE</td><td>`not_tested`</td><td>3/4</td><td>0</td><td>`DYN-STORE-EXTERNAL`, `DYN-STORE-FILE-MODE`, `DYN-STORE-READBACK` (+19)</td></tr>
-<tr><td>MASVS-STORAGE-2</td><td>MASVS-STORAGE</td><td>`not_tested`</td><td>11/15</td><td>0</td><td>`KT-COMPANION-SECRET`, `NATIVE-SECRET`, `SECRET-ASSIGN` (+13)</td></tr>
-<tr><td>MASVS-CRYPTO-1</td><td>MASVS-CRYPTO</td><td>`not_tested`</td><td>5/7</td><td>1</td><td>`CRYPTO-ATTESTATION-CHALLENGE`, `CRYPTO-ECB`, `CRYPTO-HARDCODED-KEY` (+11)</td></tr>
-<tr><td>MASVS-CRYPTO-2</td><td>MASVS-CRYPTO</td><td>`not_tested`</td><td>10/13</td><td>0</td><td>`CRYPTO-GCM-IV-REUSE`, `CRYPTO-LEGACY`, `CRYPTO-LOW-ITERATIONS` (+11)</td></tr>
-<tr><td>MASVS-AUTH-1</td><td>MASVS-AUTH</td><td>`not_tested`</td><td>1/3</td><td>0</td><td>`DYN-AUTH-TOKEN`</td></tr>
-<tr><td>MASVS-AUTH-2</td><td>MASVS-AUTH</td><td>`not_tested`</td><td>3/4</td><td>0</td><td>`AUTH-BIOMETRIC-NO-CRYPTO`, `CRYPTO-BIOMETRIC-INVALIDATION`, `CRYPTO-KEYSTORE-NO-AUTH` (+2)</td></tr>
-<tr><td>MASVS-AUTH-3</td><td>MASVS-AUTH</td><td>`not_tested`</td><td>2/5</td><td>0</td><td>—</td></tr>
-<tr><td>MASVS-NETWORK-1</td><td>MASVS-NETWORK</td><td>`not_tested`</td><td>2/4</td><td>0</td><td>`DYN-NET-CLEARTEXT`, `DYN-NET-OBS`, `DYN-WEB-OBS` (+14)</td></tr>
+<tr><td>MASVS-STORAGE-1</td><td>MASVS-STORAGE</td><td>`not_run`</td><td>4/4</td><td>0</td><td>`DYN-STORE-EXTERNAL`, `DYN-STORE-FILE-MODE`, `DYN-STORE-READBACK` (+19)</td></tr>
+<tr><td>MASVS-STORAGE-2</td><td>MASVS-STORAGE</td><td>`not_tested`</td><td>14/15</td><td>0</td><td>`KT-COMPANION-SECRET`, `NATIVE-SECRET`, `SECRET-ASSIGN` (+13)</td></tr>
+<tr><td>MASVS-CRYPTO-1</td><td>MASVS-CRYPTO</td><td>`not_tested`</td><td>6/7</td><td>1</td><td>`CRYPTO-ATTESTATION-CHALLENGE`, `CRYPTO-ECB`, `CRYPTO-HARDCODED-KEY` (+12)</td></tr>
+<tr><td>MASVS-CRYPTO-2</td><td>MASVS-CRYPTO</td><td>`not_tested`</td><td>12/13</td><td>0</td><td>`CRYPTO-DEVICE-LOCK-CHECK`, `CRYPTO-GCM-IV-REUSE`, `CRYPTO-LEGACY` (+13)</td></tr>
+<tr><td>MASVS-AUTH-1</td><td>MASVS-AUTH</td><td>`not_tested`</td><td>2/3</td><td>0</td><td>`AUTH-AUTOFILL-BLOCKED`, `AUTH-CREDENTIAL-AUTOFILL`, `DYN-AUTH-TOKEN`</td></tr>
+<tr><td>MASVS-AUTH-2</td><td>MASVS-AUTH</td><td>`not_run`</td><td>4/4</td><td>0</td><td>`AUTH-BIOMETRIC-CREDENTIAL-FALLBACK`, `AUTH-BIOMETRIC-NO-CRYPTO`, `CRYPTO-BIOMETRIC-INVALIDATION` (+3)</td></tr>
+<tr><td>MASVS-AUTH-3</td><td>MASVS-AUTH</td><td>`not_tested`</td><td>3/5</td><td>0</td><td>—</td></tr>
+<tr><td>MASVS-NETWORK-1</td><td>MASVS-NETWORK</td><td>`not_tested`</td><td>3/4</td><td>0</td><td>`DYN-NET-CLEARTEXT`, `DYN-NET-OBS`, `DYN-WEB-OBS` (+17)</td></tr>
 <tr><td>MASVS-NETWORK-2</td><td>MASVS-NETWORK</td><td>`not_run`</td><td>1/1</td><td>0</td><td>`DYN-SSL-CUSTOM-TM`, `DYN-SSL-OBS`, `DYN-SSL-PINNING-ACTIVE` (+14)</td></tr>
-<tr><td>MASVS-PLATFORM-1</td><td>MASVS-PLATFORM</td><td>`not_tested`</td><td>3/5</td><td>0</td><td>`CHAIN-EXPORTED-PROVIDER-TRAVERSAL`, `DYN-CONTENT-RESOLVER`, `DYN-EXEC` (+9)</td></tr>
+<tr><td>MASVS-PLATFORM-1</td><td>MASVS-PLATFORM</td><td>`not_tested`</td><td>4/5</td><td>0</td><td>`CHAIN-EXPORTED-PROVIDER-TRAVERSAL`, `DYN-CONTENT-RESOLVER`, `DYN-EXEC` (+10)</td></tr>
 <tr><td>MASVS-PLATFORM-2</td><td>MASVS-PLATFORM</td><td>`not_run`</td><td>4/4</td><td>1</td><td>`DYN-WEB-INTENT-REDIRECT`, `DYN-WEBVIEW`, `DYN-WEBVIEW-BRIDGE` (+17)</td></tr>
-<tr><td>MASVS-PLATFORM-3</td><td>MASVS-PLATFORM</td><td>`not_tested`</td><td>5/6</td><td>0</td><td>`CHAIN-PENDINGINTENT-HIJACK`, `DYN-IPC-EXTRAS`, `DYN-IPC-PENDING` (+16)</td></tr>
+<tr><td>MASVS-PLATFORM-3</td><td>MASVS-PLATFORM</td><td>`not_run`</td><td>6/6</td><td>0</td><td>`CHAIN-PENDINGINTENT-HIJACK`, `DYN-IPC-EXTRAS`, `DYN-IPC-PENDING` (+21)</td></tr>
 <tr><td>MASVS-CODE-1</td><td>MASVS-CODE</td><td>`tested_no_finding`</td><td>3/3</td><td>0</td><td>`MANIFEST-SDK`</td></tr>
-<tr><td>MASVS-CODE-2</td><td>MASVS-CODE</td><td>`not_tested`</td><td>0/1</td><td>0</td><td>—</td></tr>
-<tr><td>MASVS-CODE-3</td><td>MASVS-CODE</td><td>`not_tested`</td><td>1/5</td><td>0</td><td>—</td></tr>
-<tr><td>MASVS-CODE-4</td><td>MASVS-CODE</td><td>`not_tested`</td><td>5/7</td><td>0</td><td>`CODE-DESERIALIZE`, `CODE-ZIP-SLIP`, `DYN-NATIVE-LOAD` (+10)</td></tr>
-<tr><td>MASVS-RESILIENCE-1</td><td>MASVS-RESILIENCE</td><td>`not_tested`</td><td>1/4</td><td>0</td><td>`DYN-DETECTOR`, `DYN-DETECTOR-VERDICT`, `MANIFEST-DEBUGGABLE` (+9)</td></tr>
-<tr><td>MASVS-RESILIENCE-2</td><td>MASVS-RESILIENCE</td><td>`not_tested`</td><td>3/4</td><td>0</td><td>`IPC-DYNAMIC-LOAD`, `NATIVE-JNI-EXPORT`, `WEB-SAFEBROWSING-DISABLED`</td></tr>
-<tr><td>MASVS-RESILIENCE-3</td><td>MASVS-RESILIENCE</td><td>`not_tested`</td><td>3/4</td><td>0</td><td>`NATIVE-HARDENING-NOT-STRIPPED`, `PACKER-OBFUSCATOR`, `PACKER-PROTECTED`</td></tr>
-<tr><td>MASVS-RESILIENCE-4</td><td>MASVS-RESILIENCE</td><td>`not_tested`</td><td>2/5</td><td>0</td><td>—</td></tr>
-<tr><td>MASVS-PRIVACY-1</td><td>MASVS-PRIVACY</td><td>`not_tested`</td><td>1/2</td><td>0</td><td>`DYN-LOG-SENSITIVE`, `DYN-PRIV-CLIPBOARD`, `DYN-PRIV-CLIPBOARD-WRITE` (+7)</td></tr>
+<tr><td>MASVS-CODE-2</td><td>MASVS-CODE</td><td>`not_run`</td><td>1/1</td><td>0</td><td>`CODE-ENFORCED-UPDATE`, `DYN-CODE-ENFORCED-UPDATE`</td></tr>
+<tr><td>MASVS-CODE-3</td><td>MASVS-CODE</td><td>`not_tested`</td><td>3/5</td><td>0</td><td>`SCA-CVE`</td></tr>
+<tr><td>MASVS-CODE-4</td><td>MASVS-CODE</td><td>`not_run`</td><td>7/7</td><td>0</td><td>`CODE-DESERIALIZE`, `CODE-ZIP-SLIP`, `DYN-NATIVE-LOAD` (+10)</td></tr>
+<tr><td>MASVS-RESILIENCE-1</td><td>MASVS-RESILIENCE</td><td>`not_tested`</td><td>3/4</td><td>0</td><td>`DYN-DETECTOR`, `DYN-DETECTOR-VERDICT`, `DYN-RES-EMULATOR-DETECT` (+12)</td></tr>
+<tr><td>MASVS-RESILIENCE-2</td><td>MASVS-RESILIENCE</td><td>`partial`</td><td>4/4</td><td>0</td><td>`IPC-DYNAMIC-LOAD`, `NATIVE-JNI-EXPORT`, `RES-APP-INTEGRITY-CHECK` (+1)</td></tr>
+<tr><td>MASVS-RESILIENCE-3</td><td>MASVS-RESILIENCE</td><td>`not_tested`</td><td>3/4</td><td>0</td><td>`CODE-STRICTMODE-LEAK`, `DYN-RES-STRICTMODE`, `NATIVE-HARDENING-NOT-STRIPPED` (+2)</td></tr>
+<tr><td>MASVS-RESILIENCE-4</td><td>MASVS-RESILIENCE</td><td>`not_run`</td><td>5/5</td><td>0</td><td>`DYN-RES-DEBUGGER-DETECT`, `RES-DEBUGGER-DETECTION`</td></tr>
+<tr><td>MASVS-PRIVACY-1</td><td>MASVS-PRIVACY</td><td>`not_run`</td><td>2/2</td><td>0</td><td>`DYN-LOG-SENSITIVE`, `DYN-PRIV-CLIPBOARD`, `DYN-PRIV-CLIPBOARD-WRITE` (+9)</td></tr>
 <tr><td>MASVS-PRIVACY-2</td><td>MASVS-PRIVACY</td><td>`not_tested`</td><td>3/5</td><td>0</td><td>`DYN-PRIV-ANALYTICS`, `DYN-PRIV-DEVICE-ID`, `DYN-PRIV-LOCATION` (+9)</td></tr>
-<tr><td>MASVS-PRIVACY-3</td><td>MASVS-PRIVACY</td><td>`not_tested`</td><td>0/4</td><td>0</td><td>—</td></tr>
+<tr><td>MASVS-PRIVACY-3</td><td>MASVS-PRIVACY</td><td>`not_tested`</td><td>1/4</td><td>0</td><td>—</td></tr>
 <tr><td>MASVS-PRIVACY-4</td><td>MASVS-PRIVACY</td><td>`not_tested`</td><td>0/3</td><td>0</td><td>—</td></tr>
 </table>
-<p>_Control coverage (24 controls, pessimistic roll-up): <code>not_tested</code>: 21, <code>not_run</code>: 2, <code>tested_no_finding</code>: 1._</p>
+<p>_Control coverage (24 controls, pessimistic roll-up): <code>not_tested</code>: 13, <code>not_run</code>: 9, <code>partial</code>: 1, <code>tested_no_finding</code>: 1._</p>
 <h3>1.3 Occurrences by rule</h3>
 <table>
 <tr><th>Rule</th><th>Worst severity</th><th>Findings</th><th>Occurrences</th></tr>
 <tr><td>`MANIFEST-EXPORTED-COMPONENTS`</td><td>Informational</td><td>1</td><td>1</td></tr>
 <tr><td>`MANIFEST-PINNING`</td><td>Informational</td><td>1</td><td>1</td></tr>
 <tr><td>`MANIFEST-SIGNING-MODERN`</td><td>Informational</td><td>1</td><td>1</td></tr>
+<tr><td>`PLAT-SCREEN-PROTECTION`</td><td>Informational</td><td>1</td><td>1</td></tr>
 <tr><td>`SECRET-GOOGLE-API`</td><td>Informational</td><td>1</td><td>1</td></tr>
 </table>
 <h2>2. Coverage by MASVS control</h2>
@@ -93,6 +94,7 @@ ul { padding-left: 2em; }
 <tr><td>MASVS-CRYPTO-1</td><td>1</td><td>Informational</td><td>info</td><td>Symmetric cipher used without an IV</td></tr>
 <tr><td>MASVS-NETWORK-2</td><td>0</td><td>Informational</td><td>positive</td><td>—</td></tr>
 <tr><td>MASVS-PLATFORM-2</td><td>1</td><td>Informational</td><td>info</td><td>Exported component inventory</td></tr>
+<tr><td>MASVS-PRIVACY-1</td><td>0</td><td>Informational</td><td>positive</td><td>—</td></tr>
 <tr><td>MASVS-RESILIENCE-1</td><td>0</td><td>Informational</td><td>positive</td><td>—</td></tr>
 <tr><td>MASVS-STORAGE-2</td><td>0</td><td>Informational</td><td>positive</td><td>—</td></tr>
 </table>
@@ -103,6 +105,7 @@ ul { padding-left: 2em; }
 <ul>
 <li>Certificate pinning configured in network_security_config — api.example.com</li>
 <li>APK signed with modern signature schemes (v2/v3+) — APK is signed with modern signature schemes: v2 scheme (APK Signature Scheme v2), v3 scheme (APK Signature Scheme v3)</li>
+<li>Screen capture and recents snapshot protection enabled — 1 occurrence(s) across 1 file(s); impact: Positive control: screen capture or recent-apps task snapshot capture is restricted on the UI surface.</li>
 <li>Hardcoded Google API key — Hardcoded public_client_key in resource file (Google API key; public client key, verify restrictions in Google Cloud Console); surface: resource</li>
 </ul>
 <h2>4. Findings</h2>
@@ -152,7 +155,26 @@ ul { padding-left: 2em; }
 <li><strong>Remediation:</strong> Maintain modern APK signature scheme v2 and v3/v4 signing in build and release pipelines.</li>
 <li><strong>Verification:</strong> Run <code>apksigner verify --verbose &lt;apk&gt;</code> and confirm v2/v3/v4 schemes are verified.</li>
 </ul>
-<h3>4. Hardcoded Google API key</h3>
+<h3>4. Screen capture and recents snapshot protection enabled</h3>
+<ul>
+<li><strong>ID:</strong> PLAT-SCREEN-PROTECTION</li>
+<li><strong>Severity:</strong> Informational</li>
+<li><strong>MASVS:</strong> MASVS-PRIVACY-1</li>
+<li><strong>Confidence:</strong> confirmed</li>
+<li><strong>Source:</strong> static</li>
+<li><strong>Location:</strong> <code>com/secaudit/fixture/clean/MainActivity.java:84</code></li>
+<li><strong>Evidence:</strong> 1 occurrence(s) across 1 file(s); impact: Positive control: screen capture or recent-apps task snapshot capture is restricted on the UI surface. [runtime call: onCreate]</li>
+</ul>
+<p><strong>More:</strong> <code>com/secaudit/fixture/clean/MainActivity.java:84</code></p>
+<ul>
+<li><strong>CWE:</strong> CWE-200</li>
+<li><strong>Description:</strong> Positive control: screen capture or recent-apps task snapshot capture is restricted on the UI surface.</li>
+<li><strong>Impact:</strong> Positive control: screen capture or recent-apps task snapshot capture is restricted on the UI surface.</li>
+<li><strong>Remediation:</strong> Maintain FLAG_SECURE, setRecentsScreenshotEnabled(false), and SecureFlagPolicy.SecureOn across all authentication, payment, and secret screens.</li>
+<li><strong>Verification:</strong> Confirm sensitive activities and dialogs retain FLAG_SECURE / setRecentsScreenshotEnabled(false) and test task switcher thumbnails.</li>
+</ul>
+<pre><code>getWindow().setFlags(8192, 8192);</code></pre>
+<h3>5. Hardcoded Google API key</h3>
 <ul>
 <li><strong>ID:</strong> SECRET-GOOGLE-API</li>
 <li><strong>Severity:</strong> Informational</li>

@@ -1721,6 +1721,31 @@ def graph_findings(
                 "code_flows": flows,
             },
         ))
+
+    assetlinks_bad = []
+    for node in g.get("components") or []:
+        cname = str(node.get("name") or "")
+        for al in node.get("applinks") or []:
+            st = str(al.get("status") or "")
+            if st in ("invalid_local_assetlinks", "local_assetlinks_mismatch", "local_assetlinks_no_url_relation"):
+                assetlinks_bad.append({
+                    "component": cname,
+                    "scheme": al.get("scheme", "https"),
+                    "host": al.get("host", "*"),
+                    "status": st,
+                })
+    if assetlinks_bad:
+        al_loc = str((g.get("assetlinks") or {}).get("file") or "assets/.well-known/assetlinks.json")
+        out.append(_mk(
+            "MANIFEST-APPLINK-MISMATCH",
+            "confirmed",
+            "; ".join(
+                f"{item['component']} ({item['scheme']}://{item['host']}): {item['status']}"
+                for item in assetlinks_bad
+            ),
+            location=al_loc,
+            extra={"applink_mismatches": assetlinks_bad},
+        ))
     return out
 
 
@@ -1792,6 +1817,7 @@ def annotate_component_reachability(
         "MANIFEST-EXPORTED-COMPONENTS",
         "MANIFEST-DEEPLINK",
         "MANIFEST-AUTOVERIFY",
+        "MANIFEST-APPLINK-MISMATCH",
         "MANIFEST-EXPORTED-PROVIDER-PATH",
         "MANIFEST-FILEPROVIDER-PATHS",
         "MANIFEST-TASKAFFINITY",
@@ -1828,9 +1854,9 @@ def annotate_component_reachability(
             continue
 
         node = _find_node(f)
-        if node is None and rid in ("MANIFEST-DEEPLINK", "MANIFEST-AUTOVERIFY"):
+        if node is None and rid in ("MANIFEST-DEEPLINK", "MANIFEST-AUTOVERIFY", "MANIFEST-APPLINK-MISMATCH"):
             ext = f.get("extra", {}) if isinstance(f, dict) else f.extra
-            dls = ext.get("deeplinks") or ext.get("unverified_applinks") or []
+            dls = ext.get("deeplinks") or ext.get("unverified_applinks") or ext.get("applink_mismatches") or []
             if dls and isinstance(dls[0], dict):
                 node = by_name.get(str(dls[0].get("component") or ""))
         if node is None and rid == "MANIFEST-FILEPROVIDER-PATHS":

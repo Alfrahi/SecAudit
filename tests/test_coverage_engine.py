@@ -106,11 +106,13 @@ class TestCoverageEngineEvaluation(unittest.TestCase):
             # Dynamic-dependent controls are not_run when dynamic did not run
             self.assertEqual(controls["MASVS-NETWORK-2"]["status"], "not_run")
             self.assertEqual(controls["MASVS-PLATFORM-2"]["status"], "not_run")
+            self.assertEqual(controls["MASVS-CODE-2"]["status"], "not_run")
             # Controls without automated rules are not_tested
-            self.assertEqual(controls["MASVS-CODE-2"]["status"], "not_tested")
             self.assertEqual(controls["MASVS-PRIVACY-3"]["status"], "not_tested")
-            # Static-only control with all weaknesses mapped is partial / tested_no_finding (never covered)
+            self.assertEqual(controls["MASVS-PRIVACY-4"]["status"], "not_tested")
+            # Static-only controls with all weaknesses mapped are partial / tested_no_finding (never covered)
             self.assertIn(controls["MASVS-CODE-1"]["status"], ("partial", "tested_no_finding"))
+            self.assertEqual(controls["MASVS-RESILIENCE-2"]["status"], "tested_no_finding")
             for c in saved["controls"]:
                 self.assertNotEqual(c["status"], "covered")
 
@@ -123,6 +125,11 @@ class TestCoverageEngineEvaluation(unittest.TestCase):
             controls = {c["id"]: c for c in doc["controls"]}
             self.assertEqual(controls["MASVS-NETWORK-2"]["status"], "partial")
             self.assertEqual(controls["MASVS-PLATFORM-2"]["status"], "tested_no_finding")
+            self.assertEqual(controls["MASVS-CODE-2"]["status"], "tested_no_finding")
+            self.assertEqual(controls["MASVS-STORAGE-1"]["status"], "tested_no_finding")
+            self.assertEqual(controls["MASVS-AUTH-2"]["status"], "tested_no_finding")
+            self.assertEqual(controls["MASVS-PLATFORM-3"]["status"], "tested_no_finding")
+            self.assertEqual(controls["MASVS-PRIVACY-1"]["status"], "tested_no_finding")
 
     def test_stage_error_marker_propagates_to_control(self):
         with tempfile.TemporaryDirectory() as td:

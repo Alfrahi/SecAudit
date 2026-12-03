@@ -1043,7 +1043,8 @@
           "MASVS-PLATFORM-3"
         ],
         "maswe": [
-          "MASWE-0023"
+          "MASWE-0023",
+          "MASWE-0029"
         ],
         "mastg_tests": [],
         "cwe": [
@@ -1111,14 +1112,16 @@
           "MASVS-NETWORK-1"
         ],
         "maswe": [
-          "MASWE-0026"
+          "MASWE-0026",
+          "MASWE-0027"
         ],
         "mastg_tests": [
           "MASTG-TEST-0217",
           "MASTG-TEST-0218",
           "MASTG-TEST-0233",
           "MASTG-TEST-0235",
-          "MASTG-TEST-0236"
+          "MASTG-TEST-0236",
+          "MASTG-TEST-0286"
         ],
         "cwe": [
           "CWE-16"
@@ -1309,7 +1312,7 @@
       "severity": "info",
       "masvs": "MASVS-PRIVACY-1",
       "confidence": "potential",
-      "evidence": "no FLAG_SECURE in decompiled sources",
+      "evidence": "no FLAG_SECURE in decompiled sources; sensitive activities without screen-capture protection: .SecretActivity",
       "location": "",
       "snippet": "",
       "cwe": "CWE-200",
@@ -1318,17 +1321,21 @@
       "impact": "Screenshots and screen-recording of sensitive screens are possible.",
       "remediation": "Call getWindow().setFlags(FLAG_SECURE, FLAG_SECURE) on screens rendering credentials or financial data.",
       "verify": "Absence of FLAG_SECURE in decompiled sources.",
+      "sensitive_activities": [
+        ".SecretActivity"
+      ],
       "origin": "app",
       "sdk_package": "",
       "schema_version": "1.0",
-      "finding_id": "a91dc468e77f6b00",
+      "finding_id": "01f65438d3f20d0d",
       "canonical_rule_id": "MANIFEST-FLAG-SECURE",
       "taxonomy": {
         "masvs": [
           "MASVS-PRIVACY-1"
         ],
         "maswe": [
-          "MASWE-0038"
+          "MASWE-0038",
+          "MASWE-0036"
         ],
         "mastg_tests": [
           "MASTG-TEST-0289",
@@ -1343,7 +1350,7 @@
         "id": "AndroidManifest.xml",
         "package": ""
       },
-      "evidence_sha256": "8092e93fac2e8e6c557b4eadad5e4b14c9cd3bd9bfd3603f7d0f9cc0058ec472",
+      "evidence_sha256": "f7fa8d918840b22e95ce2d1a857efb5a4c6821b36683cf0905c7376b1f3bd871",
       "source_records": [
         {
           "engine": "static",
@@ -1589,12 +1596,14 @@
           "MASVS-NETWORK-2"
         ],
         "maswe": [
-          "MASWE-0028"
+          "MASWE-0028",
+          "MASWE-0027"
         ],
         "mastg_tests": [
           "MASTG-TEST-0242",
           "MASTG-TEST-0243",
-          "MASTG-TEST-0244"
+          "MASTG-TEST-0244",
+          "MASTG-TEST-0284"
         ],
         "cwe": [
           "CWE-295"
@@ -1678,7 +1687,8 @@
           "MASVS-STORAGE-2"
         ],
         "maswe": [
-          "MASWE-0001"
+          "MASWE-0001",
+          "MASWE-0004"
         ],
         "mastg_tests": [
           "MASTG-TEST-0207",
@@ -1848,12 +1858,14 @@
           "MASVS-NETWORK-2"
         ],
         "maswe": [
-          "MASWE-0028"
+          "MASWE-0028",
+          "MASWE-0027"
         ],
         "mastg_tests": [
           "MASTG-TEST-0242",
           "MASTG-TEST-0243",
-          "MASTG-TEST-0244"
+          "MASTG-TEST-0244",
+          "MASTG-TEST-0284"
         ],
         "cwe": [
           "CWE-295"
@@ -2019,7 +2031,8 @@
           "MASVS-STORAGE-2"
         ],
         "maswe": [
-          "MASWE-0001"
+          "MASWE-0001",
+          "MASWE-0004"
         ],
         "mastg_tests": [
           "MASTG-TEST-0207",
@@ -2291,7 +2304,8 @@
           "MASVS-CRYPTO-2"
         ],
         "maswe": [
-          "MASWE-0008"
+          "MASWE-0008",
+          "MASWE-0046"
         ],
         "mastg_tests": [],
         "cwe": [
@@ -2563,12 +2577,14 @@
           "MASVS-NETWORK-2"
         ],
         "maswe": [
-          "MASWE-0028"
+          "MASWE-0028",
+          "MASWE-0027"
         ],
         "mastg_tests": [
           "MASTG-TEST-0242",
           "MASTG-TEST-0243",
-          "MASTG-TEST-0244"
+          "MASTG-TEST-0244",
+          "MASTG-TEST-0282"
         ],
         "cwe": [
           "CWE-295"
@@ -2858,10 +2874,12 @@
           "MASVS-PRIVACY-1"
         ],
         "maswe": [
-          "MASWE-0066"
+          "MASWE-0066",
+          "MASWE-0005"
         ],
         "mastg_tests": [
-          "MASTG-TEST-0254"
+          "MASTG-TEST-0254",
+          "MASTG-TEST-0231"
         ],
         "cwe": [
           "CWE-532"
@@ -3477,10 +3495,12 @@
           "MASVS-PRIVACY-1"
         ],
         "maswe": [
-          "MASWE-0066"
+          "MASWE-0066",
+          "MASWE-0032"
         ],
         "mastg_tests": [
-          "MASTG-TEST-0254"
+          "MASTG-TEST-0254",
+          "MASTG-TEST-0374"
         ],
         "cwe": [
           "CWE-927"
@@ -3576,7 +3596,8 @@
           "MASVS-CRYPTO-1"
         ],
         "maswe": [
-          "MASWE-0003"
+          "MASWE-0003",
+          "MASWE-0004"
         ],
         "mastg_tests": [
           "MASTG-TEST-0212"
@@ -3667,7 +3688,8 @@
           "MASVS-STORAGE-2"
         ],
         "maswe": [
-          "MASWE-0001"
+          "MASWE-0001",
+          "MASWE-0004"
         ],
         "mastg_tests": [
           "MASTG-TEST-0207",
@@ -4430,7 +4452,8 @@
           "MASVS-STORAGE-2"
         ],
         "maswe": [
-          "MASWE-0001"
+          "MASWE-0001",
+          "MASWE-0004"
         ],
         "mastg_tests": [
           "MASTG-TEST-0207",
@@ -4504,7 +4527,8 @@
           "MASVS-STORAGE-2"
         ],
         "maswe": [
-          "MASWE-0001"
+          "MASWE-0001",
+          "MASWE-0004"
         ],
         "mastg_tests": [
           "MASTG-TEST-0207",
@@ -4969,12 +4993,12 @@
     "reused_decode": false,
     "reused_decompile": false,
     "reused_findings": false,
-    "key": "9fca83cbe061b706_6f87b35d1a45e1ee0d4f3277",
+    "key": "9fca83cbe061b706_f5909967702b1e5f1c36ac1f",
     "tool_versions": {
       "apktool": "3.0.3",
       "jadx": "1.5.6"
     },
-    "analyzer_version": "static/1.3+0.1.0+f63059d53a85",
+    "analyzer_version": "static/1.3+0.1.0+dc0d640b3442",
     "reason": "cold_miss"
   },
   "generated_at": "2026-01-01T00:00:00+0000"

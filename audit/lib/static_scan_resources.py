@@ -15,7 +15,154 @@ from . import rules_code as RC
 from . import rules_manifest as RM
 from . import secrets
 
-from .static_common import _cov_sink, _get_secrets_config
+from .static_common import (
+    NS,
+    _AUTOFILL_CREDENTIAL_RE,
+    _AUTOFILL_TRANSIENT_RE,
+    _INPUT_SENSITIVE_RE,
+    _cov_sink,
+    _get_secrets_config,
+    _normalize_ident_words,
+)
+
+
+_LAYOUT_INPUT_TAGS = (
+    "EditText",
+    "AutoCompleteTextView",
+    "MultiAutoCompleteTextView",
+    "AppCompatEditText",
+    "TextInputEditText",
+)
+_LAYOUT_KEYBOARD_SAFE_RE = re.compile(r'(?:textPassword|numberPassword|textWebPassword|textVisiblePassword|textNoSuggestions)')
+_LAYOUT_AUTOFILL_HINT_RE = re.compile(
+    r'\b(?:password|newPassword|username|emailAddress|creditCardNumber|creditCardSecurityCode)\b'
+)
+
+
+def _mk_layout_finding(rule_id: str, rel_path: str, line_no: int, snippet: str,
+                       evidence: str, *, confidence: str = "") -> RM.Finding:
+    rule_info = next((r for r in RC.RULES if r["id"] == rule_id), {})
+    meta = RC.RULE_META.get(rule_id, {})
+    positive = rule_id in RC.POSITIVE
+    sev = "info" if positive else str(rule_info.get("severity") or "low")
+    note = str(rule_info.get("note") or "")
+    return RM.Finding(
+        rule_id=rule_id,
+        title=str(rule_info.get("title") or rule_id),
+        severity=sev,
+        masvs=str(rule_info.get("masvs") or "MASVS-PLATFORM-3"),
+        confidence=confidence or str(rule_info.get("confidence") or "confirmed"),
+        evidence=evidence,
+        location=f"{rel_path}:{line_no}",
+        snippet=C.redact(snippet.strip())[:300],
+        cwe=str(rule_info.get("cwe") or ""),
+        description=note,
+        impact=note,
+        remediation=str(meta.get("remediation") or ""),
+        verify=str(meta.get("verify") or ""),
+        source="static",
+        origin="app",
+        positive=positive,
+        extra={"surface": "resource", "positive": positive, "origin": "app"},
+    )
+
+
+_XML_COMMENT_RE = re.compile(r'<!--.*?-->', re.DOTALL)
+
+
+def _scan_layout_xml(ap_root: Path, findings: list[RM.Finding], seen: set[tuple[str, str]]) -> None:
+    """Scan res/layout*/*.xml for tapjacking, keyboard-cache, and autofill attributes."""
+    res_dir = ap_root / "res"
+    if not res_dir.exists():
+        return
+    for xml_path in sorted(res_dir.glob("layout*/*.xml")):
+        try:
+            text = xml_path.read_text(encoding="utf-8", errors="replace")
+            tree = ET.fromstring(text)
+        except Exception:
+            continue
+        rel_path = str(xml_path.relative_to(ap_root))
+        lines = text.splitlines()
+        masked_xml = _XML_COMMENT_RE.sub(lambda m: re.sub(r'[^\n]', ' ', m.group(0)), text)
+        char_cursor = 0
+        for elem in tree.iter():
+            raw_tag = elem.tag.split("}")[-1]
+            tag_short = raw_tag.split(".")[-1]
+            def _xml_attr(name: str) -> str:
+                return str(elem.get(NS + name) or elem.get(name) or "").strip()
+
+            line_no = 1
+            view_id = _xml_attr("id")
+            m_tag = re.search(rf"<{re.escape(raw_tag)}(?=[\s/>])", masked_xml[char_cursor:])
+            if m_tag:
+                abs_pos = char_cursor + m_tag.start()
+                line_no = text.count("\n", 0, abs_pos) + 1
+                char_cursor = abs_pos + len(raw_tag) + 1
+            elif view_id:
+                m_id = re.search(
+                    rf'\bandroid:id\s*=\s*["\']{re.escape(view_id)}["\']',
+                    masked_xml[char_cursor:],
+                )
+                if m_id:
+                    abs_pos = char_cursor + m_id.start()
+                    line_no = text.count("\n", 0, abs_pos) + 1
+                    char_cursor = abs_pos + len(view_id)
+            snippet = lines[line_no - 1] if 1 <= line_no <= len(lines) else f"<{tag_short}/>"
+
+            ftwo = _xml_attr("filterTouchesWhenObscured").lower()
+            if ftwo == "true" and ("PLAT-TAPJACKING-PROTECTED", f"{rel_path}:{line_no}") not in seen:
+                seen.add(("PLAT-TAPJACKING-PROTECTED", f"{rel_path}:{line_no}"))
+                findings.append(_mk_layout_finding(
+                    "PLAT-TAPJACKING-PROTECTED", rel_path, line_no, snippet,
+                    f"android:filterTouchesWhenObscured=\"true\" declared on {tag_short}",
+                ))
+            elif ftwo == "false" and ("PLAT-TAPJACKING-DISABLED", f"{rel_path}:{line_no}") not in seen:
+                seen.add(("PLAT-TAPJACKING-DISABLED", f"{rel_path}:{line_no}"))
+                findings.append(_mk_layout_finding(
+                    "PLAT-TAPJACKING-DISABLED", rel_path, line_no, snippet,
+                    f"android:filterTouchesWhenObscured=\"false\" declared on {tag_short}",
+                ))
+
+            if tag_short not in _LAYOUT_INPUT_TAGS:
+                continue
+            hint = _xml_attr("hint")
+            autofill_hints = _xml_attr("autofillHints")
+            input_type = _xml_attr("inputType")
+            imp_autofill = _xml_attr("importantForAutofill")
+            descriptor = _normalize_ident_words(" ".join((view_id, hint, autofill_hints)))
+
+            if _INPUT_SENSITIVE_RE.search(descriptor):
+                if _LAYOUT_KEYBOARD_SAFE_RE.search(input_type):
+                    if ("PLAT-KEYBOARD-CACHE-DISABLED", f"{rel_path}:{line_no}") not in seen:
+                        seen.add(("PLAT-KEYBOARD-CACHE-DISABLED", f"{rel_path}:{line_no}"))
+                        findings.append(_mk_layout_finding(
+                            "PLAT-KEYBOARD-CACHE-DISABLED", rel_path, line_no, snippet,
+                            f"{tag_short} sets inputType=\"{input_type}\" to suppress IME caching",
+                        ))
+                elif ("PLAT-KEYBOARD-CACHE", f"{rel_path}:{line_no}") not in seen:
+                    seen.add(("PLAT-KEYBOARD-CACHE", f"{rel_path}:{line_no}"))
+                    findings.append(_mk_layout_finding(
+                        "PLAT-KEYBOARD-CACHE", rel_path, line_no, snippet,
+                        f"Sensitive {tag_short} ({view_id or hint}) omits Password or textNoSuggestions inputType (inputType=\"{input_type or 'default'}\")",
+                    ))
+
+            if _LAYOUT_AUTOFILL_HINT_RE.search(autofill_hints) and ("AUTH-CREDENTIAL-AUTOFILL", f"{rel_path}:{line_no}") not in seen:
+                seen.add(("AUTH-CREDENTIAL-AUTOFILL", f"{rel_path}:{line_no}"))
+                findings.append(_mk_layout_finding(
+                    "AUTH-CREDENTIAL-AUTOFILL", rel_path, line_no, snippet,
+                    f"{tag_short} declares android:autofillHints=\"{autofill_hints}\"",
+                ))
+            if (
+                imp_autofill in ("no", "noExcludeDescendants")
+                and _AUTOFILL_CREDENTIAL_RE.search(descriptor)
+                and not _AUTOFILL_TRANSIENT_RE.search(descriptor)
+                and ("AUTH-AUTOFILL-BLOCKED", f"{rel_path}:{line_no}") not in seen
+            ):
+                seen.add(("AUTH-AUTOFILL-BLOCKED", f"{rel_path}:{line_no}"))
+                findings.append(_mk_layout_finding(
+                    "AUTH-AUTOFILL-BLOCKED", rel_path, line_no, snippet,
+                    f"Credential input {tag_short} ({view_id or hint}) sets android:importantForAutofill=\"{imp_autofill}\"",
+                ))
 
 
 
@@ -292,6 +439,9 @@ def scan_resources(ap_root: Path, cfg: C.Config | dict | None = None,
                     findings.append(_mk_resource_finding(
                         rule_id, val, key, rel_path, line_no, snippet, kind, sev, conf, reason
                     ))
+
+    # 1b. Scan res/layout*/*.xml for UI input/tapjacking/autofill configuration
+    _scan_layout_xml(ap_root, findings, seen)
 
     # 2. Scan assets/** and res/raw/**
     scan_dirs = [ap_root / "assets", ap_root / "res" / "raw"]

@@ -274,16 +274,68 @@ def _has_code_pinning(src: Path, app_package: str = "",
     )
 
 
+_FLAG_SECURE_CODE_RE = re.compile(
+    r'\bFLAG_SECURE\b'
+    r'|(?:setFlags|addFlags)\s*\([^)]*\b(?:8192|0x2000)\s*,\s*(?:8192|0x2000)\b'
+    r'|getWindow\s*\(\s*\)\s*(?:\.|->)?\s*(?:setFlags|addFlags)\s*\([^)]*\b(?:8192|0x2000)\b'
+)
+_CLEAR_FLAG_SECURE_RE = re.compile(r'\.clearFlags\s*\([^)]*(?:\bFLAG_SECURE\b|\b(?:8192|0x2000)\b)[^)]*\)')
+
+
 def _has_flag_secure(src: Path, app_package: str = "",
                      cfg: C.Config | dict | None = None) -> bool:
-    return _scan_files_for_any(
-        ("FLAG_SECURE",),
-        src,
-        app_package=app_package,
-        cfg=cfg,
-        skip_thirdparty=False,
-        strip_comments=True,
+    if not src or not Path(src).exists():
+        return False
+    targets = (
+        [Path(src)]
+        if Path(src).is_file()
+        else [p for p in Path(src).rglob("*") if p.is_file() and p.suffix in (".java", ".kt", ".smali")]
     )
+    for f in targets:
+        try:
+            content = _strip_comments_preserve_lines(
+                f.read_text(encoding="utf-8", errors="replace"),
+                smali=(f.suffix == ".smali"),
+            )
+            cleaned = _CLEAR_FLAG_SECURE_RE.sub('', content)
+            if _FLAG_SECURE_CODE_RE.search(cleaned):
+                return True
+        except Exception:
+            continue
+    return False
+
+
+_RECENTS_DISABLED_RE = re.compile(
+    r'\.setRecentsScreenshotEnabled\s*\(\s*false\s*\)'
+    r'|SecureFlagPolicy\s*\.\s*SecureOn\b'
+)
+_INPUT_SENSITIVE_RE = re.compile(
+    r'\b(?:password|passwd|pwd|passcode|pin|otp|cvv|cvc|ssn|secret|token|mnemonic|seed|passphrase|card[\s_]?number)\b',
+    re.I,
+)
+_AUTOFILL_CREDENTIAL_RE = re.compile(
+    r'\b(?:password|passwd|pwd|username|user[\s_]?name|login|email|passphrase|credential)\b',
+    re.I,
+)
+_AUTOFILL_TRANSIENT_RE = re.compile(
+    r'\b(?:otp|pin|cvv|cvc|totp|one[\s_]?time|2fa|mfa|captcha|verification[\s_]?code)\b',
+    re.I,
+)
+
+
+def _normalize_ident_words(text: str) -> str:
+    """Split underscore and camelCase boundaries so identifier checks work cleanly with \\b."""
+    return re.sub(r'([a-z0-9])([A-Z])', r'\1 \2', text.replace('_', ' '))
+
+
+def _file_has_screen_protection(path: Path) -> bool:
+    """Return True when a source file sets FLAG_SECURE, disables recents screenshots, or sets SecureOn."""
+    try:
+        content = _strip_comments_preserve_lines(path.read_text(encoding="utf-8", errors="replace"))
+    except Exception:
+        return False
+    cleaned = _CLEAR_FLAG_SECURE_RE.sub('', content)
+    return bool(_FLAG_SECURE_CODE_RE.search(cleaned) or _RECENTS_DISABLED_RE.search(cleaned))
 
 
 _evidence_locations_cap = C.evidence_locations_cap
