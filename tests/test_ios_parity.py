@@ -1420,6 +1420,7 @@ class TestIosPipelineParityExtensions(unittest.TestCase):
         self.assertIn(("DYN-IOS-AUTH-BIOMETRIC-BOUND", "corroborated"), obs_pairs)
         self.assertIn(("DYN-IOS-AUTH-BIOMETRIC", "refuted_by_observation"), obs_pairs)
         self.assertIn(("DYN-IOS-SSL-PINNING-ACTIVE", "corroborated"), obs_pairs)
+        self.assertNotIn(("DYN-IOS-SSL-OBS", "refuted_by_observation"), obs_pairs)
         self.assertIn(("DYN-IOS-WEBVIEW", "corroborated"), obs_pairs)
         self.assertIn(("DYN-IOS-PRIV-CLIPBOARD", "corroborated"), obs_pairs)
 
@@ -1609,6 +1610,721 @@ class TestIosPipelineParityExtensions(unittest.TestCase):
                 self.assertNotIn("android", rule["properties"]["tags"])
             compact_no_inv = R.build_json_report_doc(ipa_path, cfg=cfg, compact_json=True)
             self.assertEqual(compact_no_inv["metadata"]["platform"], "ios")
+
+
+def _encode_uleb128(val: int) -> bytes:
+    out = bytearray()
+    while True:
+        byte = val & 0x7F
+        val >>= 7
+        if val != 0:
+            byte |= 0x80
+        out.append(byte)
+        if val == 0:
+            break
+    return bytes(out)
+
+
+def _build_test_export_trie(symbols: tuple[str, ...]) -> bytes:
+    """Build a valid two-level dyld export trie encoding exact symbol names."""
+    edges: list[tuple[bytes, int]] = []
+    leaves = bytearray()
+    # Reserve space for root header: terminal_size(1)=0, child_count(1), edges...
+    # First compute edge bytes assuming 1-2 byte offsets via fixed-point iteration
+    root_len = 2
+    for _ in range(4):
+        leaves.clear()
+        edges = []
+        for sym in symbols:
+            leaf_off = root_len + len(leaves)
+            edges.append((sym.encode("ascii") + b"\x00", leaf_off))
+            leaves.extend(b"\x02\x00\x00\x00")  # term_size=2 (flags=0, addr=0), child_count=0
+        new_root_len = 2 + sum(len(lbl) + len(_encode_uleb128(off)) for lbl, off in edges)
+        if new_root_len == root_len:
+            break
+        root_len = new_root_len
+    root = bytearray([0, len(symbols)])
+    for lbl, off in edges:
+        root.extend(lbl)
+        root.extend(_encode_uleb128(off))
+    return bytes(root) + bytes(leaves)
+
+
+def _build_macho64_extended(
+    *,
+    cputype: int = 0x0100000C,
+    filetype: int = 2,
+    pie: bool = True,
+    cryptid: int | None = 0,
+    symtab_syms: tuple[str, ...] = (),
+    export_trie: bytes | None = None,
+    bind_syms: tuple[str, ...] = (),
+    chained_fixup_syms: tuple[str, ...] = (),
+    cstrings: tuple[str, ...] = (),
+    objc_methnames: tuple[str, ...] = (),
+    objc_classes: tuple[str, ...] = (),
+    include_objc_classlist: bool = False,
+) -> bytes:
+    """Build a synthetic 64-bit little-endian Mach-O covering dyld tries, fixups, and ObjC sections."""
+    flags = 0x200000 if pie else 0x0
+    cmds: list[bytes] = []
+    tail = bytearray()
+
+    text_sects: list[tuple[bytes, bytes, bytes]] = []
+    if cstrings:
+        text_sects.append((b"__cstring", b"__TEXT", b"\x00".join(s.encode("utf-8") for s in cstrings) + b"\x00"))
+    if objc_methnames:
+        text_sects.append((b"__objc_methnames", b"__TEXT", b"\x00".join(s.encode("utf-8") for s in objc_methnames) + b"\x00"))
+    if objc_classes:
+        text_sects.append((b"__objc_classname", b"__TEXT", b"\x00".join(s.encode("utf-8") for s in objc_classes) + b"\x00"))
+    data_sects: list[tuple[bytes, bytes, bytes]] = []
+    if include_objc_classlist:
+        data_sects.append((b"__objc_classlist", b"__DATA", b"\x00" * 8))
+
+    # Pre-calculate load command table size accurately
+    sizeofcmds = 0
+    if cryptid is not None:
+        sizeofcmds += 24
+    if symtab_syms:
+        sizeofcmds += 24
+    if export_trie is not None:
+        sizeofcmds += 16
+    if bind_syms:
+        sizeofcmds += 48
+    if chained_fixup_syms:
+        sizeofcmds += 16
+    if text_sects:
+        sizeofcmds += 72 + 80 * len(text_sects)
+    if data_sects:
+        sizeofcmds += 72 + 80 * len(data_sects)
+
+    hdr_sz = 32
+    cursor = hdr_sz + sizeofcmds
+
+    if cryptid is not None:
+        cmds.append(struct.pack("<IIIII", 0x2C, 24, 0x4000, 0x1000, cryptid) + b"\x00" * 4)
+
+    if symtab_syms:
+        strtab = b"\x00" + b"\x00".join(s.encode("ascii") for s in symtab_syms) + b"\x00"
+        symoff = cursor
+        nlist = b"\x00" * (16 * len(symtab_syms))
+        tail.extend(nlist)
+        cursor += len(nlist)
+        stroff = cursor
+        tail.extend(strtab)
+        cursor += len(strtab)
+        cmds.append(struct.pack("<IIIIII", 0x2, 24, symoff, len(symtab_syms), stroff, len(strtab)))
+
+    if export_trie is not None:
+        cmds.append(struct.pack("<IIII", 0x80000033, 16, cursor, len(export_trie)))
+        tail.extend(export_trie)
+        cursor += len(export_trie)
+
+    if bind_syms:
+        b_blob = b"".join(b"\x40" + s.encode("ascii") + b"\x00\x90" for s in bind_syms) + b"\x00"
+        b_off = cursor
+        tail.extend(b_blob)
+        cursor += len(b_blob)
+        # LC_DYLD_INFO_ONLY: rebase(0,0), bind(b_off, len), weak(0,0), lazy(0,0), export(0,0)
+        cmds.append(struct.pack("<II10I", 0x80000022, 48, 0, 0, b_off, len(b_blob), 0, 0, 0, 0, 0, 0))
+
+    if chained_fixup_syms:
+        str_pool = bytearray()
+        imp_entries = bytearray()
+        for sym in chained_fixup_syms:
+            off = len(str_pool)
+            str_pool.extend(sym.encode("ascii") + b"\x00")
+            imp_entries.extend(struct.pack("<I", (off & 0x7FFFFF) << 9))
+        imp_off = 28
+        sym_off = imp_off + len(imp_entries)
+        cf_hdr = struct.pack("<7I", 0, 28, imp_off, sym_off, len(chained_fixup_syms), 1, 0)
+        cf_blob = cf_hdr + bytes(imp_entries) + bytes(str_pool)
+        cmds.append(struct.pack("<IIII", 0x80000034, 16, cursor, len(cf_blob)))
+        tail.extend(cf_blob)
+        cursor += len(cf_blob)
+
+    for seg_name, sects in ((b"__TEXT", text_sects), (b"__DATA", data_sects)):
+        if not sects:
+            continue
+        seg_cmdsize = 72 + 80 * len(sects)
+        seg_cmd = bytearray(
+            struct.pack("<II16sQQQQIIII", 0x19, seg_cmdsize, seg_name, 0, 0, 0, 0, 7, 5, len(sects), 0)
+        )
+        for sname, sseg, sblob in sects:
+            soff = cursor
+            tail.extend(sblob)
+            cursor += len(sblob)
+            seg_cmd.extend(
+                struct.pack("<16s16sQQIIIIIIII", sname, sseg, 0, len(sblob), soff, 0, 0, 0, 0, 0, 0, 0)
+            )
+        cmds.append(bytes(seg_cmd))
+
+    header = struct.pack(
+        "<IIIIIIII",
+        0xFEEDFACF,
+        cputype,
+        0,
+        filetype,
+        len(cmds),
+        sizeofcmds,
+        flags,
+        0,
+    )
+    return header + b"".join(cmds) + bytes(tail)
+
+
+class TestIosExpandedParity(unittest.TestCase):
+    def test_ipa_subbundles_appex_frameworks_and_privacy_manifest(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cfg = C.as_config({"paths": {"work": str(root / "work"), "reports": str(root / "reports")}})
+            kb_plist = {
+                "CFBundleIdentifier": "com.example.app.keyboard",
+                "CFBundleExecutable": "CustomKb",
+                "NSExtension": {
+                    "NSExtensionPointIdentifier": "com.apple.keyboard-service",
+                    "NSExtensionAttributes": {"RequestsOpenAccess": True},
+                },
+                "NSAppTransportSecurity": {"NSAllowsArbitraryLoads": True},
+            }
+            kb_ents = {
+                "Entitlements": {
+                    "com.apple.security.application-groups": ["group.com.example.shared"],
+                    "com.apple.developer.icloud-services": ["CloudKit"],
+                    "aps-environment": "development",
+                    "com.apple.private.security.no-sandbox": True,
+                }
+            }
+            kb_prov = b"\x30\x82\x00\x10" + plistlib.dumps(kb_ents, fmt=plistlib.FMT_XML)
+            fw_plist = {
+                "CFBundleIdentifier": "com.example.weaksdk",
+                "CFBundleExecutable": "WeakSDK",
+                "NSAppTransportSecurity": {"NSAllowsArbitraryLoads": True},
+            }
+            # Embedded framework dylib (filetype=6) intentionally without MH_PIE must NOT fire NO-PIE
+            fw_bin = _build_macho64_extended(
+                filetype=6,
+                pie=False,
+                cryptid=0,
+                symtab_syms=("_objc_release", "___stack_chk_guard", "_strcpy"),
+            )
+            sdk_privacy = {
+                "NSPrivacyTracking": True,
+                "NSPrivacyTrackingDomains": ["http://track.sdk.invalid"],
+                "NSPrivacyAccessedAPITypes": [
+                    {
+                        "NSPrivacyAccessedAPIType": "NSPrivacyAccessedAPICategoryUserDefaults",
+                        "NSPrivacyAccessedAPITypeReasons": ["CA92.1"],
+                    }
+                ],
+            }
+            main_plist = {
+                "CFBundleIdentifier": "com.example.subbundles",
+                "CFBundleExecutable": "MainApp",
+                "NSAppTransportSecurity": {
+                    "NSAllowsArbitraryLoadsForMedia": True,
+                    "NSExceptionDomains": {
+                        "tls10.example.invalid": {
+                            "NSExceptionMinimumTLSVersion": "TLSv1.0",
+                            "NSExceptionRequiresForwardSecrecy": False,
+                        }
+                    },
+                },
+                "CFBundleURLTypes": [{"CFBundleURLSchemes": ["exampleoauth", "ap"]}],
+                "LSApplicationQueriesSchemes": [f"scheme{i}" for i in range(51)] + ["cydia"],
+                "CFBundleDocumentTypes": [{"CFBundleTypeName": "CustomDoc", "LSItemContentTypes": ["public.data"]}],
+                "NSLocationAlwaysUsageDescription": "Background location needed",
+            }
+            ipa_path = root / "SubBundles.ipa"
+            _write_synthetic_ipa(
+                ipa_path,
+                plist_obj=main_plist,
+                macho_blob=_build_macho64(pie=True, cryptid=0, symbols=("_objc_release", "___stack_chk_guard")),
+                extra_files={
+                    "PlugIns/CustomKb.appex/Info.plist": plistlib.dumps(kb_plist),
+                    "PlugIns/CustomKb.appex/CustomKb": _build_macho64(pie=True, cryptid=0),
+                    "PlugIns/CustomKb.appex/embedded.mobileprovision": kb_prov,
+                    "Frameworks/WeakSDK.framework/Info.plist": plistlib.dumps(fw_plist),
+                    "Frameworks/WeakSDK.framework/WeakSDK": fw_bin,
+                    "Frameworks/WeakSDK.framework/PrivacyInfo.xcprivacy": plistlib.dumps(sdk_privacy),
+                },
+            )
+
+            inspected = IOS.inspect_ipa(ipa_path)
+            self.assertEqual(len(inspected["app_extensions"]), 1)
+            self.assertEqual(len(inspected["frameworks"]), 1)
+            self.assertEqual(len(inspected["privacy_manifests"]), 1)
+            self.assertFalse(inspected["has_main_privacy_manifest"])
+
+            res = IOS.analyse_ipa(ipa_path, cfg=cfg)
+            findings = res["findings"]
+            by_rule = {f["rule_id"]: f for f in findings}
+            all_ids = set(by_rule)
+            for expected in (
+                "IOS-PLIST-ATS-WEAK-TLS",
+                "IOS-PLIST-DOCUMENT-TYPES",
+                "IOS-PLIST-BACKGROUND-SNAPSHOT",
+                "IOS-PLIST-APP-EXTENSION",
+                "IOS-PLIST-KEYBOARD-OPEN-ACCESS",
+                "IOS-PLIST-PRIVACY-PERMISSIONS",
+                "IOS-PRIVACY-MANIFEST-TRACKING",
+                "IOS-PRIVACY-MANIFEST-API",
+                "IOS-PRIVACY-MANIFEST-MISSING",
+                "IOS-ENT-APP-GROUPS",
+                "IOS-ENT-ICLOUD",
+                "IOS-ENT-DEV-APS",
+                "IOS-ENT-PRIVILEGED-SANDBOX",
+                "IOS-MACHO-BANNED-STRING-IMPORT",
+            ):
+                self.assertIn(expected, all_ids, f"Missing expected rule {expected}")
+
+            # Verify dylib did not trigger NO-PIE, while nuanced severities & confidences held
+            fw_nopie = [f for f in findings if f["rule_id"] == "IOS-MACHO-NO-PIE" and "WeakSDK" in f["location"]]
+            self.assertEqual(fw_nopie, [])
+            self.assertEqual(by_rule["IOS-PLIST-BACKGROUND-SNAPSHOT"]["confidence"], "potential")
+            self.assertEqual(by_rule["IOS-PLIST-URL-SCHEMES"]["severity"], "medium")
+            self.assertEqual(by_rule["IOS-PLIST-QUERY-SCHEMES"]["severity"], "medium")
+            self.assertEqual(by_rule["IOS-PRIVACY-MANIFEST-TRACKING"]["severity"], "medium")
+
+            # Verify unsafe CFBundleExecutable in PlugIns/*.appex is rejected
+            bad_appex = root / "BadAppex.ipa"
+            _write_synthetic_ipa(
+                bad_appex,
+                plist_obj={"CFBundleIdentifier": "com.example.badappex"},
+                extra_files={"PlugIns/Evil.appex/Info.plist": plistlib.dumps({"CFBundleExecutable": "../../evil"})},
+            )
+            with self.assertRaises(ValueError):
+                IOS.inspect_ipa(bad_appex)
+
+    def test_ipa_xamarin_cordova_capacitor_and_plugins_detection(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cfg = C.as_config({"paths": {"work": str(root / "work"), "reports": str(root / "reports")}})
+
+            cap_ipa = root / "Cap.ipa"
+            _write_synthetic_ipa(
+                cap_ipa,
+                plist_obj={"CFBundleIdentifier": "com.example.cap", "CFBundleExecutable": "CapApp"},
+                extra_files={
+                    "capacitor.config.json": json.dumps({
+                        "appId": "com.example.cap",
+                        "server": {"url": "http://cap-server.invalid"},
+                        "packageClassList": ["CameraPlugin", "FilesystemPlugin"],
+                    }).encode("utf-8"),
+                    "public/index.html": b"<script>fetch('http://cap-web.invalid/api');</script>",
+                    "Frameworks/CapacitorCamera.framework/CapacitorCamera": _build_macho64_extended(filetype=6, cryptid=0),
+                },
+            )
+            cap_insp = IOS.inspect_ipa(cap_ipa)
+            self.assertEqual(cap_insp["framework"]["name"], "capacitor")
+            self.assertIn("CameraPlugin", cap_insp["capacitor_plugins"])
+            self.assertIn("CapacitorCamera.framework", cap_insp["capacitor_plugins"])
+            cap_res = IOS.analyse_ipa(cap_ipa, cfg=cfg)
+            cap_ids = {f["rule_id"] for f in cap_res["findings"]}
+            self.assertIn("IOS-XPLAT-CAPACITOR-PLUGINS", cap_ids)
+            self.assertIn("XPLAT-CAPACITOR-CONFIG", cap_ids)
+            self.assertIn("XPLAT-CAPACITOR-CLEARTEXT", cap_ids)
+
+            cord_ipa = root / "Cordova.ipa"
+            _write_synthetic_ipa(
+                cord_ipa,
+                plist_obj={"CFBundleIdentifier": "com.example.cordova"},
+                extra_files={
+                    "config.xml": b'<widget id="com.example.cordova"><content src="http://cordova.invalid/index.html" /><access origin="*" /></widget>',
+                    "www/cordova_plugins.js": b'module.exports = [{ "id": "cordova-plugin-inappbrowser" }];',
+                    "www/app.js": b'const u = "http://cordova-js.invalid/v1";',
+                },
+            )
+            cord_insp = IOS.inspect_ipa(cord_ipa)
+            self.assertEqual(cord_insp["framework"]["name"], "cordova")
+            self.assertIn("cordova-plugin-inappbrowser", cord_insp["capacitor_plugins"])
+            cord_res = IOS.analyse_ipa(cord_ipa, cfg=cfg)
+            self.assertIn("XPLAT-CORDOVA-CLEARTEXT", {f["rule_id"] for f in cord_res["findings"]})
+
+            xam_bcl_extras = {
+                f"Assemblies/System.Bcl{i:02d}.dll": b"MZ\x00\x00"
+                for i in range(55)
+            }
+            xam_bcl_extras["Assemblies/UserApp.dll"] = b"MZ\x00\x00http://xam-ios.invalid/endpoint\x00"
+            xam_bcl_extras["Assemblies/assemblies.blob"] = b"XABA\x00\x00\x00\x00"
+            xam_ipa = root / "Xamarin.ipa"
+            _write_synthetic_ipa(
+                xam_ipa,
+                plist_obj={"CFBundleIdentifier": "com.example.xam"},
+                extra_files=xam_bcl_extras,
+            )
+            xam_insp = IOS.inspect_ipa(xam_ipa)
+            self.assertEqual(xam_insp["framework"]["name"], "xamarin")
+            self.assertIn("Assemblies/assemblies.blob", xam_insp["bundle_assets"])
+            self.assertIn("Assemblies/UserApp.dll", xam_insp["bundle_assets"])
+            xam_res = IOS.analyse_ipa(xam_ipa, cfg=cfg)
+            self.assertIn("XPLAT-XAMARIN-CLEARTEXT", {f["rule_id"] for f in xam_res["findings"]})
+
+    def test_macho_dyld_trie_fixups_cstrings_objc_and_redaction(self) -> None:
+        # 1. Export-trie-only binary must NOT false-positive NO-CANARY / NO-ARC
+        trie = _build_test_export_trie(("_ExportedSym", "_system"))
+        trie_bin = _build_macho64_extended(pie=True, cryptid=0, export_trie=trie)
+        trie_info = IOS.parse_macho(trie_bin)
+        self.assertIsNotNone(trie_info)
+        assert trie_info is not None
+        self.assertTrue(trie_info.exports_resolved)
+        self.assertFalse(trie_info.imports_resolved)
+        self.assertIsNone(trie_info.has_canary)
+        self.assertIsNone(trie_info.has_arc)
+        self.assertIn("_ExportedSym", trie_info.exports)
+        trie_ids = {f["rule_id"] for f in IOS.evaluate_macho(trie_info)}
+        self.assertNotIn("IOS-MACHO-NO-CANARY", trie_ids)
+        self.assertNotIn("IOS-MACHO-NO-ARC", trie_ids)
+        self.assertIn("IOS-MACHO-COMMAND-EXEC-IMPORT", trie_ids)
+
+        # 2. Chained fixups + bind opcodes + __cstring + ObjC sections (unencrypted)
+        raw_ghp = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890"
+        raw_kv = "api_key=MachoSuperSecretValue123456"
+        rich_bin = _build_macho64_extended(
+            pie=True,
+            cryptid=0,
+            bind_syms=("_objc_release", "___stack_chk_guard", "_CCCrypt"),
+            chained_fixup_syms=("_ptrace", "_SecTrustEvaluateWithError"),
+            cstrings=(
+                "http://api.macho-clear.invalid/v1",
+                "ws://socket.macho-clear.invalid/feed",
+                "http://www.apple.com/DTDs/PropertyList-1.0.dtd",
+                raw_ghp,
+                raw_kv,
+                "SELECT * FROM tokens WHERE id = '%@'",
+                "kCCOptionECBMode",
+                "PT_DENY_ATTACH",
+            ),
+            objc_methnames=(
+                "allowsAnyHTTPSCertificateForHost:",
+                "URLSession:didReceiveChallenge:completionHandler:",
+                "generalPasteboard",
+                "standardUserDefaults",
+                "documentPicker:didPickDocumentsAtURLs:",
+                "application:shouldAllowExtensionPointIdentifier:",
+                "stringByEvaluatingJavaScriptFromString:",
+            ),
+            objc_classes=("UIWebView", "UIPasteboard", "NSUserDefaults", "UIDocumentPickerViewController", "UIInputViewController"),
+            include_objc_classlist=True,
+        )
+        rich_info = IOS.parse_macho(rich_bin)
+        self.assertIsNotNone(rich_info)
+        assert rich_info is not None
+        self.assertTrue(rich_info.imports_resolved)
+        self.assertTrue(rich_info.is_objc)
+        rich_findings = IOS.evaluate_macho(rich_info, rel_path="Payload/App.app/App")
+        by_id = {f["rule_id"]: f for f in rich_findings}
+        for rule_id in (
+            "IOS-MACHO-CLEARTEXT",
+            "IOS-MACHO-SECRET",
+            "IOS-MACHO-SQL-INJECTION",
+            "IOS-MACHO-CRYPTO-ECB",
+            "IOS-MACHO-CRYPTO-CCRYPT",
+            "IOS-MACHO-UIWEBVIEW",
+            "IOS-MACHO-ALLOW-ANY-HTTPS",
+            "IOS-MACHO-TLS-VALIDATION",
+            "IOS-MACHO-PASTEBOARD",
+            "IOS-MACHO-NSUSERDEFAULTS",
+            "IOS-MACHO-DOCUMENT-PICKER",
+            "IOS-MACHO-CUSTOM-KEYBOARD",
+            "IOS-MACHO-ANTIDEBUG",
+        ):
+            self.assertIn(rule_id, by_id, f"Missing expected Mach-O rule {rule_id}")
+
+        # Verify Apple DTD excluded, ECB paired confidence=likely, strong antidebug positive=True
+        clear_urls = " ".join(by_id["IOS-MACHO-CLEARTEXT"]["extra"]["urls"])
+        self.assertIn("api.macho-clear.invalid", clear_urls)
+        self.assertNotIn("apple.com", clear_urls)
+        self.assertEqual(by_id["IOS-MACHO-CRYPTO-ECB"]["confidence"], "likely")
+        self.assertTrue(by_id["IOS-MACHO-ANTIDEBUG"]["extra"]["positive"])
+        self.assertEqual(by_id["IOS-MACHO-ANTIDEBUG"]["confidence"], "likely")
+
+        # Crucial redaction guarantee: raw secrets NEVER leave MachoInfo or evaluate_macho!
+        dumped = json.dumps({"info": [s for s in rich_info.string_findings], "findings": rich_findings})
+        self.assertNotIn("ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890", dumped)
+        self.assertNotIn("MachoSuperSecretValue123456", dumped)
+
+        # 3. FairPlay cryptid=1 skips literal scanning, and bare _sysctl is NOT marked positive
+        enc_bin = _build_macho64_extended(
+            cryptid=1,
+            symtab_syms=("_sysctl",),
+            cstrings=("http://should-not-scan.invalid",),
+            objc_classes=("UIWebView",),
+        )
+        enc_info = IOS.parse_macho(enc_bin)
+        assert enc_info is not None
+        enc_by_id = {f["rule_id"]: f for f in IOS.evaluate_macho(enc_info)}
+        self.assertNotIn("IOS-MACHO-CLEARTEXT", enc_by_id)
+        self.assertNotIn("IOS-MACHO-UIWEBVIEW", enc_by_id)
+        self.assertFalse(enc_by_id["IOS-MACHO-ANTIDEBUG"]["extra"]["positive"])
+        self.assertEqual(enc_by_id["IOS-MACHO-ANTIDEBUG"]["confidence"], "potential")
+
+        # 5. Presence-only __objc_classlist must NOT consume section_budget
+        clslist_seg = bytearray(
+            struct.pack("<II16sQQQQIIII", 0x19, 72 + 80, b"__DATA", 0, 0, 0, 0, 7, 5, 1, 0)
+            + struct.pack("<16s16sQQIIIIIIII", b"__objc_classlist", b"__DATA", 0, 64, 152, 0, 0, 0, 0, 0, 0, 0)
+        )
+        clslist_blob = b"\x00" * 152 + b"A" * 64
+        budget_tracker = [100]
+        found_sects = IOS.macho._parse_segment_sections(
+            bytes(clslist_blob), 0x19, 0, len(clslist_seg), "<",
+            {(b"__DATA", b"__objc_classlist"): None}, budget_tracker,
+        )
+        # Parse using clslist_seg + trailing payload
+        found_sects = IOS.macho._parse_segment_sections(
+            bytes(clslist_seg) + b"A" * 128, 0x19, 0, len(clslist_seg), "<",
+            {(b"__DATA", b"__objc_classlist"): None}, budget_tracker,
+        )
+        self.assertIn((b"__DATA", b"__objc_classlist"), found_sects)
+        self.assertEqual(budget_tracker[0], 100)
+
+        # 4. Self-referential cyclic export trie terminates safely
+        cyclic_trie = b"\x00\x01a\x00\x00"  # edge "a" points back to offset 0
+        self.assertEqual(IOS.macho._parse_dyld_export_trie(cyclic_trie), set())
+
+    def test_ios_optional_tools_config_and_cli_flag(self) -> None:
+        self.assertEqual(C.validate_config({"ios": {"enable_optional_tools": True}}), [])
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            apks_dir = root / "apks"
+            work_dir = root / "work"
+            apks_dir.mkdir(parents=True)
+            cfg_file = root / "cfg.json"
+            C.write_json(cfg_file, {
+                "paths": {"apks": str(apks_dir), "work": str(work_dir), "reports": str(root / "reports")},
+                "ios": {"enable_optional_tools": False},
+            })
+            ipa_path = apks_dir / "OptApp.ipa"
+            _write_synthetic_ipa(
+                ipa_path,
+                plist_obj={"CFBundleIdentifier": "com.example.opt", "CFBundleExecutable": "OptApp"},
+                macho_blob=_build_macho64(pie=True, cryptid=0),
+            )
+            proc = subprocess.run(
+                [str(ROOT / "sec-audit"), "static", "--platform", "ios", "--ios-optional-tools", "--config", str(cfg_file)],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+            static_doc = C.read_json(work_dir / "com.example.opt" / "static.json") or {}
+            self.assertIn("optional_tools", static_doc)
+            self.assertIn("ipsw", static_doc["optional_tools"])
+            self.assertIn("rizin", static_doc["optional_tools"])
+
+    @unittest.skipUnless(shutil.which("node"), "node runtime required for iOS Frida harness")
+    def test_ios_extended_ssl_and_network_hooks_node_mock(self) -> None:
+        node = shutil.which("node")
+        assert node is not None
+        bundle, _ = IOS.load_ios_scripts(opts={"unpin": False}, include_objc_bridge=False)
+
+        mock_runner = r"""
+const emitted = [];
+global.send = (msg) => emitted.push(msg);
+global.ptr = (v) => ({
+  _v: v,
+  isNull: () => v === 0,
+  toInt32: () => Number(v),
+  toString: () => '0x' + Number(v).toString(16),
+});
+global.NativeCallback = function (fn) { return { _cb: fn, isNull: () => false, toString: () => '0xdeadbeef' }; };
+global.Process = {
+  arch: 'arm64',
+  findModuleByName: (name) => (name === 'Flutter' ? { name: 'Flutter', base: ptr(0x1000), size: 4096 } : null),
+};
+global.Memory = {
+  writePointer: () => {},
+  writeU32: () => {},
+  readU32: () => 4,
+  readUtf8String: (p) => (p && p.s ? p.s : ''),
+};
+
+const attaches = [];
+global.Interceptor = { attach: (addr, cb) => attaches.push({ addr, cb }) };
+global.Module = { findExportByName: (_mod, sym) => ({ sym }) };
+
+const blockInvocations = [];
+global.ObjC = {
+  available: true,
+  Object: function (p) { return p; },
+  Block: function (b) { return b; },
+  classes: {
+    NSURLSession: {
+      '- dataTaskWithRequest:completionHandler:': { implementation: { sym: 'NSURLSession.dataTask' } },
+      '- webSocketTaskWithURL:': { implementation: { sym: 'NSURLSession.wsUrl' } },
+    },
+    NSURLConnection: {
+      '+ sendSynchronousRequest:returningResponse:error:': { implementation: { sym: 'NSURLConnection.sync' } },
+    },
+    NSURLCredential: {
+      credentialForTrust_: (t) => ({ credFor: t }),
+    },
+    CustomPinningDelegate: {
+      $ownMethods: ['- URLSession:didReceiveChallenge:completionHandler:'],
+      '- URLSession:didReceiveChallenge:completionHandler:': {
+        implementation: { sym: 'CustomDelegate.challenge' },
+      },
+    },
+  },
+};
+
+eval(process.argv[1]);
+
+const findAttach = (sym) => attaches.find((a) => a.addr && a.addr.sym === sym);
+
+// 1. Custom URLSession pinning delegate cancels untrusted cert (non-unpin -> PINNING-ACTIVE)
+const chAttach = findAttach('CustomDelegate.challenge');
+const challengeObj = {
+  protectionSpace: () => ({
+    host: () => 'pinned.example.invalid',
+    authenticationMethod: () => 'NSURLAuthenticationMethodServerTrust',
+    serverTrust: () => ({ trust: 1 }),
+  }),
+};
+const blk1 = {
+  isNull: () => false,
+  implementation: (disp, cred) => blockInvocations.push({ disp, cred }),
+};
+chAttach.cb.onEnter([ptr(0), ptr(0), ptr(0), challengeObj, blk1]);
+blk1.implementation(2, null); // NSURLSessionAuthChallengeCancelAuthenticationChallenge
+
+// Now enable --unpin and confirm disposition flips to 0 (useCredential)
+globalThis.__SEC.unpin = true;
+const blk2 = {
+  isNull: () => false,
+  implementation: (disp, cred) => blockInvocations.push({ disp, cred }),
+};
+chAttach.cb.onEnter([ptr(0), ptr(0), ptr(0), challengeObj, blk2]);
+blk2.implementation(2, null);
+globalThis.__SEC.unpin = false;
+
+// 2. Network.framework peer_auth_disabled & weak TLS 1.0 & verify_block
+findAttach('sec_protocol_options_set_peer_authentication_required').cb.onEnter([ptr(0), ptr(0)]);
+findAttach('sec_protocol_options_set_min_tls_protocol_version').cb.onEnter([ptr(0), ptr(0x0301)]);
+const vBlk = { isNull: () => false, implementation: () => {} };
+findAttach('sec_protocol_options_set_verify_block').cb.onEnter([ptr(0), vBlk, ptr(0)]);
+
+// Null verify block under --unpin must NOT claim bypassed/unpin!
+globalThis.__SEC.unpin = true;
+const beforeNullUnpinCount = emitted.filter((e) => e.hook === 'ios_ssl' && e.data && String(e.data.event).indexOf('unpin') !== -1).length;
+findAttach('sec_protocol_options_set_verify_block').cb.onEnter([ptr(0), ptr(0), ptr(0)]);
+const afterNullUnpinCount = emitted.filter((e) => e.hook === 'ios_ssl' && e.data && String(e.data.event).indexOf('unpin') !== -1).length;
+if (afterNullUnpinCount !== beforeNullUnpinCount) {
+  throw new Error('Null verify_block under --unpin must not emit unpin/bypassed event');
+}
+
+// Reused ObjC.Block pointer (distinct JS wrapper per call) must wrap implementation only once!
+const sharedBlockStore = {};
+const sharedOrigComplete = (ok) => blockInvocations.push({ verifyComplete: ok });
+const origBlockCtor = global.ObjC.Block;
+global.ObjC.Block = function (p) {
+  if (p && p._sharedId) {
+    const id = p._sharedId;
+    return {
+      get implementation() { return sharedBlockStore[id]; },
+      set implementation(fn) { sharedBlockStore[id] = fn; },
+    };
+  }
+  return origBlockCtor(p);
+};
+sharedBlockStore.reused = () => {};
+const reusedPtr = { _v: 0xbeef01, _sharedId: 'reused', isNull: () => false, toString: () => '0xbeef01' };
+findAttach('sec_protocol_options_set_verify_block').cb.onEnter([ptr(0), reusedPtr, ptr(0)]);
+findAttach('sec_protocol_options_set_verify_block').cb.onEnter([ptr(0), reusedPtr, ptr(0)]);
+sharedBlockStore.reused(ptr(0), ptr(0), { isNull: () => false, implementation: sharedOrigComplete });
+global.ObjC.Block = origBlockCtor;
+globalThis.__SEC.unpin = false;
+
+// 3. BoringSSL / Flutter SSL_CTX_set_verify(0) (non-unpin -> BoringSSL trust_disabled) + custom verify unpin
+findAttach('SSL_CTX_set_verify').cb.onEnter([ptr(1), ptr(0), ptr(0)]);
+globalThis.__SEC.unpin = true;
+const argsCV = [ptr(1), ptr(1), { isNull: () => false }];
+findAttach('SSL_CTX_set_custom_verify').cb.onEnter(argsCV);
+let replacedChain = null;
+findAttach('ssl_crypto_x509_session_verify_cert_chain').cb.onLeave({
+  toInt32: () => 0,
+  replace: (v) => { replacedChain = v._v; },
+});
+if (replacedChain !== 1) throw new Error('Expected BoringSSL unpin to force 1');
+
+// Stripped BoringSSL symbol fallback via boringMod.enumerateSymbols()
+const strippedEmitted = [];
+{
+  const savedSend = global.send;
+  const savedProc = global.Process;
+  const savedMod = global.Module;
+  const savedInterceptor = global.Interceptor;
+  const strippedAttaches = [];
+  global.send = (m) => strippedEmitted.push(m);
+  global.Interceptor = { attach: (addr, cb) => strippedAttaches.push({ addr, cb }) };
+  global.Module = { findExportByName: () => null };
+  global.Process = {
+    arch: 'arm64',
+    findModuleByName: (name) => (name === 'Flutter' ? {
+      name: 'Flutter',
+      enumerateSymbols: () => [{ name: '_ssl_crypto_x509_session_verify_cert_chain', address: { sym: 'stripped.verify_chain' } }],
+    } : null),
+  };
+  eval(process.argv[2] || '');
+  const strippedHook = strippedAttaches.find((a) => a.addr && a.addr.sym === 'stripped.verify_chain');
+  if (!strippedHook) throw new Error('Expected stripped BoringSSL symbol fallback via mod.enumerateSymbols()');
+  global.send = savedSend;
+  global.Process = savedProc;
+  global.Module = savedMod;
+  global.Interceptor = savedInterceptor;
+}
+
+// 4. WebSocket & nw_endpoint_create_url (remote cleartext vs allowlisted 127.0.0.1)
+findAttach('NSURLSession.wsUrl').cb.onEnter([ptr(0), ptr(0), { absoluteString: () => 'ws://stream.clear.invalid/live' }]);
+findAttach('nw_endpoint_create_url').cb.onEnter([{ s: 'http://127.0.0.1:8080/health', isNull: () => false }]);
+findAttach('nw_endpoint_create_url').cb.onEnter([{ s: 'http://remote.nw-clear.invalid/v1', isNull: () => false }]);
+
+console.log(JSON.stringify({ emitted, blockInvocations, verifyUnpinEvents: emitted.filter((e) => e.hook === 'ios_ssl' && e.data && e.data.event === 'Network.verify_block.unpin').length }));
+"""
+        ssl_only_bundle, _ = IOS.load_ios_scripts(hooks=["03_ssl_ios"], opts={"unpin": True}, include_objc_bridge=False)
+        proc = subprocess.run([node, "-e", mock_runner, bundle, ssl_only_bundle], capture_output=True, text=True, check=False)
+        self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+        res_js = json.loads(proc.stdout)
+        self.assertEqual(res_js["blockInvocations"][0]["disp"], 2)
+        self.assertEqual(res_js["blockInvocations"][1]["disp"], 0)
+        # Reused verify_block called once must produce exactly 1 unpin event (no double wrap)
+        self.assertEqual(res_js["verifyUnpinEvents"], 1)
+
+        collected = D._collect_keys(res_js["emitted"])
+        rule_ids = {f["rule_id"] for f in collected["findings"]}
+        self.assertIn("DYN-IOS-SSL-PINNING-ACTIVE", rule_ids)
+        self.assertIn("DYN-IOS-SSL-UNPIN", rule_ids)
+        self.assertIn("DYN-IOS-SSL-TRUST-DISABLED", rule_ids)
+        boring_evs = [
+            e for e in res_js["emitted"]
+            if e.get("hook") == "ios_ssl" and str((e.get("data") or {}).get("event") or "").startswith("BoringSSL.SSL_CTX_set_verify")
+        ]
+        boring_collected = D._collect_keys(boring_evs)["findings"]
+        boring_disabled = [f for f in boring_collected if f["rule_id"] == "DYN-IOS-SSL-TRUST-DISABLED" and "BoringSSL" in f["title"]]
+        self.assertTrue(boring_disabled, "Expected BoringSSL SSL_CTX_set_verify(0) to carry BoringSSL title")
+        net_disabled = [f for f in collected["findings"] if f["rule_id"] == "DYN-IOS-SSL-TRUST-DISABLED" and "Network.framework" in f["title"]]
+        self.assertTrue(net_disabled)
+        self.assertIn("DYN-IOS-SSL-WEAK-TLS", rule_ids)
+        self.assertIn("DYN-IOS-NET-CLEARTEXT", rule_ids)
+        # Null verify_block recorded without unpin/bypassed claim
+        null_blk_evs = [e["data"] for e in res_js["emitted"] if e.get("hook") == "ios_ssl" and e.get("data", {}).get("outcome") == "null_block"]
+        self.assertEqual(len(null_blk_evs), 1)
+        # Allowlisted 127.0.0.1 must emit DYN-IOS-NET-OBS, NOT DYN-IOS-NET-CLEARTEXT
+        clear_evs = [f["evidence"] for f in collected["findings"] if f["rule_id"] == "DYN-IOS-NET-CLEARTEXT"]
+        self.assertTrue(all("127.0.0.1" not in ev for ev in clear_evs))
+        obs_evs = [f["evidence"] for f in collected["findings"] if f["rule_id"] == "DYN-IOS-NET-OBS"]
+        self.assertTrue(any("127.0.0.1" in ev for ev in obs_evs))
+
+        # Verify dynamic.collect_observations maps the new SSL events accurately
+        obs = D.collect_observations(res_js["emitted"])
+        obs_ids = {o["rule_id"] for o in obs}
+        self.assertIn("DYN-IOS-SSL-PINNING-ACTIVE", obs_ids)
+        self.assertIn("DYN-IOS-SSL-TRUST-DISABLED", obs_ids)
+        self.assertIn("DYN-IOS-SSL-WEAK-TLS", obs_ids)
+        self.assertNotIn(("DYN-IOS-SSL-OBS", "refuted_by_observation"), {(o["rule_id"], o["observation"]) for o in obs})
+
+        # Verify every IOS_REDACT_RULES id is registered in IOS_RULE_META
+        self.assertTrue(set(IOS.IOS_REDACT_RULES).issubset(set(IOS.IOS_RULE_META)))
 
 
 if __name__ == "__main__":

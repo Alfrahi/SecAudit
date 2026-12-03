@@ -840,6 +840,9 @@ KNOWN_CONFIG_SCHEMA = {
         "exercise_ui_steps": (int,),
         "exercise_monkey_events": (int,),
     },
+    "ios": {
+        "enable_optional_tools": (bool,),
+    },
     "cache": {
         "enabled": (bool,),
         "max_entries": (int,),
@@ -1497,6 +1500,9 @@ def load_config(path: Path | str | None = None) -> Config:
             "exercise_max_components": 25,
             "exercise_ui_steps": 15,
             "exercise_monkey_events": 25,
+        },
+        "ios": {
+            "enable_optional_tools": False,
         },
         "cache": {
             "enabled": True,

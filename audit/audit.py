@@ -109,6 +109,8 @@ def build_parser() -> argparse.ArgumentParser:
     stat.add_argument("--no-cache", action="store_true", help="bypass static artefact cache")
     stat.add_argument("--include-sdk-sources", action="store_true", default=None,
                       help="scan third-party SDK sources (tagged origin: sdk)")
+    stat.add_argument("--ios-optional-tools", action="store_true", default=None,
+                      help="run optional iOS rizin/ipsw helpers if installed (overrides config ios.enable_optional_tools)")
     add("sca", "dependency-check known vulnerabilities", apk=True, platform=True)
     add("sbom", "export CycloneDX/SPDX software bill of materials", apk=True, platform=True)
     add("apkid", "APKiD packer, obfuscator, and SDK triage (optional subprocess plugin)", apk=True, platform=True)
@@ -201,6 +203,8 @@ def build_parser() -> argparse.ArgumentParser:
     allp.add_argument("--no-cache", action="store_true", help="bypass static artefact cache")
     allp.add_argument("--include-sdk-sources", action="store_true", default=None,
                       help="scan third-party SDK sources in static stage")
+    allp.add_argument("--ios-optional-tools", action="store_true", default=None,
+                      help="run optional iOS rizin/ipsw helpers if installed (overrides config ios.enable_optional_tools)")
     allp.add_argument("--with-dynamic", action="store_true",
                       help="also run the Frida dynamic stage (needs a device)")
     allp.add_argument("--duration", type=int, default=None,
@@ -506,6 +510,7 @@ def _run_static_stage(
     cfg: C.Config,
     strict: bool,
     platform: str = "auto",
+    ios_optional_tools: bool | None = None,
 ) -> int | None:
     started = time.monotonic()
     ext_var = getattr(static_mod, "_EXTERNAL_STAGE_RECORDER", None)
@@ -515,7 +520,7 @@ def _run_static_stage(
         try:
             if is_ios:
                 from lib.ios import analyse_ipa
-                res = analyse_ipa(apk, cfg=cfg)
+                res = analyse_ipa(apk, cfg=cfg, run_optional_tools=ios_optional_tools)
             else:
                 res = static_mod.analyse_apk(
                     apk,
@@ -1278,6 +1283,7 @@ def main(argv=None) -> int:
                 cfg=cfg,
                 strict=getattr(args, "strict", False),
                 platform=plat,
+                ios_optional_tools=getattr(args, "ios_optional_tools", None),
             )
             if err_rc is not None:
                 return err_rc
@@ -1484,6 +1490,7 @@ def main(argv=None) -> int:
                     cfg=cfg,
                     strict=strict,
                     platform=plat,
+                    ios_optional_tools=getattr(args, "ios_optional_tools", None),
                 )
                 if err_rc is not None:
                     return err_rc

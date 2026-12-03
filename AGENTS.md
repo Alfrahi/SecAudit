@@ -17,11 +17,11 @@ discrepancy and fix the right doc — don't silently pick one.
 - Pinned dependencies in `requirements.txt` and `pyproject.toml` mirror `./.venv`;
   GitHub Actions CI (`.github/workflows/ci.yml`) runs unit tests, script syntax, rule corpus verification, golden-report verification, the live static-to-golden canary and the advisory precision harness in one job, suite test coverage in a separate job, the fixture smoke test in parallel (`needs: []`), and a differential job that gates on `scripts/compare_runs.py` exit `3`.
 - Stage commands: `preflight`, `inventory`, `static [--no-decompile] [--no-cache]
-  [--include-sdk-sources]`, `sca`,
+  [--include-sdk-sources] [--ios-optional-tools]`, `sca`,
   `sbom`, `apkid`, `plugins [--list] [--name NAME] [--skip NAME]`, `mobsf`,
   `dynamic [--duration N] [--spoof|--hide-root|--unpin|--proxy|--attach] [--no-clear] [--exercise [MODE]]`,
   `zap start|export`, `report [--format FMT] [--compact-json] [--platform {auto,android,ios}] [--fail-on SEV] [--fail-on-confidence CONF] [--fail-on-coverage] [--include-potential] [--compare PREV_JSON] [--fail-on-regression] [--explain-score] [--bundle OUT_ZIP]`,
-  `all [--jobs N] [--format FMT] [--compact-json] [--platform {auto,android,ios}] [--fail-on SEV] [--fail-on-confidence CONF] [--fail-on-coverage] [--include-potential] [--compare PREV_JSON] [--fail-on-regression] [--with-dynamic] [--duration N] [--proxy] [--spoof] [--hide-root] [--unpin] [--attach] [--no-clear] [--exercise [MODE]] [--skip …]` (honors `--skip report`).
+  `all [--jobs N] [--format FMT] [--compact-json] [--platform {auto,android,ios}] [--fail-on SEV] [--fail-on-confidence CONF] [--fail-on-coverage] [--include-potential] [--compare PREV_JSON] [--fail-on-regression] [--with-dynamic] [--duration N] [--proxy] [--spoof] [--hide-root] [--unpin] [--attach] [--no-clear] [--exercise [MODE]] [--ios-optional-tools] [--skip …]` (honors `--skip report`).
   Every stage also accepts the global `--config/--work-dir/--reports-dir` and
   `--strict`, which exits `2` when a stage cannot run at all (`StageUnavailable`
   → `not_run`, or an enabled optional plugin that fails) — deliberately **not**
@@ -62,7 +62,7 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1365 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1370 passed,
   6 skipped (~60s). No device or network is touched, but the fixture-pipeline
   tests in `TestFindingIdentityStability` do invoke apktool/jadx, so a checkout
   without the vendored tools is not assumed green. (The count is asserted

@@ -1256,7 +1256,8 @@ def collect_observations(events: list[dict]) -> list[dict]:
                     ))
             elif h == "ios_network":
                 target = d.get("url") or d.get("host") or ev_name or "NSURLSession"
-                if d.get("cleartext"):
+                host_class = str(d.get("host_class") or "")
+                if d.get("cleartext") and host_class != "allowlisted":
                     candidates.append((
                         "DYN-IOS-NET-CLEARTEXT",
                         "corroborated",
@@ -1271,26 +1272,47 @@ def collect_observations(events: list[dict]) -> list[dict]:
                     candidates.append((
                         "DYN-IOS-NET-OBS",
                         "corroborated",
-                        f"HTTPS iOS network request to {target}",
+                        f"iOS network request to {target}",
                     ))
             elif h == "ios_ssl":
                 host = str(d.get("host") or "")
-                if "unpin" in ev_name:
+                if ev_name in ("native_ssl_hooked", "urlsession_delegate_hooked", "native_ssl_hook_unavailable"):
+                    pass
+                elif ev_name == "Network.peer_auth_disabled" or d.get("peer_auth_required") is False:
+                    candidates.append((
+                        "DYN-IOS-SSL-TRUST-DISABLED",
+                        "corroborated",
+                        f"{ev_name} peer_auth_required=false host={host}",
+                    ))
+                elif ev_name.startswith("BoringSSL.") and (str(d.get("outcome") or "") == "trust_disabled" or d.get("mode") == 0):
+                    candidates.append((
+                        "DYN-IOS-SSL-TRUST-DISABLED",
+                        "corroborated",
+                        f"{ev_name} mode={d.get('mode', 0)} module={d.get('module', '')}",
+                    ))
+                elif str(d.get("outcome") or "") == "trust_disabled":
+                    candidates.append((
+                        "DYN-IOS-SSL-TRUST-DISABLED",
+                        "corroborated",
+                        f"{ev_name} outcome=trust_disabled host={host}",
+                    ))
+                elif ev_name == "Network.min_tls_version" and d.get("weak_tls"):
+                    candidates.append((
+                        "DYN-IOS-SSL-WEAK-TLS",
+                        "corroborated",
+                        f"{ev_name} min_tls={d.get('version_name') or d.get('version')}",
+                    ))
+                elif "unpin" in ev_name:
                     candidates.append((
                         "DYN-IOS-SSL-UNPIN",
                         "corroborated",
                         f"{ev_name} host={host}",
                     ))
-                elif ev_name == "URLSession.challenge" and str(d.get("disposition") or "") == "cancel":
+                elif ev_name in ("URLSession.challenge", "NSURLConnection.challenge") and str(d.get("disposition") or "") in ("cancel", "rejectProtectionSpace"):
                     candidates.append((
                         "DYN-IOS-SSL-PINNING-ACTIVE",
                         "corroborated",
-                        f"URLSession challenge cancelled untrusted cert host={host}",
-                    ))
-                    candidates.append((
-                        "DYN-IOS-SSL-OBS",
-                        "refuted_by_observation",
-                        f"URLSession challenge cancelled untrusted cert host={host}",
+                        f"{ev_name} cancelled untrusted cert host={host}",
                     ))
                 elif d.get("trusted") is False or str(d.get("outcome") or "") == "rejected":
                     candidates.append((

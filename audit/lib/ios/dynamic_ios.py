@@ -261,14 +261,25 @@ def classify_ios_events(
 
     if hook == "ios_network":
         url = str(d.get("url") or "")
-        if d.get("cleartext"):
+        host = str(d.get("host") or "")
+        host_class = str(d.get("host_class") or "")
+        if d.get("cleartext") and host_class != "allowlisted":
             return [(
                 "high",
                 "iOS runtime cleartext HTTP request",
                 "confirmed",
                 "MASVS-NETWORK-1",
                 "DYN-IOS-NET-CLEARTEXT",
-                C.redact(url or str(d.get("host") or "")),
+                C.redact(url or host),
+            )]
+        if d.get("cleartext") and host_class == "allowlisted":
+            return [(
+                "info",
+                f"iOS cleartext request to allowlisted loopback host ({host})",
+                "confirmed",
+                "MASVS-NETWORK-1",
+                "DYN-IOS-NET-OBS",
+                C.redact(url or host or ev_name),
             )]
         return [(
             "info",
@@ -276,10 +287,49 @@ def classify_ios_events(
             "confirmed",
             "MASVS-NETWORK-1",
             "DYN-IOS-NET-OBS",
-            C.redact(url or str(d.get("host") or ev_name)),
+            C.redact(url or host or ev_name),
         )]
 
     if hook == "ios_ssl":
+        if ev_name in {"native_ssl_hooked", "urlsession_delegate_hooked", "native_ssl_hook_unavailable"}:
+            return []
+        if ev_name == "Network.peer_auth_disabled" or d.get("peer_auth_required") is False:
+            return [(
+                "high",
+                "iOS Network.framework TLS peer authentication disabled",
+                "confirmed",
+                "MASVS-NETWORK-2",
+                "DYN-IOS-SSL-TRUST-DISABLED",
+                C.redact(f"{ev_name} peer_auth_required=false host={d.get('host', '')}"),
+            )]
+        if ev_name.startswith("BoringSSL.") and (str(d.get("outcome") or "") == "trust_disabled" or d.get("mode") == 0):
+            return [(
+                "high",
+                "iOS BoringSSL TLS certificate verification disabled (SSL_VERIFY_NONE)",
+                "confirmed",
+                "MASVS-NETWORK-2",
+                "DYN-IOS-SSL-TRUST-DISABLED",
+                C.redact(f"{ev_name} mode={d.get('mode', 0)} module={d.get('module', '')}"),
+            )]
+        if str(d.get("outcome") or "") == "trust_disabled":
+            return [(
+                "high",
+                "iOS TLS peer certificate verification disabled",
+                "confirmed",
+                "MASVS-NETWORK-2",
+                "DYN-IOS-SSL-TRUST-DISABLED",
+                C.redact(f"{ev_name} outcome=trust_disabled host={d.get('host', '')}"),
+            )]
+        if ev_name == "Network.min_tls_version" and d.get("weak_tls"):
+            ver_label = str(d.get("version_name") or d.get("version") or "deprecated")
+            return [(
+                "medium",
+                f"iOS Network.framework deprecated minimum TLS version ({ver_label})",
+                "confirmed",
+                "MASVS-NETWORK-2",
+                "DYN-IOS-SSL-WEAK-TLS",
+                C.redact(f"{ev_name} min_tls={ver_label}"),
+            )]
         if "unpin" in ev_name:
             return [(
                 "high",
@@ -289,14 +339,14 @@ def classify_ios_events(
                 "DYN-IOS-SSL-UNPIN",
                 C.redact(f"{ev_name} host={d.get('host', '')}"),
             )]
-        if ev_name == "URLSession.challenge" and str(d.get("disposition") or "") == "cancel":
+        if ev_name in ("URLSession.challenge", "NSURLConnection.challenge") and str(d.get("disposition") or "") in ("cancel", "rejectProtectionSpace"):
             return [(
                 "info",
                 "iOS URLSession challenge cancelled untrusted certificate",
                 "confirmed",
                 "MASVS-NETWORK-2",
                 "DYN-IOS-SSL-PINNING-ACTIVE",
-                C.redact(f"host={d.get('host', '')}"),
+                C.redact(f"{ev_name} disposition={d.get('disposition')} host={d.get('host', '')}"),
             )]
         return [(
             "info",
