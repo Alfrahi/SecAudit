@@ -14,9 +14,9 @@ from . import schema as SC
 # Rules that describe a good defensive control, not a defect.  Component and
 # permission inventories are *not* controls even though they are informational.
 POSITIVE_IDS = {
-    "MANIFEST-PINNING", "PLAT-ENCRYPTED-SP", "DYN-DETECTOR", "PLAT-TAPJACKING-PROTECTED",
+    "MANIFEST-PINNING", "DYN-DETECTOR", "PLAT-TAPJACKING-PROTECTED",
     "NET-CERT-PINNING", "SECRET-GOOGLE-API", "NATIVE-CERT-PINNING", "STORE-ENCRYPTED-DB",
-    "WEB-ASSET-LOADER", "WEB-RENDER-CRASH", "DYN-SSL-PINNING-ACTIVE",
+    "STORE-ENCRYPTED-DATASTORE", "WEB-ASSET-LOADER", "WEB-RENDER-CRASH", "DYN-SSL-PINNING-ACTIVE",
     "MANIFEST-SIGNING-MODERN",
 }
 

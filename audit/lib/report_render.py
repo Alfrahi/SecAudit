@@ -61,7 +61,7 @@ evidence is not evidence of absence._{coverage_notes}{control_coverage}{rule_sum
 
 _No failures for a control means no defect was *detected*, not that the
 control was exhaustively verified; "positive" rows are controls observed in
-the app (for example `EncryptedSharedPreferences` in use)._
+the app (for example `CertificatePinner` or encrypted DataStore in use)._
 
 ## 3. Positive controls / public configuration
 
@@ -1291,14 +1291,25 @@ def _reachability_section(
             bridges = [str(b.get("name") or "bridge") for b in (entry.get("bridges") or [])]
             if bridges:
                 surface_bits.append(f"bridges: {', '.join(bridges[:3])}")
+            msg_listeners = entry.get("message_listeners") or []
+            if msg_listeners:
+                ml_names = [
+                    f"{ml.get('name') or 'webMessage'}{'(wildcard *)' if ml.get('wildcard_origin') else ''}"
+                    for ml in msg_listeners[:3]
+                ]
+                surface_bits.append(f"webMessageListener: {', '.join(ml_names)}")
             if entry.get("universal_access_from_file_urls"):
                 surface_bits.append("universalFromFileURLs=true")
             elif entry.get("file_access_from_file_urls"):
                 surface_bits.append("fileAccessFromFileURLs=true")
             elif entry.get("file_access"):
                 surface_bits.append("allowFileAccess=true")
+            if entry.get("content_access_exposed"):
+                surface_bits.append(f"allowContentAccess={entry.get('allow_content_access', 'default')}")
             if entry.get("has_asset_loader"):
                 surface_bits.append("WebViewAssetLoader")
+            if entry.get("js_injections"):
+                surface_bits.append(f"evaluateJs={len(entry['js_injections'])}")
             if entry.get("js_enabled"):
                 surface_bits.append("js=true")
             else:

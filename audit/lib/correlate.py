@@ -49,9 +49,9 @@ _CONFLICT_SPECS: tuple[dict[str, Any], ...] = (
     {
         "family": "storage_encryption",
         "negative": frozenset({"STORE-PLAINTEXT"}),
-        "positive": frozenset({"PLAT-ENCRYPTED-SP"}),
+        "positive": frozenset({"STORE-ENCRYPTED-DATASTORE", "PLAT-ENCRYPTED-SP"}),
         "scope": "same_entity",
-        "reason": "Plaintext storage finding conflicts with EncryptedSharedPreferences control on same entity",
+        "reason": "Plaintext storage finding conflicts with encrypted DataStore or deprecated EncryptedSharedPreferences control on same entity",
     },
 )
 
@@ -749,7 +749,14 @@ def correlate_findings(
         entry["count"] += 1
         entry["reasons"].add(reason)
 
-    # First pass: canonicalise rules, fold exact duplicates, SCA CVEs, and MobSF duplicates.
+    def _is_aux_only(item: dict) -> bool:
+        srcs = sources_of(item)
+        return bool(srcs) and srcs <= {"mobsf", "semgrep"}
+
+    def _is_local_static_side(item: dict) -> bool:
+        return not _is_dynamic_only(item) and not _is_aux_only(item)
+
+    # First pass: canonicalise rules, fold exact duplicates, SCA CVEs, and MobSF/Semgrep duplicates.
     deferred_dynamic: list[dict] = []
     # Isolated v2 finding_id-suppressed instances keyed by finding_id so a
     # finding_id suppression applies only to that exact engine instance.
@@ -758,10 +765,47 @@ def correlate_findings(
     # every local finding of the rule has been placed, so processing order
     # cannot decide whether the copy can be attributed.
     deferred_cross_engine: list[tuple[dict, dict]] = []
+
+    def _replace_aux_anchor(
+        anchored: dict,
+        aux_cand: dict,
+        aux_reason: str,
+        canon_rule: str,
+        rule_hits_list: list[dict],
+    ) -> None:
+        _fold(anchored, aux_cand, aux_reason, canon_rule)
+        idx_m = next((idx for idx, item in enumerate(merged) if item is aux_cand), -1)
+        if idx_m != -1:
+            merged[idx_m] = anchored
+        idx_r = next((idx for idx, item in enumerate(rule_hits_list) if item is aux_cand), -1)
+        if idx_r != -1:
+            rule_hits_list[idx_r] = anchored
+        for k_ex, v_ex in list(exact.items()):
+            if v_ex is aux_cand:
+                exact[k_ex] = anchored
+
+    def _absorb_aux_list(
+        anchored: dict,
+        cands: list[dict],
+        aux_reason: str,
+        canon_rule: str,
+        rule_hits_list: list[dict],
+    ) -> None:
+        for cand in cands:
+            _fold(anchored, cand, aux_reason, canon_rule)
+            merged[:] = [item for item in merged if item is not cand]
+            rule_hits_list[:] = [item for item in rule_hits_list if item is not cand]
+            for k_ex, v_ex in list(exact.items()):
+                if v_ex is cand:
+                    exact[k_ex] = anchored
+
     for original in findings:
         f = dict(original)
         raw_id = str(f.get("rule_id") or "")
+        explicit_canon = str(f.get("canonical_rule_id") or "").strip()
         canonical = canonical_rule_id(raw_id)
+        if explicit_canon and raw_id.lower() not in CANONICAL_ALIASES and explicit_canon != raw_id:
+            canonical = explicit_canon
         f["rule_id"] = canonical
         if raw_id and raw_id != canonical:
             existing_aliases = list(f.get("also_reported_as") or [])
@@ -792,12 +836,30 @@ def correlate_findings(
                 or f.get("method")
                 or ""
             )
+        rule_hits = by_rule.setdefault(canonical, [])
         key = (canonical, _norm(f.get("evidence", ""))[:120], _norm(f.get("location", "")), dyn_disc)
         if key in exact:
-            _fold(exact[key], f, "exact", canonical)
+            prev = exact[key]
+            if _is_aux_only(prev) and _is_local_static_side(f):
+                # Local static finding takes anchor precedence even when an
+                # auxiliary finding (MobSF/Semgrep) shares the exact key and
+                # was processed earlier.
+                anchored = dict(f)
+                prev_reason = "semgrep" if sources_of(prev) == {"semgrep"} else "mobsf"
+                _replace_aux_anchor(anchored, prev, prev_reason, canonical, rule_hits)
+                f_anchors = extract_anchors(anchored)
+                extra_sg = [
+                    m for m in list(rule_hits)
+                    if sources_of(m) == {"semgrep"}
+                    and match_pair(f_anchors, extract_anchors(m))[0]
+                    in ("exact_method", "class_fallback", "smali_fallback")
+                ]
+                _absorb_aux_list(anchored, extra_sg, "semgrep", canonical, rule_hits)
+                exact[key] = anchored
+            else:
+                _fold(prev, f, "exact", canonical)
             continue
 
-        rule_hits = by_rule.setdefault(canonical, [])
         if canonical == "SCA-CVE":
             match = None
             f_aliases = _cve_aliases(f)
@@ -821,7 +883,7 @@ def correlate_findings(
                 exact[key] = match
                 continue
         elif "mobsf" in sources_of(f):
-            local_cands = [m for m in rule_hits if "mobsf" not in sources_of(m) and not _is_dynamic_only(m)]
+            local_cands = [m for m in rule_hits if _is_local_static_side(m)]
             match = None
             if local_cands:
                 if corr_enabled and len(local_cands) > 1:
@@ -843,32 +905,66 @@ def correlate_findings(
                 _fold(match, f, "mobsf", canonical)
                 exact[key] = match
                 continue
-        else:
-            mobsf_cand = next((m for m in rule_hits if sources_of(m) == {"mobsf"}), None)
-            if mobsf_cand is not None and not _is_dynamic_only(f):
-                if corr_enabled and not has_entity_context(extract_anchors(mobsf_cand)):
-                    # A locationless copy reached this local finding before the
-                    # rest of the rule's local findings were placed; folding it
-                    # in now would decide attribution by processing order.
-                    # Defer the fold until the whole first pass has run.
-                    deferred_cross_engine.append((f, mobsf_cand))
-                    # fall through to the standard append so f stands alone for now
+        elif sources_of(f) == {"semgrep"}:
+            local_cands = [m for m in rule_hits if _is_local_static_side(m)]
+            match = None
+            if local_cands:
+                f_anchors = extract_anchors(f)
+                for lc in local_cands:
+                    tier, _ = match_pair(extract_anchors(lc), f_anchors)
+                    if tier in ("exact_method", "class_fallback", "smali_fallback"):
+                        match = lc
+                        break
+            if match is not None:
+                _fold(match, f, "semgrep", canonical)
+                exact[key] = match
+                continue
+        elif not _is_dynamic_only(f):
+            f_anchors = extract_anchors(f)
+            mobsf_cands = [
+                m for m in rule_hits
+                if _is_aux_only(m) and "mobsf" in sources_of(m)
+            ]
+            sg_cands = [
+                m for m in rule_hits
+                if _is_aux_only(m)
+                and "semgrep" in sources_of(m)
+                and not ("mobsf" in sources_of(m) and not has_entity_context(extract_anchors(m)))
+                and match_pair(f_anchors, extract_anchors(m))[0]
+                in ("exact_method", "class_fallback", "smali_fallback")
+            ]
+
+            anchored_out: dict | None = None
+            deferred_mobsf: list[dict] = []
+            absorbed_ids: set[int] = set()
+            for mc in mobsf_cands:
+                if corr_enabled and not has_entity_context(extract_anchors(mc)):
+                    deferred_mobsf.append(mc)
+                elif anchored_out is None:
+                    anchored_out = dict(f)
+                    _replace_aux_anchor(anchored_out, mc, "mobsf", canonical, rule_hits)
+                    absorbed_ids.add(id(mc))
                 else:
-                    # Local static finding replaces MobSF as anchor so local location,
-                    # severity, and confidence are never overridden by MobSF ordering.
-                    anchored = dict(f)
-                    _fold(anchored, mobsf_cand, "mobsf", canonical)
-                    idx_m = next((idx for idx, item in enumerate(merged) if item is mobsf_cand), -1)
-                    if idx_m != -1:
-                        merged[idx_m] = anchored
-                    idx_r = next((idx for idx, item in enumerate(rule_hits) if item is mobsf_cand), -1)
-                    if idx_r != -1:
-                        rule_hits[idx_r] = anchored
-                    for k_ex, v_ex in list(exact.items()):
-                        if v_ex is mobsf_cand:
-                            exact[k_ex] = anchored
-                    exact[key] = anchored
-                    continue
+                    _absorb_aux_list(anchored_out, [mc], "mobsf", canonical, rule_hits)
+                    absorbed_ids.add(id(mc))
+
+            remaining_sg = [m for m in sg_cands if id(m) not in absorbed_ids]
+            if remaining_sg:
+                if anchored_out is None:
+                    anchored_out = dict(f)
+                    _replace_aux_anchor(anchored_out, remaining_sg[0], "semgrep", canonical, rule_hits)
+                    _absorb_aux_list(anchored_out, remaining_sg[1:], "semgrep", canonical, rule_hits)
+                else:
+                    _absorb_aux_list(anchored_out, remaining_sg, "semgrep", canonical, rule_hits)
+
+            if deferred_mobsf:
+                target_local = anchored_out if anchored_out is not None else f
+                for dm in deferred_mobsf:
+                    deferred_cross_engine.append((target_local, dm))
+
+            if anchored_out is not None:
+                exact[key] = anchored_out
+                continue
 
         if _is_dynamic_only(f) and corr_enabled:
             deferred_dynamic.append(f)
@@ -903,7 +999,7 @@ def correlate_findings(
             canon = str(local_f.get("rule_id") or "")
             locals_of_rule = [
                 m for m in by_rule.get(canon, [])
-                if "mobsf" not in sources_of(m) and not _is_dynamic_only(m)
+                if _is_local_static_side(m)
             ]
             if len(locals_of_rule) != 1:
                 # Zero locals cannot happen (the local finding itself is one),

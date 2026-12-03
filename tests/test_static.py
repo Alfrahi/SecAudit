@@ -20,6 +20,7 @@ for p in (str(ROOT), str(AUDIT_DIR)):
 from lib import common as C
 from lib import native as NAT
 from lib import report as R
+from lib import rules_code as RC
 from lib import static as S
 
 
@@ -423,3 +424,166 @@ class TestCoverageMarkers(unittest.TestCase):
         with mock.patch.object(S, "decode", return_value=ap3):
             out3 = S.analyse_apk(apk_nodec, skip_decompile=True)
         self.assertNotIn("MANIFEST-NO-PINNING", {f["rule_id"] for f in out3["findings"]})
+
+    def test_storage_rules_deprecated_sp_and_encrypted_datastore(self):
+        """PLAT-ENCRYPTED-SP is deprecated (not positive); Tink/Keystore DataStore earns positive credit; STORE-PLAINTEXT covers all DataStore primitive keys and unencrypted Proto DataStore."""
+        self.assertNotIn("PLAT-ENCRYPTED-SP", RC.POSITIVE)
+        self.assertNotIn("PLAT-ENCRYPTED-SP", R.POSITIVE_IDS)
+        self.assertIn("STORE-ENCRYPTED-DATASTORE", RC.POSITIVE)
+        self.assertIn("STORE-ENCRYPTED-DATASTORE", R.POSITIVE_IDS)
+
+        pkg_dir = self.root / "storage_src" / "com" / "demo" / "store"
+        pkg_dir.mkdir(parents=True)
+        (pkg_dir / "LegacyPrefs.java").write_text(
+            "package com.demo.store;\n"
+            "import androidx.security.crypto.EncryptedSharedPreferences;\n"
+            "class LegacyPrefs { void f(android.content.Context c) throws Exception { EncryptedSharedPreferences.create(\"s\", \"k\", c, null, null); } }\n",
+            encoding="utf-8",
+        )
+        (pkg_dir / "EncryptedSerializer.kt").write_text(
+            "package com.demo.store\n"
+            "import com.google.crypto.tink.Aead\n"
+            "class EncryptedUserSerializer(private val aead: Aead) : Serializer<String> {}\n",
+            encoding="utf-8",
+        )
+        (pkg_dir / "EncryptedStoreProvider.kt").write_text(
+            "package com.demo.store\n"
+            "class EncryptedStoreProvider {\n"
+            "    fun create(s: EncryptedUserSerializer) = DataStoreFactory.create(serializer = s, produceFile = { null })\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        (pkg_dir / "PlainDataStore.kt").write_text(
+            "package com.demo.store\n"
+            "class PlainDataStore {\n"
+            "    val pinKey = intPreferencesKey(\"user_pin\")\n"
+            "    val expiresKey = longPreferencesKey(\"session_token\")\n"
+            "    val biometricKey = booleanPreferencesKey(\"biometric_token\")\n"
+            "    val balanceKey = floatPreferencesKey(\"account_balance\")\n"
+            "    val limitKey = doublePreferencesKey(\"card_limit\")\n"
+            "    val countNoise = intPreferencesKey(\"pin_retry_count\")\n"
+            "    val tsNoise = longPreferencesKey(\"token_expires_ts\")\n"
+            "    val spinnerNoise = intPreferencesKey(\"spinner_index\")\n"
+            "    val proto = DataStoreFactory.create(serializer = PlainProtoSerializer, produceFile = { null })\n"
+            "}\n",
+            encoding="utf-8",
+        )
+
+        findings = S.scan_code(self.root / "storage_src", app_package="com.demo.store")
+        by_id = {f.rule_id: f for f in findings}
+
+        self.assertIn("PLAT-ENCRYPTED-SP", by_id)
+        sp_f = by_id["PLAT-ENCRYPTED-SP"]
+        self.assertEqual(sp_f.severity, "info")
+        self.assertFalse(sp_f.extra.get("positive"))
+        self.assertIn("deprecated", (sp_f.title + sp_f.description + sp_f.remediation).lower())
+
+        self.assertIn("STORE-ENCRYPTED-DATASTORE", by_id)
+        ds_pos = by_id["STORE-ENCRYPTED-DATASTORE"]
+        self.assertEqual(ds_pos.severity, "info")
+        self.assertTrue(ds_pos.extra.get("positive"))
+
+        self.assertIn("STORE-PLAINTEXT", by_id)
+        pt = by_id["STORE-PLAINTEXT"]
+        pt_files_lines = {(loc["file"], loc.get("snippet", "")) for loc in pt.extra["locations"]}
+        # Multi-file EncryptedUserSerializer protects EncryptedStoreProvider (must NOT appear as plaintext)
+        self.assertFalse(any("EncryptedStoreProvider.kt" in fl for fl, _ in pt_files_lines))
+        # PlainDataStore should trigger for the 5 sensitive primitive keys + unencrypted DataStoreFactory.create (6 occurrences)
+        plain_hits = [s for fl, s in pt_files_lines if "PlainDataStore.kt" in fl]
+        self.assertEqual(len(plain_hits), 6)
+        joined = "\n".join(plain_hits)
+        self.assertNotIn("pin_retry_count", joined)
+        self.assertNotIn("token_expires_ts", joined)
+        self.assertNotIn("spinner_index", joined)
+
+    def test_modern_ipc_target_sdk_gating(self):
+        """IPC-PENDING-UNSAFE-IMPLICIT (34+) and IPC-UNTYPED-PARCELABLE (33+) respect min_target_sdk and safe overloads."""
+        src_dir = self.root / "ipc_modern" / "com" / "demo" / "ipc"
+        src_dir.mkdir(parents=True)
+        (src_dir / "ModernIpc.java").write_text(
+            "package com.demo.ipc;\n"
+            "import android.app.PendingIntent;\n"
+            "import android.content.Intent;\n"
+            "import android.os.Build;\n"
+            "class ModernIpc {\n"
+            "    void unsafePi(android.content.Context ctx, Intent i) {\n"
+            "        PendingIntent.getBroadcast(ctx, 1, i, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_ALLOW_UNSAFE_IMPLICIT_INTENT);\n"
+            "    }\n"
+            "    void legacyParcelable(Intent i) {\n"
+            "        Intent next = i.getParcelableExtra(\"target\");\n"
+            "    }\n"
+            "    void wrongSdk32Guard(Intent i) {\n"
+            "        if (Build.VERSION.SDK_INT >= 32) {\n"
+            "            Intent fake = i.getParcelableExtra(\"k32\", Intent.class);\n"
+            "        } else {\n"
+            "            Intent unguarded32 = i.getParcelableExtra(\"k32\");\n"
+            "        }\n"
+            "    }\n"
+            "    void safeTypedAndGuarded(Intent i) {\n"
+            "        Intent typed = i.getParcelableExtra(\"target\", Intent.class);\n"
+            "        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {\n"
+            "            Intent ok = i.getParcelableExtra(\"compat\", Intent.class);\n"
+            "        } else {\n"
+            "            Intent legacyOk = i.getParcelableExtra(\"compat\");\n"
+            "        }\n"
+            "    }\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        (src_dir / "KotlinIpc.kt").write_text(
+            "package com.demo.ipc\n"
+            "import android.content.Intent\n"
+            "import android.os.Build\n"
+            "class KotlinIpc {\n"
+            "    fun safeKt(i: Intent): Intent? {\n"
+            "        return if (Build.VERSION.SDK_INT >= 33) {\n"
+            "            i.getParcelableExtra<Intent>(\"kt_compat\", Intent::class.java)\n"
+            "        } else {\n"
+            "            i.getParcelableExtra<Intent>(\"kt_compat\")\n"
+            "        }\n"
+            "    }\n"
+            "    fun unsafeKt(i: Intent): Intent? = i.getParcelableExtra<Intent>(\"kt_single\")\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        root_tree = self.root / "ipc_modern"
+        ids_32 = {f.rule_id for f in S.scan_code(root_tree, target_sdk=32, app_package="com.demo.ipc")}
+        self.assertNotIn("IPC-UNTYPED-PARCELABLE", ids_32)
+        self.assertNotIn("IPC-PENDING-UNSAFE-IMPLICIT", ids_32)
+
+        ids_33 = {f.rule_id for f in S.scan_code(root_tree, target_sdk=33, app_package="com.demo.ipc")}
+        self.assertIn("IPC-UNTYPED-PARCELABLE", ids_33)
+        self.assertNotIn("IPC-PENDING-UNSAFE-IMPLICIT", ids_33)
+
+        f34 = {f.rule_id: f for f in S.scan_code(root_tree, target_sdk=34, app_package="com.demo.ipc")}
+        self.assertIn("IPC-UNTYPED-PARCELABLE", f34)
+        self.assertIn("IPC-PENDING-UNSAFE-IMPLICIT", f34)
+        # Fires for legacyParcelable, wrongSdk32Guard (>=32 does not suppress), and Kotlin unsafeKt (1-arg).
+        self.assertEqual(f34["IPC-UNTYPED-PARCELABLE"].extra.get("occurrences"), 3)
+        snips = "\n".join(loc.get("snippet", "") for loc in f34["IPC-UNTYPED-PARCELABLE"].extra["locations"])
+        self.assertIn("k32", snips)
+        self.assertIn("kt_single", snips)
+        self.assertNotIn("kt_compat", snips)
+
+    def test_web_content_access_reports_multiple_untrusted_sites_per_file(self):
+        """WEB-CONTENT-ACCESS captures every untrusted load site when a file hosts multiple WebViews."""
+        src_dir = self.root / "multi_wv" / "com" / "demo" / "wv"
+        src_dir.mkdir(parents=True)
+        (src_dir / "MultiWebViews.java").write_text(
+            "package com.demo.wv;\n"
+            "import android.webkit.WebView;\n"
+            "class MultiWebViews {\n"
+            "    void loadFirst(WebView wv1) {\n"
+            "        wv1.loadUrl(\"https://first.example/a\");\n"
+            "    }\n"
+            "    void loadSecond(WebView wv2) {\n"
+            "        wv2.loadUrl(\"https://second.example/b\");\n"
+            "    }\n"
+            "}\n",
+            encoding="utf-8",
+        )
+        findings = {f.rule_id: f for f in S.scan_code(self.root / "multi_wv", app_package="com.demo.wv")}
+        self.assertIn("WEB-CONTENT-ACCESS", findings)
+        ca = findings["WEB-CONTENT-ACCESS"]
+        self.assertEqual(ca.extra.get("occurrences"), 2)
+        self.assertEqual(len(ca.extra.get("locations") or []), 2)

@@ -24,7 +24,14 @@ from .static_common import (
     _split_top_level_args,
     _strip_comments_preserve_lines,
 )
-from .static_webview import analyze_webview_surfaces, annotate_webview_findings
+from .static_webview import (
+    _INTENT_TAINT_RE as _WV_INTENT_TAINT_RE,
+    _INTENT_VAR_DEF_RE as _WV_INTENT_VAR_DEF_RE,
+    _UNTRUSTED_ORIGIN_CLASSES as _WV_UNTRUSTED_ORIGINS,
+    _is_dynamic_js_expr,
+    analyze_webview_surfaces,
+    annotate_webview_findings,
+)
 
 
 
@@ -119,6 +126,97 @@ _NOTIF_SENSITIVE_TERM_RE = re.compile(
 _NOTIF_PRIVATE_VIS_RE = re.compile(
     r'\.set(?:Lockscreen)?Visibility\s*\(\s*(?:Notification(?:Compat)?\s*\.\s*)?VISIBILITY_(?:PRIVATE|SECRET)\s*\)'
 )
+def _webview_surface_for(
+    webview_model: dict | None,
+    rel: str,
+    comment_mask: str,
+    raw_text: str,
+    pos: int,
+) -> dict | None:
+    """Resolve matching WebView surface entry by enclosing class or source file."""
+    if not isinstance(webview_model, dict):
+        return None
+    by_class = webview_model.get("by_class") or {}
+    cls_ctx, _, _ = _extract_java_kotlin_context(raw_text, pos, rel)
+    if cls_ctx:
+        hit = by_class.get(cls_ctx) or by_class.get(cls_ctx.split("$", 1)[0])
+        if hit:
+            return hit
+    for entry in (webview_model.get("entries") or []):
+        if entry.get("file") == rel:
+            return entry
+    return None
+
+
+def _evaluate_js_sink_details(
+    comment_mask: str,
+    m: re.Match,
+    *,
+    is_kt: bool = False,
+) -> tuple[bool, bool]:
+    """Return ``(is_dynamic_sink, is_tainted)`` for a ``WEB-EVALUATE-JS`` regex match."""
+    open_p = comment_mask.find("(", m.start(), m.end() + 1)
+    if open_p < 0 or open_p >= len(comment_mask) or comment_mask[open_p] != "(":
+        return (False, False)
+    close_p = _matching_paren(comment_mask, open_p)
+    arg_str = comment_mask[open_p + 1:close_p] if close_p != -1 else comment_mask[open_p + 1:open_p + 400]
+    args = _split_top_level_args(arg_str)
+    first_arg = args[0].strip() if args else ""
+    w_start, _ = _method_window(comment_mask, m.start(), back=1200, forward=0)
+    prior = comment_mask[w_start:m.start()]
+    intent_vars = {im.group(1) for im in _WV_INTENT_VAR_DEF_RE.finditer(prior)}
+    has_taint = bool(_WV_INTENT_TAINT_RE.search(prior))
+    return _is_dynamic_js_expr(
+        first_arg,
+        is_kt=is_kt,
+        intent_vars=intent_vars,
+        has_taint_ctx=has_taint,
+    )
+
+
+_DATASTORE_TINK_RE = re.compile(
+    r'\b(?:AndroidKeysetManager|StreamingAead|DeterministicAead|Aead|AeadConfig|StreamingAeadConfig|KeyTemplates|KeyTemplate)\b'
+    r'|com\.google\.crypto\.tink\.'
+)
+_DATASTORE_CIPHER_RE = re.compile(r'\bCipher\s*\.\s*getInstance\b')
+_DATASTORE_SERIALIZER_DECL_RE = re.compile(
+    r'\b(?:class|object)\s+([A-Za-z_][A-Za-z0-9_]*)[^{;\n]{0,120}\bSerializer\s*<'
+)
+_PREF_KEY_SUFFIX_NOISE_RE = re.compile(
+    r'_(?:count|total|num|ts|timestamp|time|enabled|flag|attempts|retries|version|idx|index)$',
+    re.IGNORECASE,
+)
+_PREF_KEY_SENSITIVE_WORD_RE = re.compile(
+    r'(?:Token|Password|Pwd|Secret|Pin|Otp|Cvv|Card|Account'
+    r'|(?:^|[._-])(?:token|password|pwd|secret|pin(?:code)?|otp|cvv|card|account))'
+)
+
+
+def _text_has_datastore_crypto(comment_mask: str) -> bool:
+    """Return True when file code references Tink AEAD/Keyset or AndroidKeyStore Cipher."""
+    if _DATASTORE_TINK_RE.search(comment_mask):
+        return True
+    return "AndroidKeyStore" in comment_mask and bool(_DATASTORE_CIPHER_RE.search(comment_mask))
+
+
+def _datastore_has_encryption(
+    comment_mask: str,
+    m: re.Match,
+    encrypted_serializers: set[str] | None = None,
+) -> bool:
+    """Return True when a DataStore declaration/factory uses Tink AEAD or Keystore encryption."""
+    if _text_has_datastore_crypto(comment_mask):
+        return True
+    if encrypted_serializers:
+        stmt_end = comment_mask.find("\n\n", m.start())
+        limit = min(len(comment_mask), m.end() + 500)
+        if stmt_end != -1 and stmt_end > m.end():
+            limit = min(limit, stmt_end)
+        stmt = comment_mask[max(0, m.start() - 120):limit]
+        for s_name in encrypted_serializers:
+            if re.search(rf'\b{re.escape(s_name)}\b', stmt):
+                return True
+    return False
 
 
 def _method_window(text: str, pos: int, *, back: int = 800, forward: int = 3500) -> tuple[int, int]:
@@ -321,6 +419,26 @@ def _biometric_has_crypto_object(text: str, m: re.Match) -> bool:
     return False
 
 
+def _parcelable_extra_is_safe(comment_mask: str, m: re.Match) -> bool:
+    """Return True when Parcelable/Serializable extra read uses Class<T> or SDK_INT>=33 branch."""
+    open_p = comment_mask.find("(", m.end() - 1, m.end() + 1)
+    if open_p < 0 or open_p >= len(comment_mask) or comment_mask[open_p] != "(":
+        return False
+    close_p = _matching_paren(comment_mask, open_p)
+    arg_str = comment_mask[open_p + 1:close_p] if close_p != -1 else comment_mask[open_p + 1:open_p + 200]
+    args = _split_top_level_args(arg_str)
+    if len(args) >= 2:
+        return True
+    w_start, _ = _method_window(comment_mask, m.start(), back=700, forward=0)
+    prior = comment_mask[w_start:m.start()]
+    if re.search(r'SDK_INT\s*(?:>=\s*(?:33|Build\.VERSION_CODES\.TIRAMISU)|>\s*32)', prior) and re.search(
+        r'get(?:Parcelable(?:Array(?:List)?)?|Serializable)Extra\s*(?:<[^>]+>\s*)?\([^;)]+,(?:[^;)]*(?:\.class|::class|clazz|Class))',
+        prior,
+    ):
+        return True
+    return False
+
+
 def _receiver_has_export_flag(text: str, m: re.Match) -> bool:
     """Return True for LocalBroadcastManager or registerReceiver calls specifying an export flag."""
     open_p = m.end() - 1
@@ -466,7 +584,8 @@ def scan_code(src: Path, target_sdk: int | None = None,
     findings: list[RM.Finding] = []
     files = sorted(p for p in src.rglob("*") if p.is_file() and p.suffix in (".java", ".kt"))
     C.log(f"scanning {len(files)} decompiled sources with {len(RC.COMPILED)} rules")
-    hits: dict[tuple[str, str, str, str], list[dict]] = {}
+    encrypted_serializers: set[str] = set()
+    file_texts: list[tuple[Path, str, str, str, str, str, bool]] = []
     for f in files:
         rel = str(f.relative_to(src))
         origin, sdk_pkg = RC.classify_path(rel, app_package=app_package, extra=skip)
@@ -484,6 +603,30 @@ def scan_code(src: Path, target_sdk: int | None = None,
             or ("compiled from: " in text and ".kt" in text)
             or ("@kotlin.Metadata" in text or "@Metadata" in text)
         )
+        file_texts.append((f, rel, origin, sdk_pkg, text, comment_mask, is_kt_source))
+        if "Serializer" in comment_mask and _text_has_datastore_crypto(comment_mask):
+            for sm in _DATASTORE_SERIALIZER_DECL_RE.finditer(comment_mask):
+                encrypted_serializers.add(sm.group(1))
+
+    # Precompute WebView trust-boundary model when any file references WebView
+    # APIs so WEB-CONTENT-ACCESS can inspect untrusted loads accurately even for
+    # direct scan_code() callers (where webview_model starts as None).
+    if webview_model is None and any(
+        "WebView" in t or "loadUrl" in t or "loadData" in t or "setAllowContentAccess" in t
+        for _, _, _, _, t, _, _ in file_texts
+    ):
+        webview_model = analyze_webview_surfaces(
+            src,
+            app_package=app_package,
+            extra_skip=list(skip or []),
+            include_sdk_sources=bool(include_sdk_sources),
+        )
+    content_access_seen_sites: set[tuple[str, int]] = set()
+
+    hits: dict[tuple[str, str, str, str], list[dict]] = {}
+    for f, rel, origin, sdk_pkg, text, comment_mask, is_kt_source in file_texts:
+        # Collect per-file WebView model once to calibrate WEB-CONTENT-ACCESS
+        file_has_explicit_ca_false = bool(re.search(r'\bsetAllowContentAccess\s*\(\s*false\s*\)', comment_mask))
         for entry in RC.COMPILED:
             min_sdk = entry.get("min_target_sdk")
             if min_sdk and target_sdk and target_sdk < min_sdk:
@@ -505,16 +648,33 @@ def scan_code(src: Path, target_sdk: int | None = None,
                 sev = entry["severity"]
                 context_bucket = ""
                 key = None
+                c_conf = ""
 
                 if rule_id == "STORE-PLAINTEXT":
-                    key = next((g for g in (m.groups() if m.lastindex else ()) if g is not None), None)
-                    if not key:
-                        q_m = re.search(r'"([^"]*)"', m.group(0))
-                        key = q_m.group(1) if q_m else ""
-                    if m.group(0).startswith(".putString"):
-                        arg2 = _extract_second_arg(comment_mask[m.end():m.end() + 1000])
-                        if arg2 and _is_store_plaintext_metric_val(arg2):
+                    matched_str = m.group(0)
+                    if "DataStoreFactory" in matched_str or "dataStore" in matched_str:
+                        if in_comment or _datastore_has_encryption(comment_mask, m, encrypted_serializers):
                             continue
+                    else:
+                        key = next((g for g in (m.groups() if m.lastindex else ()) if g is not None), None)
+                        if not key:
+                            q_m = re.search(r'"([^"]*)"', matched_str)
+                            key = q_m.group(1) if q_m else ""
+                        if "PreferencesKey" in matched_str:
+                            if (
+                                not key
+                                or _PREF_KEY_SUFFIX_NOISE_RE.search(key)
+                                or not _PREF_KEY_SENSITIVE_WORD_RE.search(key)
+                            ):
+                                continue
+                        elif matched_str.startswith(".putString"):
+                            arg2 = _extract_second_arg(comment_mask[m.end():m.end() + 1000])
+                            if arg2 and _is_store_plaintext_metric_val(arg2):
+                                continue
+
+                elif rule_id == "STORE-ENCRYPTED-DATASTORE":
+                    if not _datastore_has_encryption(comment_mask, m, encrypted_serializers):
+                        continue
 
                 elif rule_id == "CRYPTO-LEGACY":
                     w_start = max(0, m.start() - 300)
@@ -589,6 +749,10 @@ def scan_code(src: Path, target_sdk: int | None = None,
                     if _receiver_has_export_flag(comment_mask, m):
                         continue
 
+                elif rule_id == "IPC-UNTYPED-PARCELABLE":
+                    if in_comment or _parcelable_extra_is_safe(comment_mask, m):
+                        continue
+
                 elif rule_id == "STORE-SQLI":
                     if m.group(0).rstrip().endswith("+"):
                         if not _sqli_concat_has_variable(comment_mask, m.end(), is_kt=is_kt_source):
@@ -635,12 +799,48 @@ def scan_code(src: Path, target_sdk: int | None = None,
                     if not _notification_exposes_sensitive(comment_mask, m):
                         continue
 
+                elif rule_id == "WEB-EVALUATE-JS":
+                    if in_comment:
+                        continue
+                    is_dyn_js, is_tainted_js = _evaluate_js_sink_details(
+                        comment_mask, m, is_kt=is_kt_source,
+                    )
+                    if not is_dyn_js:
+                        continue
+                    c_conf = "likely" if is_tainted_js else "potential"
+
+                elif rule_id == "WEB-CONTENT-ACCESS":
+                    if in_comment or file_has_explicit_ca_false:
+                        continue
+                    matched_str = m.group(0)
+                    is_explicit_true = "setAllowContentAccess" in matched_str
+                    surface = _webview_surface_for(webview_model, rel, comment_mask, text, m.start())
+                    if is_explicit_true:
+                        # Explicit setAllowContentAccess(true) without disable/local-only lock
+                        if surface and surface.get("verdict") == "clean_disabled":
+                            continue
+                    else:
+                        if not surface or not surface.get("content_access_exposed"):
+                            continue
+                        line_here = text.count("\n", 0, m.start()) + 1
+                        untrusted_here = any(
+                            ld.get("line") == line_here and ld.get("origin_class") in _WV_UNTRUSTED_ORIGINS
+                            for ld in (surface.get("loads") or [])
+                        )
+                        if not untrusted_here or (rel, line_here) in content_access_seen_sites:
+                            continue
+                        content_access_seen_sites.add((rel, line_here))
+
                 start = text.rfind("\n", 0, m.start()) + 1
                 end = text.find("\n", m.end())
                 line_no = text.count("\n", 0, m.start()) + 1
                 snippet = (text[start:end if end > 0 else None] or "").strip()[:300]
                 ctx_cls, ctx_method, ctx_smali = _extract_java_kotlin_context(text, m.start(), rel)
-                confidence = c_conf if rule_id == "SECRET-ASSIGN" else entry.get("confidence", "potential")
+                confidence = (
+                    c_conf
+                    if rule_id in ("SECRET-ASSIGN", "WEB-EVALUATE-JS")
+                    else entry.get("confidence", "potential")
+                )
                 hits.setdefault((rule_id, context_bucket, origin, sdk_pkg), []).append({
                     "rule": entry, "file": rel, "line": line_no,
                     "snippet": C.redact(snippet),

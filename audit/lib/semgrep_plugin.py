@@ -29,6 +29,7 @@ from . import common as C
 from . import masvs_taxonomy as MT
 from . import rules_code as RC
 from . import schema as SC
+from . import static_common as ST_COMMON
 
 ARTEFACT_NAME = "findings.semgrep.json"
 DEFAULT_RULES_DIR = "audit/plugins/semgrep/rules"
@@ -318,6 +319,36 @@ def _apk_scan_targets(base: Path) -> list[Path]:
     return targets
 
 
+def _context_at_line(
+    workdir: Path | None,
+    rel_loc: str,
+    line_int: int,
+    file_cache: dict[str, tuple[str, list[int]] | None],
+) -> tuple[str, str, str]:
+    """Extract ``(cls, method, smali_class)`` from on-disk jadx source when present."""
+    if workdir is None or line_int <= 0 or not rel_loc.endswith((".java", ".kt")):
+        return ("", "", "")
+    cached = file_cache.get(rel_loc)
+    if rel_loc not in file_cache:
+        cand = Path(workdir) / rel_loc
+        if cand.is_file() and not cand.is_symlink():
+            try:
+                txt = cand.read_text(encoding="utf-8", errors="replace")
+                offsets = [0]
+                for ln in txt.splitlines(keepends=True):
+                    offsets.append(offsets[-1] + len(ln))
+                cached = (txt, offsets)
+            except Exception:
+                cached = None
+        file_cache[rel_loc] = cached
+    if not cached:
+        return ("", "", "")
+    txt, offsets = cached
+    idx = offsets[min(max(line_int - 1, 0), len(offsets) - 1)]
+    rel_src = rel_loc.split("jadx/sources/", 1)[-1] if "jadx/sources/" in rel_loc else rel_loc
+    return ST_COMMON._extract_java_kotlin_context(txt, idx, rel_src)
+
+
 def parse_semgrep_output(
     payload: dict[str, Any],
     *,
@@ -347,6 +378,8 @@ def parse_semgrep_output(
     findings: list[dict[str, Any]] = []
     skipped_sdk = 0
     skipped_platform = 0
+    seen_hits: set[tuple[str, str, int]] = set()
+    file_cache: dict[str, tuple[str, list[int]] | None] = {}
     for item in results:
         if not isinstance(item, dict):
             continue
@@ -379,6 +412,13 @@ def parse_semgrep_output(
         except (TypeError, ValueError):
             line_int = 0
 
+        canonical_override = str(meta.get("canonical_rule_id") or "").strip()
+        canon_key = canonical_override or SC._canonical_rule_id(rule_id)
+        dedupe_key = (canon_key, rel_loc, line_int)
+        if dedupe_key in seen_hits:
+            continue
+        seen_hits.add(dedupe_key)
+
         raw_sev = str(meta.get("secaudit_severity") or extra.get("severity") or "WARNING").strip()
         sev = _SEMGREP_SEV_MAP.get(raw_sev.upper(), raw_sev.lower())
         if sev not in _ALLOWED_SEVERITIES:
@@ -396,13 +436,20 @@ def parse_semgrep_output(
         message = _clean_text(extra.get("message") or rule_id, limit=300)
         lines_snip = _clean_text(extra.get("lines") or "", limit=400)
         loc_str = f"{rel_loc}:{line_int}" if line_int > 0 else rel_loc
+        ctx_cls, ctx_method, ctx_smali = _context_at_line(workdir, rel_loc, line_int, file_cache)
         loc_entry: dict[str, Any] = {"file": C.redact(rel_loc)}
         if line_int > 0:
             loc_entry["line"] = line_int
         if lines_snip:
             loc_entry["snippet"] = lines_snip
+        if ctx_cls:
+            loc_entry["cls"] = ctx_cls
+        if ctx_method:
+            loc_entry["method"] = ctx_method
+        if ctx_smali:
+            loc_entry["smali_class"] = ctx_smali
 
-        findings.append({
+        finding_doc: dict[str, Any] = {
             "rule_id": rule_id,
             "title": message,
             "severity": sev,
@@ -416,7 +463,16 @@ def parse_semgrep_output(
             "origin": origin,
             "sdk_package": sdk_pkg,
             "source": "semgrep",
-        })
+        }
+        if canon_key and canon_key != rule_id:
+            finding_doc["canonical_rule_id"] = canon_key
+        if ctx_cls:
+            finding_doc["cls"] = ctx_cls
+        if ctx_method:
+            finding_doc["method"] = ctx_method
+        if ctx_smali:
+            finding_doc["smali_class"] = ctx_smali
+        findings.append(finding_doc)
 
     semgrep_ver = _clean_text(payload.get("version") or "", limit=32)
     errors = payload.get("errors") if isinstance(payload.get("errors"), list) else []

@@ -40,7 +40,7 @@ evidence is not evidence of absence._
 
 | Control | Group | Status | Weaknesses | Findings | Evidence Rules |
 |---|---|---|---|---|---|
-| MASVS-STORAGE-1 | MASVS-STORAGE | `not_tested` | 3/4 | 0 | `DYN-STORE-EXTERNAL`, `DYN-STORE-FILE-MODE`, `DYN-STORE-READBACK` (+18) |
+| MASVS-STORAGE-1 | MASVS-STORAGE | `not_tested` | 3/4 | 0 | `DYN-STORE-EXTERNAL`, `DYN-STORE-FILE-MODE`, `DYN-STORE-READBACK` (+19) |
 | MASVS-STORAGE-2 | MASVS-STORAGE | `not_tested` | 11/15 | 0 | `KT-COMPANION-SECRET`, `NATIVE-SECRET`, `SECRET-ASSIGN` (+13) |
 | MASVS-CRYPTO-1 | MASVS-CRYPTO | `not_tested` | 5/7 | 1 | `CRYPTO-ATTESTATION-CHALLENGE`, `CRYPTO-ECB`, `CRYPTO-HARDCODED-KEY` (+10) |
 | MASVS-CRYPTO-2 | MASVS-CRYPTO | `not_tested` | 10/13 | 0 | `CRYPTO-GCM-IV-REUSE`, `CRYPTO-LEGACY`, `CRYPTO-LOW-ITERATIONS` (+10) |
@@ -49,9 +49,9 @@ evidence is not evidence of absence._
 | MASVS-AUTH-3 | MASVS-AUTH | `not_tested` | 2/5 | 0 | — |
 | MASVS-NETWORK-1 | MASVS-NETWORK | `not_tested` | 2/4 | 0 | `DYN-NET-CLEARTEXT`, `DYN-NET-OBS`, `DYN-WEB-OBS` (+14) |
 | MASVS-NETWORK-2 | MASVS-NETWORK | `not_run` | 1/1 | 0 | `DYN-SSL-CUSTOM-TM`, `DYN-SSL-OBS`, `DYN-SSL-PINNING-ACTIVE` (+14) |
-| MASVS-PLATFORM-1 | MASVS-PLATFORM | `not_tested` | 3/5 | 0 | `CHAIN-EXPORTED-PROVIDER-TRAVERSAL`, `DYN-CONTENT-RESOLVER`, `DYN-EXEC` (+8) |
-| MASVS-PLATFORM-2 | MASVS-PLATFORM | `not_run` | 4/4 | 1 | `DYN-WEB-INTENT-REDIRECT`, `DYN-WEBVIEW`, `DYN-WEBVIEW-BRIDGE` (+15) |
-| MASVS-PLATFORM-3 | MASVS-PLATFORM | `not_tested` | 5/6 | 0 | `CHAIN-PENDINGINTENT-HIJACK`, `DYN-IPC-EXTRAS`, `DYN-IPC-PENDING` (+15) |
+| MASVS-PLATFORM-1 | MASVS-PLATFORM | `not_tested` | 3/5 | 0 | `CHAIN-EXPORTED-PROVIDER-TRAVERSAL`, `DYN-CONTENT-RESOLVER`, `DYN-EXEC` (+9) |
+| MASVS-PLATFORM-2 | MASVS-PLATFORM | `not_run` | 4/4 | 1 | `DYN-WEB-INTENT-REDIRECT`, `DYN-WEBVIEW`, `DYN-WEBVIEW-BRIDGE` (+17) |
+| MASVS-PLATFORM-3 | MASVS-PLATFORM | `not_tested` | 5/6 | 0 | `CHAIN-PENDINGINTENT-HIJACK`, `DYN-IPC-EXTRAS`, `DYN-IPC-PENDING` (+16) |
 | MASVS-CODE-1 | MASVS-CODE | `tested_no_finding` | 3/3 | 0 | `MANIFEST-SDK` |
 | MASVS-CODE-2 | MASVS-CODE | `not_tested` | 0/1 | 0 | — |
 | MASVS-CODE-3 | MASVS-CODE | `not_tested` | 1/5 | 0 | — |
@@ -89,7 +89,7 @@ _Control coverage (24 controls, pessimistic roll-up): `not_tested`: 21, `not_run
 
 _No failures for a control means no defect was *detected*, not that the
 control was exhaustively verified; "positive" rows are controls observed in
-the app (for example `EncryptedSharedPreferences` in use)._
+the app (for example `CertificatePinner` or encrypted DataStore in use)._
 
 ## 3. Positive controls / public configuration
 

@@ -406,6 +406,18 @@
     "WEB-RENDER-CRASH": {
       "expected": "silent",
       "reason": "Positive control not present in unhardened synthetic case."
+    },
+    "IPC-UNTYPED-PARCELABLE": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "potential",
+      "reason": "Synthetic vulnerable app targets SDK 34 and uses legacy untyped getParcelableExtra."
+    },
+    "WEB-CONTENT-ACCESS": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "potential",
+      "reason": "Synthetic vulnerable WebView loads request.getUrl() without setAllowContentAccess(false)."
     }
   }
 }

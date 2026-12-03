@@ -768,12 +768,12 @@
             },
             {
               "id": "STORE-PLAINTEXT",
-              "name": "Sensitive_value_written_to_SharedPreferences_or_private_file_without_encryption",
+              "name": "Sensitive_value_written_to_SharedPreferences_DataStore_or_private_file_without_encryption",
               "shortDescription": {
-                "text": "Sensitive value written to SharedPreferences or private file without encryption"
+                "text": "Sensitive value written to SharedPreferences, DataStore, or private file without encryption"
               },
               "fullDescription": {
-                "text": "Plaintext credentials/PII in app-private SharedPreferences, DataStore, or files; readable when backup or root is available."
+                "text": "Plaintext credentials/PII in app-private SharedPreferences, unencrypted Jetpack DataStore, or files; readable when backup or root is available."
               },
               "defaultConfiguration": {
                 "level": "warning"
@@ -791,7 +791,7 @@
                 ]
               },
               "help": {
-                "text": "Encrypt sensitive values with EncryptedSharedPreferences or AndroidKeyStore-backed encryption before putString/putInt."
+                "text": "Encrypt sensitive values using Jetpack DataStore with Google Tink AEAD backed by AndroidKeyStore before persisting keys or files."
               },
               "relationships": [
                 {
@@ -1901,7 +1901,7 @@
           "ruleId": "STORE-PLAINTEXT",
           "level": "warning",
           "message": {
-            "text": "Sensitive value written to SharedPreferences or private file without encryption: 4 occurrence(s) across 1 file(s); impact: Plaintext credentials/PII in app-private SharedPreferences, DataStore, or files; readable when backup or root is available."
+            "text": "Sensitive value written to SharedPreferences, DataStore, or private file without encryption: 4 occurrence(s) across 1 file(s); impact: Plaintext credentials/PII in app-private SharedPreferences, unencrypted Jetpack DataStore, or files; readable when backup or root is available."
           },
           "locations": [
             {

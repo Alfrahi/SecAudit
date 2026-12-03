@@ -5579,11 +5579,15 @@ class TestReportBaselineAndCoverage(unittest.TestCase):
         findings = [
             {"rule_id": "NET-TRUST-ALL", "title": "TLS trust-all", "severity": "critical",
              "masvs": "MASVS-NETWORK-2", "evidence": "e"},
-            {"rule_id": "PLAT-ENCRYPTED-SP", "title": "Encrypted SP", "severity": "info",
+            {"rule_id": "STORE-ENCRYPTED-DATASTORE", "title": "Encrypted DataStore", "severity": "info",
              "masvs": "MASVS-STORAGE-1", "positive": True, "evidence": "e"},
             {"rule_id": "MANIFEST-SDK", "title": "old target sdk", "severity": "info",
              "masvs": "MASVS-RESILIENCE-2", "evidence": "e"},
         ]
+        self.assertNotIn("PLAT-ENCRYPTED-SP", RC.POSITIVE)
+        self.assertNotIn("PLAT-ENCRYPTED-SP", R.POSITIVE_IDS)
+        self.assertIn("STORE-ENCRYPTED-DATASTORE", RC.POSITIVE)
+        self.assertIn("STORE-ENCRYPTED-DATASTORE", R.POSITIVE_IDS)
         table = R._masvs_table(findings)
         self.assertIn("| MASVS-NETWORK-2 | 1 | Critical | fail |", table)
         self.assertIn("| MASVS-STORAGE-1 | 0 | Informational | positive |", table)
@@ -6550,6 +6554,10 @@ class TestRuleCorpus(unittest.TestCase):
                 'editor.putString("user_pin", pin);',
                 'editor.putStringSet("auth_tokens", tokenSet);',
                 'val k = stringPreferencesKey("refresh_token");',
+                ("DsKt.kt", 'val p = intPreferencesKey("user_pin")\nval t = longPreferencesKey("session_token")'),
+                ("DsKt.kt", 'val b = booleanPreferencesKey("biometric_token")\nval f = floatPreferencesKey("card_balance")\nval d = doublePreferencesKey("account_limit")'),
+                ("ProtoDs.kt", 'val ds = DataStoreFactory.create(serializer = UserPrefsSerializer, produceFile = { filesDir })'),
+                ("ProtoDelegate.kt", 'val Context.userPrefsStore by dataStore(fileName = "user_prefs.pb", serializer = UserPrefsSerializer)'),
                 'FileOutputStream fos = openFileOutput("auth_token.json", Context.MODE_PRIVATE);',
             ],
             [
@@ -6561,6 +6569,8 @@ class TestRuleCorpus(unittest.TestCase):
                 'editor.putString("auth_token_metric", String.valueOf(now));',
                 'editor.putString("last_token_refresh_time", date.getTime() + "");',
                 'val k = stringPreferencesKey("ui_theme");',
+                ("DsKt.kt", 'val retries = intPreferencesKey("pin_retry_count")\nval ts = longPreferencesKey("token_expires_ts")\nval idx = intPreferencesKey("spinner_index")'),
+                ("EncProtoDs.kt", 'import com.google.crypto.tink.Aead\nval ds = DataStoreFactory.create(serializer = EncryptedUserSerializer(aead), produceFile = { filesDir })'),
                 'FileOutputStream fos = openFileOutput("analytics_cache.json", Context.MODE_PRIVATE);',
             ],
         ),
@@ -7359,6 +7369,61 @@ class TestRuleCorpus(unittest.TestCase):
                 'Intent intent = Intent.parseUri(url, 0);',
                 ("SchemeKt.kt", 'val intent = Intent.parseUri(url, Intent.URI_INTENT_SCHEME)\nintent.addCategory(Intent.CATEGORY_BROWSABLE)\nintent.component = null\nintent.selector = null\nstartActivity(intent)'),
                 ("SchemeKt.kt", 'val intent = Intent.parseUri(url, Intent.URI_INTENT_SCHEME).apply {\n    addCategory(Intent.CATEGORY_BROWSABLE)\n    component = null\n    selector = null\n}'),
+            ],
+        ),
+        "STORE-ENCRYPTED-DATASTORE": (
+            [
+                ("TinkDs.kt", 'import com.google.crypto.tink.Aead\nobject EncSerializer : Serializer<Prefs> {}\nval ds = DataStoreFactory.create(serializer = EncSerializer, produceFile = { filesDir })'),
+                'class KeystoreSerializer implements Serializer<byte[]> {\n  void init() throws Exception { KeyStore.getInstance("AndroidKeyStore"); Cipher.getInstance("AES/GCM/NoPadding"); }\n}',
+            ],
+            [
+                ("PlainDs.kt", 'object PlainSerializer : Serializer<Prefs> {}\nval ds = DataStoreFactory.create(serializer = PlainSerializer, produceFile = { filesDir })'),
+                'EncryptedSharedPreferences.create(ctx, "prefs", masterKey, keyScheme, valScheme);',
+            ],
+        ),
+        "WEB-CONTENT-ACCESS": (
+            [
+                'webView.getSettings().setAllowContentAccess(true);\nwebView.loadUrl("https://untrusted.example/page");',
+                'webView.getSettings().setJavaScriptEnabled(true);\nwebView.loadUrl("https://untrusted.example/app");',
+            ],
+            [
+                'WebSettings s = webView.getSettings();\ns.setJavaScriptEnabled(false);\ns.setAllowFileAccess(false);\ns.setAllowContentAccess(false);\nwebView.loadUrl("https://trusted.example/app");',
+                'WebSettings s = webView.getSettings();\ns.setJavaScriptEnabled(false);\ns.setAllowFileAccess(false);\nWebViewAssetLoader loader = new WebViewAssetLoader.Builder().build();',
+                'webView.loadUrl("file:///android_asset/help.html");',
+            ],
+        ),
+        "WEB-EVALUATE-JS": (
+            [
+                'webView.evaluateJavascript("window.onUser(\'" + userInput + "\')", null);',
+                'webView.evaluateJavascript(jsPayload, null);',
+                ("EvalKt.kt", 'webView.evaluateJavascript("window.setToken(\'$token\')", null)'),
+            ],
+            [
+                'webView.evaluateJavascript("window.onReady()", null);',
+                'webView.evaluateJavascript("window.render(" + JSONObject.quote(title) + ")", null);',
+            ],
+        ),
+        "IPC-PENDING-UNSAFE-IMPLICIT": (
+            [
+                'PendingIntent.getBroadcast(ctx, 1, implicitIntent, PendingIntent.FLAG_MUTABLE | PendingIntent.FLAG_ALLOW_UNSAFE_IMPLICIT_INTENT);',
+                ("PiUnsafe.kt", 'val pi = PendingIntent.getActivity(ctx, 0, intent, PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_ALLOW_UNSAFE_IMPLICIT_INTENT)'),
+            ],
+            [
+                'PendingIntent.getBroadcast(ctx, 1, explicitIntent, PendingIntent.FLAG_IMMUTABLE);',
+                'PendingIntent.getBroadcast(ctx, 1, explicitIntent, PendingIntent.FLAG_MUTABLE);',
+            ],
+        ),
+        "IPC-UNTYPED-PARCELABLE": (
+            [
+                'Intent next = getIntent().getParcelableExtra("next_intent");',
+                'MyData data = (MyData) intent.getSerializableExtra("payload");',
+                ("ParcelKt.kt", 'val target = intent.getParcelableExtra<Intent>("target")'),
+            ],
+            [
+                'MyData data = intent.getParcelableExtra("payload", MyData.class);',
+                'MyData data = IntentCompat.getParcelableExtra(intent, "payload", MyData.class);',
+                'if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {\n    data = intent.getParcelableExtra("payload", MyData.class);\n} else {\n    data = intent.getParcelableExtra("payload");\n}',
+                ("ParcelKt.kt", 'val data = intent.getParcelableExtra("payload", MyData::class.java)'),
             ],
         ),
     }
