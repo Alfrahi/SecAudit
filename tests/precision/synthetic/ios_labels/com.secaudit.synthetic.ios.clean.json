@@ -1,0 +1,179 @@
+{
+  "package": "com.secaudit.synthetic.ios.clean",
+  "notes": "Synthetic hardened iOS IPA negative control verifying zero false positives across all defect IOS-* rules.",
+  "rules": {
+    "IOS-ENT-APP-GROUPS": {
+      "expected": "silent",
+      "reason": "Hardened iOS bundle in com.secaudit.synthetic.ios.clean avoids insecure Info.plist, entitlement, privacy, and Mach-O defect patterns."
+    },
+    "IOS-ENT-ASSOCIATED-DOMAINS": {
+      "expected": "silent",
+      "reason": "Hardened iOS bundle in com.secaudit.synthetic.ios.clean avoids insecure Info.plist, entitlement, privacy, and Mach-O defect patterns."
+    },
+    "IOS-ENT-DEBUGGABLE": {
+      "expected": "silent",
+      "reason": "Hardened iOS bundle in com.secaudit.synthetic.ios.clean avoids insecure Info.plist, entitlement, privacy, and Mach-O defect patterns."
+    },
+    "IOS-ENT-DEV-APS": {
+      "expected": "silent",
+      "reason": "Hardened iOS bundle in com.secaudit.synthetic.ios.clean avoids insecure Info.plist, entitlement, privacy, and Mach-O defect patterns."
+    },
+    "IOS-ENT-ICLOUD": {
+      "expected": "silent",
+      "reason": "Hardened iOS bundle in com.secaudit.synthetic.ios.clean avoids insecure Info.plist, entitlement, privacy, and Mach-O defect patterns."
+    },
+    "IOS-ENT-KEYCHAIN-GROUPS": {
+      "expected": "silent",
+      "reason": "Hardened iOS bundle in com.secaudit.synthetic.ios.clean avoids insecure Info.plist, entitlement, privacy, and Mach-O defect patterns."
+    },
+    "IOS-ENT-PRIVILEGED-SANDBOX": {
+      "expected": "silent",
+      "reason": "Hardened iOS bundle in com.secaudit.synthetic.ios.clean avoids insecure Info.plist, entitlement, privacy, and Mach-O defect patterns."
+    },
+    "IOS-MACHO-ALLOW-ANY-HTTPS": {
+      "expected": "silent",
+      "reason": "Hardened iOS bundle in com.secaudit.synthetic.ios.clean avoids insecure Info.plist, entitlement, privacy, and Mach-O defect patterns."
+    },
+    "IOS-MACHO-ANTIDEBUG": {
+      "expected": "silent",
+      "reason": "Hardened iOS bundle in com.secaudit.synthetic.ios.clean avoids insecure Info.plist, entitlement, privacy, and Mach-O defect patterns."
+    },
+    "IOS-MACHO-BANNED-STRING-IMPORT": {
+      "expected": "silent",
+      "reason": "Hardened iOS bundle in com.secaudit.synthetic.ios.clean avoids insecure Info.plist, entitlement, privacy, and Mach-O defect patterns."
+    },
+    "IOS-MACHO-CLEARTEXT": {
+      "expected": "silent",
+      "reason": "Hardened iOS bundle in com.secaudit.synthetic.ios.clean avoids insecure Info.plist, entitlement, privacy, and Mach-O defect patterns."
+    },
+    "IOS-MACHO-COMMAND-EXEC-IMPORT": {
+      "expected": "silent",
+      "reason": "Hardened iOS bundle in com.secaudit.synthetic.ios.clean avoids insecure Info.plist, entitlement, privacy, and Mach-O defect patterns."
+    },
+    "IOS-MACHO-CRYPTO-CCRYPT": {
+      "expected": "silent",
+      "reason": "Hardened iOS bundle in com.secaudit.synthetic.ios.clean avoids insecure Info.plist, entitlement, privacy, and Mach-O defect patterns."
+    },
+    "IOS-MACHO-CRYPTO-ECB": {
+      "expected": "silent",
+      "reason": "Hardened iOS bundle in com.secaudit.synthetic.ios.clean avoids insecure Info.plist, entitlement, privacy, and Mach-O defect patterns."
+    },
+    "IOS-MACHO-CUSTOM-KEYBOARD": {
+      "expected": "silent",
+      "reason": "Hardened iOS bundle in com.secaudit.synthetic.ios.clean avoids insecure Info.plist, entitlement, privacy, and Mach-O defect patterns."
+    },
+    "IOS-MACHO-DOCUMENT-PICKER": {
+      "expected": "silent",
+      "reason": "Hardened iOS bundle in com.secaudit.synthetic.ios.clean avoids insecure Info.plist, entitlement, privacy, and Mach-O defect patterns."
+    },
+    "IOS-MACHO-DYNAMIC-LOADER-IMPORT": {
+      "expected": "silent",
+      "reason": "Hardened iOS bundle in com.secaudit.synthetic.ios.clean avoids insecure Info.plist, entitlement, privacy, and Mach-O defect patterns."
+    },
+    "IOS-MACHO-ENCRYPTED": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "confirmed"
+    },
+    "IOS-MACHO-NO-ARC": {
+      "expected": "silent",
+      "reason": "Hardened iOS bundle in com.secaudit.synthetic.ios.clean avoids insecure Info.plist, entitlement, privacy, and Mach-O defect patterns."
+    },
+    "IOS-MACHO-NO-CANARY": {
+      "expected": "silent",
+      "reason": "Hardened iOS bundle in com.secaudit.synthetic.ios.clean avoids insecure Info.plist, entitlement, privacy, and Mach-O defect patterns."
+    },
+    "IOS-MACHO-NO-PIE": {
+      "expected": "silent",
+      "reason": "Hardened iOS bundle in com.secaudit.synthetic.ios.clean avoids insecure Info.plist, entitlement, privacy, and Mach-O defect patterns."
+    },
+    "IOS-MACHO-NSUSERDEFAULTS": {
+      "expected": "silent",
+      "reason": "Hardened iOS bundle in com.secaudit.synthetic.ios.clean avoids insecure Info.plist, entitlement, privacy, and Mach-O defect patterns."
+    },
+    "IOS-MACHO-PASTEBOARD": {
+      "expected": "silent",
+      "reason": "Hardened iOS bundle in com.secaudit.synthetic.ios.clean avoids insecure Info.plist, entitlement, privacy, and Mach-O defect patterns."
+    },
+    "IOS-MACHO-SECRET": {
+      "expected": "silent",
+      "reason": "Hardened iOS bundle in com.secaudit.synthetic.ios.clean avoids insecure Info.plist, entitlement, privacy, and Mach-O defect patterns."
+    },
+    "IOS-MACHO-SQL-INJECTION": {
+      "expected": "silent",
+      "reason": "Hardened iOS bundle in com.secaudit.synthetic.ios.clean avoids insecure Info.plist, entitlement, privacy, and Mach-O defect patterns."
+    },
+    "IOS-MACHO-TLS-VALIDATION": {
+      "expected": "silent",
+      "reason": "Hardened iOS bundle in com.secaudit.synthetic.ios.clean avoids insecure Info.plist, entitlement, privacy, and Mach-O defect patterns."
+    },
+    "IOS-MACHO-UIWEBVIEW": {
+      "expected": "silent",
+      "reason": "Hardened iOS bundle in com.secaudit.synthetic.ios.clean avoids insecure Info.plist, entitlement, privacy, and Mach-O defect patterns."
+    },
+    "IOS-MACHO-UNENCRYPTED": {
+      "expected": "silent",
+      "reason": "Hardened iOS bundle in com.secaudit.synthetic.ios.clean avoids insecure Info.plist, entitlement, privacy, and Mach-O defect patterns."
+    },
+    "IOS-MACHO-WEAK-CRYPTO-IMPORT": {
+      "expected": "silent",
+      "reason": "Hardened iOS bundle in com.secaudit.synthetic.ios.clean avoids insecure Info.plist, entitlement, privacy, and Mach-O defect patterns."
+    },
+    "IOS-PLIST-APP-EXTENSION": {
+      "expected": "silent",
+      "reason": "Hardened iOS bundle in com.secaudit.synthetic.ios.clean avoids insecure Info.plist, entitlement, privacy, and Mach-O defect patterns."
+    },
+    "IOS-PLIST-ATS-ARBITRARY-LOADS": {
+      "expected": "silent",
+      "reason": "Hardened iOS bundle in com.secaudit.synthetic.ios.clean avoids insecure Info.plist, entitlement, privacy, and Mach-O defect patterns."
+    },
+    "IOS-PLIST-ATS-WEAK-TLS": {
+      "expected": "silent",
+      "reason": "Hardened iOS bundle in com.secaudit.synthetic.ios.clean avoids insecure Info.plist, entitlement, privacy, and Mach-O defect patterns."
+    },
+    "IOS-PLIST-BACKGROUND-SNAPSHOT": {
+      "expected": "silent",
+      "reason": "Hardened iOS bundle in com.secaudit.synthetic.ios.clean avoids insecure Info.plist, entitlement, privacy, and Mach-O defect patterns."
+    },
+    "IOS-PLIST-DOCUMENT-TYPES": {
+      "expected": "silent",
+      "reason": "Hardened iOS bundle in com.secaudit.synthetic.ios.clean avoids insecure Info.plist, entitlement, privacy, and Mach-O defect patterns."
+    },
+    "IOS-PLIST-FILE-SHARING": {
+      "expected": "silent",
+      "reason": "Hardened iOS bundle in com.secaudit.synthetic.ios.clean avoids insecure Info.plist, entitlement, privacy, and Mach-O defect patterns."
+    },
+    "IOS-PLIST-KEYBOARD-OPEN-ACCESS": {
+      "expected": "silent",
+      "reason": "Hardened iOS bundle in com.secaudit.synthetic.ios.clean avoids insecure Info.plist, entitlement, privacy, and Mach-O defect patterns."
+    },
+    "IOS-PLIST-PRIVACY-PERMISSIONS": {
+      "expected": "silent",
+      "reason": "Hardened iOS bundle in com.secaudit.synthetic.ios.clean avoids insecure Info.plist, entitlement, privacy, and Mach-O defect patterns."
+    },
+    "IOS-PLIST-QUERY-SCHEMES": {
+      "expected": "silent",
+      "reason": "Hardened iOS bundle in com.secaudit.synthetic.ios.clean avoids insecure Info.plist, entitlement, privacy, and Mach-O defect patterns."
+    },
+    "IOS-PLIST-URL-SCHEMES": {
+      "expected": "silent",
+      "reason": "Hardened iOS bundle in com.secaudit.synthetic.ios.clean avoids insecure Info.plist, entitlement, privacy, and Mach-O defect patterns."
+    },
+    "IOS-PRIVACY-MANIFEST-API": {
+      "expected": "silent",
+      "reason": "Hardened iOS bundle in com.secaudit.synthetic.ios.clean avoids insecure Info.plist, entitlement, privacy, and Mach-O defect patterns."
+    },
+    "IOS-PRIVACY-MANIFEST-MISSING": {
+      "expected": "silent",
+      "reason": "Hardened iOS bundle in com.secaudit.synthetic.ios.clean avoids insecure Info.plist, entitlement, privacy, and Mach-O defect patterns."
+    },
+    "IOS-PRIVACY-MANIFEST-TRACKING": {
+      "expected": "silent",
+      "reason": "Hardened iOS bundle in com.secaudit.synthetic.ios.clean avoids insecure Info.plist, entitlement, privacy, and Mach-O defect patterns."
+    },
+    "IOS-XPLAT-CAPACITOR-PLUGINS": {
+      "expected": "silent",
+      "reason": "Hardened iOS bundle in com.secaudit.synthetic.ios.clean avoids insecure Info.plist, entitlement, privacy, and Mach-O defect patterns."
+    }
+  }
+}

@@ -1515,7 +1515,7 @@ class TestIosPipelineParityExtensions(unittest.TestCase):
                 self.assertEqual(rc_auto_pkg, 0)
                 mock_ios_dyn.assert_called_once()
 
-                # --attach on Android target emits a clear warning and continues without passing attach to dynamic.run
+                # --attach on Android target forwards attach=True to dynamic.run (running process / Frida-Gadget)
                 android_apk = root / "empty_apks" / "sample.apk"
                 android_apk.write_bytes(b"PK")
                 with mock.patch("lib.dynamic.run", return_value=0) as mock_and_dyn, \
@@ -1523,7 +1523,8 @@ class TestIosPipelineParityExtensions(unittest.TestCase):
                     rc_and_att = CLI.main(["dynamic", "--apk", str(android_apk), "--platform", "android", "--attach", "--duration", "1", "--config", str(cfg_auto_file)])
                 self.assertEqual(rc_and_att, 0)
                 mock_and_dyn.assert_called_once()
-                self.assertTrue(any("--attach is iOS-only" in str(a) for call in mock_warn.call_args_list for a in call[0]))
+                self.assertTrue(mock_and_dyn.call_args.kwargs.get("attach"))
+                self.assertFalse(any("--attach is iOS-only" in str(a) for call in mock_warn.call_args_list for a in call[0]))
             finally:
                 C.CONFIG.clear()
                 C.CONFIG.update(old_cfg_auto)

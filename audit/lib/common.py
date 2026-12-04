@@ -741,6 +741,8 @@ KNOWN_CONFIG_SCHEMA = {
         "dependency_check": (str,),
         "zap_sh": (str,),
         "apksigner": (str,),
+        "zipalign": (str,),
+        "bundletool": (str,),
         "aapt": (str,),
         "aapt2": (str,),
         "emulator": (str,),
@@ -2251,8 +2253,23 @@ def workdir_for(apk, cfg: Config | dict | None = None, *, update_index: bool = T
     ``apk.path`` markers, ``inventory.json`` package metadata, and stem
     resolution when the index is absent, corrupt, unverified, or stale.
     """
-    apk_p = str(Path(apk).resolve())
+    apk_path_obj = Path(apk).resolve()
+    apk_p = str(apk_path_obj)
     wd = work_dir(cfg=cfg)
+    if wd.exists():
+        try:
+            rel_parts = apk_path_obj.relative_to(wd.resolve()).parts
+        except ValueError:
+            rel_parts = ()
+        if (
+            len(rel_parts) == 3
+            and _is_safe_slug(rel_parts[0])
+            and (
+                (rel_parts[1] == "aab_extract" and (apk_path_obj.parent / "aab_meta.json").is_file())
+                or (rel_parts[1] == "gadget" and (apk_path_obj.parent / "gadget.json").is_file())
+            )
+        ):
+            return wd / rel_parts[0]
     if not wd.exists():
         return wd / slugify(Path(apk).stem)
 
@@ -2683,6 +2700,20 @@ def now_iso() -> str:
 
 def which(bin_name: str) -> str | None:
     return shutil.which(bin_name)
+
+
+def analyzers_venv_bin(bin_name: str, *, require_executable: bool = True) -> str | None:
+    """Resolve a bare CLI executable from the optional ``.venv-analyzers/bin`` dir."""
+    raw = str(bin_name or "").strip()
+    if not raw or "/" in raw or os.sep in raw or (os.altsep and os.altsep in raw):
+        return None
+    cand = ROOT / ".venv-analyzers" / "bin" / raw
+    try:
+        if cand.is_file() and (not require_executable or os.access(cand, os.X_OK)):
+            return str(cand)
+    except OSError:
+        return None
+    return None
 
 
 @lru_cache(maxsize=1)

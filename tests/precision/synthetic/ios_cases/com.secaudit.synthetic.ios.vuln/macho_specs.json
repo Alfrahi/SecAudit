@@ -1,0 +1,37 @@
+{
+  "Payload/VulnApp.app/VulnApp": {
+    "pie": false,
+    "cryptid": 0,
+    "symbols": [
+      "_objc_msgSend",
+      "_strcpy",
+      "_system",
+      "_CC_MD5",
+      "_dlopen",
+      "_CCCrypt",
+      "_kCCOptionECBMode",
+      "_ptrace",
+      "_SecTrustEvaluateWithError"
+    ],
+    "objc_selectors": [
+      "allowsAnyHTTPSCertificateForHost:",
+      "generalPasteboard",
+      "standardUserDefaults",
+      "documentPicker:didPickDocumentsAtURLs:",
+      "requestSupplementaryLexiconWithCompletion:",
+      "stringByEvaluatingJavaScriptFromString:"
+    ],
+    "objc_classes": [
+      "UIWebView",
+      "UIPasteboard",
+      "NSUserDefaults",
+      "UIDocumentPickerViewController",
+      "UIInputViewController"
+    ],
+    "cstrings": [
+      "http://api.ios-insecure.test/v1/session",
+      "iosApiSecret=Sup3rS3cretSynthIosKeyValue99",
+      "SELECT * FROM users WHERE id = '%@'"
+    ]
+  }
+}

@@ -1,0 +1,116 @@
+{
+  "package": "com.secaudit.synthetic.xplat.vuln",
+  "notes": "Synthetic vulnerable cross-platform corpus covering all 21 XPLAT-* rules across RN, Flutter, Unity, Xamarin, Cordova, and Capacitor.",
+  "rules": {
+    "MANIFEST-FRAMEWORK": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "confirmed"
+    },
+    "XPLAT-CAPACITOR-CLEARTEXT": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "likely"
+    },
+    "XPLAT-CAPACITOR-CONFIG": {
+      "expected": "fire",
+      "severity": "high",
+      "confidence": "confirmed"
+    },
+    "XPLAT-CAPACITOR-SECRET": {
+      "expected": "fire",
+      "severity": "high",
+      "confidence": "potential"
+    },
+    "XPLAT-CAPACITOR-STORAGE": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "likely"
+    },
+    "XPLAT-CORDOVA-CLEARTEXT": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "likely"
+    },
+    "XPLAT-CORDOVA-CONFIG": {
+      "expected": "fire",
+      "severity": "high",
+      "confidence": "confirmed"
+    },
+    "XPLAT-CORDOVA-SECRET": {
+      "expected": "fire",
+      "severity": "high",
+      "confidence": "potential"
+    },
+    "XPLAT-CORDOVA-STORAGE": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "likely"
+    },
+    "XPLAT-FLUTTER-CLEARTEXT": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "likely"
+    },
+    "XPLAT-FLUTTER-METADATA": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "confirmed"
+    },
+    "XPLAT-FLUTTER-SECRET": {
+      "expected": "fire",
+      "severity": "high",
+      "confidence": "potential"
+    },
+    "XPLAT-RN-ASYNCSTORAGE": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "likely"
+    },
+    "XPLAT-RN-CLEARTEXT": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "likely"
+    },
+    "XPLAT-RN-HERMES": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "confirmed"
+    },
+    "XPLAT-RN-SECRET": {
+      "expected": "fire",
+      "severity": "high",
+      "confidence": "potential"
+    },
+    "XPLAT-UNITY-CLEARTEXT": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "potential"
+    },
+    "XPLAT-UNITY-IL2CPP": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "confirmed"
+    },
+    "XPLAT-UNITY-SECRET": {
+      "expected": "fire",
+      "severity": "high",
+      "confidence": "potential"
+    },
+    "XPLAT-XAMARIN-ASSEMBLIES": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "confirmed"
+    },
+    "XPLAT-XAMARIN-CLEARTEXT": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "potential"
+    },
+    "XPLAT-XAMARIN-SECRET": {
+      "expected": "fire",
+      "severity": "high",
+      "confidence": "potential"
+    }
+  }
+}

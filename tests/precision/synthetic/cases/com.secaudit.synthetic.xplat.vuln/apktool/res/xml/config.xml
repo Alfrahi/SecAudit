@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<widget id="com.secaudit.synthetic.xplat.vuln" version="1.0.0">
+  <access origin="*" />
+  <allow-navigation href="http://portal.cordova-insecure.test/*" />
+  <preference name="AndroidInsecureFileModeEnabled" value="true" />
+</widget>

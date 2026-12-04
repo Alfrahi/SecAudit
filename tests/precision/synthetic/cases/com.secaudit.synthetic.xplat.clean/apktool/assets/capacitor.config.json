@@ -1,0 +1,12 @@
+{
+  "appId": "com.secaudit.synthetic.xplat.clean",
+  "appName": "XplatClean",
+  "webDir": "public",
+  "server": {
+    "cleartext": false,
+    "androidScheme": "https"
+  },
+  "android": {
+    "allowMixedContent": false
+  }
+}

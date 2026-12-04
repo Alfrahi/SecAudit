@@ -1,0 +1,16 @@
+{
+  "package": "com.secaudit.synthetic.ios.legacy",
+  "notes": "Synthetic legacy iOS IPA covering PrivacyInfo.xcprivacy omission and FairPlay cryptid=1.",
+  "rules": {
+    "IOS-MACHO-ENCRYPTED": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "confirmed"
+    },
+    "IOS-PRIVACY-MANIFEST-MISSING": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "likely"
+    }
+  }
+}

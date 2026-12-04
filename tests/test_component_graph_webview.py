@@ -1657,6 +1657,46 @@ class TestSharedParsingHelpers(unittest.TestCase):
             self.assertEqual(len(eval_locs), 1)
             self.assertIn("cb('", eval_locs[0]["snippet"])
 
+    def test_exported_fileprovider_resource_xml_and_throws_openfile_chain(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            t = Path(tmp)
+            ap = t / "apktool"
+            src = t / "jadx" / "sources"
+            _write_tree(ap, {
+                "AndroidManifest.xml": (
+                    '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.demo.prov">\n'
+                    '  <application>\n'
+                    '    <provider android:name=".VulnContentProvider" android:authorities="com.demo.prov.files" android:exported="true">\n'
+                    '      <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_paths"/>\n'
+                    '    </provider>\n'
+                    '  </application>\n'
+                    '</manifest>\n'
+                ),
+                "res/xml/file_paths.xml": '<paths><root-path name="root" path="."/></paths>\n',
+            })
+            _write_tree(src, {
+                "com/demo/prov/VulnContentProvider.java": (
+                    "package com.demo.prov;\n"
+                    "import android.content.ContentProvider;\n"
+                    "import android.net.Uri;\n"
+                    "import android.os.ParcelFileDescriptor;\n"
+                    "import java.io.File;\n"
+                    "import java.io.FileNotFoundException;\n"
+                    "public class VulnContentProvider extends ContentProvider {\n"
+                    "    @Override\n"
+                    "    public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {\n"
+                    "        return ParcelFileDescriptor.open(new File(uri.getLastPathSegment()), ParcelFileDescriptor.MODE_READ_ONLY);\n"
+                    "    }\n"
+                    "}\n"
+                ),
+            })
+            md = S.parse_manifest(ap / "AndroidManifest.xml")
+            prov = next(c for c in md["components"] if c["tag"] == "provider")
+            self.assertEqual(prov["metadata"][0]["value"], "@xml/file_paths")
+            graph = SG.build_component_graph(md, ap=ap, java_src=src)
+            chain_ids = {f.rule_id for f in SG.graph_findings(md, graph=graph)}
+            self.assertIn("CHAIN-EXPORTED-PROVIDER-TRAVERSAL", chain_ids)
+
 
 if __name__ == "__main__":
     unittest.main()

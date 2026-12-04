@@ -705,6 +705,7 @@
         "MASWE-0026"
       ],
       "mastg_tests": [
+        "MASTG-TEST-0206",
         "MASTG-TEST-0217",
         "MASTG-TEST-0218",
         "MASTG-TEST-0233",
@@ -745,6 +746,7 @@
         "MASWE-0073"
       ],
       "mastg_tests": [
+        "MASTG-TEST-0206",
         "MASTG-TEST-0319"
       ],
       "cwe": [

@@ -2540,18 +2540,131 @@ def _merge_discovered_processes(
                 prev["ppid"] = row["ppid"]
 
 
+def _attach_android_target(
+    frida_mod,
+    dev,
+    serial: str,
+    package: str,
+    activity: str | None,
+    base: Path,
+) -> tuple[Any, Any, int, int | None, int | None, tuple[Any, str] | None]:
+    """Attach to an already-running Android app or Frida-Gadget without ``frida-server``."""
+    gadget_meta = C.read_json(base / "gadget" / "gadget.json") or {}
+    gadget_port = int(gadget_meta.get("port") or 27042)
+    gadget_host = str(gadget_meta.get("listen_host") or "127.0.0.1").strip() or "127.0.0.1"
+    if gadget_host != "127.0.0.1":
+        C.warn(
+            f"gadget.json listen_host is {gadget_host!r}; "
+            f"adb forward connects to device 127.0.0.1:{gadget_port}"
+        )
+    forward_port: int | None = None
+    remote_cleanup: tuple[Any, str] | None = None
+
+    def _poll_pid(attempts: int = 8) -> int | None:
+        for idx in range(attempts):
+            probe = D.adb("-s", serial, "shell", "pidof", package, timeout=15)
+            tokens = [int(tok) for tok in (probe.stdout or "").strip().split() if tok.isdigit()]
+            if tokens:
+                return tokens[0]
+            if idx + 1 < attempts:
+                time.sleep(0.5)
+        return None
+
+    pid = _poll_pid(attempts=1)
+    if pid is None:
+        C.log(f"{package} not running on {serial}; launching before attach")
+        _launch_app(serial, package, activity)
+        pid = _poll_pid(attempts=10)
+
+    def _raw_sess_pid(sess_obj) -> int | None:
+        raw_p = getattr(sess_obj, "pid", None)
+        if isinstance(raw_p, int) and not isinstance(raw_p, bool):
+            return int(raw_p)
+        return None
+
+    # 1. Try attaching on the selected Frida device first (works with frida-server or USB Gadget).
+    if dev is not None:
+        targets: list[int | str] = ([pid] if pid is not None else []) + [package, "Gadget"]
+        for target in targets:
+            try:
+                if target == "Gadget" and pid is None:
+                    C.warn(f"attaching by process name 'Gadget' on {serial}; ensure only {package} Gadget is active")
+                sess = dev.attach(target)
+                raw_pid = _raw_sess_pid(sess)
+                eff_pid = int(pid) if (pid is not None and int(pid) > 0) else (raw_pid or 0)
+                return dev, sess, eff_pid, raw_pid, None, None
+            except Exception:
+                continue
+
+    # 2. Fall back to loopback adb-forwarded Frida-Gadget socket on non-rooted devices.
+    fwd = D.adb("-s", serial, "forward", f"tcp:{gadget_port}", f"tcp:{gadget_port}", timeout=20)
+    if getattr(fwd, "returncode", 1) == 0:
+        forward_port = gadget_port
+        remote_addr = f"127.0.0.1:{gadget_port}"
+        try:
+            mgr = frida_mod.get_device_manager()
+            rdev = None
+            added_remote = False
+            enum_fn = getattr(mgr, "enumerate_devices", None)
+            if callable(enum_fn):
+                devs = enum_fn()
+                if isinstance(devs, (list, tuple)):
+                    for cand in devs:
+                        cid = str(getattr(cand, "id", "") or "")
+                        cname = str(getattr(cand, "name", "") or "")
+                        if remote_addr in cid or cid == f"socket@{remote_addr}" or cname == remote_addr:
+                            rdev = cand
+                            break
+            if rdev is None:
+                rdev = mgr.add_remote_device(remote_addr)
+                added_remote = True
+                remote_cleanup = (mgr, remote_addr)
+            for target in ("Gadget", package):
+                try:
+                    if target == "Gadget" and pid is None:
+                        C.warn(f"attaching via forwarded Gadget on {remote_addr}; verify {package} foreground target")
+                    sess = rdev.attach(target)
+                    raw_pid = _raw_sess_pid(sess)
+                    eff_pid = int(pid) if (pid is not None and int(pid) > 0) else (raw_pid or 0)
+                    return rdev, sess, eff_pid, raw_pid, forward_port, remote_cleanup
+                except Exception:
+                    continue
+            if added_remote and callable(getattr(mgr, "remove_remote_device", None)):
+                try:
+                    mgr.remove_remote_device(remote_addr)
+                except Exception:
+                    pass
+                remote_cleanup = None
+        except Exception:
+            pass
+    if forward_port is not None:
+        try:
+            D.adb("-s", serial, "forward", "--remove", f"tcp:{forward_port}", timeout=15)
+        except Exception:
+            pass
+    raise RuntimeError(
+        f"could not attach to {package} or Frida-Gadget on {serial} "
+        "(launch the Gadget-patched APK or start frida-server)"
+    )
+
+
 def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
         opts: dict | None = None, via_proxy: bool = False,
         cfg: C.Config | dict | None = None,
         no_clear: bool = False,
-        exercise: str | None = None) -> int:
+        exercise: str | None = None,
+        proxy_engine: str = "zap",
+        attach: bool = False) -> int:
     import frida  # type: ignore
+    from . import aab as AAB
     from . import frida_setup as FS
     from . import zap as Z
 
     c = C.as_config(cfg)
     effective_exercise = _resolve_exercise_mode(exercise if exercise is not None else c.get("dynamic.exercise", "none"))
-    clear_data = (not no_clear) and bool(c.get("dynamic.clear_data", True))
+    clear_data = (not no_clear) and (not attach) and bool(c.get("dynamic.clear_data", True))
+    if attach and not no_clear and bool(c.get("dynamic.clear_data", True)):
+        C.log("Android --attach: preserving existing app data and avoiding pm clear / uninstall")
     dev_cfg = c.get("device", {})
     serial = D.select_device(
         prefer_emulator=dev_cfg.get("preference", "emulator") == "emulator",
@@ -2559,18 +2672,36 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
     )
     if not serial:
         raise C.StageUnavailable("no device available")
-    if not FS.ensure_running(serial, cfg=c):
+    if not attach and not FS.ensure_running(serial, cfg=c):
         raise C.StageUnavailable("frida-server unavailable")
 
     if not apks:
         C.warn(f"no APKs found in {C.apks_dir(cfg=c)}")
         return 1
 
+    resolved_targets: list[tuple[Path, Path]] = []
+    for raw_target in apks:
+        raw_p = Path(raw_target)
+        if AAB.is_aab(raw_p):
+            eff_apk, aab_meta = AAB.resolve_aab_if_needed(raw_p, cfg=c)
+            if aab_meta and aab_meta.get("split_dynamic_limited"):
+                raise C.StageUnavailable(
+                    f"{raw_p.name}: bundletool is required to build an installable universal APK "
+                    "from .aab for dynamic analysis"
+                )
+            resolved_targets.append((raw_p, eff_apk))
+        else:
+            resolved_targets.append((raw_p, raw_p))
+
+    effective_proxy_engine = str(proxy_engine or "zap").strip().lower()
+    if effective_proxy_engine not in ("zap", "mitmproxy"):
+        effective_proxy_engine = "zap"
+    use_mitmproxy = bool(via_proxy and effective_proxy_engine == "mitmproxy")
     failed = False
     proxy_applied = False
     prev_proxy = ""
     try:
-        if via_proxy:
+        if via_proxy and not use_mitmproxy:
             # Only ever passive: configure the proxy, verify its listener port
             # is actually reachable, then mirror what the app sends.
             try:
@@ -2613,9 +2744,14 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                             )
                             via_proxy = False
 
-        dev = frida.get_device(serial, timeout=10)
-        for apk in apks:
-            base = C.workdir_for(apk, cfg=c)
+        dev = None
+        try:
+            dev = frida.get_device(serial, timeout=10)
+        except Exception:
+            if not attach:
+                raise
+        for orig_apk, apk in resolved_targets:
+            base = C.workdir_for(orig_apk, cfg=c)
             inv = C.read_json(base / "inventory.json") or {}
             package = pkg or inv.get("package")
             if not package:
@@ -2623,7 +2759,7 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                 # of spawning "unknown.<stem>", which frida cannot resolve.
                 from . import inventory as INV
 
-                package = INV.package_of(apk, cfg=c) or f"unknown.{apk.stem}"
+                package = INV.package_of(apk, cfg=c) or f"unknown.{orig_apk.stem}"
             outdir = base / "dynamic"
             outdir.mkdir(parents=True, exist_ok=True)
 
@@ -2639,9 +2775,26 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
 
             was_installed = D.pkg_installed(serial, package)
             installed_here = False
+            install_apk = apk
+            if attach and not was_installed:
+                gadget_meta = C.read_json(base / "gadget" / "gadget.json") or {}
+                patched_raw = (
+                    str(gadget_meta.get("patched_apk") or "").strip()
+                    if isinstance(gadget_meta, dict)
+                    else ""
+                )
+                if patched_raw:
+                    patched_cand = Path(patched_raw)
+                    if patched_cand.is_file():
+                        install_apk = patched_cand
+                    else:
+                        C.warn(
+                            f"gadget.json patched_apk not found ({patched_cand}); "
+                            f"installing {apk.name}"
+                        )
             if not was_installed:
-                C.log(f"installing {apk.name} on {serial}")
-                if not D.install(serial, apk, cfg=c):
+                C.log(f"installing {install_apk.name} on {serial}")
+                if not D.install(serial, install_apk, cfg=c):
                     C.warn("install failed, skipping")
                     failed = True
                     continue
@@ -2746,7 +2899,7 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                 nonlocal saved
                 if saved:
                     return None
-                proc_cov = _finalize_process_coverage() if spawned_pid is not None else None
+                proc_cov = _finalize_process_coverage() if (spawned_pid is not None or attach) else None
                 try:
                     summary = _persist(
                         outdir, events, cfg=c,
@@ -2768,20 +2921,51 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                     C.warn(f"could not persist dynamic events: {exc}")
                     return None
 
+            mitm_handle = None
+            mitm_mod = None
+            dyn_completed = False
+            attach_dev = dev
+            gadget_forward_port: int | None = None
+            remote_cleanup: tuple[Any, str] | None = None
+            raw_attach_pid: int | None = None
             try:
-                # Spawn suspended, attach, install hooks, then resume.  Because the Java
-                # bridge is embedded in the script, the installers run as soon as ART is
-                # initialised - i.e. before Activity.onCreate, giving full coverage.
-                C.log(f"spawning {package} (suspended)")
-                D.adb("-s", serial, "shell", "am", "force-stop", package, timeout=60)
-                activity = _launchable_activity(inv)
-                pid = dev.spawn([package])
-                spawned_pid = int(pid)
-                session = dev.attach(pid)
-                with child_lock:
-                    instrumented_pids.add(spawned_pid)
+                if use_mitmproxy:
+                    from . import mitmproxy_plugin as MP
+                    mitm_mod = MP
+                    try:
+                        mitm_handle = MP.start_live_proxy(
+                            base,
+                            serial=serial,
+                            package=package,
+                            cfg=c,
+                            max_timeout=(float(duration) + 30.0) if duration else None,
+                        )
+                    except Exception as exc:
+                        C.warn(f"mitmproxy unavailable ({exc}); continuing without the proxy")
+                        mitm_handle = None
 
-                if child_gating_requested:
+                activity = _launchable_activity(inv)
+                if attach:
+                    C.log(f"attaching to {package} / Frida-Gadget on {serial}")
+                    attach_dev, session, attached_pid, raw_attach_pid, gadget_forward_port, remote_cleanup = _attach_android_target(
+                        frida, dev, serial, package, activity, base,
+                    )
+                    pid = attached_pid
+                    spawned_pid = attached_pid if attached_pid > 0 else None
+                else:
+                    # Spawn suspended, attach, install hooks, then resume.  Because the Java
+                    # bridge is embedded in the script, the installers run as soon as ART is
+                    # initialised - i.e. before Activity.onCreate, giving full coverage.
+                    C.log(f"spawning {package} (suspended)")
+                    D.adb("-s", serial, "shell", "am", "force-stop", package, timeout=60)
+                    pid = dev.spawn([package])
+                    spawned_pid = int(pid)
+                    session = dev.attach(pid)
+                if spawned_pid is not None:
+                    with child_lock:
+                        instrumented_pids.add(spawned_pid)
+
+                if child_gating_requested and attach_dev is not None and not attach:
                     def _on_child_added(child) -> None:
                         cpid = int(getattr(child, "pid", 0) or 0)
                         c_ident = str(getattr(child, "identifier", "") or "")
@@ -2898,9 +3082,17 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                 script = session.create_script(js)
                 script.on("message", _events_to(events, lock=events_lock))
                 script.load()
-                dev.resume(pid)
-                # Deliver the launch intent if the activity was not started during spawn
-                _launch_app(serial, package, activity)
+                if not attach:
+                    dev.resume(pid)
+                    # Deliver the launch intent if the activity was not started during spawn
+                    _launch_app(serial, package, activity)
+                else:
+                    resume_pid = raw_attach_pid if raw_attach_pid is not None else pid
+                    try:
+                        if resume_pid is not None and callable(getattr(attach_dev, "resume", None)):
+                            attach_dev.resume(resume_pid)
+                    except Exception:
+                        pass
 
                 for _ in range(90):
                     time.sleep(1)
@@ -2909,6 +3101,9 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                         pids = _record_pidof_tokens(probe.stdout)
                         if pids:
                             pid = pids[0]
+                            if attach and pid > 0:
+                                with child_lock:
+                                    instrumented_pids.add(pid)
                         break
                 else:
                     C.warn(f"{package} never appeared; hooks may not have fired")
@@ -3019,8 +3214,9 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                 else:
                     C.err(f"{package}: no events could be persisted")
                     failed = True
-                if via_proxy:
+                if via_proxy and not use_mitmproxy:
                     Z.export(outdir / "zap", cfg=c)
+                dyn_completed = True
             except KeyboardInterrupt:
                 # A Ctrl-C outside the guarded sections stops the whole stage, but
                 # never without the evidence and the cleanup below.
@@ -3036,6 +3232,57 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                 _save_events()
                 failed = True
             finally:
+                if mitm_handle is not None and mitm_mod is not None:
+                    if dyn_completed:
+                        try:
+                            mitm_doc = mitm_mod.finish_live_proxy(
+                                mitm_handle,
+                                apk_path=orig_apk,
+                                workdir=base,
+                                package=package,
+                                cfg=c,
+                                persist=True,
+                            )
+                            if mitm_doc is not None:
+                                C.record_stage_status(
+                                    base,
+                                    "mitmproxy",
+                                    "ok",
+                                    artefacts=[mitm_mod.ARTEFACT_NAME],
+                                    cfg=c,
+                                )
+                        except Exception as mexc:
+                            C.warn(f"mitmproxy finish failed: {mexc}")
+                            mitm_mod.abort_live_proxy(mitm_handle)
+                            C.record_stage_status(
+                                base,
+                                "mitmproxy",
+                                "error",
+                                reason=C.redact(str(mexc)) or "mitmproxy finish failed",
+                                cfg=c,
+                            )
+                    else:
+                        mitm_mod.abort_live_proxy(mitm_handle)
+                        C.record_stage_status(
+                            base,
+                            "mitmproxy",
+                            "error",
+                            reason="aborted due to dynamic instrumentation failure or interrupt",
+                            cfg=c,
+                        )
+                    mitm_handle = None
+                if remote_cleanup is not None:
+                    r_mgr, r_addr = remote_cleanup
+                    try:
+                        if callable(getattr(r_mgr, "remove_remote_device", None)):
+                            r_mgr.remove_remote_device(r_addr)
+                    except Exception:
+                        pass
+                if gadget_forward_port is not None:
+                    try:
+                        D.adb("-s", serial, "forward", "--remove", f"tcp:{gadget_forward_port}", timeout=15)
+                    except Exception:
+                        pass
                 # Whatever ended this target - success, interrupt or crash - the
                 # audited app must not stay installed if it was present on device,
                 # unless --no-clear / clear_data=False requested preserving state.

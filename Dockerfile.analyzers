@@ -1,0 +1,60 @@
+# Optional containerized sidecar for SecAudit external analyzer CLIs.
+# Keeps GPL/LGPL tools (apkid, rizin, etc.) strictly isolated from the host .venv.
+# Build: docker build -f Dockerfile.analyzers -t secaudit-analyzers:latest .
+FROM python:3.12-slim
+
+ARG DEBIAN_FRONTEND=noninteractive
+ARG OSV_SCANNER_VERSION=1.9.2
+ARG OSV_SCANNER_SHA256_AMD64=d6af4b67fa5de658598bd2d445efb99e90d1734b3146962418719c4350ecb74b
+ARG OSV_SCANNER_SHA256_ARM64=9c6160afb26c79449a1f1b667323b989a57dda8fc19f22936c9ff920fd97ddfa
+ARG SYFT_VERSION=1.20.0
+ARG SYFT_SHA256_AMD64=689e12c5cbf67521ce61b9c126068f9eaabe1223e77971b2fede50033ff6b5cc
+ARG SYFT_SHA256_ARM64=53f76737ddbf425c89240d5b0be0990b1a71e66890b44f19743221b17e6ee635
+ARG APKID_VERSION=2.1.5
+ARG SEMGREP_VERSION=1.106.0
+ARG MITMPROXY_VERSION=11.1.2
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    curl \
+    rizin \
+    tar \
+    unzip \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN python -m venv /opt/analyzers-venv \
+    && /opt/analyzers-venv/bin/pip install --no-cache-dir --upgrade pip \
+    && /opt/analyzers-venv/bin/pip install --no-cache-dir \
+        "apkid==${APKID_VERSION}" \
+        "semgrep==${SEMGREP_VERSION}" \
+        "mitmproxy==${MITMPROXY_VERSION}"
+
+RUN ARCH="$(dpkg --print-architecture)" \
+    && case "${ARCH}" in \
+        amd64) \
+            OSV_ARCH="linux_amd64"; OSV_SHA256="${OSV_SCANNER_SHA256_AMD64}"; \
+            SYFT_ARCH="linux_amd64"; SYFT_SHA256="${SYFT_SHA256_AMD64}" ;; \
+        arm64) \
+            OSV_ARCH="linux_arm64"; OSV_SHA256="${OSV_SCANNER_SHA256_ARM64}"; \
+            SYFT_ARCH="linux_arm64"; SYFT_SHA256="${SYFT_SHA256_ARM64}" ;; \
+        *) echo "Unsupported arch: ${ARCH}" && exit 1 ;; \
+    esac \
+    && curl -fsSL "https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}/osv-scanner_${OSV_ARCH}" \
+        -o /tmp/osv-scanner \
+    && echo "${OSV_SHA256}  /tmp/osv-scanner" | sha256sum -c - \
+    && install -m 0755 /tmp/osv-scanner /usr/local/bin/osv-scanner \
+    && rm -f /tmp/osv-scanner \
+    && curl -fsSL "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_${SYFT_ARCH}.tar.gz" \
+        -o /tmp/syft.tar.gz \
+    && echo "${SYFT_SHA256}  /tmp/syft.tar.gz" | sha256sum -c - \
+    && tar -xz -C /usr/local/bin -f /tmp/syft.tar.gz syft \
+    && chmod 0755 /usr/local/bin/syft \
+    && rm -f /tmp/syft.tar.gz
+
+ENV PATH="/opt/analyzers-venv/bin:/usr/local/bin:${PATH}"
+
+RUN useradd --create-home --shell /bin/bash secaudit
+USER secaudit
+WORKDIR /workspace
+
+CMD ["sh", "-c", "apkid --version && semgrep --version && rizin -v && osv-scanner --version && syft version && mitmdump --version"]

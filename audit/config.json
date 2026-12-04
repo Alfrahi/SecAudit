@@ -17,6 +17,7 @@
     "dependency_check": "tools/dependency-check/bin/dependency-check.sh",
     "zap_sh": "tools/zap/zap.sh",
     "apksigner": "",
+    "bundletool": "",
     "aapt2": "",
     "android_sdk": ""
   },

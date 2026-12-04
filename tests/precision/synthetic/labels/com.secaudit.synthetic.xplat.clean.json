@@ -1,0 +1,99 @@
+{
+  "package": "com.secaudit.synthetic.xplat.clean",
+  "notes": "Synthetic hardened cross-platform negative control verifying zero false positives across all 17 defect XPLAT-* rules while preserving runtime visibility metadata.",
+  "rules": {
+    "XPLAT-CAPACITOR-CLEARTEXT": {
+      "expected": "silent",
+      "reason": "Hardened cross-platform artifact in com.secaudit.synthetic.xplat.clean avoids insecure configuration, cleartext endpoint, sensitive web storage, or secret literal."
+    },
+    "XPLAT-CAPACITOR-CONFIG": {
+      "expected": "silent",
+      "reason": "Hardened cross-platform artifact in com.secaudit.synthetic.xplat.clean avoids insecure configuration, cleartext endpoint, sensitive web storage, or secret literal."
+    },
+    "XPLAT-CAPACITOR-SECRET": {
+      "expected": "silent",
+      "reason": "Hardened cross-platform artifact in com.secaudit.synthetic.xplat.clean avoids insecure configuration, cleartext endpoint, sensitive web storage, or secret literal."
+    },
+    "XPLAT-CAPACITOR-STORAGE": {
+      "expected": "silent",
+      "reason": "Hardened cross-platform artifact in com.secaudit.synthetic.xplat.clean avoids insecure configuration, cleartext endpoint, sensitive web storage, or secret literal."
+    },
+    "XPLAT-CORDOVA-CLEARTEXT": {
+      "expected": "silent",
+      "reason": "Hardened cross-platform artifact in com.secaudit.synthetic.xplat.clean avoids insecure configuration, cleartext endpoint, sensitive web storage, or secret literal."
+    },
+    "XPLAT-CORDOVA-CONFIG": {
+      "expected": "silent",
+      "reason": "Hardened cross-platform artifact in com.secaudit.synthetic.xplat.clean avoids insecure configuration, cleartext endpoint, sensitive web storage, or secret literal."
+    },
+    "XPLAT-CORDOVA-SECRET": {
+      "expected": "silent",
+      "reason": "Hardened cross-platform artifact in com.secaudit.synthetic.xplat.clean avoids insecure configuration, cleartext endpoint, sensitive web storage, or secret literal."
+    },
+    "XPLAT-CORDOVA-STORAGE": {
+      "expected": "silent",
+      "reason": "Hardened cross-platform artifact in com.secaudit.synthetic.xplat.clean avoids insecure configuration, cleartext endpoint, sensitive web storage, or secret literal."
+    },
+    "XPLAT-FLUTTER-CLEARTEXT": {
+      "expected": "silent",
+      "reason": "Hardened cross-platform artifact in com.secaudit.synthetic.xplat.clean avoids insecure configuration, cleartext endpoint, sensitive web storage, or secret literal."
+    },
+    "XPLAT-FLUTTER-METADATA": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "confirmed"
+    },
+    "XPLAT-FLUTTER-SECRET": {
+      "expected": "silent",
+      "reason": "Hardened cross-platform artifact in com.secaudit.synthetic.xplat.clean avoids insecure configuration, cleartext endpoint, sensitive web storage, or secret literal."
+    },
+    "XPLAT-RN-ASYNCSTORAGE": {
+      "expected": "silent",
+      "reason": "Hardened cross-platform artifact in com.secaudit.synthetic.xplat.clean avoids insecure configuration, cleartext endpoint, sensitive web storage, or secret literal."
+    },
+    "XPLAT-RN-CLEARTEXT": {
+      "expected": "silent",
+      "reason": "Hardened cross-platform artifact in com.secaudit.synthetic.xplat.clean avoids insecure configuration, cleartext endpoint, sensitive web storage, or secret literal."
+    },
+    "XPLAT-RN-HERMES": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "confirmed"
+    },
+    "XPLAT-RN-SECRET": {
+      "expected": "silent",
+      "reason": "Hardened cross-platform artifact in com.secaudit.synthetic.xplat.clean avoids insecure configuration, cleartext endpoint, sensitive web storage, or secret literal."
+    },
+    "XPLAT-UNITY-CLEARTEXT": {
+      "expected": "silent",
+      "reason": "Hardened cross-platform artifact in com.secaudit.synthetic.xplat.clean avoids insecure configuration, cleartext endpoint, sensitive web storage, or secret literal."
+    },
+    "XPLAT-UNITY-IL2CPP": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "confirmed"
+    },
+    "XPLAT-UNITY-SECRET": {
+      "expected": "silent",
+      "reason": "Hardened cross-platform artifact in com.secaudit.synthetic.xplat.clean avoids insecure configuration, cleartext endpoint, sensitive web storage, or secret literal."
+    },
+    "XPLAT-XAMARIN-ASSEMBLIES": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "confirmed"
+    },
+    "XPLAT-XAMARIN-CLEARTEXT": {
+      "expected": "silent",
+      "reason": "Hardened cross-platform artifact in com.secaudit.synthetic.xplat.clean avoids insecure configuration, cleartext endpoint, sensitive web storage, or secret literal."
+    },
+    "XPLAT-XAMARIN-SECRET": {
+      "expected": "silent",
+      "reason": "Hardened cross-platform artifact in com.secaudit.synthetic.xplat.clean avoids insecure configuration, cleartext endpoint, sensitive web storage, or secret literal."
+    },
+    "MANIFEST-FRAMEWORK": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "confirmed"
+    }
+  }
+}

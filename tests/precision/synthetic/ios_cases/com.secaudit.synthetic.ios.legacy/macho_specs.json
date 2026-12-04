@@ -1,0 +1,14 @@
+{
+  "Payload/LegacyApp.app/LegacyApp": {
+    "pie": true,
+    "cryptid": 1,
+    "symbols": [
+      "___stack_chk_fail",
+      "_objc_msgSend",
+      "_objc_release"
+    ],
+    "cstrings": [
+      "https://api.ios-legacy.test/v1"
+    ]
+  }
+}

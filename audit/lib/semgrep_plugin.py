@@ -90,6 +90,9 @@ def semgrep_bin(cfg: C.Config | dict | None = None) -> str | None:
     venv_cand = Path(sys.executable).resolve().parent / raw_bin
     if venv_cand.is_file() and os.access(venv_cand, os.X_OK):
         return str(venv_cand)
+    alt_cand = C.analyzers_venv_bin(raw_bin)
+    if alt_cand:
+        return alt_cand
     return shutil.which(raw_bin)
 
 

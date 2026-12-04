@@ -1,0 +1,211 @@
+{
+  "package": "com.secaudit.synthetic.ios.vuln",
+  "notes": "Synthetic vulnerable iOS IPA corpus triggering all Mach-O, Info.plist, entitlement, PrivacyInfo, and Capacitor plugin rules.",
+  "rules": {
+    "IOS-ENT-APP-GROUPS": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "confirmed"
+    },
+    "IOS-ENT-ASSOCIATED-DOMAINS": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "confirmed"
+    },
+    "IOS-ENT-DEBUGGABLE": {
+      "expected": "fire",
+      "severity": "high",
+      "confidence": "confirmed"
+    },
+    "IOS-ENT-DEV-APS": {
+      "expected": "fire",
+      "severity": "low",
+      "confidence": "confirmed"
+    },
+    "IOS-ENT-ICLOUD": {
+      "expected": "fire",
+      "severity": "low",
+      "confidence": "confirmed"
+    },
+    "IOS-ENT-KEYCHAIN-GROUPS": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "confirmed"
+    },
+    "IOS-ENT-PRIVILEGED-SANDBOX": {
+      "expected": "fire",
+      "severity": "high",
+      "confidence": "confirmed"
+    },
+    "IOS-MACHO-ALLOW-ANY-HTTPS": {
+      "expected": "fire",
+      "severity": "high",
+      "confidence": "likely"
+    },
+    "IOS-MACHO-ANTIDEBUG": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "likely"
+    },
+    "IOS-MACHO-BANNED-STRING-IMPORT": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "likely"
+    },
+    "IOS-MACHO-CLEARTEXT": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "likely"
+    },
+    "IOS-MACHO-COMMAND-EXEC-IMPORT": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "likely"
+    },
+    "IOS-MACHO-CRYPTO-CCRYPT": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "potential"
+    },
+    "IOS-MACHO-CRYPTO-ECB": {
+      "expected": "fire",
+      "severity": "high",
+      "confidence": "likely"
+    },
+    "IOS-MACHO-CUSTOM-KEYBOARD": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "potential"
+    },
+    "IOS-MACHO-DOCUMENT-PICKER": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "potential"
+    },
+    "IOS-MACHO-DYNAMIC-LOADER-IMPORT": {
+      "expected": "fire",
+      "severity": "low",
+      "confidence": "potential"
+    },
+    "IOS-MACHO-NO-ARC": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "potential"
+    },
+    "IOS-MACHO-NO-CANARY": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "potential"
+    },
+    "IOS-MACHO-NO-PIE": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "confirmed"
+    },
+    "IOS-MACHO-NSUSERDEFAULTS": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "potential"
+    },
+    "IOS-MACHO-PASTEBOARD": {
+      "expected": "fire",
+      "severity": "low",
+      "confidence": "potential"
+    },
+    "IOS-MACHO-SECRET": {
+      "expected": "fire",
+      "severity": "high",
+      "confidence": "likely"
+    },
+    "IOS-MACHO-SQL-INJECTION": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "potential"
+    },
+    "IOS-MACHO-TLS-VALIDATION": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "potential"
+    },
+    "IOS-MACHO-UIWEBVIEW": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "likely"
+    },
+    "IOS-MACHO-UNENCRYPTED": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "confirmed"
+    },
+    "IOS-MACHO-WEAK-CRYPTO-IMPORT": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "likely"
+    },
+    "IOS-PLIST-APP-EXTENSION": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "confirmed"
+    },
+    "IOS-PLIST-ATS-ARBITRARY-LOADS": {
+      "expected": "fire",
+      "severity": "high",
+      "confidence": "confirmed"
+    },
+    "IOS-PLIST-ATS-WEAK-TLS": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "confirmed"
+    },
+    "IOS-PLIST-BACKGROUND-SNAPSHOT": {
+      "expected": "fire",
+      "severity": "low",
+      "confidence": "potential"
+    },
+    "IOS-PLIST-DOCUMENT-TYPES": {
+      "expected": "fire",
+      "severity": "low",
+      "confidence": "confirmed"
+    },
+    "IOS-PLIST-FILE-SHARING": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "confirmed"
+    },
+    "IOS-PLIST-KEYBOARD-OPEN-ACCESS": {
+      "expected": "fire",
+      "severity": "high",
+      "confidence": "confirmed"
+    },
+    "IOS-PLIST-PRIVACY-PERMISSIONS": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "confirmed"
+    },
+    "IOS-PLIST-QUERY-SCHEMES": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "confirmed"
+    },
+    "IOS-PLIST-URL-SCHEMES": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "confirmed"
+    },
+    "IOS-PRIVACY-MANIFEST-API": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "confirmed"
+    },
+    "IOS-PRIVACY-MANIFEST-TRACKING": {
+      "expected": "fire",
+      "severity": "low",
+      "confidence": "confirmed"
+    },
+    "IOS-XPLAT-CAPACITOR-PLUGINS": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "confirmed"
+    }
+  }
+}

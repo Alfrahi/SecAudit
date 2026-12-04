@@ -9,6 +9,7 @@ persisting ``findings.androguard.json``.
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import re
@@ -243,6 +244,24 @@ def resolve_python_bin(cfg: C.Config | dict[str, Any] | None = None) -> str:
                 "python interpreter not found for androguard",
                 outcome="unavailable",
             )
+        has_host = importlib.util.find_spec("androguard") is not None
+        if not has_host:
+            alt_py = C.analyzers_venv_bin("python")
+            if alt_py:
+                try:
+                    pr = subprocess.run(
+                        [
+                            alt_py,
+                            "-c",
+                            "import importlib.util,sys;sys.exit(0 if importlib.util.find_spec('androguard') else 1)",
+                        ],
+                        capture_output=True,
+                        timeout=5,
+                    )
+                    if pr.returncode == 0:
+                        return alt_py
+                except Exception:
+                    pass
         return exe
 
     if raw.startswith("-") or "\x00" in raw or any(ord(ch) < 32 for ch in raw):
@@ -270,7 +289,7 @@ def resolve_python_bin(cfg: C.Config | dict[str, Any] | None = None) -> str:
             )
         return str(candidate)
 
-    found = shutil.which(raw)
+    found = shutil.which(raw) or C.analyzers_venv_bin(raw)
     if not found:
         raise AndroguardStageError(
             f"python_bin command not found: {raw}",

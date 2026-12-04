@@ -265,7 +265,7 @@ class TestMasvsTaxonomyValidity(unittest.TestCase):
         mapped_active = [t for t in active_tests if t["id"] in mapped_tg]
 
         self.assertGreaterEqual(len(mapped_we), 62)
-        self.assertGreaterEqual(len(mapped_active), 99)
+        self.assertEqual(len(mapped_active), 100)
         self.assertEqual(len(maswe), 78)
         self.assertEqual(len(active_tests), 100)
 

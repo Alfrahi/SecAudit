@@ -171,13 +171,16 @@ def apkid_bin(cfg: C.Config | dict | None = None) -> str | None:
             repo_cand = C.ROOT / p
             if repo_cand.is_file():
                 return str(repo_cand.resolve())
-        resolved = shutil.which(raw)
+        resolved = shutil.which(raw) or C.analyzers_venv_bin(raw, require_executable=False)
         if resolved:
             return resolved
         return None
     venv_cand = Path(sys.executable).resolve().parent / "apkid"
     if venv_cand.is_file():
         return str(venv_cand)
+    alt_cand = C.analyzers_venv_bin("apkid")
+    if alt_cand:
+        return alt_cand
     return shutil.which("apkid")
 
 

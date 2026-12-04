@@ -208,24 +208,79 @@ def analyse_apk(apk: Path, skip_decompile: bool = False,
         _ACTIVE_COVERAGE.reset(cov_token)
 
 
+def _unpack_aab_fallback_assets(scan_apk: Path, ap_dir: Path) -> None:
+    """Populate ``ap_dir/{lib,assets,res}`` safely when apktool fails on a proto AAB manifest."""
+    import zipfile
+
+    if not scan_apk.is_file():
+        return
+    ap_dir.mkdir(parents=True, exist_ok=True)
+    root_resolved = ap_dir.resolve()
+    total_bytes = 0
+    cap_bytes = 256 * 1024 * 1024
+    file_count = 0
+    try:
+        from . import aab as AAB
+        max_files = AAB.AAB_MAX_FILES
+        with zipfile.ZipFile(scan_apk, "r") as zf:
+            for info in zf.infolist():
+                if file_count >= max_files:
+                    break
+                if info.is_dir():
+                    continue
+                fn = info.filename
+                if not fn or fn.startswith("/") or "\\" in fn or ".." in Path(fn).parts:
+                    continue
+                if not fn.startswith(("lib/", "assets/", "res/")):
+                    continue
+                dest = (ap_dir / fn).resolve()
+                if not dest.is_relative_to(root_resolved):
+                    continue
+                if dest.exists():
+                    continue
+                if info.file_size > 64 * 1024 * 1024 or total_bytes + info.file_size > cap_bytes:
+                    continue
+                file_count += 1
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                with zf.open(info, "r") as src, open(dest, "wb") as dst:
+                    while chunk := src.read(65536):
+                        total_bytes += len(chunk)
+                        if total_bytes > cap_bytes:
+                            break
+                        dst.write(chunk)
+                if total_bytes > cap_bytes:
+                    break
+    except Exception:
+        pass
+
+
 def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
                       include_sdk_sources: bool | None = None,
                       cfg: C.Config | dict | None = None,
                       cov_markers: dict | None = None) -> dict:
+    from . import aab as AAB
+
     started = time.monotonic()
     apk = Path(apk)
     if cov_markers is None:
         cov_markers = {"notes": []}
     c = C.as_config(cfg)
+    aab_meta: dict | None = None
+    scan_apk = apk
+    if AAB.is_aab(apk):
+        scan_apk, aab_meta = AAB.resolve_aab_if_needed(apk, cfg=c, write_marker=False)
+    else:
+        aab_meta = AAB.resolve_aab_meta(apk, cfg=c)
+    canonical_apk = Path(str(aab_meta["source_aab"])) if aab_meta and aab_meta.get("source_aab") else apk
     if include_sdk_sources is None:
         effective_sdk_scan = bool(c.get("scan.include_sdk_scan", False))
     else:
         effective_sdk_scan = bool(include_sdk_sources)
 
     apk_sha256 = ""
-    if apk.is_file():
+    if canonical_apk.is_file():
         try:
-            apk_sha256 = C.sha256_file(apk)
+            apk_sha256 = C.sha256_file(canonical_apk)
         except OSError:
             apk_sha256 = ""
 
@@ -256,9 +311,9 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
             analyzer_ver=analyzer_ver,
         )
 
-    base = C.workdir_for(apk, cfg=c)
-    stem_dir = C.work_dir(cfg=c) / C.slugify(apk.stem)
-    resolved_apk = str(apk.resolve())
+    base = C.workdir_for(canonical_apk, cfg=c)
+    stem_dir = C.work_dir(cfg=c) / C.slugify(canonical_apk.stem)
+    resolved_apk = str(canonical_apk.resolve())
     # A directory last used for a *different* APK (different path or different
     # APK content hash at the same path) must not lend us its inventory,
     # decoded/decompiled trees, or package name: wipe the stale artefacts and
@@ -298,11 +353,17 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
             pkg = cached_pkg
             inv = {**inv, "package": pkg}
     ap = None
+    if not pkg and aab_meta and aab_meta.get("package"):
+        pkg = str(aab_meta["package"]).strip() or None
+        if pkg:
+            inv = {**inv, "package": pkg}
     if not pkg and cached_hit is None:
         # decode first, learn package from the manifest, then populate inventory
-        decoded0 = decode(apk, base / "apktool")
+        decoded0 = decode(scan_apk, base / "apktool")
         if decoded0 is None and "decode" not in cov_markers:
             cov_markers["decode"] = "failed"
+            if aab_meta:
+                _unpack_aab_fallback_assets(scan_apk, base / "apktool")
         ap = decoded0 or base / "apktool"
         md0 = parse_manifest(ap / "AndroidManifest.xml")
         pkg = md0.get("package_attr")
@@ -331,12 +392,12 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
                         ap = new_base / "apktool"
                     except Exception:
                         old_ap = ap
-                        decoded = decode(apk, new_base / "apktool")
+                        decoded = decode(scan_apk, new_base / "apktool")
                         if decoded is not None and old_ap != decoded and old_ap.exists():
                             shutil.rmtree(old_ap, ignore_errors=True)
                         ap = decoded or (new_base / "apktool")
                 base = new_base
-    slug = C.slugify(pkg or apk.stem)
+    slug = C.slugify(pkg or canonical_apk.stem)
     base = C.work_dir(cfg=c) / slug
     base.mkdir(parents=True, exist_ok=True)
     prev_path = ""
@@ -359,14 +420,16 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
         if cached_hit is None:
             pkg = None
             ap = None
+    if aab_meta and aab_meta.get("extract_dir"):
+        scan_apk, aab_meta = AAB.migrate_aab_extract(aab_meta, base, cfg=c)
     (base / "apk.path").write_text(resolved_apk, encoding="utf-8")
-    C.update_work_index(apk, base, cfg=c)
+    C.update_work_index(canonical_apk, base, cfg=c)
     # full inventory (certs, badging) is required by the report stage
     if not inv.get("cert") or (apk_sha256 and inv.get("sha256") and inv.get("sha256") != apk_sha256):
         from . import inventory as INV
 
         try:
-            full = INV.inventory(apk, cfg=c)
+            full = INV.inventory(canonical_apk if AAB.is_aab(canonical_apk) else scan_apk, cfg=c)
             inv = full or inv
         except Exception as exc:
             C.warn(f"inventory unavailable: {exc}")
@@ -436,7 +499,7 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
                 "analyzer_version": analyzer_ver,
                 "reason": "cache_hit",
             }
-            cached_static["apk"] = str(apk)
+            cached_static["apk"] = str(canonical_apk)
             if pkg:
                 cached_static["package"] = pkg
             if inv.get("sha256") and not cached_static.get("hash"):
@@ -470,16 +533,20 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
         C.log(f"static cache hit ({cache_key[:16]}...): skipped decode+decompile, re-scanning cached trees")
     else:
         if not ap or not (base / "apktool").exists():
-            decoded1 = decode(apk, base / "apktool")
+            decoded1 = decode(scan_apk, base / "apktool")
             if decoded1 is not None:
                 cov_markers["decode"] = "ok"
             elif "decode" not in cov_markers:
                 cov_markers["decode"] = "failed"
+                if aab_meta:
+                    _unpack_aab_fallback_assets(scan_apk, base / "apktool")
             ap = decoded1 or base / "apktool"
         else:
             ap = base / "apktool"
             if cov_markers.get("decode") != "failed":
                 cov_markers["decode"] = "ok"
+            elif aab_meta:
+                _unpack_aab_fallback_assets(scan_apk, ap)
         if stem_dir != base and stem_dir.exists():
             try:
                 stem_dir.rmdir()
@@ -507,7 +574,7 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
     findings: list[RM.Finding] = []
     if cached_hit is None:
         if not skip_decompile:
-            dec_res = decompile(apk, jd)
+            dec_res = decompile(scan_apk, jd)
             if dec_res is None and "decompile" not in cov_markers:
                 cov_markers["decompile"] = "failed"
         else:
@@ -683,6 +750,12 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
     # absolute work paths are relocated to their in-tree form before hashing.
     flat = relocate_work_paths(flat, base)
     flat = SC.adapt_findings(C.redact_data(flat), engine="static", apk_sha256=str(inv.get("sha256") or ""))
+    if aab_meta:
+        cov_markers["input_format"] = "aab"
+        cov_markers["aab_mode"] = aab_meta.get("mode")
+        cov_markers["split_dynamic_limited"] = bool(aab_meta.get("split_dynamic_limited"))
+        if aab_meta.get("limitation"):
+            cov_markers.setdefault("notes", []).append(str(aab_meta["limitation"]))
     # Deduplicate notes preserving order.
     cov_markers["notes"] = list(dict.fromkeys(cov_markers.get("notes") or []))
 
@@ -708,7 +781,7 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
     }
     out = json.loads(json.dumps(C.redact_data({
         "schema_version": SC.SCHEMA_VERSION,
-        "package": pkg, "apk": str(apk), "hash": inv.get("sha256") or apk_sha256 or None,
+        "package": pkg, "apk": str(canonical_apk), "hash": inv.get("sha256") or apk_sha256 or None,
         "framework": framework,
         "include_sdk_scan": effective_sdk_scan,
         "manifest": md, "netcfg": netcfg, "findings": flat,

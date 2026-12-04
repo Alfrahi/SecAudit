@@ -1,0 +1,3 @@
+const RN_API_URL = "http://api.rn-insecure.test/v1/auth";
+const apiSecretKey = "Sup3rS3cretSynthRnKeyValue99";
+await AsyncStorage.setItem("user_auth_token", tok);

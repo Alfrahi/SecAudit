@@ -1,6 +1,7 @@
 """Preflight: verify every dependency before an audit starts."""
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -209,6 +210,159 @@ def run(cfg: C.Config | dict | None = None) -> int:
     print()
     for name, status, detail in CHECKS:
         print(f"  [{status}] {name:<24} {detail}")
+    _print_plugin_readiness(c)
     fails = [c for c in CHECKS if c[1] == "FAIL"]
     print(f"\n{len(CHECKS) - len(fails)}/{len(CHECKS)} checks passed")
     return 1 if fails else 0
+
+
+_PLUGIN_CLI_BINS: dict[str, str | None] = {
+    "apkid": "apkid",
+    "semgrep": "semgrep",
+    "rizin": "rizin",
+    "osv_scanner": "osv-scanner",
+    "syft": "syft",
+    "mitmproxy": "mitmdump",
+    "exodus": None,
+    "androguard": "androguard-py",
+    "objection": "objection",
+    "r2frida": "r2",
+    "flowdroid": "flowdroid",
+    "capa": "capa",
+    "ghidra": "analyzeHeadless",
+}
+
+_VENV_MANAGED_PLUGINS: frozenset[str] = frozenset({
+    "apkid",
+    "semgrep",
+    "mitmproxy",
+    "androguard",
+    "objection",
+})
+
+
+def _resolve_cli_path(raw: str, *, allow_venv: bool = True) -> str | None:
+    import shutil
+
+    s = str(raw or "").strip()
+    if not s:
+        return None
+    if os.sep in s or (os.altsep and os.altsep in s):
+        p = Path(s) if Path(s).is_absolute() else (C.ROOT / s)
+        return str(p) if p.is_file() and os.access(p, os.X_OK) else None
+    found = shutil.which(s)
+    if found:
+        return found
+    if allow_venv:
+        return C.analyzers_venv_bin(s)
+    return None
+
+
+def plugin_readiness_summary(cfg: C.Config | dict | None = None) -> list[dict[str, str]]:
+    """Return readiness status for each optional plugin without failing preflight."""
+    import importlib.util
+    import shutil
+    import subprocess
+    import sys
+
+    c = C.as_config(cfg if cfg is not None else (C.CONFIG if C.CONFIG else C.load_config()))
+    analyzers = c.get("analyzers", {}) or {}
+    rows: list[dict[str, str]] = []
+    for name, default_bin in _PLUGIN_CLI_BINS.items():
+        sec = analyzers.get(name, {}) if isinstance(analyzers, dict) else {}
+        if not isinstance(sec, dict):
+            sec = {}
+        enabled = bool(sec.get("enabled", False))
+        cli_status = "missing"
+        cli_path = str(default_bin or "")
+
+        if name == "exodus":
+            db_rel = str(sec.get("trackers_file") or "").strip()
+            db_path = (
+                (Path(db_rel) if Path(db_rel).is_absolute() else (C.ROOT / db_rel))
+                if db_rel
+                else (C.AUDIT / "plugins" / "exodus" / "trackers.json")
+            )
+            if db_path.is_file():
+                cli_status = "built-in"
+                cli_path = str(db_path)
+            else:
+                cli_status = "missing"
+                cli_path = "trackers.json"
+        elif name == "androguard":
+            def _probe_androguard(py_exec: str) -> bool:
+                try:
+                    # Compare without resolving symlinks: separate venvs (.venv vs
+                    # .venv-analyzers) can symlink to the same underlying python3 binary.
+                    if os.path.normpath(os.path.abspath(py_exec)) == os.path.normpath(os.path.abspath(sys.executable)):
+                        return importlib.util.find_spec("androguard") is not None
+                    pr = subprocess.run(
+                        [py_exec, "-c", "import importlib.util,sys;sys.exit(0 if importlib.util.find_spec('androguard') else 1)"],
+                        capture_output=True,
+                        timeout=5,
+                    )
+                    return pr.returncode == 0
+                except Exception:
+                    return False
+
+            py_raw = str(sec.get("python_bin") or sec.get("binary") or sec.get("bin") or "").strip()
+            py_bin = _resolve_cli_path(py_raw, allow_venv=True) if py_raw else sys.executable
+            has_ag = bool(py_bin and _probe_androguard(py_bin))
+            if not has_ag and not py_raw:
+                alt_py = C.analyzers_venv_bin("python")
+                if alt_py and _probe_androguard(alt_py):
+                    py_bin = alt_py
+                    has_ag = True
+            cli_status = "installed" if has_ag else "missing"
+            cli_path = f"{py_bin} (androguard)" if has_ag and py_bin else "python -m androguard"
+        elif name == "flowdroid":
+            cfg_bin = str(sec.get("binary") or "").strip()
+            cfg_jar = str(sec.get("jar") or "").strip()
+            resolved = _resolve_cli_path(cfg_bin, allow_venv=False) if cfg_bin else None
+            if not resolved and cfg_jar:
+                jp = Path(cfg_jar) if Path(cfg_jar).is_absolute() else (C.ROOT / cfg_jar)
+                if jp.is_file() and shutil.which("java"):
+                    resolved = str(jp)
+            if not resolved:
+                resolved = _resolve_cli_path("flowdroid", allow_venv=False) or _resolve_cli_path("soot-infoflow-cmd", allow_venv=False)
+            cli_status = "installed" if resolved else "missing"
+            cli_path = resolved or "flowdroid / jar"
+        elif name == "ghidra":
+            cfg_bin = str(sec.get("binary") or "").strip()
+            resolved = _resolve_cli_path(cfg_bin, allow_venv=False) if cfg_bin else None
+            if not resolved:
+                gh = str(sec.get("ghidra_home") or "").strip()
+                if gh:
+                    gh_bin = Path(gh) / "support" / "analyzeHeadless"
+                    if gh_bin.is_file() and os.access(gh_bin, os.X_OK):
+                        resolved = str(gh_bin)
+            if not resolved:
+                resolved = _resolve_cli_path("analyzeHeadless", allow_venv=False)
+            cli_status = "installed" if resolved else "missing"
+            cli_path = resolved or "analyzeHeadless"
+        else:
+            use_venv = name in _VENV_MANAGED_PLUGINS
+            cfg_bin = str(sec.get("binary") or sec.get("bin") or "").strip()
+            resolved = _resolve_cli_path(cfg_bin, allow_venv=use_venv) if cfg_bin else None
+            if not resolved and default_bin:
+                resolved = _resolve_cli_path(default_bin, allow_venv=use_venv)
+            cli_status = "installed" if resolved else "missing"
+            cli_path = resolved or str(default_bin or name)
+
+        rows.append({
+            "name": name,
+            "enabled": "enabled" if enabled else "disabled",
+            "cli_status": cli_status,
+            "cli_path": cli_path,
+        })
+    return rows
+
+
+def _print_plugin_readiness(cfg: C.Config | dict | None = None) -> None:
+    rows = plugin_readiness_summary(cfg)
+    ready = sum(1 for r in rows if r["cli_status"] in ("installed", "built-in"))
+    print(f"\nOptional plugin CLIs ({ready}/{len(rows)} ready):")
+    for r in rows:
+        tag = "READY" if r["cli_status"] in ("installed", "built-in") else "MISSING"
+        detail = r["cli_path"] if r["cli_path"] else r["cli_status"]
+        print(f"  [{tag:<7}] {r['name']:<14} ({r['enabled']:<8}) {detail}")
