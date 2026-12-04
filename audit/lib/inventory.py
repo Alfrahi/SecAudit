@@ -130,26 +130,46 @@ def _cert_info(apk: Path, cfg: C.Config | dict | None = None, *, deadline: float
 
 
 def inventory(apk: Path, cfg: C.Config | dict | None = None) -> dict:
+    from . import aab as AAB
+
     apk = Path(apk)
     c = C.as_config(cfg)
+    aab_meta: dict | None = None
+    scan_apk = apk
+    if AAB.is_aab(apk):
+        scan_apk, aab_meta = AAB.resolve_aab_if_needed(apk, cfg=c)
+    else:
+        aab_meta = AAB.resolve_aab_meta(apk, cfg=c)
+
+    canonical_apk = Path(str(aab_meta["source_aab"])) if aab_meta and aab_meta.get("source_aab") else apk
     budget_sec = max(1, int(round(C.stage_budget("inventory", cfg=c, default=120) or 120)))
     deadline = time.monotonic() + float(budget_sec)
     data = {
-        "file": str(apk),
-        "name": apk.name,
-        "size_bytes": apk.stat().st_size,
-        "sha256": C.sha256_file(apk),
+        "file": str(canonical_apk),
+        "name": canonical_apk.name,
+        "size_bytes": canonical_apk.stat().st_size,
+        "sha256": C.sha256_file(canonical_apk),
         "generated_at": C.now_iso(),
     }
+    if aab_meta:
+        data["input_format"] = "aab"
+        data["source_aab"] = str(canonical_apk)
+        data["aab_mode"] = aab_meta.get("mode")
+        data["aab_sha256"] = aab_meta.get("aab_sha256")
+        data["scan_apk_sha256"] = C.sha256_file(scan_apk) if scan_apk.is_file() else ""
+        data["cert_source"] = "extracted_apk"
+        data["split_dynamic_limited"] = bool(aab_meta.get("split_dynamic_limited"))
+        if aab_meta.get("limitation"):
+            data["aab_limitation"] = aab_meta["limitation"]
     aapt = aapt_bin(c)
     if aapt:
-        p = C.run([aapt, "dump", "badging", str(apk)], timeout=_remaining_timeout(deadline, budget_sec))
+        p = C.run([aapt, "dump", "badging", str(scan_apk)], timeout=_remaining_timeout(deadline, budget_sec))
         if p.returncode == 0:
             data["badging"] = _parse_badging(p.stdout)
         else:
             data["badging_error"] = (p.stderr or p.stdout or "")[-300:]
     if not data.get("badging"):
-        stem_slug = C.slugify(apk.stem)
+        stem_slug = C.slugify(canonical_apk.stem)
         wd = C.work_dir(cfg=c)
         cands = [wd / stem_slug / "apktool" / "AndroidManifest.xml"]
         if wd.is_dir():
@@ -174,17 +194,19 @@ def inventory(apk: Path, cfg: C.Config | dict | None = None) -> dict:
                         break
                 except Exception:
                     pass
-    data["cert"] = _cert_info(apk, cfg=c, deadline=deadline)
-    pkg = _package_of(data)
+    data["cert"] = _cert_info(scan_apk, cfg=c, deadline=deadline)
+    pkg = _package_of(data) or ((aab_meta.get("package") or None) if aab_meta else None)
     data["package"] = pkg
-    slug = C.slugify(pkg or apk.stem)
+    slug = C.slugify(pkg or canonical_apk.stem)
     outdir = C.work_dir(cfg=c) / slug
     outdir.mkdir(parents=True, exist_ok=True)
+    if aab_meta and aab_meta.get("extract_dir"):
+        _, aab_meta = AAB.migrate_aab_extract(aab_meta, outdir, cfg=c)
     redacted = C.redact_data(data)
     C.write_json(outdir / "inventory.json", redacted)
-    (outdir / "apk.path").write_text(str(Path(apk).resolve()), encoding="utf-8")
+    (outdir / "apk.path").write_text(str(canonical_apk.resolve()), encoding="utf-8")
     if pkg:
-        C.update_work_index(apk, outdir, cfg=c)
+        C.update_work_index(canonical_apk, outdir, cfg=c)
     return redacted
 
 

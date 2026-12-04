@@ -211,11 +211,13 @@ def parse_manifest(manifest: Path) -> dict:
             entry["enabled"] = enabled
             entry["enabled_attr"] = enabled_attr
         if el.tag == "provider":
-            # FileProvider declares its <paths> resource through meta-data, so
-            # the manifest must expose it for the paths rule to cross-reference
-            # which provider grants access to which directory tree.
-            entry["metadata"] = [{"name": _attr(m, "name"), "value": _attr(m, "value")}
-                                 for m in el.findall("meta-data")]
+            # FileProvider declares its <paths> resource through meta-data using
+            # android:resource (standard) or android:value (synthetic/legacy),
+            # so expose whichever is populated for <paths> cross-referencing.
+            entry["metadata"] = [
+                {"name": _attr(m, "name"), "value": _attr(m, "value") or _attr(m, "resource")}
+                for m in el.findall("meta-data")
+            ]
             path_perms = []
             for pp in el.findall("path-permission"):
                 pp_doc = {

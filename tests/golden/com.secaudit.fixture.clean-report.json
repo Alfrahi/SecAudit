@@ -32,9 +32,9 @@
       "tests_total": 114,
       "tests_by_status": {
         "tested_no_finding": 51,
-        "not_run": 46,
-        "not_tested": 15,
-        "partial": 2
+        "not_run": 47,
+        "partial": 2,
+        "not_tested": 14
       }
     },
     "rule_occurrences": [

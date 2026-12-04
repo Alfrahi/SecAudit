@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<widget id="com.secaudit.synthetic.xplat.clean" version="1.0.0">
+  <access origin="https://api.clean-cordova.test" />
+  <preference name="AndroidInsecureFileModeEnabled" value="false" />
+</widget>

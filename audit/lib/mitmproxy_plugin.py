@@ -31,9 +31,11 @@ import re
 import signal
 import socket
 import subprocess
+import sys
 import tempfile
 import threading
 import time
+import weakref
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -363,7 +365,15 @@ def mitmdump_bin(cfg: C.Config | dict | None = None) -> str:
             )
         return str(p)
 
-    found = C.which(raw)
+    found = (
+        C.which(raw)
+        or C.analyzers_venv_bin(raw)
+        or (
+            str(Path(sys.executable).resolve().parent / raw)
+            if (Path(sys.executable).resolve().parent / raw).is_file()
+            else None
+        )
+    )
     if not found or not os.access(found, os.X_OK):
         raise MitmproxyStageError(
             f"mitmdump binary not found on PATH: {raw}",
@@ -974,8 +984,11 @@ def _mitm_isolated_env(
     )
 
 
-def _classify_run_error(stderr_redacted: str, fallback_msg: str) -> MitmproxyStageError:
-    low = stderr_redacted.lower()
+def _classify_run_error(stderr_redacted: Any, fallback_msg: str) -> MitmproxyStageError:
+    if isinstance(stderr_redacted, (bytes, bytearray)):
+        low = bytes(stderr_redacted).decode("utf-8", errors="replace").lower()
+    else:
+        low = str(stderr_redacted or "").lower()
     if any(tok in low for tok in _MITM_UNAVAILABLE_TOKENS):
         return MitmproxyStageError(fallback_msg, outcome="unavailable")
     return MitmproxyStageError(fallback_msg, outcome="error")
@@ -1300,6 +1313,221 @@ def _live_capture_guard(workdir: Path, wait_budget: float):
         _LIVE_CAPTURE_LOCK.release()
 
 
+class _LiveProxyHandle(dict):
+    """Dict handle for a running live ``mitmdump`` session with context-manager support."""
+
+    def __enter__(self) -> "_LiveProxyHandle":
+        return self
+
+    def __exit__(self, _exc_type, _exc, _tb) -> None:
+        abort_live_proxy(self)
+
+
+def _finalize_orphan_live_handle(state: dict[str, Any]) -> None:
+    """Best-effort orphan cleanup when a caller drops a handle without finish/abort."""
+    if state.get("_stopped"):
+        return
+    try:
+        _stop_live_session(state, read_flows=False)
+    except Exception:
+        pass
+    stack = state.get("stack")
+    if stack is not None:
+        try:
+            stack.close()
+        except Exception:
+            pass
+
+
+def _start_live_session(
+    *,
+    binary: str,
+    addon: Path,
+    serial: str,
+    is_emu: bool,
+    package: str,
+    host: str,
+    eff_port: int,
+    prev_proxy: str,
+    startup_budget: float,
+    max_output: int,
+    cfg: C.Config | dict | None,
+) -> dict[str, Any]:
+    """Start loopback ``mitmdump --mode regular`` and bind the device proxy."""
+    td_obj = tempfile.TemporaryDirectory(prefix="secaudit-mitm-live-")
+    td = Path(td_obj.name)
+    out_path = td / "live_flows.jsonl"
+    env = _mitm_isolated_env(cfg, td, out_path)
+    cmd = [
+        binary,
+        "-q",
+        "--listen-host", host,
+        "--listen-port", str(eff_port),
+        "--mode", "regular",
+        "-s", str(addon),
+    ]
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=env,
+            start_new_session=True,
+        )
+    except FileNotFoundError as exc:
+        td_obj.cleanup()
+        raise MitmproxyStageError(f"mitmdump binary not found: {binary}", outcome="unavailable") from exc
+    except OSError as exc:
+        td_obj.cleanup()
+        raise MitmproxyStageError(
+            f"failed starting mitmdump listener: {C.redact(str(exc))}",
+            outcome="error",
+        ) from exc
+
+    out_chunks: list[str] = []
+    err_chunks: list[str] = []
+    out_trunc = [False]
+    err_trunc = [False]
+    t_out = threading.Thread(
+        target=_stream_reader, args=(proc.stdout, out_chunks, max_output, out_trunc), daemon=True
+    )
+    t_err = threading.Thread(
+        target=_stream_reader, args=(proc.stderr, err_chunks, max_output, err_trunc), daemon=True
+    )
+    t_out.start()
+    t_err.start()
+
+    state: dict[str, Any] = {
+        "td_obj": td_obj,
+        "out_path": out_path,
+        "proc": proc,
+        "t_out": t_out,
+        "t_err": t_err,
+        "err_chunks": err_chunks,
+        "serial": serial,
+        "is_emu": is_emu,
+        "package": package,
+        "host": host,
+        "eff_port": eff_port,
+        "prev_proxy": prev_proxy,
+        "max_output": max_output,
+        "proxy_set": False,
+        "reverse_set": False,
+        "_stopped": False,
+    }
+    handle = _LiveProxyHandle(state)
+    handle["_state"] = state
+    try:
+        _wait_for_listener(proc, host, eff_port, max(1.0, startup_budget), err_chunks)
+        if is_emu:
+            dev_host = "10.0.2.2"
+        else:
+            rev = D.adb("-s", serial, "reverse", f"tcp:{eff_port}", f"tcp:{eff_port}", timeout=30)
+            if rev.returncode != 0:
+                raise MitmproxyStageError(
+                    f"adb reverse failed for USB device {serial}: {C.redact((rev.stderr or rev.stdout or '').strip()[:200])}",
+                    outcome="unavailable",
+                )
+            handle["reverse_set"] = state["reverse_set"] = True
+            dev_host = "127.0.0.1"
+
+        if not Z.set_proxy_on_device(serial, host=dev_host, port=eff_port):
+            raise MitmproxyStageError(
+                f"failed setting passive device http_proxy on {serial}",
+                outcome="unavailable",
+            )
+        handle["proxy_set"] = state["proxy_set"] = True
+    except BaseException:
+        _stop_live_session(handle, read_flows=False)
+        raise
+    return handle
+
+
+def _stop_live_session(
+    handle: dict[str, Any],
+    *,
+    read_flows: bool = True,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Restore device proxy, stop ``mitmdump``, and optionally parse captured flows."""
+    state = handle.get("_state") if isinstance(handle.get("_state"), dict) else handle
+    if handle.get("_stopped") or state.get("_stopped"):
+        return [], {
+            "serial": str(handle.get("serial") or ""),
+            "package": str(handle.get("package") or ""),
+            "listen": f"{handle.get('host') or DEFAULT_LISTEN_HOST}:{handle.get('eff_port') or 0}",
+        }
+    handle["_stopped"] = state["_stopped"] = True
+    serial = str(handle.get("serial") or "")
+    prev_proxy = str(handle.get("prev_proxy") or "")
+    eff_port = int(handle.get("eff_port") or 0)
+    host = str(handle.get("host") or DEFAULT_LISTEN_HOST)
+    package = str(handle.get("package") or "")
+    max_output = int(handle.get("max_output") or DEFAULT_MAX_OUTPUT_BYTES)
+    proc = handle["proc"]
+    t_out = handle["t_out"]
+    t_err = handle["t_err"]
+    out_path = Path(handle["out_path"])
+    td_obj = handle.get("td_obj")
+
+    try:
+        if handle.get("proxy_set"):
+            handle["proxy_set"] = False
+            try:
+                _restore_device_http_proxy(serial, prev_proxy)
+            except Exception:
+                pass
+        if handle.get("reverse_set"):
+            handle["reverse_set"] = False
+            try:
+                D.adb("-s", serial, "reverse", "--remove", f"tcp:{eff_port}", timeout=20)
+            except Exception:
+                pass
+        if proc.poll() is None:
+            if os.name == "posix":
+                try:
+                    os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+                except OSError:
+                    pass
+            try:
+                proc.terminate()
+            except OSError:
+                pass
+            try:
+                proc.wait(timeout=4.0)
+            except subprocess.TimeoutExpired:
+                _kill_tree(proc)
+        t_out.join(timeout=2.0)
+        t_err.join(timeout=2.0)
+        for pipe in (proc.stdout, proc.stderr):
+            if pipe is not None:
+                try:
+                    pipe.close()
+                except Exception:
+                    pass
+
+        live_meta = {"serial": serial, "package": package, "listen": f"{host}:{eff_port}"}
+        if not read_flows:
+            return [], live_meta
+        if not out_path.exists():
+            return [], live_meta
+        raw_bytes = _read_bounded_bytes(out_path, max_output)
+        try:
+            flows = parse_jsonl_flows(raw_bytes.decode("utf-8", errors="replace"), tolerant_tail=True)
+        except ValueError as exc:
+            raise MitmproxyStageError(
+                f"invalid decoded flows from live mitmproxy capture: {exc}",
+                outcome="error",
+            ) from exc
+        return flows, live_meta
+    finally:
+        if td_obj is not None:
+            try:
+                td_obj.cleanup()
+            except Exception:
+                pass
+
+
 def _run_live_proxy_session(
     *,
     binary: str,
@@ -1316,130 +1544,174 @@ def _run_live_proxy_session(
     cfg: C.Config | dict | None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Run one loopback ``mitmdump --mode regular`` observer session on a locked device."""
-    with tempfile.TemporaryDirectory(prefix="secaudit-mitm-live-") as td:
-        out_path = Path(td) / "live_flows.jsonl"
-        env = _mitm_isolated_env(cfg, Path(td), out_path)
-        cmd = [
-            binary,
-            "-q",
-            "--listen-host", host,
-            "--listen-port", str(eff_port),
-            "--mode", "regular",
-            "-s", str(addon),
-        ]
-        try:
-            proc = subprocess.Popen(
-                cmd,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                env=env,
-                start_new_session=True,
-            )
-        except FileNotFoundError as exc:
-            raise MitmproxyStageError(f"mitmdump binary not found: {binary}", outcome="unavailable") from exc
-        except OSError as exc:
-            raise MitmproxyStageError(
-                f"failed starting mitmdump listener: {C.redact(str(exc))}",
-                outcome="error",
-            ) from exc
+    handle = _start_live_session(
+        binary=binary,
+        addon=addon,
+        serial=serial,
+        is_emu=is_emu,
+        package=package,
+        host=host,
+        eff_port=eff_port,
+        prev_proxy=prev_proxy,
+        startup_budget=max(1.0, budget - obs_duration),
+        max_output=max_output,
+        cfg=cfg,
+    )
+    proc = handle["proc"]
+    err_chunks = handle["err_chunks"]
+    failed_exc: Exception | None = None
+    try:
+        if package:
+            _best_effort_launch(serial, package)
 
-        out_chunks: list[str] = []
-        err_chunks: list[str] = []
-        out_trunc = [False]
-        err_trunc = [False]
-        t_out = threading.Thread(
-            target=_stream_reader, args=(proc.stdout, out_chunks, max_output, out_trunc), daemon=True
+        C.log(f"mitmproxy: passive observation on {serial} via {host}:{eff_port} for {obs_duration:.0f}s")
+        end_at = time.monotonic() + obs_duration
+        while time.monotonic() < end_at:
+            rc = proc.poll()
+            if rc is not None:
+                raw_err = C.redact("".join(err_chunks).strip())
+                short_err = raw_err[-300:] if len(raw_err) > 300 else raw_err
+                msg = f"mitmdump exited unexpectedly during capture (exit {rc})"
+                if short_err:
+                    msg += f": {short_err}"
+                raise _classify_run_error(raw_err, msg)
+            time.sleep(min(0.5, max(0.05, end_at - time.monotonic())))
+    except Exception as exc:
+        failed_exc = exc
+        raise
+    finally:
+        flows, live_meta = _stop_live_session(handle, read_flows=failed_exc is None)
+    return flows, live_meta
+
+
+def start_live_proxy(
+    workdir: Path,
+    *,
+    serial: str,
+    package: str = "",
+    cfg: C.Config | dict | None = None,
+    max_timeout: float | None = None,
+) -> dict[str, Any]:
+    """Start an isolated loopback ``mitmdump`` listener for an external Frida session."""
+    from contextlib import ExitStack
+
+    configured_mode(cfg)
+    sec = _mitmproxy_cfg(cfg)
+    host = _validate_loopback_host(sec.get("listen_host", DEFAULT_LISTEN_HOST), ipv4_only=True)
+    port = _positive_int(sec.get("listen_port"), DEFAULT_LISTEN_PORT, minimum=0, allow_zero=True)
+    if port > 65535:
+        raise MitmproxyStageError(
+            f"analyzers.mitmproxy.listen_port out of range: {port}",
+            outcome="error",
         )
-        t_err = threading.Thread(
-            target=_stream_reader, args=(proc.stderr, err_chunks, max_output, err_trunc), daemon=True
-        )
-        t_out.start()
-        t_err.start()
+    max_output = _positive_int(sec.get("max_output_bytes"), DEFAULT_MAX_OUTPUT_BYTES, minimum=1024)
+    budget = float(timeout_sec(cfg))
+    if max_timeout is not None and max_timeout > 0:
+        budget = min(budget, float(max_timeout))
 
-        proxy_set = False
-        reverse_set = False
-        try:
-            _wait_for_listener(proc, host, eff_port, max(1.0, budget - obs_duration), err_chunks)
-            if is_emu:
-                dev_host = "10.0.2.2"
-            else:
-                rev = D.adb("-s", serial, "reverse", f"tcp:{eff_port}", f"tcp:{eff_port}", timeout=30)
-                if rev.returncode != 0:
-                    raise MitmproxyStageError(
-                        f"adb reverse failed for USB device {serial}: {C.redact((rev.stderr or rev.stdout or '').strip()[:200])}",
-                        outcome="unavailable",
-                    )
-                reverse_set = True
-                dev_host = "127.0.0.1"
+    binary = mitmdump_bin(cfg)
+    addon = _passive_addon_path()
+    ver = mitmdump_version(binary, cfg=cfg)
+    serial_ok = _validate_serial(serial)
+    is_emu = D.is_emulator(serial_ok)
+    prev_proxy = _get_device_http_proxy(serial_ok)
 
-            if not Z.set_proxy_on_device(serial, host=dev_host, port=eff_port):
-                raise MitmproxyStageError(
-                    f"failed setting passive device http_proxy on {serial}",
-                    outcome="unavailable",
+    stack = ExitStack()
+    try:
+        stack.enter_context(_live_capture_guard(Path(workdir), min(10.0, max(1.0, budget))))
+        attempts = 2 if port == 0 else 1
+        handle: dict[str, Any] | None = None
+        for attempt in range(attempts):
+            eff_port = _pick_free_port(host) if port == 0 else port
+            try:
+                handle = _start_live_session(
+                    binary=binary,
+                    addon=addon,
+                    serial=serial_ok,
+                    is_emu=is_emu,
+                    package=package,
+                    host=host,
+                    eff_port=eff_port,
+                    prev_proxy=prev_proxy,
+                    startup_budget=min(_STARTUP_WAIT_MAX, max(2.0, budget)),
+                    max_output=max_output,
+                    cfg=cfg,
                 )
-            proxy_set = True
-
-            if package:
-                _best_effort_launch(serial, package)
-
-            C.log(f"mitmproxy: passive observation on {serial} via {host}:{eff_port} for {obs_duration:.0f}s")
-            end_at = time.monotonic() + obs_duration
-            while time.monotonic() < end_at:
-                rc = proc.poll()
-                if rc is not None:
-                    raw_err = C.redact("".join(err_chunks).strip())
-                    short_err = raw_err[-300:] if len(raw_err) > 300 else raw_err
-                    msg = f"mitmdump exited unexpectedly during capture (exit {rc})"
-                    if short_err:
-                        msg += f": {short_err}"
-                    raise _classify_run_error(raw_err, msg)
-                time.sleep(min(0.5, max(0.05, end_at - time.monotonic())))
-        finally:
-            if proxy_set:
-                try:
-                    _restore_device_http_proxy(serial, prev_proxy)
-                except Exception:
-                    pass
-            if reverse_set:
-                try:
-                    D.adb("-s", serial, "reverse", "--remove", f"tcp:{eff_port}", timeout=20)
-                except Exception:
-                    pass
-            if proc.poll() is None:
-                if os.name == "posix":
-                    try:
-                        os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
-                    except OSError:
-                        pass
-                try:
-                    proc.terminate()
-                except OSError:
-                    pass
-                try:
-                    proc.wait(timeout=4.0)
-                except subprocess.TimeoutExpired:
-                    _kill_tree(proc)
-            t_out.join(timeout=2.0)
-            t_err.join(timeout=2.0)
-            for pipe in (proc.stdout, proc.stderr):
-                if pipe is not None:
-                    try:
-                        pipe.close()
-                    except Exception:
-                        pass
-
-        if not out_path.exists():
-            return [], {"serial": serial, "package": package, "listen": f"{host}:{eff_port}"}
-        raw_bytes = _read_bounded_bytes(out_path, max_output)
-        try:
-            flows = parse_jsonl_flows(raw_bytes.decode("utf-8", errors="replace"), tolerant_tail=True)
-        except ValueError as exc:
+                break
+            except MitmproxyStageError as exc:
+                if port == 0 and attempt == 0 and "address already in use" in str(exc).lower():
+                    continue
+                raise
+        if handle is None:
             raise MitmproxyStageError(
-                f"invalid decoded flows from live mitmproxy capture: {exc}",
+                "failed to start mitmdump passive proxy listener",
                 outcome="error",
-            ) from exc
-        return flows, {"serial": serial, "package": package, "listen": f"{host}:{eff_port}"}
+            )
+        state = handle.get("_state") if isinstance(handle.get("_state"), dict) else handle
+        state["stack"] = stack
+        handle["stack"] = stack
+        handle["mitmproxy_version"] = ver
+        handle["cfg"] = cfg
+        weakref.finalize(handle, _finalize_orphan_live_handle, state)
+        C.log(f"mitmproxy passive proxy listening on {host}:{handle['eff_port']} for {serial_ok}")
+        return handle
+    except BaseException:
+        stack.close()
+        raise
+
+
+def finish_live_proxy(
+    handle: dict[str, Any],
+    *,
+    apk_path: Path,
+    workdir: Path,
+    package: str = "",
+    cfg: C.Config | dict | None = None,
+    persist: bool = True,
+) -> dict[str, Any] | None:
+    """Stop a live ``mitmdump`` session, restore device proxy, and persist artefacts."""
+    stack = handle.get("stack")
+    try:
+        flows, live_meta = _stop_live_session(handle, read_flows=persist)
+        if not persist:
+            return None
+        eff_cfg = cfg if cfg is not None else handle.get("cfg")
+        eff_pkg = package or str(handle.get("package") or "")
+        ver = str(handle.get("mitmproxy_version") or "")
+        return _write_passive_artefacts(
+            apk_path=Path(apk_path),
+            workdir=Path(workdir),
+            package=eff_pkg,
+            flows=flows,
+            mitm_version=ver,
+            is_offline=False,
+            capture_source="live_loopback_passive",
+            live_meta=live_meta,
+            cfg=eff_cfg,
+        )
+    finally:
+        if stack is not None:
+            try:
+                stack.close()
+            except Exception:
+                pass
+
+
+def abort_live_proxy(handle: dict[str, Any] | None) -> None:
+    """Safely terminate a live proxy handle and restore device state without persisting."""
+    if not handle:
+        return
+    stack = handle.get("stack")
+    try:
+        _stop_live_session(handle, read_flows=False)
+    except Exception:
+        pass
+    finally:
+        if stack is not None:
+            try:
+                stack.close()
+            except Exception:
+                pass
 
 
 def capture_live_passive(
@@ -1921,6 +2193,67 @@ def findings_from_flows(
     }
 
 
+def _write_passive_artefacts(
+    *,
+    apk_path: Path,
+    workdir: Path,
+    package: str,
+    flows: list[dict[str, Any]],
+    mitm_version: str,
+    is_offline: bool,
+    capture_source: str,
+    live_meta: dict[str, Any],
+    cfg: C.Config | dict | None,
+) -> dict[str, Any]:
+    findings, meta = findings_from_flows(flows, package=package, cfg=cfg)
+
+    passive_rel = Path(PASSIVE_RECORD_REL)
+    passive_path = workdir / passive_rel
+    passive_path.parent.mkdir(parents=True, exist_ok=True)
+    passive_doc = C.redact_data({
+        "schema_version": SC.SCHEMA_VERSION,
+        "engine": PLUGIN_NAME,
+        "mode": DEFAULT_MODE,
+        "offline": is_offline,
+        "capture_source": capture_source,
+        "mitmproxy_version": mitm_version,
+        "package": package,
+        "flows_analyzed": len(flows),
+        "flows_recorded": min(len(flows), DEFAULT_MAX_RECORDED_FLOWS),
+        "flows_truncated": len(flows) > DEFAULT_MAX_RECORDED_FLOWS,
+        "hosts": meta["hosts_observed"],
+        "flows": flows[:DEFAULT_MAX_RECORDED_FLOWS],
+        "live": live_meta,
+        "generated_at": C.now_iso(),
+    })
+    C.write_json(passive_path, passive_doc)
+
+    out_doc = C.redact_data({
+        "schema_version": SC.SCHEMA_VERSION,
+        "engine": PLUGIN_NAME,
+        "mode": DEFAULT_MODE,
+        "offline": is_offline,
+        "capture_source": capture_source,
+        "mitmproxy_version": mitm_version,
+        "apk": str(apk_path),
+        "package": package,
+        "passive_artefact": PASSIVE_RECORD_REL,
+        "flows_analyzed": len(flows),
+        "hosts_observed": meta["hosts_observed"],
+        "findings": findings,
+        "counts": meta["counts"],
+        "total_before_cap": meta["total_before_cap"],
+        "truncated": meta["truncated"],
+        "generated_at": C.now_iso(),
+    })
+    C.write_json(workdir / ARTEFACT_NAME, out_doc)
+    C.ok(
+        f"{apk_path.name}: mitmproxy passive analyzed {len(flows)} flow(s), "
+        f"{len(findings)} finding(s)"
+    )
+    return out_doc
+
+
 def scan_apk(
     apk_path: Path,
     workdir: Path,
@@ -1996,50 +2329,14 @@ def scan_apk(
             max_timeout=timeout_limit,
         )
 
-    findings, meta = findings_from_flows(flows, package=package, cfg=c)
-
-    passive_rel = Path(PASSIVE_RECORD_REL)
-    passive_path = workdir / passive_rel
-    passive_path.parent.mkdir(parents=True, exist_ok=True)
-    passive_doc = C.redact_data({
-        "schema_version": SC.SCHEMA_VERSION,
-        "engine": PLUGIN_NAME,
-        "mode": DEFAULT_MODE,
-        "offline": is_offline,
-        "capture_source": capture_source,
-        "mitmproxy_version": mitm_version,
-        "package": package,
-        "flows_analyzed": len(flows),
-        "flows_recorded": min(len(flows), DEFAULT_MAX_RECORDED_FLOWS),
-        "flows_truncated": len(flows) > DEFAULT_MAX_RECORDED_FLOWS,
-        "hosts": meta["hosts_observed"],
-        "flows": flows[:DEFAULT_MAX_RECORDED_FLOWS],
-        "live": live_meta,
-        "generated_at": C.now_iso(),
-    })
-    C.write_json(passive_path, passive_doc)
-
-    out_doc = C.redact_data({
-        "schema_version": SC.SCHEMA_VERSION,
-        "engine": PLUGIN_NAME,
-        "mode": DEFAULT_MODE,
-        "offline": is_offline,
-        "capture_source": capture_source,
-        "mitmproxy_version": mitm_version,
-        "apk": str(apk_path),
-        "package": package,
-        "passive_artefact": PASSIVE_RECORD_REL,
-        "flows_analyzed": len(flows),
-        "hosts_observed": meta["hosts_observed"],
-        "findings": findings,
-        "counts": meta["counts"],
-        "total_before_cap": meta["total_before_cap"],
-        "truncated": meta["truncated"],
-        "generated_at": C.now_iso(),
-    })
-    C.write_json(workdir / ARTEFACT_NAME, out_doc)
-    C.ok(
-        f"{apk_path.name}: mitmproxy passive analyzed {len(flows)} flow(s), "
-        f"{len(findings)} finding(s)"
+    return _write_passive_artefacts(
+        apk_path=apk_path,
+        workdir=workdir,
+        package=package,
+        flows=flows,
+        mitm_version=mitm_version,
+        is_offline=is_offline,
+        capture_source=capture_source,
+        live_meta=live_meta,
+        cfg=c,
     )
-    return out_doc

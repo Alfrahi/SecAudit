@@ -371,7 +371,7 @@ def objection_bin(cfg: C.Config | dict | None = None) -> str:
             )
         return str(p)
 
-    found = C.which(raw)
+    found = C.which(raw) or C.analyzers_venv_bin(raw)
     if not found or not os.access(found, os.X_OK):
         raise ObjectionStageError(
             f"objection binary not found on PATH: {raw}",

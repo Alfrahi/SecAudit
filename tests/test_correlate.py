@@ -1379,6 +1379,102 @@ class TestCorrelationReportRendering(unittest.TestCase):
             self.assertEqual(json_suppressed[0]["finding_id"], mobsf_adapted["finding_id"])
             self.assertLess(json_doc["metadata"]["score"], 100)
 
+    def test_mitm_endpoint_host_corroboration_and_pinning_conflict(self):
+        mitm_clear = {
+            "rule_id": "MITM-CLEARTEXT-TRAFFIC",
+            "title": "Cleartext HTTP traffic observed",
+            "engine": "mitmproxy",
+            "confidence": "confirmed",
+            "severity": "medium",
+            "masvs": "MASVS-NETWORK-1",
+            "location": "http://api.demo.invalid/v1/login",
+            "evidence": "http://api.demo.invalid/v1/login",
+            "extra": {"host": "api.demo.invalid"},
+        }
+        static_clear = {
+            "rule_id": "NET-CLEARTEXT",
+            "title": "Cleartext HTTP endpoint in code",
+            "engine": "static",
+            "confidence": "likely",
+            "severity": "medium",
+            "masvs": "MASVS-NETWORK-1",
+            "location": "Net.java:18",
+            "evidence": "Seen at (https://other.invalid) and http://api.demo.invalid/v1/login",
+        }
+        mitm_tls = {
+            "rule_id": "MITM-DEPRECATED-TLS",
+            "title": "Deprecated TLS protocol observed",
+            "engine": "mitmproxy",
+            "confidence": "likely",
+            "severity": "high",
+            "masvs": "MASVS-NETWORK-1",
+            "location": "tls://legacy.demo.invalid:443",
+            "evidence": "TLSv1.1 negotiated with legacy.demo.invalid",
+            "extra": {"host": "legacy.demo.invalid"},
+        }
+        static_tls = {
+            "rule_id": "NET-TLS-VERSION",
+            "title": "Deprecated TLS version configured",
+            "engine": "static",
+            "confidence": "potential",
+            "severity": "high",
+            "masvs": "MASVS-NETWORK-1",
+            "location": "TlsSocket.java:42",
+            "evidence": "Deprecated TLS",
+            "locations": [{"file": "TlsSocket.java:42", "snippet": "endpoint=(https://legacy.demo.invalid/api),"}],
+        }
+        mitm_handshake = {
+            "rule_id": "MITM-TLS-HANDSHAKE-ERROR",
+            "title": "TLS proxy handshake rejected",
+            "engine": "mitmproxy",
+            "confidence": "likely",
+            "severity": "info",
+            "masvs": "MASVS-NETWORK-2",
+            "location": "https://pinned.demo.invalid",
+            "evidence": "Client rejected proxy certificate (pinning suspected)",
+        }
+        static_weak_trust = {
+            "rule_id": "NET-TRUST-ALL",
+            "title": "Permissive X509TrustManager",
+            "engine": "static",
+            "confidence": "likely",
+            "severity": "high",
+            "masvs": "MASVS-NETWORK-2",
+            "location": "TrustAll.java:12",
+            "evidence": "X509TrustManager checkServerTrusted empty",
+        }
+
+        out = CORR.correlate_findings(
+            [mitm_clear, static_clear, mitm_tls, static_tls, mitm_handshake, static_weak_trust],
+            log_summary=False,
+        )
+        by_rule = {f["rule_id"]: f for f in out}
+
+        self.assertIn("MITM-CLEARTEXT-TRAFFIC", by_rule)
+        self.assertIn("NET-CLEARTEXT", by_rule)
+        self.assertEqual(by_rule["MITM-CLEARTEXT-TRAFFIC"]["correlation"]["match_tier"], "endpoint_host")
+        self.assertEqual(by_rule["MITM-CLEARTEXT-TRAFFIC"]["correlation"]["join_key"], "api.demo.invalid")
+        self.assertIn("NET-CLEARTEXT", by_rule["MITM-CLEARTEXT-TRAFFIC"]["correlation"]["linked_findings"])
+
+        self.assertEqual(by_rule["MITM-DEPRECATED-TLS"]["correlation"]["match_tier"], "endpoint_host")
+        self.assertEqual(by_rule["MITM-DEPRECATED-TLS"]["correlation"]["join_key"], "legacy.demo.invalid")
+        self.assertEqual(by_rule["MITM-DEPRECATED-TLS"]["confidence"], "likely")
+
+        self.assertTrue(by_rule["MITM-TLS-HANDSHAKE-ERROR"]["correlation"]["needs_review"])
+        self.assertTrue(by_rule["NET-TRUST-ALL"]["correlation"]["needs_review"])
+
+        # All correlated items including match_tier="endpoint_host" must validate against finding-v1.schema.json.
+        for item in out:
+            self.assertEqual(SC.validate_finding(SC.Finding.from_v1(item)), [])
+
+        # Scalar string extra["urls"] and trailing punctuation stripping in _extract_endpoint_hosts().
+        scalar_hosts = CORR._extract_endpoint_hosts({
+            "location": "Foo.java:1",
+            "evidence": "(https://paren.demo.invalid/v1),",
+            "extra": {"urls": "http://scalar.demo.invalid/check"},
+        })
+        self.assertEqual(scalar_hosts, {"paren.demo.invalid", "scalar.demo.invalid"})
+
 
 if __name__ == "__main__":
     unittest.main()

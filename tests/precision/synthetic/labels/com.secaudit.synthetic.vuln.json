@@ -460,6 +460,11 @@
       "expected": "silent",
       "reason": "Positive control not present in unhardened synthetic case."
     },
+    "CHAIN-EXPORTED-PROVIDER-TRAVERSAL": {
+      "expected": "fire",
+      "severity": "high",
+      "confidence": "likely"
+    },
     "CHAIN-PENDINGINTENT-HIJACK": {
       "expected": "fire",
       "severity": "high",

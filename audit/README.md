@@ -68,9 +68,12 @@ cp /path/to/target.apk apks/    # or pass --apk /path/to/target.apk
 ./sec-audit report --fail-on high    # gate a pipeline on severity
 ```
 
-Targets: every command defaults to **all** `apks/*.apk` (sorted); `--apk X`
+Targets: every command defaults to **all** `apks/*.apk`, `apks/*.aab`, and `apks/*.ipa` (sorted; `--platform android` filters `*.apk` + `*.aab`, `--platform ios` filters `*.ipa`); `--apk X`
 restricts it to one file. `dynamic` additionally prompts for a duration (30–60s
-is a good start) and defaults to 60s when stdin is not a TTY.
+is a good start) and defaults to 60s when stdin is not a TTY. For `.aab` targets,
+SecAudit uses `tools.bundletool` (`build-apks --mode=universal`) when configured or
+on `PATH`, and falls back to bounded pure-Python `base/` extraction + protobuf
+`AndroidManifest.xml` parsing (`dynamic` requires `bundletool` universal APK mode).
 
 Requirements are vendored in `tools/` (~600MB, do not delete) except for a JDK,
 the Android SDK/emulator and Docker, which come from the host and are
@@ -110,7 +113,8 @@ tools/             apktool, dependency-check, jadx, zap, Docker (MobSF) - vendor
 tests/             unittest suite (also collected by pytest)
 scripts/           helper CLIs (rule corpus check, golden report regen, precision
                    harness, baseline migration, benchmark protocol for gated plugins,
-                   run-to-run comparison for CI differential regression)
+                   run-to-run comparison for CI differential regression, setup_analyzers.sh)
+Dockerfile.analyzers  reproducible container image pre-installing optional CLI analyzers
 .github/workflows/  CI: unit tests, script syntax, rule corpus, suite coverage,
                     fixture smoke, and the differential-regression job
 ```
@@ -146,7 +150,11 @@ osv-scanner, androguard, syft, r2, mitmdump, objection) are resolved from the
 per-analyzer config key — usually `analyzers.<name>.binary`, but
 `analyzers.apkid.bin`, `analyzers.androguard.python_bin` and FlowDroid's
 `analyzers.flowdroid.jar` (launched via `java -jar`) are the exceptions —
-falling back to `PATH`, and report an honest `unavailable` status when absent.
+falling back to `PATH` (and `.venv-analyzers/bin` for the Python analyzer CLIs
+bootstrapped via `./scripts/setup_analyzers.sh`, or built via
+`Dockerfile.analyzers`), and report an honest `unavailable` status when absent.
+`tools.bundletool` is also
+optional for building universal APKs from `.aab` app bundles (`aab.py`).
 The pipeline never downloads or installs one.
 
 ## Commands
@@ -175,20 +183,21 @@ globals may be given before or after the command at any nesting depth.
 | Command | Purpose |
 |---|---|
 | `preflight` | Checks every tool, device, MobSF and ZAP (and compares versions against tool_versions.json) |
-| `inventory [--apk X] [--platform P]` | SHA-256, signer cert, aapt badging, SDK levels (or `.ipa` `Info.plist`) |
-| `static [--apk X] [--platform P] [--no-decompile] [--no-cache] [--include-sdk-sources]` | apktool + jadx + 141 MASVS rules (Java, native `.so`, smali fallback; plus 35 manifest/resource/graph rules — 176 entries across 161 distinct ids) + component/permission graph + WebView trust-boundary analysis + bounded cross-platform asset/snapshot scan (or `.ipa` `Info.plist`/entitlements/Mach-O scan) |
+| `inventory [--apk X] [--platform P]` | SHA-256, signer cert, aapt badging, SDK levels (supports `.apk`, `.aab`, and `.ipa` `Info.plist`) |
+| `static [--apk X] [--platform P] [--no-decompile] [--no-cache] [--include-sdk-sources]` | apktool + jadx + 141 MASVS rules (Java, native `.so`, smali fallback; plus 35 manifest/resource/graph rules — 176 entries across 161 distinct ids) + component/permission graph + WebView trust-boundary analysis + bounded cross-platform asset/snapshot scan (supports `.apk`, `.aab`, and `.ipa` `Info.plist`/entitlements/Mach-O scan) |
 | `sca [--apk X] [--platform P]` | dependency-check (needs internet for the NVD feed; Android JAR/DEX) |
 | `apkid [--apk X] [--platform P]` | APKiD packer/obfuscator/anti-analysis/tracker triage (optional subprocess plugin; also runs inside `all` on Android targets) |
 | `plugins [--apk X] [--platform P] [--list] [--name NAME] [--skip NAME]` | List discovered optional analyzer plugins, or run them (explicit `--name` overrides `enabled: false`; `--name` and `--skip` repeatable; `.ipa` runs compatible plugins such as `osv_scanner`/`syft`/`mitmproxy`) |
 | `sbom [--apk X] [--platform P]` | Export CycloneDX 1.5 + SPDX 2.3 SBOM (DEX fingerprints on Android; `Frameworks/*.framework/Info.plist`, CocoaPods, SPM on `.ipa`; also run by `all`; skip with `--skip sbom`) |
+| `patch-gadget [--apk X] --gadget-so SO [--arch ARCH] [--host HOST] [--port N] [--on-load wait\|resume] [--no-inject-smali]` | Repackage and re-sign an APK with `libfrida-gadget.so`, config JSON, `INTERNET`/`extractNativeLibs`, and launcher `<clinit>` smali loader (`gadget.py`) for non-rooted `--attach` runs |
 | `mobsf start\|stop\|status` | Manage the local MobSF container (create/stop/inspect) |
-| `mobsf [--apk X] [--platform P]` | MobSF upload/scan/report via REST API (`.apk` and `.ipa`) |
+| `mobsf [--apk X] [--platform P]` | MobSF upload/scan/report via REST API (`.apk`/`.aab` and `.ipa`) |
 | `start mobsf\|zap` | Alias for `<service> start` (same code path) |
-| `dynamic [--apk X] [--pkg P] [--platform P] [--duration N] [--spoof] [--hide-root] [--unpin] [--proxy] [--attach] [--no-clear] [--exercise [MODE]]` | Frida hooks on device (Android Java or iOS ObjC; `--attach` targets running process or Frida-Gadget) |
+| `dynamic [--apk X] [--pkg P] [--platform P] [--duration N] [--spoof] [--hide-root] [--unpin] [--proxy] [--proxy-engine zap\|mitmproxy] [--attach] [--no-clear] [--exercise [MODE]]` | Frida hooks on device (Android Java or iOS ObjC; `--attach` attaches to an already-running process or Frida-Gadget over USB/`adb forward`; `--proxy-engine mitmproxy` captures live traffic concurrently via `mitmdump`) |
 | `zap start` / `zap export [--out DIR] [--apk X]` | Start passive proxy / dump findings |
 | `report [--apk X] [--platform P] [--format FMT] [--compact-json] [--fail-on SEV] [--fail-on-confidence CONF] [--fail-on-coverage] [--coverage-gate GATE] [--include-potential] [--compare PREV_JSON] [--fail-on-regression] [--explain-score] [--bundle OUT_ZIP]` | Render reports (markdown, json, sarif, html) per app, plus SUMMARY (`--compact-json` strips markdown blobs from JSON metadata; `--compare` and `--bundle` target a single `--apk`) |
 | `clean [--apk X] [--yes]` | Reclaim work/ disk + `.cache/`; keeps every JSON result |
-| `all [--apk X] [--platform P] [--jobs N] [--format FMT] [--compact-json] [--fail-on-coverage] [--coverage-gate GATE] [--skip X] [--no-decompile] [--no-cache] [--include-sdk-sources] [--with-dynamic] [--duration N] [--proxy] [--spoof] [--hide-root] [--unpin] [--attach] [--no-clear] [--exercise [MODE]] [--compare PREV_JSON] [--fail-on-regression] [--explain-score] [--bundle OUT_ZIP] ...` | Full pipeline (`--platform auto` discovers `*.apk` and `*.ipa`; Android-only stages/plugins are skipped cleanly for `.ipa`) |
+| `all [--apk X] [--platform P] [--jobs N] [--format FMT] [--compact-json] [--fail-on-coverage] [--coverage-gate GATE] [--skip X] [--no-decompile] [--no-cache] [--include-sdk-sources] [--with-dynamic] [--duration N] [--proxy] [--proxy-engine zap\|mitmproxy] [--spoof] [--hide-root] [--unpin] [--attach] [--no-clear] [--exercise [MODE]] [--compare PREV_JSON] [--fail-on-regression] [--explain-score] [--bundle OUT_ZIP] ...` | Full pipeline (`--platform auto` discovers `*.apk`, `*.aab`, and `*.ipa`; Android-only stages/plugins are skipped cleanly for `.ipa`) |
 
 `--format` accepts `markdown` (default), `json`, `sarif` or `html`.
 `--coverage-gate` (`stage`, `control` or `test`) selects which coverage
@@ -204,14 +213,17 @@ before `--fail-on`).
 `--spoof` / `--hide-root` / `--unpin` are **only** for apps that refuse to run
 in the emulator; they are recorded in the report as environment controls so the
 reader can judge the result. `--proxy` mirrors the emulator's traffic through
-the local passive ZAP (`dynamic --proxy`, or `all --with-dynamic --proxy`).
+the local passive proxy (`dynamic --proxy`, or `all --with-dynamic --proxy`),
+using ZAP by default (`--proxy-engine zap`) or an isolated loopback `mitmdump`
+session (`--proxy-engine mitmproxy`).
 `--no-clear` preserves existing app data on the device (skipping both `pm clear`
 before spawn and post-run uninstall) so authenticated sessions survive across
 interactive and automated runs. `--exercise [MODE]` (`none|components|ui|full`,
 bare flag defaults to `full`) runs the bounded component and UI exerciser during
 the observation window. Both `--no-clear` and `--exercise` are Android-only
-(logged and ignored on `--platform ios` / `.ipa` targets), while `--attach` is
-iOS-only (warns and is ignored on Android targets).
+(logged and ignored on `--platform ios` / `.ipa` targets), while `--attach`
+works on both Android (attaching to a running process or Frida-Gadget over USB
+or loopback `adb forward tcp:<port>` without `frida-server`) and iOS.
 
 `zap start` launches ZAP in `safe` mode (ZAP has no `passive` mode; passive
 scanning is enabled separately and active scanners are disabled). `zap export`
@@ -553,14 +565,15 @@ broken — keep that property.
 | Stage | Module | Reads | Writes to `work/<package>/` |
 |---|---|---|---|
 | `preflight` | `preflight.py` | tools, adb, docker, frida, AVDs, MobSF/ZAP reachability | — |
-| `inventory` | `inventory.py` | APK bytes, apksigner, aapt badging | `inventory.json` |
-| `static` | `static.py` (facade) + `static_common.py`, `static_decode.py`, `static_manifest.py`, `static_scan_code.py`, `static_scan_smali.py`, `static_scan_native.py`, `static_scan_resources.py`, `static_crossplatform.py`, `static_graph.py`, `static_webview.py`, `static_analyse.py`, `ios/{ipa,macho,rules_ios,analyse}.py`, `rules_code.py`, `rules_manifest.py`, `secrets.py` | apktool tree, jadx sources, res/assets, cross-platform bundles/snapshots, `lib/<abi>/*.so` (or `.ipa` zip) | `static.json`, `component_graph.json` + `apktool/`, `jadx/`, `apk.path` |
+| `inventory` | `inventory.py`, `aab.py` | APK / `.aab` bytes (`bundletool` or pure-Python `base/` + proto manifest), apksigner, aapt badging | `inventory.json`, `aab_extract/` (for `.aab`) |
+| `static` | `static.py` (facade) + `static_common.py`, `static_decode.py`, `static_manifest.py`, `static_scan_code.py`, `static_scan_smali.py`, `static_scan_native.py`, `static_scan_resources.py`, `static_crossplatform.py`, `static_graph.py`, `static_webview.py`, `static_analyse.py`, `aab.py`, `ios/{ipa,macho,rules_ios,analyse}.py`, `rules_code.py`, `rules_manifest.py`, `secrets.py` | apktool tree, jadx sources, res/assets, cross-platform bundles/snapshots, `lib/<abi>/*.so` (or `.aab` / `.ipa` zip) | `static.json`, `component_graph.json` + `apktool/`, `jadx/`, `apk.path` |
 | `sca` | `sca.py` | APK / extracted jars & resources | `sca.json` + `dc-apk/`, `jars/`, `dc-jars/` |
 | `sbom` | `sbom.py` | `sca.json` + APK DEX string tables (Android) or `.ipa` `Frameworks/*.framework/Info.plist` / `Podfile.lock` / `Package.resolved` (iOS) | `sbom.cdx.json`, `sbom.spdx.json` |
 | `apkid` | `plugins/runner.py` + `plugins/apkid/runner.py` + `apkid.py` | APK bytes via the `apkid` subprocess (GPL, external only) | `findings.apkid.json` + `.status.json`, `run_manifest.json` |
 | `plugins` | `plugins/runner.py` (host) + per-analyzer modules in `audit/lib/` (`semgrep_plugin.py`, `androguard_plugin.py`, `rizin_plugin.py`, `exodus_plugin.py`, `syft_plugin.py`, `r2frida_plugin.py`, `mitmproxy_plugin.py`, `objection_plugin.py`, `osv_scanner.py`, `flowdroid_plugin.py`, `deep_native.py`) | APK / workdir / device, per plugin, always subprocess-isolated | `findings.<name>.json` + `.status.json`, `run_manifest.json` |
 | `mobsf` | `mobsf.py` | `.apk` or `.ipa` upload via REST API (+ `mobsf start/stop/status` manage the container) | `mobsf.json` |
-| `dynamic` | `dynamic.py`, `ios/dynamic_ios.py`, `frida_setup.py`, `device.py`, `zap.py` | device/Simulator/Gadget + injected hooks | `dynamic/findings.json`, `dynamic/events.json`, `dynamic/observations.json`, `dynamic/zap/` |
+| `patch-gadget` | `gadget.py` | APK + `libfrida-gadget.so` | `gadget/gadget.json` + `<slug>-gadget-signed.apk` |
+| `dynamic` | `dynamic.py`, `ios/dynamic_ios.py`, `frida_setup.py`, `device.py`, `zap.py`, `mitmproxy_plugin.py` | device/Simulator/Gadget + injected hooks | `dynamic/findings.json`, `dynamic/events.json`, `dynamic/observations.json`, `dynamic/zap/`, `findings.mitmproxy.json` |
 | `report` | `report.py` (facade) + `report_common.py`, `report_baseline.py`, `report_arbitrate.py`, `report_load.py`, `report_score.py`, `report_diff.py`, `report_render.py`, `correlate.py`, `coverage.py`, `coverage_engine.py`, `catalog/mastg_v2_{android,ios}.json` | every result JSON above | `reports/<slug>-report.{md,json,sarif,html}`, `reports/<slug>-findings.json`, `findings.all.json`, `coverage.json` |
 | `clean` | `clean.py` | `work/<package>/` | deletes reclaimables, keeps every JSON |
 
@@ -603,7 +616,7 @@ Plus 35 manifest/resource/graph rules over the decoded `AndroidManifest.xml` and
 resource XML — 176 rule entries in total, 161 distinct rule ids. The OWASP
 catalogue taxonomy (`audit/lib/catalog/rule_taxonomy.json`) maps 241 Android
 rules (static, manifest, SCA, and dynamic) covering 62 / 78 (79.5%) MASWE v1.0.0
-weaknesses and 99 / 100 (99.0%) active Android MASTG v2.0.0 tests (`MASVS` §1.2
+weaknesses and 100 / 100 (100.0%) active Android MASTG v2.0.0 tests (`MASVS` §1.2
 control coverage).
 
 Note on comment-level regexes: code rules match regex patterns over decompiled
@@ -2045,7 +2058,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1387 passed, 6 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1402 passed, 6 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .
@@ -2055,6 +2068,7 @@ SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration s
 ./scripts/regen_golden_reports.py --canary  # run live static analysis on the primary fixture and diff derived findings against golden
 ./scripts/precision_harness.py --strict --min-rule-coverage 1.0 --check-baseline  # baseline in tests/precision/BASELINE.md
 ./scripts/precision_harness.py --include-synthetic --strict --min-precision 1.0 --min-recall 1.0 --max-fp 0 --max-fn 0 --max-mismatches 0 --max-unlabelled 0 --min-rule-coverage 1.0
+./scripts/precision_harness.py --ios-only --strict --min-precision 1.0 --min-recall 1.0 --max-fp 0 --max-fn 0 --max-mismatches 0 --max-unlabelled 0 --min-rule-coverage 1.0
 ```
 
 The suite is `unittest.TestCase` (pytest collects it unchanged), touches no

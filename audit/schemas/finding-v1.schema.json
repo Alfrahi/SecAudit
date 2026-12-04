@@ -224,7 +224,7 @@
             "needs_review": { "type": "boolean" },
             "match_tier": {
               "type": "string",
-              "enum": ["exact_method", "class_fallback", "smali_fallback", "rule_fallback"]
+              "enum": ["exact_method", "class_fallback", "smali_fallback", "rule_fallback", "endpoint_host"]
             },
             "join_key": { "type": "string" },
             "static_join_id": { "type": "string" },
@@ -273,7 +273,7 @@
         "needs_review": { "type": "boolean" },
         "match_tier": {
           "type": "string",
-          "enum": ["exact_method", "class_fallback", "smali_fallback", "rule_fallback"]
+          "enum": ["exact_method", "class_fallback", "smali_fallback", "rule_fallback", "endpoint_host"]
         },
         "join_key": { "type": "string" },
         "static_join_id": { "type": "string" },

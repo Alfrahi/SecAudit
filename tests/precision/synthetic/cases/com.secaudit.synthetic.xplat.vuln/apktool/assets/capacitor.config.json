@@ -1,0 +1,12 @@
+{
+  "appId": "com.secaudit.synthetic.xplat.vuln",
+  "appName": "XplatVuln",
+  "webDir": "public",
+  "server": {
+    "cleartext": true,
+    "androidScheme": "http"
+  },
+  "android": {
+    "allowMixedContent": true
+  }
+}

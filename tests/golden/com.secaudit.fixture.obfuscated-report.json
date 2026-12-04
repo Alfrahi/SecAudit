@@ -31,9 +31,9 @@
       "tests_total": 114,
       "tests_by_status": {
         "partial": 13,
-        "not_run": 46,
-        "not_tested": 15,
-        "tested_no_finding": 40
+        "not_run": 47,
+        "tested_no_finding": 40,
+        "not_tested": 14
       }
     },
     "rule_occurrences": [

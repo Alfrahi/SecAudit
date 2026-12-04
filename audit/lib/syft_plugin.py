@@ -826,6 +826,22 @@ def scan_apk(
         inv = {}
     apk_sha = str(inv.get("sha256") or "")
     if not apk_sha:
+        from . import aab as AAB
+        aab_meta = AAB.resolve_aab_meta(apk_path, cfg=c)
+        if not aab_meta and AAB.is_aab(apk_path):
+            doc = C.read_json(base / "aab_extract" / "aab_meta.json")
+            if isinstance(doc, dict):
+                aab_meta = doc
+        if aab_meta and aab_meta.get("aab_sha256"):
+            apk_sha = str(aab_meta["aab_sha256"])
+        elif aab_meta and aab_meta.get("source_aab"):
+            src_aab = Path(str(aab_meta["source_aab"]))
+            if src_aab.is_file():
+                try:
+                    apk_sha = C.sha256_file(src_aab)
+                except OSError:
+                    apk_sha = ""
+    if not apk_sha:
         try:
             apk_sha = C.sha256_file(apk_path)
         except OSError:

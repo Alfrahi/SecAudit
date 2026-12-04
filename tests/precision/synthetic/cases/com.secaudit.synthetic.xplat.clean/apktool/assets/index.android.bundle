@@ -1,0 +1,2 @@
+const RN_API_URL = "https://api.clean-rn.test/v1/auth";
+const devUrl = "http://localhost:8081/status";

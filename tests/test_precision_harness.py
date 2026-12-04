@@ -401,7 +401,7 @@ class TestPrecisionHarness(unittest.TestCase):
         report, (passed, failures) = PH.run_synthetic_harness()
         self.assertTrue(passed, failures)
         overall = report["overall"]
-        self.assertEqual(overall["fixtures"], 4)
+        self.assertEqual(overall["fixtures"], 6)
         self.assertEqual(overall["fp"], 0)
         self.assertEqual(overall["fn"], 0)
         self.assertEqual(overall["mismatches"], 0)
@@ -419,6 +419,9 @@ class TestPrecisionHarness(unittest.TestCase):
             self.assertEqual(metrics["fn"], 0, f"{rid} recorded false negatives")
             self.assertEqual(metrics["precision"], 1.0)
             self.assertEqual(metrics["recall"], 1.0)
+        for rid in PH.active_xplat_rule_ids():
+            self.assertIn(rid, by_rule, f"Cross-platform rule {rid} missing from synthetic evaluation")
+            self.assertGreaterEqual(by_rule[rid]["tp"], 1, f"{rid} must have verified TP >= 1")
 
         # Verify synthetic secret patterns trigger redaction and never appear raw in static findings.
         vuln_dump = json.dumps(PH.load_synthetic_findings()["com.secaudit.synthetic.vuln"])
@@ -439,7 +442,7 @@ class TestPrecisionHarness(unittest.TestCase):
         self.assertEqual(rc_syn, 0)
         payload_syn = json.loads(out_syn.getvalue())
         self.assertTrue(payload_syn["thresholds"]["passed"])
-        self.assertEqual(payload_syn["overall"]["fixtures"], 4)
+        self.assertEqual(payload_syn["overall"]["fixtures"], 6)
 
         out_all = io.StringIO()
         with mock.patch("sys.stdout", out_all):
@@ -447,13 +450,13 @@ class TestPrecisionHarness(unittest.TestCase):
         self.assertEqual(rc_all, 0)
         payload_all = json.loads(out_all.getvalue())
         self.assertTrue(payload_all["thresholds"]["passed"])
-        self.assertEqual(payload_all["overall"]["fixtures"], 8)
+        self.assertEqual(payload_all["overall"]["fixtures"], 10)
         self.assertEqual(payload_all["overall"]["fp"], 0)
         self.assertEqual(payload_all["overall"]["fn"], 0)
         self.assertEqual(payload_all["overall"]["mismatches"], 0)
         self.assertEqual(payload_all["overall"]["unlabelled_findings"], 0)
         self.assertEqual(payload_all["overall"]["rule_coverage"], 1.0)
-        self.assertGreaterEqual(payload_all["overall"]["rules_with_positive_coverage"], 160)
+        self.assertEqual(payload_all["overall"]["rules_with_positive_coverage"], 182)
 
         # Required TP/TN rule thresholds catch zero-TP or zero-TN rules explicitly.
         base_rep, _ = PH.run_harness()
@@ -470,9 +473,55 @@ class TestPrecisionHarness(unittest.TestCase):
             ["--include-synthetic", "--synthetic-only"],
             ["--synthetic-only", "--check-baseline"],
             ["--include-synthetic", "--apks", "apks/sec-fixture.apk"],
+            ["--ios-only", "--include-synthetic"],
+            ["--ios-only", "--check-baseline"],
+            ["--include-ios"],
         ):
             err = io.StringIO()
             with mock.patch("sys.stderr", err):
                 rc_bad = PH.main(bad_args)
             self.assertEqual(rc_bad, 2)
             self.assertIn("ERROR:", err.getvalue())
+
+    def test_ios_precision_harness_covers_all_active_ios_rules_and_merged_corpus(self):
+        out_ios = io.StringIO()
+        with mock.patch("sys.stdout", out_ios):
+            rc_ios = PH.main([
+                "--strict",
+                "--ios-only",
+                "--min-precision", "1.0",
+                "--min-recall", "1.0",
+                "--max-fp", "0",
+                "--max-fn", "0",
+                "--max-mismatches", "0",
+                "--max-unlabelled", "0",
+                "--min-rule-coverage", "1.0",
+                "--format", "json",
+            ])
+        self.assertEqual(rc_ios, 0)
+        payload_ios = json.loads(out_ios.getvalue())
+        self.assertTrue(payload_ios["thresholds"]["passed"])
+        ov_ios = payload_ios["overall"]
+        self.assertEqual(ov_ios["fixtures"], 3)
+        self.assertEqual(ov_ios["precision"], 1.0)
+        self.assertEqual(ov_ios["recall"], 1.0)
+        self.assertEqual(ov_ios["active_rules_total"], len(PH.active_ios_rule_ids()))
+        self.assertEqual(ov_ios["rules_with_positive_coverage"], 43)
+
+        out_merged = io.StringIO()
+        with mock.patch("sys.stdout", out_merged):
+            rc_merged = PH.main([
+                "--strict",
+                "--include-synthetic",
+                "--include-ios",
+                "--min-rule-coverage", "1.0",
+                "--format", "json",
+            ])
+        self.assertEqual(rc_merged, 0)
+        payload_merged = json.loads(out_merged.getvalue())
+        self.assertTrue(payload_merged["thresholds"]["passed"])
+        ov_merged = payload_merged["overall"]
+        self.assertEqual(ov_merged["fixtures"], 13)
+        self.assertEqual(ov_merged["active_rules_total"], 225)
+        self.assertEqual(ov_merged["rules_with_positive_coverage"], 225)
+        self.assertEqual(ov_merged["unlabelled_findings"], 0)

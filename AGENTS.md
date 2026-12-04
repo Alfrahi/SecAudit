@@ -19,9 +19,10 @@ discrepancy and fix the right doc — don't silently pick one.
 - Stage commands: `preflight`, `inventory`, `static [--no-decompile] [--no-cache]
   [--include-sdk-sources] [--ios-optional-tools]`, `sca`,
   `sbom`, `apkid`, `plugins [--list] [--name NAME] [--skip NAME]`, `mobsf`,
-  `dynamic [--duration N] [--spoof|--hide-root|--unpin|--proxy|--attach] [--no-clear] [--exercise [MODE]]`,
+  `dynamic [--duration N] [--spoof|--hide-root|--unpin|--proxy] [--proxy-engine zap|mitmproxy] [--attach] [--no-clear] [--exercise [MODE]]`,
+  `patch-gadget [--apk X] --gadget-so SO [--arch ARCH] [--host HOST] [--port N] [--on-load wait|resume] [--no-inject-smali]`,
   `zap start|export`, `report [--format FMT] [--compact-json] [--platform {auto,android,ios}] [--fail-on SEV] [--fail-on-confidence CONF] [--fail-on-coverage] [--include-potential] [--compare PREV_JSON] [--fail-on-regression] [--explain-score] [--bundle OUT_ZIP]`,
-  `all [--jobs N] [--format FMT] [--compact-json] [--platform {auto,android,ios}] [--fail-on SEV] [--fail-on-confidence CONF] [--fail-on-coverage] [--include-potential] [--compare PREV_JSON] [--fail-on-regression] [--with-dynamic] [--duration N] [--proxy] [--spoof] [--hide-root] [--unpin] [--attach] [--no-clear] [--exercise [MODE]] [--ios-optional-tools] [--skip …]` (honors `--skip report`).
+  `all [--jobs N] [--format FMT] [--compact-json] [--platform {auto,android,ios}] [--fail-on SEV] [--fail-on-confidence CONF] [--fail-on-coverage] [--include-potential] [--compare PREV_JSON] [--fail-on-regression] [--with-dynamic] [--duration N] [--proxy] [--proxy-engine zap|mitmproxy] [--spoof] [--hide-root] [--unpin] [--attach] [--no-clear] [--exercise [MODE]] [--ios-optional-tools] [--skip …]` (honors `--skip report`).
   Every stage also accepts the global `--config/--work-dir/--reports-dir` and
   `--strict`, which exits `2` when a stage cannot run at all (`StageUnavailable`
   → `not_run`, or an enabled optional plugin that fails) — deliberately **not**
@@ -35,8 +36,8 @@ discrepancy and fix the right doc — don't silently pick one.
   `start mobsf|zap` (identical code paths; `zap start` also still works).
   `mobsf start` creates the container from everything pre-defined in
   `config.json: mobsf` — no hand-written `docker run` anywhere.
-- Every stage without `--apk` targets **all** `apks/*.apk` and `apks/*.ipa` (sorted) under `--platform auto` (`--platform android` filters `*.apk`, `--platform ios` filters `*.ipa`); `dynamic`
-  prompts on stdin and defaults to 60s when stdin is not a TTY. For `.ipa` targets, `all` runs `inventory`, `static` (plus Flutter `App.framework`/`Unity` `global-metadata.dat` cross-platform extraction), `sbom` (`Frameworks/*.framework/Info.plist`, `Podfile.lock`, `Package.resolved`), iOS-compatible plugins (`osv_scanner`, `syft`, `mitmproxy`), `mobsf` (`scan_type=ipa`), `dynamic` (with `--attach`/Gadget fallback), and `report` (iOS methodology, SARIF `"ios"` tags, and `mastg_v2_ios.json` coverage), while skipping Android-only `apkid`/`sca` and Android-only plugins.
+- Every stage without `--apk` targets **all** `apks/*.apk`, `apks/*.aab`, and `apks/*.ipa` (sorted) under `--platform auto` (`--platform android` filters `*.apk` + `*.aab`, `--platform ios` filters `*.ipa`); `dynamic`
+  prompts on stdin and defaults to 60s when stdin is not a TTY. For `.aab` targets, `aab.py` prefers `tools.bundletool` (`build-apks --mode=universal`) and falls back to bounded pure-Python `base/` extraction + protobuf `AndroidManifest.xml` parsing (`dynamic` raises `StageUnavailable` without `bundletool`). For `.ipa` targets, `all` runs `inventory`, `static` (plus Flutter `App.framework`/`Unity` `global-metadata.dat` cross-platform extraction), `sbom` (`Frameworks/*.framework/Info.plist`, `Podfile.lock`, `Package.resolved`), iOS-compatible plugins (`osv_scanner`, `syft`, `mitmproxy`), `mobsf` (`scan_type=ipa`), `dynamic` (with `--attach`/Gadget fallback), and `report` (iOS methodology, SARIF `"ios"` tags, and `mastg_v2_ios.json` coverage), while skipping Android-only `apkid`/`sca` and Android-only plugins.
 - The four globals (`--config`, `--work-dir`, `--reports-dir`, `--strict`) are
   position-independent: `./sec-audit --work-dir X clean` and
   `./sec-audit clean --work-dir X` are equivalent. Every sub-parser re-declares
@@ -62,7 +63,7 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1387 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1402 passed,
   6 skipped (~60s). No device or network is touched, but the fixture-pipeline
   tests in `TestFindingIdentityStability` do invoke apktool/jadx, so a checkout
   without the vendored tools is not assumed green. (The count is asserted

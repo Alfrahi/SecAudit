@@ -5,9 +5,12 @@ import argparse
 import contextlib
 import io
 import json
+import plistlib
 import shutil
+import struct
 import sys
 import tempfile
+import zipfile
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -36,6 +39,8 @@ def _repo_root() -> Path:
 BASELINE_REPORT_PATH = _repo_root() / "tests" / "precision" / "BASELINE.md"
 SYNTHETIC_LABELS_DIR = _repo_root() / "tests" / "precision" / "synthetic" / "labels"
 SYNTHETIC_CASES_DIR = _repo_root() / "tests" / "precision" / "synthetic" / "cases"
+IOS_SYNTHETIC_LABELS_DIR = _repo_root() / "tests" / "precision" / "synthetic" / "ios_labels"
+IOS_SYNTHETIC_CASES_DIR = _repo_root() / "tests" / "precision" / "synthetic" / "ios_cases"
 
 HIGH_RISK_TP_RULES: tuple[str, ...] = (
     "CRYPTO-INSECURE-PRNG",
@@ -55,6 +60,17 @@ HIGH_RISK_TP_RULES: tuple[str, ...] = (
     "CODE-DESERIALIZE",
 )
 
+HIGH_RISK_IOS_TP_RULES: tuple[str, ...] = (
+    "IOS-PLIST-ATS-ARBITRARY-LOADS",
+    "IOS-ENT-DEBUGGABLE",
+    "IOS-ENT-PRIVILEGED-SANDBOX",
+    "IOS-MACHO-CRYPTO-ECB",
+    "IOS-MACHO-ALLOW-ANY-HTTPS",
+    "IOS-MACHO-NO-PIE",
+    "IOS-MACHO-SECRET",
+    "IOS-MACHO-CLEARTEXT",
+)
+
 
 def active_rule_ids() -> set[str]:
     """Return the deduplicated set of active code, native, smali, and manifest rule IDs."""
@@ -71,6 +87,24 @@ def active_rule_ids() -> set[str]:
         if str(rid).strip():
             ids.add(str(rid).strip())
     return ids
+
+
+def active_xplat_rule_ids() -> set[str]:
+    """Return the active cross-platform static extractor rule IDs."""
+    from . import static_crossplatform as SX
+
+    return {str(rid).strip() for rid in SX.CROSSPLATFORM_RULE_META if str(rid).strip()}
+
+
+def active_ios_rule_ids() -> set[str]:
+    """Return the active iOS static analysis rule IDs (``IOS-*``)."""
+    from .ios import rules_ios as RI
+
+    return {
+        str(rid).strip()
+        for rid in RI.IOS_RULE_META
+        if str(rid).strip().startswith("IOS-")
+    }
 
 
 def _safe_div(num: int, den: int) -> float | None:
@@ -681,39 +715,309 @@ def load_synthetic_findings(
     return findings_by_app
 
 
+def build_synthetic_macho(spec: dict[str, Any]) -> bytes:
+    """Build a valid minimal little-endian 64-bit Mach-O binary from a declarative spec."""
+    cputype = int(spec.get("cputype", 0x0100000C))
+    pie = bool(spec.get("pie", True))
+    flags = 0x200000 if pie else 0x0
+    cryptid = spec.get("cryptid", 0)
+    symbols = [str(s) for s in (spec.get("symbols") or []) if str(s)]
+    cstrings = [str(s) for s in (spec.get("cstrings") or []) if str(s)]
+    objc_selectors = [str(s) for s in (spec.get("objc_selectors") or []) if str(s)]
+    objc_classes = [str(s) for s in (spec.get("objc_classes") or []) if str(s)]
+    entitlements = spec.get("entitlements")
+
+    cmds_meta: list[tuple[str, Any]] = []
+    if cryptid is not None:
+        cmds_meta.append((
+            "enc",
+            struct.pack("<IIIII", 0x2C, 24, 0x4000, 0x1000, int(cryptid)) + b"\x00" * 4,
+        ))
+    text_sections: list[tuple[bytes, bytes]] = []
+    if cstrings:
+        text_sections.append((
+            b"__cstring",
+            b"\x00".join(s.encode("utf-8") for s in cstrings) + b"\x00",
+        ))
+    if objc_selectors:
+        text_sections.append((
+            b"__objc_methnames",
+            b"\x00".join(s.encode("utf-8") for s in objc_selectors) + b"\x00",
+        ))
+    if objc_classes:
+        text_sections.append((
+            b"__objc_classname",
+            b"\x00".join(s.encode("utf-8") for s in objc_classes) + b"\x00",
+        ))
+    if text_sections:
+        cmds_meta.append(("seg_text", text_sections))
+    if symbols:
+        strtab = bytearray(b"\x00")
+        nlist_table = bytearray()
+        for sym in symbols:
+            str_off = len(strtab)
+            strtab.extend(sym.encode("ascii", errors="ignore") + b"\x00")
+            nlist_table.extend(struct.pack("<IBBHQ", str_off, 0x01, 0, 0, 0))
+        cmds_meta.append(("sym", (bytes(nlist_table), bytes(strtab), len(symbols))))
+    if isinstance(entitlements, dict):
+        ent_xml = plistlib.dumps(entitlements, fmt=plistlib.FMT_XML)
+        ent_blob = struct.pack(">II", 0xFADE7171, 8 + len(ent_xml)) + ent_xml
+        cs_off = 12 + 8
+        total_cs_len = cs_off + len(ent_blob)
+        superblob = (
+            struct.pack(">III", 0xFADE0CC0, total_cs_len, 1)
+            + struct.pack(">II", 5, cs_off)
+            + ent_blob
+        )
+        cmds_meta.append(("cs", superblob))
+
+    hdr_size = 32
+    sizeofcmds = 0
+    for kind, data in cmds_meta:
+        if kind == "enc":
+            sizeofcmds += 24
+        elif kind == "seg_text":
+            sizeofcmds += 72 + 80 * len(data)
+        elif kind == "sym":
+            sizeofcmds += 24
+        elif kind == "cs":
+            sizeofcmds += 16
+
+    cursor = hdr_size + sizeofcmds
+    load_cmds: list[bytes] = []
+    tail_blobs = bytearray()
+
+    for kind, data in cmds_meta:
+        if kind == "enc":
+            load_cmds.append(data)
+        elif kind == "seg_text":
+            sect_hdrs = bytearray()
+            for sect_name, sect_blob in data:
+                sect_off = cursor
+                tail_blobs.extend(sect_blob)
+                cursor += len(sect_blob)
+                sect_hdrs.extend(
+                    struct.pack(
+                        "<16s16sQQIIIIIIII",
+                        sect_name[:16].ljust(16, b"\x00"),
+                        b"__TEXT".ljust(16, b"\x00"),
+                        0,
+                        len(sect_blob),
+                        sect_off,
+                        0,
+                        0,
+                        0,
+                        0,
+                        0,
+                        0,
+                        0,
+                    )
+                )
+            seg_cmdsize = 72 + 80 * len(data)
+            seg_hdr = struct.pack(
+                "<II16sQQQQIIII",
+                0x19,
+                seg_cmdsize,
+                b"__TEXT".ljust(16, b"\x00"),
+                0,
+                cursor,
+                0,
+                cursor,
+                7,
+                5,
+                len(data),
+                0,
+            )
+            load_cmds.append(seg_hdr + bytes(sect_hdrs))
+        elif kind == "sym":
+            nlist_bytes, strtab_bytes, nsyms = data
+            symoff = cursor
+            tail_blobs.extend(nlist_bytes)
+            cursor += len(nlist_bytes)
+            stroff = cursor
+            tail_blobs.extend(strtab_bytes)
+            cursor += len(strtab_bytes)
+            load_cmds.append(
+                struct.pack("<IIIIII", 0x2, 24, symoff, nsyms, stroff, len(strtab_bytes))
+            )
+        elif kind == "cs":
+            dataoff = cursor
+            datasize = len(data)
+            tail_blobs.extend(data)
+            cursor += datasize
+            load_cmds.append(struct.pack("<IIII", 0x1D, 16, dataoff, datasize))
+
+    header = struct.pack(
+        "<IIIIIIII",
+        0xFEEDFACF,
+        cputype,
+        0,
+        2,
+        len(load_cmds),
+        sizeofcmds,
+        flags,
+        0,
+    )
+    return header + b"".join(load_cmds) + bytes(tail_blobs)
+
+
+def load_ios_synthetic_findings(
+    cases_dir: Path | None = None,
+    *,
+    cfg: C.Config | dict[str, Any] | None = None,
+) -> dict[str, list[dict[str, Any]]]:
+    """Pack declarative synthetic ``.ipa`` cases and evaluate through ``ios.analyse_ipa``."""
+    from . import ios as IOS
+
+    base = Path(cases_dir) if cases_dir is not None else IOS_SYNTHETIC_CASES_DIR
+    if not base.exists() or not base.is_dir():
+        raise ValueError(f"iOS synthetic cases directory does not exist: {base}")
+    case_dirs = sorted(
+        p for p in base.iterdir()
+        if p.is_dir() and (p / "Payload").is_dir()
+    )
+    if not case_dirs:
+        raise ValueError(f"No iOS synthetic cases (with Payload/) found in {base}")
+
+    if cfg is None and not C.CONFIG:
+        C.load_config()
+    base_cfg = C.as_config(cfg).copy()
+    findings_by_app: dict[str, list[dict[str, Any]]] = {}
+
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_root = Path(tmp)
+        work_root = tmp_root / "work"
+        reports_root = tmp_root / "reports"
+        ipas_root = tmp_root / "ipas"
+        work_root.mkdir(parents=True, exist_ok=True)
+        reports_root.mkdir(parents=True, exist_ok=True)
+        ipas_root.mkdir(parents=True, exist_ok=True)
+
+        run_cfg = dict(base_cfg)
+        run_cfg["paths"] = {
+            **dict(base_cfg.get("paths") or {}),
+            "work": str(work_root),
+            "reports": str(reports_root),
+        }
+        run_cfg["cache"] = {**dict(base_cfg.get("cache") or {}), "enabled": False}
+
+        for case_dir in case_dirs:
+            macho_specs: dict[str, dict[str, Any]] = {}
+            specs_file = case_dir / "macho_specs.json"
+            if specs_file.is_file():
+                macho_specs = json.loads(specs_file.read_text(encoding="utf-8"))
+
+            tmp_ipa = ipas_root / f"{case_dir.name}.ipa"
+            written_paths: set[str] = set()
+            with zipfile.ZipFile(tmp_ipa, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                payload_dir = case_dir / "Payload"
+                for fp in sorted(p for p in payload_dir.rglob("*") if p.is_file()):
+                    rel = fp.relative_to(case_dir).as_posix()
+                    zf.write(fp, rel)
+                    written_paths.add(rel)
+                for rel_bin, m_spec in sorted(macho_specs.items()):
+                    norm_rel = str(rel_bin).replace("\\", "/").lstrip("/")
+                    if norm_rel in written_paths:
+                        raise ValueError(f"{case_dir}: duplicate binary path '{norm_rel}' in macho_specs.json")
+                    zf.writestr(norm_rel, build_synthetic_macho(m_spec))
+                    written_paths.add(norm_rel)
+
+            with contextlib.redirect_stdout(io.StringIO()):
+                res = IOS.analyse_ipa(tmp_ipa, cfg=run_cfg, run_optional_tools=False)
+            pkg = str(res.get("package") or case_dir.name)
+            if pkg in findings_by_app:
+                raise ValueError(f"{case_dir}: duplicate synthetic iOS bundle id '{pkg}'")
+            findings_by_app[pkg] = list(res.get("findings") or [])
+
+    return findings_by_app
+
+
+def _merge_corpus(
+    expectations: dict[str, dict[str, Any]],
+    findings_by_app: dict[str, list[dict[str, Any]]],
+    extra_expectations: dict[str, dict[str, Any]],
+    extra_findings: dict[str, list[dict[str, Any]]],
+    *,
+    label: str,
+) -> None:
+    overlap = sorted(set(expectations) & set(extra_expectations))
+    if overlap:
+        raise ValueError(f"Duplicate package(s) across {label} expectations: {', '.join(overlap)}")
+    expectations.update(extra_expectations)
+    findings_by_app.update(extra_findings)
+
+
 def run_synthetic_harness(
     *,
     synthetic_labels_dir: Path | None = None,
     synthetic_cases_dir: Path | None = None,
     include_golden: bool = False,
+    include_ios: bool = False,
+    ios_labels_dir: Path | None = None,
+    ios_cases_dir: Path | None = None,
     labels_dir: Path | None = None,
     inputs_dir: Path | None = None,
     thresholds: dict[str, Any] | None = None,
     known_rules: set[str] | None = None,
     cfg: C.Config | dict[str, Any] | None = None,
 ) -> tuple[dict[str, Any], tuple[bool, list[str]]]:
-    """Evaluate labelled synthetic precision cases, optionally merged with golden fixtures."""
-    syn_expectations = load_expectations(synthetic_labels_dir or SYNTHETIC_LABELS_DIR)
-    syn_findings = load_synthetic_findings(synthetic_cases_dir, cfg=cfg)
+    """Evaluate labelled synthetic precision cases, optionally merged with golden and/or iOS fixtures."""
+    expectations = load_expectations(synthetic_labels_dir or SYNTHETIC_LABELS_DIR)
+    findings_by_app = load_synthetic_findings(synthetic_cases_dir, cfg=cfg)
 
     if include_golden:
-        expectations = load_expectations(labels_dir)
-        overlap = sorted(set(expectations) & set(syn_expectations))
-        if overlap:
-            raise ValueError(
-                f"Duplicate package(s) across golden and synthetic expectations: {', '.join(overlap)}"
-            )
-        expectations.update(syn_expectations)
-        findings_by_app = load_findings_from_inputs(inputs_dir)
-        findings_by_app.update(syn_findings)
-    else:
-        expectations = syn_expectations
-        findings_by_app = syn_findings
+        _merge_corpus(
+            expectations,
+            findings_by_app,
+            load_expectations(labels_dir),
+            load_findings_from_inputs(inputs_dir),
+            label="golden and synthetic",
+        )
 
-    report = evaluate_corpus(expectations, findings_by_app, known_rules=known_rules)
+    eff_known: set[str] | None
+    if known_rules is not None:
+        eff_known = set(known_rules)
+    elif synthetic_cases_dir is None or include_ios:
+        eff_known = active_rule_ids() | active_xplat_rule_ids()
+    else:
+        eff_known = active_rule_ids()
+
+    if include_ios:
+        _merge_corpus(
+            expectations,
+            findings_by_app,
+            load_expectations(ios_labels_dir or IOS_SYNTHETIC_LABELS_DIR),
+            load_ios_synthetic_findings(ios_cases_dir, cfg=cfg),
+            label="Android/XPLAT and iOS",
+        )
+        if known_rules is None and eff_known is not None:
+            eff_known |= active_ios_rule_ids()
+
+    report = evaluate_corpus(expectations, findings_by_app, known_rules=eff_known)
     effective_thresholds: dict[str, Any] = {
-        "required_tp_rules": HIGH_RISK_TP_RULES,
-        "required_tn_rules": HIGH_RISK_TP_RULES,
+        "required_tp_rules": HIGH_RISK_TP_RULES + (HIGH_RISK_IOS_TP_RULES if include_ios else ()),
+        "required_tn_rules": HIGH_RISK_TP_RULES + (HIGH_RISK_IOS_TP_RULES if include_ios else ()),
+        **(thresholds or {}),
+    }
+    return report, check_thresholds(report, effective_thresholds)
+
+
+def run_ios_synthetic_harness(
+    *,
+    ios_labels_dir: Path | None = None,
+    ios_cases_dir: Path | None = None,
+    thresholds: dict[str, Any] | None = None,
+    known_rules: set[str] | None = None,
+    cfg: C.Config | dict[str, Any] | None = None,
+) -> tuple[dict[str, Any], tuple[bool, list[str]]]:
+    """Evaluate labelled synthetic iOS precision cases across all ``IOS-*`` static rules."""
+    expectations = load_expectations(ios_labels_dir or IOS_SYNTHETIC_LABELS_DIR)
+    findings_by_app = load_ios_synthetic_findings(ios_cases_dir, cfg=cfg)
+    eff_known = set(known_rules) if known_rules is not None else active_ios_rule_ids()
+    report = evaluate_corpus(expectations, findings_by_app, known_rules=eff_known)
+    effective_thresholds: dict[str, Any] = {
+        "required_tp_rules": HIGH_RISK_IOS_TP_RULES,
+        "required_tn_rules": HIGH_RISK_IOS_TP_RULES,
         **(thresholds or {}),
     }
     return report, check_thresholds(report, effective_thresholds)
@@ -816,6 +1120,24 @@ def main(argv: list[str] | None = None) -> int:
         help="Override directory of synthetic case source trees",
     )
     parser.add_argument(
+        "--ios-only",
+        action="store_true",
+        help="Evaluate only the synthetic iOS precision corpus across IOS-* static rules",
+    )
+    parser.add_argument(
+        "--include-ios",
+        action="store_true",
+        help="Include synthetic iOS precision cases alongside synthetic/golden Android evaluation",
+    )
+    parser.add_argument(
+        "--ios-labels-dir",
+        help="Override directory of iOS synthetic expectation JSON files",
+    )
+    parser.add_argument(
+        "--ios-cases-dir",
+        help="Override directory of iOS synthetic case source trees",
+    )
+    parser.add_argument(
         "--strict",
         action="store_true",
         help="Exit non-zero when precision/recall/FP/FN thresholds fail (default: advisory)",
@@ -825,12 +1147,21 @@ def main(argv: list[str] | None = None) -> int:
     if args.include_synthetic and args.synthetic_only:
         print("ERROR: --include-synthetic and --synthetic-only cannot be combined", file=sys.stderr)
         return 2
-    if (args.include_synthetic or args.synthetic_only) and args.apks:
-        print("ERROR: synthetic modes cannot be combined with --apks", file=sys.stderr)
+    if args.ios_only and (args.include_synthetic or args.synthetic_only or args.include_ios):
+        print("ERROR: --ios-only cannot be combined with --include-synthetic, --synthetic-only, or --include-ios", file=sys.stderr)
         return 2
-    if (args.include_synthetic or args.synthetic_only) and (args.check_baseline or args.write_baseline):
+    if (args.include_synthetic or args.synthetic_only or args.ios_only or args.include_ios) and args.apks:
+        print("ERROR: synthetic/iOS modes cannot be combined with --apks", file=sys.stderr)
+        return 2
+    if (args.include_synthetic or args.synthetic_only or args.ios_only or args.include_ios) and (args.check_baseline or args.write_baseline):
         print(
             "ERROR: --check-baseline/--write-baseline apply only to the 4-fixture baseline",
+            file=sys.stderr,
+        )
+        return 2
+    if args.include_ios and not (args.include_synthetic or args.synthetic_only):
+        print(
+            "ERROR: --include-ios requires --include-synthetic or --synthetic-only (or use --ios-only)",
             file=sys.stderr,
         )
         return 2
@@ -846,11 +1177,20 @@ def main(argv: list[str] | None = None) -> int:
         "min_rule_coverage": args.min_rule_coverage,
     }
     try:
-        if args.include_synthetic or args.synthetic_only:
+        if args.ios_only:
+            report, threshold_result = run_ios_synthetic_harness(
+                ios_labels_dir=Path(args.ios_labels_dir) if args.ios_labels_dir else None,
+                ios_cases_dir=Path(args.ios_cases_dir) if args.ios_cases_dir else None,
+                thresholds=thresholds,
+            )
+        elif args.include_synthetic or args.synthetic_only:
             report, threshold_result = run_synthetic_harness(
                 synthetic_labels_dir=Path(args.synthetic_labels_dir) if args.synthetic_labels_dir else None,
                 synthetic_cases_dir=Path(args.synthetic_cases_dir) if args.synthetic_cases_dir else None,
                 include_golden=bool(args.include_synthetic),
+                include_ios=bool(args.include_ios),
+                ios_labels_dir=Path(args.ios_labels_dir) if args.ios_labels_dir else None,
+                ios_cases_dir=Path(args.ios_cases_dir) if args.ios_cases_dir else None,
                 labels_dir=Path(args.labels_dir) if args.labels_dir else None,
                 inputs_dir=Path(args.inputs_dir) if args.inputs_dir else None,
                 thresholds=thresholds,

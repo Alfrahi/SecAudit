@@ -816,11 +816,16 @@ def _collect_handler_facts(
         # ContentProvider openFile() analysis — skip interface/abstract declarations
         for om in _OPENFILE_METHOD_RE.finditer(masked):
             # Only treat as an implementation when a brace follows within
-            # the matched signature (skip interface/abstract declarations
-            # that have no body).
-            after_match = masked[om.end():om.end() + 60].lstrip()
-            if not after_match.startswith("{"):
-                # No immediate brace — likely an abstract or interface method
+            # the matched signature (allowing an optional `throws ...` clause
+            # in Java while skipping interface/abstract declarations that end in `;`).
+            after_match = masked[om.end():om.end() + 180].lstrip()
+            after_throws = re.sub(
+                r"^throws\s+[A-Za-z_][A-Za-z0-9_$.]*(?:\s*,\s*[A-Za-z_][A-Za-z0-9_$.]*)*\s*",
+                "",
+                after_match,
+            ).lstrip()
+            if not after_throws.startswith("{"):
+                # No body brace — abstract or interface declaration
                 continue
             brace = masked.index("{", om.end())
             body = _extract_method_body(masked, brace)

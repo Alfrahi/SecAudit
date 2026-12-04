@@ -382,10 +382,15 @@ def run(apks: list[Path], cfg: C.Config | dict | None = None) -> int:
         # artefact instead of attributing another build's dependencies.
         apk_sha = str((inv or {}).get("sha256") or "") if isinstance(inv, dict) else ""
         if not apk_sha:
-            try:
-                apk_sha = C.sha256_file(apk)
-            except OSError:
-                apk_sha = ""
+            from . import aab as AAB
+            aab_meta = AAB.resolve_aab_meta(apk, cfg=c)
+            if isinstance(aab_meta, dict) and aab_meta.get("aab_sha256"):
+                apk_sha = str(aab_meta["aab_sha256"])
+            else:
+                try:
+                    apk_sha = C.sha256_file(apk)
+                except OSError:
+                    apk_sha = ""
         sca_doc = {
             "schema_version": SC.SCHEMA_VERSION,
             "findings": findings,

@@ -10,6 +10,7 @@ import copy
 import re
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from . import common as C
 from . import sbom as SB
@@ -22,9 +23,14 @@ _CONFLICT_SPECS: tuple[dict[str, Any], ...] = (
     {
         "family": "pinning",
         "negative": frozenset({"MANIFEST-NO-PINNING", "DYN-SSL-UNPIN", "NET-TRUST-ALL"}),
-        "positive": frozenset({"MANIFEST-PINNING", "NET-CERT-PINNING", "DYN-SSL-PINNING-ACTIVE"}),
+        "positive": frozenset({
+            "MANIFEST-PINNING",
+            "NET-CERT-PINNING",
+            "DYN-SSL-PINNING-ACTIVE",
+            "MITM-TLS-HANDSHAKE-ERROR",
+        }),
         "scope": "cross_engine",
-        "reason": "TLS pinning absence/bypass observation conflicts with active pinning evidence",
+        "reason": "TLS pinning absence/bypass observation conflicts with active pinning or TLS handshake rejection evidence",
     },
     {
         "family": "screen_capture",
@@ -78,12 +84,19 @@ def sources_of(finding: dict) -> set[str]:
 
 
 def engine_sources(finding: dict) -> set[str]:
-    """Return sources for correlation, falling back to rule-id inference if omitted."""
+    """Return sources for correlation, falling back to engine or rule-id inference if omitted."""
     sources = sources_of(finding)
     if sources:
         return sources
-    dynamic = str(finding.get("rule_id") or "").lower().startswith("dyn-")
-    return {"dynamic"} if dynamic else {"static"}
+    eng = str(finding.get("engine") or "").strip().lower()
+    if eng:
+        return {eng}
+    rid = str(finding.get("rule_id") or "").lower()
+    if rid.startswith("dyn-"):
+        return {"dynamic"}
+    if rid.startswith("mitm-"):
+        return {"mitmproxy"}
+    return {"static"}
 
 
 def _is_dynamic_only(finding: dict) -> bool:
@@ -720,6 +733,122 @@ def _annotate_conflicts(
                     f["needs_review"] = True
 
 
+_URL_RE = re.compile(r"https?://[^\s'\"<>]+", re.IGNORECASE)
+_MITM_CLEARTEXT_RULES = frozenset({"MITM-CLEARTEXT-TRAFFIC", "MITM-CLEARTEXT-CREDENTIALS"})
+_CLEARTEXT_PEER_RULES = frozenset({
+    "NET-CLEARTEXT",
+    "DYN-NET-CLEARTEXT",
+    "NATIVE-CLEARTEXT",
+    "XPLAT-RN-CLEARTEXT",
+    "XPLAT-FLUTTER-CLEARTEXT",
+    "XPLAT-UNITY-CLEARTEXT",
+    "XPLAT-XAMARIN-CLEARTEXT",
+    "XPLAT-CORDOVA-CLEARTEXT",
+    "XPLAT-CAPACITOR-CLEARTEXT",
+})
+_TLS_PEER_RULES = frozenset({"NET-TLS-VERSION"})
+
+
+def _extract_endpoint_hosts(finding: dict) -> set[str]:
+    """Extract normalized hostnames from endpoint entity, location, evidence, snippet, or extra."""
+    hosts: set[str] = set()
+    candidates: list[str] = []
+    ent = finding.get("entity")
+    if isinstance(ent, dict) and ent.get("type") == "endpoint" and ent.get("id"):
+        candidates.append(str(ent["id"]))
+    for key in ("endpoint", "location", "evidence", "snippet"):
+        val = finding.get(key)
+        if val:
+            candidates.append(str(val))
+    extra = finding.get("extra")
+    if isinstance(extra, dict):
+        for ek in ("host", "hostname", "endpoint", "url"):
+            ev = extra.get(ek)
+            if isinstance(ev, str) and ev.strip():
+                val_s = ev.strip()
+                if "://" not in val_s and ek in ("host", "hostname") and "." in val_s:
+                    hosts.add(val_s.split(":", 1)[0].rstrip("),.;:").lower())
+                else:
+                    candidates.append(val_s)
+        raw_urls = extra.get("urls")
+        url_items = [raw_urls] if isinstance(raw_urls, str) else list(raw_urls or [])
+        for eu in url_items:
+            if isinstance(eu, str) and eu.strip():
+                candidates.append(eu.strip())
+    for loc in (finding.get("locations") or []):
+        if isinstance(loc, dict):
+            if loc.get("file"):
+                candidates.append(str(loc["file"]))
+            if loc.get("snippet"):
+                candidates.append(str(loc["snippet"]))
+            facts = loc.get("facts")
+            if isinstance(facts, dict) and facts.get("endpoint"):
+                candidates.append(str(facts["endpoint"]))
+    for text in candidates:
+        for m in re.finditer(r"(?:https?|wss?|tls|ssl)://[^\s'\"<>]+", text, re.IGNORECASE):
+            cleaned_url = m.group(0).rstrip("),.;:]}>")
+            try:
+                parsed = urlsplit(cleaned_url)
+                if parsed.hostname:
+                    hosts.add(parsed.hostname.lower())
+            except ValueError:
+                continue
+    return hosts
+
+
+def _link_endpoint_corroboration(findings: list[dict]) -> None:
+    """Link ``MITM-*`` findings to matching static/dynamic/ZAP endpoint findings without merging away provenance."""
+    mitm_cleartext = []
+    mitm_tls = []
+    peer_cleartext = []
+    peer_tls = []
+    for f in findings:
+        rid = str(f.get("rule_id") or "")
+        canon = canonical_rule_id(rid)
+        srcs = engine_sources(f)
+        if rid in _MITM_CLEARTEXT_RULES or ("mitmproxy" in srcs and rid in _MITM_CLEARTEXT_RULES):
+            mitm_cleartext.append(f)
+        elif rid == "MITM-DEPRECATED-TLS":
+            mitm_tls.append(f)
+        elif "mitmproxy" not in srcs and (canon in _CLEARTEXT_PEER_RULES or rid in _CLEARTEXT_PEER_RULES):
+            peer_cleartext.append(f)
+        elif "mitmproxy" not in srcs and (canon in _TLS_PEER_RULES or rid in _TLS_PEER_RULES):
+            peer_tls.append(f)
+
+    def _pair_groups(mitm_list: list[dict], peer_list: list[dict]) -> None:
+        if not mitm_list or not peer_list:
+            return
+        peer_hosts = [(pf, _extract_endpoint_hosts(pf)) for pf in peer_list]
+        for mf in mitm_list:
+            m_hosts = _extract_endpoint_hosts(mf)
+            if not m_hosts:
+                continue
+            for pf, p_hosts in peer_hosts:
+                shared = sorted(m_hosts & p_hosts)
+                if not shared:
+                    continue
+                host_key = shared[0]
+                for target, other in ((mf, pf), (pf, mf)):
+                    existing = target.get("correlation") if isinstance(target.get("correlation"), dict) else {}
+                    if existing.get("state") == "conflicting":
+                        continue
+                    linked = list(existing.get("linked_findings") or [])
+                    other_id = str(other.get("finding_id") or other.get("rule_id") or "")
+                    if other_id and other_id not in linked:
+                        linked.append(other_id)
+                    target["correlation"] = {
+                        **existing,
+                        "state": existing.get("state") or "linked",
+                        "needs_review": bool(existing.get("needs_review", False)),
+                        "match_tier": existing.get("match_tier") or "endpoint_host",
+                        "join_key": existing.get("join_key") or C.redact(host_key),
+                        "linked_findings": linked,
+                    }
+
+    _pair_groups(mitm_cleartext, peer_cleartext)
+    _pair_groups(mitm_tls, peer_tls)
+
+
 def correlate_findings(
     findings: list[dict],
     *,
@@ -1162,6 +1291,7 @@ def correlate_findings(
             merged = [item for idx, item in enumerate(merged) if idx not in removed_idxs]
 
     if corr_enabled:
+        _link_endpoint_corroboration(merged)
         _annotate_conflicts(merged, observations=observations)
 
     if log_summary and merge_stats:

@@ -136,9 +136,11 @@ def build_parser() -> argparse.ArgumentParser:
     dyn.add_argument("--hide-root", action="store_true", help="make root checks report not-rooted")
     dyn.add_argument("--unpin", action="store_true", help="permit TLS trust failures (observe traffic)")
     dyn.add_argument("--proxy", action="store_true",
-                     help="mirror emulator traffic through passive ZAP")
+                     help="mirror emulator traffic through passive proxy (ZAP or mitmproxy)")
+    dyn.add_argument("--proxy-engine", choices=["zap", "mitmproxy"], default="zap",
+                     help="passive proxy engine when --proxy is set (default: zap)")
     dyn.add_argument("--attach", action="store_true",
-                     help="attach to a running process or Frida-Gadget instead of spawning (iOS)")
+                     help="attach to a running process or Frida-Gadget instead of spawning")
     dyn.add_argument("--no-clear", action="store_true",
                      help="preserve existing app data on device (skips pm clear and post-run uninstall)")
     dyn.add_argument("--exercise", nargs="?", const="full", default=None,
@@ -210,12 +212,14 @@ def build_parser() -> argparse.ArgumentParser:
     allp.add_argument("--duration", type=int, default=None,
                       help="seconds to observe before detaching with --with-dynamic (default: prompt)")
     allp.add_argument("--proxy", action="store_true",
-                      help="with --with-dynamic: mirror emulator traffic through passive ZAP")
+                      help="with --with-dynamic: mirror emulator traffic through passive proxy (ZAP or mitmproxy)")
+    allp.add_argument("--proxy-engine", choices=["zap", "mitmproxy"], default="zap",
+                      help="with --with-dynamic: passive proxy engine when --proxy is set (default: zap)")
     allp.add_argument("--spoof", action="store_true", help="with --with-dynamic: report physical-device build props")
     allp.add_argument("--hide-root", action="store_true", help="with --with-dynamic: make root checks report not-rooted")
     allp.add_argument("--unpin", action="store_true", help="with --with-dynamic: permit TLS trust failures (observe traffic)")
     allp.add_argument("--attach", action="store_true",
-                      help="with --with-dynamic: attach to a running process or Frida-Gadget instead of spawning (iOS)")
+                      help="with --with-dynamic: attach to a running process or Frida-Gadget instead of spawning")
     allp.add_argument("--no-clear", action="store_true",
                       help="with --with-dynamic: preserve existing app data on device (skips pm clear and post-run uninstall)")
     allp.add_argument("--exercise", nargs="?", const="full", default=None,
@@ -237,6 +241,19 @@ def build_parser() -> argparse.ArgumentParser:
                       help="print exact arithmetic breakdown of the risk score")
     allp.add_argument("--bundle", default=None, metavar="OUT_ZIP",
                       help="export JSON artefacts and SHA-256 manifest into a zip evidence bundle (single APK)")
+    pg = add("patch-gadget", "repackage and re-sign an APK with Frida-Gadget for non-rooted devices")
+    pg.add_argument("--apk", required=True, help="path to input APK")
+    pg.add_argument("--gadget-so", required=True, help="path to frida-gadget .so library")
+    pg.add_argument("--arch", choices=["arm64-v8a", "armeabi-v7a", "x86_64", "x86"],
+                    default="arm64-v8a", help="target ABI directory under lib/ (default: arm64-v8a)")
+    pg.add_argument("--host", default="127.0.0.1",
+                    help="Frida-Gadget loopback listen host (default: 127.0.0.1)")
+    pg.add_argument("--port", type=int, default=27042,
+                    help="Frida-Gadget loopback listen port (default: 27042)")
+    pg.add_argument("--on-load", choices=["wait", "resume"], default="wait",
+                    help="Frida-Gadget on_load interaction mode (default: wait)")
+    pg.add_argument("--no-inject-smali", action="store_true",
+                    help="skip injecting System.loadLibrary(\"frida-gadget\") into launcher smali")
     cl = add("clean", "reclaim disk from intermediate work/ artefacts (keeps JSON)", apk=True)
     cl.add_argument("--yes", "-y", action="store_true",
                     help="skip the confirmation prompt")
@@ -267,8 +284,8 @@ def _validate_cli_args(args) -> None:
             C.die(f"APK not found: {apk}")
         if apk.is_dir():
             C.die(f"--apk must be a file, not a directory: {apk}")
-        if not str(apk).lower().endswith((".apk", ".ipa")):
-            C.warn(f"--apk path does not end with .apk/.ipa: {apk}")
+        if not str(apk).lower().endswith((".apk", ".aab", ".ipa")):
+            C.warn(f"--apk path does not end with .apk/.aab/.ipa: {apk}")
     pkg_arg = getattr(args, "pkg", None)
     if pkg_arg is not None and not str(pkg_arg).strip():
         C.die("--pkg requires a non-empty package name")
@@ -301,6 +318,16 @@ def _validate_cli_args(args) -> None:
             dir_path = Path(dir_val)
             if dir_path.exists() and not dir_path.is_dir():
                 C.die(f"{flag} must be a directory, not a file: {dir_val}")
+    if getattr(args, "cmd", None) == "patch-gadget":
+        gso_raw = getattr(args, "gadget_so", None)
+        if not gso_raw or not str(gso_raw).strip():
+            C.die("--gadget-so requires a non-empty path")
+        gso_p = Path(gso_raw)
+        if not gso_p.is_file():
+            C.die(f"frida-gadget .so not found: {gso_p}")
+        gport = getattr(args, "port", 27042)
+        if not (1 <= int(gport) <= 65535):
+            C.die(f"--port out of range 1..65535: {gport}")
     if getattr(args, "cmd", None) == "plugins" and getattr(args, "list", False) and (
         getattr(args, "name", None) or getattr(args, "skip", None)
     ):
@@ -363,9 +390,12 @@ def targets(args) -> list[Path]:
     if plat == "ios":
         return sorted(p for p in apks_dir.glob("*.ipa") if p.is_file())
     if plat == "android":
-        return sorted(p for p in apks_dir.glob("*.apk") if p.is_file())
+        return sorted(
+            (p for p in apks_dir.iterdir() if p.is_file() and p.suffix.lower() in (".apk", ".aab")),
+            key=lambda p: p.name,
+        )
     return sorted(
-        (p for p in apks_dir.iterdir() if p.is_file() and p.suffix.lower() in (".apk", ".ipa")),
+        (p for p in apks_dir.iterdir() if p.is_file() and p.suffix.lower() in (".apk", ".aab", ".ipa")),
         key=lambda p: p.name,
     )
 
@@ -577,12 +607,24 @@ def _run_static_stage(
         return 2 if strict else None
 
 
+def _effective_apk_target(apk: Path, *, cfg: C.Config) -> Path:
+    """Resolve an ``.aab`` target to its extracted APK, leaving APKs/IPAs unchanged."""
+    from lib import aab as AAB
+
+    if not AAB.is_aab(apk):
+        return apk
+    eff_apk, _meta = AAB.resolve_aab_if_needed(apk, cfg=cfg)
+    return eff_apk
+
+
 def _run_sbom_stage(sbom_mod, apk: Path, *, cfg: C.Config, strict: bool) -> int | None:
     """Export this app's SBOM; record an honest status either way."""
     started = time.monotonic()
     wd = C.workdir_for(apk, cfg=cfg)
     try:
-        info = sbom_mod.export_sbom(apk, cfg=cfg)
+        eff_apk = _effective_apk_target(apk, cfg=cfg)
+        wd = C.workdir_for(apk, cfg=cfg)
+        info = sbom_mod.export_sbom(eff_apk, cfg=cfg)
     except C.StageUnavailable as exc:
         _record_stage_run(wd, "sbom", status="not_run", started=started, cfg=cfg, reason=str(exc))
         C.info(f"{apk.name}: sbom not run ({exc})")
@@ -631,7 +673,15 @@ def _run_optional_plugin_stage(
     wd = C.workdir_for(apk, cfg=cfg)
     pname = str(manifest.get("name") or manifest.get("stage") or "plugin")
     stage = str(manifest.get("stage") or pname)
-    res = plugin_runner.run_plugin(manifest, apk=apk, cfg=cfg, workdir=wd)
+    try:
+        eff_apk = _effective_apk_target(apk, cfg=cfg)
+        wd = C.workdir_for(apk, cfg=cfg)
+    except Exception as exc:
+        reason = C.redact(str(exc))
+        _record_stage_run(wd, stage, status="error", started=started, cfg=cfg, reason=reason)
+        C.warn(f"{pname}: {reason}")
+        return 2 if strict else None
+    res = plugin_runner.run_plugin(manifest, apk=eff_apk, cfg=cfg, workdir=wd)
     status = str(res.get("status") or "unavailable")
     artefact = str(manifest.get("artefact") or f"findings.{pname}.json")
 
@@ -707,7 +757,15 @@ def _run_apkid_stage(
         C.warn(f"apkid: {reason}")
         return 2 if strict else None
 
-    res = plugin_runner.run_plugin(manifest, apk=apk, cfg=cfg, workdir=wd)
+    try:
+        eff_apk = _effective_apk_target(apk, cfg=cfg)
+        wd = C.workdir_for(apk, cfg=cfg)
+    except Exception as exc:
+        reason = C.redact(str(exc))
+        _record_stage_run(wd, "apkid", status="error", started=started, cfg=cfg, reason=reason)
+        C.warn(f"apkid: {reason}")
+        return 2 if strict else None
+    res = plugin_runner.run_plugin(manifest, apk=eff_apk, cfg=cfg, workdir=wd)
     status = str(res.get("status") or "unavailable")
     artefact = str(manifest.get("artefact") or "findings.apkid.json")
 
@@ -774,11 +832,12 @@ def _sca_report_missing(path: Path) -> bool:
 def _run_sca_stage(sca_mod, apks: list[Path], *, cfg: C.Config, strict: bool) -> tuple[int, int | None]:
     started = time.monotonic()
     pre_snaps: dict[Path, tuple[int, int, int, str] | None] = {}
-    for apk in apks:
-        art = C.workdir_for(apk, cfg=cfg) / "sca.json"
-        pre_snaps[art] = _artefact_snapshot(art)
     try:
-        rc = sca_mod.run(apks, cfg=cfg)
+        eff_apks = [_effective_apk_target(apk, cfg=cfg) for apk in apks]
+        for apk in apks:
+            art = C.workdir_for(apk, cfg=cfg) / "sca.json"
+            pre_snaps[art] = _artefact_snapshot(art)
+        rc = sca_mod.run(eff_apks, cfg=cfg)
         failed = isinstance(rc, int) and rc != 0
         for apk in apks:
             wd = C.workdir_for(apk, cfg=cfg)
@@ -840,13 +899,41 @@ def _run_mobsf_stage(
     with guard:
         started = time.monotonic()
         pre_snaps: dict[Path, tuple[int, int, int, str] | None] = {}
-        for apk in apks:
-            art = C.workdir_for(apk, cfg=cfg) / "mobsf.json"
-            pre_snaps[art] = _artefact_snapshot(art)
         try:
-            rc = mobsf_mod.run(apks, cfg=cfg)
-            failed = isinstance(rc, int) and rc != 0
+            from lib import aab as AAB
+
+            eff_pairs: list[tuple[Path, Path]] = []
+            run_apks: list[Path] = []
+            run_orig_apks: list[Path] = []
+            skipped_aab_strict = False
             for apk in apks:
+                eff_apk = _effective_apk_target(apk, cfg=cfg)
+                wd = C.workdir_for(apk, cfg=cfg)
+                art = wd / "mobsf.json"
+                pre_snaps[art] = _artefact_snapshot(art)
+                aab_meta = AAB.resolve_aab_meta(eff_apk, cfg=cfg) if AAB.is_aab(apk) else None
+                if enabled and isinstance(aab_meta, dict) and aab_meta.get("split_dynamic_limited"):
+                    reason = (
+                        f"{apk.name}: MobSF scan requires bundletool (pure-Python AAB base "
+                        "has protobuf AndroidManifest.xml)"
+                    )
+                    C.warn(reason)
+                    _record_stage_run(
+                        wd,
+                        "mobsf",
+                        status="not_run",
+                        started=started,
+                        cfg=cfg,
+                        reason=reason,
+                    )
+                    skipped_aab_strict = True
+                    continue
+                eff_pairs.append((apk, eff_apk))
+                run_apks.append(eff_apk)
+                run_orig_apks.append(apk)
+            rc = mobsf_mod.run(run_apks, cfg=cfg) if run_apks else 0
+            failed = isinstance(rc, int) and rc != 0
+            for apk in run_orig_apks:
                 wd = C.workdir_for(apk, cfg=cfg)
                 art = wd / "mobsf.json"
                 post_snap = _artefact_snapshot(art)
@@ -860,7 +947,7 @@ def _run_mobsf_stage(
                         cfg=cfg,
                         reason="disabled by config",
                     )
-                elif post_snap is None or stale or (len(apks) == 1 and failed):
+                elif post_snap is None or stale or (len(run_orig_apks) == 1 and failed):
                     _record_stage_run(
                         wd,
                         "mobsf",
@@ -878,7 +965,8 @@ def _run_mobsf_stage(
                         cfg=cfg,
                         artefacts=["mobsf.json"],
                     )
-            return (rc if isinstance(rc, int) else 0), None
+            strict_rc = (2 if (strict and skipped_aab_strict) else None)
+            return (rc if isinstance(rc, int) else 0), strict_rc
         except C.StageUnavailable as exc:
             C.err(f"mobsf: {exc}")
             for apk in apks:
@@ -920,6 +1008,7 @@ def _run_dynamic_stage(
     no_clear: bool = False,
     exercise: str | None = None,
     attach: bool = False,
+    proxy_engine: str = "zap",
 ) -> tuple[int, int | None]:
     guard = lock if lock is not None else nullcontext()
     with guard:
@@ -936,6 +1025,10 @@ def _run_dynamic_stage(
                 dyn_extra["no_clear"] = True
             if exercise is not None:
                 dyn_extra["exercise"] = exercise
+            if attach:
+                dyn_extra["attach"] = True
+            if proxy_engine and proxy_engine != "zap":
+                dyn_extra["proxy_engine"] = proxy_engine
             rc = 0
             if not apks:
                 plat_norm = str(platform or "auto").lower().strip()
@@ -946,13 +1039,9 @@ def _run_dynamic_stage(
                     ios_kwargs = {"attach": True} if attach else {}
                     rc = run_ios_dynamic([], pkg=pkg, duration=duration, opts=opts, cfg=cfg, **ios_kwargs)
                 else:
-                    if attach:
-                        C.warn("dynamic: --attach is iOS-only and is ignored on Android targets")
                     rc = dyn_mod.run([], pkg=pkg, duration=duration, opts=opts, via_proxy=via_proxy, cfg=cfg, **dyn_extra)
             else:
                 if android_apks:
-                    if attach:
-                        C.warn("dynamic: --attach is iOS-only and is ignored on Android targets")
                     rc = dyn_mod.run(
                         android_apks,
                         pkg=pkg,
@@ -1214,13 +1303,13 @@ def main(argv=None) -> int:
         apks = []
 
     if (
-        args.cmd not in ("preflight", "zap", "clean", "start")
+        args.cmd not in ("preflight", "zap", "clean", "start", "patch-gadget")
         and not (args.cmd == "plugins" and getattr(args, "list", False))
         and not (args.cmd == "dynamic" and getattr(args, "pkg", None))
         and not apks
         and not service
     ):
-        C.warn(f"no APKs/IPAs found in {C.apks_dir()} - drop .apk/.ipa files there (or pass --apk)")
+        C.warn(f"no APKs/AABs/IPAs found in {C.apks_dir()} - drop .apk/.aab/.ipa files there (or pass --apk)")
         return 1
 
     # One package override cannot be applied to several targets: each APK has
@@ -1259,6 +1348,28 @@ def main(argv=None) -> int:
             if getattr(args, "strict", False):
                 return 2
             return 0
+
+    if args.cmd == "patch-gadget":
+        from lib import gadget as G
+
+        try:
+            G.patch_apk_with_gadget_info(
+                Path(args.apk),
+                Path(args.gadget_so),
+                arch=getattr(args, "arch", "arm64-v8a"),
+                listen_host=getattr(args, "host", "127.0.0.1"),
+                port=getattr(args, "port", 27042),
+                on_load=getattr(args, "on_load", "wait"),
+                inject_smali=not getattr(args, "no_inject_smali", False),
+                cfg=cfg,
+            )
+            return 0
+        except C.StageUnavailable as exc:
+            C.err(f"patch-gadget: {exc}")
+            return 2 if getattr(args, "strict", False) else 1
+        except (FileNotFoundError, ValueError, RuntimeError, OSError) as exc:
+            C.err(f"patch-gadget: {exc}")
+            return 1
 
     if args.cmd == "inventory":
         from lib import inventory
@@ -1419,6 +1530,7 @@ def main(argv=None) -> int:
             no_clear=getattr(args, "no_clear", False),
             exercise=getattr(args, "exercise", None),
             attach=getattr(args, "attach", False),
+            proxy_engine=getattr(args, "proxy_engine", "zap"),
         )
         return err_rc if err_rc is not None else rc
 
@@ -1560,6 +1672,7 @@ def main(argv=None) -> int:
                     no_clear=getattr(args, "no_clear", False),
                     exercise=getattr(args, "exercise", None),
                     attach=getattr(args, "attach", False),
+                    proxy_engine=getattr(args, "proxy_engine", "zap"),
                 )
                 if err_rc is not None:
                     return err_rc

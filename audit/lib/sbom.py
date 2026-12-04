@@ -1448,13 +1448,14 @@ def validate_spdx(doc: Any) -> list[str]:
             for e in errors]
 
 
-def _app_metadata(base: Path, apk: Path | None = None) -> dict:
+def _app_metadata(base: Path, apk: Path | None = None, *, cfg: C.Config | dict | None = None) -> dict:
     """Application name/version/SHA-256 from the inventory, with sane fallbacks.
 
     The SHA-256 is resolved the same way the SCA stage resolves it: the
-    inventory hash when present, otherwise a direct hash of the APK bytes.
-    Deriving it identically in both stages is what makes an SCA inventory
-    usable when the inventory stage was skipped.
+    inventory hash when present, otherwise ``aab_sha256`` for extracted AAB
+    targets, otherwise a direct hash of the APK bytes.  Deriving it identically
+    in both stages is what makes an SCA inventory usable when the inventory
+    stage was skipped.
     """
     inv = C.read_json(base / "inventory.json") or {}
     if not isinstance(inv, dict):
@@ -1473,6 +1474,22 @@ def _app_metadata(base: Path, apk: Path | None = None) -> dict:
         # iOS inventory stores CFBundleShortVersionString / CFBundleVersion here.
         version = str(inv.get("version_name") or inv.get("version") or "")
     sha256 = str(inv.get("sha256") or "")
+    if not sha256 and apk is not None:
+        from . import aab as AAB
+        aab_meta = AAB.resolve_aab_meta(apk, cfg=cfg)
+        if not aab_meta and AAB.is_aab(apk):
+            doc = C.read_json(base / "aab_extract" / "aab_meta.json")
+            if isinstance(doc, dict):
+                aab_meta = doc
+        if aab_meta and aab_meta.get("aab_sha256"):
+            sha256 = str(aab_meta["aab_sha256"])
+        elif aab_meta and aab_meta.get("source_aab"):
+            src_aab = Path(str(aab_meta["source_aab"]))
+            if src_aab.is_file():
+                try:
+                    sha256 = C.sha256_file(src_aab)
+                except OSError:
+                    sha256 = ""
     if not sha256 and apk is not None:
         try:
             sha256 = C.sha256_file(apk)
@@ -1878,7 +1895,7 @@ def export_sbom(apk: Path, cfg: C.Config | dict | None = None,
         raise FileNotFoundError(f"target APK not found: {apk}")
     write_spdx = _cfg_flag(c, "spdx", True)
     base = Path(workdir) if workdir is not None else C.workdir_for(apk_path, cfg=c)
-    meta = _app_metadata(base, apk=apk_path)
+    meta = _app_metadata(base, apk=apk_path, cfg=c)
     inv_doc = C.read_json(base / "inventory.json") or {}
     is_ios = apk_path.suffix.lower() == ".ipa" or (
         isinstance(inv_doc, dict) and str(inv_doc.get("platform") or "").lower() == "ios"

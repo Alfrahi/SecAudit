@@ -1,0 +1,6 @@
+{
+  "appId": "com.secaudit.synthetic.ios.vuln",
+  "packageClassList": [
+    "DevicePlugin"
+  ]
+}
