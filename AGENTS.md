@@ -63,7 +63,7 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1402 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1405 passed,
   6 skipped (~60s). No device or network is touched, but the fixture-pipeline
   tests in `TestFindingIdentityStability` do invoke apktool/jadx, so a checkout
   without the vendored tools is not assumed green. (The count is asserted
@@ -83,8 +83,13 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Layout & boundaries
 
 - `audit/audit.py` — argparse CLI only; all logic in `audit/lib/*`.
-- `audit/lib/common.py` — config/env loading, paths, subprocess, logging,
-  `redact()`. Everything goes through it.
+- `audit/lib/common/` — shared-helper package (facade is `audit/lib/common/__init__.py`,
+  imported as `lib.common`): `config.py`, `paths.py`, `exec.py`, `tools.py`,
+  `log.py`, `redact.py`, `stage.py`, `cache.py`, `baseline.py`, `misc.py`.
+  Everything goes through the facade.  Submodules intentionally call back through
+  `from .. import common as C` for shared seams (`C.warn`, `C.run`, `C.CONFIG`,
+  `C.ROOT`, `C.AUDIT`, `C.subprocess`, `C.threading`, ...) so the existing
+  `mock.patch("lib.common.X")` sites keep working.
 - `audit/lib/clean.py` — `clean` stage: deletes the reclaimable work/
   intermediates (`RECLAIMABLE` + `DYNAMIC_SCRATCH`) and keeps every JSON
   result, so `report` and `static --no-decompile` still work.  `dynamic/` is
