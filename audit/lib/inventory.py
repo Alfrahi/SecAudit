@@ -179,7 +179,11 @@ def inventory(apk: Path, cfg: C.Config | dict | None = None) -> dict:
         for cand in cands:
             if cand.exists():
                 try:
-                    from .static import parse_manifest
+                    # Imported from the owning leaf, never from the ``static``
+                    # facade: inventory is itself a dependency of ``static``,
+                    # and reaching back through the facade would re-open the
+                    # lazy-import cycle (``static`` -> ``inventory`` -> ``static``).
+                    from .static_manifest import parse_manifest
                     mf = parse_manifest(cand)
                     pkg_attr = mf.get("package_attr")
                     if pkg_attr:

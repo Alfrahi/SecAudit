@@ -424,7 +424,10 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
         scan_apk, aab_meta = AAB.migrate_aab_extract(aab_meta, base, cfg=c)
     (base / "apk.path").write_text(resolved_apk, encoding="utf-8")
     C.update_work_index(canonical_apk, base, cfg=c)
-    # full inventory (certs, badging) is required by the report stage
+    # full inventory (certs, badging) is required by the report stage.
+    # One-directional edge: ``inventory`` reaches its manifest parser through
+    # the ``static_manifest`` leaf, so it never imports this facade back and
+    # the old ``static`` <-> ``inventory`` lazy-import cycle stays dissolved.
     if not inv.get("cert") or (apk_sha256 and inv.get("sha256") and inv.get("sha256") != apk_sha256):
         from . import inventory as INV
 

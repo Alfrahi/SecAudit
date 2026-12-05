@@ -63,7 +63,7 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1411 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1422 passed,
   6 skipped (~60s). No device or network is touched, but the fixture-pipeline
   tests in `TestFindingIdentityStability` do invoke apktool/jadx, so a checkout
   without the vendored tools is not assumed green. (The count is asserted
@@ -126,20 +126,32 @@ discrepancy and fix the right doc — don't silently pick one.
   without duplicating Java AST rules, recording scanned vs opaque byte counts
   into `static.json` (`coverage.crossplatform_scan`) and `coverage.json`.
   `audit/lib/ios/` (`ipa.py`, `macho.py`, `rules_ios.py`, `analyse.py`,
-  `dynamic_ios.py`) + `audit/frida/ios/*.js` provide the opt-in `--platform ios`
+  `events.py`, `dynamic_ios.py`) + `audit/frida/ios/*.js` provide the opt-in `--platform ios`
   / `.ipa` ingestion, `Info.plist`/entitlements checks, bounded Mach-O parser,
   and iOS Frida suite without altering Android defaults.
   `report.render_app`/`run` and `static.analyse_apk`/`_analyse_apk_impl` stay in the facade so
   the sub-stage calls they make resolve through it.  `dynamic/__init__.py` is the same idea
   for Frida: the driver lives in `dynamic/run.py`, and *every* helper call — including one
   helper calling another inside the same submodule — routes through the facade (`DYN`) so
-  `mock.patch("lib.dynamic.X")` keeps working.  `dynamic/common.py` is a leaf holding
-  `_events_to`/`_persist` that both platform drivers import, so `dynamic_ios.py` reaches the
-  Android package's persistence without importing its driver; the iOS driver therefore never
-  imports `lib.dynamic` itself.  Two import-time invariants are asserted by
-  `tests/test_split_modules.py`: no dynamic submodule reads `DYN.<name>` at module level, and
-  the facade never imports `lib.ios.dynamic_ios` at module level (that import stays lazy in
-  `events.py`).  The stdlib/shared aliases in `__all__` (`C`, `D`, `SC`, `json`, `importlib`,
+  `mock.patch("lib.dynamic.X")` keeps working.
+  **F3 (Android↔iOS dynamic coupling) is resolved**: `dynamic/common.py` is the shared
+  contract leaf — `_events_to`/`_persist` for persistence plus the event-classification
+  registry (`PLATFORM_PROVIDERS`, `register_platform_provider`, `platform_provider`).
+  `lib/ios/events.py` is the iOS translation leaf; it imports nothing from the Android
+  driver and *registers itself* with `dynamic/common` at import time, so `dynamic.events`
+  classifies `ios_*` events via `DYN.platform_provider(hook)` **without importing `lib.ios`
+  at all** (module level or lazy). `lib/ios/*` may only depend on that leaf within
+  `lib/dynamic/` — never on a driver submodule. `lib/ios/dynamic_ios.py` keeps the hooks,
+  device acquisition and session loop; patch the *owning* module, e.g.
+  `mock.patch("lib.ios.events.classify_ios_events")`. `inventory.py` likewise imports
+  `parse_manifest` from the `static_manifest` leaf, not the `static` facade, so
+  `static → inventory → static_manifest` runs one way only. Import-time invariants asserted by
+  `tests/test_split_modules.py` (`TestDynamicFacadeImportSafety`) plus the cycle guards in
+  `TestF3PlatformSeamImportSafety`: no dynamic submodule reads `DYN.<name>` at module level;
+  nothing under `lib/dynamic/` imports `lib.ios`; the dynamic+ios and static+inventory import
+  graphs are acyclic (packages collapsed, lazy imports included); a fresh interpreter
+  resolves `platform_provider("ios_*")` through the lazy-import fallback.
+  The stdlib/shared aliases in `__all__` (`C`, `D`, `SC`, `json`, `importlib`,
   ...) are deliberate compatibility, not decoration.
   iOS dynamic persistence intentionally omits `process_coverage`/`exercise_coverage`: the
   iOS driver neither instruments child processes nor exercises the app, and empty dicts
