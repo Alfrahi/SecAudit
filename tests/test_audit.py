@@ -132,6 +132,43 @@ class TestCommon(unittest.TestCase):
             out = C.redact(sample)
             self.assertIn("[REDACTED]", out, f"not redacted: {sample!r}")
             self.assertNotIn("def123456", out)
+        # single-quoted assignment values containing an escaped quote must be
+        # masked in full, not split at the backslash and leaked after it
+        for sample in (
+            "password = 'abc\\'def-pass'",
+            "db_password = 'it\\'s-secret'",
+            "secret_key = 'abc\\'def123'",
+        ):
+            out = C.redact(sample)
+            self.assertIn("[REDACTED]", out, f"not redacted: {sample!r}")
+            self.assertNotIn("def-pass", out)
+            self.assertNotIn("s-secret", out)
+            self.assertNotIn("def123", out)
+
+    def test_run_uses_isolated_child_env_verbatim(self):
+        """A child_env()-built environment must not be re-merged over host secrets."""
+        cfg = C.Config({"plugins": {"inherit_env": False}})
+        isolated = C.child_env(cfg)
+        isolated["SAFE_CHILD_ONLY"] = "1"
+        with mock.patch.dict(os.environ, {"MOBSF_API_KEY": "host-secret-key",
+                                          "NVD_API_KEY": "host-nvd-key"}), \
+             mock.patch("lib.common.subprocess.run",
+                        return_value=CompletedProcess([], 0, "", "")) as mrun:
+            C.run(["echo", "ok"], env=isolated)
+        child_env = mrun.call_args.kwargs["env"]
+        self.assertEqual(child_env.get("SECAUDIT_PLUGIN_ISOLATED"), "1")
+        self.assertEqual(child_env.get("SAFE_CHILD_ONLY"), "1")
+        self.assertNotIn("MOBSF_API_KEY", child_env)
+        self.assertNotIn("NVD_API_KEY", child_env)
+
+        # A partial overlay keeps the historical overlay semantics.
+        with mock.patch.dict(os.environ, {"HOST_MARKER": "1"}), \
+             mock.patch("lib.common.subprocess.run",
+                        return_value=CompletedProcess([], 0, "", "")) as mrun_partial:
+            C.run(["echo", "ok"], env={"JAVA_HOME": "/tmp/java"})
+        partial_env = mrun_partial.call_args.kwargs["env"]
+        self.assertEqual(partial_env.get("JAVA_HOME"), "/tmp/java")
+        self.assertEqual(partial_env.get("HOST_MARKER"), "1")
 
     def test_redact_leaves_non_secret_json_alone(self):
         """Over-redaction is a real cost: ordinary keys keep their values."""
@@ -16214,7 +16251,7 @@ class TestTempDirCleanup(unittest.TestCase):
                     self.assertTrue(stem_apktool.exists())
 
     def test_atexit_cleanup_is_registered(self):
-        src = Path(C.__file__).read_text(encoding="utf-8")
+        src = (Path(C.__file__).parent / "paths.py").read_text(encoding="utf-8")
         tree = ast.parse(src)
         registered = [
             node for node in ast.walk(tree)

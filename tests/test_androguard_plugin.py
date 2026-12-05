@@ -218,12 +218,18 @@ class TestAndroguardPlugin(unittest.TestCase):
         m = PR.discover()["androguard"]
         wd = self.work / "com.example.missing"
         wd.mkdir(parents=True)
-        # Only assert unmocked host-unavailable when androguard is genuinely absent from venv;
-        # always verify missing-package handling via isolated subprocess with empty site.
-        if importlib.util.find_spec("androguard") is None:
-            res = PR.run_plugin(m, apk=self.apk, workdir=wd, cfg=self._cfg())
-            self.assertEqual(res["status"], "unavailable")
-            self.assertFalse((wd / AG.ARTEFACT_NAME).exists())
+        # A configured interpreter that does not exist must be unavailable even
+        # when an optional analyzer venv happens to provide androguard here; a
+        # corrupt fixture APK with a working interpreter is an *error* case.
+        missing_py = self.root / "missing-android-python"
+        res = PR.run_plugin(
+            m,
+            apk=self.apk,
+            workdir=wd,
+            cfg=self._cfg({"analyzers": {"androguard": {"enabled": True, "python_bin": str(missing_py)}}}),
+        )
+        self.assertEqual(res["status"], "unavailable")
+        self.assertFalse((wd / AG.ARTEFACT_NAME).exists())
 
         spec = importlib.util.spec_from_file_location(
             "androguard_plugin_runner", ROOT / "audit" / "plugins" / "androguard" / "runner.py"
@@ -680,7 +686,12 @@ class TestAndroguardPlugin(unittest.TestCase):
         self.assertEqual(res_ok["xrefs"][0]["offset"], 0)
 
     def test_cli_plugins_list_and_skip_choices_include_androguard(self):
-        cfg = self._cfg({"analyzers": {"androguard": {"enabled": False}}})
+        # Force the unavailable path with a missing interpreter so the result is
+        # independent of whether this checkout has .venv-analyzers installed.
+        cfg = self._cfg({"analyzers": {"androguard": {
+            "enabled": False,
+            "python_bin": str(self.root / "missing-android-python"),
+        }}})
         cfg_file = self.root / "cfg.json"
         cfg_file.write_text(json.dumps(cfg), encoding="utf-8")
 

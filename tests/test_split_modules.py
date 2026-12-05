@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ast
+import importlib
 import json
 import sys
 import tempfile
@@ -301,6 +302,43 @@ class TestSplitStaticModules(unittest.TestCase):
             })
             self.assertIsNone(static_analyse._lookup_and_restore_cache(**base_kw))
             self.assertFalse(entry.exists())
+
+
+class TestCommonFacadeSurfaceInvariants(unittest.TestCase):
+    """Ensure the split common/ implementation still loads through one facade."""
+
+    def test_common_facade_surface_invariant(self):
+        for name in C.__all__:
+            self.assertTrue(hasattr(C, name), f"common.__all__ entry missing from facade: {name}")
+        pub_names: set[str] = set()
+        for sub in sorted((AUDIT_DIR / "lib" / "common").glob("*.py")):
+            if sub.name == "__init__.py":
+                continue
+            pub_names |= _public_top_level_names(sub)
+        for name in sorted(pub_names):
+            self.assertTrue(hasattr(C, name), f"public common symbol missing from facade: {name}")
+            self.assertIn(name, C.__all__, f"public common symbol missing from __all__: {name}")
+
+    def test_common_facade_reexports_identities(self):
+        modules = tuple(
+            importlib.import_module(f"lib.common.{name}")
+            for name in (
+                "baseline", "cache", "config", "exec", "log", "misc",
+                "paths", "redact", "stage", "tools",
+            )
+        )
+        for sub in modules:
+            for name in _public_top_level_names(
+                AUDIT_DIR / "lib" / "common" / f"{sub.__name__.split('.')[-1]}.py"
+            ):
+                facade_value = getattr(C, name)
+                owner_value = getattr(sub, name)
+                if callable(facade_value) or isinstance(facade_value, type):
+                    self.assertIs(
+                        facade_value,
+                        owner_value,
+                        f"{name} was re-bound rather than re-exported from {sub.__name__}",
+                    )
 
 
 if __name__ == "__main__":

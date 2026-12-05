@@ -1,0 +1,303 @@
+"""Stage-result contract: budgets, status markers, and run manifests."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from .cache import _locked_op, _MANIFEST_LOCK
+from .config import Config
+
+
+class StageUnavailable(RuntimeError):
+    """Raised when a pipeline stage cannot run due to missing prerequisites."""
+    pass
+
+
+def plugin_exit_code(exc: StageUnavailable) -> int:
+    """Map a plugin ``StageUnavailable`` exception to a runner exit code.
+
+    Plugins raising structured ``*StageError`` exceptions attach an ``outcome``
+    attribute (``'unavailable'`` / ``'not_run'`` -> ``0``, ``'timeout'`` -> ``124``,
+    ``'error'`` -> ``1``); generic ``StageUnavailable`` without ``outcome`` falls
+    back conservatively to ``124`` on timeouts, ``0`` on missing-tool messages,
+    and ``1`` otherwise.
+    """
+    outcome = str(getattr(exc, "outcome", "") or "").strip().lower()
+    if outcome == "timeout":
+        return 124
+    if outcome in ("unavailable", "not_run"):
+        return 0
+    if outcome == "error":
+        return 1
+    msg = str(exc).lower()
+    if "timed out" in msg:
+        return 124
+    if "not found" in msg and any(k in msg for k in ("path", "binary", "executable", "cli")):
+        return 0
+    return 1
+
+
+DEFAULT_STAGE_BUDGETS: dict[str, float] = {
+    "inventory": 120.0,
+    "static": 1800.0,
+    "apkid": 60.0,
+    "semgrep": 180.0,
+    "androguard": 180.0,
+    "rizin": 180.0,
+    "exodus": 120.0,
+    "syft": 180.0,
+    "r2frida": 180.0,
+    "mitmproxy": 180.0,
+    "objection": 180.0,
+    "flowdroid": 300.0,
+    "capa": 600.0,
+    "ghidra": 600.0,
+    "sca": 3600.0,
+    "sbom": 300.0,
+    "mobsf": 900.0,
+    "dynamic": 600.0,
+    "report": 300.0,
+}
+
+
+def _parse_positive_budget(val: object) -> float | None:
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        parsed = float(val)
+        if parsed > 0 and parsed == parsed and parsed < float("inf"):
+            return parsed
+    except (TypeError, ValueError):
+        pass
+    return None
+
+
+def stage_budget(
+    stage: str,
+    *,
+    cfg: Config | dict | None = None,
+    default: float | None = None,
+) -> float | None:
+    """Return configured runtime budget (in seconds) for a pipeline stage."""
+    from .. import common as C
+    c = C.as_config(cfg)
+    budgets = c.get("budgets")
+    b_val = _parse_positive_budget(budgets.get(stage) if isinstance(budgets, dict) else None)
+    if stage == "apkid":
+        apkid_cfg = (c.get("analyzers") or {}).get("apkid")
+        t_val = _parse_positive_budget(
+            apkid_cfg.get("timeout_sec") if isinstance(apkid_cfg, dict) else None
+        )
+        default_apkid = DEFAULT_STAGE_BUDGETS["apkid"]
+        if b_val is not None and t_val is not None:
+            if abs(b_val - default_apkid) > 1e-9:
+                return b_val
+            if abs(t_val - default_apkid) > 1e-9:
+                return t_val
+            return b_val
+        if b_val is not None:
+            return b_val
+        if t_val is not None:
+            return t_val
+    elif b_val is not None:
+        return b_val
+    if stage in DEFAULT_STAGE_BUDGETS:
+        return DEFAULT_STAGE_BUDGETS[stage]
+    return float(default) if default is not None and default > 0 else None
+
+
+def hash_stage_artefacts(
+    workdir: Path | str,
+    artefacts: list[str] | None = None,
+) -> dict[str, str]:
+    """Compute SHA-256 hex digests for existing file artefacts under ``workdir``."""
+    from .. import common as C
+    wd = Path(workdir)
+    hashes: dict[str, str] = {}
+    for rel in artefacts or ():
+        if not rel:
+            continue
+        p = wd / rel
+        if p.is_file():
+            try:
+                hashes[rel] = C.sha256_file(p)
+            except OSError:
+                continue
+    return hashes
+
+
+@dataclass
+class StageResult:
+    status: str = "ok"
+    reason: str | None = None
+    artefacts: list[str] = field(default_factory=list)
+    duration_sec: float | None = None
+    budget_sec: float | None = None
+    budget_exceeded: bool | None = None
+    cache: dict | None = None
+    tool_versions: dict[str, str] | None = None
+    artefact_hashes: dict[str, str] | None = None
+    recorded_at: str | None = None
+
+    def to_dict(self) -> dict:
+        from .. import common as C
+        out: dict = {
+            "status": self.status,
+            "reason": self.reason,
+            "artefacts": list(self.artefacts),
+        }
+        if self.duration_sec is not None:
+            out["duration_sec"] = round(float(self.duration_sec), 6)
+        if self.budget_sec is not None:
+            out["budget_sec"] = float(self.budget_sec)
+        if self.budget_exceeded is not None:
+            out["budget_exceeded"] = bool(self.budget_exceeded)
+        if self.recorded_at is not None:
+            out["recorded_at"] = self.recorded_at
+        if self.cache is not None:
+            out["cache"] = C.redact_data(self.cache)
+        if self.tool_versions is not None:
+            out["tool_versions"] = dict(self.tool_versions)
+        if self.artefact_hashes is not None:
+            out["artefact_hashes"] = dict(self.artefact_hashes)
+        return out
+
+
+def _sync_consolidated_manifest(
+    wd: Path,
+    *,
+    cfg: Config | dict | None = None,
+) -> Path:
+    """Persist ``workdir/run_manifest.json`` summarizing stage statuses and budgets."""
+    from .. import common as C
+    stages = C.load_run_manifest(wd, fallback_to_summary=False)
+    budgets_out: dict[str, float] = {}
+    c = C.as_config(cfg)
+    for st_name in DEFAULT_STAGE_BUDGETS:
+        b = C.stage_budget(st_name, cfg=c)
+        if b is not None:
+            budgets_out[st_name] = b
+    total_dur = 0.0
+    has_dur = False
+    for st_data in stages.values():
+        if isinstance(st_data, dict) and isinstance(st_data.get("duration_sec"), (int, float)):
+            total_dur += float(st_data["duration_sec"])
+            has_dur = True
+    doc: dict = {
+        "schema_version": "1.0",
+        "package_slug": wd.name,
+        "budgets": budgets_out,
+        "stages": stages,
+        "updated_at": C.now_iso(),
+    }
+    if has_dur:
+        doc["total_duration_sec"] = round(total_dur, 6)
+    return C._atomic_write_json(wd / "run_manifest.json", C.redact_data(doc))
+
+
+def record_stage_status(
+    workdir: Path | str,
+    stage: str,
+    status: str,
+    reason: str | None = None,
+    artefacts: list[str] | None = None,
+    *,
+    duration_sec: float | None = None,
+    budget_sec: float | None = None,
+    budget_exceeded: bool | None = None,
+    cache: dict | None = None,
+    tool_versions: dict[str, str] | None = None,
+    artefact_hashes: dict[str, str] | None = None,
+    cfg: Config | dict | None = None,
+) -> Path:
+    """Write a per-stage status marker and update the consolidated run manifest."""
+    from .. import common as C
+    wd = Path(workdir)
+    wd.mkdir(parents=True, exist_ok=True)
+    marker = wd / f"{stage}.status.json"
+    eff_budget = budget_sec if budget_sec is not None else C.stage_budget(stage, cfg=cfg)
+    eff_exceeded = budget_exceeded
+    if eff_exceeded is None and duration_sec is not None and eff_budget is not None:
+        eff_exceeded = duration_sec > eff_budget
+    eff_hashes = artefact_hashes
+    if eff_hashes is None and artefacts:
+        eff_hashes = C.hash_stage_artefacts(wd, artefacts)
+    result = StageResult(
+        status=status,
+        reason=reason,
+        artefacts=artefacts or [],
+        duration_sec=duration_sec,
+        budget_sec=eff_budget,
+        budget_exceeded=eff_exceeded,
+        cache=cache,
+        tool_versions=tool_versions,
+        artefact_hashes=eff_hashes,
+        recorded_at=C.now_iso(),
+    )
+    with _locked_op(wd / ".manifest.lock", _MANIFEST_LOCK):
+        C._atomic_write_json(marker, result.to_dict())
+        C._sync_consolidated_manifest(wd, cfg=cfg)
+    return marker
+
+
+def clear_stage_status(workdir: Path | str, stage: str) -> None:
+    """Remove a per-stage status marker if present."""
+    from .. import common as C
+    wd = Path(workdir)
+    marker = wd / f"{stage}.status.json"
+    with _locked_op(wd / ".manifest.lock" if wd.is_dir() else None, _MANIFEST_LOCK):
+        marker.unlink(missing_ok=True)
+        manifest_path = wd / "run_manifest.json"
+        if manifest_path.is_file():
+            C._sync_consolidated_manifest(wd)
+
+
+def load_run_manifest(
+    workdir: Path | str,
+    *,
+    fallback_to_summary: bool = True,
+) -> dict[str, dict]:
+    """Read all ``*.status.json`` stage markers from ``workdir``."""
+    from .. import common as C
+    wd = Path(workdir)
+    manifest: dict[str, dict] = {}
+    if not wd.is_dir():
+        return manifest
+    for marker in sorted(wd.glob("*.status.json")):
+        stage = marker.name[:-len(".status.json")]
+        data = C.read_json(marker)
+        if isinstance(data, dict):
+            manifest[stage] = data
+    if not manifest and fallback_to_summary:
+        summary = C.read_json(wd / "run_manifest.json")
+        if isinstance(summary, dict) and isinstance(summary.get("stages"), dict):
+            for stage, data in summary["stages"].items():
+                if isinstance(data, dict):
+                    manifest[str(stage)] = data
+    return manifest
+
+
+def load_consolidated_run_manifest(
+    workdir: Path | str,
+    *,
+    cfg: Config | dict | None = None,
+) -> dict:
+    """Load ``workdir/run_manifest.json``, synthesizing it from stage markers if absent."""
+    from .. import common as C
+    wd = Path(workdir)
+    summary = C.read_json(wd / "run_manifest.json")
+    if isinstance(summary, dict) and isinstance(summary.get("stages"), dict):
+        return summary
+    stages = C.load_run_manifest(wd)
+    c = C.as_config(cfg)
+    budgets_out = {
+        s: b for s in DEFAULT_STAGE_BUDGETS
+        if (b := C.stage_budget(s, cfg=c)) is not None
+    }
+    return {
+        "schema_version": "1.0",
+        "package_slug": wd.name,
+        "budgets": budgets_out,
+        "stages": stages,
+        "updated_at": C.now_iso(),
+    }

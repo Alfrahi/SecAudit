@@ -90,6 +90,9 @@ audit/
   baseline.json    accepted risks excluded from the score (no secrets)
   tool_versions.json  expected tool versions preflight compares against
   lib/            stage modules (see "Stage reference")
+  lib/common/      shared helpers package (config, paths, exec, tools, log,
+                   redact, stage, cache, baseline, misc); `common/__init__.py`
+                   is the compatibility facade imported as `lib.common`
   lib/catalog/     vendored OWASP MASVS v2.1.0 / MASTG / MASWE data + rule taxonomy
   lib/plugins/    subprocess plugin host (discovery, isolation, failure contract)
   plugins/<name>/  one dir per external analyzer (plugin.json + runner.py;
@@ -544,7 +547,7 @@ Loaded keys: `MOBSF_API_KEY`, `ZAP_API_KEY`, `NVD_API_KEY`, and the optional
 
 Every text that reaches a report passes through `common.redact()` (and
 `redact_finding()` deep-redacts finding fields regardless of rule ID), whose
-patterns live in `audit/lib/common.py` (`_redact_patterns`) and cover
+patterns live in `audit/lib/common/redact.py` (`_redact_patterns`) and cover
 assignment-style secrets, key specs, Stripe/AWS/Google/GitHub/Slack tokens and
 JWTs. Prefix-bearing token shapes keep their prefix so the reader can tell
 *which* kind of credential leaked, never the secret itself — so a new
@@ -577,8 +580,9 @@ broken — keep that property.
 | `report` | `report.py` (facade) + `report_common.py`, `report_baseline.py`, `report_arbitrate.py`, `report_load.py`, `report_score.py`, `report_diff.py`, `report_render.py`, `correlate.py`, `coverage.py`, `coverage_engine.py`, `catalog/mastg_v2_{android,ios}.json` | every result JSON above | `reports/<slug>-report.{md,json,sarif,html}`, `reports/<slug>-findings.json`, `findings.all.json`, `coverage.json` |
 | `clean` | `clean.py` | `work/<package>/` | deletes reclaimables, keeps every JSON |
 
-`audit/lib/common.py` provides config/env loading, paths, subprocess, logging
-and `redact()` — everything goes through it. If `work/` or `reports/` is
+`audit/lib/common/` provides config/env loading, paths, subprocess, logging
+and `redact()` — everything goes through its `common/__init__.py` facade
+(`from . import common as C`). If `work/` or `reports/` is
 unwritable, fallback directories are created with `mkdtemp` (mode `0700`, owner only)
 under the system temporary directory and a warning is logged with the resolved path.
 
@@ -2058,7 +2062,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1402 passed, 6 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1405 passed, 6 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .
