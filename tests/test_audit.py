@@ -3548,7 +3548,8 @@ class TestHookInstallContract(unittest.TestCase):
         """Ensure the launch intent is delivered when resume does not start the activity,
         while checking resumed activity state to prevent duplicate launches.
         """
-        src = (ROOT / "audit" / "lib" / "dynamic.py").read_text()
+        src = (ROOT / "audit" / "lib" / "dynamic" / "session.py").read_text()
+        run_src = (ROOT / "audit" / "lib" / "dynamic" / "run.py").read_text()
         self.assertIn("def _launch_app(", src)
         i = src.index("def _launch_app(")
         body = src[i:i + 1200]
@@ -3556,7 +3557,7 @@ class TestHookInstallContract(unittest.TestCase):
         self.assertIn("am", body)
         self.assertIn("start", body)
         self.assertIn("monkey", body)  # fallback when the inventory has none
-        self.assertIn("_launch_app(serial, package,", src)
+        self.assertIn("DYN._launch_app(serial, package,", run_src)
 
 
 class TestToolingHygiene(unittest.TestCase):
@@ -6679,7 +6680,7 @@ class TestDevicePrivacySurfaceRules(unittest.TestCase):
         # listed in config and in the dynamic.run() fallback (one mirrored list)
         cfg = json.loads((ROOT / "audit" / "config.json").read_text())
         self.assertIn("11_deviceprivacy", cfg["frida"]["hooks"])
-        dyn_src = (ROOT / "audit" / "lib" / "dynamic.py").read_text()
+        dyn_src = (ROOT / "audit" / "lib" / "dynamic" / "hooks.py").read_text()
         self.assertIn('"11_deviceprivacy"', dyn_src)
         js, loaded = D.load_scripts(["11_deviceprivacy"])
         self.assertIn("11_deviceprivacy", loaded)

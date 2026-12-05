@@ -1,7 +1,7 @@
 """Optional analyst-mode Objection runtime exploration plugin (GPL-3.0 boundary).
 
 Supports two strictly read-only analyst workflows without ever replacing
-SecAudit's default in-house Frida hooks (``audit/lib/dynamic.py``):
+SecAudit's default in-house Frida hooks (``audit/lib/dynamic/hooks.py``):
 
 1. **Offline session transcript analysis:** Parses saved interactive Objection
    session transcripts configured via ``analyzers.objection.session_file`` or

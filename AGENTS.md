@@ -63,7 +63,7 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1405 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1411 passed,
   6 skipped (~60s). No device or network is touched, but the fixture-pipeline
   tests in `TestFindingIdentityStability` do invoke apktool/jadx, so a checkout
   without the vendored tools is not assumed green. (The count is asserted
@@ -112,7 +112,7 @@ discrepancy and fix the right doc — don't silently pick one.
   handle loading, baseline, arbitration, scoring, diff/bundle, and rendering), `correlate.py`
   cross-engine join-key correlation
   and conflict flagging (`needs_review`, never promotes confidence from merging
-  alone), `dynamic.py` frida,
+  alone), `dynamic/` (facade + hooks/events/exercise/session/run modules) frida,
   `frida_setup.py` frida-server install, `device.py` adb, `zap.py` passive proxy.
 - `report.py` and `static.py` are **facades** over split sub-modules
   (`report_{common,baseline,arbitrate,load,score,diff,render}.py` and
@@ -130,7 +130,21 @@ discrepancy and fix the right doc — don't silently pick one.
   / `.ipa` ingestion, `Info.plist`/entitlements checks, bounded Mach-O parser,
   and iOS Frida suite without altering Android defaults.
   `report.render_app`/`run` and `static.analyse_apk`/`_analyse_apk_impl` stay in the facade so
-  the sub-stage calls they make resolve through it.  When monkeypatching in tests, patch the
+  the sub-stage calls they make resolve through it.  `dynamic/__init__.py` is the same idea
+  for Frida: the driver lives in `dynamic/run.py`, and *every* helper call — including one
+  helper calling another inside the same submodule — routes through the facade (`DYN`) so
+  `mock.patch("lib.dynamic.X")` keeps working.  `dynamic/common.py` is a leaf holding
+  `_events_to`/`_persist` that both platform drivers import, so `dynamic_ios.py` reaches the
+  Android package's persistence without importing its driver; the iOS driver therefore never
+  imports `lib.dynamic` itself.  Two import-time invariants are asserted by
+  `tests/test_split_modules.py`: no dynamic submodule reads `DYN.<name>` at module level, and
+  the facade never imports `lib.ios.dynamic_ios` at module level (that import stays lazy in
+  `events.py`).  The stdlib/shared aliases in `__all__` (`C`, `D`, `SC`, `json`, `importlib`,
+  ...) are deliberate compatibility, not decoration.
+  iOS dynamic persistence intentionally omits `process_coverage`/`exercise_coverage`: the
+  iOS driver neither instruments child processes nor exercises the app, and empty dicts
+  would read as "measured, nothing found" instead of "not measured" — the keys stay absent.
+  When monkeypatching in tests, patch the
   module that owns a helper (e.g. `mock.patch("lib.static_manifest._paths_findings", ...)` for an
   intra-module helper); only the facade driver's direct call targets (`lib.static.<substage>` /
   `lib.report.<fn>`) are still interceptable via the facade name.
@@ -180,7 +194,8 @@ discrepancy and fix the right doc — don't silently pick one.
   `config.json: report.stale_after_days` (default 30, mirrored in
   `common.load_config()` defaults).
 - `audit/frida/*.js` — hook scripts, order from `config.json: frida.hooks`
-  (mirror it in `DEFAULT_HOOKS` inside `dynamic.py`; there is exactly one
+  (mirror it in `DEFAULT_HOOKS` inside `dynamic/hooks.py`, re-exported by the
+  `dynamic/__init__.py` facade; there is exactly one
   such list).  Hooks talk only through `_util.js`'s `__send()`.  Two of its
   helpers bite on device: `__safe(fn)` calls `fn()` **with no receiver**, so a
   callback reading `this` must capture `var self = this` first (10_privacy.js

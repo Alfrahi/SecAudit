@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import common as C
-from .. import dynamic as DYN
+from ..dynamic import common as DYN_COMMON
 from . import ipa as IPA
 
 IOS_HOOK_DIR = Path(__file__).resolve().parents[2] / "frida" / "ios"
@@ -619,7 +619,7 @@ def run_ios_dynamic(
 
             try:
                 script = session.create_script(js)
-                script.on("message", DYN._events_to(events))
+                script.on("message", DYN_COMMON._events_to(events))
                 script.load()
             except Exception:
                 if spawned_pid is not None and not resumed:
@@ -659,12 +659,12 @@ def run_ios_dynamic(
                 session.detach()
             except Exception:
                 pass
-            summary = DYN._persist(outdir, events, cfg=c)
+            summary = DYN_COMMON._persist(outdir, events, cfg=c)
             if summary.get("partial"):
                 failed = True
             C.ok(f"{bundle_id} (iOS): {len(summary['findings'])} dynamic finding(s)")
         except Exception as exc:
             C.err(f"{bundle_id} (iOS): instrumentation failed: {exc}")
-            DYN._persist(outdir, events, cfg=c)
+            DYN_COMMON._persist(outdir, events, cfg=c)
             failed = True
     return 1 if failed else 0
