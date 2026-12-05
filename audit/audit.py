@@ -44,6 +44,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from lib import common as C  # noqa: E402
+# The uniform stage contract and pipeline registry. Imported at module level
+# like ``common`` because it is the orchestrator contract, not a stage: every
+# stage module itself is still imported lazily inside ``main()`` so `preflight`
+# keeps working with a broken module tree.
+from lib import pipeline as PL  # noqa: E402
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -361,17 +366,9 @@ def _validate_cli_args(args) -> None:
             C.die(f"--bundle output must be a zip archive path, not .json: {bp}")
 
 
-_IOS_SUPPORTED_PLUGINS = frozenset({"osv_scanner", "syft", "mitmproxy"})
-
-
 def _resolve_is_ios(target: Path, platform: str = "auto") -> bool:
     """Return True when ``target`` should route through the opt-in iOS pipeline."""
-    plat = str(platform or "auto").lower().strip()
-    if plat == "ios":
-        return True
-    if plat == "android":
-        return False
-    return str(target).lower().endswith(".ipa")
+    return PL.resolve_is_ios(target, platform)
 
 
 def targets(args) -> list[Path]:
@@ -432,43 +429,14 @@ def zap_export_target(args, cfg: C.Config | dict | None = None) -> Path:
         C.die("cannot auto-attribute ZAP export: no target with a dynamic run found; specify --apk <path> or --out <dir>")
 
 
-def _record_stage_run(
-    wd: Path,
-    stage: str,
-    *,
-    status: str,
-    started: float,
-    cfg: C.Config,
-    reason: str | None = None,
-    artefacts: list[str] | None = None,
-    cache: dict | None = None,
-    tool_versions: dict[str, str] | None = None,
-    apk_sha256: str | None = None,
-) -> Path:
-    """Record per-stage duration, runtime budget check, and hashes in the run manifest."""
-    duration = round(max(0.0, time.monotonic() - started), 6)
-    budget = C.stage_budget(stage, cfg=cfg)
-    exceeded = bool(budget is not None and duration > budget)
-    if exceeded:
-        C.warn(f"{stage} exceeded runtime budget ({duration:.2f}s > {budget:.1f}s)")
-    art_hashes = C.hash_stage_artefacts(wd, artefacts) if artefacts else None
-    if apk_sha256:
-        art_hashes = dict(art_hashes or {})
-        art_hashes["apk"] = apk_sha256
-    return C.record_stage_status(
-        wd,
-        stage,
-        status,
-        reason=reason,
-        artefacts=artefacts,
-        duration_sec=duration,
-        budget_sec=budget,
-        budget_exceeded=exceeded,
-        cache=cache,
-        tool_versions=tool_versions,
-        artefact_hashes=art_hashes,
-        cfg=cfg,
-    )
+# The uniform stage contract (StageSpec registry, the single not_run/error/
+# strict mapping, and the batch status rules) lives in lib/pipeline.py; these
+# wrappers only plumb per-stage keyword arguments into it and keep their names
+# so `mock.patch("audit._run_<name>_stage")` keeps working.
+_record_stage_run = PL.record_stage_run
+_effective_apk_target = PL.effective_target
+_artefact_snapshot = PL.artefact_snapshot
+_sca_report_missing = PL.report_records_no_scan
 
 
 def _dynamic_opts(args) -> dict | None:
@@ -483,17 +451,26 @@ def _dynamic_opts(args) -> dict | None:
 
 
 def _run_inventory_stage(inventory_mod, apk: Path, *, cfg: C.Config, strict: bool, log_ok: bool = True, platform: str = "auto") -> int | None:
-    started = time.monotonic()
-    try:
+    """Run `inventory` for one target and record an honest status either way."""
+    def wd() -> Path:
+        # Every stage resolves its work directory *after* it ran: the run is
+        # what discovers the target's package (an .aab resolves while it is
+        # extracted), and the pre-run fallback named after the APK file is the
+        # wrong place to record a status.
+        return C.workdir_for(apk, cfg=cfg)
+
+    def _run():
         if _resolve_is_ios(apk, platform):
             from lib.ios import inventory_ipa
-            _wd, data = inventory_ipa(apk, cfg=cfg)
+            _inv_wd, data = inventory_ipa(apk, cfg=cfg)
         else:
             data = inventory_mod.inventory(apk, cfg=cfg)
-        wd = C.workdir_for(apk, cfg=cfg)
+        return data
+
+    def _on_ok(data, started):
         sha = data.get("sha256") if isinstance(data, dict) else None
-        _record_stage_run(
-            wd,
+        PL.record_stage_run(
+            wd(),
             "inventory",
             status="ok",
             started=started,
@@ -505,30 +482,9 @@ def _run_inventory_stage(inventory_mod, apk: Path, *, cfg: C.Config, strict: boo
             pkg_val = data.get("package") if isinstance(data, dict) else None
             sha_val = str(sha or "")[:16]
             C.ok(f"{apk.name}: package={pkg_val} sha256={sha_val}...")
-        return None
-    except C.StageUnavailable as exc:
-        C.err(f"inventory: {exc}")
-        _record_stage_run(
-            C.workdir_for(apk, cfg=cfg),
-            "inventory",
-            status="not_run",
-            started=started,
-            cfg=cfg,
-            reason=str(exc),
-        )
-        return 2 if strict else None
-    except Exception as exc:
-        reason = C.redact(str(exc))
-        C.warn(f"inventory: {reason}")
-        _record_stage_run(
-            C.workdir_for(apk, cfg=cfg),
-            "inventory",
-            status="error",
-            started=started,
-            cfg=cfg,
-            reason=reason,
-        )
-        return 2 if strict else None
+
+    return PL.run_stage(PL.stage_spec("inventory"), workdir=wd, cfg=cfg,
+                        strict=strict, run=_run, on_ok=_on_ok)
 
 
 def _run_static_stage(
@@ -542,31 +498,39 @@ def _run_static_stage(
     platform: str = "auto",
     ios_optional_tools: bool | None = None,
 ) -> int | None:
-    started = time.monotonic()
-    ext_var = getattr(static_mod, "_EXTERNAL_STAGE_RECORDER", None)
-    token = ext_var.set(True) if ext_var is not None else None
-    try:
-        is_ios = _resolve_is_ios(apk, platform)
+    """Run `static` for one target (Android decode/decompile/scan or iOS IPA)."""
+    def wd() -> Path:
+        # Every stage resolves its work directory *after* it ran: the run is
+        # what discovers the target's package (an .aab resolves while it is
+        # extracted), and the pre-run fallback named after the APK file is the
+        # wrong place to record a status.
+        return C.workdir_for(apk, cfg=cfg)
+
+    def _run():
+        # The recorder is toggled only around the analyse call so a nested
+        # stage-run re-entry is never mistaken for this one.
+        ext_var = getattr(static_mod, "_EXTERNAL_STAGE_RECORDER", None)
+        token = ext_var.set(True) if ext_var is not None else None
         try:
-            if is_ios:
+            if _resolve_is_ios(apk, platform):
                 from lib.ios import analyse_ipa
-                res = analyse_ipa(apk, cfg=cfg, run_optional_tools=ios_optional_tools)
-            else:
-                res = static_mod.analyse_apk(
-                    apk,
-                    skip_decompile=skip_decompile,
-                    include_sdk_sources=include_sdk_sources,
-                    cfg=cfg,
-                )
+                return analyse_ipa(apk, cfg=cfg, run_optional_tools=ios_optional_tools)
+            return static_mod.analyse_apk(
+                apk,
+                skip_decompile=skip_decompile,
+                include_sdk_sources=include_sdk_sources,
+                cfg=cfg,
+            )
         finally:
             if ext_var is not None and token is not None:
                 ext_var.reset(token)
-        wd = C.workdir_for(apk, cfg=cfg)
+
+    def _on_ok(res, started):
         cache_info = res.get("cache") if isinstance(res, dict) else None
         tool_vers = (cache_info or {}).get("tool_versions") if isinstance(cache_info, dict) else None
         apk_sha = res.get("hash") if isinstance(res, dict) else None
-        _record_stage_run(
-            wd,
+        PL.record_stage_run(
+            wd(),
             "static",
             status="ok",
             started=started,
@@ -581,83 +545,55 @@ def _run_static_stage(
                 C.ok(f"{res['package']}: {res['counts']}")
             else:
                 C.ok(f"{res.get('package', apk.stem)}: {len(res.get('findings') or [])} finding(s) [iOS]")
-        return None
-    except C.StageUnavailable as exc:
-        C.err(f"static: {exc}")
-        _record_stage_run(
-            C.workdir_for(apk, cfg=cfg),
-            "static",
-            status="not_run",
-            started=started,
-            cfg=cfg,
-            reason=str(exc),
-        )
-        return 2 if strict else None
-    except Exception as exc:
-        reason = C.redact(str(exc))
-        C.warn(f"static: {reason}")
-        _record_stage_run(
-            C.workdir_for(apk, cfg=cfg),
-            "static",
-            status="error",
-            started=started,
-            cfg=cfg,
-            reason=reason,
-        )
-        return 2 if strict else None
 
-
-def _effective_apk_target(apk: Path, *, cfg: C.Config) -> Path:
-    """Resolve an ``.aab`` target to its extracted APK, leaving APKs/IPAs unchanged."""
-    from lib import aab as AAB
-
-    if not AAB.is_aab(apk):
-        return apk
-    eff_apk, _meta = AAB.resolve_aab_if_needed(apk, cfg=cfg)
-    return eff_apk
+    return PL.run_stage(PL.stage_spec("static"), workdir=wd, cfg=cfg,
+                        strict=strict, run=_run, on_ok=_on_ok)
 
 
 def _run_sbom_stage(sbom_mod, apk: Path, *, cfg: C.Config, strict: bool) -> int | None:
     """Export this app's SBOM; record an honest status either way."""
-    started = time.monotonic()
-    wd = C.workdir_for(apk, cfg=cfg)
-    try:
-        eff_apk = _effective_apk_target(apk, cfg=cfg)
-        wd = C.workdir_for(apk, cfg=cfg)
-        info = sbom_mod.export_sbom(eff_apk, cfg=cfg)
-    except C.StageUnavailable as exc:
-        _record_stage_run(wd, "sbom", status="not_run", started=started, cfg=cfg, reason=str(exc))
-        C.info(f"{apk.name}: sbom not run ({exc})")
-        return None
-    except Exception as exc:
-        reason = C.redact(str(exc))
-        _record_stage_run(wd, "sbom", status="error", started=started, cfg=cfg, reason=reason)
-        C.warn(f"sbom: {reason}")
-        return 2 if strict else None
-    # Record exactly what this run wrote: SPDX output is config-gated.
-    artefacts = [Path(info["cdx"]).name]
-    if info.get("spdx"):
-        artefacts.append(Path(info["spdx"]).name)
-    inv = C.read_json(wd / "inventory.json") or {}
-    apk_sha = (inv.get("sha256") if isinstance(inv, dict) else None) or info.get("apk_sha256") or None
-    _record_stage_run(
-        wd,
-        "sbom",
-        status="ok",
-        started=started,
-        cfg=cfg,
-        artefacts=artefacts,
-        apk_sha256=apk_sha,
-    )
-    C.ok(f"{apk.name}: sbom -> {info['components']} component(s) "
-         f"({' + '.join(artefacts)})")
-    fp = info.get("fingerprinting") or {}
-    if fp.get("truncated"):
-        # A capped scan means the inventory may be incomplete: say so
-        # instead of presenting a truncated fingerprint as a complete one.
-        kind = "iOS" if _resolve_is_ios(apk, "auto") else "DEX"
-        C.warn(f"sbom: {kind} fingerprinting incomplete ({C.redact(str(fp.get('reason') or ''))})")
-    return None
+    def wd() -> Path:
+        # Every stage resolves its work directory *after* it ran: the run is
+        # what discovers the target's package (an .aab resolves while it is
+        # extracted), and the pre-run fallback named after the APK file is the
+        # wrong place to record a status.
+        return C.workdir_for(apk, cfg=cfg)
+
+    def _run():
+        eff_apk = PL.effective_target(apk, cfg=cfg)
+        return sbom_mod.export_sbom(eff_apk, cfg=cfg), wd()
+
+    def _on_ok(result, started):
+        info, info_wd = result
+        # Record exactly what this run wrote: SPDX output is config-gated.
+        artefacts = [Path(info["cdx"]).name]
+        if info.get("spdx"):
+            artefacts.append(Path(info["spdx"]).name)
+        inv = C.read_json(info_wd / "inventory.json") or {}
+        apk_sha = (inv.get("sha256") if isinstance(inv, dict) else None) or info.get("apk_sha256") or None
+        PL.record_stage_run(
+            info_wd,
+            "sbom",
+            status="ok",
+            started=started,
+            cfg=cfg,
+            artefacts=artefacts,
+            apk_sha256=apk_sha,
+        )
+        C.ok(f"{apk.name}: sbom -> {info['components']} component(s) "
+             f"({' + '.join(artefacts)})")
+        fp = info.get("fingerprinting") or {}
+        if fp.get("truncated"):
+            # A capped scan means the inventory may be incomplete: say so
+            # instead of presenting a truncated fingerprint as a complete one.
+            kind = "iOS" if _resolve_is_ios(apk, "auto") else "DEX"
+            C.warn(f"sbom: {kind} fingerprinting incomplete ({C.redact(str(fp.get('reason') or ''))})")
+
+    def _on_not_run(reason, _started):
+        C.info(f"{apk.name}: sbom not run ({reason})")
+
+    return PL.run_stage(PL.stage_spec("sbom"), workdir=wd, cfg=cfg,
+                        strict=strict, run=_run, on_ok=_on_ok, on_not_run=_on_not_run)
 
 
 def _run_optional_plugin_stage(
@@ -669,56 +605,33 @@ def _run_optional_plugin_stage(
     manifest: dict,
 ) -> int | None:
     """Run an optional subprocess analyzer plugin and record its stage outcome."""
-    started = time.monotonic()
-    wd = C.workdir_for(apk, cfg=cfg)
-    pname = str(manifest.get("name") or manifest.get("stage") or "plugin")
-    stage = str(manifest.get("stage") or pname)
-    try:
-        eff_apk = _effective_apk_target(apk, cfg=cfg)
-        wd = C.workdir_for(apk, cfg=cfg)
-    except Exception as exc:
-        reason = C.redact(str(exc))
-        _record_stage_run(wd, stage, status="error", started=started, cfg=cfg, reason=reason)
-        C.warn(f"{pname}: {reason}")
-        return 2 if strict else None
-    res = plugin_runner.run_plugin(manifest, apk=eff_apk, cfg=cfg, workdir=wd)
-    status = str(res.get("status") or "unavailable")
+    spec = PL.plugin_spec(manifest)
+    pname = spec.name
+    stage = spec.manifest_stage()
     artefact = str(manifest.get("artefact") or f"findings.{pname}.json")
 
-    if status in ("ok", "ran_no_findings"):
-        _record_stage_run(
-            wd,
-            stage,
-            status="ok",
-            started=started,
-            cfg=cfg,
-            artefacts=[artefact],
-        )
+    def wd() -> Path:
+        # Every stage resolves its work directory *after* it ran: the run is
+        # what discovers the target's package (an .aab resolves while it is
+        # extracted), and the pre-run fallback named after the APK file is the
+        # wrong place to record a status.
+        return C.workdir_for(apk, cfg=cfg)
+
+    def _run():
+        eff_apk = PL.effective_target(apk, cfg=cfg)
+        return plugin_runner.run_plugin(manifest, apk=eff_apk, cfg=cfg, workdir=wd())
+
+    def _on_ok(res, started):
+        PL.record_stage_run(wd(), stage, status="ok", started=started, cfg=cfg,
+                            artefacts=[artefact])
         C.ok(f"{apk.name}: {pname} -> {res.get('findings', 0)} finding(s)")
-        return None
 
-    if status == "not_run":
-        _record_stage_run(
-            wd,
-            stage,
-            status="not_run",
-            started=started,
-            cfg=cfg,
-            reason=str(res.get("reason") or "disabled by config"),
-        )
-        return None
+    def _on_not_run(res, started):
+        PL.record_stage_run(wd(), stage, status="not_run", started=started, cfg=cfg,
+                            reason=str(res.get("reason") or "disabled by config"))
 
-    reason = str(res.get("reason") or f"{pname} {status}")
-    _record_stage_run(
-        wd,
-        stage,
-        status=status,
-        started=started,
-        cfg=cfg,
-        reason=reason,
-    )
-    C.warn(f"{pname}: {reason}")
-    return 2 if strict else None
+    return PL.run_plugin_stage(spec, workdir=wd, cfg=cfg, strict=strict,
+                               run=_run, on_ok=_on_ok, on_not_run=_on_not_run)
 
 
 def _run_osv_scanner_stage(
@@ -747,143 +660,59 @@ def _run_apkid_stage(
     strict: bool,
     manifest: dict | None = None,
 ) -> int | None:
-    started = time.monotonic()
-    wd = C.workdir_for(apk, cfg=cfg)
+    spec = PL.stage_spec("apkid")
+
+    def wd() -> Path:
+        # Every stage resolves its work directory *after* it ran: the run is
+        # what discovers the target's package (an .aab resolves while it is
+        # extracted), and the pre-run fallback named after the APK file is the
+        # wrong place to record a status.
+        return C.workdir_for(apk, cfg=cfg)
+
     if manifest is None:
         manifest = plugin_runner.discover().get("apkid")
     if manifest is None:
+        # No manifest means there is nothing to run and nothing to time: the
+        # uniform contract below owns the clock for every real run.
         reason = "apkid plugin manifest missing or invalid"
-        _record_stage_run(wd, "apkid", status="unavailable", started=started, cfg=cfg, reason=reason)
+        PL.record_stage_run(wd(), "apkid", status="unavailable",
+                            started=time.monotonic(), cfg=cfg, reason=reason)
         C.warn(f"apkid: {reason}")
         return 2 if strict else None
-
-    try:
-        eff_apk = _effective_apk_target(apk, cfg=cfg)
-        wd = C.workdir_for(apk, cfg=cfg)
-    except Exception as exc:
-        reason = C.redact(str(exc))
-        _record_stage_run(wd, "apkid", status="error", started=started, cfg=cfg, reason=reason)
-        C.warn(f"apkid: {reason}")
-        return 2 if strict else None
-    res = plugin_runner.run_plugin(manifest, apk=eff_apk, cfg=cfg, workdir=wd)
-    status = str(res.get("status") or "unavailable")
     artefact = str(manifest.get("artefact") or "findings.apkid.json")
 
-    if status in ("ok", "ran_no_findings"):
-        doc = C.read_json(wd / artefact)
+    def _run():
+        eff_apk = PL.effective_target(apk, cfg=cfg)
+        return plugin_runner.run_plugin(manifest, apk=eff_apk, cfg=cfg, workdir=wd())
+
+    def _on_ok(res, started):
+        doc = C.read_json(wd() / artefact)
         counts = doc.get("counts", {}) if isinstance(doc, dict) else {}
         ver = str(doc.get("apkid_version") or "").strip() if isinstance(doc, dict) else ""
         tool_vers = {"apkid": ver} if ver else None
-        _record_stage_run(
-            wd,
-            "apkid",
-            status="ok",
-            started=started,
-            cfg=cfg,
-            artefacts=[artefact],
-            tool_versions=tool_vers,
-        )
+        PL.record_stage_run(wd(), "apkid", status="ok", started=started, cfg=cfg,
+                            artefacts=[artefact], tool_versions=tool_vers)
         C.ok(f"{apk.name}: apkid {counts}")
-        return None
 
-    if status == "not_run":
-        _record_stage_run(
-            wd,
-            "apkid",
-            status="not_run",
-            started=started,
-            cfg=cfg,
-            reason=str(res.get("reason") or "disabled by config"),
-        )
+    def _on_not_run(res, started):
+        PL.record_stage_run(wd(), "apkid", status="not_run", started=started, cfg=cfg,
+                            reason=str(res.get("reason") or "disabled by config"))
         C.info(f"{apk.name}: apkid disabled by config")
-        return None
 
-    reason = str(res.get("reason") or f"apkid {status}")
-    _record_stage_run(
-        wd,
-        "apkid",
-        status=status,
-        started=started,
-        cfg=cfg,
-        reason=reason,
-    )
-    C.warn(f"apkid: {reason}")
-    return 2 if strict else None
-
-
-def _artefact_snapshot(path: Path) -> tuple[int, int, int, str] | None:
-    """Capture mtime, inode, size, and SHA-256 of an existing stage artefact."""
-    try:
-        st = path.stat()
-        return (int(st.st_mtime_ns), int(st.st_ino), int(st.st_size), C.sha256_file(path))
-    except OSError:
-        return None
-
-
-def _sca_report_missing(path: Path) -> bool:
-    """Return True when ``sca.json`` is missing or records a no-report failure state."""
-    doc = C.read_json(path)
-    if not isinstance(doc, dict):
-        return True
-    db_state = str(doc.get("db_state") or "").strip().lower()
-    return db_state.startswith("no report")
+    return PL.run_plugin_stage(spec, workdir=wd, cfg=cfg, strict=strict,
+                               run=_run, on_ok=_on_ok, on_not_run=_on_not_run)
 
 
 def _run_sca_stage(sca_mod, apks: list[Path], *, cfg: C.Config, strict: bool) -> tuple[int, int | None]:
-    started = time.monotonic()
-    pre_snaps: dict[Path, tuple[int, int, int, str] | None] = {}
-    try:
-        eff_apks = [_effective_apk_target(apk, cfg=cfg) for apk in apks]
-        for apk in apks:
-            art = C.workdir_for(apk, cfg=cfg) / "sca.json"
-            pre_snaps[art] = _artefact_snapshot(art)
-        rc = sca_mod.run(eff_apks, cfg=cfg)
-        failed = isinstance(rc, int) and rc != 0
-        for apk in apks:
-            wd = C.workdir_for(apk, cfg=cfg)
-            art = wd / "sca.json"
-            post_snap = _artefact_snapshot(art)
-            stale = pre_snaps.get(art) is not None and post_snap == pre_snaps.get(art)
-            if post_snap is None:
-                _record_stage_run(
-                    wd,
-                    "sca",
-                    status="error",
-                    started=started,
-                    cfg=cfg,
-                    reason="SCA produced no report",
-                )
-            elif stale or _sca_report_missing(art) or (len(apks) == 1 and failed):
-                _record_stage_run(
-                    wd,
-                    "sca",
-                    status="error",
-                    started=started,
-                    cfg=cfg,
-                    reason="SCA failed or produced no fresh report",
-                )
-            else:
-                _record_stage_run(
-                    wd,
-                    "sca",
-                    status="ok",
-                    started=started,
-                    cfg=cfg,
-                    artefacts=["sca.json"],
-                )
-        return (rc if isinstance(rc, int) else 0), None
-    except C.StageUnavailable as exc:
-        C.err(f"sca: {exc}")
-        for apk in apks:
-            _record_stage_run(
-                C.workdir_for(apk, cfg=cfg),
-                "sca",
-                status="not_run",
-                started=started,
-                cfg=cfg,
-                reason=str(exc),
-            )
-        return (2 if strict else 0), (2 if strict else None)
+    return PL.run_batch_stage(
+        PL.stage_spec("sca"),
+        cfg=cfg,
+        strict=strict,
+        targets=list(apks),
+        run=lambda paths, _included: sca_mod.run(paths, cfg=cfg),
+        rule=PL.SCA_RULE,
+        resolve=True,
+    )
 
 
 def _run_mobsf_stage(
@@ -898,87 +727,32 @@ def _run_mobsf_stage(
     guard = lock if lock is not None else nullcontext()
     with guard:
         started = time.monotonic()
-        pre_snaps: dict[Path, tuple[int, int, int, str] | None] = {}
-        try:
+
+        def _select(entry: PL.BatchTarget) -> tuple[bool, str | None]:
+            """Refuse the AAB targets whose protobuf manifest MobSF cannot read."""
             from lib import aab as AAB
 
-            eff_pairs: list[tuple[Path, Path]] = []
-            run_apks: list[Path] = []
-            run_orig_apks: list[Path] = []
-            skipped_aab_strict = False
-            for apk in apks:
-                eff_apk = _effective_apk_target(apk, cfg=cfg)
-                wd = C.workdir_for(apk, cfg=cfg)
-                art = wd / "mobsf.json"
-                pre_snaps[art] = _artefact_snapshot(art)
-                aab_meta = AAB.resolve_aab_meta(eff_apk, cfg=cfg) if AAB.is_aab(apk) else None
-                if enabled and isinstance(aab_meta, dict) and aab_meta.get("split_dynamic_limited"):
-                    reason = (
-                        f"{apk.name}: MobSF scan requires bundletool (pure-Python AAB base "
-                        "has protobuf AndroidManifest.xml)"
-                    )
-                    C.warn(reason)
-                    _record_stage_run(
-                        wd,
-                        "mobsf",
-                        status="not_run",
-                        started=started,
-                        cfg=cfg,
-                        reason=reason,
-                    )
-                    skipped_aab_strict = True
-                    continue
-                eff_pairs.append((apk, eff_apk))
-                run_apks.append(eff_apk)
-                run_orig_apks.append(apk)
-            rc = mobsf_mod.run(run_apks, cfg=cfg) if run_apks else 0
-            failed = isinstance(rc, int) and rc != 0
-            for apk in run_orig_apks:
-                wd = C.workdir_for(apk, cfg=cfg)
-                art = wd / "mobsf.json"
-                post_snap = _artefact_snapshot(art)
-                stale = pre_snaps.get(art) is not None and post_snap == pre_snaps.get(art)
-                if not enabled and (post_snap is None or stale):
-                    _record_stage_run(
-                        wd,
-                        "mobsf",
-                        status="not_run",
-                        started=started,
-                        cfg=cfg,
-                        reason="disabled by config",
-                    )
-                elif post_snap is None or stale or (len(run_orig_apks) == 1 and failed):
-                    _record_stage_run(
-                        wd,
-                        "mobsf",
-                        status="error",
-                        started=started,
-                        cfg=cfg,
-                        reason="MobSF scan failed or unreachable",
-                    )
-                else:
-                    _record_stage_run(
-                        wd,
-                        "mobsf",
-                        status="ok",
-                        started=started,
-                        cfg=cfg,
-                        artefacts=["mobsf.json"],
-                    )
-            strict_rc = (2 if (strict and skipped_aab_strict) else None)
-            return (rc if isinstance(rc, int) else 0), strict_rc
-        except C.StageUnavailable as exc:
-            C.err(f"mobsf: {exc}")
-            for apk in apks:
-                _record_stage_run(
-                    C.workdir_for(apk, cfg=cfg),
-                    "mobsf",
-                    status="not_run",
-                    started=started,
-                    cfg=cfg,
-                    reason=str(exc),
+            if entry.target is None:
+                return True, None
+            aab_meta = AAB.resolve_aab_meta(entry.effective, cfg=cfg) if AAB.is_aab(entry.target) else None
+            if enabled and isinstance(aab_meta, dict) and aab_meta.get("split_dynamic_limited"):
+                return False, (
+                    f"{entry.target.name}: MobSF scan requires bundletool (pure-Python AAB base "
+                    "has protobuf AndroidManifest.xml)"
                 )
-            return (2 if strict else 0), (2 if strict else None)
+            return True, None
+
+        return PL.run_batch_stage(
+            PL.stage_spec("mobsf"),
+            cfg=cfg,
+            strict=strict,
+            targets=list(apks),
+            run=lambda paths, _included: mobsf_mod.run(paths, cfg=cfg) if paths else 0,
+            rule=PL.MOBSF_RULE,
+            select=_select,
+            resolve=True,
+            started=started,
+        )
 
 
 def _pkg_workdir_is_ios(pkg: str | None, cfg: C.Config) -> bool:
@@ -1013,23 +787,35 @@ def _run_dynamic_stage(
     guard = lock if lock is not None else nullcontext()
     with guard:
         started = time.monotonic()
-        pre_snaps: dict[Path, tuple[int, int, int, str] | None] = {}
-        for apk in apks:
-            art = C.workdir_for(apk, cfg=cfg) / "dynamic" / "findings.json"
-            pre_snaps[art] = _artefact_snapshot(art)
-        try:
+        entries = [
+            PL.batch_entry(PL.stage_spec("dynamic"), target=apk, cfg=cfg,
+                           artefact="dynamic/findings.json", started=started)
+            for apk in apks
+        ]
+        if not apks and pkg:
+            # --pkg only run: the work directory itself is the target, so there
+            # is no artefact to snapshot before the run.
+            entries.append(PL.batch_entry(
+                PL.stage_spec("dynamic"),
+                target=None,
+                cfg=cfg,
+                artefact="dynamic/findings.json",
+                effective=C.work_dir(cfg=cfg) / C.slugify(pkg),
+                prescan=False,
+            ))
+        dyn_extra: dict[str, object] = {}
+        if no_clear:
+            dyn_extra["no_clear"] = True
+        if exercise is not None:
+            dyn_extra["exercise"] = exercise
+        if attach:
+            dyn_extra["attach"] = True
+        if proxy_engine and proxy_engine != "zap":
+            dyn_extra["proxy_engine"] = proxy_engine
+
+        def _run(paths, _included):
             ios_apks = [a for a in apks if _resolve_is_ios(a, platform)]
             android_apks = [a for a in apks if not _resolve_is_ios(a, platform)]
-            dyn_extra: dict[str, object] = {}
-            if no_clear:
-                dyn_extra["no_clear"] = True
-            if exercise is not None:
-                dyn_extra["exercise"] = exercise
-            if attach:
-                dyn_extra["attach"] = True
-            if proxy_engine and proxy_engine != "zap":
-                dyn_extra["proxy_engine"] = proxy_engine
-            rc = 0
             if not apks:
                 plat_norm = str(platform or "auto").lower().strip()
                 if plat_norm == "ios" or (plat_norm == "auto" and _pkg_workdir_is_ios(pkg, cfg)):
@@ -1037,73 +823,39 @@ def _run_dynamic_stage(
                     if no_clear or (exercise and exercise != "none"):
                         C.info("iOS dynamic stage ignores Android --no-clear/--exercise flags")
                     ios_kwargs = {"attach": True} if attach else {}
-                    rc = run_ios_dynamic([], pkg=pkg, duration=duration, opts=opts, cfg=cfg, **ios_kwargs)
-                else:
-                    rc = dyn_mod.run([], pkg=pkg, duration=duration, opts=opts, via_proxy=via_proxy, cfg=cfg, **dyn_extra)
-            else:
-                if android_apks:
-                    rc = dyn_mod.run(
-                        android_apks,
-                        pkg=pkg,
-                        duration=duration,
-                        opts=opts,
-                        via_proxy=via_proxy,
-                        cfg=cfg,
-                        **dyn_extra,
-                    )
-                if ios_apks:
-                    from lib.ios import run_ios_dynamic
-                    if no_clear or (exercise and exercise != "none"):
-                        C.info("iOS dynamic stage ignores Android --no-clear/--exercise flags")
-                    ios_kwargs = {"attach": True} if attach else {}
-                    ios_rc = run_ios_dynamic(
-                        ios_apks,
-                        pkg=pkg,
-                        duration=duration,
-                        opts=opts,
-                        cfg=cfg,
-                        **ios_kwargs,
-                    )
-                    rc = ios_rc if rc == 0 else rc
-            failed = isinstance(rc, int) and rc != 0
-            stage_targets = apks if apks else ([C.work_dir(cfg=cfg) / C.slugify(pkg)] if pkg else [])
-            for tgt in stage_targets:
-                wd = C.workdir_for(tgt, cfg=cfg) if tgt in apks else tgt
-                if wd.is_dir() or failed:
-                    art = wd / "dynamic" / "findings.json"
-                    post_snap = _artefact_snapshot(art)
-                    stale = pre_snaps.get(art) is not None and post_snap == pre_snaps.get(art)
-                    if post_snap is None or stale or (len(stage_targets) == 1 and failed):
-                        _record_stage_run(
-                            wd,
-                            "dynamic",
-                            status="error",
-                            started=started,
-                            cfg=cfg,
-                            reason="dynamic stage failed",
-                        )
-                    else:
-                        _record_stage_run(
-                            wd,
-                            "dynamic",
-                            status="ok",
-                            started=started,
-                            cfg=cfg,
-                            artefacts=["dynamic/findings.json"],
-                        )
-            return (rc if isinstance(rc, int) else 0), None
-        except C.StageUnavailable as exc:
-            C.err(f"dynamic: {exc}")
-            for apk in apks:
-                _record_stage_run(
-                    C.workdir_for(apk, cfg=cfg),
-                    "dynamic",
-                    status="not_run",
-                    started=started,
+                    return run_ios_dynamic([], pkg=pkg, duration=duration, opts=opts, cfg=cfg, **ios_kwargs)
+                return dyn_mod.run([], pkg=pkg, duration=duration, opts=opts, via_proxy=via_proxy,
+                                   cfg=cfg, **dyn_extra)
+            rc = 0
+            if android_apks:
+                rc = dyn_mod.run(
+                    android_apks,
+                    pkg=pkg,
+                    duration=duration,
+                    opts=opts,
+                    via_proxy=via_proxy,
                     cfg=cfg,
-                    reason=str(exc),
+                    **dyn_extra,
                 )
-            return (2 if strict else 0), (2 if strict else None)
+            if ios_apks:
+                from lib.ios import run_ios_dynamic
+                if no_clear or (exercise and exercise != "none"):
+                    C.info("iOS dynamic stage ignores Android --no-clear/--exercise flags")
+                ios_kwargs = {"attach": True} if attach else {}
+                ios_rc = run_ios_dynamic(
+                    ios_apks,
+                    pkg=pkg,
+                    duration=duration,
+                    opts=opts,
+                    cfg=cfg,
+                    **ios_kwargs,
+                )
+                rc = ios_rc if rc == 0 else rc
+            return rc
+
+        return PL.run_batch_stage(PL.stage_spec("dynamic"), cfg=cfg, strict=strict,
+                                  targets=entries, run=_run, rule=PL.DYNAMIC_RULE,
+                                  started=started)
 
 
 def _load_compare_snapshot(compare_path: str) -> dict:
@@ -1404,9 +1156,10 @@ def main(argv=None) -> int:
         from lib import sca
 
         plat = getattr(args, "platform", "auto")
-        android_apks = [a for a in apks if not _resolve_is_ios(a, plat)]
+        sca_spec = PL.stage_spec("sca")
+        android_apks = [a for a in apks if PL.serves_target(sca_spec, a, plat)]
         for a in apks:
-            if _resolve_is_ios(a, plat):
+            if not PL.serves_target(sca_spec, a, plat):
                 C.info(f"{a.name}: skipping Android-only sca stage for iOS target")
         if not android_apks:
             return 0
@@ -1428,10 +1181,11 @@ def main(argv=None) -> int:
         from lib.plugins import runner as plugin_runner
 
         plat = getattr(args, "platform", "auto")
+        apkid_spec = PL.stage_spec("apkid")
         apkid_manifest = plugin_runner.discover().get("apkid")
         rc = 0
         for apk in apks:
-            if _resolve_is_ios(apk, plat):
+            if not PL.serves_target(apkid_spec, apk, plat):
                 C.info(f"{apk.name}: skipping Android-only apkid stage for iOS target")
                 continue
             err_rc = _run_apkid_stage(
@@ -1475,10 +1229,10 @@ def main(argv=None) -> int:
         plat = getattr(args, "platform", "auto")
         rc = 0
         for apk in apks:
-            is_ios = _resolve_is_ios(apk, plat)
+            is_ios = PL.resolve_is_ios(apk, plat)
             for mf in selected:
                 pname = str(mf.get("name") or "")
-                if is_ios and pname not in _IOS_SUPPORTED_PLUGINS:
+                if is_ios and not PL.serves_target(PL.plugin_spec(mf), apk, plat):
                     C.info(f"{apk.name}: skipping Android-only plugin {pname} for iOS target")
                     continue
                 eff_cfg = cfg
@@ -1571,6 +1325,8 @@ def main(argv=None) -> int:
         return _run_report_stage(R, apks, args, cfg=cfg, strict=getattr(args, "strict", False))
 
     if args.cmd == "all":
+        # Stage modules are imported here, not at module level, so a broken
+        # stage cannot stop `preflight` from working.
         from lib import dynamic as D, inventory, mobsf as M, report as R, sbom as SBM, sca, static as S
         from lib.plugins import runner as plugin_runner
 
@@ -1583,18 +1339,39 @@ def main(argv=None) -> int:
         service_lock = threading.Lock()
         dyn_opts = _dynamic_opts(args)
         manifests = plugin_runner.discover()
-        apkid_manifest = None if "apkid" in args.skip else manifests.get("apkid")
-        osv_scanner_manifest = manifests.get("osv_scanner")
+        # One ordered registry decides what runs, in what order, on which
+        # platform and behind which lock; only the per-stage keyword plumbing
+        # below is hand-written.
+        pipeline = PL.build_pipeline(manifests.keys(), manifests)
+        apkid_manifest = manifests.get("apkid")
 
-        def _run_single_apk(apk: Path) -> int | None:
-            plat = getattr(args, "platform", "auto")
-            is_ios_target = _resolve_is_ios(apk, plat)
-            if "inventory" not in args.skip:
-                err_rc = _run_inventory_stage(inventory, apk, cfg=cfg, strict=strict, log_ok=False, platform=plat)
-                if err_rc is not None:
-                    return err_rc
-            if "static" not in args.skip:
-                err_rc = _run_static_stage(
+        def _run_stage(spec: PL.StageSpec, apk: Path, plat: str, is_ios_target: bool) -> int | None:
+            """Run one registered stage for one target under its own contract.
+
+            ``--skip`` and platform support are registry data (``StageSpec``),
+            so adding a stage is a spec plus a keyword-plumbing branch here,
+            not another copy of the try/except and the skip bookkeeping.
+            """
+            name = spec.name
+            if PL.is_skipped(spec, args.skip):
+                return None
+            # An analyzer that is off by config is not `all`'s business: it is
+            # neither run nor announced, before any platform routing message.
+            manifest = None
+            if spec.plugin:
+                manifest = manifests.get(name)
+                if manifest is None or not plugin_runner.is_enabled(manifest, cfg):
+                    return None
+            if not spec.supports(PL.IOS if is_ios_target else PL.ANDROID):
+                kind = "plugin" if spec.plugin else "stage"
+                C.info(f"{apk.name}: skipping Android-only {kind} {name} for iOS target")
+                return None
+            if spec.with_dynamic and not getattr(args, "with_dynamic", False):
+                return None
+            if name == "inventory":
+                return _run_inventory_stage(inventory, apk, cfg=cfg, strict=strict, log_ok=False, platform=plat)
+            if name == "static":
+                return _run_static_stage(
                     S,
                     apk,
                     skip_decompile=args.no_decompile,
@@ -1604,61 +1381,18 @@ def main(argv=None) -> int:
                     platform=plat,
                     ios_optional_tools=getattr(args, "ios_optional_tools", None),
                 )
-                if err_rc is not None:
-                    return err_rc
-            # apkid and OWASP dependency-check (sca) are Android-only; sbom, mobsf,
-            # and iOS-compatible optional plugins run for both Android and iOS targets.
-            if is_ios_target:
-                if "apkid" not in args.skip:
-                    C.info(f"{apk.name}: skipping Android-only apkid stage for iOS target")
-                if "sca" not in args.skip:
-                    C.info(f"{apk.name}: skipping Android-only sca stage for iOS target")
-            else:
-                if "apkid" not in args.skip:
-                    err_rc = _run_apkid_stage(
-                        plugin_runner,
-                        apk,
-                        cfg=cfg,
-                        strict=strict,
-                        manifest=apkid_manifest,
-                    )
-                    if err_rc is not None:
-                        return err_rc
-                if "sca" not in args.skip:
-                    _, err_rc = _run_sca_stage(sca, [apk], cfg=cfg, strict=strict)
-                    if err_rc is not None:
-                        return err_rc
-            if "sbom" not in args.skip:
-                err_rc = _run_sbom_stage(
-                    SBM, apk, cfg=cfg, strict=strict,
-                )
-                if err_rc is not None:
-                    return err_rc
-            if osv_scanner_manifest is not None and "plugins" not in args.skip and "osv_scanner" not in args.skip and plugin_runner.is_enabled(osv_scanner_manifest, cfg):
-                err_rc = _run_osv_scanner_stage(
-                    plugin_runner, apk, cfg=cfg, strict=strict, manifest=osv_scanner_manifest,
-                )
-                if err_rc is not None:
-                    return err_rc
-            if "plugins" not in args.skip:
-                for pname, p_manifest in sorted(manifests.items()):
-                    if pname in ("apkid", "osv_scanner") or pname in args.skip:
-                        continue
-                    if plugin_runner.is_enabled(p_manifest, cfg):
-                        if is_ios_target and pname not in _IOS_SUPPORTED_PLUGINS:
-                            C.info(f"{apk.name}: skipping Android-only plugin {pname} for iOS target")
-                            continue
-                        err_rc = _run_optional_plugin_stage(
-                            plugin_runner, apk, cfg=cfg, strict=strict, manifest=p_manifest,
-                        )
-                        if err_rc is not None:
-                            return err_rc
-            if "mobsf" not in args.skip:
-                _, err_rc = _run_mobsf_stage(M, [apk], cfg=cfg, strict=strict, lock=service_lock)
-                if err_rc is not None:
-                    return err_rc
-            if getattr(args, "with_dynamic", False) and "dynamic" not in args.skip:
-                _, err_rc = _run_dynamic_stage(
+            if name == "apkid":
+                return _run_apkid_stage(plugin_runner, apk, cfg=cfg, strict=strict, manifest=apkid_manifest)
+            if name == "sca":
+                _rc, err_rc = _run_sca_stage(sca, [apk], cfg=cfg, strict=strict)
+                return err_rc
+            if name == "sbom":
+                return _run_sbom_stage(SBM, apk, cfg=cfg, strict=strict)
+            if name == "mobsf":
+                _rc, err_rc = _run_mobsf_stage(M, [apk], cfg=cfg, strict=strict, lock=service_lock)
+                return err_rc
+            if name == "dynamic":
+                _rc, err_rc = _run_dynamic_stage(
                     D,
                     [apk],
                     pkg=getattr(args, "pkg", None),
@@ -1674,6 +1408,27 @@ def main(argv=None) -> int:
                     attach=getattr(args, "attach", False),
                     proxy_engine=getattr(args, "proxy_engine", "zap"),
                 )
+                return err_rc
+            if spec.plugin:
+                # Resolved through the module so patching the wrapper name
+                # (audit._run_<name>_stage) still intercepts the stage. A spec
+                # that *names* a wrapper must resolve to a real function: no
+                # silent fallback, or renaming one would quietly reroute a
+                # stage through a different contract.
+                if spec.wrapper:
+                    wrapper = globals()[spec.wrapper]
+                else:
+                    wrapper = globals().get(spec.wrapper_name(), _run_optional_plugin_stage)
+                return wrapper(
+                    plugin_runner, apk, cfg=cfg, strict=strict, manifest=manifest
+                )
+            return None
+
+        def _run_single_apk(apk: Path) -> int | None:
+            plat = getattr(args, "platform", "auto")
+            is_ios_target = _resolve_is_ios(apk, plat)
+            for spec in pipeline:
+                err_rc = _run_stage(spec, apk, plat, is_ios_target)
                 if err_rc is not None:
                     return err_rc
             return None

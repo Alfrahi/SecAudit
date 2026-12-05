@@ -1,0 +1,667 @@
+"""Tests for the uniform stage contract and the declarative pipeline registry (F4)."""
+from __future__ import annotations
+
+import json
+import sys
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parent.parent
+for _p in (str(ROOT), str(ROOT / "audit")):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+import audit as AUD  # noqa: E402
+from lib import common as C  # noqa: E402
+from lib import pipeline as PL  # noqa: E402
+
+
+class _Tmp(unittest.TestCase):
+    def setUp(self):
+        self.old_cfg = C.CONFIG.copy() if isinstance(C.CONFIG, C.Config) else dict(C.CONFIG)
+        self.td = tempfile.TemporaryDirectory()
+        self.root = Path(self.td.name)
+        self.work = self.root / "work"
+        self.work.mkdir(parents=True)
+        self.cfg = C.Config({
+            "paths": {"work": str(self.work), "reports": str(self.root / "reports")},
+        })
+
+    def tearDown(self):
+        C.CONFIG = C.Config(self.old_cfg)
+        self.td.cleanup()
+
+    def _apk(self, name: str = "app.apk") -> Path:
+        apk = self.root / name
+        with zipfile.ZipFile(apk, "w") as z:
+            z.writestr("classes.dex", name.encode())
+        return apk
+
+    def _cfg_file(self) -> Path:
+        """A config file pointing every path at the test's temporary work dir."""
+        cfg_file = self.root / "cfg.json"
+        cfg_file.write_text(json.dumps({
+            "paths": {"work": str(self.work), "reports": str(self.root / "reports")},
+            "mobsf": {"enabled": False},
+        }), encoding="utf-8")
+        return cfg_file
+
+    def _wd_for(self, apk: Path, pkg: str) -> Path:
+        wd = self.work / C.slugify(pkg)
+        wd.mkdir(parents=True, exist_ok=True)
+        (wd / "apk.path").write_text(str(apk.resolve()), encoding="utf-8")
+        C.update_work_index(apk, wd, cfg=self.cfg)
+        return wd
+
+
+class TestStageRegistry(_Tmp):
+    """The registry is the single source of stage metadata `all` consults."""
+
+    def test_core_pipeline_order_matches_the_documented_run_order(self):
+        self.assertEqual(
+            [s.name for s in PL.CORE_STAGES],
+            ["inventory", "static", "apkid", "sca", "sbom",
+             "osv_scanner", "mobsf", "dynamic", "report"],
+        )
+
+    def test_platform_support_is_data_not_a_hand_wired_branch(self):
+        for android_only in ("apkid", "sca"):
+            spec = PL.stage_spec(android_only)
+            self.assertTrue(spec.supports("android"))
+            self.assertFalse(spec.supports("ios"), android_only)
+            self.assertTrue(spec.supports("auto"))
+        for both in ("inventory", "static", "sbom", "mobsf"):
+            spec = PL.stage_spec(both)
+            self.assertTrue(spec.supports("ios"), both)
+            self.assertTrue(spec.supports("android"), both)
+
+    def test_service_lock_device_and_with_dynamic_are_declared(self):
+        self.assertTrue(PL.stage_spec("mobsf").service_lock)
+        self.assertTrue(PL.stage_spec("dynamic").service_lock)
+        self.assertTrue(PL.stage_spec("dynamic").device)
+        self.assertTrue(PL.stage_spec("dynamic").with_dynamic)
+        self.assertFalse(PL.stage_spec("static").service_lock)
+        self.assertFalse(PL.stage_spec("report").with_dynamic)
+
+    def test_build_pipeline_splices_optional_analyzers_before_mobsf(self):
+        stages = PL.build_pipeline(["syft", "rizin", "mobsf", "osv_scanner"])
+        names = [s.name for s in stages]
+        self.assertEqual(
+            names,
+            ["inventory", "static", "apkid", "sca", "sbom", "osv_scanner",
+             "rizin", "syft", "mobsf", "dynamic", "report"],
+        )
+        # A plugin that already owns a core slot is not duplicated.
+        self.assertEqual(names.count("osv_scanner"), 1)
+        self.assertEqual(names.count("mobsf"), 1)
+
+    def test_build_pipeline_honours_manifest_platforms(self):
+        # A plugin's iOS support comes from its manifest, never from a default
+        # that quietly lets Android-only analyzers run against .ipa targets.
+        manifests = {
+            "osv_scanner": {"name": "osv_scanner", "stage": "osv_scanner",
+                            "platforms": ["android", "ios"]},
+            "rizin": {"name": "rizin", "stage": "rizin"},
+        }
+        stages = PL.build_pipeline(["rizin", "osv_scanner"], manifests)
+        by_name = {spec.name: spec for spec in stages}
+        self.assertTrue(by_name["osv_scanner"].supports("ios"))
+        self.assertFalse(by_name["rizin"].supports("ios"))
+        self.assertTrue(by_name["rizin"].supports("android"))
+        # A bare name (no manifest) is Android-only, not Android+iOS.
+        bare = PL.build_pipeline(["exodus"])
+        self.assertFalse({s.name: s for s in bare}["exodus"].supports("ios"))
+
+    def test_skip_keys_and_the_plugins_pseudo_skip(self):
+        self.assertFalse(PL.is_skipped(PL.stage_spec("report"), ["apkid"]))
+        self.assertTrue(PL.is_skipped(PL.stage_spec("mobsf"), ["mobsf"]))
+        plugin = PL.plugin_spec({"name": "rizin"})
+        self.assertTrue(PL.is_skipped(plugin, ["rizin"]))
+        self.assertTrue(PL.is_skipped(plugin, ["plugins"]))
+        self.assertFalse(PL.is_skipped(PL.stage_spec("report"), ["plugins"]))
+
+    def test_plugin_spec_reads_platforms_from_the_manifest(self):
+        both = PL.plugin_spec({"name": "syft", "stage": "syft", "platforms": ["android", "ios"]})
+        self.assertEqual(both.manifest_stage(), "syft")
+        self.assertTrue(both.supports("ios"))
+        android_only = PL.plugin_spec({"name": "rizin"})
+        self.assertFalse(android_only.supports("ios"))
+
+    def test_serves_target_routes_by_suffix_and_platform_flag(self):
+        osv = PL.plugin_spec({"name": "osv_scanner", "platforms": ["android", "ios"]})
+        apk = self._apk()
+        self.assertTrue(PL.serves_target(PL.stage_spec("sbom"), apk, "auto"))
+        self.assertTrue(PL.serves_target(osv, apk, "auto"))
+        # --platform ios forces the iOS route even for an .apk target.
+        self.assertFalse(PL.serves_target(PL.stage_spec("apkid"), apk, "ios"))
+        self.assertTrue(PL.serves_target(PL.stage_spec("apkid"), apk, "android"))
+        ipa = self.root / "app.ipa"
+        ipa.write_bytes(b"PK\x03\x04ipa")
+        self.assertFalse(PL.serves_target(PL.stage_spec("apkid"), ipa, "auto"))
+        self.assertTrue(PL.serves_target(PL.stage_spec("sbom"), ipa, "auto"))
+        self.assertTrue(PL.serves_target(osv, ipa, "auto"))
+        self.assertFalse(PL.serves_target(PL.plugin_spec({"name": "rizin"}), ipa, "auto"))
+
+
+class TestRunStageContract(_Tmp):
+    """`run_stage` is the one place a stage outcome becomes a manifest entry."""
+
+    def test_success_passes_the_result_to_on_ok_and_returns_none(self):
+        wd = self.work / "com.example.ok"
+        seen = {}
+
+        def _run():
+            return {"package": "com.example.ok", "sha256": "a" * 64}
+
+        def _on_ok(res, started):
+            seen["res"] = res
+            seen["started"] = started
+            # The failure contract is uniform; the success entry stays the
+            # stage's own because only it knows its artefacts.
+            PL.record_stage_run(wd, "sbom", status="ok", started=started, cfg=self.cfg,
+                                artefacts=["sbom.cdx.json"])
+
+        rc = PL.run_stage(PL.stage_spec("sbom"), workdir=wd, cfg=self.cfg,
+                          strict=False, run=_run, on_ok=_on_ok)
+        self.assertIsNone(rc)
+        self.assertEqual(seen["res"]["package"], "com.example.ok")
+        self.assertGreaterEqual(seen["started"], 0.0)
+        manifest = C.load_run_manifest(wd)
+        self.assertEqual(manifest["sbom"]["status"], "ok")
+
+    def test_failure_paths_are_recorded_without_a_callback(self):
+        # Uniformity of the error contract: no stage has to remember to log it.
+        wd = self.work / "com.example.no_callback"
+        rc = PL.run_stage(PL.stage_spec("sbom"), workdir=wd, cfg=self.cfg, strict=True,
+                          run=lambda: (_ for _ in ()).throw(C.StageUnavailable("no tool")))
+        self.assertEqual(rc, 2)
+        self.assertEqual(C.load_run_manifest(wd)["sbom"]["status"], "not_run")
+
+    def test_stage_unavailable_is_not_run_and_strict_two(self):
+        wd = self.work / "com.example.unavailable"
+        for strict, expected in ((False, None), (True, 2)):
+            with self.subTest(strict=strict):
+                (wd / "sbom.status.json").unlink(missing_ok=True)
+                rc = PL.run_stage(
+                    PL.stage_spec("sbom"), workdir=wd, cfg=self.cfg, strict=strict,
+                    run=lambda: (_ for _ in ()).throw(C.StageUnavailable("no spdx tool")),
+                )
+                self.assertEqual(rc, expected)
+                entry = C.load_run_manifest(wd)["sbom"]
+                self.assertEqual(entry["status"], "not_run")
+                self.assertEqual(entry["reason"], "no spdx tool")
+
+    def test_failure_is_error_with_a_redacted_reason_and_strict_two(self):
+        wd = self.work / "com.example.failure"
+        token = "ghp_" + "A" * 30
+        with mock.patch.object(C, "warn") as warn:
+            rc = PL.run_stage(
+                PL.stage_spec("sbom"), workdir=wd, cfg=self.cfg, strict=True,
+                run=lambda: (_ for _ in ()).throw(RuntimeError(f"leaked {token}")),
+            )
+        self.assertEqual(rc, 2)
+        entry = C.load_run_manifest(wd)["sbom"]
+        self.assertEqual(entry["status"], "error")
+        self.assertIn("[REDACTED]", entry["reason"])
+        self.assertNotIn("A" * 30, entry["reason"])
+        self.assertTrue(warn.called)
+
+    def test_workdir_callable_is_resolved_after_the_run(self):
+        # inventory discovers the package while it runs: recording must land in
+        # the resolved directory, not in the pre-run APK-stem fallback.
+        apk = self._apk("loot.apk")
+        calls = []
+
+        def wd() -> Path:
+            calls.append(1)
+            return self._wd_for(apk, "com.example.loot")
+
+        def _run():
+            return {"package": "com.example.loot", "sha256": "b" * 64}
+
+        rc = PL.run_stage(PL.stage_spec("inventory"), workdir=wd, cfg=self.cfg,
+                          strict=False, run=_run,
+                          on_ok=lambda _res, started: PL.record_stage_run(
+                              wd(), "inventory", status="ok", started=started, cfg=self.cfg,
+                              artefacts=["inventory.json"]))
+        self.assertIsNone(rc)
+        self.assertEqual(len(calls), 1, "resolved once, after the stage ran")
+        manifest = C.load_run_manifest(self.work / "com.example.loot")
+        self.assertEqual(manifest["inventory"]["status"], "ok")
+
+    def test_sbom_not_run_is_a_strict_failure_like_every_other_stage(self):
+        # Before the uniform contract, sbom's not_run path quietly returned 0
+        # even under --strict, contrary to the documented mapping (README:
+        # "--strict exits 2 when a stage cannot run at all").
+        apk = self._apk()
+        fake = type("Sb", (), {"export_sbom": staticmethod(
+            lambda *_a, **_kw: (_ for _ in ()).throw(C.StageUnavailable("no spdx tool")))})
+        with mock.patch.object(C, "err"):
+            rc = AUD._run_sbom_stage(fake, apk, cfg=self.cfg, strict=True)
+        self.assertEqual(rc, 2)
+        entry = C.load_run_manifest(C.workdir_for(apk, cfg=self.cfg))["sbom"]
+        self.assertEqual(entry["status"], "not_run")
+        self.assertEqual(entry["reason"], "no spdx tool")
+
+    def test_every_wrapper_uses_the_uniform_contract(self):
+        """No wrapper may re-implement the error contract by hand."""
+        source = (ROOT / "audit" / "audit.py").read_text(encoding="utf-8")
+        for wrapper in ("_run_inventory_stage", "_run_static_stage", "_run_sbom_stage",
+                        "_run_apkid_stage", "_run_optional_plugin_stage",
+                        "_run_osv_scanner_stage"):
+            start = source.index(f"def {wrapper}(")
+            end = source.index("\ndef ", start + 1)
+            body = source[start:end]
+            self.assertNotIn("except C.StageUnavailable", body,
+                             f"{wrapper} must delegate to the uniform contract")
+            # Either it calls the contract itself, or it delegates to a wrapper
+            # that does (osv_scanner forwards to the generic plugin stage).
+            self.assertTrue("PL.run_" in body or "_run_optional_plugin_stage" in body,
+                            f"{wrapper} must go through lib/pipeline.py")
+
+    def test_osv_scanner_is_dispatched_through_its_own_wrapper_in_all(self):
+        # The registry slot and the dispatch must agree: osv_scanner runs via
+        # _run_osv_scanner_stage, not silently through the generic plugin stage.
+        apk = self._apk("dispatch.apk")
+        self._wd_for(apk, "com.example.dispatch")
+        manifests = {"osv_scanner": {"name": "osv_scanner", "stage": "osv_scanner",
+                                     "enabled": True,
+                                     "artefact": "findings.osv_scanner.json"}}
+        osv_calls: list[str] = []
+        generic_calls: list[str] = []
+
+        def _fake_osv(plugin_runner, apk, **kwargs):
+            osv_calls.append(str(kwargs.get("manifest", {}).get("name")))
+            return None
+
+        def _fake_generic(plugin_runner, apk, **kwargs):
+            generic_calls.append(str(kwargs.get("manifest", {}).get("name")))
+            return None
+
+        with mock.patch.object(AUD, "_run_osv_scanner_stage", _fake_osv), \
+             mock.patch.object(AUD, "_run_optional_plugin_stage", _fake_generic), \
+             mock.patch("lib.plugins.runner.discover", return_value=manifests), \
+             mock.patch("lib.report.run", return_value=0), \
+             mock.patch("lib.plugins.runner.is_enabled", return_value=True):
+            AUD.main(["all", "--apk", str(apk), "--config", str(self._cfg_file()),
+                      "--skip", "inventory", "--skip", "static", "--skip", "sca",
+                      "--skip", "sbom", "--skip", "apkid", "--skip", "mobsf",
+                      "--skip", "report"])
+        self.assertEqual(osv_calls, ["osv_scanner"])
+        self.assertEqual(generic_calls, [], "osv_scanner must not use the generic plugin stage")
+
+    def test_osv_scanner_stays_its_own_wrapper(self):
+        # osv_scanner owns a core slot with a named wrapper; renaming that
+        # function must fail loudly rather than silently reroute the stage.
+        spec = PL.stage_spec("osv_scanner")
+        self.assertEqual(spec.wrapper, "_run_osv_scanner_stage")
+        self.assertTrue(callable(getattr(AUD, spec.wrapper, None)))
+        # Its body must not re-implement the contract either: it delegates.
+        src = (ROOT / "audit" / "audit.py").read_text(encoding="utf-8")
+        start = src.index("def _run_osv_scanner_stage(")
+        body = src[start:src.index("\ndef ", start + 1)]
+        self.assertNotIn("except C.StageUnavailable", body)
+        self.assertIn("_run_optional_plugin_stage", body)
+
+
+class TestRunPluginStageContract(_Tmp):
+    """The plugin host's status vocabulary and the core contract stay one thing."""
+
+    def test_ok_and_ran_no_findings_succeed(self):
+        wd = self.work / "com.example.plugin"
+        seen = []
+
+        def _on_ok(res, started):
+            seen.append(res["status"])
+            PL.record_stage_run(wd, "exodus", status="ok", started=started, cfg=self.cfg,
+                                artefacts=["findings.exodus.json"])
+
+        for status in ("ok", "ran_no_findings"):
+            with self.subTest(status=status):
+                (wd / "exodus.status.json").unlink(missing_ok=True)
+                rc = PL.run_plugin_stage(PL.plugin_spec({"name": "exodus"}), workdir=wd,
+                                         cfg=self.cfg, strict=True,
+                                         run=lambda: {"status": status, "findings": 3},
+                                         on_ok=_on_ok)
+                self.assertIsNone(rc)
+                self.assertEqual(C.load_run_manifest(wd)["exodus"]["status"], "ok")
+        self.assertEqual(seen, ["ok", "ran_no_findings"])
+
+    def test_not_run_is_recorded_and_never_a_strict_failure(self):
+        wd = self.work / "com.example.plugin"
+        rc = PL.run_plugin_stage(PL.plugin_spec({"name": "exodus"}), workdir=wd,
+                                 cfg=self.cfg, strict=True,
+                                 run=lambda: {"status": "not_run", "reason": "disabled by config"})
+        self.assertIsNone(rc)
+        entry = C.load_run_manifest(wd)["exodus"]
+        self.assertEqual(entry["status"], "not_run")
+        self.assertEqual(entry["reason"], "disabled by config")
+
+    def test_erroneous_status_kinds_are_recorded_verbatim_and_are_strict_failures(self):
+        wd = self.work / "com.example.plugin"
+        for status in ("unavailable", "error", "timeout", "denied_network"):
+            with self.subTest(status=status):
+                (wd / "exodus.status.json").unlink(missing_ok=True)
+                rc = PL.run_plugin_stage(PL.plugin_spec({"name": "exodus"}), workdir=wd,
+                                         cfg=self.cfg, strict=True,
+                                         run=lambda: {"status": status, "reason": f"{status} reason"})
+                self.assertEqual(rc, 2)
+                entry = C.load_run_manifest(wd)["exodus"]
+                self.assertEqual(entry["status"], status)
+
+    def test_stage_unavailable_resolves_the_callable_workdir(self):
+        # Every plugin wrapper passes a callable workdir: the not_run entry must
+        # land in the resolved directory, not crash on Path(<function>).
+        wd = self.work / "com.example.lazy"
+        resolved = {"n": 0}
+
+        def _wd() -> Path:
+            resolved["n"] += 1
+            return wd
+
+        with mock.patch.object(C, "err"):
+            rc = PL.run_plugin_stage(
+                PL.plugin_spec({"name": "exodus"}), workdir=_wd, cfg=self.cfg, strict=True,
+                run=lambda: (_ for _ in ()).throw(C.StageUnavailable("no binary")),
+            )
+        self.assertEqual(rc, 2)
+        self.assertEqual(C.load_run_manifest(wd)["exodus"]["status"], "not_run")
+        self.assertGreaterEqual(resolved["n"], 1)
+
+    def test_a_raising_runner_is_an_error_not_a_crash(self):
+        wd = self.work / "com.example.plugin"
+        with mock.patch.object(C, "warn"):
+            rc = PL.run_plugin_stage(PL.plugin_spec({"name": "exodus"}), workdir=wd,
+                                     cfg=self.cfg, strict=True,
+                                     run=lambda: (_ for _ in ()).throw(ValueError("boom")))
+        self.assertEqual(rc, 2)
+        self.assertEqual(C.load_run_manifest(wd)["exodus"]["status"], "error")
+
+    def test_stage_unavailable_from_a_runner_is_not_run(self):
+        wd = self.work / "com.example.plugin"
+        with mock.patch.object(C, "err"):
+            rc = PL.run_plugin_stage(
+                PL.plugin_spec({"name": "exodus"}), workdir=wd, cfg=self.cfg, strict=True,
+                run=lambda: (_ for _ in ()).throw(C.StageUnavailable("no binary")),
+            )
+        self.assertEqual(rc, 2)
+        self.assertEqual(C.load_run_manifest(wd)["exodus"]["status"], "not_run")
+
+
+class TestBatchStageContract(_Tmp):
+    """`run_batch_stage` records per target and prefers an explicit failure."""
+
+    def _run(self, fn):
+        return PL.run_batch_stage(
+            PL.stage_spec("mobsf"),
+            cfg=self.cfg,
+            strict=False,
+            targets=list(self.apks),
+            run=fn,
+            rule=PL.MOBSF_RULE,
+            started=0.0,
+        )
+
+    def setUp(self):
+        super().setUp()
+        # mobsf enabled, as in every real run that gets past the config gate.
+        self.cfg.setdefault("mobsf", {})["enabled"] = True
+        self.apks = [self._apk(f"app{i}.apk") for i in range(2)]
+        self.wds = [self._wd_for(a, f"com.example.app{i}") for i, a in enumerate(self.apks)]
+
+    def _write(self, wd: Path, name: str, doc) -> Path:
+        p = wd / name
+        C.write_json(p, doc)
+        return p
+
+    def test_fresh_artefacts_record_ok_for_every_target(self):
+        def fn(paths, included):
+            for entry in included:
+                self._write(entry.workdir, "mobsf.json", {"findings": [], "generated_at": C.now_iso()})
+            return 0
+
+        rc, err_rc = self._run(fn)
+        self.assertEqual((rc, err_rc), (0, None))
+        for wd in self.wds:
+            self.assertEqual(C.load_run_manifest(wd)["mobsf"]["status"], "ok")
+
+    def test_single_target_rc_failure_is_error_even_with_a_fresh_artefact(self):
+        # The single-target rule: with one target there is no other artefact to
+        # blame, so a non-zero return code alone marks the run failed.
+        def fn(paths, included):
+            self._write(included[0].workdir, "mobsf.json", {"findings": [], "generated_at": C.now_iso()})
+            return 1
+
+        rc, err_rc = PL.run_batch_stage(
+            PL.stage_spec("mobsf"), cfg=self.cfg, strict=False,
+            targets=[self.apks[0]], run=fn, rule=PL.MOBSF_RULE, started=0.0,
+        )
+        self.assertEqual((rc, err_rc), (1, None))
+        entry = C.load_run_manifest(self.wds[0])["mobsf"]
+        self.assertEqual(entry["status"], "error")
+        self.assertEqual(entry["reason"], "MobSF scan failed or unreachable")
+
+    def test_batch_marks_only_the_targets_that_wrote_nothing(self):
+        # Pre-seed a stale artefact for the second target only.
+        self._write(self.wds[1], "mobsf.json", {"findings": [], "stale": True})
+
+        def fn(paths, included):
+            self._write(included[0].workdir, "mobsf.json", {"findings": [], "generated_at": C.now_iso()})
+            return 1
+
+        rc, err_rc = self._run(fn)
+        self.assertEqual((rc, err_rc), (1, None))
+        self.assertEqual(C.load_run_manifest(self.wds[0])["mobsf"]["status"], "ok")
+        entry = C.load_run_manifest(self.wds[1])["mobsf"]
+        self.assertEqual(entry["status"], "error")
+        self.assertEqual(entry["reason"], "MobSF scan failed or unreachable")
+
+    def test_unchanged_artefact_is_error_not_a_silent_ok(self):
+        self._write(self.wds[0], "mobsf.json", {"findings": [], "generated_at": "2020-01-01T00:00:00+0000"})
+
+        rc, _err = PL.run_batch_stage(
+            PL.stage_spec("mobsf"), cfg=self.cfg, strict=False,
+            targets=[self.apks[0]], rule=PL.MOBSF_RULE, started=0.0,
+            run=lambda paths, included: 0,
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(C.load_run_manifest(self.wds[0])["mobsf"]["status"], "error")
+
+    def test_config_gated_stage_is_not_run_not_error(self):
+        self._write(self.wds[0], "mobsf.json", {"findings": [], "stale": True})
+        cfg = C.Config({"paths": self.cfg["paths"], "mobsf": {"enabled": False}})
+        rc, _err = PL.run_batch_stage(
+            PL.stage_spec("mobsf"), cfg=cfg, strict=False,
+            targets=[self.apks[0]], rule=PL.MOBSF_RULE, started=0.0,
+            run=lambda paths, included: 0,
+        )
+        self.assertEqual(rc, 0)
+        self.assertEqual(C.load_run_manifest(self.wds[0])["mobsf"]["status"], "not_run")
+
+    def test_explicit_stage_failure_beats_the_artefact_cross_check(self):
+        def fn(paths, included):
+            # A module that declares the failure *and* leaves a stale-looking
+            # artefact: the declaration wins, and the disagreement is warned.
+            self._write(included[0].workdir, "mobsf.json", {"findings": [], "stale": True})
+            raise C.StageFailure("unreachable",
+                                 failures={str(self.apks[0]): "MobSF API unreachable"},
+                                 rc=1)
+
+        with mock.patch.object(C, "warn") as warn:
+            rc, err_rc = PL.run_batch_stage(
+                PL.stage_spec("mobsf"), cfg=self.cfg, strict=False,
+                targets=[self.apks[0]], rule=PL.MOBSF_RULE, started=0.0, run=fn,
+            )
+        self.assertEqual((rc, err_rc), (1, None))
+        entry = C.load_run_manifest(self.wds[0])["mobsf"]
+        self.assertEqual(entry["status"], "error")
+        self.assertEqual(entry["reason"], "MobSF API unreachable")
+        self.assertTrue(warn.called)
+
+    def test_stage_failure_partition_matches_the_targets_it_names(self):
+        def fn(paths, included):
+            self._write(included[0].workdir, "mobsf.json", {"findings": [], "generated_at": C.now_iso()})
+            raise C.StageFailure("one upload failed",
+                                 failures={str(self.apks[1]): "upload rejected"}, rc=1)
+
+        rc, err_rc = self._run(fn)
+        self.assertEqual((rc, err_rc), (1, None))
+        self.assertEqual(C.load_run_manifest(self.wds[0])["mobsf"]["status"], "ok")
+        entry = C.load_run_manifest(self.wds[1])["mobsf"]
+        self.assertEqual(entry["status"], "error")
+        self.assertEqual(entry["reason"], "upload rejected")
+
+    def test_selected_target_is_not_run_and_strict_two(self):
+        def _select(entry: PL.BatchTarget) -> tuple[bool, str | None]:
+            if entry.target == self.apks[0]:
+                return False, "first.apk refused"
+            return True, None
+
+        with mock.patch.object(C, "warn") as warn:
+            rc, err_rc = PL.run_batch_stage(
+                PL.stage_spec("mobsf"), cfg=self.cfg, strict=True,
+                targets=list(self.apks), rule=PL.MOBSF_RULE, started=0.0,
+                run=lambda paths, included: 0, select=_select,
+            )
+        self.assertEqual((rc, err_rc), (0, 2))
+        self.assertEqual(C.load_run_manifest(self.wds[0])["mobsf"]["status"], "not_run")
+        self.assertEqual(C.load_run_manifest(self.wds[0])["mobsf"]["reason"], "first.apk refused")
+        self.assertTrue(warn.called)
+
+    def test_unresolvable_target_records_error_instead_of_crashing_the_stage(self):
+        # A corrupt .aab used to abort the whole stage with a traceback.
+        broken = self.root / "broken.aab"
+        broken.write_bytes(b"not-a-zip")
+        with self.assertRaises(Exception):
+            PL.effective_target(broken, cfg=self.cfg)
+
+        def fn(paths, included):
+            return 0
+
+        with mock.patch.object(C, "warn") as warn:
+            rc, err_rc = PL.run_batch_stage(
+                PL.stage_spec("sca"), cfg=self.cfg, strict=True,
+                targets=[broken, self.apks[0]], rule=PL.SCA_RULE, started=0.0,
+                run=fn, resolve=True,
+            )
+        self.assertEqual((rc, err_rc), (0, 2))
+        wd = C.workdir_for(broken, cfg=self.cfg)
+        self.assertEqual(C.load_run_manifest(wd)["sca"]["status"], "error")
+        self.assertTrue(warn.called)
+
+    def test_stage_unavailable_marks_every_target_not_run(self):
+        def fn(paths, included):
+            raise C.StageUnavailable("docker missing")
+
+        with mock.patch.object(C, "err"):
+            rc, err_rc = PL.run_batch_stage(
+                PL.stage_spec("mobsf"), cfg=self.cfg, strict=True,
+                targets=list(self.apks), rule=PL.MOBSF_RULE, started=0.0, run=fn,
+            )
+        self.assertEqual((rc, err_rc), (2, 2))
+        for wd in self.wds:
+            entry = C.load_run_manifest(wd)["mobsf"]
+            self.assertEqual(entry["status"], "not_run")
+            self.assertEqual(entry["reason"], "docker missing")
+
+    def test_sca_rule_reads_the_artefacts_own_failure_state(self):
+        # A real SCA run always rewrites sca.json, so the db_state it carries is
+        # what decides the status - not the module's return code.
+        def fn(paths, included):
+            self._write(included[0].workdir, "sca.json", {"db_state": "no report; osv: not run"})
+            self._write(included[1].workdir, "sca.json", {"db_state": "ok; osv: not run"})
+            return 1
+
+        rc, _err = PL.run_batch_stage(
+            PL.stage_spec("sca"), cfg=self.cfg, strict=False,
+            targets=list(self.apks), rule=PL.SCA_RULE, started=0.0, run=fn,
+        )
+        self.assertEqual(rc, 1)
+        self.assertEqual(C.load_run_manifest(self.wds[0])["sca"]["status"], "error")
+        self.assertEqual(C.load_run_manifest(self.wds[1])["sca"]["status"], "ok")
+
+    def test_dynamic_rule_requires_an_existing_work_directory(self):
+        def fn(paths, included):
+            return 1
+
+        rc, _err = PL.run_batch_stage(
+            PL.stage_spec("dynamic"), cfg=self.cfg, strict=False,
+            targets=[self.apks[0]], rule=PL.DYNAMIC_RULE, started=0.0, run=fn,
+        )
+        self.assertEqual(rc, 1)
+        self.assertEqual(C.load_run_manifest(self.wds[0])["dynamic"]["status"], "error")
+
+
+class TestPluginManifestPlatformParity(_Tmp):
+    """The manifests now declare platform support; it must match the old set."""
+
+    def test_declared_ios_plugins_match_the_previous_hardcoded_list(self):
+        from lib.plugins import runner
+
+        manifests = runner.discover()
+        ios_capable = {
+            name for name, mf in manifests.items()
+            if "ios" in {str(p).strip().lower() for p in (mf.get("platforms") or [])}
+        }
+        self.assertEqual(ios_capable, {"osv_scanner", "syft", "mitmproxy"})
+
+    def test_undeclared_plugin_is_android_only(self):
+        self.assertFalse(PL.plugin_spec({"name": "rizin"}).supports("ios"))
+        self.assertTrue(PL.plugin_spec({"name": "rizin"}).supports("android"))
+
+
+class TestPipelineCLIWiring(_Tmp):
+    """`audit.py` keeps its wrapper names and the registry decides the routing."""
+
+    def test_all_consults_the_registry_for_skip_and_platform(self):
+        calls: list[str] = []
+
+        def fake_stage(name):
+            def _wrapper(*args, **kwargs):
+                calls.append(name)
+                return None
+            return _wrapper
+
+        inventory = self._apk("wired.apk")
+        self._wd_for(inventory, "com.example.wired")
+        patchers = [
+            mock.patch.object(AUD, f"_run_{name}_stage", fake_stage(name))
+            for name in ("inventory", "static", "apkid", "sca", "sbom")
+        ]
+        for p in patchers:
+            p.start()
+        try:
+            with mock.patch("lib.report.run", return_value=0), \
+                 mock.patch("lib.dynamic.run", return_value=0), \
+                 mock.patch("lib.plugins.runner.discover", return_value={}):
+                rc = AUD.main(["all", "--apk", str(inventory), "--config",
+                               str(self._cfg_file()), "--skip", "apkid", "--skip", "sca"])
+        finally:
+            for p in patchers:
+                p.stop()
+        self.assertEqual(rc, 0)
+        # apkid and sca are skipped; mobsf is disabled by the test config, so
+        # the registry reports it and nothing else runs.
+        self.assertEqual(calls, ["inventory", "static", "sbom"])
+        self.assertEqual(
+            C.load_run_manifest(C.workdir_for(inventory, cfg=dict(self.cfg)))["mobsf"]["status"],
+            "not_run",
+        )
+
+    def test_platform_command_uses_the_registry_not_a_bespoke_list(self):
+        source = (ROOT / "audit" / "audit.py").read_text(encoding="utf-8")
+        self.assertNotIn("_IOS_SUPPORTED_PLUGINS", source)
+        self.assertIn("PL.serves_target", source)
+
+    def test_preflight_does_not_import_stage_modules(self):
+        # The preflight property lives at the dispatch site: only common and
+        # pipeline are imported at module level, stages stay lazy.
+        source = (ROOT / "audit" / "audit.py").read_text(encoding="utf-8")
+        module_level = source.split("def build_parser(")[0]
+        self.assertIn("from lib import common as C", module_level)
+        self.assertIn("from lib import pipeline as PL", module_level)
+        for stage in ("static", "dynamic", "mobsf", "sca", "report", "inventory"):
+            self.assertNotIn(f"from lib import {stage}", module_level)

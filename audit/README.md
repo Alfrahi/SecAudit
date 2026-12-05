@@ -586,6 +586,32 @@ and `redact()` — everything goes through its `common/__init__.py` facade
 unwritable, fallback directories are created with `mkdtemp` (mode `0700`, owner only)
 under the system temporary directory and a warning is logged with the resolved path.
 
+`audit/lib/pipeline.py` is the stage contract every stage above shares, so a new
+stage is a `StageSpec` (name, platforms, `--skip` key, batch/service-lock/device
+flags) plus a thin `_run_<name>_stage` wrapper in `audit.py` rather than another
+copy of the error handling. It holds:
+
+- `run_stage()` — the one place a stage outcome becomes a `run_manifest.json`
+  entry and a `--strict` exit code: `StageUnavailable` → `not_run`, any other
+  failure → `error` (reason redacted), both `2` under `--strict`; the success
+  entry stays the stage's own because only it knows which artefacts it wrote.
+  The work directory is resolved *after* the stage ran, because a stage is what
+  discovers the target's package.
+- `run_plugin_stage()` — the same contract over the plugin host's status
+  vocabulary (`ok`, `ran_no_findings`, `not_run`, `unavailable`, `error`,
+  `timeout`, `denied_network`).
+- `run_batch_stage()` + `SCA_RULE` / `MOBSF_RULE` / `DYNAMIC_RULE` — the
+  per-target recording for the stages that scan several targets in one call. A
+  failed run is taken from an explicit `lib.common.StageFailure` (raised with
+  the targets it names) when a module can declare it; otherwise the artefact
+  cross-check decides, and a module that both declares a failure and leaves a
+  fresh artefact is warned about instead of being silently believed.
+
+The `all` handler reads the registry for ordering, `--skip`, platform support,
+the service lock and the `--with-dynamic` gate; optional analyzers are spliced
+in from the plugin manifests, whose optional `platforms` list declares iOS
+support instead of a hardcoded list in the orchestrator.
+
 `preflight` reports PASS/FAIL per check — java (JDK 21), apktool, aapt,
 apksigner, adb, docker, the `apks/` directory and APKs present, emulator AVDs,
 connected adb devices, the frida venv binary and python module, the MobSF API
@@ -1306,6 +1332,12 @@ into `run_manifest.json`. A plugin declaring `network: required` is refused
 (`denied_network`) under the local-only posture unless `plugins.allow_network` is
 set; children inherit the full environment only when `plugins.inherit_env` is set
 (off by default, trusted first-party plugins only).
+
+A manifest's optional `platforms` list (e.g. `["android", "ios"]`) declares which
+targets an analyzer serves; a plugin that omits it is Android-only, so an
+Android-only analyzer is skipped cleanly on `.ipa` targets instead of being run
+against them. `lib/pipeline.py:plugin_spec()` reads it, and a test keeps the
+declarations and the iOS-capable set in sync.
 
 * **Optional Semgrep plugin (`semgrep`):** disabled by default
   (`analyzers.semgrep.enabled: false`). Requires the `static` stage to run
@@ -2063,7 +2095,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1422 passed, 6 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1462 passed, 6 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .
