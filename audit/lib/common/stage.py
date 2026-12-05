@@ -13,6 +13,30 @@ class StageUnavailable(RuntimeError):
     pass
 
 
+class StageFailure(RuntimeError):
+    """Raised when a stage ran to completion but failed for at least one target.
+
+    The distinction from an ordinary exception is that the failure is
+    *declared*: the module knows which targets it could not scan and says so,
+    instead of leaving the orchestrator to guess from artefact state.
+    ``failures`` maps each failed target (keyed by the path the module was
+    handed, or by the target it corresponds to) to the reason;
+    ``rc`` carries the exit code the stage would have returned, so wrapping a
+    stage in it does not change the code its callers observe.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        failures: dict[str, str] | None = None,
+        rc: int = 1,
+    ) -> None:
+        super().__init__(message)
+        self.failures: dict[str, str] = dict(failures or {})
+        self.rc = int(rc)
+
+
 def plugin_exit_code(exc: StageUnavailable) -> int:
     """Map a plugin ``StageUnavailable`` exception to a runner exit code.
 

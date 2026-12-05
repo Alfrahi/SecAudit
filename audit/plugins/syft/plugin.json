@@ -11,6 +11,7 @@
   "config_key": "analyzers.syft.enabled",
   "artefact": "findings.syft.json",
   "stage": "syft",
+  "platforms": ["android", "ios"],
   "timeout_sec": 180,
   "entry": "audit/plugins/syft/runner.py"
 }

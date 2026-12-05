@@ -10,6 +10,7 @@
   "config_key": "analyzers.mitmproxy.enabled",
   "artefact": "findings.mitmproxy.json",
   "stage": "mitmproxy",
+  "platforms": ["android", "ios"],
   "timeout_sec": 180,
   "entry": "audit/plugins/mitmproxy/runner.py"
 }

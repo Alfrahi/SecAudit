@@ -31,7 +31,10 @@ discrepancy and fix the right doc — don't silently pick one.
   `--fail-on-coverage` (exit `4`). `preflight`/`clean` accept the flag but ignore
   it. `report`/`all` exit `3` on `--fail-on SEV` **or** `--fail-on-regression`;
   `--compare`/`--bundle` require exactly one `--apk` (guards fire before any
-  report work).
+  report work).  The mapping itself is uniform (`lib/pipeline.py:run_stage`);
+  before F4 each stage carried its own copy of it and `sbom`'s `not_run` path
+  quietly returned `0` even under `--strict`, contrary to this documented
+  contract — it now does not.
 - Service commands: `mobsf start|stop|status` and its top-level alias
   `start mobsf|zap` (identical code paths; `zap start` also still works).
   `mobsf start` creates the container from everything pre-defined in
@@ -63,7 +66,7 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1422 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1462 passed,
   6 skipped (~60s). No device or network is touched, but the fixture-pipeline
   tests in `TestFindingIdentityStability` do invoke apktool/jadx, so a checkout
   without the vendored tools is not assumed green. (The count is asserted
@@ -82,7 +85,22 @@ discrepancy and fix the right doc — don't silently pick one.
 
 ## Layout & boundaries
 
-- `audit/audit.py` — argparse CLI only; all logic in `audit/lib/*`.
+- `audit/audit.py` — argparse CLI, argument validation, and the per-stage
+  keyword plumbing; all stage logic in `audit/lib/*`.  Stage modules stay
+  imported lazily inside `main()` so `preflight` works with a broken module
+  tree; only `lib.common` and `lib.pipeline` (the orchestrator contract) are
+  imported at module level.
+- `audit/lib/pipeline.py` — the uniform stage contract and pipeline registry:
+  `StageSpec` (name, platforms, skip key, batch/service-lock/device/with-dynamic
+  flags, wrapper name) + `CORE_STAGES`/`build_pipeline()` ordering, `run_stage()`
+  for the single-target stages (`StageUnavailable` → `not_run`, anything else →
+  `error`, both a `--strict` `2`), `run_plugin_stage()` for the subprocess
+  plugin status vocabulary, and `run_batch_stage()` for `sca`/`mobsf`/`dynamic`
+  (per-target recording, explicit `C.StageFailure` preferred over the artefact
+  cross-check, which is kept as a disagreement warning).  The `_run_*_stage`
+  wrappers in `audit.py` keep their names so `mock.patch("audit._run_*_stage")`
+  still intercepts them; the single-target ones must *not* re-implement the
+  error contract by hand (pinned by `tests/test_pipeline.py`).
 - `audit/lib/common/` — shared-helper package (facade is `audit/lib/common/__init__.py`,
   imported as `lib.common`): `config.py`, `paths.py`, `exec.py`, `tools.py`,
   `log.py`, `redact.py`, `stage.py`, `cache.py`, `baseline.py`, `misc.py`.
