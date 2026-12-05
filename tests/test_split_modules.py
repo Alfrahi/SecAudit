@@ -18,6 +18,7 @@ for p in (str(ROOT), str(AUDIT_DIR)):
         sys.path.insert(0, p)
 
 from lib import common as C  # noqa: E402
+from lib import dynamic as DYN  # noqa: E402
 from lib import report as R  # noqa: E402
 from lib import report_arbitrate  # noqa: E402
 from lib import report_baseline  # noqa: E402
@@ -34,6 +35,12 @@ from lib import static_scan_code  # noqa: E402
 from lib import static_scan_native  # noqa: E402
 from lib import static_scan_resources  # noqa: E402
 from lib import static_scan_smali  # noqa: E402
+from lib.dynamic import common as dynamic_common  # noqa: E402
+from lib.dynamic import events as dynamic_events  # noqa: E402
+from lib.dynamic import exercise as dynamic_exercise  # noqa: E402
+from lib.dynamic import hooks as dynamic_hooks  # noqa: E402
+from lib.dynamic import session as dynamic_session  # noqa: E402
+from lib.ios import dynamic_ios  # noqa: E402
 
 
 def _public_top_level_names(path: Path) -> set[str]:
@@ -53,8 +60,122 @@ def _public_top_level_names(path: Path) -> set[str]:
     return names
 
 
+class TestDynamicFacadeImportSafety(unittest.TestCase):
+    """Guard the facade/submodule import graph against an import-time cycle."""
+
+    def test_dynamic_submodules_have_no_module_level_facade_access(self):
+        # The facade imports every submodule, so any ``DYN.<name>`` evaluated
+        # while a submodule is being imported would hit a partially
+        # initialised facade and crash. Call-time access is the supported
+        # pattern; assert no submodule does it at module level.
+        offenders: list[str] = []
+        for path in sorted((AUDIT_DIR / "lib" / "dynamic").glob("*.py")):
+            if path.name == "__init__.py":
+                continue
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+
+            def walk(nodes) -> None:
+                for node in nodes:
+                    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+                        # A body runs at call time, but signature defaults and
+                        # annotations evaluate when the def statement runs, so
+                        # those are still import-time accesses.
+                        args = node.args
+                        for expr in list(args.defaults) + [x for x in args.kw_defaults
+                                                           if x is not None]:
+                            walk([expr])
+                        continue
+                    if (isinstance(node, ast.Attribute)
+                            and isinstance(node.value, ast.Name)
+                            and node.value.id == "DYN"):
+                        offenders.append(f"{path.name}:{node.lineno} DYN.{node.attr}")
+                    # Every child field, not just statement lists: a module-level
+                    # `X = DYN.FOO`, `X: list = DYN.FOO`, `foo(DYN.BRIDGE)` or
+                    # `if DYN.BRIDGE:` stores the access in expr fields this
+                    # narrower walk would never reach.
+                    walk(list(ast.iter_child_nodes(node)))
+
+            walk(tree.body)
+        self.assertEqual(offenders, [], "module-level DYN access found in: " + ", ".join(offenders))
+
+    def test_dynamic_facade_does_not_import_ios_driver_at_module_level(self):
+        # ``lib.ios.dynamic_ios`` imports ``dynamic.common``, which executes the
+        # facade. A module-level facade import of the iOS driver would close a
+        # real import cycle; the lazy import inside ``events.py`` is the fix.
+        init_src = (AUDIT_DIR / "lib" / "dynamic" / "__init__.py").read_text(encoding="utf-8")
+        for bad in ("from ..ios", "from .. import dynamic_ios", "import dynamic_ios"):
+            self.assertNotIn(bad, init_src, f"facade must not import the iOS driver at module level: {bad}")
+
+    def test_ios_persist_does_not_fabricate_unmeasured_coverage(self):
+        # The iOS driver neither gates child processes nor exercises the app, so
+        # it must not invent ``process_coverage``/``exercise_coverage``: an empty
+        # dict would read as "measured, nothing found" instead of "not measured".
+        with tempfile.TemporaryDirectory() as td:
+            outdir = Path(td)
+            summary = dynamic_common._persist(outdir, [{"hook": "storage", "data": {"event": "put"}}])
+            self.assertNotIn("process_coverage", summary)
+            self.assertNotIn("exercise_coverage", summary)
+            persisted = C.read_json(outdir / "findings.json")
+            self.assertNotIn("process_coverage", persisted)
+            self.assertNotIn("exercise_coverage", persisted)
+
+
 class TestFacadeSurfaceInvariants(unittest.TestCase):
     """Ensure split module exports and monkeypatch seams remain intact on both facades."""
+
+    def test_dynamic_facade_surface_invariant(self):
+        for name in DYN.__all__:
+            self.assertTrue(hasattr(DYN, name), f"dynamic.__all__ entry missing from facade: {name}")
+        pub_names: set[str] = set()
+        for sub in sorted((AUDIT_DIR / "lib" / "dynamic").glob("*.py")):
+            if sub.name == "__init__.py":
+                continue
+            pub_names |= _public_top_level_names(sub)
+        for name in sorted(pub_names):
+            self.assertTrue(hasattr(DYN, name), f"public dynamic symbol missing from facade: {name}")
+            self.assertIn(name, DYN.__all__, f"public dynamic symbol missing from __all__: {name}")
+
+    def test_dynamic_facade_reexports_identities_and_shared_leaf(self):
+        modules = (
+            dynamic_common, dynamic_events, dynamic_exercise,
+            dynamic_hooks, importlib.import_module("lib.dynamic.run"),
+            dynamic_session,
+        )
+        for sub in modules:
+            for name in _public_top_level_names(
+                AUDIT_DIR / "lib" / "dynamic" / f"{sub.__name__.split('.')[-1]}.py"
+            ):
+                facade_value = getattr(DYN, name)
+                owner_value = getattr(sub, name)
+                if callable(facade_value) or isinstance(facade_value, type):
+                    self.assertIs(
+                        facade_value,
+                        owner_value,
+                        f"{name} was re-bound rather than re-exported from {sub.__name__}",
+                    )
+        # Both platform drivers persist through the same shared leaf, not
+        # through another platform's driver module.
+        for name in ("_events_to", "_persist"):
+            self.assertIs(getattr(DYN, name), getattr(dynamic_common, name), name)
+        self.assertIs(dynamic_ios.DYN_COMMON, dynamic_common)
+
+    def test_dynamic_facade_exposes_package_constants_for_patching(self):
+        # Every module-level constant the submodules read through the facade
+        # must be reachable on it, otherwise ``mock.patch("lib.dynamic.<CONST>")``
+        # silently patches a name the implementation never reads.
+        packages = (dynamic_common, dynamic_events, dynamic_exercise,
+                    dynamic_hooks, dynamic_session)
+        for sub in packages:
+            owner = f"{sub.__name__.split('.')[-1]}.py"
+            for node in ast.parse((AUDIT_DIR / "lib" / "dynamic" / owner).read_text()).body:
+                names = (node.targets if isinstance(node, ast.Assign) else [node.target]
+                         if isinstance(node, ast.AnnAssign) else [])
+                for target in names:
+                    if not isinstance(target, ast.Name) or target.id.startswith("__"):
+                        continue
+                    self.assertIn(target.id, DYN.__all__,
+                                  f"{owner} constant {target.id} is not patchable via the facade")
+                    self.assertIs(getattr(DYN, target.id), getattr(sub, target.id))
 
     def test_report_facade_surface_invariant(self):
         for name in R.__all__:

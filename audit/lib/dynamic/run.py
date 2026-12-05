@@ -1,0 +1,664 @@
+"""Android dynamic-analysis stage driver."""
+from __future__ import annotations
+
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+from .. import common as C
+from .. import device as D
+from .. import dynamic as DYN
+
+
+def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
+        opts: dict | None = None, via_proxy: bool = False,
+        cfg: C.Config | dict | None = None,
+        no_clear: bool = False,
+        exercise: str | None = None,
+        proxy_engine: str = "zap",
+        attach: bool = False) -> int:
+    import frida  # type: ignore
+    from .. import aab as AAB
+    from .. import frida_setup as FS
+    from .. import zap as Z
+
+    c = C.as_config(cfg)
+    effective_exercise = DYN._resolve_exercise_mode(exercise if exercise is not None else c.get("dynamic.exercise", "none"))
+    clear_data = (not no_clear) and (not attach) and bool(c.get("dynamic.clear_data", True))
+    if attach and not no_clear and bool(c.get("dynamic.clear_data", True)):
+        C.log("Android --attach: preserving existing app data and avoiding pm clear / uninstall")
+    dev_cfg = c.get("device", {})
+    serial = D.select_device(
+        prefer_emulator=dev_cfg.get("preference", "emulator") == "emulator",
+        avd=dev_cfg.get("emulator_default", "Root"),
+    )
+    if not serial:
+        raise C.StageUnavailable("no device available")
+    if not attach and not FS.ensure_running(serial, cfg=c):
+        raise C.StageUnavailable("frida-server unavailable")
+
+    if not apks:
+        C.warn(f"no APKs found in {C.apks_dir(cfg=c)}")
+        return 1
+
+    resolved_targets: list[tuple[Path, Path]] = []
+    for raw_target in apks:
+        raw_p = Path(raw_target)
+        if AAB.is_aab(raw_p):
+            eff_apk, aab_meta = AAB.resolve_aab_if_needed(raw_p, cfg=c)
+            if aab_meta and aab_meta.get("split_dynamic_limited"):
+                raise C.StageUnavailable(
+                    f"{raw_p.name}: bundletool is required to build an installable universal APK "
+                    "from .aab for dynamic analysis"
+                )
+            resolved_targets.append((raw_p, eff_apk))
+        else:
+            resolved_targets.append((raw_p, raw_p))
+
+    effective_proxy_engine = str(proxy_engine or "zap").strip().lower()
+    if effective_proxy_engine not in ("zap", "mitmproxy"):
+        effective_proxy_engine = "zap"
+    use_mitmproxy = bool(via_proxy and effective_proxy_engine == "mitmproxy")
+    failed = False
+    proxy_applied = False
+    prev_proxy = ""
+    try:
+        if via_proxy and not use_mitmproxy:
+            # Only ever passive: configure the proxy, verify its listener port
+            # is actually reachable, then mirror what the app sends.
+            try:
+                rc = Z.start(cfg=c)
+            except C.StageUnavailable as exc:
+                C.warn(f"ZAP unavailable ({exc}); continuing without the proxy")
+                via_proxy = False
+                rc = 1
+            if rc != 0:
+                if via_proxy:
+                    C.warn("ZAP unavailable; continuing without the proxy")
+                    via_proxy = False
+            else:
+                Z.config_passive(cfg=c)
+                p_host = Z.zap_host(cfg=c)
+                p_port = Z.proxy_port(cfg=c)
+                if not Z.is_proxy_reachable(p_host, p_port, cfg=c):
+                    C.warn(
+                        f"ZAP proxy port {p_host}:{p_port} is not reachable; "
+                        "continuing without the proxy"
+                    )
+                    via_proxy = False
+                else:
+                    prev_proxy = Z.get_proxy_on_device(serial)
+                    if prev_proxy is None:
+                        C.warn(
+                            f"could not read existing device http_proxy on {serial}; "
+                            "continuing without modifying device proxy"
+                        )
+                        via_proxy = False
+                    else:
+                        proxy_applied = True
+                        if not Z.set_proxy_on_device(serial, port=p_port):
+                            if prev_proxy:
+                                Z.restore_proxy_on_device(serial, prev_proxy)
+                            proxy_applied = False
+                            C.warn(
+                                f"failed to set device proxy to 10.0.2.2:{p_port}; "
+                                "continuing without the proxy"
+                            )
+                            via_proxy = False
+
+        dev = None
+        try:
+            dev = frida.get_device(serial, timeout=10)
+        except Exception:
+            if not attach:
+                raise
+        for orig_apk, apk in resolved_targets:
+            base = C.workdir_for(orig_apk, cfg=c)
+            inv = C.read_json(base / "inventory.json") or {}
+            package = pkg or inv.get("package")
+            if not package:
+                # No inventory yet: read the package straight from the APK instead
+                # of spawning "unknown.<stem>", which frida cannot resolve.
+                from .. import inventory as INV
+
+                package = INV.package_of(apk, cfg=c) or f"unknown.{orig_apk.stem}"
+            outdir = base / "dynamic"
+            outdir.mkdir(parents=True, exist_ok=True)
+
+            run_opts = DYN._hook_opts(opts)
+            manifest_comps = DYN._extract_manifest_components(base, package=package)
+            if manifest_comps and "manifestComponents" not in run_opts:
+                run_opts["manifestComponents"] = manifest_comps
+            js, hooks = DYN.load_scripts(
+                c.get("frida.hooks", DYN.DEFAULT_HOOKS),
+                opts=run_opts,
+            )
+            C.log(f"loaded hooks: {', '.join(hooks)}")
+
+            was_installed = D.pkg_installed(serial, package)
+            installed_here = False
+            install_apk = apk
+            if attach and not was_installed:
+                gadget_meta = C.read_json(base / "gadget" / "gadget.json") or {}
+                patched_raw = (
+                    str(gadget_meta.get("patched_apk") or "").strip()
+                    if isinstance(gadget_meta, dict)
+                    else ""
+                )
+                if patched_raw:
+                    patched_cand = Path(patched_raw)
+                    if patched_cand.is_file():
+                        install_apk = patched_cand
+                    else:
+                        C.warn(
+                            f"gadget.json patched_apk not found ({patched_cand}); "
+                            f"installing {apk.name}"
+                        )
+            if not was_installed:
+                C.log(f"installing {install_apk.name} on {serial}")
+                if not D.install(serial, install_apk, cfg=c):
+                    C.warn("install failed, skipping")
+                    failed = True
+                    continue
+                installed_here = True
+            if clear_data:
+                D.clear_data(serial, package)
+            else:
+                C.log(f"preserving existing app data for {package} (skipping pm clear)")
+
+            events: list[dict] = []
+            events_lock = threading.Lock()
+            child_lock = threading.Lock()
+            saved = False
+            detaching = False
+            child_gating_requested = bool(c.get("dynamic.enable_child_gating", True))
+            child_gating_active = False
+            child_gating_fallback_reason: str | None = None
+            instrumented_pids: set[int] = set()
+            observed_processes: dict[int, dict[str, Any]] = {}
+            child_sessions: list[tuple[Any, Any]] = []
+            spawned_pid: int | None = None
+            child_added_cb = None
+            max_comps = DYN._positive_bound(
+                c.get("dynamic.exercise_max_components"),
+                DYN.DEFAULT_EXERCISE_MAX_COMPONENTS,
+                minimum=1,
+                maximum=DYN.MAX_EXERCISE_COMPONENTS,
+                label="dynamic.exercise_max_components",
+            )
+            exercise_cov: dict[str, Any] | None = DYN._empty_exercise_coverage(
+                base, inv, package, mode=effective_exercise, clear_data=clear_data, max_components=max_comps,
+            )
+
+            def _record_pidof_tokens(stdout: str) -> list[int]:
+                pids: list[int] = []
+                for tok in (stdout or "").strip().split():
+                    if tok.isdigit():
+                        pid_val = int(tok)
+                        pids.append(pid_val)
+                        with child_lock:
+                            observed_processes.setdefault(
+                                pid_val,
+                                {"pid": pid_val, "ppid": None, "uid": "", "name": package},
+                            )
+                return pids
+
+            def _finalize_process_coverage() -> dict[str, Any]:
+                try:
+                    discovered = DYN._discover_target_processes(serial, package)
+                    with child_lock:
+                        DYN._merge_discovered_processes(observed_processes, discovered)
+                except Exception:
+                    pass
+                with child_lock:
+                    inst_snapshot = sorted(instrumented_pids)
+                    obs_list = sorted(observed_processes.values(), key=lambda r: int(r["pid"]))
+                uninst = [
+                    row for row in obs_list
+                    if int(row["pid"]) not in inst_snapshot
+                ]
+                with events_lock:
+                    seen_gap = {
+                        (e.get("data") or {}).get("pid")
+                        for e in events
+                        if e.get("hook") == "_util"
+                        and (e.get("data") or {}).get("event") == "uninstrumented_child_process"
+                    }
+                    for row in uninst:
+                        if row["pid"] not in seen_gap:
+                            events.append({
+                                "hook": "_util",
+                                "ts": 0,
+                                "data": {
+                                    "event": "uninstrumented_child_process",
+                                    "pid": row["pid"],
+                                    "process": row.get("name") or package,
+                                    "child_gating_enabled": child_gating_active,
+                                },
+                            })
+                            seen_gap.add(row["pid"])
+                cov_out: dict[str, Any] = {
+                    "spawned_pid": spawned_pid,
+                    "child_gating_enabled": child_gating_active,
+                    "child_gating_requested": child_gating_requested,
+                    "instrumented_pids": inst_snapshot,
+                    "observed_processes": obs_list,
+                    "uninstrumented_processes": uninst,
+                }
+                if child_gating_fallback_reason:
+                    cov_out["child_gating_fallback_reason"] = child_gating_fallback_reason
+                return cov_out
+
+            def _save_events() -> dict | None:
+                """Persist the collected events exactly once.
+
+                report reads findings.json/observations.json, and a missing file
+                makes the whole dynamic stage look not-run, so an interrupt during
+                the save retries once instead of discarding the run.  The retry
+                never re-enters this helper, and the interrupt itself is always
+                re-raised so the operator's stop is not swallowed.
+                """
+                nonlocal saved
+                if saved:
+                    return None
+                proc_cov = _finalize_process_coverage() if (spawned_pid is not None or attach) else None
+                try:
+                    summary = DYN._persist(
+                        outdir, events, cfg=c,
+                        process_coverage=proc_cov,
+                        exercise_coverage=exercise_cov,
+                    )
+                    saved = True
+                    return summary
+                except KeyboardInterrupt:
+                    C.warn("interrupted while saving; retrying once")
+                    summary = DYN._persist(
+                        outdir, events, cfg=c,
+                        process_coverage=proc_cov,
+                        exercise_coverage=exercise_cov,
+                    )
+                    saved = True
+                    raise
+                except Exception as exc:
+                    C.warn(f"could not persist dynamic events: {exc}")
+                    return None
+
+            mitm_handle = None
+            mitm_mod = None
+            dyn_completed = False
+            attach_dev = dev
+            gadget_forward_port: int | None = None
+            remote_cleanup: tuple[Any, str] | None = None
+            raw_attach_pid: int | None = None
+            try:
+                if use_mitmproxy:
+                    from .. import mitmproxy_plugin as MP
+                    mitm_mod = MP
+                    try:
+                        mitm_handle = MP.start_live_proxy(
+                            base,
+                            serial=serial,
+                            package=package,
+                            cfg=c,
+                            max_timeout=(float(duration) + 30.0) if duration else None,
+                        )
+                    except Exception as exc:
+                        C.warn(f"mitmproxy unavailable ({exc}); continuing without the proxy")
+                        mitm_handle = None
+
+                activity = DYN._launchable_activity(inv)
+                if attach:
+                    C.log(f"attaching to {package} / Frida-Gadget on {serial}")
+                    attach_dev, session, attached_pid, raw_attach_pid, gadget_forward_port, remote_cleanup = DYN._attach_android_target(
+                        frida, dev, serial, package, activity, base,
+                    )
+                    pid = attached_pid
+                    spawned_pid = attached_pid if attached_pid > 0 else None
+                else:
+                    # Spawn suspended, attach, install hooks, then resume.  Because the Java
+                    # bridge is embedded in the script, the installers run as soon as ART is
+                    # initialised - i.e. before Activity.onCreate, giving full coverage.
+                    C.log(f"spawning {package} (suspended)")
+                    D.adb("-s", serial, "shell", "am", "force-stop", package, timeout=60)
+                    pid = dev.spawn([package])
+                    spawned_pid = int(pid)
+                    session = dev.attach(pid)
+                if spawned_pid is not None:
+                    with child_lock:
+                        instrumented_pids.add(spawned_pid)
+
+                if child_gating_requested and attach_dev is not None and not attach:
+                    def _on_child_added(child) -> None:
+                        cpid = int(getattr(child, "pid", 0) or 0)
+                        c_ident = str(getattr(child, "identifier", "") or "")
+                        c_origin = str(getattr(child, "origin", "") or "")
+                        c_ppid = int(getattr(child, "parent_pid", 0) or 0)
+                        if cpid <= 0:
+                            return
+                        should_resume_only = False
+                        with child_lock:
+                            if detaching:
+                                should_resume_only = True
+                            elif cpid in instrumented_pids:
+                                return
+                            elif c_ppid and c_ppid not in instrumented_pids and package not in c_ident:
+                                should_resume_only = True
+                            else:
+                                observed_processes.setdefault(
+                                    cpid,
+                                    {"pid": cpid, "ppid": c_ppid or spawned_pid, "uid": "", "name": c_ident or package},
+                                )
+                        if should_resume_only:
+                            try:
+                                dev.resume(cpid)
+                            except Exception:
+                                pass
+                            return
+                        try:
+                            csess = dev.attach(cpid)
+                            if callable(getattr(csess, "enable_child_gating", None)):
+                                try:
+                                    csess.enable_child_gating()
+                                except Exception as cg_exc:
+                                    C.warn(f"grandchild gating unavailable on pid {cpid}: {cg_exc}")
+                            cscript = csess.create_script(js)
+                            cscript.on("message", DYN._events_to(events, lock=events_lock))
+                            cscript.load()
+                            dev.resume(cpid)
+                            late_detach = False
+                            with child_lock:
+                                if detaching:
+                                    late_detach = True
+                                else:
+                                    instrumented_pids.add(cpid)
+                                    child_sessions.append((csess, cscript))
+                            if late_detach:
+                                try:
+                                    csess.detach()
+                                except Exception:
+                                    pass
+                                return
+                            with events_lock:
+                                events.append({
+                                    "hook": "_util",
+                                    "ts": 0,
+                                    "data": {
+                                        "event": "child_attached",
+                                        "pid": cpid,
+                                        "identifier": c_ident,
+                                        "origin": c_origin,
+                                    },
+                                })
+                        except Exception as exc:
+                            # Always resume a suspended child on attach/load failure so the
+                            # app cannot deadlock; absence from instrumented_pids preserves
+                            # DYN-COVERAGE-GAP reporting.
+                            try:
+                                dev.resume(cpid)
+                            except Exception:
+                                pass
+                            with events_lock:
+                                events.append({
+                                    "hook": "_util",
+                                    "ts": 0,
+                                    "data": {
+                                        "event": "installer_error",
+                                        "cls": f"child_pid_{cpid}",
+                                        "msg": C.redact(str(exc)[:160]),
+                                    },
+                                })
+
+                    can_listen = callable(getattr(dev, "on", None))
+                    can_gate = callable(getattr(session, "enable_child_gating", None))
+                    if not can_listen or not can_gate:
+                        missing = []
+                        if not can_listen:
+                            missing.append("device.on('child-added')")
+                        if not can_gate:
+                            missing.append("session.enable_child_gating()")
+                        child_gating_fallback_reason = f"unsupported by Frida target ({', '.join(missing)})"
+                        C.warn(f"child gating unavailable for {package} ({child_gating_fallback_reason}); falling back to process discovery")
+                    else:
+                        try:
+                            dev.on("child-added", _on_child_added)
+                            child_added_cb = _on_child_added
+                        except Exception as exc:
+                            child_gating_fallback_reason = f"child-added listener failed: {C.redact(str(exc)[:120])}"
+                            C.warn(f"could not attach child-added handler for {package}: {exc}; falling back to process discovery")
+                            child_added_cb = None
+                        if child_added_cb is not None:
+                            try:
+                                session.enable_child_gating()
+                                child_gating_active = True
+                                C.log(f"enabled Frida child gating for {package}")
+                            except Exception as exc:
+                                child_gating_fallback_reason = f"enable_child_gating failed: {C.redact(str(exc)[:120])}"
+                                C.warn(f"enable_child_gating failed for {package}: {exc}; falling back to process discovery")
+                                if callable(getattr(dev, "off", None)):
+                                    try:
+                                        dev.off("child-added", child_added_cb)
+                                    except Exception:
+                                        pass
+                                child_added_cb = None
+
+                script = session.create_script(js)
+                script.on("message", DYN._events_to(events, lock=events_lock))
+                script.load()
+                if not attach:
+                    dev.resume(pid)
+                    # Deliver the launch intent if the activity was not started during spawn
+                    DYN._launch_app(serial, package, activity)
+                else:
+                    resume_pid = raw_attach_pid if raw_attach_pid is not None else pid
+                    try:
+                        if resume_pid is not None and callable(getattr(attach_dev, "resume", None)):
+                            attach_dev.resume(resume_pid)
+                    except Exception:
+                        pass
+
+                for _ in range(90):
+                    time.sleep(1)
+                    probe = D.adb("-s", serial, "shell", "pidof", package, timeout=30)
+                    if probe.stdout.strip():
+                        pids = _record_pidof_tokens(probe.stdout)
+                        if pids:
+                            pid = pids[0]
+                            if attach and pid > 0:
+                                with child_lock:
+                                    instrumented_pids.add(pid)
+                        break
+                else:
+                    C.warn(f"{package} never appeared; hooks may not have fired")
+
+                discovered_after_launch = DYN._discover_target_processes(serial, package)
+                with child_lock:
+                    DYN._merge_discovered_processes(observed_processes, discovered_after_launch)
+                C.log(f"instrumented pid {pid} - exercising {package}")
+                # Per-target wait: an interrupt on one target must not zero the
+                # requested duration for the remaining targets.
+                wait = duration
+                interactive_prompt = False
+                if wait is None:
+                    stdin = sys.__stdin__
+                    try:
+                        if not (stdin and stdin.isatty()):
+                            wait = 60
+                        else:
+                            interactive_prompt = True
+                    except Exception:
+                        wait = 60
+                try:
+                    window_start = time.monotonic()
+                    if effective_exercise != "none":
+                        # Allow 07_ipc's deferred (2.5s) component enumeration to
+                        # install activity/receiver hooks before driving secondary targets.
+                        if wait is None or wait > 0:
+                            settle = 2.6 if wait is None else min(2.6, float(wait))
+                            if settle > 0:
+                                time.sleep(settle)
+                        if wait is not None and wait > 0:
+                            ex_deadline = window_start + float(wait)
+                        elif wait is None:
+                            # Interactive TTY session: cap automated pre-prompt exercising
+                            # so the analyst prompt is never delayed indefinitely.
+                            ex_deadline = window_start + DYN.INTERACTIVE_EXERCISE_TIMEOUT_SEC
+                        else:
+                            ex_deadline = None
+                        ex_delay = 0.0 if wait == 0 else 0.35
+                        C.log(f"running automated exerciser ({effective_exercise}) for {package}")
+                        exercise_cov = DYN._exercise_target(
+                            serial,
+                            base,
+                            inv,
+                            package,
+                            activity,
+                            mode=effective_exercise,
+                            clear_data=clear_data,
+                            cfg=c,
+                            deadline=ex_deadline,
+                            step_delay=ex_delay,
+                        )
+                        discovered_after_ex = DYN._discover_target_processes(serial, package)
+                        with child_lock:
+                            DYN._merge_discovered_processes(observed_processes, discovered_after_ex)
+                        if interactive_prompt:
+                            input("press Enter when finished with the app (or Ctrl-C to abort): ")
+                        elif wait:
+                            if wait > 1800:
+                                C.warn(f"observation window is {wait}s; observing for the full requested duration")
+                            remaining = float(wait) - (time.monotonic() - window_start)
+                            if remaining > 0:
+                                time.sleep(remaining)
+                    else:
+                        if interactive_prompt:
+                            input("press Enter when finished with the app (or Ctrl-C to abort): ")
+                        elif wait:
+                            if wait > 1800:
+                                C.warn(f"observation window is {wait}s; observing for the full requested duration")
+                            time.sleep(wait)
+                except (EOFError, KeyboardInterrupt):
+                    # Ctrl-C during the observation window must still detach and write
+                    # the collected events/findings, not discard them.
+                    C.warn("interrupted, detaching")
+                discovered_pre_detach = DYN._discover_target_processes(serial, package)
+                with child_lock:
+                    DYN._merge_discovered_processes(observed_processes, discovered_pre_detach)
+                if child_added_cb is not None and callable(getattr(dev, "off", None)):
+                    try:
+                        dev.off("child-added", child_added_cb)
+                    except Exception:
+                        pass
+                with child_lock:
+                    detaching = True
+                    child_snap = list(child_sessions)
+                for csess, _cscript in child_snap:
+                    try:
+                        csess.detach()
+                    except Exception:
+                        pass
+                try:
+                    session.detach()
+                except KeyboardInterrupt:
+                    C.warn("interrupted during detach; saving results")
+                except Exception:
+                    pass
+
+                summary = _save_events()
+                if summary:
+                    if summary.get("partial"):
+                        # persistence was degraded: findings.json or
+                        # observations.json could not be written cleanly, so the
+                        # stage must be recorded as an error in the manifest.
+                        C.err(f"{package}: dynamic results were only partially persisted")
+                        failed = True
+                    total_ev = sum(summary["counts"].values())
+                    C.ok(f"{package}: {len(summary['findings'])} dynamic finding(s), {total_ev} hook events")
+                else:
+                    C.err(f"{package}: no events could be persisted")
+                    failed = True
+                if via_proxy and not use_mitmproxy:
+                    Z.export(outdir / "zap", cfg=c)
+                dyn_completed = True
+            except KeyboardInterrupt:
+                # A Ctrl-C outside the guarded sections stops the whole stage, but
+                # never without the evidence and the cleanup below.
+                C.warn(f"interrupted during {package}; saving results")
+                _save_events()
+                raise
+            except Exception as exc:
+                # A per-target instrumentation failure (frida refused the attach,
+                # an agent crash, a broken hook script) keeps its evidence, its
+                # cleanup and its log line, and the remaining targets still run:
+                # one uncooperative APK must not discard the whole batch.
+                C.err(f"{package}: instrumentation failed: {exc}")
+                _save_events()
+                failed = True
+            finally:
+                if mitm_handle is not None and mitm_mod is not None:
+                    if dyn_completed:
+                        try:
+                            mitm_doc = mitm_mod.finish_live_proxy(
+                                mitm_handle,
+                                apk_path=orig_apk,
+                                workdir=base,
+                                package=package,
+                                cfg=c,
+                                persist=True,
+                            )
+                            if mitm_doc is not None:
+                                C.record_stage_status(
+                                    base,
+                                    "mitmproxy",
+                                    "ok",
+                                    artefacts=[mitm_mod.ARTEFACT_NAME],
+                                    cfg=c,
+                                )
+                        except Exception as mexc:
+                            C.warn(f"mitmproxy finish failed: {mexc}")
+                            mitm_mod.abort_live_proxy(mitm_handle)
+                            C.record_stage_status(
+                                base,
+                                "mitmproxy",
+                                "error",
+                                reason=C.redact(str(mexc)) or "mitmproxy finish failed",
+                                cfg=c,
+                            )
+                    else:
+                        mitm_mod.abort_live_proxy(mitm_handle)
+                        C.record_stage_status(
+                            base,
+                            "mitmproxy",
+                            "error",
+                            reason="aborted due to dynamic instrumentation failure or interrupt",
+                            cfg=c,
+                        )
+                    mitm_handle = None
+                if remote_cleanup is not None:
+                    r_mgr, r_addr = remote_cleanup
+                    try:
+                        if callable(getattr(r_mgr, "remove_remote_device", None)):
+                            r_mgr.remove_remote_device(r_addr)
+                    except Exception:
+                        pass
+                if gadget_forward_port is not None:
+                    try:
+                        D.adb("-s", serial, "forward", "--remove", f"tcp:{gadget_forward_port}", timeout=15)
+                    except Exception:
+                        pass
+                # Whatever ended this target - success, interrupt or crash - the
+                # audited app must not stay installed if it was present on device,
+                # unless --no-clear / clear_data=False requested preserving state.
+                if (was_installed or installed_here) and bool(c.get("dynamic.uninstall_after", True)):
+                    if not clear_data:
+                        C.log(f"keeping {package} installed to preserve app data (--no-clear)")
+                    elif not D.uninstall(serial, package):
+                        C.warn(f"{package} could not be removed from the device")
+    # Single proxy cleanup for every exit path (success, interrupt, crash,
+    # frida.get_device failure, or a target skipped before instrumentation):
+    # restore any prior http_proxy or clear it if none existed.
+    finally:
+        if proxy_applied:
+            Z.restore_proxy_on_device(serial, prev_proxy)
+    return 1 if failed else 0

@@ -109,14 +109,14 @@ class TestMasvsTaxonomyValidity(unittest.TestCase):
 
     def test_dynamic_rules_and_fallback_emit_valid_masvs(self):
         valid = T.valid_masvs_controls()
-        dyn_src = (ROOT / "audit" / "lib" / "dynamic.py").read_text(encoding="utf-8")
+        dyn_src = (ROOT / "audit" / "lib" / "dynamic" / "events.py").read_text(encoding="utf-8")
         matches = list(re.finditer(r'masvs,\s*rule\s*=\s*"([^"]*)",\s*"(DYN-[A-Z0-9-]+)"', dyn_src))
         self.assertGreaterEqual(len(matches), 30, "Expected at least 30 dynamic rule assignments")
         for m in matches:
             masvs, rid = m.group(1), m.group(2)
             self.assertTrue(
                 T.is_valid_masvs(masvs, allow_empty=True),
-                f"dynamic.py rule {rid} has invalid masvs={masvs!r}",
+                f"dynamic/events.py rule {rid} has invalid masvs={masvs!r}",
             )
 
         out = D._collect_keys([
@@ -175,7 +175,7 @@ class TestMasvsTaxonomyValidity(unittest.TestCase):
                 self.assertIn(r["cwe"], tax[rid]["cwe"], f"CWE mismatch for {rid}")
             self.assertTrue(r.get("impact"), f"Missing impact for {rid}")
 
-        dyn_src = (ROOT / "audit" / "lib" / "dynamic.py").read_text(encoding="utf-8")
+        dyn_src = (ROOT / "audit" / "lib" / "dynamic" / "events.py").read_text(encoding="utf-8")
         dyn_by_id = {
             m.group(2): m.group(1)
             for m in re.finditer(r'masvs,\s*rule\s*=\s*"([^"]*)",\s*"(DYN-[A-Z0-9-]+)"', dyn_src)
