@@ -4,6 +4,7 @@ from __future__ import annotations
 import ast
 import importlib
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -41,6 +42,7 @@ from lib.dynamic import exercise as dynamic_exercise  # noqa: E402
 from lib.dynamic import hooks as dynamic_hooks  # noqa: E402
 from lib.dynamic import session as dynamic_session  # noqa: E402
 from lib.ios import dynamic_ios  # noqa: E402
+from lib.ios import events as ios_events  # noqa: E402
 
 
 def _public_top_level_names(path: Path) -> set[str]:
@@ -58,6 +60,109 @@ def _public_top_level_names(path: Path) -> set[str]:
             if not node.target.id.startswith("_"):
                 names.add(node.target.id)
     return names
+
+
+def _lib_modules() -> dict[str, Path]:
+    """Fully-qualified ``lib.*`` module name -> source path."""
+    out: dict[str, Path] = {}
+    for p in sorted((AUDIT_DIR / "lib").rglob("*.py")):
+        if "__pycache__" in p.parts:
+            continue
+        parts = list(p.relative_to(AUDIT_DIR).with_suffix("").parts)
+        if parts[-1] == "__init__":
+            parts = parts[:-1]
+        out[".".join(parts)] = p
+    return out
+
+
+_LIB_MODULES = _lib_modules()
+
+
+def _module_import_targets(path: Path) -> set[str]:
+    """Every ``lib.*`` module a file imports, module level *or* lazily.
+
+    Relative imports are resolved to the module they really execute, which is
+    what makes a deferred (function-level) import visible to the cycle check:
+    a lazy cycle is still a cycle, just one that only bites at call time.
+    ``lib`` itself is skipped because ``lib/__init__.py`` imports nothing.
+    """
+    parts = list(path.relative_to(AUDIT_DIR).with_suffix("").parts)
+    if parts[-1] == "__init__":
+        parts = parts[:-1]
+    name = ".".join(parts)
+    # The package a module resolves its relative imports against.
+    package = name.split(".") if path.name == "__init__.py" else name.split(".")[:-1]
+    known = set(_LIB_MODULES)
+    targets: set[str] = set()
+    for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+        candidates: list[str] = []
+        if isinstance(node, ast.Import):
+            candidates = [a.name for a in node.names]
+        elif isinstance(node, ast.ImportFrom) and (node.level or 0):
+            base = package[: max(0, len(package) - (node.level - 1))]
+            prefix = ".".join(base + (node.module.split(".") if node.module else []))
+            if node.module:
+                candidates = [prefix] + [f"{prefix}.{a.name}" for a in node.names]
+            elif prefix:
+                candidates = [f"{prefix}.{a.name}" for a in node.names]
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            candidates = [node.module] + [f"{node.module}.{a.name}" for a in node.names]
+        for cand in candidates:
+            if cand in known and cand != "lib":
+                targets.add(cand)
+    return targets
+
+
+def _import_cycle(modules: list[str]) -> list[str] | None:
+    """Return one import cycle among ``modules``, with subpackages collapsed.
+
+    A package and its submodules execute as a single unit, so ``lib.dynamic``
+    and ``lib.dynamic.*`` collapse into one node. That removes two false
+    positives — the facade's re-export edges and the submodules' documented
+    ``from .. import <facade>`` monkeypatch routing — while keeping a cycle
+    *through* a facade visible, because importing the facade still loads every
+    submodule and therefore lands on the same collapsed node.
+    """
+    module_set = set(modules)
+
+    def collapse(name: str) -> str:
+        parts = name.split(".")
+        return ".".join(parts[:2]) if len(parts) > 2 else name
+
+    graph: dict[str, set[str]] = {}
+    for name in modules:
+        edges: set[str] = set()
+        for target in _module_import_targets(_LIB_MODULES[name]):
+            if target not in module_set:
+                continue
+            edge = collapse(target)
+            if edge != collapse(name):
+                edges.add(edge)
+        graph.setdefault(collapse(name), set()).update(edges)
+
+    state: dict[str, int] = {n: 0 for n in graph}  # 0 unvisited, 1 open, 2 done
+    stack: list[str] = []
+
+    def visit(node: str) -> list[str] | None:
+        state[node] = 1
+        stack.append(node)
+        for nxt in sorted(graph[node]):
+            if state[nxt] == 1:
+                return stack[stack.index(nxt):] + [nxt]
+            if state[nxt] == 0:
+                found = visit(nxt)
+                if found:
+                    return found
+        stack.pop()
+        state[node] = 2
+        return None
+
+    for name in sorted(graph):
+        if state[name] == 0:
+            cycle = visit(name)
+            if cycle:
+                return cycle
+    return None
 
 
 class TestDynamicFacadeImportSafety(unittest.TestCase):
@@ -101,7 +206,10 @@ class TestDynamicFacadeImportSafety(unittest.TestCase):
     def test_dynamic_facade_does_not_import_ios_driver_at_module_level(self):
         # ``lib.ios.dynamic_ios`` imports ``dynamic.common``, which executes the
         # facade. A module-level facade import of the iOS driver would close a
-        # real import cycle; the lazy import inside ``events.py`` is the fix.
+        # real import cycle; the Android↔iOS coupling is gone entirely now —
+        # ``dynamic.events`` resolves the iOS classifier through the
+        # ``platform_provider`` registry in ``dynamic/common.py`` instead of
+        # importing it at all (see ``TestF3PlatformSeamImportSafety``).
         init_src = (AUDIT_DIR / "lib" / "dynamic" / "__init__.py").read_text(encoding="utf-8")
         for bad in ("from ..ios", "from .. import dynamic_ios", "import dynamic_ios"):
             self.assertNotIn(bad, init_src, f"facade must not import the iOS driver at module level: {bad}")
@@ -118,6 +226,186 @@ class TestDynamicFacadeImportSafety(unittest.TestCase):
             persisted = C.read_json(outdir / "findings.json")
             self.assertNotIn("process_coverage", persisted)
             self.assertNotIn("exercise_coverage", persisted)
+
+
+class TestF3PlatformSeamImportSafety(unittest.TestCase):
+    """Guard the dissolved Android<->iOS dynamic and static<->inventory cycles (F3)."""
+
+    def test_dynamic_submodules_never_import_the_ios_package(self):
+        # The whole point of the provider registry: nothing under lib/dynamic/
+        # may import lib.ios, module level *or* lazily. Before the split this
+        # was the ``dynamic.events -> lib.ios.dynamic_ios`` lazy import that,
+        # together with the iOS driver's import of the dynamic leaf, made the
+        # two platform drivers mutually dependent.
+        ios_modules = {m for m in _LIB_MODULES if m.startswith("lib.ios")}
+        offenders: list[str] = []
+        for path in sorted((AUDIT_DIR / "lib" / "dynamic").glob("*.py")):
+            hit = sorted(_module_import_targets(path) & ios_modules)
+            if hit:
+                offenders.append(f"{path.name} -> {hit}")
+        self.assertEqual(offenders, [],
+                         "lib/dynamic must not import lib.ios: " + "; ".join(offenders))
+
+    def test_ios_package_depends_only_on_the_shared_dynamic_leaf(self):
+        # Mirror image of the test above: the iOS side may only touch the shared
+        # leaf (and, unavoidably, the package facade that importing it executes),
+        # never an Android dynamic driver submodule.
+        allowed = {"lib.dynamic", "lib.dynamic.common"}
+        offenders: list[str] = []
+        for path in sorted((AUDIT_DIR / "lib" / "ios").glob("*.py")):
+            hit = sorted(t for t in _module_import_targets(path) if t.startswith("lib.dynamic"))
+            if set(hit) - allowed:
+                offenders.append(f"{path.name} -> {hit}")
+        self.assertEqual(offenders, [],
+                         "lib/ios must only use the shared dynamic leaf: " + "; ".join(offenders))
+
+    def test_dynamic_and_ios_packages_form_an_acyclic_import_graph(self):
+        cycle = _import_cycle(
+            [m for m in _LIB_MODULES if m.startswith("lib.dynamic") or m.startswith("lib.ios")]
+        )
+        self.assertIsNone(cycle,
+                          "Android dynamic <-> iOS import cycle: " + " -> ".join(cycle or []))
+
+    def test_static_and_inventory_packages_form_an_acyclic_import_graph(self):
+        cycle = _import_cycle(
+            [m for m in _LIB_MODULES if m in ("lib.static", "lib.inventory", "lib.static_manifest")]
+        )
+        self.assertIsNone(cycle,
+                          "static <-> inventory import cycle: " + " -> ".join(cycle or []))
+
+    def test_inventory_reaches_the_manifest_parser_through_the_leaf(self):
+        # ``static`` imports ``inventory`` for certs/badging, so ``inventory``
+        # reaching back through the ``static`` facade for ``parse_manifest`` was
+        # a second lazy-import cycle. It now imports the owning leaf directly,
+        # so the edge only ever runs static -> inventory -> static_manifest.
+        inventory_src = _LIB_MODULES["lib.inventory"].read_text(encoding="utf-8")
+        self.assertNotIn("from .static import", inventory_src)
+        self.assertIn("from .static_manifest import parse_manifest", inventory_src)
+        targets = _module_import_targets(_LIB_MODULES["lib.inventory"])
+        self.assertNotIn("lib.static", targets)
+        self.assertIn("lib.static_manifest", targets)
+        # The facade still re-exports the very same leaf function, so callers
+        # and ``mock.patch("lib.static.parse_manifest")``-style seams are intact.
+        self.assertIs(S.parse_manifest, static_manifest.parse_manifest)
+
+    def test_platform_provider_resolves_the_registered_ios_classifier(self):
+        provider = DYN.platform_provider("ios_keychain")
+        self.assertIs(provider, ios_events)
+        self.assertTrue(callable(provider.classify_ios_events))
+        self.assertTrue(callable(provider.ios_event_observations))
+        # Unregistered hook families resolve to nothing rather than guessing.
+        self.assertIsNone(DYN.platform_provider("storage"))
+        self.assertIsNone(DYN.platform_provider(None))
+
+    def test_platform_provider_resolves_in_a_fresh_interpreter(self):
+        # With only the Android driver imported, an ``ios_*`` hook still has to
+        # classify: the registry miss imports the configured provider module,
+        # which registers itself on import.
+        code = (
+            "import sys;"
+            f"sys.path[:0] = {str(ROOT)!r}, {str(AUDIT_DIR)!r};"
+            "from lib import dynamic as D;"
+            "p = D.platform_provider('ios_ssl');"
+            "assert p is not None and p.__name__ == 'lib.ios.events', p;"
+            "assert callable(p.classify_ios_events) and callable(p.ios_event_observations);"
+            "print('ok')"
+        )
+        # A cold interpreter importing the Android driver and resolving the provider
+        # takes well under a second; 30s is ample headroom on a loaded runner
+        # while still failing fast rather than hanging CI for three minutes.
+        proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=30)
+        self.assertEqual(proc.returncode, 0, proc.stderr[-2000:])
+        self.assertIn("ok", proc.stdout)
+        # ... and the documented failure path warns instead of raising.
+        with mock.patch.dict(dynamic_common.PLATFORM_PROVIDERS, {"zz": "lib.nonexistent.module"}):
+            self.assertIsNone(DYN.platform_provider("zz_hook"))
+
+    def test_ios_events_still_classify_through_the_provider(self):
+        # Behavior guard: the Android dispatcher reaches the iOS classifier
+        # through the registry and produces unchanged findings and observations.
+        events = [{"hook": "ios_keychain", "ts": 1, "data": {
+            "event": "SecItemAdd", "sec_class": "genp", "accessible": "dk",
+            "access_control": True, "access_control_flags": 0x8,
+            "access_control_flag_names": ["biometryCurrentSet"],
+        }}]
+        collected = DYN._collect_keys(events)
+        self.assertEqual(
+            {f["rule_id"] for f in collected["findings"]},
+            {"DYN-IOS-KEYCHAIN", "DYN-IOS-AUTH-BIOMETRIC-BOUND"},
+        )
+        obs_pairs = {(o["rule_id"], o["observation"]) for o in DYN.collect_observations(events)}
+        self.assertIn(("DYN-IOS-KEYCHAIN", "corroborated"), obs_pairs)
+        self.assertIn(("DYN-IOS-AUTH-BIOMETRIC-BOUND", "corroborated"), obs_pairs)
+        self.assertIn(("DYN-IOS-AUTH-BIOMETRIC", "refuted_by_observation"), obs_pairs)
+
+    def test_every_ios_hook_family_dispatches_through_the_provider(self):
+        # The findings path must resolve *every* registered iOS hook family
+        # through the registry, not just the keychain one.
+        ios_events = [
+            {"hook": "ios_network", "ts": 10, "data": {
+                "event": "NSURLSession.dataTask", "url": "http://api.invalid/x", "cleartext": True}},
+            {"hook": "ios_network", "ts": 11, "data": {
+                "event": "NSURLSession.dataTask", "url": "https://ok.invalid/x"}},
+            {"hook": "ios_ssl", "ts": 20, "data": {
+                "event": "BoringSSL.set_verify", "mode": 0, "module": "libx.so"}},
+            {"hook": "ios_ssl", "ts": 21, "data": {
+                "event": "URLSession.challenge", "disposition": "cancel", "host": "pin.invalid"}},
+            {"hook": "ios_auth", "ts": 30, "data": {"event": "LAContext.evaluatePolicy", "policy": "1"}},
+            {"hook": "ios_webview", "ts": 40, "data": {
+                "event": "loadRequest", "cls": "UIWebView", "url": "https://legacy.invalid"}},
+            {"hook": "ios_privacy", "ts": 50, "data": {
+                "event": "UIPasteboard.setString", "len": 12, "sensitive": True}},
+            {"hook": "ios_privacy", "ts": 51, "data": {
+                "event": "NSLog", "len": 40, "contains_sensitive": True}},
+        ]
+        collected = DYN._collect_keys(ios_events)
+        self.assertEqual(
+            {(f["rule_id"], f["severity"]) for f in collected["findings"]},
+            {
+                ("DYN-IOS-NET-CLEARTEXT", "high"),
+                ("DYN-IOS-NET-OBS", "info"),
+                ("DYN-IOS-SSL-TRUST-DISABLED", "high"),
+                ("DYN-IOS-SSL-PINNING-ACTIVE", "info"),
+                ("DYN-IOS-AUTH-BIOMETRIC", "medium"),
+                ("DYN-IOS-WEBVIEW", "medium"),
+                ("DYN-IOS-PRIV-CLIPBOARD", "medium"),
+                ("DYN-IOS-LOG-SENSITIVE", "medium"),
+            },
+        )
+        self.assertEqual(collected["skipped"], {})
+
+    def test_platform_provider_failure_is_remembered_not_retried(self):
+        # One broken provider must cost one import attempt and one warning, not
+        # one per event: ``_collect_keys``/``collect_observations`` ask for the
+        # provider once per event, so a session with N events would otherwise
+        # warn 2N times.
+        with mock.patch.object(DYN, "_provider_failures", set()), \
+             mock.patch.dict(DYN.PLATFORM_PROVIDERS, {"zz": "lib.nonexistent.module"}), \
+             mock.patch.object(C, "warn") as warn:
+            for _ in range(5):
+                self.assertIsNone(DYN.platform_provider("zz_hook"))
+        self.assertEqual(warn.call_count, 1, warn.call_args_list)
+
+    def test_no_lib_module_hides_a_dynamic_import_of_a_lib_module(self):
+        # ``_module_import_targets`` reads literal ``import`` statements, so a
+        # ``importlib.import_module("lib...")`` would be an invisible import edge
+        # to the cycle check. Exactly one such call site is allowed: the shared
+        # leaf's fallback for the providers it declares in the registry.
+        declared = set(dynamic_common.PLATFORM_PROVIDERS.values())
+        hidden: list[str] = []
+        for path in sorted((AUDIT_DIR / "lib").rglob("*.py")):
+            if "__pycache__" in path.parts:
+                continue
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                        and node.func.attr == "import_module" and node.args
+                        and isinstance(node.args[0], ast.Constant)
+                        and isinstance(node.args[0].value, str)):
+                    target = node.args[0].value
+                    if target.startswith("lib") and target not in declared:
+                        hidden.append(f"{path.relative_to(AUDIT_DIR)} -> {target}")
+        self.assertEqual(hidden, [], "dynamic import of a lib module outside the "
+                                    "platform-provider registry: " + "; ".join(hidden))
 
 
 class TestFacadeSurfaceInvariants(unittest.TestCase):

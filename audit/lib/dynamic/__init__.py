@@ -9,7 +9,8 @@ surface so existing ``from lib import dynamic as D`` callers and
 - ``exercise`` — bounded component and UI exercising
 - ``session``  — launch, process discovery, child-gating, and attach helpers
 - ``run``      — Android dynamic-analysis stage driver
-- ``common``   — shared Frida message collection and artefact persistence
+- ``common``   — shared Frida message collection, artefact persistence, and the
+  cross-platform event-classification contract (``platform_provider``)
 
 Every helper call resolves through this facade (``DYN``) — including calls
 between two helpers that now live in the same submodule — so monkeypatching the
@@ -21,11 +22,17 @@ them at module level, so ``dynamic.<name>`` attribute access and
 ``from lib.dynamic import *`` keep working unchanged.
 
 Import safety (guarded by ``tests/test_split_modules.py``): the submodules
-import this facade but never touch ``DYN.<name>`` at module level, and this
-facade never imports ``lib.ios.dynamic_ios`` at module level — that import stays
-lazy inside ``events.py`` — so neither direction forms an import-time cycle.
-Both platform drivers use ``dynamic.common`` for ``_events_to`` and ``_persist``
-rather than importing each other's internals.
+import this facade but never touch ``DYN.<name>`` at module level, and no module
+under ``lib/dynamic/`` imports ``lib.ios`` at all — not at module level and not
+lazily. The Android↔iOS dynamic coupling is gone in both directions:
+
+- the iOS driver (``lib.ios.dynamic_ios``) imports only the shared leaf
+  ``dynamic.common`` for ``_events_to`` / ``_persist``;
+- the iOS event translation (``lib.ios.events``) *registers itself* with that
+  leaf, and ``dynamic.events`` resolves it through ``DYN.platform_provider``.
+
+So the only Android-side knowledge of iOS is the dotted module path in
+``dynamic.common.PLATFORM_PROVIDERS``, which is data, not an import edge.
 
 Passive by default. Optional modes (documented in the report) let us observe
 traffic when an app refuses to run on an emulator. Never sends traffic to
@@ -50,7 +57,15 @@ from .. import common as C
 from .. import device as D
 from .. import schema as SC
 
-from .common import _events_to, _persist
+from .common import (
+    PLATFORM_PROVIDERS,
+    _events_to,
+    _persist,
+    _provider_cache,
+    _provider_failures,
+    platform_provider,
+    register_platform_provider,
+)
 from .events import (
     _CONF_RANK,
     _build_dynamic_record,
@@ -138,6 +153,9 @@ __all__ = [
     "BRIDGE", "DEFAULT_HOOKS", "HOOK_DIR", "load_scripts",
     # Event translation and persistence.
     "collect_observations",
+    # Cross-platform event-classification contract.
+    "PLATFORM_PROVIDERS", "platform_provider", "register_platform_provider",
+    "_provider_cache", "_provider_failures",
     # Exercise limits.
     "DEFAULT_EXERCISE_MAX_COMPONENTS", "DEFAULT_EXERCISE_MONKEY_EVENTS",
     "DEFAULT_EXERCISE_UI_STEPS", "EXERCISE_MODES",

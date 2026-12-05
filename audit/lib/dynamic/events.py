@@ -255,6 +255,7 @@ def _collect_keys(findings: list[dict], cfg: dict | None = None) -> dict:
     counts: dict[str, int] = {}
     skipped: dict[str, int] = {}
     _warned_unknown: set[str] = set()
+    _warned_provider: set[str] = set()
     last_native_wrapper: tuple[str, str, str, str] | None = None
     config_dict = cfg if cfg is not None else (C.CONFIG if C.CONFIG else {})
     surface_unmatched = bool(config_dict.get("dynamic", {}).get("surface_unmatched_events", False))
@@ -790,12 +791,22 @@ def _collect_keys(findings: list[dict], cfg: dict | None = None) -> dict:
                     sev, title, confidence = "info", f"Environment control: {ev_name}", "confirmed"
                     evidence = json.dumps(d)[:200]
             elif isinstance(h, str) and h.startswith("ios_"):
-                # Imported lazily and directly (not via the facade): the iOS
-                # driver imports ``dynamic.common``, so importing it from the
-                # facade at module level would form an import-time cycle.
-                from ..ios import dynamic_ios as IOS_DYN
-
-                ios_items = IOS_DYN.classify_ios_events(h, d)
+                # Resolved through the shared leaf's platform registry: the
+                # ``ios_*`` classifier registers itself on import, so nothing
+                # under ``lib/dynamic/`` ever imports ``lib.ios``.
+                provider = DYN.platform_provider(h)
+                if provider is None:
+                    # Unresolvable classifier: count the events as skipped so a
+                    # broken platform provider surfaces as a coverage gap
+                    # instead of vanishing without a trace. Warned once per hook
+                    # name (like the unrecognised-hook path below) so a long
+                    # session cannot flood the log.
+                    skipped[h] = skipped.get(h, 0) + 1
+                    if h not in _warned_provider:
+                        _warned_provider.add(h)
+                        C.err(f"dynamic: iOS event classifier unavailable for hook {h!r}; events skipped")
+                    continue
+                ios_items = provider.classify_ios_events(h, d)
                 if not ios_items:
                     continue
                 for sev, title, confidence, masvs, rule, evidence in ios_items:
@@ -994,161 +1005,13 @@ def collect_observations(events: list[dict]) -> list[dict]:
                 candidates.append(("PLAT-NOTIFICATION-VISIBILITY", "corroborated", f"NotificationManager.notify(id={d.get('id')}, visibility=1, sensitive_hint=True)"))
 
         elif h and str(h).startswith("ios_"):
-            # Same lazy, direct import as ``_collect_keys``: keeps the iOS
-            # driver out of this module's import graph while preserving the
-            # patch seam (``mock.patch("lib.ios.dynamic_ios.classify_ios_events")``).
-            from ..ios import dynamic_ios as DI
-
-            ev_name = str(d.get("event", ""))
-            if h == "ios_keychain":
-                raw_acc = d.get("accessible") or d.get("accessible_raw") or ""
-                accessible = DI._normalize_accessible(raw_acc)
-                has_acl = bool(d.get("access_control"))
-                _, flag_names, has_biometric_acl, _ = DI._extract_acl_flags(d)
-                sec_class = d.get("sec_class")
-                if accessible in (DI._WEAK_ACCESSIBLE_MEDIUM | DI._WEAK_ACCESSIBLE_LOW):
-                    candidates.append((
-                        "DYN-IOS-KEYCHAIN",
-                        "corroborated",
-                        f"{ev_name} sec_class={sec_class} accessible={accessible}",
-                    ))
-                elif accessible or ev_name == "SecItemAdd":
-                    candidates.append((
-                        "DYN-IOS-KEYCHAIN",
-                        "refuted_by_observation",
-                        f"{ev_name} sec_class={sec_class} accessible={accessible or 'kSecAttrAccessibleWhenUnlocked'}",
-                    ))
-                if has_acl and ev_name == "SecItemAdd" and has_biometric_acl:
-                    flag_str = ",".join(flag_names)
-                    candidates.append((
-                        "DYN-IOS-AUTH-BIOMETRIC-BOUND",
-                        "corroborated",
-                        f"{ev_name} sec_class={sec_class} acl_flags={flag_str}",
-                    ))
-                    candidates.append((
-                        "DYN-IOS-AUTH-BIOMETRIC",
-                        "refuted_by_observation",
-                        f"Keychain item protected by SecAccessControl ACL ({flag_str})",
-                    ))
-            elif h == "ios_network":
-                target = d.get("url") or d.get("host") or ev_name or "NSURLSession"
-                host_class = str(d.get("host_class") or "")
-                if d.get("cleartext") and host_class != "allowlisted":
-                    candidates.append((
-                        "DYN-IOS-NET-CLEARTEXT",
-                        "corroborated",
-                        f"Cleartext iOS HTTP request to {target}",
-                    ))
-                    candidates.append((
-                        "IOS-PLIST-ATS-ARBITRARY-LOADS",
-                        "corroborated",
-                        f"Runtime cleartext iOS HTTP request observed to {target}",
-                    ))
-                elif target:
-                    candidates.append((
-                        "DYN-IOS-NET-OBS",
-                        "corroborated",
-                        f"iOS network request to {target}",
-                    ))
-            elif h == "ios_ssl":
-                host = str(d.get("host") or "")
-                if ev_name in ("native_ssl_hooked", "urlsession_delegate_hooked", "native_ssl_hook_unavailable"):
-                    pass
-                elif ev_name == "Network.peer_auth_disabled" or d.get("peer_auth_required") is False:
-                    candidates.append((
-                        "DYN-IOS-SSL-TRUST-DISABLED",
-                        "corroborated",
-                        f"{ev_name} peer_auth_required=false host={host}",
-                    ))
-                elif ev_name.startswith("BoringSSL.") and (str(d.get("outcome") or "") == "trust_disabled" or d.get("mode") == 0):
-                    candidates.append((
-                        "DYN-IOS-SSL-TRUST-DISABLED",
-                        "corroborated",
-                        f"{ev_name} mode={d.get('mode', 0)} module={d.get('module', '')}",
-                    ))
-                elif str(d.get("outcome") or "") == "trust_disabled":
-                    candidates.append((
-                        "DYN-IOS-SSL-TRUST-DISABLED",
-                        "corroborated",
-                        f"{ev_name} outcome=trust_disabled host={host}",
-                    ))
-                elif ev_name == "Network.min_tls_version" and d.get("weak_tls"):
-                    candidates.append((
-                        "DYN-IOS-SSL-WEAK-TLS",
-                        "corroborated",
-                        f"{ev_name} min_tls={d.get('version_name') or d.get('version')}",
-                    ))
-                elif "unpin" in ev_name:
-                    candidates.append((
-                        "DYN-IOS-SSL-UNPIN",
-                        "corroborated",
-                        f"{ev_name} host={host}",
-                    ))
-                elif ev_name in ("URLSession.challenge", "NSURLConnection.challenge") and str(d.get("disposition") or "") in ("cancel", "rejectProtectionSpace"):
-                    candidates.append((
-                        "DYN-IOS-SSL-PINNING-ACTIVE",
-                        "corroborated",
-                        f"{ev_name} cancelled untrusted cert host={host}",
-                    ))
-                elif d.get("trusted") is False or str(d.get("outcome") or "") == "rejected":
-                    candidates.append((
-                        "DYN-IOS-SSL-OBS",
-                        "refuted_by_observation",
-                        f"{ev_name} rejected untrusted cert host={host}",
-                    ))
-                elif d.get("trusted") is True or str(d.get("outcome") or "") == "accepted":
-                    candidates.append((
-                        "DYN-IOS-SSL-OBS",
-                        "corroborated",
-                        f"{ev_name} trusted=True host={host}",
-                    ))
-            elif h == "ios_auth":
-                policy = str(d.get("policy") or "")
-                candidates.append((
-                    "DYN-IOS-AUTH-BIOMETRIC",
-                    "corroborated",
-                    f"LAContext.evaluatePolicy({policy})",
-                ))
-            elif h == "ios_webview":
-                cls_name = str(d.get("cls") or "WKWebView")
-                url = str(d.get("url") or "")
-                if cls_name == "UIWebView":
-                    candidates.append((
-                        "DYN-IOS-WEBVIEW",
-                        "corroborated",
-                        f"UIWebView.{ev_name} url={url}",
-                    ))
-                elif "addScriptMessageHandler" in ev_name:
-                    candidates.append((
-                        "DYN-IOS-WEBVIEW",
-                        "corroborated",
-                        f"WKUserContentController.addScriptMessageHandler({d.get('name', '')})",
-                    ))
-                elif d.get("cleartext") or url.lower().startswith("http://"):
-                    candidates.append((
-                        "DYN-IOS-WEBVIEW",
-                        "corroborated",
-                        f"WKWebView cleartext navigation url={url}",
-                    ))
-                    candidates.append((
-                        "DYN-IOS-NET-CLEARTEXT",
-                        "corroborated",
-                        f"WKWebView cleartext navigation url={url}",
-                    ))
-            elif h == "ios_privacy":
-                ev_low = ev_name.lower()
-                if "pasteboard" in ev_low:
-                    candidates.append((
-                        "DYN-IOS-PRIV-CLIPBOARD",
-                        "corroborated",
-                        f"{ev_name} len={d.get('len', 0)} sensitive={bool(d.get('sensitive'))}",
-                    ))
-                elif "nslog" in ev_low or "os_log" in ev_low or d.get("contains_sensitive"):
-                    candidates.append((
-                        "DYN-IOS-LOG-SENSITIVE",
-                        "corroborated",
-                        f"NSLog len={d.get('len', 0)} contains_sensitive={bool(d.get('contains_sensitive'))}",
-                    ))
+            # Same platform-provider contract as ``_collect_keys``: the iOS
+            # translation module registers itself with ``dynamic.common``, so
+            # this module never imports ``lib.ios`` (the old Android→iOS edge
+            # of the dynamic import cycle).
+            provider = DYN.platform_provider(h)
+            if provider is not None:
+                candidates.extend(provider.ios_event_observations(h, d))
 
         for rule_id, obs_state, evidence in candidates:
             if not (rule_id and obs_state and evidence):

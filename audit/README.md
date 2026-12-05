@@ -576,7 +576,7 @@ broken — keep that property.
 | `plugins` | `plugins/runner.py` (host) + per-analyzer modules in `audit/lib/` (`semgrep_plugin.py`, `androguard_plugin.py`, `rizin_plugin.py`, `exodus_plugin.py`, `syft_plugin.py`, `r2frida_plugin.py`, `mitmproxy_plugin.py`, `objection_plugin.py`, `osv_scanner.py`, `flowdroid_plugin.py`, `deep_native.py`) | APK / workdir / device, per plugin, always subprocess-isolated | `findings.<name>.json` + `.status.json`, `run_manifest.json` |
 | `mobsf` | `mobsf.py` | `.apk` or `.ipa` upload via REST API (+ `mobsf start/stop/status` manage the container) | `mobsf.json` |
 | `patch-gadget` | `gadget.py` | APK + `libfrida-gadget.so` | `gadget/gadget.json` + `<slug>-gadget-signed.apk` |
-| `dynamic` | `dynamic/__init__.py` (facade) + `dynamic/hooks.py`, `dynamic/events.py`, `dynamic/exercise.py`, `dynamic/session.py`, `dynamic/run.py`, `dynamic/common.py`, `ios/dynamic_ios.py`, `frida_setup.py`, `device.py`, `zap.py`, `mitmproxy_plugin.py` | device/Simulator/Gadget + injected hooks | `dynamic/findings.json`, `dynamic/events.json`, `dynamic/observations.json`, `dynamic/zap/`, `findings.mitmproxy.json` |
+| `dynamic` | `dynamic/__init__.py` (facade) + `dynamic/hooks.py`, `dynamic/events.py`, `dynamic/exercise.py`, `dynamic/session.py`, `dynamic/run.py`, `dynamic/common.py`, `ios/events.py`, `ios/dynamic_ios.py`, `frida_setup.py`, `device.py`, `zap.py`, `mitmproxy_plugin.py` | device/Simulator/Gadget + injected hooks | `dynamic/findings.json`, `dynamic/events.json`, `dynamic/observations.json`, `dynamic/zap/`, `findings.mitmproxy.json` |
 | `report` | `report.py` (facade) + `report_common.py`, `report_baseline.py`, `report_arbitrate.py`, `report_load.py`, `report_score.py`, `report_diff.py`, `report_render.py`, `correlate.py`, `coverage.py`, `coverage_engine.py`, `catalog/mastg_v2_{android,ios}.json` | every result JSON above | `reports/<slug>-report.{md,json,sarif,html}`, `reports/<slug>-findings.json`, `findings.all.json`, `coverage.json` |
 | `clean` | `clean.py` | `work/<package>/` | deletes reclaimables, keeps every JSON |
 
@@ -2063,7 +2063,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1411 passed, 6 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1422 passed, 6 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .
