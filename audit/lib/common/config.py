@@ -718,20 +718,47 @@ DEFAULT_FRIDA_HOOKS: list[str] = [
 ]
 
 
-def load_config(path: Path | str | None = None) -> Config:
-    """Load ``audit/config.json`` over the in-code defaults."""
+def default_config() -> dict:
+    """The in-code configuration defaults, built fresh on every call.
+
+    ``audit/config.json`` is the documented surface and always wins; this
+    dictionary is what a *missing* or unreadable config file falls back to, so
+    it must stay a superset of it in structure and type, with matching values
+    except for the deliberate divergences listed in
+    ``scripts/check_config_defaults.py`` (which CI runs, and which reports an
+    exemption that has stopped differing so the list cannot rot).
+
+    Every literal is rebuilt per call, so a caller mutating the result can
+    never affect another caller or the next ``load_config()``.
+    """
     from .. import common as C
-    C.load_env()
-    cfg_path = Path(path) if path else C.AUDIT / "config.json"
-    defaults = {
+    return {
+        "project": {"name": "", "engagement": "", "authorization_ref": ""},
         "paths": {"apks": "apks", "work": "work", "reports": "reports"},
-        "tools": {},
+        "tools": {
+            "java_jdk21": "",
+            "apktool": "tools/apktool/apktool.jar",
+            "jadx": "tools/jadx/bin/jadx",
+            "dependency_check": "tools/dependency-check/bin/dependency-check.sh",
+            "zap_sh": "tools/zap/zap.sh",
+            "apksigner": "",
+            "bundletool": "",
+            "aapt2": "",
+            "android_sdk": "",
+        },
         "device": {"preference": "emulator", "emulator_default": "Root",
                    "install_flags": "-r -t"},
-        "mobsf": {"enabled": False, "api_key_env": "MOBSF_API_KEY",
+        "mobsf": {"container": "mobsf-audit",
                   "image": "opensecurity/mobile-security-framework-mobsf:latest",
-                  "data_dir": ".mobsf", "startup_timeout_sec": 180},
-        "zap": {"port": 8090, "proxy_port": 8090, "mode": "safe", "scope": "observed"},
+                  "api_url": "http://127.0.0.1:8000",
+                  "api_key_env": "MOBSF_API_KEY",
+                  "data_dir": ".mobsf",
+                  "mount_data_dir": False,
+                  "startup_timeout_sec": 180,
+                  "enabled": False},
+        "zap": {"port": 8090, "proxy_port": 8090, "host": "127.0.0.1",
+                "mode": "safe", "scope": "observed",
+                "api_key_env": "ZAP_API_KEY"},
         "sca": {
             "include_dex_fingerprints": True,
             "osv": {
@@ -765,6 +792,11 @@ def load_config(path: Path | str | None = None) -> Config:
                 "min_length": 16,
                 "resource_file_max_bytes": 2097152,
                 "resource_total_max_bytes": 20971520,
+            },
+            "crossplatform": {
+                "max_file_bytes": 67108864,
+                "max_total_bytes": 134217728,
+                "chunk_bytes": 1048576,
             },
         },
         "native": {"enabled": True},
@@ -945,6 +977,14 @@ def load_config(path: Path | str | None = None) -> Config:
             "history_enabled": False,
         },
     }
+
+
+def load_config(path: Path | str | None = None) -> Config:
+    """Load ``audit/config.json`` over the in-code defaults."""
+    from .. import common as C
+    C.load_env()
+    cfg_path = Path(path) if path else C.AUDIT / "config.json"
+    defaults = default_config()
     cfg = Config(json.loads(json.dumps(defaults)))
     if cfg_path.exists():
         try:
