@@ -422,6 +422,78 @@ class TestReportBaselineAndCoverage(unittest.TestCase):
             self.assertEqual(R.load_baseline(), [])
             self.assertFalse(findings[0].get("suppressed"))
 
+    def test_baseline_cli_report_stage_suppresses_finding(self):
+        import audit as A
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            wd = root / "work"
+            rd = root / "reports"
+            apk = root / "app.apk"
+            apk.write_bytes(b"PK\x03\x04")
+            slug_dir = wd / "com.example.cli"
+            slug_dir.mkdir(parents=True)
+            (slug_dir / "apk.path").write_text(str(apk.resolve()), encoding="utf-8")
+            (slug_dir / "inventory.json").write_text(
+                json.dumps({"package": "com.example.cli", "sha256": "deadbeef"}),
+                encoding="utf-8",
+            )
+            (slug_dir / "static.json").write_text(
+                json.dumps({
+                    "findings": [
+                        {
+                            "rule_id": "CRYPTO-ECB",
+                            "title": "ECB mode",
+                            "severity": "high",
+                            "confidence": "confirmed",
+                            "evidence": "Cipher.getInstance(\"AES/ECB\")",
+                            "location": "Foo.java:10",
+                        },
+                        {
+                            "rule_id": "LOG-SENSITIVE",
+                            "title": "Sensitive log",
+                            "severity": "medium",
+                            "confidence": "likely",
+                            "evidence": "Log.d(\"tok\", t)",
+                            "location": "Foo.java:20",
+                        },
+                    ]
+                }),
+                encoding="utf-8",
+            )
+            self.baseline_file.write_text(json.dumps({
+                "suppressions": [{
+                    "rule_id": "CRYPTO-ECB",
+                    "package": "com.example.cli",
+                    "expires": "2099-12-31",
+                    "reason": "cli regression test",
+                    "by": "qa",
+                    "date": "2026-12-06",
+                }]
+            }))
+            argv = [
+                "audit.py",
+                "--work-dir", str(wd),
+                "--reports-dir", str(rd),
+                "report",
+                "--apk", str(apk),
+                "--format", "json",
+            ]
+            prev_cfg = C.CONFIG
+            try:
+                with mock.patch.dict(os.environ, {}, clear=False), \
+                     mock.patch.object(C, "baseline_path", return_value=self.baseline_file), \
+                     mock.patch.object(sys, "argv", argv):
+                    rc = A.main()
+            finally:
+                C.CONFIG = prev_cfg
+            self.assertEqual(rc, 0)
+            doc = json.loads((rd / "com.example.cli-report.json").read_text(encoding="utf-8"))
+            self.assertEqual(len(doc.get("suppressed") or []), 1)
+            self.assertEqual(doc["suppressed"][0]["rule_id"], "CRYPTO-ECB")
+            active_rules = [f["rule_id"] for f in doc.get("findings") or []]
+            self.assertEqual(active_rules, ["LOG-SENSITIVE"])
+
     def test_engagement_block_tracks_config(self):
         C.CONFIG = {"project": {"name": "Engagement Name", "engagement": "ref-1",
                                 "authorization_ref": "auth-2"}}

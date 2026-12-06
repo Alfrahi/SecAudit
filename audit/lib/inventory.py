@@ -129,6 +129,28 @@ def _cert_info(apk: Path, cfg: C.Config | dict | None = None, *, deadline: float
     return {"error": "neither apksigner nor keytool found"}
 
 
+def _owns_decoded_manifest(dir_path: Path, apk_path: str, apk_sha256: str) -> bool:
+    """True when *dir_path*'s decoded manifest belongs to the APK being read.
+
+    A sibling work directory can hold another app's apktool tree (two targets
+    under one work/), and borrowing its AndroidManifest.xml would attribute
+    this APK's package name - and overwrite that app's inventory.json and
+    apk.path marker - to the wrong app.  The stem directory is named after
+    this APK's own file, so it is trusted; every other directory must prove
+    ownership through its marker or a matching content hash.
+    """
+    marker = dir_path / "apk.path"
+    if marker.is_file():
+        try:
+            return marker.read_text(errors="replace").strip() == apk_path
+        except OSError:
+            return False
+    inv = C.read_json(dir_path / "inventory.json")
+    if isinstance(inv, dict) and inv.get("sha256"):
+        return inv.get("sha256") == apk_sha256
+    return False
+
+
 def inventory(apk: Path, cfg: C.Config | dict | None = None) -> dict:
     from . import aab as AAB
 
@@ -171,33 +193,43 @@ def inventory(apk: Path, cfg: C.Config | dict | None = None) -> dict:
     if not data.get("badging"):
         stem_slug = C.slugify(canonical_apk.stem)
         wd = C.work_dir(cfg=c)
+        resolved_apk = str(canonical_apk.resolve())
         cands = [wd / stem_slug / "apktool" / "AndroidManifest.xml"]
         if wd.is_dir():
             for d in sorted(wd.iterdir()):
                 if d.is_dir() and not d.name.startswith("."):
                     cands.append(d / "apktool" / "AndroidManifest.xml")
         for cand in cands:
-            if cand.exists():
-                try:
-                    # Imported from the owning leaf, never from the ``static``
-                    # facade: inventory is itself a dependency of ``static``,
-                    # and reaching back through the facade would re-open the
-                    # lazy-import cycle (``static`` -> ``inventory`` -> ``static``).
-                    from .static_manifest import parse_manifest
-                    mf = parse_manifest(cand)
-                    pkg_attr = mf.get("package_attr")
-                    if pkg_attr:
-                        sdk = mf.get("sdk", {})
-                        lines = {
-                            "package": [f"name='{pkg_attr}'"],
-                            "sdkVersion": [str(sdk.get("minSdkVersion", ""))] if sdk.get("minSdkVersion") else [],
-                            "targetSdkVersion": [str(sdk.get("targetSdkVersion", ""))] if sdk.get("targetSdkVersion") else [],
-                        }
-                        firsts = {k: v[0] if v else None for k, v in lines.items()}
-                        data["badging"] = {"lines": lines, "firsts": firsts}
-                        break
-                except Exception:
-                    pass
+            # Only this APK's own stem dir may lend a manifest unconditionally;
+            # a sibling work directory must prove it belongs to this APK, or its
+            # package would be borrowed from another app's decode.
+            cand_dir = cand.parents[1]
+            if not cand.exists():
+                continue
+            if cand_dir.name != stem_slug and not _owns_decoded_manifest(
+                cand_dir, resolved_apk, data["sha256"]
+            ):
+                continue
+            try:
+                # Imported from the owning leaf, never from the ``static``
+                # facade: inventory is itself a dependency of ``static``,
+                # and reaching back through the facade would re-open the
+                # lazy-import cycle (``static`` -> ``inventory`` -> ``static``).
+                from .static_manifest import parse_manifest
+                mf = parse_manifest(cand)
+                pkg_attr = mf.get("package_attr")
+                if pkg_attr:
+                    sdk = mf.get("sdk", {})
+                    lines = {
+                        "package": [f"name='{pkg_attr}'"],
+                        "sdkVersion": [str(sdk.get("minSdkVersion", ""))] if sdk.get("minSdkVersion") else [],
+                        "targetSdkVersion": [str(sdk.get("targetSdkVersion", ""))] if sdk.get("targetSdkVersion") else [],
+                    }
+                    firsts = {k: v[0] if v else None for k, v in lines.items()}
+                    data["badging"] = {"lines": lines, "firsts": firsts}
+                    break
+            except Exception:
+                pass
     data["cert"] = _cert_info(scan_apk, cfg=c, deadline=deadline)
     pkg = _package_of(data) or ((aab_meta.get("package") or None) if aab_meta else None)
     data["package"] = pkg

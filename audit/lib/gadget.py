@@ -242,7 +242,12 @@ def patch_apk_with_gadget_info(
 
     def _apktool_cmd(*apktool_args: str) -> list[str]:
         if apktool_bin.lower().endswith(".jar"):
-            return [C.java_bin(cfg=c), "-jar", apktool_bin, *apktool_args]
+            # apktool unpacks its bundled aapt2 into the JVM temp dir and execs
+            # it, so a host that mounts /tmp noexec makes every *build* fail with
+            # "Exec failed, error: 13 (Permission denied)".  Point the JVM at an
+            # exec-capable directory under the work dir instead.
+            return [C.java_bin(cfg=c), f"-Djava.io.tmpdir={gadget_dir}",
+                    "-jar", apktool_bin, *apktool_args]
         return [apktool_bin, *apktool_args]
 
     res = C.run(_apktool_cmd("d", "-f", str(apk_path), "-o", str(unpacked)), timeout=180)
@@ -306,11 +311,18 @@ def patch_apk_with_gadget_info(
             ks_dir = Path(ks_tmp)
             ks = ks_dir / "ephemeral-debug.keystore"
             pw_file = ks_dir / "ks.pass"
-            fd_pw = os.open(pw_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            try:
-                os.write(fd_pw, (secrets.token_urlsafe(24) + "\n").encode("ascii"))
-            finally:
-                os.close(fd_pw)
+            key_pw_file = ks_dir / "key.pass"
+            # apksigner's PasswordRetriever consumes one reader per option, so
+            # the store and the key password need two files even when the
+            # password is the same - sharing one file fails apksigner 0.9 with
+            # "end of file reached" and the gadget APK is never signed.
+            pw_bytes = (secrets.token_urlsafe(24) + "\n").encode("ascii")
+            for p_file in (pw_file, key_pw_file):
+                fd_pw = os.open(p_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                try:
+                    os.write(fd_pw, pw_bytes)
+                finally:
+                    os.close(fd_pw)
             res_k = C.run([
                 kt, "-genkeypair", "-v", "-keystore", str(ks),
                 "-storepass:file", str(pw_file), "-alias", "androiddebugkey",
@@ -321,7 +333,7 @@ def patch_apk_with_gadget_info(
                 raise RuntimeError(f"keytool keystore generation failed: {res_k.stderr}")
             res_s = C.run([
                 apksigner, "sign", "--ks", str(ks),
-                "--ks-pass", f"file:{pw_file}", "--key-pass", f"file:{pw_file}",
+                "--ks-pass", f"file:{pw_file}", "--key-pass", f"file:{key_pw_file}",
                 "--out", str(signed_apk), str(sign_input),
             ], timeout=60)
             if res_s.returncode != 0:

@@ -451,7 +451,10 @@ def config_passive(cfg: C.Config | dict | None = None) -> None:
         ("/pscan/action/setEnabled/", {"enabled": "true"}),
         # A dedicated local proxy has no ZAP context/scope configured, so
         # restricting passive scanning to "in scope" URLs drops all traffic.
-        ("/pscan/action/setScanOnlyInScope/", {"enabled": "false"}),
+        # ZAP's parameter is "onlyInScope" - "enabled" is rejected with a 400
+        # (missing_parameter), which would leave a stale session setting in
+        # place instead of turning scope restriction off.
+        ("/pscan/action/setScanOnlyInScope/", {"onlyInScope": "false"}),
         ("/ascan/action/disableAllScanners/", {}),
     ):
         try:
