@@ -2120,9 +2120,9 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1495 passed, 6 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1498 passed, 6 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
-.venv/bin/python -m unittest tests.test_audit
+.venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .
 .venv/bin/coverage run -m pytest -q && .venv/bin/coverage report  # suite coverage measurement (~75% statement coverage across audit/)
 ruff check .                                # lint the whole tree (rule set: pyproject [tool.ruff.lint])
@@ -2138,8 +2138,21 @@ ruff check .                                # lint the whole tree (rule set: pyp
 
 The suite is `unittest.TestCase` (pytest collects it unchanged), touches no
 device, no tool and no network, and there is no pytest config file.
-Both direct module loading (`tests.test_audit`) and discovery (`discover -s tests -t .`)
-are supported.
+Both direct module loading (e.g. `tests.test_core_common`) and discovery
+(`discover -s tests -t .`) are supported.
+
+The core-library tests are split by area under `tests/` (each file carries the
+class names it always had, so `-k` selectors and patch targets keep working):
+`test_core_common` (common facade, config, logging, workdir resolution),
+`test_tooling_cli` (CLI surface and tool resolution), `test_zap`, `test_mobsf`,
+`test_sca_deps`, `test_dynamic_driver`, `test_frida_hooks`,
+`test_inventory_manifest`, `test_rules_detections`, `test_rules_repairs`,
+`test_rule_corpus_samples`, `test_report_core`, `test_stage_pipeline`,
+`test_evidence_findings`, `test_secrets`, `test_fixture_smoke` (the
+`SECAUDIT_SMOKE=1` end-to-end tests and the device smoke), and
+`test_suite_meta` (the helpers that measure the suite itself).  The counting
+machinery behind the documented totals lives in the non-test helper module
+`tests/_suite_meta.py` and is imported by the two files that consume it.
 
 **Lint and types** are configured in `pyproject.toml`: `[tool.ruff.lint]`
 selects only ruff's conservative core plus the whitespace warnings

@@ -750,5 +750,196 @@ class TestCommonFacadeSurfaceInvariants(unittest.TestCase):
                     )
 
 
+class TestFacadePrivateReExportTax(unittest.TestCase):
+    """Facades re-export submodule private names for monkeypatch stability.
+
+    That is a documented tax, not a defect: the split (F1/F2/F3) moved code out
+    of god modules behind facades, and every ``mock.patch("lib.common.X")``
+    site had to keep working.  The cost is that a facade's real public surface
+    becomes the union of its submodules' internals, so the tax has to stop
+    growing - which is what this test enforces.
+
+    A private facade name is justified only when one of these is true:
+
+    1. the facade's own code uses it (the import is load-bearing, not a seam), or
+    2. something reaches it *through the facade* - a string patch target, an
+       attribute access on a module alias, or a direct private import, or
+    3. its bare name is mentioned somewhere else in the tree, so a dynamic
+       ``getattr(module, "name")`` consumer cannot be ruled out.
+       ``audit.py`` uses exactly that pattern for
+       ``static._EXTERNAL_STAGE_RECORDER``, which is why this bucket exists and
+       why it is not simply "everything else".
+
+    A name in none of the three buckets is a dead seam: it widens the surface
+    while patching it would change nothing.  Adding one fails this test until
+    either a real consumer appears or the name is deleted.
+    """
+
+    # dotted module name -> facade source, relative to AUDIT_DIR
+    FACADES = {
+        "lib.common": "lib/common/__init__.py",
+        "lib.report": "lib/report.py",
+        "lib.static": "lib/static.py",
+        "lib.dynamic": "lib/dynamic/__init__.py",
+    }
+    # The surface after the F8 trim; the tax may shrink, it may not grow.
+    PINNED_PRIVATE_COUNTS = {
+        "lib.common": 18,
+        "lib.report": 46,
+        "lib.static": 28,
+        "lib.dynamic": 58,
+    }
+
+    @classmethod
+    def setUpClass(cls):
+        cls.trees: dict[Path, ast.AST] = {}
+        cls.texts: dict[Path, str] = {}
+        # Only the three source trees: ROOT.rglob would walk .venv (~1000s of
+        # third-party files) and emit SyntaxWarnings from vendor code.
+        for base in (AUDIT_DIR, ROOT / "tests", ROOT / "scripts"):
+            for path in sorted(base.rglob("*.py")):
+                if "__pycache__" in path.parts:
+                    continue
+                cls.texts[path] = path.read_text(encoding="utf-8")
+                cls.trees[path] = ast.parse(cls.texts[path])
+        # which modules *define* a private top-level name (its owner)
+        cls.owner: dict[str, set[Path]] = {}
+        for path, tree in cls.trees.items():
+            for node in tree.body:
+                name = None
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    name = node.name
+                elif isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name):
+                    name = node.targets[0].id
+                elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                    name = node.target.id
+                if name and name.startswith("_"):
+                    cls.owner.setdefault(name, set()).add(path)
+        # consumer index, built once: (dotted, name) reached through the facade
+        cls.through: set[tuple[str, str]] = set()
+        for path, tree in cls.trees.items():
+            for dotted in cls.FACADES:
+                aliases = cls._facade_aliases(tree, dotted)
+                for node in ast.walk(tree):
+                    if (isinstance(node, ast.Constant) and isinstance(node.value, str)
+                            and node.value.rsplit(".", 1)[0] in (dotted, "audit." + dotted)
+                            and node.value.rsplit(".", 1)[1].startswith("_")):
+                        cls.through.add((dotted, node.value.rsplit(".", 1)[1]))
+                    if (isinstance(node, ast.Attribute) and node.attr.startswith("_")
+                            and isinstance(node.value, ast.Name) and node.value.id in aliases):
+                        cls.through.add((dotted, node.attr))
+                    if (isinstance(node, ast.ImportFrom) and node.module == dotted):
+                        for alias in node.names:
+                            if (alias.asname or alias.name).startswith("_"):
+                                cls.through.add((dotted, alias.asname or alias.name))
+
+    # -- the facade surface -------------------------------------------------
+    def _facade_private_names(self, dotted: str) -> tuple[set[str], set[str]]:
+        """(private names re-exported, names the facade's own code uses)."""
+        path = AUDIT_DIR / self.FACADES[dotted]
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        names: set[str] = set()
+        own_use: set[str] = set()
+        import_lines: set[int] = set()
+        all_lines: set[int] = set()
+        for node in tree.body:
+            if isinstance(node, ast.ImportFrom):
+                for alias in node.names:
+                    bound = alias.asname or alias.name
+                    if bound.startswith("_") and bound != "__all__":
+                        names.add(bound)
+                        import_lines.update(range(node.lineno, node.end_lineno + 1))
+            if isinstance(node, ast.Assign) and any(
+                    isinstance(t, ast.Name) and t.id == "__all__" for t in node.targets):
+                all_lines.update(range(node.lineno, node.end_lineno + 1))
+                for elt in ast.walk(node.value):
+                    if isinstance(elt, ast.Constant) and isinstance(elt.value, str):
+                        if elt.value.startswith("_"):
+                            names.add(elt.value)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+                if node.lineno not in import_lines and node.lineno not in all_lines:
+                    own_use.add(node.id)
+        return names & {n for n in names if n.startswith("_")}, own_use
+
+    # -- consumer detection -------------------------------------------------
+    @classmethod
+    def _facade_aliases(cls, tree: ast.AST, dotted: str) -> set[str]:
+        """Every local name that holds the facade module in this file.
+
+        Covers ``from lib import common as C``, ``from . import common as C``,
+        ``from .. import dynamic as DYN`` (module=None, level=2, the form the
+        dynamic package itself uses), ``import lib.common as LC`` and the plain
+        ``from lib import common``.
+        """
+        top, leaf = dotted.split(".")
+        aliases: set[str] = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                mod = node.module or ""
+                binds_leaf = (
+                    mod == dotted
+                    or mod == leaf
+                    or (node.level and mod == leaf)
+                    # `from .. import dynamic as DYN`: module is None
+                    or (node.level and not node.module
+                        and any(a.name == leaf for a in node.names))
+                    or (mod == top and any(a.name == leaf for a in node.names))
+                )
+                if binds_leaf:
+                    for alias in node.names:
+                        if alias.name == leaf:
+                            aliases.add(alias.asname or leaf)
+            elif isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name == dotted:
+                        aliases.add(alias.asname or dotted)
+        return aliases
+
+    def _reached_through_facade(self, dotted: str, name: str) -> bool:
+        """True when some scope names ``<dotted>.<name>``: a string patch
+        target, an attribute access on a module alias bound in that file, or a
+        direct private import from the facade."""
+        return (dotted, name) in self.through
+
+    def _named_elsewhere(self, dotted: str, name: str) -> bool:
+        facade_path = AUDIT_DIR / self.FACADES[dotted]
+        for path, text in self.texts.items():
+            if path == facade_path or path in self.owner.get(name, set()):
+                continue
+            if name in text:
+                return True
+        return False
+
+    # -- the tests ----------------------------------------------------------
+    def test_every_private_reexport_is_justified(self):
+        unjustified: list[str] = []
+        for dotted in self.FACADES:
+            names, own_use = self._facade_private_names(dotted)
+            for name in sorted(names - own_use):
+                if (dotted, name) in self.through:
+                    continue
+                if self._named_elsewhere(dotted, name):
+                    continue
+                unjustified.append(f"{dotted}.{name}")
+        self.assertEqual(unjustified, [],
+                         "dead facade re-exports: nothing reaches them through "
+                         "the facade and nothing else names them; delete them "
+                         "from the import block and __all__")
+
+    def test_the_private_surface_does_not_grow(self):
+        for dotted, pinned in self.PINNED_PRIVATE_COUNTS.items():
+            names, _own = self._facade_private_names(dotted)
+            self.assertLessEqual(
+                len(names), pinned,
+                f"{dotted} re-exports {len(names)} private names (was {pinned}); "
+                "widening the facade surface is a deliberate, documented act - "
+                "extend the tax in AGENTS.md first")
+
+    def test_the_tax_is_documented_for_the_next_reader(self):
+        for marker in ("facade", "monkeypatch"):
+            self.assertIn(marker, (ROOT / "AGENTS.md").read_text(encoding="utf-8").lower())
+
+
 if __name__ == "__main__":
     unittest.main()

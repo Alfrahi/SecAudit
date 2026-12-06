@@ -1,0 +1,920 @@
+"""Core library units: the common facade (config container, redaction, isolated child env, run/shell guards, slugify, mirror lists), consistent logging, and the work-directory resolvers."""
+
+import copy
+import io
+import json
+import os
+import re
+import shutil
+import sys
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from subprocess import CompletedProcess
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+AUDIT_DIR = ROOT / "audit"
+for p in (str(ROOT), str(AUDIT_DIR)):
+    if p not in sys.path:
+        sys.path.insert(0, p)
+import audit as A  # noqa: E402
+from lib import common as C
+from lib import report as R
+from tests._suite_meta import _shadowed_test_methods, _suite_test_counts  # noqa: E402
+
+
+class TestCommon(unittest.TestCase):
+    def test_slugify(self):
+        self.assertEqual(C.slugify("com.example.app-123!"), "com.example.app-123")
+        self.assertEqual(C.slugify("My Test App"), "My_Test_App")
+
+    def test_redact(self):
+        sample = 'password = "SuperSecretPassword123!"'
+        redacted = C.redact(sample)
+        self.assertNotIn("SuperSecretPassword123!", redacted)
+
+    def test_redact_masks_provider_api_tokens(self):
+        # Native secret token shapes must never reach a report verbatim,
+        # which is why the patterns live in common._redact_patterns.
+        for token in ("ghp_" + "A" * 36, "github_pat_" + "B" * 22,
+                      "xoxb-" + "c" * 18, "AIza" + "D" * 30):
+            redacted = C.redact(token)
+            self.assertIn("[REDACTED]", redacted)
+            self.assertNotIn(token, redacted)
+
+    def test_redact_masks_json_style_and_pem_secrets(self):
+        """JSON key/value pairs, prefixed credentials, and PEM bodies are masked."""
+        json_cases = [
+            '{"api_key": "abcdef1234567890abcdef"}',
+            "{'password': 'hunter2hunter2'}",
+            'config: {"access_token": "eyJhbGciOiJIUzI1NiJ9"}',
+            '{"client_secret": "abcdef1234567890"}',
+            '  refresh_token: "abcdef1234567890abcdef"',
+            '{"password": "it\'s-a-secret-value"}',
+            '{"client_secret": "abc\\"def123456"}',
+            'MOBSF_API_KEY=my_super_secret_mobsf_key',
+            'ZAP_API_KEY = "zap-secret-token"',
+            'NVD_API_KEY: \'nvd-token-123\'',
+            'db_password = "it\'s-secret"',
+            'secret_key = "abc\\"def123"',
+            '{"db_password": "secret_db_pass"}',
+            '{"secret_key": "secret_key_val"}',
+            'password = "abc\'def-pass"',
+            r'password = C:\secrets\path123',
+            'token=abc,def123',
+            'api_key: abc;def123',
+        ]
+        for sample in json_cases:
+            out = C.redact(sample)
+            self.assertIn("[REDACTED]", out, f"not redacted: {sample!r}")
+            self.assertNotIn("secret_key_val", out)
+            self.assertNotIn("my_super_secret", out)
+            self.assertNotIn("zap-secret-token", out)
+            self.assertNotIn("nvd-token-123", out)
+            self.assertNotIn(r"C:\secrets\path123", out)
+            self.assertNotIn("def123", out)
+        pem = ("-----BEGIN RSA PRIVATE KEY-----\n"
+               "MIIEowIBAAKCAQEAxyz1234567890\n"
+               "-----END RSA PRIVATE KEY-----")
+        out = C.redact(pem)
+        self.assertIn("[REDACTED]", out)
+        self.assertNotIn("MIIEowIBAAKCAQEAxyz1234567890", out)
+        # the key type survives so a reader still knows what leaked
+        self.assertIn("-----BEGIN RSA PRIVATE KEY-----", out)
+
+    def test_redact_masks_escaped_json_secrets(self):
+        """Credentials inside escaped JSON (a Java/Kotlin string literal) are
+        masked too - the backslashes must not break the key anchor, and the
+        surrounding structure must survive so the evidence stays readable."""
+        wrapper = 'String k = "{\\"api_key\\": \\"top-secret-value\\"}";'
+        out = C.redact(wrapper)
+        self.assertIn("[REDACTED]", out)
+        self.assertNotIn("top-secret-value", out)
+        # structural evidence preserved (closing escaped quote and brace kept)
+        self.assertIn('\\"[REDACTED]\\"}";', out)
+        for sample in (
+            'String b = "{\\\\"api_key\\\\": \\\\"top-secret-value\\\\"}";',
+            'String s = "password=\\"hunter2secret\\"";',
+            "val t = '{\"access_token\": \"tok_live_9988776655\"}'",
+            ('password = "abc"'),
+            ('{"api key":"top-secret-value"}'),
+        ):
+            red = C.redact(sample)
+            self.assertIn("[REDACTED]", red, f"not redacted: {sample!r}")
+        self.assertNotIn("hunter2secret", C.redact('String s = "password=\\"hunter2secret\\"";'))
+        # values containing escaped quotes are still fully masked
+        self.assertNotIn("def123456",
+                         C.redact('{"client_secret": "abc\\"def123456"}'))
+        # an unescaped string whose value holds an escaped quote must not be
+        # split at the escaped quote (the strict pattern requires an escaped
+        # opening quote; the greedy pattern masks the whole value)
+        for sample in ('password = "abc\\" def123456"',
+                       'password = "abc\\", def123456"',
+                       'String k = "{\\"api_key\\": \\"abc\\\\\\" def123456\\"}";'):
+            out = C.redact(sample)
+            self.assertIn("[REDACTED]", out, f"not redacted: {sample!r}")
+            self.assertNotIn("def123456", out)
+        # single-quoted assignment values containing an escaped quote must be
+        # masked in full, not split at the backslash and leaked after it
+        for sample in (
+            "password = 'abc\\'def-pass'",
+            "db_password = 'it\\'s-secret'",
+            "secret_key = 'abc\\'def123'",
+        ):
+            out = C.redact(sample)
+            self.assertIn("[REDACTED]", out, f"not redacted: {sample!r}")
+            self.assertNotIn("def-pass", out)
+            self.assertNotIn("s-secret", out)
+            self.assertNotIn("def123", out)
+
+    def test_run_uses_isolated_child_env_verbatim(self):
+        """A child_env()-built environment must not be re-merged over host secrets."""
+        cfg = C.Config({"plugins": {"inherit_env": False}})
+        isolated = C.child_env(cfg)
+        isolated["SAFE_CHILD_ONLY"] = "1"
+        with mock.patch.dict(os.environ, {"MOBSF_API_KEY": "host-secret-key",
+                                          "NVD_API_KEY": "host-nvd-key"}), \
+             mock.patch("lib.common.subprocess.run",
+                        return_value=CompletedProcess([], 0, "", "")) as mrun:
+            C.run(["echo", "ok"], env=isolated)
+        child_env = mrun.call_args.kwargs["env"]
+        self.assertEqual(child_env.get("SECAUDIT_PLUGIN_ISOLATED"), "1")
+        self.assertEqual(child_env.get("SAFE_CHILD_ONLY"), "1")
+        self.assertNotIn("MOBSF_API_KEY", child_env)
+        self.assertNotIn("NVD_API_KEY", child_env)
+
+        # A partial overlay keeps the historical overlay semantics.
+        with mock.patch.dict(os.environ, {"HOST_MARKER": "1"}), \
+             mock.patch("lib.common.subprocess.run",
+                        return_value=CompletedProcess([], 0, "", "")) as mrun_partial:
+            C.run(["echo", "ok"], env={"JAVA_HOME": "/tmp/java"})
+        partial_env = mrun_partial.call_args.kwargs["env"]
+        self.assertEqual(partial_env.get("JAVA_HOME"), "/tmp/java")
+        self.assertEqual(partial_env.get("HOST_MARKER"), "1")
+
+    def test_redact_leaves_non_secret_json_alone(self):
+        """Over-redaction is a real cost: ordinary keys keep their values."""
+        for sample in ('{"app_name": "My Cool Application"}',
+                       '{"count": 42, "enabled": true}',
+                       '{"url": "https://example.com/api"}'):
+            self.assertEqual(C.redact(sample), sample)
+
+    def test_max_sev(self):
+        self.assertEqual(C.max_sev(["info", "medium", "low"]), "medium")
+        self.assertEqual(C.max_sev(["high", "critical", "medium"]), "critical")
+
+    def test_sdk_tool_resolution(self):
+        # Even if Android SDK is absent, find_sdk_tool should return None or string, not crash
+        tool = C.find_sdk_tool("nonexistent_binary_xyz")
+        self.assertIsNone(tool)
+
+    def test_default_config_sets_dynamic_uninstall_after(self):
+        with tempfile.TemporaryDirectory() as td:
+            orig_config = copy.deepcopy(C.CONFIG)
+            try:
+                cfg = C.load_config(Path(td) / "missing.json")
+                self.assertTrue(cfg["dynamic"]["uninstall_after"])
+            finally:
+                C.CONFIG.clear()
+                C.CONFIG.update(orig_config)
+
+
+class TestRunShellGuard(unittest.TestCase):
+    """common.run() must only ever receive an argv list."""
+
+    def test_string_command_is_refused(self):
+        with self.assertRaises(TypeError):
+            C.run("echo hello")
+        with self.assertRaises(TypeError):
+            C.run("echo %s" % "sensitive")
+
+    def test_list_command_still_executes(self):
+        p = C.run(["echo", "hello"])
+        self.assertEqual(p.returncode, 0)
+        self.assertIn("hello", p.stdout)
+
+    def test_explicit_shell_form_works(self):
+        # A shell is genuinely needed only rarely; when it is, the argv form
+        # is the opt-in ("sh -c"), never a bare string.
+        p = C.run(["sh", "-c", "echo hello"])
+        self.assertEqual(p.returncode, 0)
+        self.assertIn("hello", p.stdout)
+
+    def test_timeout_warning_renders_list_command(self):
+        p = C.run(["sleep", "5"], timeout=1, check=False)
+        self.assertEqual(p.returncode, 124)
+        self.assertIn("timeout after 1s", p.stderr)
+
+
+class TestConfigSchemaValidation(unittest.TestCase):
+    """Warn-only schema validation on config loading."""
+
+    def test_default_config_has_zero_warnings(self):
+        cfg = C.load_config()
+        warnings = C.validate_config(cfg)
+        self.assertEqual(warnings, [])
+
+    def test_unknown_top_level_section_warns(self):
+        cfg = {"unknown_section": {"foo": "bar"}}
+        with mock.patch.object(C, "warn") as mock_warn:
+            warnings = C.validate_config(cfg)
+            self.assertTrue(any("unknown top-level section: 'unknown_section'" in w for w in warnings))
+            mock_warn.assert_called()
+
+    def test_unknown_subkey_warns(self):
+        cfg = {"mobsf": {"enabled": True, "api_key": "secret", "typo_key": 123}}
+        with mock.patch.object(C, "warn") as mock_warn:
+            warnings = C.validate_config(cfg)
+            self.assertTrue(any("unknown key in 'mobsf': 'api_key'" in w for w in warnings))
+            self.assertTrue(any("unknown key in 'mobsf': 'typo_key'" in w for w in warnings))
+            mock_warn.assert_called()
+
+    def test_invalid_type_warns(self):
+        cfg = {"mobsf": {"enabled": "not_a_bool"}}
+        with mock.patch.object(C, "warn") as mock_warn:
+            warnings = C.validate_config(cfg)
+            self.assertTrue(any("expected bool, got str" in w for w in warnings))
+            mock_warn.assert_called()
+
+    def test_bool_for_int_warns(self):
+        cfg = {"device": {"boot_timeout_sec": True}}
+        with mock.patch.object(C, "warn") as mock_warn:
+            warnings = C.validate_config(cfg)
+            self.assertTrue(any("expected int, got bool" in w for w in warnings))
+            mock_warn.assert_called()
+
+    def test_deep_merge_non_dict_override_handled_safely(self):
+        base = {"paths": {"apks": "apks"}}
+        merged = C._deep_merge(base, [1, 2, 3])
+        self.assertEqual(merged, base)
+
+    def test_secrets_schema_validation_warnings(self):
+        cfg = {
+            "scan": {
+                "secrets": {
+                    "min_entropy": -1.0,
+                    "min_length": 0,
+                    "resource_file_max_bytes": -5,
+                    "resource_total_max_bytes": "huge",
+                }
+            }
+        }
+        with mock.patch.object(C, "warn"):
+            warnings = C.validate_config(cfg)
+            self.assertTrue(any("scan.secrets.min_entropy must be non-negative" in w for w in warnings))
+            self.assertTrue(any("scan.secrets.min_length must be at least 1" in w for w in warnings))
+            self.assertTrue(any("scan.secrets.resource_file_max_bytes must be at least 1" in w for w in warnings))
+            self.assertTrue(any("scan.secrets.resource_total_max_bytes expected int" in w for w in warnings))
+
+    def test_invalid_zap_mode_warns(self):
+        cfg = {"zap": {"mode": "extreme_attack"}}
+        with mock.patch.object(C, "warn") as mock_warn:
+            warnings = C.validate_config(cfg)
+            self.assertTrue(any("invalid zap.mode" in w for w in warnings))
+            mock_warn.assert_called()
+
+    def test_invalid_zap_scope_warns(self):
+        cfg = {"zap": {"scope": "target-list"}}
+        with mock.patch.object(C, "warn") as mock_warn:
+            warnings = C.validate_config(cfg)
+            self.assertTrue(any("invalid zap.scope 'target-list'" in w for w in warnings))
+            mock_warn.assert_called()
+
+    def test_zap_scope_value_is_normalized_before_validation(self):
+        self.assertEqual(C.validate_config({"zap": {"scope": " Observed "}}), [])
+
+    def test_invalid_zap_ports_warn(self):
+        cfg = {"zap": {"port": 0, "proxy_port": 70000}}
+        with mock.patch.object(C, "warn") as mock_warn:
+            warnings = C.validate_config(cfg)
+            self.assertTrue(any("zap.port must be between 1 and 65535" in w for w in warnings))
+            self.assertTrue(any("zap.proxy_port must be between 1 and 65535" in w for w in warnings))
+            mock_warn.assert_called()
+
+    def test_invalid_zap_host_warns_and_bad_port_not_copied(self):
+        with mock.patch.object(C, "warn") as mock_warn:
+            warnings = C.validate_config({"zap": {"host": "192.168.1.50"}})
+            self.assertTrue(any("invalid zap.host" in w and "loopback-only" in w for w in warnings))
+            mock_warn.assert_called()
+        with mock.patch.object(C, "warn"):
+            self.assertTrue(any("invalid zap.host" in w for w in C.validate_config({"zap": {"host": ""}})))
+            self.assertTrue(any("'zap.host' expected str" in w for w in C.validate_config({"zap": {"host": 123}})))
+            self.assertTrue(any("'zap.port' expected int, got bool" in w for w in C.validate_config({"zap": {"port": True}})))
+            self.assertTrue(any("'zap.proxy_port' expected int, got bool" in w for w in C.validate_config({"zap": {"proxy_port": True}})))
+            self.assertTrue(any("'zap.port' expected int, got float" in w for w in C.validate_config({"zap": {"port": 9090.5}})))
+        for lb in ("::1", "[::1]", "localhost"):
+            self.assertEqual(C.validate_config({"zap": {"host": lb}}), [], lb)
+
+        old_cfg = C.CONFIG
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                for raw_port, substr in (
+                    (0, "zap.port must be between 1 and 65535"),
+                    ("bad", "'zap.port' expected int"),
+                    (True, "'zap.port' expected int, got bool"),
+                ):
+                    cfg_path = Path(td) / "cfg.json"
+                    cfg_path.write_text(json.dumps({"zap": {"port": raw_port}}), encoding="utf-8")
+                    with mock.patch.object(C, "warn") as mock_warn:
+                        loaded = C.load_config(cfg_path)
+                    msgs = [str(a) for call in mock_warn.call_args_list for a in call[0]]
+                    self.assertTrue(any(substr in m for m in msgs), msgs)
+                    self.assertFalse(any("proxy_port" in m for m in msgs), msgs)
+                    self.assertEqual(loaded.get("zap.proxy_port"), 8090)
+        finally:
+            C.CONFIG = old_cfg
+
+    def test_invalid_confidence_weights_warn(self):
+        cfg = {"report": {"confidence_weights": {"confirmed": 1.0, "likely": "not_a_num", "invalid_band": 0.5, "potential": -0.2}}}
+        with mock.patch.object(C, "warn") as mock_warn:
+            warnings = C.validate_config(cfg)
+            self.assertTrue(any("unknown confidence level 'invalid_band'" in w for w in warnings))
+            self.assertTrue(any("expected float/int, got str" in w for w in warnings))
+            self.assertTrue(any("must be between 0.0 and 1.0" in w for w in warnings))
+            mock_warn.assert_called()
+
+    def test_evidence_locations_schema_validation(self):
+        cfg = {"report": {"evidence_locations": 20}}
+        warnings = C.validate_config(cfg)
+        self.assertEqual(warnings, [])
+
+        for invalid_val in ("fifteen", True, False, 0, -5):
+            cfg = {"report": {"evidence_locations": invalid_val}}
+            with mock.patch.object(C, "warn") as mock_warn:
+                warnings = C.validate_config(cfg)
+                self.assertTrue(
+                    any("report.evidence_locations expected positive integer" in w for w in warnings),
+                    f"Expected warning for {invalid_val!r}",
+                )
+                mock_warn.assert_called()
+
+    def test_inert_config_keys_warn(self):
+        inert_samples = [
+            ("device", "emulator_noroot", "Default"),
+            ("device", "boot_timeout_sec", 180),
+            ("frida", "spawn_timeout_sec", 60),
+            ("tools", "jadx_gui", "tools/jadx/bin/jadx-gui"),
+            ("tools", "sdkmanager", ""),
+            ("zap", "use_system_ca", True),
+        ]
+        for sec, key, val in inert_samples:
+            cfg = {sec: {key: val}}
+            with mock.patch.object(C, "warn") as mock_warn:
+                warnings = C.validate_config(cfg)
+                expected_sub = f"'{sec}.{key}' is documented but inert"
+                self.assertTrue(
+                    any(expected_sub in w for w in warnings),
+                    f"Expected inert warning for {sec}.{key}, got: {warnings}",
+                )
+                mock_warn.assert_called()
+
+        # mobsf.container is an active config key and should not warn as inert
+        with mock.patch.object(C, "warn") as mock_warn:
+            warnings = C.validate_config({"mobsf": {"container": "custom-container"}})
+            self.assertFalse(any("is documented but inert" in w for w in warnings))
+
+
+class TestWorkdirResolution(unittest.TestCase):
+    """Regression tests for canonical work directory resolution."""
+
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.wd = Path(self.td.name)
+        self.old_work_dir = os.environ.get("SECAUDIT_WORK_DIR")
+        os.environ["SECAUDIT_WORK_DIR"] = str(self.wd)
+
+    def tearDown(self):
+        if self.old_work_dir is not None:
+            os.environ["SECAUDIT_WORK_DIR"] = self.old_work_dir
+        else:
+            os.environ.pop("SECAUDIT_WORK_DIR", None)
+        self.td.cleanup()
+
+    def test_apk_path_marker_precedence(self):
+        apk_a = self.wd / "app_alpha.apk"
+        apk_a.write_bytes(b"dummy_a")
+        app_dir = self.wd / "com.example.alpha"
+        app_dir.mkdir(parents=True)
+        (app_dir / "apk.path").write_text(str(apk_a.resolve()), encoding="utf-8")
+
+        resolved = C.workdir_for(apk_a)
+        self.assertEqual(resolved, app_dir)
+
+    def test_cross_fixture_workdir_isolation(self):
+        app_a_dir = self.wd / "com.example.alpha"
+        app_a_dir.mkdir(parents=True)
+        C.write_json(app_a_dir / "inventory.json", {"package": "com.example.alpha"})
+
+        apk_b = self.wd / "beta_app.apk"
+        apk_b.write_bytes(b"dummy_b")
+
+        resolved_b = C.workdir_for(apk_b)
+        self.assertNotEqual(resolved_b, app_a_dir)
+        self.assertEqual(resolved_b, self.wd / "beta_app")
+
+    def test_stem_fallback(self):
+        apk = self.wd / "custom_target.apk"
+        apk.write_bytes(b"dummy")
+        resolved = C.workdir_for(apk)
+        self.assertEqual(resolved, self.wd / "custom_target")
+
+
+class TestWorkdirResolverSingle(unittest.TestCase):
+    """Tests verifying single workdir resolution across path variants."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="secaudit-test-resolver-"))
+        self.old_config = dict(C.CONFIG)
+        C.CONFIG["paths"] = {
+            "work": str(self.root / "work"),
+            "reports": str(self.root / "reports"),
+        }
+        self.apk = self.root / "test-app.apk"
+        with zipfile.ZipFile(self.apk, "w") as z:
+            z.writestr("classes.dex", b"dummy")
+
+    def tearDown(self):
+        C.CONFIG.clear()
+        C.CONFIG.update(self.old_config)
+        shutil.rmtree(self.root, ignore_errors=True)
+
+    def test_relative_symlink_absolute_resolve_to_same_workdir(self):
+        from lib import inventory
+
+        symlink_apk = self.root / "symlink-app.apk"
+        symlink_apk.symlink_to(self.apk)
+
+        cwd = Path.cwd()
+        rel_apk = self.apk.relative_to(cwd) if self.apk.is_relative_to(cwd) else Path(os.path.relpath(self.apk, cwd))
+        inventory.inventory(rel_apk)
+
+        resolved_workdir = C.workdir_for(self.apk)
+        marker = resolved_workdir / "apk.path"
+        self.assertTrue(marker.exists())
+        self.assertEqual(marker.read_text(encoding="utf-8").strip(), str(self.apk.resolve()))
+
+        dir_rel = C.workdir_for(rel_apk)
+        dir_sym = C.workdir_for(symlink_apk)
+        dir_abs = C.workdir_for(self.apk.resolve())
+        self.assertEqual(dir_rel, resolved_workdir)
+        self.assertEqual(dir_sym, resolved_workdir)
+        self.assertEqual(dir_abs, resolved_workdir)
+
+
+class TestWorkDirFallback(unittest.TestCase):
+    def setUp(self):
+        self.old_config = C.CONFIG
+        self.old_work = os.environ.get("SECAUDIT_WORK_DIR")
+        self.old_reports = os.environ.get("SECAUDIT_REPORTS_DIR")
+        self.old_fallback = dict(C._FALLBACK_DIRS)
+        C._FALLBACK_DIRS.clear()
+
+    def tearDown(self):
+        C.CONFIG = self.old_config
+        if self.old_work is not None:
+            os.environ["SECAUDIT_WORK_DIR"] = self.old_work
+        else:
+            os.environ.pop("SECAUDIT_WORK_DIR", None)
+        if self.old_reports is not None:
+            os.environ["SECAUDIT_REPORTS_DIR"] = self.old_reports
+        else:
+            os.environ.pop("SECAUDIT_REPORTS_DIR", None)
+        C._FALLBACK_DIRS.clear()
+        C._FALLBACK_DIRS.update(self.old_fallback)
+
+    def test_fallback_mode_0700_and_logging(self):
+        with tempfile.TemporaryDirectory() as td:
+            unwritable = Path(td) / "unwritable_work"
+            os.environ["SECAUDIT_WORK_DIR"] = str(unwritable)
+            captured_warnings = []
+            with mock.patch.object(C, "_is_writable", return_value=False), \
+                 mock.patch.object(C, "warn", side_effect=captured_warnings.append):
+                fb = C.work_dir()
+                self.assertTrue(fb.exists())
+                mode = fb.stat().st_mode & 0o777
+                self.assertEqual(mode, 0o700)
+                self.assertTrue(any("unwritable work directory" in w and "mode 0700" in w for w in captured_warnings))
+
+    def test_foreign_owned_preexisting_dir_refused(self):
+        with tempfile.TemporaryDirectory() as td:
+            foreign_dir = Path(td) / "foreign_work"
+            foreign_dir.mkdir()
+            os.environ["SECAUDIT_WORK_DIR"] = str(foreign_dir)
+
+            class FakeStat:
+                st_uid = (os.getuid() + 1000) if hasattr(os, "getuid") else 9999
+                st_mode = 0o755
+
+            with mock.patch("pathlib.Path.stat", return_value=FakeStat()):
+                with self.assertRaises(SystemExit) as cm:
+                    C.work_dir()
+                self.assertEqual(cm.exception.code, 2)
+
+    def test_root_permitted_on_foreign_dir(self):
+        with tempfile.TemporaryDirectory() as td:
+            foreign_dir = Path(td) / "foreign_work"
+            foreign_dir.mkdir()
+            os.environ["SECAUDIT_WORK_DIR"] = str(foreign_dir)
+
+            class FakeStat:
+                st_uid = 1000
+                st_mode = 0o755
+
+            with mock.patch("pathlib.Path.stat", return_value=FakeStat()), \
+                 mock.patch("os.getuid", return_value=0), \
+                 mock.patch.object(C, "_is_writable", return_value=True):
+                wd = C.work_dir()
+                self.assertEqual(wd, foreign_dir)
+
+
+class TestSlugify(unittest.TestCase):
+    def test_special_and_edge_cases(self):
+        self.assertEqual(C.slugify(""), "_")
+        self.assertEqual(C.slugify("."), "_")
+        self.assertEqual(C.slugify(".."), "_")
+        self.assertEqual(C.slugify("..."), "_")
+        self.assertEqual(C.slugify(".hidden"), "hidden")
+        self.assertEqual(C.slugify("./x"), "x")
+        self.assertEqual(C.slugify("../../x"), "x")
+        self.assertEqual(C.slugify("com.example.app"), "com.example.app")
+        self.assertEqual(C.slugify("My Test App"), "My_Test_App")
+        self.assertEqual(C.slugify("foo/bar/baz"), "foo_bar_baz")
+        self.assertEqual(C.slugify("___"), "_")
+
+
+class TestMirrorLists(unittest.TestCase):
+    def setUp(self):
+        self.old_config = C.CONFIG
+
+    def tearDown(self):
+        C.CONFIG = self.old_config
+
+    def test_hook_list_identity(self):
+        from lib import dynamic as D
+
+        cfg = C.load_config()
+        config_hooks = cfg.get("frida", {}).get("hooks", [])
+        self.assertEqual(config_hooks, C.DEFAULT_FRIDA_HOOKS)
+        self.assertEqual(D.DEFAULT_HOOKS, C.DEFAULT_FRIDA_HOOKS)
+        self.assertEqual(D.DEFAULT_HOOKS, config_hooks)
+
+        frida_dir = C.AUDIT / "frida"
+        on_disk = sorted(p.stem for p in frida_dir.glob("*.js") if p.name != "_util.js")
+        self.assertEqual(sorted(C.DEFAULT_FRIDA_HOOKS), on_disk)
+        self.assertEqual(sorted(D.DEFAULT_HOOKS), on_disk)
+
+    def test_stage_artefacts_read_by_report(self):
+        from lib import coverage as COV
+        from lib import report as R
+        import inspect
+
+        source = inspect.getsource(R.load_findings)
+        for stage, rel_path in COV.STAGE_ARTEFACTS.items():
+            if stage == "inventory":
+                continue
+            fname = Path(rel_path).name
+            self.assertIn(fname, source, f"{fname} should be referenced in load_findings")
+
+        render_source = inspect.getsource(R.render_app)
+        self.assertIn("inventory.json", render_source)
+
+    def test_clean_preserves_all_report_artefacts(self):
+        from lib import clean as CL
+        from lib import coverage as COV
+
+        preserved = set(COV.STAGE_ARTEFACTS.values()) | {"apk.path", "findings.all.json"}
+        for art in preserved:
+            parts = Path(art).parts
+            top_dir = parts[0] if len(parts) > 1 else None
+            fname = parts[-1]
+            if top_dir:
+                self.assertNotIn(top_dir, CL.RECLAIMABLE, f"{top_dir} should not be reclaimable")
+            self.assertNotIn(fname, CL.DYNAMIC_SCRATCH, f"{fname} should not be dynamic scratch")
+
+        with tempfile.TemporaryDirectory() as td:
+            pkg_dir = Path(td) / "com.example.test"
+            pkg_dir.mkdir(parents=True)
+            for art in preserved:
+                fpath = pkg_dir / art
+                fpath.parent.mkdir(parents=True, exist_ok=True)
+                fpath.write_text("{}", encoding="utf-8")
+
+            (pkg_dir / "apktool").mkdir()
+            (pkg_dir / "apktool" / "temp.txt").write_text("reclaim me")
+            (pkg_dir / "dynamic" / "events.json").write_text("scratch")
+
+            CL.clean_dir(pkg_dir)
+
+            for art in preserved:
+                self.assertTrue((pkg_dir / art).exists(), f"clean deleted {art}")
+            self.assertFalse((pkg_dir / "apktool").exists())
+            self.assertFalse((pkg_dir / "dynamic" / "events.json").exists())
+
+    def test_redact_rules_and_positive_exist_in_catalogue(self):
+        from lib import rules_code as RC
+        from lib import rules_manifest as RM
+        from lib import report as R
+
+        catalogue = (
+            {r["id"] for r in RC.RULES}
+            | {r["id"] for r in RC.NATIVE_RULES}
+            | {r["id"] for r in RC.SMALI_RULES}
+            | set(RM.MANIFEST_RULES.keys())
+            | set(RC.RULE_META.keys())
+        )
+        for rid in RC.REDACT_RULES:
+            self.assertIn(rid, catalogue, f"REDACT_RULES entry {rid} not in catalogue")
+        for rid in RC.POSITIVE:
+            self.assertIn(rid, catalogue, f"POSITIVE entry {rid} not in catalogue")
+        for rid in R.POSITIVE_IDS:
+            if not rid.startswith("DYN-"):
+                self.assertIn(rid, catalogue, f"POSITIVE_IDS entry {rid} not in catalogue")
+
+    def test_java_and_smali_cleartext_denylists_identical(self):
+        from lib import rules_code as RC
+
+        java_rule = next(r for r in RC.RULES if r["id"] == "NET-CLEARTEXT")
+        smali_rule = next(r for r in RC.SMALI_RULES if r["id"] == "NET-CLEARTEXT")
+
+        self.assertIn(RC._NET_CLEARTEXT_LOOKAHEAD, java_rule["regex"])
+        self.assertIn(RC._NET_CLEARTEXT_LOOKAHEAD, smali_rule["regex"])
+
+    def test_baseline_edge_cases(self):
+        from lib import report as R
+
+        with tempfile.TemporaryDirectory() as td:
+            bpath = Path(td) / "baseline.json"
+            with mock.patch.object(C, "baseline_path", return_value=bpath):
+                self.assertEqual(R.load_baseline(), [])
+
+            bpath.write_text('["not a dict"]', encoding="utf-8")
+            with mock.patch.object(C, "baseline_path", return_value=bpath):
+                self.assertEqual(R.load_baseline(), [])
+
+            bpath.write_text('{"suppressions": "invalid"}', encoding="utf-8")
+            with mock.patch.object(C, "baseline_path", return_value=bpath):
+                self.assertEqual(R.load_baseline(), [])
+
+            data = {
+                "version": 1,
+                "suppressions": [
+                    {"rule_id": "CRYPTO-ECB", "package": "com.scoped.app", "reason": "legacy testing"},
+                    {"rule_id": "NET-CLEARTEXT", "reason": "internal network only"},
+                    "invalid-entry",
+                    {"missing_rule_id": True},
+                ]
+            }
+            C.write_json(bpath, data)
+            with mock.patch.object(C, "baseline_path", return_value=bpath):
+                entries = R.load_baseline()
+                self.assertEqual(len(entries), 2)
+
+                findings = [
+                    {"rule_id": "CRYPTO-ECB", "title": "ECB Mode"},
+                    {"rule_id": "NET-CLEARTEXT", "title": "Cleartext"},
+                    {"rule_id": "UNKNOWN-RULE", "title": "Unknown"},
+                ]
+
+                R.apply_baseline(findings, package="com.other.app")
+                self.assertFalse(findings[0].get("suppressed", False))
+                self.assertTrue(findings[1].get("suppressed", False))
+                self.assertFalse(findings[2].get("suppressed", False))
+
+                findings[0].pop("suppressed", None)
+                findings[0].pop("suppression", None)
+                R.apply_baseline(findings, package="com.scoped.app")
+                self.assertTrue(findings[0].get("suppressed", False))
+
+
+class TestConfigObject(unittest.TestCase):
+    """Configuration container tests for dot-path access, dict compatibility, and isolation."""
+
+    def test_config_is_dict_subclass(self):
+        cfg = C.Config({"key": "val"})
+        self.assertIsInstance(cfg, dict)
+        self.assertEqual(cfg["key"], "val")
+        self.assertEqual(cfg.get("key"), "val")
+
+    def test_config_get_dotted_path(self):
+        cfg = C.Config({
+            "report": {
+                "evidence_locations": 15,
+                "confidence_weights": {"confirmed": 1.0, "likely": 0.75},
+            },
+            "paths": {"work": "/custom/work"},
+        })
+        self.assertEqual(cfg.get("report.evidence_locations"), 15)
+        self.assertEqual(cfg.get("report.confidence_weights.confirmed"), 1.0)
+        self.assertEqual(cfg.get("paths.work"), "/custom/work")
+
+    def test_config_get_dotted_path_default(self):
+        cfg = C.Config({"report": {"evidence_locations": 15}})
+        self.assertEqual(cfg.get("report.missing_key", "default_val"), "default_val")
+        self.assertEqual(cfg.get("missing_section.missing_key", 42), 42)
+        self.assertIsNone(cfg.get("missing_section.missing_key"))
+
+    def test_config_get_iterable_path(self):
+        cfg = C.Config({"report": {"evidence_locations": 15}})
+        self.assertEqual(cfg.get(["report", "evidence_locations"]), 15)
+        self.assertEqual(cfg.get(("report", "evidence_locations")), 15)
+        self.assertEqual(cfg.get(["missing", "key"], "fallback"), "fallback")
+
+    def test_config_get_none_value_returns_default(self):
+        cfg = C.Config({"report": {"evidence_locations": None}})
+        self.assertEqual(cfg.get("report.evidence_locations", 15), 15)
+
+    def test_config_copy_is_independent(self):
+        cfg = C.Config({"paths": {"work": "work1"}})
+        copy_cfg = cfg.copy()
+        copy_cfg["paths"]["work"] = "work2"
+        self.assertEqual(cfg.get("paths.work"), "work1")
+        self.assertEqual(copy_cfg.get("paths.work"), "work2")
+
+    def test_as_config_utility(self):
+        cfg = C.Config({"a": 1})
+        self.assertIs(C.as_config(cfg), cfg)
+        plain = {"b": 2}
+        converted = C.as_config(plain)
+        self.assertIsInstance(converted, C.Config)
+        self.assertEqual(converted.get("b"), 2)
+        from_none = C.as_config(None)
+        self.assertIsInstance(from_none, C.Config)
+        self.assertIs(from_none, C.CONFIG)
+
+    def test_stage_run_accepts_explicit_config_instance(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            work = p / "custom_work"
+            reports = p / "custom_reports"
+            work.mkdir()
+            reports.mkdir()
+            apk = p / "sample.apk"
+            apk.write_bytes(b"PK...")
+            app_work = work / "com.example.sample"
+            app_work.mkdir()
+            (app_work / "apk.path").write_text(str(apk))
+            C.write_json(app_work / "inventory.json", {"package": "com.example.sample", "sha256": "123"})
+            C.write_json(app_work / "static.json", {
+                "package": "com.example.sample",
+                "findings": [
+                    {
+                        "rule_id": "RULE-TEST",
+                        "title": "Test Finding",
+                        "severity": "high",
+                        "confidence": "confirmed",
+                        "locations": [{"file": f"com/example/Foo.java:{i}"} for i in range(1, 8)],
+                    },
+                    {
+                        "rule_id": "RULE-TEST",
+                        "title": "Test Finding",
+                        "severity": "high",
+                        "confidence": "confirmed",
+                        "locations": [{"file": f"com/example/Bar.java:{i}"} for i in range(1, 8)],
+                    },
+                ],
+            })
+
+            explicit_cfg = C.Config({
+                "paths": {"work": str(work), "reports": str(reports)},
+                "report": {"evidence_locations": 7},
+            })
+
+            env_clean = {k: v for k, v in os.environ.items() if k not in ("SECAUDIT_WORK_DIR", "SECAUDIT_REPORTS_DIR")}
+            with mock.patch.dict("os.environ", env_clean, clear=True):
+                self.assertEqual(C.work_dir(cfg=explicit_cfg), work)
+                self.assertEqual(C.reports_dir(cfg=explicit_cfg), reports)
+
+                rc = R.run([apk], cfg=explicit_cfg)
+                self.assertEqual(rc, 0)
+                report_file = reports / "com.example.sample-report.md"
+                self.assertTrue(report_file.exists())
+                findings = R.load_findings(app_work.name, cfg=explicit_cfg)
+                self.assertEqual(len(findings[0]["locations"]), 7)
+                self.assertTrue(findings[0].get("locations_truncated"))
+
+    def test_load_config_preserves_caller_mutations_and_returns_config(self):
+        orig_config = copy.deepcopy(dict(C.CONFIG))
+        try:
+            C.CONFIG["caller_custom_key"] = "caller_custom_val"
+            with mock.patch("lib.preflight.run", return_value=0):
+                A.main(["preflight"])
+            self.assertEqual(C.CONFIG.get("caller_custom_key"), "caller_custom_val")
+        finally:
+            C.CONFIG.clear()
+            C.CONFIG.update(orig_config)
+
+    def test_module_helpers_honor_explicit_config(self):
+        from lib import device as D, frida_setup as FS, osv, zap as Z
+
+        custom_cfg = C.Config({
+            "device": {"install_flags": "-g -r -d"},
+            "frida": {"checksums": {"custom-asset.xz": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}},
+            "zap": {"mode": "protect", "port": 9999, "host": "192.168.1.100", "api_key_env": "CUSTOM_ZAP_KEY_ENV"},
+            "sca": {"osv": {"enabled": False}},
+        })
+
+        # device install flags
+        self.assertEqual(D.install_flags(cfg=custom_cfg), ["-g", "-r", "-d"])
+
+        # frida setup checksums
+        self.assertEqual(
+            FS._configured_sha256("custom-asset.xz", cfg=custom_cfg),
+            "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+        )
+
+        # zap url and mode
+        self.assertEqual(Z._configured_mode(cfg=custom_cfg), "protect")
+        self.assertEqual(Z._url("/version", cfg=custom_cfg), "http://192.168.1.100:9999/JSON/version")
+
+        # osv query batch accepts custom config
+        self.assertEqual(osv.query_batch([], cfg=custom_cfg), [])
+
+    def test_doc_test_counts_match_suite(self):
+        readme = (ROOT / "audit" / "README.md").read_text(encoding="utf-8")
+        agents = (ROOT / "AGENTS.md").read_text(encoding="utf-8")
+
+        # The documented counts are measured from the real suite at test time
+        # (never hand-maintained); the baseline skip count is derived from
+        # source, so the numbers stay stable under any pytest invocation.
+        passed, skipped, _collected = _suite_test_counts()
+        self.assertIn(f"{passed} passed, {skipped} skipped", readme)
+        self.assertTrue(re.search(rf"{passed} passed,\s+{skipped} skipped", agents))
+        self.assertIn("rule corpus verification", agents)
+        self.assertIn("suite test coverage", agents)
+
+    def test_no_test_method_is_shadowed(self):
+        # A duplicate method name in one class silently overrides the other;
+        # this runs outside the doc test so the failure names the culprit.
+        self.assertEqual(_shadowed_test_methods(), [])
+
+
+class TestConsistentLogging(unittest.TestCase):
+    """Consistent structured logging format across levels and modules."""
+
+    def test_all_levels_emit_expected_tags_and_streams(self):
+        out = io.StringIO()
+        err = io.StringIO()
+        with mock.patch.dict(os.environ, {"SECAUDIT_LOG_TS": ""}), \
+             mock.patch("sys.stdout", out), \
+             mock.patch("sys.stderr", err):
+            C.log("starting")
+            C.ok("done")
+            C.warn("careful")
+            C.info("note")
+            C.err("boom")
+        self.assertEqual(
+            out.getvalue().splitlines(),
+            ["[+] starting", "[ok] done", "[!] careful", "[i] note"],
+        )
+        self.assertEqual(err.getvalue().splitlines(), ["[x] boom"])
+
+    def test_module_prefix_formatting(self):
+        out = io.StringIO()
+        err = io.StringIO()
+        with mock.patch.dict(os.environ, {"SECAUDIT_LOG_TS": ""}), \
+             mock.patch("sys.stdout", out), \
+             mock.patch("sys.stderr", err):
+            C.log("running", module="static")
+            C.err("failed", module="mobsf")
+        self.assertEqual(out.getvalue().strip(), "[+] static: running")
+        self.assertEqual(err.getvalue().strip(), "[x] mobsf: failed")
+
+    def test_optional_timestamp_prefix(self):
+        for truthy in ("1", "true", "yes", "on", "TRUE", "Yes"):
+            out = io.StringIO()
+            with mock.patch.dict(os.environ, {"SECAUDIT_LOG_TS": truthy}), \
+                 mock.patch("sys.stdout", out):
+                C.info("timed", module="static")
+            self.assertRegex(out.getvalue().strip(), r"^\d{2}:\d{2}:\d{2} \[i\] static: timed$")
+
+        for falsy in ("", "0", "false", "no", "off"):
+            out_off = io.StringIO()
+            with mock.patch.dict(os.environ, {"SECAUDIT_LOG_TS": falsy}), \
+                 mock.patch("sys.stdout", out_off):
+                C.info("untimed")
+            self.assertEqual(out_off.getvalue().strip(), "[i] untimed")
+
+    def test_empty_message_and_module_sanitization(self):
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, {"SECAUDIT_LOG_TS": ""}), \
+             mock.patch("sys.stdout", out):
+            C.log("")
+            C.warn("ok", module="stat\r\nic\n")
+        lines = out.getvalue().splitlines()
+        self.assertEqual(lines, ["[+] ", "[!] static: ok"])
+
+    def test_die_routes_through_err_format(self):
+        err = io.StringIO()
+        with mock.patch.dict(os.environ, {"SECAUDIT_LOG_TS": ""}), \
+             mock.patch("sys.stderr", err):
+            with self.assertRaises(SystemExit) as cm:
+                C.die("bad input", code=3)
+        self.assertEqual(cm.exception.code, 3)
+        self.assertEqual(err.getvalue().strip(), "[x] FATAL: bad input")
+
+
+if __name__ == "__main__":
+    unittest.main()

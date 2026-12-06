@@ -66,7 +66,7 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1495 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1498 passed,
   6 skipped (~60s). No device or network is touched, but the fixture-pipeline
   tests in `TestFindingIdentityStability` do invoke apktool/jadx, so a checkout
   without the vendored tools is not assumed green. (The count is asserted
@@ -75,9 +75,17 @@ discrepancy and fix the right doc — don't silently pick one.
   Fixture smoke tests: `SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke`
   (runs vulnerable `TestFixtureSmoke`, clean `TestCleanFixtureSmoke`, v1-only `TestV1OnlyFixtureSmoke`, and obfuscated `TestObfuscatedFixtureSmoke`).
   Live device test: `.venv/bin/python -m pytest -q -k TestDeviceSmoke --requires-device`.
-  Single test: `.venv/bin/python -m pytest tests/test_audit.py::TestZapProxy`.
-  The unittest equivalents also work: `.venv/bin/python -m unittest tests.test_audit`
+  Single test: `.venv/bin/python -m pytest tests/test_zap.py::TestZapProxy`.
+  The unittest equivalents also work: `.venv/bin/python -m unittest tests.test_zap`
   or `.venv/bin/python -m unittest discover -s tests -t .`.
+  The core-library tests live in area files (`test_core_common`,
+  `test_tooling_cli`, `test_zap`, `test_mobsf`, `test_sca_deps`,
+  `test_dynamic_driver`, `test_frida_hooks`, `test_inventory_manifest`,
+  `test_rules_detections`, `test_rules_repairs`, `test_rule_corpus_samples`,
+  `test_report_core`, `test_stage_pipeline`, `test_evidence_findings`,
+  `test_secrets`, `test_fixture_smoke`, `test_suite_meta`), with the suite-count
+  helpers in the non-test module `tests/_suite_meta.py`; the class names are
+  unchanged, so `-k` selectors keep working across the split.
   Config defaults: `./scripts/check_config_defaults.py` fails the build when
   `audit/config.json` and `default_config()` (`lib/common/config.py`) drift —
   a key on only one side, an undocumented value difference, a type change, a
@@ -190,6 +198,20 @@ discrepancy and fix the right doc — don't silently pick one.
   module that owns a helper (e.g. `mock.patch("lib.static_manifest._paths_findings", ...)` for an
   intra-module helper); only the facade driver's direct call targets (`lib.static.<substage>` /
   `lib.report.<fn>`) are still interceptable via the facade name.
+  **The facade re-export tax is pinned** by
+  `tests/test_split_modules.py::TestFacadePrivateReExportTax`: a facade
+  (`static`, `report`, `dynamic`, `common`) may re-export a *private* submodule
+  name only when (a) the facade's own code uses it, (b) something reaches it
+  through the facade (string patch target, module-alias attribute access, or a
+  direct private import), or (c) its bare name is mentioned somewhere else in
+  the tree, so a dynamic `getattr(module, "name")` consumer cannot be ruled
+  out — `audit.py` accesses `static._EXTERNAL_STAGE_RECORDER` exactly that way,
+  which is why a static "no consumers" scan is not sufficient evidence to
+  delete a re-export.  Anything else is a dead seam and must be deleted from
+  both the import block and `__all__`; the per-facade private counts are
+  ratcheted downward in `PINNED_PRIVATE_COUNTS` (F8 trimmed 31 dead names:
+  179 → 150 private re-exports), so widening the surface is a deliberate,
+  test-failing act.
 - Plugins — external analyzers are subprocess-only; their Python is *never*
   imported into the SecAudit process.  The host is `audit/lib/plugins/runner.py`
   (discovery of `audit/plugins/<name>/plugin.json`, manifest validation with a

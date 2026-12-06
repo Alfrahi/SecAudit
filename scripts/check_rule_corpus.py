@@ -21,7 +21,7 @@ if str(ROOT) not in sys.path:
 
 from lib import rules_code as RC
 from lib import rules_manifest as RM
-from tests.test_audit import TestRuleCorpus
+from tests.test_rule_corpus_samples import TestRuleCorpus
 from tests.test_rule_corpus import (
     TestManifestRuleCorpus,
     TestNativeRuleCorpus,

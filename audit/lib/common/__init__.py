@@ -57,10 +57,8 @@ from .baseline import (
 )
 from .cache import (
     _atomic_write_json,
-    _CACHE_LOCK,
     _cache_tree_size,
     _evict_cache_lru_unlocked,
-    _HELD_FILE_LOCKS,
     _INDEX_LOCK,
     _locked_op,
     _MANIFEST_LOCK,
@@ -87,14 +85,10 @@ from .config import (
     validate_config,
 )
 from .exec import (
-    _TOOL_ENV_ALLOWLIST,
-    _coerce_output,
     child_env,
     run,
 )
 from .log import (
-    _emit_log,
-    _log_ts,
     die,
     err,
     info,
@@ -118,7 +112,6 @@ from .misc import (
 from .paths import (
     _check_dir_ownership,
     _FALLBACK_DIRS,
-    _is_safe_slug,
     _is_writable,
     _resolve_fallback_dir,
     _TEMP_DIRS,
@@ -128,7 +121,6 @@ from .paths import (
     LIB,
     load_work_index,
     P,
-    _read_work_index_unlocked,
     remove_work_index_entry,
     reports_dir,
     ROOT,
@@ -141,15 +133,11 @@ from .paths import (
 from .redact import (
     _KEY_NAMES,
     _redact_patterns,
-    _SINK_EXPR_ATOM,
-    _SINK_KEY_NAMES,
-    _sink_expr,
     redact,
     redact_data,
 )
 from .stage import (
     DEFAULT_STAGE_BUDGETS,
-    _parse_positive_budget,
     _sync_consolidated_manifest,
     clear_stage_status,
     hash_stage_artefacts,
@@ -164,8 +152,6 @@ from .stage import (
 )
 from .tools import (
     _committed_tool_paths,
-    _configured_tool,
-    _tool_setting,
     _tool_version_fast,
     analyzers_venv_bin,
     find_sdk_tool,
@@ -216,15 +202,18 @@ __all__ = [
     "SEV_ORDER", "SEV_LABEL", "max_sev", "evidence_locations_cap",
     "read_json", "write_json", "sha256_file", "slugify", "now_iso",
     "package_version", "package_url",
-    # Private names the suite pins for monkeypatch/compat purposes.
-    "_KEY_NAMES", "_SINK_KEY_NAMES", "_SINK_EXPR_ATOM", "_sink_expr",
-    "_redact_patterns", "_TOOL_ENV_ALLOWLIST", "_coerce_output",
-    "_MANIFEST_LOCK", "_INDEX_LOCK", "_CACHE_LOCK", "_HELD_FILE_LOCKS",
-    "_locked_op", "_atomic_write_json", "_parse_positive_budget",
+    # Private names kept reachable through the facade: either something in
+    # the tree reads them here (a live monkeypatch seam or a cross-module
+    # call), or they are named dynamically somewhere and so cannot be proven
+    # dead. `tests/test_split_modules.py` pins this set and the rules for it.
+    "_KEY_NAMES",
+    "_redact_patterns",
+    "_MANIFEST_LOCK", "_INDEX_LOCK",
+    "_locked_op", "_atomic_write_json",
     "_sync_consolidated_manifest", "_deep_merge", "_is_writable",
     "_FALLBACK_DIRS", "_TEMP_DIRS", "_check_dir_ownership",
-    "_resolve_fallback_dir", "_is_safe_slug", "_read_work_index_unlocked",
-    "_committed_tool_paths", "_configured_tool", "_tool_setting",
+    "_resolve_fallback_dir",
+    "_committed_tool_paths",
     "_tool_version_fast", "_cache_tree_size", "_next_lru_ns",
-    "_evict_cache_lru_unlocked", "_log_ts", "_emit_log",
+    "_evict_cache_lru_unlocked",
 ]
