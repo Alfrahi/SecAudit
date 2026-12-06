@@ -43,6 +43,10 @@ jobs:
         run: |
           python scripts/check_rule_corpus.py --strict
 
+      - name: Check config defaults drift
+        run: |
+          python scripts/check_config_defaults.py
+
       - name: Verify golden reports
         run: |
           python scripts/regen_golden_reports.py --check

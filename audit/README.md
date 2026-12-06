@@ -332,7 +332,7 @@ machine-specific absolute paths.
     "jadx": "tools/jadx/bin/jadx",
     "dependency_check": "tools/dependency-check/bin/dependency-check.sh",
     "zap_sh": "tools/zap/zap.sh",
-    "apksigner": "", "aapt2": "", "android_sdk": ""
+    "apksigner": "", "bundletool": "", "aapt2": "", "android_sdk": ""
   },
 
   "device": {
@@ -512,6 +512,31 @@ Two mirror-relationships must be kept in sync when editing:
 * A new rule id in `rules_code.py` / `rules_manifest.py` and its `RULE_META`
   entry with `remediation` + `verify` (a test fails otherwise), plus
   `REDACT_RULES` when matches can contain a secret.
+
+### Defaults and the file must not drift
+
+`load_config()` merges the file above over the in-code defaults returned by
+`lib/common/config.py:default_config()`. The two are therefore two copies of one
+setting surface: the file is the documented one, the defaults are what a
+*missing* or unreadable file falls back to. `scripts/check_config_defaults.py`
+(run by CI) keeps them from drifting silently, asserting that
+
+* every key in the file has an in-code default with the same JSON type, and
+  every default is documented in the file — a key present in only one of the
+  two is drift, because losing the file loses the key;
+* values match, except where the checker's `INTENTIONAL_DIVERGENCES` table
+  records a deliberate difference with its reason — the entry for a divergence
+  that stops differing is itself an error, so the table cannot rot;
+* every key in the file is declared by `KNOWN_CONFIG_SCHEMA` (which
+  `validate_config` only *warns* about).
+
+Three divergences are deliberate and recorded: `project.name` (engagement
+metadata lives in the file; the default leaves the report header line empty),
+`mobsf.enabled` (the shipped file turns the local container on, the default
+keeps the offline-first posture when no file exists) and
+`scan.skip_thirdparty_paths` (the shipped file carries the curated suppression
+list; the default suppresses nothing). `_secrets` is documentation, not a
+setting, so it is exempt from having a default.
 
 `zap.mode` is clamped: anything other than a real ZAP mode falls back to
 `safe`, and a mode that permits active actions is refused — the toolkit is
@@ -2095,12 +2120,13 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1462 passed, 6 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1479 passed, 6 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .
 .venv/bin/coverage run -m pytest -q && .venv/bin/coverage report  # suite coverage measurement (~75% statement coverage across audit/)
 ./scripts/check_rule_corpus.py --strict     # verify code, native, smali & manifest rule corpora + burn-down ratchet
+./scripts/check_config_defaults.py          # verify audit/config.json and the in-code defaults have not drifted
 ./scripts/regen_golden_reports.py --check   # verify golden reports for all 4 fixtures x 4 formats
 ./scripts/regen_golden_reports.py --canary  # run live static analysis on the primary fixture and diff derived findings against golden
 ./scripts/precision_harness.py --strict --min-rule-coverage 1.0 --check-baseline  # baseline in tests/precision/BASELINE.md
@@ -2115,7 +2141,8 @@ are supported.
 
 **Continuous integration** (`.github/workflows/ci.yml`) runs four jobs on
 pushes and pull requests targeting `main`: `test` (Frida script syntax via
-`node --check`, the strict rule-corpus check, golden-report verification,
+`node --check`, the strict rule-corpus check, the config-defaults drift check,
+golden-report verification,
 the live static-to-golden canary, the strict precision harness with step
 summary output, then the fast suite above), `coverage` (suite coverage
 measurement), `smoke` (the four fixture smoke tests running in parallel with
@@ -2126,7 +2153,10 @@ vendored, so the workflow never installs a scanner or sends an APK anywhere.
 Notable invariants it guards: every rule has remediation/verify metadata and an
 impact-or-note; `MANIFEST-PINNING` exists; cross-engine aliases merge without
 double-penalising the score; the privacy hooks never emit a secret value; hooks
-are listed in config *and* in `dynamic.run()`'s fallback; the documented test
+are listed in config *and* in `dynamic.run()`'s fallback; `audit/config.json`
+and the in-code defaults stay one surface (`scripts/check_config_defaults.py`,
+run in CI, fails the build on either side drifting, on an undocumented value
+difference, or on an exemption that stopped differing); the documented test
 counts in this file and in `AGENTS.md` match the real suite (measured at test
 time, never hand-maintained).
 

@@ -15,7 +15,7 @@ discrepancy and fix the right doc — don't silently pick one.
   audit/audit.py "$@"`). Never `python3 audit/audit.py` — `frida`, `frida_tools`,
   `requests` only exist in `./.venv`.
 - Pinned dependencies in `requirements.txt` and `pyproject.toml` mirror `./.venv`;
-  GitHub Actions CI (`.github/workflows/ci.yml`) runs unit tests, script syntax, rule corpus verification, golden-report verification, the live static-to-golden canary and the strict precision harness in one job, suite test coverage in a separate job, the fixture smoke test in parallel (`needs: []`), and a differential job that gates on `scripts/compare_runs.py` exit `3`.
+  GitHub Actions CI (`.github/workflows/ci.yml`) runs unit tests, script syntax, rule corpus verification, config-defaults drift verification, golden-report verification, the live static-to-golden canary and the strict precision harness in one job, suite test coverage in a separate job, the fixture smoke test in parallel (`needs: []`), and a differential job that gates on `scripts/compare_runs.py` exit `3`.
 - Stage commands: `preflight`, `inventory`, `static [--no-decompile] [--no-cache]
   [--include-sdk-sources] [--ios-optional-tools]`, `sca`,
   `sbom`, `apkid`, `plugins [--list] [--name NAME] [--skip NAME]`, `mobsf`,
@@ -66,7 +66,7 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1462 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1479 passed,
   6 skipped (~60s). No device or network is touched, but the fixture-pipeline
   tests in `TestFindingIdentityStability` do invoke apktool/jadx, so a checkout
   without the vendored tools is not assumed green. (The count is asserted
@@ -78,6 +78,11 @@ discrepancy and fix the right doc — don't silently pick one.
   Single test: `.venv/bin/python -m pytest tests/test_audit.py::TestZapProxy`.
   The unittest equivalents also work: `.venv/bin/python -m unittest tests.test_audit`
   or `.venv/bin/python -m unittest discover -s tests -t .`.
+  Config defaults: `./scripts/check_config_defaults.py` fails the build when
+  `audit/config.json` and `default_config()` (`lib/common/config.py`) drift —
+  a key on only one side, an undocumented value difference, a type change, a
+  key `KNOWN_CONFIG_SCHEMA` does not declare, or a recorded divergence that
+  stopped differing. It also runs in CI.
   Run the suite after any change under `audit/`.
 - `./sec-audit preflight` is the environment self-check (tools, adb, docker,
   frida, MobSF/ZAP reachability) and works even if a `lib/` module is broken,
@@ -354,6 +359,13 @@ discrepancy and fix the right doc — don't silently pick one.
 - `audit/config.json` must stay free of API keys and machine-specific absolute
   paths; credentials come only from `.env` (git-ignored, template
   `.env.example`) or the environment, where existing env vars win.
+- The config surface is duplicated **on purpose**: `audit/config.json` is the
+  documented file and `default_config()` in `lib/common/config.py` is what a
+  missing/unreadable file falls back to. Keep the two in step —
+  `scripts/check_config_defaults.py` (CI + `tests/test_config_defaults.py`)
+  fails on a key present on only one side, an undocumented value difference, or
+  a recorded divergence that stopped differing. Deliberate divergences belong in
+  that script's `INTENTIONAL_DIVERGENCES` table **with a reason**.
 - Every text that reaches a report passes through `common.redact()` (and
   `report_render.redact_finding()` deep-redacts finding fields regardless of
   `rule_id`). New secret-shaped patterns belong in `common._redact_patterns`,

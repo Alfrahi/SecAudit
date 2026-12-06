@@ -81,6 +81,7 @@ from .config import (
     KNOWN_CONFIG_SCHEMA,
     _deep_merge,
     as_config,
+    default_config,
     load_config,
     load_env,
     validate_config,
@@ -187,7 +188,7 @@ __all__ = [
     "fcntl", "Path",
     # config
     "as_config", "load_env", "KNOWN_CONFIG_SCHEMA", "INERT_CONFIG_KEYS",
-    "validate_config", "DEFAULT_FRIDA_HOOKS", "load_config",
+    "validate_config", "DEFAULT_FRIDA_HOOKS", "load_config", "default_config",
     # paths
     "P", "apks_dir", "work_dir", "reports_dir", "work_index_path",
     "load_work_index", "update_work_index", "remove_work_index_entry",
