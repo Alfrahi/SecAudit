@@ -81,9 +81,11 @@ ignore = [
 [tool.ruff.lint.extend-per-file-ignores]
 # Facade re-exports: lib/plugins/__init__.py re-exports the runner surface the
 # same way lib/common/__init__.py does (with `__all__`), and its status
-# constants are imported by name from the facade. Trimming these is deferred
-# work (see the facade re-export tax in AGENTS.md), so they are exempt from
-# F401 here rather than deleted to satisfy a linter.
+# constants are imported by name from the facade. The private-name half of the
+# facade re-export tax was trimmed and is now gated by
+# tests/test_split_modules.py::TestFacadePrivateReExportTax; what remains here
+# is the *public* runner surface, still exempt from F401 so a linter cannot
+# force the re-exports apart.
 "audit/lib/plugins/__init__.py" = ["F401"]
 # The scripts/ and tests/ bootstrap idiom: compute ROOT, re-exec into the venv,
 # prepend `audit/` to sys.path - and only then import the package. That is

@@ -1,0 +1,1278 @@
+"""Frida runtime driver: session robustness, persistence, finding translation, frida-server download hygiene and digest provenance."""
+
+import hashlib
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from subprocess import CompletedProcess
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+sys.path.insert(0, str(ROOT / "audit"))
+import audit as A  # noqa: E402
+from lib import common as C
+from lib import device as DEV
+from lib import dynamic as D
+from lib import frida_setup as FS
+from lib import inventory as INV
+from lib import zap as Z
+
+
+class TestDynamicRobustness(unittest.TestCase):
+    """Failure-path behaviour of the dynamic stage with a mocked device/proxy.
+
+    No device, tool or network is touched: every collaborator (frida, adb,
+    frida-server, the ZAP proxy) is replaced.
+    """
+
+    def setUp(self):
+        self.old_config = C.CONFIG
+        C.load_config()
+        self.td = tempfile.TemporaryDirectory()
+        self.p = Path(self.td.name)
+        self.apk = self.p / "test.apk"
+        self.apk.write_bytes(b"")
+        (self.p / "work").mkdir()
+        self.cfg = {
+            "paths": {"work": str(self.p / "work")},
+            "dynamic": {"uninstall_after": True},
+            "device": {},
+        }
+
+    def tearDown(self):
+        C.CONFIG = self.old_config
+        self.td.cleanup()
+
+    def _run_mocks(self, calls, crash=False, interrupt=False, crash_first_only=False):
+        from types import SimpleNamespace
+
+        def fake_adb(*args, **kwargs):
+            if "pidof" in args:
+                return CompletedProcess(list(args), 0, "4242\n", "")
+            return CompletedProcess(list(args), 0, "", "")
+
+        def fake_uninstall(serial, pkg):
+            calls["uninstalled"].append(pkg)
+            return True
+
+        class FakeScript:
+            def __init__(self):
+                self.cb = None
+
+            def on(self, event, cb):
+                if event == "message":
+                    self.cb = cb
+
+            def load(self):
+                calls["loads"] = calls.get("loads", 0) + 1
+                if self.cb:
+                    self.cb({"payload": {"hook": "storage", "ts": 1,
+                                         "data": {"event": "put", "key_type": "token"}}}, None)
+                if crash and (not crash_first_only or calls["loads"] == 1):
+                    raise RuntimeError("frida agent crashed")
+                if interrupt and (not crash_first_only or calls["loads"] == 1):
+                    raise KeyboardInterrupt("operator interrupt")
+
+            def detach(self):
+                pass
+
+        class FakeSession:
+            def create_script(self, js):
+                return FakeScript()
+
+            def detach(self):
+                pass
+
+        class FakeDevice:
+            def spawn(self, pkg):
+                return 4242
+
+            def attach(self, pid):
+                return FakeSession()
+
+            def resume(self, pid):
+                pass
+
+        fake_frida = SimpleNamespace(get_device=lambda serial, timeout=10: FakeDevice())
+        return (
+            mock.patch.object(DEV, "select_device", return_value="emulator-5554"),
+            mock.patch.object(FS, "ensure_running", return_value=True),
+            mock.patch.object(DEV, "pkg_installed", return_value=True),
+            mock.patch.object(DEV, "install", return_value=True),
+            mock.patch.object(DEV, "clear_data"),
+            mock.patch.object(DEV, "adb", side_effect=fake_adb),
+            mock.patch.object(DEV, "uninstall", side_effect=fake_uninstall),
+            mock.patch.object(INV, "package_of", return_value="com.example.testapp"),
+            mock.patch.object(Z, "start", return_value=0),
+            mock.patch.object(Z, "config_passive"),
+            mock.patch.object(Z, "is_proxy_reachable", return_value=True),
+            mock.patch.object(Z, "set_proxy_on_device", return_value=True),
+            mock.patch.object(Z, "export"),
+            mock.patch.object(Z, "clear_proxy_on_device",
+                              side_effect=lambda *a, **k: calls.__setitem__("cleared", calls["cleared"] + 1)),
+            mock.patch("time.sleep"),
+            mock.patch.dict(sys.modules, {"frida": fake_frida}),
+        )
+
+    def _enter(self, calls, **kwargs):
+        """Enter the full mock set for dynamic.run and return the ExitStack.
+
+        Extra patches applied afterwards (mock.patch.object(...) in the call
+        site's with statement) override the base mocks, because the with
+        statement applies its items left to right.
+        """
+        import contextlib
+        stack = contextlib.ExitStack()
+        try:
+            for p_ in self._run_mocks(calls, **kwargs):
+                stack.enter_context(p_)
+        except BaseException:
+            stack.close()
+            raise
+        return stack
+
+    def test_crash_path_persists_events_and_cleans_up(self):
+        # A per-target instrumentation failure keeps its evidence, its cleanup
+        # and its log line, and reports the stage as failed (rc 1).
+        calls = {"uninstalled": [], "cleared": 0}
+        with self._enter(calls, crash=True):
+            rc = D.run([self.apk], duration=0, via_proxy=True, cfg=self.cfg)
+        self.assertEqual(rc, 1)
+        outdir = self.p / "work" / "test" / "dynamic"
+        events = C.read_json(outdir / "events.json")
+        self.assertEqual(len(events), 1)
+        self.assertTrue((outdir / "findings.json").is_file())
+        self.assertTrue((outdir / "observations.json").is_file())
+        self.assertEqual(calls["cleared"], 1)
+        self.assertEqual(calls["uninstalled"], ["com.example.testapp"])
+
+    def test_failure_does_not_skip_remaining_targets(self):
+        # One uncooperative APK must not discard the rest of the batch, and the
+        # proxy is cleared exactly once for the whole run.
+        second = self.p / "test2.apk"
+        second.write_bytes(b"")
+        calls = {"uninstalled": [], "cleared": 0}
+        with self._enter(calls, crash=True, crash_first_only=True):
+            rc = D.run([self.apk, second], duration=0, via_proxy=True, cfg=self.cfg)
+        self.assertEqual(rc, 1)
+        for stem in ("test", "test2"):
+            outdir = self.p / "work" / stem / "dynamic"
+            self.assertTrue((outdir / "events.json").is_file(),
+                            f"{stem} did not persist its dynamic evidence")
+        self.assertEqual(calls["uninstalled"],
+                         ["com.example.testapp", "com.example.testapp"])
+        self.assertEqual(calls["cleared"], 1)
+
+    def test_interrupt_stops_the_stage_after_saving(self):
+        # A Ctrl-C outside the guarded sections stops the whole stage, but never
+        # without the evidence and the cleanup.
+        calls = {"uninstalled": [], "cleared": 0}
+        with self._enter(calls, interrupt=True):
+            with self.assertRaises(KeyboardInterrupt):
+                D.run([self.apk], duration=0, via_proxy=True, cfg=self.cfg)
+        outdir = self.p / "work" / "test" / "dynamic"
+        events = C.read_json(outdir / "events.json")
+        self.assertEqual(len(events), 1)
+        self.assertEqual(calls["cleared"], 1)
+        self.assertEqual(calls["uninstalled"], ["com.example.testapp"])
+
+    def test_happy_path_writes_artifacts_and_cleans_up(self):
+        calls = {"uninstalled": [], "cleared": 0}
+        with self._enter(calls):
+            rc = D.run([self.apk], duration=0, via_proxy=True, cfg=self.cfg)
+        self.assertEqual(rc, 0)
+        outdir = self.p / "work" / "test" / "dynamic"
+        self.assertTrue((outdir / "events.json").is_file())
+        self.assertEqual(calls["cleared"], 1)
+        self.assertEqual(calls["uninstalled"], ["com.example.testapp"])
+
+    def test_uninstall_after_can_be_disabled(self):
+        cfg = dict(self.cfg, dynamic={"uninstall_after": False})
+        calls = {"uninstalled": [], "cleared": 0}
+        with self._enter(calls):
+            rc = D.run([self.apk], duration=0, via_proxy=True, cfg=cfg)
+        self.assertEqual(rc, 0)
+        self.assertEqual(calls["uninstalled"], [])
+        # the proxy is still cleared: that cleanup is not optional
+        self.assertEqual(calls["cleared"], 1)
+
+    def test_install_failure_still_clears_proxy(self):
+        # A target skipped before instrumentation must not leave the emulator
+        # pointing at the audit proxy.
+        import contextlib
+        calls = {"uninstalled": [], "cleared": 0}
+        with contextlib.ExitStack() as stack:
+            for p_ in self._run_mocks(calls):
+                stack.enter_context(p_)
+            # applied after the base patches so the install fails
+            stack.enter_context(mock.patch.object(DEV, "pkg_installed", return_value=False))
+            stack.enter_context(mock.patch.object(DEV, "install", return_value=False))
+            rc = D.run([self.apk], duration=0, via_proxy=True, cfg=self.cfg)
+        self.assertEqual(rc, 1)
+        self.assertEqual(calls["cleared"], 1)
+        self.assertEqual(calls["uninstalled"], [])
+
+    def test_install_failure_returns_nonzero_and_records_error_in_manifest(self):
+        # Single-target install failure returns 1 and records error in run_manifest.json;
+        # multi-target install failure still runs remaining targets and skips uninstall
+        # for the target that never installed.
+        import contextlib
+        second = self.p / "test2.apk"
+        second.write_bytes(b"")
+        calls = {"uninstalled": [], "cleared": 0}
+        with contextlib.ExitStack() as stack:
+            for p_ in self._run_mocks(calls):
+                stack.enter_context(p_)
+            stack.enter_context(mock.patch.object(DEV, "pkg_installed", return_value=False))
+            stack.enter_context(mock.patch.object(DEV, "install", side_effect=[False, True]))
+            rc = D.run([self.apk, second], duration=0, via_proxy=False, cfg=self.cfg)
+        self.assertEqual(rc, 1)
+        self.assertFalse((self.p / "work" / "test" / "dynamic" / "findings.json").exists())
+        self.assertTrue((self.p / "work" / "test2" / "dynamic" / "findings.json").is_file())
+        self.assertEqual(calls["uninstalled"], ["com.example.testapp"])
+
+        # Via CLI._run_dynamic_stage, install failure records status='error' in run_manifest.json.
+        with contextlib.ExitStack() as stack:
+            for p_ in self._run_mocks({"uninstalled": [], "cleared": 0}):
+                stack.enter_context(p_)
+            stack.enter_context(mock.patch.object(DEV, "pkg_installed", return_value=False))
+            stack.enter_context(mock.patch.object(DEV, "install", return_value=False))
+            rc_stage, _ = A._run_dynamic_stage(
+                D,
+                [self.apk],
+                pkg=None,
+                duration=0,
+                opts=None,
+                via_proxy=False,
+                cfg=C.as_config(self.cfg),
+                strict=False,
+            )
+        self.assertEqual(rc_stage, 1)
+        manifest = C.load_run_manifest(self.p / "work" / "test")
+        self.assertEqual(manifest["dynamic"]["status"], "error")
+
+    def test_no_proxy_leaves_no_residue(self):
+        calls = {"uninstalled": [], "cleared": 0}
+        with self._enter(calls):
+            rc = D.run([self.apk], duration=0, via_proxy=False, cfg=self.cfg)
+        self.assertEqual(rc, 0)
+        self.assertEqual(calls["cleared"], 0)
+        self.assertEqual(calls["uninstalled"], ["com.example.testapp"])
+
+    def test_proxy_defaults_to_unified_zap_port_8090(self):
+        # Default config unifies ZAP API and passive proxy on port 8090.
+        calls = {"uninstalled": [], "cleared": 0}
+        for cfg in (self.cfg, C.load_config()):
+            local_cfg = dict(cfg)
+            local_cfg["paths"] = {"work": str(self.p / "work")}
+            with self._enter(calls):
+                rc = D.run([self.apk], duration=0, via_proxy=True, cfg=local_cfg)
+                self.assertEqual(rc, 0)
+                self.assertTrue(Z.set_proxy_on_device.called)
+                args, kwargs = Z.set_proxy_on_device.call_args
+                self.assertEqual(kwargs.get("port", args[-1] if len(args) > 1 else None), 8090)
+
+    def test_proxy_uses_proxy_port_not_api_port(self):
+        # When zap.proxy_port is explicitly overridden separately from zap.port,
+        # dynamic --proxy must target zap.proxy_port, not the API port.
+        calls = {"uninstalled": [], "cleared": 0}
+        cfg = dict(self.cfg, zap={"port": 8090, "proxy_port": 8085})
+        with self._enter(calls):
+            rc = D.run([self.apk], duration=0, via_proxy=True, cfg=cfg)
+            self.assertEqual(rc, 0)
+            self.assertTrue(Z.set_proxy_on_device.called)
+            args, kwargs = Z.set_proxy_on_device.call_args
+            self.assertEqual(kwargs.get("port", args[-1] if len(args) > 1 else None), 8085)
+
+    def test_zap_start_and_dynamic_proxy_target_same_port_across_configs(self):
+        # Under default config, zap.port-only override, and explicit zap.proxy_port
+        # override, zap.start() and dynamic --proxy must target the exact same proxy port.
+        cases = [
+            ("default", C.load_config(), 8090, 8090),
+            ("port_only_override", {"paths": {"work": str(self.p / "work")}, "zap": {"port": 9090}}, 9090, 9090),
+            ("split_proxy_override", {"paths": {"work": str(self.p / "work")}, "zap": {"port": 9090, "proxy_port": 9091}}, 9090, 9091),
+        ]
+        for name, base_cfg, expected_api, expected_proxy in cases:
+            with self.subTest(case=name):
+                cfg = dict(base_cfg)
+                cfg["paths"] = {"work": str(self.p / "work")}
+                cfg["tools"] = {"zap_sh": "/bin/zap.sh"}
+                cmd_run = []
+                props_written = {}
+
+                class FakePath:
+                    def exists(self):
+                        return True
+
+                    def __str__(self):
+                        return "/bin/zap.sh"
+
+                class FakeResp:
+                    def __init__(self, status_code=200, text='{"version":"2.17.0"}', data=None):
+                        self.status_code = status_code
+                        self.text = text
+                        self._data = data if data is not None else {}
+
+                    def json(self):
+                        return self._data
+
+                get_calls = {"version": 0}
+
+                def fake_get(url, params=None, timeout=None):
+                    if url.endswith("/core/view/version/"):
+                        get_calls["version"] += 1
+                        if get_calls["version"] == 1:
+                            raise ConnectionError("not yet running")
+                        return FakeResp(200, '{"version":"2.17.0"}')
+                    if url.endswith("/network/view/getLocalServers/"):
+                        servers = (
+                            [{"address": "127.0.0.1", "port": expected_proxy, "proxy": True, "api": False, "enabled": True}]
+                            if expected_proxy != expected_api else []
+                        )
+                        return FakeResp(200, data={"getLocalServers": servers})
+                    return FakeResp(200, data={})
+
+                def fake_popen(cmd, **kwargs):
+                    cmd_run.append(cmd)
+                    props_written["text"] = Z.config_file().read_text()
+                    return mock.MagicMock()
+
+                reach_calls = {"n": 0}
+
+                def fake_reach(host=None, port=None, **kwargs):
+                    reach_calls["n"] += 1
+                    # First probe happens before Popen when expected_proxy != expected_api.
+                    if expected_proxy != expected_api and reach_calls["n"] == 1:
+                        return False
+                    return True
+
+                calls = {"uninstalled": [], "cleared": 0}
+                with tempfile.TemporaryDirectory() as ztd, \
+                     mock.patch.object(C, "ROOT", Path(ztd)), \
+                     mock.patch.object(Z, "Path", return_value=FakePath()), \
+                     mock.patch("subprocess.Popen", side_effect=fake_popen), \
+                     mock.patch("requests.get", side_effect=fake_get), \
+                     mock.patch.object(Z, "is_proxy_reachable", side_effect=fake_reach), \
+                     mock.patch("time.sleep", return_value=None):
+                    rc_start = Z.start(cfg=cfg)
+                    self.assertEqual(rc_start, 0)
+
+                self.assertEqual(len(cmd_run), 1)
+                port_idx = cmd_run[0].index("-port") + 1
+                self.assertEqual(int(cmd_run[0][port_idx]), expected_api)
+                if expected_proxy != expected_api:
+                    self.assertIn(f"network.localServers.servers.server(0).port={expected_proxy}", props_written["text"])
+                else:
+                    self.assertNotIn("network.localServers.servers.server(0)", props_written["text"])
+
+                with self._enter(calls):
+                    rc_dyn = D.run([self.apk], duration=0, via_proxy=True, cfg=cfg)
+                    self.assertEqual(rc_dyn, 0)
+                    args, kwargs = Z.set_proxy_on_device.call_args
+                    self.assertEqual(kwargs.get("port", args[-1] if len(args) > 1 else None), expected_proxy)
+
+    def test_unreachable_proxy_warns_and_skips_device_proxy(self):
+        calls = {"uninstalled": [], "cleared": 0}
+        warnings = []
+        with self._enter(calls), \
+                mock.patch.object(Z, "is_proxy_reachable", return_value=False), \
+                mock.patch.object(C, "warn", side_effect=warnings.append):
+            rc = D.run([self.apk], duration=0, via_proxy=True, cfg=self.cfg)
+            self.assertEqual(rc, 0)
+            self.assertFalse(Z.set_proxy_on_device.called)
+            self.assertFalse(Z.export.called)
+        self.assertEqual(calls["cleared"], 0)
+        self.assertTrue(any("not reachable" in w for w in warnings), warnings)
+
+    def test_frida_get_device_failure_still_restores_or_clears_proxy(self):
+        # If frida.get_device fails after set_proxy_on_device, finally still restores/clears.
+        calls = {"uninstalled": [], "cleared": 0}
+        broken_frida = mock.MagicMock()
+        broken_frida.get_device.side_effect = RuntimeError("frida device disappeared")
+
+        with self._enter(calls), \
+                mock.patch.dict(sys.modules, {"frida": broken_frida}):
+            with self.assertRaises(RuntimeError):
+                D.run([self.apk], duration=0, via_proxy=True, cfg=self.cfg)
+            self.assertTrue(Z.set_proxy_on_device.called)
+        self.assertEqual(calls["cleared"], 1)
+
+        # When a prior device http_proxy existed, restore it instead of clearing.
+        adb_puts = []
+
+        def fake_adb_existing(*args, **kwargs):
+            if "get" in args and "http_proxy" in args:
+                return CompletedProcess(list(args), 0, "10.0.2.2:8888\n", "")
+            if "put" in args and "http_proxy" in args:
+                adb_puts.append(args)
+            return CompletedProcess(list(args), 0, "", "")
+
+        calls2 = {"uninstalled": [], "cleared": 0}
+        with self._enter(calls2), \
+                mock.patch.object(DEV, "adb", side_effect=fake_adb_existing), \
+                mock.patch.dict(sys.modules, {"frida": broken_frida}):
+            with self.assertRaises(RuntimeError):
+                D.run([self.apk], duration=0, via_proxy=True, cfg=self.cfg)
+            self.assertTrue(Z.set_proxy_on_device.called)
+        self.assertEqual(calls2["cleared"], 0)
+        self.assertTrue(any("10.0.2.2:8888" in a for a in adb_puts), adb_puts)
+
+    def test_empty_apks_does_not_touch_device_proxy(self):
+        calls = {"uninstalled": [], "cleared": 0}
+        with self._enter(calls):
+            rc = D.run([], duration=0, via_proxy=True, cfg=self.cfg)
+            self.assertEqual(rc, 1)
+            self.assertFalse(Z.set_proxy_on_device.called)
+        self.assertEqual(calls["cleared"], 0)
+
+    def test_unreadable_prior_proxy_skips_modifying_device_proxy(self):
+        calls = {"uninstalled": [], "cleared": 0}
+        with self._enter(calls), \
+                mock.patch.object(Z, "get_proxy_on_device", return_value=None), \
+                mock.patch.object(Z, "restore_proxy_on_device") as mock_restore, \
+                mock.patch.object(C, "warn") as mock_warn:
+            rc = D.run([self.apk], duration=0, via_proxy=True, cfg=self.cfg)
+            self.assertEqual(rc, 0)
+            self.assertFalse(Z.set_proxy_on_device.called)
+            mock_restore.assert_not_called()
+            self.assertTrue(any("could not read existing device http_proxy" in str(a) for call in mock_warn.call_args_list for a in call[0]))
+        self.assertEqual(calls["cleared"], 0)
+
+    def test_failed_set_proxy_restores_prior_proxy_and_skips_proxy(self):
+        calls = {"uninstalled": [], "cleared": 0}
+        with self._enter(calls), \
+                mock.patch.object(Z, "get_proxy_on_device", return_value="10.0.2.2:8888"), \
+                mock.patch.object(Z, "set_proxy_on_device", return_value=False), \
+                mock.patch.object(Z, "restore_proxy_on_device", return_value=True) as mock_restore:
+            rc = D.run([self.apk], duration=0, via_proxy=True, cfg=self.cfg)
+            self.assertEqual(rc, 0)
+            mock_restore.assert_called_once_with("emulator-5554", "10.0.2.2:8888")
+        self.assertEqual(calls["cleared"], 0)
+
+    def test_unpersistable_events_fail_the_stage(self):
+        # If nothing can be persisted, the stage must report failure (rc != 0)
+        # so the manifest records it as an error rather than a clean run.
+        calls = {"uninstalled": [], "cleared": 0}
+        with self._enter(calls), \
+                mock.patch.object(D, "_persist", side_effect=OSError("disk full")):
+            rc = D.run([self.apk], duration=0, via_proxy=False, cfg=self.cfg)
+        self.assertEqual(rc, 1)
+
+    def test_partially_persisted_results_fail_the_stage(self):
+        # A summary marked partial (findings or observations could not be
+        # written) must not be reported as a clean run either.
+        calls = {"uninstalled": [], "cleared": 0}
+        with self._enter(calls), \
+                mock.patch.object(D, "_persist",
+                                  return_value={"findings": [], "counts": {},
+                                                "skipped_events": 0,
+                                                "partial": True}):
+            rc = D.run([self.apk], duration=0, via_proxy=False, cfg=self.cfg)
+        self.assertEqual(rc, 1)
+
+    def test_skipped_events_do_not_fail_the_stage(self):
+        # Graceful skipping of malformed events is not a persistence failure:
+        # the run completed, so the stage stays green.
+        calls = {"uninstalled": [], "cleared": 0}
+        with self._enter(calls), \
+                mock.patch.object(D, "_persist",
+                                  return_value={"findings": [], "counts": {},
+                                                "skipped_events": 1}):
+            rc = D.run([self.apk], duration=0, via_proxy=False, cfg=self.cfg)
+        self.assertEqual(rc, 0)
+
+    def test_observation_window_is_not_silently_capped(self):
+        # A requested duration above the former cap is honoured in full and
+        # announced, never truncated without a word.
+        calls = {"uninstalled": [], "cleared": 0}
+        slept = []
+        warns = []
+        with self._enter(calls), \
+                mock.patch("time.sleep", side_effect=lambda s: slept.append(s)), \
+                mock.patch.object(C, "warn", side_effect=lambda msg="": warns.append(msg)):
+            D.run([self.apk], duration=2000, via_proxy=False, cfg=self.cfg)
+        self.assertIn(2000, slept)
+        self.assertNotIn(1800, slept)
+        self.assertTrue(any("observation window is 2000s" in w for w in warns))
+
+    def test_default_clears_data_and_no_clear_preserves_session_and_install(self):
+        # Default behaviour still calls pm clear and uninstall_after=True;
+        # --no-clear (no_clear=True) or dynamic.clear_data=False skips both
+        # pm clear and uninstall so logged-in sessions survive across runs.
+        calls_default = {"uninstalled": [], "cleared": 0}
+        with self._enter(calls_default) as stack:
+            m_clear = stack.enter_context(mock.patch.object(DEV, "clear_data"))
+            rc = D.run([self.apk], duration=0, via_proxy=False, cfg=self.cfg)
+        self.assertEqual(rc, 0)
+        m_clear.assert_called_once_with("emulator-5554", "com.example.testapp")
+        self.assertEqual(calls_default["uninstalled"], ["com.example.testapp"])
+
+        calls_noclear = {"uninstalled": [], "cleared": 0}
+        with self._enter(calls_noclear) as stack:
+            m_clear = stack.enter_context(mock.patch.object(DEV, "clear_data"))
+            rc = D.run([self.apk], duration=0, via_proxy=False, cfg=self.cfg, no_clear=True)
+        self.assertEqual(rc, 0)
+        m_clear.assert_not_called()
+        self.assertEqual(calls_noclear["uninstalled"], [])
+        fdoc = C.read_json(self.p / "work" / "test" / "dynamic" / "findings.json")
+        self.assertFalse(fdoc["exercise_coverage"]["clear_data"])
+
+        calls_cfg = {"uninstalled": [], "cleared": 0}
+        cfg_keep = dict(self.cfg, dynamic={"uninstall_after": True, "clear_data": False})
+        with self._enter(calls_cfg) as stack:
+            m_clear = stack.enter_context(mock.patch.object(DEV, "clear_data"))
+            rc = D.run([self.apk], duration=0, via_proxy=False, cfg=cfg_keep)
+        self.assertEqual(rc, 0)
+        m_clear.assert_not_called()
+        self.assertEqual(calls_cfg["uninstalled"], [])
+
+    def test_cli_dynamic_and_all_accept_no_clear_and_exercise_flags(self):
+        parser = A.build_parser()
+        for cmd_prefix in (["dynamic"], ["all", "--with-dynamic"]):
+            args_bare = parser.parse_args([*cmd_prefix, "--no-clear", "--exercise"])
+            self.assertTrue(args_bare.no_clear)
+            self.assertEqual(args_bare.exercise, "full")
+
+            for mode in ("none", "components", "ui", "full"):
+                args_mode = parser.parse_args([*cmd_prefix, "--exercise", mode])
+                self.assertEqual(args_mode.exercise, mode)
+
+        cfg_file = self.p / "cli_cfg.json"
+        C.write_json(cfg_file, {"paths": {"apks": str(self.p), "work": str(self.p / "work"), "reports": str(self.p / "reports")}})
+        with mock.patch("lib.dynamic.run", return_value=0) as m_dyn:
+            rc = A.main([
+                "dynamic", "--config", str(cfg_file), "--apk", str(self.apk),
+                "--duration", "5", "--no-clear", "--exercise", "components",
+            ])
+        self.assertEqual(rc, 0)
+        m_dyn.assert_called_once()
+        self.assertTrue(m_dyn.call_args.kwargs.get("no_clear"))
+        self.assertEqual(m_dyn.call_args.kwargs.get("exercise"), "components")
+
+    def test_dynamic_config_validation_for_clear_data_and_exercise(self):
+        cfg = C.load_config()
+        self.assertTrue(cfg["dynamic"]["enable_child_gating"])
+        self.assertTrue(cfg["dynamic"]["clear_data"])
+        self.assertEqual(cfg["dynamic"]["exercise"], "none")
+        self.assertEqual(C.validate_config(cfg), [])
+
+        for mode in ("none", "components", "ui", "full"):
+            self.assertEqual(C.validate_config({"dynamic": {"exercise": mode, "clear_data": False}}), [])
+
+        with mock.patch.object(C, "warn"):
+            warns = C.validate_config({
+                "dynamic": {
+                    "exercise": "aggressive",
+                    "exercise_max_components": 0,
+                    "exercise_ui_steps": -1,
+                    "exercise_monkey_events": -5,
+                }
+            })
+            upper_warns = C.validate_config({
+                "dynamic": {
+                    "exercise_max_components": 999,
+                    "exercise_ui_steps": 500,
+                    "exercise_monkey_events": 1000000,
+                }
+            })
+        self.assertTrue(any("invalid dynamic.exercise" in w for w in warns), warns)
+        self.assertTrue(any("dynamic.exercise_max_components" in w for w in warns), warns)
+        self.assertTrue(any("dynamic.exercise_ui_steps" in w for w in warns), warns)
+        self.assertTrue(any("dynamic.exercise_monkey_events" in w for w in warns), warns)
+        self.assertTrue(any("exercise_max_components must be at most 200" in w for w in upper_warns), upper_warns)
+        self.assertTrue(any("exercise_ui_steps must be at most 100" in w for w in upper_warns), upper_warns)
+        self.assertTrue(any("exercise_monkey_events must be at most 500" in w for w in upper_warns), upper_warns)
+        self.assertEqual(
+            D._positive_bound(999, D.DEFAULT_EXERCISE_MAX_COMPONENTS, minimum=1, maximum=D.MAX_EXERCISE_COMPONENTS),
+            D.MAX_EXERCISE_COMPONENTS,
+        )
+        self.assertEqual(
+            D._positive_bound(1000000, D.DEFAULT_EXERCISE_MONKEY_EVENTS, minimum=0, maximum=D.MAX_EXERCISE_MONKEY_EVENTS),
+            D.MAX_EXERCISE_MONKEY_EVENTS,
+        )
+
+    def test_exerciser_components_launches_activities_deeplinks_and_broadcasts_safely(self):
+        pkg = "com.example.testapp"
+        wd = self.p / "work" / pkg
+        wd.mkdir(parents=True)
+        (wd / "apk.path").write_text(str(self.apk), encoding="utf-8")
+        C.write_json(wd / "inventory.json", {
+            "package": pkg,
+            "badging": {"lines": {"launchable-activity": ["name='.MainActivity'"], "targetSdkVersion": ["33"]}},
+        })
+        C.write_json(wd / "static.json", {
+            "package": pkg,
+            "manifest": {
+                "sdk": {"targetSdkVersion": "33"},
+                "permissions_declared": [
+                    {"name": f"{pkg}.SIG_PERM", "protectionLevel": "signature"},
+                ],
+                "components": [
+                    {
+                        "tag": "activity",
+                        "name": ".MainActivity",
+                        "exported": True,
+                        "exported_attr": "true",
+                        "has_filters": True,
+                        "intent_filters": [{
+                            "actions": ["android.intent.action.MAIN"],
+                            "categories": ["android.intent.category.LAUNCHER"],
+                            "data_entries": [],
+                            "has_data": False,
+                        }],
+                    },
+                    {
+                        "tag": "activity",
+                        "name": ".ProfileActivity",
+                        "exported": True,
+                        "exported_attr": "true",
+                        "has_filters": False,
+                        "intent_filters": [],
+                    },
+                    {
+                        "tag": "activity",
+                        "name": ".DisabledActivity",
+                        "exported": True,
+                        "exported_attr": "true",
+                        "enabled": False,
+                        "enabled_attr": "false",
+                        "intent_filters": [],
+                    },
+                    {
+                        "tag": "activity",
+                        "name": ".InternalActivity",
+                        "exported": False,
+                        "exported_attr": "false",
+                        "intent_filters": [],
+                    },
+                    {
+                        "tag": "activity",
+                        "name": ".ImplicitSdk33Activity",
+                        "exported": True,
+                        "exported_attr": None,
+                        "has_filters": True,
+                        "intent_filters": [{"actions": ["com.example.OPEN"], "categories": [], "data_entries": []}],
+                    },
+                    {
+                        "tag": "activity",
+                        "name": ".PermDeniedActivity",
+                        "exported": True,
+                        "exported_attr": "true",
+                        "intent_filters": [],
+                    },
+                    {
+                        "tag": "activity",
+                        "name": ".Evil;rm -rf /",
+                        "exported": True,
+                        "exported_attr": "true",
+                        "intent_filters": [],
+                    },
+                    {
+                        "tag": "activity",
+                        "name": ".DeepLinkActivity",
+                        "exported": True,
+                        "exported_attr": "true",
+                        "has_filters": True,
+                        "intent_filters": [
+                            {
+                                "actions": ["android.intent.action.VIEW"],
+                                "categories": ["android.intent.category.DEFAULT", "android.intent.category.BROWSABLE"],
+                                "data_entries": [
+                                    {"scheme": "myapp", "host": "open"},
+                                    {"pathPrefix": "/item"},
+                                    {"scheme": "javascript", "host": "bad"},
+                                ],
+                                "has_data": True,
+                            },
+                            {
+                                "actions": ["android.intent.action.VIEW"],
+                                "categories": ["android.intent.category.DEFAULT", "android.intent.category.BROWSABLE"],
+                                "data_entries": [
+                                    {"scheme": "https", "host": "app.example.com", "pathPrefix": "/cb"},
+                                ],
+                                "has_data": True,
+                            },
+                        ],
+                    },
+                    {
+                        "tag": "receiver",
+                        "name": ".SyncReceiver",
+                        "exported": True,
+                        "exported_attr": "true",
+                        "has_filters": True,
+                        "intent_filters": [
+                            {
+                                "actions": [
+                                    "com.example.ACTION_SYNC",
+                                    "android.intent.action.BOOT_COMPLETED",
+                                ],
+                                "categories": [],
+                                "data_entries": [],
+                            }
+                        ],
+                    },
+                    {
+                        "tag": "receiver",
+                        "name": ".SigProtectedReceiver",
+                        "exported": True,
+                        "exported_attr": "true",
+                        "permission": f"{pkg}.SIG_PERM",
+                        "intent_filters": [{"actions": ["com.example.SIG_ACT"], "data_entries": []}],
+                    },
+                ],
+            },
+        })
+
+        adb_calls = []
+
+        def fake_adb(*args, **kwargs):
+            adb_calls.append(args)
+            if "pidof" in args:
+                return CompletedProcess(list(args), 0, "4242\n", "")
+            if "dumpsys" in args:
+                return CompletedProcess(list(args), 0, f"mResumedActivity: ActivityRecord{{1 u0 {pkg}/.MainActivity t1}}\n", "")
+            if "am" in args and "start" in args and any("PermDeniedActivity" in str(a) for a in args):
+                return CompletedProcess(list(args), 0, "", "java.lang.SecurityException: Permission Denial")
+            return CompletedProcess(list(args), 0, "", "")
+
+        calls = {"uninstalled": [], "cleared": 0}
+        with self._enter(calls) as stack:
+            stack.enter_context(mock.patch.object(DEV, "adb", side_effect=fake_adb))
+            rc = D.run([self.apk], pkg=pkg, duration=0, via_proxy=False, cfg=self.cfg, exercise="components")
+
+        self.assertEqual(rc, 0)
+        # Evil shell-injection component must never reach adb
+        self.assertFalse(any("Evil" in " ".join(map(str, c)) for c in adb_calls))
+        # Protected system broadcast must never be broadcast
+        self.assertFalse(any("BOOT_COMPLETED" in " ".join(map(str, c)) for c in adb_calls))
+        # Disallowed javascript scheme must never be launched
+        self.assertFalse(any("javascript://" in " ".join(map(str, c)) for c in adb_calls))
+
+        joined_cmds = [" ".join(map(str, c)) for c in adb_calls]
+        self.assertTrue(any(f"am start -n {pkg}/{pkg}.ProfileActivity" in c for c in joined_cmds))
+        self.assertTrue(any("am start -a android.intent.action.VIEW -d myapp://open/item" in c and f"-n {pkg}/{pkg}.DeepLinkActivity" in c for c in joined_cmds))
+        self.assertTrue(any("am start -a android.intent.action.VIEW -d https://app.example.com/cb" in c and f"-n {pkg}/{pkg}.DeepLinkActivity" in c for c in joined_cmds))
+        self.assertTrue(any(f"am broadcast -a com.example.ACTION_SYNC -n {pkg}/{pkg}.SyncReceiver" in c for c in joined_cmds))
+
+        fdoc = C.read_json(wd / "dynamic" / "findings.json")
+        ex_cov = fdoc["exercise_coverage"]
+        self.assertEqual(ex_cov["mode"], "components")
+        self.assertEqual(ex_cov["source"], "static.json")
+        cnt = ex_cov["counts"]
+        self.assertEqual(cnt["activities_exercised"], 2)  # ProfileActivity + DeepLinkActivity
+        self.assertEqual(cnt["deeplinks_exercised"], 2)   # myapp://open/item + https://app.example.com/cb
+        self.assertEqual(cnt["broadcasts_exercised"], 1)  # com.example.ACTION_SYNC
+        skip_reasons = {(s["target"], s["reason"]) for s in ex_cov["skipped"]}
+        self.assertIn((f"{pkg}.MainActivity", "main_launcher_already_running"), skip_reasons)
+        self.assertIn((f"{pkg}.DisabledActivity", "disabled"), skip_reasons)
+        self.assertIn((f"{pkg}.InternalActivity", "not_exported"), skip_reasons)
+        self.assertIn((f"{pkg}.ImplicitSdk33Activity", "implicit_export_blocked_sdk31"), skip_reasons)
+        self.assertIn((f"{pkg}.PermDeniedActivity", "permission_denied"), skip_reasons)
+        self.assertIn((f"{pkg}.SigProtectedReceiver", "permission_signature_protected"), skip_reasons)
+        self.assertIn((f"{pkg}.SyncReceiver:android.intent.action.BOOT_COMPLETED", "protected_system_action"), skip_reasons)
+
+    def test_exerciser_ui_uiautomator_and_monkey_confined_to_package(self):
+        pkg = "com.example.testapp"
+        wd = self.p / "work" / pkg
+        wd.mkdir(parents=True)
+        (wd / "apk.path").write_text(str(self.apk), encoding="utf-8")
+        C.write_json(wd / "inventory.json", {
+            "package": pkg,
+            "badging": {"lines": {"launchable-activity": ["name='.MainActivity'"]}},
+        })
+        secret_pw = "SuperSecretPassword123!"
+        ui_xml = f"""<?xml version='1.0' encoding='UTF-8' standalone='yes' ?>
+<hierarchy rotation="0">
+  <node package="com.android.systemui" resource-id="com.android.systemui:id/clock" text="12:00" clickable="true" enabled="true" bounds="[0,0][150,60]" />
+  <node package="com.android.settings" resource-id="com.android.settings:id/wifi" text="Wi-Fi" clickable="true" enabled="true" bounds="[10,100][200,180]" />
+  <node package="{pkg}" resource-id="{pkg}:id/btn_logout" text="Log out" clickable="true" enabled="true" bounds="[10,200][300,260]" />
+  <node package="{pkg}" resource-id="{pkg}:id/et_pass" class="android.widget.EditText" password="true" text="{secret_pw}" clickable="true" enabled="true" bounds="[10,300][300,360]" />
+  <node package="{pkg}" resource-id="{pkg}:id/btn_profile" class="android.widget.Button" text="Profile" clickable="true" enabled="true" bounds="[100,400][300,500]" />
+</hierarchy>"""
+
+        adb_calls = []
+        state = {"tapped_profile": False, "chrome_once": False}
+
+        def fake_adb(*args, **kwargs):
+            adb_calls.append(args)
+            if "pidof" in args:
+                return CompletedProcess(list(args), 0, "4242\n", "")
+            if "dumpsys" in args:
+                # Right after tapping Profile, simulate an external redirect to Chrome
+                if state["tapped_profile"] and not state["chrome_once"]:
+                    state["chrome_once"] = True
+                    return CompletedProcess(list(args), 0, "topResumedActivity=ActivityRecord{1 u0 com.android.chrome/.Main t2}\n", "")
+                return CompletedProcess(list(args), 0, f"topResumedActivity=ActivityRecord{{1 u0 {pkg}/.MainActivity t1}}\n", "")
+            if "uiautomator" in args and "dump" in args:
+                return CompletedProcess(list(args), 0, "UI hierchary dumped", "")
+            if "cat" in args:
+                return CompletedProcess(list(args), 0, ui_xml, "")
+            if "input" in args and "tap" in args:
+                if args[-2:] == ("200", "450"):
+                    state["tapped_profile"] = True
+                return CompletedProcess(list(args), 0, "", "")
+            if "monkey" in args:
+                return CompletedProcess(list(args), 0, "Events injected: 10", "")
+            return CompletedProcess(list(args), 0, "", "")
+
+        cfg = dict(self.cfg, dynamic={
+            "uninstall_after": False,
+            "exercise": "ui",
+            "exercise_ui_steps": 4,
+            "exercise_monkey_events": 10,
+        })
+        calls = {"uninstalled": [], "cleared": 0}
+        with self._enter(calls) as stack:
+            stack.enter_context(mock.patch.object(DEV, "adb", side_effect=fake_adb))
+            rc = D.run([self.apk], pkg=pkg, duration=0, via_proxy=False, cfg=cfg)
+
+        self.assertEqual(rc, 0)
+        tap_cmds = [c for c in adb_calls if "input" in c and "tap" in c]
+        # Only password field (masked label) and Profile button belong to pkg and are safe
+        self.assertTrue(any(c[-2:] == ("200", "450") for c in tap_cmds))
+        # SystemUI (75, 30), Settings (105, 140), and Logout (155, 230) must NEVER be tapped
+        for forbidden_xy in (("75", "30"), ("105", "140"), ("155", "230")):
+            self.assertFalse(any(c[-2:] == forbidden_xy for c in tap_cmds), f"tapped forbidden {forbidden_xy}")
+
+        # Monkey must be strictly constrained to pkg with syskeys=0 and motion=0
+        monkey_cmds = [c for c in adb_calls if "monkey" in c and "--pct-syskeys" in c]
+        self.assertEqual(len(monkey_cmds), 1)
+        m_str = " ".join(monkey_cmds[0])
+        self.assertIn(f"-p {pkg}", m_str)
+        self.assertIn("--pct-touch 100", m_str)
+        self.assertIn("--pct-appswitch 0", m_str)
+        self.assertIn("--pct-syskeys 0", m_str)
+        self.assertIn("--pct-motion 0", m_str)
+        self.assertIn("--pct-anyevent 0", m_str)
+        self.assertIn("--pct-majornav 0", m_str)
+
+        # Temp UI dump must be cleaned up on device
+        self.assertTrue(any("rm" in c and D._UIDUMP_DEVICE_PATH in c for c in adb_calls))
+
+        fdoc = C.read_json(wd / "dynamic" / "findings.json")
+        self.assertNotIn(secret_pw, json.dumps(fdoc))
+        ex_cov = fdoc["exercise_coverage"]
+        self.assertEqual(ex_cov["mode"], "ui")
+        self.assertGreaterEqual(ex_cov["counts"]["ui_taps"], 1)
+        self.assertEqual(ex_cov["counts"]["monkey_events"], 10)
+        self.assertGreaterEqual(ex_cov["counts"]["off_package_recoveries"], 1)
+
+    def test_exerciser_respects_component_cap_and_duration_budget(self):
+        pkg = "com.example.capped"
+        wd = self.p / "work" / pkg
+        wd.mkdir(parents=True)
+        (wd / "apk.path").write_text(str(self.apk), encoding="utf-8")
+        C.write_json(wd / "inventory.json", {"package": pkg})
+        C.write_json(wd / "static.json", {
+            "package": pkg,
+            "manifest": {
+                "components": [
+                    {"tag": "activity", "name": f".Act{i}", "exported": True, "exported_attr": "true", "intent_filters": []}
+                    for i in range(5)
+                ],
+            },
+        })
+        plan = D._build_exercise_plan(wd, {"package": pkg}, pkg, max_components=2)
+        self.assertEqual(len(plan["activities"]), 2)
+        self.assertEqual(sum(1 for s in plan["pre_skipped"] if s["reason"] == "cap_reached"), 3)
+
+        # Also check wall-clock deadline stops execution cleanly
+        with mock.patch.object(D.D, "adb") as m_adb, \
+             mock.patch("time.monotonic", return_value=1000.0):
+            cov = D._exercise_target(
+                "emulator-5554", wd, {"package": pkg}, pkg, None,
+                mode="components", clear_data=True, cfg=C.as_config(self.cfg),
+                deadline=999.0, step_delay=0.0,
+            )
+        m_adb.assert_not_called()
+        self.assertTrue(any(s["reason"] == "duration_budget_reached" for s in cov["skipped"]))
+
+    def test_exerciser_round_robin_cap_deeplink_fallback_and_interactive_deadline(self):
+        pkg = "com.example.rr"
+        wd = self.p / "work" / pkg
+        wd.mkdir(parents=True)
+        (wd / "apk.path").write_text(str(self.apk), encoding="utf-8")
+        C.write_json(wd / "inventory.json", {"package": pkg})
+        # 5 exported activities, 2 deeplinks, 2 broadcasts -> cap=4 must allocate round-robin
+        C.write_json(wd / "static.json", {
+            "package": pkg,
+            "manifest": {
+                "components": [
+                    {"tag": "activity", "name": f".Act{i}", "exported": True, "exported_attr": "true", "intent_filters": []}
+                    for i in range(5)
+                ] + [
+                    {
+                        "tag": "activity",
+                        "name": ".DlAct",
+                        "exported": True,
+                        "exported_attr": "true",
+                        "intent_filters": [
+                            {"actions": ["android.intent.action.VIEW"], "data_entries": [{"scheme": "myapp", "host": "a", "pathPattern": "/v[0-9]+/item.*"}]},
+                            {"actions": ["android.intent.action.VIEW"], "data_entries": [{"scheme": "myapp", "host": "b", "path": "/second"}]},
+                        ],
+                    },
+                    {
+                        "tag": "receiver",
+                        "name": ".RcOne",
+                        "exported": True,
+                        "exported_attr": "true",
+                        "intent_filters": [{"actions": ["com.example.ONE", "com.example.TWO"], "data_entries": []}],
+                    },
+                ],
+            },
+        })
+        plan = D._build_exercise_plan(wd, {"package": pkg}, pkg, max_components=4)
+        self.assertEqual(len(plan["activities"]), 2)
+        self.assertEqual(len(plan["deeplinks"]), 1)
+        self.assertEqual(len(plan["broadcasts"]), 1)
+        self.assertEqual(plan["deeplinks"][0]["uri"], "myapp://a/v1/itemtest")
+
+        # Fallback manifest["deeplinks"] must filter out non-exported / signature-protected entries
+        wd_fb = self.p / "work" / "com.example.fb"
+        wd_fb.mkdir(parents=True)
+        C.write_json(wd_fb / "static.json", {
+            "package": "com.example.fb",
+            "manifest": {
+                "sdk": {"targetSdkVersion": "33"},
+                "permissions_declared": [{"name": "com.example.fb.SIG", "protectionLevel": "signature"}],
+                "components": [
+                    {"tag": "activity", "name": ".PrivAct", "exported": False, "exported_attr": "false", "intent_filters": []},
+                    {"tag": "activity", "name": ".SigAct", "exported": True, "exported_attr": "true", "permission": "com.example.fb.SIG", "intent_filters": []},
+                    {"tag": "activity", "name": ".OpenAct", "exported": True, "exported_attr": "true", "intent_filters": []},
+                ],
+                "deeplinks": [
+                    {"component": ".PrivAct", "type": "activity", "scheme": "myapp", "host": "priv"},
+                    {"component": ".SigAct", "type": "activity", "scheme": "myapp", "host": "sig"},
+                    {"component": ".OpenAct", "type": "activity", "scheme": "myapp", "host": "open"},
+                ],
+            },
+        })
+        plan_fb = D._build_exercise_plan(wd_fb, {"package": "com.example.fb"}, "com.example.fb")
+        self.assertEqual([d["uri"] for d in plan_fb["deeplinks"]], ["myapp://open"])
+
+        # Interactive TTY mode (duration=None) must pass a bounded deadline to _exercise_target
+        class FakeTty:
+            def isatty(self):
+                return True
+
+        seen_deadlines = []
+
+        def fake_ex(*args, **kwargs):
+            seen_deadlines.append(kwargs.get("deadline"))
+            return D._empty_exercise_coverage(wd_fb, {}, pkg, mode="components", clear_data=True)
+
+        calls = {"uninstalled": [], "cleared": 0}
+        with self._enter(calls) as stack:
+            stack.enter_context(mock.patch.object(sys, "__stdin__", FakeTty()))
+            stack.enter_context(mock.patch("builtins.input", return_value=""))
+            stack.enter_context(mock.patch.object(D, "_exercise_target", side_effect=fake_ex))
+            rc = D.run([self.apk], pkg="com.example.fb", duration=None, via_proxy=False, cfg=self.cfg, exercise="components")
+        self.assertEqual(rc, 0)
+        self.assertEqual(len(seen_deadlines), 1)
+        self.assertIsNotNone(seen_deadlines[0])
+
+
+class TestDynamicPersist(unittest.TestCase):
+    def test_persist_writes_every_result_file(self):
+        """report.load_findings() reads all three files, so _persist must write
+        them (and return the summary) even when there is nothing to report."""
+        with tempfile.TemporaryDirectory() as td:
+            outdir = Path(td)
+            summary = D._persist(outdir, [])
+            for name in ("events.json", "findings.json", "observations.json"):
+                self.assertTrue((outdir / name).exists(), name)
+            self.assertIn("findings", summary)
+            self.assertIn("counts", summary)
+
+    def test_persist_keeps_writing_on_malformed_event(self):
+        # A malformed event is skipped but findings.json is still written, and
+        # the run is not marked partial: skipping a bad event is graceful, not
+        # a persistence failure.
+        with tempfile.TemporaryDirectory() as td:
+            outdir = Path(td)
+            events = [{"hook": "crypto", "data": {"event": "Cipher.getInstance",
+                                                  "transformation": None}}]
+            summary = D._persist(outdir, events)
+            self.assertTrue((outdir / "findings.json").is_file())
+            self.assertTrue((outdir / "observations.json").is_file())
+            self.assertEqual(summary.get("skipped_events"), 1)
+            self.assertFalse(summary.get("partial"))
+            persisted = C.read_json(outdir / "findings.json")
+            self.assertNotIn("partial", persisted)
+            self.assertEqual(persisted.get("skipped_events"), 1)
+
+    def test_persist_writes_findings_when_persistence_fails(self):
+        # Even when _collect_keys raises, findings.json is still written and
+        # the summary is marked partial.
+        with tempfile.TemporaryDirectory() as td:
+            outdir = Path(td)
+            with mock.patch.object(D, "_collect_keys", side_effect=RuntimeError("boom")):
+                summary = D._persist(outdir, [])
+            self.assertTrue((outdir / "findings.json").is_file())
+            self.assertTrue((outdir / "observations.json").is_file())
+            self.assertTrue(summary.get("partial"))
+
+    def test_findings_file_carries_partial_flag_when_observations_fail(self):
+        # The on-disk findings.json must agree with the returned summary: an
+        # observations write failure marks the run partial on disk too.
+        with tempfile.TemporaryDirectory() as td:
+            outdir = Path(td)
+            with mock.patch.object(D, "collect_observations",
+                                   side_effect=RuntimeError("boom")):
+                summary = D._persist(outdir, [{"hook": "storage", "data": {"event": "put"}}])
+            self.assertTrue(summary.get("partial"))
+            persisted = C.read_json(outdir / "findings.json")
+            self.assertTrue(persisted.get("partial"))
+
+    def test_findings_file_records_event_loss_when_derivation_fails(self):
+        # If findings cannot be derived at all, the summary must not pretend
+        # the events were represented: skipped_events accounts for every event.
+        with tempfile.TemporaryDirectory() as td:
+            outdir = Path(td)
+            events = [{"hook": "storage", "data": {"event": "put"}}]
+            with mock.patch.object(D, "_collect_keys", side_effect=RuntimeError("boom")):
+                summary = D._persist(outdir, events)
+            self.assertEqual(summary.get("skipped_events"), 1)
+            persisted = C.read_json(outdir / "findings.json")
+            self.assertTrue(persisted.get("partial"))
+            self.assertEqual(persisted.get("skipped_events"), 1)
+
+
+class TestDynamicFindings(unittest.TestCase):
+    def test_confidence_is_not_hardcoded_confirmed(self):
+        events = [
+            {"hook": "crypto", "data": {"event": "Cipher.init",
+                                        "fromKeystore": False, "key": "AES"}},
+            {"hook": "network", "data": {"event": "URL",
+                                         "url": "http://example.test",
+                                         "cleartext": True}},
+        ]
+        by_rule = {f["rule_id"]: f for f in D._collect_keys(events)["findings"]}
+        self.assertEqual(by_rule["DYN-CRYPTO-KEYSTORE"]["confidence"], "potential")
+        self.assertEqual(by_rule["DYN-NET-CLEARTEXT"]["confidence"], "confirmed")
+
+    def test_rejected_baseline_trust_check_is_not_high(self):
+        events = [{"hook": "ssl", "data": {
+            "event": "checkServerTrusted", "outcome": "rejected",
+            "trust_manager": "com.android.org.conscrypt.TrustManagerImpl",
+            "chain_len": 1, "subject": "CN=test",
+        }}]
+        finding = D._collect_keys(events)["findings"][0]
+        self.assertEqual(finding["severity"], "info")
+        self.assertNotEqual(finding["title"], "Server certificate accepted")
+
+    def test_webview_ssl_proceed_is_critical(self):
+        events = [{"hook": "ssl", "data": {"event": "SslErrorHandler.proceed"}}]
+        finding = D._collect_keys(events)["findings"][0]
+        self.assertEqual(finding["severity"], "critical")
+        self.assertEqual(finding["rule_id"], "DYN-WEB-SSL")
+
+    def test_unpin_event_from_emulator_hook_is_high(self):
+        events = [{"hook": "emulator", "data": {
+            "event": "unpin_accept", "chain_len": 2, "auth": None,
+        }}]
+        findings = D._collect_keys(events)["findings"]
+        unpin = [f for f in findings if f["rule_id"] == "DYN-SSL-UNPIN"]
+        self.assertEqual(len(unpin), 1)
+        self.assertEqual(unpin[0]["severity"], "high")
+        self.assertEqual(unpin[0]["confidence"], "confirmed")
+
+    def test_unpin_event_from_ssl_channel_is_high(self):
+        # unpin_accept with no verdict is a permissive bypass: high.
+        events = [{"hook": "ssl", "data": {"event": "unpin_accept"}}]
+        finding = D._collect_keys(events)["findings"][0]
+        self.assertEqual(finding["rule_id"], "DYN-SSL-UNPIN")
+        self.assertEqual(finding["severity"], "high")
+
+    def test_unpin_hostname_without_permissive_verdict_is_observation(self):
+        # A hostname-verifier hook that is not demonstrably permissive is an
+        # info observation, not a high severity bypass.
+        events = [{"hook": "ssl", "data": {"event": "unpin_hostname"}}]
+        finding = D._collect_keys(events)["findings"][0]
+        self.assertEqual(finding["rule_id"], "DYN-SSL-OBS")
+        self.assertEqual(finding["severity"], "info")
+
+    def test_unpin_hostname_with_permissive_verdict_is_high(self):
+        events = [{"hook": "ssl", "data": {"event": "unpin_hostname",
+                                           "verdict": True, "outcome": "accepted"}}]
+        finding = D._collect_keys(events)["findings"][0]
+        self.assertEqual(finding["rule_id"], "DYN-SSL-UNPIN")
+        self.assertEqual(finding["severity"], "high")
+
+    def test_unpin_hostname_from_emulator_channel_is_observation(self):
+        # The emulator channel's unpin_hostname carries no verdict, so it is
+        # an info observation rather than a high bypass.
+        events = [{"hook": "emulator", "data": {"event": "unpin_hostname"}}]
+        finding = D._collect_keys(events)["findings"][0]
+        self.assertEqual(finding["rule_id"], "DYN-SSL-OBS")
+        self.assertEqual(finding["severity"], "info")
+
+    def test_malformed_event_is_skipped_without_discarding_the_run(self):
+        # transformation=None has no .find, so the crypto branch raises;
+        # the event is skipped but the run still returns a summary.
+        events = [{"hook": "crypto", "data": {"event": "Cipher.getInstance",
+                                              "transformation": None}}]
+        summary = D._collect_keys(events)
+        self.assertIn("findings", summary)
+        self.assertIn("counts", summary)
+        self.assertEqual(summary["counts"].get("crypto"), 1)
+        self.assertEqual(summary.get("skipped", {}).get("crypto"), 1)
+        self.assertEqual(summary["skipped_events"], 1)
+
+    def test_unknown_hook_events_are_counted_as_skipped(self):
+        # An unrecognised hook name must not vanish without a trace: it is
+        # recorded as a skipped event so the coverage note exposes the gap.
+        events = [{"hook": "brand_new_hook", "data": {"event": "something"}}]
+        summary = D._collect_keys(events)
+        self.assertEqual(summary["findings"], [])
+        self.assertEqual(summary["counts"].get("brand_new_hook"), 1)
+        self.assertEqual(summary.get("skipped", {}).get("brand_new_hook"), 1)
+        self.assertEqual(summary["skipped_events"], 1)
+
+    def test_good_events_survive_alongside_a_malformed_one(self):
+        # One malformed event must not take neighbouring good events with it.
+        events = [
+            {"hook": "crypto", "data": {"event": "Cipher.getInstance",
+                                        "transformation": None}},
+            {"hook": "crypto", "data": {"event": "Cipher.getInstance",
+                                        "transformation": "AES/ECB/PKCS5Padding"}},
+        ]
+        summary = D._collect_keys(events)
+        ecb = [f for f in summary["findings"] if f["rule_id"] == "DYN-CRYPTO-ECB"]
+        self.assertEqual(len(ecb), 1)
+        self.assertEqual(summary["counts"].get("crypto"), 2)
+        self.assertEqual(summary["skipped_events"], 1)
+
+    def test_options_are_injected_before_hook_scripts(self):
+        script, _ = D.load_scripts(["09_emulator"], {"spoof": True})
+        self.assertIn('globalThis.__SEC = {"spoof": true};', script)
+        self.assertLess(script.index("globalThis.__SEC"), script.index("function __opts"))
+
+
+class TestFridaDownloadHygiene(unittest.TestCase):
+    def test_release_url_is_https_only(self):
+        self.assertTrue(FS.RELEASE.startswith("https://"))
+        self.assertTrue(FS.RELEASE_API.startswith("https://"))
+
+    def test_no_system_remount_in_frida_setup(self):
+        source = Path(FS.__file__).read_text()
+        self.assertNotIn("mount -o rw,remount", source)
+
+    def test_frida_abi_normalisation(self):
+        self.assertEqual(FS._normalise_abi("arm64-v8a"), "arm64")
+        self.assertEqual(FS._normalise_abi("armeabi-v7a"), "arm")
+        self.assertEqual(FS._normalise_abi("armeabi"), "arm")
+        self.assertEqual(FS._normalise_abi("x86_64"), "x86_64")
+        self.assertEqual(FS._normalise_abi("x86"), "x86")
+        self.assertIn("android-arm64.xz",
+                      FS._asset_name("17.26.2", "arm64-v8a"))
+        self.assertIn("android-arm.xz",
+                      FS._asset_name("17.26.2", "armeabi-v7a"))
+
+    def test_frida_cache_verifies_sidecar_digest(self):
+        with tempfile.TemporaryDirectory() as td:
+            cache = Path(td)
+            binary = cache / "frida-server-17.26.2-android-arm64"
+            binary.write_bytes(b"verified frida-server")
+            digest = hashlib.sha256(binary.read_bytes()).hexdigest()
+            Path(str(binary) + ".sha256").write_text(digest + "\n")
+
+            abi = CompletedProcess(["adb"], 0, "arm64-v8a\n", "")
+            with mock.patch.object(FS, "CACHE", cache), \
+                 mock.patch.object(C, "run", return_value=abi):
+                self.assertEqual(FS.server_path("emulator-5554", "17.26.2"),
+                                 binary)
+
+            # A tampered cache entry must not be trusted.
+            binary.write_bytes(b"tampered frida-server")
+            with mock.patch.object(FS, "CACHE", cache), \
+                 mock.patch.object(C, "run", return_value=abi), \
+                 mock.patch.object(FS, "_expected_sha256", return_value=None):
+                self.assertIsNone(FS.server_path("emulator-5554", "17.26.2"))
+            self.assertFalse(binary.exists())
+
+    def test_frida_cache_accepts_legacy_sidecar_name(self):
+        with tempfile.TemporaryDirectory() as td:
+            cache = Path(td)
+            binary = cache / "frida-server-1.2.3-android-x86_64"
+            binary.write_bytes(b"cached frida-server")
+            digest = hashlib.sha256(binary.read_bytes()).hexdigest()
+            # Documented spelling: Path.with_suffix(".sha256").
+            binary.with_suffix(".sha256").write_text(digest + "\n")
+
+            abi = CompletedProcess(["adb"], 0, "x86_64\n", "")
+            with mock.patch.object(FS, "CACHE", cache), \
+                 mock.patch.object(C, "run", return_value=abi):
+                self.assertEqual(FS.server_path("emulator-5554", "1.2.3"),
+                                 binary)
+
+    def test_env_file_is_private(self):
+        env = ROOT / ".env"
+        if env.exists():
+            self.assertEqual(env.stat().st_mode & 0o077, 0,
+                             ".env must not be group/world readable")
+
+
+class TestFridaDigestProvenance(unittest.TestCase):
+    def setUp(self):
+        self.old_config = C.CONFIG
+        self.old_env = os.environ.get("SECAUDIT_FRIDA_SHA256")
+
+    def tearDown(self):
+        C.CONFIG = self.old_config
+        if self.old_env is not None:
+            os.environ["SECAUDIT_FRIDA_SHA256"] = self.old_env
+        else:
+            os.environ.pop("SECAUDIT_FRIDA_SHA256", None)
+
+    def test_configured_digest_bypasses_network(self):
+        from lib import frida_setup as FS
+
+        pinned_digest = "a" * 64
+        C.CONFIG = {"frida": {"checksums": {"frida-server-17.0.0-android-x86_64.xz": pinned_digest}}}
+
+        with mock.patch.object(FS, "_published_sha256") as mock_pub:
+            digest = FS._expected_sha256("frida-server-17.0.0-android-x86_64.xz", "17.0.0")
+            self.assertEqual(digest, pinned_digest)
+            mock_pub.assert_not_called()
+
+    def test_network_sourced_digest_emits_warning(self):
+        from lib import frida_setup as FS
+
+        C.CONFIG = {"frida": {"checksums": {}}}
+        os.environ.pop("SECAUDIT_FRIDA_SHA256", None)
+        published_digest = "b" * 64
+
+        captured_warnings = []
+        with mock.patch.object(FS, "_published_sha256", return_value=published_digest), \
+             mock.patch.object(C, "warn", side_effect=captured_warnings.append):
+            digest = FS._expected_sha256("frida-server-17.0.0-android-x86_64.xz", "17.0.0")
+            self.assertEqual(digest, published_digest)
+            self.assertTrue(any("fetched over the network" in w for w in captured_warnings))
+
+    def test_download_text_bounds_response_size(self):
+        from lib import frida_setup as FS
+
+        large_payload = b"X" * 100000
+
+        class FakeResponse:
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                pass
+            def read(self, max_bytes=None):
+                if max_bytes is not None:
+                    return large_payload[:max_bytes]
+                return large_payload
+
+        with mock.patch.object(FS, "_https_open", return_value=FakeResponse()):
+            res = FS._download_text("https://api.github.com/test", max_bytes=65536)
+            self.assertEqual(len(res), 65536)
+
+
+if __name__ == "__main__":
+    unittest.main()

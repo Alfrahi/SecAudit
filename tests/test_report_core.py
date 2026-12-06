@@ -1,0 +1,1190 @@
+"""Report core: scoring and deduplication, baseline and coverage, summary scope, the renderers, render_app's result mapping, and deduplication logging."""
+
+import copy
+import json
+import math
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+sys.path.insert(0, str(ROOT / "audit"))
+from lib import common as C
+from lib import coverage as COV
+from lib import report as R
+from lib import rules_code as RC
+
+
+class TestReportScoringAndDeduplication(unittest.TestCase):
+    def test_inventory_is_not_a_positive_control(self):
+        self.assertNotIn("MANIFEST-EXPORTED-COMPONENTS", R.POSITIVE_IDS)
+        self.assertNotIn("MOBSF-COMPONENTS", R.POSITIVE_IDS)
+
+    def test_cross_engine_alias_merges_into_one_finding(self):
+        findings = [
+            {"rule_id": "CRYPTO-ECB", "severity": "high", "confidence": "likely",
+             "evidence": "static evidence", "location": "A.java", "source": "static"},
+            {"rule_id": "MOBSF-android_aes_ecb", "severity": "high",
+             "confidence": "likely", "evidence": "mobsf evidence",
+             "location": "B.java", "source": "mobsf"},
+        ]
+        merged = R._merge_duplicates(findings)
+        self.assertEqual(len(merged), 1)
+        self.assertEqual(merged[0]["rule_id"], "CRYPTO-ECB")
+        self.assertEqual(set(merged[0]["sources"]), {"static", "mobsf"})
+
+    def test_duplicate_alias_does_not_reduce_score_twice(self):
+        one = [{"rule_id": "CRYPTO-ECB", "severity": "high",
+                "confidence": "likely", "evidence": "a", "source": "static"}]
+        dup = one + [{"rule_id": "MOBSF-android_aes_ecb", "severity": "high",
+                      "confidence": "likely", "evidence": "b", "source": "mobsf"}]
+        self.assertEqual(R._score(one)[0], R._score(dup)[0])
+
+    def test_one_critical_finding_is_never_good_or_acceptable(self):
+        findings = [{"rule_id": "CRIT-1", "severity": "critical",
+                     "confidence": "confirmed", "evidence": "critical issue",
+                     "location": "A.java"}]
+        score, rating = R._score(findings)
+        self.assertIn(rating, ("poor", "critical"))
+        self.assertNotIn(rating, ("good", "acceptable"))
+        self.assertLessEqual(score, 54)
+
+    def test_two_critical_findings_are_critical(self):
+        findings = [{"rule_id": f"CRIT-{i}", "severity": "critical",
+                     "confidence": "confirmed", "evidence": f"critical {i}",
+                     "location": f"file{i}.java"} for i in range(2)]
+        score, rating = R._score(findings)
+        self.assertEqual(rating, "critical")
+        self.assertLessEqual(score, 29)
+
+    def test_one_hundred_high_findings_are_at_most_poor(self):
+        findings = [{"rule_id": f"HIGH-{i}", "severity": "high",
+                     "confidence": "confirmed", "evidence": f"high {i}",
+                     "location": f"file{i}.java"} for i in range(100)]
+        score, rating = R._score(findings)
+        self.assertIn(rating, ("poor", "critical"))
+        self.assertLessEqual(score, 54)
+
+    def test_zero_critical_low_score_uses_score_qualified_rating(self):
+        # The high and medium caps (50 + 25) exhaust the penalty without any
+        # critical finding, leaving the weighted score below 30.
+        findings = (
+            [{"rule_id": f"HIGH-{i}", "severity": "high",
+              "confidence": "confirmed", "evidence": f"high {i}",
+              "location": f"High{i}.java"} for i in range(100)]
+            + [{"rule_id": f"MED-{i}", "severity": "medium",
+                "confidence": "confirmed", "evidence": f"medium {i}",
+                "location": f"Medium{i}.java"} for i in range(100)]
+        )
+        score, rating = R._score(findings)
+        self.assertLess(score, 30)
+        self.assertEqual(rating, "critical (score)")
+        self.assertFalse(any(f["severity"] == "critical" for f in findings))
+
+    def test_single_critical_low_score_keeps_plain_critical_rating(self):
+        findings = (
+            [{"rule_id": "CRIT-1", "severity": "critical",
+              "confidence": "confirmed", "evidence": "critical issue",
+              "location": "Critical.java"}]
+            + [{"rule_id": f"HIGH-{i}", "severity": "high",
+                "confidence": "confirmed", "evidence": f"high {i}",
+                "location": f"High{i}.java"} for i in range(100)]
+            + [{"rule_id": f"MED-{i}", "severity": "medium",
+                "confidence": "confirmed", "evidence": f"medium {i}",
+                "location": f"Medium{i}.java"} for i in range(100)]
+        )
+        score, rating = R._score(findings)
+        self.assertLess(score, 30)
+        self.assertEqual(rating, "critical")
+
+    def test_static_and_dynamic_crypto_ecb_merge_into_one_finding(self):
+        findings = [
+            {"rule_id": "CRYPTO-ECB", "severity": "high",
+             "confidence": "likely", "evidence": "static ECB evidence",
+             "location": "Crypto.java:12", "source": "static",
+             "locations": [{"file": "Crypto.java", "line": 12}]},
+            {"rule_id": "DYN-CRYPTO-ECB", "severity": "high",
+             "confidence": "confirmed", "evidence": "runtime ECB evidence",
+             "location": "runtime", "source": "dynamic"},
+        ]
+        merged = R._merge_duplicates(findings)
+        self.assertEqual(len(merged), 1)
+        finding = merged[0]
+        self.assertEqual(finding["rule_id"], "CRYPTO-ECB")
+        self.assertEqual(set(finding["sources"]), {"static", "dynamic"})
+        self.assertEqual(finding["confidence"], "confirmed")
+        self.assertTrue(finding["evidence"])
+        self.assertIn("DYN-CRYPTO-ECB", finding["also_reported_as"])
+        locations = {ln.get("file") for ln in finding.get("locations", [])
+                     if isinstance(ln, dict)}
+        self.assertIn("Crypto.java", locations)
+        self.assertIn("runtime", locations)
+
+    def test_report_block_renders_impact(self):
+        block = R._block({
+            "rule_id": "CRYPTO-ECB", "title": "Weak cipher mode",
+            "severity": "high", "masvs": "MASVS-CRYPTO-1",
+            "confidence": "likely", "evidence": "AES/ECB",
+            "impact": "ECB leaks plaintext structure.",
+        }, 1)
+        self.assertIn("**Impact:**", block)
+        self.assertIn("ECB leaks plaintext structure.", block)
+
+    def test_report_block_does_not_shadow_location_with_locations_list(self):
+        block = R._block({
+            "rule_id": "CRYPTO-ECB", "title": "Weak cipher mode",
+            "severity": "high", "masvs": "MASVS-CRYPTO-1",
+            "confidence": "likely", "evidence": "AES/ECB",
+            "location": "com/example/Crypto.java:42",
+            "locations": [{"file": "com/example/Crypto.java", "line": 42, "snippet": "..."}],
+        }, 1)
+        self.assertIn("- **Location:** `com/example/Crypto.java:42`", block)
+        self.assertNotIn("- **Location:** `{'file':", block)
+
+    def test_score_does_not_saturate_on_many_findings(self):
+        findings = [
+            {"rule_id": f"RULE-{i}", "severity": "high", "confidence": "confirmed",
+             "evidence": f"evidence {i}", "location": f"file{i}.java"}
+            for i in range(100)
+        ]
+        score, _ = R._score(findings)
+        self.assertGreaterEqual(score, R.SCORE_FLOOR)
+        self.assertLessEqual(score, 100)
+
+    def test_report_block_renders_remediation_and_cwe(self):
+        block = R._block({
+            "rule_id": "MANIFEST-DEBUGGABLE", "title": "Debuggable",
+            "severity": "high", "masvs": "MASVS-RESILIENCE-1",
+            "confidence": "confirmed", "evidence": "x", "cwe": "CWE-489",
+            "remediation": "Build release variants with debuggable=false.",
+        }, 1)
+        self.assertIn("CWE-489", block)
+        self.assertIn("Remediation", block)
+
+    def test_confidence_weighted_scoring_monotonicity(self):
+        """Higher confidence findings produce strictly greater risk penalty."""
+        base_medium = {"rule_id": "TEST-MED", "severity": "medium",
+                       "evidence": "ev", "location": "A.java"}
+        score_pot, _ = R._score([{**base_medium, "confidence": "potential"}])
+        score_lik, _ = R._score([{**base_medium, "confidence": "likely"}])
+        score_conf, _ = R._score([{**base_medium, "confidence": "confirmed"}])
+
+        self.assertGreater(score_pot, score_lik)
+        self.assertGreater(score_lik, score_conf)
+
+    def test_potential_critical_finding_does_not_clamp_score(self):
+        """Potential findings are heuristic leads and do not trigger severity clamps."""
+        findings = [{"rule_id": "CRIT-POTENTIAL", "severity": "critical",
+                     "confidence": "potential", "evidence": "heuristic issue",
+                     "location": "A.java"}]
+        score, rating = R._score(findings)
+        self.assertGreater(score, 54)
+        self.assertNotIn(rating, ("poor", "critical"))
+
+    def test_likely_or_confirmed_critical_finding_clamps_score(self):
+        """Confirmed or likely critical findings trigger the poor severity clamp."""
+        likely_findings = [{"rule_id": "CRIT-LIKELY", "severity": "critical",
+                            "confidence": "likely", "evidence": "likely issue",
+                            "location": "A.java"}]
+        score_lik, rating_lik = R._score(likely_findings)
+        self.assertLessEqual(score_lik, 54)
+        self.assertEqual(rating_lik, "poor")
+
+        conf_findings = [{"rule_id": "CRIT-CONF", "severity": "critical",
+                          "confidence": "confirmed", "evidence": "confirmed issue",
+                          "location": "A.java"}]
+        score_conf, rating_conf = R._score(conf_findings)
+        self.assertLessEqual(score_conf, 54)
+        self.assertEqual(rating_conf, "poor")
+
+    def test_two_confident_critical_findings_clamp_to_critical_rating(self):
+        """Two critical findings with confirmed or likely confidence clamp to critical."""
+        findings = [
+            {"rule_id": "CRIT-1", "severity": "critical", "confidence": "confirmed",
+             "evidence": "issue 1", "location": "A.java"},
+            {"rule_id": "CRIT-2", "severity": "critical", "confidence": "likely",
+             "evidence": "issue 2", "location": "B.java"},
+        ]
+        score, rating = R._score(findings)
+        self.assertLessEqual(score, 29)
+        self.assertEqual(rating, "critical")
+
+    def test_include_potential_flag_reproduces_unweighted_score(self):
+        """Passing include_potential weights all bands at 1.0 and includes potential in clamps."""
+        findings = [{"rule_id": "CRIT-POTENTIAL", "severity": "critical",
+                     "confidence": "potential", "evidence": "heuristic issue",
+                     "location": "A.java"}]
+        score, rating = R._score(findings, include_potential=True)
+        self.assertLessEqual(score, 54)
+        self.assertEqual(rating, "poor")
+
+        # Numeric equality with pre-change legacy calculation
+        legacy_penalty = 80.0 * (1.0 - math.exp(-(1.0 * 40.0) / 80.0))
+        legacy_score = max(5, min(100, round(100 - legacy_penalty)))
+        legacy_clamped = min(legacy_score, 54)
+        self.assertEqual(score, legacy_clamped)
+
+    def test_confidence_weights_config_override(self):
+        """Custom confidence weights configured in report.confidence_weights are respected."""
+        base_finding = [{"rule_id": "TEST-LIKELY", "severity": "medium",
+                         "confidence": "likely", "evidence": "ev", "location": "A.java"}]
+        score_default, _ = R._score(base_finding)
+
+        custom_cfg = {"report": {"confidence_weights": {"confirmed": 1.0, "likely": 0.1, "potential": 0.05}}}
+        with mock.patch.dict(C.CONFIG, custom_cfg):
+            score_custom, _ = R._score(base_finding)
+            # Lighter likely weight means less penalty, resulting in a higher health score
+            self.assertGreater(score_custom, score_default)
+
+    def test_active_weights_clamps_out_of_range(self):
+        """Out-of-range weights are safely clamped to [0.0, 1.0]."""
+        custom_cfg = {"report": {"confidence_weights": {"confirmed": 1.5, "likely": -0.2, "potential": 0.5}}}
+        with mock.patch.dict(C.CONFIG, custom_cfg):
+            weights = R._active_weights()
+            self.assertEqual(weights["confirmed"], 1.0)
+            self.assertEqual(weights["likely"], 0.0)
+            self.assertEqual(weights["potential"], 0.5)
+
+    def test_min_confidence_filters_lower_confidence_findings(self):
+        """Passing min_confidence excludes findings below that confidence threshold from score."""
+        findings = [
+            {"rule_id": "F-LIKELY", "severity": "medium", "confidence": "likely", "evidence": "e"},
+            {"rule_id": "F-POTENTIAL", "severity": "medium", "confidence": "potential", "evidence": "e"},
+        ]
+        score_all, _ = R._score(findings, min_confidence="potential")
+        score_filtered, _ = R._score(findings, min_confidence="likely")
+        # Excluding the potential finding produces a higher score (less penalty)
+        self.assertGreater(score_filtered, score_all)
+
+    def test_lead_predicate_segregates_potential_leads(self):
+        """Positive controls and confirmed/likely findings stay in primary, while potential leads move to triage."""
+        self.assertFalse(R._is_lead({"rule_id": "PLAT-ENCRYPTED-SP", "severity": "info", "confidence": "likely"}))
+        self.assertFalse(R._is_lead({"rule_id": "PLAT-ENCRYPTED-SP", "severity": "info", "positive": True, "confidence": "confirmed"}))
+        # A conditional WebView configuration observation is the weakest vocabulary
+        # tier, so it is triaged for the analyst instead of gating as a defect.
+        self.assertTrue(R._is_lead({"rule_id": "WEB-JS-ENABLED", "severity": "low", "confidence": "potential"}))
+        self.assertFalse(R._is_lead({"rule_id": "MANIFEST-FRAMEWORK", "severity": "info", "confidence": "likely"}))
+        # Potential leads (including informational confirmation leads) are segregated into Appendix B
+        self.assertTrue(R._is_lead({"rule_id": "CRYPTO-NOIV", "severity": "info", "confidence": "potential"}))
+        self.assertTrue(R._is_lead({"rule_id": "MANIFEST-NO-PINNING", "severity": "info", "confidence": "potential"}))
+        self.assertTrue(R._is_lead({"rule_id": "MANIFEST-FLAG-SECURE", "severity": "info", "confidence": "potential"}))
+
+    def test_appendix_b_lists_unverified_leads_and_excludes_them_from_primary(self):
+        """Report separates confirmed/likely primary findings from unverified potential leads in Appendix B."""
+        temp_dir = tempfile.TemporaryDirectory()
+        try:
+            root = Path(temp_dir.name)
+            work = root / "work"
+            reports = root / "reports"
+            slug_dir = work / "com.example.app"
+            slug_dir.mkdir(parents=True)
+            reports.mkdir(parents=True)
+            apk = root / "app.apk"
+            (slug_dir / "apk.path").write_text(str(apk))
+            (slug_dir / "inventory.json").write_text(json.dumps({"package": "com.example.app"}))
+            static_findings = [
+                {"rule_id": "CONF-1", "title": "Confirmed Vulnerability",
+                 "severity": "high", "confidence": "confirmed",
+                 "evidence": "proven issue", "location": "A.java", "source": "static"},
+                {"rule_id": "INFO-1", "title": "Informational Component",
+                 "severity": "info", "confidence": "likely",
+                 "evidence": "component info", "location": "Manifest.xml", "source": "static"},
+                {"rule_id": "LEAD-1", "title": "Potential Heuristic Lead 1",
+                 "severity": "medium", "confidence": "potential",
+                 "evidence": "heuristic 1", "location": "B.java", "source": "static"},
+                {"rule_id": "LEAD-2", "title": "Potential Heuristic Lead 2",
+                 "severity": "low", "confidence": "potential",
+                 "evidence": "heuristic 2", "location": "C.java", "source": "static"},
+            ]
+            (slug_dir / "static.json").write_text(json.dumps({"findings": static_findings}))
+
+            with mock.patch.dict(os.environ, {
+                "SECAUDIT_WORK_DIR": str(work),
+                "SECAUDIT_REPORTS_DIR": str(reports),
+            }):
+                out_path = R.render_app(apk).path
+                self.assertTrue(out_path.exists())
+                report_text = out_path.read_text(encoding="utf-8")
+
+                # Header honesty note mentions count of potential leads (byte-faithful to plan)
+                self.assertIn("Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); 2 potential lead(s) are itemised in Appendix B and cannot gate the build.", report_text)
+
+                # Section 1 severity table contains confirmed defect and lead row
+                self.assertIn("| High | 1 |", report_text)
+                self.assertIn("| Heuristic leads (Appendix B) | 2 |", report_text)
+
+                # Section 4 contains confirmed and info findings, and excludes potential leads
+                findings_section = report_text.split("## 4. Findings")[1].split("## 5. Methodology")[0]
+                self.assertIn("Confirmed Vulnerability", findings_section)
+                self.assertIn("Informational Component", findings_section)
+                self.assertNotIn("Potential Heuristic Lead 1", findings_section)
+                self.assertNotIn("Potential Heuristic Lead 2", findings_section)
+
+                # Appendix B section contains both potential leads and correct count
+                self.assertIn("## Appendix B — Analyst triage (unverified leads)", report_text)
+                appendix_section = report_text.split("## Appendix B — Analyst triage (unverified leads)")[1]
+                self.assertIn("**Count:** 2", appendix_section)
+                self.assertIn("Potential Heuristic Lead 1", appendix_section)
+                self.assertIn("Potential Heuristic Lead 2", appendix_section)
+                self.assertNotIn("Confirmed Vulnerability", appendix_section)
+                self.assertNotIn("Informational Component", appendix_section)
+
+                # Test rendering with include_potential=True
+                out_unweighted = R.render_app(apk, include_potential=True).path
+                unweighted_text = out_unweighted.read_text(encoding="utf-8")
+                self.assertIn("Risk score unweighted (--include-potential active; potential leads weighted 1.0).", unweighted_text)
+                findings_unweighted = unweighted_text.split("## 4. Findings")[1].split("## 5. Methodology")[0]
+                self.assertIn("Confirmed Vulnerability", findings_unweighted)
+                self.assertIn("Potential Heuristic Lead 1", findings_unweighted)
+                self.assertIn("Potential Heuristic Lead 2", findings_unweighted)
+                appendix_unweighted = unweighted_text.split("## Appendix B — Analyst triage (unverified leads)")[1]
+                self.assertIn("**Count:** 0", appendix_unweighted)
+        finally:
+            temp_dir.cleanup()
+
+
+class TestReportBaselineAndCoverage(unittest.TestCase):
+    def setUp(self):
+        self.old_config = C.CONFIG
+        self.td = tempfile.TemporaryDirectory()
+        self.root = Path(self.td.name)
+        self.baseline_file = self.root / "baseline.json"
+
+    def tearDown(self):
+        C.CONFIG = self.old_config
+        self.td.cleanup()
+
+    def test_masvs_table_verdicts(self):
+        findings = [
+            {"rule_id": "NET-TRUST-ALL", "title": "TLS trust-all", "severity": "critical",
+             "masvs": "MASVS-NETWORK-2", "evidence": "e"},
+            {"rule_id": "STORE-ENCRYPTED-DATASTORE", "title": "Encrypted DataStore", "severity": "info",
+             "masvs": "MASVS-STORAGE-1", "positive": True, "evidence": "e"},
+            {"rule_id": "MANIFEST-SDK", "title": "old target sdk", "severity": "info",
+             "masvs": "MASVS-RESILIENCE-2", "evidence": "e"},
+        ]
+        self.assertNotIn("PLAT-ENCRYPTED-SP", RC.POSITIVE)
+        self.assertNotIn("PLAT-ENCRYPTED-SP", R.POSITIVE_IDS)
+        self.assertIn("STORE-ENCRYPTED-DATASTORE", RC.POSITIVE)
+        self.assertIn("STORE-ENCRYPTED-DATASTORE", R.POSITIVE_IDS)
+        table = R._masvs_table(findings)
+        self.assertIn("| MASVS-NETWORK-2 | 1 | Critical | fail |", table)
+        self.assertIn("| MASVS-STORAGE-1 | 0 | Informational | positive |", table)
+        self.assertIn("| MASVS-RESILIENCE-2 | 1 | Informational | info |", table)
+
+    def test_masvs_table_ignores_suppressed(self):
+        findings = [
+            {"rule_id": "X", "title": "t", "severity": "critical",
+             "masvs": "MASVS-NETWORK-2", "suppressed": True, "evidence": "e"},
+        ]
+        self.assertIn("| MASVS-NETWORK-2 | 0 | Critical | accepted risk |", R._masvs_table(findings))
+
+    def test_baseline_suppresses_and_removes_from_score(self):
+        self.baseline_file.write_text(json.dumps({"suppressions": [
+            {"rule_id": "RULE-X", "reason": "accepted by CISO", "by": "ana", "date": "2026-01-10"},
+        ]}))
+        findings = [{"rule_id": "RULE-X", "severity": "critical", "confidence": "confirmed",
+                     "evidence": "e", "location": "l"}]
+        with mock.patch.object(C, "baseline_path", return_value=self.baseline_file):
+            R.apply_baseline(findings)
+            self.assertTrue(findings[0]["suppressed"])
+            self.assertEqual(findings[0]["suppression"]["reason"], "accepted by CISO")
+            self.assertEqual(findings[0]["suppression"]["by"], "ana")
+            score, rating = R._score(findings)
+            self.assertEqual(score, 100)
+            self.assertEqual(rating, "no material findings")
+
+    def test_baseline_package_scope_is_enforced(self):
+        self.baseline_file.write_text(json.dumps({"suppressions": [
+            {"rule_id": "RULE-X", "reason": "r", "package": "com.other"},
+            {"rule_id": "RULE-Y", "reason": "r"},
+        ]}))
+        with mock.patch.object(C, "baseline_path", return_value=self.baseline_file):
+            unmatch = [{"rule_id": "RULE-X", "severity": "high", "evidence": "e"}]
+            R.apply_baseline(unmatch, package="com.example")
+            self.assertFalse(unmatch[0].get("suppressed"))
+            match = [{"rule_id": "RULE-X", "severity": "high", "evidence": "e"}]
+            R.apply_baseline(match, package="com.other")
+            self.assertTrue(match[0].get("suppressed"))
+            unscoped = [{"rule_id": "RULE-Y", "severity": "high", "evidence": "e"}]
+            R.apply_baseline(unscoped, package="com.example")
+            self.assertTrue(unscoped[0].get("suppressed"))
+
+    def test_baseline_garbage_is_ignored(self):
+        self.baseline_file.write_text("{ not json")
+        with mock.patch.object(C, "baseline_path", return_value=self.baseline_file):
+            findings = [{"rule_id": "RULE-X", "severity": "high", "evidence": "e"}]
+            R.apply_baseline(findings)
+            self.assertEqual(R.load_baseline(), [])
+            self.assertFalse(findings[0].get("suppressed"))
+
+    def test_engagement_block_tracks_config(self):
+        C.CONFIG = {"project": {"name": "Engagement Name", "engagement": "ref-1",
+                                "authorization_ref": "auth-2"}}
+        block = R._engagement_block()
+        self.assertIn("Engagement Name", block)
+        self.assertIn("ref-1", block)
+        self.assertIn("auth-2", block)
+        C.CONFIG = {"project": {}}
+        self.assertEqual(R._engagement_block(), "")
+
+    def test_report_run_fail_on_gate(self):
+        work = self.root / "work"
+        pkg_dir = work / "com.example"
+        pkg_dir.mkdir(parents=True)
+        apk = self.root / "app.apk"
+        (pkg_dir / "apk.path").write_text(str(apk))
+        (pkg_dir / "inventory.json").write_text(json.dumps({"package": "com.example"}))
+        (pkg_dir / "static.json").write_text(json.dumps({"findings": [
+            {"rule_id": "HIGH-1", "title": "high issue", "severity": "high",
+             "confidence": "confirmed", "evidence": "e", "location": "l"}]}))
+        env = {"SECAUDIT_WORK_DIR": str(work),
+               "SECAUDIT_REPORTS_DIR": str(self.root / "reports")}
+        with mock.patch.dict(os.environ, env):
+            self.assertEqual(R.run([apk], fail_on="high"), 3)
+            self.assertEqual(R.run([apk], fail_on="critical"), 0)
+
+    def test_report_run_fail_on_confidence_threshold(self):
+        """Build gating only fails on findings meeting the minimum confidence threshold."""
+        work = self.root / "work"
+        pkg_dir = work / "com.example.potential"
+        pkg_dir.mkdir(parents=True)
+        apk = self.root / "potential_app.apk"
+        (pkg_dir / "apk.path").write_text(str(apk))
+        (pkg_dir / "inventory.json").write_text(json.dumps({"package": "com.example.potential"}))
+        (pkg_dir / "static.json").write_text(json.dumps({"findings": [
+            {"rule_id": "POT-HIGH", "title": "Potential High Finding", "severity": "high",
+             "confidence": "potential", "evidence": "heuristic high", "location": "P.java"}]}))
+        env = {"SECAUDIT_WORK_DIR": str(work),
+               "SECAUDIT_REPORTS_DIR": str(self.root / "reports")}
+        with mock.patch.dict(os.environ, env):
+            # Default fail-on-confidence is "likely", so a potential high does NOT fail the build
+            self.assertEqual(R.run([apk], fail_on="high"), 0)
+            # Explicitly requiring potential confidence DOES fail the build
+            self.assertEqual(R.run([apk], fail_on="high", fail_on_confidence="potential"), 3)
+            # Confirmed requirement does NOT fail
+            self.assertEqual(R.run([apk], fail_on="high", fail_on_confidence="confirmed"), 0)
+
+    def test_fail_on_confidence_honored_when_include_potential_active(self):
+        """Explicitly passed fail_on_confidence is honored even when include_potential is true."""
+        work = self.root / "work"
+        pkg_dir = work / "com.example.potential"
+        pkg_dir.mkdir(parents=True)
+        apk = self.root / "potential_app.apk"
+        (pkg_dir / "apk.path").write_text(str(apk))
+        (pkg_dir / "inventory.json").write_text(json.dumps({"package": "com.example.potential"}))
+        (pkg_dir / "static.json").write_text(json.dumps({"findings": [
+            {"rule_id": "POT-HIGH", "title": "Potential High Finding", "severity": "high",
+             "confidence": "potential", "evidence": "heuristic high", "location": "P.java"}]}))
+        env = {"SECAUDIT_WORK_DIR": str(work),
+               "SECAUDIT_REPORTS_DIR": str(self.root / "reports")}
+        with mock.patch.dict(os.environ, env):
+            # include_potential alone enables potential findings to trigger the gate
+            self.assertEqual(R.run([apk], fail_on="high", include_potential=True), 3)
+            # explicit fail_on_confidence="confirmed" overrides include_potential for the gate
+            self.assertEqual(R.run([apk], fail_on="high", fail_on_confidence="confirmed", include_potential=True), 0)
+
+    def test_report_warns_about_unattributed_zap_export(self):
+        work = self.root / "work"
+        pkg_dir = work / "com.example"
+        pkg_dir.mkdir(parents=True)
+        apk = self.root / "app.apk"
+        (pkg_dir / "apk.path").write_text(str(apk))
+        (pkg_dir / "inventory.json").write_text(json.dumps({"package": "com.example"}))
+        (work / "zap").mkdir(parents=True)
+        (work / "zap" / "zap_passive.json").write_text("{}")
+        env = {"SECAUDIT_WORK_DIR": str(work),
+               "SECAUDIT_REPORTS_DIR": str(self.root / "reports")}
+        captured: list[str] = []
+        with mock.patch.dict(os.environ, env):
+            with mock.patch.object(C, "warn", side_effect=captured.append):
+                self.assertEqual(R.run([apk]), 0)
+        self.assertTrue(any("zap export --apk" in m for m in captured))
+
+
+    def test_zap_alerts_with_integer_cweid_are_ingested(self):
+        # ZAP's API returns cweid as a list of ints; report.load_findings used
+        # to crash on that with AttributeError, so no ZAP export could ever
+        # be merged into a report.
+        work = self.root / "work"
+        pkg_dir = work / "com.example"
+        pkg_dir.mkdir(parents=True)
+        apk = self.root / "app.apk"
+        (pkg_dir / "apk.path").write_text(str(apk))
+        (pkg_dir / "inventory.json").write_text(json.dumps({"package": "com.example"}))
+        (pkg_dir / "dynamic" / "zap").mkdir(parents=True)
+        (pkg_dir / "dynamic" / "zap" / "zap_passive.json").write_text(json.dumps(
+            {"alerts": [{"alert": "X-Content-Type-Options Header Not Set", "risk": "medium",
+                         "url": "https://api.example.test/a", "evidence": "header absent",
+                         "cweid": [693]}]}))
+        with mock.patch.dict(os.environ, {"SECAUDIT_WORK_DIR": str(work)}):
+            findings = R.load_findings("com.example")
+        zap = [f for f in findings if f.get("source") == "zap"]
+        self.assertEqual(len(zap), 1)
+        self.assertEqual(zap[0]["severity"], "medium")
+        self.assertEqual(zap[0].get("cwes"), [693])
+
+
+class TestReportSummaryScope(unittest.TestCase):
+    def setUp(self):
+        C.load_config()
+        self._orig_config = copy.deepcopy(C.CONFIG)
+
+    def tearDown(self):
+        C.CONFIG.clear()
+        C.CONFIG.update(self._orig_config)
+
+    def test_sequential_single_app_runs_merge_summary_rows(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            work = p / "work"
+            reports = p / "reports"
+            work.mkdir()
+            reports.mkdir()
+
+            app1_work = work / "com.app1"
+            app1_work.mkdir()
+            apk1 = p / "app1.apk"
+            apk1.write_bytes(b"PK...")
+            (app1_work / "apk.path").write_text(str(apk1))
+            C.write_json(app1_work / "inventory.json", {"package": "com.app1", "sha256": "111"})
+            C.write_json(app1_work / "static.json", {"package": "com.app1", "findings": []})
+
+            app2_work = work / "com.app2"
+            app2_work.mkdir()
+            apk2 = p / "app2.apk"
+            apk2.write_bytes(b"PK...")
+            (app2_work / "apk.path").write_text(str(apk2))
+            C.write_json(app2_work / "inventory.json", {"package": "com.app2", "sha256": "222"})
+            C.write_json(app2_work / "static.json", {"package": "com.app2", "findings": []})
+
+            with mock.patch.dict("os.environ", {"SECAUDIT_WORK_DIR": str(work), "SECAUDIT_REPORTS_DIR": str(reports)}):
+                C.CONFIG.setdefault("paths", {})["work"] = str(work)
+                C.CONFIG.setdefault("paths", {})["reports"] = str(reports)
+
+                R.run([apk1])
+                s1 = (reports / "SUMMARY.md").read_text(encoding="utf-8")
+                self.assertIn("com.app1", s1)
+                self.assertNotIn("com.app2", s1)
+
+                R.run([apk2])
+                s2 = (reports / "SUMMARY.md").read_text(encoding="utf-8")
+                self.assertIn("com.app1", s2)
+                self.assertIn("com.app2", s2)
+
+    def test_re_running_app_updates_row_in_place(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            work = p / "work"
+            reports = p / "reports"
+            work.mkdir()
+            reports.mkdir()
+
+            app1_work = work / "com.app1"
+            app1_work.mkdir()
+            apk1 = p / "app1.apk"
+            apk1.write_bytes(b"PK...")
+            (app1_work / "apk.path").write_text(str(apk1))
+            C.write_json(app1_work / "inventory.json", {"package": "com.app1", "sha256": "111"})
+            C.write_json(app1_work / "static.json", {"package": "com.app1", "findings": []})
+
+            app2_work = work / "com.app2"
+            app2_work.mkdir()
+            apk2 = p / "app2.apk"
+            apk2.write_bytes(b"PK...")
+            (app2_work / "apk.path").write_text(str(apk2))
+            C.write_json(app2_work / "inventory.json", {"package": "com.app2", "sha256": "222"})
+            C.write_json(app2_work / "static.json", {"package": "com.app2", "findings": []})
+
+            with mock.patch.dict("os.environ", {"SECAUDIT_WORK_DIR": str(work), "SECAUDIT_REPORTS_DIR": str(reports)}):
+                C.CONFIG.setdefault("paths", {})["work"] = str(work)
+                C.CONFIG.setdefault("paths", {})["reports"] = str(reports)
+
+                R.run([apk1])
+                R.run([apk2])
+
+                updated_findings = [{
+                    "rule_id": "TEST-CRIT",
+                    "title": "Critical Defect",
+                    "severity": "critical",
+                    "confidence": "confirmed",
+                    "source": "static",
+                    "origin": "app",
+                }]
+                C.write_json(app1_work / "static.json", {"package": "com.app1", "findings": updated_findings})
+
+                R.run([apk1])
+                s3 = (reports / "SUMMARY.md").read_text(encoding="utf-8")
+                self.assertIn("com.app1", s3)
+                self.assertIn("com.app2", s3)
+                self.assertIn("critical", s3.lower())
+
+    def test_coverage_notes_merge_and_stale_removal(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            work = p / "work"
+            reports = p / "reports"
+            work.mkdir()
+            reports.mkdir()
+
+            app1_work = work / "com.app1"
+            app1_work.mkdir()
+            apk1 = p / "app1.apk"
+            apk1.write_bytes(b"PK...")
+            (app1_work / "apk.path").write_text(str(apk1))
+            C.write_json(app1_work / "inventory.json", {"package": "com.app1", "sha256": "111"})
+            C.write_json(app1_work / "static.json", {"package": "com.app1", "findings": []})
+            C.record_stage_status(app1_work, "dynamic", "not_run", "no device")
+
+            app2_work = work / "com.app2"
+            app2_work.mkdir()
+            apk2 = p / "app2.apk"
+            apk2.write_bytes(b"PK...")
+            (app2_work / "apk.path").write_text(str(apk2))
+            C.write_json(app2_work / "inventory.json", {"package": "com.app2", "sha256": "222"})
+            C.write_json(app2_work / "static.json", {"package": "com.app2", "findings": []})
+
+            with mock.patch.dict("os.environ", {"SECAUDIT_WORK_DIR": str(work), "SECAUDIT_REPORTS_DIR": str(reports)}):
+                C.CONFIG.setdefault("paths", {})["work"] = str(work)
+                C.CONFIG.setdefault("paths", {})["reports"] = str(reports)
+
+                # 1. Run app1: coverage note for app1 should be present
+                R.run([apk1])
+                s1 = (reports / "SUMMARY.md").read_text(encoding="utf-8")
+                self.assertIn("### Stage coverage notes", s1)
+                self.assertIn("`com.app1`: not run: ", s1)
+                self.assertIn("dynamic (no device)", s1)
+
+                # 2. Run app2: app1 note should still be preserved
+                R.run([apk2])
+                s2 = (reports / "SUMMARY.md").read_text(encoding="utf-8")
+                self.assertIn("com.app1", s2)
+                self.assertIn("com.app2", s2)
+                self.assertIn("`com.app1`: not run: ", s2)
+
+                # 3. Simulate all stages ran for app1
+                for st in ("inventory", "static", "sca", "mobsf", "dynamic"):
+                    C.record_stage_status(app1_work, st, "ok")
+                clean_status = {st: {"stage": st, "ran": True} for st in COV.STAGES}
+                with mock.patch("lib.coverage.stage_status", return_value=clean_status):
+                    R.run([apk1])
+                s3 = (reports / "SUMMARY.md").read_text(encoding="utf-8")
+                self.assertIn("com.app1", s3)
+                notes_part = s3.split("### Stage coverage notes")[-1] if "### Stage coverage notes" in s3 else ""
+                self.assertNotIn("`com.app1`", notes_part)
+
+    def test_unreadable_existing_summary_handled_gracefully(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            work = p / "work"
+            reports = p / "reports"
+            work.mkdir()
+            reports.mkdir()
+
+            app1_work = work / "com.app1"
+            app1_work.mkdir()
+            apk1 = p / "app1.apk"
+            apk1.write_bytes(b"PK...")
+            (app1_work / "apk.path").write_text(str(apk1))
+            C.write_json(app1_work / "inventory.json", {"package": "com.app1", "sha256": "111"})
+            C.write_json(app1_work / "static.json", {"package": "com.app1", "findings": []})
+
+            summary = reports / "SUMMARY.md"
+            summary.write_text("Malformed content without table\n### Stage coverage notes\nmalformed note line\n", encoding="utf-8")
+
+            with mock.patch.dict("os.environ", {"SECAUDIT_WORK_DIR": str(work), "SECAUDIT_REPORTS_DIR": str(reports)}):
+                C.CONFIG.setdefault("paths", {})["work"] = str(work)
+                C.CONFIG.setdefault("paths", {})["reports"] = str(reports)
+
+                rc = R.run([apk1])
+                self.assertEqual(rc, 0)
+                content = summary.read_text(encoding="utf-8")
+                self.assertIn("| Application |", content)
+                self.assertIn("com.app1", content)
+
+
+class TestRenderAppResult(unittest.TestCase):
+    def setUp(self):
+        C.load_config()
+        self._orig_config = copy.deepcopy(C.CONFIG)
+
+    def tearDown(self):
+        C.CONFIG.clear()
+        C.CONFIG.update(self._orig_config)
+
+    def test_render_app_returns_render_result_and_properties(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            work = p / "work"
+            reports = p / "reports"
+            work.mkdir()
+            reports.mkdir()
+
+            app_work = work / "com.test"
+            app_work.mkdir()
+            apk = p / "test.apk"
+            apk.write_bytes(b"PK...")
+            (app_work / "apk.path").write_text(str(apk))
+            C.write_json(app_work / "inventory.json", {"package": "com.test", "sha256": "abc"})
+            C.write_json(app_work / "static.json", {"package": "com.test", "findings": []})
+
+            with mock.patch.dict("os.environ", {"SECAUDIT_WORK_DIR": str(work), "SECAUDIT_REPORTS_DIR": str(reports)}):
+                C.CONFIG.setdefault("paths", {})["work"] = str(work)
+                C.CONFIG.setdefault("paths", {})["reports"] = str(reports)
+
+                res = R.render_app(apk)
+                self.assertIsInstance(res, tuple)
+                self.assertEqual(res.path, res[0])
+                self.assertEqual(res.findings, res[1])
+                self.assertTrue(res.path.exists())
+                self.assertTrue(len(res.path.read_text(encoding="utf-8")) > 0)
+
+                rep_path, findings = R.render_app(apk)
+                self.assertEqual(rep_path, res.path)
+                self.assertEqual(findings, res.findings)
+
+    def test_run_reuses_findings_without_second_load(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            work = p / "work"
+            reports = p / "reports"
+            work.mkdir()
+            reports.mkdir()
+
+            app_work = work / "com.test"
+            app_work.mkdir()
+            apk = p / "test.apk"
+            apk.write_bytes(b"PK...")
+            (app_work / "apk.path").write_text(str(apk))
+            C.write_json(app_work / "inventory.json", {"package": "com.test", "sha256": "abc"})
+            C.write_json(app_work / "static.json", {"package": "com.test", "findings": []})
+
+            with mock.patch.dict("os.environ", {"SECAUDIT_WORK_DIR": str(work), "SECAUDIT_REPORTS_DIR": str(reports)}):
+                C.CONFIG.setdefault("paths", {})["work"] = str(work)
+                C.CONFIG.setdefault("paths", {})["reports"] = str(reports)
+
+                with mock.patch.object(R, "load_findings", wraps=R.load_findings) as spy_lf:
+                    rc = R.run([apk])
+                    self.assertEqual(rc, 0)
+                    self.assertEqual(spy_lf.call_count, 1)
+
+
+class TestReportRenderers(unittest.TestCase):
+    """Report renderer interface and multi-format output tests."""
+
+    def setUp(self):
+        self.old_config = C.CONFIG
+        C.load_config()
+        self.td = tempfile.TemporaryDirectory()
+        self.p = Path(self.td.name)
+
+    def tearDown(self):
+        C.CONFIG = self.old_config
+        self.td.cleanup()
+
+    def test_render_dispatch_and_formats(self):
+        findings = [
+            {
+                "rule_id": "TEST-RULE-1",
+                "title": "Sample Finding",
+                "severity": "high",
+                "confidence": "likely",
+                "evidence": "http://example.com/api",
+                "location": "com/example/Foo.java:42",
+                "description": "Sample description",
+                "remediation": "Sample remediation",
+            }
+        ]
+        context = {"pkg": "com.example.app", "sev_table": "| High | 1 |"}
+
+        # Markdown
+        md = R.render(findings, fmt="markdown", context=context)
+        self.assertIn("com.example.app", md)
+
+        # JSON
+        json_str = R.render(findings, fmt="json", context=context)
+        parsed = json.loads(json_str)
+        self.assertEqual(parsed["metadata"]["pkg"], "com.example.app")
+        self.assertEqual(len(parsed["findings"]), 1)
+
+        # HTML
+        html_str = R.render(findings, fmt="html", context=context)
+        self.assertIn("<!DOCTYPE html>", html_str)
+        self.assertIn("com.example.app", html_str)
+
+        # SARIF
+        sarif_str = R.render(findings, fmt="sarif", context=context)
+        sarif_doc = json.loads(sarif_str)
+        self.assertEqual(sarif_doc["version"], "2.1.0")
+        self.assertEqual(sarif_doc["runs"][0]["tool"]["driver"]["name"], "SecAudit")
+        self.assertEqual(len(sarif_doc["runs"][0]["results"]), 1)
+        res0 = sarif_doc["runs"][0]["results"][0]
+        self.assertEqual(res0["ruleId"], "TEST-RULE-1")
+        self.assertEqual(res0["level"], "error")
+        self.assertEqual(res0["locations"][0]["physicalLocation"]["artifactLocation"]["uri"], "com/example/Foo.java")
+        self.assertEqual(res0["locations"][0]["physicalLocation"]["region"]["startLine"], 42)
+        self.assertIn("primaryLocationHash", res0["partialFingerprints"])
+
+        # Unknown format raises ValueError
+        with self.assertRaises(ValueError):
+            R.render(findings, fmt="unsupported_format")
+
+    def test_report_labels_low_score_without_critical_findings(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            work = p / "work"
+            reports = p / "reports"
+            work.mkdir()
+            reports.mkdir()
+            app_dir = work / "com.example.scored"
+            app_dir.mkdir()
+            apk = p / "scored.apk"
+            apk.write_bytes(b"PK")
+            (app_dir / "apk.path").write_text(str(apk))
+            C.write_json(app_dir / "inventory.json",
+                         {"package": "com.example.scored", "sha256": "abc"})
+            # The high and medium caps (50 + 25) drive the weighted score
+            # below 30 while the report contains no critical finding.
+            findings = (
+                [{"rule_id": f"HIGH-{i}", "title": f"High {i}",
+                  "severity": "high", "confidence": "confirmed",
+                  "evidence": f"high {i}", "location": f"H{i}.java"}
+                 for i in range(100)]
+                + [{"rule_id": f"MED-{i}", "title": f"Medium {i}",
+                    "severity": "medium", "confidence": "confirmed",
+                    "evidence": f"medium {i}", "location": f"M{i}.java"}
+                   for i in range(100)]
+            )
+            C.write_json(app_dir / "static.json",
+                         {"package": "com.example.scored", "findings": findings})
+            score, rating = R._score(findings)
+            self.assertLess(score, 30)
+            self.assertEqual(rating, "critical (score)")
+            cfg = C.Config({"paths": {"work": str(work), "reports": str(reports)}})
+            res = R.render_app(apk, cfg=cfg, fmt="markdown")
+            text = res.path.read_text(encoding="utf-8")
+            self.assertIn(f"**Risk score: {score}/100** — {rating}", text)
+            self.assertNotIn(f"**Risk score: {score}/100** — critical\n", text)
+
+    def test_sarif_schema_validation(self):
+        try:
+            import jsonschema
+        except ImportError:
+            self.skipTest("jsonschema not installed")
+
+        schema_path = ROOT / "audit" / "schemas" / "sarif-schema-2.1.0.json"
+        self.assertTrue(schema_path.exists(), f"Vendored official SARIF 2.1.0 schema missing at {schema_path}")
+        sarif_schema = C.read_json(schema_path)
+
+        findings = [
+            {"rule_id": "RULE-A", "title": "Critical A", "severity": "critical", "location": "A.java:10"},
+            {"rule_id": "RULE-B", "title": "High B", "severity": "high", "location": "B.java:20"},
+            {"rule_id": "RULE-C", "title": "Medium C", "severity": "medium", "location": "C.java:30"},
+            {"rule_id": "RULE-D", "title": "Low D", "severity": "low", "location": "D.java:40"},
+            {"rule_id": "RULE-E", "title": "Info E", "severity": "info", "location": "E.java:50"},
+        ]
+        sarif_str = R.render_sarif(findings)
+        doc = json.loads(sarif_str)
+        jsonschema.validate(instance=doc, schema=sarif_schema)
+
+    def test_sarif_preserves_uri_with_port_and_validates_schema(self):
+        try:
+            import jsonschema
+        except ImportError:
+            self.skipTest("jsonschema not installed")
+
+        schema_path = ROOT / "audit" / "schemas" / "sarif-schema-2.1.0.json"
+        sarif_schema = C.read_json(schema_path)
+        findings = [
+            {
+                "rule_id": "DYN-NET-CLEARTEXT",
+                "title": "Cleartext HTTP",
+                "severity": "high",
+                "location": "http://10.0.2.2:8080",
+            },
+            {
+                "rule_id": "NET-TLS",
+                "title": "HTTPS endpoint",
+                "severity": "info",
+                "locations": [
+                    {"file": "https://api.example.com:8443"},
+                    {"file": "ws://localhost:9000"},
+                    {"file": "content://com.example.provider/items:123"},
+                    {"file": "  src/App.java:42  "},
+                ],
+            },
+        ]
+        doc = json.loads(R.render_sarif(findings))
+        jsonschema.validate(instance=doc, schema=sarif_schema)
+
+        results = doc["runs"][0]["results"]
+        loc0 = results[0]["locations"][0]["physicalLocation"]
+        self.assertEqual(loc0["artifactLocation"]["uri"], "http://10.0.2.2:8080")
+        self.assertNotIn("region", loc0)
+
+        locs1 = [ln["physicalLocation"] for ln in results[1]["locations"]]
+        self.assertEqual(locs1[0]["artifactLocation"]["uri"], "https://api.example.com:8443")
+        self.assertNotIn("region", locs1[0])
+        self.assertEqual(locs1[1]["artifactLocation"]["uri"], "ws://localhost:9000")
+        self.assertNotIn("region", locs1[1])
+        self.assertEqual(locs1[2]["artifactLocation"]["uri"], "content://com.example.provider/items:123")
+        self.assertNotIn("region", locs1[2])
+        self.assertEqual(locs1[3]["artifactLocation"]["uri"], "src/App.java")
+        self.assertEqual(locs1[3]["region"]["startLine"], 42)
+
+    def test_report_formats_redact_secrets(self):
+        token = "ghp_123456789012345678901234567890123456"
+        zap_url = f"https://example.com/callback?token={token}"
+        findings = [{
+            "rule_id": "TEST-REDACT",
+            "title": f"Proxy Alert with secret {token}",
+            "severity": "high",
+            "confidence": "likely",
+            "evidence": f"Request URL: {zap_url}",
+            "location": zap_url,
+            "snippet": f"token = '{token}'",
+        }]
+        for fmt in ("markdown", "html", "json", "sarif"):
+            rendered = R.render(findings, fmt=fmt)
+            self.assertNotIn(token, rendered, f"Secret token leaked in {fmt} format")
+            self.assertIn("[REDACTED]", rendered, f"Redaction marker missing in {fmt} format")
+
+        # End-to-end render_app test with suppressed finding, lead, and ZAP alert containing secret
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            work = p / "work"
+            reports = p / "reports"
+            work.mkdir()
+            reports.mkdir()
+            app_dir = work / "com.example.app"
+            app_dir.mkdir()
+            apk = p / "app.apk"
+            apk.write_bytes(b"PK")
+            (app_dir / "apk.path").write_text(str(apk))
+            C.write_json(app_dir / "inventory.json", {"package": "com.example.app", "sha256": "abc"})
+
+            active_findings = [
+                {"rule_id": "ACTIVE-FINDING", "title": f"Active {token}", "severity": "high", "confidence": "confirmed",
+                 "evidence": f"URL {zap_url}", "location": zap_url, "snippet": f"sec={token}"},
+                {"rule_id": "SUPPRESSED-FINDING", "title": f"Suppressed {token}", "severity": "critical", "confidence": "confirmed",
+                 "suppressed": True, "suppression": {"reason": f"accepted {token}", "by": "owner", "date": "2026-01-01"},
+                 "evidence": f"secret {token}", "location": zap_url},
+                {"rule_id": "LEAD-FINDING", "title": f"Lead {token}", "severity": "low", "confidence": "potential",
+                 "evidence": f"lead {token}", "location": zap_url, "note": f"check {token}"},
+            ]
+            C.write_json(app_dir / "static.json", {"package": "com.example.app", "findings": active_findings})
+
+            zap_dir = app_dir / "dynamic" / "zap"
+            zap_dir.mkdir(parents=True)
+            C.write_json(zap_dir / "zap_passive.json", {"alerts": [
+                {"alert": f"Alert {token}", "risk": "Medium", "url": zap_url, "evidence": f"param {token}"}
+            ]})
+
+            cfg = C.Config({"paths": {"work": str(work), "reports": str(reports)}})
+            for fmt, ext in (("markdown", "md"), ("html", "html"), ("json", "json"), ("sarif", "sarif")):
+                res = R.render_app(apk, cfg=cfg, fmt=fmt)
+                content = res.path.read_text(encoding="utf-8")
+                self.assertNotIn(token, content, f"Secret token leaked in render_app output for {fmt}")
+
+            # Inspect JSON report structure specifically
+            json_report = json.loads((reports / "com.example.app-report.json").read_text(encoding="utf-8"))
+            self.assertNotIn("suppressed_findings", json_report.get("metadata", {}))
+            self.assertNotIn("potential_leads", json_report.get("metadata", {}))
+            meta_str = json.dumps(json_report.get("metadata", {}))
+            self.assertNotIn(token, meta_str)
+            suppressed_str = json.dumps(json_report.get("suppressed", []))
+            self.assertNotIn(token, suppressed_str)
+            leads_str = json.dumps(json_report.get("leads", []))
+            self.assertNotIn(token, leads_str)
+            findings_str = json.dumps(json_report.get("findings", []))
+            self.assertNotIn(token, findings_str)
+
+            # Also check exported reports/<slug>-findings.json
+            exp_findings = (reports / "com.example.app-findings.json").read_text(encoding="utf-8")
+            self.assertNotIn(token, exp_findings)
+
+    def test_json_and_sarif_curated_findings_and_include_potential(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            work = p / "work"
+            reports = p / "reports"
+            work.mkdir()
+            reports.mkdir()
+            app_dir = work / "com.example.app"
+            app_dir.mkdir()
+            apk = p / "app.apk"
+            apk.write_bytes(b"PK")
+            (app_dir / "apk.path").write_text(str(apk))
+            C.write_json(app_dir / "inventory.json", {"package": "com.example.app", "sha256": "abc"})
+            findings = [
+                {"rule_id": "ACTIVE-HIGH", "title": "Active High", "severity": "high", "confidence": "confirmed", "location": "A.java:1"},
+                {"rule_id": "SUPPRESSED-CRIT", "title": "Suppressed Crit", "severity": "critical", "confidence": "confirmed", "suppressed": True, "location": "B.java:2"},
+                {"rule_id": "LEAD-LOW", "title": "Lead Low", "severity": "low", "confidence": "potential", "location": "C.java:3"},
+            ]
+            C.write_json(app_dir / "static.json", {"package": "com.example.app", "findings": findings})
+
+            cfg = C.Config({"paths": {"work": str(work), "reports": str(reports)}})
+            # Default (include_potential=False): suppressed and lead excluded from primary findings
+            res_json = R.render_app(apk, cfg=cfg, fmt="json", include_potential=False)
+            json_doc = json.loads(res_json.path.read_text())
+            primary_ids = [f["rule_id"] for f in json_doc["findings"]]
+            self.assertIn("ACTIVE-HIGH", primary_ids)
+            self.assertNotIn("SUPPRESSED-CRIT", primary_ids)
+            self.assertNotIn("LEAD-LOW", primary_ids)
+
+            res_sarif = R.render_app(apk, cfg=cfg, fmt="sarif", include_potential=False)
+            sarif_doc = json.loads(res_sarif.path.read_text())
+            sarif_ids = [r["ruleId"] for r in sarif_doc["runs"][0]["results"]]
+            self.assertIn("ACTIVE-HIGH", sarif_ids)
+            self.assertNotIn("SUPPRESSED-CRIT", sarif_ids)
+            self.assertNotIn("LEAD-LOW", sarif_ids)
+
+            # With include_potential=True: lead is included in primary findings, suppressed remains excluded
+            res_json_pot = R.render_app(apk, cfg=cfg, fmt="json", include_potential=True)
+            json_pot_doc = json.loads(res_json_pot.path.read_text())
+            primary_pot_ids = [f["rule_id"] for f in json_pot_doc["findings"]]
+            self.assertIn("ACTIVE-HIGH", primary_pot_ids)
+            self.assertIn("LEAD-LOW", primary_pot_ids)
+            self.assertNotIn("SUPPRESSED-CRIT", primary_pot_ids)
+
+            res_sarif_pot = R.render_app(apk, cfg=cfg, fmt="sarif", include_potential=True)
+            sarif_pot_doc = json.loads(res_sarif_pot.path.read_text())
+            sarif_pot_ids = [r["ruleId"] for r in sarif_pot_doc["runs"][0]["results"]]
+            self.assertIn("ACTIVE-HIGH", sarif_pot_ids)
+            self.assertIn("LEAD-LOW", sarif_pot_ids)
+            self.assertNotIn("SUPPRESSED-CRIT", sarif_pot_ids)
+
+    def test_render_app_supports_format_extensions(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            work = p / "work"
+            reports = p / "reports"
+            work.mkdir()
+            reports.mkdir()
+            app_dir = work / "com.example.app"
+            app_dir.mkdir()
+            apk = p / "app.apk"
+            apk.write_bytes(b"PK")
+            (app_dir / "apk.path").write_text(str(apk))
+            C.write_json(app_dir / "inventory.json", {"package": "com.example.app", "sha256": "abc"})
+            C.write_json(app_dir / "static.json", {"package": "com.example.app", "findings": []})
+
+            cfg = C.Config({"paths": {"work": str(work), "reports": str(reports)}})
+            for fmt, ext in (("markdown", "md"), ("json", "json"), ("sarif", "sarif"), ("html", "html")):
+                res = R.render_app(apk, cfg=cfg, fmt=fmt)
+                self.assertTrue(res.path.name.endswith(f".{ext}"))
+                self.assertTrue(res.path.exists())
+
+
+class TestDeduplicationLogging(unittest.TestCase):
+    """Finding deduplication logs auditable merge summaries without leaking noise."""
+
+    def test_cross_engine_and_exact_merges_log_summary(self):
+        findings = [
+            {"rule_id": "CRYPTO-ECB", "severity": "high", "confidence": "likely",
+             "evidence": "static ECB", "location": "A.java", "source": "static"},
+            {"rule_id": "MOBSF-android_aes_ecb", "severity": "high", "confidence": "likely",
+             "evidence": "mobsf ECB", "location": "B.java", "source": "mobsf"},
+            {"rule_id": "DYN-CRYPTO-ECB", "severity": "high", "confidence": "confirmed",
+             "evidence": "dyn ECB", "location": "runtime", "source": "dynamic"},
+            {"rule_id": "WEB-JS-ENABLED", "severity": "medium", "confidence": "confirmed",
+             "evidence": "setJavaScriptEnabled(true)", "location": "W.java:10", "source": "static"},
+            {"rule_id": "WEB-JS-ENABLED", "severity": "medium", "confidence": "confirmed",
+             "evidence": "setJavaScriptEnabled(true)", "location": "W.java:10", "source": "static"},
+        ]
+        infos: list[tuple[str, str]] = []
+        with mock.patch.object(C, "info", side_effect=lambda msg="", **kw: infos.append((msg, kw.get("module", "")))):
+            merged = R._merge_duplicates(findings)
+
+        self.assertEqual(len(merged), 2)
+        self.assertEqual(len(infos), 1)
+        msg, mod = infos[0]
+        self.assertEqual(mod, "report")
+        self.assertIn("deduplicated 3 finding(s) (5 -> 2)", msg)
+        self.assertIn("CRYPTO-ECB x2 (cross-engine+mobsf)", msg)
+        self.assertIn("WEB-JS-ENABLED x1 (exact)", msg)
+
+    def test_cve_merge_logged_with_cve_reason(self):
+        findings = [
+            {"rule_id": "SCA-CVE", "cve": "CVE-2023-0001", "dependency": "foo-1.0.jar",
+             "version": "1.0", "evidence": "e1", "location": "foo-1.0.jar", "source": "sca"},
+            {"rule_id": "SCA-OSV", "osv_id": "GHSA-xxxx", "aliases": ["CVE-2023-0001"],
+             "dependency": "foo-1.0.jar", "version": "1.0", "evidence": "e2", "location": "foo-1.0.jar", "source": "sca-osv"},
+        ]
+        infos: list[str] = []
+        with mock.patch.object(C, "info", side_effect=lambda msg="", **kw: infos.append(msg)):
+            merged = R._merge_duplicates(findings)
+
+        self.assertEqual(len(merged), 1)
+        self.assertEqual(len(infos), 1)
+        self.assertIn("SCA-CVE x1 (cve)", infos[0])
+
+    def test_no_duplicates_emits_no_log_and_score_suppresses_log(self):
+        unique = [
+            {"rule_id": "CRYPTO-ECB", "severity": "high", "confidence": "likely", "evidence": "a", "source": "static"},
+            {"rule_id": "WEB-JS-ENABLED", "severity": "medium", "confidence": "likely", "evidence": "b", "source": "static"},
+        ]
+        dup = unique + [
+            {"rule_id": "MOBSF-android_aes_ecb", "severity": "high", "confidence": "likely", "evidence": "c", "source": "mobsf"},
+        ]
+        with mock.patch.object(C, "info") as m_info:
+            R._merge_duplicates(unique)
+            R._merge_duplicates(dup, log_summary=False)
+            R._score(dup)
+        m_info.assert_not_called()
+
+    def test_truncates_long_rule_list_in_summary_log(self):
+        findings = []
+        for i in range(10):
+            f = {"rule_id": f"RULE-{i:02d}", "severity": "low", "confidence": "likely",
+                 "evidence": f"ev-{i}", "location": f"F{i}.java", "source": "static"}
+            findings.extend([f, dict(f)])
+        infos: list[str] = []
+        with mock.patch.object(C, "info", side_effect=lambda msg="", **kw: infos.append(msg)):
+            merged = R._merge_duplicates(findings)
+
+        self.assertEqual(len(merged), 10)
+        self.assertEqual(len(infos), 1)
+        self.assertIn("deduplicated 10 finding(s) (20 -> 10)", infos[0])
+        self.assertIn("+2 more rule(s)", infos[0])
+
+    def test_summary_log_ordering_unknown_bucket_and_secret_safety(self):
+        findings = [
+            {"rule_id": "RULE-B", "severity": "low", "confidence": "likely",
+             "evidence": 'ed.putString("token", "multi word secret")',
+             "snippet": 'password="top-secret-snippet"',
+             "location": "https://host/cb?api_key=leak_url_key", "source": "static"},
+            {"rule_id": "RULE-B", "severity": "low", "confidence": "likely",
+             "evidence": 'ed.putString("token", "multi word secret")',
+             "snippet": 'password="top-secret-snippet"',
+             "location": "https://host/cb?api_key=leak_url_key", "source": "static"},
+            {"rule_id": "RULE-A", "severity": "low", "confidence": "likely",
+             "evidence": "a", "location": "A.java", "source": "static"},
+            {"rule_id": "RULE-A", "severity": "low", "confidence": "likely",
+             "evidence": "a", "location": "A.java", "source": "static"},
+            {"rule_id": "RULE-A", "severity": "low", "confidence": "likely",
+             "evidence": "a", "location": "A.java", "source": "static"},
+            {"rule_id": "", "severity": "low", "confidence": "likely",
+             "evidence": "u", "location": "U.java", "source": "static"},
+            {"rule_id": "", "severity": "low", "confidence": "likely",
+             "evidence": "u", "location": "U.java", "source": "static"},
+        ]
+        infos: list[str] = []
+        with mock.patch.object(C, "info", side_effect=lambda msg="", **kw: infos.append(msg)):
+            merged = R._merge_duplicates(findings)
+
+        self.assertEqual(len(merged), 3)
+        self.assertEqual(len(infos), 1)
+        msg = infos[0]
+        # Highest fold count first (RULE-A x2), then RULE-B x1 and UNKNOWN x1 alphabetically.
+        self.assertIn("RULE-A x2 (exact), RULE-B x1 (exact), UNKNOWN x1 (exact)", msg)
+        for secret in ("multi word secret", "top-secret-snippet", "leak_url_key"):
+            self.assertNotIn(secret, msg)
+
+
+if __name__ == "__main__":
+    unittest.main()

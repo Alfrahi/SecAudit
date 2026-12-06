@@ -163,7 +163,7 @@ jobs:
         env:
           SECAUDIT_SMOKE: "1"
         run: |
-          python -m pytest -q tests/test_audit.py -k "TestFixtureSmoke or TestCleanFixtureSmoke or TestV1OnlyFixtureSmoke or TestObfuscatedFixtureSmoke"
+          python -m pytest -q tests/test_fixture_smoke.py -k "TestFixtureSmoke or TestCleanFixtureSmoke or TestV1OnlyFixtureSmoke or TestObfuscatedFixtureSmoke"
 
   differential:
     name: Differential Regression (reproducibility)
