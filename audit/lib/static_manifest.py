@@ -6,11 +6,10 @@ rules, and signing-scheme checks."""
 from __future__ import annotations
 
 import datetime
-import json
 import re
-import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from typing import Any
 
 from . import common as C
 from . import rules_manifest as RM

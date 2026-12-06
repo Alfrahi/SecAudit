@@ -6,7 +6,6 @@ bounded pure-Python zip extraction of the ``base/`` module into
 """
 from __future__ import annotations
 
-import json
 import os
 import re
 import shutil

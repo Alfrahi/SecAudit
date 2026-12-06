@@ -31,7 +31,9 @@ jobs:
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements.txt pytest
+          # requirements-dev.txt carries the ruff/mypy pins that the suite's
+          # live lint gates invoke; without them those tests skip here.
+          pip install -r requirements.txt pytest -r requirements-dev.txt
 
       - name: Validate Frida scripts syntax
         run: |
@@ -71,6 +73,37 @@ jobs:
       - name: Run test suite
         run: |
           python -m pytest -q
+
+  lint:
+    name: Lint & Types
+    needs: []
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@42375524e23c412d93fb67b49958b491fce71c38  # v5.4.0
+        with:
+          python-version: "3.13"
+          cache: "pip"
+
+      - name: Install lint tooling
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Lint with ruff (blocking)
+        run: |
+          ruff check .
+
+      - name: Type-check the correctness core (blocking)
+        # [tool.mypy] checks schema.py, the plugin host and correlate.py - the
+        # three modules whose mistakes are silent - and the tree is clean there,
+        # so this is a real gate. Extend `files` with the next module only when
+        # that module is clean; the file list is the promotion path.
+        run: |
+          python -m mypy
 
   coverage:
     name: Code Coverage

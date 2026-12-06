@@ -3,8 +3,6 @@ from __future__ import annotations
 
 import io
 import json
-import os
-import plistlib
 import shutil
 import stat
 import subprocess
@@ -634,7 +632,6 @@ class TestDynamicAttachMitmproxyAndPreflight(unittest.TestCase):
             aab_v1 = tmp / "bundle-app.aab"
             _write_synthetic_aab(aab_v1, package_name=pkg, extra_entries={"base/assets/v1.txt": b"v1"})
             slug_dir = Path(cfg["paths"]["work"]) / C.slugify(pkg)
-            stem_dir = Path(cfg["paths"]["work"]) / C.slugify(aab_v1.stem)
 
             # Verify protobuf parser ignores nameless XmlElement blocks and caps varint loops.
             nameless = _pb_field_bytes(1, _pb_field_bytes(4, _pb_field_bytes(2, b"package") + _pb_field_bytes(3, b"com.bad.nameless")))

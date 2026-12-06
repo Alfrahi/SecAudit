@@ -808,7 +808,9 @@ def _adapt_common(
     conf = _normalize_confidence(raw.get("confidence"), default="potential")
     canonical = str(raw.get("canonical_rule_id") or _canonical_rule_id(rule_id)).strip()
 
-    extra_dict = raw.get("extra") if isinstance(raw.get("extra"), dict) else {}
+    extra_dict = raw.get("extra")
+    if not isinstance(extra_dict, dict):
+        extra_dict = {}
     raw_locs = raw.get("locations") if isinstance(raw.get("locations"), list) else extra_dict.get("locations")
     redacted_locs = _redact_locations(raw_locs)
     loc = _split_location(str(raw.get("location") or ""))
@@ -879,7 +881,9 @@ def _adapt_common(
     }
 
     arb = raw.get("arbitration")
-    raw_verif = raw.get("verification") if isinstance(raw.get("verification"), dict) else {}
+    raw_verif = raw.get("verification")
+    if not isinstance(raw_verif, dict):
+        raw_verif = {}
     if not isinstance(arb, dict) and isinstance(raw_verif.get("arbitration"), dict):
         arb = raw_verif.get("arbitration")
     corr_raw = raw.get("correlation")
@@ -924,7 +928,9 @@ def _adapt_common(
                 if f"suppressed_{k}" in raw
             }
 
-    prov_raw = raw.get("provenance") if isinstance(raw.get("provenance"), dict) else {}
+    prov_raw = raw.get("provenance")
+    if not isinstance(prov_raw, dict):
+        prov_raw = {}
     provenance = Provenance(
         first_seen=str(prov_raw.get("first_seen") or first_seen),
         run_id=str(prov_raw.get("run_id") or run_id),

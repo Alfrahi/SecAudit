@@ -23,7 +23,6 @@ remote ADB serials are forbidden. All output passes through ``common.redact()``.
 """
 from __future__ import annotations
 
-import json
 import math
 import os
 import re

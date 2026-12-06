@@ -160,10 +160,10 @@ def _fold_chain_overlaps(findings: list[RM.Finding], component_graph: dict) -> N
             if f.rule_id != base_id:
                 survivors.append(f)
                 continue
-            locs = [l for l in (f.extra.get("locations") or []) if isinstance(l, dict)]
+            locs = [ln for ln in (f.extra.get("locations") or []) if isinstance(ln, dict)]
             remaining = [
-                l for l in locs
-                if (str(l.get("file") or ""), l.get("line")) not in covered
+                ln for ln in locs
+                if (str(ln.get("file") or ""), ln.get("line")) not in covered
             ]
             if not remaining:
                 # Every occurrence is reported by the chain finding already.
@@ -439,7 +439,6 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
 
     reused_decode = False
     reused_decompile = False
-    reused_findings = False
 
     if cached_hit is not None:
         meta = cached_hit["meta"]
@@ -481,7 +480,6 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
             and meta.get("inv_digest") == inv_digest_now
             and str(base.resolve()) == str(meta.get("base_dir") or "")
         ):
-            reused_findings = True
             cached_static = copy.deepcopy(cached_hit["static"])
             # Re-establish the identity invariant on restore: the entry was
             # written post-relocation at this very base (checked above), so this

@@ -15,7 +15,7 @@ discrepancy and fix the right doc — don't silently pick one.
   audit/audit.py "$@"`). Never `python3 audit/audit.py` — `frida`, `frida_tools`,
   `requests` only exist in `./.venv`.
 - Pinned dependencies in `requirements.txt` and `pyproject.toml` mirror `./.venv`;
-  GitHub Actions CI (`.github/workflows/ci.yml`) runs unit tests, script syntax, rule corpus verification, config-defaults drift verification, golden-report verification, the live static-to-golden canary and the strict precision harness in one job, suite test coverage in a separate job, the fixture smoke test in parallel (`needs: []`), and a differential job that gates on `scripts/compare_runs.py` exit `3`.
+  GitHub Actions CI (`.github/workflows/ci.yml`) runs unit tests, script syntax, rule corpus verification, config-defaults drift verification, golden-report verification, the live static-to-golden canary and the strict precision harness in one job, a `lint` job (`ruff check .` + mypy over the correctness core, both blocking — CI carries no `continue-on-error` step) in parallel (`needs: []`), suite test coverage in a separate job, the fixture smoke test, and a differential job that gates on `scripts/compare_runs.py` exit `3`.
 - Stage commands: `preflight`, `inventory`, `static [--no-decompile] [--no-cache]
   [--include-sdk-sources] [--ios-optional-tools]`, `sca`,
   `sbom`, `apkid`, `plugins [--list] [--name NAME] [--skip NAME]`, `mobsf`,
@@ -66,7 +66,7 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1479 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1495 passed,
   6 skipped (~60s). No device or network is touched, but the fixture-pipeline
   tests in `TestFindingIdentityStability` do invoke apktool/jadx, so a checkout
   without the vendored tools is not assumed green. (The count is asserted
@@ -83,6 +83,13 @@ discrepancy and fix the right doc — don't silently pick one.
   a key on only one side, an undocumented value difference, a type change, a
   key `KNOWN_CONFIG_SCHEMA` does not declare, or a recorded divergence that
   stopped differing. It also runs in CI.
+  Lint: `ruff check .` (pinned 0.14.9 in the `dev` extra and
+  `requirements-dev.txt`; rules from `[tool.ruff.lint]` in `pyproject.toml`) and
+  `.venv/bin/python -m mypy` (pinned 1.18.2; `[tool.mypy]` targets
+  `schema.py`/`plugins/runner.py`/`correlate.py`). Both run in CI's `lint` job
+  and are blocking — CI has **no** `continue-on-error` step, a property the
+  precision-harness test pins. Extending the mypy `files` list is a promotion:
+  add a module only once it is clean.
   Run the suite after any change under `audit/`.
 - `./sec-audit preflight` is the environment self-check (tools, adb, docker,
   frida, MobSF/ZAP reachability) and works even if a `lib/` module is broken,

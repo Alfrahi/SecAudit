@@ -1855,7 +1855,10 @@ class TestZapCommandLine(unittest.TestCase):
 
         def fake_popen(cmd, **kwargs):
             cmd_run.append(cmd)
-            class P: pass
+
+            class P:
+                pass
+
             return P()
 
         class FakePath:
@@ -1883,7 +1886,10 @@ class TestZapCommandLine(unittest.TestCase):
 
         def fake_popen(cmd, **kwargs):
             cmd_run.append(cmd)
-            class P: pass
+
+            class P:
+                pass
+
             return P()
 
         class FakePath:
@@ -1908,7 +1914,7 @@ class TestZapCommandLine(unittest.TestCase):
         self.assertIn("127\\.0\\.0\\.1|::1|localhost", props)
         self.assertIn("api.addrs.addr.regex=true", props)
         self.assertIn("api.disablekey=false", props)
-        key_lines = [l for l in props.splitlines() if l.startswith("api.key=")]
+        key_lines = [ln for ln in props.splitlines() if ln.startswith("api.key=")]
         self.assertEqual(len(key_lines), 1)
         self.assertEqual(len(key_lines[0].split("=", 1)[1]), 32)
 
@@ -2495,8 +2501,8 @@ class TestReportScoringAndDeduplication(unittest.TestCase):
         self.assertEqual(finding["confidence"], "confirmed")
         self.assertTrue(finding["evidence"])
         self.assertIn("DYN-CRYPTO-ECB", finding["also_reported_as"])
-        locations = {l.get("file") for l in finding.get("locations", [])
-                     if isinstance(l, dict)}
+        locations = {ln.get("file") for ln in finding.get("locations", [])
+                     if isinstance(ln, dict)}
         self.assertIn("Crypto.java", locations)
         self.assertIn("runtime", locations)
 
@@ -14485,7 +14491,7 @@ class TestDetectionBreadthPhase4(unittest.TestCase):
 
             with mock.patch.object(S, "decode", return_value=apktool_fresh), \
                  mock.patch.object(INV, "inventory", return_value=new_inv):
-                res = S.analyse_apk(new_apk, cfg={"paths": {"work": str(work)}}, skip_decompile=True)
+                S.analyse_apk(new_apk, cfg={"paths": {"work": str(work)}}, skip_decompile=True)
 
             self.assertFalse((slug_dir / "apktool" / "stale.txt").exists())
             self.assertEqual((slug_dir / "apk.path").read_text(encoding="utf-8").strip(), str(new_apk.resolve()))
@@ -15331,7 +15337,7 @@ class TestReportRenderers(unittest.TestCase):
         self.assertEqual(loc0["artifactLocation"]["uri"], "http://10.0.2.2:8080")
         self.assertNotIn("region", loc0)
 
-        locs1 = [l["physicalLocation"] for l in results[1]["locations"]]
+        locs1 = [ln["physicalLocation"] for ln in results[1]["locations"]]
         self.assertEqual(locs1[0]["artifactLocation"]["uri"], "https://api.example.com:8443")
         self.assertNotIn("region", locs1[0])
         self.assertEqual(locs1[1]["artifactLocation"]["uri"], "ws://localhost:9000")
@@ -16013,7 +16019,6 @@ class TestCliGlobalOptionPosition(unittest.TestCase):
         cfg_path = str(self.root / "nested-config.json")
         reports = str(self.root / "nested-reports")
         out = str(self.root / "nested-zap-out")
-        apk = str(self.root / "nested.apk")
         # Each nested service sub-command and the start alias accept every
         # global before and after the command, at both nesting depths.
         for tokens in (
@@ -16230,7 +16235,6 @@ class TestTempDirCleanup(unittest.TestCase):
                 apk = root / "app_stem.apk"
                 apk.write_bytes(b"PK")
                 stem_apktool = work / "app_stem" / "apktool"
-                pkg_apktool = work / "com.pkg.moved" / "apktool"
 
                 def fake_decode(_apk, outdir):
                     outdir.mkdir(parents=True, exist_ok=True)

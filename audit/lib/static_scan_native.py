@@ -200,25 +200,25 @@ def scan_native(lib_dir: Path, cfg: C.Config | dict | None = None,
             C.warn(f"skipping unknown native rule_id: {rule_id}")
             continue
         meta = RC.RULE_META.get(rule_id, {})
-        libs_hit = sorted({l["lib"] for l in locs})
+        libs_hit = sorted({ln["lib"] for ln in locs})
         first = C.redact(locs[0]["string"])[:300]
         cap = _evidence_locations_cap(cfg=c)
-        is_elf_rule = any("facts" in l for l in locs)
+        is_elf_rule = any("facts" in ln for ln in locs)
         if is_elf_rule:
-            abis = sorted({str(l["abi"]) for l in locs if l.get("abi")})
-            elf_facts = [l["facts"] for l in locs[:cap] if "facts" in l]
+            abis = sorted({str(ln["abi"]) for ln in locs if ln.get("abi")})
+            elf_facts = [ln["facts"] for ln in locs[:cap] if "facts" in ln]
             evidence = C.redact(
                 f"{len(locs)} library binary(ies) across ABI(s) {', '.join(abis)}: "
                 f"{locs[0]['detail']}; impact: {rule.get('note', '')}"
             )
             loc_items = [
                 {
-                    "file": l["lib"],
-                    "abi": l.get("abi", ""),
-                    "snippet": C.redact(l["string"])[:200],
-                    "facts": l.get("facts", {}),
+                    "file": ln["lib"],
+                    "abi": ln.get("abi", ""),
+                    "snippet": C.redact(ln["string"])[:200],
+                    "facts": ln.get("facts", {}),
                 }
-                for l in locs[:cap]
+                for ln in locs[:cap]
             ]
             extra_payload = {
                 "occurrences": len(locs),
@@ -235,8 +235,8 @@ def scan_native(lib_dir: Path, cfg: C.Config | dict | None = None,
             extra_payload = {
                 "occurrences": len(locs),
                 "libraries": libs_hit,
-                "locations": [{"file": l["lib"], "snippet": C.redact(l["string"])[:200]}
-                              for l in locs[:cap]],
+                "locations": [{"file": ln["lib"], "snippet": C.redact(ln["string"])[:200]}
+                              for ln in locs[:cap]],
                 "locations_truncated": len(locs) > cap,
                 "engine": "native",
             }

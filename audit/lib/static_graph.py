@@ -1041,11 +1041,11 @@ def _classify_path_permissions(
 
     levels = [lvl for _, lvl in covering]
     perms_str = ", ".join(dict.fromkeys(perm for perm, _ in covering))
-    if all("signature" in l and "privileged" not in l for l in levels):
+    if all("signature" in ln and "privileged" not in ln for ln in levels):
         return ("same_signer", f"Guarded by signature <path-permission> `{perms_str}` (same signer only)")
-    if all("privileged" in l or "system" in l for l in levels):
+    if all("privileged" in ln or "system" in ln for ln in levels):
         return ("privileged", f"Guarded by privileged <path-permission> `{perms_str}`")
-    if any(l == "normal" for l in levels):
+    if any(ln == "normal" for ln in levels):
         return ("weak_permission_guarded", f"Guarded by normal <path-permission> `{perms_str}` (any app may request)")
     return ("permission_guarded", f"Exported provider guarded by <path-permission> `{perms_str}`")
 
@@ -1113,17 +1113,17 @@ def _determine_reachability(
             r_lvl, _ = _perm_level(r_perm, custom_map or {}, uses_perms or set(), app_package)
             w_lvl, _ = _perm_level(w_perm, custom_map or {}, uses_perms or set(), app_package)
             lvls = [str(r_lvl or "").lower(), str(w_lvl or "").lower()]
-            if any(l == "normal" for l in lvls):
+            if any(ln == "normal" for ln in lvls):
                 return (
                     "weak_permission_guarded",
                     f"Guarded by separate read ({r_perm}) and write ({w_perm}) permissions including normal-level guard",
                 )
-            if all("signature" in l and "privileged" not in l for l in lvls):
+            if all("signature" in ln and "privileged" not in ln for ln in lvls):
                 return (
                     "same_signer",
                     f"Guarded by separate signature read ({r_perm}) and write ({w_perm}) permissions (same signer only)",
                 )
-            if all("privileged" in l or "system" in l for l in lvls):
+            if all("privileged" in ln or "system" in ln for ln in lvls):
                 return (
                     "privileged",
                     f"Guarded by separate privileged read ({r_perm}) and write ({w_perm}) permissions",

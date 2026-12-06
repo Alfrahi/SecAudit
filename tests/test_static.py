@@ -339,9 +339,6 @@ class TestCoverageMarkers(unittest.TestCase):
     def test_decode_retry_success_updates_decode_coverage_marker(self):
         apk = self.root / "retry.apk"
         apk.write_bytes(b"PK\x03\x04dummy")
-        slug = "com.example.retry"
-        app_dir = self.work_dir / slug
-        ap_dir = app_dir / "apktool"
         calls = {"n": 0}
 
         def fake_decode(apk_p, outdir):

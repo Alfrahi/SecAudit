@@ -10,7 +10,6 @@ The report is parsed and normalised into the shared finding dict shape.
 from __future__ import annotations
 
 import os
-import shutil
 import zipfile
 from pathlib import Path
 

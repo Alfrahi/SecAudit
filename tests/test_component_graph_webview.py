@@ -514,11 +514,11 @@ class TestComponentPermissionGraph(unittest.TestCase):
             # The chained call site is reported once, by the chain rule.
             self.assertEqual(by_id["IPC-PENDING-MUTABLE"].extra.get("occurrences"), 1)
             self.assertEqual(
-                [(l.get("file"), l.get("line")) for l in by_id["IPC-PENDING-MUTABLE"].extra["locations"]],
+                [(ln.get("file"), ln.get("line")) for ln in by_id["IPC-PENDING-MUTABLE"].extra["locations"]],
                 [("com/demo/fold/Sender.java", 11)],
             )
             # No location is reported by both rules.
-            chained = {(l.get("file"), l.get("line")) for l in by_id["CHAIN-PENDINGINTENT-HIJACK"].extra["locations"]}
+            chained = {(ln.get("file"), ln.get("line")) for ln in by_id["CHAIN-PENDINGINTENT-HIJACK"].extra["locations"]}
             for loc in by_id["IPC-PENDING-MUTABLE"].extra["locations"]:
                 self.assertNotIn((loc.get("file"), loc.get("line")), chained)
 
@@ -629,8 +629,8 @@ class TestComponentPermissionGraph(unittest.TestCase):
             # The chained call site is not reported twice.
             ipc = by_id["IPC-PENDING-MUTABLE"]
             chained = {
-                (l.get("file"), l.get("line"))
-                for l in by_id["CHAIN-PENDINGINTENT-HIJACK"].get("locations") or []
+                (ln.get("file"), ln.get("line"))
+                for ln in by_id["CHAIN-PENDINGINTENT-HIJACK"].get("locations") or []
             }
             for loc in ipc.get("locations") or []:
                 self.assertNotIn((loc.get("file"), loc.get("line")), chained)
@@ -914,7 +914,7 @@ class TestReportSection4AndGoldenInvariants(unittest.TestCase):
 
             # Unslashed pathPrefix="shared/" and "shared" also match normalized exposed paths.
             for pp_prefix in ("shared/", "shared"):
-                g_sub = SG.build_component_graph(
+                SG.build_component_graph(
                     {
                         "package_attr": "com.example.pp",
                         "flags": {},
