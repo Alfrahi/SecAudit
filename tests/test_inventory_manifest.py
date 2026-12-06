@@ -62,6 +62,83 @@ class TestStaticPinningAndSecureFlag(unittest.TestCase):
         self.assertFalse(S._has_flag_secure(self.src_dir))
 
 
+class TestInventoryWorkDirOwnership(unittest.TestCase):
+    """The badging fallback must borrow a decoded manifest only from work
+    directories that belong to the APK being inventoried.
+
+    Regression: with ``aapt`` unavailable (or a manifest it cannot read), the
+    fallback walked *every* work directory and took the first
+    ``apktool/AndroidManifest.xml`` it found.  With two targets under one
+    ``work/`` the second target inherited the first target's package name, and
+    inventory.json / apk.path were then written over the first target's work
+    directory (measured live: scanning ``test.aab`` after ``sec-fixture-vuln``
+    reported ``package=com.secaudit.fixture`` and rewrote its marker).
+    """
+
+    MANIFEST = (
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        '<manifest xmlns:android="http://schemas.android.com/apk/res/android"\n'
+        '    package="{pkg}" android:versionCode="1" android:versionName="1.0">\n'
+        '  <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34"/>\n'
+        '</manifest>\n'
+    )
+
+    def _mk_apk(self, td: Path, name: str, sha: str) -> Path:
+        p = Path(td) / name
+        p.write_bytes(b"PK\x03\x04" + bytes.fromhex(sha) * 4)
+        return p
+
+    def test_owns_decoded_manifest_requires_marker_or_matching_hash(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            marker_dir = root / "marker"
+            marker_dir.mkdir()
+            (marker_dir / "apk.path").write_text("/apks/target.apk")
+            hash_dir = root / "hash"
+            hash_dir.mkdir()
+            (hash_dir / "inventory.json").write_text(json.dumps({"sha256": "abc"}))
+            other_dir = root / "other"
+            other_dir.mkdir()
+            (other_dir / "apk.path").write_text("/apks/someone-else.apk")
+            stale_hash_dir = root / "stale"
+            stale_hash_dir.mkdir()
+            (stale_hash_dir / "inventory.json").write_text(json.dumps({"sha256": "zzz"}))
+
+            self.assertTrue(INV._owns_decoded_manifest(marker_dir, "/apks/target.apk", "abc"))
+            self.assertTrue(INV._owns_decoded_manifest(hash_dir, "/apks/target.apk", "abc"))
+            self.assertFalse(INV._owns_decoded_manifest(other_dir, "/apks/target.apk", "abc"))
+            self.assertFalse(INV._owns_decoded_manifest(stale_hash_dir, "/apks/target.apk", "abc"))
+            self.assertFalse(INV._owns_decoded_manifest(root, "/apks/target.apk", "abc"))
+
+    def test_badging_fallback_does_not_borrow_a_sibling_apps_package(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            work = root / "work"
+            (work / "com.other.app" / "apktool").mkdir(parents=True)
+            (work / "com.other.app" / "apktool" / "AndroidManifest.xml").write_text(
+                self.MANIFEST.format(pkg="com.other.app"))
+            (work / "com.other.app" / "inventory.json").write_text(json.dumps({"sha256": "deadbeef"}))
+            (work / "com.other.app" / "apk.path").write_text("/apks/other.apk")
+            apk = self._mk_apk(root, "target.apk", "ab")
+            (work / "target" / "apktool").mkdir(parents=True)
+            (work / "target" / "apktool" / "AndroidManifest.xml").write_text(
+                self.MANIFEST.format(pkg="com.owned.by.target"))
+            cfg = C.Config({"paths": {"work": str(work)}})
+            with mock.patch("lib.inventory.aapt_bin", return_value=None):
+                data = INV.inventory(apk, cfg=cfg)
+            # The package comes from this APK's own stem directory ...
+            self.assertEqual(data.get("package"), "com.owned.by.target")
+            outdir = work / "com.owned.by.target"
+            self.assertTrue((outdir / "inventory.json").is_file())
+            self.assertEqual((outdir / "apk.path").read_text().strip(), str(apk.resolve()))
+            # ... and the other app's work directory is untouched.
+            self.assertEqual(
+                json.loads((work / "com.other.app" / "inventory.json").read_text())["sha256"],
+                "deadbeef")
+            self.assertEqual((work / "com.other.app" / "apk.path").read_text(),
+                             "/apks/other.apk")
+
+
 class TestInventoryCert(unittest.TestCase):
     """Signer-cert extraction; every tool invocation is mocked so the fast
     suite never shells out to apksigner/keytool."""

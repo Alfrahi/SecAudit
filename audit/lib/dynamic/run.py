@@ -11,6 +11,46 @@ from .. import common as C
 from .. import device as D
 from .. import dynamic as DYN
 
+# Frida's Python binding serialises every request on one device dispatcher, so
+# a call that frida-server never answers wedges *every* later call - including
+# the detach that must run before results are persisted.  On Android 15 a
+# child-added callback that attaches to a Zygote-forked sandboxed process can
+# hang exactly like that.  Every host-driven frida call therefore runs under a
+# watchdog: a wedged target costs one child (or one detach) its coverage, never
+# the whole run's evidence.
+_CHILD_ATTACH_TIMEOUT_SEC = 20.0
+_DETACH_TIMEOUT_SEC = 15.0
+_SPAWN_TIMEOUT_SEC = 30.0
+
+
+def _bounded(fn, timeout: float, what: str) -> tuple[bool, Any]:
+    """Run ``fn`` in a daemon thread; return ``(finished, value)``.
+
+    ``fn`` runs to completion in the normal case and its return value is
+    handed back.  When it does not return within ``timeout`` seconds the
+    thread is abandoned as a daemon - it can never keep the stage alive - and
+    ``finished`` is False so the caller degrades instead of hanging.  An
+    exception raised by ``fn`` is returned as the value with
+    ``finished=True``, leaving the decision to the caller.
+    """
+    box: dict[str, Any] = {}
+
+    def _worker() -> None:
+        try:
+            box["value"] = fn()
+        except BaseException as exc:  # noqa: BLE001 - handed back, never raised here
+            box["exc"] = exc
+
+    t = threading.Thread(target=_worker, name=f"secaudit-{what}", daemon=True)
+    t.start()
+    t.join(timeout)
+    if t.is_alive():
+        C.warn(f"frida call '{what}' did not return within {timeout:g}s; abandoning it")
+        return False, box.get("value")
+    if "exc" in box:
+        return True, box["exc"]
+    return True, box.get("value")
+
 
 def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
         opts: dict | None = None, via_proxy: bool = False,
@@ -322,9 +362,29 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                     # initialised - i.e. before Activity.onCreate, giving full coverage.
                     C.log(f"spawning {package} (suspended)")
                     D.adb("-s", serial, "shell", "am", "force-stop", package, timeout=60)
-                    pid = dev.spawn([package])
+                    # spawn/attach are frida RPCs like any other: bounded so a
+                    # wedged target fails the target instead of the run.
+                    spawn_ok, spawn_val = _bounded(
+                        lambda: dev.spawn([package]), _SPAWN_TIMEOUT_SEC, f"spawn-{package}"
+                    )
+                    if not spawn_ok or isinstance(spawn_val, BaseException):
+                        if isinstance(spawn_val, BaseException):
+                            raise spawn_val
+                        raise RuntimeError(
+                            f"spawn did not return within {_SPAWN_TIMEOUT_SEC:g}s"
+                        )
+                    pid = spawn_val
                     spawned_pid = int(pid)
-                    session = dev.attach(pid)
+                    attach_ok, attach_val = _bounded(
+                        lambda: dev.attach(pid), _SPAWN_TIMEOUT_SEC, f"attach-{pid}"
+                    )
+                    if not attach_ok or isinstance(attach_val, BaseException):
+                        if isinstance(attach_val, BaseException):
+                            raise attach_val
+                        raise RuntimeError(
+                            f"attach did not return within {_SPAWN_TIMEOUT_SEC:g}s"
+                        )
+                    session = attach_val
                 if spawned_pid is not None:
                     with child_lock:
                         instrumented_pids.add(spawned_pid)
@@ -351,22 +411,44 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                                     {"pid": cpid, "ppid": c_ppid or spawned_pid, "uid": "", "name": c_ident or package},
                                 )
                         if should_resume_only:
-                            try:
-                                dev.resume(cpid)
-                            except Exception:
-                                pass
+                            _bounded(lambda: dev.resume(cpid), _DETACH_TIMEOUT_SEC, f"child-resume-only-{cpid}")
                             return
-                        try:
-                            csess = dev.attach(cpid)
-                            if callable(getattr(csess, "enable_child_gating", None)):
+                        child_box: dict[str, Any] = {}
+
+                        def _instrument_child() -> None:
+                            """Attach + hook one child process.
+
+                            Runs inside the watchdog because an attach that
+                            frida-server never answers would otherwise wedge the
+                            device dispatcher for every later call, including the
+                            main thread's detach.
+                            """
+                            csess_l = dev.attach(cpid)
+                            if callable(getattr(csess_l, "enable_child_gating", None)):
                                 try:
-                                    csess.enable_child_gating()
+                                    csess_l.enable_child_gating()
                                 except Exception as cg_exc:
                                     C.warn(f"grandchild gating unavailable on pid {cpid}: {cg_exc}")
-                            cscript = csess.create_script(js)
-                            cscript.on("message", DYN._events_to(events, lock=events_lock))
-                            cscript.load()
+                            cscript_l = csess_l.create_script(js)
+                            cscript_l.on("message", DYN._events_to(events, lock=events_lock))
+                            cscript_l.load()
                             dev.resume(cpid)
+                            child_box["csess"] = csess_l
+                            child_box["cscript"] = cscript_l
+
+                        try:
+                            finished, value = _bounded(
+                                _instrument_child, _CHILD_ATTACH_TIMEOUT_SEC, f"child-attach-{cpid}"
+                            )
+                            if not finished:
+                                raise RuntimeError(
+                                    f"child attach/hook did not complete within "
+                                    f"{_CHILD_ATTACH_TIMEOUT_SEC:g}s"
+                                )
+                            if isinstance(value, BaseException):
+                                raise value
+                            csess = child_box["csess"]
+                            cscript = child_box["cscript"]
                             late_detach = False
                             with child_lock:
                                 if detaching:
@@ -375,10 +457,7 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                                     instrumented_pids.add(cpid)
                                     child_sessions.append((csess, cscript))
                             if late_detach:
-                                try:
-                                    csess.detach()
-                                except Exception:
-                                    pass
+                                _bounded(lambda s=csess: s.detach(), _DETACH_TIMEOUT_SEC, f"child-late-detach-{cpid}")
                                 return
                             with events_lock:
                                 events.append({
@@ -394,11 +473,10 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                         except Exception as exc:
                             # Always resume a suspended child on attach/load failure so the
                             # app cannot deadlock; absence from instrumented_pids preserves
-                            # DYN-COVERAGE-GAP reporting.
-                            try:
-                                dev.resume(cpid)
-                            except Exception:
-                                pass
+                            # DYN-COVERAGE-GAP reporting.  The resume itself is bounded: a
+                            # wedged device queue already failed once, and a second
+                            # unbounded call would hang this callback thread too.
+                            _bounded(lambda: dev.resume(cpid), _DETACH_TIMEOUT_SEC, f"child-resume-{cpid}")
                             with events_lock:
                                 events.append({
                                     "hook": "_util",
@@ -443,20 +521,40 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                                         pass
                                 child_added_cb = None
 
-                script = session.create_script(js)
-                script.on("message", DYN._events_to(events, lock=events_lock))
-                script.load()
+                def _load_agent():
+                    script_l = session.create_script(js)
+                    script_l.on("message", DYN._events_to(events, lock=events_lock))
+                    script_l.load()
+                    return script_l
+
+                load_ok, load_val = _bounded(_load_agent, _SPAWN_TIMEOUT_SEC, f"agent-load-{package}")
+                if not load_ok or isinstance(load_val, BaseException):
+                    if isinstance(load_val, BaseException):
+                        raise load_val
+                    raise RuntimeError(f"agent load did not return within {_SPAWN_TIMEOUT_SEC:g}s")
+                # Keep a strong reference to the loaded Script for the entire
+                # observation window so Python's cyclic GC cannot collect it.
+                script = load_val  # noqa: F841
                 if not attach:
-                    dev.resume(pid)
+                    res_ok, res_val = _bounded(
+                        lambda: dev.resume(pid), _SPAWN_TIMEOUT_SEC, f"resume-{pid}"
+                    )
+                    if not res_ok or isinstance(res_val, BaseException):
+                        if isinstance(res_val, BaseException):
+                            raise res_val
+                        raise RuntimeError(
+                            f"resume did not return within {_SPAWN_TIMEOUT_SEC:g}s"
+                        )
                     # Deliver the launch intent if the activity was not started during spawn
                     DYN._launch_app(serial, package, activity)
                 else:
                     resume_pid = raw_attach_pid if raw_attach_pid is not None else pid
-                    try:
-                        if resume_pid is not None and callable(getattr(attach_dev, "resume", None)):
-                            attach_dev.resume(resume_pid)
-                    except Exception:
-                        pass
+                    if resume_pid is not None and callable(getattr(attach_dev, "resume", None)):
+                        _bounded(
+                            lambda: attach_dev.resume(resume_pid),
+                            _DETACH_TIMEOUT_SEC,
+                            f"attach-resume-{resume_pid}",
+                        )
 
                 for _ in range(90):
                     time.sleep(1)
@@ -546,20 +644,30 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                 with child_lock:
                     DYN._merge_discovered_processes(observed_processes, discovered_pre_detach)
                 if child_added_cb is not None and callable(getattr(dev, "off", None)):
-                    try:
-                        dev.off("child-added", child_added_cb)
-                    except Exception:
-                        pass
+                    # Bounded like every other frida call: detaching must never
+                    # cost the run its evidence, even on a wedged device.
+                    _bounded(lambda: dev.off("child-added", child_added_cb), _DETACH_TIMEOUT_SEC, "child-added-off")
                 with child_lock:
                     detaching = True
                     child_snap = list(child_sessions)
                 for csess, _cscript in child_snap:
-                    try:
-                        csess.detach()
-                    except Exception:
-                        pass
+                    finished, value = _bounded(
+                        lambda s=csess: s.detach(), _DETACH_TIMEOUT_SEC, "child-detach"
+                    )
+                    if isinstance(value, BaseException):
+                        C.warn(f"child session detach failed: {value}")
+                    elif not finished:
+                        C.warn("child session detach timed out; saving results anyway")
                 try:
-                    session.detach()
+                    finished, value = _bounded(session.detach, _DETACH_TIMEOUT_SEC, "detach")
+                    if not finished:
+                        # A detached-but-unanswered session still has its events
+                        # collected in memory, so the run keeps its evidence.
+                        C.warn(f"{package}: session detach timed out; saving results anyway")
+                    elif isinstance(value, KeyboardInterrupt):
+                        C.warn("interrupted during detach; saving results")
+                    elif isinstance(value, BaseException):
+                        pass
                 except KeyboardInterrupt:
                     C.warn("interrupted during detach; saving results")
                 except Exception:

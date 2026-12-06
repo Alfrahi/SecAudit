@@ -135,6 +135,131 @@ class TestDynamicRobustness(unittest.TestCase):
             raise
         return stack
 
+    def test_child_added_attach_hang_does_not_wedge_the_stage(self):
+        # Regression: on Android 15 the child-added callback attaches to the
+        # Zygote-forked sandboxed process, and frida's one-device dispatcher means
+        # an attach that never answers blocks *every* later call - including the
+        # detach that must run before results are persisted.  Measured live: the
+        # stage hung forever in session.detach() (frida/_invoke -> Event.wait) and
+        # only an external signal produced findings.json.  The watchdog must now
+        # abandon the wedged call and still persist the run's evidence.
+        import threading as _th
+        from types import SimpleNamespace
+
+        child_pid = 5555
+        calls = {"uninstalled": [], "cleared": 0, "child_added": None}
+        registered = _th.Event()
+
+        class FakeScript:
+            def on(self, event, cb):
+                pass
+
+            def load(self):
+                calls["loads"] = calls.get("loads", 0) + 1
+
+            def detach(self):
+                pass
+
+        class FakeSession:
+            def create_script(self, js):
+                return FakeScript()
+
+            def detach(self):
+                pass
+
+            def enable_child_gating(self):
+                return True
+
+        class WedgedChildDevice:
+            def spawn(self, pkg):
+                return 4242
+
+            def attach(self, pid):
+                if int(pid) == child_pid:
+                    # Blocks far longer than the watchdog timeout; the watchdog
+                    # must abandon this thread, and the abandoned daemon thread is
+                    # then left to finish (or never) on its own.
+                    _th.Event().wait(30)
+                    raise RuntimeError("unreachable")
+                return FakeSession()
+
+            def resume(self, pid):
+                pass
+
+            def on(self, event, cb):
+                if event == "child-added":
+                    calls["child_added"] = cb
+                    registered.set()
+
+            def off(self, event, cb):
+                pass
+
+        fake_frida = SimpleNamespace(get_device=lambda serial, timeout=10: WedgedChildDevice())
+
+        def fake_adb(*args, **kwargs):
+            if "pidof" in args:
+                return CompletedProcess(list(args), 0, "4242\n", "")
+            return CompletedProcess(list(args), 0, "", "")
+
+        def fake_uninstall(serial, pkg):
+            calls["uninstalled"].append(pkg)
+            return True
+
+        import contextlib
+
+        stack = contextlib.ExitStack()
+        try:
+            stack.enter_context(mock.patch.object(DEV, "select_device", return_value="emulator-5554"))
+            stack.enter_context(mock.patch.object(FS, "ensure_running", return_value=True))
+            stack.enter_context(mock.patch.object(DEV, "pkg_installed", return_value=True))
+            stack.enter_context(mock.patch.object(DEV, "install", return_value=True))
+            stack.enter_context(mock.patch.object(DEV, "clear_data"))
+            stack.enter_context(mock.patch.object(DEV, "adb", side_effect=fake_adb))
+            stack.enter_context(mock.patch.object(DEV, "uninstall", side_effect=fake_uninstall))
+            stack.enter_context(mock.patch.object(INV, "package_of", return_value="com.example.testapp"))
+            stack.enter_context(mock.patch.dict(sys.modules, {"frida": fake_frida}))
+            # Shrink the watchdog so the test stays fast; the wedged worker still
+            # outlives it by two orders of magnitude.
+            stack.enter_context(mock.patch("lib.dynamic.run._CHILD_ATTACH_TIMEOUT_SEC", 0.4))
+            stack.enter_context(mock.patch("lib.dynamic.run._DETACH_TIMEOUT_SEC", 0.4))
+            stack.enter_context(mock.patch("lib.dynamic.run._SPAWN_TIMEOUT_SEC", 5.0))
+
+            def _fire_child_added():
+                registered.wait(5)
+                cb = calls["child_added"]
+                if cb is None:
+                    return
+                cb(SimpleNamespace(pid=child_pid, identifier="com.example.testapp:sandboxed",
+                                   origin="unknown", parent_pid=4242))
+
+            helper = _th.Thread(target=_fire_child_added, daemon=True)
+            helper.start()
+            try:
+                rc = D.run([self.apk], duration=1, via_proxy=False, cfg=self.cfg)
+            finally:
+                helper.join(5)
+        finally:
+            stack.close()
+
+        # A wedged child attach must not fail the stage: the target still ran.
+        self.assertEqual(rc, 0)
+
+        outdir = self.p / "work" / "test" / "dynamic"
+        self.assertTrue((outdir / "events.json").is_file(),
+                        "a wedged child attach must not cost the run its events")
+        self.assertTrue((outdir / "findings.json").is_file())
+        self.assertTrue((outdir / "observations.json").is_file())
+        events = C.read_json(outdir / "events.json") or []
+        self.assertTrue(
+            any((e.get("data") or {}).get("event") == "installer_error"
+                and str(child_pid) in str((e.get("data") or {}).get("cls", ""))
+                for e in events),
+            "the abandoned child attach must be recorded as a coverage gap",
+        )
+        # this run is proxy-free, so no device proxy residue is expected
+        self.assertEqual(calls["cleared"], 0)
+        self.assertEqual(calls["uninstalled"], ["com.example.testapp"])
+
     def test_crash_path_persists_events_and_cleans_up(self):
         # A per-target instrumentation failure keeps its evidence, its cleanup
         # and its log line, and reports the stage as failed (rc 1).

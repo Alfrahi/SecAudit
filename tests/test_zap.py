@@ -303,7 +303,7 @@ class TestZapCommandLine(unittest.TestCase):
         scope_calls = [p for url, p in calls
                        if url.endswith("/pscan/action/setScanOnlyInScope/")]
         self.assertEqual(len(scope_calls), 1)
-        self.assertEqual(scope_calls[0]["enabled"], "false")
+        self.assertEqual(scope_calls[0]["onlyInScope"], "false")
 
     def test_start_uses_env_api_key_when_configured(self):
         cmd_run = []
