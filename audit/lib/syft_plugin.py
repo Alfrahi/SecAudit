@@ -670,7 +670,7 @@ def parse_syft_output(
             "masvs": "MASVS-CODE-3",
             "cwe": "CWE-1357",
             "location": primary_loc,
-            "locations": [{"file": l, "snippet": coord_label} for l in locs],
+            "locations": [{"file": ln, "snippet": coord_label} for ln in locs],
             "entity": {"type": "library", "id": entity_id},
             "dependency": display_name,
             "version": version,

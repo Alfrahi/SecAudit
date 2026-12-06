@@ -264,7 +264,6 @@ def format_combined_report(
 
 def main(argv: list[str] | None = None) -> int:
     import argparse
-    import sys
 
     parser = argparse.ArgumentParser(
         description="Analyze finding volumes and rule distributions across targets."

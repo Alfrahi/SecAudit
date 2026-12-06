@@ -32,9 +32,11 @@ dev = [
     "coverage==7.17.3",
     "iniconfig==2.3.1",
     "jsonschema==4.26.0",
+    "mypy==1.18.2",
     "packaging==26.3",
     "pluggy==1.7.0",
     "pytest==9.2.0",
+    "ruff==0.14.9",
 ]
 
 [tool.pytest.ini_options]
@@ -50,3 +52,58 @@ omit = [
 [tool.coverage.report]
 show_missing = true
 fail_under = 0
+
+[tool.ruff]
+# Conservative on purpose: this tree's existing style scores badly on line
+# length (E501 alone reports thousands) and on cosmetic rules, so a wide gate
+# would be ignored the day it landed. E4/E7/E9 + F + W is ruff's own
+# recommended core plus the whitespace warnings: undefined names, unused
+# imports/variables, shadowed stdlib redefinitions and ambiguous `l`/`O`/`I`
+# names are all real defects or real readability traps, and there are few
+# enough of them to stay clean. Widen the set only when the tree stays green.
+target-version = "py311"
+line-length = 120
+extend-exclude = [
+    # Ghidra-side Jython: `getScriptArgs`/`currentProgram` are injected by the
+    # Ghidra runtime that imports it, and the script never runs under SecAudit.
+    "audit/plugins/ghidra/scripts",
+]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "W"]
+ignore = [
+    # Deferred, not exempted: the codebase has no line-length discipline and
+    # reformatting thousands of lines is not this change. E501 moves into the
+    # gate as its own commit once `ruff format` agrees with the tree.
+    "E501",
+]
+
+[tool.ruff.lint.extend-per-file-ignores]
+# Facade re-exports: lib/plugins/__init__.py re-exports the runner surface the
+# same way lib/common/__init__.py does (with `__all__`), and its status
+# constants are imported by name from the facade. Trimming these is deferred
+# work (see the facade re-export tax in AGENTS.md), so they are exempt from
+# F401 here rather than deleted to satisfy a linter.
+"audit/lib/plugins/__init__.py" = ["F401"]
+# The scripts/ and tests/ bootstrap idiom: compute ROOT, re-exec into the venv,
+# prepend `audit/` to sys.path - and only then import the package. That is
+# exactly the pattern .venv-less CI needs, so the imports are necessarily below
+# top-level code.
+"scripts/*.py" = ["E402"]
+"tests/*.py" = ["E402"]
+
+[tool.mypy]
+# Report-only type checking over the correctness core (see the "Types" job in
+# .github/workflows/ci.yml): the schema/validator, the plugin host and the
+# cross-engine correlator are the three modules whose mistakes are silent.
+python_version = "3.11"
+mypy_path = "audit"
+files = [
+    "audit/lib/schema.py",
+    "audit/lib/plugins/runner.py",
+    "audit/lib/correlate.py",
+]
+follow_imports = "silent"
+ignore_missing_imports = true
+warn_redundant_casts = true
+warn_unused_ignores = true

@@ -10,7 +10,6 @@ from __future__ import annotations
 import json
 import os
 import stat
-import subprocess
 import sys
 import tempfile
 import unittest
@@ -603,7 +602,6 @@ class TestGhidraEndToEnd(unittest.TestCase):
         # _run_tool must use the caller's config for the child environment, not
         # a fresh on-disk read: capture the env passed to subprocess.run.
         seen = {}
-        real_run = subprocess.run
 
         def _spy(cmd, **kwargs):
             if kwargs.get("env") is not None:

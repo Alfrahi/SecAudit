@@ -132,24 +132,24 @@ def scan_smali(root: Path, app_package: str = "",
         rule = locs[0]["rule"]
         meta = RC.RULE_META.get(rule_id, {})
         positive = rule_id in RC.POSITIVE
-        comment_only = all(l.get("in_comment") for l in locs)
+        comment_only = all(ln.get("in_comment") for ln in locs)
         if positive or comment_only:
             sev = "info"
         else:
-            live_sevs = [l.get("severity", rule["severity"]) for l in locs if not l.get("in_comment")]
+            live_sevs = [ln.get("severity", rule["severity"]) for ln in locs if not ln.get("in_comment")]
             sev = C.max_sev(live_sevs) if live_sevs else locs[0].get("severity", rule["severity"])
         by_file = {loc["file"]: loc for loc in locs}
         first = next(iter(by_file.values()))
         cap = _evidence_locations_cap(cfg=c)
         loc_entries = []
-        for l in locs[:cap]:
-            item = {"file": l["file"], "line": l["line"], "snippet": l["snippet"]}
-            if l.get("cls"):
-                item["cls"] = l["cls"]
-            if l.get("method"):
-                item["method"] = l["method"]
-            if l.get("smali_class"):
-                item["smali_class"] = l["smali_class"]
+        for ln in locs[:cap]:
+            item = {"file": ln["file"], "line": ln["line"], "snippet": ln["snippet"]}
+            if ln.get("cls"):
+                item["cls"] = ln["cls"]
+            if ln.get("method"):
+                item["method"] = ln["method"]
+            if ln.get("smali_class"):
+                item["smali_class"] = ln["smali_class"]
             loc_entries.append(item)
         extra = {
             "occurrences": len(locs),
@@ -159,9 +159,9 @@ def scan_smali(root: Path, app_package: str = "",
             "positive": positive,
             "origin": origin,
         }
-        unique_cls = list(dict.fromkeys(l["cls"] for l in locs if l.get("cls")))
-        unique_methods = list(dict.fromkeys(l["method"] for l in locs if l.get("method")))
-        unique_smali = list(dict.fromkeys(l["smali_class"] for l in locs if l.get("smali_class")))
+        unique_cls = list(dict.fromkeys(ln["cls"] for ln in locs if ln.get("cls")))
+        unique_methods = list(dict.fromkeys(ln["method"] for ln in locs if ln.get("method")))
+        unique_smali = list(dict.fromkeys(ln["smali_class"] for ln in locs if ln.get("smali_class")))
         if len(unique_cls) == 1:
             extra["cls"] = unique_cls[0]
         if len(unique_smali) == 1:

@@ -15,7 +15,6 @@ from . import common as C
 from . import rules_code as RC
 from . import rules_manifest as RM
 from . import schema as SC
-from . import secrets
 
 NS = "{http://schemas.android.com/apk/res/android}"
 _ACTIVE_COVERAGE: contextvars.ContextVar[dict | None] = contextvars.ContextVar(

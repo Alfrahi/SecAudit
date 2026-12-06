@@ -42,7 +42,7 @@ def emulator_avds() -> list[str]:
     if not emu or not Path(emu).exists():
         return []
     p = C.run([str(emu), "-list-avds"], timeout=60)
-    return [l.strip() for l in (p.stdout or "").splitlines() if l.strip()]
+    return [ln.strip() for ln in (p.stdout or "").splitlines() if ln.strip()]
 
 
 def is_emulator(serial: str) -> bool:

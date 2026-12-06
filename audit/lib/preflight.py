@@ -262,7 +262,6 @@ def plugin_readiness_summary(cfg: C.Config | dict | None = None) -> list[dict[st
     """Return readiness status for each optional plugin without failing preflight."""
     import importlib.util
     import shutil
-    import subprocess
     import sys
 
     c = C.as_config(cfg if cfg is not None else (C.CONFIG if C.CONFIG else C.load_config()))

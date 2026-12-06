@@ -19,7 +19,6 @@ import re
 import stat
 import struct
 import time
-import urllib.parse
 import xml.parsers.expat as expat
 import zipfile
 from dataclasses import dataclass

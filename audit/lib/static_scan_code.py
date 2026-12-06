@@ -6,7 +6,6 @@ matched in code rather than in comments or unrelated declarations."""
 from __future__ import annotations
 
 import re
-import time
 from pathlib import Path
 
 from . import common as C
@@ -1059,13 +1058,13 @@ def scan_code(src: Path, target_sdk: int | None = None,
     for (rule_id, context_bucket, origin, sdk_pkg), locs in hits.items():
         rule = locs[0]["rule"]
         positive = (rule_id in RC.POSITIVE) or (context_bucket == "public_client_key")
-        comment_only = all(l.get("in_comment") for l in locs)
+        comment_only = all(ln.get("in_comment") for ln in locs)
         if positive:
             sev = "info"
         elif comment_only:
             sev = "info"
         else:
-            live_sevs = [l.get("severity", rule["severity"]) for l in locs if not l.get("in_comment")]
+            live_sevs = [ln.get("severity", rule["severity"]) for ln in locs if not ln.get("in_comment")]
             sev = C.max_sev(live_sevs) if live_sevs else locs[0].get("severity", rule["severity"])
         # group by file to keep evidence readable
         by_file: dict[str, list[dict]] = {}
@@ -1074,14 +1073,14 @@ def scan_code(src: Path, target_sdk: int | None = None,
         first_file, first_locs = next(iter(by_file.items()))
         cap = _evidence_locations_cap(cfg=c)
         loc_entries = []
-        for l in locs[:cap]:
-            item = {"file": l["file"], "line": l["line"], "snippet": l["snippet"]}
-            if l.get("cls"):
-                item["cls"] = l["cls"]
-            if l.get("method"):
-                item["method"] = l["method"]
-            if l.get("smali_class"):
-                item["smali_class"] = l["smali_class"]
+        for ln in locs[:cap]:
+            item = {"file": ln["file"], "line": ln["line"], "snippet": ln["snippet"]}
+            if ln.get("cls"):
+                item["cls"] = ln["cls"]
+            if ln.get("method"):
+                item["method"] = ln["method"]
+            if ln.get("smali_class"):
+                item["smali_class"] = ln["smali_class"]
             loc_entries.append(item)
         extra = {
             "occurrences": len(locs),
@@ -1090,9 +1089,9 @@ def scan_code(src: Path, target_sdk: int | None = None,
             "positive": positive,
             "origin": origin,
         }
-        unique_cls = list(dict.fromkeys(l["cls"] for l in locs if l.get("cls")))
-        unique_methods = list(dict.fromkeys(l["method"] for l in locs if l.get("method")))
-        unique_smali = list(dict.fromkeys(l["smali_class"] for l in locs if l.get("smali_class")))
+        unique_cls = list(dict.fromkeys(ln["cls"] for ln in locs if ln.get("cls")))
+        unique_methods = list(dict.fromkeys(ln["method"] for ln in locs if ln.get("method")))
+        unique_smali = list(dict.fromkeys(ln["smali_class"] for ln in locs if ln.get("smali_class")))
         if len(unique_cls) == 1:
             extra["cls"] = unique_cls[0]
         if len(unique_smali) == 1:

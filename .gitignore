@@ -33,6 +33,7 @@ htmlcov/
 .hypothesis/
 .mypy_cache/
 .pytype/
+.ruff_cache/
 
 # ------------------------------------------------------------------------------
 # IDEs & Editors

@@ -8,7 +8,6 @@ import importlib.util
 import io
 import json
 import os
-import socket
 import subprocess
 import sys
 import tempfile
@@ -897,7 +896,7 @@ class TestMitmproxyPlugin(unittest.TestCase):
                 mock.patch.object(Z, "set_proxy_on_device", return_value=True), \
                 mock.patch.object(Z, "clear_proxy_on_device", return_value=True), \
                 mock.patch("time.sleep", return_value=None):
-            res_retry = MP.scan_apk(
+            MP.scan_apk(
                 self.apk, wd, cfg=self._cfg({"analyzers": {"mitmproxy": {"duration_sec": 1, "listen_port": 0}}})
             )
             self.assertEqual(attempt_ports, [45124, 45125])

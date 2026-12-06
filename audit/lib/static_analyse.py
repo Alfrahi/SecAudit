@@ -2,7 +2,6 @@
 hashing/verification, run/budget recording, and result tallies."""
 from __future__ import annotations
 
-import copy
 import hashlib
 import json
 import os
@@ -15,7 +14,6 @@ from pathlib import Path
 from . import common as C
 from . import rules_code as RC
 from . import rules_manifest as RM
-from . import schema as SC
 
 from .static_common import _EXTERNAL_STAGE_RECORDER
 

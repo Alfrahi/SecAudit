@@ -257,7 +257,7 @@ class TestSchemaValidationAndRedaction(unittest.TestCase):
             "masvs": "MASVS-STORAGE-2",
             "confidence": "confirmed",
             "evidence": f"Found {secret_tok} in config",
-            "location": f"sources/com/example/Config.java:5",
+            "location": "sources/com/example/Config.java:5",
             "snippet": f'TOKEN = "{secret_tok}"',
             "custom_note": f"leaked {secret_tok}",
         })

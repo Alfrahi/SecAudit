@@ -2120,11 +2120,13 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1479 passed, 6 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1495 passed, 6 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_audit
 .venv/bin/python -m unittest discover -s tests -t .
 .venv/bin/coverage run -m pytest -q && .venv/bin/coverage report  # suite coverage measurement (~75% statement coverage across audit/)
+ruff check .                                # lint the whole tree (rule set: pyproject [tool.ruff.lint])
+.venv/bin/python -m mypy                     # type-check the correctness core (pyproject [tool.mypy])
 ./scripts/check_rule_corpus.py --strict     # verify code, native, smali & manifest rule corpora + burn-down ratchet
 ./scripts/check_config_defaults.py          # verify audit/config.json and the in-code defaults have not drifted
 ./scripts/regen_golden_reports.py --check   # verify golden reports for all 4 fixtures x 4 formats
@@ -2139,14 +2141,30 @@ device, no tool and no network, and there is no pytest config file.
 Both direct module loading (`tests.test_audit`) and discovery (`discover -s tests -t .`)
 are supported.
 
-**Continuous integration** (`.github/workflows/ci.yml`) runs four jobs on
+**Lint and types** are configured in `pyproject.toml`: `[tool.ruff.lint]`
+selects only ruff's conservative core plus the whitespace warnings
+(`E4,E7,E9,F,W`) — undefined names, unused imports and variables, shadowed
+stdlib redefinitions, ambiguous `l`/`O`/`I` names — with `E501` deferred
+because the tree has no line-length discipline, the Ghidra-side Jython scripts
+excluded (their host injects the names they use), and two exemptions recorded
+where the code is right and the rule is not: the `lib/plugins` facade
+re-exports and the `scripts/`+`tests/` `sys.path` bootstrap idiom that puts
+imports below top-level code. `[tool.mypy]` checks the correctness core —
+`schema.py`, `plugins/runner.py`, `correlate.py`, the modules whose mistakes
+are silent — and the `files` list is the promotion path: add a module when it
+is clean, not before. Both tools are pinned in the `dev` extra and in
+`requirements-dev.txt`; their caches are git-ignored.
+
+**Continuous integration** (`.github/workflows/ci.yml`) runs five jobs on
 pushes and pull requests targeting `main`: `test` (Frida script syntax via
 `node --check`, the strict rule-corpus check, the config-defaults drift check,
 golden-report verification,
 the live static-to-golden canary, the strict precision harness with step
-summary output, then the fast suite above), `coverage` (suite coverage
-measurement), `smoke` (the four fixture smoke tests running in parallel with
-`needs: []`), and `differential` (`scripts/compare_runs.py` for reproducibility and for the
+summary output, then the fast suite above), `lint` (running in parallel with
+`needs: []`: `ruff check .` over the tree and `mypy` over the correctness core,
+both blocking — no step in CI is advisory), `coverage` (suite coverage
+measurement), `smoke` (the four fixture smoke tests), and `differential`
+(`scripts/compare_runs.py` for reproducibility and for the
 regression gate — exit `3` on a new finding).  Everything CI needs is
 vendored, so the workflow never installs a scanner or sends an APK anywhere.
 
@@ -2156,7 +2174,10 @@ double-penalising the score; the privacy hooks never emit a secret value; hooks
 are listed in config *and* in `dynamic.run()`'s fallback; `audit/config.json`
 and the in-code defaults stay one surface (`scripts/check_config_defaults.py`,
 run in CI, fails the build on either side drifting, on an undocumented value
-difference, or on an exemption that stopped differing); the documented test
+difference, or on an exemption that stopped differing); the tree stays
+`ruff`-clean and the correctness core stays `mypy`-clean
+(`tests/test_lint_config.py`, which also proves each exemption is
+load-bearing); the documented test
 counts in this file and in `AGENTS.md` match the real suite (measured at test
 time, never hand-maintained).
 

@@ -188,7 +188,9 @@ def extract_anchors(finding: dict) -> list[dict[str, Any]]:
             is_dynamic=is_dyn,
         ))
 
-    extra = finding.get("extra") if isinstance(finding.get("extra"), dict) else {}
+    extra = finding.get("extra")
+    if not isinstance(extra, dict):
+        extra = {}
     raw_locs = finding.get("locations") or extra.get("locations") or []
     if isinstance(raw_locs, list):
         for item in raw_locs:
@@ -424,7 +426,7 @@ def merge_into(
     location_sources = (dst.get("location"),) if mobsf_cross_file else (dst.get("location"), src.get("location"))
     for primary in location_sources:
         if primary:
-            known = {str(l.get("file")) for l in locs if isinstance(l, dict)}
+            known = {str(ln.get("file")) for ln in locs if isinstance(ln, dict)}
             covered = str(primary) in known or any(
                 known_file and str(primary).startswith(f"{known_file}:")
                 for known_file in known
@@ -506,9 +508,9 @@ def merge_into(
     if aliases:
         dst["also_reported_as"] = sorted(aliases)
 
-    for k in ("reachability", "reachability_annotation"):
-        if not dst.get(k) and src.get(k):
-            dst[k] = src[k]
+    for field in ("reachability", "reachability_annotation"):
+        if not dst.get(field) and src.get(field):
+            dst[field] = src[field]
     if src.get("origin") == "app" and dst.get("origin") == "sdk":
         dst["origin"] = "app"
         dst["sdk_package"] = ""
@@ -585,7 +587,9 @@ def _mark_ambiguous(
     dyn_f["needs_review"] = True
     dyn_id = str(dyn_f.get("finding_id") or dyn_f.get("discriminator") or dyn_f.get("rule_id") or "")
     for cand in candidates:
-        existing = cand.get("correlation") if isinstance(cand.get("correlation"), dict) else {}
+        existing = cand.get("correlation")
+        if not isinstance(existing, dict):
+            existing = {}
         cand_list = list(existing.get("candidate_ids") or [])
         if dyn_id and dyn_id not in cand_list:
             cand_list.append(dyn_id)
@@ -613,13 +617,21 @@ def _apply_link_metadata(
         m_p = matched_anchor.get("method") or ""
         join_str = f"{cls_p}#{m_p}" if (cls_p and m_p) else cls_p
     if not join_str:
-        rjk = dyn_side.get("runtime_join_key") if isinstance(dyn_side.get("runtime_join_key"), dict) else {}
+        rjk = dyn_side.get("runtime_join_key")
+        if not isinstance(rjk, dict):
+            rjk = {}
         join_str = str(rjk.get("join_id") or dst.get("canonical_rule_id") or dst.get("rule_id") or "")
 
-    rjk_static = static_side.get("runtime_join_key") if isinstance(static_side.get("runtime_join_key"), dict) else {}
-    rjk_dyn = dyn_side.get("runtime_join_key") if isinstance(dyn_side.get("runtime_join_key"), dict) else {}
+    rjk_static = static_side.get("runtime_join_key")
+    if not isinstance(rjk_static, dict):
+        rjk_static = {}
+    rjk_dyn = dyn_side.get("runtime_join_key")
+    if not isinstance(rjk_dyn, dict):
+        rjk_dyn = {}
 
-    existing = dst.get("correlation") if isinstance(dst.get("correlation"), dict) else {}
+    existing = dst.get("correlation")
+    if not isinstance(existing, dict):
+        existing = {}
     linked_evidence = list(existing.get("linked_findings") or [])
     dyn_fid = str(dyn_side.get("finding_id") or "")
     if dyn_fid and dyn_fid not in linked_evidence:
@@ -649,7 +661,9 @@ def _annotate_conflicts(
     def _mark_conflict(idx_a: int, idx_b: int, family: str, reason: str) -> None:
         fa, fb = findings[idx_a], findings[idx_b]
         for target, peer in ((fa, fb), (fb, fa)):
-            existing = target.get("correlation") if isinstance(target.get("correlation"), dict) else {}
+            existing = target.get("correlation")
+            if not isinstance(existing, dict):
+                existing = {}
             peers = list(existing.get("conflicting_with") or [])
             peer_id = str(peer.get("finding_id") or peer.get("rule_id") or "")
             if peer_id and peer_id not in peers:
@@ -722,7 +736,9 @@ def _annotate_conflicts(
             for f in findings:
                 cid = canonical_rule_id(f.get("rule_id"))
                 if cid in conflicting_rules:
-                    existing = f.get("correlation") if isinstance(f.get("correlation"), dict) else {}
+                    existing = f.get("correlation")
+                    if not isinstance(existing, dict):
+                        existing = {}
                     f["correlation"] = {
                         **existing,
                         "state": "conflicting",
@@ -829,7 +845,9 @@ def _link_endpoint_corroboration(findings: list[dict]) -> None:
                     continue
                 host_key = shared[0]
                 for target, other in ((mf, pf), (pf, mf)):
-                    existing = target.get("correlation") if isinstance(target.get("correlation"), dict) else {}
+                    existing = target.get("correlation")
+                    if not isinstance(existing, dict):
+                        existing = {}
                     if existing.get("state") == "conflicting":
                         continue
                     linked = list(existing.get("linked_findings") or [])
@@ -957,7 +975,9 @@ def correlate_findings(
 
         dyn_disc = ""
         if _is_dynamic_only(f):
-            rjk = f.get("runtime_join_key") if isinstance(f.get("runtime_join_key"), dict) else {}
+            rjk = f.get("runtime_join_key")
+            if not isinstance(rjk, dict):
+                rjk = {}
             dyn_disc = _norm(
                 f.get("discriminator")
                 or (f.get("caller_cls") and f"{f.get('caller_cls')}#{f.get('caller_method', '')}")
@@ -1010,7 +1030,7 @@ def correlate_findings(
                         elif f_coord and c_coord:
                             dep_matches = (f_coord == c_coord)
                         else:
-                            dep_matches = (
+                            dep_matches = bool(
                                 f_dep == c_dep
                                 or (f_base and c_base and f_base == c_base)
                                 or (f_bare and c_bare and f_bare == c_bare)
@@ -1181,7 +1201,9 @@ def correlate_findings(
             for m in hits:
                 if sources_of(m) != {"mobsf"} or has_entity_context(extract_anchors(m)):
                     continue
-                existing = m.get("correlation") if isinstance(m.get("correlation"), dict) else {}
+                existing = m.get("correlation")
+                if not isinstance(existing, dict):
+                    existing = {}
                 if existing.get("state") == "ambiguous":
                     continue
                 _mark_ambiguous(
