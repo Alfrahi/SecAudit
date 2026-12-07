@@ -63,11 +63,17 @@ _SAFE_SUBPROCESS_ENV_KEYS = (
     "XDG_CONFIG_HOME",
     "XDG_DATA_HOME",
     "XDG_CACHE_HOME",
+    "XDG_RUNTIME_DIR",
+    "DOCKER_HOST",
+    "DOCKER_CONTEXT",
+    "DOCKER_CONFIG",
+    "DOCKER_TLS_VERIFY",
+    "DOCKER_CERT_PATH",
 )
 
 _COPYLEFT_RE = re.compile(r"\b[AL]?GPL(?:-[0-9.]+)?(?:-only|-or-later)?\b", re.IGNORECASE)
 _HOST_ABS_PATH_RE = re.compile(
-    r"^(?:[A-Za-z]:/|/(?:tmp|var|home|Users|private|mnt|media|opt|root|srv|Volumes|etc|usr)(?:/|$))"
+    r"^(?:[A-Za-z]:/|/(?:tmp|var|home|Users|private|mnt|media|opt|root|srv|Volumes|etc|usr|in)(?:/|$))"
 )
 _CTRL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]+")
 
@@ -278,8 +284,8 @@ def _run_syft(
         container_name = f"secaudit-syft-{os.getpid()}-{secrets.token_hex(4)}"
         cmd = C.docker_analyzer_run_cmd(
             image,
-            ["syft", "scan", "-q", "-o", "syft-json", f"file:/in/{apk_abs.name}"],
-            mounts=((apk_abs.parent, "/in"),),
+            ["syft", "scan", "-q", "-o", "syft-json", "file:/in/target.apk"],
+            mounts=((apk_abs, "/in/target.apk"),),
             env=env,
             container_name=container_name,
         )
@@ -400,10 +406,12 @@ def _sanitize_archive_loc(raw_loc: str, apk_path: Path) -> str:
     if not loc:
         return apk_path.name
     abs_apk = str(apk_path.resolve()).replace("\\", "/")
-    if loc == abs_apk:
+    if loc == abs_apk or loc == "/in/target.apk":
         return apk_path.name
     if loc.startswith(abs_apk + "!/"):
         loc = loc[len(abs_apk) + 2:]
+    elif loc.startswith("/in/target.apk!/"):
+        loc = loc[len("/in/target.apk!/"):]
     elif "!" in loc:
         tail = loc.split("!", 1)[-1].lstrip("/")
         if tail:

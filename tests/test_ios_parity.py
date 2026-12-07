@@ -241,6 +241,17 @@ class TestIosStaticAndMacho(unittest.TestCase):
             self.assertFalse(ip["available"])
             self.assertEqual(ip["status"], "unavailable")
 
+            with (
+                mock.patch("lib.common.which", side_effect=lambda name: "/usr/bin/docker" if name == "docker" else None),
+                mock.patch.object(C.subprocess, "run", return_value=subprocess.CompletedProcess(["docker"], 0, "sha256:abc\n", "")),
+                mock.patch.object(C, "run", return_value=subprocess.CompletedProcess(["docker"], 124, "", "timeout")) as mrun,
+                mock.patch.object(C, "docker_rm_force") as mrm,
+            ):
+                rz_to = IOS.run_rizin_macho(bin_p)
+            self.assertEqual(rz_to["status"], "error")
+            self.assertIn(f"{bin_p}:/in/target.bin:ro", mrun.call_args[0][0])
+            mrm.assert_called_once()
+
     def test_end_to_end_ipa_static_report_compact_json_and_cli_routing(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)

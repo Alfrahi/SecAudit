@@ -25,6 +25,22 @@ if str(AUDIT_DIR) not in sys.path:
 from lib import common as C  # noqa: E402
 from lib import osv_scanner  # noqa: E402
 
+_MANIFEST_PATH = Path(__file__).resolve().with_name("plugin.json")
+_TIMEOUT_HEADROOM_SEC = 5
+
+
+def _outer_timeout_cap() -> int | None:
+    """Return inner timeout cap strictly below the outer manifest timeout when available."""
+    try:
+        manifest = C.read_json(_MANIFEST_PATH)
+        if isinstance(manifest, dict):
+            outer = manifest.get("timeout_sec")
+            if isinstance(outer, (int, float)) and not isinstance(outer, bool) and outer > 10:
+                return max(5, int(outer) - _TIMEOUT_HEADROOM_SEC)
+    except Exception:
+        pass
+    return None
+
 
 def _load_plugin_config() -> C.Config:
     cfg_file = os.environ.get("SECAUDIT_PLUGIN_CONFIG")
@@ -51,7 +67,7 @@ def main(argv: list[str] | None = None) -> int:
 
     cfg = _load_plugin_config()
     try:
-        osv_scanner.scan_apk(Path(args.apk), cfg=cfg, workdir=args.workdir)
+        osv_scanner.scan_apk(Path(args.apk), cfg=cfg, workdir=args.workdir, _timeout_cap=_outer_timeout_cap())
     except C.StageUnavailable as exc:
         sys.stderr.write(f"osv_scanner: {exc}\n")
         return C.plugin_exit_code(exc)

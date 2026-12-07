@@ -276,6 +276,7 @@ def which(bin_name: str) -> str | None:
 
 DEFAULT_ANALYZER_CONTAINER_IMAGE = "secaudit-analyzers:latest"
 _CONTAINER_IMAGE_RE = None
+_CONTAINER_PATH_RE = None
 
 
 def _is_safe_image_ref(image: str) -> bool:
@@ -286,14 +287,41 @@ def _is_safe_image_ref(image: str) -> bool:
     return bool(_CONTAINER_IMAGE_RE.fullmatch(image))
 
 
+def _validate_container_mount(host_path: Path | str, container_path: str) -> tuple[str, str]:
+    import re
+    global _CONTAINER_PATH_RE
+    if _CONTAINER_PATH_RE is None:
+        _CONTAINER_PATH_RE = re.compile(r"^/[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$")
+    raw_host = str(host_path)
+    if not raw_host or "\x00" in raw_host or any(ord(ch) < 32 for ch in raw_host):
+        raise ValueError(f"invalid container mount host path: {raw_host!r}")
+    cpath = str(container_path or "")
+    if (
+        not cpath
+        or "\x00" in cpath
+        or ":" in cpath
+        or ".." in cpath.split("/")
+        or not _CONTAINER_PATH_RE.fullmatch(cpath)
+    ):
+        raise ValueError(f"invalid container mount destination path: {container_path!r}")
+    abs_host = os.path.abspath(raw_host)
+    if ":" in abs_host:
+        raise ValueError(f"invalid container mount host path containing ':': {abs_host!r}")
+    return abs_host, cpath
+
+
 def analyzer_container_image(cfg: Config | dict | None = None) -> str:
     """Return configured analyzer sidecar image, or empty string when disabled."""
     from .. import common as C
     c = C.as_config(cfg if cfg is not None else (C.CONFIG if C.CONFIG else {}))
-    raw = c.get("plugins.container_image", DEFAULT_ANALYZER_CONTAINER_IMAGE)
-    if raw is None:
-        return ""
-    image = str(raw).strip()
+    plugins_sec = c.get("plugins")
+    if isinstance(plugins_sec, dict) and "container_image" in plugins_sec:
+        raw = plugins_sec.get("container_image")
+        if raw is None or isinstance(raw, bool) or not isinstance(raw, str):
+            return ""
+    else:
+        raw = DEFAULT_ANALYZER_CONTAINER_IMAGE
+    image = raw.strip()
     if not image or not _is_safe_image_ref(image):
         return ""
     return image
@@ -305,8 +333,11 @@ def has_analyzer_container(cfg: Config | dict | None = None) -> str | None:
     image = analyzer_container_image(cfg)
     if not image:
         return None
+    is_custom = image != DEFAULT_ANALYZER_CONTAINER_IMAGE
     docker_bin = C.which("docker")
     if not docker_bin:
+        if is_custom:
+            C.warn(f"plugins.container_image={image!r} configured, but 'docker' is not on PATH")
         return None
     try:
         res = C.subprocess.run(
@@ -317,7 +348,12 @@ def has_analyzer_container(cfg: Config | dict | None = None) -> str | None:
         )
         if res.returncode == 0 and (res.stdout or "").strip():
             return image
-    except Exception:
+        if is_custom:
+            detail = (res.stderr or res.stdout or "").strip()[:160]
+            C.warn(f"plugins.container_image={image!r} unavailable ({detail or 'image not found'})")
+    except Exception as exc:
+        if is_custom:
+            C.warn(f"plugins.container_image={image!r} check failed: {exc}")
         return None
     return None
 
@@ -330,7 +366,7 @@ def docker_analyzer_run_cmd(
     env: dict[str, str] | None = None,
     container_name: str | None = None,
 ) -> list[str]:
-    """Build an offline, read-only ``docker run`` argv for a system-wide analyzer CLI."""
+    """Build an offline, read-only, hardened ``docker run`` argv for a system-wide analyzer CLI."""
     from .. import common as C
     docker_bin = C.which("docker") or "docker"
     cmd: list[str] = [
@@ -339,16 +375,29 @@ def docker_analyzer_run_cmd(
         "--rm",
         "--init",
         "--network=none",
+        "--cap-drop=ALL",
+        "--security-opt=no-new-privileges:true",
         "--security-opt",
         "label=disable",
+        "--read-only",
+        "--tmpfs",
+        "/tmp:rw,noexec,nosuid,size=64m",
+        "--pids-limit=64",
     ]
+    if hasattr(os, "getuid") and hasattr(os, "getgid"):
+        cmd.extend(["--user", f"{os.getuid()}:{os.getgid()}"])
     if container_name:
         cmd.extend(["--name", container_name])
     for host_path, container_path in mounts:
-        cmd.extend(["-v", f"{os.path.abspath(str(host_path))}:{container_path}:ro"])
+        abs_host, safe_cpath = _validate_container_mount(host_path, container_path)
+        cmd.extend(["-v", f"{abs_host}:{safe_cpath}:ro"])
     if env:
         for k, v in sorted(env.items()):
-            if k in ("SYFT_CHECK_FOR_APP_UPDATE", "DO_NOT_TRACK"):
+            if k in (
+                "SYFT_CHECK_FOR_APP_UPDATE",
+                "DO_NOT_TRACK",
+                "OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY",
+            ):
                 cmd.extend(["-e", f"{k}={v}"])
     cmd.append(image)
     cmd.extend(list(tool_cmd))
