@@ -984,6 +984,37 @@ def _mitm_isolated_env(
     )
 
 
+def _concise_error_tail(raw: Any, limit: int = 300) -> str:
+    """Return a coherent one-line diagnostic from (already-redacted) stderr.
+
+    A raw character ``raw[-300:]`` tail lands mid-traceback: a truncated frame
+    line carrying an internal venv file path, then the real exception line cut
+    in half - an incoherent fragment that also leaks internal paths into the
+    recorded reason (which persists into work/ artefacts and report metadata).
+
+    Only traceback *plumbing* is skipped - the ``Traceback (most recent call
+    last):`` header and ``File "..."`` frame lines - because a genuine
+    exception line may itself mention a ``.py`` path (``SyntaxError: ...
+    (addon.py, line 12)``) and must not be discarded for it.  The header is
+    excluded explicitly rather than by keyword so a traceback whose terminal
+    line carries no "error"/"exception" token (``SystemExit: port already in
+    use``) falls through to that real last line instead of the header.
+    """
+    lines = [ln.strip() for ln in str(raw or "").splitlines() if ln.strip()]
+    if not lines:
+        return str(raw or "").strip()[:limit]
+    for ln in reversed(lines):
+        low = ln.lower()
+        if ln.startswith('File "') or low.startswith("traceback (most recent call last):"):
+            continue
+        if (
+            "error" in low or "exception" in low
+            or low.startswith(("fatal", "cannot", "unable"))
+        ):
+            return ln[:limit]
+    return lines[-1][:limit]
+
+
 def _classify_run_error(stderr_redacted: Any, fallback_msg: str) -> MitmproxyStageError:
     if isinstance(stderr_redacted, (bytes, bytearray)):
         low = bytes(stderr_redacted).decode("utf-8", errors="replace").lower()
@@ -1067,7 +1098,7 @@ def decode_mitm_capture(
         t_out.join(timeout=2.0)
         t_err.join(timeout=2.0)
         raw_err = C.redact("".join(err_chunks).strip())
-        short_err = raw_err[-300:] if len(raw_err) > 300 else raw_err
+        short_err = _concise_error_tail(raw_err)
 
         if rc != 0:
             msg = f"mitmdump failed reading {capture_path.name} (exit {rc})"
@@ -1197,7 +1228,7 @@ def _wait_for_listener(
         rc = proc.poll()
         if rc is not None:
             raw_err = C.redact("".join(err_chunks).strip())
-            short_err = raw_err[-300:] if len(raw_err) > 300 else raw_err
+            short_err = _concise_error_tail(raw_err)
             msg = f"mitmdump exited during startup (exit {rc})"
             if short_err:
                 msg += f": {short_err}"
@@ -1570,7 +1601,7 @@ def _run_live_proxy_session(
             rc = proc.poll()
             if rc is not None:
                 raw_err = C.redact("".join(err_chunks).strip())
-                short_err = raw_err[-300:] if len(raw_err) > 300 else raw_err
+                short_err = _concise_error_tail(raw_err)
                 msg = f"mitmdump exited unexpectedly during capture (exit {rc})"
                 if short_err:
                     msg += f": {short_err}"

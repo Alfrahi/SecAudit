@@ -907,8 +907,14 @@ def _run_single_command(
         short_err = raw_err[-300:] if len(raw_err) > 300 else raw_err
         if rc != 0:
             msg = f"objection exited {rc}"
-            if short_err:
-                msg += f": {short_err}"
+            detail = short_err
+            if not detail:
+                # Some Objection failures put the diagnostic on stdout
+                # (e.g. "Unable to find target application."), not stderr;
+                # never drop the real cause just because it arrived on stdout.
+                detail = C.redact(raw_out.strip())[-300:]
+            if detail:
+                msg += f": {detail}"
             raise _classify_cli_failure(raw_err + "\n" + C.redact(raw_out[-300:]), msg)
         if out_trunc[0]:
             C.warn("objection: command output truncated at max_output_bytes")

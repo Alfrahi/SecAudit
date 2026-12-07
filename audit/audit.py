@@ -330,6 +330,16 @@ def _validate_cli_args(args) -> None:
         gso_p = Path(gso_raw)
         if not gso_p.is_file():
             C.die(f"frida-gadget .so not found: {gso_p}")
+        try:
+            with open(gso_p, "rb") as _gso_fh:
+                _gso_magic = _gso_fh.read(4)
+        except OSError as exc:
+            C.die(f"cannot read frida-gadget .so {gso_p}: {exc}")
+        if _gso_magic != b"\x7fELF":
+            C.die(f"frida-gadget .so is not an ELF shared object: {gso_p}")
+        ghost = str(getattr(args, "host", "127.0.0.1") or "").strip()
+        if not ghost:
+            C.die("--host requires a non-empty listen address")
         gport = getattr(args, "port", 27042)
         if not (1 <= int(gport) <= 65535):
             C.die(f"--port out of range 1..65535: {gport}")
@@ -337,6 +347,29 @@ def _validate_cli_args(args) -> None:
         getattr(args, "name", None) or getattr(args, "skip", None)
     ):
         C.die("--list cannot be combined with --name or --skip")
+
+    if getattr(args, "cmd", None) == "zap" and getattr(args, "zap_action", None) == "export":
+        out_val = getattr(args, "out", None)
+        if out_val is not None:
+            if not str(out_val).strip():
+                C.die("--out requires a non-empty path")
+            out_path = Path(out_val)
+            # zap.export() does mkdir(parents=True, exist_ok=True); if any
+            # existing component on the path is a *file*, that raises an
+            # unhandled FileExistsError/NotADirectoryError with a raw traceback.
+            # Validate the same way every other path flag does before dispatch:
+            # walk up to the nearest existing ancestor and require a directory.
+            # A dangling symlink does not exist() but still blocks mkdir, so it
+            # is treated as an existing non-directory too; a symlink that does
+            # resolve to a directory stays a legitimate output target.
+            probe = out_path
+            while not probe.exists() and not probe.is_symlink():
+                parent = probe.parent
+                if parent == probe:
+                    break
+                probe = parent
+            if (probe.exists() or probe.is_symlink()) and not probe.is_dir():
+                C.die(f"--out path is blocked by an existing non-directory: {probe}")
 
     skip_report = (
         getattr(args, "cmd", None) == "all"
@@ -627,8 +660,13 @@ def _run_optional_plugin_stage(
         C.ok(f"{apk.name}: {pname} -> {res.get('findings', 0)} finding(s)")
 
     def _on_not_run(res, started):
+        reason = str(res.get("reason") or "disabled by config")
         PL.record_stage_run(wd(), stage, status="not_run", started=started, cfg=cfg,
-                            reason=str(res.get("reason") or "disabled by config"))
+                            reason=reason)
+        # Announcing "running via explicit --name override" and then saying
+        # nothing leaves the impression the analyzer ran; surface the real
+        # outcome on the console the way the apkid stage already does.
+        C.info(f"{apk.name}: {pname} not run ({C.redact(reason)})")
 
     return PL.run_plugin_stage(spec, workdir=wd, cfg=cfg, strict=strict,
                                run=_run, on_ok=_on_ok, on_not_run=_on_not_run)
@@ -816,6 +854,15 @@ def _run_dynamic_stage(
         def _run(paths, _included):
             ios_apks = [a for a in apks if _resolve_is_ios(a, platform)]
             android_apks = [a for a in apks if not _resolve_is_ios(a, platform)]
+            # A non-.ipa target routed through the iOS dynamic stage would write
+            # iOS-shaped (finding-free) results over the Android work directory
+            # and read as a successful dynamic run. Refuse the misroute instead
+            # of silently destroying the Android results.
+            for _ios_a in ios_apks:
+                if not str(_ios_a).lower().endswith(".ipa"):
+                    C.die(f"--platform ios cannot route {_ios_a.name} through the iOS "
+                          "dynamic stage (it is not an .ipa); re-run without --platform ios "
+                          "to audit this Android target")
             if not apks:
                 plat_norm = str(platform or "auto").lower().strip()
                 if plat_norm == "ios" or (plat_norm == "auto" and _pkg_workdir_is_ios(pkg, cfg)):
@@ -1304,6 +1351,11 @@ def main(argv=None) -> int:
             out = zap_export_target(args, cfg=cfg)
             if getattr(args, "apk", None):
                 C.info(f"attributing passive alerts to {C.workdir_for(Path(args.apk), cfg=cfg)}")
+                # The passive proxy observes device-wide traffic; the export is
+                # session-scoped, not app-scoped. Say so, so hosts the app never
+                # contacted are not mistaken for this target's own coverage.
+                C.warn("zap export writes the whole passive session; hosts outside this "
+                       "target are device/background noise, not app-specific coverage")
             try:
                 return 0 if Z.export(out, cfg=cfg) else 1
             except C.StageUnavailable as exc:
