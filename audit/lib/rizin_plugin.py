@@ -62,6 +62,12 @@ _SAFE_SUBPROCESS_ENV_KEYS = (
     "XDG_CONFIG_HOME",
     "XDG_DATA_HOME",
     "XDG_CACHE_HOME",
+    "XDG_RUNTIME_DIR",
+    "DOCKER_HOST",
+    "DOCKER_CONTEXT",
+    "DOCKER_CONFIG",
+    "DOCKER_TLS_VERIFY",
+    "DOCKER_CERT_PATH",
 )
 
 _ABI_PREFERENCE = (
@@ -630,9 +636,9 @@ def _run_rizin_on_so(
                 "bin.demangle=false",
                 "-c",
                 "ij;iij",
-                f"/in/{so_path.name}",
+                "/in/target.so",
             ],
-            mounts=((so_path.parent, "/in"),),
+            mounts=((so_path, "/in/target.so"),),
             container_name=container_name,
         )
     else:

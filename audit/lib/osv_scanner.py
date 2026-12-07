@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
 import shutil
 import subprocess
 from pathlib import Path
@@ -40,21 +41,39 @@ def is_enabled(cfg: C.Config | dict | None = None) -> bool:
 
 
 def osv_scanner_bin(cfg: C.Config | dict | None = None) -> str | None:
-    """Resolve the ``osv-scanner`` executable from config or PATH."""
-    configured = str(_section(cfg).get("binary") or "osv-scanner").strip()
-    if not configured:
+    """Resolve the ``osv-scanner`` executable from config, PATH, or container sidecar."""
+    raw = str(_section(cfg).get("binary") or "osv-scanner").strip()
+    if not raw:
+        raw = "osv-scanner"
+    if raw.startswith("-") or "\x00" in raw or any(ord(ch) < 32 for ch in raw):
+        raise OsvScannerStageError(
+            f"invalid analyzers.osv_scanner.binary value: {raw!r}",
+            outcome="unavailable",
+        )
+    if "/" in raw or os.sep in raw:
+        cand = Path(raw)
+        if not cand.is_absolute():
+            cand = (C.ROOT / raw).resolve()
+            if C.ROOT not in cand.parents and cand != C.ROOT:
+                raise OsvScannerStageError(
+                    f"relative binary path must stay under repository root: {raw}",
+                    outcome="unavailable",
+                )
+        else:
+            cand = cand.resolve()
+        if cand.is_file() and os.access(cand, os.X_OK):
+            return str(cand)
         return None
-    cand = Path(configured)
-    if cand.is_file() and os.access(cand, os.X_OK):
-        return str(cand)
-    found = shutil.which(configured)
-    if found:
-        return found
-    if configured == "osv-scanner":
-        container_img = C.has_analyzer_container(cfg)
-        if container_img:
-            return f"docker:{container_img}"
-    return None
+    raw_path = os.environ.get("PATH") or ""
+    clean_path = os.pathsep.join(p for p in raw_path.split(os.pathsep) if p and os.path.isabs(p))
+    found = shutil.which(raw, path=clean_path) if clean_path else None
+    if not found or not os.path.isabs(found):
+        if raw == "osv-scanner":
+            container_img = C.has_analyzer_container(cfg)
+            if container_img:
+                return f"docker:{container_img}"
+        return None
+    return found
 
 
 def _offline_db_limits(cfg: C.Config | dict | None) -> tuple[str, int, int]:
@@ -295,6 +314,7 @@ def scan_apk(
     *,
     cfg: C.Config | dict | None = None,
     workdir: Path | str | None = None,
+    _timeout_cap: float | None = None,
 ) -> dict:
     """Run ``osv-scanner --offline`` over an APK's SBOM and persist canonical findings."""
     c = C.as_config(cfg)
@@ -309,6 +329,8 @@ def scan_apk(
         raise OsvScannerStageError(f"target APK not found: {apk}", outcome="unavailable")
 
     db_dir, max_bytes, timeout = _offline_db_limits(c)
+    if _timeout_cap is not None:
+        timeout = max(1, min(int(timeout), int(_timeout_cap)))
     db_stats = measure_offline_db(db_dir, max_bytes=max_bytes)
 
     binary = osv_scanner_bin(c)
@@ -325,21 +347,25 @@ def scan_apk(
     if not sbom_path.is_file():
         SB.export_sbom(apk_path, cfg=c, workdir=base)
 
+    container_name = ""
     if binary.startswith("docker:"):
         image = binary[len("docker:"):]
+        container_name = f"secaudit-osv-{os.getpid()}-{secrets.token_hex(4)}"
         cmd = C.docker_analyzer_run_cmd(
             image,
             [
                 "osv-scanner",
+                "scan",
                 "--offline",
-                "--local-db-path",
-                "/osv-db",
+                "--offline-vulnerabilities",
                 "--format",
                 "json",
                 "--sbom",
-                f"/sbom/{sbom_path.name}",
+                "/sbom/sbom.cdx.json",
             ],
-            mounts=((sbom_path.parent, "/sbom"), (db_stats["path"], "/osv-db")),
+            mounts=((sbom_path, "/sbom/sbom.cdx.json"), (db_stats["path"], "/osv-db")),
+            env={"OSV_SCANNER_LOCAL_DB_CACHE_DIRECTORY": "/osv-db"},
+            container_name=container_name,
         )
     else:
         cmd = [
@@ -359,6 +385,8 @@ def scan_apk(
             progress_label="osv-scanner",
         )
     except subprocess.TimeoutExpired as exc:
+        if container_name:
+            C.docker_rm_force(container_name)
         raise OsvScannerStageError(
             f"osv-scanner timed out after {timeout}s",
             outcome="timeout",
@@ -375,6 +403,8 @@ def scan_apk(
         ) from exc
 
     if proc.returncode == 124:
+        if container_name:
+            C.docker_rm_force(container_name)
         raise OsvScannerStageError(
             f"osv-scanner timed out after {timeout}s",
             outcome="timeout",

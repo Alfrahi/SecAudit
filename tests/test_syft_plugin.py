@@ -142,6 +142,8 @@ class TestSyftPlugin(unittest.TestCase):
                     SY.syft_bin({"analyzers": {"syft": {"binary": "syft"}}}),
                     "docker:secaudit-analyzers:latest",
                 )
+            self.assertEqual(SY._sanitize_archive_loc("/in/target.apk", self.apk), self.apk.name)
+            self.assertEqual(SY._sanitize_archive_loc("/in/target.apk!/lib/a.so", self.apk), "lib/a.so")
         finally:
             os.chdir(old_cwd)
 

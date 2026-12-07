@@ -887,6 +887,10 @@ class TestOsvScannerPlugin(unittest.TestCase):
              mock.patch.object(C, "run", return_value=proc_ok) as mrun:
             doc = OS.scan_apk(self.apk, cfg=cfg, workdir=self.work)
 
+        for bad_bin in ("osv\x00x", "-offline", "../../usr/bin/env"):
+            with self.assertRaises(OS.OsvScannerStageError):
+                OS.osv_scanner_bin({"analyzers": {"osv_scanner": {"binary": bad_bin}}})
+
         cmd = mrun.call_args[0][0]
         self.assertIn("--offline", cmd)
         self.assertIn("--local-db-path", cmd)

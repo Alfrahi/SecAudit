@@ -171,6 +171,26 @@ class TestRizinPlugin(unittest.TestCase):
                     RZ.rizin_bin({"analyzers": {"rizin": {"binary": "rizin"}}}),
                     "docker:secaudit-analyzers:latest",
                 )
+            with self.assertRaises(ValueError):
+                C.docker_analyzer_run_cmd("secaudit-analyzers:latest", ["rizin"], mounts=((self.root, "/in:extra"),))
+            with self.assertRaises(ValueError):
+                C.docker_analyzer_run_cmd("secaudit-analyzers:latest", ["rizin"], mounts=((self.root, "/in/../etc"),))
+            with self.assertRaises(ValueError):
+                C.docker_analyzer_run_cmd("secaudit-analyzers:latest", ["rizin"], mounts=("/tmp/a:b", "/in/target.so"))
+            self.assertEqual(C.analyzer_container_image({"plugins": {"container_image": None}}), "")
+            self.assertEqual(C.analyzer_container_image({"plugins": {"container_image": False}}), "")
+            hcmd = C.docker_analyzer_run_cmd(
+                "secaudit-analyzers:latest",
+                ["rizin"],
+                mounts=((self.apk, "/in/target.apk"),),
+                container_name="rz-test",
+            )
+            self.assertIn("--cap-drop=ALL", hcmd)
+            self.assertIn("--read-only", hcmd)
+            self.assertIn("--pids-limit=64", hcmd)
+            self.assertIn("--security-opt=no-new-privileges:true", hcmd)
+            if hasattr(os, "getuid"):
+                self.assertIn(f"{os.getuid()}:{os.getgid()}", hcmd)
         finally:
             os.chdir(old_cwd)
 
