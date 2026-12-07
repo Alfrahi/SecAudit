@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import secrets
 import shutil
 import signal
 import subprocess
@@ -184,6 +185,10 @@ def syft_bin(
     clean_path = os.pathsep.join(part for part in raw_path.split(os.pathsep) if part and part != ".")
     found = shutil.which(raw, path=clean_path) if clean_path else None
     if not found or os.path.dirname(found) in ("", "."):
+        if raw == "syft":
+            container_img = C.has_analyzer_container(cfg)
+            if container_img:
+                return f"docker:{container_img}"
         raise SyftStageError(
             f"syft binary not found on PATH: {raw}",
             outcome="unavailable",
@@ -265,8 +270,21 @@ def _run_syft(
     cfg: C.Config | dict[str, Any] | None = None,
 ) -> str:
     """Run ``syft scan -q -o syft-json file:<apk>`` with streaming cap & process-group kill."""
-    cmd = [binary, "scan", "-q", "-o", "syft-json", f"file:{os.path.abspath(str(apk_path))}"]
     env = _subprocess_env(cfg)
+    container_name = ""
+    if binary.startswith("docker:"):
+        image = binary[len("docker:"):]
+        apk_abs = Path(os.path.abspath(str(apk_path)))
+        container_name = f"secaudit-syft-{os.getpid()}-{secrets.token_hex(4)}"
+        cmd = C.docker_analyzer_run_cmd(
+            image,
+            ["syft", "scan", "-q", "-o", "syft-json", f"file:/in/{apk_abs.name}"],
+            mounts=((apk_abs.parent, "/in"),),
+            env=env,
+            container_name=container_name,
+        )
+    else:
+        cmd = [binary, "scan", "-q", "-o", "syft-json", f"file:{os.path.abspath(str(apk_path))}"]
     popen_kwargs: dict[str, Any] = {
         "stdout": subprocess.PIPE,
         "stderr": subprocess.PIPE,
@@ -294,9 +312,14 @@ def _run_syft(
     out_state: dict[str, Any] = {"capped": False, "read_error": ""}
     err_state: dict[str, Any] = {"capped": False, "read_error": ""}
 
+    def _on_overflow() -> None:
+        _kill_tree(proc)
+        if container_name:
+            C.docker_rm_force(container_name)
+
     t_out = threading.Thread(
         target=_read_pipe_bounded,
-        args=(proc.stdout, max_bytes, out_chunks, out_state, lambda: _kill_tree(proc)),
+        args=(proc.stdout, max_bytes, out_chunks, out_state, _on_overflow),
         daemon=True,
     )
     t_err = threading.Thread(
@@ -312,6 +335,8 @@ def _run_syft(
         rc = proc.wait(timeout=timeout)
     except subprocess.TimeoutExpired as exc:
         _kill_tree(proc)
+        if container_name:
+            C.docker_rm_force(container_name)
         try:
             proc.wait(timeout=5)
         except Exception:

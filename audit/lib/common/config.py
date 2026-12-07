@@ -264,6 +264,7 @@ KNOWN_CONFIG_SCHEMA = {
     "plugins": {
         "allow_network": (bool,),
         "inherit_env": (bool,),
+        "container_image": (str,),
         "ai": (dict,),
     },
     "budgets": {
@@ -936,6 +937,7 @@ def default_config() -> dict:
         "plugins": {
             "allow_network": False,
             "inherit_env": False,
+            "container_image": "secaudit-analyzers:latest",
             "ai": {"allow_remote": False},
         },
         "ai": {

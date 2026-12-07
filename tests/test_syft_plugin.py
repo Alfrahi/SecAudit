@@ -134,6 +134,14 @@ class TestSyftPlugin(unittest.TestCase):
                 self.assertEqual(miss.exception.outcome, "unavailable")
             with mock.patch("shutil.which", return_value="/usr/bin/syft"):
                 self.assertEqual(SY.syft_bin({"analyzers": {"syft": {"binary": "syft"}}}), "/usr/bin/syft")
+            with (
+                mock.patch("shutil.which", side_effect=lambda name, **_kw: "/usr/bin/docker" if name == "docker" else None),
+                mock.patch.object(C.subprocess, "run", return_value=subprocess.CompletedProcess(["docker"], 0, "sha256:abc\n", "")),
+            ):
+                self.assertEqual(
+                    SY.syft_bin({"analyzers": {"syft": {"binary": "syft"}}}),
+                    "docker:secaudit-analyzers:latest",
+                )
         finally:
             os.chdir(old_cwd)
 

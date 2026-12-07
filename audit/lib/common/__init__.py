@@ -151,11 +151,16 @@ from .stage import (
     stage_budget,
 )
 from .tools import (
+    DEFAULT_ANALYZER_CONTAINER_IMAGE,
     _committed_tool_paths,
     _tool_version_fast,
+    analyzer_container_image,
     analyzers_venv_bin,
+    docker_analyzer_run_cmd,
+    docker_rm_force,
     find_sdk_tool,
     get_android_sdk,
+    has_analyzer_container,
     java_bin,
     java_env,
     resolve_tool_versions,
@@ -183,7 +188,10 @@ __all__ = [
     "child_env", "run",
     # tools
     "get_android_sdk", "find_sdk_tool", "tool", "java_bin", "java_env",
-    "venv_bin", "which", "analyzers_venv_bin", "resolve_tool_versions",
+    "venv_bin", "which", "analyzers_venv_bin", "DEFAULT_ANALYZER_CONTAINER_IMAGE",
+    "analyzer_container_image", "has_analyzer_container",
+    "docker_analyzer_run_cmd", "docker_rm_force",
+    "resolve_tool_versions",
     # log
     "log", "ok", "warn", "err", "info", "die",
     # redact

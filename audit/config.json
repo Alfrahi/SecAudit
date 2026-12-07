@@ -250,6 +250,7 @@
   "plugins": {
     "allow_network": false,
     "inherit_env": false,
+    "container_image": "secaudit-analyzers:latest",
     "ai": {
       "allow_remote": false
     }

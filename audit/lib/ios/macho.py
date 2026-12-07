@@ -1031,13 +1031,23 @@ def run_rizin_macho(binary_path: Path, cfg: C.Config | dict | None = None) -> di
     c = C.as_config(cfg)
     rz_bin = str(c.get("analyzers.rizin.binary") or "rizin")
     resolved = C.which(rz_bin)
-    if not resolved:
+    container_img = C.has_analyzer_container(c) if (not resolved and rz_bin == "rizin") else None
+    if not resolved and not container_img:
         return {"available": False, "status": "unavailable", "reason": f"{rz_bin} binary not installed"}
     if not binary_path.is_file() or binary_path.is_symlink():
         return {"available": True, "status": "error", "reason": f"invalid binary path: {binary_path}"}
+    cmd = (
+        C.docker_analyzer_run_cmd(
+            container_img,
+            ["rizin", "-q", "-2", "-c", "iIj;iij", f"/in/{binary_path.name}"],
+            mounts=((binary_path.parent, "/in"),),
+        )
+        if container_img
+        else [resolved, "-q", "-2", "-c", "iIj;iij", str(binary_path)]
+    )
     try:
         res = C.run(
-            [resolved, "-q", "-2", "-c", "iIj;iij", str(binary_path)],
+            cmd,
             env=C.child_env(c),
             timeout=min(120, int(c.get("analyzers.rizin.timeout_sec", 120) or 120)),
         )

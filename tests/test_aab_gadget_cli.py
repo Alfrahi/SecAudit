@@ -1002,6 +1002,19 @@ class TestDynamicAttachMitmproxyAndPreflight(unittest.TestCase):
             self.assertEqual(rows["syft"]["cli_status"], "missing")
             self.assertEqual(rows["capa"]["cli_status"], "missing")
 
+            with (
+                mock.patch.object(C, "ROOT", tmp),
+                mock.patch("shutil.which", side_effect=lambda name: "/usr/bin/docker" if name == "docker" else None),
+                mock.patch.object(C.subprocess, "run", return_value=subprocess.CompletedProcess(["docker"], 0, "sha256:abc\n", "")),
+                mock.patch("os.access", return_value=True),
+            ):
+                c_rows = {r["name"]: r for r in PF.plugin_readiness_summary(cfg)}
+            self.assertEqual(c_rows["rizin"]["cli_status"], "installed")
+            self.assertIn("docker:secaudit-analyzers:latest", c_rows["rizin"]["cli_path"])
+            self.assertEqual(c_rows["syft"]["cli_status"], "installed")
+            self.assertEqual(c_rows["osv_scanner"]["cli_status"], "installed")
+            self.assertEqual(c_rows["capa"]["cli_status"], "missing")
+
             # 2. Cold --attach installs patched_apk, finish_live_proxy gets orig_apk (.aab) & records error on failure,
             # and non-127.0.0.1 listen_host emits a warning during attach.
             pkg = "com.example.coldattach"

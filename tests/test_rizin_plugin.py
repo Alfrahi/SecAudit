@@ -163,6 +163,14 @@ class TestRizinPlugin(unittest.TestCase):
                     RZ.rizin_bin({"analyzers": {"rizin": {"binary": "rizin"}}}),
                     "/usr/bin/rizin",
                 )
+            with (
+                mock.patch("shutil.which", side_effect=lambda name: "/usr/bin/docker" if name == "docker" else None),
+                mock.patch.object(C.subprocess, "run", return_value=subprocess.CompletedProcess(["docker"], 0, "sha256:abc\n", "")),
+            ):
+                self.assertEqual(
+                    RZ.rizin_bin({"analyzers": {"rizin": {"binary": "rizin"}}}),
+                    "docker:secaudit-analyzers:latest",
+                )
         finally:
             os.chdir(old_cwd)
 

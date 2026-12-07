@@ -272,3 +272,102 @@ def analyzers_venv_bin(bin_name: str, *, require_executable: bool = True) -> str
 def which(bin_name: str) -> str | None:
     import shutil
     return shutil.which(bin_name)
+
+
+DEFAULT_ANALYZER_CONTAINER_IMAGE = "secaudit-analyzers:latest"
+_CONTAINER_IMAGE_RE = None
+
+
+def _is_safe_image_ref(image: str) -> bool:
+    import re
+    global _CONTAINER_IMAGE_RE
+    if _CONTAINER_IMAGE_RE is None:
+        _CONTAINER_IMAGE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,255}$")
+    return bool(_CONTAINER_IMAGE_RE.fullmatch(image))
+
+
+def analyzer_container_image(cfg: Config | dict | None = None) -> str:
+    """Return configured analyzer sidecar image, or empty string when disabled."""
+    from .. import common as C
+    c = C.as_config(cfg if cfg is not None else (C.CONFIG if C.CONFIG else {}))
+    raw = c.get("plugins.container_image", DEFAULT_ANALYZER_CONTAINER_IMAGE)
+    if raw is None:
+        return ""
+    image = str(raw).strip()
+    if not image or not _is_safe_image_ref(image):
+        return ""
+    return image
+
+
+def has_analyzer_container(cfg: Config | dict | None = None) -> str | None:
+    """Return the sidecar image name when Docker is available and the image exists locally."""
+    from .. import common as C
+    image = analyzer_container_image(cfg)
+    if not image:
+        return None
+    docker_bin = C.which("docker")
+    if not docker_bin:
+        return None
+    try:
+        res = C.subprocess.run(
+            [docker_bin, "image", "inspect", "--format", "{{.Id}}", image],
+            capture_output=True,
+            text=True,
+            timeout=5,
+        )
+        if res.returncode == 0 and (res.stdout or "").strip():
+            return image
+    except Exception:
+        return None
+    return None
+
+
+def docker_analyzer_run_cmd(
+    image: str,
+    tool_cmd: list[str] | tuple[str, ...],
+    *,
+    mounts: tuple[tuple[Path | str, str], ...] = (),
+    env: dict[str, str] | None = None,
+    container_name: str | None = None,
+) -> list[str]:
+    """Build an offline, read-only ``docker run`` argv for a system-wide analyzer CLI."""
+    from .. import common as C
+    docker_bin = C.which("docker") or "docker"
+    cmd: list[str] = [
+        docker_bin,
+        "run",
+        "--rm",
+        "--init",
+        "--network=none",
+        "--security-opt",
+        "label=disable",
+    ]
+    if container_name:
+        cmd.extend(["--name", container_name])
+    for host_path, container_path in mounts:
+        cmd.extend(["-v", f"{os.path.abspath(str(host_path))}:{container_path}:ro"])
+    if env:
+        for k, v in sorted(env.items()):
+            if k in ("SYFT_CHECK_FOR_APP_UPDATE", "DO_NOT_TRACK"):
+                cmd.extend(["-e", f"{k}={v}"])
+    cmd.append(image)
+    cmd.extend(list(tool_cmd))
+    return cmd
+
+
+def docker_rm_force(container_name: str) -> None:
+    """Best-effort cleanup for a timed-out or overflowed analyzer sidecar container."""
+    from .. import common as C
+    if not container_name:
+        return
+    docker_bin = C.which("docker")
+    if not docker_bin:
+        return
+    try:
+        C.subprocess.run(
+            [docker_bin, "rm", "-f", container_name],
+            capture_output=True,
+            timeout=5,
+        )
+    except Exception:
+        pass
