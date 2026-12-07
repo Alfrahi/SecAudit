@@ -1,7 +1,39 @@
 # Optional containerized sidecar for SecAudit external analyzer CLIs.
-# Keeps GPL/LGPL tools (apkid, rizin, etc.) strictly isolated from the host .venv.
+# Keeps GPL/LGPL tools (apkid, semgrep, rizin, etc.) strictly isolated from the host .venv.
 # Build: docker build -f Dockerfile.analyzers -t secaudit-analyzers:latest .
-FROM python:3.12-slim
+
+ARG BASE_IMAGE=python:3.12-slim
+
+# ---------------------------------------------------------------------------
+# Stage 1: Build isolated Python analyzer venv without pip/debug bloat
+# ---------------------------------------------------------------------------
+FROM ${BASE_IMAGE} AS python-builder
+
+ARG DEBIAN_FRONTEND=noninteractive
+ARG APKID_VERSION=2.1.5
+ARG SEMGREP_VERSION=1.106.0
+ARG MITMPROXY_VERSION=11.1.2
+# opentelemetry-instrumentation (pulled by semgrep) imports pkg_resources at runtime,
+# which setuptools>=82 removed; pin the last <82 release so semgrep executes cleanly.
+ARG SETUPTOOLS_VERSION=81.0.0
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        binutils \
+    && rm -rf /var/lib/apt/lists/* \
+    && python -m venv --without-pip /opt/analyzers-venv \
+    && pip --python /opt/analyzers-venv/bin/python install --no-cache-dir --no-compile \
+        "apkid==${APKID_VERSION}" \
+        "semgrep==${SEMGREP_VERSION}" \
+        "mitmproxy==${MITMPROXY_VERSION}" \
+        "setuptools==${SETUPTOOLS_VERSION}" \
+    && find /opt/analyzers-venv -type f -name '*.so*' -exec strip --strip-unneeded {} + 2>/dev/null || true \
+    && find /opt/analyzers-venv -type f \( -name '*.pyi' -o -name '*.a' -o -name '*.c' -o -name '*.h' \) -delete \
+    && find /opt/analyzers-venv -type d -name '__pycache__' -prune -exec rm -rf {} +
+
+# ---------------------------------------------------------------------------
+# Stage 2: Fetch & verify standalone CLI binaries (osv-scanner, syft)
+# ---------------------------------------------------------------------------
+FROM ${BASE_IMAGE} AS cli-builder
 
 ARG DEBIAN_FRONTEND=noninteractive
 ARG OSV_SCANNER_VERSION=1.9.2
@@ -10,26 +42,14 @@ ARG OSV_SCANNER_SHA256_ARM64=9c6160afb26c79449a1f1b667323b989a57dda8fc19f22936c9
 ARG SYFT_VERSION=1.20.0
 ARG SYFT_SHA256_AMD64=689e12c5cbf67521ce61b9c126068f9eaabe1223e77971b2fede50033ff6b5cc
 ARG SYFT_SHA256_ARM64=53f76737ddbf425c89240d5b0be0990b1a71e66890b44f19743221b17e6ee635
-ARG APKID_VERSION=2.1.5
-ARG SEMGREP_VERSION=1.106.0
-ARG MITMPROXY_VERSION=11.1.2
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    ca-certificates \
-    curl \
-    rizin \
-    tar \
-    unzip \
-    && rm -rf /var/lib/apt/lists/*
-
-RUN python -m venv /opt/analyzers-venv \
-    && /opt/analyzers-venv/bin/pip install --no-cache-dir --upgrade pip \
-    && /opt/analyzers-venv/bin/pip install --no-cache-dir \
-        "apkid==${APKID_VERSION}" \
-        "semgrep==${SEMGREP_VERSION}" \
-        "mitmproxy==${MITMPROXY_VERSION}"
-
-RUN ARCH="$(dpkg --print-architecture)" \
+        ca-certificates \
+        curl \
+        tar \
+    && rm -rf /var/lib/apt/lists/* \
+    && mkdir -p /out/bin \
+    && ARCH="$(dpkg --print-architecture)" \
     && case "${ARCH}" in \
         amd64) \
             OSV_ARCH="linux_amd64"; OSV_SHA256="${OSV_SCANNER_SHA256_AMD64}"; \
@@ -37,24 +57,114 @@ RUN ARCH="$(dpkg --print-architecture)" \
         arm64) \
             OSV_ARCH="linux_arm64"; OSV_SHA256="${OSV_SCANNER_SHA256_ARM64}"; \
             SYFT_ARCH="linux_arm64"; SYFT_SHA256="${SYFT_SHA256_ARM64}" ;; \
-        *) echo "Unsupported arch: ${ARCH}" && exit 1 ;; \
+        *) echo "Unsupported arch: ${ARCH}" >&2; exit 1 ;; \
     esac \
     && curl -fsSL "https://github.com/google/osv-scanner/releases/download/v${OSV_SCANNER_VERSION}/osv-scanner_${OSV_ARCH}" \
         -o /tmp/osv-scanner \
     && echo "${OSV_SHA256}  /tmp/osv-scanner" | sha256sum -c - \
-    && install -m 0755 /tmp/osv-scanner /usr/local/bin/osv-scanner \
+    && install -m 0755 -o root -g root /tmp/osv-scanner /out/bin/osv-scanner \
     && rm -f /tmp/osv-scanner \
     && curl -fsSL "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/syft_${SYFT_VERSION}_${SYFT_ARCH}.tar.gz" \
         -o /tmp/syft.tar.gz \
     && echo "${SYFT_SHA256}  /tmp/syft.tar.gz" | sha256sum -c - \
-    && tar -xz -C /usr/local/bin -f /tmp/syft.tar.gz syft \
-    && chmod 0755 /usr/local/bin/syft \
-    && rm -f /tmp/syft.tar.gz
+    && tar -xz -C /tmp -f /tmp/syft.tar.gz syft \
+    && install -m 0755 -o root -g root /tmp/syft /out/bin/syft \
+    && rm -f /tmp/syft /tmp/syft.tar.gz
 
-ENV PATH="/opt/analyzers-venv/bin:/usr/local/bin:${PATH}"
+# ---------------------------------------------------------------------------
+# Stage 3: Fetch/build minimal standalone Rizin CLI (Debian has no rizin apt pkg)
+# - amd64: extract only bin/rizin from the verified static release (avoids ~570MB of unused rz-*)
+# - arm64: upstream has no Linux arm64 static release, so build only binrz/rizin/rizin from source
+# ---------------------------------------------------------------------------
+FROM ${BASE_IMAGE} AS rizin-builder
 
-RUN useradd --create-home --shell /bin/bash secaudit
+ARG DEBIAN_FRONTEND=noninteractive
+ARG RIZIN_VERSION=0.9.1
+ARG RIZIN_SHA256_AMD64=9102249a9f0b6319c5334a2e5cf8d9cc3f2035e1d3def027c41f6a90f647e8cf
+ARG RIZIN_SRC_SHA256=7ac1cd7daca7afdda742e15478b1f747fc1f813e496fee71839d1e109e543dca
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        binutils \
+        ca-certificates \
+        curl \
+        tar \
+        xz-utils \
+    && mkdir -p /out/bin \
+    && ARCH="$(dpkg --print-architecture)" \
+    && case "${ARCH}" in \
+        amd64) \
+            curl -fsSL "https://github.com/rizinorg/rizin/releases/download/v${RIZIN_VERSION}/rizin-v${RIZIN_VERSION}-static-x86_64.tar.xz" \
+                -o /tmp/rizin.tar.xz \
+            && echo "${RIZIN_SHA256_AMD64}  /tmp/rizin.tar.xz" | sha256sum -c - \
+            && tar -xJ -C /tmp -f /tmp/rizin.tar.xz bin/rizin \
+            && strip --strip-all /tmp/bin/rizin \
+            && install -m 0755 -o root -g root /tmp/bin/rizin /out/bin/rizin \
+            && rm -rf /tmp/bin /tmp/rizin.tar.xz ;; \
+        arm64) \
+            apt-get install -y --no-install-recommends \
+                build-essential \
+                cmake \
+                meson \
+                ninja-build \
+                pkg-config \
+                python3-yaml \
+            && curl -fsSL "https://github.com/rizinorg/rizin/releases/download/v${RIZIN_VERSION}/rizin-src-v${RIZIN_VERSION}.tar.xz" \
+                -o /tmp/rizin-src.tar.xz \
+            && echo "${RIZIN_SRC_SHA256}  /tmp/rizin-src.tar.xz" | sha256sum -c - \
+            && mkdir -p /tmp/rizin-src \
+            && tar -xJ -C /tmp/rizin-src --strip-components=1 -f /tmp/rizin-src.tar.xz \
+            && cd /tmp/rizin-src \
+            && meson setup build \
+                --prefix=/usr/local \
+                --buildtype=minsize \
+                -Ddefault_library=static \
+                -Ddebugger=false \
+                -Denable_tests=false \
+                -Denable_rz_test=false \
+                -Denable_benchmarks=false \
+                -Denable_examples=false \
+                -Duse_gpl=true \
+                -Dinstall_sigdb=false \
+            && ninja -C build binrz/rizin/rizin -j"$(nproc)" \
+            && strip --strip-all build/binrz/rizin/rizin \
+            && install -m 0755 -o root -g root build/binrz/rizin/rizin /out/bin/rizin \
+            && cd / \
+            && rm -rf /tmp/rizin-src /tmp/rizin-src.tar.xz ;; \
+        *) echo "Unsupported arch for rizin: ${ARCH}" >&2; exit 1 ;; \
+    esac \
+    && rm -rf /var/lib/apt/lists/*
+
+# ---------------------------------------------------------------------------
+# Stage 4: Minimal non-root runtime image (no curl, tar, compilers, or pip)
+# ---------------------------------------------------------------------------
+FROM ${BASE_IMAGE}
+
+COPY --from=python-builder /opt/analyzers-venv /opt/analyzers-venv
+COPY --from=cli-builder /out/bin/ /usr/local/bin/
+COPY --from=rizin-builder /out/bin/ /usr/local/bin/
+
+RUN rm -rf \
+        /usr/local/lib/python3.12/ensurepip \
+        /usr/local/lib/python3.12/idlelib \
+        /usr/local/lib/python3.12/tkinter \
+        /usr/local/lib/python3.12/lib2to3 \
+        /usr/local/lib/python3.12/site-packages/pip* \
+        /usr/local/bin/pip* \
+        /usr/share/doc/* \
+        /var/cache/apt/* \
+        /var/lib/apt/lists/* \
+    && mkdir -p /usr/local/lib/rizin/plugins \
+    && useradd --no-log-init --create-home --shell /bin/sh secaudit \
+    && install -d -m 0755 -o secaudit -g secaudit /workspace
+
+ENV PATH="/opt/analyzers-venv/bin:/usr/local/bin:${PATH}" \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    SYFT_CHECK_FOR_APP_UPDATE=false \
+    DO_NOT_TRACK=1 \
+    SEMGREP_SEND_METRICS=off
+
 USER secaudit
 WORKDIR /workspace
 
-CMD ["sh", "-c", "apkid --version && semgrep --version && rizin -v && osv-scanner --version && syft version && mitmdump --version"]
+CMD ["sh", "-c", "apkid -v && semgrep --version && rizin -v && osv-scanner --version && syft version && mitmdump --version"]

@@ -1,0 +1,22 @@
+# Exclude repo bloat and local secrets from Docker build contexts.
+.git
+.env
+.env.*
+.venv
+.venv-*
+.mypy_cache
+.pytest_cache
+.ruff_cache
+__pycache__
+*.py[cod]
+apks
+reports
+tests
+tools
+work
+TMP
+.frida
+.mobsf
+.zap
+.dependency-check-data
+*.log
