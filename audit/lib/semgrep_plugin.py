@@ -379,10 +379,15 @@ def parse_semgrep_output(
             resolved_pkg = str(inv.get("package") or "").strip()
 
     findings: list[dict[str, Any]] = []
+    grouped: dict[tuple[str, str], dict[str, Any]] = {}
     skipped_sdk = 0
     skipped_platform = 0
     seen_hits: set[tuple[str, str, int]] = set()
     file_cache: dict[str, tuple[str, list[int]] | None] = {}
+    try:
+        loc_cap = max(1, int(c.get("report.evidence_locations", 15)))
+    except (TypeError, ValueError):
+        loc_cap = 15
     for item in results:
         if not isinstance(item, dict):
             continue
@@ -452,6 +457,19 @@ def parse_semgrep_output(
         if ctx_smali:
             loc_entry["smali_class"] = ctx_smali
 
+        group_key = (canon_key, rel_loc)
+        existing = grouped.get(group_key)
+        if existing is not None:
+            existing["occurrences"] = int(existing.get("occurrences", 1)) + 1
+            if C.SEV_ORDER.get(sev, 0) > C.SEV_ORDER.get(str(existing.get("severity") or "info"), 0):
+                existing["severity"] = sev
+            locs_list = existing.setdefault("locations", [])
+            if len(locs_list) < loc_cap:
+                locs_list.append(loc_entry)
+            else:
+                existing["locations_truncated"] = True
+            continue
+
         finding_doc: dict[str, Any] = {
             "rule_id": rule_id,
             "title": message,
@@ -462,6 +480,7 @@ def parse_semgrep_output(
             "evidence": message,
             "location": C.redact(loc_str),
             "locations": [loc_entry],
+            "occurrences": 1,
             "snippet": lines_snip,
             "origin": origin,
             "sdk_package": sdk_pkg,
@@ -475,6 +494,7 @@ def parse_semgrep_output(
             finding_doc["method"] = ctx_method
         if ctx_smali:
             finding_doc["smali_class"] = ctx_smali
+        grouped[group_key] = finding_doc
         findings.append(finding_doc)
 
     semgrep_ver = _clean_text(payload.get("version") or "", limit=32)

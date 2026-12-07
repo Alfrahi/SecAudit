@@ -1426,6 +1426,45 @@ class TestRuleOccurrenceCounts(unittest.TestCase):
         self.assertEqual(len(mobsf_findings[0]["locations"]), 5)
         self.assertEqual(mobsf_findings[0]["occurrences"], 20)
 
+    def test_net_trust_all_skips_clean_delegation_and_classifies_conscrypt(self):
+        from lib import rules_code as RC
+
+        self.assertEqual(
+            RC.classify_path("org/conscrypt/ConscryptEngineSocket.java"),
+            ("sdk", "org.conscrypt"),
+        )
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td)
+            (src / "DelegateTm.java").write_text(
+                "package com.example;\n"
+                "public class DelegateTm implements javax.net.ssl.X509TrustManager {\n"
+                "    public void checkServerTrusted(X509Certificate[] c, String a) throws CertificateException {\n"
+                "        delegate.checkServerTrusted(c, a);\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            findings = S.scan_code(src)
+            self.assertFalse(
+                any(f.rule_id == "NET-TRUST-ALL" for f in findings),
+                "clean TrustManager delegation must not trigger NET-TRUST-ALL",
+            )
+
+            (src / "SwallowedDelegateTm.java").write_text(
+                "package com.example;\n"
+                "public class SwallowedDelegateTm implements javax.net.ssl.X509TrustManager {\n"
+                "    public void checkServerTrusted(X509Certificate[] c, String a) {\n"
+                "        try { delegate.checkServerTrusted(c, a); } catch (Exception ignored) {}\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            findings2 = S.scan_code(src)
+            self.assertTrue(
+                any(f.rule_id == "NET-TRUST-ALL" for f in findings2),
+                "delegation inside a swallowing try/catch must still trigger NET-TRUST-ALL",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

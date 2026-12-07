@@ -450,7 +450,12 @@ def merge_into(
         if is_trunc:
             dst.setdefault("extra", {})["locations_truncated"] = True
 
-    if had_occ or len(locs) > 1:
+    if sources_of(dst) == {"zap"} and sources_of(src) == {"zap"}:
+        occ_total = dst_occ + src_occ
+        dst["occurrences"] = occ_total
+        if isinstance(dst.get("extra"), dict) and "occurrences" in dst["extra"]:
+            dst["extra"]["occurrences"] = occ_total
+    elif had_occ or len(locs) > 1:
         occ_total = max(dst_occ, src_occ) if had_occ else len(locs)
         dst["occurrences"] = occ_total
         if isinstance(dst.get("extra"), dict) and "occurrences" in dst["extra"]:
@@ -987,7 +992,10 @@ def correlate_findings(
                 or ""
             )
         rule_hits = by_rule.setdefault(canonical, [])
-        key = (canonical, _norm(f.get("evidence", ""))[:120], _norm(f.get("location", "")), dyn_disc)
+        if sources_of(f) == {"zap"} and f.get("location"):
+            key = (canonical, "", _norm(f.get("location", "")), "")
+        else:
+            key = (canonical, _norm(f.get("evidence", ""))[:120], _norm(f.get("location", "")), dyn_disc)
         if key in exact:
             prev = exact[key]
             if _is_aux_only(prev) and _is_local_static_side(f):

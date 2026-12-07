@@ -2,14 +2,32 @@
  * Reports query shape, table hints, bind counts, and row counts only — never row data.
  */
 __register(function () {
+  var _INTERNAL_META_TABLES = {
+    sqlite_master: true,
+    sqlite_temp_master: true,
+    sqlite_sequence: true,
+    android_metadata: true,
+    room_master_table: true,
+    workspec: true,
+    worktag: true,
+    workname: true,
+    workprogress: true,
+    system_id_info: true,
+    dependency: true,
+    preference: true,
+  };
+
   function _sqlShape(sql, bindCount) {
     var s = sql === null || sql === undefined ? '' : String(sql);
     var verbMatch = s.trim().match(/^([A-Za-z]+)/);
     var sqlOp = verbMatch ? verbMatch[1].toUpperCase() : 'UNKNOWN';
-    var tblMatch = s.match(/(?:FROM|INTO|UPDATE|TABLE)\s+[`"\[]?([A-Za-z0-9_.$]+)/i);
+    var tblMatch = s.match(/(?:FROM|INTO|UPDATE|TABLE(?:\s+IF\s+(?:NOT\s+)?EXISTS)?)\s+[`"\[]?([A-Za-z0-9_.$]+)/i);
     var table = tblMatch ? __clip(tblMatch[1], 60) : '';
     var hasPlaceholder = s.indexOf('?') !== -1;
+    var isDdlOrMeta = sqlOp === 'CREATE' || sqlOp === 'DROP' || sqlOp === 'ALTER' || sqlOp === 'PRAGMA' ||
+      !!_INTERNAL_META_TABLES[table.toLowerCase()];
     var hasInline =
+      !isDdlOrMeta &&
       bindCount === 0 &&
       !hasPlaceholder &&
       /\b(?:WHERE|AND|OR|LIKE|SET|VALUES)\b[\s\S]*?(?:'[^']{2,}'|"[^"]{2,}"|=\s*-\d+|=\s*(?:[2-9]|\d{2,})\b|VALUES\s*\([^)]*-\d+|VALUES\s*\([^)]*(?:[2-9]|\d{2,})\b)/i.test(s);

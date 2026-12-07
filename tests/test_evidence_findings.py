@@ -1626,6 +1626,23 @@ class TestConfigurableEvidenceLocationCap(unittest.TestCase):
         self.assertIn("A9.java:10", md)
         self.assertIn("A9.java:10", html_out)
 
+    def test_correlate_folds_duplicate_zap_url_alerts_and_sums_occurrences(self):
+        from lib import correlate as CORR
+        from lib import schema as SC
+
+        alerts = [
+            SC.from_zap({
+                "alert": "CSP: Notices",
+                "risk": "Low",
+                "url": "http://www.google.com/gen_204",
+                "evidence": f"script-src 'nonce-abc{i}'",
+            }).to_v1()
+            for i in range(4)
+        ]
+        merged = CORR.correlate_findings(alerts, log_summary=False)
+        self.assertEqual(len(merged), 1)
+        self.assertEqual(merged[0]["occurrences"], 4)
+
 
 if __name__ == "__main__":
     unittest.main()

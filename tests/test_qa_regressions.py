@@ -629,6 +629,20 @@ class TestArchiveExtractionRobustness(unittest.TestCase):
         self.assertNotIn("Traceback", err.getvalue(),
                          "a malformed APK must be handled, not raise a traceback")
 
+    def test_apkid_norm_member_name_strips_host_dir(self):
+        from lib import apkid as AK
+
+        with tempfile.TemporaryDirectory() as td:
+            sample_apk = Path(td) / "apks" / "target.apk"
+            self.assertEqual(
+                AK._norm_member_name(str(sample_apk), apk_name="target.apk"),
+                "target.apk",
+            )
+            self.assertEqual(
+                AK._norm_member_name(f"{sample_apk}!classes2.dex", apk_name="target.apk"),
+                "classes2.dex",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

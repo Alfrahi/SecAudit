@@ -2675,6 +2675,7 @@ THIRDPARTY_PREFIXES: tuple[str, ...] = (
     "com/squareup/okhttp/",
     "retrofit2/",
     "com/squareup/picasso/",
+    "org/conscrypt/",
     # Google & Firebase SDKs
     "com/google/firebase/crashlytics/",
     "com/google/firebase/",

@@ -48,10 +48,10 @@ __register(function () {
         __send('crypto', _keyInitPayload(m, k));
         return this.init(m, k, r);
       };
-    // init(int, Certificate): encrypts (or wraps) to the certificate's public
+    // init(int, java.security.cert.Certificate): encrypts (or wraps) to the certificate's public
     // key - public material by definition, so report the mode and the
     // certificate type, never a key length or key material.
-    Cipher.init.overload('int', 'java.security.Certificate')
+    Cipher.init.overload('int', 'java.security.cert.Certificate')
       .implementation = function (m, cert) {
         __send('crypto', {
           event: 'Cipher.init+cert',

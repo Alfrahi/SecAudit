@@ -167,7 +167,10 @@ def install(serial: str, apk: Path, downgrade: bool | None = None,
         flags = [f for f in flags if f != "-d"]
     p = adb("-s", serial, "install", *flags, str(apk), timeout=300)
     if p.returncode != 0 or "Success" not in (p.stdout or ""):
-        C.warn(f"adb install failed: {(p.stdout or p.stderr)[-300:]}")
+        detail = "\n".join(
+            part for part in ((p.stdout or "").strip(), (p.stderr or "").strip()) if part
+        )
+        C.warn(f"adb install failed: {detail[-300:]}")
         return False
     return True
 

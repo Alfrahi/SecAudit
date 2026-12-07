@@ -246,12 +246,18 @@ def resolve_python_bin(cfg: C.Config | dict[str, Any] | None = None) -> str:
             )
         has_host = importlib.util.find_spec("androguard") is not None
         if not has_host:
+            cand_bins: list[str] = []
+            ag_venv_py = C.ROOT / ".venv-androguard" / "bin" / "python"
+            if ag_venv_py.is_file() and os.access(ag_venv_py, os.X_OK):
+                cand_bins.append(str(ag_venv_py))
             alt_py = C.analyzers_venv_bin("python")
-            if alt_py:
+            if alt_py and alt_py not in cand_bins:
+                cand_bins.append(alt_py)
+            for cand_py in cand_bins:
                 try:
                     pr = subprocess.run(
                         [
-                            alt_py,
+                            cand_py,
                             "-c",
                             "import importlib.util,sys;sys.exit(0 if importlib.util.find_spec('androguard') else 1)",
                         ],
@@ -259,7 +265,7 @@ def resolve_python_bin(cfg: C.Config | dict[str, Any] | None = None) -> str:
                         timeout=5,
                     )
                     if pr.returncode == 0:
-                        return alt_py
+                        return cand_py
                 except Exception:
                     pass
         return exe
