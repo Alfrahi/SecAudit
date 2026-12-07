@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Optional bootstrap script for SecAudit external analyzer CLIs.
-# Installs Python-based CLIs (apkid, semgrep, mitmproxy) into an isolated
-# .venv-analyzers directory so SecAudit's host .venv never imports GPL/LGPL code.
+# Installs all Python-based CLIs (apkid, semgrep, mitmproxy, androguard, objection)
+# into an isolated .venv-analyzers directory so SecAudit's host .venv never imports
+# GPL/LGPL code, while system-wide binaries (rizin, osv-scanner, syft) are hosted
+# in Dockerfile.analyzers (secaudit-analyzers:latest) or on host PATH.
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -12,16 +14,20 @@ usage() {
     cat <<EOF
 Usage: $(basename "$0") [--dry-run] [--help]
 
-Bootstraps optional external analyzer CLIs into ${ANALYZERS_VENV}
+Bootstraps optional Python analyzer CLIs into ${ANALYZERS_VENV}
 without modifying SecAudit's host .venv.
 
-High-ROI plugins covered:
+Python / venv plugins installed into .venv-analyzers:
   - apkid (via pip in .venv-analyzers)
-  - semgrep (via pip in .venv-analyzers)
+  - semgrep (via pip in .venv-analyzers, with setuptools<82 for pkg_resources)
   - mitmproxy / mitmdump (via pip in .venv-analyzers)
-  - rizin (system package manager: apt/dnf/brew)
-  - osv-scanner, syft (system package manager or GitHub releases)
+  - objection (via pip in .venv-analyzers)
+  - androguard (install into a separate venv via analyzers.androguard.python_bin;
+    androguard>=4.1.4 requires cryptography>=46 while mitmproxy==11.1.2 requires <44.1)
   - exodus (built-in data-only tracker signatures; no CLI required)
+
+System-wide native binaries (hosted in Dockerfile.analyzers -> secaudit-analyzers:latest):
+  - rizin, osv-scanner, syft
 EOF
 }
 
@@ -49,17 +55,27 @@ run_cmd "${ANALYZERS_VENV}/bin/pip" install --upgrade pip
 run_cmd "${ANALYZERS_VENV}/bin/pip" install \
     "apkid==2.1.5" \
     "semgrep==1.106.0" \
-    "mitmproxy==11.1.2"
+    "mitmproxy==11.1.2" \
+    "objection==1.12.5" \
+    "frida==17.26.2" \
+    "frida-tools==14.13.1" \
+    "setuptools==81.0.0"
 
 echo
-echo "[+] Checking system analyzer binaries on PATH:"
+echo "[+] Checking system-wide analyzer binaries (PATH or secaudit-analyzers:latest):"
+HAS_SIDECAR=0
+if command -v docker >/dev/null 2>&1 && docker image inspect secaudit-analyzers:latest >/dev/null 2>&1; then
+    HAS_SIDECAR=1
+fi
 for bin in rizin osv-scanner syft; do
     if command -v "${bin}" >/dev/null 2>&1; then
         echo "  [OK] ${bin}: $(command -v "${bin}")"
+    elif [[ "${HAS_SIDECAR}" -eq 1 ]]; then
+        echo "  [OK] ${bin}: docker:secaudit-analyzers:latest"
     else
-        echo "  [MISSING] ${bin}: install via system package manager or use Dockerfile.analyzers"
+        echo "  [MISSING] ${bin}: build container via: docker build -f Dockerfile.analyzers -t secaudit-analyzers:latest ."
     fi
 done
 
 echo
-echo "[+] Done. Add ${ANALYZERS_VENV}/bin to PATH or configure binary paths in audit/config.json."
+echo "[+] Done. ./sec-audit resolves Python analyzers from .venv-analyzers and system binaries from PATH or secaudit-analyzers:latest."

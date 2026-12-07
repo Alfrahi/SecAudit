@@ -47,7 +47,14 @@ def osv_scanner_bin(cfg: C.Config | dict | None = None) -> str | None:
     cand = Path(configured)
     if cand.is_file() and os.access(cand, os.X_OK):
         return str(cand)
-    return shutil.which(configured)
+    found = shutil.which(configured)
+    if found:
+        return found
+    if configured == "osv-scanner":
+        container_img = C.has_analyzer_container(cfg)
+        if container_img:
+            return f"docker:{container_img}"
+    return None
 
 
 def _offline_db_limits(cfg: C.Config | dict | None) -> tuple[str, int, int]:
@@ -318,16 +325,33 @@ def scan_apk(
     if not sbom_path.is_file():
         SB.export_sbom(apk_path, cfg=c, workdir=base)
 
-    cmd = [
-        binary,
-        "--offline",
-        "--local-db-path",
-        db_stats["path"],
-        "--format",
-        "json",
-        "--sbom",
-        str(sbom_path),
-    ]
+    if binary.startswith("docker:"):
+        image = binary[len("docker:"):]
+        cmd = C.docker_analyzer_run_cmd(
+            image,
+            [
+                "osv-scanner",
+                "--offline",
+                "--local-db-path",
+                "/osv-db",
+                "--format",
+                "json",
+                "--sbom",
+                f"/sbom/{sbom_path.name}",
+            ],
+            mounts=((sbom_path.parent, "/sbom"), (db_stats["path"], "/osv-db")),
+        )
+    else:
+        cmd = [
+            binary,
+            "--offline",
+            "--local-db-path",
+            db_stats["path"],
+            "--format",
+            "json",
+            "--sbom",
+            str(sbom_path),
+        ]
     try:
         proc = C.run(
             cmd,

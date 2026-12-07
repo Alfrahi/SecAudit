@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import secrets
 import shutil
 import signal
 import stat
@@ -343,6 +344,10 @@ def rizin_bin(cfg: C.Config | dict[str, Any] | None = None) -> str:
 
     found = shutil.which(raw)
     if not found:
+        if raw == "rizin":
+            container_img = C.has_analyzer_container(cfg)
+            if container_img:
+                return f"docker:{container_img}"
         raise RizinStageError(
             f"rizin binary not found on PATH: {raw}",
             outcome="unavailable",
@@ -608,19 +613,42 @@ def _run_rizin_on_so(
     cfg: C.Config | dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Execute ``rizin -q -e ... -c 'ij;iij'`` on one ``.so`` with streaming caps."""
-    cmd = [
-        binary,
-        "-q",
-        "-e",
-        "log.level=0",
-        "-e",
-        "scr.color=0",
-        "-e",
-        "bin.demangle=false",
-        "-c",
-        "ij;iij",
-        str(so_path),
-    ]
+    container_name = ""
+    if binary.startswith("docker:"):
+        image = binary[len("docker:"):]
+        container_name = f"secaudit-rz-{os.getpid()}-{secrets.token_hex(4)}"
+        cmd = C.docker_analyzer_run_cmd(
+            image,
+            [
+                "rizin",
+                "-q",
+                "-e",
+                "log.level=0",
+                "-e",
+                "scr.color=0",
+                "-e",
+                "bin.demangle=false",
+                "-c",
+                "ij;iij",
+                f"/in/{so_path.name}",
+            ],
+            mounts=((so_path.parent, "/in"),),
+            container_name=container_name,
+        )
+    else:
+        cmd = [
+            binary,
+            "-q",
+            "-e",
+            "log.level=0",
+            "-e",
+            "scr.color=0",
+            "-e",
+            "bin.demangle=false",
+            "-c",
+            "ij;iij",
+            str(so_path),
+        ]
     popen_kwargs: dict[str, Any] = {
         "stdin": subprocess.DEVNULL,
         "stdout": subprocess.PIPE,
@@ -640,9 +668,14 @@ def _run_rizin_on_so(
     out_result: list[tuple[bytes, bool]] = []
     err_result: list[tuple[bytes, bool]] = []
 
+    def _on_overflow() -> None:
+        _kill_tree(proc)
+        if container_name:
+            C.docker_rm_force(container_name)
+
     def _stdout_worker() -> None:
         out_result.append(
-            _read_pipe_bounded(proc.stdout, max_bytes, on_overflow=lambda: _kill_tree(proc))
+            _read_pipe_bounded(proc.stdout, max_bytes, on_overflow=_on_overflow)
         )
 
     def _stderr_worker() -> None:
@@ -657,6 +690,8 @@ def _run_rizin_on_so(
         proc.wait(timeout=timeout)
     except subprocess.TimeoutExpired as exc:
         _kill_tree(proc)
+        if container_name:
+            C.docker_rm_force(container_name)
         t_out.join(timeout=2)
         t_err.join(timeout=2)
         raise RizinStageError(

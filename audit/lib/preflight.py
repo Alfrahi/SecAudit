@@ -240,6 +240,12 @@ _VENV_MANAGED_PLUGINS: frozenset[str] = frozenset({
     "objection",
 })
 
+_CONTAINER_MANAGED_PLUGINS: frozenset[str] = frozenset({
+    "rizin",
+    "osv_scanner",
+    "syft",
+})
+
 
 def _resolve_cli_path(raw: str, *, allow_venv: bool = True) -> str | None:
     import shutil
@@ -345,6 +351,14 @@ def plugin_readiness_summary(cfg: C.Config | dict | None = None) -> list[dict[st
             resolved = _resolve_cli_path(cfg_bin, allow_venv=use_venv) if cfg_bin else None
             if not resolved and default_bin:
                 resolved = _resolve_cli_path(default_bin, allow_venv=use_venv)
+            if (
+                not resolved
+                and name in _CONTAINER_MANAGED_PLUGINS
+                and (not cfg_bin or cfg_bin == default_bin)
+            ):
+                container_img = C.has_analyzer_container(c)
+                if container_img:
+                    resolved = f"docker:{container_img} ({default_bin})"
             cli_status = "installed" if resolved else "missing"
             cli_path = resolved or str(default_bin or name)
 
