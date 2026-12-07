@@ -6,11 +6,30 @@ emulator (emulator detection, Play Integrity hardware attestation, etc.).
 """
 from __future__ import annotations
 
+import filecmp
+import re
 import subprocess
 import time
 from pathlib import Path
 
 from . import common as C
+
+_ABI_CANONICAL = {
+    "arm64-v8a": "arm64-v8a",
+    "arm64_v8a": "arm64-v8a",
+    "armeabi-v7a": "armeabi-v7a",
+    "armeabi_v7a": "armeabi-v7a",
+    "armeabi": "armeabi",
+    "x86_64": "x86_64",
+    "x86-64": "x86_64",
+    "x86": "x86",
+    "mips64": "mips64",
+    "mips": "mips",
+}
+_SPLIT_ABI_RE = re.compile(
+    r"(?:^|[._-])(arm64[-_]v8a|armeabi[-_]v7a|armeabi|x86_64|x86-64|x86|mips64|mips)\.apk$",
+    re.IGNORECASE,
+)
 
 def adb(*args, serial: str | None = None, timeout: int = 120, check: bool = False):
     cmd = ["adb"]
@@ -156,21 +175,114 @@ def install_flags(cfg: C.Config | dict | None = None) -> list[str]:
     return ["-r", "-t"]
 
 
+def _split_abi(path: Path) -> str | None:
+    m = _SPLIT_ABI_RE.search(path.name)
+    if not m:
+        return None
+    return _ABI_CANONICAL.get(m.group(1).lower())
+
+
+def _device_abis(serial: str) -> list[str]:
+    for prop in ("ro.product.cpu.abilist", "ro.product.cpu.abi"):
+        p = adb("-s", serial, "shell", "getprop", prop, timeout=15)
+        if p.returncode == 0:
+            raw = (p.stdout or "").strip()
+            abis = [
+                _ABI_CANONICAL[tok.strip().lower()]
+                for tok in raw.split(",")
+                if tok.strip().lower() in _ABI_CANONICAL
+            ]
+            if abis:
+                return abis
+    return []
+
+
+def _filter_splits_for_device(serial: str, splits: list[Path]) -> list[Path]:
+    """Filter out conflicting ABI splits when multiple ABIs exist in a split folder."""
+    base, rest = splits[0], splits[1:]
+    distinct_abis = {abi for p in rest if (abi := _split_abi(p)) is not None}
+    if len(distinct_abis) <= 1:
+        return splits
+    dev_abis = _device_abis(serial)
+    chosen = next((abi for abi in dev_abis if abi in distinct_abis), None)
+    if chosen:
+        filtered = [p for p in rest if _split_abi(p) in (None, chosen)]
+        C.log(f"filtered multi-ABI splits for {serial} to {chosen}")
+        return [base, *filtered]
+    C.warn(
+        f"multiple ABI splits found ({', '.join(sorted(distinct_abis))}) "
+        "and device ABI could not be matched; passing all splits to adb"
+    )
+    return splits
+
+
+def _split_apks_for(apk: Path) -> list[Path] | None:
+    """Return split APKs for a single APK file, or ``None`` when none exist.
+
+    For ``/path/to/foo.apk`` look for a sibling folder ``/path/to/foo/`` that
+    holds the split APKs (e.g. from an app bundle or ``adb pull``).  Any base
+    APK inside the sibling folder (``base.apk``, ``base-master.apk``, or
+    ``foo.apk``) is excluded so *apk* itself is always used as the base APK
+    without duplicating it.  ``None`` keeps callers on the plain ``adb install``
+    path when no split APKs exist.
+    """
+    apk = Path(apk)
+    if not apk.is_file() or apk.suffix.lower() != ".apk":
+        return None
+    split_dir = apk.with_name(apk.stem)
+    if not split_dir.is_dir():
+        return None
+    dir_apks = sorted(
+        p for p in split_dir.iterdir()
+        if p.is_file() and p.suffix.lower() == ".apk" and p.resolve() != apk.resolve()
+    )
+    if not dir_apks:
+        return None
+    base_names = {"base.apk", "base-master.apk", apk.name.lower()}
+    base_in_dir = [p for p in dir_apks if p.name.lower() in base_names]
+    other_splits = [p for p in dir_apks if p.name.lower() not in base_names]
+    if not other_splits:
+        return None
+    for b in base_in_dir:
+        try:
+            same = b.stat().st_size == apk.stat().st_size and filecmp.cmp(
+                str(apk), str(b), shallow=False
+            )
+        except OSError:
+            same = True
+        if not same:
+            C.warn(
+                f"split folder {split_dir.name}/ contains {b.name} which differs from "
+                f"{apk.name}; using caller target {apk.name} as base APK"
+            )
+    return [apk, *other_splits]
+
+
 def install(serial: str, apk: Path, downgrade: bool | None = None,
             cfg: C.Config | dict | None = None) -> bool:
     # NOTE: --allow-downgrade is a `pm install` flag, not an `adb install` one;
     # passing it here makes adb fail with a PackageManager stack trace.
+    apk = Path(apk)
     flags = install_flags(cfg=cfg)
     if downgrade is True and "-d" not in flags:
         flags.append("-d")
     elif downgrade is False and "-d" in flags:
         flags = [f for f in flags if f != "-d"]
-    p = adb("-s", serial, "install", *flags, str(apk), timeout=300)
+    splits = _split_apks_for(apk)
+    if splits:
+        splits = _filter_splits_for_device(serial, splits)
+        C.log(f"installing {len(splits)} split APKs from {apk.with_name(apk.stem).name}/ on {serial}")
+        p = adb("-s", serial, "install-multiple", *flags,
+                *[str(s) for s in splits], timeout=300)
+        verb = "install-multiple"
+    else:
+        p = adb("-s", serial, "install", *flags, str(apk), timeout=300)
+        verb = "install"
     if p.returncode != 0 or "Success" not in (p.stdout or ""):
         detail = "\n".join(
             part for part in ((p.stdout or "").strip(), (p.stderr or "").strip()) if part
         )
-        C.warn(f"adb install failed: {detail[-300:]}")
+        C.warn(f"adb {verb} failed: {detail[-300:]}")
         return False
     return True
 

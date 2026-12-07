@@ -99,6 +99,169 @@ class TestToolingHygiene(unittest.TestCase):
                                         downgrade=True))
         self.assertIn("-d", calls[0])
 
+    def test_install_uses_split_apks_from_sibling_folder(self):
+        C.CONFIG = {"device": {"install_flags": "-r -t"}}
+        calls = []
+
+        def fake_adb(*args, **kwargs):
+            calls.append(args)
+            return CompletedProcess(args, 0, "Success\n", "")
+
+        with tempfile.TemporaryDirectory() as td:
+            apk = Path(td) / "com.app.example.apk"
+            apk.write_text("")
+            split_dir = Path(td) / "com.app.example"
+            split_dir.mkdir()
+            (split_dir / "config.arm64-v8a.apk").write_text("")
+            (split_dir / "config.en.apk").write_text("")
+
+            with mock.patch.object(DEV, "adb", fake_adb):
+                self.assertTrue(DEV.install("emulator-5554", apk))
+        self.assertEqual(len(calls), 1)
+        args = calls[0]
+        self.assertEqual(args[0], "-s")
+        self.assertEqual(args[1], "emulator-5554")
+        self.assertEqual(args[2], "install-multiple")
+        self.assertIn("-r", args)
+        self.assertIn("-t", args)
+        self.assertNotIn("-d", args)
+        self.assertEqual(list(args)[list(args).index("install-multiple") + 1:],
+                         ["-r", "-t", str(apk),
+                          str(split_dir / "config.arm64-v8a.apk"),
+                          str(split_dir / "config.en.apk")])
+
+    def test_install_uses_split_folder_base_apk_without_duplicating_target(self):
+        C.CONFIG = {"device": {"install_flags": "-r -t"}}
+        calls = []
+        warnings = []
+
+        def fake_adb(*args, **kwargs):
+            calls.append(args)
+            return CompletedProcess(args, 0, "Success\n", "")
+
+        with tempfile.TemporaryDirectory() as td:
+            apk = Path(td) / "com.app.example.apk"
+            apk.write_text("target-apk")
+            split_dir = Path(td) / "com.app.example"
+            split_dir.mkdir()
+            (split_dir / "base.apk").write_text("stale-base")
+            (split_dir / "split_config.arm64_v8a.apk").write_text("")
+            (split_dir / "split_config.xxhdpi.apk").write_text("")
+
+            with mock.patch.object(DEV, "adb", fake_adb), \
+                 mock.patch.object(C, "warn", side_effect=warnings.append):
+                self.assertTrue(DEV.install("emulator-5554", apk))
+        self.assertEqual(len(calls), 1)
+        args = calls[0]
+        self.assertEqual(args[2], "install-multiple")
+        self.assertEqual(list(args)[list(args).index("install-multiple") + 1:],
+                         ["-r", "-t",
+                          str(apk),
+                          str(split_dir / "split_config.arm64_v8a.apk"),
+                          str(split_dir / "split_config.xxhdpi.apk")])
+        self.assertTrue(any("differs from com.app.example.apk" in w for w in warnings))
+
+    def test_install_excludes_bundletool_base_master_and_filters_multi_abi(self):
+        C.CONFIG = {"device": {"install_flags": "-r -t"}}
+        calls = []
+
+        def fake_adb(*args, **kwargs):
+            calls.append(args)
+            if args[2:] == ("shell", "getprop", "ro.product.cpu.abilist"):
+                return CompletedProcess(args, 0, "arm64-v8a,armeabi-v7a,armeabi\n", "")
+            return CompletedProcess(args, 0, "Success\n", "")
+
+        with tempfile.TemporaryDirectory() as td:
+            apk = Path(td) / "com.app.example.apk"
+            apk.write_text("base")
+            split_dir = Path(td) / "com.app.example"
+            split_dir.mkdir()
+            (split_dir / "base-master.apk").write_text("base")
+            (split_dir / "base-arm64_v8a.apk").write_text("")
+            (split_dir / "base-armeabi_v7a.apk").write_text("")
+            (split_dir / "base-x86_64.apk").write_text("")
+            (split_dir / "base-xxhdpi.apk").write_text("")
+            (split_dir / "feature-master.apk").write_text("")
+            (split_dir / "feature-arm64_v8a.apk").write_text("")
+            (split_dir / "feature-armeabi_v7a.apk").write_text("")
+
+            with mock.patch.object(DEV, "adb", fake_adb):
+                self.assertTrue(DEV.install("emulator-5554", apk))
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(calls[0][2:], ("shell", "getprop", "ro.product.cpu.abilist"))
+        install_args = calls[1]
+        self.assertEqual(install_args[2], "install-multiple")
+        self.assertEqual(
+            list(install_args)[list(install_args).index("install-multiple") + 1:],
+            ["-r", "-t",
+             str(apk),
+             str(split_dir / "base-arm64_v8a.apk"),
+             str(split_dir / "base-xxhdpi.apk"),
+             str(split_dir / "feature-arm64_v8a.apk"),
+             str(split_dir / "feature-master.apk")],
+        )
+
+    def test_install_ignores_empty_split_folder(self):
+        C.CONFIG = {"device": {"install_flags": "-r -t"}}
+        calls = []
+
+        def fake_adb(*args, **kwargs):
+            calls.append(args)
+            return CompletedProcess(args, 0, "Success\n", "")
+
+        with tempfile.TemporaryDirectory() as td:
+            apk = Path(td) / "com.app.example.apk"
+            apk.write_text("")
+            (Path(td) / "com.app.example").mkdir()
+
+            with mock.patch.object(DEV, "adb", fake_adb):
+                self.assertTrue(DEV.install("emulator-5554", apk))
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][2], "install")
+        self.assertIn(str(apk), calls[0])
+
+    def test_install_ignores_base_only_split_folder(self):
+        C.CONFIG = {"device": {"install_flags": "-r -t"}}
+        calls = []
+
+        def fake_adb(*args, **kwargs):
+            calls.append(args)
+            return CompletedProcess(args, 0, "Success\n", "")
+
+        with tempfile.TemporaryDirectory() as td:
+            apk = Path(td) / "com.app.example.apk"
+            apk.write_text("")
+            split_dir = Path(td) / "com.app.example"
+            split_dir.mkdir()
+            (split_dir / "base.apk").write_text("")
+
+            with mock.patch.object(DEV, "adb", fake_adb):
+                self.assertTrue(DEV.install("emulator-5554", apk))
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][2], "install")
+        self.assertIn(str(apk), calls[0])
+
+    def test_install_ignores_split_folder_for_non_apk(self):
+        C.CONFIG = {"device": {"install_flags": "-r -t"}}
+        calls = []
+
+        def fake_adb(*args, **kwargs):
+            calls.append(args)
+            return CompletedProcess(args, 0, "Success\n", "")
+
+        with tempfile.TemporaryDirectory() as td:
+            bundle = Path(td) / "com.app.example.aab"
+            bundle.write_text("")
+            split_dir = Path(td) / "com.app.example"
+            split_dir.mkdir()
+            (split_dir / "base.apk").write_text("")
+
+            with mock.patch.object(DEV, "adb", fake_adb):
+                self.assertTrue(DEV.install("emulator-5554", bundle))
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][2], "install")
+        self.assertIn(str(bundle), calls[0])
+
     def test_committed_config_has_no_host_paths_or_live_key(self):
         raw = (ROOT / "audit" / "config.json").read_text()
         cfg = json.loads(raw)

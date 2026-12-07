@@ -1085,7 +1085,10 @@ are never missed. `static.json` (`coverage.crossplatform_scan`) and
 
 ## Dynamic analysis
 
-Frida hooks run in a *suspended spawn*: the app is installed, its process is
+Frida hooks run in a *suspended spawn*: the app is installed (when a sibling
+directory matching the APK stem exists, e.g. `apks/com.example.app/` alongside
+`apks/com.example.app.apk`, and contains split `.apk` files, `device.install()`
+uses `adb install-multiple` with the base and split APKs), its process is
 spawned and frozen, the script is loaded, then the process is resumed. The driver
 then verifies the resumed activity (`dumpsys activity activities`) and delivers
 the launch intent (`am start -n <pkg>/<launchActivity>`, from the inventory, with
@@ -2120,7 +2123,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1543 passed, 6 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1549 passed, 6 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .
