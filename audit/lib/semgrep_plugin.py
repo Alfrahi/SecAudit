@@ -590,6 +590,20 @@ def scan_apk(
                     outcome="error",
                 )
 
+        # semgrep exits 1 when it has *found* matches, so a non-zero exit that
+        # produced no results payload at all is a crashed tool, not a clean
+        # "0 findings" run: it never wrote its --output file and emitted no
+        # JSON. Without this guard a binary that dies at import (exit 1, empty
+        # stdout) silently masquerades as `ok` with zero findings - a false
+        # negative. A non-zero exit *with* a payload is still parsed normally
+        # below, so a genuine findings-bearing exit-1 keeps working.
+        if proc.returncode != 0 and not raw_json.strip():
+            detail = _clean_text(proc.stderr or f"exit status {proc.returncode}", limit=200)
+            raise SemgrepStageError(
+                f"semgrep exited {proc.returncode} with no results output: {detail}",
+                outcome="error",
+            )
+
     try:
         payload = json.loads(raw_json) if raw_json.strip() else {}
     except ValueError as exc:

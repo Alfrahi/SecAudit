@@ -371,6 +371,18 @@ def scan_apk(
             outcome="error",
         )
 
+    # osv-scanner exits 1 when it has *found* vulnerabilities, so a non-zero
+    # exit that produced no JSON at all is a crashed tool, not a clean "0 vulns"
+    # run. Guard against a binary that dies at startup (exit 1, empty stdout)
+    # silently masquerading as `ok` with zero findings - the same false-negative
+    # class as the Semgrep guard. Exit 1 *with* JSON still parses below.
+    if proc.returncode != 0 and not stdout.strip():
+        detail = C.redact((proc.stderr or f"exit status {proc.returncode}").strip()[-200:])
+        raise OsvScannerStageError(
+            f"osv-scanner exited {proc.returncode} with no output: {detail}",
+            outcome="error",
+        )
+
     try:
         payload = json.loads(stdout) if stdout.strip() else {}
     except ValueError as exc:

@@ -1194,7 +1194,18 @@ def correlate_findings(
         for canon, hits in by_rule.items():
             locals_of_rule = [
                 m for m in hits
-                if "mobsf" not in sources_of(m) and not _is_dynamic_only(m)
+                # Candidate sites a locationless MobSF copy may duplicate. This
+                # is the original rule ("mobsf" not in sources) widened by
+                # exactly one case: a local that already absorbed an anchored
+                # MobSF copy now carries {"static","mobsf"} provenance and is
+                # still a real local site, so excluding it let such a copy
+                # escape the ambiguity scan when only two locals existed. A
+                # MobSF-provenance finding without static provenance ({"mobsf"},
+                # {"mobsf","semgrep"}, {"mobsf","sca"}) is itself the copy being
+                # judged and stays excluded, and unattributed Semgrep findings
+                # keep counting toward the two-candidate threshold as before.
+                if not _is_dynamic_only(m)
+                and ("mobsf" not in sources_of(m) or "static" in sources_of(m))
             ]
             if len(locals_of_rule) < 2:
                 continue

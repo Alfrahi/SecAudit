@@ -337,7 +337,7 @@ def _masvs_table(findings: list[dict]) -> str:
             verdict = "accepted risk"
         else:
             verdict = "info"
-        examples = "; ".join(sorted({C.redact(str(f.get("title", ""))) for f in defects})[:3]) or "—"
+        examples = "; ".join(sorted({_clean_cell(f.get("title")) for f in defects})[:3]) or "—"
         rows.append(f"| {control} | {len(defects)} | {C.SEV_LABEL.get(worst, worst)} "
                     f"| {verdict} | {examples} |")
     return "\n".join(rows)
@@ -395,7 +395,7 @@ def _thirdparty_section(sdk_findings: list[dict], cap: int | None = None,
         total = len(p_findings)
         itemised = p_findings[:cap]
         omitted = max(0, total - cap)
-        pkg_name = C.redact(raw_pkg)
+        pkg_name = _clean_cell(raw_pkg)
 
         sev_counts: dict[str, int] = {}
         for f in p_findings:
@@ -576,7 +576,10 @@ def _block(f: dict, idx: int, cfg: C.Config | dict | None = None) -> str:
                 reach_msg = f"(unreachable at runtime — no {short_names} declared)"
         if reach_msg:
             reach_suffix = f" {reach_msg}"
-    title = f"{f.get('title', 'Untitled finding')}{reach_suffix}"
+    clean_title = _clean_cell(f.get("title"))
+    if clean_title in ("n/a", ""):
+        clean_title = "Untitled finding"
+    title = f"{clean_title}{reach_suffix}"
     note_line = f"\n- **Note:** {C.redact(str(f['note']))}" if f.get("note") else ""
     alias_line = f"\n- **Also Reported As:** {', '.join(f['also_reported_as'])}" if f.get("also_reported_as") else ""
     occ = _occurrence_count(f)

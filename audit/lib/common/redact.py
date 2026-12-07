@@ -13,7 +13,8 @@ import re
 # Values that must never appear verbatim in reports.
 _KEY_NAMES = (
     r"(?:[A-Za-z0-9_]*?[ _-])?"
-    r"(?:password|passwd|pwd|db[ _-]?password|secrets?|secret[ _-]?key|"
+    r"(?:password|passwd|pwd|db[ _-]?password|secrets?|"
+    r"secret[ _-]?(?:access[ _-]?)?key|"
     r"api[ _-]?key|apikey|token|auth[ _-]?token|access[ _-]?token|"
     r"refresh[ _-]?token|client[ _-]?secret|bearer|private[ _-]?key|encryption[ _-]?key)"
 )
@@ -167,8 +168,8 @@ _redact_patterns = [
         ),
         r"\1[REDACTED]\3",
     ),
-    (re.compile(r'\b(sk_live_[0-9a-zA-Z]{4})[0-9a-zA-Z]{12,}\b'), r"\1[REDACTED]"),
-    (re.compile(r'\b(pk_live_[0-9a-zA-Z]{4})[0-9a-zA-Z]{12,}\b'), r"\1[REDACTED]"),
+    (re.compile(r'\b(sk_(?:live|test)_[0-9a-zA-Z]{4})[0-9a-zA-Z]{12,}\b'), r"\1[REDACTED]"),
+    (re.compile(r'\b(pk_(?:live|test)_[0-9a-zA-Z]{4})[0-9a-zA-Z]{12,}\b'), r"\1[REDACTED]"),
     (re.compile(r'\b(AKIA)[0-9A-Z]{16}\b'), r"\1[REDACTED]"),
     # Provider API tokens keep their prefix so the reader can tell *which*
     # kind of credential leaked, never the secret itself.
