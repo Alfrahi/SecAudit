@@ -5,6 +5,7 @@ skips recorded as coverage markers, mapping candidates through the secrets
 classifier."""
 from __future__ import annotations
 
+import codecs
 import json
 import re
 import xml.etree.ElementTree as ET
@@ -187,7 +188,11 @@ def _is_binary_resource(path: Path) -> bool:
             return True
         if b"\x00" in chunk:
             return True
-        chunk.decode("utf-8")
+        # Use incremental UTF-8 decoding so valid multi-byte characters split at
+        # the 512-byte read boundary are not misclassified as binary.
+        codecs.getincrementaldecoder("utf-8")(errors="strict").decode(
+            chunk, final=(len(chunk) < 512)
+        )
         return False
     except Exception:
         return True

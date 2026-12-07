@@ -1771,6 +1771,17 @@ class TestDetectionBreadthPhase4(unittest.TestCase):
         self.assertIn("- **ID:** CRYPTO-STATICIV", md)
         self.assertIn("- **Also Reported As:** KT-STATIC-IV", md)
 
+    def test_is_binary_resource_handles_utf8_boundary_split(self):
+        from lib import static_scan_resources as SSR
+
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "arabic.json"
+            # Place a 2-byte UTF-8 character across the 512-byte read boundary (bytes 511..512)
+            payload = (b'{"k":"' + b"a" * 505 + "م".encode("utf-8") + b'"}')
+            self.assertEqual(len(b'{"k":"' + b"a" * 505), 511)
+            p.write_bytes(payload)
+            self.assertFalse(SSR._is_binary_resource(p))
+
 
 if __name__ == "__main__":
     unittest.main()

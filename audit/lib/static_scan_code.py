@@ -832,7 +832,14 @@ def scan_code(src: Path, target_sdk: int | None = None,
                 key = None
                 c_conf = ""
 
-                if rule_id == "STORE-PLAINTEXT":
+                if rule_id == "NET-TRUST-ALL":
+                    matched_str = m.group(0)
+                    if "checkServerTrusted" in matched_str and not in_comment:
+                        body_clean = comment_mask[m.start():m.end()]
+                        if re.search(r'\.\s*checkServerTrusted\s*\(', body_clean) and not re.search(r'\bcatch\b', body_clean):
+                            continue
+
+                elif rule_id == "STORE-PLAINTEXT":
                     matched_str = m.group(0)
                     if "DataStoreFactory" in matched_str or "dataStore" in matched_str:
                         if in_comment or _datastore_has_encryption(comment_mask, m, encrypted_serializers):

@@ -1398,6 +1398,21 @@ class TestFridaDigestProvenance(unittest.TestCase):
             res = FS._download_text("https://api.github.com/test", max_bytes=65536)
             self.assertEqual(len(res), 65536)
 
+    def test_device_install_combines_stdout_and_stderr_on_failure(self):
+        from lib import device as DV
+
+        proc = mock.MagicMock(
+            returncode=1,
+            stdout="Performing Streamed Install\n",
+            stderr="adb: failed to install app.apk: Failure [INSTALL_FAILED_MISSING_SPLIT: Missing split]\n",
+        )
+        warnings: list[str] = []
+        with mock.patch.object(DV, "adb", return_value=proc), \
+             mock.patch.object(C, "warn", side_effect=warnings.append):
+            ok = DV.install("emulator-5554", Path("/tmp/app.apk"))
+        self.assertFalse(ok)
+        self.assertTrue(any("INSTALL_FAILED_MISSING_SPLIT" in w for w in warnings))
+
 
 if __name__ == "__main__":
     unittest.main()

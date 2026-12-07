@@ -8,6 +8,7 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ANALYZERS_VENV="${ROOT_DIR}/.venv-analyzers"
+ANDROGUARD_VENV="${ROOT_DIR}/.venv-androguard"
 DRY_RUN=0
 
 usage() {
@@ -60,6 +61,13 @@ run_cmd "${ANALYZERS_VENV}/bin/pip" install \
     "frida==17.26.2" \
     "frida-tools==14.13.1" \
     "setuptools==81.0.0"
+
+echo "[+] Bootstrapping isolated Androguard venv at ${ANDROGUARD_VENV}"
+if [[ ! -d "${ANDROGUARD_VENV}" ]]; then
+    run_cmd python3 -m venv "${ANDROGUARD_VENV}"
+fi
+run_cmd "${ANDROGUARD_VENV}/bin/pip" install --upgrade pip
+run_cmd "${ANDROGUARD_VENV}/bin/pip" install "androguard==4.1.4"
 
 echo
 echo "[+] Checking system-wide analyzer binaries (PATH or secaudit-analyzers:latest):"

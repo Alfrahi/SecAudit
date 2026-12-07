@@ -314,10 +314,18 @@ def plugin_readiness_summary(cfg: C.Config | dict | None = None) -> list[dict[st
             py_bin = _resolve_cli_path(py_raw, allow_venv=True) if py_raw else sys.executable
             has_ag = bool(py_bin and _probe_androguard(py_bin))
             if not has_ag and not py_raw:
+                cand_bins: list[str] = []
+                ag_venv_py = C.ROOT / ".venv-androguard" / "bin" / "python"
+                if ag_venv_py.is_file() and os.access(ag_venv_py, os.X_OK):
+                    cand_bins.append(str(ag_venv_py))
                 alt_py = C.analyzers_venv_bin("python")
-                if alt_py and _probe_androguard(alt_py):
-                    py_bin = alt_py
-                    has_ag = True
+                if alt_py and alt_py not in cand_bins:
+                    cand_bins.append(alt_py)
+                for cand_py in cand_bins:
+                    if _probe_androguard(cand_py):
+                        py_bin = cand_py
+                        has_ag = True
+                        break
             cli_status = "installed" if has_ag else "missing"
             cli_path = f"{py_bin} (androguard)" if has_ag and py_bin else "python -m androguard"
         elif name == "flowdroid":

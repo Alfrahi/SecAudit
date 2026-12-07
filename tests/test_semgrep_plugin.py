@@ -839,6 +839,36 @@ class TestSemgrepPlugin(unittest.TestCase):
         self.assertEqual(exact_order[0]["confidence"], "potential")
         self.assertEqual(set(exact_order[0]["sources"]), {"semgrep", "static"})
 
+    def test_parse_semgrep_output_groups_same_file_findings(self):
+        java_dir = self.work / "jadx" / "sources" / "com" / "example" / "app"
+        java_dir.mkdir(parents=True, exist_ok=True)
+        f_path = java_dir / "BridgeMulti.java"
+        f_path.write_text("package com.example.app;\npublic class BridgeMulti {\n  void a(){}\n  void b(){}\n}\n", encoding="utf-8")
+        payload = {
+            "version": "1.106.0",
+            "results": [
+                {
+                    "check_id": "SEMGREP-WEBVIEW-JS-BRIDGE",
+                    "path": str(f_path),
+                    "start": {"line": 3},
+                    "extra": {"message": "Bridge", "severity": "WARNING", "lines": "void a(){}",
+                              "metadata": {"canonical_rule_id": "WEB-JS-BRIDGE", "masvs": "MASVS-PLATFORM-2", "confidence": "likely", "secaudit_severity": "high"}},
+                },
+                {
+                    "check_id": "SEMGREP-WEBVIEW-JS-BRIDGE",
+                    "path": str(f_path),
+                    "start": {"line": 4},
+                    "extra": {"message": "Bridge", "severity": "WARNING", "lines": "void b(){}",
+                              "metadata": {"canonical_rule_id": "WEB-JS-BRIDGE", "masvs": "MASVS-PLATFORM-2", "confidence": "likely", "secaudit_severity": "high"}},
+                },
+            ],
+            "errors": [],
+        }
+        grouped, _ = SG.parse_semgrep_output(payload, workdir=self.work, app_package="com.example.app")
+        self.assertEqual(len(grouped), 1)
+        self.assertEqual(grouped[0]["occurrences"], 2)
+        self.assertEqual(len(grouped[0]["locations"]), 2)
+
 
 if __name__ == "__main__":
     unittest.main()

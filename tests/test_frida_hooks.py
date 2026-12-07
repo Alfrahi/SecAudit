@@ -280,7 +280,7 @@ class TestHookSurfaceCoverage(unittest.TestCase):
         flat = re.sub(r"\s+", " ", src)
         for sig in ("Cipher.init.overload('int', 'java.security.Key')",
                     "Cipher.init.overload('int', 'java.security.Key', 'java.security.SecureRandom')",
-                    "Cipher.init.overload('int', 'java.security.Certificate')",
+                    "Cipher.init.overload('int', 'java.security.cert.Certificate')",
                     "Cipher.init.overload('int', 'java.security.Key', "
                     "'java.security.spec.AlgorithmParameterSpec')"):
             self.assertIn(sig, flat)
@@ -674,6 +674,13 @@ class TestHookInstallContract(unittest.TestCase):
         self.assertIn("start", body)
         self.assertIn("monkey", body)  # fallback when the inventory has none
         self.assertIn("DYN._launch_app(serial, package,", run_src)
+
+    def test_sqlite_shape_handles_if_not_exists_and_internal_tables(self):
+        src = (ROOT / "audit" / "frida" / "12_sqlite.js").read_text(encoding="utf-8")
+        self.assertIn("IF\\s+(?:NOT\\s+)?EXISTS", src)
+        for tbl in ("room_master_table", "sqlite_master", "workspec"):
+            self.assertIn(tbl, src)
+        self.assertIn("isDdlOrMeta", src)
 
 
 if __name__ == "__main__":

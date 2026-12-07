@@ -735,6 +735,20 @@ class TestAndroguardPlugin(unittest.TestCase):
         called_names = [call.kwargs["manifest"]["name"] for call in m_opt2.call_args_list]
         self.assertIn("androguard", called_names)
 
+    def test_resolve_python_bin_falls_back_to_venv_androguard(self):
+        fake_root = self.root / "repo"
+        ag_py = fake_root / ".venv-androguard" / "bin" / "python"
+        ag_py.parent.mkdir(parents=True)
+        ag_py.write_text("#!/bin/sh\n", encoding="utf-8")
+        ag_py.chmod(0o755)
+        ok_proc = mock.MagicMock(returncode=0)
+        with mock.patch.object(C, "ROOT", fake_root), \
+             mock.patch.object(AG.os, "access", return_value=True), \
+             mock.patch.object(AG.importlib.util, "find_spec", return_value=None), \
+             mock.patch.object(AG.subprocess, "run", return_value=ok_proc):
+            resolved = AG.resolve_python_bin({"analyzers": {"androguard": {"enabled": True}}})
+        self.assertEqual(resolved, str(ag_py))
+
 
 if __name__ == "__main__":
     unittest.main()

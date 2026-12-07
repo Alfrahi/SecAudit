@@ -140,8 +140,11 @@ def _norm_member_name(raw_name: Any, apk_name: str = "") -> str:
     text = _clean_text(raw_name, limit=180)
     if "!" in text:
         text = text.split("!")[-1].lstrip("/")
-    if apk_name and text.startswith(apk_name + ":"):
-        text = text[len(apk_name) + 1:].lstrip("/")
+    if apk_name and (text.startswith(apk_name + ":") or Path(text).name == apk_name):
+        if text.startswith(apk_name + ":"):
+            text = text[len(apk_name) + 1:].lstrip("/")
+        else:
+            text = apk_name
     return text or "classes.dex"
 
 
