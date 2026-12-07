@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import re
+import time
 from collections import deque
 from pathlib import Path
 from typing import Any
@@ -12,8 +13,9 @@ from . import rules_code as RC
 from . import rules_manifest as RM
 from . import schema as SC
 from .static_common import (
+    _BRACE_OR_SEMI_RE,
     _KT_FUN_RE,
-    _blank_comments_and_strings,
+    _JavaKotlinContextIndex,
     _classify_open_brace,
     _extract_java_kotlin_context,
     _matching_paren,
@@ -469,8 +471,10 @@ def _collect_scope_spans(structural: str) -> tuple[list[tuple[int, int]], list[t
     type_spans: list[tuple[int, int]] = []
     stack: list[tuple[str, int]] = []
     stmt_start = 0
-    for i, ch in enumerate(structural):
-        if ch in (";", "}"):
+    for m in _BRACE_OR_SEMI_RE.finditer(structural):
+        i = m.start()
+        ch = m.group(0)
+        if ch != "{":
             if ch == "}" and stack:
                 kind, open_pos = stack.pop()
                 if kind == "method":
@@ -478,7 +482,7 @@ def _collect_scope_spans(structural: str) -> tuple[list[tuple[int, int]], list[t
                 elif kind in ("class", "anon"):
                     type_spans.append((open_pos, i + 1))
             stmt_start = i + 1
-        elif ch == "{":
+        else:
             header = structural[max(stmt_start, i - 400):i]
             kind, _ = _classify_open_brace(header)
             # Trailing lambdas such as ``with(x) {`` or ``launch(ctx) {`` look like
@@ -734,18 +738,26 @@ def _collect_handler_facts(
             "helpers": set(),
         }
 
-    def _owner_at(pos: int, rel: str, raw_text: str, fallback_cls: str) -> tuple[str, str, dict[str, Any]]:
+    def _owner_at(
+        pos: int,
+        rel: str,
+        fallback_cls: str,
+        ctx_idx: _JavaKotlinContextIndex,
+    ) -> tuple[str, str, dict[str, Any]]:
         """Resolve the class that physically owns the match at *pos*.
 
-        ``_extract_java_kotlin_context`` returns the innermost enclosing class
+        ``_JavaKotlinContextIndex`` returns the innermost enclosing class
         (``pkg.Outer$Inner``); manifest components are top-level classes, so
         strip the inner-class chain.  A file may declare several classes, so
         attributing every match to the file's first declaration would move one
         class's IPC surface onto its sibling.
         """
-        enc_cls, enc_meth, _ = _extract_java_kotlin_context(raw_text, pos, rel)
+        enc_cls, enc_meth = ctx_idx.class_method_at(pos)
         owner = (enc_cls or fallback_cls).split("$", 1)[0]
-        info = by_class.setdefault(owner, {**_blank_facts(), "file": rel})
+        info = by_class.get(owner)
+        if info is None:
+            info = {**_blank_facts(), "file": rel}
+            by_class[owner] = info
         return owner, enc_meth, info
 
     def _var_has_flag(non_method_txt: str, method_prior_txt: str, flags_arg: str, flag_name: str) -> bool:
@@ -758,9 +770,28 @@ def _collect_handler_facts(
             non_method_txt,
         ))
 
-    for rel, raw_text, masked in file_records:
+    started = time.monotonic()
+    last_hb = started
+    total_records = len(file_records)
+    for rec_idx, (rel, raw_text, masked) in enumerate(file_records, 1):
+        now = time.monotonic()
+        if now - last_hb >= 30.0:
+            C.info(
+                f"still building component graph ({rec_idx}/{total_records} files, "
+                f"{max(1, int(round(now - started)))}s elapsed)"
+            )
+            last_hb = now
         file_cls = simple_to_fqcn.get(Path(rel).stem) or SC.normalize_class_name(rel)
-        by_class.setdefault(file_cls, {**_blank_facts(), "file": rel})
+        if file_cls not in by_class:
+            by_class[file_cls] = {**_blank_facts(), "file": rel}
+        ctx_idx: _JavaKotlinContextIndex | None = None
+
+        def _get_ctx() -> _JavaKotlinContextIndex:
+            nonlocal ctx_idx
+            if ctx_idx is None:
+                ctx_idx = _JavaKotlinContextIndex(raw_text, rel)
+            return ctx_idx
+
         var_types: dict[str, str] = {}
         for tm in _VAR_TYPE_DECL_RE.finditer(masked):
             if tm.group(1) and tm.group(2):
@@ -778,7 +809,7 @@ def _collect_handler_facts(
 
         for m in _EXTRA_KEY_RE.finditer(masked):
             val = C.redact(m.group(1))
-            owner_cls, enc_meth, info = _owner_at(m.start(), rel, raw_text, file_cls)
+            owner_cls, enc_meth, info = _owner_at(m.start(), rel, file_cls, _get_ctx())
             if val not in info["extras"] and len(info["extras"]) < 25:
                 info["extras"].append(val)
             if enc_meth:
@@ -786,7 +817,7 @@ def _collect_handler_facts(
                 if val not in m_list and len(m_list) < 25:
                     m_list.append(val)
         for dm in _GET_DATA_RE.finditer(masked):
-            owner_cls, enc_meth, info = _owner_at(dm.start(), rel, raw_text, file_cls)
+            owner_cls, enc_meth, info = _owner_at(dm.start(), rel, file_cls, _get_ctx())
             info["uses_get_data"] = True
             if enc_meth:
                 method_uses_data[(owner_cls, enc_meth)] = True
@@ -796,18 +827,19 @@ def _collect_handler_facts(
             callee_simple = hm.group(1) or hm.group(3)
             callee_meth = hm.group(2) or hm.group(4) or ""
             callee_fq = simple_to_fqcn.get(callee_simple)
-            owner_cls, enc_meth, info = _owner_at(hm.start(), rel, raw_text, file_cls)
-            if callee_fq and callee_meth:
-                if callee_fq != owner_cls or (enc_meth and callee_meth != enc_meth):
-                    info["helpers"].add((callee_fq, callee_meth))
-                    if enc_meth:
-                        method_helpers.setdefault((owner_cls, enc_meth), set()).add((callee_fq, callee_meth))
+            if not (callee_fq and callee_meth):
+                continue
+            owner_cls, enc_meth, info = _owner_at(hm.start(), rel, file_cls, _get_ctx())
+            if callee_fq != owner_cls or (enc_meth and callee_meth != enc_meth):
+                info["helpers"].add((callee_fq, callee_meth))
+                if enc_meth:
+                    method_helpers.setdefault((owner_cls, enc_meth), set()).add((callee_fq, callee_meth))
         for vm in _VAR_METHOD_CALL_RE.finditer(masked):
             var_name, callee_meth = vm.group(1), vm.group(2)
             callee_fq = var_types.get(var_name)
             if not callee_fq:
                 continue
-            owner_cls, enc_meth, info = _owner_at(vm.start(), rel, raw_text, file_cls)
+            owner_cls, enc_meth, info = _owner_at(vm.start(), rel, file_cls, _get_ctx())
             if callee_fq != owner_cls or (enc_meth and callee_meth != enc_meth):
                 info["helpers"].add((callee_fq, callee_meth))
                 if enc_meth:
@@ -829,7 +861,7 @@ def _collect_handler_facts(
                 continue
             brace = masked.index("{", om.end())
             body = _extract_method_body(masked, brace)
-            _, _, info = _owner_at(om.start(), rel, raw_text, file_cls)
+            _, _, info = _owner_at(om.start(), rel, file_cls, _get_ctx())
             info["open_file"] = True
             info["open_file_line"] = raw_text.count("\n", 0, om.start()) + 1
             if not _CANONICAL_PATH_RE.search(body):
@@ -839,7 +871,8 @@ def _collect_handler_facts(
         pi_matches = list(_PI_CALL_RE.finditer(masked))
         if not pi_matches:
             continue
-        structural = _blank_comments_and_strings(raw_text)
+        cidx = _get_ctx()
+        structural = cidx.masked
         method_spans, type_spans = _collect_scope_spans(structural)
         if method_spans:
             non_method_chars = list(masked)
@@ -881,7 +914,7 @@ def _collect_handler_facts(
                 explicit_target = _intent_expr_is_explicit(intent_arg, method_prior)
 
             line_no = raw_text.count("\n", 0, pm.start()) + 1
-            cls_ctx, method_ctx, smali_ctx = _extract_java_kotlin_context(raw_text, pm.start(), rel)
+            cls_ctx, method_ctx, smali_ctx = cidx.at(pm.start())
             has_unsafe_implicit_flag = (
                 "FLAG_ALLOW_UNSAFE_IMPLICIT_INTENT" in flags_arg
                 or _var_has_flag(non_method_masked, method_prior, flags_arg, "FLAG_ALLOW_UNSAFE_IMPLICIT_INTENT")
@@ -1165,10 +1198,11 @@ def build_component_graph(
     max_edges = _positive_bound(c.get("scan.graph_max_edges"), _DEFAULT_MAX_EDGES)
 
     if not enabled or not isinstance(manifest_data, dict):
+        pkg_early = str(manifest_data.get("package_attr") or "") if isinstance(manifest_data, dict) else ""
         return {
             "schema_version": GRAPH_SCHEMA_VERSION,
             "enabled": False,
-            "package": str((manifest_data or {}).get("package_attr") or ""),
+            "package": pkg_early,
             "components": [],
             "edges": [],
             "unresolved_edges": [],

@@ -1697,6 +1697,90 @@ class TestSharedParsingHelpers(unittest.TestCase):
             chain_ids = {f.rule_id for f in SG.graph_findings(md, graph=graph)}
             self.assertIn("CHAIN-EXPORTED-PROVIDER-TRAVERSAL", chain_ids)
 
+    def test_context_index_matches_single_call_context_extractor(self):
+        java_src = (
+            "package com.demo.ctx;\n"
+            '/* fake { class Ignored { void decoy() {} } } */\n'
+            "public class Outer {\n"
+            '    private static final String NOISE = "class Fake { void nope() {} }";\n'
+            "    public static class Inner {\n"
+            "        public void run(android.webkit.WebView w) {\n"
+            "            w.setWebViewClient(new android.webkit.WebViewClient() {\n"
+            "                public void onPageFinished() {\n"
+            "                    doWork();\n"
+            "                }\n"
+            "            });\n"
+            "        }\n"
+            "    }\n"
+            "}\n"
+        )
+        j_idx = SC._JavaKotlinContextIndex(java_src, "com/demo/ctx/Outer.java")
+        for needle in ("NOISE", "setWebViewClient", "doWork()"):
+            pos = java_src.index(needle)
+            self.assertEqual(
+                j_idx.at(pos),
+                SC._extract_java_kotlin_context(java_src, pos, "com/demo/ctx/Outer.java"),
+                f"mismatch for Java needle {needle}",
+            )
+
+        kt_src = (
+            "package com.demo.kt\n"
+            "class Box {\n"
+            "    companion object Factory {\n"
+            '        fun build() = "http://insecure.example"\n'
+            "    }\n"
+            "    fun blockMethod(v: String) {\n"
+            "        println(v)\n"
+            "    }\n"
+            "}\n"
+        )
+        k_idx = SC._JavaKotlinContextIndex(kt_src, "com/demo/kt/Box.kt")
+        for needle in ("insecure.example", "println(v)"):
+            pos = kt_src.index(needle)
+            self.assertEqual(
+                k_idx.at(pos),
+                SC._extract_java_kotlin_context(kt_src, pos, "com/demo/kt/Box.kt"),
+                f"mismatch for Kotlin needle {needle}",
+            )
+
+    def test_collect_handler_facts_scales_linearly_on_large_file(self):
+        import time
+
+        lines = [
+            "package com.demo.scale;",
+            "import android.app.PendingIntent;",
+            "import android.content.Context;",
+            "import android.content.Intent;",
+            "public class Helper { public static void ping() {} public void work() {} }",
+            "public class BigActivity {",
+            "    private Helper h = new Helper();",
+            "    public void big(Context ctx, Intent intent) {",
+            '        String k = intent.getStringExtra("secret_extra");',
+        ]
+        for i in range(800):
+            lines.append(f"        Helper.ping(); h.work(); int x{i} = {i};")
+        lines.extend([
+            "        PendingIntent.getActivity(ctx, 0, new Intent(\"com.demo.ACT\"), 0);",
+            "    }",
+            "}",
+        ])
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "src"
+            pkg_dir = src / "com" / "demo" / "scale"
+            pkg_dir.mkdir(parents=True)
+            (pkg_dir / "BigActivity.java").write_text("\n".join(lines), encoding="utf-8")
+
+            t0 = time.monotonic()
+            facts, pis = SG._collect_handler_facts(src, app_package="com.demo.scale")
+            elapsed = time.monotonic() - t0
+
+        self.assertLess(elapsed, 5.0)
+        self.assertIn("secret_extra", facts["com.demo.scale.BigActivity"]["extras"])
+        self.assertIn(("com.demo.scale.Helper", "ping"), facts["com.demo.scale.BigActivity"]["helpers"])
+        self.assertIn(("com.demo.scale.Helper", "work"), facts["com.demo.scale.BigActivity"]["helpers"])
+        self.assertEqual(len(pis), 1)
+        self.assertEqual(pis[0]["method"], "big")
+
 
 if __name__ == "__main__":
     unittest.main()

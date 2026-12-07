@@ -6,6 +6,7 @@ matched in code rather than in comments or unrelated declarations."""
 from __future__ import annotations
 
 import re
+import time
 from pathlib import Path
 
 from . import common as C
@@ -17,6 +18,7 @@ from .static_common import (
     _AUTOFILL_CREDENTIAL_RE,
     _AUTOFILL_TRANSIENT_RE,
     _INPUT_SENSITIVE_RE,
+    _JavaKotlinContextIndex,
     _effective_cfg,
     _evidence_locations_cap,
     _extract_java_kotlin_context,
@@ -793,7 +795,18 @@ def scan_code(src: Path, target_sdk: int | None = None,
     content_access_seen_sites: set[tuple[str, int]] = set()
 
     hits: dict[tuple[str, str, str, str], list[dict]] = {}
-    for f, rel, origin, sdk_pkg, text, comment_mask, is_kt_source in file_texts:
+    started = time.monotonic()
+    last_hb = started
+    total_files = len(file_texts)
+    for file_idx, (f, rel, origin, sdk_pkg, text, comment_mask, is_kt_source) in enumerate(file_texts, 1):
+        now = time.monotonic()
+        if now - last_hb >= 30.0:
+            C.info(
+                f"still scanning decompiled sources ({file_idx}/{total_files} files, "
+                f"{max(1, int(round(now - started)))}s elapsed)"
+            )
+            last_hb = now
+        ctx_idx: _JavaKotlinContextIndex | None = None
         # Collect per-file WebView model once to calibrate WEB-CONTENT-ACCESS
         file_has_explicit_ca_false = bool(re.search(r'\bsetAllowContentAccess\s*\(\s*false\s*\)', comment_mask))
         for entry in RC.COMPILED:
@@ -1034,7 +1047,9 @@ def scan_code(src: Path, target_sdk: int | None = None,
                 end = text.find("\n", m.end())
                 line_no = text.count("\n", 0, m.start()) + 1
                 snippet = (text[start:end if end > 0 else None] or "").strip()[:300]
-                ctx_cls, ctx_method, ctx_smali = _extract_java_kotlin_context(text, m.start(), rel)
+                if ctx_idx is None:
+                    ctx_idx = _JavaKotlinContextIndex(text, rel)
+                ctx_cls, ctx_method, ctx_smali = ctx_idx.at(m.start())
                 confidence = (
                     c_conf
                     if rule_id in ("SECRET-ASSIGN", "WEB-EVALUATE-JS")

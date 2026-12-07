@@ -638,6 +638,8 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
     # The component/permission graph and the WebView trust-boundary model both
     # walk and re-read the decompiled sources, so build them once here and hand
     # the WebView model to scan_code instead of scanning the tree three times.
+    if c.get("scan.graph_enabled", True):
+        C.log("building component reachability graph")
     component_graph = build_component_graph(
         md,
         ap=ap,
@@ -647,6 +649,7 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
     )
     findings += graph_findings(md, graph=component_graph, cfg=c)
     if has_java_surface:
+        C.log("analyzing WebView surfaces")
         webview_trust = analyze_webview_surfaces(
             java_root,
             app_package=pkg or "",

@@ -5,6 +5,7 @@ work-dir path relocation that makes finding identity independent of where the
 pipeline ran (also applied by the report loader for the other engines)."""
 from __future__ import annotations
 
+import bisect
 import contextvars
 import functools
 import os
@@ -113,6 +114,7 @@ _KT_EXPR_FUN_RE = re.compile(
     r"\bfun\s+(?:<[^>]+>\s*)?(?:[A-Za-z0-9_.<>?]+\.)?([A-Za-z_][A-Za-z0-9_]*)\s*\([^)]*\)\s*(?::[^=\n]+)?="
 )
 _JAVA_METHOD_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)\s*\([^;{}]*\)\s*(?:throws\b[^;{}]*)?$")
+_BRACE_OR_SEMI_RE = re.compile(r"[{};]")
 _SMALI_CLASS_RE = re.compile(r"^\s*\.class\b[^\n]*?\s(L[^;\s]+;)", re.MULTILINE)
 _SMALI_METHOD_OR_END_RE = re.compile(
     r"^\s*(?:\.method\b[^\n]*?\s([A-Za-z0-9_$<>-]+)\(|\.end\s+method\b)",
@@ -162,6 +164,102 @@ def _classify_open_brace(header: str) -> tuple[str, str | None]:
     return ("block", None)
 
 
+class _JavaKotlinContextIndex:
+    """Single-pass precomputed enclosing class/method index for a Java/Kotlin file."""
+
+    __slots__ = (
+        "masked",
+        "pkg",
+        "fallback_cls",
+        "_positions",
+        "_states",
+        "_smali_cache",
+    )
+
+    def __init__(self, text: str, rel_path: str) -> None:
+        masked = _blank_comments_and_strings(text)
+        self.masked = masked
+        pkg_m = _PKG_DECL_RE.search(masked[:1000])
+        pkg = pkg_m.group(1) if pkg_m else ""
+        self.pkg = pkg
+        self.fallback_cls = SC.normalize_class_name(rel_path, package=pkg)
+
+        stack: list[tuple[str, str | None]] = []
+        class_names: list[str] = []
+        method_names: list[str] = []
+        positions = [0]
+        states: list[tuple[str, str]] = [(self.fallback_cls, "")]
+        stmt_start = 0
+
+        for m in _BRACE_OR_SEMI_RE.finditer(masked):
+            i = m.start()
+            ch = m.group(0)
+            if ch != "{":
+                if ch == "}" and stack:
+                    kind, name = stack.pop()
+                    if kind == "class" and name:
+                        class_names.pop()
+                        cls_name = (
+                            (f"{pkg}.{'$'.join(class_names)}" if pkg else "$".join(class_names))
+                            if class_names
+                            else self.fallback_cls
+                        )
+                        meth = method_names[-1] if method_names else ""
+                        if (cls_name, meth) != states[-1]:
+                            positions.append(i + 1)
+                            states.append((cls_name, meth))
+                    elif kind == "method" and name:
+                        method_names.pop()
+                        cls_name = states[-1][0]
+                        meth = method_names[-1] if method_names else ""
+                        if (cls_name, meth) != states[-1]:
+                            positions.append(i + 1)
+                            states.append((cls_name, meth))
+                stmt_start = i + 1
+            else:
+                header = masked[max(stmt_start, i - 400):i]
+                kind, name = _classify_open_brace(header)
+                stack.append((kind, name))
+                if kind == "class" and name:
+                    class_names.append(name)
+                    cls_name = f"{pkg}.{'$'.join(class_names)}" if pkg else "$".join(class_names)
+                    meth = method_names[-1] if method_names else ""
+                    if (cls_name, meth) != states[-1]:
+                        positions.append(i + 1)
+                        states.append((cls_name, meth))
+                elif kind == "method" and name:
+                    method_names.append(name)
+                    cls_name = states[-1][0]
+                    if (cls_name, name) != states[-1]:
+                        positions.append(i + 1)
+                        states.append((cls_name, name))
+                stmt_start = i + 1
+
+        self._positions = positions
+        self._states = states
+        self._smali_cache: dict[str, str] = {}
+
+    def class_method_at(self, pos: int) -> tuple[str, str]:
+        idx = bisect.bisect_right(self._positions, pos) - 1
+        cls_name, method_name = self._states[idx]
+        if not method_name:
+            tail = self.masked[max(0, pos - 240):pos]
+            m_expr = _KT_EXPR_FUN_RE.search(tail)
+            if m_expr:
+                method_name = m_expr.group(1)
+        return cls_name, method_name
+
+    def at(self, pos: int) -> tuple[str, str, str]:
+        cls_name, method_name = self.class_method_at(pos)
+        if not cls_name:
+            return "", method_name, ""
+        smali_cls = self._smali_cache.get(cls_name)
+        if smali_cls is None:
+            smali_cls = SC.to_smali_class(cls_name)
+            self._smali_cache[cls_name] = smali_cls
+        return cls_name, method_name, smali_cls
+
+
 def _extract_java_kotlin_context(text: str, pos: int, rel_path: str) -> tuple[str, str, str]:
     """Extract enclosing ``(class_name, method_name, smali_class)`` at offset ``pos``."""
     masked = _blank_comments_and_strings(text[:pos])
@@ -170,12 +268,13 @@ def _extract_java_kotlin_context(text: str, pos: int, rel_path: str) -> tuple[st
 
     stack: list[tuple[str, str | None]] = []
     stmt_start = 0
-    for i, ch in enumerate(masked):
-        if ch in (";", "}"):
-            if ch == "}" and stack:
+    for m in _BRACE_OR_SEMI_RE.finditer(masked):
+        i = m.start()
+        if m.group(0) != "{":
+            if m.group(0) == "}" and stack:
                 stack.pop()
             stmt_start = i + 1
-        elif ch == "{":
+        else:
             header = masked[max(stmt_start, i - 400):i]
             stack.append(_classify_open_brace(header))
             stmt_start = i + 1
