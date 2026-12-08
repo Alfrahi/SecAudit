@@ -407,27 +407,77 @@ def evaluate_corpus(
         rid for fx in per_fixture.values() for rid in fx.get("unlabelled_fired", [])
     })
 
+    # Per-surface recall breakdown (manifest, native, code)
+    by_surface: dict[str, dict[str, Any]] = {}
+    for surf in ("manifest", "native", "code"):
+        s_tp = s_fn = 0
+        for rid, rm in by_rule.items():
+            if rid.startswith("MANIFEST-"):
+                r_surf = "manifest"
+            elif rid.startswith(("NATIVE-", "IOS-MACHO-")):
+                r_surf = "native"
+            else:
+                r_surf = "code"
+            if r_surf == surf:
+                s_tp += int(rm["tp"])
+                s_fn += int(rm["fn"])
+        s_rec = _safe_div(s_tp, s_tp + s_fn)
+        by_surface[surf] = {
+            "tp": s_tp,
+            "fn": s_fn,
+            "recall": round(s_rec, 4) if s_rec is not None else None,
+        }
+
+    # Obfuscated parity vs baseline vuln fixture when both are evaluated
+    obf_parity: dict[str, Any] | None = None
+    if "com.secaudit.fixture" in findings_by_app and "com.secaudit.fixture.obfuscated" in findings_by_app:
+        base_fired = {
+            str(f.get("rule_id") or "")
+            for f in findings_by_app["com.secaudit.fixture"]
+            if f.get("rule_id")
+        }
+        obf_fired = {
+            str(f.get("rule_id") or "")
+            for f in findings_by_app["com.secaudit.fixture.obfuscated"]
+            if f.get("rule_id")
+        }
+        shared = base_fired & obf_fired
+        obf_rec = _safe_div(len(shared), len(base_fired))
+        obf_parity = {
+            "baseline_rules": len(base_fired),
+            "obfuscated_rules": len(obf_fired),
+            "matched_rules": len(shared),
+            "recall_vs_baseline": round(obf_rec, 4) if obf_rec is not None else None,
+            "missing_in_obfuscated": sorted(base_fired - obf_fired),
+        }
+
+    overall_out: dict[str, Any] = {
+        "fixtures": len(per_fixture),
+        "labelled_assertions": total_tp + total_fp + total_tn + total_fn,
+        "tp": total_tp,
+        "fp": total_fp,
+        "tn": total_tn,
+        "fn": total_fn,
+        "precision": round(overall_prec, 4) if overall_prec is not None else None,
+        "recall": round(overall_rec, 4) if overall_rec is not None else None,
+        "f1": round(overall_f1, 4) if overall_f1 is not None else None,
+        "mismatches": total_mismatches,
+        "unlabelled_findings": total_unlabelled,
+        "active_rules_total": len(known),
+        "asserted_rules": len(asserted_known),
+        "unasserted_rules": len(unasserted_ids),
+        "rule_coverage": round(rule_cov, 4) if rule_cov is not None else 0.0,
+        "rules_with_positive_coverage": pos_covered,
+    }
+    if obf_parity is not None and obf_parity["recall_vs_baseline"] is not None:
+        overall_out["obfuscated_vs_baseline_recall"] = obf_parity["recall_vs_baseline"]
+
     return {
-        "overall": {
-            "fixtures": len(per_fixture),
-            "labelled_assertions": total_tp + total_fp + total_tn + total_fn,
-            "tp": total_tp,
-            "fp": total_fp,
-            "tn": total_tn,
-            "fn": total_fn,
-            "precision": round(overall_prec, 4) if overall_prec is not None else None,
-            "recall": round(overall_rec, 4) if overall_rec is not None else None,
-            "f1": round(overall_f1, 4) if overall_f1 is not None else None,
-            "mismatches": total_mismatches,
-            "unlabelled_findings": total_unlabelled,
-            "active_rules_total": len(known),
-            "asserted_rules": len(asserted_known),
-            "unasserted_rules": len(unasserted_ids),
-            "rule_coverage": round(rule_cov, 4) if rule_cov is not None else 0.0,
-            "rules_with_positive_coverage": pos_covered,
-        },
+        "overall": overall_out,
         "unasserted_rule_ids": unasserted_ids,
         "unlabelled_rule_ids": unlabelled_rules,
+        "by_surface": by_surface,
+        **({"obfuscated_parity": obf_parity} if obf_parity is not None else {}),
         "by_fixture": per_fixture,
         "by_rule": by_rule,
     }
@@ -531,6 +581,12 @@ def check_thresholds(
         failures.append(
             f"Required negative-control rules missing (TN=0): {len(missing_tn)}"
             f"{_fmt_rule_list(missing_tn)}"
+        )
+    min_obf_rec = float(cfg.get("min_obfuscated_vs_baseline_recall") or 0.0)
+    obf_rec_obs = overall.get("obfuscated_vs_baseline_recall")
+    if min_obf_rec > 0.0 and obf_rec_obs is not None and float(obf_rec_obs) < min_obf_rec:
+        failures.append(
+            f"Obfuscated recall vs baseline {float(obf_rec_obs):.4f} is below threshold {min_obf_rec:.4f}"
         )
 
     return (len(failures) == 0, failures)

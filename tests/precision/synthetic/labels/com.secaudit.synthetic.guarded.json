@@ -20,9 +20,9 @@
     },
     "IPC-EXPLICIT-INTENT": {
       "expected": "fire",
-      "severity": "medium",
+      "severity": "low",
       "confidence": "potential",
-      "reason": "Expected informational/explicit-intent signal on synthetic guarded implementation."
+      "reason": "Expected explicit-intent signal on launcher-constrained GuardedMainActivity (reachability-modulated medium -> low)."
     },
     "IPC-INTENT-REDIRECT": {
       "expected": "silent",
@@ -114,9 +114,9 @@
     },
     "IPC-UNTYPED-PARCELABLE": {
       "expected": "fire",
-      "severity": "medium",
+      "severity": "low",
       "confidence": "potential",
-      "reason": "GuardedMainActivity targets SDK 35 and calls legacy 1-arg getParcelableExtra(\"target\") without Class<T>."
+      "reason": "GuardedMainActivity (launcher-constrained) targets SDK 35 and calls legacy 1-arg getParcelableExtra(\"target\") without Class<T> (reachability-modulated medium -> low)."
     },
     "WEB-CONTENT-ACCESS": {
       "expected": "silent",

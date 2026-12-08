@@ -504,6 +504,79 @@ def annotate_permission_reachability(
     return findings
 
 
+_REACHABILITY_SEV_DOWNGRADE = {
+    "critical": "high",
+    "high": "medium",
+    "medium": "low",
+    "low": "info",
+}
+_CONSTRAINED_COMPONENT_REACHABILITIES = frozenset({"internal", "launcher", "same_signer"})
+
+
+def modulate_reachability_severity(
+    findings: list[RM.Finding] | list[dict],
+) -> list[RM.Finding] | list[dict]:
+    """Reduce severity by one band when component reachability is constrained.
+
+    WebView, IPC, and chain findings inside non-exported (``internal``),
+    ``launcher``-only, or ``same_signer`` components cannot be triggered directly
+    by arbitrary untrusted apps. Skips positive controls, info-level findings,
+    and findings already calibrated to ``trusted_local_only``. Preserves the
+    original severity in ``extra["pre_reachability_severity"]``.
+    """
+    for f in findings:
+        if isinstance(f, dict):
+            if f.get("positive"):
+                continue
+            rid = str(f.get("rule_id") or "")
+            if not rid.startswith(("WEB-", "IPC-", "CHAIN-")):
+                continue
+            reach = str(f.get("reachability") or "").strip()
+            if reach not in _CONSTRAINED_COMPONENT_REACHABILITIES:
+                continue
+            extra = f.get("extra") if isinstance(f.get("extra"), dict) else {}
+            if f.get("pre_reachability_severity") or extra.get("pre_reachability_severity"):
+                continue
+            if (f.get("trust_boundary") or extra.get("trust_boundary")) == "trusted_local_only":
+                continue
+            orig_sev = str(f.get("severity") or "info").lower()
+            new_sev = _REACHABILITY_SEV_DOWNGRADE.get(orig_sev)
+            if not new_sev or new_sev == orig_sev:
+                continue
+            f["pre_reachability_severity"] = orig_sev
+            if isinstance(f.get("extra"), dict):
+                f["extra"]["pre_reachability_severity"] = orig_sev
+            f["severity"] = new_sev
+            note_add = f"severity reduced {orig_sev}->{new_sev} (constrained reachability: {reach})"
+            existing = str(f.get("reachability_annotation") or "").strip()
+            if note_add not in existing:
+                f["reachability_annotation"] = f"{existing}; {note_add}" if existing else note_add
+        elif isinstance(f, RM.Finding):
+            if f.positive:
+                continue
+            rid = str(f.rule_id or "")
+            if not rid.startswith(("WEB-", "IPC-", "CHAIN-")):
+                continue
+            reach = str(f.reachability or "").strip()
+            if reach not in _CONSTRAINED_COMPONENT_REACHABILITIES:
+                continue
+            if f.extra.get("pre_reachability_severity"):
+                continue
+            if f.extra.get("trust_boundary") == "trusted_local_only":
+                continue
+            orig_sev = str(f.severity or "info").lower()
+            new_sev = _REACHABILITY_SEV_DOWNGRADE.get(orig_sev)
+            if not new_sev or new_sev == orig_sev:
+                continue
+            f.extra["pre_reachability_severity"] = orig_sev
+            f.severity = new_sev
+            note_add = f"severity reduced {orig_sev}->{new_sev} (constrained reachability: {reach})"
+            existing = str(f.reachability_annotation or "").strip()
+            if note_add not in existing:
+                f.reachability_annotation = f"{existing}; {note_add}" if existing else note_add
+    return findings
+
+
 def _matching_delim(
     text: str,
     start: int,

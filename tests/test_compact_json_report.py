@@ -119,6 +119,9 @@ class TestCompactJsonReport(unittest.TestCase):
             self.assertIsInstance(meta.get("framework"), dict)
             self.assertEqual(meta["framework"]["name"], "react-native")
             self.assertEqual(meta["pkg"], "com.example.compact")
+            self.assertTrue(meta.get("generated_at"))
+            self.assertIn("Appendix B", str(meta.get("honesty_note") or ""))
+            self.assertIn("total_penalty", meta.get("score_basis") or {})
 
             self.assertIn("sdk_findings", compact_doc)
             self.assertIn("refuted_findings", compact_doc)

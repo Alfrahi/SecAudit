@@ -1643,6 +1643,75 @@ class TestConfigurableEvidenceLocationCap(unittest.TestCase):
         self.assertEqual(len(merged), 1)
         self.assertEqual(merged[0]["occurrences"], 4)
 
+    def test_identity_normalization_and_compare_reports_identity_churn(self):
+        from lib import report as R
+        from lib import schema as SC
+
+        s1 = SC.make_evidence_sha256("ECB cipher  usage\r\n", 'Cipher.getInstance("AES/ECB")\t')
+        s2 = SC.make_evidence_sha256("ECB cipher usage\n", 'Cipher.getInstance("AES/ECB")')
+        self.assertEqual(s1, s2)
+
+        prev = {
+            "package": "com.example.churn",
+            "metadata": {"score": 80},
+            "findings": [
+                {
+                    "finding_id": "aaaa1111aaaa1111",
+                    "rule_id": "NET-CLEARTEXT",
+                    "canonical_rule_id": "NET-CLEARTEXT",
+                    "entity": {"type": "class", "id": "com.example.NetClient"},
+                    "severity": "high",
+                    "confidence": "likely",
+                    "location": "NetClient.java:10",
+                }
+            ],
+        }
+        cur = {
+            "package": "com.example.churn",
+            "metadata": {"score": 80},
+            "findings": [
+                {
+                    "finding_id": "bbbb2222bbbb2222",
+                    "rule_id": "NET-CLEARTEXT",
+                    "canonical_rule_id": "NET-CLEARTEXT",
+                    "entity": {"type": "class", "id": "com.example.NetClient"},
+                    "severity": "high",
+                    "confidence": "likely",
+                    "location": "NetClient.java:24",
+                }
+            ],
+        }
+        diff = R.compare_reports(cur, prev)
+        self.assertEqual(len(diff["identity_churn"]), 1)
+        self.assertEqual(diff["identity_churn"][0]["rule_id"], "NET-CLEARTEXT")
+        self.assertEqual(diff["identity_churn"][0]["previous_finding_id"], "aaaa1111aaaa1111")
+        self.assertEqual(diff["identity_churn"][0]["current_finding_id"], "bbbb2222bbbb2222")
+        self.assertIn("Identity churn detected (1):", R.format_compare_text(diff))
+
+    def test_compare_reports_does_not_pair_unknown_entity_ids_as_identity_churn(self):
+        prev = {
+            "package": "com.example.unk",
+            "findings": [{
+                "finding_id": "1111aaaa1111aaaa",
+                "rule_id": "NET-CLEARTEXT",
+                "entity": {"type": "unknown", "id": "unknown"},
+                "location": "unknown",
+            }],
+        }
+        cur = {
+            "package": "com.example.unk",
+            "findings": [{
+                "finding_id": "2222bbbb2222bbbb",
+                "rule_id": "NET-CLEARTEXT",
+                "entity": {"type": "unknown", "id": "unknown"},
+                "location": "unknown",
+            }],
+        }
+        diff = R.compare_reports(cur, prev)
+        self.assertEqual(diff["identity_churn"], [])
+        self.assertEqual(diff["summary"]["new"], 1)
+        self.assertEqual(diff["summary"]["fixed"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

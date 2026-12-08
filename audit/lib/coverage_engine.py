@@ -145,19 +145,38 @@ def _index_findings_by_rule(
     return defects, positives, suppressed
 
 
+_ENCRYPTED_MACHO_STRING_RULES = frozenset({
+    "IOS-MACHO-CLEARTEXT",
+    "IOS-MACHO-SECRET",
+    "IOS-MACHO-SQL-INJECTION",
+    "IOS-MACHO-CRYPTO-CCRYPT",
+    "IOS-MACHO-CRYPTO-ECB",
+    "IOS-MACHO-UIWEBVIEW",
+    "IOS-MACHO-ALLOW-ANY-HTTPS",
+    "IOS-MACHO-TLS-VALIDATION",
+    "IOS-MACHO-PASTEBOARD",
+    "IOS-MACHO-NSUSERDEFAULTS",
+    "IOS-MACHO-DOCUMENT-PICKER",
+    "IOS-MACHO-CUSTOM-KEYBOARD",
+    "IOS-MACHO-ANTIDEBUG",
+})
+
+
 def _evaluate_rule_status(
     rule_id: str,
     stage_states: dict[str, str],
     defects_by_rule: dict[str, int],
     positives_by_rule: dict[str, int],
     suppressed_by_rule: dict[str, int],
+    *,
+    partial_rules: set[str] | frozenset[str] = frozenset(),
 ) -> str:
     """Evaluate a single rule's coverage status for the current run."""
     stage = rule_stage(rule_id)
     st = stage_states.get(stage, "not_run")
     if st in ("not_run", "unavailable", "timeout", "error"):
         return st
-    if st == "partial":
+    if st == "partial" or rule_id in partial_rules:
         return "partial"
     has_finding = bool(
         defects_by_rule.get(rule_id)
@@ -192,6 +211,16 @@ def _resolve_coverage_platform(
     return "android"
 
 
+def _is_potential_lead(f: dict) -> bool:
+    """True for non-positive, non-suppressed heuristic leads segregated to Appendix B."""
+    if f.get("suppressed") or f.get("positive"):
+        return False
+    sev = str(f.get("severity", "info")).lower()
+    if f.get("reachability") == "permission_not_declared" and sev == "info":
+        return True
+    return str(f.get("confidence", "potential")).lower() == "potential"
+
+
 def evaluate_coverage(
     workdir: Path | str,
     findings: list[dict],
@@ -200,6 +229,7 @@ def evaluate_coverage(
     stage_status: dict[str, dict] | None = None,
     stale_after_days: int = 30,
     platform: str | None = None,
+    include_potential: bool = False,
 ) -> dict[str, Any]:
     """Compute control, weakness, and MASTG test coverage for one app."""
     wd = Path(workdir)
@@ -253,10 +283,22 @@ def evaluate_coverage(
 
     defects_by_rule, positives_by_rule, suppressed_by_rule = _index_findings_by_rule(findings)
 
+    static_cov = (static_doc.get("coverage") or {}) if isinstance(static_doc, dict) else {}
+    partial_rules = (
+        _ENCRYPTED_MACHO_STRING_RULES
+        if (is_ios and isinstance(static_cov, dict) and static_cov.get("string_rules_skipped_encrypted"))
+        else frozenset()
+    )
+
     # Evaluate every mapped rule
     rule_statuses = {
         rid: _evaluate_rule_status(
-            rid, stage_states, defects_by_rule, positives_by_rule, suppressed_by_rule
+            rid,
+            stage_states,
+            defects_by_rule,
+            positives_by_rule,
+            suppressed_by_rule,
+            partial_rules=partial_rules,
         )
         for rid in rule_tax
     }
@@ -329,14 +371,28 @@ def evaluate_coverage(
         ]
         c_status = rollup_status(weakness_status_map.get(wid, "not_tested") for wid in ctrl_weaknesses)
         c_findings = findings_by_ctrl.get(cid, [])
-        active_defects = [f for f in c_findings if not f.get("suppressed") and not f.get("positive")]
+        first_party = [f for f in c_findings if f.get("origin") != "sdk"]
+        active_defects = [
+            f for f in first_party
+            if not f.get("suppressed")
+            and not f.get("positive")
+            and (include_potential or not _is_potential_lead(f))
+        ]
+        c_leads = [
+            f for f in first_party
+            if not f.get("suppressed")
+            and not f.get("positive")
+            and not include_potential
+            and _is_potential_lead(f)
+        ]
         c_suppressed = [f for f in c_findings if f.get("suppressed")]
         c_positive = [f for f in c_findings if not f.get("suppressed") and f.get("positive")]
 
         observed_rules = {
             str(f.get("canonical_rule_id") or f.get("rule_id") or "")
-            for f in c_findings
+            for f in first_party
             if (f.get("canonical_rule_id") or f.get("rule_id"))
+            and (include_potential or not _is_potential_lead(f))
         }
         mapped_rules = set(control_to_rules.get(cid, []))
         evidence_rules = sorted(mapped_rules | observed_rules)
@@ -350,6 +406,7 @@ def evaluate_coverage(
             "statement": ctrl.get("statement", ""),
             "status": c_status,
             "findings": len(active_defects),
+            "leads": len(c_leads),
             "suppressed": len(c_suppressed),
             "positive": len(c_positive),
             "weaknesses_total": len(ctrl_weaknesses),
@@ -408,6 +465,7 @@ def write_coverage(
     stage_status: dict[str, dict] | None = None,
     stale_after_days: int = 30,
     platform: str | None = None,
+    include_potential: bool = False,
 ) -> tuple[Path, dict[str, Any]]:
     """Evaluate coverage and persist ``coverage.json`` inside ``workdir``."""
     wd = Path(workdir)
@@ -418,6 +476,7 @@ def write_coverage(
         stage_status=stage_status,
         stale_after_days=stale_after_days,
         platform=platform,
+        include_potential=include_potential,
     )
     doc = C.redact_data(doc)
     out = wd / "coverage.json"

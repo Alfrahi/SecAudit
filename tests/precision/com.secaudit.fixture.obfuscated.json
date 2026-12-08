@@ -9,16 +9,52 @@
       "reason": "Expected finding on com.secaudit.fixture.obfuscated fixture baseline.",
       "confidence": "likely"
     },
+    "CRYPTO-HARDCODED-KEY": {
+      "expected": "fire",
+      "severity": "critical",
+      "reason": "Expected finding on com.secaudit.fixture.obfuscated via smali fallback.",
+      "confidence": "confirmed"
+    },
+    "CRYPTO-KEYSTORE": {
+      "expected": "fire",
+      "severity": "high",
+      "reason": "Expected finding on com.secaudit.fixture.obfuscated via smali fallback.",
+      "confidence": "potential"
+    },
     "CRYPTO-LEGACY": {
       "expected": "fire",
       "severity": "medium",
       "reason": "Expected finding on com.secaudit.fixture.obfuscated fixture baseline.",
       "confidence": "likely"
     },
+    "CRYPTO-STATICIV": {
+      "expected": "fire",
+      "severity": "high",
+      "reason": "Expected finding on com.secaudit.fixture.obfuscated via smali fallback.",
+      "confidence": "potential"
+    },
+    "IPC-DYNAMIC-LOAD": {
+      "expected": "fire",
+      "severity": "high",
+      "reason": "Expected finding on com.secaudit.fixture.obfuscated via smali fallback.",
+      "confidence": "likely"
+    },
     "IPC-EXEC": {
       "expected": "fire",
       "severity": "high",
       "reason": "Expected finding on com.secaudit.fixture.obfuscated fixture baseline.",
+      "confidence": "potential"
+    },
+    "IPC-EXPLICIT-INTENT": {
+      "expected": "fire",
+      "severity": "medium",
+      "reason": "Expected finding on com.secaudit.fixture.obfuscated via smali fallback.",
+      "confidence": "potential"
+    },
+    "LOG-SENSITIVE": {
+      "expected": "fire",
+      "severity": "medium",
+      "reason": "Expected finding on com.secaudit.fixture.obfuscated via smali fallback.",
       "confidence": "potential"
     },
     "MANIFEST-ALLOWBACKUP": {
@@ -96,11 +132,29 @@
       "reason": "Expected finding on com.secaudit.fixture.obfuscated fixture baseline.",
       "confidence": "likely"
     },
+    "NET-TRUST-ALL": {
+      "expected": "fire",
+      "severity": "critical",
+      "reason": "Expected finding on com.secaudit.fixture.obfuscated via smali fallback.",
+      "confidence": "likely"
+    },
     "PRIV-BROADCAST": {
       "expected": "fire",
       "severity": "medium",
       "reason": "Expected finding on com.secaudit.fixture.obfuscated fixture baseline.",
       "confidence": "potential"
+    },
+    "SECRET-ASSIGN": {
+      "expected": "fire",
+      "severity": "high",
+      "reason": "Expected finding on com.secaudit.fixture.obfuscated via smali fallback.",
+      "confidence": "potential"
+    },
+    "SECRET-JWT-TOKEN": {
+      "expected": "fire",
+      "severity": "high",
+      "reason": "Expected finding on com.secaudit.fixture.obfuscated via smali fallback.",
+      "confidence": "likely"
     },
     "SECRET-STRIPE-KEY": {
       "expected": "fire",
@@ -112,6 +166,42 @@
       "expected": "fire",
       "severity": "medium",
       "reason": "Expected finding on com.secaudit.fixture.obfuscated fixture baseline.",
+      "confidence": "likely"
+    },
+    "STORE-PLAINTEXT": {
+      "expected": "fire",
+      "severity": "medium",
+      "reason": "Expected finding on com.secaudit.fixture.obfuscated via smali fallback.",
+      "confidence": "likely"
+    },
+    "WEB-FILE-ACCESS": {
+      "expected": "fire",
+      "severity": "high",
+      "reason": "Expected finding on com.secaudit.fixture.obfuscated via smali fallback.",
+      "confidence": "likely"
+    },
+    "WEB-JS-BRIDGE": {
+      "expected": "fire",
+      "severity": "high",
+      "reason": "Expected finding on com.secaudit.fixture.obfuscated via smali fallback.",
+      "confidence": "likely"
+    },
+    "WEB-JS-ENABLED": {
+      "expected": "fire",
+      "severity": "low",
+      "reason": "Expected finding on com.secaudit.fixture.obfuscated via smali fallback.",
+      "confidence": "likely"
+    },
+    "WEB-SSL-ERROR": {
+      "expected": "fire",
+      "severity": "critical",
+      "reason": "Expected finding on com.secaudit.fixture.obfuscated via smali fallback.",
+      "confidence": "likely"
+    },
+    "WEB-UNIVERSAL-FILE-ACCESS": {
+      "expected": "fire",
+      "severity": "high",
+      "reason": "Expected finding on com.secaudit.fixture.obfuscated via smali fallback.",
       "confidence": "likely"
     },
     "MANIFEST-PINNING": {

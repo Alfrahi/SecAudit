@@ -16,7 +16,7 @@ from . import rules_code as RC
 from . import rules_manifest as RM
 from . import schema as SC
 from .static_common import relocate_work_paths
-from .report_arbitrate import apply_arbitration
+from .report_arbitrate import apply_arbitration, apply_taint_corroboration
 from .report_baseline import apply_baseline
 from .report_common import _canonical_rule_id
 
@@ -261,6 +261,14 @@ def load_findings(slug: str, cfg: C.Config | dict | None = None) -> list[dict]:
         if rejected and not accepted:
             C.warn(f"{eng}: all {rejected} plugin finding(s) in {p.name} failed validation")
     out = [_backfill_metadata(f) for f in out]
+    if not bool(c.get("report.include_comment_only", False)):
+        out = [
+            f for f in out
+            if not (
+                f.get("comment_only")
+                or (isinstance(f.get("extra"), dict) and f["extra"].get("comment_only"))
+            )
+        ]
     pkg = str((C.read_json(C.work_dir(cfg=c) / slug / "inventory.json") or {}).get("package") or "")
     # Schema adaptation (SC.adapt_finding/from_*) already populated finding_id,
     # canonical_rule_id, and source_records while keeping raw engine rule_id
@@ -282,5 +290,6 @@ def load_findings(slug: str, cfg: C.Config | dict | None = None) -> list[dict]:
     )
     if obs_list is not None:
         apply_arbitration(uniq, obs_list, cfg=c)
+    apply_taint_corroboration(uniq, cfg=c)
     _corroborate_webview_trust(uniq)
-    return sorted(uniq, key=lambda f: -C.SEV_ORDER.get(f.get("severity", "info"), 0))
+    return sorted(uniq, key=C.finding_sort_key)

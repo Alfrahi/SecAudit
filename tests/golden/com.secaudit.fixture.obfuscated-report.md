@@ -8,27 +8,37 @@
 
 **Engagement:** Local Services Android App Audit
 
-_Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); 4 potential lead(s) are itemised in Appendix B and cannot gate the build._
+_Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); 9 potential lead(s) are itemised in Appendix B and cannot gate the build._
 
 ## 1. Summary
 
 | Severity | Count |
 |---|---|
-| Critical | 1 |
-| High | 7 |
-| Medium | 6 |
-| Low | 1 |
+| Critical | 5 |
+| High | 12 |
+| Medium | 7 |
+| Low | 2 |
 | Informational | 2 |
-| Heuristic leads (Appendix B) | 4 |
+| Heuristic leads (Appendix B) | 9 |
 
 **Risk score: 5/100** — critical
+
+```text
+Score: 5 (critical)
+Base: 100 - total_penalty(144.4312) -> raw_score=5
+  critical: count=5 total_weight=4.5000 weight=40.0 cap=80.0 penalty=71.5681
+  high: count=16 total_weight=11.6500 weight=18.0 cap=50.0 penalty=49.2457
+  medium: count=10 total_weight=7.3000 weight=6.0 cap=25.0 penalty=20.6643
+  low: count=2 total_weight=1.7500 weight=2.0 cap=10.0 penalty=2.9531
+Clamp: critical >= 2 or (critical == 1 and score < 30) -> <= 29
+```
 
 ### 1.1 Stage coverage
 
 | Stage | Result | Age | Findings | Covers |
 |---|---|---|---|---|
 | inventory | ran | today | 0 | signer certificate + manifest metadata |
-| static | ran | today | 21 | code, manifest, resource and native .so rules |
+| static | ran | today | 37 | code, manifest, resource and native .so rules |
 | sca | **not run** | — | 0 | bundled library CVEs |
 | mobsf | **not run** | — | 0 | second static engine cross-check |
 | dynamic | **not run** | — | 0 | runtime crypto/storage/network/TLS/WebView/IPC/logs/device privacy (IDs, SMS, location) |
@@ -40,27 +50,27 @@ evidence is not evidence of absence._
 
 | Control | Group | Status | Weaknesses | Findings | Evidence Rules |
 |---|---|---|---|---|---|
-| MASVS-STORAGE-1 | MASVS-STORAGE | `not_run` | 4/4 | 2 | `DYN-STORE-EXTERNAL`, `DYN-STORE-FILE-MODE`, `DYN-STORE-READBACK` (+19) |
-| MASVS-STORAGE-2 | MASVS-STORAGE | `not_tested` | 14/15 | 1 | `KT-COMPANION-SECRET`, `NATIVE-SECRET`, `SECRET-ASSIGN` (+13) |
-| MASVS-CRYPTO-1 | MASVS-CRYPTO | `not_tested` | 6/7 | 1 | `CRYPTO-ATTESTATION-CHALLENGE`, `CRYPTO-ECB`, `CRYPTO-HARDCODED-KEY` (+12) |
+| MASVS-STORAGE-1 | MASVS-STORAGE | `not_run` | 4/4 | 3 | `DYN-STORE-EXTERNAL`, `DYN-STORE-FILE-MODE`, `DYN-STORE-READBACK` (+19) |
+| MASVS-STORAGE-2 | MASVS-STORAGE | `not_tested` | 14/15 | 3 | `KT-COMPANION-SECRET`, `NATIVE-SECRET`, `SECRET-ASSIGN` (+13) |
+| MASVS-CRYPTO-1 | MASVS-CRYPTO | `not_tested` | 6/7 | 2 | `CRYPTO-ATTESTATION-CHALLENGE`, `CRYPTO-ECB`, `CRYPTO-HARDCODED-KEY` (+12) |
 | MASVS-CRYPTO-2 | MASVS-CRYPTO | `not_tested` | 12/13 | 1 | `CRYPTO-DEVICE-LOCK-CHECK`, `CRYPTO-GCM-IV-REUSE`, `CRYPTO-LEGACY` (+13) |
 | MASVS-AUTH-1 | MASVS-AUTH | `not_tested` | 2/3 | 0 | `AUTH-AUTOFILL-BLOCKED`, `AUTH-CREDENTIAL-AUTOFILL`, `DYN-AUTH-TOKEN` |
 | MASVS-AUTH-2 | MASVS-AUTH | `not_run` | 4/4 | 0 | `AUTH-BIOMETRIC-CREDENTIAL-FALLBACK`, `AUTH-BIOMETRIC-NO-CRYPTO`, `CRYPTO-BIOMETRIC-INVALIDATION` (+3) |
 | MASVS-AUTH-3 | MASVS-AUTH | `not_tested` | 3/5 | 0 | — |
 | MASVS-NETWORK-1 | MASVS-NETWORK | `not_tested` | 3/4 | 3 | `DYN-NET-CLEARTEXT`, `DYN-NET-OBS`, `DYN-WEB-OBS` (+17) |
-| MASVS-NETWORK-2 | MASVS-NETWORK | `not_run` | 1/1 | 1 | `DYN-SSL-CUSTOM-TM`, `DYN-SSL-OBS`, `DYN-SSL-PINNING-ACTIVE` (+14) |
-| MASVS-PLATFORM-1 | MASVS-PLATFORM | `not_tested` | 4/5 | 1 | `CHAIN-EXPORTED-PROVIDER-TRAVERSAL`, `DYN-CONTENT-RESOLVER`, `DYN-EXEC` (+10) |
-| MASVS-PLATFORM-2 | MASVS-PLATFORM | `not_run` | 4/4 | 5 | `DYN-WEB-INTENT-REDIRECT`, `DYN-WEBVIEW`, `DYN-WEBVIEW-BRIDGE` (+17) |
+| MASVS-NETWORK-2 | MASVS-NETWORK | `not_run` | 1/1 | 2 | `DYN-SSL-CUSTOM-TM`, `DYN-SSL-OBS`, `DYN-SSL-PINNING-ACTIVE` (+14) |
+| MASVS-PLATFORM-1 | MASVS-PLATFORM | `not_tested` | 4/5 | 0 | `CHAIN-EXPORTED-PROVIDER-TRAVERSAL`, `DYN-CONTENT-RESOLVER`, `DYN-EXEC` (+10) |
+| MASVS-PLATFORM-2 | MASVS-PLATFORM | `not_run` | 4/4 | 9 | `DYN-WEB-INTENT-REDIRECT`, `DYN-WEBVIEW`, `DYN-WEBVIEW-BRIDGE` (+17) |
 | MASVS-PLATFORM-3 | MASVS-PLATFORM | `not_run` | 6/6 | 1 | `CHAIN-PENDINGINTENT-HIJACK`, `DYN-IPC-EXTRAS`, `DYN-IPC-PENDING` (+21) |
 | MASVS-CODE-1 | MASVS-CODE | `partial` | 3/3 | 1 | `MANIFEST-SDK` |
 | MASVS-CODE-2 | MASVS-CODE | `not_run` | 1/1 | 0 | `CODE-ENFORCED-UPDATE`, `DYN-CODE-ENFORCED-UPDATE` |
 | MASVS-CODE-3 | MASVS-CODE | `not_tested` | 3/5 | 0 | `SCA-CVE` |
 | MASVS-CODE-4 | MASVS-CODE | `not_run` | 7/7 | 0 | `CODE-DESERIALIZE`, `CODE-ZIP-SLIP`, `DYN-NATIVE-LOAD` (+10) |
 | MASVS-RESILIENCE-1 | MASVS-RESILIENCE | `not_tested` | 3/4 | 1 | `DYN-DETECTOR`, `DYN-DETECTOR-VERDICT`, `DYN-RES-EMULATOR-DETECT` (+12) |
-| MASVS-RESILIENCE-2 | MASVS-RESILIENCE | `partial` | 4/4 | 0 | `IPC-DYNAMIC-LOAD`, `NATIVE-JNI-EXPORT`, `RES-APP-INTEGRITY-CHECK` (+1) |
+| MASVS-RESILIENCE-2 | MASVS-RESILIENCE | `partial` | 4/4 | 1 | `IPC-DYNAMIC-LOAD`, `NATIVE-JNI-EXPORT`, `RES-APP-INTEGRITY-CHECK` (+1) |
 | MASVS-RESILIENCE-3 | MASVS-RESILIENCE | `not_tested` | 3/4 | 0 | `CODE-STRICTMODE-LEAK`, `DYN-RES-STRICTMODE`, `NATIVE-HARDENING-NOT-STRIPPED` (+2) |
 | MASVS-RESILIENCE-4 | MASVS-RESILIENCE | `not_run` | 5/5 | 0 | `DYN-RES-DEBUGGER-DETECT`, `RES-DEBUGGER-DETECTION` |
-| MASVS-PRIVACY-1 | MASVS-PRIVACY | `not_run` | 2/2 | 2 | `DYN-LOG-SENSITIVE`, `DYN-PRIV-CLIPBOARD`, `DYN-PRIV-CLIPBOARD-WRITE` (+9) |
+| MASVS-PRIVACY-1 | MASVS-PRIVACY | `not_run` | 2/2 | 0 | `DYN-LOG-SENSITIVE`, `DYN-PRIV-CLIPBOARD`, `DYN-PRIV-CLIPBOARD-WRITE` (+9) |
 | MASVS-PRIVACY-2 | MASVS-PRIVACY | `not_tested` | 3/5 | 0 | `DYN-PRIV-ANALYTICS`, `DYN-PRIV-DEVICE-ID`, `DYN-PRIV-LOCATION` (+9) |
 | MASVS-PRIVACY-3 | MASVS-PRIVACY | `not_tested` | 1/4 | 0 | — |
 | MASVS-PRIVACY-4 | MASVS-PRIVACY | `not_tested` | 0/3 | 0 | — |
@@ -71,18 +81,28 @@ _Control coverage (24 controls, pessimistic roll-up): `not_tested`: 13, `not_run
 
 | Rule | Worst severity | Findings | Occurrences |
 |---|---|---|---|
+| `SECRET-JWT-TOKEN` | High | 1 | 5 |
 | `MANIFEST-EXPORTED-NO-PERM` | High | 4 | 4 |
-| `SECRET-STRIPE-KEY` | Critical | 1 | 1 |
+| `CRYPTO-HARDCODED-KEY` | Critical | 1 | 3 |
+| `SECRET-STRIPE-KEY` | Critical | 2 | 3 |
+| `WEB-SSL-ERROR` | Critical | 1 | 3 |
+| `STORE-PLAINTEXT` | Medium | 1 | 3 |
+| `IPC-DYNAMIC-LOAD` | High | 1 | 2 |
+| `NET-TRUST-ALL` | Critical | 1 | 1 |
 | `CRYPTO-ECB` | High | 1 | 1 |
 | `MANIFEST-CLEARTEXT` | High | 1 | 1 |
 | `MANIFEST-DEBUGGABLE` | High | 1 | 1 |
 | `MANIFEST-NETSEC-CFG` | High | 1 | 1 |
 | `NET-CLEARTEXT` | High | 1 | 1 |
+| `WEB-FILE-ACCESS` | High | 1 | 1 |
+| `WEB-JS-BRIDGE` | High | 1 | 1 |
+| `WEB-UNIVERSAL-FILE-ACCESS` | High | 1 | 1 |
 | `CRYPTO-LEGACY` | Medium | 1 | 1 |
 | `MANIFEST-ALLOWBACKUP` | Medium | 1 | 1 |
 | `MANIFEST-DEEPLINK` | Medium | 1 | 1 |
 | `STORE-EXTERNAL` | Medium | 1 | 1 |
 | `MANIFEST-SDK` | Low | 1 | 1 |
+| `WEB-JS-ENABLED` | Low | 1 | 1 |
 | `MANIFEST-EXPORTED-COMPONENTS` | Informational | 1 | 1 |
 | `MANIFEST-SIGNING-MODERN` | Informational | 1 | 1 |
 
@@ -92,17 +112,18 @@ _Control coverage (24 controls, pessimistic roll-up): `not_tested`: 13, `not_run
 | Control | Findings | Worst severity | Result | Examples |
 |---|---|---|---|---|
 | MASVS-CODE-1 | 1 | Low | fail | Weak SDK levels or missing latest-platform protections |
-| MASVS-CRYPTO-1 | 1 | High | fail | Weak cipher mode (ECB / no IV) |
+| MASVS-CRYPTO-1 | 2 | Critical | fail | Hardcoded symmetric key in code; Weak cipher mode (ECB / no IV) |
 | MASVS-CRYPTO-2 | 1 | Medium | fail | Legacy/deprecated cipher or hash |
 | MASVS-NETWORK-1 | 3 | High | fail | Cleartext HTTP endpoint in code; android:usesCleartextTraffic=true; network_security_config weaknesses |
-| MASVS-NETWORK-2 | 1 | Informational | info | No certificate pinning declared |
-| MASVS-PLATFORM-1 | 1 | High | fail | Shell command execution from app code |
-| MASVS-PLATFORM-2 | 5 | High | fail | Exported component inventory; Exported component without permission guard |
+| MASVS-NETWORK-2 | 2 | Critical | fail | TLS trust manager accepts any certificate; WebView proceeds through TLS errors |
+| MASVS-PLATFORM-2 | 9 | High | fail | Exported component inventory; Exported component without permission guard; JavaScript bridge exposed to WebView |
 | MASVS-PLATFORM-3 | 1 | Medium | fail | Deep link / App Link handler on exported component |
-| MASVS-PRIVACY-1 | 2 | Medium | fail | No FLAG_SECURE protection on activity; Sensitive data broadcast without permission |
 | MASVS-RESILIENCE-1 | 1 | High | fail | Application declares android:debuggable=true |
-| MASVS-STORAGE-1 | 2 | Medium | fail | External storage used for app data; android:allowBackup=true (data extractable via backup transport) |
-| MASVS-STORAGE-2 | 1 | Critical | fail | Hardcoded Stripe live secret key |
+| MASVS-RESILIENCE-2 | 1 | High | fail | Dynamic code loading (DexClassLoader) |
+| MASVS-STORAGE-1 | 3 | Medium | fail | External storage used for app data; Sensitive value written to SharedPreferences, DataStore, or private file without encryption; android:allowBackup=true (data extractable via backup transport) |
+| MASVS-STORAGE-2 | 3 | Critical | fail | Hardcoded JSON Web Token (JWT); Hardcoded Stripe live secret key |
+
+_Population: primary (`confirmed`/`likely`) and arbitration-downgraded first-party findings (excluding Appendix B potential leads and third-party SDK findings; suppressed-only controls appear as `accepted risk`)._
 
 _No failures for a control means no defect was *detected*, not that the
 control was exhaustively verified; "positive" rows are controls observed in
@@ -114,7 +135,37 @@ the app (for example `CertificatePinner` or encrypted DataStore in use)._
 
 ## 4. Findings
 
-### 1. Hardcoded Stripe live secret key
+### 1. Hardcoded symmetric key in code
+
+- **ID:** CRYPTO-HARDCODED-KEY
+- **Severity:** Critical
+- **MASVS:** MASVS-CRYPTO-1
+- **Confidence:** confirmed
+- **Source:** static
+- **Location:** `smali/com/secaudit/fixture/VulnApp.smali:261`
+- **Occurrences:** 3
+- **Evidence:** 3 occurrence(s) in smali [static class: com.secaudit.fixture.VulnApp]
+**More:** `smali/com/secaudit/fixture/VulnApp.smali:147`, `smali/com/secaudit/fixture/VulnApp.smali:204`, `smali/com/secaudit/fixture/VulnApp.smali:261`
+  - `smali/com/secaudit/fixture/VulnApp.smali:147`: `const-string v2, "sk_live_9f2a7c41" invoke-virtual {v2}, Ljava/lang/String;->getBytes()[B move-result-object v2 const-st`
+  - `smali/com/secaudit/fixture/VulnApp.smali:204`: `const-string v3, "sk_live_9f2a7c41" invoke-virtual {v3}, Ljava/lang/String;->getBytes()[B move-result-object v3 const-st`
+  - `smali/com/secaudit/fixture/VulnApp.smali:261`: `const-string v3, "sk_live_9f2a7c41" invoke-virtual {v3}, Ljava/lang/String;->getBytes()[B move-result-object v3 const-st`
+- **CWE:** CWE-321
+- **Description:** Symmetric cryptographic keys hardcoded as byte arrays or string literals can be extracted by decompilation.
+- **Remediation:** Generate and store symmetric keys inside AndroidKeyStore with KeyGenParameterSpec; never embed key bytes in code.
+- **Verification:** Confirm SecretKeySpec is not initialized from byte arrays or string literals.
+```text
+const-string v3, "sk_live_9f2a7c41"
+
+    invoke-virtual {v3}, Ljava/lang/String;->getBytes()[B
+
+    move-result-object v3
+
+    const-string v4, "AES"
+
+    invoke-direct {v2, v3, v4}, Ljavax/crypto/spec/SecretKeySpec;-><init>([BLjava/lang/String;)V
+```
+
+### 2. Hardcoded Stripe live secret key
 
 - **ID:** SECRET-STRIPE-KEY
 - **Severity:** Critical
@@ -125,29 +176,84 @@ the app (for example `CertificatePinner` or encrypted DataStore in use)._
 - **Evidence:** Hardcoded credential in resource file (Hardcoded Stripe live secret key); surface: resource
 - **CWE:** CWE-798
 - **Description:** Stripe live secret key grants full access to merchant payment processing and customer records.
-- **Impact:** Stripe live secret key grants full access to merchant payment processing and customer records.
 - **Remediation:** Revoke the live secret key immediately in Stripe Dashboard; use only publishable keys (pk_live_...) in mobile apps.
 - **Verification:** Confirm no sk_live_* tokens exist in decompiled code.
 ```text
 <string name="api_key">[REDACTED]</string>
 ```
 
-### 2. Application declares android:debuggable=true
+### 3. Hardcoded Stripe live secret key
 
-- **ID:** MANIFEST-DEBUGGABLE
-- **Severity:** High
-- **MASVS:** MASVS-RESILIENCE-1
+- **ID:** SECRET-STRIPE-KEY
+- **Severity:** Critical
+- **MASVS:** MASVS-STORAGE-2
 - **Confidence:** confirmed
 - **Source:** static
-- **Location:** ``
-- **Evidence:** android:debuggable="true"
-- **CWE:** CWE-489
-- **Description:** A debuggable APK can be attached to by any app holding DEBUG_APPLICATION and exposes run-as, JDWP and relaxed hardening.
-- **Impact:** Trivial instrumentation with debuggers/Frida, relaxed self-integrity, and easier tampering.
-- **Remediation:** Ensure release builds set android:debuggable=false (default) and ship minified/obfuscated release variants.
-- **Verification:** `apktool d` decoded AndroidManifest.xml -> android:debuggable="true".
+- **Location:** `smali/com/secaudit/fixture/SecretActivity.smali:22`
+- **Occurrences:** 2
+- **Evidence:** 2 occurrence(s) in smali [static call site: getSecret]
+**More:** `smali/com/secaudit/fixture/SecretActivity.smali:22`, `smali/com/secaudit/fixture/VulnApp.smali:15`
+  - `smali/com/secaudit/fixture/VulnApp.smali:15`: `.field public static final API_KEY:[REDACTED] = "sk_live_9f2a[REDACTED]"`
+- **CWE:** CWE-798
+- **Description:** Stripe live secret key grants full access to merchant payment processing and customer records.
+- **Remediation:** Revoke the live secret key immediately in Stripe Dashboard; use only publishable keys (pk_live_...) in mobile apps.
+- **Verification:** Confirm no sk_live_* tokens exist in decompiled code.
+```text
+const-string v0, "sk_live_9f2a[REDACTED]"
+```
 
-### 3. android:usesCleartextTraffic=true
+### 4. TLS trust manager accepts any certificate
+
+- **ID:** NET-TRUST-ALL
+- **Severity:** Critical
+- **MASVS:** MASVS-NETWORK-2
+- **Confidence:** likely
+- **Source:** static
+- **Location:** `smali/com/secaudit/fixture/VulnApp$2.smali:6`
+- **Evidence:** 1 occurrence(s) in smali [static class: com.secaudit.fixture.VulnApp$2]
+**More:** `smali/com/secaudit/fixture/VulnApp$2.smali:6`
+  - `smali/com/secaudit/fixture/VulnApp$2.smali:6`: `.implements Ljavax/net/ssl/X509TrustManager; # annotations .annotation system Ldalvik/annotation/EnclosingMethod; value `
+- **CWE:** CWE-295
+- **Description:** TrustManager.checkServerTrusted returns without throwing CertificateException.
+- **Remediation:** Delete empty/custom trust managers that return from checkServerTrusted; rely on the platform PKIX validation.
+- **Verification:** Inspect every X509TrustManager implementation: checkServerTrusted must validate the chain and throw on failure.
+```text
+.implements Ljavax/net/ssl/X509TrustManager;
+
+
+# annotations
+.annotation system Ldalvik/annotation/EnclosingMethod;
+    value = Lcom/secaudit/fixture/VulnApp;->badTrustManager()V
+.end annotation
+
+.annotation system Ldalvik/annotation/InnerClass;
+    accessFlags = 0x0
+    name = null
+.end annotation
+```
+
+### 5. WebView proceeds through TLS errors
+
+- **ID:** WEB-SSL-ERROR
+- **Severity:** Critical
+- **MASVS:** MASVS-NETWORK-2
+- **Confidence:** likely
+- **Source:** static
+- **Location:** `smali/com/secaudit/fixture/VulnApp$1.smali:47`
+- **Occurrences:** 3
+- **Evidence:** 3 occurrence(s) in smali
+**More:** `smali/com/secaudit/fixture/VulnApp$1.smali:47`, `smali/com/secaudit/fixture/VulnApp.smali:707`, `smali/com/secaudit/fixture/VulnApp.smali:713`
+  - `smali/com/secaudit/fixture/VulnApp.smali:707`: `invoke-virtual {v4}, Landroid/webkit/SslErrorHandler;->proceed()V`
+  - `smali/com/secaudit/fixture/VulnApp.smali:713`: `invoke-virtual {v4}, Landroid/webkit/SslErrorHandler;->proceed()V`
+- **CWE:** CWE-295
+- **Description:** Ignoring certificate errors permits silent MITM.
+- **Remediation:** Never call SslErrorHandler.proceed(); cancel the load and surface an error to the user.
+- **Verification:** Inspect onReceivedSslError overrides for handler.proceed() calls.
+```text
+invoke-virtual {p2}, Landroid/webkit/SslErrorHandler;->proceed()V
+```
+
+### 6. android:usesCleartextTraffic=true
 
 - **ID:** MANIFEST-CLEARTEXT
 - **Severity:** High
@@ -162,7 +268,22 @@ the app (for example `CertificatePinner` or encrypted DataStore in use)._
 - **Remediation:** Set usesCleartextTraffic=false and use a network_security_config with per-domain exceptions.
 - **Verification:** Decoded AndroidManifest.xml carries android:usesCleartextTraffic="true".
 
-### 4. Exported component without permission guard
+### 7. Application declares android:debuggable=true
+
+- **ID:** MANIFEST-DEBUGGABLE
+- **Severity:** High
+- **MASVS:** MASVS-RESILIENCE-1
+- **Confidence:** confirmed
+- **Source:** static
+- **Location:** ``
+- **Evidence:** android:debuggable="true"
+- **CWE:** CWE-489
+- **Description:** A debuggable APK can be attached to by any app holding DEBUG_APPLICATION and exposes run-as, JDWP and relaxed hardening.
+- **Impact:** Trivial instrumentation with debuggers/Frida, relaxed self-integrity, and easier tampering.
+- **Remediation:** Ensure release builds set android:debuggable=false (default) and ship minified/obfuscated release variants.
+- **Verification:** `apktool d` decoded AndroidManifest.xml -> android:debuggable="true".
+
+### 8. Exported component without permission guard
 
 - **ID:** MANIFEST-EXPORTED-NO-PERM
 - **Severity:** High
@@ -170,7 +291,7 @@ the app (for example `CertificatePinner` or encrypted DataStore in use)._
 - **Confidence:** confirmed
 - **Source:** static
 - **Location:** `AndroidManifest.xml`
-- **Evidence:** service .SyncService is exported and declares no android:permission [runtime call: com.secaudit.fixture.obfuscated.SyncService]
+- **Evidence:** service .SyncService is exported and declares no android:permission [static class: com.secaudit.fixture.obfuscated.SyncService]
 - **CWE:** CWE-926
 - **Description:** Activities, services, receivers or providers marked exported are reachable by any third-party app (standard launcher activities declaring MAIN and LAUNCHER are exempt).
 - **Impact:** Unauthorized component launch, intent spoofing, data leakage or privilege escalation on-device.
@@ -178,7 +299,7 @@ the app (for example `CertificatePinner` or encrypted DataStore in use)._
 - **Verification:** Decoded AndroidManifest.xml: exported="true" and no android:permission on the component (excluding launcher activities declaring MAIN and LAUNCHER).
 - **Reachability:** `any_app` — (Exported service reachable by any third-party app without permission guard)
 
-### 5. Exported component without permission guard
+### 9. Exported component without permission guard
 
 - **ID:** MANIFEST-EXPORTED-NO-PERM
 - **Severity:** High
@@ -186,7 +307,7 @@ the app (for example `CertificatePinner` or encrypted DataStore in use)._
 - **Confidence:** confirmed
 - **Source:** static
 - **Location:** `AndroidManifest.xml`
-- **Evidence:** provider .LeakyProvider is exported and declares no android:permission [runtime call: com.secaudit.fixture.obfuscated.LeakyProvider]
+- **Evidence:** provider .LeakyProvider is exported and declares no android:permission [static class: com.secaudit.fixture.obfuscated.LeakyProvider]
 - **CWE:** CWE-926
 - **Description:** Activities, services, receivers or providers marked exported are reachable by any third-party app (standard launcher activities declaring MAIN and LAUNCHER are exempt).
 - **Impact:** Unauthorized component launch, intent spoofing, data leakage or privilege escalation on-device.
@@ -194,7 +315,7 @@ the app (for example `CertificatePinner` or encrypted DataStore in use)._
 - **Verification:** Decoded AndroidManifest.xml: exported="true" and no android:permission on the component (excluding launcher activities declaring MAIN and LAUNCHER).
 - **Reachability:** `any_app` — (Exported provider reachable by any third-party app without permission guard)
 
-### 6. network_security_config weaknesses
+### 10. network_security_config weaknesses
 
 - **ID:** MANIFEST-NETSEC-CFG
 - **Severity:** High
@@ -209,26 +330,7 @@ the app (for example `CertificatePinner` or encrypted DataStore in use)._
 - **Remediation:** cleartextTrafficPermitted=false globally, pin-set for critical hosts, and no user-trust anchors.
 - **Verification:** decoded res/xml/network_security_config*.xml
 
-### 7. Cleartext HTTP endpoint in code
-
-- **ID:** NET-CLEARTEXT
-- **Severity:** High
-- **MASVS:** MASVS-NETWORK-1
-- **Confidence:** likely
-- **Source:** static
-- **Location:** `smali/com/secaudit/fixture/VulnApp.smali:81`
-- **Evidence:** 1 occurrence(s) in smali; impact: Plain HTTP exposes traffic to interception on hostile networks. [runtime call: callApi]
-**More:** `smali/com/secaudit/fixture/VulnApp.smali:81`
-- **CWE:** CWE-319
-- **Description:** Plain HTTP exposes traffic to interception on hostile networks.
-- **Impact:** Plain HTTP exposes traffic to interception on hostile networks.
-- **Remediation:** Replace http:// endpoints with https:// and remove cleartext exceptions from network_security_config.
-- **Verification:** Search sources for http:// literals and confirm network_security_config permits cleartext only where unavoidable.
-```text
-const-string v1, "http://api.sec-fixture.test/v1/balance"
-```
-
-### 8. Weak cipher mode (ECB / no IV)
+### 11. Weak cipher mode (ECB / no IV)
 
 - **ID:** CRYPTO-ECB
 - **Severity:** High
@@ -236,18 +338,149 @@ const-string v1, "http://api.sec-fixture.test/v1/balance"
 - **Confidence:** likely
 - **Source:** static
 - **Location:** `smali/com/secaudit/fixture/VulnApp.smali:138`
-- **Evidence:** 1 occurrence(s) in smali; impact: ECB leaks plaintext structure; identical blocks map to identical ciphertext. [runtime call: encryptEcb]
+- **Evidence:** 1 occurrence(s) in smali [static call site: encryptEcb]
 **More:** `smali/com/secaudit/fixture/VulnApp.smali:138`
 - **CWE:** CWE-327
 - **Description:** ECB leaks plaintext structure; identical blocks map to identical ciphertext.
-- **Impact:** ECB leaks plaintext structure; identical blocks map to identical ciphertext.
 - **Remediation:** Use an authenticated cipher mode such as AES/GCM/NoPadding with a fresh random IV/nonce per message.
 - **Verification:** Confirm Cipher.getInstance no longer requests */ECB/* and that each encryption call passes a fresh IvParameterSpec/GCMParameterSpec.
 ```text
 const-string v0, "AES/ECB/PKCS5Padding"
 ```
 
-### 9. android:allowBackup=true (data extractable via backup transport)
+### 12. Dynamic code loading (DexClassLoader)
+
+- **ID:** IPC-DYNAMIC-LOAD
+- **Severity:** High
+- **MASVS:** MASVS-RESILIENCE-2
+- **Confidence:** likely
+- **Source:** static
+- **Location:** `smali/com/secaudit/fixture/VulnApp.smali:403`
+- **Occurrences:** 2
+- **Evidence:** 2 occurrence(s) in smali [static call site: loadPlugin]
+**More:** `smali/com/secaudit/fixture/VulnApp.smali:399`, `smali/com/secaudit/fixture/VulnApp.smali:403`
+  - `smali/com/secaudit/fixture/VulnApp.smali:399`: `new-instance v0, Ldalvik/system/DexClassLoader;`
+  - `smali/com/secaudit/fixture/VulnApp.smali:403`: `invoke-direct {v0, p1, v1, v1, v1}, Ldalvik/system/DexClassLoader;-><init>(Ljava/lang/String;Ljava/lang/String;Ljava/lan`
+- **CWE:** CWE-470
+- **Description:** Runtime-loaded code cannot be statically audited and is a common hiding place.
+- **Remediation:** Remove DexClassLoader/PathClassLoader/InMemoryDexClassLoader usage unless there is a reviewed reason; ship code in the APK.
+- **Verification:** List all dynamic class loading call sites and confirm the source path/class bytes are trusted and integrity-checked.
+```text
+invoke-direct {v0, p1, v1, v1, v1}, Ldalvik/system/DexClassLoader;-><init>(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/ClassLoader;)V
+```
+
+### 13. Cleartext HTTP endpoint in code
+
+- **ID:** NET-CLEARTEXT
+- **Severity:** High
+- **MASVS:** MASVS-NETWORK-1
+- **Confidence:** likely
+- **Source:** static
+- **Location:** `smali/com/secaudit/fixture/VulnApp.smali:81`
+- **Evidence:** 1 occurrence(s) in smali [static call site: callApi]
+**More:** `smali/com/secaudit/fixture/VulnApp.smali:81`
+- **CWE:** CWE-319
+- **Description:** Plain HTTP exposes traffic to interception on hostile networks.
+- **Remediation:** Replace http:// endpoints with https:// and remove cleartext exceptions from network_security_config.
+- **Verification:** Search sources for http:// literals and confirm network_security_config permits cleartext only where unavoidable.
+```text
+const-string v1, "http://api.sec-fixture.test/v1/balance"
+```
+
+### 14. Hardcoded JSON Web Token (JWT)
+
+- **ID:** SECRET-JWT-TOKEN
+- **Severity:** High
+- **MASVS:** MASVS-STORAGE-2
+- **Confidence:** likely
+- **Source:** static
+- **Location:** `smali/com/secaudit/fixture/BootReceiver.smali:26`
+- **Occurrences:** 5
+- **Evidence:** 5 occurrence(s) in smali
+**More:** `smali/com/secaudit/fixture/BootReceiver.smali:26`, `smali/com/secaudit/fixture/MainActivity.smali:53`, `smali/com/secaudit/fixture/SyncService.smali:34`, `smali/com/secaudit/fixture/VulnApp$Bridge.smali:49`, `smali/com/secaudit/fixture/VulnApp.smali:17`
+  - `smali/com/secaudit/fixture/MainActivity.smali:53`: `const-string v1, "[REDACTED_JWT]"`
+  - `smali/com/secaudit/fixture/SyncService.smali:34`: `const-string p2, "[REDACTED_JWT]"`
+  - `smali/com/secaudit/fixture/VulnApp.smali:17`: `.field public static final AUTH_TOKEN:[REDACTED] = "[REDACTED_JWT]"`
+- **CWE:** CWE-798
+- **Description:** Hardcoded JWT found in bytecode; may grant persistent session privileges.
+- **Remediation:** Remove hardcoded JWT tokens from code; request dynamic tokens from your OAuth/OIDC authorization server.
+- **Verification:** Search sources for eyJ* tokens and verify tokens are obtained via runtime network authentication.
+```text
+const-string v0, "[REDACTED_JWT]"
+```
+
+### 15. WebView file/universal access from file URLs enabled
+
+- **ID:** WEB-FILE-ACCESS
+- **Severity:** High
+- **MASVS:** MASVS-PLATFORM-2
+- **Confidence:** likely
+- **Source:** static
+- **Location:** `smali/com/secaudit/fixture/VulnApp.smali:99`
+- **Evidence:** 1 occurrence(s) in smali [static call site: configureWebView]
+**More:** `smali/com/secaudit/fixture/VulnApp.smali:99`
+  - `smali/com/secaudit/fixture/VulnApp.smali:99`: `const/4 v1, 0x1 .line 100 invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;->setJavaScriptEnabled(Z)V .line 101 invo`
+- **CWE:** CWE-200
+- **Description:** Allows file:// pages to reach local data and other origins.
+- **Remediation:** Set setAllowFileAccess(false), setAllowFileAccessFromFileURLs(false), and setAllowUniversalAccessFromFileURLs(false).
+- **Verification:** Confirm all three WebView file-access settings are false in every WebView configuration path.
+```text
+const/4 v1, 0x1
+
+    .line 100
+    invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;->setJavaScriptEnabled(Z)V
+
+    .line 101
+    invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;->setAllowFileAccessFromFileURLs(Z)V
+```
+
+### 16. JavaScript bridge exposed to WebView
+
+- **ID:** WEB-JS-BRIDGE
+- **Severity:** High
+- **MASVS:** MASVS-PLATFORM-2
+- **Confidence:** likely
+- **Source:** static
+- **Location:** `smali/com/secaudit/fixture/VulnApp.smali:117`
+- **Evidence:** 1 occurrence(s) in smali [static call site: configureWebView]
+**More:** `smali/com/secaudit/fixture/VulnApp.smali:117`
+- **CWE:** CWE-749
+- **Description:** Injected objects are reachable by any page the WebView loads.
+- **Remediation:** Remove addJavascriptInterface or expose only a minimal, validated @JavascriptInterface API to trusted origins.
+- **Verification:** Enumerate addJavascriptInterface targets and confirm each exposed method validates input and is not reachable from arbitrary remote content.
+```text
+invoke-virtual {p1, v0, v1}, Landroid/webkit/WebView;->addJavascriptInterface(Ljava/lang/Object;Ljava/lang/String;)V
+```
+
+### 17. WebView universal file access enabled
+
+- **ID:** WEB-UNIVERSAL-FILE-ACCESS
+- **Severity:** High
+- **MASVS:** MASVS-PLATFORM-2
+- **Confidence:** likely
+- **Source:** static
+- **Location:** `smali/com/secaudit/fixture/VulnApp.smali:99`
+- **Evidence:** 1 occurrence(s) in smali [static call site: configureWebView]
+**More:** `smali/com/secaudit/fixture/VulnApp.smali:99`
+  - `smali/com/secaudit/fixture/VulnApp.smali:99`: `const/4 v1, 0x1 .line 100 invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;->setJavaScriptEnabled(Z)V .line 101 invo`
+- **CWE:** CWE-200
+- **Description:** file:// content may request any origin, letting local files be read by injected script.
+- **Remediation:** Keep setAllowUniversalAccessFromFileURLs(false) (the default) and serve page assets over https.
+- **Verification:** Search WebSettings setup code for setAllowUniversalAccessFromFileURLs(true).
+```text
+const/4 v1, 0x1
+
+    .line 100
+    invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;->setJavaScriptEnabled(Z)V
+
+    .line 101
+    invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;->setAllowFileAccessFromFileURLs(Z)V
+
+    .line 102
+    invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;->se
+```
+
+### 18. android:allowBackup=true (data extractable via backup transport)
 
 - **ID:** MANIFEST-ALLOWBACKUP
 - **Severity:** Medium
@@ -262,39 +495,7 @@ const-string v0, "AES/ECB/PKCS5Padding"
 - **Remediation:** Set android:allowBackup=false, or restrict it with androidx.androidx backup rules; exclude sensitive files explicitly.
 - **Verification:** Decoded AndroidManifest.xml carries android:allowBackup="true".
 
-### 10. Exported component without permission guard
-
-- **ID:** MANIFEST-EXPORTED-NO-PERM
-- **Severity:** Medium
-- **MASVS:** MASVS-PLATFORM-2
-- **Confidence:** confirmed
-- **Source:** static
-- **Location:** `AndroidManifest.xml`
-- **Evidence:** activity .SecretActivity is exported and declares no android:permission [runtime call: com.secaudit.fixture.obfuscated.SecretActivity]
-- **CWE:** CWE-926
-- **Description:** Activities, services, receivers or providers marked exported are reachable by any third-party app (standard launcher activities declaring MAIN and LAUNCHER are exempt).
-- **Impact:** Unauthorized component launch, intent spoofing, data leakage or privilege escalation on-device.
-- **Remediation:** Set android:exported=false where possible; otherwise guard with android:permission and validate all inputs.
-- **Verification:** Decoded AndroidManifest.xml: exported="true" and no android:permission on the component (excluding launcher activities declaring MAIN and LAUNCHER).
-- **Reachability:** `any_app` — (Exported activity reachable by any third-party app without permission guard)
-
-### 11. Exported component without permission guard
-
-- **ID:** MANIFEST-EXPORTED-NO-PERM
-- **Severity:** Medium
-- **MASVS:** MASVS-PLATFORM-2
-- **Confidence:** confirmed
-- **Source:** static
-- **Location:** `AndroidManifest.xml`
-- **Evidence:** receiver .BootReceiver is exported and declares no android:permission [runtime call: com.secaudit.fixture.obfuscated.BootReceiver]
-- **CWE:** CWE-926
-- **Description:** Activities, services, receivers or providers marked exported are reachable by any third-party app (standard launcher activities declaring MAIN and LAUNCHER are exempt).
-- **Impact:** Unauthorized component launch, intent spoofing, data leakage or privilege escalation on-device.
-- **Remediation:** Set android:exported=false where possible; otherwise guard with android:permission and validate all inputs.
-- **Verification:** Decoded AndroidManifest.xml: exported="true" and no android:permission on the component (excluding launcher activities declaring MAIN and LAUNCHER).
-- **Reachability:** `any_app` — (Exported receiver reachable by any third-party app without permission guard)
-
-### 12. Deep link / App Link handler on exported component
+### 19. Deep link / App Link handler on exported component
 
 - **ID:** MANIFEST-DEEPLINK
 - **Severity:** Medium
@@ -310,7 +511,39 @@ const-string v0, "AES/ECB/PKCS5Padding"
 - **Verification:** Decoded AndroidManifest.xml <intent-filter> with <data android:scheme>.
 - **Reachability:** `any_app` — (Exported activity reachable by any third-party app without permission guard)
 
-### 13. Legacy/deprecated cipher or hash
+### 20. Exported component without permission guard
+
+- **ID:** MANIFEST-EXPORTED-NO-PERM
+- **Severity:** Medium
+- **MASVS:** MASVS-PLATFORM-2
+- **Confidence:** confirmed
+- **Source:** static
+- **Location:** `AndroidManifest.xml`
+- **Evidence:** activity .SecretActivity is exported and declares no android:permission [static class: com.secaudit.fixture.obfuscated.SecretActivity]
+- **CWE:** CWE-926
+- **Description:** Activities, services, receivers or providers marked exported are reachable by any third-party app (standard launcher activities declaring MAIN and LAUNCHER are exempt).
+- **Impact:** Unauthorized component launch, intent spoofing, data leakage or privilege escalation on-device.
+- **Remediation:** Set android:exported=false where possible; otherwise guard with android:permission and validate all inputs.
+- **Verification:** Decoded AndroidManifest.xml: exported="true" and no android:permission on the component (excluding launcher activities declaring MAIN and LAUNCHER).
+- **Reachability:** `any_app` — (Exported activity reachable by any third-party app without permission guard)
+
+### 21. Exported component without permission guard
+
+- **ID:** MANIFEST-EXPORTED-NO-PERM
+- **Severity:** Medium
+- **MASVS:** MASVS-PLATFORM-2
+- **Confidence:** confirmed
+- **Source:** static
+- **Location:** `AndroidManifest.xml`
+- **Evidence:** receiver .BootReceiver is exported and declares no android:permission [static class: com.secaudit.fixture.obfuscated.BootReceiver]
+- **CWE:** CWE-926
+- **Description:** Activities, services, receivers or providers marked exported are reachable by any third-party app (standard launcher activities declaring MAIN and LAUNCHER are exempt).
+- **Impact:** Unauthorized component launch, intent spoofing, data leakage or privilege escalation on-device.
+- **Remediation:** Set android:exported=false where possible; otherwise guard with android:permission and validate all inputs.
+- **Verification:** Decoded AndroidManifest.xml: exported="true" and no android:permission on the component (excluding launcher activities declaring MAIN and LAUNCHER).
+- **Reachability:** `any_app` — (Exported receiver reachable by any third-party app without permission guard)
+
+### 22. Legacy/deprecated cipher or hash
 
 - **ID:** CRYPTO-LEGACY
 - **Severity:** Medium
@@ -318,18 +551,17 @@ const-string v0, "AES/ECB/PKCS5Padding"
 - **Confidence:** likely
 - **Source:** static
 - **Location:** `smali/com/secaudit/fixture/VulnApp.smali:377`
-- **Evidence:** 1 occurrence(s) in smali; impact: MD5/SHA-1, HmacMD5, SHA1withRSA, and DES-family primitives are unsuitable for cryptographic security; non-security contexts (cache keys, filenames, download hashes) are downgraded to info. [runtime call: legacyDigest]
+- **Evidence:** 1 occurrence(s) in smali [static call site: legacyDigest]
 **More:** `smali/com/secaudit/fixture/VulnApp.smali:377`
 - **CWE:** CWE-327
 - **Description:** MD5/SHA-1, HmacMD5, SHA1withRSA, and DES-family primitives are unsuitable for cryptographic security; non-security contexts (cache keys, filenames, download hashes) are downgraded to info.
-- **Impact:** MD5/SHA-1, HmacMD5, SHA1withRSA, and DES-family primitives are unsuitable for cryptographic security; non-security contexts (cache keys, filenames, download hashes) are downgraded to info.
 - **Remediation:** Replace MD5/SHA-1 and DES/RC4-family primitives with SHA-256+ or AES/GCM as appropriate for the use case.
 - **Verification:** Search decompiled sources for MessageDigest.getInstance("MD5"/"SHA-1") and DES-family Cipher instances.
 ```text
 const-string v0, "MD5"
 ```
 
-### 14. External storage used for app data
+### 23. External storage used for app data
 
 - **ID:** STORE-EXTERNAL
 - **Severity:** Medium
@@ -337,18 +569,44 @@ const-string v0, "MD5"
 - **Confidence:** likely
 - **Source:** static
 - **Location:** `smali/com/secaudit/fixture/VulnApp.smali:568`
-- **Evidence:** 1 occurrence(s) in smali; impact: Files on shared external storage are readable by other apps with storage permissions. [runtime call: storeExternalImage]
+- **Evidence:** 1 occurrence(s) in smali [static call site: storeExternalImage]
 **More:** `smali/com/secaudit/fixture/VulnApp.smali:568`
 - **CWE:** CWE-522
 - **Description:** Files on shared external storage are readable by other apps with storage permissions.
-- **Impact:** Files on shared external storage are readable by other apps with storage permissions.
 - **Remediation:** Keep app data in app-private storage or getExternalFilesDir with scoped storage; never write sensitive data to world-readable external storage.
 - **Verification:** Check FileOutputStream/getExternalStorageDirectory usage for sensitive paths and permissions.
 ```text
 invoke-static {}, Landroid/os/Environment;->getExternalStorageDirectory()Ljava/io/File;
 ```
 
-### 15. Weak SDK levels or missing latest-platform protections
+### 24. Sensitive value written to SharedPreferences, DataStore, or private file without encryption
+
+- **ID:** STORE-PLAINTEXT
+- **Severity:** Medium
+- **MASVS:** MASVS-STORAGE-1
+- **Confidence:** likely
+- **Source:** static
+- **Location:** `smali/com/secaudit/fixture/VulnApp.smali:524`
+- **Occurrences:** 3
+- **Evidence:** 3 occurrence(s) in smali [static call site: saveToken]
+**More:** `smali/com/secaudit/fixture/VulnApp.smali:510`, `smali/com/secaudit/fixture/VulnApp.smali:517`, `smali/com/secaudit/fixture/VulnApp.smali:524`
+  - `smali/com/secaudit/fixture/VulnApp.smali:510`: `const-string v0, "auth_token" .line 75 invoke-interface {p1, v0, p2}, Landroid/content/SharedPreferences$Editor;->putStr`
+  - `smali/com/secaudit/fixture/VulnApp.smali:517`: `const-string v0, "user_pin" .line 76 invoke-interface {p1, v0, p3}, Landroid/content/SharedPreferences$Editor;->putStrin`
+  - `smali/com/secaudit/fixture/VulnApp.smali:524`: `const-string p3, "password" const-string v0, "Sup3rS3cretDbPwd!" .line 77 invoke-interface {p1, p3, v0}, Landroid/conten`
+- **CWE:** CWE-312
+- **Description:** Plaintext credentials/PII in app-private SharedPreferences are readable when backup or root is available.
+- **Remediation:** Encrypt sensitive values using Jetpack DataStore with Google Tink AEAD backed by AndroidKeyStore before persisting keys or files.
+- **Verification:** Confirm token/password/secret keys are written only through Tink/AndroidKeyStore-encrypted DataStore or equivalent.
+```text
+const-string p3, "password"
+
+    const-string v0, "Sup3rS3cretDbPwd!"
+
+    .line 77
+    invoke-interface {p1, p3, v0}, Landroid/content/SharedPreferences$Editor;->putString(Ljava/lang/String;Ljava/lang/String;)Landroid/content/SharedPreferences$Editor;
+```
+
+### 25. Weak SDK levels or missing latest-platform protections
 
 - **ID:** MANIFEST-SDK
 - **Severity:** Low
@@ -363,7 +621,28 @@ invoke-static {}, Landroid/os/Environment;->getExternalStorageDirectory()Ljava/i
 - **Remediation:** Raise targetSdk to a current level and retire support for legacy Android versions.
 - **Verification:** Decoded AndroidManifest.xml uses-sdk.
 
-### 16. Exported component inventory
+### 26. WebView JavaScript execution enabled
+
+- **ID:** WEB-JS-ENABLED
+- **Severity:** Low
+- **MASVS:** MASVS-PLATFORM-2
+- **Confidence:** likely
+- **Source:** static
+- **Location:** `smali/com/secaudit/fixture/VulnApp.smali:99`
+- **Evidence:** 1 occurrence(s) in smali [static call site: configureWebView]
+**More:** `smali/com/secaudit/fixture/VulnApp.smali:99`
+- **CWE:** CWE-749
+- **Description:** Only an issue when combined with remote content or bridges.
+- **Remediation:** Disable JavaScript unless required; when enabled, restrict file access, avoid bridges, and validate all navigations.
+- **Verification:** Confirm setJavaScriptEnabled(true) is paired with safe file/URL access settings and no JS bridge.
+```text
+const/4 v1, 0x1
+
+    .line 100
+    invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;->setJavaScriptEnabled(Z)V
+```
+
+### 27. Exported component inventory
 
 - **ID:** MANIFEST-EXPORTED-COMPONENTS
 - **Severity:** Informational
@@ -379,7 +658,7 @@ invoke-static {}, Landroid/os/Environment;->getExternalStorageDirectory()Ljava/i
 - **Verification:** Decoded AndroidManifest.xml export analysis.
 - **Reachability:** `any_app` — (5 any app; 0 unresolved edge(s))
 
-### 17. APK signed with modern signature schemes (v2/v3+)
+### 28. APK signed with modern signature schemes (v2/v3+)
 
 - **ID:** MANIFEST-SIGNING-MODERN
 - **Severity:** Informational
@@ -430,6 +709,7 @@ invoke-static {}, Landroid/os/Environment;->getExternalStorageDirectory()Ljava/i
   yield partial coverage.
 - Runtime testing was performed with test accounts owned by the operator.
 - Static coverage limitation: jadx produced no Java sources; fell back to smali scan.
+- Static coverage limitation: smali fallback covers 52/109 code rules (57 Java-AST/Kotlin rules skipped).
 
 ## Software Bill of Materials (SBOM)
 
@@ -437,11 +717,62 @@ SCA stage was not run; bundled library inventory not assessed.
 
 ## Appendix B — Analyst triage (unverified leads)
 
-**Count:** 4
+**Count:** 9
 
 _Potential findings represent heuristic leads that carry reduced weight (0.35) in the risk score and cannot gate the build._
 
-### 1. Shell command execution from app code
+### B1. Key material stored outside Android Keystore
+
+- **ID:** CRYPTO-KEYSTORE
+- **Severity:** High
+- **MASVS:** MASVS-CRYPTO-1
+- **Confidence:** potential
+- **Source:** static
+- **Location:** `smali/com/secaudit/fixture/VulnApp.smali:269`
+- **Occurrences:** 3
+- **Evidence:** 3 occurrence(s) in smali [static class: com.secaudit.fixture.VulnApp]
+**More:** `smali/com/secaudit/fixture/VulnApp.smali:155`, `smali/com/secaudit/fixture/VulnApp.smali:212`, `smali/com/secaudit/fixture/VulnApp.smali:269`
+  - `smali/com/secaudit/fixture/VulnApp.smali:155`: `invoke-direct {v1, v2, v3}, Ljavax/crypto/spec/SecretKeySpec;-><init>([BLjava/lang/String;)V`
+- **CWE:** CWE-922
+- **Description:** Keys derived from app bytes live in memory outside hardware-backed AndroidKeyStore.
+- **Remediation:** Create keys inside AndroidKeyStore (KeyGenParameterSpec) or derive them from a keystore-held master key; never build SecretKeySpec from a literal.
+- **Verification:** Confirm SecretKeySpec is not constructed from hardcoded bytes and Cipher.init uses a KeyStore key.
+```text
+invoke-direct {v2, v3, v4}, Ljavax/crypto/spec/SecretKeySpec;-><init>([BLjava/lang/String;)V
+```
+
+### B2. Hardcoded IV / salt in crypto setup
+
+- **ID:** CRYPTO-STATICIV
+- **Severity:** High
+- **MASVS:** MASVS-CRYPTO-2
+- **Confidence:** potential
+- **Source:** static
+- **Location:** `smali/com/secaudit/fixture/VulnApp.smali:261`
+- **Occurrences:** 2
+- **Evidence:** 2 occurrence(s) in smali [static class: com.secaudit.fixture.VulnApp]
+**More:** `smali/com/secaudit/fixture/VulnApp.smali:204`, `smali/com/secaudit/fixture/VulnApp.smali:261`
+  - `smali/com/secaudit/fixture/VulnApp.smali:204`: `const-string v3, "sk_live_9f2a7c41" invoke-virtual {v3}, Ljava/lang/String;->getBytes()[B move-result-object v3 const-st`
+  - `smali/com/secaudit/fixture/VulnApp.smali:261`: `const-string v3, "sk_live_9f2a7c41" invoke-virtual {v3}, Ljava/lang/String;->getBytes()[B move-result-object v3 const-st`
+- **CWE:** CWE-329
+- **Description:** Static IV/salt defeats semantic security; must be random per record.
+- **Remediation:** Never hardcode IVs or salts; generate them with SecureRandom and store only the per-record IV with the ciphertext.
+- **Verification:** Inspect crypto setup for byte[] constants passed to IvParameterSpec/Arrays.copyOf.
+```text
+const-string v3, "sk_live_9f2a7c41"
+
+    invoke-virtual {v3}, Ljava/lang/String;->getBytes()[B
+
+    move-result-object v3
+
+    const-string v4, "AES"
+
+    invoke-direct {v2, v3, v4}, Ljavax/crypto/spec/SecretKeySpec;-><init>([BLjava/lang/String;)V
+
+    new-instance v3, Ljavax/crypto/spec/IvParameter
+```
+
+### B3. Shell command execution from app code
 
 - **ID:** IPC-EXEC
 - **Severity:** High
@@ -449,18 +780,86 @@ _Potential findings represent heuristic leads that carry reduced weight (0.35) i
 - **Confidence:** potential
 - **Source:** static
 - **Location:** `smali/com/secaudit/fixture/VulnApp.smali:485`
-- **Evidence:** 1 occurrence(s) in smali; impact: Runtime.exec / ProcessBuilder shells out from the app; review arguments for attacker-controlled input. [runtime call: runRootCheck]
+- **Evidence:** 1 occurrence(s) in smali [static call site: runRootCheck]
 **More:** `smali/com/secaudit/fixture/VulnApp.smali:485`
 - **CWE:** CWE-78
 - **Description:** Runtime.exec / ProcessBuilder shells out from the app; review arguments for attacker-controlled input.
-- **Impact:** Runtime.exec / ProcessBuilder shells out from the app; review arguments for attacker-controlled input.
 - **Remediation:** Avoid Runtime.exec/ProcessBuilder where possible; if required, use fixed commands with allowlisted arguments and no user input.
 - **Verification:** Review every Runtime/ProcessBuilder call for attacker-controlled command or argument construction.
 ```text
 invoke-virtual {v0, v1}, Ljava/lang/Runtime;->exec([Ljava/lang/String;)Ljava/lang/Process;
 ```
 
-### 2. Sensitive data broadcast without permission
+### B4. Hardcoded credential-shaped literal
+
+- **ID:** SECRET-ASSIGN
+- **Severity:** High
+- **MASVS:** MASVS-STORAGE-2
+- **Confidence:** potential
+- **Source:** static
+- **Location:** `smali/com/secaudit/fixture/VulnApp.smali:524`
+- **Occurrences:** 5
+- **Evidence:** 5 occurrence(s) in smali [static class: com.secaudit.fixture.VulnApp]
+**More:** `smali/com/secaudit/fixture/VulnApp.smali:15`, `smali/com/secaudit/fixture/VulnApp.smali:17`, `smali/com/secaudit/fixture/VulnApp.smali:19`, `smali/com/secaudit/fixture/VulnApp.smali:450`, `smali/com/secaudit/fixture/VulnApp.smali:524`
+  - `smali/com/secaudit/fixture/VulnApp.smali:15`: `.field public static final API_KEY:[REDACTED] = "sk_live_9f2a[REDACTED]"`
+  - `smali/com/secaudit/fixture/VulnApp.smali:17`: `.field public static final AUTH_TOKEN:[REDACTED] = "[REDACTED_JWT]"`
+  - `smali/com/secaudit/fixture/VulnApp.smali:19`: `.field private static final DB_PASSWORD:[REDACTED] = "Sup3rS3cretDbPwd!"`
+- **CWE:** CWE-798
+- **Description:** Hardcoded credential-shaped constant or literal found in bytecode.
+- **Remediation:** Move credentials out of source/APK into server-issued tokens, Android Keystore, or build-time injection excluded from artifacts; rotate any exposed value.
+- **Verification:** Manually triage each match to confirm whether it is a real secret; rotate confirmed secrets.
+```text
+const-string p3, "password"
+
+    const-string v0, "Sup3rS3cretDbPwd!"
+```
+
+### B5. Untrusted Intent extra consumed without validation
+
+- **ID:** IPC-EXPLICIT-INTENT
+- **Severity:** Medium
+- **MASVS:** MASVS-PLATFORM-3
+- **Confidence:** potential
+- **Source:** static
+- **Location:** `smali/com/secaudit/fixture/VulnApp.smali:350`
+- **Occurrences:** 2
+- **Evidence:** 2 occurrence(s) in smali [static call site: handleIntent]
+**More:** `smali/com/secaudit/fixture/VulnApp.smali:328`, `smali/com/secaudit/fixture/VulnApp.smali:350`
+  - `smali/com/secaudit/fixture/VulnApp.smali:328`: `invoke-virtual {v0, v2}, Landroid/content/Intent;->getStringExtra(Ljava/lang/String;)Ljava/lang/String;`
+- **CWE:** CWE-20
+- **Description:** Intent extras from exported components are attacker-controlled.
+- **Remediation:** Validate type, action, package, and every extra of incoming Intents; reject unexpected extras and verify caller permissions on exported components.
+- **Verification:** Trace getStringExtra/getParcelableExtra/getSerializableExtra values to their use; confirm exported components check permissions and input.
+```text
+invoke-virtual {p1, v0}, Landroid/content/Intent;->getParcelableExtra(Ljava/lang/String;)Landroid/os/Parcelable;
+```
+
+### B6. Possibly sensitive data written to logcat
+
+- **ID:** LOG-SENSITIVE
+- **Severity:** Medium
+- **MASVS:** MASVS-PRIVACY-1
+- **Confidence:** potential
+- **Source:** static
+- **Location:** `smali/com/secaudit/fixture/VulnApp.smali:414`
+- **Evidence:** 1 occurrence(s) in smali [static call site: logSession]
+**More:** `smali/com/secaudit/fixture/VulnApp.smali:414`
+  - `smali/com/secaudit/fixture/VulnApp.smali:414`: `const-string v1, "token=" invoke-direct {v0, v1}, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V invoke-virtual `
+- **CWE:** CWE-532
+- **Description:** Logcat is readable by privileged debugging tools or bugreport captures.
+- **Remediation:** Remove sensitive values from Log.* calls or gate them behind a debug-only, redacted logger.
+- **Verification:** Search Log.* calls for tokens/passwords/PII and confirm release builds disable verbose logging.
+```text
+const-string v1, "token="
+
+    invoke-direct {v0, v1}, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
+
+    invoke-virtual {v0, p1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+
+    invoke-virtual {v0}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
+```
+
+### B7. Sensitive data broadcast without permission
 
 - **ID:** PRIV-BROADCAST
 - **Severity:** Medium
@@ -468,33 +867,17 @@ invoke-virtual {v0, v1}, Ljava/lang/Runtime;->exec([Ljava/lang/String;)Ljava/lan
 - **Confidence:** potential
 - **Source:** static
 - **Location:** `smali/com/secaudit/fixture/VulnApp.smali:65`
-- **Evidence:** 1 occurrence(s) in smali; impact: Unprotected broadcasts are visible to any receiver-declaring app. [runtime call: broadcastToken]
+- **Evidence:** 1 occurrence(s) in smali [static call site: broadcastToken]
 **More:** `smali/com/secaudit/fixture/VulnApp.smali:65`
 - **CWE:** CWE-927
 - **Description:** Unprotected broadcasts are visible to any receiver-declaring app.
-- **Impact:** Unprotected broadcasts are visible to any receiver-declaring app.
 - **Remediation:** Use LocalBroadcastManager or protect sendBroadcast with a signature permission and validate extras; avoid broadcasting sensitive data.
 - **Verification:** List sendBroadcast* call sites and confirm receiver permissions/scope.
 ```text
 invoke-virtual {p1, v0}, Landroid/content/Context;->sendBroadcast(Landroid/content/Intent;)V
 ```
 
-### 3. No certificate pinning declared
-
-- **ID:** MANIFEST-NO-PINNING
-- **Severity:** Informational
-- **MASVS:** MASVS-NETWORK-2
-- **Confidence:** potential
-- **Source:** static
-- **Location:** ``
-- **Evidence:** no pin-set in network_security_config and no CertificatePinner in code
-- **CWE:** CWE-295
-- **Description:** No pin-set / CertificatePinner evidence found in config or code.
-- **Impact:** TLS interception with any CA cert would succeed where the client trusts it.
-- **Remediation:** Pin public keys for high-value hosts (with a backup pin) using the standard OkHttp CertificatePinner or network_security_config pin-set.
-- **Verification:** Absence of pin-set in res/xml/*.xml and CertificatePinner in decompiled code.
-
-### 4. No FLAG_SECURE protection on activity
+### B8. No FLAG_SECURE protection on activity
 
 - **ID:** MANIFEST-FLAG-SECURE
 - **Severity:** Informational
@@ -508,4 +891,19 @@ invoke-virtual {p1, v0}, Landroid/content/Context;->sendBroadcast(Landroid/conte
 - **Impact:** Screenshots and screen-recording of sensitive screens are possible.
 - **Remediation:** Call getWindow().setFlags(FLAG_SECURE, FLAG_SECURE) on screens rendering credentials or financial data.
 - **Verification:** Absence of FLAG_SECURE in decompiled sources.
+
+### B9. No certificate pinning declared
+
+- **ID:** MANIFEST-NO-PINNING
+- **Severity:** Informational
+- **MASVS:** MASVS-NETWORK-2
+- **Confidence:** potential
+- **Source:** static
+- **Location:** ``
+- **Evidence:** no pin-set in network_security_config and no CertificatePinner in code
+- **CWE:** CWE-295
+- **Description:** No pin-set / CertificatePinner evidence found in config or code.
+- **Impact:** TLS interception with any CA cert would succeed where the client trusts it.
+- **Remediation:** Pin public keys for high-value hosts (with a backup pin) using the standard OkHttp CertificatePinner or network_security_config pin-set.
+- **Verification:** Absence of pin-set in res/xml/*.xml and CertificatePinner in decompiled code.
 

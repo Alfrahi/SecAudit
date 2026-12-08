@@ -525,3 +525,36 @@ class TestPrecisionHarness(unittest.TestCase):
         self.assertEqual(ov_merged["active_rules_total"], 225)
         self.assertEqual(ov_merged["rules_with_positive_coverage"], 225)
         self.assertEqual(ov_merged["unlabelled_findings"], 0)
+
+    def test_surface_recall_obfuscated_parity_and_cross_engine_merge(self):
+        from lib import correlate as CORR
+
+        # Verify evaluate_corpus populates by_surface and obfuscated_parity metrics
+        report, _ = PH.run_synthetic_harness()
+        self.assertIn("by_surface", report)
+        self.assertIn("code", report["by_surface"])
+        self.assertIn("manifest", report["by_surface"])
+
+        base_exp = {"package": "com.secaudit.fixture", "rules": {"NET-CLEARTEXT": {"expected": "fire"}, "CRYPTO-ECB": {"expected": "fire"}}}
+        obf_exp = {"package": "com.secaudit.fixture.obfuscated", "rules": {"NET-CLEARTEXT": {"expected": "fire"}, "CRYPTO-ECB": {"expected": "fire"}}}
+        rep_pair = PH.evaluate_corpus(
+            {"com.secaudit.fixture": base_exp, "com.secaudit.fixture.obfuscated": obf_exp},
+            {
+                "com.secaudit.fixture": [{"rule_id": "NET-CLEARTEXT"}, {"rule_id": "CRYPTO-ECB"}],
+                "com.secaudit.fixture.obfuscated": [{"rule_id": "NET-CLEARTEXT"}],
+            },
+            known_rules={"NET-CLEARTEXT", "CRYPTO-ECB"},
+        )
+        self.assertEqual(rep_pair["overall"]["obfuscated_vs_baseline_recall"], 0.5)
+        ok, msgs = PH.check_thresholds(rep_pair, {"min_precision": 1.0, "min_recall": 0.5, "max_fp": 0, "max_fn": 5, "min_obfuscated_vs_baseline_recall": 0.7})
+        self.assertFalse(ok)
+        self.assertTrue(any("Obfuscated recall vs baseline" in m for m in msgs))
+
+        # Verify precision evaluation remains accurate after cross-engine correlation merges
+        merged = CORR.correlate_findings([
+            {"rule_id": "NET-CLEARTEXT", "severity": "high", "confidence": "likely", "location": "Api.java:10", "cls": "com.example.Api", "method": "call", "sources": ["static"]},
+            {"rule_id": "FLOW-DEVICE-ID-NETWORK", "canonical_rule_id": "NET-CLEARTEXT", "severity": "high", "confidence": "potential", "location": "Api.java:10", "cls": "com.example.Api", "method": "call", "sources": ["flowdroid"], "code_flows": [{"file": "Api.java", "line": 10}]},
+        ], log_summary=False)
+        fx_eval = PH.evaluate_fixture({"package": "com.example", "rules": {"NET-CLEARTEXT": {"expected": "fire", "confidence": ["likely"], "severity": ["high"]}}}, merged)
+        self.assertEqual(fx_eval["tp"], 1)
+        self.assertEqual(fx_eval["mismatches"], [])

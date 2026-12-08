@@ -7,6 +7,7 @@ provenance records and never promoting confidence from merging alone.
 from __future__ import annotations
 
 import copy
+import json
 import re
 from pathlib import Path
 from typing import Any
@@ -337,6 +338,129 @@ def _same_finding_id(a: dict, b: dict) -> bool:
     return bool(fa and fb and fa == fb)
 
 
+def _merge_code_flows(dst: dict[str, Any], src: dict[str, Any]) -> None:
+    """Union redacted ``code_flows`` steps from ``dst`` and ``src`` into ``dst``."""
+    dst_extra_raw = dst.get("extra")
+    src_extra_raw = src.get("extra")
+    dst_extra: dict[str, Any] = dst_extra_raw if isinstance(dst_extra_raw, dict) else {}
+    src_extra: dict[str, Any] = src_extra_raw if isinstance(src_extra_raw, dict) else {}
+    raw_lists = [
+        dst.get("code_flows"),
+        dst_extra.get("code_flows"),
+        src.get("code_flows"),
+        src_extra.get("code_flows"),
+    ]
+    combined: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for candidate in raw_lists:
+        if not isinstance(candidate, list):
+            continue
+        for step in candidate:
+            if not isinstance(step, dict):
+                continue
+            cleaned = C.redact_data(copy.deepcopy(step))
+            try:
+                sig = json.dumps(cleaned, sort_keys=True, default=str)
+            except TypeError:
+                sig = str(cleaned)
+            if sig in seen:
+                continue
+            seen.add(sig)
+            combined.append(cleaned)
+            if len(combined) >= 50:
+                break
+        if len(combined) >= 50:
+            break
+    if combined:
+        dst["code_flows"] = combined
+        if isinstance(dst.get("extra"), dict) and "code_flows" in dst["extra"]:
+            dst["extra"]["code_flows"] = copy.deepcopy(combined)
+
+
+def _preserve_richer_evidence(
+    dst: dict[str, Any],
+    src: dict[str, Any],
+    *,
+    src_engine: str,
+    mobsf_cross_file: bool = False,
+) -> None:
+    """Preserve non-primary code_flows, evidence/snippet summaries, and extra fields across merges."""
+    _merge_code_flows(dst, src)
+
+    if not mobsf_cross_file:
+        dst_ev = str(dst.get("evidence") or "")
+        src_ev = str(src.get("evidence") or "")
+        dst_snip = str(dst.get("snippet") or "")
+        src_snip = str(src.get("snippet") or "")
+        diff_ev = bool(dst_ev and src_ev and _norm(src_ev) != _norm(dst_ev))
+        diff_snip = bool(dst_snip and src_snip and _norm(src_snip) != _norm(dst_snip))
+        if diff_ev or diff_snip:
+            merged_ev: list[dict[str, Any]] = [
+                copy.deepcopy(e) for e in (dst.get("merged_evidence") or []) if isinstance(e, dict)
+            ]
+            entry: dict[str, Any] = {
+                "engine": src_engine,
+                "rule_id": str((src.get("also_reported_as") or [src.get("rule_id")])[0] or ""),
+            }
+            if src.get("location"):
+                entry["location"] = C.redact(str(src["location"]))
+            if src_ev:
+                entry["evidence"] = C.redact(src_ev)
+            if src_snip and _norm(src_snip) != _norm(dst_snip):
+                entry["snippet"] = C.redact(src_snip)
+            seen_ev = {
+                (
+                    str(e.get("engine") or ""),
+                    str(e.get("rule_id") or ""),
+                    _norm(e.get("evidence", "")),
+                    _norm(e.get("snippet", "")),
+                )
+                for e in merged_ev
+            }
+            sig = (
+                entry["engine"],
+                entry["rule_id"],
+                _norm(entry.get("evidence", "")),
+                _norm(entry.get("snippet", "")),
+            )
+            if sig not in seen_ev and len(merged_ev) < 8:
+                merged_ev.append(entry)
+            if merged_ev:
+                dst["merged_evidence"] = merged_ev
+
+    src_extra = src.get("extra")
+    if isinstance(src_extra, dict) and src_extra:
+        skip_keys = {"locations", "occurrences", "locations_truncated", "code_flows"}
+        dst_extra_raw = dst.get("extra")
+        dst_extra: dict[str, Any] = dict(dst_extra_raw) if isinstance(dst_extra_raw, dict) else {}
+        safe_eng = re.sub(r"[^a-z0-9_]+", "_", src_engine.lower()).strip("_") or "other"
+        changed = False
+        for k, v in src_extra.items():
+            if k in skip_keys or v in (None, "", [], {}):
+                continue
+            rv = copy.deepcopy(C.redact_data(v))
+            if k not in dst_extra or dst_extra[k] in (None, "", [], {}):
+                dst_extra[k] = rv
+                changed = True
+            elif dst_extra[k] != rv:
+                alt_key = f"{k}__{safe_eng}"
+                if alt_key not in dst_extra:
+                    dst_extra[alt_key] = rv
+                    changed = True
+        if changed and dst_extra:
+            dst["extra"] = dst_extra
+
+    src_rjk = src.get("runtime_join_key")
+    if isinstance(src_rjk, dict) and src_rjk:
+        dst_rjk = dst.get("runtime_join_key")
+        if not isinstance(dst_rjk, dict) or not dst_rjk:
+            dst["runtime_join_key"] = copy.deepcopy(C.redact_data(src_rjk))
+        else:
+            for rk, rv in src_rjk.items():
+                if rv and not dst_rjk.get(rk):
+                    dst_rjk[rk] = C.redact_data(rv)
+
+
 def merge_into(
     dst: dict,
     src: dict,
@@ -410,6 +534,14 @@ def merge_into(
             refs_list.append(r)
     if refs_list:
         dst["references"] = refs_list[:10]
+
+    src_primary_engine = sorted(engine_sources(src))[0] if engine_sources(src) else "external"
+    _preserve_richer_evidence(
+        dst,
+        src,
+        src_engine=src_primary_engine,
+        mobsf_cross_file=mobsf_cross_file,
+    )
 
     if not mobsf_cross_file:
         if not dst.get("evidence") and src.get("evidence"):
@@ -904,7 +1036,7 @@ def correlate_findings(
 
     def _is_aux_only(item: dict) -> bool:
         srcs = sources_of(item)
-        return bool(srcs) and srcs <= {"mobsf", "semgrep"}
+        return bool(srcs) and srcs <= {"mobsf", "semgrep", "flowdroid"}
 
     def _is_local_static_side(item: dict) -> bool:
         return not _is_dynamic_only(item) and not _is_aux_only(item)
@@ -1003,7 +1135,12 @@ def correlate_findings(
                 # auxiliary finding (MobSF/Semgrep) shares the exact key and
                 # was processed earlier.
                 anchored = dict(f)
-                prev_reason = "semgrep" if sources_of(prev) == {"semgrep"} else "mobsf"
+                prev_srcs = sources_of(prev)
+                prev_reason = (
+                    "semgrep"
+                    if prev_srcs == {"semgrep"}
+                    else ("flowdroid" if prev_srcs == {"flowdroid"} else "mobsf")
+                )
                 _replace_aux_anchor(anchored, prev, prev_reason, canonical, rule_hits)
                 f_anchors = extract_anchors(anchored)
                 extra_sg = [
@@ -1013,6 +1150,13 @@ def correlate_findings(
                     in ("exact_method", "class_fallback", "smali_fallback")
                 ]
                 _absorb_aux_list(anchored, extra_sg, "semgrep", canonical, rule_hits)
+                extra_fd = [
+                    m for m in list(rule_hits)
+                    if sources_of(m) == {"flowdroid"}
+                    and match_pair(f_anchors, extract_anchors(m))[0]
+                    in ("exact_method", "class_fallback", "smali_fallback")
+                ]
+                _absorb_aux_list(anchored, extra_fd, "flowdroid", canonical, rule_hits)
                 exact[key] = anchored
             else:
                 _fold(prev, f, "exact", canonical)
@@ -1088,7 +1232,26 @@ def correlate_findings(
                 _fold(match, f, "semgrep", canonical)
                 exact[key] = match
                 continue
-        elif not _is_dynamic_only(f):
+        elif sources_of(f) == {"flowdroid"}:
+            local_cands = [m for m in rule_hits if _is_local_static_side(m)]
+            match = None
+            if local_cands:
+                f_anchors = extract_anchors(f)
+                for lc in local_cands:
+                    tier, _ = match_pair(extract_anchors(lc), f_anchors)
+                    if tier in ("exact_method", "class_fallback", "smali_fallback"):
+                        match = lc
+                        break
+                if match is None and len(local_cands) == 1 and not has_entity_context(f_anchors):
+                    if corr_enabled:
+                        deferred_cross_engine.append((local_cands[0], f))
+                    else:
+                        match = local_cands[0]
+            if match is not None:
+                _fold(match, f, "flowdroid", canonical)
+                exact[key] = match
+                continue
+        elif not _is_dynamic_only(f) and sources_of(f) != {"flowdroid"}:
             f_anchors = extract_anchors(f)
             mobsf_cands = [
                 m for m in rule_hits
@@ -1102,6 +1265,30 @@ def correlate_findings(
                 and match_pair(f_anchors, extract_anchors(m))[0]
                 in ("exact_method", "class_fallback", "smali_fallback")
             ]
+            fd_cands = (
+                [
+                    m for m in rule_hits
+                    if _is_aux_only(m)
+                    and "flowdroid" in sources_of(m)
+                    and not (set(sources_of(m)) & {"mobsf", "semgrep"})
+                    and match_pair(f_anchors, extract_anchors(m))[0]
+                    in ("exact_method", "class_fallback", "smali_fallback")
+                ]
+                if _is_local_static_side(f)
+                else []
+            )
+            deferred_flowdroid = (
+                [
+                    m for m in rule_hits
+                    if _is_aux_only(m)
+                    and "flowdroid" in sources_of(m)
+                    and not (set(sources_of(m)) & {"mobsf", "semgrep"})
+                    and not has_entity_context(extract_anchors(m))
+                    and not any(_is_local_static_side(x) for x in rule_hits)
+                ]
+                if corr_enabled and _is_local_static_side(f)
+                else []
+            )
 
             anchored_out: dict | None = None
             deferred_mobsf: list[dict] = []
@@ -1125,11 +1312,25 @@ def correlate_findings(
                     _absorb_aux_list(anchored_out, remaining_sg[1:], "semgrep", canonical, rule_hits)
                 else:
                     _absorb_aux_list(anchored_out, remaining_sg, "semgrep", canonical, rule_hits)
+                absorbed_ids.update(id(m) for m in remaining_sg)
 
-            if deferred_mobsf:
+            remaining_fd = [m for m in fd_cands if id(m) not in absorbed_ids]
+            if remaining_fd:
+                if anchored_out is None:
+                    anchored_out = dict(f)
+                    _replace_aux_anchor(anchored_out, remaining_fd[0], "flowdroid", canonical, rule_hits)
+                    _absorb_aux_list(anchored_out, remaining_fd[1:], "flowdroid", canonical, rule_hits)
+                else:
+                    _absorb_aux_list(anchored_out, remaining_fd, "flowdroid", canonical, rule_hits)
+                absorbed_ids.update(id(m) for m in remaining_fd)
+
+            remaining_deferred_fd = [df for df in deferred_flowdroid if id(df) not in absorbed_ids]
+            if deferred_mobsf or remaining_deferred_fd:
                 target_local = anchored_out if anchored_out is not None else f
                 for dm in deferred_mobsf:
                     deferred_cross_engine.append((target_local, dm))
+                for df in remaining_deferred_fd:
+                    deferred_cross_engine.append((target_local, df))
 
             if anchored_out is not None:
                 exact[key] = anchored_out
@@ -1165,7 +1366,7 @@ def correlate_findings(
     # finding of the rule is placed.
     if corr_enabled:
         for local_f, copy in deferred_cross_engine:
-            canon = str(local_f.get("rule_id") or "")
+            canon = str(local_f.get("canonical_rule_id") or canonical_rule_id(str(local_f.get("rule_id") or "")))
             locals_of_rule = [
                 m for m in by_rule.get(canon, [])
                 if _is_local_static_side(m)
@@ -1176,7 +1377,8 @@ def correlate_findings(
                 # arbitrary site: the flag scan below marks it for review.
                 continue
             anchored = dict(local_f)
-            _fold(anchored, copy, "mobsf", canon)
+            fold_reason = "flowdroid" if sources_of(copy) == {"flowdroid"} else "mobsf"
+            _fold(anchored, copy, fold_reason, canon)
             # The anchored finding takes the local finding's place and the
             # copy is absorbed, mirroring the inline fold path.
             merged[:] = [

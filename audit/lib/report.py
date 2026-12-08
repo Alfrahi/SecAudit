@@ -63,6 +63,7 @@ from .report_arbitrate import (
     SEV_DOWNGRADE,
     _arbitration_section,
     apply_arbitration,
+    apply_taint_corroboration,
 )
 from .report_load import (
     _backfill_metadata,
@@ -121,7 +122,7 @@ from .report_render import (
 )
 
 
-def _compact_coverage_payload(cov_doc: dict) -> dict[str, Any]:
+def _compact_coverage_payload(cov_doc: dict, plugins_status: dict[str, Any] | None = None) -> dict[str, Any]:
     """Return compact structured coverage summary without full rule-list bloat."""
     return {
         "stages": cov_doc.get("stages", {}),
@@ -137,6 +138,7 @@ def _compact_coverage_payload(cov_doc: dict) -> dict[str, Any]:
             }
             for ctrl in (cov_doc.get("controls") or [])
         ],
+        **({"plugins": plugins_status} if plugins_status else {}),
         **({"crossplatform": cov_doc["crossplatform"]} if "crossplatform" in cov_doc else {}),
         **({"dynamic": cov_doc["dynamic"]} if "dynamic" in cov_doc else {}),
     }
@@ -209,6 +211,17 @@ def _deps_from_cdx(path: Path) -> list[dict] | None:
     return out
 
 
+def _engagement_info(cfg: C.Config | dict | None = None) -> dict[str, str]:
+    """Structured non-empty engagement metadata from ``project.*`` config."""
+    proj = C.as_config(cfg).get("project", {}) or {}
+    out: dict[str, str] = {}
+    for key in ("name", "engagement", "authorization_ref"):
+        val = str(proj.get(key) or "").strip()
+        if val:
+            out[key] = val
+    return out
+
+
 def render_app(apk: Path, include_potential: bool = False,
                cfg: C.Config | dict | None = None,
                fmt: str = "markdown",
@@ -221,9 +234,20 @@ def render_app(apk: Path, include_potential: bool = False,
     suppressed = [f for f in findings if f.get("suppressed")]
     inv = C.read_json(C.work_dir(cfg=c) / slug / "inventory.json") or {}
     score, rating = _score(findings, include_potential=include_potential, cfg=c)
+    score_basis = explain_score(findings, include_potential=include_potential, cfg=c)
+    score_explanation = (
+        f"\n```text\n{format_explain_score_text(score_basis)}\n```\n"
+        if bool(c.get("report.explain_score_in_report", True))
+        else ""
+    )
     pos = [f for f in active if _is_positive(f)]
-    pos_block = "\n".join(f"- {C.redact(str(f.get('title', 'Untitled finding')))} — {C.redact(str(f.get('evidence') or ''))}"
-                          for f in pos[:10]) or "- none detected"
+    pos_lines = [
+        f"- {C.redact(str(f.get('title', 'Untitled finding')))} — {C.redact(str(f.get('evidence') or ''))}"
+        for f in pos[:10]
+    ]
+    if len(pos) > 10:
+        pos_lines.append(f"- _Showing 10 of {len(pos)} positive controls detected._")
+    pos_block = "\n".join(pos_lines) or "- none detected"
     weights = _active_weights(include_potential=include_potential, cfg=c)
     sdk_findings = [f for f in active if f.get("origin") == "sdk"]
     app_findings = [f for f in active if f.get("origin") != "sdk"]
@@ -314,6 +338,7 @@ def render_app(apk: Path, include_potential: bool = False,
         stage_status=status,
         stale_after_days=_stale_after_days(cfg=c),
         platform=platform_val,
+        include_potential=include_potential,
     )
     framework = _framework_of(inv, slug, cfg=c)
     appendix_b = _appendix_b(potential_leads, weights=weights, include_potential=include_potential, cfg=c)
@@ -393,11 +418,13 @@ def render_app(apk: Path, include_potential: bool = False,
         scanned_b = int(xplat_cov.get("text_scanned_bytes", 0)) + int(
             xplat_cov.get("binary_strings_scanned_bytes", 0)
         )
+        ext_b = xplat_cov.get("binary_string_bytes_extracted")
+        ext_part = f" (extracted={ext_b}B)" if ext_b is not None else ""
         coverage_notes += (
             f"\n\n_Coverage note (cross-platform static): framework={xplat_cov.get('framework', 'unknown')}, "
             f"artifacts={xplat_cov.get('artifacts_scanned', 0)}/{xplat_cov.get('artifacts_found', 0)}, "
             f"scanned={scanned_b}B (text={xplat_cov.get('text_scanned_bytes', 0)}B, "
-            f"binary_strings={xplat_cov.get('binary_strings_scanned_bytes', 0)}B), "
+            f"binary_strings={xplat_cov.get('binary_strings_scanned_bytes', 0)}B{ext_part}), "
             f"opaque={xplat_cov.get('opaque_bytes', 0)}B, "
             f"cap_skipped={xplat_cov.get('skipped_cap_bytes', 0)}B._"
         )
@@ -406,19 +433,43 @@ def render_app(apk: Path, include_potential: bool = False,
         dyn_note = COV._clean_reason(COV.dynamic_coverage_summary(dyn_cov), escape_pipes=False)
         if dyn_note:
             coverage_notes += f"\n\n_Coverage note (dynamic): {dyn_note}._"
+    plugins_status = COV.plugin_status_notes(C.work_dir(cfg=c) / slug, cfg=c, platform=platform_val)
+    for pname, pinfo in sorted(plugins_status.items()):
+        pst = str(pinfo.get("status") or "")
+        if pst in ("unavailable", "error", "timeout", "denied_network", "not_run", "partial"):
+            preason = COV._clean_reason(pinfo.get("reason") or pst, escape_pipes=False)
+            coverage_notes += f"\n\n_Coverage note (plugin {pname}): {pst} ({preason})._"
 
+    ts_iso = C.now_iso()
+    eng_info = _engagement_info(cfg=c)
+    masvs_population = primary + refuted + [f for f in suppressed if f.get("origin") != "sdk"]
+    masvs_pop_note = (
+        "\n_Population: primary (including potential leads via `--include-potential`) and "
+        "arbitration-downgraded first-party findings (excluding third-party SDK findings; "
+        "suppressed-only controls appear as `accepted risk`)._\n"
+        if include_potential
+        else "\n_Population: primary (`confirmed`/`likely`) and arbitration-downgraded "
+        "first-party findings (excluding Appendix B potential leads and third-party SDK findings; "
+        "suppressed-only controls appear as `accepted risk`)._\n"
+    )
     context = {
         "pkg": inv.get("package") or slug,
         **({"platform": platform_val} if platform_val == "ios" else {}),
         "version": ver,
         "apk": str(apk),
         "sha": inv.get("sha256", "n/a"),
-        "ts": C.now_iso(),
+        "ts": ts_iso,
+        "generated_at": ts_iso,
+        "include_potential": include_potential,
         "sev_table": sev_table,
         "engagement": _engagement_block(cfg=c),
-        "masvs_table": _masvs_table(app_findings),
+        **({"engagement_info": eng_info} if eng_info else {}),
+        "masvs_table": _masvs_table(masvs_population),
+        "masvs_population_note": masvs_pop_note,
         "score": score,
         "rating": rating,
+        "score_basis": score_basis,
+        "score_explanation": score_explanation,
         "positives": pos_block,
         "coverage": COV.coverage_table(status, platform=platform_val),
         "coverage_notes": coverage_notes,
@@ -446,7 +497,7 @@ def render_app(apk: Path, include_potential: bool = False,
         "positive_findings": [redact_finding(f) for f in pos],
         "sdk_findings_list": [redact_finding(f) for f in sdk_findings],
         "refuted_findings_list": [redact_finding(f) for f in refuted],
-        "coverage_data": _compact_coverage_payload(cov_doc),
+        "coverage_data": _compact_coverage_payload(cov_doc, plugins_status=plugins_status),
         "reachability_data": _compact_reachability_payload(comp_graph, wv_trust),
     }
     curated_findings = primary
@@ -479,21 +530,33 @@ def build_json_report_doc(
     static_data = C.read_json(C.work_dir(cfg=c) / slug / "static.json") or {}
     framework = inv.get("framework") or static_data.get("framework") or {}
     score, rating = _score(findings, include_potential=include_potential, cfg=c)
+    score_basis = explain_score(findings, include_potential=include_potential, cfg=c)
     pos = [f for f in active if _is_positive(f)]
+    weights = _active_weights(include_potential=include_potential, cfg=c)
     sdk_findings = [f for f in active if f.get("origin") == "sdk"]
     app_findings = [f for f in active if f.get("origin") != "sdk"]
     primary, potential_leads, refuted = partition_app_findings(app_findings, include_potential=include_potential)
+    honesty_note = _honesty_note(len(potential_leads), weights=weights, include_potential=include_potential)
     platform_val = _resolve_report_platform(apk, inv, static_data if isinstance(static_data, dict) else {}, findings)
+    ts_iso = C.now_iso()
+    eng_info = _engagement_info(cfg=c)
     context: dict[str, Any] = {
         "pkg": inv.get("package") or slug,
         **({"platform": platform_val} if platform_val == "ios" else {}),
         "apk": str(apk),
         "sha": inv.get("sha256", "n/a"),
+        "ts": ts_iso,
+        "generated_at": ts_iso,
+        "include_potential": include_potential,
+        **({"engagement_info": eng_info} if eng_info else {}),
         "score": score,
         "rating": rating,
+        "score_basis": score_basis,
+        "honesty_note": honesty_note,
         "suppressed_findings": [redact_finding(f) for f in suppressed],
         "potential_leads": [redact_finding(f) for f in potential_leads],
     }
+    plugins_status = COV.plugin_status_notes(C.work_dir(cfg=c) / slug, cfg=c, platform=platform_val)
     if compact_json:
         stale_days = int(c.get("report.stale_after_days", 30) or 30)
         cov_doc = CE.evaluate_coverage(
@@ -502,6 +565,7 @@ def build_json_report_doc(
             package=inv.get("package") or slug,
             stale_after_days=stale_days,
             platform=platform_val,
+            include_potential=include_potential,
         )
         comp_graph = (
             static_data.get("component_graph")
@@ -519,13 +583,15 @@ def build_json_report_doc(
             "positive_findings": [redact_finding(f) for f in pos],
             "sdk_findings_list": [redact_finding(f) for f in sdk_findings],
             "refuted_findings_list": [redact_finding(f) for f in refuted],
-            "coverage_data": _compact_coverage_payload(cov_doc),
+            "coverage_data": _compact_coverage_payload(cov_doc, plugins_status=plugins_status),
             "reachability_data": _compact_reachability_payload(comp_graph, wv_trust),
         })
     else:
         dyn_cov = COV.dynamic_coverage_details(C.work_dir(cfg=c) / slug / "dynamic" / "findings.json")
         if isinstance(dyn_cov, dict):
             context["dynamic_coverage_data"] = dyn_cov
+        if plugins_status:
+            context["plugin_status"] = plugins_status
     return json.loads(render_json(primary, context=context, compact=compact_json))
 
 
@@ -759,7 +825,7 @@ __all__ = [
     "POSITIVE_IDS", "DEDUPE_ALIASES", "SEV_WEIGHT", "SEV_CAP", "SCORE_FLOOR",
     "CONF_RANK", "CONF_WEIGHT", "IOS_TEMPLATE", "TEMPLATE", "RenderResult",
     "load_baseline", "apply_baseline", "migrate_baseline", "load_findings",
-    "apply_arbitration", "partition_app_findings", "redact_finding",
+    "apply_arbitration", "apply_taint_corroboration", "partition_app_findings", "redact_finding",
     "render", "render_app", "render_markdown", "render_json", "render_sarif",
     "render_html", "run", "build_json_report_doc",
     "compare_reports", "format_compare_text", "export_evidence_bundle",

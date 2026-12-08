@@ -2338,6 +2338,55 @@ console.log(JSON.stringify({ emitted, blockInvocations, verifyUnpinEvents: emitt
         # Verify every IOS_REDACT_RULES id is registered in IOS_RULE_META
         self.assertTrue(set(IOS.IOS_REDACT_RULES).issubset(set(IOS.IOS_RULE_META)))
 
+    def test_swift_arc_symbols_framework_unencrypted_and_fairplay_partial_coverage(self) -> None:
+        from lib import coverage_engine as CE
+
+        swift_fw = _build_macho64_extended(
+            cputype=0x0100000C,
+            filetype=6,  # MH_DYLIB
+            pie=True,
+            cryptid=0,
+            symtab_syms=("_objc_msgSend", "_swift_retain", "_swift_release", "___stack_chk_guard"),
+        )
+        fw_info = IOS.parse_macho(swift_fw)
+        self.assertIsNotNone(fw_info)
+        assert fw_info is not None
+        self.assertTrue(fw_info.has_arc)
+        fw_findings = IOS.evaluate_macho(fw_info, rel_path="Frameworks/Foo.framework/Foo", bundle_role="framework")
+        fw_ids = {f["rule_id"] for f in fw_findings}
+        self.assertNotIn("IOS-MACHO-NO-ARC", fw_ids)
+        self.assertNotIn("IOS-MACHO-UNENCRYPTED", fw_ids)
+
+        app_findings = IOS.evaluate_macho(fw_info, rel_path="Payload/App.app/App", bundle_role="app")
+        self.assertIn("IOS-MACHO-UNENCRYPTED", {f["rule_id"] for f in app_findings})
+
+        with tempfile.TemporaryDirectory() as td:
+            wd = Path(td)
+            enc_app = _build_macho64(cputype=0x0100000C, pie=True, cryptid=1, symbols=("_objc_release",))
+            ipa_p = wd / "Enc.ipa"
+            import zipfile
+            with zipfile.ZipFile(ipa_p, "w") as zf:
+                zf.writestr("Payload/Enc.app/Info.plist", plist_bytes := (
+                    b'<?xml version="1.0" encoding="UTF-8"?>'
+                    b'<plist version="1.0"><dict>'
+                    b'<key>CFBundleIdentifier</key><string>com.example.enc</string>'
+                    b'<key>CFBundleExecutable</key><string>Enc</string>'
+                    b'</dict></plist>'
+                ))
+                _ = plist_bytes
+                zf.writestr("Payload/Enc.app/Enc", enc_app)
+            cfg = C.Config({"paths": {"work": str(wd / "work")}})
+            res = IOS.analyse_ipa(ipa_p, cfg=cfg)
+            self.assertTrue(res["coverage"].get("string_rules_skipped_encrypted"))
+            work = C.workdir_for(ipa_p, cfg=cfg)
+            cov_doc = CE.evaluate_coverage(work, res["findings"], platform="ios")
+            cleartext_tests = [
+                t for t in cov_doc["tests"]
+                if "IOS-MACHO-CLEARTEXT" in (t.get("evidence_rules") or [])
+            ]
+            self.assertTrue(cleartext_tests)
+            self.assertTrue(all(t["status"] == "partial" for t in cleartext_tests))
+
 
 if __name__ == "__main__":
     unittest.main()

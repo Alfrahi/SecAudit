@@ -567,6 +567,12 @@ def inspect_hermes_header(blob: bytes) -> dict[str, Any] | None:
     }
     if file_length:
         out["declared_file_length"] = file_length
+    if len(blob) >= 64:
+        fn_cnt, _sk_cnt, _id_cnt, str_cnt, _ov_cnt, str_storage_sz = struct.unpack_from("<6I", blob, 40)
+        if fn_cnt <= 2_000_000 and str_cnt <= 2_000_000 and str_storage_sz <= 256 * 1024 * 1024:
+            out["function_count"] = fn_cnt
+            out["string_count"] = str_cnt
+            out["string_storage_size"] = str_storage_sz
     return out
 
 
@@ -575,10 +581,124 @@ def inspect_il2cpp_metadata(blob: bytes) -> dict[str, Any] | None:
     if not blob or not blob.startswith(_IL2CPP_METADATA_MAGIC) or len(blob) < 8:
         return None
     version = struct.unpack_from("<i", blob, 4)[0]
-    return {
+    out: dict[str, Any] = {
         "magic": _IL2CPP_METADATA_MAGIC.hex(),
         "version": version,
     }
+    if len(blob) >= 32:
+        _lit_off, _lit_sz, lit_data_off, lit_data_sz, str_off, str_sz = struct.unpack_from("<6I", blob, 8)
+        out["string_literal_data_offset"] = lit_data_off
+        out["string_literal_data_size"] = lit_data_sz
+        out["string_table_offset"] = str_off
+        out["string_table_size"] = str_sz
+    return out
+
+
+def _scan_il2cpp_string_tables(
+    path: Path,
+    *,
+    rel_path: str,
+    il_meta: dict[str, Any],
+    file_size: int,
+    max_bytes: int,
+    already_scanned_end: int = 0,
+    min_ent: float,
+    min_len: int,
+    cap_locs: int,
+) -> tuple[list[RM.Finding], int, int]:
+    """Scan bounded Unity IL2CPP ``stringLiteralData`` / ``stringOffset`` slices past ``already_scanned_end``."""
+    if max_bytes <= 0:
+        return [], 0, 0
+    ranges: list[tuple[int, int]] = []
+    remaining_tbl_cap = max_bytes
+    for off_key, sz_key in (
+        ("string_literal_data_offset", "string_literal_data_size"),
+        ("string_table_offset", "string_table_size"),
+    ):
+        if remaining_tbl_cap <= 0:
+            break
+        off = int(il_meta.get(off_key) or 0)
+        sz = int(il_meta.get(sz_key) or 0)
+        if off >= 32 and sz > 0 and off < file_size:
+            eff_off = max(off, already_scanned_end)
+            end = min(off + sz, file_size)
+            if eff_off < end:
+                bounded_sz = min(end - eff_off, remaining_tbl_cap)
+                if bounded_sz > 0:
+                    ranges.append((eff_off, bounded_sz))
+                    remaining_tbl_cap -= bounded_sz
+    if not ranges:
+        return [], 0, 0
+    strings: list[str] = []
+    bytes_read = 0
+    extracted_bytes = 0
+    try:
+        with open(path, "rb") as fh:
+            for off, sz in ranges:
+                fh.seek(off)
+                blob = fh.read(sz)
+                bytes_read += len(blob)
+                for m in _PRINTABLE_ASCII_RE.finditer(blob):
+                    extracted_bytes += len(m.group())
+                    strings.append(m.group().decode("utf-8", "replace"))
+    except OSError:
+        return [], 0, 0
+    if not strings:
+        return [], bytes_read, 0
+    tbl_findings = _scan_binary_strings(
+        strings,
+        rel_path=rel_path,
+        cleartext_rule="XPLAT-UNITY-CLEARTEXT",
+        secret_rule="XPLAT-UNITY-SECRET",
+        url_conf="potential",
+        min_ent=min_ent,
+        min_len=min_len,
+        cap_locs=cap_locs,
+    )
+    return tbl_findings, bytes_read, extracted_bytes
+
+
+def _merge_unity_table_findings(
+    bin_findings: list[RM.Finding],
+    tbl_findings: list[RM.Finding],
+    *,
+    rel_path: str,
+    cap_locs: int,
+) -> None:
+    """Merge Unity IL2CPP table findings into ``bin_findings`` without dropping URLs/secrets."""
+    existing_cleartext = next((bf for bf in bin_findings if bf.rule_id == "XPLAT-UNITY-CLEARTEXT"), None)
+    seen_secrets = {(bf.rule_id, str(bf.snippet or "")) for bf in bin_findings if bf.rule_id != "XPLAT-UNITY-CLEARTEXT"}
+    for tf in tbl_findings:
+        if tf.rule_id == "XPLAT-UNITY-CLEARTEXT":
+            if existing_cleartext is None:
+                bin_findings.append(tf)
+                existing_cleartext = tf
+            else:
+                old_urls = list(existing_cleartext.extra.get("urls") or [])
+                new_urls = [u for u in (tf.extra.get("urls") or []) if u not in old_urls]
+                if new_urls:
+                    merged_urls = old_urls + new_urls
+                    existing_cleartext.extra["urls"] = merged_urls[:cap_locs]
+                    existing_cleartext.extra["locations"] = [f"{rel_path} ({u})" for u in merged_urls[:cap_locs]]
+                    existing_cleartext.extra["occurrences"] = (
+                        int(existing_cleartext.extra.get("occurrences") or len(old_urls))
+                        + int(tf.extra.get("occurrences") or len(new_urls))
+                    )
+                    existing_cleartext.extra["locations_truncated"] = (
+                        bool(existing_cleartext.extra.get("locations_truncated"))
+                        or bool(tf.extra.get("locations_truncated"))
+                        or len(merged_urls) > cap_locs
+                    )
+                    existing_cleartext.locations_truncated = existing_cleartext.extra["locations_truncated"]
+                    existing_cleartext.evidence = C.redact(
+                        f"{existing_cleartext.extra['occurrences']} cleartext HTTP URL(s) in binary strings: "
+                        f"{', '.join(merged_urls[:4])}"
+                    )
+        else:
+            key = (tf.rule_id, str(tf.snippet or ""))
+            if key not in seen_secrets:
+                seen_secrets.add(key)
+                bin_findings.append(tf)
 
 
 def inspect_xamarin_blob(blob: bytes) -> dict[str, Any] | None:
@@ -1501,6 +1621,7 @@ def _stream_binary_scan(
     max_decompressed_bytes: int = XPLAT_MAX_DECOMPRESSED_BYTES,
     collect_markers: tuple[bytes, ...] = (),
     collect_asyncstorage: bool = False,
+    stats_out: dict[str, int] | None = None,
 ) -> tuple[list[RM.Finding], int, list[str]]:
     """Stream binary/bytecode files in bounded chunks with overlap."""
     seen_urls: list[str] = []
@@ -1509,12 +1630,18 @@ def _stream_binary_scan(
     async_keys: list[str] = []
     found_markers: list[str] = []
     bytes_read = 0
+    extracted_bytes = 0
     seen_bsjb_offsets: set[int] = set()
 
     for window, chunk_read, win_off in _iter_binary_chunks(
         path, max_bytes=max_bytes, chunk_bytes=chunk_bytes, overlap=1024
     ):
         bytes_read += chunk_read
+        new_slice = window[len(window) - chunk_read :]
+        chunk_ext = sum(len(m.group(0)) for m in _PRINTABLE_ASCII_RE.finditer(new_slice))
+        if extract_utf16:
+            chunk_ext += sum(len(m.group(0)) for m in _PRINTABLE_UTF16LE_RE.finditer(new_slice))
+        extracted_bytes += min(chunk_read, chunk_ext)
         for marker in collect_markers:
             if marker in window:
                 m_s = marker.decode("ascii", errors="replace")
@@ -1570,6 +1697,8 @@ def _stream_binary_scan(
     )
     if collect_asyncstorage:
         out += _finalize_asyncstorage_findings(async_keys, rel_path=rel_path, cap_locs=cap_locs)
+    if stats_out is not None:
+        stats_out["extracted_bytes"] = extracted_bytes
     return out, bytes_read, found_markers
 
 
@@ -1629,6 +1758,7 @@ def _scan_xaba_blob(
     min_ent: float,
     min_len: int,
     cap_locs: int,
+    stats_out: dict[str, int] | None = None,
 ) -> tuple[list[RM.Finding], int, int]:
     """Unpack a Xamarin/MAUI ``XABA`` assembly store safely under bounded caps.
 
@@ -1656,6 +1786,7 @@ def _scan_xaba_blob(
             extract_utf16=True,
             parse_dotnet_us=True,
             max_decompressed_bytes=max_decomp,
+            stats_out=stats_out,
         )
         return findings, scanned, max(0, f_size - scanned)
 
@@ -1676,6 +1807,7 @@ def _scan_xaba_blob(
             extract_utf16=True,
             parse_dotnet_us=True,
             max_decompressed_bytes=max_decomp,
+            stats_out=stats_out,
         )
         x_meta = inspect_xamarin_blob(hdr) or {"magic": "XABA", "header_word": version}
         info_finding = _mk_xplat(
@@ -1715,6 +1847,7 @@ def _scan_xaba_blob(
     xalz_errors = 0
     user_names: list[str] = []
     entry_findings: list[RM.Finding] = []
+    extracted_bytes = 0
 
     try:
         with open(path, "rb") as fh:
@@ -1763,6 +1896,8 @@ def _scan_xaba_blob(
                 user_scanned += 1
                 user_names.append(entry_name)
                 strs = _extract_pe_dotnet_strings(pe_blob)
+                entry_ext = sum(len(s.encode("utf-8", errors="replace")) for s in strs)
+                extracted_bytes += min(len(entry_raw), entry_ext)
                 entry_findings += _scan_binary_strings(
                     strs,
                     rel_path=f"{rel_path}:{entry_name}",
@@ -1801,6 +1936,8 @@ def _scan_xaba_blob(
             },
         },
     )
+    if stats_out is not None:
+        stats_out["extracted_bytes"] = min(min(f_size, raw_scanned), extracted_bytes)
     return [info_finding] + entry_findings, min(f_size, raw_scanned), skipped_cap
 
 
@@ -2240,6 +2377,7 @@ def scan_crossplatform(
     total_bytes = 0
     text_scanned_bytes = 0
     binary_strings_scanned_bytes = 0
+    binary_string_bytes_extracted = 0
     opaque_bytes = 0
     skipped_cap_bytes = 0
     artifacts_scanned = 0
@@ -2252,17 +2390,85 @@ def scan_crossplatform(
     xamarin_reported = False
     xamarin_names: list[str] = []
 
+    _web_cfg_kinds = frozenset({"cordova_config", "capacitor_config", "cordova_web", "capacitor_web"})
+    sized_artifacts: list[tuple[str, str, Path, int]] = []
+    web_cfg_total_bytes = 0
     for kind, rel, path in artifacts:
         try:
             f_size = path.stat().st_size
         except OSError:
             continue
+        sized_artifacts.append((kind, rel, path, f_size))
+        if kind in _web_cfg_kinds:
+            web_cfg_total_bytes += f_size
+    web_bytes_pending = web_cfg_total_bytes
+    web_reserve_cap = max_total_bytes // 4 if web_cfg_total_bytes else 0
+    reserved_web_budget = min(web_bytes_pending, web_reserve_cap) if web_bytes_pending else 0
+
+    def _release_web_budget(k: str, f_sz: int, scanned_b: int) -> None:
+        nonlocal web_bytes_pending, web_reserve_cap, reserved_web_budget
+        if k not in _web_cfg_kinds:
+            return
+        web_bytes_pending = max(0, web_bytes_pending - f_sz)
+        web_reserve_cap = max(0, web_reserve_cap - max(0, scanned_b))
+        reserved_web_budget = min(web_bytes_pending, web_reserve_cap)
+
+    by_kind: dict[str, dict[str, int]] = {}
+
+    def _kind_bucket(k: str) -> dict[str, int]:
+        return by_kind.setdefault(
+            k,
+            {
+                "artifacts_found": 0,
+                "artifacts_scanned": 0,
+                "total_bytes": 0,
+                "text_scanned_bytes": 0,
+                "binary_strings_scanned_bytes": 0,
+                "binary_string_bytes_extracted": 0,
+                "opaque_bytes": 0,
+                "skipped_cap_bytes": 0,
+            },
+        )
+
+    def _record_text(k: str, f_sz: int, scanned_b: int) -> None:
+        nonlocal remaining_budget, text_scanned_bytes, skipped_cap_bytes
+        remaining_budget -= scanned_b
+        text_scanned_bytes += scanned_b
+        skip = max(0, f_sz - scanned_b)
+        skipped_cap_bytes += skip
+        kb = _kind_bucket(k)
+        kb["text_scanned_bytes"] += scanned_b
+        kb["skipped_cap_bytes"] += skip
+        _release_web_budget(k, f_sz, scanned_b)
+
+    def _record_binary(k: str, f_sz: int, scanned_b: int, extracted_b: int, skip_b: int | None = None) -> None:
+        nonlocal remaining_budget, binary_strings_scanned_bytes, binary_string_bytes_extracted, opaque_bytes, skipped_cap_bytes
+        remaining_budget = max(0, remaining_budget - scanned_b)
+        binary_strings_scanned_bytes += scanned_b
+        ext = min(scanned_b, max(0, extracted_b))
+        skip = max(0, f_sz - scanned_b) if skip_b is None else max(0, skip_b)
+        opq = max(0, f_sz - skip - ext)
+        binary_string_bytes_extracted += ext
+        opaque_bytes += opq
+        skipped_cap_bytes += skip
+        kb = _kind_bucket(k)
+        kb["binary_strings_scanned_bytes"] += scanned_b
+        kb["binary_string_bytes_extracted"] += ext
+        kb["opaque_bytes"] += opq
+        kb["skipped_cap_bytes"] += skip
+        _release_web_budget(k, f_sz, scanned_b)
+
+    for kind, rel, path, f_size in sized_artifacts:
         total_bytes += f_size
+        kb = _kind_bucket(kind)
+        kb["artifacts_found"] += 1
+        kb["total_bytes"] += f_size
 
         if kind == "xamarin_dll" and _is_xamarin_bcl(path):
             # System/BCL assemblies stay un-read so they never consume the scan byte budget,
             # while their sizes remain accounted for in total_bytes and opaque_bytes.
             opaque_bytes += f_size
+            kb["opaque_bytes"] += f_size
             xamarin_names.append(Path(rel).name)
             if not xamarin_reported:
                 xamarin_reported = True
@@ -2277,22 +2483,28 @@ def scan_crossplatform(
                 )
             continue
 
-        if remaining_budget <= 0:
-            opaque_bytes += f_size
+        avail_budget = remaining_budget if kind in _web_cfg_kinds else max(0, remaining_budget - reserved_web_budget)
+        if avail_budget <= 0:
             skipped_cap_bytes += f_size
+            kb["skipped_cap_bytes"] += f_size
+            _release_web_budget(kind, f_size, 0)
             continue
 
-        cap_for_file = min(max_file_bytes, remaining_budget)
+        cap_for_file = min(max_file_bytes, avail_budget)
         head, _, _ = _read_bounded(path, 512)
         if not head and f_size > 0:
             opaque_bytes += f_size
+            kb["opaque_bytes"] += f_size
+            _release_web_budget(kind, f_size, 0)
             continue
 
         artifacts_scanned += 1
+        kb["artifacts_scanned"] += 1
 
         if kind == "rn_bundle":
             hermes = inspect_hermes_header(head)
             if hermes is not None:
+                bstats: dict[str, int] = {}
                 bin_findings, scanned, _ = _stream_binary_scan(
                     path,
                     rel_path=rel,
@@ -2305,12 +2517,14 @@ def scan_crossplatform(
                     min_len=min_len,
                     cap_locs=cap_locs,
                     collect_asyncstorage=True,
+                    stats_out=bstats,
                 )
-                remaining_budget -= scanned
-                binary_strings_scanned_bytes += scanned
-                opaque_bytes += f_size
-                if f_size > scanned:
-                    skipped_cap_bytes += f_size - scanned
+                _record_binary(kind, f_size, scanned, bstats.get("extracted_bytes", 0))
+                extra_hermes = {"hermes_version": hermes["version"], "bytes": f_size}
+                if "string_count" in hermes:
+                    extra_hermes["string_count"] = hermes["string_count"]
+                if "string_storage_size" in hermes:
+                    extra_hermes["string_storage_size"] = hermes["string_storage_size"]
                 findings.append(
                     _mk_xplat(
                         "XPLAT-RN-HERMES",
@@ -2320,7 +2534,7 @@ def scan_crossplatform(
                             f"({f_size} bytes; {scanned} bytes string-scanned)"
                         ),
                         location=rel,
-                        extra={"hermes_version": hermes["version"], "bytes": f_size},
+                        extra=extra_hermes,
                     )
                 )
                 findings += bin_findings
@@ -2338,13 +2552,10 @@ def scan_crossplatform(
                     min_len=min_len,
                     cap_locs=cap_locs,
                 )
-                remaining_budget -= scanned
-                text_scanned_bytes += scanned
-                if f_size > scanned:
-                    opaque_bytes += f_size - scanned
-                    skipped_cap_bytes += f_size - scanned
+                _record_text(kind, f_size, scanned)
                 findings += txt_findings
             else:
+                bstats = {}
                 bin_findings, scanned, _ = _stream_binary_scan(
                     path,
                     rel_path=rel,
@@ -2356,15 +2567,13 @@ def scan_crossplatform(
                     min_ent=min_ent,
                     min_len=min_len,
                     cap_locs=cap_locs,
+                    stats_out=bstats,
                 )
-                remaining_budget -= scanned
-                binary_strings_scanned_bytes += scanned
-                opaque_bytes += f_size
-                if f_size > scanned:
-                    skipped_cap_bytes += f_size - scanned
+                _record_binary(kind, f_size, scanned, bstats.get("extracted_bytes", 0))
                 findings += bin_findings
 
         elif kind in ("flutter_so", "flutter_blob"):
+            bstats = {}
             bin_findings, scanned, boring_markers = _stream_binary_scan(
                 path,
                 rel_path=rel,
@@ -2377,12 +2586,9 @@ def scan_crossplatform(
                 min_len=min_len,
                 cap_locs=cap_locs,
                 collect_markers=_BORINGSSL_MARKERS,
+                stats_out=bstats,
             )
-            remaining_budget -= scanned
-            binary_strings_scanned_bytes += scanned
-            opaque_bytes += f_size
-            if f_size > scanned:
-                skipped_cap_bytes += f_size - scanned
+            _record_binary(kind, f_size, scanned, bstats.get("extracted_bytes", 0))
             if rel not in flutter_files:
                 flutter_files.append(rel)
             for bm in boring_markers:
@@ -2396,6 +2602,7 @@ def scan_crossplatform(
 
         elif kind in ("unity_meta", "unity_so"):
             il_meta = inspect_il2cpp_metadata(head) if kind == "unity_meta" else None
+            bstats = {}
             bin_findings, scanned, _ = _stream_binary_scan(
                 path,
                 rel_path=rel,
@@ -2407,14 +2614,40 @@ def scan_crossplatform(
                 min_ent=min_ent,
                 min_len=min_len,
                 cap_locs=cap_locs,
+                stats_out=bstats,
             )
-            remaining_budget -= scanned
-            binary_strings_scanned_bytes += scanned
-            opaque_bytes += f_size
-            if f_size > scanned:
-                skipped_cap_bytes += f_size - scanned
+            tbl_bytes_read = 0
+            tbl_ext_bytes = 0
+            if il_meta is not None:
+                tbl_budget = max(0, min(max_file_bytes, avail_budget - scanned))
+                tbl_findings, tbl_bytes_read, tbl_ext_bytes = _scan_il2cpp_string_tables(
+                    path,
+                    rel_path=rel,
+                    il_meta=il_meta,
+                    file_size=f_size,
+                    max_bytes=tbl_budget,
+                    already_scanned_end=scanned,
+                    min_ent=min_ent,
+                    min_len=min_len,
+                    cap_locs=cap_locs,
+                )
+                _merge_unity_table_findings(
+                    bin_findings,
+                    tbl_findings,
+                    rel_path=rel,
+                    cap_locs=cap_locs,
+                )
+            _record_binary(
+                kind,
+                f_size,
+                min(f_size, scanned + tbl_bytes_read),
+                bstats.get("extracted_bytes", 0) + tbl_ext_bytes,
+            )
             if il_meta is not None and not unity_meta_reported:
                 unity_meta_reported = True
+                extra_unity = {"metadata_version": il_meta["version"], "bytes": f_size}
+                if il_meta.get("string_table_size"):
+                    extra_unity["string_table_size"] = il_meta["string_table_size"]
                 findings.append(
                     _mk_xplat(
                         "XPLAT-UNITY-IL2CPP",
@@ -2424,7 +2657,7 @@ def scan_crossplatform(
                             f"({f_size} bytes; IL2CPP native code remains opaque)"
                         ),
                         location=rel,
-                        extra={"metadata_version": il_meta["version"], "bytes": f_size},
+                        extra=extra_unity,
                     )
                 )
             elif kind == "unity_so" and not unity_meta_reported:
@@ -2443,23 +2676,22 @@ def scan_crossplatform(
         elif kind == "xamarin_blob":
             x_meta = inspect_xamarin_blob(head)
             xamarin_names.append(Path(rel).name)
-            opaque_bytes += f_size
+            bstats = {}
             if x_meta and x_meta["magic"] == "XABA":
                 blob_findings, scanned, blob_skipped = _scan_xaba_blob(
                     path,
                     rel_path=rel,
                     f_size=f_size,
                     max_file_bytes=max_file_bytes,
-                    remaining_budget=remaining_budget,
+                    remaining_budget=avail_budget,
                     max_decomp=max_decomp,
                     chunk_bytes=chunk_bytes,
                     min_ent=min_ent,
                     min_len=min_len,
                     cap_locs=cap_locs,
+                    stats_out=bstats,
                 )
-                remaining_budget = max(0, remaining_budget - scanned)
-                binary_strings_scanned_bytes += scanned
-                skipped_cap_bytes += blob_skipped
+                _record_binary(kind, f_size, scanned, bstats.get("extracted_bytes", 0), skip_b=blob_skipped)
                 if any(f.rule_id == "XPLAT-XAMARIN-ASSEMBLIES" for f in blob_findings):
                     xamarin_reported = True
                 findings += blob_findings
@@ -2478,11 +2710,9 @@ def scan_crossplatform(
                     extract_utf16=True,
                     parse_dotnet_us=True,
                     max_decompressed_bytes=max_decomp,
+                    stats_out=bstats,
                 )
-                remaining_budget -= scanned
-                binary_strings_scanned_bytes += scanned
-                if f_size > scanned:
-                    skipped_cap_bytes += f_size - scanned
+                _record_binary(kind, f_size, scanned, bstats.get("extracted_bytes", 0))
                 if not xamarin_reported:
                     xamarin_reported = True
                     desc = f"Xamarin blob ({x_meta['magic']}) at {rel}" if x_meta else f"Xamarin blob at {rel}"
@@ -2499,14 +2729,9 @@ def scan_crossplatform(
 
         elif kind == "xamarin_dll":
             xamarin_names.append(Path(rel).name)
-            opaque_bytes += f_size
             if head.startswith(b"XALZ") and len(head) >= 12:
                 raw_dll, _, truncated = _read_bounded(path, cap_for_file)
                 scanned = len(raw_dll)
-                remaining_budget -= scanned
-                binary_strings_scanned_bytes += scanned
-                if f_size > scanned:
-                    skipped_cap_bytes += f_size - scanned
                 if not xamarin_reported:
                     xamarin_reported = True
                     findings.append(
@@ -2520,6 +2745,7 @@ def scan_crossplatform(
                     )
                 xalz_err = False
                 pe_blob = b""
+                extracted_xalz = 0
                 if not truncated:
                     try:
                         pe_blob = decompress_xalz(raw_dll, max_out=max_decomp)
@@ -2530,6 +2756,7 @@ def scan_crossplatform(
                     xalz_err = True
                 if pe_blob:
                     strs = _extract_pe_dotnet_strings(pe_blob)
+                    extracted_xalz = sum(len(s.encode("utf-8", errors="replace")) for s in strs)
                     findings += _scan_binary_strings(
                         strs,
                         rel_path=rel,
@@ -2540,11 +2767,13 @@ def scan_crossplatform(
                         min_len=min_len,
                         cap_locs=cap_locs,
                     )
+                _record_binary(kind, f_size, scanned, extracted_xalz)
                 if xalz_err:
                     for f in findings:
                         if f.rule_id == "XPLAT-XAMARIN-ASSEMBLIES" and f.location == rel:
                             f.extra["xalz_decompression_error"] = True
             else:
+                bstats = {}
                 bin_findings, scanned, _ = _stream_binary_scan(
                     path,
                     rel_path=rel,
@@ -2559,11 +2788,9 @@ def scan_crossplatform(
                     extract_utf16=True,
                     parse_dotnet_us=True,
                     max_decompressed_bytes=max_decomp,
+                    stats_out=bstats,
                 )
-                remaining_budget -= scanned
-                binary_strings_scanned_bytes += scanned
-                if f_size > scanned:
-                    skipped_cap_bytes += f_size - scanned
+                _record_binary(kind, f_size, scanned, bstats.get("extracted_bytes", 0))
                 if not xamarin_reported:
                     xamarin_reported = True
                     findings.append(
@@ -2586,11 +2813,7 @@ def scan_crossplatform(
                 min_len=min_len,
                 cap_locs=cap_locs,
             )
-            remaining_budget -= scanned
-            text_scanned_bytes += scanned
-            if f_size > scanned:
-                opaque_bytes += f_size - scanned
-                skipped_cap_bytes += f_size - scanned
+            _record_text(kind, f_size, scanned)
             findings += cfg_findings
 
         elif kind == "capacitor_config":
@@ -2602,11 +2825,7 @@ def scan_crossplatform(
                 min_len=min_len,
                 cap_locs=cap_locs,
             )
-            remaining_budget -= scanned
-            text_scanned_bytes += scanned
-            if f_size > scanned:
-                opaque_bytes += f_size - scanned
-                skipped_cap_bytes += f_size - scanned
+            _record_text(kind, f_size, scanned)
             findings += cfg_findings
 
         elif kind in ("cordova_web", "capacitor_web"):
@@ -2628,13 +2847,10 @@ def scan_crossplatform(
                     min_len=min_len,
                     cap_locs=cap_locs,
                 )
-                remaining_budget -= scanned
-                text_scanned_bytes += scanned
-                if f_size > scanned:
-                    opaque_bytes += f_size - scanned
-                    skipped_cap_bytes += f_size - scanned
+                _record_text(kind, f_size, scanned)
                 findings += web_findings
             else:
+                bstats = {}
                 bin_findings, scanned, _ = _stream_binary_scan(
                     path,
                     rel_path=rel,
@@ -2646,12 +2862,9 @@ def scan_crossplatform(
                     min_ent=min_ent,
                     min_len=min_len,
                     cap_locs=cap_locs,
+                    stats_out=bstats,
                 )
-                remaining_budget -= scanned
-                binary_strings_scanned_bytes += scanned
-                opaque_bytes += f_size
-                if f_size > scanned:
-                    skipped_cap_bytes += f_size - scanned
+                _record_binary(kind, f_size, scanned, bstats.get("extracted_bytes", 0))
                 findings += bin_findings
 
     if flutter_meta_pos is not None:
@@ -2674,6 +2887,7 @@ def scan_crossplatform(
         findings.insert(flutter_meta_pos, flutter_meta)
 
     scanned_total = text_scanned_bytes + binary_strings_scanned_bytes
+    extracted_total = text_scanned_bytes + binary_string_bytes_extracted
     cov = _cov_sink(coverage)
     if cov is not None and (artifacts or is_opaque_fw):
         fw_name = str((framework or {}).get("name") or "cross-platform")
@@ -2683,17 +2897,21 @@ def scan_crossplatform(
             "artifacts_scanned": artifacts_scanned,
             "total_bytes": total_bytes,
             "scanned_bytes": scanned_total,
+            "extracted_bytes": extracted_total,
             "text_scanned_bytes": text_scanned_bytes,
             "binary_strings_scanned_bytes": binary_strings_scanned_bytes,
+            "binary_string_bytes_extracted": binary_string_bytes_extracted,
             "opaque_bytes": opaque_bytes,
             "skipped_cap_bytes": skipped_cap_bytes,
             "max_file_bytes": max_file_bytes,
             "max_total_bytes": max_total_bytes,
             "chunk_bytes": chunk_bytes,
+            "by_kind": by_kind,
         }
         cov.setdefault("notes", []).append(
             f"cross-platform assets ({fw_name}): {artifacts_scanned}/{len(artifacts)} artifact(s), "
-            f"text={text_scanned_bytes}B, binary_strings={binary_strings_scanned_bytes}B, "
-            f"opaque={opaque_bytes}B, cap_skipped={skipped_cap_bytes}B"
+            f"text={text_scanned_bytes}B, binary_strings={binary_strings_scanned_bytes}B "
+            f"(extracted={binary_string_bytes_extracted}B), opaque={opaque_bytes}B, "
+            f"cap_skipped={skipped_cap_bytes}B"
         )
     return findings

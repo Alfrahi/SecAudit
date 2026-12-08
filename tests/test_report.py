@@ -622,7 +622,7 @@ class TestSarifFingerprints(unittest.TestCase):
             results[1]["partialFingerprints"]["primaryLocationHash"],
         )
 
-    def test_static_finding_with_method_keeps_static_fingerprint(self):
+    def test_static_finding_with_method_keeps_distinct_fingerprints_and_line_shift_stability(self):
         f1 = {
             "rule_id": "CRYPTO-ECB",
             "title": "Weak cipher mode",
@@ -636,12 +636,91 @@ class TestSarifFingerprints(unittest.TestCase):
             "method": "encrypt",
         }
         f2 = dict(f1, cls="com.example.Crypto", method="decrypt")
-        doc = json.loads(R.render_sarif([f1, f2]))
+        f1_shifted = dict(f1, location="sources/com/example/Crypto.java:84")
+        doc = json.loads(R.render_sarif([f1, f2, f1_shifted]))
         results = doc["runs"][0]["results"]
-        self.assertEqual(
+        self.assertNotEqual(
             results[0]["partialFingerprints"]["primaryLocationHash"],
             results[1]["partialFingerprints"]["primaryLocationHash"],
         )
+        self.assertEqual(
+            results[0]["partialFingerprints"]["primaryLocationHash"],
+            results[2]["partialFingerprints"]["primaryLocationHash"],
+        )
+        self.assertNotEqual(
+            results[0]["partialFingerprints"]["primaryLocationLineHash"],
+            results[2]["partialFingerprints"]["primaryLocationLineHash"],
+        )
+
+    def test_sarif_normalizes_uris_suppresses_positives_and_includes_leads_as_review(self):
+        findings = [
+            {
+                "rule_id": "MANIFEST-DEBUGGABLE",
+                "title": "Debuggable",
+                "severity": "high",
+                "confidence": "confirmed",
+                "location": "",
+                "evidence": "debuggable=true",
+            },
+            {
+                "rule_id": "MANIFEST-SIGNING-MODERN",
+                "title": "Modern signing",
+                "severity": "info",
+                "confidence": "confirmed",
+                "positive": True,
+                "location": "APK signature",
+                "evidence": "v2/v3",
+            },
+            {
+                "rule_id": "MANIFEST-PINNING",
+                "title": "Pinning",
+                "severity": "info",
+                "confidence": "confirmed",
+                "positive": True,
+                "location": "res/xml/",
+                "evidence": "api.example.com",
+            },
+        ]
+        leads = [
+            {
+                "finding_id": "abcd1234abcd1234",
+                "rule_id": "CRYPTO-STATICIV",
+                "title": "Static IV",
+                "severity": "high",
+                "confidence": "potential",
+                "location": "A.java:10",
+                "evidence": "new IvParameterSpec",
+            }
+        ]
+        doc = json.loads(R.render_sarif(findings, context={
+            "pkg": "com.example.test",
+            "sha": "0" * 64,
+            "score": 80,
+            "rating": "good",
+            "potential_leads": leads,
+        }))
+        schema = json.loads((AUDIT_DIR / "schemas" / "sarif-schema-2.1.0.json").read_text(encoding="utf-8"))
+        jsonschema.validate(instance=doc, schema=schema)
+        run = doc["runs"][0]
+        self.assertTrue(run["invocations"][0]["executionSuccessful"])
+        self.assertEqual(run["properties"]["package"], "com.example.test")
+        results = run["results"]
+        self.assertEqual(len(results), 4)
+        by_rule = {r["ruleId"]: r for r in results}
+        self.assertEqual(by_rule["MANIFEST-DEBUGGABLE"]["kind"], "fail")
+        self.assertEqual(by_rule["MANIFEST-DEBUGGABLE"]["locations"][0]["physicalLocation"]["artifactLocation"]["uri"], "AndroidManifest.xml")
+        self.assertEqual(by_rule["MANIFEST-SIGNING-MODERN"]["kind"], "informational")
+        self.assertEqual(by_rule["MANIFEST-SIGNING-MODERN"]["suppressions"][0]["kind"], "inSource")
+        self.assertEqual(by_rule["MANIFEST-SIGNING-MODERN"]["locations"][0]["physicalLocation"]["artifactLocation"]["uri"], "META-INF/MANIFEST.MF")
+        self.assertEqual(by_rule["MANIFEST-PINNING"]["locations"][0]["physicalLocation"]["artifactLocation"]["uri"], "res/xml/network_security_config.xml")
+        self.assertEqual(by_rule["CRYPTO-STATICIV"]["kind"], "review")
+        self.assertEqual(by_rule["CRYPTO-STATICIV"]["level"], "error")
+        self.assertTrue(by_rule["CRYPTO-STATICIV"]["properties"]["lead"])
+        self.assertEqual(by_rule["CRYPTO-STATICIV"]["properties"]["confidence"], "potential")
+        for r in results:
+            uri = r["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
+            self.assertNotIn(uri, ("unknown", "APK signature"))
+            self.assertFalse(uri.endswith("/"))
 
 
 class TestSarifEnrichment(unittest.TestCase):
@@ -970,3 +1049,138 @@ class TestReportRobustness(unittest.TestCase):
         self.assertEqual(corr_only["confidence"], "confirmed")
         self.assertFalse(corr_only.get("needs_review"))
         self.assertEqual(corr_only["arbitration"]["state"], "corroborated")
+
+
+class TestReportSortingAndOrder(unittest.TestCase):
+    """P1-1 deterministic severity -> confidence -> rule_id ordering."""
+
+    def test_load_findings_and_appendix_b_sort_by_severity_then_confidence_then_rule(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            pkg = "com.example.sort"
+            slug = C.slugify(pkg)
+            wdir = root / "work" / slug
+            wdir.mkdir(parents=True)
+            cfg = C.Config({
+                "paths": {"work": str(root / "work"), "reports": str(root / "reports")},
+                "report": {"correlation": False},
+            })
+            C.write_json(wdir / "inventory.json", {"package": pkg})
+            C.write_json(wdir / "static.json", {
+                "findings": [
+                    {
+                        "rule_id": "WEB-SSL-ERROR",
+                        "title": "Critical potential lead",
+                        "severity": "critical",
+                        "confidence": "potential",
+                        "masvs": "MASVS-NETWORK-2",
+                        "location": "A.java:1",
+                        "evidence": "potential lead",
+                    },
+                    {
+                        "rule_id": "NET-TRUST-ALL",
+                        "title": "Critical likely finding",
+                        "severity": "critical",
+                        "confidence": "likely",
+                        "masvs": "MASVS-NETWORK-2",
+                        "location": "B.java:2",
+                        "evidence": "likely finding",
+                    },
+                    {
+                        "rule_id": "CRYPTO-HARDCODED-KEY",
+                        "title": "Critical confirmed finding",
+                        "severity": "critical",
+                        "confidence": "confirmed",
+                        "masvs": "MASVS-CRYPTO-1",
+                        "location": "C.java:3",
+                        "evidence": "confirmed finding",
+                    },
+                    {
+                        "rule_id": "STORE-PLAINTEXT",
+                        "title": "High potential B",
+                        "severity": "high",
+                        "confidence": "potential",
+                        "masvs": "MASVS-STORAGE-1",
+                        "location": "D.java:4",
+                        "evidence": "high b",
+                    },
+                    {
+                        "rule_id": "IPC-EXEC",
+                        "title": "High potential A",
+                        "severity": "high",
+                        "confidence": "potential",
+                        "masvs": "MASVS-CODE-4",
+                        "location": "E.java:5",
+                        "evidence": "high a",
+                    },
+                ],
+            })
+            loaded = R.load_findings(slug, cfg=cfg)
+            self.assertEqual(
+                [(f["rule_id"], f["severity"], f["confidence"]) for f in loaded],
+                [
+                    ("CRYPTO-HARDCODED-KEY", "critical", "confirmed"),
+                    ("NET-TRUST-ALL", "critical", "likely"),
+                    ("WEB-SSL-ERROR", "critical", "potential"),
+                    ("IPC-EXEC", "high", "potential"),
+                    ("STORE-PLAINTEXT", "high", "potential"),
+                ],
+            )
+            leads = [
+                loaded[4],  # STORE-PLAINTEXT high/potential
+                loaded[3],  # IPC-EXEC high/potential
+                loaded[2],  # WEB-SSL-ERROR critical/potential
+            ]
+            app_b = R._appendix_b(leads, R._active_weights(cfg=cfg))
+            self.assertLess(app_b.index("WEB-SSL-ERROR"), app_b.index("IPC-EXEC"))
+            self.assertLess(app_b.index("IPC-EXEC"), app_b.index("STORE-PLAINTEXT"))
+            self.assertIn("### B1. Critical potential lead", app_b)
+
+    def test_sprint3_presentation_dedup_truncation_sarif_and_html_toc(self):
+        long_snip = "x" * 640
+        f = {
+            "rule_id": "NET-CLEARTEXT",
+            "title": "Cleartext endpoint",
+            "severity": "high",
+            "confidence": "likely",
+            "masvs": "MASVS-NETWORK-1",
+            "location": "Net.java:10",
+            "evidence": "Cleartext request",
+            "description": "Same text here",
+            "impact": "Same text here",
+            "snippet": long_snip,
+            "locations": [
+                {"file": "Net.java", "line": 10, "snippet": long_snip},
+                {"file": "Api.java", "line": 20, "snippet": 'new URL("http://alt.example.test")'},
+            ],
+        }
+        blk = R._block(f, 1)
+        self.assertIn("- **Description:** Same text here", blk)
+        self.assertNotIn("- **Impact:**", blk)
+        self.assertIn("... (truncated at 600 chars; 40 more)", blk)
+        self.assertIn("`Api.java:20`: `new URL(\"http://alt.example.test\")`", blk)
+
+        sarif = json.loads(R.render_sarif([f], context={"pkg": "com.example"}))
+        res0 = sarif["runs"][0]["results"][0]
+        self.assertEqual(res0["properties"]["sourceLanguage"], "java")
+        self.assertIn("snippet", res0["locations"][0]["physicalLocation"]["region"])
+
+        html_out = R.render_html([f], context={"pkg": "com.example", "findings": blk})
+        self.assertIn('<nav class="toc">', html_out)
+        self.assertIn('class="badge sev-high"', html_out)
+        self.assertIn('<h2 id="', html_out)
+
+        lim = R._static_coverage_limit({
+            "fallback": "smali",
+            "code_rules_total": 109,
+            "code_rules_smali_covered": 52,
+            "code_rules_skipped_fallback": 57,
+        })
+        self.assertIn("52/109 code rules", lim)
+
+    def test_html_literal_br_sentinel_is_escaped_not_injected(self):
+        from lib import report_render as RR
+
+        html_txt = RR._markdown_to_html("Paragraph text <br/> literal marker\n**Impact:** Second line")
+        self.assertIn("&lt;br/&gt; literal marker", html_txt)
+        self.assertIn("literal marker<br>\n<strong>Impact:</strong> Second line", html_txt)

@@ -104,13 +104,23 @@ def analyse_ipa(
             "unsafe_imports": m_info.unsafe_imports,
         }
 
+    cov: dict[str, Any] = {
+        "code_engine": "ios-ipa",
+        "notes": [],
+        **(parsed.get("subbundles_coverage") or {}),
+    }
     macho_summary: dict[str, Any] = {}
     macho_bytes = parsed.get("macho_bytes") or b""
     macho_rel = parsed.get("macho_rel") or plist.get("CFBundleExecutable") or "main-binary"
     if macho_bytes:
         m_info = MACHO.parse_macho(macho_bytes)
         if m_info is not None:
-            raw_findings.extend(MACHO.evaluate_macho(m_info, rel_path=macho_rel))
+            raw_findings.extend(MACHO.evaluate_macho(m_info, rel_path=macho_rel, bundle_role="app"))
+            if m_info.has_encryption_info and m_info.cryptid not in (None, 0):
+                cov["string_rules_skipped_encrypted"] = True
+                cov["notes"].append(
+                    f"Main Mach-O binary is FairPlay-encrypted (cryptid={m_info.cryptid}); Mach-O string/ObjC-selector rules skipped"
+                )
             # If code signature embedded entitlements differ or mobileprovision absent, evaluate those too
             if m_info.entitlements and not prov_ents:
                 raw_findings.extend(
@@ -146,7 +156,7 @@ def analyse_ipa(
             ext_info = MACHO.parse_macho(ext_bytes)
             if ext_info is not None:
                 ext_m_rel = str(ext.get("macho_rel") or ext_loc)
-                raw_findings.extend(MACHO.evaluate_macho(ext_info, rel_path=ext_m_rel))
+                raw_findings.extend(MACHO.evaluate_macho(ext_info, rel_path=ext_m_rel, bundle_role="extension"))
                 if ext_info.entitlements and not ext_ents:
                     raw_findings.extend(
                         IPA.entitlement_findings(
@@ -176,7 +186,7 @@ def analyse_ipa(
             fw_info = MACHO.parse_macho(fw_bytes)
             if fw_info is not None:
                 fw_m_rel = str(fw.get("macho_rel") or fw_loc)
-                raw_findings.extend(MACHO.evaluate_macho(fw_info, rel_path=fw_m_rel))
+                raw_findings.extend(MACHO.evaluate_macho(fw_info, rel_path=fw_m_rel, bundle_role="framework"))
                 fw_sum.update(_summarize_macho(fw_info, fw_m_rel))
         fw_summaries.append(fw_sum)
 
@@ -199,11 +209,6 @@ def analyse_ipa(
         raw_findings.extend(IPA.capacitor_plugin_findings(cap_plugins, location=cap_loc))
 
     # Reuse cross-platform bundle visibility if the IPA ships a React Native / Flutter / Unity / Xamarin / Cordova / Capacitor bundle
-    cov: dict[str, Any] = {
-        "code_engine": "ios-ipa",
-        "notes": [],
-        **(parsed.get("subbundles_coverage") or {}),
-    }
     extracted_dir = wd / "ipa_assets"
     if parsed.get("bundle_assets") or parsed["framework"].get("opaque"):
         import shutil

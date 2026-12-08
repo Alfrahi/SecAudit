@@ -23,6 +23,7 @@ from .report_common import (
     _evidence_locations_cap,
     _format_weight,
     _is_positive,
+    _norm,
     _occurrence_count,
     _sources,
 )
@@ -47,7 +48,7 @@ _{honesty_note}_
 {sev_table}
 
 **Risk score: {score}/100** — {rating}
-
+{score_explanation}
 ### 1.1 Stage coverage
 
 {coverage}
@@ -58,7 +59,7 @@ evidence is not evidence of absence._{coverage_notes}{dynamic_coverage}{control_
 ## 2. Coverage by MASVS control
 
 {masvs_table}
-
+{masvs_population_note}
 _No failures for a control means no defect was *detected*, not that the
 control was exhaustively verified; "positive" rows are controls observed in
 the app (for example `CertificatePinner` or encrypted DataStore in use)._
@@ -113,7 +114,7 @@ _{honesty_note}_
 {sev_table}
 
 **Risk score: {score}/100** — {rating}
-
+{score_explanation}
 ### 1.1 Stage coverage
 
 {coverage}
@@ -124,7 +125,7 @@ evidence is not evidence of absence._{coverage_notes}{dynamic_coverage}{control_
 ## 2. Coverage by MASVS control
 
 {masvs_table}
-
+{masvs_population_note}
 _No failures for a control means no defect was *detected*, not that the
 control was exhaustively verified; "positive" rows are controls observed in
 the app (for example encrypted Mach-O binary or biometric Keychain ACLs in use)._
@@ -263,7 +264,16 @@ def _static_coverage_limit(static_cov: dict | None) -> str:
             notes.append(text)
     if not notes:
         if static_cov.get("fallback") == "smali":
-            notes.append("jadx produced no Java sources; fell back to smali scan")
+            total_r = static_cov.get("code_rules_total")
+            cov_r = static_cov.get("code_rules_smali_covered")
+            skip_r = static_cov.get("code_rules_skipped_fallback")
+            if total_r is not None and cov_r is not None:
+                notes.append(
+                    f"jadx produced no Java sources; smali fallback covers {cov_r}/{total_r} "
+                    f"code rules ({skip_r} Java-AST/Kotlin rules skipped)"
+                )
+            else:
+                notes.append("jadx produced no Java sources; fell back to smali scan")
         if static_cov.get("decompile") == "partial":
             err_n = static_cov.get("decompile_error_files")
             suffix = f" ({err_n} file(s))" if err_n else ""
@@ -287,11 +297,13 @@ def _static_coverage_limit(static_cov: dict | None) -> str:
             )
         xp = static_cov.get("crossplatform_scan")
         if isinstance(xp, dict):
+            ext_b = xp.get("binary_string_bytes_extracted")
+            ext_part = f" (extracted={ext_b}B)" if ext_b is not None else ""
             notes.append(
                 f"cross-platform assets ({xp.get('framework', 'unknown')}): "
                 f"{xp.get('artifacts_scanned', 0)}/{xp.get('artifacts_found', 0)} artifact(s), "
                 f"text={xp.get('text_scanned_bytes', 0)}B, "
-                f"binary_strings={xp.get('binary_strings_scanned_bytes', 0)}B, "
+                f"binary_strings={xp.get('binary_strings_scanned_bytes', 0)}B{ext_part}, "
                 f"opaque={xp.get('opaque_bytes', 0)}B, "
                 f"cap_skipped={xp.get('skipped_cap_bytes', 0)}B"
             )
@@ -321,12 +333,24 @@ def _masvs_table(findings: list[dict]) -> str:
             "|---|---|---|---|---|"]
     for control in controls:
         fs = active_by.get(control, [])
-        numsup = len(suppressed_by.get(control, []))
+        sups = suppressed_by.get(control, [])
+        numsup = len(sups)
         defects = [f for f in fs if not _is_positive(f)]
         positives = [f for f in fs if _is_positive(f)]
-        everything = fs + suppressed_by.get(control, [])
-        worst = max((str(f.get("severity", "info")) for f in everything),
-                    key=lambda s: C.SEV_ORDER.get(s, 0))
+        if defects:
+            worst = max(
+                (str(f.get("severity", "info")) for f in defects),
+                key=lambda s: C.SEV_ORDER.get(s, 0),
+            )
+        elif positives:
+            worst = "info"
+        elif numsup:
+            worst = max(
+                (str(f.get("severity", "info")) for f in sups),
+                key=lambda s: C.SEV_ORDER.get(s, 0),
+            )
+        else:
+            worst = "info"
         if defects and C.SEV_ORDER.get(worst, 0) > C.SEV_ORDER.get("info"):
             verdict = "fail"
         elif defects:
@@ -362,8 +386,9 @@ def _appendix_b(
             f"_{policy}_\n\n"
             "None.\n"
         )
-    count = len(potential_leads)
-    blocks = "\n".join(_block(f, i, cfg=cfg) for i, f in enumerate(potential_leads, 1)) if potential_leads else "None.\n"
+    ordered_leads = sorted(potential_leads, key=C.finding_sort_key)
+    count = len(ordered_leads)
+    blocks = "\n".join(_block(f, i, cfg=cfg, label_prefix="B") for i, f in enumerate(ordered_leads, 1)) if ordered_leads else "None.\n"
     return (
         f"\n## Appendix B — Analyst triage (unverified leads)\n\n"
         f"**Count:** {count}\n\n"
@@ -468,7 +493,7 @@ def _format_source(f: dict) -> str:
     return f"{badges} (source: {'+'.join(ordered)})"
 
 
-def _block(f: dict, idx: int, cfg: C.Config | dict | None = None) -> str:
+def _block(f: dict, idx: int, cfg: C.Config | dict | None = None, *, label_prefix: str = "") -> str:
     # Everything that reaches a report passes through common.redact(): ZAP
     # alerts embed the request URL (whose query string can carry ?token=...)
     # and ZAP's own evidence text, and evidence lines are built by every
@@ -477,15 +502,24 @@ def _block(f: dict, idx: int, cfg: C.Config | dict | None = None) -> str:
     f = redact_finding(f)
     loc = str(f.get("location") or "")
     ev = str(f.get("evidence") or "")
-    # Dynamic findings carry the hooked method/class; keep it visible even
-    # after the finding was canonicalised onto a static rule id.
+    # Only label a call as runtime when dynamic instrumentation actually observed it.
     detail = f.get("method") or f.get("cls")
     if detail:
-        ev += f" [runtime call: {C.redact(str(detail))}]"
+        srcs = _sources(f)
+        rid_upper = str(f.get("rule_id") or "").upper()
+        if "dynamic" in srcs or rid_upper.startswith(("DYN-", "DYN-IOS-")):
+            ev += f" [runtime call: {C.redact(str(detail))}]"
+        elif f.get("method"):
+            ev += f" [static call site: {C.redact(str(f['method']))}]"
+        else:
+            ev += f" [static class: {C.redact(str(f['cls']))}]"
     snip = (f.get("snippet") or "").strip()
     if snip:
         snip = C.redact(snip)
-        snip = f"\n```text\n{snip[:600]}\n```"
+        if len(snip) > 600:
+            rem = len(snip) - 600
+            snip = f"{snip[:600]}\n... (truncated at 600 chars; {rem} more)"
+        snip = f"\n```text\n{snip}\n```"
     cve = f" (CVSS {f.get('cvss')})" if f.get("cvss") else ""
     cap = _evidence_locations_cap(cfg=cfg)
     files = f.get("files") or []
@@ -504,15 +538,30 @@ def _block(f: dict, idx: int, cfg: C.Config | dict | None = None) -> str:
     )
     if raw_locs:
         more = []
+        loc_snips: list[tuple[str, str]] = []
+        seen_loc_snip: set[tuple[str, str]] = set()
+        primary_snip_norm = _norm(f.get("snippet") or "")
         for item in raw_locs[:cap]:
             if not isinstance(item, dict) or not item.get("file"):
                 continue
             fname = str(item["file"]).replace("`", "'")
             line = item.get("line")
-            more.append(f"`{fname}:{line}`" if line else f"`{fname}`")
+            loc_lbl = f"{fname}:{line}" if line else fname
+            more.append(f"`{loc_lbl}`")
+            item_snip = C.redact(str(item.get("snippet") or "")).strip()
+            item_snip_1line = re.sub(r"\s+", " ", item_snip)[:120]
+            if (
+                item_snip_1line
+                and _norm(item_snip_1line) != primary_snip_norm
+                and (loc_lbl, item_snip_1line) not in seen_loc_snip
+            ):
+                seen_loc_snip.add((loc_lbl, item_snip_1line))
+                loc_snips.append((loc_lbl, item_snip_1line.replace("`", "'")))
         if more:
             trunc_note = f" _(truncated; cap {cap})_" if is_loc_trunc else ""
             extra += "\n**More:** " + ", ".join(more) + trunc_note
+            for s_lbl, s_txt in loc_snips[:3]:
+                extra += f"\n  - `{s_lbl}`: `{s_txt}`"
         elif is_loc_trunc:
             extra += f"\n**More:** _(additional locations truncated; cap {cap})_"
     elif is_loc_trunc:
@@ -522,10 +571,13 @@ def _block(f: dict, idx: int, cfg: C.Config | dict | None = None) -> str:
     if isinstance(cwe, (list, tuple)):
         cwe = ", ".join(str(c.get("id") if isinstance(c, dict) else c) for c in cwe)
     lines = []
+    desc_norm = _norm(f.get("description") or "")
     for label, key in (("CWE", None), ("Description", "description"),
                        ("Impact", "impact"), ("Remediation", "remediation"),
                        ("Verification", "verify")):
         value = cwe if key is None else f.get(key)
+        if key == "impact" and value and desc_norm and _norm(str(value)) == desc_norm:
+            continue
         if value:
             lines.append(f"- **{label}:** {value}")
     arb = f.get("arbitration") or {}
@@ -534,6 +586,30 @@ def _block(f: dict, idx: int, cfg: C.Config | dict | None = None) -> str:
         lines.append(f"- **Arbitration:** Corroborated by runtime observation ({C.redact(str(arb.get('evidence')))})")
     elif arb_state == "refuted_by_observation":
         lines.append(f"- **Arbitration:** Downgraded from {arb.get('original_severity')} based on runtime observation ({C.redact(str(arb.get('evidence')))})")
+    corrob = f.get("corroboration") if isinstance(f.get("corroboration"), dict) else {}
+    if corrob.get("state") == "taint_corroborated":
+        c_eng = C.redact(str(corrob.get("engine") or "flowdroid"))
+        c_rid = C.redact(str(corrob.get("rule_id") or "FLOW"))
+        c_flows = int(corrob.get("flows") or 0)
+        c_ev = C.redact(str(corrob.get("evidence") or "")).strip()
+        c_msg = f"Taint flow corroborated via {c_eng} (`{c_rid}`, {c_flows} step(s))"
+        if c_ev:
+            c_msg += f" — {c_ev}"
+        lines.append(f"- **Corroboration:** {c_msg}")
+    merged_ev = f.get("merged_evidence") if isinstance(f.get("merged_evidence"), list) else []
+    if merged_ev:
+        ev_parts = []
+        for entry in merged_ev[:3]:
+            if not isinstance(entry, dict):
+                continue
+            m_eng = C.redact(str(entry.get("engine") or "external"))
+            m_rid = C.redact(str(entry.get("rule_id") or ""))
+            m_txt = C.redact(str(entry.get("evidence") or entry.get("snippet") or "")).strip()
+            if m_txt:
+                tag = f"{m_eng}/{m_rid}" if m_rid else m_eng
+                ev_parts.append(f"{tag}: {m_txt[:140]}")
+        if ev_parts:
+            lines.append(f"- **Additional Engine Evidence:** {'; '.join(ev_parts)}")
     corr = f.get("correlation") if isinstance(f.get("correlation"), dict) else {}
     if corr.get("state") == "linked":
         tier_label = C.redact(str(corr.get("match_tier") or "linked"))
@@ -585,7 +661,7 @@ def _block(f: dict, idx: int, cfg: C.Config | dict | None = None) -> str:
     occ = _occurrence_count(f)
     occ_line = f"\n- **Occurrences:** {occ}" if occ > 1 else ""
     source_line = _format_source(f)
-    return f"""### {idx}. {title}
+    return f"""### {label_prefix}{idx}. {title}
 
 - **ID:** {f.get('rule_id')}{alias_line}
 - **Severity:** {C.SEV_LABEL.get(f.get('severity', 'info'), f.get('severity'))}
@@ -604,7 +680,15 @@ class RenderResult(NamedTuple):
 
 
 class _SafeDict(dict):
-    _OPTIONAL_KEYS = frozenset({"rule_summary", "control_coverage", "dynamic_coverage", "static_limit", "reachability_summary"})
+    _OPTIONAL_KEYS = frozenset({
+        "rule_summary",
+        "control_coverage",
+        "dynamic_coverage",
+        "static_limit",
+        "reachability_summary",
+        "score_explanation",
+        "masvs_population_note",
+    })
 
     def __missing__(self, key: str) -> str:
         if key not in self._OPTIONAL_KEYS:
@@ -627,10 +711,12 @@ _PRE_RENDERED_SECTIONS = frozenset({
     "sbom_section",
     "positives",
     "masvs_table",
+    "masvs_population_note",
     "control_coverage",
     "dynamic_coverage",
     "rule_summary",
     "coverage",
+    "score_explanation",
 })
 
 
@@ -675,7 +761,9 @@ def _as_v1(f: dict) -> dict:
 _MARKDOWN_CONTEXT_KEYS = frozenset({
     "sev_table",
     "engagement",
+    "score_explanation",
     "masvs_table",
+    "masvs_population_note",
     "positives",
     "coverage",
     "coverage_notes",
@@ -693,7 +781,6 @@ _MARKDOWN_CONTEXT_KEYS = frozenset({
     "suppressed",
     "arbitration_section",
     "sbom_section",
-    "honesty_note",
     "appendix_b",
 })
 
@@ -925,8 +1012,119 @@ def _sarif_dynamic_discriminator(f: dict, rule_id: str, loc_uri: str) -> str:
     return str(f.get("finding_id") or "runtime")
 
 
+_SARIF_PRECISION = {
+    "confirmed": "very-high",
+    "likely": "high",
+    "potential": "medium",
+}
+
+_SARIF_SECURITY_SEVERITY = {
+    "critical": "9.0",
+    "high": "7.0",
+    "medium": "4.0",
+    "low": "2.0",
+    "info": "2.0",
+}
+
+
+def _normalize_sarif_uri(file_str: str, f: dict, rule_id: str, ctx_platform: str) -> tuple[str, str]:
+    """Normalize non-file / directory locations to valid relative SARIF artifact URIs.
+
+    Returns ``(normalized_uri, logical_location_if_rewritten)``.
+    """
+    raw = str(file_str or "").strip()
+    ent = f.get("entity") if isinstance(f.get("entity"), dict) else {}
+    ent_type = str(ent.get("type") or "").strip().lower()
+    ent_id = str(ent.get("id") or "").strip()
+    rid_up = rule_id.upper()
+    is_ios = ctx_platform == "ios" or rid_up.startswith(("IOS-", "DYN-IOS-"))
+
+    if raw in ("", "unknown"):
+        if rid_up.startswith("MANIFEST-") or ent_type == "manifest":
+            return "AndroidManifest.xml", raw or "unknown"
+        if ent_type == "file" and ent_id and not ent_id.endswith("/") and ent_id not in ("unknown", "APK signature"):
+            return ent_id, raw or "unknown"
+        if is_ios:
+            return "Info.plist", raw or "unknown"
+        return "AndroidManifest.xml", raw or "unknown"
+
+    if raw == "APK signature":
+        return "META-INF/MANIFEST.MF", raw
+
+    if raw.endswith("/"):
+        if raw == "res/xml/" and (
+            rid_up == "MANIFEST-PINNING"
+            or "network_security_config" in (str(f.get("verify") or "") + str(f.get("evidence") or ""))
+        ):
+            return "res/xml/network_security_config.xml", raw
+        trimmed = raw.rstrip("/")
+        return (trimmed or ("Info.plist" if is_ios else "AndroidManifest.xml")), raw
+
+    return raw, ""
+
+
+def _sarif_fingerprint_discriminator(f: dict, rule_id: str, loc_uri: str) -> str:
+    """Return a non-colliding, line-independent per-finding discriminator for SARIF."""
+    fid = str(f.get("finding_id") or "").strip()
+    if fid:
+        return f"fid:{fid}"
+
+    dyn_disc = _sarif_dynamic_discriminator(f, rule_id, loc_uri)
+    if dyn_disc:
+        return dyn_disc
+
+    parts: list[str] = []
+    ent = f.get("entity") if isinstance(f.get("entity"), dict) else {}
+    ent_id = str(ent.get("id") or "").strip()
+    if ent_id and ent_id not in ("unknown", rule_id):
+        parts.append(f"ent:{ent_id}")
+
+    cls_val = str(f.get("cls") or "").strip()
+    method_val = str(f.get("method") or "").strip()
+    if cls_val or method_val:
+        parts.append(f"sym:{cls_val}#{method_val}")
+    else:
+        rjk = f.get("runtime_join_key") if isinstance(f.get("runtime_join_key"), dict) else {}
+        rjk_disc = str(rjk.get("discriminator") or "").strip()
+        if rjk_disc and rjk_disc != ent_id:
+            parts.append(f"rjk:{rjk_disc}")
+
+    ev_text = str(f.get("evidence") or "").strip()
+    if ev_text:
+        parts.append(f"ev:{hashlib.sha256(ev_text.encode('utf-8')).hexdigest()[:16]}")
+
+    return "|".join(parts)
+
+
+_SOURCE_LANGUAGE_EXT = {
+    ".java": "java",
+    ".kt": "kotlin",
+    ".kts": "kotlin",
+    ".smali": "smali",
+    ".xml": "xml",
+    ".json": "json",
+    ".js": "javascript",
+    ".mjs": "javascript",
+    ".cjs": "javascript",
+    ".ts": "typescript",
+    ".swift": "swift",
+    ".m": "objective-c",
+    ".mm": "objective-cpp",
+    ".c": "c",
+    ".cc": "cpp",
+    ".cpp": "cpp",
+    ".cs": "csharp",
+    ".plist": "xml",
+}
+
+
+def _infer_source_language(uri: str) -> str:
+    sfx = Path(uri.split("#", 1)[0]).suffix.lower()
+    return _SOURCE_LANGUAGE_EXT.get(sfx, "")
+
+
 def render_sarif(findings: list[dict], context: dict | None = None) -> str:
-    """Render findings into SARIF 2.1.0 JSON format."""
+    """Render findings (and any Appendix B leads) into SARIF 2.1.0 JSON format."""
     sev_map = {
         "critical": "error",
         "high": "error",
@@ -934,17 +1132,55 @@ def render_sarif(findings: list[dict], context: dict | None = None) -> str:
         "low": "note",
         "info": "note",
     }
-    ctx_platform = str((context or {}).get("platform") or "").strip().lower()
+    ctx = context or {}
+    ctx_platform = str(ctx.get("platform") or "").strip().lower()
+    include_potential = bool(ctx.get("include_potential", False))
     masvs_taxonomy, masvs_idx = _sarif_masvs_taxonomy()
     sarif_rules: dict[str, dict] = {}
     sarif_results: list[dict] = []
 
+    combined: list[tuple[dict, bool]] = []
+    seen_keys: set[tuple[str, str, str]] = set()
     for raw_f in findings:
+        if not isinstance(raw_f, dict):
+            continue
+        k = (
+            str(raw_f.get("finding_id") or ""),
+            str(raw_f.get("rule_id") or ""),
+            str(raw_f.get("location") or ""),
+        )
+        if k[0]:
+            seen_keys.add(k)
+        is_pot = (
+            not include_potential
+            and not _is_positive(raw_f)
+            and not raw_f.get("suppressed")
+            and str(raw_f.get("confidence") or "").lower() == "potential"
+        )
+        combined.append((raw_f, is_pot))
+
+    for lead_f in (ctx.get("potential_leads") or []):
+        if not isinstance(lead_f, dict):
+            continue
+        k = (
+            str(lead_f.get("finding_id") or ""),
+            str(lead_f.get("rule_id") or ""),
+            str(lead_f.get("location") or ""),
+        )
+        if k[0] and k in seen_keys:
+            continue
+        if k[0]:
+            seen_keys.add(k)
+        combined.append((lead_f, True))
+
+    for raw_f, is_lead in combined:
         f = redact_finding(raw_f)
         rule_id = str(f.get("rule_id", "UNKNOWN"))
         title = str(f.get("title", rule_id))
         sev = str(f.get("severity", "info")).lower()
-        level = sev_map.get(sev, "note")
+        conf = str(f.get("confidence", "potential")).lower()
+        is_pos = _is_positive(f)
+        level = "note" if is_pos else sev_map.get(sev, "note")
 
         if rule_id not in sarif_rules:
             sarif_rules[rule_id] = _sarif_rule_metadata(
@@ -957,19 +1193,24 @@ def render_sarif(findings: list[dict], context: dict | None = None) -> str:
             raw_locs = [{"file": f.get("location")}]
 
         for loc in raw_locs:
+            loc_snip = ""
             if isinstance(loc, dict):
                 file_str = str(loc.get("file", "")).strip()
                 line_val = loc.get("line")
+                loc_snip = C.redact(str(loc.get("snippet") or "")).strip()
             else:
                 file_str = str(loc).strip()
                 line_val = None
+            if not loc_snip and not locations:
+                loc_snip = C.redact(str(f.get("snippet") or "")).strip()
 
             if ":" in file_str and not line_val and not _URI_SCHEME_RE.match(file_str):
                 parts = file_str.rsplit(":", 1)
                 if parts[1].isdigit():
                     file_str, line_val = parts[0], int(parts[1])
 
-            artifact_loc = {"uri": file_str or "unknown"}
+            norm_uri, logical_loc = _normalize_sarif_uri(file_str, f, rule_id, ctx_platform)
+            artifact_loc = {"uri": norm_uri}
             region: dict = {}
             if line_val:
                 try:
@@ -978,22 +1219,22 @@ def render_sarif(findings: list[dict], context: dict | None = None) -> str:
                         region["startLine"] = line_int
                 except (ValueError, TypeError):
                     pass
+            if loc_snip and "startLine" in region:
+                region["snippet"] = {"text": loc_snip[:300]}
 
-            loc_entry: dict = {
-                "physicalLocation": {
-                    "artifactLocation": artifact_loc,
-                }
-            }
+            phys: dict[str, Any] = {"artifactLocation": artifact_loc}
             if region:
-                loc_entry["physicalLocation"]["region"] = region
-            locations.append(loc_entry)
+                phys["region"] = region
+            if logical_loc:
+                phys["properties"] = {"logicalLocation": logical_loc}
+            locations.append({"physicalLocation": phys})
 
         if not locations:
-            locations = [{
-                "physicalLocation": {
-                    "artifactLocation": {"uri": "unknown"}
-                }
-            }]
+            norm_uri, logical_loc = _normalize_sarif_uri("", f, rule_id, ctx_platform)
+            phys_fallback: dict[str, Any] = {"artifactLocation": {"uri": norm_uri}}
+            if logical_loc:
+                phys_fallback["properties"] = {"logicalLocation": logical_loc}
+            locations = [{"physicalLocation": phys_fallback}]
 
         seen_locs: set[tuple[str, Any, Any]] = set()
         unique_locs: list[dict[str, Any]] = []
@@ -1010,12 +1251,20 @@ def render_sarif(findings: list[dict], context: dict | None = None) -> str:
         first_loc = locations[0]["physicalLocation"]
         loc_uri = first_loc["artifactLocation"]["uri"]
         loc_line = first_loc.get("region", {}).get("startLine", 1)
-        disc = _sarif_dynamic_discriminator(f, rule_id, loc_uri)
-        fp_src = f"{rule_id}:{loc_uri}:{loc_line}:{disc}" if disc else f"{rule_id}:{loc_uri}:{loc_line}"
+        disc = _sarif_fingerprint_discriminator(f, rule_id, loc_uri)
+        fp_src = f"{rule_id}:{loc_uri}:{disc}" if disc else f"{rule_id}:{loc_uri}"
+        line_fp_src = f"{rule_id}:{loc_uri}:{loc_line}:{disc}" if disc else f"{rule_id}:{loc_uri}:{loc_line}"
         fp_hash = hashlib.sha256(fp_src.encode()).hexdigest()
+        line_fp_hash = hashlib.sha256(line_fp_src.encode()).hexdigest()
 
-        result_entry = {
+        result_kind = (
+            "informational"
+            if (is_pos or rule_id in ("MANIFEST-EXPORTED-COMPONENTS", "MANIFEST-FRAMEWORK"))
+            else ("review" if is_lead and not f.get("suppressed") else "fail")
+        )
+        result_entry: dict[str, Any] = {
             "ruleId": rule_id,
+            "kind": result_kind,
             "level": level,
             "message": {
                 "text": f"{title}: {f.get('evidence', '')}" if f.get("evidence") else title
@@ -1023,6 +1272,7 @@ def render_sarif(findings: list[dict], context: dict | None = None) -> str:
             "locations": locations,
             "partialFingerprints": {
                 "primaryLocationHash": fp_hash,
+                "primaryLocationLineHash": line_fp_hash,
             },
         }
         if len(locations) > 1:
@@ -1032,18 +1282,18 @@ def render_sarif(findings: list[dict], context: dict | None = None) -> str:
             ]
         explicit_flows = f.get("code_flows") if isinstance(f.get("code_flows"), list) else None
         if explicit_flows:
-            flow_locs = [
-                {
-                    "location": {
-                        "physicalLocation": {
-                            "artifactLocation": {"uri": str(step.get("file") or "unknown")},
-                            **({"region": {"startLine": int(step["line"])}} if str(step.get("line") or "").isdigit() and int(step["line"]) > 0 else {}),
-                        }
-                    }
+            flow_locs = []
+            for step in explicit_flows:
+                if not isinstance(step, dict):
+                    continue
+                step_uri, step_logical = _normalize_sarif_uri(str(step.get("file") or ""), f, rule_id, ctx_platform)
+                step_phys: dict[str, Any] = {
+                    "artifactLocation": {"uri": step_uri},
+                    **({"region": {"startLine": int(step["line"])}} if str(step.get("line") or "").isdigit() and int(step["line"]) > 0 else {}),
                 }
-                for step in explicit_flows
-                if isinstance(step, dict)
-            ]
+                if step_logical:
+                    step_phys["properties"] = {"logicalLocation": step_logical}
+                flow_locs.append({"location": {"physicalLocation": step_phys}})
             if flow_locs:
                 result_entry["codeFlows"] = [{"threadFlows": [{"locations": flow_locs}]}]
         if f.get("suppressed"):
@@ -1059,46 +1309,64 @@ def render_sarif(findings: list[dict], context: dict | None = None) -> str:
             if reason:
                 supp["justification"] = reason
             result_entry["suppressions"] = [supp]
+        elif is_pos:
+            result_entry["suppressions"] = [{
+                "kind": "inSource",
+                "justification": "Positive security control",
+            }]
         corr = f.get("correlation") if isinstance(f.get("correlation"), dict) else None
         needs_rev = bool(f.get("needs_review") or (corr and corr.get("needs_review")))
         res_srcs = sorted(_sources(f))
         reach_prop = str(f.get("reachability") or "").strip()
         reach_note_prop = str(f.get("reachability_annotation") or "").strip()
+        f_extra_sarif = f.get("extra") if isinstance(f.get("extra"), dict) else {}
+        pre_reach_prop = str(
+            f.get("pre_reachability_severity")
+            or f_extra_sarif.get("pre_reachability_severity")
+            or ""
+        ).strip()
+        corrob_prop = f.get("corroboration") if isinstance(f.get("corroboration"), dict) else None
         tb_prop = str(f.get("trust_boundary") or "").strip()
         tb_note_prop = str(f.get("trust_boundary_annotation") or "").strip()
         rt_urls_prop = [C.redact(str(u)) for u in (f.get("runtime_webview_urls") or []) if str(u).strip()][:5]
         rt_bridges_prop = [C.redact(str(b)) for b in (f.get("runtime_webview_bridges") or []) if str(b).strip()][:5]
-        has_reach_props = bool(
-            (reach_prop and reach_prop != "unknown")
-            or reach_note_prop
-            or tb_prop
-            or tb_note_prop
-            or rt_urls_prop
-            or rt_bridges_prop
-        )
-        if corr or needs_rev or len(res_srcs) > 1 or has_reach_props:
-            props: dict[str, Any] = {}
-            if res_srcs:
-                props["sources"] = res_srcs
-            if needs_rev:
-                props["needsReview"] = True
-            if corr:
-                props["correlation"] = corr
-            if isinstance(f.get("runtime_join_key"), dict):
-                props["runtimeJoinKey"] = f["runtime_join_key"]
-            if reach_prop and reach_prop != "unknown":
-                props["reachability"] = reach_prop
-            if reach_note_prop:
-                props["reachabilityAnnotation"] = reach_note_prop
-            if tb_prop:
-                props["trustBoundary"] = tb_prop
-            if tb_note_prop:
-                props["trustBoundaryAnnotation"] = tb_note_prop
-            if rt_urls_prop:
-                props["runtimeWebviewUrls"] = rt_urls_prop
-            if rt_bridges_prop:
-                props["runtimeWebviewBridges"] = rt_bridges_prop
-            result_entry["properties"] = props
+
+        props: dict[str, Any] = {
+            "severity": sev,
+            "confidence": conf,
+            "security-severity": _SARIF_SECURITY_SEVERITY.get(sev, "2.0"),
+            "precision": _SARIF_PRECISION.get(conf, "medium"),
+        }
+        if is_lead:
+            props["lead"] = True
+        src_lang = _infer_source_language(locations[0]["physicalLocation"]["artifactLocation"]["uri"]) if locations else ""
+        if src_lang:
+            props["sourceLanguage"] = src_lang
+        if res_srcs:
+            props["sources"] = res_srcs
+        if needs_rev:
+            props["needsReview"] = True
+        if corr:
+            props["correlation"] = corr
+        if isinstance(f.get("runtime_join_key"), dict):
+            props["runtimeJoinKey"] = f["runtime_join_key"]
+        if reach_prop and reach_prop != "unknown":
+            props["reachability"] = reach_prop
+        if reach_note_prop:
+            props["reachabilityAnnotation"] = reach_note_prop
+        if pre_reach_prop:
+            props["preReachabilitySeverity"] = pre_reach_prop
+        if corrob_prop:
+            props["corroboration"] = C.redact_data(corrob_prop)
+        if tb_prop:
+            props["trustBoundary"] = tb_prop
+        if tb_note_prop:
+            props["trustBoundaryAnnotation"] = tb_note_prop
+        if rt_urls_prop:
+            props["runtimeWebviewUrls"] = rt_urls_prop
+        if rt_bridges_prop:
+            props["runtimeWebviewBridges"] = rt_bridges_prop
+        result_entry["properties"] = props
         sarif_results.append(result_entry)
 
     info_uri = C.package_url()
@@ -1108,34 +1376,94 @@ def render_sarif(findings: list[dict], context: dict | None = None) -> str:
         **({"informationUri": info_uri} if info_uri else {}),
         "rules": list(sarif_rules.values()),
     }
+    cov_data = ctx.get("coverage_data") if isinstance(ctx.get("coverage_data"), dict) else {}
+    stages_map = cov_data.get("stages") if isinstance(cov_data.get("stages"), dict) else {}
+    exec_ok = not any(
+        isinstance(st, dict) and st.get("state") in ("error", "timeout")
+        for st in stages_map.values()
+    )
+    run_props: dict[str, Any] = {}
+    if ctx.get("pkg"):
+        run_props["package"] = ctx["pkg"]
+    if ctx.get("sha"):
+        run_props["sha256"] = ctx["sha"]
+    if ctx.get("generated_at") or ctx.get("ts"):
+        run_props["generated_at"] = ctx.get("generated_at") or ctx.get("ts")
+    run_props["platform"] = ctx_platform or "android"
+    if ctx.get("score") is not None:
+        run_props["score"] = ctx["score"]
+    if ctx.get("rating"):
+        run_props["rating"] = ctx["rating"]
+    if stages_map:
+        run_props["stage_coverage"] = stages_map
+    if "potential_leads" in ctx:
+        run_props["leads_count"] = len(ctx.get("potential_leads") or [])
+    if "suppressed_findings" in ctx:
+        run_props["suppressed_count"] = len(ctx.get("suppressed_findings") or [])
+    if ctx.get("honesty_note"):
+        run_props["honesty_note"] = ctx["honesty_note"]
+    plugins_prop = cov_data.get("plugins") if isinstance(cov_data.get("plugins"), dict) else ctx.get("plugin_status")
+    if isinstance(plugins_prop, dict) and plugins_prop:
+        run_props["plugin_status"] = plugins_prop
+
+    run_obj: dict[str, Any] = {
+        "tool": {
+            "driver": driver,
+        },
+        "invocations": [{"executionSuccessful": exec_ok}],
+        "taxonomies": [masvs_taxonomy],
+        "results": sarif_results,
+        "properties": C.redact_data(run_props),
+    }
     sarif_doc = {
         "$schema": "https://docs.oasis-open.org/sarif/sarif/v2.1.0/cos02/schemas/sarif-schema-2.1.0.json",
         "version": "2.1.0",
-        "runs": [
-            {
-                "tool": {
-                    "driver": driver,
-                },
-                "taxonomies": [masvs_taxonomy],
-                "results": sarif_results,
-            }
-        ],
+        "runs": [run_obj],
     }
     return json.dumps(sarif_doc, indent=2)
 
 
+def _inline_html(text: str) -> str:
+    """Escape HTML and apply safe inline bold/code formatting without nesting inside code spans."""
+    parts = re.split(r"(`[^`\n]*`)", text)
+    rendered: list[str] = []
+    for part in parts:
+        if len(part) >= 2 and part.startswith("`") and part.endswith("`"):
+            rendered.append(f"<code>{html.escape(part[1:-1])}</code>")
+        else:
+            escaped = html.escape(part)
+            escaped = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", escaped)
+            rendered.append(escaped)
+    return "".join(rendered)
+
+
+def _heading_slug(text: str, seen: dict[str, int]) -> str:
+    base = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-") or "section"
+    cnt = seen.get(base, 0) + 1
+    seen[base] = cnt
+    return base if cnt == 1 else f"{base}-{cnt}"
+
+
 def _markdown_to_html(text: str) -> str:
     lines = text.splitlines()
-    out = []
+    out: list[str] = []
+    toc: list[tuple[str, str]] = []
+    seen_slugs: dict[str, int] = {}
     in_code = False
-    code_lines = []
+    code_lines: list[str] = []
     in_table = False
     table_header = True
     in_list = False
+    para_groups: list[list[str]] = []
+    first_h1_idx: int | None = None
 
-    def close_blocks():
+    def close_blocks() -> list[str]:
         nonlocal in_table, in_list, table_header
-        res = []
+        res: list[str] = []
+        if para_groups:
+            lines_html = [_inline_html(" ".join(grp)) for grp in para_groups if grp]
+            para_groups.clear()
+            res.append("<p>" + "<br>\n".join(lines_html) + "</p>")
         if in_table:
             res.append("</table>")
             in_table = False
@@ -1144,6 +1472,8 @@ def _markdown_to_html(text: str) -> str:
             res.append("</ul>")
             in_list = False
         return res
+
+    _SEV_BADGE_RE = re.compile(r"^\*\*Severity:\*\*\s*(Critical|High|Medium|Low|Informational)\b", re.IGNORECASE)
 
     for line in lines:
         s = line.strip()
@@ -1171,7 +1501,7 @@ def _markdown_to_html(text: str) -> str:
                 table_header = False
                 continue
             tag = "th" if table_header else "td"
-            row = "".join(f"<{tag}>" + html.escape(c) + f"</{tag}>" for c in cells)
+            row = "".join(f"<{tag}>{_inline_html(c)}</{tag}>" for c in cells)
             out.append(f"<tr>{row}</tr>")
             continue
         elif in_table:
@@ -1182,10 +1512,18 @@ def _markdown_to_html(text: str) -> str:
                 out.extend(close_blocks())
                 out.append("<ul>")
                 in_list = True
-            item = html.escape(s[2:])
-            item = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", item)
-            item = re.sub(r"`([^`]+)`", r"<code>\1</code>", item)
+            body = s[2:]
+            m_sev = _SEV_BADGE_RE.match(body)
+            if m_sev:
+                sev_lbl = m_sev.group(1)
+                sev_cls = sev_lbl.lower()
+                item = f"<strong>Severity:</strong> <span class=\"badge sev-{sev_cls}\">{html.escape(sev_lbl)}</span>"
+            else:
+                item = _inline_html(body)
             out.append(f"<li>{item}</li>")
+            continue
+        elif in_list and line.startswith("  ") and s and out and out[-1].endswith("</li>"):
+            out[-1] = out[-1][:-5] + " " + _inline_html(s) + "</li>"
             continue
         elif in_list:
             out.extend(close_blocks())
@@ -1195,27 +1533,40 @@ def _markdown_to_html(text: str) -> str:
             m = re.match(r"^(#+)\s*(.*)$", s)
             if m:
                 level = min(6, len(m.group(1)))
-                htext = html.escape(m.group(2))
-                out.append(f"<h{level}>{htext}</h{level}>")
+                raw_heading = m.group(2)
+                slug = _heading_slug(raw_heading, seen_slugs)
+                if level == 1 and first_h1_idx is None:
+                    first_h1_idx = len(out) + 1
+                elif level == 2:
+                    toc.append((slug, raw_heading))
+                out.append(f'<h{level} id="{html.escape(slug)}">{_inline_html(raw_heading)}</h{level}>')
                 continue
 
         if s.startswith(">"):
             out.extend(close_blocks())
-            btext = html.escape(s[1:].strip())
-            out.append(f"<blockquote>{btext}</blockquote>")
+            out.append(f"<blockquote>{_inline_html(s[1:].strip())}</blockquote>")
             continue
 
         if not s:
             out.extend(close_blocks())
             continue
 
-        out.extend(close_blocks())
-        p = html.escape(s)
-        p = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", p)
-        p = re.sub(r"`([^`]+)`", r"<code>\1</code>", p)
-        out.append(f"<p>{p}</p>")
+        if para_groups and s.startswith("**"):
+            para_groups.append([s])
+        elif para_groups:
+            para_groups[-1].append(s)
+        else:
+            para_groups.append([s])
 
     out.extend(close_blocks())
+    if toc:
+        toc_items = "".join(
+            f'<li><a href="#{html.escape(slug)}">{html.escape(label)}</a></li>'
+            for slug, label in toc
+        )
+        toc_html = f'<nav class="toc"><strong>Contents</strong><ul>{toc_items}</ul></nav>'
+        insert_at = first_h1_idx if first_h1_idx is not None else 0
+        out.insert(insert_at, toc_html)
     return "\n".join(out)
 
 
@@ -1235,6 +1586,15 @@ def render_html(findings: list[dict], context: dict | None = None,
         "<style>\n"
         "body { font-family: -apple-system, BlinkMacSystemFont, \"Segoe UI\", Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; color: #24292e; max-width: 960px; margin: 40px auto; padding: 0 20px; }\n"
         "h1, h2, h3, h4 { border-bottom: 1px solid #eaecef; padding-bottom: 0.3em; margin-top: 24px; margin-bottom: 16px; }\n"
+        "nav.toc { background: #f6f8fa; border: 1px solid #dfe2e5; border-radius: 6px; padding: 12px 18px; margin: 16px 0; }\n"
+        "nav.toc ul { margin: 6px 0 0 0; padding-left: 1.4em; }\n"
+        "nav.toc a { color: #0366d6; text-decoration: none; }\n"
+        ".badge { display: inline-block; padding: 1px 8px; border-radius: 12px; font-size: 85%; font-weight: 600; color: #fff; }\n"
+        ".sev-critical { background-color: #b60205; }\n"
+        ".sev-high { background-color: #d93f0b; }\n"
+        ".sev-medium { background-color: #dbab09; color: #24292e; }\n"
+        ".sev-low { background-color: #0e8a16; }\n"
+        ".sev-informational { background-color: #6a737d; }\n"
         "table { border-collapse: collapse; width: 100%; margin: 16px 0; }\n"
         "th, td { border: 1px solid #dfe2e5; padding: 6px 13px; text-align: left; }\n"
         "th { background-color: #f6f8fa; font-weight: 600; }\n"

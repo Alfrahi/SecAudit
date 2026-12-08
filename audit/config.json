@@ -316,6 +316,8 @@
     "correlation": true,
     "evidence_locations": 15,
     "baseline_v2": true,
-    "history_enabled": false
+    "history_enabled": false,
+    "explain_score_in_report": true,
+    "include_comment_only": false
   }
 }

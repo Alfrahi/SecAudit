@@ -299,6 +299,40 @@
     },
     "positive": {
       "type": "boolean"
-    }
+    },
+    "code_flows": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": true
+      }
+    },
+    "merged_evidence": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": true
+      }
+    },
+    "corroboration": {
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "state": {
+          "type": "string",
+          "enum": ["taint_corroborated"]
+        },
+        "engine": { "type": "string" },
+        "rule_id": { "type": "string" },
+        "flows": { "type": "integer", "minimum": 0 },
+        "evidence": { "type": "string" },
+        "source_location": { "type": "string" },
+        "sink_location": { "type": "string" }
+      }
+    },
+    "reachability_annotation": { "type": "string" },
+    "component_reachability": { "type": ["object", "string", "null"] },
+    "trust_boundary": { "type": "string" },
+    "trust_boundary_annotation": { "type": "string" }
   }
 }

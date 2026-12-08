@@ -7,6 +7,15 @@
 <style>
 body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; line-height: 1.6; color: #24292e; max-width: 960px; margin: 40px auto; padding: 0 20px; }
 h1, h2, h3, h4 { border-bottom: 1px solid #eaecef; padding-bottom: 0.3em; margin-top: 24px; margin-bottom: 16px; }
+nav.toc { background: #f6f8fa; border: 1px solid #dfe2e5; border-radius: 6px; padding: 12px 18px; margin: 16px 0; }
+nav.toc ul { margin: 6px 0 0 0; padding-left: 1.4em; }
+nav.toc a { color: #0366d6; text-decoration: none; }
+.badge { display: inline-block; padding: 1px 8px; border-radius: 12px; font-size: 85%; font-weight: 600; color: #fff; }
+.sev-critical { background-color: #b60205; }
+.sev-high { background-color: #d93f0b; }
+.sev-medium { background-color: #dbab09; color: #24292e; }
+.sev-low { background-color: #0e8a16; }
+.sev-informational { background-color: #6a737d; }
 table { border-collapse: collapse; width: 100%; margin: 16px 0; }
 th, td { border: 1px solid #dfe2e5; padding: 6px 13px; text-align: left; }
 th { background-color: #f6f8fa; font-weight: 600; }
@@ -19,15 +28,16 @@ ul { padding-left: 2em; }
 </style>
 </head>
 <body>
-<h1>Security Assessment Report — com.secaudit.fixture</h1>
-<p><strong>Target:</strong> com.secaudit.fixture (1.0)</p>
-<p><strong>APK:</strong> <code>apks/sec-fixture-vuln.apk</code></p>
-<p><strong>SHA-256:</strong> <code>5003437ec217ff43e6ceb837a8e396b35f9862898d64ccdc1cceb4df41e7c301</code></p>
-<p><strong>Assessed:</strong> 2026-01-01T00:00:00+0000</p>
-<p><strong>Method:</strong> OWASP MASVS v2 / MASTG static + dynamic (client-side only)</p>
+<h1 id="security-assessment-report-com-secaudit-fixture">Security Assessment Report — com.secaudit.fixture</h1>
+<nav class="toc"><strong>Contents</strong><ul><li><a href="#1-summary">1. Summary</a></li><li><a href="#2-coverage-by-masvs-control">2. Coverage by MASVS control</a></li><li><a href="#3-positive-controls-public-configuration">3. Positive controls / public configuration</a></li><li><a href="#4-findings">4. Findings</a></li><li><a href="#5-methodology">5. Methodology</a></li><li><a href="#6-limitations">6. Limitations</a></li><li><a href="#software-bill-of-materials-sbom">Software Bill of Materials (SBOM)</a></li><li><a href="#appendix-b-analyst-triage-unverified-leads">Appendix B — Analyst triage (unverified leads)</a></li></ul></nav>
+<p><strong>Target:</strong> com.secaudit.fixture (1.0)<br>
+<strong>APK:</strong> <code>apks/sec-fixture-vuln.apk</code><br>
+<strong>SHA-256:</strong> <code>5003437ec217ff43e6ceb837a8e396b35f9862898d64ccdc1cceb4df41e7c301</code><br>
+<strong>Assessed:</strong> 2026-01-01T00:00:00+0000<br>
+<strong>Method:</strong> OWASP MASVS v2 / MASTG static + dynamic (client-side only)</p>
 <p><strong>Engagement:</strong> Local Services Android App Audit</p>
 <p>_Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); 12 potential lead(s) are itemised in Appendix B and cannot gate the build._</p>
-<h2>1. Summary</h2>
+<h2 id="1-summary">1. Summary</h2>
 <table>
 <tr><th>Severity</th><th>Count</th></tr>
 <tr><td>Critical</td><td>5</td></tr>
@@ -38,183 +48,145 @@ ul { padding-left: 2em; }
 <tr><td>Heuristic leads (Appendix B)</td><td>12</td></tr>
 </table>
 <p><strong>Risk score: 5/100</strong> — critical</p>
-<h3>1.1 Stage coverage</h3>
+<pre><code>Score: 5 (critical)
+Base: 100 - total_penalty(144.1936) -&gt; raw_score=5
+  critical: count=5 total_weight=4.5000 weight=40.0 cap=80.0 penalty=71.5681
+  high: count=16 total_weight=11.6500 weight=18.0 cap=50.0 penalty=49.2457
+  medium: count=11 total_weight=7.6500 weight=6.0 cap=25.0 penalty=21.0137
+  low: count=2 total_weight=1.3500 weight=2.0 cap=10.0 penalty=2.3662
+Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</code></pre>
+<h3 id="1-1-stage-coverage">1.1 Stage coverage</h3>
 <table>
 <tr><th>Stage</th><th>Result</th><th>Age</th><th>Findings</th><th>Covers</th></tr>
 <tr><td>inventory</td><td>ran</td><td>today</td><td>0</td><td>signer certificate + manifest metadata</td></tr>
 <tr><td>static</td><td>ran</td><td>today</td><td>39</td><td>code, manifest, resource and native .so rules</td></tr>
-<tr><td>sca</td><td>**not run**</td><td>—</td><td>0</td><td>bundled library CVEs</td></tr>
-<tr><td>mobsf</td><td>**not run**</td><td>—</td><td>0</td><td>second static engine cross-check</td></tr>
-<tr><td>dynamic</td><td>**not run**</td><td>—</td><td>0</td><td>runtime crypto/storage/network/TLS/WebView/IPC/logs/device privacy (IDs, SMS, location)</td></tr>
-<tr><td>zap</td><td>**not run**</td><td>—</td><td>0</td><td>passive proxy traffic alerts</td></tr>
+<tr><td>sca</td><td><strong>not run</strong></td><td>—</td><td>0</td><td>bundled library CVEs</td></tr>
+<tr><td>mobsf</td><td><strong>not run</strong></td><td>—</td><td>0</td><td>second static engine cross-check</td></tr>
+<tr><td>dynamic</td><td><strong>not run</strong></td><td>—</td><td>0</td><td>runtime crypto/storage/network/TLS/WebView/IPC/logs/device privacy (IDs, SMS, location)</td></tr>
+<tr><td>zap</td><td><strong>not run</strong></td><td>—</td><td>0</td><td>passive proxy traffic alerts</td></tr>
 </table>
-<p>_Stages marked <strong>not run</strong> (or stale) were not part of this result; absent</p>
-<p>evidence is not evidence of absence._</p>
-<h3>1.2 Control coverage (MASVS v2.1.0)</h3>
+<p>_Stages marked <strong>not run</strong> (or stale) were not part of this result; absent evidence is not evidence of absence._</p>
+<h3 id="1-2-control-coverage-masvs-v2-1-0">1.2 Control coverage (MASVS v2.1.0)</h3>
 <table>
 <tr><th>Control</th><th>Group</th><th>Status</th><th>Weaknesses</th><th>Findings</th><th>Evidence Rules</th></tr>
-<tr><td>MASVS-STORAGE-1</td><td>MASVS-STORAGE</td><td>`not_run`</td><td>4/4</td><td>3</td><td>`DYN-STORE-EXTERNAL`, `DYN-STORE-FILE-MODE`, `DYN-STORE-READBACK` (+19)</td></tr>
-<tr><td>MASVS-STORAGE-2</td><td>MASVS-STORAGE</td><td>`not_tested`</td><td>14/15</td><td>4</td><td>`KT-COMPANION-SECRET`, `NATIVE-SECRET`, `SECRET-ASSIGN` (+13)</td></tr>
-<tr><td>MASVS-CRYPTO-1</td><td>MASVS-CRYPTO</td><td>`not_tested`</td><td>6/7</td><td>4</td><td>`CRYPTO-ATTESTATION-CHALLENGE`, `CRYPTO-ECB`, `CRYPTO-HARDCODED-KEY` (+12)</td></tr>
-<tr><td>MASVS-CRYPTO-2</td><td>MASVS-CRYPTO</td><td>`not_tested`</td><td>12/13</td><td>2</td><td>`CRYPTO-DEVICE-LOCK-CHECK`, `CRYPTO-GCM-IV-REUSE`, `CRYPTO-LEGACY` (+13)</td></tr>
-<tr><td>MASVS-AUTH-1</td><td>MASVS-AUTH</td><td>`not_tested`</td><td>2/3</td><td>0</td><td>`AUTH-AUTOFILL-BLOCKED`, `AUTH-CREDENTIAL-AUTOFILL`, `DYN-AUTH-TOKEN`</td></tr>
-<tr><td>MASVS-AUTH-2</td><td>MASVS-AUTH</td><td>`not_run`</td><td>4/4</td><td>0</td><td>`AUTH-BIOMETRIC-CREDENTIAL-FALLBACK`, `AUTH-BIOMETRIC-NO-CRYPTO`, `CRYPTO-BIOMETRIC-INVALIDATION` (+3)</td></tr>
-<tr><td>MASVS-AUTH-3</td><td>MASVS-AUTH</td><td>`not_tested`</td><td>3/5</td><td>0</td><td>—</td></tr>
-<tr><td>MASVS-NETWORK-1</td><td>MASVS-NETWORK</td><td>`not_tested`</td><td>3/4</td><td>3</td><td>`DYN-NET-CLEARTEXT`, `DYN-NET-OBS`, `DYN-WEB-OBS` (+17)</td></tr>
-<tr><td>MASVS-NETWORK-2</td><td>MASVS-NETWORK</td><td>`not_run`</td><td>1/1</td><td>3</td><td>`DYN-SSL-CUSTOM-TM`, `DYN-SSL-OBS`, `DYN-SSL-PINNING-ACTIVE` (+14)</td></tr>
-<tr><td>MASVS-PLATFORM-1</td><td>MASVS-PLATFORM</td><td>`not_tested`</td><td>4/5</td><td>1</td><td>`CHAIN-EXPORTED-PROVIDER-TRAVERSAL`, `DYN-CONTENT-RESOLVER`, `DYN-EXEC` (+10)</td></tr>
-<tr><td>MASVS-PLATFORM-2</td><td>MASVS-PLATFORM</td><td>`not_run`</td><td>4/4</td><td>9</td><td>`DYN-WEB-INTENT-REDIRECT`, `DYN-WEBVIEW`, `DYN-WEBVIEW-BRIDGE` (+17)</td></tr>
-<tr><td>MASVS-PLATFORM-3</td><td>MASVS-PLATFORM</td><td>`not_run`</td><td>6/6</td><td>3</td><td>`CHAIN-PENDINGINTENT-HIJACK`, `DYN-IPC-EXTRAS`, `DYN-IPC-PENDING` (+21)</td></tr>
-<tr><td>MASVS-CODE-1</td><td>MASVS-CODE</td><td>`partial`</td><td>3/3</td><td>1</td><td>`MANIFEST-SDK`</td></tr>
-<tr><td>MASVS-CODE-2</td><td>MASVS-CODE</td><td>`not_run`</td><td>1/1</td><td>0</td><td>`CODE-ENFORCED-UPDATE`, `DYN-CODE-ENFORCED-UPDATE`</td></tr>
-<tr><td>MASVS-CODE-3</td><td>MASVS-CODE</td><td>`not_tested`</td><td>3/5</td><td>0</td><td>`SCA-CVE`</td></tr>
-<tr><td>MASVS-CODE-4</td><td>MASVS-CODE</td><td>`not_run`</td><td>7/7</td><td>0</td><td>`CODE-DESERIALIZE`, `CODE-ZIP-SLIP`, `DYN-NATIVE-LOAD` (+10)</td></tr>
-<tr><td>MASVS-RESILIENCE-1</td><td>MASVS-RESILIENCE</td><td>`not_tested`</td><td>3/4</td><td>1</td><td>`DYN-DETECTOR`, `DYN-DETECTOR-VERDICT`, `DYN-RES-EMULATOR-DETECT` (+12)</td></tr>
-<tr><td>MASVS-RESILIENCE-2</td><td>MASVS-RESILIENCE</td><td>`partial`</td><td>4/4</td><td>1</td><td>`IPC-DYNAMIC-LOAD`, `NATIVE-JNI-EXPORT`, `RES-APP-INTEGRITY-CHECK` (+1)</td></tr>
-<tr><td>MASVS-RESILIENCE-3</td><td>MASVS-RESILIENCE</td><td>`not_tested`</td><td>3/4</td><td>0</td><td>`CODE-STRICTMODE-LEAK`, `DYN-RES-STRICTMODE`, `NATIVE-HARDENING-NOT-STRIPPED` (+2)</td></tr>
-<tr><td>MASVS-RESILIENCE-4</td><td>MASVS-RESILIENCE</td><td>`not_run`</td><td>5/5</td><td>0</td><td>`DYN-RES-DEBUGGER-DETECT`, `RES-DEBUGGER-DETECTION`</td></tr>
-<tr><td>MASVS-PRIVACY-1</td><td>MASVS-PRIVACY</td><td>`not_run`</td><td>2/2</td><td>3</td><td>`DYN-LOG-SENSITIVE`, `DYN-PRIV-CLIPBOARD`, `DYN-PRIV-CLIPBOARD-WRITE` (+9)</td></tr>
-<tr><td>MASVS-PRIVACY-2</td><td>MASVS-PRIVACY</td><td>`not_tested`</td><td>3/5</td><td>0</td><td>`DYN-PRIV-ANALYTICS`, `DYN-PRIV-DEVICE-ID`, `DYN-PRIV-LOCATION` (+9)</td></tr>
-<tr><td>MASVS-PRIVACY-3</td><td>MASVS-PRIVACY</td><td>`not_tested`</td><td>1/4</td><td>0</td><td>—</td></tr>
-<tr><td>MASVS-PRIVACY-4</td><td>MASVS-PRIVACY</td><td>`not_tested`</td><td>0/3</td><td>0</td><td>—</td></tr>
+<tr><td>MASVS-STORAGE-1</td><td>MASVS-STORAGE</td><td><code>not_run</code></td><td>4/4</td><td>3</td><td><code>DYN-STORE-EXTERNAL</code>, <code>DYN-STORE-FILE-MODE</code>, <code>DYN-STORE-READBACK</code> (+19)</td></tr>
+<tr><td>MASVS-STORAGE-2</td><td>MASVS-STORAGE</td><td><code>not_tested</code></td><td>14/15</td><td>3</td><td><code>KT-COMPANION-SECRET</code>, <code>NATIVE-SECRET</code>, <code>SECRET-ASSIGN</code> (+13)</td></tr>
+<tr><td>MASVS-CRYPTO-1</td><td>MASVS-CRYPTO</td><td><code>not_tested</code></td><td>6/7</td><td>2</td><td><code>CRYPTO-ATTESTATION-CHALLENGE</code>, <code>CRYPTO-ECB</code>, <code>CRYPTO-HARDCODED-KEY</code> (+12)</td></tr>
+<tr><td>MASVS-CRYPTO-2</td><td>MASVS-CRYPTO</td><td><code>not_tested</code></td><td>12/13</td><td>1</td><td><code>CRYPTO-DEVICE-LOCK-CHECK</code>, <code>CRYPTO-GCM-IV-REUSE</code>, <code>CRYPTO-LEGACY</code> (+13)</td></tr>
+<tr><td>MASVS-AUTH-1</td><td>MASVS-AUTH</td><td><code>not_tested</code></td><td>2/3</td><td>0</td><td><code>AUTH-AUTOFILL-BLOCKED</code>, <code>AUTH-CREDENTIAL-AUTOFILL</code>, <code>DYN-AUTH-TOKEN</code></td></tr>
+<tr><td>MASVS-AUTH-2</td><td>MASVS-AUTH</td><td><code>not_run</code></td><td>4/4</td><td>0</td><td><code>AUTH-BIOMETRIC-CREDENTIAL-FALLBACK</code>, <code>AUTH-BIOMETRIC-NO-CRYPTO</code>, <code>CRYPTO-BIOMETRIC-INVALIDATION</code> (+3)</td></tr>
+<tr><td>MASVS-AUTH-3</td><td>MASVS-AUTH</td><td><code>not_tested</code></td><td>3/5</td><td>0</td><td>—</td></tr>
+<tr><td>MASVS-NETWORK-1</td><td>MASVS-NETWORK</td><td><code>not_tested</code></td><td>3/4</td><td>3</td><td><code>DYN-NET-CLEARTEXT</code>, <code>DYN-NET-OBS</code>, <code>DYN-WEB-OBS</code> (+17)</td></tr>
+<tr><td>MASVS-NETWORK-2</td><td>MASVS-NETWORK</td><td><code>not_run</code></td><td>1/1</td><td>2</td><td><code>DYN-SSL-CUSTOM-TM</code>, <code>DYN-SSL-OBS</code>, <code>DYN-SSL-PINNING-ACTIVE</code> (+14)</td></tr>
+<tr><td>MASVS-PLATFORM-1</td><td>MASVS-PLATFORM</td><td><code>not_tested</code></td><td>4/5</td><td>0</td><td><code>CHAIN-EXPORTED-PROVIDER-TRAVERSAL</code>, <code>DYN-CONTENT-RESOLVER</code>, <code>DYN-EXEC</code> (+10)</td></tr>
+<tr><td>MASVS-PLATFORM-2</td><td>MASVS-PLATFORM</td><td><code>not_run</code></td><td>4/4</td><td>8</td><td><code>DYN-WEB-INTENT-REDIRECT</code>, <code>DYN-WEBVIEW</code>, <code>DYN-WEBVIEW-BRIDGE</code> (+17)</td></tr>
+<tr><td>MASVS-PLATFORM-3</td><td>MASVS-PLATFORM</td><td><code>not_run</code></td><td>6/6</td><td>1</td><td><code>CHAIN-PENDINGINTENT-HIJACK</code>, <code>DYN-IPC-EXTRAS</code>, <code>DYN-IPC-PENDING</code> (+21)</td></tr>
+<tr><td>MASVS-CODE-1</td><td>MASVS-CODE</td><td><code>partial</code></td><td>3/3</td><td>1</td><td><code>MANIFEST-SDK</code></td></tr>
+<tr><td>MASVS-CODE-2</td><td>MASVS-CODE</td><td><code>not_run</code></td><td>1/1</td><td>0</td><td><code>CODE-ENFORCED-UPDATE</code>, <code>DYN-CODE-ENFORCED-UPDATE</code></td></tr>
+<tr><td>MASVS-CODE-3</td><td>MASVS-CODE</td><td><code>not_tested</code></td><td>3/5</td><td>0</td><td><code>SCA-CVE</code></td></tr>
+<tr><td>MASVS-CODE-4</td><td>MASVS-CODE</td><td><code>not_run</code></td><td>7/7</td><td>0</td><td><code>CODE-DESERIALIZE</code>, <code>CODE-ZIP-SLIP</code>, <code>DYN-NATIVE-LOAD</code> (+10)</td></tr>
+<tr><td>MASVS-RESILIENCE-1</td><td>MASVS-RESILIENCE</td><td><code>not_tested</code></td><td>3/4</td><td>1</td><td><code>DYN-DETECTOR</code>, <code>DYN-DETECTOR-VERDICT</code>, <code>DYN-RES-EMULATOR-DETECT</code> (+12)</td></tr>
+<tr><td>MASVS-RESILIENCE-2</td><td>MASVS-RESILIENCE</td><td><code>partial</code></td><td>4/4</td><td>1</td><td><code>IPC-DYNAMIC-LOAD</code>, <code>NATIVE-JNI-EXPORT</code>, <code>RES-APP-INTEGRITY-CHECK</code> (+1)</td></tr>
+<tr><td>MASVS-RESILIENCE-3</td><td>MASVS-RESILIENCE</td><td><code>not_tested</code></td><td>3/4</td><td>0</td><td><code>CODE-STRICTMODE-LEAK</code>, <code>DYN-RES-STRICTMODE</code>, <code>NATIVE-HARDENING-NOT-STRIPPED</code> (+2)</td></tr>
+<tr><td>MASVS-RESILIENCE-4</td><td>MASVS-RESILIENCE</td><td><code>not_run</code></td><td>5/5</td><td>0</td><td><code>DYN-RES-DEBUGGER-DETECT</code>, <code>RES-DEBUGGER-DETECTION</code></td></tr>
+<tr><td>MASVS-PRIVACY-1</td><td>MASVS-PRIVACY</td><td><code>not_run</code></td><td>2/2</td><td>0</td><td><code>DYN-LOG-SENSITIVE</code>, <code>DYN-PRIV-CLIPBOARD</code>, <code>DYN-PRIV-CLIPBOARD-WRITE</code> (+9)</td></tr>
+<tr><td>MASVS-PRIVACY-2</td><td>MASVS-PRIVACY</td><td><code>not_tested</code></td><td>3/5</td><td>0</td><td><code>DYN-PRIV-ANALYTICS</code>, <code>DYN-PRIV-DEVICE-ID</code>, <code>DYN-PRIV-LOCATION</code> (+9)</td></tr>
+<tr><td>MASVS-PRIVACY-3</td><td>MASVS-PRIVACY</td><td><code>not_tested</code></td><td>1/4</td><td>0</td><td>—</td></tr>
+<tr><td>MASVS-PRIVACY-4</td><td>MASVS-PRIVACY</td><td><code>not_tested</code></td><td>0/3</td><td>0</td><td>—</td></tr>
 </table>
 <p>_Control coverage (24 controls, pessimistic roll-up): <code>not_tested</code>: 13, <code>not_run</code>: 9, <code>partial</code>: 2._</p>
-<h3>1.3 Occurrences by rule</h3>
+<h3 id="1-3-occurrences-by-rule">1.3 Occurrences by rule</h3>
 <table>
 <tr><th>Rule</th><th>Worst severity</th><th>Findings</th><th>Occurrences</th></tr>
-<tr><td>`MANIFEST-EXPORTED-NO-PERM`</td><td>High</td><td>4</td><td>4</td></tr>
-<tr><td>`STORE-PLAINTEXT`</td><td>Medium</td><td>1</td><td>4</td></tr>
-<tr><td>`CRYPTO-HARDCODED-KEY`</td><td>Critical</td><td>1</td><td>3</td></tr>
-<tr><td>`SECRET-STRIPE-KEY`</td><td>Critical</td><td>2</td><td>2</td></tr>
-<tr><td>`IPC-DYNAMIC-LOAD`</td><td>High</td><td>1</td><td>2</td></tr>
-<tr><td>`SECRET-JWT-TOKEN`</td><td>High</td><td>1</td><td>2</td></tr>
-<tr><td>`WEB-FILE-ACCESS`</td><td>High</td><td>1</td><td>2</td></tr>
-<tr><td>`NET-TRUST-ALL`</td><td>Critical</td><td>1</td><td>1</td></tr>
-<tr><td>`WEB-SSL-ERROR`</td><td>Critical</td><td>1</td><td>1</td></tr>
-<tr><td>`CRYPTO-ECB`</td><td>High</td><td>1</td><td>1</td></tr>
-<tr><td>`MANIFEST-CLEARTEXT`</td><td>High</td><td>1</td><td>1</td></tr>
-<tr><td>`MANIFEST-DEBUGGABLE`</td><td>High</td><td>1</td><td>1</td></tr>
-<tr><td>`MANIFEST-NETSEC-CFG`</td><td>High</td><td>1</td><td>1</td></tr>
-<tr><td>`NET-CLEARTEXT`</td><td>High</td><td>1</td><td>1</td></tr>
-<tr><td>`WEB-JS-BRIDGE`</td><td>High</td><td>1</td><td>1</td></tr>
-<tr><td>`WEB-UNIVERSAL-FILE-ACCESS`</td><td>High</td><td>1</td><td>1</td></tr>
-<tr><td>`CRYPTO-LEGACY`</td><td>Medium</td><td>1</td><td>1</td></tr>
-<tr><td>`MANIFEST-ALLOWBACKUP`</td><td>Medium</td><td>1</td><td>1</td></tr>
-<tr><td>`MANIFEST-DEEPLINK`</td><td>Medium</td><td>1</td><td>1</td></tr>
-<tr><td>`STORE-EXTERNAL`</td><td>Medium</td><td>1</td><td>1</td></tr>
-<tr><td>`MANIFEST-SDK`</td><td>Low</td><td>1</td><td>1</td></tr>
-<tr><td>`MANIFEST-EXPORTED-COMPONENTS`</td><td>Informational</td><td>1</td><td>1</td></tr>
-<tr><td>`MANIFEST-SIGNING-MODERN`</td><td>Informational</td><td>1</td><td>1</td></tr>
+<tr><td><code>MANIFEST-EXPORTED-NO-PERM</code></td><td>High</td><td>4</td><td>4</td></tr>
+<tr><td><code>STORE-PLAINTEXT</code></td><td>Medium</td><td>1</td><td>4</td></tr>
+<tr><td><code>CRYPTO-HARDCODED-KEY</code></td><td>Critical</td><td>1</td><td>3</td></tr>
+<tr><td><code>SECRET-STRIPE-KEY</code></td><td>Critical</td><td>2</td><td>2</td></tr>
+<tr><td><code>IPC-DYNAMIC-LOAD</code></td><td>High</td><td>1</td><td>2</td></tr>
+<tr><td><code>SECRET-JWT-TOKEN</code></td><td>High</td><td>1</td><td>2</td></tr>
+<tr><td><code>WEB-FILE-ACCESS</code></td><td>High</td><td>1</td><td>2</td></tr>
+<tr><td><code>NET-TRUST-ALL</code></td><td>Critical</td><td>1</td><td>1</td></tr>
+<tr><td><code>WEB-SSL-ERROR</code></td><td>Critical</td><td>1</td><td>1</td></tr>
+<tr><td><code>CRYPTO-ECB</code></td><td>High</td><td>1</td><td>1</td></tr>
+<tr><td><code>MANIFEST-CLEARTEXT</code></td><td>High</td><td>1</td><td>1</td></tr>
+<tr><td><code>MANIFEST-DEBUGGABLE</code></td><td>High</td><td>1</td><td>1</td></tr>
+<tr><td><code>MANIFEST-NETSEC-CFG</code></td><td>High</td><td>1</td><td>1</td></tr>
+<tr><td><code>NET-CLEARTEXT</code></td><td>High</td><td>1</td><td>1</td></tr>
+<tr><td><code>WEB-JS-BRIDGE</code></td><td>High</td><td>1</td><td>1</td></tr>
+<tr><td><code>WEB-UNIVERSAL-FILE-ACCESS</code></td><td>High</td><td>1</td><td>1</td></tr>
+<tr><td><code>CRYPTO-LEGACY</code></td><td>Medium</td><td>1</td><td>1</td></tr>
+<tr><td><code>MANIFEST-ALLOWBACKUP</code></td><td>Medium</td><td>1</td><td>1</td></tr>
+<tr><td><code>MANIFEST-DEEPLINK</code></td><td>Medium</td><td>1</td><td>1</td></tr>
+<tr><td><code>STORE-EXTERNAL</code></td><td>Medium</td><td>1</td><td>1</td></tr>
+<tr><td><code>MANIFEST-SDK</code></td><td>Low</td><td>1</td><td>1</td></tr>
+<tr><td><code>MANIFEST-EXPORTED-COMPONENTS</code></td><td>Informational</td><td>1</td><td>1</td></tr>
+<tr><td><code>MANIFEST-SIGNING-MODERN</code></td><td>Informational</td><td>1</td><td>1</td></tr>
 </table>
-<h2>2. Coverage by MASVS control</h2>
+<h2 id="2-coverage-by-masvs-control">2. Coverage by MASVS control</h2>
 <table>
 <tr><th>Control</th><th>Findings</th><th>Worst severity</th><th>Result</th><th>Examples</th></tr>
 <tr><td>MASVS-CODE-1</td><td>1</td><td>Low</td><td>fail</td><td>Weak SDK levels or missing latest-platform protections</td></tr>
-<tr><td>MASVS-CRYPTO-1</td><td>4</td><td>Critical</td><td>fail</td><td>Hardcoded symmetric key in code; Key material stored outside Android Keystore; Symmetric cipher used without an IV</td></tr>
-<tr><td>MASVS-CRYPTO-2</td><td>2</td><td>High</td><td>fail</td><td>Hardcoded IV / salt in crypto setup; Legacy/deprecated cipher or hash</td></tr>
+<tr><td>MASVS-CRYPTO-1</td><td>2</td><td>Critical</td><td>fail</td><td>Hardcoded symmetric key in code; Weak cipher mode (ECB / no IV)</td></tr>
+<tr><td>MASVS-CRYPTO-2</td><td>1</td><td>Medium</td><td>fail</td><td>Legacy/deprecated cipher or hash</td></tr>
 <tr><td>MASVS-NETWORK-1</td><td>3</td><td>High</td><td>fail</td><td>Cleartext HTTP endpoint in code; android:usesCleartextTraffic=true; network_security_config weaknesses</td></tr>
-<tr><td>MASVS-NETWORK-2</td><td>3</td><td>Critical</td><td>fail</td><td>No certificate pinning declared; TLS trust manager accepts any certificate; WebView proceeds through TLS errors</td></tr>
-<tr><td>MASVS-PLATFORM-1</td><td>1</td><td>High</td><td>fail</td><td>Runtime command execution</td></tr>
-<tr><td>MASVS-PLATFORM-2</td><td>9</td><td>High</td><td>fail</td><td>Exported component inventory; Exported component without permission guard; JavaScript bridge exposed to WebView</td></tr>
-<tr><td>MASVS-PLATFORM-3</td><td>3</td><td>Medium</td><td>fail</td><td>Deep link / App Link handler on exported component; Task hijacking exposure (taskAffinity/launchMode/reparenting); Untrusted Intent extra consumed without validation</td></tr>
-<tr><td>MASVS-PRIVACY-1</td><td>3</td><td>Medium</td><td>fail</td><td>No FLAG_SECURE protection on activity; Possibly sensitive data written to logcat; Sensitive data broadcast without permission</td></tr>
+<tr><td>MASVS-NETWORK-2</td><td>2</td><td>Critical</td><td>fail</td><td>TLS trust manager accepts any certificate; WebView proceeds through TLS errors</td></tr>
+<tr><td>MASVS-PLATFORM-2</td><td>8</td><td>High</td><td>fail</td><td>Exported component inventory; Exported component without permission guard; JavaScript bridge exposed to WebView</td></tr>
+<tr><td>MASVS-PLATFORM-3</td><td>1</td><td>Medium</td><td>fail</td><td>Deep link / App Link handler on exported component</td></tr>
 <tr><td>MASVS-RESILIENCE-1</td><td>1</td><td>High</td><td>fail</td><td>Application declares android:debuggable=true</td></tr>
 <tr><td>MASVS-RESILIENCE-2</td><td>1</td><td>High</td><td>fail</td><td>Dynamic code loading (DexClassLoader)</td></tr>
 <tr><td>MASVS-STORAGE-1</td><td>3</td><td>Medium</td><td>fail</td><td>Data written to external storage; Sensitive value written to SharedPreferences, DataStore, or private file without encryption; android:allowBackup=true (data extractable via backup transport)</td></tr>
-<tr><td>MASVS-STORAGE-2</td><td>4</td><td>Critical</td><td>fail</td><td>Hardcoded JSON Web Token (JWT); Hardcoded Stripe live secret key; Hardcoded credential-shaped literal</td></tr>
+<tr><td>MASVS-STORAGE-2</td><td>3</td><td>Critical</td><td>fail</td><td>Hardcoded JSON Web Token (JWT); Hardcoded Stripe live secret key</td></tr>
 </table>
-<p>_No failures for a control means no defect was *detected*, not that the</p>
-<p>control was exhaustively verified; &quot;positive&quot; rows are controls observed in</p>
-<p>the app (for example <code>CertificatePinner</code> or encrypted DataStore in use)._</p>
-<h2>3. Positive controls / public configuration</h2>
+<p>_Population: primary (<code>confirmed</code>/<code>likely</code>) and arbitration-downgraded first-party findings (excluding Appendix B potential leads and third-party SDK findings; suppressed-only controls appear as <code>accepted risk</code>)._</p>
+<p>_No failures for a control means no defect was *detected*, not that the control was exhaustively verified; &quot;positive&quot; rows are controls observed in the app (for example <code>CertificatePinner</code> or encrypted DataStore in use)._</p>
+<h2 id="3-positive-controls-public-configuration">3. Positive controls / public configuration</h2>
 <ul>
 <li>APK signed with modern signature schemes (v2/v3+) — APK is signed with modern signature schemes: v2 scheme (APK Signature Scheme v2), v3 scheme (APK Signature Scheme v3)</li>
 </ul>
-<h2>4. Findings</h2>
-<h3>1. TLS trust manager accepts any certificate</h3>
-<ul>
-<li><strong>ID:</strong> NET-TRUST-ALL</li>
-<li><strong>Severity:</strong> Critical</li>
-<li><strong>MASVS:</strong> MASVS-NETWORK-2</li>
-<li><strong>Confidence:</strong> likely</li>
-<li><strong>Source:</strong> static</li>
-<li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:52</code></li>
-<li><strong>Evidence:</strong> 1 occurrence(s) across 1 file(s); impact: Non-throwing checkServerTrusted body or SSLContext.init with a trust-all manager disables PKI validation entirely; bodies that throw on failure are the secure pattern and are excluded. [runtime call: badTrustManager]</li>
-</ul>
-<p><strong>More:</strong> <code>com/secaudit/fixture/VulnApp.java:52</code></p>
-<ul>
-<li><strong>CWE:</strong> CWE-295</li>
-<li><strong>Description:</strong> Non-throwing checkServerTrusted body or SSLContext.init with a trust-all manager disables PKI validation entirely; bodies that throw on failure are the secure pattern and are excluded.</li>
-<li><strong>Impact:</strong> Non-throwing checkServerTrusted body or SSLContext.init with a trust-all manager disables PKI validation entirely; bodies that throw on failure are the secure pattern and are excluded.</li>
-<li><strong>Remediation:</strong> Delete empty/custom trust managers that return from checkServerTrusted; rely on the platform PKIX validation.</li>
-<li><strong>Verification:</strong> Inspect every X509TrustManager implementation: checkServerTrusted must validate the chain and throw on failure.</li>
-</ul>
-<pre><code>public void checkServerTrusted(X509Certificate[] x509CertificateArr, String str) {
-                }</code></pre>
-<h3>2. WebView proceeds through TLS errors</h3>
-<ul>
-<li><strong>ID:</strong> WEB-SSL-ERROR</li>
-<li><strong>Severity:</strong> Critical</li>
-<li><strong>MASVS:</strong> MASVS-NETWORK-2</li>
-<li><strong>Confidence:</strong> likely</li>
-<li><strong>Source:</strong> static</li>
-<li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:82</code></li>
-<li><strong>Evidence:</strong> 1 occurrence(s) across 1 file(s); impact: Ignoring certificate errors permits silent MITM. [runtime call: configureWebView]</li>
-</ul>
-<p><strong>More:</strong> <code>com/secaudit/fixture/VulnApp.java:82</code></p>
-<ul>
-<li><strong>CWE:</strong> CWE-295</li>
-<li><strong>Description:</strong> Ignoring certificate errors permits silent MITM.</li>
-<li><strong>Impact:</strong> Ignoring certificate errors permits silent MITM.</li>
-<li><strong>Remediation:</strong> Never call SslErrorHandler.proceed(); cancel the load and surface an error to the user.</li>
-<li><strong>Verification:</strong> Inspect onReceivedSslError overrides for handler.proceed() calls.</li>
-<li><strong>Trust Boundary:</strong> <code>unverified_origin</code> — bridge/file surface (bridge=nativeBridge, universal/file URL access enabled, SSL error proceed()) configured without static loadUrl() origin trace; do not assume remote JS exploitability without confirming loaded origin</li>
-</ul>
-<pre><code>public void onReceivedSslError(WebView webView2, SslErrorHandler sslErrorHandler, SslError sslError) {
-                sslErrorHandler.proceed();</code></pre>
-<h3>3. Hardcoded symmetric key in code</h3>
+<h2 id="4-findings">4. Findings</h2>
+<h3 id="1-hardcoded-symmetric-key-in-code">1. Hardcoded symmetric key in code</h3>
 <ul>
 <li><strong>ID:</strong> CRYPTO-HARDCODED-KEY</li>
-<li><strong>Severity:</strong> Critical</li>
+<li><strong>Severity:</strong> <span class="badge sev-critical">Critical</span></li>
 <li><strong>MASVS:</strong> MASVS-CRYPTO-1</li>
 <li><strong>Confidence:</strong> confirmed</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:90</code></li>
 <li><strong>Occurrences:</strong> 3</li>
-<li><strong>Evidence:</strong> 3 occurrence(s) across 1 file(s); impact: Symmetric cryptographic keys hardcoded as byte arrays or string literals can be extracted by decompilation. [runtime call: com.secaudit.fixture.VulnApp]</li>
+<li><strong>Evidence:</strong> 3 occurrence(s) across 1 file(s) [static class: com.secaudit.fixture.VulnApp]</li>
 </ul>
 <p><strong>More:</strong> <code>com/secaudit/fixture/VulnApp.java:90</code>, <code>com/secaudit/fixture/VulnApp.java:98</code>, <code>com/secaudit/fixture/VulnApp.java:104</code></p>
 <ul>
+<li><code>com/secaudit/fixture/VulnApp.java:98</code>: <code>cipher.init(1, new SecretKeySpec(&quot;[REDACTED]&quot;.getBytes(), &quot;AES&quot;), new IvParameterSpec(bArr));</code></li>
+<li><code>com/secaudit/fixture/VulnApp.java:104</code>: <code>cipher.init(1, new SecretKeySpec(&quot;[REDACTED]&quot;.getBytes(), &quot;AES&quot;), new IvParameterSpec(new byte[]{1, 2, 3, 4, 5, 6, 7, 8,</code></li>
 <li><strong>CWE:</strong> CWE-321</li>
 <li><strong>Description:</strong> Symmetric cryptographic keys hardcoded as byte arrays or string literals can be extracted by decompilation.</li>
-<li><strong>Impact:</strong> Symmetric cryptographic keys hardcoded as byte arrays or string literals can be extracted by decompilation.</li>
 <li><strong>Remediation:</strong> Generate and store symmetric keys inside AndroidKeyStore with KeyGenParameterSpec; never embed key bytes in code.</li>
 <li><strong>Verification:</strong> Confirm SecretKeySpec is not initialized from byte arrays or string literals.</li>
 </ul>
 <pre><code>cipher.init(1, new SecretKeySpec(&quot;[REDACTED]&quot;.getBytes(), &quot;AES&quot;));</code></pre>
-<h3>4. Hardcoded Stripe live secret key</h3>
+<h3 id="2-hardcoded-stripe-live-secret-key">2. Hardcoded Stripe live secret key</h3>
 <ul>
 <li><strong>ID:</strong> SECRET-STRIPE-KEY</li>
-<li><strong>Severity:</strong> Critical</li>
+<li><strong>Severity:</strong> <span class="badge sev-critical">Critical</span></li>
 <li><strong>MASVS:</strong> MASVS-STORAGE-2</li>
 <li><strong>Confidence:</strong> confirmed</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:30</code></li>
-<li><strong>Evidence:</strong> 1 occurrence(s) across 1 file(s); impact: Stripe live secret key grants full access to merchant payment processing and customer records. [runtime call: com.secaudit.fixture.VulnApp]</li>
+<li><strong>Evidence:</strong> 1 occurrence(s) across 1 file(s) [static class: com.secaudit.fixture.VulnApp]</li>
 </ul>
 <p><strong>More:</strong> <code>com/secaudit/fixture/VulnApp.java:30</code></p>
 <ul>
 <li><strong>CWE:</strong> CWE-798</li>
 <li><strong>Description:</strong> Stripe live secret key grants full access to merchant payment processing and customer records.</li>
-<li><strong>Impact:</strong> Stripe live secret key grants full access to merchant payment processing and customer records.</li>
 <li><strong>Remediation:</strong> Revoke the live secret key immediately in Stripe Dashboard; use only publishable keys (pk_live_...) in mobile apps.</li>
 <li><strong>Verification:</strong> Confirm no sk_live_* tokens exist in decompiled code.</li>
 </ul>
 <pre><code>public static final String API_KEY = &quot;[REDACTED]&quot;;</code></pre>
-<h3>5. Hardcoded Stripe live secret key</h3>
+<h3 id="3-hardcoded-stripe-live-secret-key">3. Hardcoded Stripe live secret key</h3>
 <ul>
 <li><strong>ID:</strong> SECRET-STRIPE-KEY</li>
-<li><strong>Severity:</strong> Critical</li>
+<li><strong>Severity:</strong> <span class="badge sev-critical">Critical</span></li>
 <li><strong>MASVS:</strong> MASVS-STORAGE-2</li>
 <li><strong>Confidence:</strong> confirmed</li>
 <li><strong>Source:</strong> static</li>
@@ -222,34 +194,55 @@ ul { padding-left: 2em; }
 <li><strong>Evidence:</strong> Hardcoded credential in resource file (Hardcoded Stripe live secret key); surface: resource</li>
 <li><strong>CWE:</strong> CWE-798</li>
 <li><strong>Description:</strong> Stripe live secret key grants full access to merchant payment processing and customer records.</li>
-<li><strong>Impact:</strong> Stripe live secret key grants full access to merchant payment processing and customer records.</li>
 <li><strong>Remediation:</strong> Revoke the live secret key immediately in Stripe Dashboard; use only publishable keys (pk_live_...) in mobile apps.</li>
 <li><strong>Verification:</strong> Confirm no sk_live_* tokens exist in decompiled code.</li>
 </ul>
 <pre><code>&lt;string name=&quot;api_key&quot;&gt;[REDACTED]&lt;/string&gt;</code></pre>
-<h3>6. Application declares android:debuggable=true</h3>
+<h3 id="4-tls-trust-manager-accepts-any-certificate">4. TLS trust manager accepts any certificate</h3>
 <ul>
-<li><strong>ID:</strong> MANIFEST-DEBUGGABLE</li>
-<li><strong>Severity:</strong> High</li>
-<li><strong>MASVS:</strong> MASVS-RESILIENCE-1</li>
-<li><strong>Confidence:</strong> confirmed</li>
+<li><strong>ID:</strong> NET-TRUST-ALL</li>
+<li><strong>Severity:</strong> <span class="badge sev-critical">Critical</span></li>
+<li><strong>MASVS:</strong> MASVS-NETWORK-2</li>
+<li><strong>Confidence:</strong> likely</li>
 <li><strong>Source:</strong> static</li>
-<li><strong>Location:</strong> ``</li>
-<li><strong>Evidence:</strong> android:debuggable=&quot;true&quot;</li>
-<li><strong>CWE:</strong> CWE-489</li>
-<li><strong>Description:</strong> A debuggable APK can be attached to by any app holding DEBUG_APPLICATION and exposes run-as, JDWP and relaxed hardening.</li>
-<li><strong>Impact:</strong> Trivial instrumentation with debuggers/Frida, relaxed self-integrity, and easier tampering.</li>
-<li><strong>Remediation:</strong> Ensure release builds set android:debuggable=false (default) and ship minified/obfuscated release variants.</li>
-<li><strong>Verification:</strong> <code>apktool d</code> decoded AndroidManifest.xml -&gt; android:debuggable=&quot;true&quot;.</li>
+<li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:52</code></li>
+<li><strong>Evidence:</strong> 1 occurrence(s) across 1 file(s) [static call site: badTrustManager]</li>
 </ul>
-<h3>7. android:usesCleartextTraffic=true</h3>
+<p><strong>More:</strong> <code>com/secaudit/fixture/VulnApp.java:52</code></p>
+<ul>
+<li><strong>CWE:</strong> CWE-295</li>
+<li><strong>Description:</strong> Non-throwing checkServerTrusted body or SSLContext.init with a trust-all manager disables PKI validation entirely; bodies that throw on failure are the secure pattern and are excluded.</li>
+<li><strong>Remediation:</strong> Delete empty/custom trust managers that return from checkServerTrusted; rely on the platform PKIX validation.</li>
+<li><strong>Verification:</strong> Inspect every X509TrustManager implementation: checkServerTrusted must validate the chain and throw on failure.</li>
+</ul>
+<pre><code>public void checkServerTrusted(X509Certificate[] x509CertificateArr, String str) {</code></pre>
+<h3 id="5-webview-proceeds-through-tls-errors">5. WebView proceeds through TLS errors</h3>
+<ul>
+<li><strong>ID:</strong> WEB-SSL-ERROR</li>
+<li><strong>Severity:</strong> <span class="badge sev-critical">Critical</span></li>
+<li><strong>MASVS:</strong> MASVS-NETWORK-2</li>
+<li><strong>Confidence:</strong> likely</li>
+<li><strong>Source:</strong> static</li>
+<li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:82</code></li>
+<li><strong>Evidence:</strong> 1 occurrence(s) across 1 file(s) [static call site: configureWebView]</li>
+</ul>
+<p><strong>More:</strong> <code>com/secaudit/fixture/VulnApp.java:82</code></p>
+<ul>
+<li><strong>CWE:</strong> CWE-295</li>
+<li><strong>Description:</strong> Ignoring certificate errors permits silent MITM.</li>
+<li><strong>Remediation:</strong> Never call SslErrorHandler.proceed(); cancel the load and surface an error to the user.</li>
+<li><strong>Verification:</strong> Inspect onReceivedSslError overrides for handler.proceed() calls.</li>
+<li><strong>Trust Boundary:</strong> <code>unverified_origin</code> — bridge/file surface (bridge=nativeBridge, universal/file URL access enabled, SSL error proceed()) configured without static loadUrl() origin trace; do not assume remote JS exploitability without confirming loaded origin</li>
+</ul>
+<pre><code>public void onReceivedSslError(WebView webView2, SslErrorHandler sslErrorHandler, SslError sslError) {</code></pre>
+<h3 id="6-android-usescleartexttraffic-true">6. android:usesCleartextTraffic=true</h3>
 <ul>
 <li><strong>ID:</strong> MANIFEST-CLEARTEXT</li>
-<li><strong>Severity:</strong> High</li>
+<li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
 <li><strong>MASVS:</strong> MASVS-NETWORK-1</li>
 <li><strong>Confidence:</strong> confirmed</li>
 <li><strong>Source:</strong> static</li>
-<li><strong>Location:</strong> ``</li>
+<li><strong>Location:</strong> <code></code></li>
 <li><strong>Evidence:</strong> android:usesCleartextTraffic=&quot;true&quot;</li>
 <li><strong>CWE:</strong> CWE-319</li>
 <li><strong>Description:</strong> The app accepts plaintext HTTP for all destinations, exposing traffic to on-path interception.</li>
@@ -257,15 +250,30 @@ ul { padding-left: 2em; }
 <li><strong>Remediation:</strong> Set usesCleartextTraffic=false and use a network_security_config with per-domain exceptions.</li>
 <li><strong>Verification:</strong> Decoded AndroidManifest.xml carries android:usesCleartextTraffic=&quot;true&quot;.</li>
 </ul>
-<h3>8. Exported component without permission guard</h3>
+<h3 id="7-application-declares-android-debuggable-true">7. Application declares android:debuggable=true</h3>
+<ul>
+<li><strong>ID:</strong> MANIFEST-DEBUGGABLE</li>
+<li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
+<li><strong>MASVS:</strong> MASVS-RESILIENCE-1</li>
+<li><strong>Confidence:</strong> confirmed</li>
+<li><strong>Source:</strong> static</li>
+<li><strong>Location:</strong> <code></code></li>
+<li><strong>Evidence:</strong> android:debuggable=&quot;true&quot;</li>
+<li><strong>CWE:</strong> CWE-489</li>
+<li><strong>Description:</strong> A debuggable APK can be attached to by any app holding DEBUG_APPLICATION and exposes run-as, JDWP and relaxed hardening.</li>
+<li><strong>Impact:</strong> Trivial instrumentation with debuggers/Frida, relaxed self-integrity, and easier tampering.</li>
+<li><strong>Remediation:</strong> Ensure release builds set android:debuggable=false (default) and ship minified/obfuscated release variants.</li>
+<li><strong>Verification:</strong> <code>apktool d</code> decoded AndroidManifest.xml -&gt; android:debuggable=&quot;true&quot;.</li>
+</ul>
+<h3 id="8-exported-component-without-permission-guard">8. Exported component without permission guard</h3>
 <ul>
 <li><strong>ID:</strong> MANIFEST-EXPORTED-NO-PERM</li>
-<li><strong>Severity:</strong> High</li>
+<li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
 <li><strong>MASVS:</strong> MASVS-PLATFORM-2</li>
 <li><strong>Confidence:</strong> confirmed</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>AndroidManifest.xml</code></li>
-<li><strong>Evidence:</strong> service .SyncService is exported and declares no android:permission [runtime call: com.secaudit.fixture.SyncService]</li>
+<li><strong>Evidence:</strong> service .SyncService is exported and declares no android:permission [static class: com.secaudit.fixture.SyncService]</li>
 <li><strong>CWE:</strong> CWE-926</li>
 <li><strong>Description:</strong> Activities, services, receivers or providers marked exported are reachable by any third-party app (standard launcher activities declaring MAIN and LAUNCHER are exempt).</li>
 <li><strong>Impact:</strong> Unauthorized component launch, intent spoofing, data leakage or privilege escalation on-device.</li>
@@ -273,15 +281,15 @@ ul { padding-left: 2em; }
 <li><strong>Verification:</strong> Decoded AndroidManifest.xml: exported=&quot;true&quot; and no android:permission on the component (excluding launcher activities declaring MAIN and LAUNCHER).</li>
 <li><strong>Reachability:</strong> <code>any_app</code> — (Exported service reachable by any third-party app without permission guard)</li>
 </ul>
-<h3>9. Exported component without permission guard</h3>
+<h3 id="9-exported-component-without-permission-guard">9. Exported component without permission guard</h3>
 <ul>
 <li><strong>ID:</strong> MANIFEST-EXPORTED-NO-PERM</li>
-<li><strong>Severity:</strong> High</li>
+<li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
 <li><strong>MASVS:</strong> MASVS-PLATFORM-2</li>
 <li><strong>Confidence:</strong> confirmed</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>AndroidManifest.xml</code></li>
-<li><strong>Evidence:</strong> provider .LeakyProvider is exported and declares no android:permission [runtime call: com.secaudit.fixture.LeakyProvider]</li>
+<li><strong>Evidence:</strong> provider .LeakyProvider is exported and declares no android:permission [static class: com.secaudit.fixture.LeakyProvider]</li>
 <li><strong>CWE:</strong> CWE-926</li>
 <li><strong>Description:</strong> Activities, services, receivers or providers marked exported are reachable by any third-party app (standard launcher activities declaring MAIN and LAUNCHER are exempt).</li>
 <li><strong>Impact:</strong> Unauthorized component launch, intent spoofing, data leakage or privilege escalation on-device.</li>
@@ -289,10 +297,10 @@ ul { padding-left: 2em; }
 <li><strong>Verification:</strong> Decoded AndroidManifest.xml: exported=&quot;true&quot; and no android:permission on the component (excluding launcher activities declaring MAIN and LAUNCHER).</li>
 <li><strong>Reachability:</strong> <code>any_app</code> — (Exported provider reachable by any third-party app without permission guard)</li>
 </ul>
-<h3>10. network_security_config weaknesses</h3>
+<h3 id="10-network-security-config-weaknesses">10. network_security_config weaknesses</h3>
 <ul>
 <li><strong>ID:</strong> MANIFEST-NETSEC-CFG</li>
-<li><strong>Severity:</strong> High</li>
+<li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
 <li><strong>MASVS:</strong> MASVS-NETWORK-1</li>
 <li><strong>Confidence:</strong> confirmed</li>
 <li><strong>Source:</strong> static</li>
@@ -304,153 +312,149 @@ ul { padding-left: 2em; }
 <li><strong>Remediation:</strong> cleartextTrafficPermitted=false globally, pin-set for critical hosts, and no user-trust anchors.</li>
 <li><strong>Verification:</strong> decoded res/xml/network_security_config*.xml</li>
 </ul>
-<h3>11. Weak cipher mode (ECB / no IV)</h3>
+<h3 id="11-weak-cipher-mode-ecb-no-iv">11. Weak cipher mode (ECB / no IV)</h3>
 <ul>
 <li><strong>ID:</strong> CRYPTO-ECB</li>
-<li><strong>Severity:</strong> High</li>
+<li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
 <li><strong>MASVS:</strong> MASVS-CRYPTO-1</li>
 <li><strong>Confidence:</strong> likely</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:89</code></li>
-<li><strong>Evidence:</strong> 1 occurrence(s) across 1 file(s); impact: ECB mode (and bare Cipher.getInstance(&quot;AES&quot;), which defaults to ECB/PKCS5 on Android) leaks plaintext structure; identical blocks map to identical ciphertext. [runtime call: encryptEcb]</li>
+<li><strong>Evidence:</strong> 1 occurrence(s) across 1 file(s) [static call site: encryptEcb]</li>
 </ul>
 <p><strong>More:</strong> <code>com/secaudit/fixture/VulnApp.java:89</code></p>
 <ul>
 <li><strong>CWE:</strong> CWE-327</li>
 <li><strong>Description:</strong> ECB mode (and bare Cipher.getInstance(&quot;AES&quot;), which defaults to ECB/PKCS5 on Android) leaks plaintext structure; identical blocks map to identical ciphertext.</li>
-<li><strong>Impact:</strong> ECB mode (and bare Cipher.getInstance(&quot;AES&quot;), which defaults to ECB/PKCS5 on Android) leaks plaintext structure; identical blocks map to identical ciphertext.</li>
 <li><strong>Remediation:</strong> Use an authenticated cipher mode such as AES/GCM/NoPadding with a fresh random IV/nonce per message.</li>
 <li><strong>Verification:</strong> Confirm Cipher.getInstance no longer requests */ECB/* and that each encryption call passes a fresh IvParameterSpec/GCMParameterSpec.</li>
 </ul>
 <pre><code>Cipher cipher = Cipher.getInstance(&quot;AES/ECB/PKCS5Padding&quot;);</code></pre>
-<h3>12. Cleartext HTTP endpoint in code</h3>
-<ul>
-<li><strong>ID:</strong> NET-CLEARTEXT</li>
-<li><strong>Severity:</strong> High</li>
-<li><strong>MASVS:</strong> MASVS-NETWORK-1</li>
-<li><strong>Confidence:</strong> likely</li>
-<li><strong>Source:</strong> static</li>
-<li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:71</code></li>
-<li><strong>Evidence:</strong> 1 occurrence(s) across 1 file(s); impact: Plain HTTP exposes traffic to interception on hostile networks. [runtime call: callApi]</li>
-</ul>
-<p><strong>More:</strong> <code>com/secaudit/fixture/VulnApp.java:71</code></p>
-<ul>
-<li><strong>CWE:</strong> CWE-319</li>
-<li><strong>Description:</strong> Plain HTTP exposes traffic to interception on hostile networks.</li>
-<li><strong>Impact:</strong> Plain HTTP exposes traffic to interception on hostile networks.</li>
-<li><strong>Remediation:</strong> Replace http:// endpoints with https:// and remove cleartext exceptions from network_security_config.</li>
-<li><strong>Verification:</strong> Search sources for http:// literals and confirm network_security_config permits cleartext only where unavoidable.</li>
-</ul>
-<pre><code>new URL(&quot;http://api.sec-fixture.test/v1/balance&quot;).openConnection();</code></pre>
-<h3>13. JavaScript bridge exposed to WebView</h3>
-<ul>
-<li><strong>ID:</strong> WEB-JS-BRIDGE</li>
-<li><strong>Severity:</strong> High</li>
-<li><strong>MASVS:</strong> MASVS-PLATFORM-2</li>
-<li><strong>Confidence:</strong> likely</li>
-<li><strong>Source:</strong> static</li>
-<li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:79</code></li>
-<li><strong>Evidence:</strong> 1 occurrence(s) across 1 file(s); impact: Injected objects are reachable by any page the WebView loads. [runtime call: configureWebView]</li>
-</ul>
-<p><strong>More:</strong> <code>com/secaudit/fixture/VulnApp.java:79</code></p>
-<ul>
-<li><strong>CWE:</strong> CWE-749</li>
-<li><strong>Description:</strong> Injected objects are reachable by any page the WebView loads.</li>
-<li><strong>Impact:</strong> Injected objects are reachable by any page the WebView loads.</li>
-<li><strong>Remediation:</strong> Remove addJavascriptInterface or expose only a minimal, validated @JavascriptInterface API to trusted origins.</li>
-<li><strong>Verification:</strong> Enumerate addJavascriptInterface targets and confirm each exposed method validates input and is not reachable from arbitrary remote content.</li>
-<li><strong>Trust Boundary:</strong> <code>unverified_origin</code> — bridge/file surface (bridge=nativeBridge, universal/file URL access enabled, SSL error proceed()) configured without static loadUrl() origin trace; do not assume remote JS exploitability without confirming loaded origin</li>
-</ul>
-<pre><code>webView.addJavascriptInterface(new Bridge(), &quot;nativeBridge&quot;);</code></pre>
-<h3>14. WebView file/universal access from file URLs enabled</h3>
-<ul>
-<li><strong>ID:</strong> WEB-FILE-ACCESS</li>
-<li><strong>Severity:</strong> High</li>
-<li><strong>MASVS:</strong> MASVS-PLATFORM-2</li>
-<li><strong>Confidence:</strong> likely</li>
-<li><strong>Source:</strong> static</li>
-<li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:77</code></li>
-<li><strong>Occurrences:</strong> 2</li>
-<li><strong>Evidence:</strong> 2 occurrence(s) across 1 file(s); impact: Allows file:// pages to reach local data and other origins. [runtime call: configureWebView]</li>
-</ul>
-<p><strong>More:</strong> <code>com/secaudit/fixture/VulnApp.java:77</code>, <code>com/secaudit/fixture/VulnApp.java:78</code></p>
-<ul>
-<li><strong>CWE:</strong> CWE-79</li>
-<li><strong>Description:</strong> Allows file:// pages to reach local data and other origins.</li>
-<li><strong>Impact:</strong> Allows file:// pages to reach local data and other origins.</li>
-<li><strong>Remediation:</strong> Set setAllowFileAccess(false), setAllowFileAccessFromFileURLs(false), and setAllowUniversalAccessFromFileURLs(false).</li>
-<li><strong>Verification:</strong> Confirm all three WebView file-access settings are false in every WebView configuration path.</li>
-<li><strong>Trust Boundary:</strong> <code>unverified_origin</code> — bridge/file surface (bridge=nativeBridge, universal/file URL access enabled, SSL error proceed()) configured without static loadUrl() origin trace; do not assume remote JS exploitability without confirming loaded origin</li>
-</ul>
-<pre><code>settings.setAllowFileAccessFromFileURLs(true);</code></pre>
-<h3>15. Dynamic code loading (DexClassLoader)</h3>
+<h3 id="12-dynamic-code-loading-dexclassloader">12. Dynamic code loading (DexClassLoader)</h3>
 <ul>
 <li><strong>ID:</strong> IPC-DYNAMIC-LOAD</li>
-<li><strong>Severity:</strong> High</li>
+<li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
 <li><strong>MASVS:</strong> MASVS-RESILIENCE-2</li>
 <li><strong>Confidence:</strong> likely</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:16</code></li>
 <li><strong>Occurrences:</strong> 2</li>
-<li><strong>Evidence:</strong> 2 occurrence(s) across 1 file(s); impact: Runtime-loaded code cannot be statically audited and is a common hiding place. [runtime call: loadPlugin]</li>
+<li><strong>Evidence:</strong> 2 occurrence(s) across 1 file(s) [static call site: loadPlugin]</li>
 </ul>
 <p><strong>More:</strong> <code>com/secaudit/fixture/VulnApp.java:16</code>, <code>com/secaudit/fixture/VulnApp.java:125</code></p>
 <ul>
+<li><code>com/secaudit/fixture/VulnApp.java:125</code>: <code>new DexClassLoader(str, null, null, null);</code></li>
 <li><strong>CWE:</strong> CWE-470</li>
 <li><strong>Description:</strong> Runtime-loaded code cannot be statically audited and is a common hiding place.</li>
-<li><strong>Impact:</strong> Runtime-loaded code cannot be statically audited and is a common hiding place.</li>
 <li><strong>Remediation:</strong> Remove DexClassLoader/PathClassLoader/InMemoryDexClassLoader usage unless there is a reviewed reason; ship code in the APK.</li>
 <li><strong>Verification:</strong> List all dynamic class loading call sites and confirm the source path/class bytes are trusted and integrity-checked.</li>
 </ul>
 <pre><code>import dalvik.system.DexClassLoader;</code></pre>
-<h3>16. Hardcoded JSON Web Token (JWT)</h3>
+<h3 id="13-cleartext-http-endpoint-in-code">13. Cleartext HTTP endpoint in code</h3>
+<ul>
+<li><strong>ID:</strong> NET-CLEARTEXT</li>
+<li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
+<li><strong>MASVS:</strong> MASVS-NETWORK-1</li>
+<li><strong>Confidence:</strong> likely</li>
+<li><strong>Source:</strong> static</li>
+<li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:71</code></li>
+<li><strong>Evidence:</strong> 1 occurrence(s) across 1 file(s) [static call site: callApi]</li>
+</ul>
+<p><strong>More:</strong> <code>com/secaudit/fixture/VulnApp.java:71</code></p>
+<ul>
+<li><strong>CWE:</strong> CWE-319</li>
+<li><strong>Description:</strong> Plain HTTP exposes traffic to interception on hostile networks.</li>
+<li><strong>Remediation:</strong> Replace http:// endpoints with https:// and remove cleartext exceptions from network_security_config.</li>
+<li><strong>Verification:</strong> Search sources for http:// literals and confirm network_security_config permits cleartext only where unavoidable.</li>
+</ul>
+<pre><code>new URL(&quot;http://api.sec-fixture.test/v1/balance&quot;).openConnection();</code></pre>
+<h3 id="14-hardcoded-json-web-token-jwt">14. Hardcoded JSON Web Token (JWT)</h3>
 <ul>
 <li><strong>ID:</strong> SECRET-JWT-TOKEN</li>
-<li><strong>Severity:</strong> High</li>
+<li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
 <li><strong>MASVS:</strong> MASVS-STORAGE-2</li>
 <li><strong>Confidence:</strong> likely</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:31</code></li>
 <li><strong>Occurrences:</strong> 2</li>
-<li><strong>Evidence:</strong> 2 occurrence(s) across 1 file(s); impact: Hardcoded JWT found in APK; may grant persistent session privileges or bypass authentication. [runtime call: logSession]</li>
+<li><strong>Evidence:</strong> 2 occurrence(s) across 1 file(s) [static call site: logSession]</li>
 </ul>
 <p><strong>More:</strong> <code>com/secaudit/fixture/VulnApp.java:31</code>, <code>com/secaudit/fixture/VulnApp.java:130</code></p>
 <ul>
+<li><code>com/secaudit/fixture/VulnApp.java:130</code>: <code>Log.e(&quot;Http&quot;, &quot;Authorization: Bearer [REDACTED_JWT]&quot;);</code></li>
 <li><strong>CWE:</strong> CWE-798</li>
 <li><strong>Description:</strong> Hardcoded JWT found in APK; may grant persistent session privileges or bypass authentication.</li>
-<li><strong>Impact:</strong> Hardcoded JWT found in APK; may grant persistent session privileges or bypass authentication.</li>
 <li><strong>Remediation:</strong> Remove hardcoded JWT tokens from code; request dynamic tokens from your OAuth/OIDC authorization server.</li>
 <li><strong>Verification:</strong> Search sources for eyJ* tokens and verify tokens are obtained via runtime network authentication.</li>
 </ul>
 <pre><code>public static final String AUTH_TOKEN = &quot;[REDACTED]&quot;;</code></pre>
-<h3>17. WebView universal file access enabled</h3>
+<h3 id="15-webview-file-universal-access-from-file-urls-enabled">15. WebView file/universal access from file URLs enabled</h3>
+<ul>
+<li><strong>ID:</strong> WEB-FILE-ACCESS</li>
+<li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
+<li><strong>MASVS:</strong> MASVS-PLATFORM-2</li>
+<li><strong>Confidence:</strong> likely</li>
+<li><strong>Source:</strong> static</li>
+<li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:77</code></li>
+<li><strong>Occurrences:</strong> 2</li>
+<li><strong>Evidence:</strong> 2 occurrence(s) across 1 file(s) [static call site: configureWebView]</li>
+</ul>
+<p><strong>More:</strong> <code>com/secaudit/fixture/VulnApp.java:77</code>, <code>com/secaudit/fixture/VulnApp.java:78</code></p>
+<ul>
+<li><code>com/secaudit/fixture/VulnApp.java:78</code>: <code>settings.setAllowUniversalAccessFromFileURLs(true);</code></li>
+<li><strong>CWE:</strong> CWE-79</li>
+<li><strong>Description:</strong> Allows file:// pages to reach local data and other origins.</li>
+<li><strong>Remediation:</strong> Set setAllowFileAccess(false), setAllowFileAccessFromFileURLs(false), and setAllowUniversalAccessFromFileURLs(false).</li>
+<li><strong>Verification:</strong> Confirm all three WebView file-access settings are false in every WebView configuration path.</li>
+<li><strong>Trust Boundary:</strong> <code>unverified_origin</code> — bridge/file surface (bridge=nativeBridge, universal/file URL access enabled, SSL error proceed()) configured without static loadUrl() origin trace; do not assume remote JS exploitability without confirming loaded origin</li>
+</ul>
+<pre><code>settings.setAllowFileAccessFromFileURLs(true);</code></pre>
+<h3 id="16-javascript-bridge-exposed-to-webview">16. JavaScript bridge exposed to WebView</h3>
+<ul>
+<li><strong>ID:</strong> WEB-JS-BRIDGE</li>
+<li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
+<li><strong>MASVS:</strong> MASVS-PLATFORM-2</li>
+<li><strong>Confidence:</strong> likely</li>
+<li><strong>Source:</strong> static</li>
+<li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:79</code></li>
+<li><strong>Evidence:</strong> 1 occurrence(s) across 1 file(s) [static call site: configureWebView]</li>
+</ul>
+<p><strong>More:</strong> <code>com/secaudit/fixture/VulnApp.java:79</code></p>
+<ul>
+<li><strong>CWE:</strong> CWE-749</li>
+<li><strong>Description:</strong> Injected objects are reachable by any page the WebView loads.</li>
+<li><strong>Remediation:</strong> Remove addJavascriptInterface or expose only a minimal, validated @JavascriptInterface API to trusted origins.</li>
+<li><strong>Verification:</strong> Enumerate addJavascriptInterface targets and confirm each exposed method validates input and is not reachable from arbitrary remote content.</li>
+<li><strong>Trust Boundary:</strong> <code>unverified_origin</code> — bridge/file surface (bridge=nativeBridge, universal/file URL access enabled, SSL error proceed()) configured without static loadUrl() origin trace; do not assume remote JS exploitability without confirming loaded origin</li>
+</ul>
+<pre><code>webView.addJavascriptInterface(new Bridge(), &quot;nativeBridge&quot;);</code></pre>
+<h3 id="17-webview-universal-file-access-enabled">17. WebView universal file access enabled</h3>
 <ul>
 <li><strong>ID:</strong> WEB-UNIVERSAL-FILE-ACCESS</li>
-<li><strong>Severity:</strong> High</li>
+<li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
 <li><strong>MASVS:</strong> MASVS-PLATFORM-2</li>
 <li><strong>Confidence:</strong> likely</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:78</code></li>
-<li><strong>Evidence:</strong> 1 occurrence(s) across 1 file(s); impact: file:// content may then request any origin, letting local files be read by injected script. [runtime call: configureWebView]</li>
+<li><strong>Evidence:</strong> 1 occurrence(s) across 1 file(s) [static call site: configureWebView]</li>
 </ul>
 <p><strong>More:</strong> <code>com/secaudit/fixture/VulnApp.java:78</code></p>
 <ul>
 <li><strong>CWE:</strong> CWE-79</li>
 <li><strong>Description:</strong> file:// content may then request any origin, letting local files be read by injected script.</li>
-<li><strong>Impact:</strong> file:// content may then request any origin, letting local files be read by injected script.</li>
 <li><strong>Remediation:</strong> Keep setAllowUniversalAccessFromFileURLs(false) (the default) and serve page assets over https.</li>
 <li><strong>Verification:</strong> Search WebSettings setup code for setAllowUniversalAccessFromFileURLs(true).</li>
 <li><strong>Trust Boundary:</strong> <code>unverified_origin</code> — bridge/file surface (bridge=nativeBridge, universal/file URL access enabled, SSL error proceed()) configured without static loadUrl() origin trace; do not assume remote JS exploitability without confirming loaded origin</li>
 </ul>
 <pre><code>settings.setAllowUniversalAccessFromFileURLs(true);</code></pre>
-<h3>18. android:allowBackup=true (data extractable via backup transport)</h3>
+<h3 id="18-android-allowbackup-true-data-extractable-via-backup-transport">18. android:allowBackup=true (data extractable via backup transport)</h3>
 <ul>
 <li><strong>ID:</strong> MANIFEST-ALLOWBACKUP</li>
-<li><strong>Severity:</strong> Medium</li>
+<li><strong>Severity:</strong> <span class="badge sev-medium">Medium</span></li>
 <li><strong>MASVS:</strong> MASVS-STORAGE-1</li>
 <li><strong>Confidence:</strong> confirmed</li>
 <li><strong>Source:</strong> static</li>
-<li><strong>Location:</strong> ``</li>
+<li><strong>Location:</strong> <code></code></li>
 <li><strong>Evidence:</strong> android:allowBackup=&quot;true&quot;</li>
 <li><strong>CWE:</strong> CWE-530</li>
 <li><strong>Description:</strong> Backup-enabled apps can have their private data exported by a malicious backup transport on the device.</li>
@@ -458,42 +462,10 @@ ul { padding-left: 2em; }
 <li><strong>Remediation:</strong> Set android:allowBackup=false, or restrict it with androidx.androidx backup rules; exclude sensitive files explicitly.</li>
 <li><strong>Verification:</strong> Decoded AndroidManifest.xml carries android:allowBackup=&quot;true&quot;.</li>
 </ul>
-<h3>19. Exported component without permission guard</h3>
-<ul>
-<li><strong>ID:</strong> MANIFEST-EXPORTED-NO-PERM</li>
-<li><strong>Severity:</strong> Medium</li>
-<li><strong>MASVS:</strong> MASVS-PLATFORM-2</li>
-<li><strong>Confidence:</strong> confirmed</li>
-<li><strong>Source:</strong> static</li>
-<li><strong>Location:</strong> <code>AndroidManifest.xml</code></li>
-<li><strong>Evidence:</strong> activity .SecretActivity is exported and declares no android:permission [runtime call: com.secaudit.fixture.SecretActivity]</li>
-<li><strong>CWE:</strong> CWE-926</li>
-<li><strong>Description:</strong> Activities, services, receivers or providers marked exported are reachable by any third-party app (standard launcher activities declaring MAIN and LAUNCHER are exempt).</li>
-<li><strong>Impact:</strong> Unauthorized component launch, intent spoofing, data leakage or privilege escalation on-device.</li>
-<li><strong>Remediation:</strong> Set android:exported=false where possible; otherwise guard with android:permission and validate all inputs.</li>
-<li><strong>Verification:</strong> Decoded AndroidManifest.xml: exported=&quot;true&quot; and no android:permission on the component (excluding launcher activities declaring MAIN and LAUNCHER).</li>
-<li><strong>Reachability:</strong> <code>any_app</code> — (Exported activity reachable by any third-party app without permission guard)</li>
-</ul>
-<h3>20. Exported component without permission guard</h3>
-<ul>
-<li><strong>ID:</strong> MANIFEST-EXPORTED-NO-PERM</li>
-<li><strong>Severity:</strong> Medium</li>
-<li><strong>MASVS:</strong> MASVS-PLATFORM-2</li>
-<li><strong>Confidence:</strong> confirmed</li>
-<li><strong>Source:</strong> static</li>
-<li><strong>Location:</strong> <code>AndroidManifest.xml</code></li>
-<li><strong>Evidence:</strong> receiver .BootReceiver is exported and declares no android:permission [runtime call: com.secaudit.fixture.BootReceiver]</li>
-<li><strong>CWE:</strong> CWE-926</li>
-<li><strong>Description:</strong> Activities, services, receivers or providers marked exported are reachable by any third-party app (standard launcher activities declaring MAIN and LAUNCHER are exempt).</li>
-<li><strong>Impact:</strong> Unauthorized component launch, intent spoofing, data leakage or privilege escalation on-device.</li>
-<li><strong>Remediation:</strong> Set android:exported=false where possible; otherwise guard with android:permission and validate all inputs.</li>
-<li><strong>Verification:</strong> Decoded AndroidManifest.xml: exported=&quot;true&quot; and no android:permission on the component (excluding launcher activities declaring MAIN and LAUNCHER).</li>
-<li><strong>Reachability:</strong> <code>any_app</code> — (Exported receiver reachable by any third-party app without permission guard)</li>
-</ul>
-<h3>21. Deep link / App Link handler on exported component</h3>
+<h3 id="19-deep-link-app-link-handler-on-exported-component">19. Deep link / App Link handler on exported component</h3>
 <ul>
 <li><strong>ID:</strong> MANIFEST-DEEPLINK</li>
-<li><strong>Severity:</strong> Medium</li>
+<li><strong>Severity:</strong> <span class="badge sev-medium">Medium</span></li>
 <li><strong>MASVS:</strong> MASVS-PLATFORM-3</li>
 <li><strong>Confidence:</strong> confirmed</li>
 <li><strong>Source:</strong> static</li>
@@ -506,72 +478,103 @@ ul { padding-left: 2em; }
 <li><strong>Verification:</strong> Decoded AndroidManifest.xml &lt;intent-filter&gt; with &lt;data android:scheme&gt;.</li>
 <li><strong>Reachability:</strong> <code>any_app</code> — (Exported activity reachable by any third-party app without permission guard; consumes extras: callback, extra)</li>
 </ul>
-<h3>22. Legacy/deprecated cipher or hash</h3>
+<h3 id="20-exported-component-without-permission-guard">20. Exported component without permission guard</h3>
+<ul>
+<li><strong>ID:</strong> MANIFEST-EXPORTED-NO-PERM</li>
+<li><strong>Severity:</strong> <span class="badge sev-medium">Medium</span></li>
+<li><strong>MASVS:</strong> MASVS-PLATFORM-2</li>
+<li><strong>Confidence:</strong> confirmed</li>
+<li><strong>Source:</strong> static</li>
+<li><strong>Location:</strong> <code>AndroidManifest.xml</code></li>
+<li><strong>Evidence:</strong> activity .SecretActivity is exported and declares no android:permission [static class: com.secaudit.fixture.SecretActivity]</li>
+<li><strong>CWE:</strong> CWE-926</li>
+<li><strong>Description:</strong> Activities, services, receivers or providers marked exported are reachable by any third-party app (standard launcher activities declaring MAIN and LAUNCHER are exempt).</li>
+<li><strong>Impact:</strong> Unauthorized component launch, intent spoofing, data leakage or privilege escalation on-device.</li>
+<li><strong>Remediation:</strong> Set android:exported=false where possible; otherwise guard with android:permission and validate all inputs.</li>
+<li><strong>Verification:</strong> Decoded AndroidManifest.xml: exported=&quot;true&quot; and no android:permission on the component (excluding launcher activities declaring MAIN and LAUNCHER).</li>
+<li><strong>Reachability:</strong> <code>any_app</code> — (Exported activity reachable by any third-party app without permission guard)</li>
+</ul>
+<h3 id="21-exported-component-without-permission-guard">21. Exported component without permission guard</h3>
+<ul>
+<li><strong>ID:</strong> MANIFEST-EXPORTED-NO-PERM</li>
+<li><strong>Severity:</strong> <span class="badge sev-medium">Medium</span></li>
+<li><strong>MASVS:</strong> MASVS-PLATFORM-2</li>
+<li><strong>Confidence:</strong> confirmed</li>
+<li><strong>Source:</strong> static</li>
+<li><strong>Location:</strong> <code>AndroidManifest.xml</code></li>
+<li><strong>Evidence:</strong> receiver .BootReceiver is exported and declares no android:permission [static class: com.secaudit.fixture.BootReceiver]</li>
+<li><strong>CWE:</strong> CWE-926</li>
+<li><strong>Description:</strong> Activities, services, receivers or providers marked exported are reachable by any third-party app (standard launcher activities declaring MAIN and LAUNCHER are exempt).</li>
+<li><strong>Impact:</strong> Unauthorized component launch, intent spoofing, data leakage or privilege escalation on-device.</li>
+<li><strong>Remediation:</strong> Set android:exported=false where possible; otherwise guard with android:permission and validate all inputs.</li>
+<li><strong>Verification:</strong> Decoded AndroidManifest.xml: exported=&quot;true&quot; and no android:permission on the component (excluding launcher activities declaring MAIN and LAUNCHER).</li>
+<li><strong>Reachability:</strong> <code>any_app</code> — (Exported receiver reachable by any third-party app without permission guard)</li>
+</ul>
+<h3 id="22-legacy-deprecated-cipher-or-hash">22. Legacy/deprecated cipher or hash</h3>
 <ul>
 <li><strong>ID:</strong> CRYPTO-LEGACY</li>
-<li><strong>Severity:</strong> Medium</li>
+<li><strong>Severity:</strong> <span class="badge sev-medium">Medium</span></li>
 <li><strong>MASVS:</strong> MASVS-CRYPTO-2</li>
 <li><strong>Confidence:</strong> likely</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:121</code></li>
-<li><strong>Evidence:</strong> 1 occurrence(s) across 1 file(s); impact: MD5/SHA-1, HmacMD5, SHA1withRSA, and DES-family primitives are unsuitable for cryptographic security; non-security contexts (cache keys, filenames, download hashes) are downgraded to info. [runtime call: legacyDigest]</li>
+<li><strong>Evidence:</strong> 1 occurrence(s) across 1 file(s) [static call site: legacyDigest]</li>
 </ul>
 <p><strong>More:</strong> <code>com/secaudit/fixture/VulnApp.java:121</code></p>
 <ul>
 <li><strong>CWE:</strong> CWE-327</li>
 <li><strong>Description:</strong> MD5/SHA-1, HmacMD5, SHA1withRSA, and DES-family primitives are unsuitable for cryptographic security; non-security contexts (cache keys, filenames, download hashes) are downgraded to info.</li>
-<li><strong>Impact:</strong> MD5/SHA-1, HmacMD5, SHA1withRSA, and DES-family primitives are unsuitable for cryptographic security; non-security contexts (cache keys, filenames, download hashes) are downgraded to info.</li>
 <li><strong>Remediation:</strong> Replace MD5/SHA-1 and DES/RC4-family primitives with SHA-256+ or AES/GCM as appropriate for the use case.</li>
 <li><strong>Verification:</strong> Search decompiled sources for MessageDigest.getInstance(&quot;MD5&quot;/&quot;SHA-1&quot;) and DES-family Cipher instances.</li>
 </ul>
 <pre><code>return MessageDigest.getInstance(&quot;MD5&quot;).digest(str.getBytes());</code></pre>
-<h3>23. Sensitive value written to SharedPreferences, DataStore, or private file without encryption</h3>
-<ul>
-<li><strong>ID:</strong> STORE-PLAINTEXT</li>
-<li><strong>Severity:</strong> Medium</li>
-<li><strong>MASVS:</strong> MASVS-STORAGE-1</li>
-<li><strong>Confidence:</strong> likely</li>
-<li><strong>Source:</strong> static</li>
-<li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:148</code></li>
-<li><strong>Occurrences:</strong> 4</li>
-<li><strong>Evidence:</strong> 4 occurrence(s) across 1 file(s); impact: Plaintext credentials/PII in app-private SharedPreferences, unencrypted Jetpack DataStore, or files; readable when backup or root is available. [runtime call: com.secaudit.fixture.VulnApp]</li>
-</ul>
-<p><strong>More:</strong> <code>com/secaudit/fixture/VulnApp.java:148</code>, <code>com/secaudit/fixture/VulnApp.java:148</code>, <code>com/secaudit/fixture/VulnApp.java:148</code>, <code>com/secaudit/fixture/VulnApp.java:156</code></p>
-<ul>
-<li><strong>CWE:</strong> CWE-312</li>
-<li><strong>Description:</strong> Plaintext credentials/PII in app-private SharedPreferences, unencrypted Jetpack DataStore, or files; readable when backup or root is available.</li>
-<li><strong>Impact:</strong> Plaintext credentials/PII in app-private SharedPreferences, unencrypted Jetpack DataStore, or files; readable when backup or root is available.</li>
-<li><strong>Remediation:</strong> Encrypt sensitive values using Jetpack DataStore with Google Tink AEAD backed by AndroidKeyStore before persisting keys or files.</li>
-<li><strong>Verification:</strong> Confirm token/password/secret keys are written only through Tink/AndroidKeyStore-encrypted DataStore or equivalent.</li>
-</ul>
-<pre><code>context.getSharedPreferences(&quot;creds&quot;, 0).edit().putString(&quot;auth_token&quot;, [REDACTED]).putString(&quot;user_pin&quot;, [REDACTED]).putString(&quot;password&quot;, [REDACTED]).commit();</code></pre>
-<h3>24. Data written to external storage</h3>
+<h3 id="23-data-written-to-external-storage">23. Data written to external storage</h3>
 <ul>
 <li><strong>ID:</strong> STORE-EXTERNAL</li>
-<li><strong>Severity:</strong> Medium</li>
+<li><strong>Severity:</strong> <span class="badge sev-medium">Medium</span></li>
 <li><strong>MASVS:</strong> MASVS-STORAGE-1</li>
 <li><strong>Confidence:</strong> likely</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:156</code></li>
-<li><strong>Evidence:</strong> 1 occurrence(s) across 1 file(s); impact: External storage is globally readable by peer apps on most devices. [runtime call: storeExternalImage]</li>
+<li><strong>Evidence:</strong> 1 occurrence(s) across 1 file(s) [static call site: storeExternalImage]</li>
 </ul>
 <p><strong>More:</strong> <code>com/secaudit/fixture/VulnApp.java:156</code></p>
 <ul>
 <li><strong>CWE:</strong> CWE-312</li>
 <li><strong>Description:</strong> External storage is globally readable by peer apps on most devices.</li>
-<li><strong>Impact:</strong> External storage is globally readable by peer apps on most devices.</li>
 <li><strong>Remediation:</strong> Keep app data in app-private storage or getExternalFilesDir with scoped storage; never write sensitive data to world-readable external storage.</li>
 <li><strong>Verification:</strong> Check FileOutputStream/getExternalStorageDirectory usage for sensitive paths and permissions.</li>
 </ul>
 <pre><code>new FileOutputStream(String.valueOf(Environment.getExternalStorageDirectory()) + &quot;/secret.jpg&quot;).write(bArr);</code></pre>
-<h3>25. Weak SDK levels or missing latest-platform protections</h3>
+<h3 id="24-sensitive-value-written-to-sharedpreferences-datastore-or-private-file-without-encryption">24. Sensitive value written to SharedPreferences, DataStore, or private file without encryption</h3>
+<ul>
+<li><strong>ID:</strong> STORE-PLAINTEXT</li>
+<li><strong>Severity:</strong> <span class="badge sev-medium">Medium</span></li>
+<li><strong>MASVS:</strong> MASVS-STORAGE-1</li>
+<li><strong>Confidence:</strong> likely</li>
+<li><strong>Source:</strong> static</li>
+<li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:148</code></li>
+<li><strong>Occurrences:</strong> 4</li>
+<li><strong>Evidence:</strong> 4 occurrence(s) across 1 file(s) [static class: com.secaudit.fixture.VulnApp]</li>
+</ul>
+<p><strong>More:</strong> <code>com/secaudit/fixture/VulnApp.java:148</code>, <code>com/secaudit/fixture/VulnApp.java:148</code>, <code>com/secaudit/fixture/VulnApp.java:148</code>, <code>com/secaudit/fixture/VulnApp.java:156</code></p>
+<ul>
+<li><code>com/secaudit/fixture/VulnApp.java:148</code>: <code>context.getSharedPreferences(&quot;creds&quot;, 0).edit().putString(&quot;auth_token&quot;, [REDACTED]).putString(&quot;user_pin&quot;, [REDACTED]).pu</code></li>
+<li><code>com/secaudit/fixture/VulnApp.java:156</code>: <code>new FileOutputStream(String.valueOf(Environment.getExternalStorageDirectory()) + &quot;/secret.jpg&quot;).write(bArr);</code></li>
+<li><strong>CWE:</strong> CWE-312</li>
+<li><strong>Description:</strong> Plaintext credentials/PII in app-private SharedPreferences, unencrypted Jetpack DataStore, or files; readable when backup or root is available.</li>
+<li><strong>Remediation:</strong> Encrypt sensitive values using Jetpack DataStore with Google Tink AEAD backed by AndroidKeyStore before persisting keys or files.</li>
+<li><strong>Verification:</strong> Confirm token/password/secret keys are written only through Tink/AndroidKeyStore-encrypted DataStore or equivalent.</li>
+</ul>
+<pre><code>context.getSharedPreferences(&quot;creds&quot;, 0).edit().putString(&quot;auth_token&quot;, [REDACTED]).putString(&quot;user_pin&quot;, [REDACTED]).putString(&quot;password&quot;, [REDACTED]).commit();</code></pre>
+<h3 id="25-weak-sdk-levels-or-missing-latest-platform-protections">25. Weak SDK levels or missing latest-platform protections</h3>
 <ul>
 <li><strong>ID:</strong> MANIFEST-SDK</li>
-<li><strong>Severity:</strong> Low</li>
+<li><strong>Severity:</strong> <span class="badge sev-low">Low</span></li>
 <li><strong>MASVS:</strong> MASVS-CODE-1</li>
 <li><strong>Confidence:</strong> confirmed</li>
 <li><strong>Source:</strong> static</li>
-<li><strong>Location:</strong> ``</li>
+<li><strong>Location:</strong> <code></code></li>
 <li><strong>Evidence:</strong> targetSdkVersion=30</li>
 <li><strong>CWE:</strong> CWE-1104</li>
 <li><strong>Description:</strong> minSdk/targetSdk levels that leave the app on outdated platform hardening.</li>
@@ -579,10 +582,10 @@ ul { padding-left: 2em; }
 <li><strong>Remediation:</strong> Raise targetSdk to a current level and retire support for legacy Android versions.</li>
 <li><strong>Verification:</strong> Decoded AndroidManifest.xml uses-sdk.</li>
 </ul>
-<h3>26. Exported component inventory</h3>
+<h3 id="26-exported-component-inventory">26. Exported component inventory</h3>
 <ul>
 <li><strong>ID:</strong> MANIFEST-EXPORTED-COMPONENTS</li>
-<li><strong>Severity:</strong> Informational</li>
+<li><strong>Severity:</strong> <span class="badge sev-informational">Informational</span></li>
 <li><strong>MASVS:</strong> MASVS-PLATFORM-2</li>
 <li><strong>Confidence:</strong> confirmed</li>
 <li><strong>Source:</strong> static</li>
@@ -595,10 +598,10 @@ ul { padding-left: 2em; }
 <li><strong>Verification:</strong> Decoded AndroidManifest.xml export analysis.</li>
 <li><strong>Reachability:</strong> <code>any_app</code> — (5 any app; 0 unresolved edge(s))</li>
 </ul>
-<h3>27. APK signed with modern signature schemes (v2/v3+)</h3>
+<h3 id="27-apk-signed-with-modern-signature-schemes-v2-v3">27. APK signed with modern signature schemes (v2/v3+)</h3>
 <ul>
 <li><strong>ID:</strong> MANIFEST-SIGNING-MODERN</li>
-<li><strong>Severity:</strong> Informational</li>
+<li><strong>Severity:</strong> <span class="badge sev-informational">Informational</span></li>
 <li><strong>MASVS:</strong> MASVS-RESILIENCE-1</li>
 <li><strong>Confidence:</strong> confirmed</li>
 <li><strong>Source:</strong> static</li>
@@ -610,114 +613,100 @@ ul { padding-left: 2em; }
 <li><strong>Remediation:</strong> Maintain modern APK signature scheme v2 and v3/v4 signing in build and release pipelines.</li>
 <li><strong>Verification:</strong> Run <code>apksigner verify --verbose &lt;apk&gt;</code> and confirm v2/v3/v4 schemes are verified.</li>
 </ul>
-<h3>Component Reachability &amp; WebView Trust Boundaries</h3>
+<h3 id="component-reachability-webview-trust-boundaries">Component Reachability &amp; WebView Trust Boundaries</h3>
 <table>
 <tr><th>Component</th><th>Type</th><th>Exported</th><th>Guard / Permission</th><th>Reachability</th><th>Entry Points / Extras</th></tr>
-<tr><td>`.BootReceiver`</td><td>receiver</td><td>yes</td><td>none</td><td>`any_app`</td><td>android.intent.action.BOOT_COMPLETED</td></tr>
-<tr><td>`.LeakyProvider`</td><td>provider</td><td>yes</td><td>none</td><td>`any_app`</td><td>content://com.secaudit.fixture.leaky</td></tr>
-<tr><td>`.MainActivity`</td><td>activity</td><td>yes</td><td>none</td><td>`any_app`</td><td>secureaudit://login, android.intent.action.VIEW; extras: callback, extra</td></tr>
-<tr><td>`.SecretActivity`</td><td>activity</td><td>yes</td><td>none</td><td>`any_app`</td><td>—</td></tr>
-<tr><td>`.SyncService`</td><td>service</td><td>yes</td><td>none</td><td>`any_app`</td><td>—</td></tr>
+<tr><td><code>.BootReceiver</code></td><td>receiver</td><td>yes</td><td>none</td><td><code>any_app</code></td><td>android.intent.action.BOOT_COMPLETED</td></tr>
+<tr><td><code>.LeakyProvider</code></td><td>provider</td><td>yes</td><td>none</td><td><code>any_app</code></td><td>content://com.secaudit.fixture.leaky</td></tr>
+<tr><td><code>.MainActivity</code></td><td>activity</td><td>yes</td><td>none</td><td><code>any_app</code></td><td>secureaudit://login, android.intent.action.VIEW; extras: callback, extra</td></tr>
+<tr><td><code>.SecretActivity</code></td><td>activity</td><td>yes</td><td>none</td><td><code>any_app</code></td><td>—</td></tr>
+<tr><td><code>.SyncService</code></td><td>service</td><td>yes</td><td>none</td><td><code>any_app</code></td><td>—</td></tr>
 </table>
 <ul>
 <li><strong>Graph summary:</strong> 5 component(s), 5 exported, 0 unresolved edge(s).</li>
 </ul>
-<h4>WebView Trust-Boundary Model</h4>
+<h4 id="webview-trust-boundary-model">WebView Trust-Boundary Model</h4>
 <table>
 <tr><th>Class</th><th>Verdict</th><th>Content Origins</th><th>Bridge / Settings</th></tr>
-<tr><td>`com.secaudit.fixture.VulnApp`</td><td>`unverified_origin`</td><td>none statically observed</td><td>bridges: nativeBridge; universalFromFileURLs=true; js=true; sslProceed</td></tr>
+<tr><td><code>com.secaudit.fixture.VulnApp</code></td><td><code>unverified_origin</code></td><td>none statically observed</td><td>bridges: nativeBridge; universalFromFileURLs=true; js=true; sslProceed</td></tr>
 </table>
-<h2>5. Methodology</h2>
-<p>1. Inventory: certificate + manifest metadata (<code>audit inventory</code>).</p>
-<p>2. Static: apktool decode + jadx decompile + MASVS-aligned rule scan.</p>
-<p>3. Native: ASCII strings of bundled <code>lib/&lt;abi&gt;/*.so</code> for endpoints and secrets.</p>
-<p>4. Dependency scan: OWASP dependency-check against bundled libraries.</p>
-<p>5. Static cross-check: MobSF rule engine (Docker, REST API).</p>
-<p>6. Dynamic: Frida hooks on a local emulator — crypto, storage, network, TLS</p>
-<p>trust, WebView, IPC, logging.</p>
-<p>7. Proxy: ZAP in <strong>passive</strong> mode only; no active scanning of third parties.</p>
-<p>Observation scope: <strong>observed hosts</strong> — every host contacted by the app under test on the authorised device/emulator, not a pre-declared target list.</p>
-<p>8. Binary/SDK triage (optional plugin): APKiD invoked strictly via subprocess</p>
-<p>(<code>apkid -j</code>) when installed and enabled (<code>analyzers.apkid.enabled</code>);</p>
-<p>GPL-3.0-or-later / Commercial dual-license (rules are not bundled or imported).</p>
-<h2>6. Limitations</h2>
+<h2 id="5-methodology">5. Methodology</h2>
+<p>1. Inventory: certificate + manifest metadata (<code>audit inventory</code>). 2. Static: apktool decode + jadx decompile + MASVS-aligned rule scan. 3. Native: ASCII strings of bundled <code>lib/&lt;abi&gt;/*.so</code> for endpoints and secrets. 4. Dependency scan: OWASP dependency-check against bundled libraries. 5. Static cross-check: MobSF rule engine (Docker, REST API). 6. Dynamic: Frida hooks on a local emulator — crypto, storage, network, TLS trust, WebView, IPC, logging. 7. Proxy: ZAP in <strong>passive</strong> mode only; no active scanning of third parties. Observation scope: <strong>observed hosts</strong> — every host contacted by the app under test on the authorised device/emulator, not a pre-declared target list. 8. Binary/SDK triage (optional plugin): APKiD invoked strictly via subprocess (<code>apkid -j</code>) when installed and enabled (<code>analyzers.apkid.enabled</code>); GPL-3.0-or-later / Commercial dual-license (rules are not bundled or imported).</p>
+<h2 id="6-limitations">6. Limitations</h2>
 <ul>
 <li>Client-side assessment: server-side behaviour was not attacked or probed.</li>
-<li>Native libraries (<code>.so</code>) and non-Java frameworks (Flutter/React Native)</li>
-</ul>
-<p>yield partial coverage.</p>
-<ul>
+<li>Native libraries (<code>.so</code>) and non-Java frameworks (Flutter/React Native) yield partial coverage.</li>
 <li>Runtime testing was performed with test accounts owned by the operator.</li>
 <li>Static coverage limitation: jadx partial decompilation: 1 source file(s) had decompilation errors.</li>
 <li>Static coverage limitation: resource scan skipped 1 binary or NUL-byte file(s).</li>
 </ul>
-<h2>Software Bill of Materials (SBOM)</h2>
+<h2 id="software-bill-of-materials-sbom">Software Bill of Materials (SBOM)</h2>
 <p>SCA stage was not run; bundled library inventory not assessed.</p>
-<h2>Appendix B — Analyst triage (unverified leads)</h2>
+<h2 id="appendix-b-analyst-triage-unverified-leads">Appendix B — Analyst triage (unverified leads)</h2>
 <p><strong>Count:</strong> 12</p>
 <p>_Potential findings represent heuristic leads that carry reduced weight (0.35) in the risk score and cannot gate the build._</p>
-<h3>1. Hardcoded IV / salt in crypto setup</h3>
-<ul>
-<li><strong>ID:</strong> CRYPTO-STATICIV</li>
-<li><strong>Severity:</strong> High</li>
-<li><strong>MASVS:</strong> MASVS-CRYPTO-2</li>
-<li><strong>Confidence:</strong> potential</li>
-<li><strong>Source:</strong> static</li>
-<li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:104</code></li>
-<li><strong>Evidence:</strong> 1 occurrence(s) across 1 file(s); impact: Static IV/salt defeats semantic security; must be random per record. [runtime call: encryptStaticIv]</li>
-</ul>
-<p><strong>More:</strong> <code>com/secaudit/fixture/VulnApp.java:104</code></p>
-<ul>
-<li><strong>CWE:</strong> CWE-1204</li>
-<li><strong>Description:</strong> Static IV/salt defeats semantic security; must be random per record.</li>
-<li><strong>Impact:</strong> Static IV/salt defeats semantic security; must be random per record.</li>
-<li><strong>Remediation:</strong> Never hardcode IVs or salts; generate them with SecureRandom and store only the per-record IV with the ciphertext.</li>
-<li><strong>Verification:</strong> Inspect crypto setup for byte[] constants passed to IvParameterSpec/Arrays.copyOf.</li>
-</ul>
-<pre><code>cipher.init(1, new SecretKeySpec(&quot;[REDACTED]&quot;.getBytes(), &quot;AES&quot;), new IvParameterSpec(new byte[]{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}));</code></pre>
-<h3>2. Key material stored outside Android Keystore</h3>
+<h3 id="b1-key-material-stored-outside-android-keystore">B1. Key material stored outside Android Keystore</h3>
 <ul>
 <li><strong>ID:</strong> CRYPTO-KEYSTORE</li>
-<li><strong>Severity:</strong> High</li>
+<li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
 <li><strong>MASVS:</strong> MASVS-CRYPTO-1</li>
 <li><strong>Confidence:</strong> potential</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:90</code></li>
 <li><strong>Occurrences:</strong> 3</li>
-<li><strong>Evidence:</strong> 3 occurrence(s) across 1 file(s); impact: Keys derived from string literals live in the APK and are extractable. [runtime call: com.secaudit.fixture.VulnApp]</li>
+<li><strong>Evidence:</strong> 3 occurrence(s) across 1 file(s) [static class: com.secaudit.fixture.VulnApp]</li>
 </ul>
 <p><strong>More:</strong> <code>com/secaudit/fixture/VulnApp.java:90</code>, <code>com/secaudit/fixture/VulnApp.java:98</code>, <code>com/secaudit/fixture/VulnApp.java:104</code></p>
 <ul>
+<li><code>com/secaudit/fixture/VulnApp.java:98</code>: <code>cipher.init(1, new SecretKeySpec(&quot;[REDACTED]&quot;.getBytes(), &quot;AES&quot;), new IvParameterSpec(bArr));</code></li>
+<li><code>com/secaudit/fixture/VulnApp.java:104</code>: <code>cipher.init(1, new SecretKeySpec(&quot;[REDACTED]&quot;.getBytes(), &quot;AES&quot;), new IvParameterSpec(new byte[]{1, 2, 3, 4, 5, 6, 7, 8,</code></li>
 <li><strong>CWE:</strong> CWE-922</li>
 <li><strong>Description:</strong> Keys derived from string literals live in the APK and are extractable.</li>
-<li><strong>Impact:</strong> Keys derived from string literals live in the APK and are extractable.</li>
 <li><strong>Remediation:</strong> Create keys inside AndroidKeyStore (KeyGenParameterSpec) or derive them from a keystore-held master key; never build SecretKeySpec from a literal.</li>
 <li><strong>Verification:</strong> Confirm SecretKeySpec is not constructed from hardcoded bytes and Cipher.init uses a KeyStore key.</li>
 </ul>
 <pre><code>cipher.init(1, new SecretKeySpec(&quot;[REDACTED]&quot;.getBytes(), &quot;AES&quot;));</code></pre>
-<h3>3. Runtime command execution</h3>
+<h3 id="b2-hardcoded-iv-salt-in-crypto-setup">B2. Hardcoded IV / salt in crypto setup</h3>
+<ul>
+<li><strong>ID:</strong> CRYPTO-STATICIV</li>
+<li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
+<li><strong>MASVS:</strong> MASVS-CRYPTO-2</li>
+<li><strong>Confidence:</strong> potential</li>
+<li><strong>Source:</strong> static</li>
+<li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:104</code></li>
+<li><strong>Evidence:</strong> 1 occurrence(s) across 1 file(s) [static call site: encryptStaticIv]</li>
+</ul>
+<p><strong>More:</strong> <code>com/secaudit/fixture/VulnApp.java:104</code></p>
+<ul>
+<li><code>com/secaudit/fixture/VulnApp.java:104</code>: <code>cipher.init(1, new SecretKeySpec(&quot;[REDACTED]&quot;.getBytes(), &quot;AES&quot;), new IvParameterSpec(new byte[]{1, 2, 3, 4, 5, 6, 7, 8,</code></li>
+<li><strong>CWE:</strong> CWE-1204</li>
+<li><strong>Description:</strong> Static IV/salt defeats semantic security; must be random per record.</li>
+<li><strong>Remediation:</strong> Never hardcode IVs or salts; generate them with SecureRandom and store only the per-record IV with the ciphertext.</li>
+<li><strong>Verification:</strong> Inspect crypto setup for byte[] constants passed to IvParameterSpec/Arrays.copyOf.</li>
+</ul>
+<pre><code>cipher.init(1, new SecretKeySpec(&quot;[REDACTED]&quot;.getBytes(), &quot;AES&quot;), new IvParameterSpec(new byte[]{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}));</code></pre>
+<h3 id="b3-runtime-command-execution">B3. Runtime command execution</h3>
 <ul>
 <li><strong>ID:</strong> IPC-EXEC</li>
-<li><strong>Severity:</strong> High</li>
+<li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
 <li><strong>MASVS:</strong> MASVS-PLATFORM-1</li>
 <li><strong>Confidence:</strong> potential</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:142</code></li>
-<li><strong>Evidence:</strong> 1 occurrence(s) across 1 file(s); impact: Native execution widens impact of any code-exec flaw. [runtime call: runRootCheck]</li>
+<li><strong>Evidence:</strong> 1 occurrence(s) across 1 file(s) [static call site: runRootCheck]</li>
 </ul>
 <p><strong>More:</strong> <code>com/secaudit/fixture/VulnApp.java:142</code></p>
 <ul>
 <li><strong>CWE:</strong> CWE-78</li>
 <li><strong>Description:</strong> Native execution widens impact of any code-exec flaw.</li>
-<li><strong>Impact:</strong> Native execution widens impact of any code-exec flaw.</li>
 <li><strong>Remediation:</strong> Avoid Runtime.exec/ProcessBuilder where possible; if required, use fixed commands with allowlisted arguments and no user input.</li>
 <li><strong>Verification:</strong> Review every Runtime/ProcessBuilder call for attacker-controlled command or argument construction.</li>
 </ul>
 <pre><code>Runtime.getRuntime().exec(new String[]{&quot;su&quot;, &quot;-c&quot;, &quot;id&quot;});</code></pre>
-<h3>4. Hardcoded credential-shaped literal</h3>
+<h3 id="b4-hardcoded-credential-shaped-literal">B4. Hardcoded credential-shaped literal</h3>
 <ul>
 <li><strong>ID:</strong> SECRET-ASSIGN</li>
-<li><strong>Severity:</strong> High</li>
+<li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
 <li><strong>MASVS:</strong> MASVS-STORAGE-2</li>
 <li><strong>Confidence:</strong> potential</li>
 <li><strong>Source:</strong> static</li>
@@ -725,15 +714,52 @@ ul { padding-left: 2em; }
 <li><strong>Evidence:</strong> Hardcoded credential in resource file (High-entropy (3.91 bits/char) credential literal assigned to sensitive key &#x27;client_secret&#x27;); surface: resource</li>
 <li><strong>CWE:</strong> CWE-798</li>
 <li><strong>Description:</strong> Credential-shaped literal assigned to a sensitive key name; verify whether key is restricted or public configuration.</li>
-<li><strong>Impact:</strong> Credential-shaped literal assigned to a sensitive key name; verify whether key is restricted or public configuration.</li>
 <li><strong>Remediation:</strong> Move credentials out of source/APK into server-issued tokens, Android Keystore, or build-time injection excluded from artifacts; rotate any exposed value.</li>
 <li><strong>Verification:</strong> Manually triage each match to confirm whether it is a real secret; rotate confirmed secrets.</li>
 </ul>
 <pre><code>&quot;client_secret&quot;: &quot;[REDACTED]&quot;</code></pre>
-<h3>5. Task hijacking exposure (taskAffinity/launchMode/reparenting)</h3>
+<h3 id="b5-untrusted-intent-extra-consumed-without-validation">B5. Untrusted Intent extra consumed without validation</h3>
+<ul>
+<li><strong>ID:</strong> IPC-EXPLICIT-INTENT</li>
+<li><strong>Severity:</strong> <span class="badge sev-medium">Medium</span></li>
+<li><strong>MASVS:</strong> MASVS-PLATFORM-3</li>
+<li><strong>Confidence:</strong> potential</li>
+<li><strong>Source:</strong> static</li>
+<li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:111</code></li>
+<li><strong>Occurrences:</strong> 2</li>
+<li><strong>Evidence:</strong> 2 occurrence(s) across 1 file(s) [static call site: handleIntent]</li>
+</ul>
+<p><strong>More:</strong> <code>com/secaudit/fixture/VulnApp.java:111</code>, <code>com/secaudit/fixture/VulnApp.java:113</code></p>
+<ul>
+<li><code>com/secaudit/fixture/VulnApp.java:113</code>: <code>activity.getIntent().getParcelableExtra(&quot;extra&quot;);</code></li>
+<li><strong>CWE:</strong> CWE-20</li>
+<li><strong>Description:</strong> Intent extras from exported components are attacker-controlled.</li>
+<li><strong>Remediation:</strong> Validate type, action, package, and every extra of incoming Intents; reject unexpected extras and verify caller permissions on exported components.</li>
+<li><strong>Verification:</strong> Trace getStringExtra/getParcelableExtra/getSerializableExtra values to their use; confirm exported components check permissions and input.</li>
+</ul>
+<pre><code>String stringExtra = intent.getStringExtra(&quot;callback&quot;);</code></pre>
+<h3 id="b6-possibly-sensitive-data-written-to-logcat">B6. Possibly sensitive data written to logcat</h3>
+<ul>
+<li><strong>ID:</strong> LOG-SENSITIVE</li>
+<li><strong>Severity:</strong> <span class="badge sev-medium">Medium</span></li>
+<li><strong>MASVS:</strong> MASVS-PRIVACY-1</li>
+<li><strong>Confidence:</strong> potential</li>
+<li><strong>Source:</strong> static</li>
+<li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:129</code></li>
+<li><strong>Evidence:</strong> 1 occurrence(s) across 1 file(s) [static call site: logSession]</li>
+</ul>
+<p><strong>More:</strong> <code>com/secaudit/fixture/VulnApp.java:129</code></p>
+<ul>
+<li><strong>CWE:</strong> CWE-532</li>
+<li><strong>Description:</strong> Logcat is readable by any app with READ_LOGS on older platforms.</li>
+<li><strong>Remediation:</strong> Remove sensitive values from Log.* calls or gate them behind a debug-only, redacted logger.</li>
+<li><strong>Verification:</strong> Search Log.* calls for tokens/passwords/PII and confirm release builds disable verbose logging.</li>
+</ul>
+<pre><code>Log.d(&quot;Session&quot;, &quot;token=&quot; + str);</code></pre>
+<h3 id="b7-task-hijacking-exposure-taskaffinity-launchmode-reparenting">B7. Task hijacking exposure (taskAffinity/launchMode/reparenting)</h3>
 <ul>
 <li><strong>ID:</strong> MANIFEST-TASKAFFINITY</li>
-<li><strong>Severity:</strong> Medium</li>
+<li><strong>Severity:</strong> <span class="badge sev-medium">Medium</span></li>
 <li><strong>MASVS:</strong> MASVS-PLATFORM-3</li>
 <li><strong>Confidence:</strong> potential</li>
 <li><strong>Source:</strong> static</li>
@@ -745,107 +771,70 @@ ul { padding-left: 2em; }
 <li><strong>Remediation:</strong> Remove the custom taskAffinity (or set android:taskAffinity=&quot;&quot;), drop allowTaskReparenting and singleTask/singleInstance launch modes on sensitive activities, and set FLAG_SECURE on credential screens.</li>
 <li><strong>Verification:</strong> Decoded AndroidManifest.xml: custom taskAffinity combined with reparenting or a single-task launch mode.</li>
 </ul>
-<h3>6. Possibly sensitive data written to logcat</h3>
-<ul>
-<li><strong>ID:</strong> LOG-SENSITIVE</li>
-<li><strong>Severity:</strong> Medium</li>
-<li><strong>MASVS:</strong> MASVS-PRIVACY-1</li>
-<li><strong>Confidence:</strong> potential</li>
-<li><strong>Source:</strong> static</li>
-<li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:129</code></li>
-<li><strong>Evidence:</strong> 1 occurrence(s) across 1 file(s); impact: Logcat is readable by any app with READ_LOGS on older platforms. [runtime call: logSession]</li>
-</ul>
-<p><strong>More:</strong> <code>com/secaudit/fixture/VulnApp.java:129</code></p>
-<ul>
-<li><strong>CWE:</strong> CWE-532</li>
-<li><strong>Description:</strong> Logcat is readable by any app with READ_LOGS on older platforms.</li>
-<li><strong>Impact:</strong> Logcat is readable by any app with READ_LOGS on older platforms.</li>
-<li><strong>Remediation:</strong> Remove sensitive values from Log.* calls or gate them behind a debug-only, redacted logger.</li>
-<li><strong>Verification:</strong> Search Log.* calls for tokens/passwords/PII and confirm release builds disable verbose logging.</li>
-</ul>
-<pre><code>Log.d(&quot;Session&quot;, &quot;token=&quot; + str);</code></pre>
-<h3>7. Untrusted Intent extra consumed without validation</h3>
-<ul>
-<li><strong>ID:</strong> IPC-EXPLICIT-INTENT</li>
-<li><strong>Severity:</strong> Medium</li>
-<li><strong>MASVS:</strong> MASVS-PLATFORM-3</li>
-<li><strong>Confidence:</strong> potential</li>
-<li><strong>Source:</strong> static</li>
-<li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:111</code></li>
-<li><strong>Occurrences:</strong> 2</li>
-<li><strong>Evidence:</strong> 2 occurrence(s) across 1 file(s); impact: Intent extras from exported components are attacker-controlled. [runtime call: handleIntent]</li>
-</ul>
-<p><strong>More:</strong> <code>com/secaudit/fixture/VulnApp.java:111</code>, <code>com/secaudit/fixture/VulnApp.java:113</code></p>
-<ul>
-<li><strong>CWE:</strong> CWE-20</li>
-<li><strong>Description:</strong> Intent extras from exported components are attacker-controlled.</li>
-<li><strong>Impact:</strong> Intent extras from exported components are attacker-controlled.</li>
-<li><strong>Remediation:</strong> Validate type, action, package, and every extra of incoming Intents; reject unexpected extras and verify caller permissions on exported components.</li>
-<li><strong>Verification:</strong> Trace getStringExtra/getParcelableExtra/getSerializableExtra values to their use; confirm exported components check permissions and input.</li>
-</ul>
-<pre><code>String stringExtra = intent.getStringExtra(&quot;callback&quot;);</code></pre>
-<h3>8. Sensitive data broadcast without permission</h3>
+<h3 id="b8-sensitive-data-broadcast-without-permission">B8. Sensitive data broadcast without permission</h3>
 <ul>
 <li><strong>ID:</strong> PRIV-BROADCAST</li>
-<li><strong>Severity:</strong> Medium</li>
+<li><strong>Severity:</strong> <span class="badge sev-medium">Medium</span></li>
 <li><strong>MASVS:</strong> MASVS-PRIVACY-1</li>
 <li><strong>Confidence:</strong> potential</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:67</code></li>
-<li><strong>Evidence:</strong> 1 occurrence(s) across 1 file(s); impact: Unprotected broadcasts are visible to any receiver-declaring app. [runtime call: broadcastToken]</li>
+<li><strong>Evidence:</strong> 1 occurrence(s) across 1 file(s) [static call site: broadcastToken]</li>
 </ul>
 <p><strong>More:</strong> <code>com/secaudit/fixture/VulnApp.java:67</code></p>
 <ul>
 <li><strong>CWE:</strong> CWE-927</li>
 <li><strong>Description:</strong> Unprotected broadcasts are visible to any receiver-declaring app.</li>
-<li><strong>Impact:</strong> Unprotected broadcasts are visible to any receiver-declaring app.</li>
 <li><strong>Remediation:</strong> Use LocalBroadcastManager or protect sendBroadcast with a signature permission and validate extras; avoid broadcasting sensitive data.</li>
 <li><strong>Verification:</strong> List sendBroadcast* call sites and confirm receiver permissions/scope.</li>
 </ul>
 <pre><code>context.sendBroadcast(intent);</code></pre>
-<h3>9. JavaScript enabled in WebView</h3>
+<h3 id="b9-javascript-enabled-in-webview">B9. JavaScript enabled in WebView</h3>
 <ul>
 <li><strong>ID:</strong> WEB-JS-ENABLED</li>
-<li><strong>Severity:</strong> Low</li>
+<li><strong>Severity:</strong> <span class="badge sev-low">Low</span></li>
 <li><strong>MASVS:</strong> MASVS-PLATFORM-2</li>
 <li><strong>Confidence:</strong> potential</li>
 <li><strong>Source:</strong> static</li>
 <li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:76</code></li>
-<li><strong>Evidence:</strong> 1 occurrence(s) across 1 file(s); impact: Only an issue when combined with remote content or bridges. [runtime call: configureWebView]</li>
+<li><strong>Evidence:</strong> 1 occurrence(s) across 1 file(s) [static call site: configureWebView]</li>
 </ul>
 <p><strong>More:</strong> <code>com/secaudit/fixture/VulnApp.java:76</code></p>
 <ul>
 <li><strong>CWE:</strong> CWE-749</li>
 <li><strong>Description:</strong> Only an issue when combined with remote content or bridges.</li>
-<li><strong>Impact:</strong> Only an issue when combined with remote content or bridges.</li>
 <li><strong>Remediation:</strong> Disable JavaScript unless required; when enabled, restrict file access, avoid bridges, and validate all navigations.</li>
 <li><strong>Verification:</strong> Confirm setJavaScriptEnabled(true) is paired with safe file/URL access settings and no JS bridge.</li>
 <li><strong>Trust Boundary:</strong> <code>unverified_origin</code> — bridge/file surface (bridge=nativeBridge, universal/file URL access enabled, SSL error proceed()) configured without static loadUrl() origin trace; do not assume remote JS exploitability without confirming loaded origin</li>
 </ul>
 <pre><code>settings.setJavaScriptEnabled(true);</code></pre>
-<h3>10. No certificate pinning declared</h3>
+<h3 id="b10-symmetric-cipher-used-without-an-iv">B10. Symmetric cipher used without an IV</h3>
 <ul>
-<li><strong>ID:</strong> MANIFEST-NO-PINNING</li>
-<li><strong>Severity:</strong> Informational</li>
-<li><strong>MASVS:</strong> MASVS-NETWORK-2</li>
+<li><strong>ID:</strong> CRYPTO-NOIV</li>
+<li><strong>Severity:</strong> <span class="badge sev-informational">Informational</span></li>
+<li><strong>MASVS:</strong> MASVS-CRYPTO-1</li>
 <li><strong>Confidence:</strong> potential</li>
 <li><strong>Source:</strong> static</li>
-<li><strong>Location:</strong> ``</li>
-<li><strong>Evidence:</strong> no pin-set in network_security_config and no CertificatePinner in code</li>
-<li><strong>CWE:</strong> CWE-295</li>
-<li><strong>Description:</strong> No pin-set / CertificatePinner evidence found in config or code.</li>
-<li><strong>Impact:</strong> TLS interception with any CA cert would succeed where the client trusts it.</li>
-<li><strong>Remediation:</strong> Pin public keys for high-value hosts (with a backup pin) using the standard OkHttp CertificatePinner or network_security_config pin-set.</li>
-<li><strong>Verification:</strong> Absence of pin-set in res/xml/*.xml and CertificatePinner in decompiled code.</li>
+<li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:95</code></li>
+<li><strong>Occurrences:</strong> 2</li>
+<li><strong>Evidence:</strong> 2 occurrence(s) across 1 file(s) [static class: com.secaudit.fixture.VulnApp]</li>
 </ul>
-<h3>11. No FLAG_SECURE protection on activity</h3>
+<p><strong>More:</strong> <code>com/secaudit/fixture/VulnApp.java:95</code>, <code>com/secaudit/fixture/VulnApp.java:103</code></p>
+<ul>
+<li><strong>CWE:</strong> CWE-329</li>
+<li><strong>Description:</strong> CBC/CTR/GCM/CFB/OFB transformation in use; confirm every Cipher.init supplies an IvParameterSpec/GCMParameterSpec.</li>
+<li><strong>Remediation:</strong> Generate a cryptographically random IV for every encryption operation and prepend/store it with the ciphertext.</li>
+<li><strong>Verification:</strong> Check that CBC/CTR/GCM/CFB/OFB encryption calls initialize with a new IvParameterSpec or GCMParameterSpec.</li>
+</ul>
+<pre><code>Cipher cipher = Cipher.getInstance(&quot;AES/CBC/PKCS5Padding&quot;);</code></pre>
+<h3 id="b11-no-flag-secure-protection-on-activity">B11. No FLAG_SECURE protection on activity</h3>
 <ul>
 <li><strong>ID:</strong> MANIFEST-FLAG-SECURE</li>
-<li><strong>Severity:</strong> Informational</li>
+<li><strong>Severity:</strong> <span class="badge sev-informational">Informational</span></li>
 <li><strong>MASVS:</strong> MASVS-PRIVACY-1</li>
 <li><strong>Confidence:</strong> potential</li>
 <li><strong>Source:</strong> static</li>
-<li><strong>Location:</strong> ``</li>
+<li><strong>Location:</strong> <code></code></li>
 <li><strong>Evidence:</strong> no FLAG_SECURE in decompiled sources; sensitive activities without screen-capture protection: .SecretActivity</li>
 <li><strong>CWE:</strong> CWE-200</li>
 <li><strong>Description:</strong> No window FLAG_SECURE usage found in code.</li>
@@ -853,25 +842,20 @@ ul { padding-left: 2em; }
 <li><strong>Remediation:</strong> Call getWindow().setFlags(FLAG_SECURE, FLAG_SECURE) on screens rendering credentials or financial data.</li>
 <li><strong>Verification:</strong> Absence of FLAG_SECURE in decompiled sources.</li>
 </ul>
-<h3>12. Symmetric cipher used without an IV</h3>
+<h3 id="b12-no-certificate-pinning-declared">B12. No certificate pinning declared</h3>
 <ul>
-<li><strong>ID:</strong> CRYPTO-NOIV</li>
-<li><strong>Severity:</strong> Informational</li>
-<li><strong>MASVS:</strong> MASVS-CRYPTO-1</li>
+<li><strong>ID:</strong> MANIFEST-NO-PINNING</li>
+<li><strong>Severity:</strong> <span class="badge sev-informational">Informational</span></li>
+<li><strong>MASVS:</strong> MASVS-NETWORK-2</li>
 <li><strong>Confidence:</strong> potential</li>
 <li><strong>Source:</strong> static</li>
-<li><strong>Location:</strong> <code>com/secaudit/fixture/VulnApp.java:95</code></li>
-<li><strong>Occurrences:</strong> 2</li>
-<li><strong>Evidence:</strong> 2 occurrence(s) across 1 file(s); impact: CBC/CTR/GCM/CFB/OFB transformation in use; confirm every Cipher.init supplies an IvParameterSpec/GCMParameterSpec. [runtime call: com.secaudit.fixture.VulnApp]</li>
+<li><strong>Location:</strong> <code></code></li>
+<li><strong>Evidence:</strong> no pin-set in network_security_config and no CertificatePinner in code</li>
+<li><strong>CWE:</strong> CWE-295</li>
+<li><strong>Description:</strong> No pin-set / CertificatePinner evidence found in config or code.</li>
+<li><strong>Impact:</strong> TLS interception with any CA cert would succeed where the client trusts it.</li>
+<li><strong>Remediation:</strong> Pin public keys for high-value hosts (with a backup pin) using the standard OkHttp CertificatePinner or network_security_config pin-set.</li>
+<li><strong>Verification:</strong> Absence of pin-set in res/xml/*.xml and CertificatePinner in decompiled code.</li>
 </ul>
-<p><strong>More:</strong> <code>com/secaudit/fixture/VulnApp.java:95</code>, <code>com/secaudit/fixture/VulnApp.java:103</code></p>
-<ul>
-<li><strong>CWE:</strong> CWE-329</li>
-<li><strong>Description:</strong> CBC/CTR/GCM/CFB/OFB transformation in use; confirm every Cipher.init supplies an IvParameterSpec/GCMParameterSpec.</li>
-<li><strong>Impact:</strong> CBC/CTR/GCM/CFB/OFB transformation in use; confirm every Cipher.init supplies an IvParameterSpec/GCMParameterSpec.</li>
-<li><strong>Remediation:</strong> Generate a cryptographically random IV for every encryption operation and prepend/store it with the ciphertext.</li>
-<li><strong>Verification:</strong> Check that CBC/CTR/GCM/CFB/OFB encryption calls initialize with a new IvParameterSpec or GCMParameterSpec.</li>
-</ul>
-<pre><code>Cipher cipher = Cipher.getInstance(&quot;AES/CBC/PKCS5Padding&quot;);</code></pre>
 </body>
 </html>

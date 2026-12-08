@@ -550,3 +550,11 @@ class TestFlowdroidPluginHostContract(unittest.TestCase):
             with self.assertRaises(FP.FlowdroidStageError) as cm_to:
                 FP.scan_apk(self.apk, cfg=cfg_slow, workdir=self.work)
             self.assertEqual(cm_to.exception.outcome, "timeout")
+
+    def test_flow_anchor_locations_coerces_string_line_numbers(self):
+        anchors = FP._flow_anchor_locations([
+            {"file": "Ids.java", "class": "com.example.Ids", "method": "read", "line": "42"},
+            {"file": "Upload.java", "class": "com.example.Upload", "method": "send", "line": "bad"},
+        ])
+        self.assertEqual(anchors[0]["line"], 42)
+        self.assertNotIn("line", anchors[1])

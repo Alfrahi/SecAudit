@@ -325,6 +325,20 @@ def check_canary(
     return mismatches
 
 
+def _validate_sarif_text(rendered: str, label: str) -> str | None:
+    """Validate rendered SARIF JSON against the vendored SARIF 2.1.0 schema."""
+    import jsonschema
+
+    schema_path = ROOT / "audit" / "schemas" / "sarif-schema-2.1.0.json"
+    schema = json.loads(schema_path.read_text(encoding="utf-8"))
+    try:
+        doc = json.loads(rendered)
+        jsonschema.validate(instance=doc, schema=schema)
+    except (json.JSONDecodeError, jsonschema.ValidationError) as exc:
+        return f"SARIF schema validation failed for {label}: {exc}"
+    return None
+
+
 def sync_golden_reports(*, write: bool = False) -> list[str]:
     """Render all 16 golden reports and either write them or return mismatch descriptions."""
     GOLDEN_DIR.mkdir(parents=True, exist_ok=True)
@@ -333,6 +347,11 @@ def sync_golden_reports(*, write: bool = False) -> list[str]:
         for fmt, ext in FORMATS:
             rendered = render_fixture_report(apk_name, slug, fmt)
             target = GOLDEN_DIR / f"{slug}-report.{ext}"
+            if fmt == "sarif":
+                sarif_err = _validate_sarif_text(rendered, str(target.relative_to(ROOT)))
+                if sarif_err:
+                    mismatches.append(sarif_err)
+                    continue
             if write:
                 target.write_text(rendered, encoding="utf-8")
             else:

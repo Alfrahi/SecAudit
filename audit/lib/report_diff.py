@@ -168,6 +168,38 @@ def compare_reports(
             else:
                 fixed_findings.append(pf)
 
+    # Detect identity churn: findings with the same (rule_id, entity_id) that moved between fixed and new
+    def _entity_pair(item: dict[str, Any]) -> tuple[str, str]:
+        rid = str(item.get("canonical_rule_id") or item.get("rule_id") or "").strip()
+        ent = item.get("entity") if isinstance(item.get("entity"), dict) else {}
+        eid = str(ent.get("id") or "").strip()
+        if not eid or eid.lower() == "unknown":
+            cls_v = str(item.get("cls") or "").strip()
+            loc_v = str(item.get("location") or "").split(":", 1)[0].strip()
+            loc_clean = loc_v if loc_v and loc_v.lower() != "unknown" else ""
+            eid = cls_v or loc_clean
+        return rid, eid
+
+    fixed_by_entity: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    for pf in fixed_findings:
+        ep = _entity_pair(pf)
+        if ep[0] and ep[1]:
+            fixed_by_entity.setdefault(ep, []).append(pf)
+
+    identity_churn: list[dict[str, Any]] = []
+    for nf in new_findings:
+        ep = _entity_pair(nf)
+        if ep in fixed_by_entity and fixed_by_entity[ep]:
+            pf = fixed_by_entity[ep].pop(0)
+            identity_churn.append({
+                "rule_id": ep[0],
+                "entity_id": ep[1],
+                "previous_finding_id": str(pf.get("finding_id") or ""),
+                "current_finding_id": str(nf.get("finding_id") or ""),
+                "previous_location": str(pf.get("location") or ""),
+                "current_location": str(nf.get("location") or ""),
+            })
+
     cur_score = _doc_score(cur_doc)
     prev_score = _doc_score(prev_doc)
     score_delta = (
@@ -197,6 +229,7 @@ def compare_reports(
         "fixed": fixed_findings,
         "regressed": regressed_findings,
         "improved": improved_findings,
+        "identity_churn": identity_churn,
     }
 
 
@@ -212,6 +245,14 @@ def format_compare_text(diff: dict[str, Any]) -> str:
         delta = int(diff["score_delta"])
         sign = "+" if delta > 0 else ""
         lines.append(f"Score delta: {sign}{delta}")
+    churn = diff.get("identity_churn") or []
+    if churn:
+        lines.append(f"Identity churn detected ({len(churn)}):")
+        for ch in churn[:10]:
+            lines.append(
+                f"  - [{ch.get('rule_id')}] {ch.get('entity_id')}: "
+                f"{ch.get('previous_finding_id', '')[:8]} -> {ch.get('current_finding_id', '')[:8]}"
+            )
     for label, key in (
         ("New", "new"),
         ("Regressed", "regressed"),

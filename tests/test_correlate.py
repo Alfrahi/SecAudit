@@ -1475,6 +1475,213 @@ class TestCorrelationReportRendering(unittest.TestCase):
         })
         self.assertEqual(scalar_hosts, {"paren.demo.invalid", "scalar.demo.invalid"})
 
+    def test_merge_into_preserves_code_flows_evidence_and_extra(self):
+        secret_dyn = "sk_live_" + "99887766554433221100aabb"
+        dst = {
+            "rule_id": "PRIV-DEVICE-ID",
+            "title": "Device ID accessed",
+            "severity": "high",
+            "confidence": "likely",
+            "evidence": "TelephonyManager.getDeviceId() in Ids.java",
+            "snippet": "tm.getDeviceId()",
+            "location": "sources/com/example/collect/Ids.java:12",
+            "source": "static",
+            "sources": ["static"],
+            "code_flows": [{"file": "sources/com/example/collect/Ids.java", "line": 12}],
+            "extra": {"origin": "app", "shared_detail": "static-view"},
+        }
+        src = {
+            "rule_id": "DYN-PRIV-DEVICE-ID",
+            "title": "Device ID read at runtime",
+            "severity": "high",
+            "confidence": "likely",
+            "evidence": f"Runtime hook captured token {secret_dyn}",
+            "snippet": "hook.getDeviceId() -> net",
+            "location": "runtime",
+            "source": "dynamic",
+            "sources": ["dynamic"],
+            "code_flows": [
+                {"file": "sources/com/example/collect/Ids.java", "line": 12},
+                {"file": "sources/com/example/net/Upload.java", "line": 48},
+            ],
+            "runtime_join_key": {"class_name": "com.example.collect.Ids", "method": "readId"},
+            "extra": {"shared_detail": "runtime-view", "hook_name": "privacy_hooks"},
+        }
+        CORR.merge_into(dst, src, promote_confidence=False)
+        self.assertEqual(dst["confidence"], "likely")
+        self.assertEqual(len(dst["code_flows"]), 2)
+        self.assertEqual(dst["code_flows"][1]["file"], "sources/com/example/net/Upload.java")
+        self.assertIn("merged_evidence", dst)
+        self.assertEqual(dst["merged_evidence"][0]["engine"], "dynamic")
+        self.assertNotIn(secret_dyn, json.dumps(dst))
+        self.assertEqual(dst["extra"]["shared_detail"], "static-view")
+        self.assertEqual(dst["extra"]["shared_detail__dynamic"], "runtime-view")
+        self.assertEqual(dst["extra"]["hook_name"], "privacy_hooks")
+        self.assertEqual(dst["runtime_join_key"]["class_name"], "com.example.collect.Ids")
+
+    def test_flowdroid_corroborates_static_without_confidence_promotion(self):
+        from lib import flowdroid_plugin as FP
+
+        flowspec = C.read_json(AUDIT_DIR / "data" / "flowspec.json")
+        payload = {
+            "results": [
+                {
+                    "source": {"definition": "android.telephony.TelephonyManager: java.lang.String getDeviceId()"},
+                    "sink": {"definition": "java.net.URL: java.net.URLConnection openConnection()"},
+                    "path": [
+                        {
+                            "file": "sources/com/example/collect/Ids.java",
+                            "class": "com.example.collect.Ids",
+                            "method": "fetchDeviceId",
+                            "line": 12,
+                        },
+                        {
+                            "file": "sources/com/example/net/Upload.java",
+                            "class": "com.example.net.Upload",
+                            "method": "send",
+                            "line": 44,
+                        },
+                    ],
+                }
+            ]
+        }
+        fd_findings, _ = FP.parse_flowdroid_output(payload, flowspec)
+        self.assertEqual(len(fd_findings), 1)
+        flow_raw = fd_findings[0]
+        static_raw = {
+            "rule_id": "PRIV-DEVICE-ID",
+            "title": "Permanent device identifier accessed",
+            "severity": "high",
+            "masvs": "MASVS-PRIVACY-1",
+            "confidence": "likely",
+            "evidence": "getDeviceId called",
+            "location": "sources/com/example/collect/Ids.java:12",
+            "cls": "com.example.collect.Ids",
+            "method": "fetchDeviceId",
+            "source": "static",
+            "sources": ["static"],
+        }
+
+        schema = json.loads((AUDIT_DIR / "schemas" / "finding-v1.schema.json").read_text(encoding="utf-8"))
+        for ordered in ([static_raw, flow_raw], [flow_raw, static_raw]):
+            merged = CORR.correlate_findings(ordered, promote_confidence=False, log_summary=False)
+            self.assertEqual(len(merged), 1)
+            merged_f = merged[0]
+            self.assertEqual(merged_f["rule_id"], "PRIV-DEVICE-ID")
+            self.assertEqual(merged_f["confidence"], "likely")
+            self.assertEqual(sorted(merged_f["sources"]), ["flowdroid", "static"])
+            self.assertIn("FLOW-DEVICE-ID-NETWORK", merged_f.get("also_reported_as") or [])
+            self.assertEqual(len(merged_f.get("code_flows") or []), 2)
+
+            R.apply_taint_corroboration(merged)
+            self.assertEqual(merged_f["confidence"], "likely")
+            self.assertEqual(merged_f["corroboration"]["state"], "taint_corroborated")
+            self.assertEqual(merged_f["corroboration"]["rule_id"], "FLOW-DEVICE-ID-NETWORK")
+
+            f_obj = SC.Finding.from_v1(merged_f)
+            v2 = f_obj.to_v2()
+            jsonschema.validate(v2, schema)
+            rt_v1 = SC.Finding.from_v2(v2).to_v1()
+            self.assertEqual(rt_v1["corroboration"]["state"], "taint_corroborated")
+            self.assertEqual(len(rt_v1["code_flows"]), 2)
+
+            md = R.render_markdown(merged)
+            self.assertIn("**Corroboration:** Taint flow corroborated via flowdroid", md)
+            sarif = json.loads(R.render_sarif(merged, context={"pkg": "com.example"}))
+            res0 = sarif["runs"][0]["results"][0]
+            self.assertEqual(len(res0["codeFlows"][0]["threadFlows"][0]["locations"]), 2)
+            self.assertEqual(res0["properties"]["corroboration"]["state"], "taint_corroborated")
+
+    def test_apply_taint_corroboration_fallback_skips_already_folded_findings(self):
+        folded_primary = {
+            "rule_id": "PRIV-DEVICE-ID",
+            "canonical_rule_id": "PRIV-DEVICE-ID",
+            "title": "Device ID",
+            "severity": "high",
+            "confidence": "likely",
+            "evidence": "static regex evidence on MethodA",
+            "location": "sources/com/example/App.java:10",
+            "cls": "com.example.App",
+            "method": "methodA",
+            "source": "static+flowdroid",
+            "sources": ["static", "flowdroid"],
+            "source_records": [{"engine": "flowdroid", "rule_id": "FLOW-DEVICE-ID-NETWORK"}],
+            "merged_evidence": [{"engine": "flowdroid", "rule_id": "FLOW-DEVICE-ID-NETWORK", "evidence": "FlowDroid path A", "location": "SinkA.java:20"}],
+            "code_flows": [{"file": "SinkA.java", "line": 20}],
+        }
+        other_static = {
+            "rule_id": "PRIV-DEVICE-ID",
+            "canonical_rule_id": "PRIV-DEVICE-ID",
+            "title": "Device ID",
+            "severity": "high",
+            "confidence": "likely",
+            "evidence": "static regex evidence on MethodB",
+            "location": "sources/com/example/App.java:50",
+            "cls": "com.example.App",
+            "method": "methodB",
+            "source": "static",
+            "sources": ["static"],
+        }
+        R.apply_taint_corroboration([folded_primary, other_static])
+        self.assertIn("corroboration", folded_primary)
+        self.assertNotIn("corroboration", other_static)
+
+    def test_contextless_flowdroid_folding_is_order_independent(self):
+        def _mk_pair():
+            local_1 = {
+                "rule_id": "PRIV-DEVICE-ID",
+                "title": "Device ID",
+                "severity": "high",
+                "confidence": "likely",
+                "evidence": "getDeviceId in A",
+                "location": "sources/com/example/A.java:10",
+                "cls": "com.example.A",
+                "method": "m1",
+                "source": "static",
+                "sources": ["static"],
+            }
+            local_2 = {
+                "rule_id": "PRIV-DEVICE-ID",
+                "title": "Device ID",
+                "severity": "high",
+                "confidence": "likely",
+                "evidence": "getDeviceId in B",
+                "location": "sources/com/example/B.java:20",
+                "cls": "com.example.B",
+                "method": "m2",
+                "source": "static",
+                "sources": ["static"],
+            }
+            fd = {
+                "rule_id": "FLOW-DEVICE-ID-NETWORK",
+                "canonical_rule_id": "PRIV-DEVICE-ID",
+                "title": "FlowDroid device ID leak",
+                "severity": "high",
+                "confidence": "potential",
+                "evidence": "FlowDroid path",
+                "location": "",
+                "source": "flowdroid",
+                "sources": ["flowdroid"],
+                "code_flows": [{"statement": "taint"}],
+            }
+            return local_1, local_2, fd
+
+        # Two local findings + one contextless FlowDroid finding: stay unmerged regardless of order
+        for order_idx in ((0, 1, 2), (0, 2, 1), (2, 0, 1)):
+            items = _mk_pair()
+            ordered = [dict(items[i]) for i in order_idx]
+            res = CORR.correlate_findings(ordered, promote_confidence=False, log_summary=False)
+            self.assertEqual(len(res), 3, f"order {order_idx} unexpectedly folded ambiguous flowdroid")
+            self.assertEqual(sum(1 for f in res if f.get("source") == "flowdroid"), 1)
+
+        # Single local finding + one contextless FlowDroid finding: fold in either order
+        for single_order in ((0, 2), (2, 0)):
+            items = _mk_pair()
+            ordered = [dict(items[i]) for i in single_order]
+            res = CORR.correlate_findings(ordered, promote_confidence=False, log_summary=False)
+            self.assertEqual(len(res), 1)
+            self.assertEqual(sorted(res[0]["sources"]), ["flowdroid", "static"])
+
 
 if __name__ == "__main__":
     unittest.main()

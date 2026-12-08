@@ -916,5 +916,29 @@ class TestConsistentLogging(unittest.TestCase):
         self.assertEqual(err.getvalue().strip(), "[x] FATAL: bad input")
 
 
+class TestSortingHelpers(unittest.TestCase):
+    def test_finding_sort_key_orders_severity_confidence_rule_location(self):
+        items = [
+            {"rule_id": "Z-LOW", "severity": "low", "confidence": "confirmed", "location": "Z.java:1"},
+            {"rule_id": "A-CRIT-POT", "severity": "critical", "confidence": "potential", "location": "A.java:2"},
+            {"rule_id": "B-CRIT-LIK", "severity": "critical", "confidence": "likely", "location": "B.java:1"},
+            {"rule_id": "C-CRIT-CONF", "severity": "critical", "confidence": "confirmed", "location": "C.java:9"},
+            {"rule_id": "C-CRIT-CONF", "severity": "critical", "confidence": "confirmed", "location": "C.java:2"},
+            {"rule_id": "INFO-POS", "severity": "info", "confidence": "confirmed", "location": "P.java:1"},
+        ]
+        ordered = sorted(items, key=C.finding_sort_key)
+        self.assertEqual(
+            [(i["rule_id"], i["location"]) for i in ordered],
+            [
+                ("C-CRIT-CONF", "C.java:2"),
+                ("C-CRIT-CONF", "C.java:9"),
+                ("B-CRIT-LIK", "B.java:1"),
+                ("A-CRIT-POT", "A.java:2"),
+                ("Z-LOW", "Z.java:1"),
+                ("INFO-POS", "P.java:1"),
+            ],
+        )
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -908,6 +908,134 @@ class TestChunkedBoundedStreamingAndParity(unittest.TestCase):
             if meta.get("cwe"):
                 self.assertIn(meta["cwe"], tax[rid]["cwe"])
 
+    def test_binary_byte_accounting_partitions_total_bytes_and_protects_web_budget(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ap = Path(tmp) / "apktool"
+            (ap / "assets").mkdir(parents=True)
+            # 1 MiB synthetic Hermes bundle with 256 KB of printable strings and 768 KB binary opcodes
+            hdr = bytearray(b"\xc6\x1f\xbc\x03\xc1\x03\x19\x1f" + struct.pack("<I", 96) + b"\x00" * 52)
+            str_blob = (b"A" * 255 + b"\x00") * 1024  # 256 KB
+            pad_len = (1024 * 1024) - len(hdr) - len(str_blob)
+            payload = bytes(hdr) + str_blob + (b"\x00" * pad_len)
+            (ap / "assets" / "index.android.bundle").write_bytes(payload)
+
+            cov: dict = {"notes": []}
+            fw = {"name": "react_native", "language": "JavaScript", "opaque": True}
+            SX.scan_crossplatform(ap, framework=fw, coverage=cov)
+            xp = cov["crossplatform_scan"]
+            self.assertEqual(xp["total_bytes"], 1024 * 1024)
+            self.assertEqual(
+                xp["extracted_bytes"] + xp["opaque_bytes"] + xp["skipped_cap_bytes"],
+                xp["total_bytes"],
+            )
+            self.assertEqual(xp["skipped_cap_bytes"], 0)
+            self.assertGreater(xp["opaque_bytes"], 700 * 1024)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # Verify large Flutter .so cannot starve Cordova web assets under tight total budget
+            ap = Path(tmp) / "apktool"
+            (ap / "lib" / "arm64-v8a").mkdir(parents=True)
+            (ap / "assets" / "www").mkdir(parents=True)
+            (ap / "lib" / "arm64-v8a" / "libflutter.so").write_bytes(b"\x7fELF" + b"\x00" * 16380)
+            (ap / "assets" / "www" / "app.js").write_text('const u = "http://cordova-saved.example.test/api";\n', encoding="utf-8")
+            cfg = {"scan": {"crossplatform": {"max_file_bytes": 16384, "max_total_bytes": 4096, "chunk_bytes": 512}}}
+            cov2: dict = {}
+            findings = SX.scan_crossplatform(ap, framework={"name": "flutter", "opaque": True}, cfg=cfg, coverage=cov2)
+            self.assertTrue(any("http://cordova-saved.example.test/api" in f.evidence for f in findings))
+            xp2 = cov2["crossplatform_scan"]
+            self.assertEqual(
+                xp2["extracted_bytes"] + xp2["opaque_bytes"] + xp2["skipped_cap_bytes"],
+                xp2["total_bytes"],
+            )
+
+    def test_hermes_extended_header_and_il2cpp_string_table_parsing(self):
+        hermes_hdr = bytearray(64)
+        hermes_hdr[0:8] = SX._HERMES_MAGIC
+        struct.pack_into("<I", hermes_hdr, 8, 95)
+        struct.pack_into("<I", hermes_hdr, 32, 4096)
+        struct.pack_into("<6I", hermes_hdr, 40, 12, 3, 4, 88, 2, 1024)
+        h_meta = SX.inspect_hermes_header(bytes(hermes_hdr))
+        self.assertIsNotNone(h_meta)
+        assert h_meta is not None
+        self.assertEqual(h_meta["version"], 95)
+        self.assertEqual(h_meta["function_count"], 12)
+        self.assertEqual(h_meta["string_count"], 88)
+        self.assertEqual(h_meta["string_storage_size"], 1024)
+
+        with tempfile.TemporaryDirectory() as td:
+            ap = Path(td) / "apktool"
+            meta_dir = ap / "assets" / "bin" / "Data" / "Managed" / "Metadata"
+            meta_dir.mkdir(parents=True)
+            str_blob = b"http://unity-table.example.test/api\x00other_string\x00"
+            il_hdr = bytearray(64)
+            il_hdr[0:4] = SX._IL2CPP_METADATA_MAGIC
+            struct.pack_into("<i", il_hdr, 4, 29)
+            struct.pack_into("<6I", il_hdr, 8, 32, 0, 64, len(str_blob), 64, len(str_blob))
+            meta_p = meta_dir / "global-metadata.dat"
+            meta_p.write_bytes(bytes(il_hdr) + str_blob)
+            il_info = SX.inspect_il2cpp_metadata(meta_p.read_bytes())
+            self.assertIsNotNone(il_info)
+            assert il_info is not None
+            self.assertEqual(il_info["string_literal_data_offset"], 64)
+            self.assertEqual(il_info["string_table_size"], len(str_blob))
+            findings = SX.scan_crossplatform(ap, framework={"name": "unity", "opaque": True})
+            self.assertTrue(any(f.rule_id == "XPLAT-UNITY-CLEARTEXT" for f in findings))
+
+    def test_web_budget_released_after_web_config_scans(self):
+        # assets/ comes before assets/bin/... alphabetically; scanning Cordova web assets
+        # must release reserved_web_budget so the subsequent Hermes binary gets remaining bytes.
+        with tempfile.TemporaryDirectory() as td:
+            ap = Path(td) / "apktool"
+            (ap / "assets" / "www").mkdir(parents=True)
+            (ap / "assets" / "bin").mkdir(parents=True)
+            (ap / "assets" / "www" / "app.js").write_text("console.log('ok');\n" * 40, encoding="utf-8")
+            hdr = bytearray(64)
+            hdr[0:8] = SX._HERMES_MAGIC
+            struct.pack_into("<I", hdr, 8, 95)
+            bundle = bytes(hdr) + b"http://hermes-after-web.example.test/api\x00" + (b"\x00" * 1024)
+            # Bundle under assets/ -> alphabetically sorted after assets/www/app.js -> wait: "app.js" vs "z_bundle"
+            (ap / "assets" / "z.android.bundle").write_bytes(bundle)
+            # Wait: rn_bundle detection matches index.android.bundle; place under assets/www2/index.android.bundle
+            # (or test unity global-metadata.dat under assets/bin/Data/Managed/Metadata/ vs assets/config)
+            (ap / "assets" / "www2").mkdir()
+            (ap / "assets" / "www2" / "index.android.bundle").write_bytes(bundle)
+            (ap / "assets" / "capacitor.config.json").write_text('{"appId":"com.example"}', encoding="utf-8")
+            cfg = {"scan": {"crossplatform": {"max_file_bytes": 4096, "max_total_bytes": 2400, "chunk_bytes": 512}}}
+            cov: dict = {}
+            findings = SX.scan_crossplatform(ap, framework={"name": "capacitor", "opaque": True}, cfg=cfg, coverage=cov)
+            self.assertTrue(any("http://hermes-after-web.example.test/api" in f.evidence for f in findings))
+            xp = cov["crossplatform_scan"]
+            self.assertEqual(xp["extracted_bytes"] + xp["opaque_bytes"] + xp["skipped_cap_bytes"], xp["total_bytes"])
+
+    def test_il2cpp_string_table_merges_with_initial_chunk_and_respects_budget(self):
+        with tempfile.TemporaryDirectory() as td:
+            ap = Path(td) / "apktool"
+            meta_dir = ap / "assets" / "bin" / "Data" / "Managed" / "Metadata"
+            meta_dir.mkdir(parents=True)
+            chunk1_str = b"http://chunk1-unity.example.test/v1\x00stripe_a=sk_live_" + b"000011112222333344445555\x00"
+            pad = b"\x00" * 512
+            table_str = b"http://table-unity.example.test/v2\x00aws_b=AKIAIOSFODNN7EXAMPLE\x00"
+            table_off = 64 + len(chunk1_str) + len(pad)
+            il_hdr = bytearray(64)
+            il_hdr[0:4] = SX._IL2CPP_METADATA_MAGIC
+            struct.pack_into("<i", il_hdr, 4, 29)
+            struct.pack_into("<6I", il_hdr, 8, 32, 0, table_off, len(table_str), table_off, len(table_str))
+            meta_p = meta_dir / "global-metadata.dat"
+            meta_p.write_bytes(bytes(il_hdr) + chunk1_str + pad + table_str)
+
+            cfg = {"scan": {"crossplatform": {"max_file_bytes": 256, "max_total_bytes": 4096, "chunk_bytes": 128}}}
+            cov: dict = {}
+            findings = SX.scan_crossplatform(ap, framework={"name": "unity", "opaque": True}, cfg=cfg, coverage=cov)
+            clr = [f for f in findings if f.rule_id == "XPLAT-UNITY-CLEARTEXT"]
+            self.assertEqual(len(clr), 1)
+            urls = clr[0].extra.get("urls") or []
+            self.assertIn("http://chunk1-unity.example.test/v1", urls)
+            self.assertIn("http://table-unity.example.test/v2", urls)
+            secrets_f = [f for f in findings if f.rule_id == "XPLAT-UNITY-SECRET"]
+            self.assertGreaterEqual(len(secrets_f), 2)
+            xp = cov["crossplatform_scan"]
+            self.assertEqual(xp["extracted_bytes"] + xp["opaque_bytes"] + xp["skipped_cap_bytes"], xp["total_bytes"])
+
 
 if __name__ == "__main__":
     unittest.main()

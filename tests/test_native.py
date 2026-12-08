@@ -617,6 +617,37 @@ class TestNativeElfAnalysis(unittest.TestCase):
                 )
             self.assertEqual(cnt, 0)
 
+    def test_known_thirdparty_runtime_so_partitioned_as_sdk_origin(self):
+        unhardened = _build_synthetic_elf(has_gnu_relro=False, bind_now=False)
+        self._write_lib("arm64-v8a", "libflutter.so", unhardened)
+        self._write_lib("arm64-v8a", "libapp_jni.so", unhardened)
+        findings = S.scan_native(self.lib_dir)
+        by_key = {(f.rule_id, f.origin, f.sdk_package) for f in findings}
+        self.assertIn(("NATIVE-HARDENING-NO-RELRO", "app", ""), by_key)
+        self.assertIn(("NATIVE-HARDENING-NO-RELRO", "sdk", "flutter"), by_key)
+
+    def test_libmain_and_custom_suffixes_require_unity_and_delimiters(self):
+        unhardened = _build_synthetic_elf(has_gnu_relro=False, bind_now=False)
+        self._write_lib("arm64-v8a", "libmain.so", unhardened)
+        self._write_lib("arm64-v8a", "libsqlite_app.so", unhardened)
+        self._write_lib("arm64-v8a", "libv8_custom.so", unhardened)
+        findings_no_unity = S.scan_native(self.lib_dir)
+        by_key_no_unity = {(f.rule_id, f.origin, f.sdk_package) for f in findings_no_unity}
+        self.assertIn(("NATIVE-HARDENING-NO-RELRO", "app", ""), by_key_no_unity)
+        self.assertNotIn(("NATIVE-HARDENING-NO-RELRO", "sdk", "unity"), by_key_no_unity)
+        self.assertNotIn(("NATIVE-HARDENING-NO-RELRO", "sdk", "sqlite"), by_key_no_unity)
+        self.assertNotIn(("NATIVE-HARDENING-NO-RELRO", "sdk", "v8-runtime"), by_key_no_unity)
+
+        self._write_lib("arm64-v8a", "libunity.so", unhardened)
+        self._write_lib("arm64-v8a", "libsqlite3.so", unhardened)
+        findings_unity = S.scan_native(self.lib_dir)
+        relro_unity = [f for f in findings_unity if f.rule_id == "NATIVE-HARDENING-NO-RELRO"]
+        unity_libs = next(f.extra["libraries"] for f in relro_unity if f.origin == "sdk" and f.sdk_package == "unity")
+        self.assertIn("lib/arm64-v8a/libmain.so", unity_libs)
+        self.assertIn("lib/arm64-v8a/libunity.so", unity_libs)
+        sql_libs = next(f.extra["libraries"] for f in relro_unity if f.origin == "sdk" and f.sdk_package == "sqlite")
+        self.assertIn("lib/arm64-v8a/libsqlite3.so", sql_libs)
+
 
 if __name__ == "__main__":
     unittest.main()

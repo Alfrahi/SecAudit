@@ -611,6 +611,312 @@ class TestSmaliRuleCorpus(unittest.TestCase):
                 'const-string v0, "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256"',
             ],
         ),
+        "WEB-SSL-ERROR": (
+            [
+                '    invoke-virtual {p2}, Landroid/webkit/SslErrorHandler;->proceed()V',
+            ],
+            [
+                '    invoke-virtual {p2}, Landroid/webkit/SslErrorHandler;->cancel()V',
+            ],
+        ),
+        "NET-TRUST-ALL": (
+            [
+                '.class Lcom/example/app/TrustAll;\n.super Ljava/lang/Object;\n.implements Ljavax/net/ssl/X509TrustManager;\n.method public checkServerTrusted([Ljava/security/cert/X509Certificate;Ljava/lang/String;)V\n    .locals 0\n    return-void\n.end method',
+            ],
+            [
+                '.class Lcom/example/app/StrictTrust;\n.super Ljava/lang/Object;\n.implements Ljavax/net/ssl/X509TrustManager;\n.method public checkServerTrusted([Ljava/security/cert/X509Certificate;Ljava/lang/String;)V\n    .locals 1\n    new-instance v0, Ljava/security/cert/CertificateException;\n    throw v0\n.end method',
+            ],
+        ),
+        "NET-HOSTNAME": (
+            [
+                '.class Lcom/example/app/AllowHost;\n.super Ljava/lang/Object;\n.implements Ljavax/net/ssl/HostnameVerifier;\n.method public verify(Ljava/lang/String;Ljavax/net/ssl/SSLSession;)Z\n    .locals 1\n    const/4 v0, 0x1\n    return v0\n.end method',
+                '    sget-object v0, Lorg/apache/http/conn/ssl/SSLSocketFactory;->ALLOW_ALL_HOSTNAME_VERIFIER:Lorg/apache/http/conn/ssl/X509HostnameVerifier;',
+            ],
+            [
+                '.class Lcom/example/app/StrictHost;\n.super Ljava/lang/Object;\n.implements Ljavax/net/ssl/HostnameVerifier;\n.method public verify(Ljava/lang/String;Ljavax/net/ssl/SSLSession;)Z\n    .locals 1\n    const/4 v0, 0x0\n    return v0\n.end method',
+            ],
+        ),
+        "NET-SSLSOCKET-NO-HOSTNAME": (
+            [
+                '    invoke-virtual {v0, v1, v2}, Ljavax/net/ssl/SSLSocketFactory;->createSocket(Ljava/lang/String;I)Ljava/net/Socket;',
+            ],
+            [
+                '    invoke-virtual {v0, v1, v2}, Ljavax/net/ssl/SSLSocketFactory;->createSocket(Ljava/lang/String;I)Ljava/net/Socket;\n    invoke-interface {v3, v1, v4}, Ljavax/net/ssl/HostnameVerifier;->verify(Ljava/lang/String;Ljavax/net/ssl/SSLSession;)Z',
+            ],
+        ),
+        "WEB-JS-BRIDGE": (
+            [
+                '    invoke-virtual {p1, v0, v1}, Landroid/webkit/WebView;->addJavascriptInterface(Ljava/lang/Object;Ljava/lang/String;)V',
+            ],
+            [
+                '    invoke-virtual {p1, v1}, Landroid/webkit/WebView;->removeJavascriptInterface(Ljava/lang/String;)V',
+            ],
+        ),
+        "WEB-JS-ENABLED": (
+            [
+                '    const/4 v1, 0x1\n    invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;->setJavaScriptEnabled(Z)V',
+            ],
+            [
+                '    const/4 v1, 0x0\n    invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;->setJavaScriptEnabled(Z)V',
+            ],
+        ),
+        "WEB-FILE-ACCESS": (
+            [
+                '    const/4 v1, 0x1\n    invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;->setAllowFileAccessFromFileURLs(Z)V',
+            ],
+            [
+                '    const/4 v1, 0x0\n    invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;->setAllowFileAccessFromFileURLs(Z)V',
+            ],
+        ),
+        "WEB-UNIVERSAL-FILE-ACCESS": (
+            [
+                '    const/4 v1, 0x1\n    invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;->setAllowUniversalAccessFromFileURLs(Z)V',
+            ],
+            [
+                '    const/4 v1, 0x0\n    invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;->setAllowUniversalAccessFromFileURLs(Z)V',
+            ],
+        ),
+        "WEB-MIXED-CONTENT": (
+            [
+                '    const/4 v1, 0x0\n    invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;->setMixedContentMode(I)V',
+            ],
+            [
+                '    const/4 v1, 0x1\n    invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;->setMixedContentMode(I)V',
+            ],
+        ),
+        "WEB-HTTPAUTH-PROCEED": (
+            [
+                '    invoke-virtual {p2, v0, v1}, Landroid/webkit/HttpAuthHandler;->proceed(Ljava/lang/String;Ljava/lang/String;)V',
+            ],
+            [
+                '    invoke-virtual {p2}, Landroid/webkit/HttpAuthHandler;->cancel()V',
+            ],
+        ),
+        "WEB-INTENT-SCHEME": (
+            [
+                '    invoke-static {p1, v0}, Landroid/content/Intent;->parseUri(Ljava/lang/String;I)Landroid/content/Intent;',
+            ],
+            [
+                '    invoke-static {p1, v0}, Landroid/content/Intent;->parseUri(Ljava/lang/String;I)Landroid/content/Intent;\n    const/4 v1, 0x0\n    invoke-virtual {v0, v1}, Landroid/content/Intent;->setComponent(null)',
+            ],
+        ),
+        "WEB-INTENT-REDIRECT": (
+            [
+                '.class Lcom/example/app/Wv;\n.super Landroid/webkit/WebViewClient;\n.method public shouldOverrideUrlLoading(Landroid/webkit/WebView;Ljava/lang/String;)Z\n    .locals 1\n    invoke-virtual {p1, v0}, Landroid/content/Context;->startActivity(Landroid/content/Intent;)V\n    const/4 v0, 0x1\n    return v0\n.end method',
+            ],
+            [
+                '.class Lcom/example/app/WvOk;\n.super Landroid/webkit/WebViewClient;\n.method public shouldOverrideUrlLoading(Landroid/webkit/WebView;Ljava/lang/String;)Z\n    .locals 1\n    const/4 v0, 0x0\n    return v0\n.end method',
+            ],
+        ),
+        "WEB-EVALUATE-JS": (
+            [
+                '    invoke-virtual {v0}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;\n    move-result-object v0\n    invoke-virtual {p1, v0, v1}, Landroid/webkit/WebView;->evaluateJavascript(Ljava/lang/String;Landroid/webkit/ValueCallback;)V',
+            ],
+            [
+                '    const-string v0, "window.ready()"\n    invoke-virtual {p1, v0, v1}, Landroid/webkit/WebView;->evaluateJavascript(Ljava/lang/String;Landroid/webkit/ValueCallback;)V',
+            ],
+        ),
+        "CRYPTO-HARDCODED-KEY": (
+            [
+                '    const-string v2, "SyntheticHardKey"\n    invoke-virtual {v2}, Ljava/lang/String;->getBytes()[B\n    move-result-object v2\n    invoke-direct {v1, v2, v3}, Ljavax/crypto/spec/SecretKeySpec;-><init>([BLjava/lang/String;)V',
+            ],
+            [
+                '    invoke-direct {v1, p1, v3}, Ljavax/crypto/spec/SecretKeySpec;-><init>([BLjava/lang/String;)V',
+            ],
+        ),
+        "CRYPTO-KEYSTORE": (
+            [
+                '    invoke-direct {v1, p1, v3}, Ljavax/crypto/spec/SecretKeySpec;-><init>([BLjava/lang/String;)V',
+            ],
+            [
+                '    const-string v0, "AndroidKeyStore"\n    invoke-direct {v1, p1, v3}, Ljavax/crypto/spec/SecretKeySpec;-><init>([BLjava/lang/String;)V',
+            ],
+        ),
+        "CRYPTO-STATICIV": (
+            [
+                '    fill-array-data v1, :array_0\n    invoke-direct {v3, v1}, Ljavax/crypto/spec/IvParameterSpec;-><init>([B)V',
+            ],
+            [
+                '    invoke-virtual {v2, v1}, Ljava/security/SecureRandom;->nextBytes([B)V\n    invoke-direct {v3, v1}, Ljavax/crypto/spec/IvParameterSpec;-><init>([B)V',
+            ],
+        ),
+        "CRYPTO-RSA-PKCS1": (
+            [
+                '    const-string v0, "RSA/ECB/PKCS1Padding"',
+            ],
+            [
+                '    const-string v0, "RSA/ECB/OAEPWithSHA-256AndMGF1Padding"',
+            ],
+        ),
+        "CRYPTO-WEAK-RSA-KEY": (
+            [
+                '    const/16 v0, 0x400\n    invoke-virtual {v1, v0}, Ljava/security/KeyPairGenerator;->initialize(I)V',
+            ],
+            [
+                '    const/16 v0, 0x800\n    invoke-virtual {v1, v0}, Ljava/security/KeyPairGenerator;->initialize(I)V',
+            ],
+        ),
+        "CRYPTO-INSECURE-PRNG": (
+            [
+                '    new-instance v0, Ljava/util/Random;\n    invoke-direct {v0}, Ljava/util/Random;-><init>()V',
+            ],
+            [
+                '    new-instance v0, Ljava/security/SecureRandom;\n    invoke-direct {v0}, Ljava/security/SecureRandom;-><init>()V',
+            ],
+        ),
+        "CRYPTO-PRNG-STATIC-SEED": (
+            [
+                '    fill-array-data v1, :array_seed\n    invoke-virtual {v0, v1}, Ljava/security/SecureRandom;->setSeed([B)V',
+            ],
+            [
+                '    invoke-virtual {v0, v1}, Ljava/security/SecureRandom;->nextBytes([B)V',
+            ],
+        ),
+        "CRYPTO-SIGNATURE-WEAK": (
+            [
+                '    invoke-virtual {v0, p1}, Ljava/security/Signature;->verify([B)Z\n    move-result v0',
+            ],
+            [
+                '    invoke-virtual {v0, p1}, Ljava/security/Signature;->verify([B)Z\n    move-result v0\n    if-eqz v0, :cond_fail',
+            ],
+        ),
+        "CRYPTO-GCM-IV-REUSE": (
+            [
+                '    const-string v0, "AES/GCM/NoPadding"\n    fill-array-data v1, :array_0\n    invoke-direct {v2, v3, v1}, Ljavax/crypto/spec/GCMParameterSpec;-><init>(I[B)V',
+            ],
+            [
+                '    const-string v0, "AES/GCM/NoPadding"\n    invoke-virtual {v4, v1}, Ljava/security/SecureRandom;->nextBytes([B)V\n    invoke-direct {v2, v3, v1}, Ljavax/crypto/spec/GCMParameterSpec;-><init>(I[B)V',
+            ],
+        ),
+        "IPC-DYNAMIC-LOAD": (
+            [
+                '    new-instance v0, Ldalvik/system/DexClassLoader;',
+            ],
+            [
+                '    const-string v0, "com.example.Worker"',
+            ],
+        ),
+        "IPC-EXPLICIT-INTENT": (
+            [
+                '    invoke-virtual {v0, v1}, Landroid/content/Intent;->getStringExtra(Ljava/lang/String;)Ljava/lang/String;',
+            ],
+            [
+                '    invoke-virtual {v0}, Landroid/content/Intent;->getAction()Ljava/lang/String;',
+            ],
+        ),
+        "IPC-INTENT-REDIRECT": (
+            [
+                '    invoke-virtual {p1, v0}, Landroid/content/Intent;->getParcelableExtra(Ljava/lang/String;)Landroid/os/Parcelable;\n    invoke-virtual {p0, v1}, Landroid/app/Activity;->startActivity(Landroid/content/Intent;)V',
+            ],
+            [
+                '    invoke-virtual {p1, v0}, Landroid/content/Intent;->getStringExtra(Ljava/lang/String;)Ljava/lang/String;',
+            ],
+        ),
+        "IPC-IMPLICIT-SERVICE-INTENT": (
+            [
+                '    invoke-direct {v0, v1}, Landroid/content/Intent;-><init>(Ljava/lang/String;)V\n    invoke-virtual {p0, v0}, Landroid/content/Context;->startService(Landroid/content/Intent;)Landroid/content/ComponentName;',
+            ],
+            [
+                '    invoke-direct {v0, v1}, Landroid/content/Intent;-><init>(Ljava/lang/String;)V\n    invoke-virtual {v0, v2}, Landroid/content/Intent;->setPackage(Ljava/lang/String;)Landroid/content/Intent;\n    invoke-virtual {p0, v0}, Landroid/content/Context;->startService(Landroid/content/Intent;)Landroid/content/ComponentName;',
+            ],
+        ),
+        "IPC-PENDING-UNSAFE-IMPLICIT": (
+            [
+                '    const/high16 v0, 0x1000000\n    invoke-static {p0, v1, v2, v0}, Landroid/app/PendingIntent;->getActivity(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;',
+            ],
+            [
+                '    const/high16 v0, 0x4000000\n    invoke-static {p0, v1, v2, v0}, Landroid/app/PendingIntent;->getActivity(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;',
+            ],
+        ),
+        "STORE-MODE": (
+            [
+                '    const/4 v1, 0x1\n    invoke-virtual {p0, v0, v1}, Landroid/content/Context;->getSharedPreferences(Ljava/lang/String;I)Landroid/content/SharedPreferences;',
+            ],
+            [
+                '    const/4 v1, 0x0\n    invoke-virtual {p0, v0, v1}, Landroid/content/Context;->getSharedPreferences(Ljava/lang/String;I)Landroid/content/SharedPreferences;',
+            ],
+        ),
+        "STORE-SQLI": (
+            [
+                '    const-string v0, "SELECT * FROM users WHERE name="\n    invoke-virtual {v1, p1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;\n    invoke-virtual {p2, v2, v3}, Landroid/database/sqlite/SQLiteDatabase;->rawQuery(Ljava/lang/String;[Ljava/lang/String;)Landroid/database/Cursor;',
+            ],
+            [
+                '    const-string v0, "SELECT * FROM users WHERE name=?"\n    invoke-virtual {p2, v0, p1}, Landroid/database/sqlite/SQLiteDatabase;->rawQuery(Ljava/lang/String;[Ljava/lang/String;)Landroid/database/Cursor;',
+            ],
+        ),
+        "STORE-PLAINTEXT": (
+            [
+                '    const-string v0, "auth_token"\n    invoke-interface {p1, v0, p2}, Landroid/content/SharedPreferences$Editor;->putString(Ljava/lang/String;Ljava/lang/String;)Landroid/content/SharedPreferences$Editor;',
+            ],
+            [
+                '    const-string v0, "theme_name"\n    invoke-interface {p1, v0, p2}, Landroid/content/SharedPreferences$Editor;->putString(Ljava/lang/String;Ljava/lang/String;)Landroid/content/SharedPreferences$Editor;',
+            ],
+        ),
+        "CODE-ZIP-SLIP": (
+            [
+                '    invoke-virtual {p1}, Ljava/util/zip/ZipEntry;->getName()Ljava/lang/String;\n    move-result-object v0\n    new-instance v1, Ljava/io/File;',
+            ],
+            [
+                '    invoke-virtual {p1}, Ljava/util/zip/ZipEntry;->getName()Ljava/lang/String;\n    invoke-virtual {v1}, Ljava/io/File;->getCanonicalPath()Ljava/lang/String;\n    new-instance v2, Ljava/io/File;',
+            ],
+        ),
+        "LOG-SENSITIVE": (
+            [
+                '    const-string v0, "password_leak"\n    invoke-static {v1, v0}, Landroid/util/Log;->d(Ljava/lang/String;Ljava/lang/String;)I',
+            ],
+            [
+                '    const-string v0, "startup_ok"\n    invoke-static {v1, v0}, Landroid/util/Log;->d(Ljava/lang/String;Ljava/lang/String;)I',
+            ],
+        ),
+        "SECRET-STRIPE-KEY": (
+            [
+                '    const-string v0, "sk_live_9f2a7c41b6e3d5801abf"',
+            ],
+            [
+                '    const-string v0, "pk_test_placeholder_00000000"',
+            ],
+        ),
+        "SECRET-AWS-KEY": (
+            [
+                '    const-string v0, "AKIAIOSFODNN7EXAMPLE"',
+            ],
+            [
+                '    const-string v0, "placeholder-id"',
+            ],
+        ),
+        "SECRET-PRIVATEKEY": (
+            [
+                '    const-string v0, "-----BEGIN RSA PRIVATE KEY-----"',
+            ],
+            [
+                '    const-string v0, "-----BEGIN CERTIFICATE-----"',
+            ],
+        ),
+        "SECRET-JWT-TOKEN": (
+            [
+                '    const-string v0, "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.payload123.signature"',
+            ],
+            [
+                '    const-string v0, "bearer-header-label"',
+            ],
+        ),
+        "SECRET-SLACK-WEBHOOK": (
+            [
+                '    const-string v0, "https://hooks.slack.com/services/T00000000/B00000000/XXXXXXXXXXXXXXXXXXXXXXXX"',
+            ],
+            [
+                '    const-string v0, "https://slack.com/docs/webhooks"',
+            ],
+        ),
+        "SECRET-ASSIGN": (
+            [
+                '    const-string v0, "api_key"\n    const-string v1, "superSecretExampleValue99"',
+                '.class public Lcom/example/app/Cfg;\n.super Ljava/lang/Object;\n.field private static final DB_PASSWORD:Ljava/lang/String; = "Sup3rS3cretDbPwd!"',
+            ],
+            [
+                '    const-string v0, "button_label"\n    const-string v1, "Continue"',
+            ],
+        ),
     }
 
     def setUp(self):
@@ -626,14 +932,17 @@ class TestSmaliRuleCorpus(unittest.TestCase):
 
     def _ids(self, text: str) -> set[str]:
         target = self.smali_dir / "com" / "example" / "app" / "Sample.smali"
-        body = (
-            ".class public Lcom/example/app/Sample;\n"
-            ".super Ljava/lang/Object;\n"
-            ".method public run()V\n"
-            f"{text}\n"
-            "    return-void\n"
-            ".end method\n"
-        )
+        if text.lstrip().startswith(".class "):
+            body = text
+        else:
+            body = (
+                ".class public Lcom/example/app/Sample;\n"
+                ".super Ljava/lang/Object;\n"
+                ".method public run()V\n"
+                f"{text}\n"
+                "    return-void\n"
+                ".end method\n"
+            )
         target.write_text(body, encoding="utf-8")
         return {
             f.rule_id
