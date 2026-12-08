@@ -370,6 +370,36 @@ class TestObjectionDiagnosticSurfaces(unittest.TestCase):
         # A targeting error is not an availability/connection error.
         self.assertEqual(ctx.exception.outcome, "error")
 
+    def test_idund_stderr_noise_does_not_mask_stdout_failure(self):
+        def fake_popen(cmd, **kwargs):
+            proc = mock.MagicMock()
+            proc.stdout = io.BytesIO(b"Unable to find target application.\n")
+            proc.stderr = io.BytesIO(
+                b"Unable to start idund: frida-server connection refused\n"
+            )
+            proc.wait.return_value = 1
+            return proc
+
+        with mock.patch("subprocess.Popen", side_effect=fake_popen):
+            with self.assertRaises(OBJ.ObjectionStageError) as ctx:
+                OBJ._run_single_command(
+                    ["objection", "-S", "emulator-5554", "-n", "com.x", "run", "env"],
+                    timeout=5, max_output=10000, cfg={"analyzers": {"objection": {}}},
+                )
+        self.assertIn("Unable to find target application", str(ctx.exception))
+        self.assertNotIn("idund", str(ctx.exception))
+        # Filtered idund noise containing unavailable tokens must not misclassify stdout targeting errors.
+        self.assertEqual(ctx.exception.outcome, "error")
+
+    def test_idund_only_stderr_with_empty_stdout_returns_empty_detail(self):
+        self.assertEqual(
+            OBJ._extract_cli_error_detail(
+                "",
+                "\x1b[33m12:34:56 Unable to start idund: Error creating directory /usr/bin/frida-abc\x1b[0m\n",
+            ),
+            "",
+        )
+
 
 # ---------------------------------------------------------------------------
 # D1 / D6: `zap export --out` must be validated like every other path flag

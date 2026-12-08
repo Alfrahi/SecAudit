@@ -539,6 +539,11 @@ def validate_config(cfg: dict) -> list[str]:
                     warnings.append(
                         f"analyzers.objection.max_findings must be a positive integer, got {omax!r}"
                     )
+            oprep = obj.get("prepare_target")
+            if oprep is not None and not isinstance(oprep, bool):
+                warnings.append(
+                    f"analyzers.objection.prepare_target expected bool, got {type(oprep).__name__}"
+                )
 
     sca = cfg.get("sca")
     if isinstance(sca, dict):
@@ -888,6 +893,7 @@ def default_config() -> dict:
                 "enabled": False,
                 "binary": "objection",
                 "mode": "attach",
+                "prepare_target": False,
                 "session_file": "",
                 "serial": "",
                 "package": "",

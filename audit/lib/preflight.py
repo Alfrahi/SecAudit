@@ -134,7 +134,7 @@ def run(cfg: C.Config | dict | None = None) -> int:
             from . import mobsf as M
 
             code = M._api_status()
-            hint = "" if code == 200 else " (start with: audit mobsf start)"
+            hint = "" if code == 200 else " (start with: ./sec-audit mobsf start)"
             check("MobSF API", code == 200,
                   f"{mob.get('api_url')} -> "
                   f"{'HTTP ' + str(code) if code else 'unreachable'}{hint}")

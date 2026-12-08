@@ -37,6 +37,7 @@ from typing import Any
 
 from . import common as C
 from . import device as D
+from . import frida_setup as FS
 from . import inventory as INV
 from . import schema as SC
 from .plugin_allowlists import (
@@ -822,6 +823,180 @@ def _classify_cli_failure(raw_err: str, msg: str) -> ObjectionStageError:
     return ObjectionStageError(msg, outcome="error")
 
 
+def _prepare_target_enabled(cfg: C.Config | dict | None = None) -> bool:
+    """Return True when ``analyzers.objection.prepare_target`` explicitly opts into device setup."""
+    val = _objection_cfg(cfg).get("prepare_target", False)
+    if isinstance(val, str):
+        return val.strip().lower() in ("1", "true", "yes", "on")
+    return bool(val)
+
+
+_IDUND_NOISE_RE = re.compile(r"^(?:\d{2}:\d{2}:\d{2}\s+)?Unable to start idund:")
+
+
+def _extract_cli_error_detail(raw_out: str, raw_err: str) -> str:
+    """Return redacted CLI error detail without letting Frida idund stderr noise mask stdout."""
+    err_lines = []
+    for ln in (raw_err or "").splitlines():
+        clean_ln = _ANSI_ESCAPE_RE.sub("", ln).strip()
+        if not clean_ln or _IDUND_NOISE_RE.match(clean_ln):
+            continue
+        err_lines.append(clean_ln)
+    clean_err = "\n".join(err_lines).strip()
+    if clean_err:
+        return clean_err[-300:] if len(clean_err) > 300 else clean_err
+    clean_out = C.redact((raw_out or "").strip())
+    if clean_out:
+        return clean_out[-300:] if len(clean_out) > 300 else clean_out
+    return ""
+
+
+def _remaining_budget(deadline: float | None, what: str) -> float | None:
+    """Return remaining seconds before ``deadline`` or raise timeout when exhausted."""
+    if deadline is None:
+        return None
+    rem = deadline - time.monotonic()
+    if rem <= 1.0:
+        raise ObjectionStageError(
+            f"objection stage budget exceeded before {what}",
+            outcome="timeout",
+        )
+    return rem
+
+
+def _is_target_running(serial: str, package: str, *, timeout: int = 15) -> bool:
+    """Return True when ``package`` has a live process on ``serial``."""
+    p = D.adb("-s", serial, "shell", "pidof", package, timeout=max(1, int(timeout)))
+    return p.returncode == 0 and bool((p.stdout or "").strip())
+
+
+def _launch_target_app(
+    serial: str,
+    package: str,
+    *,
+    deadline: float | None = None,
+) -> bool:
+    """Launch ``package`` via its Android launcher intent and wait briefly for its PID."""
+    rem_launch = _remaining_budget(deadline, f"launching '{package}'")
+    launch_timeout = 30 if rem_launch is None else max(1, min(30, int(rem_launch)))
+    p = D.adb(
+        "-s", serial, "shell", "monkey",
+        "-p", package, "-c", "android.intent.category.LAUNCHER", "1",
+        timeout=launch_timeout,
+    )
+    if p.returncode != 0:
+        return False
+    wait_cap = 10.0
+    if deadline is not None:
+        wait_cap = max(0.5, min(wait_cap, deadline - time.monotonic()))
+    poll_until = time.monotonic() + wait_cap
+    while True:
+        rem_poll = poll_until - time.monotonic()
+        if _is_target_running(serial, package, timeout=max(1, min(15, int(max(1.0, rem_poll))))):
+            return True
+        rem_poll = poll_until - time.monotonic()
+        if rem_poll <= 0:
+            return False
+        time.sleep(min(0.3, rem_poll))
+
+
+def _prepare_live_target(
+    serial: str,
+    *,
+    apk_path: Path,
+    package: str,
+    mode: str,
+    cfg: C.Config | dict | None = None,
+    deadline: float | None = None,
+) -> dict[str, bool]:
+    """Verify (and optionally bootstrap) frida-server, APK install, and running process."""
+    c = C.as_config(cfg)
+    prepare_target = _prepare_target_enabled(c)
+    plugins_cfg = c.get("plugins", {})
+    allow_net = bool(plugins_cfg.get("allow_network", False)) if isinstance(plugins_cfg, dict) else False
+
+    rem_fs = _remaining_budget(deadline, "frida-server check")
+    if prepare_target:
+        if not FS.ensure_running(serial, cfg=c, offline_only=not allow_net, timeout=rem_fs):
+            if deadline is not None and (deadline - time.monotonic()) <= 1.0:
+                raise ObjectionStageError(
+                    "objection stage budget exceeded during frida-server setup",
+                    outcome="timeout",
+                )
+            raise ObjectionStageError(
+                f"frida-server unavailable on {serial}",
+                outcome="unavailable",
+            )
+    else:
+        fs_timeout = 30 if rem_fs is None else max(1, min(30, int(rem_fs)))
+        if not FS.is_running(serial, timeout=fs_timeout):
+            raise ObjectionStageError(
+                f"frida-server is not running on {serial} "
+                "(start frida-server or set analyzers.objection.prepare_target=true)",
+                outcome="unavailable",
+            )
+
+    rem_pkg = _remaining_budget(deadline, f"checking installation of '{package}'")
+    pkg_timeout = 60 if rem_pkg is None else max(1, min(60, int(rem_pkg)))
+    installed_here = False
+    if not D.pkg_installed(serial, package, timeout=pkg_timeout):
+        if not prepare_target:
+            raise ObjectionStageError(
+                f"target app {package} is not installed on {serial} "
+                "(install it or set analyzers.objection.prepare_target=true)",
+                outcome="unavailable",
+            )
+        rem_inst = _remaining_budget(deadline, f"installing '{apk_path.name}'")
+        inst_timeout = 300 if rem_inst is None else max(1, min(300, int(rem_inst)))
+        C.log(f"objection: installing {apk_path.name} on {serial}")
+        if not D.install(serial, apk_path, cfg=c, timeout=inst_timeout):
+            if deadline is not None and (deadline - time.monotonic()) <= 1.0:
+                raise ObjectionStageError(
+                    f"objection stage budget exceeded installing '{apk_path.name}'",
+                    outcome="timeout",
+                )
+            raise ObjectionStageError(
+                f"failed installing {apk_path.name} on {serial}",
+                outcome="unavailable",
+            )
+        installed_here = True
+    else:
+        C.info(
+            f"objection: reusing existing {package} installation on {serial} "
+            "(installed APK build not verified against target file)"
+        )
+
+    launched_here = False
+    if mode == "attach":
+        rem_pid = _remaining_budget(deadline, f"checking process '{package}'")
+        pid_timeout = 15 if rem_pid is None else max(1, min(15, int(rem_pid)))
+        if not _is_target_running(serial, package, timeout=pid_timeout):
+            if not prepare_target:
+                raise ObjectionStageError(
+                    f"target app {package} is not running on {serial} "
+                    "(launch it or set analyzers.objection.prepare_target=true)",
+                    outcome="unavailable",
+                )
+            C.log(f"objection: launching {package} on {serial} for attach mode")
+            if not _launch_target_app(serial, package, deadline=deadline):
+                if deadline is not None and (deadline - time.monotonic()) <= 1.0:
+                    raise ObjectionStageError(
+                        f"objection stage budget exceeded launching '{package}'",
+                        outcome="timeout",
+                    )
+                raise ObjectionStageError(
+                    f"target app {package} is not running and could not be launched on {serial}",
+                    outcome="unavailable",
+                )
+            launched_here = True
+    return {
+        "prepare_target": prepare_target,
+        "installed_here": installed_here,
+        "existing_install_reused": not installed_here,
+        "launched_here": launched_here,
+    }
+
+
 def build_objection_argv(
     binary: str,
     serial: str,
@@ -904,18 +1079,13 @@ def _run_single_command(
         t_err.join(timeout=2.0)
         raw_out = "".join(out_chunks)
         raw_err = C.redact("".join(err_chunks).strip())
-        short_err = raw_err[-300:] if len(raw_err) > 300 else raw_err
         if rc != 0:
             msg = f"objection exited {rc}"
-            detail = short_err
-            if not detail:
-                # Some Objection failures put the diagnostic on stdout
-                # (e.g. "Unable to find target application."), not stderr;
-                # never drop the real cause just because it arrived on stdout.
-                detail = C.redact(raw_out.strip())[-300:]
+            detail = _extract_cli_error_detail(raw_out, raw_err)
             if detail:
                 msg += f": {detail}"
-            raise _classify_cli_failure(raw_err + "\n" + C.redact(raw_out[-300:]), msg)
+            classify_src = detail if detail else C.redact(raw_out[-300:])
+            raise _classify_cli_failure(classify_src, msg)
         if out_trunc[0]:
             C.warn("objection: command output truncated at max_output_bytes")
         return raw_out, raw_err
@@ -1533,12 +1703,21 @@ def scan_apk(
             )
         with _live_objection_guard(workdir, deadline=deadline):
             serial = _select_device(c)
+            prep_meta = _prepare_live_target(
+                serial,
+                apk_path=apk_path,
+                package=package,
+                mode=mode,
+                cfg=c,
+                deadline=deadline,
+            )
             live_meta = {
                 "serial": serial,
                 "mode": mode,
                 "name_flag": name_flag,
                 "supports_spawn": supports_spawn,
                 "supports_no_pause": supports_no_pause,
+                **prep_meta,
             }
             for idx, cmd_str in enumerate(commands):
                 remaining = deadline - time.monotonic()

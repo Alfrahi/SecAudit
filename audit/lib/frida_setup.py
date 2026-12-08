@@ -14,6 +14,7 @@ import json
 import lzma
 import os
 import shutil
+import time
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -168,10 +169,37 @@ def _expected_sha256(asset: str, version: str, cfg: C.Config | dict | None = Non
     return None
 
 
-def server_path(serial: str, version: str | None = None, cfg: C.Config | dict | None = None) -> Path | None:
-    abi = _normalise_abi(C.run(
+def _step_timeout(default: int, deadline: float | None) -> int | None:
+    if deadline is None:
+        return default
+    rem = deadline - time.monotonic()
+    if rem <= 0:
+        return None
+    return max(1, min(default, int(rem)))
+
+
+def is_running(serial: str, *, timeout: int = 30) -> bool:
+    p = C.run(["adb", "-s", serial, "shell", "pidof", "frida-server"], timeout=max(1, int(timeout)))
+    return p.returncode == 0 and bool((p.stdout or "").strip())
+
+
+def server_path(
+    serial: str,
+    version: str | None = None,
+    cfg: C.Config | dict | None = None,
+    *,
+    offline_only: bool = False,
+    timeout: float | None = None,
+) -> Path | None:
+    deadline = (time.monotonic() + float(timeout)) if timeout is not None else None
+    step_t = _step_timeout(60, deadline)
+    if step_t is None:
+        return None
+    abi_proc = C.run(
         ["adb", "-s", serial, "shell", "getprop", "ro.product.cpu.abi"],
-        timeout=60).stdout.strip() or "x86_64")
+        timeout=step_t,
+    )
+    abi = _normalise_abi((abi_proc.stdout or "").strip() or "x86_64")
     ver = version or _installed_version()
     asset = _asset_name(ver, abi)
     name = asset[:-3]  # strip .xz
@@ -186,6 +214,10 @@ def server_path(serial: str, version: str | None = None, cfg: C.Config | dict | 
                 stale.unlink()
             except OSError:
                 pass
+
+    if offline_only:
+        C.warn(f"frida-server {name} not cached in {CACHE}; offline mode refuses network download")
+        return None
 
     CACHE.mkdir(parents=True, exist_ok=True)
     expected = _expected_sha256(asset, ver, cfg=cfg)
@@ -237,27 +269,52 @@ def _installed_version() -> str:
         return "17.26.2"
 
 
-def ensure_running(serial: str, version: str | None = None, cfg: C.Config | dict | None = None) -> bool:
-    bin_ = server_path(serial, version, cfg=cfg)
+def ensure_running(
+    serial: str,
+    version: str | None = None,
+    cfg: C.Config | dict | None = None,
+    *,
+    offline_only: bool = False,
+    timeout: float | None = None,
+) -> bool:
+    deadline = (time.monotonic() + float(timeout)) if timeout is not None else None
+    t_pid = _step_timeout(30, deadline)
+    if t_pid is None:
+        return False
+    # Check if already running before touching cache or network.
+    if is_running(serial, timeout=t_pid):
+        return True
+    rem_srv = (deadline - time.monotonic()) if deadline is not None else None
+    if rem_srv is not None and rem_srv <= 0:
+        return False
+    bin_ = server_path(serial, version, cfg=cfg, offline_only=offline_only, timeout=rem_srv)
     if not bin_:
         return False
-    # already running?
-    p = C.run(["adb", "-s", serial, "shell", "pidof", "frida-server"], timeout=30)
-    if p.stdout.strip():
-        return True
+    t_push = _step_timeout(300, deadline)
+    if t_push is None:
+        return False
     pushed = D.adb("-s", serial, "push", str(bin_), "/data/local/tmp/frida-server",
-                   timeout=300)
+                   timeout=t_push)
     if pushed.returncode != 0:
         C.warn(f"failed to push frida-server: {(pushed.stderr or pushed.stdout)[-300:]}")
         return False
+    t_chmod = _step_timeout(60, deadline)
+    if t_chmod is None:
+        return False
     D.adb("-s", serial, "shell", "chmod", "755", "/data/local/tmp/frida-server",
-          timeout=60)
+          timeout=t_chmod)
     # userdebug builds let us run as root via `su` or after `adb root`
     for pre in ("su 0", "su root", ""):
+        t_start = _step_timeout(8, deadline)
+        if t_start is None:
+            return False
         cmd = f"{pre} /data/local/tmp/frida-server -D".strip()
-        C.run(["adb", "-s", serial, "shell", cmd], timeout=8)
-        p = C.run(["adb", "-s", serial, "shell", "pidof", "frida-server"], timeout=30)
-        if p.stdout.strip():
+        C.run(["adb", "-s", serial, "shell", cmd], timeout=t_start)
+        t_check = _step_timeout(30, deadline)
+        if t_check is None:
+            return False
+        p = C.run(["adb", "-s", serial, "shell", "pidof", "frida-server"], timeout=t_check)
+        if p.returncode == 0 and (p.stdout or "").strip():
             C.ok(f"frida-server running on {serial} (pid {p.stdout.strip().split()[0]})")
             return True
     C.warn("could not start frida-server; install it manually and retry")

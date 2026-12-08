@@ -21,8 +21,8 @@ discrepancy and fix the right doc — don't silently pick one.
   `sbom`, `apkid`, `plugins [--list] [--name NAME] [--skip NAME]`, `mobsf`,
   `dynamic [--duration N] [--spoof|--hide-root|--unpin|--proxy] [--proxy-engine zap|mitmproxy] [--attach] [--no-clear] [--exercise [MODE]]`,
   `patch-gadget [--apk X] --gadget-so SO [--arch ARCH] [--host HOST] [--port N] [--on-load wait|resume] [--no-inject-smali]`,
-  `zap start|export`, `report [--format FMT] [--compact-json] [--platform {auto,android,ios}] [--fail-on SEV] [--fail-on-confidence CONF] [--fail-on-coverage] [--include-potential] [--compare PREV_JSON] [--fail-on-regression] [--explain-score] [--bundle OUT_ZIP]`,
-  `all [--jobs N] [--format FMT] [--compact-json] [--platform {auto,android,ios}] [--fail-on SEV] [--fail-on-confidence CONF] [--fail-on-coverage] [--include-potential] [--compare PREV_JSON] [--fail-on-regression] [--with-dynamic] [--duration N] [--proxy] [--proxy-engine zap|mitmproxy] [--spoof] [--hide-root] [--unpin] [--attach] [--no-clear] [--exercise [MODE]] [--ios-optional-tools] [--skip …]` (honors `--skip report`).
+  `zap start|export`, `report [--format FMT] [--compact-json] [--platform {auto,android,ios}] [--fail-on SEV] [--fail-on-confidence CONF] [--fail-on-coverage] [--coverage-gate GATE] [--include-potential] [--compare PREV_JSON] [--fail-on-regression] [--explain-score] [--bundle OUT_ZIP]`,
+  `all [--jobs N] [--format FMT] [--compact-json] [--platform {auto,android,ios}] [--fail-on SEV] [--fail-on-confidence CONF] [--fail-on-coverage] [--coverage-gate GATE] [--include-potential] [--compare PREV_JSON] [--fail-on-regression] [--with-dynamic] [--duration N] [--proxy] [--proxy-engine zap|mitmproxy] [--spoof] [--hide-root] [--unpin] [--attach] [--no-clear] [--exercise [MODE]] [--ios-optional-tools] [--skip …]` (honors `--skip report`).
   Every stage also accepts the global `--config/--work-dir/--reports-dir` and
   `--strict`, which exits `2` when a stage cannot run at all (`StageUnavailable`
   → `not_run`, or an enabled optional plugin that fails) — deliberately **not**
@@ -66,7 +66,7 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1549 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1553 passed,
   6 skipped (~60s). No device or network is touched, but the fixture-pipeline
   tests in `TestFindingIdentityStability` do invoke apktool/jadx, so a checkout
   without the vendored tools is not assumed green. (The count is asserted
@@ -259,8 +259,11 @@ discrepancy and fix the right doc — don't silently pick one.
   `common.load_config()` defaults).
 - `audit/frida/*.js` — hook scripts, order from `config.json: frida.hooks`
   (mirror it in `DEFAULT_HOOKS` inside `dynamic/hooks.py`, re-exported by the
-  `dynamic/__init__.py` facade; there is exactly one
-  such list).  Hooks talk only through `_util.js`'s `__send()`.  Two of its
+  `dynamic/__init__.py` facade; that is the *Android* list). The iOS suite has
+  its own second list, `IOS_DEFAULT_HOOKS` in `lib/ios/dynamic_ios.py`
+  (re-exported by `lib/ios/__init__.py`), which is **not** config-backed —
+  nothing merges the two, and `config.json: frida.hooks` cannot order iOS
+  hooks.  Hooks talk only through `_util.js`'s `__send()`.  Two of its
   helpers bite on device: `__safe(fn)` calls `fn()` **with no receiver**, so a
   callback reading `this` must capture `var self = this` first (10_privacy.js
   does; 02_storage.js never needs it because it only reads parameters), and it
@@ -277,7 +280,8 @@ discrepancy and fix the right doc — don't silently pick one.
   crypto-bound biometric gate (`DYN-AUTH-BIOMETRIC-BOUND`) is intentionally
   *unaliased* because it is the intended use, not a defect.
 - `work/`, `reports/`, `.frida/`, `.mobsf/`, `apks/*` are git-ignored output;
-  only the four synthetic fixture APKs + their `.idsig` are tracked. Agents must
+  the four synthetic fixture APKs are tracked, and the `.idsig` sidecars of
+  three of them (v1only was signed v1-only and has none). Agents must
   not commit regenerated reports.
 - `tools/` is ~600MB of vendored binaries (apktool, jadx, dependency-check,
   the whole ZAP 2.17.0 distribution). Don't re-download or "clean" them.

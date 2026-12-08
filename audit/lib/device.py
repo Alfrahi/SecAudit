@@ -259,7 +259,7 @@ def _split_apks_for(apk: Path) -> list[Path] | None:
 
 
 def install(serial: str, apk: Path, downgrade: bool | None = None,
-            cfg: C.Config | dict | None = None) -> bool:
+            cfg: C.Config | dict | None = None, *, timeout: int = 300) -> bool:
     # NOTE: --allow-downgrade is a `pm install` flag, not an `adb install` one;
     # passing it here makes adb fail with a PackageManager stack trace.
     apk = Path(apk)
@@ -268,15 +268,16 @@ def install(serial: str, apk: Path, downgrade: bool | None = None,
         flags.append("-d")
     elif downgrade is False and "-d" in flags:
         flags = [f for f in flags if f != "-d"]
+    step_timeout = max(1, int(timeout))
     splits = _split_apks_for(apk)
     if splits:
         splits = _filter_splits_for_device(serial, splits)
         C.log(f"installing {len(splits)} split APKs from {apk.with_name(apk.stem).name}/ on {serial}")
         p = adb("-s", serial, "install-multiple", *flags,
-                *[str(s) for s in splits], timeout=300)
+                *[str(s) for s in splits], timeout=step_timeout)
         verb = "install-multiple"
     else:
-        p = adb("-s", serial, "install", *flags, str(apk), timeout=300)
+        p = adb("-s", serial, "install", *flags, str(apk), timeout=step_timeout)
         verb = "install"
     if p.returncode != 0 or "Success" not in (p.stdout or ""):
         detail = "\n".join(
@@ -287,9 +288,9 @@ def install(serial: str, apk: Path, downgrade: bool | None = None,
     return True
 
 
-def pkg_installed(serial: str, pkg: str) -> bool:
-    p = adb("-s", serial, "shell", "pm", "path", pkg, timeout=60)
-    return "package:" in (p.stdout or "")
+def pkg_installed(serial: str, pkg: str, *, timeout: int = 60) -> bool:
+    p = adb("-s", serial, "shell", "pm", "path", pkg, timeout=max(1, int(timeout)))
+    return p.returncode == 0 and "package:" in (p.stdout or "")
 
 
 def uninstall(serial: str, pkg: str) -> bool:

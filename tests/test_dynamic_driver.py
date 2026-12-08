@@ -1335,6 +1335,28 @@ class TestFridaDownloadHygiene(unittest.TestCase):
                 self.assertEqual(FS.server_path("emulator-5554", "1.2.3"),
                                  binary)
 
+    def test_frida_offline_only_refuses_download_when_uncached(self):
+        with tempfile.TemporaryDirectory() as td:
+            cache = Path(td)
+            abi = CompletedProcess(["adb"], 0, "x86_64\n", "")
+            with mock.patch.object(FS, "CACHE", cache), \
+                 mock.patch.object(C, "run", return_value=abi), \
+                 mock.patch.object(FS, "_expected_sha256") as m_sha:
+                self.assertIsNone(FS.server_path("emulator-5554", "17.26.2", offline_only=True))
+            m_sha.assert_not_called()
+
+        # Already-running frida-server short-circuits ensure_running even in offline_only mode
+        running = CompletedProcess(["adb"], 0, "1234\n", "")
+        with mock.patch.object(C, "run", return_value=running), \
+             mock.patch.object(FS, "server_path") as m_srv:
+            self.assertTrue(FS.ensure_running("emulator-5554", offline_only=True))
+        m_srv.assert_not_called()
+
+        # Non-zero pidof returncode with noisy stdout must not be treated as running
+        offline = CompletedProcess(["adb"], 1, "error: device offline\n", "")
+        with mock.patch.object(C, "run", return_value=offline):
+            self.assertFalse(FS.is_running("emulator-5554"))
+
     def test_env_file_is_private(self):
         env = ROOT / ".env"
         if env.exists():

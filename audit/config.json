@@ -201,6 +201,7 @@
       "enabled": false,
       "binary": "objection",
       "mode": "attach",
+      "prepare_target": false,
       "session_file": "",
       "serial": "",
       "package": "",
