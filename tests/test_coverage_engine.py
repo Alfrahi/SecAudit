@@ -317,3 +317,47 @@ class TestCoverageGate(unittest.TestCase):
                                "--skip", "dynamic", "--fail-on-coverage", "--coverage-gate", "test"])
         self.assertEqual(rc, 0)
         self.assertEqual(mock_run.call_args.kwargs["coverage_gate"], "test")
+
+    def test_optional_plugin_failures_surfaced_in_coverage_json_markdown_and_sarif(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            apk = root / "sample.apk"
+            apk.write_bytes(b"PK")
+            slug = "sample"
+            wdir = root / "work" / slug
+            rdir = root / "reports"
+            wdir.mkdir(parents=True)
+            rdir.mkdir(parents=True)
+            cfg = C.Config({
+                "paths": {"work": str(root / "work"), "reports": str(rdir)},
+                "analyzers": {
+                    "flowdroid": {"enabled": True},
+                    "semgrep": {"enabled": True},
+                },
+            })
+            C.write_json(wdir / "inventory.json", {"package": "com.example.plugins", "sha256": "abc"})
+            C.write_json(wdir / "static.json", {"findings": [], "coverage": {"code_files": 1}})
+            C.record_stage_status(wdir, "flowdroid", status="unavailable", reason="soot missing", cfg=cfg)
+            C.record_stage_status(wdir, "apkid", status="ok", reason="scanned", cfg=cfg)
+
+            plugins = COV.plugin_status_notes(wdir, cfg=cfg, platform="android")
+            self.assertEqual(plugins["flowdroid"]["status"], "unavailable")
+            self.assertEqual(plugins["semgrep"]["status"], "not_run")
+            self.assertEqual(plugins["apkid"]["status"], "ok")
+            self.assertNotIn("capa", plugins)
+
+            res = R.render_app(apk, fmt="md", cfg=cfg)
+            rendered_md = res.path.read_text(encoding="utf-8")
+            self.assertIn("_Coverage note (plugin flowdroid): unavailable (soot missing)._", rendered_md)
+            self.assertIn("_Coverage note (plugin semgrep): not_run", rendered_md)
+            self.assertNotIn("plugin capa", rendered_md)
+
+            compact_doc = R.build_json_report_doc(apk, cfg=cfg, compact_json=True)
+            self.assertEqual(compact_doc["coverage"]["plugins"]["flowdroid"]["status"], "unavailable")
+            std_doc = R.build_json_report_doc(apk, cfg=cfg, compact_json=False)
+            self.assertEqual(std_doc["metadata"]["plugin_status"]["flowdroid"]["status"], "unavailable")
+            sarif_res = R.render_app(apk, fmt="sarif", cfg=cfg)
+            sarif_doc = json.loads(sarif_res.path.read_text(encoding="utf-8"))
+            run_props = sarif_doc["runs"][0]["properties"]
+            self.assertEqual(run_props["plugin_status"]["flowdroid"]["status"], "unavailable")
+            self.assertEqual(run_props["plugin_status"]["semgrep"]["status"], "not_run")

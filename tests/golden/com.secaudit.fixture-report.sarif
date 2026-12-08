@@ -9,92 +9,6 @@
           "version": "0.1.0",
           "rules": [
             {
-              "id": "NET-TRUST-ALL",
-              "name": "TLS_trust_manager_accepts_any_certificate",
-              "shortDescription": {
-                "text": "TLS trust manager accepts any certificate"
-              },
-              "fullDescription": {
-                "text": "Non-throwing checkServerTrusted body or SSLContext.init with a trust-all manager disables PKI validation entirely; bodies that throw on failure are the secure pattern and are excluded."
-              },
-              "defaultConfiguration": {
-                "level": "error"
-              },
-              "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-NETWORK-2",
-              "properties": {
-                "security-severity": "9.0",
-                "tags": [
-                  "security",
-                  "android",
-                  "MASVS-NETWORK-2",
-                  "MASWE-0028",
-                  "MASWE-0027",
-                  "CWE-295"
-                ]
-              },
-              "help": {
-                "text": "Delete empty/custom trust managers that return from checkServerTrusted; rely on the platform PKIX validation."
-              },
-              "relationships": [
-                {
-                  "target": {
-                    "id": "MASVS-NETWORK-2",
-                    "index": 8,
-                    "toolComponent": {
-                      "name": "OWASP-MASVS",
-                      "index": 0
-                    }
-                  },
-                  "kinds": [
-                    "relevant"
-                  ]
-                }
-              ]
-            },
-            {
-              "id": "WEB-SSL-ERROR",
-              "name": "WebView_proceeds_through_TLS_errors",
-              "shortDescription": {
-                "text": "WebView proceeds through TLS errors"
-              },
-              "fullDescription": {
-                "text": "Ignoring certificate errors permits silent MITM."
-              },
-              "defaultConfiguration": {
-                "level": "error"
-              },
-              "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-NETWORK-2",
-              "properties": {
-                "security-severity": "9.0",
-                "tags": [
-                  "security",
-                  "android",
-                  "MASVS-NETWORK-2",
-                  "MASWE-0028",
-                  "MASWE-0027",
-                  "CWE-295"
-                ]
-              },
-              "help": {
-                "text": "Never call SslErrorHandler.proceed(); cancel the load and surface an error to the user."
-              },
-              "relationships": [
-                {
-                  "target": {
-                    "id": "MASVS-NETWORK-2",
-                    "index": 8,
-                    "toolComponent": {
-                      "name": "OWASP-MASVS",
-                      "index": 0
-                    }
-                  },
-                  "kinds": [
-                    "relevant"
-                  ]
-                }
-              ]
-            },
-            {
               "id": "CRYPTO-HARDCODED-KEY",
               "name": "Hardcoded_symmetric_key_in_code",
               "shortDescription": {
@@ -181,36 +95,80 @@
               ]
             },
             {
-              "id": "MANIFEST-DEBUGGABLE",
-              "name": "Application_declares_android_debuggable_true",
+              "id": "NET-TRUST-ALL",
+              "name": "TLS_trust_manager_accepts_any_certificate",
               "shortDescription": {
-                "text": "Application declares android:debuggable=true"
+                "text": "TLS trust manager accepts any certificate"
               },
               "fullDescription": {
-                "text": "A debuggable APK can be attached to by any app holding DEBUG_APPLICATION and exposes run-as, JDWP and relaxed hardening."
+                "text": "Non-throwing checkServerTrusted body or SSLContext.init with a trust-all manager disables PKI validation entirely; bodies that throw on failure are the secure pattern and are excluded."
               },
               "defaultConfiguration": {
                 "level": "error"
               },
-              "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-RESILIENCE-1",
+              "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-NETWORK-2",
               "properties": {
-                "security-severity": "7.0",
+                "security-severity": "9.0",
                 "tags": [
                   "security",
                   "android",
-                  "MASVS-RESILIENCE-1",
-                  "MASWE-0063",
-                  "CWE-489"
+                  "MASVS-NETWORK-2",
+                  "MASWE-0028",
+                  "MASWE-0027",
+                  "CWE-295"
                 ]
               },
               "help": {
-                "text": "Ensure release builds set android:debuggable=false (default) and ship minified/obfuscated release variants."
+                "text": "Delete empty/custom trust managers that return from checkServerTrusted; rely on the platform PKIX validation."
               },
               "relationships": [
                 {
                   "target": {
-                    "id": "MASVS-RESILIENCE-1",
-                    "index": 16,
+                    "id": "MASVS-NETWORK-2",
+                    "index": 8,
+                    "toolComponent": {
+                      "name": "OWASP-MASVS",
+                      "index": 0
+                    }
+                  },
+                  "kinds": [
+                    "relevant"
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "WEB-SSL-ERROR",
+              "name": "WebView_proceeds_through_TLS_errors",
+              "shortDescription": {
+                "text": "WebView proceeds through TLS errors"
+              },
+              "fullDescription": {
+                "text": "Ignoring certificate errors permits silent MITM."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-NETWORK-2",
+              "properties": {
+                "security-severity": "9.0",
+                "tags": [
+                  "security",
+                  "android",
+                  "MASVS-NETWORK-2",
+                  "MASWE-0028",
+                  "MASWE-0027",
+                  "CWE-295"
+                ]
+              },
+              "help": {
+                "text": "Never call SslErrorHandler.proceed(); cancel the load and surface an error to the user."
+              },
+              "relationships": [
+                {
+                  "target": {
+                    "id": "MASVS-NETWORK-2",
+                    "index": 8,
                     "toolComponent": {
                       "name": "OWASP-MASVS",
                       "index": 0
@@ -253,6 +211,48 @@
                   "target": {
                     "id": "MASVS-NETWORK-1",
                     "index": 7,
+                    "toolComponent": {
+                      "name": "OWASP-MASVS",
+                      "index": 0
+                    }
+                  },
+                  "kinds": [
+                    "relevant"
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "MANIFEST-DEBUGGABLE",
+              "name": "Application_declares_android_debuggable_true",
+              "shortDescription": {
+                "text": "Application declares android:debuggable=true"
+              },
+              "fullDescription": {
+                "text": "A debuggable APK can be attached to by any app holding DEBUG_APPLICATION and exposes run-as, JDWP and relaxed hardening."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-RESILIENCE-1",
+              "properties": {
+                "security-severity": "7.0",
+                "tags": [
+                  "security",
+                  "android",
+                  "MASVS-RESILIENCE-1",
+                  "MASWE-0063",
+                  "CWE-489"
+                ]
+              },
+              "help": {
+                "text": "Ensure release builds set android:debuggable=false (default) and ship minified/obfuscated release variants."
+              },
+              "relationships": [
+                {
+                  "target": {
+                    "id": "MASVS-RESILIENCE-1",
+                    "index": 16,
                     "toolComponent": {
                       "name": "OWASP-MASVS",
                       "index": 0
@@ -392,6 +392,48 @@
               ]
             },
             {
+              "id": "IPC-DYNAMIC-LOAD",
+              "name": "Dynamic_code_loading_DexClassLoader",
+              "shortDescription": {
+                "text": "Dynamic code loading (DexClassLoader)"
+              },
+              "fullDescription": {
+                "text": "Runtime-loaded code cannot be statically audited and is a common hiding place."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-RESILIENCE-2",
+              "properties": {
+                "security-severity": "7.0",
+                "tags": [
+                  "security",
+                  "android",
+                  "MASVS-RESILIENCE-2",
+                  "MASWE-0055",
+                  "CWE-470"
+                ]
+              },
+              "help": {
+                "text": "Remove DexClassLoader/PathClassLoader/InMemoryDexClassLoader usage unless there is a reviewed reason; ship code in the APK."
+              },
+              "relationships": [
+                {
+                  "target": {
+                    "id": "MASVS-RESILIENCE-2",
+                    "index": 17,
+                    "toolComponent": {
+                      "name": "OWASP-MASVS",
+                      "index": 0
+                    }
+                  },
+                  "kinds": [
+                    "relevant"
+                  ]
+                }
+              ]
+            },
+            {
               "id": "NET-CLEARTEXT",
               "name": "Cleartext_HTTP_endpoint_in_code",
               "shortDescription": {
@@ -435,36 +477,37 @@
               ]
             },
             {
-              "id": "WEB-JS-BRIDGE",
-              "name": "JavaScript_bridge_exposed_to_WebView",
+              "id": "SECRET-JWT-TOKEN",
+              "name": "Hardcoded_JSON_Web_Token_JWT",
               "shortDescription": {
-                "text": "JavaScript bridge exposed to WebView"
+                "text": "Hardcoded JSON Web Token (JWT)"
               },
               "fullDescription": {
-                "text": "Injected objects are reachable by any page the WebView loads."
+                "text": "Hardcoded JWT found in APK; may grant persistent session privileges or bypass authentication."
               },
               "defaultConfiguration": {
                 "level": "error"
               },
-              "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-PLATFORM-2",
+              "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-STORAGE-2",
               "properties": {
                 "security-severity": "7.0",
                 "tags": [
                   "security",
                   "android",
-                  "MASVS-PLATFORM-2",
-                  "MASWE-0033",
-                  "CWE-749"
+                  "MASVS-STORAGE-2",
+                  "MASWE-0001",
+                  "MASWE-0004",
+                  "CWE-798"
                 ]
               },
               "help": {
-                "text": "Remove addJavascriptInterface or expose only a minimal, validated @JavascriptInterface API to trusted origins."
+                "text": "Remove hardcoded JWT tokens from code; request dynamic tokens from your OAuth/OIDC authorization server."
               },
               "relationships": [
                 {
                   "target": {
-                    "id": "MASVS-PLATFORM-2",
-                    "index": 10,
+                    "id": "MASVS-STORAGE-2",
+                    "index": 1,
                     "toolComponent": {
                       "name": "OWASP-MASVS",
                       "index": 0
@@ -519,79 +562,36 @@
               ]
             },
             {
-              "id": "IPC-DYNAMIC-LOAD",
-              "name": "Dynamic_code_loading_DexClassLoader",
+              "id": "WEB-JS-BRIDGE",
+              "name": "JavaScript_bridge_exposed_to_WebView",
               "shortDescription": {
-                "text": "Dynamic code loading (DexClassLoader)"
+                "text": "JavaScript bridge exposed to WebView"
               },
               "fullDescription": {
-                "text": "Runtime-loaded code cannot be statically audited and is a common hiding place."
+                "text": "Injected objects are reachable by any page the WebView loads."
               },
               "defaultConfiguration": {
                 "level": "error"
               },
-              "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-RESILIENCE-2",
+              "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-PLATFORM-2",
               "properties": {
                 "security-severity": "7.0",
                 "tags": [
                   "security",
                   "android",
-                  "MASVS-RESILIENCE-2",
-                  "MASWE-0055",
-                  "CWE-470"
+                  "MASVS-PLATFORM-2",
+                  "MASWE-0033",
+                  "CWE-749"
                 ]
               },
               "help": {
-                "text": "Remove DexClassLoader/PathClassLoader/InMemoryDexClassLoader usage unless there is a reviewed reason; ship code in the APK."
+                "text": "Remove addJavascriptInterface or expose only a minimal, validated @JavascriptInterface API to trusted origins."
               },
               "relationships": [
                 {
                   "target": {
-                    "id": "MASVS-RESILIENCE-2",
-                    "index": 17,
-                    "toolComponent": {
-                      "name": "OWASP-MASVS",
-                      "index": 0
-                    }
-                  },
-                  "kinds": [
-                    "relevant"
-                  ]
-                }
-              ]
-            },
-            {
-              "id": "SECRET-JWT-TOKEN",
-              "name": "Hardcoded_JSON_Web_Token_JWT",
-              "shortDescription": {
-                "text": "Hardcoded JSON Web Token (JWT)"
-              },
-              "fullDescription": {
-                "text": "Hardcoded JWT found in APK; may grant persistent session privileges or bypass authentication."
-              },
-              "defaultConfiguration": {
-                "level": "error"
-              },
-              "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-STORAGE-2",
-              "properties": {
-                "security-severity": "7.0",
-                "tags": [
-                  "security",
-                  "android",
-                  "MASVS-STORAGE-2",
-                  "MASWE-0001",
-                  "MASWE-0004",
-                  "CWE-798"
-                ]
-              },
-              "help": {
-                "text": "Remove hardcoded JWT tokens from code; request dynamic tokens from your OAuth/OIDC authorization server."
-              },
-              "relationships": [
-                {
-                  "target": {
-                    "id": "MASVS-STORAGE-2",
-                    "index": 1,
+                    "id": "MASVS-PLATFORM-2",
+                    "index": 10,
                     "toolComponent": {
                       "name": "OWASP-MASVS",
                       "index": 0
@@ -774,49 +774,6 @@
               ]
             },
             {
-              "id": "STORE-PLAINTEXT",
-              "name": "Sensitive_value_written_to_SharedPreferences_DataStore_or_private_file_without_encryption",
-              "shortDescription": {
-                "text": "Sensitive value written to SharedPreferences, DataStore, or private file without encryption"
-              },
-              "fullDescription": {
-                "text": "Plaintext credentials/PII in app-private SharedPreferences, unencrypted Jetpack DataStore, or files; readable when backup or root is available."
-              },
-              "defaultConfiguration": {
-                "level": "warning"
-              },
-              "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-STORAGE-1",
-              "properties": {
-                "security-severity": "4.0",
-                "tags": [
-                  "security",
-                  "android",
-                  "MASVS-STORAGE-1",
-                  "MASWE-0001",
-                  "MASWE-0002",
-                  "CWE-312"
-                ]
-              },
-              "help": {
-                "text": "Encrypt sensitive values using Jetpack DataStore with Google Tink AEAD backed by AndroidKeyStore before persisting keys or files."
-              },
-              "relationships": [
-                {
-                  "target": {
-                    "id": "MASVS-STORAGE-1",
-                    "index": 0,
-                    "toolComponent": {
-                      "name": "OWASP-MASVS",
-                      "index": 0
-                    }
-                  },
-                  "kinds": [
-                    "relevant"
-                  ]
-                }
-              ]
-            },
-            {
               "id": "STORE-EXTERNAL",
               "name": "Data_written_to_external_storage",
               "shortDescription": {
@@ -843,6 +800,49 @@
               },
               "help": {
                 "text": "Keep app data in app-private storage or getExternalFilesDir with scoped storage; never write sensitive data to world-readable external storage."
+              },
+              "relationships": [
+                {
+                  "target": {
+                    "id": "MASVS-STORAGE-1",
+                    "index": 0,
+                    "toolComponent": {
+                      "name": "OWASP-MASVS",
+                      "index": 0
+                    }
+                  },
+                  "kinds": [
+                    "relevant"
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "STORE-PLAINTEXT",
+              "name": "Sensitive_value_written_to_SharedPreferences_DataStore_or_private_file_without_encryption",
+              "shortDescription": {
+                "text": "Sensitive value written to SharedPreferences, DataStore, or private file without encryption"
+              },
+              "fullDescription": {
+                "text": "Plaintext credentials/PII in app-private SharedPreferences, unencrypted Jetpack DataStore, or files; readable when backup or root is available."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-STORAGE-1",
+              "properties": {
+                "security-severity": "4.0",
+                "tags": [
+                  "security",
+                  "android",
+                  "MASVS-STORAGE-1",
+                  "MASWE-0001",
+                  "MASWE-0002",
+                  "CWE-312"
+                ]
+              },
+              "help": {
+                "text": "Encrypt sensitive values using Jetpack DataStore with Google Tink AEAD backed by AndroidKeyStore before persisting keys or files."
               },
               "relationships": [
                 {
@@ -986,10 +986,523 @@
                   ]
                 }
               ]
+            },
+            {
+              "id": "CRYPTO-KEYSTORE",
+              "name": "Key_material_stored_outside_Android_Keystore",
+              "shortDescription": {
+                "text": "Key material stored outside Android Keystore"
+              },
+              "fullDescription": {
+                "text": "Keys derived from string literals live in the APK and are extractable."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-CRYPTO-1",
+              "properties": {
+                "security-severity": "7.0",
+                "tags": [
+                  "security",
+                  "android",
+                  "MASVS-CRYPTO-1",
+                  "MASWE-0007",
+                  "CWE-922"
+                ]
+              },
+              "help": {
+                "text": "Create keys inside AndroidKeyStore (KeyGenParameterSpec) or derive them from a keystore-held master key; never build SecretKeySpec from a literal."
+              },
+              "relationships": [
+                {
+                  "target": {
+                    "id": "MASVS-CRYPTO-1",
+                    "index": 2,
+                    "toolComponent": {
+                      "name": "OWASP-MASVS",
+                      "index": 0
+                    }
+                  },
+                  "kinds": [
+                    "relevant"
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "CRYPTO-STATICIV",
+              "name": "Hardcoded_IV_salt_in_crypto_setup",
+              "shortDescription": {
+                "text": "Hardcoded IV / salt in crypto setup"
+              },
+              "fullDescription": {
+                "text": "Static IV/salt defeats semantic security; must be random per record."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-CRYPTO-2",
+              "properties": {
+                "security-severity": "7.0",
+                "tags": [
+                  "security",
+                  "android",
+                  "MASVS-CRYPTO-2",
+                  "MASWE-0001",
+                  "CWE-1204"
+                ]
+              },
+              "help": {
+                "text": "Never hardcode IVs or salts; generate them with SecureRandom and store only the per-record IV with the ciphertext."
+              },
+              "relationships": [
+                {
+                  "target": {
+                    "id": "MASVS-CRYPTO-2",
+                    "index": 3,
+                    "toolComponent": {
+                      "name": "OWASP-MASVS",
+                      "index": 0
+                    }
+                  },
+                  "kinds": [
+                    "relevant"
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "IPC-EXEC",
+              "name": "Runtime_command_execution",
+              "shortDescription": {
+                "text": "Runtime command execution"
+              },
+              "fullDescription": {
+                "text": "Native execution widens impact of any code-exec flaw."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-PLATFORM-1",
+              "properties": {
+                "security-severity": "7.0",
+                "tags": [
+                  "security",
+                  "android",
+                  "MASVS-PLATFORM-1",
+                  "MASWE-0050",
+                  "CWE-78"
+                ]
+              },
+              "help": {
+                "text": "Avoid Runtime.exec/ProcessBuilder where possible; if required, use fixed commands with allowlisted arguments and no user input."
+              },
+              "relationships": [
+                {
+                  "target": {
+                    "id": "MASVS-PLATFORM-1",
+                    "index": 9,
+                    "toolComponent": {
+                      "name": "OWASP-MASVS",
+                      "index": 0
+                    }
+                  },
+                  "kinds": [
+                    "relevant"
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "SECRET-ASSIGN",
+              "name": "Hardcoded_credential_shaped_literal",
+              "shortDescription": {
+                "text": "Hardcoded credential-shaped literal"
+              },
+              "fullDescription": {
+                "text": "Credential-shaped literal assigned to a sensitive key name; verify whether key is restricted or public configuration."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-STORAGE-2",
+              "properties": {
+                "security-severity": "7.0",
+                "tags": [
+                  "security",
+                  "android",
+                  "MASVS-STORAGE-2",
+                  "MASWE-0001",
+                  "MASWE-0004",
+                  "CWE-798"
+                ]
+              },
+              "help": {
+                "text": "Move credentials out of source/APK into server-issued tokens, Android Keystore, or build-time injection excluded from artifacts; rotate any exposed value."
+              },
+              "relationships": [
+                {
+                  "target": {
+                    "id": "MASVS-STORAGE-2",
+                    "index": 1,
+                    "toolComponent": {
+                      "name": "OWASP-MASVS",
+                      "index": 0
+                    }
+                  },
+                  "kinds": [
+                    "relevant"
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "IPC-EXPLICIT-INTENT",
+              "name": "Untrusted_Intent_extra_consumed_without_validation",
+              "shortDescription": {
+                "text": "Untrusted Intent extra consumed without validation"
+              },
+              "fullDescription": {
+                "text": "Intent extras from exported components are attacker-controlled."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-PLATFORM-3",
+              "properties": {
+                "security-severity": "4.0",
+                "tags": [
+                  "security",
+                  "android",
+                  "MASVS-PLATFORM-3",
+                  "MASWE-0023",
+                  "CWE-20"
+                ]
+              },
+              "help": {
+                "text": "Validate type, action, package, and every extra of incoming Intents; reject unexpected extras and verify caller permissions on exported components."
+              },
+              "relationships": [
+                {
+                  "target": {
+                    "id": "MASVS-PLATFORM-3",
+                    "index": 11,
+                    "toolComponent": {
+                      "name": "OWASP-MASVS",
+                      "index": 0
+                    }
+                  },
+                  "kinds": [
+                    "relevant"
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "LOG-SENSITIVE",
+              "name": "Possibly_sensitive_data_written_to_logcat",
+              "shortDescription": {
+                "text": "Possibly sensitive data written to logcat"
+              },
+              "fullDescription": {
+                "text": "Logcat is readable by any app with READ_LOGS on older platforms."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-PRIVACY-1",
+              "properties": {
+                "security-severity": "4.0",
+                "tags": [
+                  "security",
+                  "android",
+                  "MASVS-PRIVACY-1",
+                  "MASWE-0066",
+                  "MASWE-0005",
+                  "CWE-532"
+                ]
+              },
+              "help": {
+                "text": "Remove sensitive values from Log.* calls or gate them behind a debug-only, redacted logger."
+              },
+              "relationships": [
+                {
+                  "target": {
+                    "id": "MASVS-PRIVACY-1",
+                    "index": 20,
+                    "toolComponent": {
+                      "name": "OWASP-MASVS",
+                      "index": 0
+                    }
+                  },
+                  "kinds": [
+                    "relevant"
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "MANIFEST-TASKAFFINITY",
+              "name": "Task_hijacking_exposure_taskAffinity_launchMode_reparenting",
+              "shortDescription": {
+                "text": "Task hijacking exposure (taskAffinity/launchMode/reparenting)"
+              },
+              "fullDescription": {
+                "text": "A custom taskAffinity combined with launchMode=singleTask/singleInstance or allowTaskReparenting lets a foreign task adopt the activity and overlay it (StrandHogg-style hijack); activities that merely inherit the package default affinity are not reported."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-PLATFORM-3",
+              "properties": {
+                "security-severity": "4.0",
+                "tags": [
+                  "security",
+                  "android",
+                  "MASVS-PLATFORM-3",
+                  "MASWE-0039",
+                  "CWE-1021"
+                ]
+              },
+              "help": {
+                "text": "Remove the custom taskAffinity (or set android:taskAffinity=\"\"), drop allowTaskReparenting and singleTask/singleInstance launch modes on sensitive activities, and set FLAG_SECURE on credential screens."
+              },
+              "relationships": [
+                {
+                  "target": {
+                    "id": "MASVS-PLATFORM-3",
+                    "index": 11,
+                    "toolComponent": {
+                      "name": "OWASP-MASVS",
+                      "index": 0
+                    }
+                  },
+                  "kinds": [
+                    "relevant"
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "PRIV-BROADCAST",
+              "name": "Sensitive_data_broadcast_without_permission",
+              "shortDescription": {
+                "text": "Sensitive data broadcast without permission"
+              },
+              "fullDescription": {
+                "text": "Unprotected broadcasts are visible to any receiver-declaring app."
+              },
+              "defaultConfiguration": {
+                "level": "warning"
+              },
+              "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-PRIVACY-1",
+              "properties": {
+                "security-severity": "4.0",
+                "tags": [
+                  "security",
+                  "android",
+                  "MASVS-PRIVACY-1",
+                  "MASWE-0066",
+                  "MASWE-0032",
+                  "CWE-927"
+                ]
+              },
+              "help": {
+                "text": "Use LocalBroadcastManager or protect sendBroadcast with a signature permission and validate extras; avoid broadcasting sensitive data."
+              },
+              "relationships": [
+                {
+                  "target": {
+                    "id": "MASVS-PRIVACY-1",
+                    "index": 20,
+                    "toolComponent": {
+                      "name": "OWASP-MASVS",
+                      "index": 0
+                    }
+                  },
+                  "kinds": [
+                    "relevant"
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "WEB-JS-ENABLED",
+              "name": "JavaScript_enabled_in_WebView",
+              "shortDescription": {
+                "text": "JavaScript enabled in WebView"
+              },
+              "fullDescription": {
+                "text": "Only an issue when combined with remote content or bridges."
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-PLATFORM-2",
+              "properties": {
+                "security-severity": "2.0",
+                "tags": [
+                  "security",
+                  "android",
+                  "MASVS-PLATFORM-2",
+                  "MASWE-0035",
+                  "CWE-749"
+                ]
+              },
+              "help": {
+                "text": "Disable JavaScript unless required; when enabled, restrict file access, avoid bridges, and validate all navigations."
+              },
+              "relationships": [
+                {
+                  "target": {
+                    "id": "MASVS-PLATFORM-2",
+                    "index": 10,
+                    "toolComponent": {
+                      "name": "OWASP-MASVS",
+                      "index": 0
+                    }
+                  },
+                  "kinds": [
+                    "relevant"
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "CRYPTO-NOIV",
+              "name": "Symmetric_cipher_used_without_an_IV",
+              "shortDescription": {
+                "text": "Symmetric cipher used without an IV"
+              },
+              "fullDescription": {
+                "text": "CBC/CTR/GCM/CFB/OFB transformation in use; confirm every Cipher.init supplies an IvParameterSpec/GCMParameterSpec."
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-CRYPTO-1",
+              "properties": {
+                "security-severity": "2.0",
+                "tags": [
+                  "security",
+                  "android",
+                  "MASVS-CRYPTO-1",
+                  "MASWE-0007",
+                  "CWE-329"
+                ]
+              },
+              "help": {
+                "text": "Generate a cryptographically random IV for every encryption operation and prepend/store it with the ciphertext."
+              },
+              "relationships": [
+                {
+                  "target": {
+                    "id": "MASVS-CRYPTO-1",
+                    "index": 2,
+                    "toolComponent": {
+                      "name": "OWASP-MASVS",
+                      "index": 0
+                    }
+                  },
+                  "kinds": [
+                    "relevant"
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "MANIFEST-FLAG-SECURE",
+              "name": "No_FLAG_SECURE_protection_on_activity",
+              "shortDescription": {
+                "text": "No FLAG_SECURE protection on activity"
+              },
+              "fullDescription": {
+                "text": "No window FLAG_SECURE usage found in code."
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-PRIVACY-1",
+              "properties": {
+                "security-severity": "2.0",
+                "tags": [
+                  "security",
+                  "android",
+                  "MASVS-PRIVACY-1",
+                  "MASWE-0038",
+                  "MASWE-0036",
+                  "CWE-200"
+                ]
+              },
+              "help": {
+                "text": "Call getWindow().setFlags(FLAG_SECURE, FLAG_SECURE) on screens rendering credentials or financial data."
+              },
+              "relationships": [
+                {
+                  "target": {
+                    "id": "MASVS-PRIVACY-1",
+                    "index": 20,
+                    "toolComponent": {
+                      "name": "OWASP-MASVS",
+                      "index": 0
+                    }
+                  },
+                  "kinds": [
+                    "relevant"
+                  ]
+                }
+              ]
+            },
+            {
+              "id": "MANIFEST-NO-PINNING",
+              "name": "No_certificate_pinning_declared",
+              "shortDescription": {
+                "text": "No certificate pinning declared"
+              },
+              "fullDescription": {
+                "text": "No pin-set / CertificatePinner evidence found in config or code."
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-NETWORK-2",
+              "properties": {
+                "security-severity": "2.0",
+                "tags": [
+                  "security",
+                  "android",
+                  "MASVS-NETWORK-2",
+                  "MASWE-0028",
+                  "CWE-295"
+                ]
+              },
+              "help": {
+                "text": "Pin public keys for high-value hosts (with a backup pin) using the standard OkHttp CertificatePinner or network_security_config pin-set."
+              },
+              "relationships": [
+                {
+                  "target": {
+                    "id": "MASVS-NETWORK-2",
+                    "index": 8,
+                    "toolComponent": {
+                      "name": "OWASP-MASVS",
+                      "index": 0
+                    }
+                  },
+                  "kinds": [
+                    "relevant"
+                  ]
+                }
+              ]
             }
           ]
         }
       },
+      "invocations": [
+        {
+          "executionSuccessful": true
+        }
+      ],
       "taxonomies": [
         {
           "name": "OWASP-MASVS",
@@ -1173,10 +1686,11 @@
       ],
       "results": [
         {
-          "ruleId": "NET-TRUST-ALL",
+          "ruleId": "CRYPTO-HARDCODED-KEY",
+          "kind": "fail",
           "level": "error",
           "message": {
-            "text": "TLS trust manager accepts any certificate: 1 occurrence(s) across 1 file(s); impact: Non-throwing checkServerTrusted body or SSLContext.init with a trust-all manager disables PKI validation entirely; bodies that throw on failure are the secure pattern and are excluded."
+            "text": "Hardcoded symmetric key in code: 3 occurrence(s) across 1 file(s)"
           },
           "locations": [
             {
@@ -1185,20 +1699,246 @@
                   "uri": "com/secaudit/fixture/VulnApp.java"
                 },
                 "region": {
-                  "startLine": 52
+                  "startLine": 90,
+                  "snippet": {
+                    "text": "cipher.init(1, new SecretKeySpec(\"[REDACTED]\".getBytes(), \"AES\"));"
+                  }
+                }
+              }
+            },
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 98,
+                  "snippet": {
+                    "text": "cipher.init(1, new SecretKeySpec(\"[REDACTED]\".getBytes(), \"AES\"), new IvParameterSpec(bArr));"
+                  }
+                }
+              }
+            },
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 104,
+                  "snippet": {
+                    "text": "cipher.init(1, new SecretKeySpec(\"[REDACTED]\".getBytes(), \"AES\"), new IvParameterSpec(new byte[]{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}));"
+                  }
                 }
               }
             }
           ],
           "partialFingerprints": {
-            "primaryLocationHash": "7e19c8d63cbe361dba6ea7345797375761b833caa5d2b9aadb8dff0c270eaf12"
+            "primaryLocationHash": "7797026b6c7a2f8ce6044727c9da3bf22827104ac84a13208d9d18f3f3798e1b",
+            "primaryLocationLineHash": "ca69bd18f3b48d81a3a0ba8728649a2b4c75503ddb6b58f71fc0f02800aa0a22"
+          },
+          "relatedLocations": [
+            {
+              "id": 1,
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 98,
+                  "snippet": {
+                    "text": "cipher.init(1, new SecretKeySpec(\"[REDACTED]\".getBytes(), \"AES\"), new IvParameterSpec(bArr));"
+                  }
+                }
+              }
+            },
+            {
+              "id": 2,
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 104,
+                  "snippet": {
+                    "text": "cipher.init(1, new SecretKeySpec(\"[REDACTED]\".getBytes(), \"AES\"), new IvParameterSpec(new byte[]{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}));"
+                  }
+                }
+              }
+            }
+          ],
+          "properties": {
+            "severity": "critical",
+            "confidence": "confirmed",
+            "security-severity": "9.0",
+            "precision": "very-high",
+            "sourceLanguage": "java",
+            "sources": [
+              "static"
+            ],
+            "runtimeJoinKey": {
+              "canonical_rule_id": "CRYPTO-HARDCODED-KEY",
+              "entity_id": "com/secaudit/fixture/VulnApp.java",
+              "class_name": "com.secaudit.fixture.VulnApp",
+              "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+              "method": "encryptEcb",
+              "hook_class": "",
+              "hook_method": "",
+              "discriminator": "com.secaudit.fixture.VulnApp#encryptEcb",
+              "join_id": "CRYPTO-HARDCODED-KEY|com.secaudit.fixture.VulnApp#encryptEcb"
+            }
+          }
+        },
+        {
+          "ruleId": "SECRET-STRIPE-KEY",
+          "kind": "fail",
+          "level": "error",
+          "message": {
+            "text": "Hardcoded Stripe live secret key: 1 occurrence(s) across 1 file(s)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 30,
+                  "snippet": {
+                    "text": "public static final String API_KEY = \"[REDACTED]\";"
+                  }
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "1614f7a6a3890fa10b4e7e070be585efa64979118cf48bf3983994049912f794",
+            "primaryLocationLineHash": "7f135d511a093b5e67220ca4243e9e641cf6f15c3fbe2da4b335e568b915114a"
+          },
+          "properties": {
+            "severity": "critical",
+            "confidence": "confirmed",
+            "security-severity": "9.0",
+            "precision": "very-high",
+            "sourceLanguage": "java",
+            "sources": [
+              "static"
+            ],
+            "runtimeJoinKey": {
+              "canonical_rule_id": "SECRET-STRIPE-KEY",
+              "entity_id": "com/secaudit/fixture/VulnApp.java",
+              "class_name": "com.secaudit.fixture.VulnApp",
+              "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+              "method": "",
+              "hook_class": "",
+              "hook_method": "",
+              "discriminator": "com.secaudit.fixture.VulnApp",
+              "join_id": "SECRET-STRIPE-KEY|com.secaudit.fixture.VulnApp"
+            }
+          }
+        },
+        {
+          "ruleId": "SECRET-STRIPE-KEY",
+          "kind": "fail",
+          "level": "error",
+          "message": {
+            "text": "Hardcoded Stripe live secret key: Hardcoded credential in resource file (Hardcoded Stripe live secret key); surface: resource"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "res/values/strings.xml"
+                },
+                "region": {
+                  "startLine": 3,
+                  "snippet": {
+                    "text": "<string name=\"api_key\">[REDACTED]</string>"
+                  }
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "14a2b8ef98a394f609eabbebdf4cc7514b6224ec13c0f426df9146c7bfba0061",
+            "primaryLocationLineHash": "b6bc39a9ddf9aebc1dfaf33d640e0976e8a9e4bb81c98c80a1f1dc27b95584ed"
+          },
+          "properties": {
+            "severity": "critical",
+            "confidence": "confirmed",
+            "security-severity": "9.0",
+            "precision": "very-high",
+            "sourceLanguage": "xml",
+            "sources": [
+              "static"
+            ],
+            "runtimeJoinKey": {
+              "canonical_rule_id": "SECRET-STRIPE-KEY",
+              "entity_id": "res/values/strings.xml",
+              "class_name": "",
+              "smali_class": "",
+              "method": "",
+              "hook_class": "",
+              "hook_method": "",
+              "discriminator": "res/values/strings.xml",
+              "join_id": "SECRET-STRIPE-KEY|res/values/strings.xml"
+            }
+          }
+        },
+        {
+          "ruleId": "NET-TRUST-ALL",
+          "kind": "fail",
+          "level": "error",
+          "message": {
+            "text": "TLS trust manager accepts any certificate: 1 occurrence(s) across 1 file(s)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 52,
+                  "snippet": {
+                    "text": "public void checkServerTrusted(X509Certificate[] x509CertificateArr, String str) {"
+                  }
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "feb757c307e1a243f9418a67341080cc5eff0aefee208f2bfe17c898ea6388aa",
+            "primaryLocationLineHash": "2f07adf7b020ecefc00f446daafdfbe058972d6839f2ec5a6391e64d485c6ba6"
+          },
+          "properties": {
+            "severity": "critical",
+            "confidence": "likely",
+            "security-severity": "9.0",
+            "precision": "high",
+            "sourceLanguage": "java",
+            "sources": [
+              "static"
+            ],
+            "runtimeJoinKey": {
+              "canonical_rule_id": "NET-TRUST-ALL",
+              "entity_id": "com/secaudit/fixture/VulnApp.java",
+              "class_name": "com.secaudit.fixture.VulnApp",
+              "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+              "method": "badTrustManager",
+              "hook_class": "",
+              "hook_method": "",
+              "discriminator": "com.secaudit.fixture.VulnApp#badTrustManager",
+              "join_id": "NET-TRUST-ALL|com.secaudit.fixture.VulnApp#badTrustManager"
+            }
           }
         },
         {
           "ruleId": "WEB-SSL-ERROR",
+          "kind": "fail",
           "level": "error",
           "message": {
-            "text": "WebView proceeds through TLS errors: 1 occurrence(s) across 1 file(s); impact: Ignoring certificate errors permits silent MITM."
+            "text": "WebView proceeds through TLS errors: 1 occurrence(s) across 1 file(s)"
           },
           "locations": [
             {
@@ -1207,15 +1947,24 @@
                   "uri": "com/secaudit/fixture/VulnApp.java"
                 },
                 "region": {
-                  "startLine": 82
+                  "startLine": 82,
+                  "snippet": {
+                    "text": "public void onReceivedSslError(WebView webView2, SslErrorHandler sslErrorHandler, SslError sslError) {"
+                  }
                 }
               }
             }
           ],
           "partialFingerprints": {
-            "primaryLocationHash": "aa0b765960815a89c83960895491adc890e73a4f0cabb3f159d61a58fc843bd1"
+            "primaryLocationHash": "279e03a5398d469a954ae60fbaa8eb050409521682646ef4770853eb56d6fe31",
+            "primaryLocationLineHash": "df14e44ab7cc43ad44b79b8e9e2f37afec9fa8de431719ae1f38225b70dd2285"
           },
           "properties": {
+            "severity": "critical",
+            "confidence": "likely",
+            "security-severity": "9.0",
+            "precision": "high",
+            "sourceLanguage": "java",
             "sources": [
               "static"
             ],
@@ -1235,136 +1984,8 @@
           }
         },
         {
-          "ruleId": "CRYPTO-HARDCODED-KEY",
-          "level": "error",
-          "message": {
-            "text": "Hardcoded symmetric key in code: 3 occurrence(s) across 1 file(s); impact: Symmetric cryptographic keys hardcoded as byte arrays or string literals can be extracted by decompilation."
-          },
-          "locations": [
-            {
-              "physicalLocation": {
-                "artifactLocation": {
-                  "uri": "com/secaudit/fixture/VulnApp.java"
-                },
-                "region": {
-                  "startLine": 90
-                }
-              }
-            },
-            {
-              "physicalLocation": {
-                "artifactLocation": {
-                  "uri": "com/secaudit/fixture/VulnApp.java"
-                },
-                "region": {
-                  "startLine": 98
-                }
-              }
-            },
-            {
-              "physicalLocation": {
-                "artifactLocation": {
-                  "uri": "com/secaudit/fixture/VulnApp.java"
-                },
-                "region": {
-                  "startLine": 104
-                }
-              }
-            }
-          ],
-          "partialFingerprints": {
-            "primaryLocationHash": "376b4a1fa0911d2be31bd4936ad9de9251c6bf8d2c1d39d2859ef504a6001779"
-          },
-          "relatedLocations": [
-            {
-              "id": 1,
-              "physicalLocation": {
-                "artifactLocation": {
-                  "uri": "com/secaudit/fixture/VulnApp.java"
-                },
-                "region": {
-                  "startLine": 98
-                }
-              }
-            },
-            {
-              "id": 2,
-              "physicalLocation": {
-                "artifactLocation": {
-                  "uri": "com/secaudit/fixture/VulnApp.java"
-                },
-                "region": {
-                  "startLine": 104
-                }
-              }
-            }
-          ]
-        },
-        {
-          "ruleId": "SECRET-STRIPE-KEY",
-          "level": "error",
-          "message": {
-            "text": "Hardcoded Stripe live secret key: 1 occurrence(s) across 1 file(s); impact: Stripe live secret key grants full access to merchant payment processing and customer records."
-          },
-          "locations": [
-            {
-              "physicalLocation": {
-                "artifactLocation": {
-                  "uri": "com/secaudit/fixture/VulnApp.java"
-                },
-                "region": {
-                  "startLine": 30
-                }
-              }
-            }
-          ],
-          "partialFingerprints": {
-            "primaryLocationHash": "465e38f3fdacf737c483fe62ce40fd94b4ef7fb8ab554036d7cdaee8ef171918"
-          }
-        },
-        {
-          "ruleId": "SECRET-STRIPE-KEY",
-          "level": "error",
-          "message": {
-            "text": "Hardcoded Stripe live secret key: Hardcoded credential in resource file (Hardcoded Stripe live secret key); surface: resource"
-          },
-          "locations": [
-            {
-              "physicalLocation": {
-                "artifactLocation": {
-                  "uri": "res/values/strings.xml"
-                },
-                "region": {
-                  "startLine": 3
-                }
-              }
-            }
-          ],
-          "partialFingerprints": {
-            "primaryLocationHash": "ba979e5e41f15de83f52f657f333c0be80ed5814f995c2440ec4b4618cc9fd4f"
-          }
-        },
-        {
-          "ruleId": "MANIFEST-DEBUGGABLE",
-          "level": "error",
-          "message": {
-            "text": "Application declares android:debuggable=true: android:debuggable=\"true\""
-          },
-          "locations": [
-            {
-              "physicalLocation": {
-                "artifactLocation": {
-                  "uri": "unknown"
-                }
-              }
-            }
-          ],
-          "partialFingerprints": {
-            "primaryLocationHash": "e2b8232862e07b06f9d48280c762a9a343d88477d23d7f3cd7ecab21b2dc3367"
-          }
-        },
-        {
           "ruleId": "MANIFEST-CLEARTEXT",
+          "kind": "fail",
           "level": "error",
           "message": {
             "text": "android:usesCleartextTraffic=true: android:usesCleartextTraffic=\"true\""
@@ -1373,17 +1994,88 @@
             {
               "physicalLocation": {
                 "artifactLocation": {
-                  "uri": "unknown"
+                  "uri": "AndroidManifest.xml"
+                },
+                "properties": {
+                  "logicalLocation": "unknown"
                 }
               }
             }
           ],
           "partialFingerprints": {
-            "primaryLocationHash": "47ae71fe81a25a8684f516e09a4bcd20499536e1e4ef89fb2fe91982fa9b4fe8"
+            "primaryLocationHash": "b72777bf0145b0472e733bacef26ce2eab6b22164c80e78ad60d57e6d0db3f04",
+            "primaryLocationLineHash": "b06e9e1dc85e107310495bcff5d82b51c69b7e3d7a18cb368a496936a382cbc6"
+          },
+          "properties": {
+            "severity": "high",
+            "confidence": "confirmed",
+            "security-severity": "7.0",
+            "precision": "very-high",
+            "sourceLanguage": "xml",
+            "sources": [
+              "static"
+            ],
+            "runtimeJoinKey": {
+              "canonical_rule_id": "MANIFEST-CLEARTEXT",
+              "entity_id": "AndroidManifest.xml",
+              "class_name": "",
+              "smali_class": "",
+              "method": "",
+              "hook_class": "",
+              "hook_method": "",
+              "discriminator": "AndroidManifest.xml",
+              "join_id": "MANIFEST-CLEARTEXT|AndroidManifest.xml"
+            }
+          }
+        },
+        {
+          "ruleId": "MANIFEST-DEBUGGABLE",
+          "kind": "fail",
+          "level": "error",
+          "message": {
+            "text": "Application declares android:debuggable=true: android:debuggable=\"true\""
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "AndroidManifest.xml"
+                },
+                "properties": {
+                  "logicalLocation": "unknown"
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "8ce0f51a9561fcd0f114fd9d156977876b201b2ff6d7573db8305f8d04371d2f",
+            "primaryLocationLineHash": "dbdb7f401a685d69dd52ba7c83d59a35bc52884ffb43baaa406bfd5203b320a7"
+          },
+          "properties": {
+            "severity": "high",
+            "confidence": "confirmed",
+            "security-severity": "7.0",
+            "precision": "very-high",
+            "sourceLanguage": "xml",
+            "sources": [
+              "static"
+            ],
+            "runtimeJoinKey": {
+              "canonical_rule_id": "MANIFEST-DEBUGGABLE",
+              "entity_id": "AndroidManifest.xml",
+              "class_name": "",
+              "smali_class": "",
+              "method": "",
+              "hook_class": "",
+              "hook_method": "",
+              "discriminator": "AndroidManifest.xml",
+              "join_id": "MANIFEST-DEBUGGABLE|AndroidManifest.xml"
+            }
           }
         },
         {
           "ruleId": "MANIFEST-EXPORTED-NO-PERM",
+          "kind": "fail",
           "level": "error",
           "message": {
             "text": "Exported component without permission guard: service .SyncService is exported and declares no android:permission"
@@ -1398,9 +2090,15 @@
             }
           ],
           "partialFingerprints": {
-            "primaryLocationHash": "c08fbff66127397a72e4faf583480e33b8c10d79a8179fa2e0a7778843730fa6"
+            "primaryLocationHash": "913105d23ec868a42c7984356191b3f1084756910dab4000ae6e96b6849dfc46",
+            "primaryLocationLineHash": "d275bc206b5287c56c8c01153c87f2cad999e1b1926dc171ee263e9db525461d"
           },
           "properties": {
+            "severity": "high",
+            "confidence": "confirmed",
+            "security-severity": "7.0",
+            "precision": "very-high",
+            "sourceLanguage": "xml",
             "sources": [
               "static"
             ],
@@ -1421,6 +2119,7 @@
         },
         {
           "ruleId": "MANIFEST-EXPORTED-NO-PERM",
+          "kind": "fail",
           "level": "error",
           "message": {
             "text": "Exported component without permission guard: provider .LeakyProvider is exported and declares no android:permission"
@@ -1435,9 +2134,15 @@
             }
           ],
           "partialFingerprints": {
-            "primaryLocationHash": "c08fbff66127397a72e4faf583480e33b8c10d79a8179fa2e0a7778843730fa6"
+            "primaryLocationHash": "6ec166653803ccfba8da80bbd2365e0c70a369bd850ce114536d077ace6c9986",
+            "primaryLocationLineHash": "611972ffeb60f5c5fcd5e5fef7a452a176af7116d6aee2b38aa168fb11b74aa8"
           },
           "properties": {
+            "severity": "high",
+            "confidence": "confirmed",
+            "security-severity": "7.0",
+            "precision": "very-high",
+            "sourceLanguage": "xml",
             "sources": [
               "static"
             ],
@@ -1458,6 +2163,7 @@
         },
         {
           "ruleId": "MANIFEST-NETSEC-CFG",
+          "kind": "fail",
           "level": "error",
           "message": {
             "text": "network_security_config weaknesses: base-config cleartextTrafficPermitted=true (apktool/res/xml/network_security_config.xml); domain-config cleartextTrafficPermitted=true (apktool/res/xml/network_security_config.xml); trusts user-installed CAs (apktool/res/xml/network_security_config.xml)"
@@ -1472,98 +2178,37 @@
             }
           ],
           "partialFingerprints": {
-            "primaryLocationHash": "296f556e04410d4da3a1dbe8d72421a79f6d5730b01b2444e3176256f5c1f446"
-          }
-        },
-        {
-          "ruleId": "CRYPTO-ECB",
-          "level": "error",
-          "message": {
-            "text": "Weak cipher mode (ECB / no IV): 1 occurrence(s) across 1 file(s); impact: ECB mode (and bare Cipher.getInstance(\"AES\"), which defaults to ECB/PKCS5 on Android) leaks plaintext structure; identical blocks map to identical ciphertext."
-          },
-          "locations": [
-            {
-              "physicalLocation": {
-                "artifactLocation": {
-                  "uri": "com/secaudit/fixture/VulnApp.java"
-                },
-                "region": {
-                  "startLine": 89
-                }
-              }
-            }
-          ],
-          "partialFingerprints": {
-            "primaryLocationHash": "9144fd1c0a52393b1a20cca30d4433bf40fc00c84d913a4d10fdf8a2d1e1f94b"
-          }
-        },
-        {
-          "ruleId": "NET-CLEARTEXT",
-          "level": "error",
-          "message": {
-            "text": "Cleartext HTTP endpoint in code: 1 occurrence(s) across 1 file(s); impact: Plain HTTP exposes traffic to interception on hostile networks."
-          },
-          "locations": [
-            {
-              "physicalLocation": {
-                "artifactLocation": {
-                  "uri": "com/secaudit/fixture/VulnApp.java"
-                },
-                "region": {
-                  "startLine": 71
-                }
-              }
-            }
-          ],
-          "partialFingerprints": {
-            "primaryLocationHash": "31a6e75826b394907ed8a60df05f31dda4a89e8623575122161a9bb9277cc2f1"
-          }
-        },
-        {
-          "ruleId": "WEB-JS-BRIDGE",
-          "level": "error",
-          "message": {
-            "text": "JavaScript bridge exposed to WebView: 1 occurrence(s) across 1 file(s); impact: Injected objects are reachable by any page the WebView loads."
-          },
-          "locations": [
-            {
-              "physicalLocation": {
-                "artifactLocation": {
-                  "uri": "com/secaudit/fixture/VulnApp.java"
-                },
-                "region": {
-                  "startLine": 79
-                }
-              }
-            }
-          ],
-          "partialFingerprints": {
-            "primaryLocationHash": "d40cb39eed3be300c3aa4e14f6cc4bbfcc2c46b6300742ed74fe8364d7bb2269"
+            "primaryLocationHash": "a4bdbb566e9a223dea13d0d3c6a796366e5abcc44f771dd166c88c2baabd1d11",
+            "primaryLocationLineHash": "8ff961a18cc985453390f5ef36d5b6d65c60def09e221c9ebb2d4cfc9c461824"
           },
           "properties": {
+            "severity": "high",
+            "confidence": "confirmed",
+            "security-severity": "7.0",
+            "precision": "very-high",
+            "sourceLanguage": "xml",
             "sources": [
               "static"
             ],
             "runtimeJoinKey": {
-              "canonical_rule_id": "WEB-JS-BRIDGE",
-              "entity_id": "com/secaudit/fixture/VulnApp.java",
-              "class_name": "com.secaudit.fixture.VulnApp",
-              "smali_class": "Lcom/secaudit/fixture/VulnApp;",
-              "method": "configureWebView",
+              "canonical_rule_id": "MANIFEST-NETSEC-CFG",
+              "entity_id": "apktool/res/xml/network_security_config.xml",
+              "class_name": "",
+              "smali_class": "",
+              "method": "",
               "hook_class": "",
               "hook_method": "",
-              "discriminator": "com.secaudit.fixture.VulnApp#configureWebView",
-              "join_id": "WEB-JS-BRIDGE|com.secaudit.fixture.VulnApp#configureWebView"
-            },
-            "trustBoundary": "unverified_origin",
-            "trustBoundaryAnnotation": "bridge/file surface (bridge=nativeBridge, universal/file URL access enabled, SSL error proceed()) configured without static loadUrl() origin trace; do not assume remote JS exploitability without confirming loaded origin"
+              "discriminator": "apktool/res/xml/network_security_config.xml",
+              "join_id": "MANIFEST-NETSEC-CFG|apktool/res/xml/network_security_config.xml"
+            }
           }
         },
         {
-          "ruleId": "WEB-FILE-ACCESS",
+          "ruleId": "CRYPTO-ECB",
+          "kind": "fail",
           "level": "error",
           "message": {
-            "text": "WebView file/universal access from file URLs enabled: 2 occurrence(s) across 1 file(s); impact: Allows file:// pages to reach local data and other origins."
+            "text": "Weak cipher mode (ECB / no IV): 1 occurrence(s) across 1 file(s)"
           },
           "locations": [
             {
@@ -1572,7 +2217,58 @@
                   "uri": "com/secaudit/fixture/VulnApp.java"
                 },
                 "region": {
-                  "startLine": 77
+                  "startLine": 89,
+                  "snippet": {
+                    "text": "Cipher cipher = Cipher.getInstance(\"AES/ECB/PKCS5Padding\");"
+                  }
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "d51ea71bc53b3affc0871b4a0f89073853372659033ae544c30df87bc2c53d59",
+            "primaryLocationLineHash": "55d7a7b63e3f00f33f51ac851d29c184efe900d83aaa7f3320d191ee3fd2b16c"
+          },
+          "properties": {
+            "severity": "high",
+            "confidence": "likely",
+            "security-severity": "7.0",
+            "precision": "high",
+            "sourceLanguage": "java",
+            "sources": [
+              "static"
+            ],
+            "runtimeJoinKey": {
+              "canonical_rule_id": "CRYPTO-ECB",
+              "entity_id": "com/secaudit/fixture/VulnApp.java",
+              "class_name": "com.secaudit.fixture.VulnApp",
+              "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+              "method": "encryptEcb",
+              "hook_class": "",
+              "hook_method": "",
+              "discriminator": "com.secaudit.fixture.VulnApp#encryptEcb",
+              "join_id": "CRYPTO-ECB|com.secaudit.fixture.VulnApp#encryptEcb"
+            }
+          }
+        },
+        {
+          "ruleId": "IPC-DYNAMIC-LOAD",
+          "kind": "fail",
+          "level": "error",
+          "message": {
+            "text": "Dynamic code loading (DexClassLoader): 2 occurrence(s) across 1 file(s)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 16,
+                  "snippet": {
+                    "text": "import dalvik.system.DexClassLoader;"
+                  }
                 }
               }
             },
@@ -1582,13 +2278,17 @@
                   "uri": "com/secaudit/fixture/VulnApp.java"
                 },
                 "region": {
-                  "startLine": 78
+                  "startLine": 125,
+                  "snippet": {
+                    "text": "new DexClassLoader(str, null, null, null);"
+                  }
                 }
               }
             }
           ],
           "partialFingerprints": {
-            "primaryLocationHash": "149be42fa667c1521637ac6fa2de54ed47b403532e74d8bef0b1d7437d6edf05"
+            "primaryLocationHash": "47b8752b62ec723cb6c3e07eb385b3ec6c9ef641e6ff9ebdf99366949d49e290",
+            "primaryLocationLineHash": "96c2cfa2d8eaadc23776aedfb529485b9c70020756156a0767d6f2d1d3dea95f"
           },
           "relatedLocations": [
             {
@@ -1598,12 +2298,222 @@
                   "uri": "com/secaudit/fixture/VulnApp.java"
                 },
                 "region": {
-                  "startLine": 78
+                  "startLine": 125,
+                  "snippet": {
+                    "text": "new DexClassLoader(str, null, null, null);"
+                  }
                 }
               }
             }
           ],
           "properties": {
+            "severity": "high",
+            "confidence": "likely",
+            "security-severity": "7.0",
+            "precision": "high",
+            "sourceLanguage": "java",
+            "sources": [
+              "static"
+            ],
+            "runtimeJoinKey": {
+              "canonical_rule_id": "IPC-DYNAMIC-LOAD",
+              "entity_id": "com/secaudit/fixture/VulnApp.java",
+              "class_name": "com.secaudit.fixture.VulnApp",
+              "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+              "method": "loadPlugin",
+              "hook_class": "",
+              "hook_method": "",
+              "discriminator": "com.secaudit.fixture.VulnApp#loadPlugin",
+              "join_id": "IPC-DYNAMIC-LOAD|com.secaudit.fixture.VulnApp#loadPlugin"
+            }
+          }
+        },
+        {
+          "ruleId": "NET-CLEARTEXT",
+          "kind": "fail",
+          "level": "error",
+          "message": {
+            "text": "Cleartext HTTP endpoint in code: 1 occurrence(s) across 1 file(s)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 71,
+                  "snippet": {
+                    "text": "new URL(\"http://api.sec-fixture.test/v1/balance\").openConnection();"
+                  }
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "35aa151cca0d53cd4adec190135173c6c9f31348957e4dcbe80f105ff0828351",
+            "primaryLocationLineHash": "27e4a925f0719f4079d5af1631bd5382967ca9ff96c513b80587524b294765cd"
+          },
+          "properties": {
+            "severity": "high",
+            "confidence": "likely",
+            "security-severity": "7.0",
+            "precision": "high",
+            "sourceLanguage": "java",
+            "sources": [
+              "static"
+            ],
+            "runtimeJoinKey": {
+              "canonical_rule_id": "NET-CLEARTEXT",
+              "entity_id": "com/secaudit/fixture/VulnApp.java",
+              "class_name": "com.secaudit.fixture.VulnApp",
+              "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+              "method": "callApi",
+              "hook_class": "",
+              "hook_method": "",
+              "discriminator": "com.secaudit.fixture.VulnApp#callApi",
+              "join_id": "NET-CLEARTEXT|com.secaudit.fixture.VulnApp#callApi"
+            }
+          }
+        },
+        {
+          "ruleId": "SECRET-JWT-TOKEN",
+          "kind": "fail",
+          "level": "error",
+          "message": {
+            "text": "Hardcoded JSON Web Token (JWT): 2 occurrence(s) across 1 file(s)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 31,
+                  "snippet": {
+                    "text": "public static final String AUTH_TOKEN = \"[REDACTED]\";"
+                  }
+                }
+              }
+            },
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 130,
+                  "snippet": {
+                    "text": "Log.e(\"Http\", \"Authorization: Bearer [REDACTED_JWT]\");"
+                  }
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "06a9a86c732d7013ad923b76437fb7a90d774f9600ffee5de9fbb125419f95bd",
+            "primaryLocationLineHash": "02c347d644d0b6f1e33d83815a7ff224ad2a568b19aa0bb5116e2b1cbb455eef"
+          },
+          "relatedLocations": [
+            {
+              "id": 1,
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 130,
+                  "snippet": {
+                    "text": "Log.e(\"Http\", \"Authorization: Bearer [REDACTED_JWT]\");"
+                  }
+                }
+              }
+            }
+          ],
+          "properties": {
+            "severity": "high",
+            "confidence": "likely",
+            "security-severity": "7.0",
+            "precision": "high",
+            "sourceLanguage": "java",
+            "sources": [
+              "static"
+            ],
+            "runtimeJoinKey": {
+              "canonical_rule_id": "SECRET-JWT-TOKEN",
+              "entity_id": "com/secaudit/fixture/VulnApp.java",
+              "class_name": "com.secaudit.fixture.VulnApp",
+              "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+              "method": "logSession",
+              "hook_class": "",
+              "hook_method": "",
+              "discriminator": "com.secaudit.fixture.VulnApp#logSession",
+              "join_id": "SECRET-JWT-TOKEN|com.secaudit.fixture.VulnApp#logSession"
+            }
+          }
+        },
+        {
+          "ruleId": "WEB-FILE-ACCESS",
+          "kind": "fail",
+          "level": "error",
+          "message": {
+            "text": "WebView file/universal access from file URLs enabled: 2 occurrence(s) across 1 file(s)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 77,
+                  "snippet": {
+                    "text": "settings.setAllowFileAccessFromFileURLs(true);"
+                  }
+                }
+              }
+            },
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 78,
+                  "snippet": {
+                    "text": "settings.setAllowUniversalAccessFromFileURLs(true);"
+                  }
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "8c968fe15e2f58f43bf6719eb9ff5deb48ee2c198b69314a63a8560906309ce7",
+            "primaryLocationLineHash": "797dcd65066127988c944d7beb6cda4eba57589b43003feb17ac15a2f2a27b00"
+          },
+          "relatedLocations": [
+            {
+              "id": 1,
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 78,
+                  "snippet": {
+                    "text": "settings.setAllowUniversalAccessFromFileURLs(true);"
+                  }
+                }
+              }
+            }
+          ],
+          "properties": {
+            "severity": "high",
+            "confidence": "likely",
+            "security-severity": "7.0",
+            "precision": "high",
+            "sourceLanguage": "java",
             "sources": [
               "static"
             ],
@@ -1623,10 +2533,11 @@
           }
         },
         {
-          "ruleId": "IPC-DYNAMIC-LOAD",
+          "ruleId": "WEB-JS-BRIDGE",
+          "kind": "fail",
           "level": "error",
           "message": {
-            "text": "Dynamic code loading (DexClassLoader): 2 occurrence(s) across 1 file(s); impact: Runtime-loaded code cannot be statically audited and is a common hiding place."
+            "text": "JavaScript bridge exposed to WebView: 1 occurrence(s) across 1 file(s)"
           },
           "locations": [
             {
@@ -1635,88 +2546,48 @@
                   "uri": "com/secaudit/fixture/VulnApp.java"
                 },
                 "region": {
-                  "startLine": 16
-                }
-              }
-            },
-            {
-              "physicalLocation": {
-                "artifactLocation": {
-                  "uri": "com/secaudit/fixture/VulnApp.java"
-                },
-                "region": {
-                  "startLine": 125
+                  "startLine": 79,
+                  "snippet": {
+                    "text": "webView.addJavascriptInterface(new Bridge(), \"nativeBridge\");"
+                  }
                 }
               }
             }
           ],
           "partialFingerprints": {
-            "primaryLocationHash": "82252697a7a050cd8a8664d8fb613c81e342cefff24d670c12d220256c91950c"
+            "primaryLocationHash": "f821892b6bdbd77aefb764a19927dde72acd98095ccbe17add019d6eda6ccb17",
+            "primaryLocationLineHash": "8272533d4cfd2e31f568cecd8add9ca822f8d5e725dae88f917cf820fc621bf1"
           },
-          "relatedLocations": [
-            {
-              "id": 1,
-              "physicalLocation": {
-                "artifactLocation": {
-                  "uri": "com/secaudit/fixture/VulnApp.java"
-                },
-                "region": {
-                  "startLine": 125
-                }
-              }
-            }
-          ]
-        },
-        {
-          "ruleId": "SECRET-JWT-TOKEN",
-          "level": "error",
-          "message": {
-            "text": "Hardcoded JSON Web Token (JWT): 2 occurrence(s) across 1 file(s); impact: Hardcoded JWT found in APK; may grant persistent session privileges or bypass authentication."
-          },
-          "locations": [
-            {
-              "physicalLocation": {
-                "artifactLocation": {
-                  "uri": "com/secaudit/fixture/VulnApp.java"
-                },
-                "region": {
-                  "startLine": 31
-                }
-              }
+          "properties": {
+            "severity": "high",
+            "confidence": "likely",
+            "security-severity": "7.0",
+            "precision": "high",
+            "sourceLanguage": "java",
+            "sources": [
+              "static"
+            ],
+            "runtimeJoinKey": {
+              "canonical_rule_id": "WEB-JS-BRIDGE",
+              "entity_id": "com/secaudit/fixture/VulnApp.java",
+              "class_name": "com.secaudit.fixture.VulnApp",
+              "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+              "method": "configureWebView",
+              "hook_class": "",
+              "hook_method": "",
+              "discriminator": "com.secaudit.fixture.VulnApp#configureWebView",
+              "join_id": "WEB-JS-BRIDGE|com.secaudit.fixture.VulnApp#configureWebView"
             },
-            {
-              "physicalLocation": {
-                "artifactLocation": {
-                  "uri": "com/secaudit/fixture/VulnApp.java"
-                },
-                "region": {
-                  "startLine": 130
-                }
-              }
-            }
-          ],
-          "partialFingerprints": {
-            "primaryLocationHash": "203e8ba277f938039158ae906b942ec7d789c39e360df0e88e4ffa09b28c3297"
-          },
-          "relatedLocations": [
-            {
-              "id": 1,
-              "physicalLocation": {
-                "artifactLocation": {
-                  "uri": "com/secaudit/fixture/VulnApp.java"
-                },
-                "region": {
-                  "startLine": 130
-                }
-              }
-            }
-          ]
+            "trustBoundary": "unverified_origin",
+            "trustBoundaryAnnotation": "bridge/file surface (bridge=nativeBridge, universal/file URL access enabled, SSL error proceed()) configured without static loadUrl() origin trace; do not assume remote JS exploitability without confirming loaded origin"
+          }
         },
         {
           "ruleId": "WEB-UNIVERSAL-FILE-ACCESS",
+          "kind": "fail",
           "level": "error",
           "message": {
-            "text": "WebView universal file access enabled: 1 occurrence(s) across 1 file(s); impact: file:// content may then request any origin, letting local files be read by injected script."
+            "text": "WebView universal file access enabled: 1 occurrence(s) across 1 file(s)"
           },
           "locations": [
             {
@@ -1725,15 +2596,24 @@
                   "uri": "com/secaudit/fixture/VulnApp.java"
                 },
                 "region": {
-                  "startLine": 78
+                  "startLine": 78,
+                  "snippet": {
+                    "text": "settings.setAllowUniversalAccessFromFileURLs(true);"
+                  }
                 }
               }
             }
           ],
           "partialFingerprints": {
-            "primaryLocationHash": "04845885d95815df814aeed55b3f8a5949d475b851fcc7fdb30d873575fe2973"
+            "primaryLocationHash": "931f29c77a60608df12f72678015f6d0d8e78916385839db3da924696d40bb9f",
+            "primaryLocationLineHash": "704fa33e8e8ceb92a5834b888e1cbdb64d40b634ff8400cd59e88a49263503d2"
           },
           "properties": {
+            "severity": "high",
+            "confidence": "likely",
+            "security-severity": "7.0",
+            "precision": "high",
+            "sourceLanguage": "java",
             "sources": [
               "static"
             ],
@@ -1754,6 +2634,7 @@
         },
         {
           "ruleId": "MANIFEST-ALLOWBACKUP",
+          "kind": "fail",
           "level": "warning",
           "message": {
             "text": "android:allowBackup=true (data extractable via backup transport): android:allowBackup=\"true\""
@@ -1762,17 +2643,87 @@
             {
               "physicalLocation": {
                 "artifactLocation": {
-                  "uri": "unknown"
+                  "uri": "AndroidManifest.xml"
+                },
+                "properties": {
+                  "logicalLocation": "unknown"
                 }
               }
             }
           ],
           "partialFingerprints": {
-            "primaryLocationHash": "a52dff0aca0ecf892d1f40494f66aef44f92ce86df7b9e75b8d56fe330cd24e4"
+            "primaryLocationHash": "01796a1d01e6d89a55cf7e11aedf9d34a4f9909fdc51bc222f10a8abc167bbd0",
+            "primaryLocationLineHash": "274af8a5ada4859cda2f3099877cb03367148a47485b9d6485bec328e0c25cf2"
+          },
+          "properties": {
+            "severity": "medium",
+            "confidence": "confirmed",
+            "security-severity": "4.0",
+            "precision": "very-high",
+            "sourceLanguage": "xml",
+            "sources": [
+              "static"
+            ],
+            "runtimeJoinKey": {
+              "canonical_rule_id": "MANIFEST-ALLOWBACKUP",
+              "entity_id": "AndroidManifest.xml",
+              "class_name": "",
+              "smali_class": "",
+              "method": "",
+              "hook_class": "",
+              "hook_method": "",
+              "discriminator": "AndroidManifest.xml",
+              "join_id": "MANIFEST-ALLOWBACKUP|AndroidManifest.xml"
+            }
+          }
+        },
+        {
+          "ruleId": "MANIFEST-DEEPLINK",
+          "kind": "fail",
+          "level": "warning",
+          "message": {
+            "text": "Deep link / App Link handler on exported component: .MainActivity <- secureaudit://login"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "AndroidManifest.xml"
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "dfa3bafab104298d64b9b0cdc1d3e80affd3f99844ad88cc67ff71600897165b",
+            "primaryLocationLineHash": "40f6d620e3a03bb1cfece2a7e43d96cdb463398732bce50353436436a571d540"
+          },
+          "properties": {
+            "severity": "medium",
+            "confidence": "confirmed",
+            "security-severity": "4.0",
+            "precision": "very-high",
+            "sourceLanguage": "xml",
+            "sources": [
+              "static"
+            ],
+            "runtimeJoinKey": {
+              "canonical_rule_id": "MANIFEST-DEEPLINK",
+              "entity_id": "AndroidManifest.xml",
+              "class_name": "",
+              "smali_class": "",
+              "method": "",
+              "hook_class": "",
+              "hook_method": "",
+              "discriminator": "AndroidManifest.xml",
+              "join_id": "MANIFEST-DEEPLINK|AndroidManifest.xml"
+            },
+            "reachability": "any_app",
+            "reachabilityAnnotation": "(Exported activity reachable by any third-party app without permission guard; consumes extras: callback, extra)"
           }
         },
         {
           "ruleId": "MANIFEST-EXPORTED-NO-PERM",
+          "kind": "fail",
           "level": "warning",
           "message": {
             "text": "Exported component without permission guard: activity .SecretActivity is exported and declares no android:permission"
@@ -1787,9 +2738,15 @@
             }
           ],
           "partialFingerprints": {
-            "primaryLocationHash": "c08fbff66127397a72e4faf583480e33b8c10d79a8179fa2e0a7778843730fa6"
+            "primaryLocationHash": "da80ae326fb1690bc73f2bf0d5e0820e5f78956c736e3c81bcf5de3cf62441c0",
+            "primaryLocationLineHash": "faeec131fdc7ded81a66e5898db79854bc7ff854d5dfcc69be3e504129b109cc"
           },
           "properties": {
+            "severity": "medium",
+            "confidence": "confirmed",
+            "security-severity": "4.0",
+            "precision": "very-high",
+            "sourceLanguage": "xml",
             "sources": [
               "static"
             ],
@@ -1810,6 +2767,7 @@
         },
         {
           "ruleId": "MANIFEST-EXPORTED-NO-PERM",
+          "kind": "fail",
           "level": "warning",
           "message": {
             "text": "Exported component without permission guard: receiver .BootReceiver is exported and declares no android:permission"
@@ -1824,9 +2782,15 @@
             }
           ],
           "partialFingerprints": {
-            "primaryLocationHash": "c08fbff66127397a72e4faf583480e33b8c10d79a8179fa2e0a7778843730fa6"
+            "primaryLocationHash": "5f804b32becbcb2bc2bfb8d64f53204ba842b903986cbb358a08aa75526e0905",
+            "primaryLocationLineHash": "88def74d87a90a16b8760acb27cbc051e18cddef3dde9759c59494e58016828f"
           },
           "properties": {
+            "severity": "medium",
+            "confidence": "confirmed",
+            "security-severity": "4.0",
+            "precision": "very-high",
+            "sourceLanguage": "xml",
             "sources": [
               "static"
             ],
@@ -1846,47 +2810,59 @@
           }
         },
         {
-          "ruleId": "MANIFEST-DEEPLINK",
+          "ruleId": "CRYPTO-LEGACY",
+          "kind": "fail",
           "level": "warning",
           "message": {
-            "text": "Deep link / App Link handler on exported component: .MainActivity <- secureaudit://login"
+            "text": "Legacy/deprecated cipher or hash: 1 occurrence(s) across 1 file(s)"
           },
           "locations": [
             {
               "physicalLocation": {
                 "artifactLocation": {
-                  "uri": "AndroidManifest.xml"
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 121,
+                  "snippet": {
+                    "text": "return MessageDigest.getInstance(\"MD5\").digest(str.getBytes());"
+                  }
                 }
               }
             }
           ],
           "partialFingerprints": {
-            "primaryLocationHash": "a9762aca0aa724081131b93520b9c8594f1851afaf1ee781d6ba757c93c54a00"
+            "primaryLocationHash": "1dc2b0038aa5af72ba33bb6c74b1ac011a8919401581938d99586f16ef760281",
+            "primaryLocationLineHash": "ea93651e5698cdf91c1f1545bb43e5e18c4c53f72978c0e408dd78002fbc0853"
           },
           "properties": {
+            "severity": "medium",
+            "confidence": "likely",
+            "security-severity": "4.0",
+            "precision": "high",
+            "sourceLanguage": "java",
             "sources": [
               "static"
             ],
             "runtimeJoinKey": {
-              "canonical_rule_id": "MANIFEST-DEEPLINK",
-              "entity_id": "AndroidManifest.xml",
-              "class_name": "",
-              "smali_class": "",
-              "method": "",
+              "canonical_rule_id": "CRYPTO-LEGACY",
+              "entity_id": "com/secaudit/fixture/VulnApp.java",
+              "class_name": "com.secaudit.fixture.VulnApp",
+              "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+              "method": "legacyDigest",
               "hook_class": "",
               "hook_method": "",
-              "discriminator": "AndroidManifest.xml",
-              "join_id": "MANIFEST-DEEPLINK|AndroidManifest.xml"
-            },
-            "reachability": "any_app",
-            "reachabilityAnnotation": "(Exported activity reachable by any third-party app without permission guard; consumes extras: callback, extra)"
+              "discriminator": "com.secaudit.fixture.VulnApp#legacyDigest",
+              "join_id": "CRYPTO-LEGACY|com.secaudit.fixture.VulnApp#legacyDigest"
+            }
           }
         },
         {
-          "ruleId": "CRYPTO-LEGACY",
+          "ruleId": "STORE-EXTERNAL",
+          "kind": "fail",
           "level": "warning",
           "message": {
-            "text": "Legacy/deprecated cipher or hash: 1 occurrence(s) across 1 file(s); impact: MD5/SHA-1, HmacMD5, SHA1withRSA, and DES-family primitives are unsuitable for cryptographic security; non-security contexts (cache keys, filenames, download hashes) are downgraded to info."
+            "text": "Data written to external storage: 1 occurrence(s) across 1 file(s)"
           },
           "locations": [
             {
@@ -1895,20 +2871,46 @@
                   "uri": "com/secaudit/fixture/VulnApp.java"
                 },
                 "region": {
-                  "startLine": 121
+                  "startLine": 156,
+                  "snippet": {
+                    "text": "new FileOutputStream(String.valueOf(Environment.getExternalStorageDirectory()) + \"/secret.jpg\").write(bArr);"
+                  }
                 }
               }
             }
           ],
           "partialFingerprints": {
-            "primaryLocationHash": "b493c39d972382a2329aac7f8967289ebf5db25f023f7cc5889049fbeb577978"
+            "primaryLocationHash": "3dc7cf204523900eb9eb39d040cbb275749534e12cee44bb118d0d549a81054d",
+            "primaryLocationLineHash": "b629da377891c6d834fc5fec7485c621d3cafc1ea6b4f6c70146a549e119c6d1"
+          },
+          "properties": {
+            "severity": "medium",
+            "confidence": "likely",
+            "security-severity": "4.0",
+            "precision": "high",
+            "sourceLanguage": "java",
+            "sources": [
+              "static"
+            ],
+            "runtimeJoinKey": {
+              "canonical_rule_id": "STORE-EXTERNAL",
+              "entity_id": "com/secaudit/fixture/VulnApp.java",
+              "class_name": "com.secaudit.fixture.VulnApp",
+              "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+              "method": "storeExternalImage",
+              "hook_class": "",
+              "hook_method": "",
+              "discriminator": "com.secaudit.fixture.VulnApp#storeExternalImage",
+              "join_id": "STORE-EXTERNAL|com.secaudit.fixture.VulnApp#storeExternalImage"
+            }
           }
         },
         {
           "ruleId": "STORE-PLAINTEXT",
+          "kind": "fail",
           "level": "warning",
           "message": {
-            "text": "Sensitive value written to SharedPreferences, DataStore, or private file without encryption: 4 occurrence(s) across 1 file(s); impact: Plaintext credentials/PII in app-private SharedPreferences, unencrypted Jetpack DataStore, or files; readable when backup or root is available."
+            "text": "Sensitive value written to SharedPreferences, DataStore, or private file without encryption: 4 occurrence(s) across 1 file(s)"
           },
           "locations": [
             {
@@ -1917,7 +2919,10 @@
                   "uri": "com/secaudit/fixture/VulnApp.java"
                 },
                 "region": {
-                  "startLine": 148
+                  "startLine": 148,
+                  "snippet": {
+                    "text": "context.getSharedPreferences(\"creds\", 0).edit().putString(\"auth_token\", [REDACTED]).putString(\"user_pin\", [REDACTED]).putString(\"password\", [REDACTED]).commit();"
+                  }
                 }
               }
             },
@@ -1927,13 +2932,17 @@
                   "uri": "com/secaudit/fixture/VulnApp.java"
                 },
                 "region": {
-                  "startLine": 156
+                  "startLine": 156,
+                  "snippet": {
+                    "text": "new FileOutputStream(String.valueOf(Environment.getExternalStorageDirectory()) + \"/secret.jpg\").write(bArr);"
+                  }
                 }
               }
             }
           ],
           "partialFingerprints": {
-            "primaryLocationHash": "db3210a4c94b98bf414b48e2f44e0c03b347178f817533e28b1e78e0d2ca980e"
+            "primaryLocationHash": "8f1fab9479d83f92dc4643b10901b4519a73637fe90bb6b412ef262524e13e97",
+            "primaryLocationLineHash": "a22adeac1db4700b24ce361399683ec31bf82a13759cddfc7f904c0c710fd3cc"
           },
           "relatedLocations": [
             {
@@ -1943,36 +2952,39 @@
                   "uri": "com/secaudit/fixture/VulnApp.java"
                 },
                 "region": {
-                  "startLine": 156
-                }
-              }
-            }
-          ]
-        },
-        {
-          "ruleId": "STORE-EXTERNAL",
-          "level": "warning",
-          "message": {
-            "text": "Data written to external storage: 1 occurrence(s) across 1 file(s); impact: External storage is globally readable by peer apps on most devices."
-          },
-          "locations": [
-            {
-              "physicalLocation": {
-                "artifactLocation": {
-                  "uri": "com/secaudit/fixture/VulnApp.java"
-                },
-                "region": {
-                  "startLine": 156
+                  "startLine": 156,
+                  "snippet": {
+                    "text": "new FileOutputStream(String.valueOf(Environment.getExternalStorageDirectory()) + \"/secret.jpg\").write(bArr);"
+                  }
                 }
               }
             }
           ],
-          "partialFingerprints": {
-            "primaryLocationHash": "97612bb15432e935d9e7060d6721863ef4d19997bbba2679383e75226204a6de"
+          "properties": {
+            "severity": "medium",
+            "confidence": "likely",
+            "security-severity": "4.0",
+            "precision": "high",
+            "sourceLanguage": "java",
+            "sources": [
+              "static"
+            ],
+            "runtimeJoinKey": {
+              "canonical_rule_id": "STORE-PLAINTEXT",
+              "entity_id": "com/secaudit/fixture/VulnApp.java",
+              "class_name": "com.secaudit.fixture.VulnApp",
+              "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+              "method": "saveToken",
+              "hook_class": "",
+              "hook_method": "",
+              "discriminator": "com.secaudit.fixture.VulnApp#saveToken",
+              "join_id": "STORE-PLAINTEXT|com.secaudit.fixture.VulnApp#saveToken"
+            }
           }
         },
         {
           "ruleId": "MANIFEST-SDK",
+          "kind": "fail",
           "level": "note",
           "message": {
             "text": "Weak SDK levels or missing latest-platform protections: targetSdkVersion=30"
@@ -1981,17 +2993,43 @@
             {
               "physicalLocation": {
                 "artifactLocation": {
-                  "uri": "unknown"
+                  "uri": "AndroidManifest.xml"
+                },
+                "properties": {
+                  "logicalLocation": "unknown"
                 }
               }
             }
           ],
           "partialFingerprints": {
-            "primaryLocationHash": "ef783b58756d49db3966990d105f7fa5d08e327156c53e1aaf349b05fe5858b0"
+            "primaryLocationHash": "8d3c128781c8a0e981f548b16de7f1b7453d8309a58ae35ad573fdb801f10423",
+            "primaryLocationLineHash": "cd9d570263c8e4db9bf37dfec937b8615cab164c56b8dc29b9979e78d15de712"
+          },
+          "properties": {
+            "severity": "low",
+            "confidence": "confirmed",
+            "security-severity": "2.0",
+            "precision": "very-high",
+            "sourceLanguage": "xml",
+            "sources": [
+              "static"
+            ],
+            "runtimeJoinKey": {
+              "canonical_rule_id": "MANIFEST-SDK",
+              "entity_id": "AndroidManifest.xml",
+              "class_name": "",
+              "smali_class": "",
+              "method": "",
+              "hook_class": "",
+              "hook_method": "",
+              "discriminator": "AndroidManifest.xml",
+              "join_id": "MANIFEST-SDK|AndroidManifest.xml"
+            }
           }
         },
         {
           "ruleId": "MANIFEST-EXPORTED-COMPONENTS",
+          "kind": "informational",
           "level": "note",
           "message": {
             "text": "Exported component inventory: activity:.MainActivity(launcher-exempt); activity:.SecretActivity; service:.SyncService; receiver:.BootReceiver; provider:.LeakyProvider"
@@ -2006,9 +3044,15 @@
             }
           ],
           "partialFingerprints": {
-            "primaryLocationHash": "2d90535341dfe084562a7577f11c438caec3c1d3c573ac3fe1b699e5dc489ac4"
+            "primaryLocationHash": "1d60010e7d8aef1ba0e692a4ecd46ed2d1675c4739716c6509a658729f60795e",
+            "primaryLocationLineHash": "42ce7e7d6317c2304bc5d1446deffa734d8fd02428bdf66de774d21b6b35ac5a"
           },
           "properties": {
+            "severity": "info",
+            "confidence": "confirmed",
+            "security-severity": "2.0",
+            "precision": "very-high",
+            "sourceLanguage": "xml",
             "sources": [
               "static"
             ],
@@ -2029,6 +3073,7 @@
         },
         {
           "ruleId": "MANIFEST-SIGNING-MODERN",
+          "kind": "informational",
           "level": "note",
           "message": {
             "text": "APK signed with modern signature schemes (v2/v3+): APK is signed with modern signature schemes: v2 scheme (APK Signature Scheme v2), v3 scheme (APK Signature Scheme v3)"
@@ -2037,16 +3082,787 @@
             {
               "physicalLocation": {
                 "artifactLocation": {
-                  "uri": "APK signature"
+                  "uri": "META-INF/MANIFEST.MF"
+                },
+                "properties": {
+                  "logicalLocation": "APK signature"
                 }
               }
             }
           ],
           "partialFingerprints": {
-            "primaryLocationHash": "3ba74e8e79aef14971d9a0235b323a3fc655f1a52954debb7cfd2e8639eac93b"
+            "primaryLocationHash": "a351e92c006753cb8faf93bb4ca4af37661580214d2b1ec47460bbe7e85ca5d0",
+            "primaryLocationLineHash": "93cbc9740f4f17a66b0ea19fec88daa05405ac4c56b6ad87bcffc7b7dd26738a"
+          },
+          "suppressions": [
+            {
+              "kind": "inSource",
+              "justification": "Positive security control"
+            }
+          ],
+          "properties": {
+            "severity": "info",
+            "confidence": "confirmed",
+            "security-severity": "2.0",
+            "precision": "very-high",
+            "sources": [
+              "static"
+            ],
+            "runtimeJoinKey": {
+              "canonical_rule_id": "MANIFEST-SIGNING-MODERN",
+              "entity_id": "APK signature",
+              "class_name": "",
+              "smali_class": "",
+              "method": "",
+              "hook_class": "",
+              "hook_method": "",
+              "discriminator": "APK signature",
+              "join_id": "MANIFEST-SIGNING-MODERN|APK signature"
+            }
+          }
+        },
+        {
+          "ruleId": "CRYPTO-KEYSTORE",
+          "kind": "review",
+          "level": "error",
+          "message": {
+            "text": "Key material stored outside Android Keystore: 3 occurrence(s) across 1 file(s)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 90,
+                  "snippet": {
+                    "text": "cipher.init(1, new SecretKeySpec(\"[REDACTED]\".getBytes(), \"AES\"));"
+                  }
+                }
+              }
+            },
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 98,
+                  "snippet": {
+                    "text": "cipher.init(1, new SecretKeySpec(\"[REDACTED]\".getBytes(), \"AES\"), new IvParameterSpec(bArr));"
+                  }
+                }
+              }
+            },
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 104,
+                  "snippet": {
+                    "text": "cipher.init(1, new SecretKeySpec(\"[REDACTED]\".getBytes(), \"AES\"), new IvParameterSpec(new byte[]{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}));"
+                  }
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "ae702d456e0420ff74e91280aa6d3804a0091b3f341817b7a70c4f4587aacd2f",
+            "primaryLocationLineHash": "9a5b549d6d12d379ec19b6d14e9728eba0a7c722e97a8afed0ef28eaeeb64a1d"
+          },
+          "relatedLocations": [
+            {
+              "id": 1,
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 98,
+                  "snippet": {
+                    "text": "cipher.init(1, new SecretKeySpec(\"[REDACTED]\".getBytes(), \"AES\"), new IvParameterSpec(bArr));"
+                  }
+                }
+              }
+            },
+            {
+              "id": 2,
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 104,
+                  "snippet": {
+                    "text": "cipher.init(1, new SecretKeySpec(\"[REDACTED]\".getBytes(), \"AES\"), new IvParameterSpec(new byte[]{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}));"
+                  }
+                }
+              }
+            }
+          ],
+          "properties": {
+            "severity": "high",
+            "confidence": "potential",
+            "security-severity": "7.0",
+            "precision": "medium",
+            "lead": true,
+            "sourceLanguage": "java",
+            "sources": [
+              "static"
+            ],
+            "runtimeJoinKey": {
+              "canonical_rule_id": "CRYPTO-KEYSTORE",
+              "entity_id": "com/secaudit/fixture/VulnApp.java",
+              "class_name": "com.secaudit.fixture.VulnApp",
+              "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+              "method": "encryptEcb",
+              "hook_class": "",
+              "hook_method": "",
+              "discriminator": "com.secaudit.fixture.VulnApp#encryptEcb",
+              "join_id": "CRYPTO-KEYSTORE|com.secaudit.fixture.VulnApp#encryptEcb"
+            }
+          }
+        },
+        {
+          "ruleId": "CRYPTO-STATICIV",
+          "kind": "review",
+          "level": "error",
+          "message": {
+            "text": "Hardcoded IV / salt in crypto setup: 1 occurrence(s) across 1 file(s)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 104,
+                  "snippet": {
+                    "text": "cipher.init(1, new SecretKeySpec(\"[REDACTED]\".getBytes(), \"AES\"), new IvParameterSpec(new byte[]{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}));"
+                  }
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "6add91b4a8c64b4174c16f8609098d54fa572a71d5e455fc3dac21be8533047e",
+            "primaryLocationLineHash": "20edeaa2c0ca7e5d31df5653bc7ecefcfe21a69a373487c50711ad2f2be33ddb"
+          },
+          "properties": {
+            "severity": "high",
+            "confidence": "potential",
+            "security-severity": "7.0",
+            "precision": "medium",
+            "lead": true,
+            "sourceLanguage": "java",
+            "sources": [
+              "static"
+            ],
+            "runtimeJoinKey": {
+              "canonical_rule_id": "CRYPTO-STATICIV",
+              "entity_id": "com/secaudit/fixture/VulnApp.java",
+              "class_name": "com.secaudit.fixture.VulnApp",
+              "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+              "method": "encryptStaticIv",
+              "hook_class": "",
+              "hook_method": "",
+              "discriminator": "com.secaudit.fixture.VulnApp#encryptStaticIv",
+              "join_id": "CRYPTO-STATICIV|com.secaudit.fixture.VulnApp#encryptStaticIv"
+            }
+          }
+        },
+        {
+          "ruleId": "IPC-EXEC",
+          "kind": "review",
+          "level": "error",
+          "message": {
+            "text": "Runtime command execution: 1 occurrence(s) across 1 file(s)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 142,
+                  "snippet": {
+                    "text": "Runtime.getRuntime().exec(new String[]{\"su\", \"-c\", \"id\"});"
+                  }
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "0494e97f562181ab211f0f26fd721a293c9e3464cfdf0f3ba14b20719d1f8dd5",
+            "primaryLocationLineHash": "d25d10a7fdf8bf3ccbd788d6a72806e6633cdf214048dfaa4c3a40e894a27783"
+          },
+          "properties": {
+            "severity": "high",
+            "confidence": "potential",
+            "security-severity": "7.0",
+            "precision": "medium",
+            "lead": true,
+            "sourceLanguage": "java",
+            "sources": [
+              "static"
+            ],
+            "runtimeJoinKey": {
+              "canonical_rule_id": "IPC-EXEC",
+              "entity_id": "com/secaudit/fixture/VulnApp.java",
+              "class_name": "com.secaudit.fixture.VulnApp",
+              "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+              "method": "runRootCheck",
+              "hook_class": "",
+              "hook_method": "",
+              "discriminator": "com.secaudit.fixture.VulnApp#runRootCheck",
+              "join_id": "IPC-EXEC|com.secaudit.fixture.VulnApp#runRootCheck"
+            }
+          }
+        },
+        {
+          "ruleId": "SECRET-ASSIGN",
+          "kind": "review",
+          "level": "error",
+          "message": {
+            "text": "Hardcoded credential-shaped literal: Hardcoded credential in resource file (High-entropy (3.91 bits/char) credential literal assigned to sensitive key 'client_secret'); surface: resource"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "assets/config.json"
+                },
+                "region": {
+                  "startLine": 3,
+                  "snippet": {
+                    "text": "\"client_secret\": \"[REDACTED]\""
+                  }
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "3b3df751a6314f0e6f09c67e0dc5b58417172375efae9911189daf9812d95c93",
+            "primaryLocationLineHash": "d631292770951649d54477858aaf3bd844aa91d989efd4df6a5dd0d89547256e"
+          },
+          "properties": {
+            "severity": "high",
+            "confidence": "potential",
+            "security-severity": "7.0",
+            "precision": "medium",
+            "lead": true,
+            "sourceLanguage": "json",
+            "sources": [
+              "static"
+            ],
+            "runtimeJoinKey": {
+              "canonical_rule_id": "SECRET-ASSIGN",
+              "entity_id": "assets/config.json",
+              "class_name": "",
+              "smali_class": "",
+              "method": "",
+              "hook_class": "",
+              "hook_method": "",
+              "discriminator": "assets/config.json",
+              "join_id": "SECRET-ASSIGN|assets/config.json"
+            }
+          }
+        },
+        {
+          "ruleId": "IPC-EXPLICIT-INTENT",
+          "kind": "review",
+          "level": "warning",
+          "message": {
+            "text": "Untrusted Intent extra consumed without validation: 2 occurrence(s) across 1 file(s)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 111,
+                  "snippet": {
+                    "text": "String stringExtra = intent.getStringExtra(\"callback\");"
+                  }
+                }
+              }
+            },
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 113,
+                  "snippet": {
+                    "text": "activity.getIntent().getParcelableExtra(\"extra\");"
+                  }
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "a56bcab6c233902bc04fd5cbb9c3018b271808bc598d2523961efc075a63f606",
+            "primaryLocationLineHash": "c3c27cb08e1da6be46ab74fd5dd5fb18ddad0e5d8639105a7d7301c865e8a62c"
+          },
+          "relatedLocations": [
+            {
+              "id": 1,
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 113,
+                  "snippet": {
+                    "text": "activity.getIntent().getParcelableExtra(\"extra\");"
+                  }
+                }
+              }
+            }
+          ],
+          "properties": {
+            "severity": "medium",
+            "confidence": "potential",
+            "security-severity": "4.0",
+            "precision": "medium",
+            "lead": true,
+            "sourceLanguage": "java",
+            "sources": [
+              "static"
+            ],
+            "runtimeJoinKey": {
+              "canonical_rule_id": "IPC-EXPLICIT-INTENT",
+              "entity_id": "com/secaudit/fixture/VulnApp.java",
+              "class_name": "com.secaudit.fixture.VulnApp",
+              "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+              "method": "handleIntent",
+              "hook_class": "",
+              "hook_method": "",
+              "discriminator": "com.secaudit.fixture.VulnApp#handleIntent",
+              "join_id": "IPC-EXPLICIT-INTENT|com.secaudit.fixture.VulnApp#handleIntent"
+            }
+          }
+        },
+        {
+          "ruleId": "LOG-SENSITIVE",
+          "kind": "review",
+          "level": "warning",
+          "message": {
+            "text": "Possibly sensitive data written to logcat: 1 occurrence(s) across 1 file(s)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 129,
+                  "snippet": {
+                    "text": "Log.d(\"Session\", \"token=\" + str);"
+                  }
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "d89a6394af0372272e7d44a45466eb029343a071a58c96c2941495fda5d47844",
+            "primaryLocationLineHash": "1b124bd2692d675b0a9a6e40e1fe964e24826b52028f8c1f3ea2e7535568443c"
+          },
+          "properties": {
+            "severity": "medium",
+            "confidence": "potential",
+            "security-severity": "4.0",
+            "precision": "medium",
+            "lead": true,
+            "sourceLanguage": "java",
+            "sources": [
+              "static"
+            ],
+            "runtimeJoinKey": {
+              "canonical_rule_id": "LOG-SENSITIVE",
+              "entity_id": "com/secaudit/fixture/VulnApp.java",
+              "class_name": "com.secaudit.fixture.VulnApp",
+              "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+              "method": "logSession",
+              "hook_class": "",
+              "hook_method": "",
+              "discriminator": "com.secaudit.fixture.VulnApp#logSession",
+              "join_id": "LOG-SENSITIVE|com.secaudit.fixture.VulnApp#logSession"
+            }
+          }
+        },
+        {
+          "ruleId": "MANIFEST-TASKAFFINITY",
+          "kind": "review",
+          "level": "warning",
+          "message": {
+            "text": "Task hijacking exposure (taskAffinity/launchMode/reparenting): Activities with explicit allowTaskReparenting, or a custom taskAffinity combined with a single-task launch mode, are task-hijacking targets: .SecretActivity(mode=singleTask,affinity=com.secaudit.fixture.hijack,reparenting=true)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "AndroidManifest.xml"
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "3620cdeb1c90d29482d482ef78fc37cbb3d3ccb9b0c218d51f969721bcd3d93e",
+            "primaryLocationLineHash": "efd6f2dfc1e0f890b1e0ccde03d4eafb2850d7a64667c1cb11c20b6e77a3f1a9"
+          },
+          "properties": {
+            "severity": "medium",
+            "confidence": "potential",
+            "security-severity": "4.0",
+            "precision": "medium",
+            "lead": true,
+            "sourceLanguage": "xml",
+            "sources": [
+              "static"
+            ],
+            "runtimeJoinKey": {
+              "canonical_rule_id": "MANIFEST-TASKAFFINITY",
+              "entity_id": "AndroidManifest.xml",
+              "class_name": "",
+              "smali_class": "",
+              "method": "",
+              "hook_class": "",
+              "hook_method": "",
+              "discriminator": "AndroidManifest.xml",
+              "join_id": "MANIFEST-TASKAFFINITY|AndroidManifest.xml"
+            }
+          }
+        },
+        {
+          "ruleId": "PRIV-BROADCAST",
+          "kind": "review",
+          "level": "warning",
+          "message": {
+            "text": "Sensitive data broadcast without permission: 1 occurrence(s) across 1 file(s)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 67,
+                  "snippet": {
+                    "text": "context.sendBroadcast(intent);"
+                  }
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "cc6c3218af781eb40c549dfebf0c1bd057c2a0b14d77ecd33d21ca55fed349c9",
+            "primaryLocationLineHash": "6d4489c867ec37482fcfc5d19fbc09a4b8ea91f0095a1f160b104ee2bcecc17c"
+          },
+          "properties": {
+            "severity": "medium",
+            "confidence": "potential",
+            "security-severity": "4.0",
+            "precision": "medium",
+            "lead": true,
+            "sourceLanguage": "java",
+            "sources": [
+              "static"
+            ],
+            "runtimeJoinKey": {
+              "canonical_rule_id": "PRIV-BROADCAST",
+              "entity_id": "com/secaudit/fixture/VulnApp.java",
+              "class_name": "com.secaudit.fixture.VulnApp",
+              "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+              "method": "broadcastToken",
+              "hook_class": "",
+              "hook_method": "",
+              "discriminator": "com.secaudit.fixture.VulnApp#broadcastToken",
+              "join_id": "PRIV-BROADCAST|com.secaudit.fixture.VulnApp#broadcastToken"
+            }
+          }
+        },
+        {
+          "ruleId": "WEB-JS-ENABLED",
+          "kind": "review",
+          "level": "note",
+          "message": {
+            "text": "JavaScript enabled in WebView: 1 occurrence(s) across 1 file(s)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 76,
+                  "snippet": {
+                    "text": "settings.setJavaScriptEnabled(true);"
+                  }
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "f143c35db679721c12a701dcf5dcd4f311f4d840f43f9abc06b1b337cd57b2f3",
+            "primaryLocationLineHash": "832f994ce1f6f11629652c6a6b8ada6655e5784c0abe692aff77582f20eb5b5e"
+          },
+          "properties": {
+            "severity": "low",
+            "confidence": "potential",
+            "security-severity": "2.0",
+            "precision": "medium",
+            "lead": true,
+            "sourceLanguage": "java",
+            "sources": [
+              "static"
+            ],
+            "runtimeJoinKey": {
+              "canonical_rule_id": "WEB-JS-ENABLED",
+              "entity_id": "com/secaudit/fixture/VulnApp.java",
+              "class_name": "com.secaudit.fixture.VulnApp",
+              "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+              "method": "configureWebView",
+              "hook_class": "",
+              "hook_method": "",
+              "discriminator": "com.secaudit.fixture.VulnApp#configureWebView",
+              "join_id": "WEB-JS-ENABLED|com.secaudit.fixture.VulnApp#configureWebView"
+            },
+            "trustBoundary": "unverified_origin",
+            "trustBoundaryAnnotation": "bridge/file surface (bridge=nativeBridge, universal/file URL access enabled, SSL error proceed()) configured without static loadUrl() origin trace; do not assume remote JS exploitability without confirming loaded origin"
+          }
+        },
+        {
+          "ruleId": "CRYPTO-NOIV",
+          "kind": "review",
+          "level": "note",
+          "message": {
+            "text": "Symmetric cipher used without an IV: 2 occurrence(s) across 1 file(s)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 95,
+                  "snippet": {
+                    "text": "Cipher cipher = Cipher.getInstance(\"AES/CBC/PKCS5Padding\");"
+                  }
+                }
+              }
+            },
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 103,
+                  "snippet": {
+                    "text": "Cipher cipher = Cipher.getInstance(\"AES/CBC/PKCS5Padding\");"
+                  }
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "4f93a64642877f3514f23db705af7ad2ab99a4e45f9df7ec65b30134c2fb1559",
+            "primaryLocationLineHash": "b5291f1e11a788291bfe3122a63cdfb7480339c2aa8ac6faf95ae372e7e781c2"
+          },
+          "relatedLocations": [
+            {
+              "id": 1,
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 103,
+                  "snippet": {
+                    "text": "Cipher cipher = Cipher.getInstance(\"AES/CBC/PKCS5Padding\");"
+                  }
+                }
+              }
+            }
+          ],
+          "properties": {
+            "severity": "info",
+            "confidence": "potential",
+            "security-severity": "2.0",
+            "precision": "medium",
+            "lead": true,
+            "sourceLanguage": "java",
+            "sources": [
+              "static"
+            ],
+            "runtimeJoinKey": {
+              "canonical_rule_id": "CRYPTO-NOIV",
+              "entity_id": "com/secaudit/fixture/VulnApp.java",
+              "class_name": "com.secaudit.fixture.VulnApp",
+              "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+              "method": "encryptRandomIv",
+              "hook_class": "",
+              "hook_method": "",
+              "discriminator": "com.secaudit.fixture.VulnApp#encryptRandomIv",
+              "join_id": "CRYPTO-NOIV|com.secaudit.fixture.VulnApp#encryptRandomIv"
+            }
+          }
+        },
+        {
+          "ruleId": "MANIFEST-FLAG-SECURE",
+          "kind": "review",
+          "level": "note",
+          "message": {
+            "text": "No FLAG_SECURE protection on activity: no FLAG_SECURE in decompiled sources; sensitive activities without screen-capture protection: .SecretActivity"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "AndroidManifest.xml"
+                },
+                "properties": {
+                  "logicalLocation": "unknown"
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "c4c42bbd48d1a86dbd8f5beb05fda59bb1dfa3f01867f8d77f7761ea8e9bf96e",
+            "primaryLocationLineHash": "59e7c6e27a9c9f51cdd28e0c32daec2a8377307a44413358c2606821a61f43e9"
+          },
+          "properties": {
+            "severity": "info",
+            "confidence": "potential",
+            "security-severity": "2.0",
+            "precision": "medium",
+            "lead": true,
+            "sourceLanguage": "xml",
+            "sources": [
+              "static"
+            ],
+            "runtimeJoinKey": {
+              "canonical_rule_id": "MANIFEST-FLAG-SECURE",
+              "entity_id": "AndroidManifest.xml",
+              "class_name": "",
+              "smali_class": "",
+              "method": "",
+              "hook_class": "",
+              "hook_method": "",
+              "discriminator": "AndroidManifest.xml",
+              "join_id": "MANIFEST-FLAG-SECURE|AndroidManifest.xml"
+            }
+          }
+        },
+        {
+          "ruleId": "MANIFEST-NO-PINNING",
+          "kind": "review",
+          "level": "note",
+          "message": {
+            "text": "No certificate pinning declared: no pin-set in network_security_config and no CertificatePinner in code"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "AndroidManifest.xml"
+                },
+                "properties": {
+                  "logicalLocation": "unknown"
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "e4aaf35fc316c74dd0a1ac5764fce763e52cfb6208a22228ad9ba10e34c34b2f",
+            "primaryLocationLineHash": "9c09abf91dab59d583640d17e02cc9fd7cced6828efcc23f77e8190df6762d1f"
+          },
+          "properties": {
+            "severity": "info",
+            "confidence": "potential",
+            "security-severity": "2.0",
+            "precision": "medium",
+            "lead": true,
+            "sourceLanguage": "xml",
+            "sources": [
+              "static"
+            ],
+            "runtimeJoinKey": {
+              "canonical_rule_id": "MANIFEST-NO-PINNING",
+              "entity_id": "AndroidManifest.xml",
+              "class_name": "",
+              "smali_class": "",
+              "method": "",
+              "hook_class": "",
+              "hook_method": "",
+              "discriminator": "AndroidManifest.xml",
+              "join_id": "MANIFEST-NO-PINNING|AndroidManifest.xml"
+            }
           }
         }
-      ]
+      ],
+      "properties": {
+        "package": "com.secaudit.fixture",
+        "sha256": "5003437ec217ff43e6ceb837a8e396b35f9862898d64ccdc1cceb4df41e7c301",
+        "generated_at": "2026-01-01T00:00:00+0000",
+        "platform": "android",
+        "score": 5,
+        "rating": "critical",
+        "stage_coverage": {
+          "inventory": {
+            "state": "ok",
+            "ran": true,
+            "stale": false,
+            "reason": null
+          },
+          "static": {
+            "state": "ok",
+            "ran": true,
+            "stale": false,
+            "reason": null
+          },
+          "sca": {
+            "state": "not_run",
+            "ran": false,
+            "stale": false,
+            "reason": null
+          },
+          "mobsf": {
+            "state": "not_run",
+            "ran": false,
+            "stale": false,
+            "reason": null
+          },
+          "dynamic": {
+            "state": "not_run",
+            "ran": false,
+            "stale": false,
+            "reason": null
+          },
+          "zap": {
+            "state": "not_run",
+            "ran": false,
+            "stale": false,
+            "reason": null
+          }
+        },
+        "leads_count": 12,
+        "suppressed_count": 0,
+        "honesty_note": "Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); 12 potential lead(s) are itemised in Appendix B and cannot gate the build."
+      }
     }
   ]
 }

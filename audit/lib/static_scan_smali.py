@@ -28,7 +28,7 @@ def _find_undecompiled_smali(ap_root: Path, java_root: Path) -> list[Path]:
     """Identify .smali classes omitted by jadx or whose .java output has decompilation errors."""
     if not ap_root.exists() or not java_root.exists():
         return []
-    clean_java_stems: set[str] = set()
+    clean_java_sources: dict[str, str] = {}
     for jf in java_root.rglob("*"):
         if not jf.is_file() or jf.suffix not in (".java", ".kt"):
             continue
@@ -43,7 +43,7 @@ def _find_undecompiled_smali(ap_root: Path, java_root: Path) -> list[Path]:
                 or "JADX INFO: Can't recover code" in head_text
                 or "JADX ERROR:" in head_text):
             continue
-        clean_java_stems.add(stem)
+        clean_java_sources[stem] = head_text
 
     missing: list[Path] = []
     for sm in sorted(p for p in ap_root.rglob("*.smali") if p.is_file()):
@@ -51,16 +51,45 @@ def _find_undecompiled_smali(ap_root: Path, java_root: Path) -> list[Path]:
         if name == "R.smali" or name.startswith("R$") or name == "BuildConfig.smali":
             continue
         rel = str(sm.relative_to(ap_root))
-        outer_stem = _smali_outer_class_stem(rel)
-        if outer_stem not in clean_java_stems:
-            missing.append(sm)
+        stripped = re.sub(r'^smali(?:_classes\d+)?/', '', rel.lstrip('/'))
+        full_stem = stripped[:-6] if stripped.endswith('.smali') else stripped
+        if full_stem in clean_java_sources:
+            continue
+        dir_part, _, cls_name = full_stem.rpartition('/')
+        if '$' in cls_name:
+            outer_name, inner_name = cls_name.split('$', 1)
+            outer_stem = f"{dir_part}/{outer_name}" if dir_part else outer_name
+            inner_tail = inner_name.rsplit('$', 1)[-1]
+            is_synthetic = (
+                inner_tail.isdigit()
+                or inner_name.startswith('$')
+                or 'ExternalSynthetic' in inner_name
+                or 'Lambda' in inner_name
+            )
+            if outer_stem in clean_java_sources:
+                outer_text = clean_java_sources[outer_stem]
+                if is_synthetic:
+                    continue
+                if inner_name in ("Companion", "DefaultImpls") and (
+                    "@kotlin.Metadata" in outer_text or "@Metadata" in outer_text
+                ):
+                    continue
+                if re.search(rf'\b{re.escape(cls_name.replace("$", "$"))}\b', outer_text):
+                    continue
+                if inner_tail and re.search(
+                    rf'\b(?:class|interface|enum|object)\s+{re.escape(inner_tail)}\b',
+                    outer_text,
+                ):
+                    continue
+        missing.append(sm)
     return missing
 
 
 def scan_smali(root: Path, app_package: str = "",
                include_sdk_sources: bool | None = None,
                cfg: C.Config | dict | None = None,
-               files: list[Path] | None = None) -> list[RM.Finding]:
+               files: list[Path] | None = None,
+               coverage: dict | None = None) -> list[RM.Finding]:
     """Scan apktool smali output.
 
     Used when jadx produces no Java sources, or selectively on `.smali` classes
@@ -99,6 +128,14 @@ def scan_smali(root: Path, app_package: str = "",
                     continue
                 sev = entry["severity"]
                 context_bucket = ""
+                if rule_id in ("CRYPTO-KEYSTORE", "CODE-ZIP-SLIP"):
+                    m_start_w = max(0, text.rfind(".method", 0, m.start()))
+                    m_end_w = text.find(".end method", m.end())
+                    m_win = text[m_start_w:m_end_w if m_end_w != -1 else m.end() + 400]
+                    if rule_id == "CRYPTO-KEYSTORE" and any(ks in m_win for ks in ("AndroidKeyStore", "KeyAgreement", "SecretKeyFactory", "KeyGenerator")):
+                        continue
+                    if rule_id == "CODE-ZIP-SLIP" and any(safe in m_win for safe in ("getCanonicalPath", "canonicalPath", "startsWith")):
+                        continue
                 if rule_id == "CRYPTO-LEGACY":
                     w_start = max(0, m.start() - 300)
                     w_end = min(len(comment_mask), m.end() + 300)
@@ -128,11 +165,17 @@ def scan_smali(root: Path, app_package: str = "",
                     "smali_class": ctx_smali,
                 })
     out: list[RM.Finding] = []
+    comment_only_occ = 0
     for (rule_id, context_bucket, origin, sdk_pkg), locs in hits.items():
         rule = locs[0]["rule"]
         meta = RC.RULE_META.get(rule_id, {})
         positive = rule_id in RC.POSITIVE
-        comment_only = all(ln.get("in_comment") for ln in locs)
+        comment_locs = [ln for ln in locs if ln.get("in_comment")]
+        live_locs = [ln for ln in locs if not ln.get("in_comment")]
+        comment_only_occ += len(comment_locs)
+        comment_only = not live_locs
+        if live_locs and comment_locs:
+            locs = live_locs
         if positive or comment_only:
             sev = "info"
         else:
@@ -182,7 +225,7 @@ def scan_smali(root: Path, app_package: str = "",
             severity=sev,
             masvs=rule["masvs"],
             confidence=conf,
-            evidence=(f"{len(locs)} occurrence(s) in smali; impact: {rule.get('note', '')}"),
+            evidence=f"{len(locs)} occurrence(s) in smali",
             location=f"{first['file']}:{first['line']}",
             snippet=first["snippet"],
             cwe=rule.get("cwe", ""),
@@ -195,4 +238,12 @@ def scan_smali(root: Path, app_package: str = "",
             locations_truncated=(len(locs) > cap),
             extra=extra,
         ))
+    if isinstance(coverage, dict):
+        code_ids = {r["id"] for r in RC.RULES}
+        smali_ids = {r["id"] for r in RC.SMALI_RULES}
+        covered_n = len(code_ids & smali_ids)
+        coverage["code_rules_total"] = len(code_ids)
+        coverage["code_rules_smali_covered"] = covered_n
+        coverage["code_rules_skipped_fallback"] = max(0, len(code_ids) - covered_n)
+        coverage["comment_only_occurrences"] = int(coverage.get("comment_only_occurrences", 0)) + comment_only_occ
     return out

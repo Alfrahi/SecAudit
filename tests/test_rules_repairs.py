@@ -1466,5 +1466,221 @@ class TestRuleOccurrenceCounts(unittest.TestCase):
             )
 
 
+class TestSprint3RuleRefinementsAndPrecision(unittest.TestCase):
+    """P0-1, P0-6, P1-6, P2-3, and P2-6 code/smali scanning checks."""
+
+    def setUp(self):
+        self.old_cfg = C.CONFIG
+        C.load_config()
+
+    def tearDown(self):
+        C.CONFIG = self.old_cfg
+
+    def test_undecompiled_named_inner_class_and_inlined_inner_class(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            ap = root / "apktool"
+            java = root / "jadx" / "sources"
+            (ap / "smali" / "com" / "example").mkdir(parents=True)
+            (java / "com" / "example").mkdir(parents=True)
+
+            (java / "com" / "example" / "Outer.java").write_text(
+                "package com.example;\n"
+                "public class Outer {\n"
+                "  public static class InlinedBridge { }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (ap / "smali" / "com" / "example" / "Outer.smali").write_text(".class Lcom/example/Outer;\n", encoding="utf-8")
+            (ap / "smali" / "com" / "example" / "Outer$1.smali").write_text(".class Lcom/example/Outer$1;\n", encoding="utf-8")
+            (ap / "smali" / "com" / "example" / "Outer$InlinedBridge.smali").write_text(".class Lcom/example/Outer$InlinedBridge;\n", encoding="utf-8")
+            omitted = ap / "smali" / "com" / "example" / "Outer$OmittedInner.smali"
+            omitted.write_text(".class Lcom/example/Outer$OmittedInner;\n", encoding="utf-8")
+
+            missing = S._find_undecompiled_smali(ap, java)
+            self.assertEqual([p.name for p in missing], ["Outer$OmittedInner.smali"])
+
+    def test_p0_6_false_positive_refinements(self):
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td)
+            (src / "Benign.kt").write_text(
+                "package com.example\n"
+                "val pngHeader = byteArrayOf(0x89, 0x50, 0x4E, 0x47)\n",
+                encoding="utf-8",
+            )
+            (src / "EcdhKey.java").write_text(
+                "package com.example;\n"
+                "import javax.crypto.KeyAgreement;\n"
+                "import javax.crypto.spec.SecretKeySpec;\n"
+                "class EcdhKey {\n"
+                "  SecretKeySpec derive(byte[] peerPub) throws Exception {\n"
+                "    KeyAgreement ka = KeyAgreement.getInstance(\"ECDH\");\n"
+                "    byte[] secret = ka.generateSecret();\n"
+                "    return new SecretKeySpec(derivedKeyBytes(secret), \"AES\");\n"
+                "  }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (src / "ScopedStorage.java").write_text(
+                "package com.example;\n"
+                "import android.content.Context;\n"
+                "class ScopedStorage {\n"
+                "  void save(Context ctx) { ctx.getExternalFilesDir(null); }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            findings = S.scan_code(src, target_sdk=34, app_package="com.example")
+            rids = {f.rule_id for f in findings}
+            self.assertNotIn("KT-STATIC-IV", rids)
+            self.assertNotIn("CRYPTO-KEYSTORE", rids)
+            ext = next(f for f in findings if f.rule_id == "STORE-EXTERNAL")
+            self.assertEqual(ext.severity, "info")
+            self.assertEqual(ext.confidence, "potential")
+
+    def test_mixed_comments_metadata_snippets_and_test_path_gating(self):
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "src"
+            (src / "com" / "example").mkdir(parents=True)
+            (src / "com" / "example" / "Mixed.java").write_text(
+                "package com.example;\n"
+                "class Mixed {\n"
+                "  // String a = \"http://commented.invalid/1\";\n"
+                "  String b = \"http://live.example.org/2\";\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (src / "com" / "example" / "MetaClass.java").write_text(
+                "package com.example;\n"
+                "@kotlin.Metadata(d1 = {\"\\u0000\\u0001\\u0002\\u0003\\u0004\\u0005\"})\n"
+                "class MetaClass { String u = \"http://meta.example.org\"; }\n",
+                encoding="utf-8",
+            )
+            (src / "com" / "example" / "AuthTest.java").write_text(
+                "package com.example;\n"
+                "class AuthTest {\n"
+                "  String devUrl = \"http://staging.example.org\";\n"
+                "  String stripe = \"sk_live_000011112222333344445555\";\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            cov: dict = {}
+            findings = S.scan_code(src, app_package="com.example", coverage=cov)
+            self.assertGreaterEqual(cov.get("comment_only_occurrences", 0), 1)
+            live_net = [f for f in findings if f.rule_id == "NET-CLEARTEXT" and not f.extra.get("test_code")]
+            self.assertEqual(len(live_net), 1)
+            self.assertEqual(live_net[0].extra["occurrences"], 2)  # commented line dropped cleanly
+            test_net = [f for f in findings if f.rule_id == "NET-CLEARTEXT" and f.extra.get("test_code")]
+            self.assertEqual(len(test_net), 1)
+            self.assertEqual(test_net[0].severity, "info")
+            self.assertEqual(test_net[0].confidence, "potential")
+            stripe = next(f for f in findings if f.rule_id == "SECRET-STRIPE-KEY")
+            self.assertEqual(stripe.severity, "critical")
+
+            meta_only = Path(td) / "meta_only"
+            meta_only.mkdir()
+            (meta_only / "OnlyMeta.java").write_text(
+                "@kotlin.Metadata(d1 = {\"http://escaped.example.org\\u0000\\u0001\\u0002\\u0003\\u0004\"})\n"
+                "class OnlyMeta {\n"
+                "  void call() {}\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            mf = S.scan_code(meta_only)
+            self.assertEqual(len(mf), 1)
+            self.assertNotIn("@kotlin.Metadata", mf[0].snippet)
+
+    def test_smali_method_boundaries_keystore_scope_and_no_fixture_exemption(self):
+        from lib import static_scan_code as SSC, static_scan_smali as SSM
+
+        self.assertTrue(SSC._is_test_or_debug_path("com/secaudit/fixture/FooMock.java"))
+        self.assertTrue(SSC._is_test_or_debug_path("com/secaudit/fixture/test/Helper.java"))
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            smali = root / "smali" / "com" / "example"
+            smali.mkdir(parents=True)
+            (smali / "Separate.smali").write_text(
+                ".class Lcom/example/Separate;\n"
+                ".super Ljava/lang/Object;\n"
+                ".method m1(Ljava/util/zip/ZipEntry;)V\n"
+                "    invoke-virtual {p1}, Ljava/util/zip/ZipEntry;->getName()Ljava/lang/String;\n"
+                "    move-result-object v0\n"
+                "    return-void\n"
+                ".end method\n"
+                ".method m2([B)Ljavax/crypto/spec/SecretKeySpec;\n"
+                "    new-instance v0, Ljava/io/File;\n"
+                "    const-string v1, \"unrelatedLit\"\n"
+                "    invoke-virtual {v1}, Ljava/lang/String;->getBytes()[B\n"
+                "    move-result-object v1\n"
+                "    const-string v2, \"AES\"\n"
+                "    invoke-direct {v0, p1, v2}, Ljavax/crypto/spec/SecretKeySpec;-><init>([BLjava/lang/String;)V\n"
+                "    return-object v0\n"
+                ".end method\n",
+                encoding="utf-8",
+            )
+            sm_findings = SSM.scan_smali(root / "smali")
+            sm_ids = {f.rule_id for f in sm_findings}
+            self.assertNotIn("CODE-ZIP-SLIP", sm_ids)
+            self.assertNotIn("CRYPTO-HARDCODED-KEY", sm_ids)
+
+            src = root / "src"
+            src.mkdir()
+            (src / "SplitMethods.java").write_text(
+                "import javax.crypto.KeyGenerator;\n"
+                "import javax.crypto.spec.SecretKeySpec;\n"
+                "class SplitMethods {\n"
+                "  public void gen() throws Exception { KeyGenerator.getInstance(\"AES\"); }\n"
+                + ("  // filler comment padding method distance cleanly\n" * 5)
+                + "  public SecretKeySpec bad(byte[] rawKey) { return new SecretKeySpec(rawKey, \"AES\"); }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            java_findings = SSC.scan_code(src)
+            self.assertIn("CRYPTO-KEYSTORE", {f.rule_id for f in java_findings})
+
+    def test_smali_gcm_iv_reuse_requires_static_bytes_within_method(self):
+        from lib import static_scan_smali as SSM
+
+        with tempfile.TemporaryDirectory() as td:
+            sm = Path(td) / "smali" / "com" / "example"
+            sm.mkdir(parents=True)
+            # Benign const-string ("AndroidKeyStore") + SecureRandom.nextBytes must NOT trigger,
+            # nor should AES/GCM in m1 spanning across .end method into m2.
+            (sm / "GcmSafe.smali").write_text(
+                ".class Lcom/example/GcmSafe;\n"
+                ".super Ljava/lang/Object;\n"
+                ".method m1([B)Ljavax/crypto/spec/GCMParameterSpec;\n"
+                "    const-string v0, \"AES/GCM/NoPadding\"\n"
+                "    invoke-virtual {v1, p1}, Ljava/security/SecureRandom;->nextBytes([B)V\n"
+                "    const-string v2, \"AndroidKeyStore\"\n"
+                "    new-instance v3, Ljavax/crypto/spec/GCMParameterSpec;\n"
+                "    invoke-direct {v3, v4, p1}, Ljavax/crypto/spec/GCMParameterSpec;-><init>(I[B)V\n"
+                "    return-object v3\n"
+                ".end method\n"
+                ".method m2()Ljavax/crypto/spec/GCMParameterSpec;\n"
+                "    fill-array-data v1, :array_0\n"
+                "    invoke-direct {v3, v4, v1}, Ljavax/crypto/spec/GCMParameterSpec;-><init>(I[B)V\n"
+                "    return-object v3\n"
+                ".end method\n",
+                encoding="utf-8",
+            )
+            self.assertNotIn("CRYPTO-GCM-IV-REUSE", {f.rule_id for f in SSM.scan_smali(Path(td) / "smali")})
+
+            (sm / "GcmBad.smali").write_text(
+                ".class Lcom/example/GcmBad;\n"
+                ".super Ljava/lang/Object;\n"
+                ".method bad()Ljavax/crypto/spec/GCMParameterSpec;\n"
+                "    const-string v0, \"AES/GCM/NoPadding\"\n"
+                "    const-string v1, \"static-nonce-123\"\n"
+                "    invoke-virtual {v1}, Ljava/lang/String;->getBytes()[B\n"
+                "    move-result-object v1\n"
+                "    invoke-direct {v2, v3, v1}, Ljavax/crypto/spec/GCMParameterSpec;-><init>(I[B)V\n"
+                "    return-object v2\n"
+                ".end method\n",
+                encoding="utf-8",
+            )
+            self.assertIn("CRYPTO-GCM-IV-REUSE", {f.rule_id for f in SSM.scan_smali(Path(td) / "smali")})
+
+
 if __name__ == "__main__":
     unittest.main()

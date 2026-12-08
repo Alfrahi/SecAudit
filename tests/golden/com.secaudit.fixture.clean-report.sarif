@@ -219,10 +219,57 @@
                   ]
                 }
               ]
+            },
+            {
+              "id": "CRYPTO-NOIV",
+              "name": "Symmetric_cipher_used_without_an_IV",
+              "shortDescription": {
+                "text": "Symmetric cipher used without an IV"
+              },
+              "fullDescription": {
+                "text": "CBC/CTR/GCM/CFB/OFB transformation in use; confirm every Cipher.init supplies an IvParameterSpec/GCMParameterSpec."
+              },
+              "defaultConfiguration": {
+                "level": "note"
+              },
+              "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-CRYPTO-1",
+              "properties": {
+                "security-severity": "2.0",
+                "tags": [
+                  "security",
+                  "android",
+                  "MASVS-CRYPTO-1",
+                  "MASWE-0007",
+                  "CWE-329"
+                ]
+              },
+              "help": {
+                "text": "Generate a cryptographically random IV for every encryption operation and prepend/store it with the ciphertext."
+              },
+              "relationships": [
+                {
+                  "target": {
+                    "id": "MASVS-CRYPTO-1",
+                    "index": 2,
+                    "toolComponent": {
+                      "name": "OWASP-MASVS",
+                      "index": 0
+                    }
+                  },
+                  "kinds": [
+                    "relevant"
+                  ]
+                }
+              ]
             }
           ]
         }
       },
+      "invocations": [
+        {
+          "executionSuccessful": true
+        }
+      ],
       "taxonomies": [
         {
           "name": "OWASP-MASVS",
@@ -407,6 +454,7 @@
       "results": [
         {
           "ruleId": "MANIFEST-EXPORTED-COMPONENTS",
+          "kind": "informational",
           "level": "note",
           "message": {
             "text": "Exported component inventory: activity:.MainActivity(launcher-exempt)"
@@ -421,9 +469,15 @@
             }
           ],
           "partialFingerprints": {
-            "primaryLocationHash": "2d90535341dfe084562a7577f11c438caec3c1d3c573ac3fe1b699e5dc489ac4"
+            "primaryLocationHash": "a39ed02f4b70c43662fc5e1af83145a190b79af91d0c98ffd325a0f861112baf",
+            "primaryLocationLineHash": "22f4c7f558c92153109cdc98ac016283fa3900dec7f0e567084f78cf57edd112"
           },
           "properties": {
+            "severity": "info",
+            "confidence": "confirmed",
+            "security-severity": "2.0",
+            "precision": "very-high",
+            "sourceLanguage": "xml",
             "sources": [
               "static"
             ],
@@ -444,6 +498,7 @@
         },
         {
           "ruleId": "MANIFEST-PINNING",
+          "kind": "informational",
           "level": "note",
           "message": {
             "text": "Certificate pinning configured in network_security_config: api.example.com"
@@ -452,17 +507,49 @@
             {
               "physicalLocation": {
                 "artifactLocation": {
-                  "uri": "res/xml/"
+                  "uri": "res/xml/network_security_config.xml"
+                },
+                "properties": {
+                  "logicalLocation": "res/xml/"
                 }
               }
             }
           ],
           "partialFingerprints": {
-            "primaryLocationHash": "1de460111484b6d2ac5d5fb7a27960366e7df9fdd7aa334bb6ec4a9c4a33264d"
+            "primaryLocationHash": "a96d4bce85ecab1d8b49dcffa3f9feadff22bd88e2fd9bdee14b87f444b979e9",
+            "primaryLocationLineHash": "ae5e4cd9ed812bc1fa7bd44db09f96beab91e415274f49e382dd58cb47650ecc"
+          },
+          "suppressions": [
+            {
+              "kind": "inSource",
+              "justification": "Positive security control"
+            }
+          ],
+          "properties": {
+            "severity": "info",
+            "confidence": "confirmed",
+            "security-severity": "2.0",
+            "precision": "very-high",
+            "sourceLanguage": "xml",
+            "sources": [
+              "static"
+            ],
+            "runtimeJoinKey": {
+              "canonical_rule_id": "MANIFEST-PINNING",
+              "entity_id": "res/xml/",
+              "class_name": "",
+              "smali_class": "",
+              "method": "",
+              "hook_class": "",
+              "hook_method": "",
+              "discriminator": "res/xml/",
+              "join_id": "MANIFEST-PINNING|res/xml/"
+            }
           }
         },
         {
           "ruleId": "MANIFEST-SIGNING-MODERN",
+          "kind": "informational",
           "level": "note",
           "message": {
             "text": "APK signed with modern signature schemes (v2/v3+): APK is signed with modern signature schemes: v2 scheme (APK Signature Scheme v2), v3 scheme (APK Signature Scheme v3)"
@@ -471,20 +558,51 @@
             {
               "physicalLocation": {
                 "artifactLocation": {
-                  "uri": "APK signature"
+                  "uri": "META-INF/MANIFEST.MF"
+                },
+                "properties": {
+                  "logicalLocation": "APK signature"
                 }
               }
             }
           ],
           "partialFingerprints": {
-            "primaryLocationHash": "3ba74e8e79aef14971d9a0235b323a3fc655f1a52954debb7cfd2e8639eac93b"
+            "primaryLocationHash": "a351e92c006753cb8faf93bb4ca4af37661580214d2b1ec47460bbe7e85ca5d0",
+            "primaryLocationLineHash": "93cbc9740f4f17a66b0ea19fec88daa05405ac4c56b6ad87bcffc7b7dd26738a"
+          },
+          "suppressions": [
+            {
+              "kind": "inSource",
+              "justification": "Positive security control"
+            }
+          ],
+          "properties": {
+            "severity": "info",
+            "confidence": "confirmed",
+            "security-severity": "2.0",
+            "precision": "very-high",
+            "sources": [
+              "static"
+            ],
+            "runtimeJoinKey": {
+              "canonical_rule_id": "MANIFEST-SIGNING-MODERN",
+              "entity_id": "APK signature",
+              "class_name": "",
+              "smali_class": "",
+              "method": "",
+              "hook_class": "",
+              "hook_method": "",
+              "discriminator": "APK signature",
+              "join_id": "MANIFEST-SIGNING-MODERN|APK signature"
+            }
           }
         },
         {
           "ruleId": "PLAT-SCREEN-PROTECTION",
+          "kind": "informational",
           "level": "note",
           "message": {
-            "text": "Screen capture and recents snapshot protection enabled: 1 occurrence(s) across 1 file(s); impact: Positive control: screen capture or recent-apps task snapshot capture is restricted on the UI surface."
+            "text": "Screen capture and recents snapshot protection enabled: 1 occurrence(s) across 1 file(s)"
           },
           "locations": [
             {
@@ -493,17 +611,49 @@
                   "uri": "com/secaudit/fixture/clean/MainActivity.java"
                 },
                 "region": {
-                  "startLine": 84
+                  "startLine": 84,
+                  "snippet": {
+                    "text": "getWindow().setFlags(8192, 8192);"
+                  }
                 }
               }
             }
           ],
           "partialFingerprints": {
-            "primaryLocationHash": "6d2dcb83cd48219943ac00c45c2d3c7efccd41b2f7f93c900de6005b12cf6c2d"
+            "primaryLocationHash": "d72a288cdc45d2d204116353747c531e4ca129fc6beebf973fe60f6d2c93f6c9",
+            "primaryLocationLineHash": "332c68953a3d6dd8fb650327abc5ca2fa41c249f7c2ec552ba37a1c53b27804b"
+          },
+          "suppressions": [
+            {
+              "kind": "inSource",
+              "justification": "Positive security control"
+            }
+          ],
+          "properties": {
+            "severity": "info",
+            "confidence": "confirmed",
+            "security-severity": "2.0",
+            "precision": "very-high",
+            "sourceLanguage": "java",
+            "sources": [
+              "static"
+            ],
+            "runtimeJoinKey": {
+              "canonical_rule_id": "PLAT-SCREEN-PROTECTION",
+              "entity_id": "com/secaudit/fixture/clean/MainActivity.java",
+              "class_name": "com.secaudit.fixture.clean.MainActivity",
+              "smali_class": "Lcom/secaudit/fixture/clean/MainActivity;",
+              "method": "onCreate",
+              "hook_class": "",
+              "hook_method": "",
+              "discriminator": "com.secaudit.fixture.clean.MainActivity#onCreate",
+              "join_id": "PLAT-SCREEN-PROTECTION|com.secaudit.fixture.clean.MainActivity#onCreate"
+            }
           }
         },
         {
           "ruleId": "SECRET-GOOGLE-API",
+          "kind": "informational",
           "level": "note",
           "message": {
             "text": "Hardcoded Google API key: Hardcoded public_client_key in resource file (Google API key; public client key, verify restrictions in Google Cloud Console); surface: resource"
@@ -515,16 +665,145 @@
                   "uri": "res/values/strings.xml"
                 },
                 "region": {
-                  "startLine": 4
+                  "startLine": 4,
+                  "snippet": {
+                    "text": "<string name=\"google_api_key\">[REDACTED]</string>"
+                  }
                 }
               }
             }
           ],
           "partialFingerprints": {
-            "primaryLocationHash": "e9534cdf7f8f110efac3898a32a2c28daf9b302bbda26d95e1d87126c451c8f0"
+            "primaryLocationHash": "f89e905ec0cd6090c19183709cce826ce6ec57ed96bb8ef82b55a8260b946ba3",
+            "primaryLocationLineHash": "4f36395ff3bc5ab33888da65e84b67052a82ca9237e4305f73ace6be664640c5"
+          },
+          "suppressions": [
+            {
+              "kind": "inSource",
+              "justification": "Positive security control"
+            }
+          ],
+          "properties": {
+            "severity": "info",
+            "confidence": "likely",
+            "security-severity": "2.0",
+            "precision": "high",
+            "sourceLanguage": "xml",
+            "sources": [
+              "static"
+            ],
+            "runtimeJoinKey": {
+              "canonical_rule_id": "SECRET-GOOGLE-API",
+              "entity_id": "res/values/strings.xml",
+              "class_name": "",
+              "smali_class": "",
+              "method": "",
+              "hook_class": "",
+              "hook_method": "",
+              "discriminator": "res/values/strings.xml",
+              "join_id": "SECRET-GOOGLE-API|res/values/strings.xml"
+            }
+          }
+        },
+        {
+          "ruleId": "CRYPTO-NOIV",
+          "kind": "review",
+          "level": "note",
+          "message": {
+            "text": "Symmetric cipher used without an IV: 1 occurrence(s) across 1 file(s)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/clean/MainActivity.java"
+                },
+                "region": {
+                  "startLine": 74,
+                  "snippet": {
+                    "text": "Cipher cipher = Cipher.getInstance(\"AES/GCM/NoPadding\");"
+                  }
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "f54900d6d26ac5862007950a5ea39394e734246bc34cb5ab90648825c02129fa",
+            "primaryLocationLineHash": "8b914e41bcd2fab7b9d4261ffd8a2469717f43514f96cad41b73936a7eb0910b"
+          },
+          "properties": {
+            "severity": "info",
+            "confidence": "potential",
+            "security-severity": "2.0",
+            "precision": "medium",
+            "lead": true,
+            "sourceLanguage": "java",
+            "sources": [
+              "static"
+            ],
+            "runtimeJoinKey": {
+              "canonical_rule_id": "CRYPTO-NOIV",
+              "entity_id": "com/secaudit/fixture/clean/MainActivity.java",
+              "class_name": "com.secaudit.fixture.clean.MainActivity",
+              "smali_class": "Lcom/secaudit/fixture/clean/MainActivity;",
+              "method": "encryptWithKeystore",
+              "hook_class": "",
+              "hook_method": "",
+              "discriminator": "com.secaudit.fixture.clean.MainActivity#encryptWithKeystore",
+              "join_id": "CRYPTO-NOIV|com.secaudit.fixture.clean.MainActivity#encryptWithKeystore"
+            }
           }
         }
-      ]
+      ],
+      "properties": {
+        "package": "com.secaudit.fixture.clean",
+        "sha256": "22eee1124d4d656cc1dda6505415cf05f5946855ae4319305524ff7e9a78b834",
+        "generated_at": "2026-01-01T00:00:00+0000",
+        "platform": "android",
+        "score": 100,
+        "rating": "no material findings",
+        "stage_coverage": {
+          "inventory": {
+            "state": "ok",
+            "ran": true,
+            "stale": false,
+            "reason": null
+          },
+          "static": {
+            "state": "ok",
+            "ran": true,
+            "stale": false,
+            "reason": null
+          },
+          "sca": {
+            "state": "not_run",
+            "ran": false,
+            "stale": false,
+            "reason": null
+          },
+          "mobsf": {
+            "state": "not_run",
+            "ran": false,
+            "stale": false,
+            "reason": null
+          },
+          "dynamic": {
+            "state": "not_run",
+            "ran": false,
+            "stale": false,
+            "reason": null
+          },
+          "zap": {
+            "state": "not_run",
+            "ran": false,
+            "stale": false,
+            "reason": null
+          }
+        },
+        "leads_count": 1,
+        "suppressed_count": 0,
+        "honesty_note": "Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); 1 potential lead(s) are itemised in Appendix B and cannot gate the build."
+      }
     }
   ]
 }

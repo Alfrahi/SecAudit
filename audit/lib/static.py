@@ -42,6 +42,7 @@ from .static_common import (
     _mk,
     annotate_permission_reachability,
     extract_declared_permissions,
+    modulate_reachability_severity,
     relocate_work_paths,
 )
 from .static_decode import (
@@ -670,21 +671,28 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
             include_sdk_sources=effective_sdk_scan,
             cfg=c,
             webview_model=webview_trust,
+            coverage=cov_markers,
         )
         findings += code_findings
         undecompiled_smali = _find_undecompiled_smali(ap, java_root)
         if undecompiled_smali:
+            smali_cov: dict = {}
             smali_extra = scan_smali(
                 ap,
                 app_package=pkg or "",
                 include_sdk_sources=effective_sdk_scan,
                 cfg=c,
                 files=undecompiled_smali,
+                coverage=smali_cov,
             )
             if smali_extra:
                 cov_markers["code_engine"] = "jadx+smali"
                 cov_markers["fallback"] = "partial_smali"
                 cov_markers["partial_smali_files"] = len(undecompiled_smali)
+                if "code_rules_total" in smali_cov:
+                    cov_markers["code_rules_total"] = smali_cov["code_rules_total"]
+                    cov_markers["code_rules_smali_covered"] = smali_cov["code_rules_smali_covered"]
+                    cov_markers["code_rules_skipped_fallback"] = smali_cov["code_rules_skipped_fallback"]
                 cov_markers["notes"].append(
                     f"scanned {len(undecompiled_smali)} undecompiled smali class(es) omitted from jadx output"
                 )
@@ -725,8 +733,15 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
             app_package=pkg or "",
             include_sdk_sources=effective_sdk_scan,
             cfg=c,
+            coverage=cov_markers,
         )
         findings += smali_findings
+        if cov_markers.get("code_rules_total"):
+            cov_markers["notes"].append(
+                f"smali fallback covers {cov_markers.get('code_rules_smali_covered', 0)}/"
+                f"{cov_markers['code_rules_total']} code rules "
+                f"({cov_markers.get('code_rules_skipped_fallback', 0)} Java-AST/Kotlin rules skipped)"
+            )
         if not smali_findings:
             C.warn("smali scan produced nothing either; code-level rules did not run")
             cov_markers["smali_empty"] = True
@@ -746,6 +761,7 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
         annotate_permission_reachability(findings, declared_perms)
     annotate_component_reachability(findings, component_graph)
     annotate_webview_findings(findings, webview_trust)
+    modulate_reachability_severity(findings)
     # flat dicts
     flat = [f.as_dict() for f in findings]
     for f in flat:
@@ -890,6 +906,7 @@ __all__ = [
     "is_launcher_filter",
     "is_release_build",
     "manifest_findings",
+    "modulate_reachability_severity",
     "parse_manifest",
     "scan_code",
     "scan_crossplatform",

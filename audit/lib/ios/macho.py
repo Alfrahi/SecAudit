@@ -78,7 +78,21 @@ _UNSAFE_IMPORT_RULES: dict[str, tuple[str, ...]] = {
     "IOS-MACHO-DYNAMIC-LOADER-IMPORT": ("_dlopen", "dlopen", "_dlsym", "dlsym"),
 }
 _CANARY_SYMS = frozenset({"___stack_chk_guard", "__stack_chk_guard", "___stack_chk_fail", "__stack_chk_fail"})
-_ARC_SYMS = frozenset({"_objc_release", "objc_release", "_objc_retain", "objc_retain", "_objc_autoreleaseReturnValue"})
+_ARC_SYMS = frozenset({
+    "_objc_release",
+    "objc_release",
+    "_objc_retain",
+    "objc_retain",
+    "_objc_autoreleaseReturnValue",
+    "_swift_retain",
+    "swift_retain",
+    "_swift_release",
+    "swift_release",
+    "_swift_unknownObjectRetain",
+    "swift_unknownObjectRetain",
+    "_swift_bridgeObjectRetain",
+    "swift_bridgeObjectRetain",
+})
 _OBJC_INDICATOR_SYMS = frozenset({"_objc_msgSend", "objc_msgSend", "_objc_alloc", "objc_alloc", "_objc_release", "_objc_retain"})
 
 _CCRYPT_SYMS = frozenset({
@@ -943,7 +957,12 @@ def _mk_ios(rule_id: str, confidence: str, evidence: str, *, location: str, extr
     }
 
 
-def evaluate_macho(info: MachoInfo, rel_path: str = "Mach-O") -> list[dict[str, Any]]:
+def evaluate_macho(
+    info: MachoInfo,
+    rel_path: str = "Mach-O",
+    *,
+    bundle_role: str = "app",
+) -> list[dict[str, Any]]:
     """Convert ``MachoInfo`` hardening, symbol, ObjC metadata, and string observations into findings."""
     findings: list[dict[str, Any]] = []
     if not info.has_pie and info.filetype != _MH_DYLIB:
@@ -986,7 +1005,7 @@ def evaluate_macho(info: MachoInfo, rel_path: str = "Mach-O") -> list[dict[str, 
                 extra={"arch": info.arch, "cryptid": info.cryptid},
             )
         )
-    else:
+    elif bundle_role == "app":
         findings.append(
             _mk_ios(
                 "IOS-MACHO-UNENCRYPTED",

@@ -1110,10 +1110,12 @@ class TestReportRenderers(unittest.TestCase):
 
             res_sarif = R.render_app(apk, cfg=cfg, fmt="sarif", include_potential=False)
             sarif_doc = json.loads(res_sarif.path.read_text())
-            sarif_ids = [r["ruleId"] for r in sarif_doc["runs"][0]["results"]]
-            self.assertIn("ACTIVE-HIGH", sarif_ids)
-            self.assertNotIn("SUPPRESSED-CRIT", sarif_ids)
-            self.assertNotIn("LEAD-LOW", sarif_ids)
+            sarif_by_id = {r["ruleId"]: r for r in sarif_doc["runs"][0]["results"]}
+            self.assertIn("ACTIVE-HIGH", sarif_by_id)
+            self.assertEqual(sarif_by_id["ACTIVE-HIGH"]["kind"], "fail")
+            self.assertNotIn("SUPPRESSED-CRIT", sarif_by_id)
+            self.assertIn("LEAD-LOW", sarif_by_id)
+            self.assertEqual(sarif_by_id["LEAD-LOW"]["kind"], "review")
 
             # With include_potential=True: lead is included in primary findings, suppressed remains excluded
             res_json_pot = R.render_app(apk, cfg=cfg, fmt="json", include_potential=True)
@@ -1125,10 +1127,85 @@ class TestReportRenderers(unittest.TestCase):
 
             res_sarif_pot = R.render_app(apk, cfg=cfg, fmt="sarif", include_potential=True)
             sarif_pot_doc = json.loads(res_sarif_pot.path.read_text())
-            sarif_pot_ids = [r["ruleId"] for r in sarif_pot_doc["runs"][0]["results"]]
-            self.assertIn("ACTIVE-HIGH", sarif_pot_ids)
-            self.assertIn("LEAD-LOW", sarif_pot_ids)
-            self.assertNotIn("SUPPRESSED-CRIT", sarif_pot_ids)
+            sarif_pot_by_id = {r["ruleId"]: r for r in sarif_pot_doc["runs"][0]["results"]}
+            self.assertIn("ACTIVE-HIGH", sarif_pot_by_id)
+            self.assertIn("LEAD-LOW", sarif_pot_by_id)
+            self.assertEqual(sarif_pot_by_id["LEAD-LOW"]["kind"], "fail")
+            self.assertNotIn("SUPPRESSED-CRIT", sarif_pot_by_id)
+
+    def test_static_findings_never_claim_runtime_call_and_masvs_table_uses_primary_only(self):
+        static_method = {
+            "rule_id": "NET-TRUST-ALL",
+            "title": "TLS trust",
+            "severity": "critical",
+            "masvs": "MASVS-NETWORK-2",
+            "confidence": "likely",
+            "evidence": "1 occurrence",
+            "location": "Net.java:10",
+            "source": "static",
+            "cls": "com.example.Net",
+            "method": "checkServerTrusted",
+        }
+        static_cls = {
+            "rule_id": "MANIFEST-EXPORTED-NO-PERM",
+            "title": "Exported component",
+            "severity": "high",
+            "masvs": "MASVS-PLATFORM-2",
+            "confidence": "confirmed",
+            "evidence": "service .SyncService",
+            "location": "AndroidManifest.xml",
+            "source": "static",
+            "cls": "com.example.SyncService",
+        }
+        b_m = R._block(static_method, 1)
+        b_c = R._block(static_cls, 2)
+        self.assertNotIn("runtime call:", b_m)
+        self.assertNotIn("runtime call:", b_c)
+        self.assertIn("[static call site: checkServerTrusted]", b_m)
+        self.assertIn("[static class: com.example.SyncService]", b_c)
+
+        # Positives never inflate worst severity in _masvs_table, and leads excluded in render_app §2
+        tbl = R._masvs_table([
+            {"rule_id": "POS-HIGH", "title": "Positive", "severity": "high", "masvs": "MASVS-STORAGE-1", "positive": True, "evidence": "e"},
+            {"rule_id": "SUP-CRIT", "title": "Suppressed", "severity": "critical", "masvs": "MASVS-CRYPTO-1", "suppressed": True, "evidence": "e"},
+            {"rule_id": "ACT-LOW", "title": "Active", "severity": "low", "masvs": "MASVS-CRYPTO-1", "evidence": "e"},
+        ])
+        self.assertIn("| MASVS-STORAGE-1 | 0 | Informational | positive |", tbl)
+        self.assertIn("| MASVS-CRYPTO-1 | 1 | Low | fail |", tbl)
+
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            work = p / "work"
+            reports = p / "reports"
+            work.mkdir()
+            reports.mkdir()
+            app_dir = work / "com.example.pop"
+            app_dir.mkdir()
+            apk = p / "pop.apk"
+            apk.write_bytes(b"PK")
+            (app_dir / "apk.path").write_text(str(apk))
+            C.write_json(app_dir / "inventory.json", {"package": "com.example.pop", "sha256": "abc"})
+            C.write_json(app_dir / "static.json", {
+                "package": "com.example.pop",
+                "findings": [
+                    static_method,
+                    {
+                        "rule_id": "LOG-SENSITIVE",
+                        "title": "Log",
+                        "severity": "medium",
+                        "confidence": "potential",
+                        "masvs": "MASVS-PRIVACY-1",
+                        "location": "Log.java:5",
+                        "evidence": "Log.d",
+                    },
+                ],
+            })
+            cfg = C.Config({"paths": {"work": str(work), "reports": str(reports)}})
+            md = R.render_app(apk, cfg=cfg, fmt="markdown").path.read_text()
+            self.assertNotIn("runtime call:", md)
+            self.assertIn("| MASVS-NETWORK-2 | 1 | Critical | fail |", md)
+            self.assertNotIn("| MASVS-PRIVACY-1 |", md.split("## 2. Coverage by MASVS control", 1)[1].split("## 3.", 1)[0])
+            self.assertIn("penalty=", md.split("### 1.1", 1)[0])
 
     def test_render_app_supports_format_extensions(self):
         with tempfile.TemporaryDirectory() as td:
@@ -1256,6 +1333,59 @@ class TestDeduplicationLogging(unittest.TestCase):
         self.assertIn("RULE-A x2 (exact), RULE-B x1 (exact), UNKNOWN x1 (exact)", msg)
         for secret in ("multi word secret", "top-secret-snippet", "leak_url_key"):
             self.assertNotIn(secret, msg)
+
+    def test_comment_only_nested_extra_filtered_and_explain_score_config(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            work = p / "work"
+            reports = p / "reports"
+            work.mkdir()
+            reports.mkdir()
+            app_dir = work / "com.example.cmt"
+            app_dir.mkdir()
+            apk = p / "cmt.apk"
+            apk.write_bytes(b"PK")
+            (app_dir / "apk.path").write_text(str(apk))
+            C.write_json(app_dir / "inventory.json", {"package": "com.example.cmt", "sha256": "abc"})
+            C.write_json(app_dir / "static.json", {
+                "package": "com.example.cmt",
+                "findings": [
+                    {
+                        "rule_id": "NET-CLEARTEXT",
+                        "title": "Cleartext HTTP endpoint in code",
+                        "severity": "info",
+                        "confidence": "potential",
+                        "masvs": "MASVS-NETWORK-1",
+                        "location": "Net.java:10",
+                        "evidence": "1 occurrence(s) across 1 file(s)",
+                        "extra": {"comment_only": True, "occurrences": 1},
+                    },
+                    {
+                        "rule_id": "IPC-EXEC",
+                        "title": "Command execution via Runtime.exec",
+                        "severity": "high",
+                        "confidence": "likely",
+                        "masvs": "MASVS-CODE-4",
+                        "location": "Exec.java:20",
+                        "evidence": "Runtime.exec called",
+                    },
+                ],
+            })
+
+            cfg_default = C.Config({"paths": {"work": str(work), "reports": str(reports)}})
+            loaded_filtered = R.load_findings("com.example.cmt", cfg=cfg_default)
+            self.assertEqual([f["rule_id"] for f in loaded_filtered], ["IPC-EXEC"])
+            md_with_explain = R.render_app(apk, cfg=cfg_default, fmt="markdown").path.read_text()
+            self.assertIn("penalty=", md_with_explain.split("### 1.1", 1)[0])
+
+            cfg_include = C.Config({
+                "paths": {"work": str(work), "reports": str(reports)},
+                "report": {"include_comment_only": True, "explain_score_in_report": False},
+            })
+            loaded_all = R.load_findings("com.example.cmt", cfg=cfg_include)
+            self.assertEqual(sorted(f["rule_id"] for f in loaded_all), ["IPC-EXEC", "NET-CLEARTEXT"])
+            md_no_explain = R.render_app(apk, cfg=cfg_include, fmt="markdown").path.read_text()
+            self.assertNotIn("penalty=", md_no_explain.split("### 1.1", 1)[0])
 
 
 if __name__ == "__main__":

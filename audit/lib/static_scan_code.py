@@ -741,11 +741,102 @@ def _httpauth_proceeds_inside_callback(text: str, m: re.Match) -> bool:
     return m.end() <= body_end + 1
 
 
+_TEST_CODE_PATH_RE = re.compile(
+    r"(?:^|/)(?:androidTest|test|tests|mock|mocks|fake|fakes|stub|stubs)(?:/|$)"
+    r"|(?:Mock|Fake|Stub|Tests?)\.(?:java|kt)$",
+    re.IGNORECASE,
+)
+_METADATA_LINE_RE = re.compile(r"^\s*@(?:kotlin\.)?Metadata\b")
+_ESCAPE_SEQ_RE = re.compile(r"\\u[0-9a-fA-F]{4}|\\x[0-9a-fA-F]{2}")
+_DYNAMIC_KEYSTORE_DERIVATION_RE = re.compile(
+    r"\b(?:KeyAgreement|SecretKeyFactory|KeyGenerator|AndroidKeyStore|Cipher\.UNWRAP_MODE|PBKDF2|HKDF)\b"
+)
+_EPHEMERAL_KEY_ARG_RE = re.compile(
+    r"^(?:derived|session|shared|ecdh|hkdf|pbkdf|unwrapped|decrypted|ephemeral|keystore|ks|peer|negotiated|wrapped)[A-Za-z0-9_]*$",
+    re.IGNORECASE,
+)
+
+
+def _is_test_or_debug_path(rel: str) -> bool:
+    """Return True when ``rel`` belongs to a test, mock, fake, or stub source file."""
+    norm = str(rel or "").replace("\\", "/").lstrip("/")
+    return bool(_TEST_CODE_PATH_RE.search(norm))
+
+
+def _extract_first_arg(call_after_open: str) -> str:
+    """Return the trimmed first argument expression from ``...args)``."""
+    depth = 0
+    in_quote = False
+    quote_ch = ""
+    chars: list[str] = []
+    i = 0
+    n = min(len(call_after_open), 250)
+    while i < n:
+        ch = call_after_open[i]
+        if in_quote:
+            chars.append(ch)
+            if ch == "\\" and i + 1 < n:
+                i += 1
+                chars.append(call_after_open[i])
+            elif ch == quote_ch:
+                in_quote = False
+        else:
+            if ch in ('"', "'"):
+                in_quote = True
+                quote_ch = ch
+                chars.append(ch)
+            elif ch in ("(", "[", "{"):
+                depth += 1
+                chars.append(ch)
+            elif ch in (")", "]", "}"):
+                if depth == 0:
+                    break
+                depth -= 1
+                chars.append(ch)
+            elif ch == "," and depth == 0:
+                break
+            else:
+                chars.append(ch)
+        i += 1
+    return "".join(chars).strip()
+
+
+def _is_noisy_metadata_or_escaped_line(line: str) -> bool:
+    stripped = line.strip()
+    if not stripped:
+        return True
+    if _METADATA_LINE_RE.match(stripped):
+        return True
+    esc_hits = _ESCAPE_SEQ_RE.findall(stripped)
+    if esc_hits and (len("".join(esc_hits)) > max(12, len(stripped) * 0.30)):
+        return True
+    return False
+
+
+def _clean_code_snippet(text: str, m_start: int, m_end: int) -> str:
+    """Select a concise source snippet near ``m_start``, skipping decompiler ``@Metadata`` noise."""
+    start = text.rfind("\n", 0, m_start) + 1
+    end = text.find("\n", m_start)
+    primary = (text[start:end if end > 0 else None] or "").strip()
+    if not _is_noisy_metadata_or_escaped_line(primary):
+        return primary[:300]
+    lines = text.splitlines()
+    line_idx = text.count("\n", 0, m_start)
+    for offset in (1, 2, 3, 4, 5, 6, 7, 8, -1, -2, -3, -4):
+        idx = line_idx + offset
+        if 0 <= idx < len(lines):
+            cand = lines[idx].strip()
+            if cand and not cand.startswith(("//", "/*", "*")) and not _is_noisy_metadata_or_escaped_line(cand):
+                return cand[:300]
+    return primary[:300]
+
+
 def scan_code(src: Path, target_sdk: int | None = None,
               app_package: str = "",
               include_sdk_sources: bool | None = None,
               cfg: C.Config | dict | None = None,
-              webview_model: dict | None = None) -> list[RM.Finding]:
+              webview_model: dict | None = None,
+              coverage: dict | None = None) -> list[RM.Finding]:
     if not src.exists():
         return []
     c = _effective_cfg(cfg)
@@ -1050,16 +1141,47 @@ def scan_code(src: Path, target_sdk: int | None = None,
                     elif rule_id == "CODE-STRICTMODE-LEAK" and not _strictmode_unguarded(comment_mask, m):
                         continue
 
-                start = text.rfind("\n", 0, m.start()) + 1
-                end = text.find("\n", m.end())
+                elif rule_id == "CRYPTO-KEYSTORE":
+                    first_arg = _extract_first_arg(comment_mask[m.end():m.end() + 260])
+                    if first_arg and _EPHEMERAL_KEY_ARG_RE.match(first_arg.strip()):
+                        continue
+                    is_literal_key = bool(first_arg and (first_arg.lstrip().startswith('"') or ".getBytes(" in first_arg))
+                    if not is_literal_key:
+                        w_start_ks, _ = _method_window(comment_mask, m.start(), back=1200, forward=0)
+                        w_win_ks = comment_mask[w_start_ks:m.start()]
+                        if _DYNAMIC_KEYSTORE_DERIVATION_RE.search(w_win_ks):
+                            continue
+
+                elif rule_id == "STORE-EXTERNAL":
+                    if (
+                        m.group(0) == "getExternalFilesDir"
+                        and target_sdk is not None
+                        and target_sdk >= 29
+                    ):
+                        sev = "info"
+                        c_conf = "potential"
+                        context_bucket = "app_scoped_external"
+
+                is_test_code = (
+                    origin == "app"
+                    and _is_test_or_debug_path(rel)
+                    and not rule_id.startswith("SECRET-")
+                    and rule_id != "KT-COMPANION-SECRET"
+                    and rule_id not in RC.POSITIVE
+                )
+                if is_test_code:
+                    sev = "info"
+                    c_conf = "potential"
+                    context_bucket = f"{context_bucket}:test_code" if context_bucket else "test_code"
+
                 line_no = text.count("\n", 0, m.start()) + 1
-                snippet = (text[start:end if end > 0 else None] or "").strip()[:300]
+                snippet = _clean_code_snippet(text, m.start(), m.end())
                 if ctx_idx is None:
                     ctx_idx = _JavaKotlinContextIndex(text, rel)
                 ctx_cls, ctx_method, ctx_smali = ctx_idx.at(m.start())
                 confidence = (
                     c_conf
-                    if rule_id in ("SECRET-ASSIGN", "WEB-EVALUATE-JS")
+                    if c_conf
                     else entry.get("confidence", "potential")
                 )
                 hits.setdefault((rule_id, context_bucket, origin, sdk_pkg), []).append({
@@ -1070,6 +1192,7 @@ def scan_code(src: Path, target_sdk: int | None = None,
                     "confidence": confidence,
                     "context_bucket": context_bucket,
                     "in_comment": in_comment,
+                    "test_code": is_test_code,
                     "key": C.redact(key) if key else None,
                     "origin": origin,
                     "sdk_package": sdk_pkg,
@@ -1077,10 +1200,17 @@ def scan_code(src: Path, target_sdk: int | None = None,
                     "method": ctx_method,
                     "smali_class": ctx_smali,
                 })
+    comment_only_occ = 0
     for (rule_id, context_bucket, origin, sdk_pkg), locs in hits.items():
         rule = locs[0]["rule"]
         positive = (rule_id in RC.POSITIVE) or (context_bucket == "public_client_key")
-        comment_only = all(ln.get("in_comment") for ln in locs)
+        comment_locs = [ln for ln in locs if ln.get("in_comment")]
+        live_locs = [ln for ln in locs if not ln.get("in_comment")]
+        comment_only_occ += len(comment_locs)
+        comment_only = not live_locs
+        if live_locs and comment_locs:
+            locs = live_locs
+        has_test_code = all(ln.get("test_code") for ln in locs)
         if positive:
             sev = "info"
         elif comment_only:
@@ -1122,6 +1252,8 @@ def scan_code(src: Path, target_sdk: int | None = None,
             extra["method"] = unique_methods[0]
         if comment_only:
             extra["comment_only"] = True
+        if has_test_code:
+            extra["test_code"] = True
         if sdk_pkg:
             extra["sdk_package"] = sdk_pkg
         if context_bucket:
@@ -1131,14 +1263,16 @@ def scan_code(src: Path, target_sdk: int | None = None,
             if k:
                 extra["key"] = k
         conf = "potential" if comment_only else (locs[0].get("confidence") or rule.get("confidence", "potential"))
+        ev_text = f"{len(locs)} occurrence(s) across {len(by_file)} file(s)"
+        if has_test_code:
+            ev_text += "; test/mock source path"
         findings.append(RM.Finding(
             rule_id=rule_id,
             title=rule["title"],
             severity=sev,
             masvs=rule["masvs"],
             confidence=conf,
-            evidence=(f"{len(locs)} occurrence(s) across {len(by_file)} file(s); "
-                      f"impact: {rule.get('note', '')}"),
+            evidence=ev_text,
             location=f"{first_file}:{first_locs[0]['line']}",
             snippet=first_locs[0]["snippet"],
             cwe=rule.get("cwe", ""),
@@ -1162,4 +1296,8 @@ def scan_code(src: Path, target_sdk: int | None = None,
             include_sdk_sources=bool(include_sdk_sources),
         )
     annotate_webview_findings(findings, webview_model)
+    if isinstance(coverage, dict):
+        coverage["comment_only_occurrences"] = (
+            int(coverage.get("comment_only_occurrences", 0)) + comment_only_occ
+        )
     return findings

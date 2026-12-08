@@ -97,9 +97,11 @@ from .log import (
     warn,
 )
 from .misc import (
+    CONF_ORDER,
     SEV_LABEL,
     SEV_ORDER,
     evidence_locations_cap,
+    finding_sort_key,
     max_sev,
     now_iso,
     package_url,
@@ -207,7 +209,7 @@ __all__ = [
     "baseline_path", "parse_iso_date", "check_rule_id_typos",
     "validate_baseline_data",
     # misc
-    "SEV_ORDER", "SEV_LABEL", "max_sev", "evidence_locations_cap",
+    "SEV_ORDER", "CONF_ORDER", "SEV_LABEL", "max_sev", "finding_sort_key", "evidence_locations_cap",
     "read_json", "write_json", "sha256_file", "slugify", "now_iso",
     "package_version", "package_url",
     # Private names kept reachable through the facade: either something in

@@ -434,3 +434,81 @@ def inline_summary(status: dict) -> str:
     if parts:
         text += f" ({', '.join(parts)})"
     return text
+
+
+_OPTIONAL_PLUGIN_ARTEFACTS: tuple[tuple[str, str], ...] = (
+    ("apkid", "findings.apkid.json"),
+    ("osv_scanner", "findings.osv_scanner.json"),
+    ("rizin", "findings.rizin.json"),
+    ("exodus", "findings.exodus.json"),
+    ("syft", "findings.syft.json"),
+    ("r2frida", "findings.r2frida.json"),
+    ("semgrep", "findings.semgrep.json"),
+    ("flowdroid", "findings.flowdroid.json"),
+    ("capa", "findings.capa.json"),
+    ("ghidra", "findings.ghidra.json"),
+    ("androguard", "findings.androguard.json"),
+    ("mitmproxy", "findings.mitmproxy.json"),
+    ("objection", "findings.objection.json"),
+)
+
+
+def plugin_status_notes(
+    base: Path,
+    cfg: C.Config | dict | None = None,
+    *,
+    platform: str = "android",
+) -> dict[str, dict[str, Any]]:
+    """Return status records for optional plugins that ran, failed, or are explicitly enabled.
+
+    Keeps disabled-and-unattempted plugins out of report summaries so default
+    runs stay concise, while surfacing explicit plugin failures (``unavailable``,
+    ``error``, ``timeout``, ``denied_network``) and executed plugin outcomes.
+    """
+    cfg_d = C.as_config(cfg) if cfg is not None else {}
+    analyzers = cfg_d.get("analyzers") if isinstance(cfg_d.get("analyzers"), dict) else {}
+    osv_cfg = cfg_d.get("osv") if isinstance(cfg_d.get("osv"), dict) else {}
+    manifest = C.load_run_manifest(base)
+    out: dict[str, dict[str, Any]] = {}
+    is_ios = str(platform or "").strip().lower() == "ios"
+
+    for name, artefact in _OPTIONAL_PLUGIN_ARTEFACTS:
+        if is_ios and name not in ("osv_scanner", "syft", "mitmproxy"):
+            continue
+        if name == "apkid":
+            enabled = False  # default-enabled core slot; surface only when manifest/artefact records it
+        elif name == "osv_scanner":
+            enabled = bool(osv_cfg.get("scanner_enabled") or (analyzers.get("osv_scanner") or {}).get("enabled"))
+        else:
+            enabled = bool((analyzers.get(name) or {}).get("enabled"))
+
+        marker = manifest.get(name) if isinstance(manifest.get(name), dict) else {}
+        pm_status = str(marker.get("status") or "").strip().lower()
+        reason = str(marker.get("reason") or "").strip()
+        art_exists = (base / artefact).exists()
+
+        if not pm_status and art_exists:
+            pm_status = "ok"
+        elif not pm_status and enabled:
+            pm_status = "not_run"
+            reason = reason or "enabled in config but did not run"
+
+        if not pm_status:
+            continue
+        if pm_status == "not_run" and not enabled and not reason:
+            continue
+        if pm_status == "not_run" and not enabled and name == "apkid":
+            continue
+
+        entry: dict[str, Any] = {
+            "status": pm_status,
+            "enabled": enabled or art_exists or pm_status in ("ok", "ran_no_findings", "partial"),
+        }
+        if reason:
+            entry["reason"] = C.redact(reason)
+        if art_exists:
+            entry["artefact"] = artefact
+        if marker.get("duration_sec") is not None:
+            entry["duration_sec"] = marker["duration_sec"]
+        out[name] = entry
+    return out

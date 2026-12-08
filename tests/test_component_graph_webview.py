@@ -19,6 +19,7 @@ if str(ROOT / "audit") not in sys.path:
 from lib import common as C  # noqa: E402
 from lib import report as R  # noqa: E402
 from lib import report_load as RL  # noqa: E402
+from lib import rules_manifest as RM  # noqa: E402
 from lib import static as S  # noqa: E402
 from lib import static_common as SC  # noqa: E402
 from lib import static_graph as SG  # noqa: E402
@@ -1780,6 +1781,86 @@ class TestSharedParsingHelpers(unittest.TestCase):
         self.assertIn(("com.demo.scale.Helper", "work"), facts["com.demo.scale.BigActivity"]["helpers"])
         self.assertEqual(len(pis), 1)
         self.assertEqual(pis[0]["method"], "big")
+
+    def test_modulate_reachability_severity_reduces_internal_and_preserves_exported(self):
+        findings = [
+            RM.Finding(
+                rule_id="WEB-JS-BRIDGE",
+                title="JavaScript bridge exposed",
+                severity="high",
+                masvs="MASVS-PLATFORM-2",
+                confidence="likely",
+                evidence="addJavascriptInterface inside internal screen",
+                location="com/demo/InternalWebActivity.java:15",
+                reachability="internal",
+                reachability_annotation="component not exported",
+            ),
+            RM.Finding(
+                rule_id="WEB-JS-BRIDGE",
+                title="JavaScript bridge exposed",
+                severity="high",
+                masvs="MASVS-PLATFORM-2",
+                confidence="likely",
+                evidence="addJavascriptInterface inside exported screen",
+                location="com/demo/ExportedWebActivity.java:15",
+                reachability="any_app",
+                reachability_annotation="exported without permission",
+            ),
+            RM.Finding(
+                rule_id="IPC-EXEC",
+                title="Command execution sink",
+                severity="critical",
+                masvs="MASVS-CODE-4",
+                confidence="likely",
+                evidence="Runtime.exec inside launcher activity",
+                location="com/demo/LauncherActivity.java:22",
+                reachability="launcher",
+            ),
+            RM.Finding(
+                rule_id="WEB-JS-BRIDGE",
+                title="Local WebView bridge",
+                severity="low",
+                masvs="MASVS-PLATFORM-2",
+                confidence="potential",
+                evidence="local asset bridge",
+                location="com/demo/LocalWebActivity.java:12",
+                reachability="internal",
+                extra={"trust_boundary": "trusted_local_only"},
+            ),
+            RM.Finding(
+                rule_id="WEB-ASSET-LOADER",
+                title="WebViewAssetLoader used",
+                severity="info",
+                masvs="MASVS-PLATFORM-2",
+                confidence="confirmed",
+                evidence="WebViewAssetLoader present",
+                location="com/demo/SafeWebActivity.java:9",
+                reachability="internal",
+                positive=True,
+            ),
+        ]
+        S.modulate_reachability_severity(findings)
+
+        internal_bridge, exported_bridge, launcher_exec, local_bridge, pos_loader = findings
+        self.assertEqual(internal_bridge.severity, "medium")
+        self.assertEqual(internal_bridge.extra.get("pre_reachability_severity"), "high")
+        self.assertIn("severity reduced high->medium", internal_bridge.reachability_annotation)
+
+        self.assertEqual(exported_bridge.severity, "high")
+        self.assertNotIn("pre_reachability_severity", exported_bridge.extra)
+
+        self.assertEqual(launcher_exec.severity, "high")
+        self.assertEqual(launcher_exec.extra.get("pre_reachability_severity"), "critical")
+
+        self.assertEqual(local_bridge.severity, "low")
+        self.assertNotIn("pre_reachability_severity", local_bridge.extra)
+
+        self.assertEqual(pos_loader.severity, "info")
+
+        sarif = json.loads(R.render_sarif([internal_bridge.as_dict() | internal_bridge.extra], context={"pkg": "com.demo"}))
+        props = sarif["runs"][0]["results"][0]["properties"]
+        self.assertEqual(props["severity"], "medium")
+        self.assertEqual(props["preReachabilitySeverity"], "high")
 
 
 if __name__ == "__main__":

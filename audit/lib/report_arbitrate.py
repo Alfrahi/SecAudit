@@ -156,6 +156,137 @@ def apply_arbitration(findings: list[dict], observations: list[dict] | None = No
     return findings
 
 
+def apply_taint_corroboration(
+    findings: list[dict],
+    cfg: C.Config | dict | None = None,
+) -> list[dict]:
+    """Attach non-promoting FlowDroid taint corroboration metadata onto matching static findings.
+
+    Handles both FlowDroid findings folded into a static finding by ``correlate_findings``
+    and separate ``FLOW-*`` findings sharing a canonical rule ID and compatible entity
+    anchors. Never promotes finding confidence.
+    """
+    _ = cfg
+    flow_candidates: list[dict] = [
+        item for item in findings
+        if isinstance(item, dict)
+        and (
+            "flowdroid" in CORR.sources_of(item)
+            or str(item.get("rule_id") or "").startswith("FLOW-")
+        )
+    ]
+    if not flow_candidates:
+        return findings
+
+    flow_anchors: list[tuple[dict, str, list[dict[str, Any]]]] = []
+    for fl in flow_candidates:
+        if CORR.sources_of(fl) != {"flowdroid"}:
+            continue
+        canon = str(
+            fl.get("canonical_rule_id")
+            or _canonical_rule_id(str(fl.get("rule_id") or ""))
+        ).strip()
+        if canon:
+            flow_anchors.append((fl, canon, CORR.extract_anchors(fl)))
+
+    by_canon_non_flow: dict[str, list[dict]] = {}
+    for f in findings:
+        if not isinstance(f, dict):
+            continue
+        if CORR.sources_of(f) == {"flowdroid"}:
+            continue
+        canon = str(
+            f.get("canonical_rule_id")
+            or _canonical_rule_id(str(f.get("rule_id") or ""))
+        ).strip()
+        if canon:
+            by_canon_non_flow.setdefault(canon, []).append(f)
+
+    for f in findings:
+        if not isinstance(f, dict) or f.get("positive"):
+            continue
+        srcs = CORR.sources_of(f)
+        if srcs == {"flowdroid"}:
+            continue
+        canon = str(
+            f.get("canonical_rule_id")
+            or _canonical_rule_id(str(f.get("rule_id") or ""))
+        ).strip()
+        if not canon:
+            continue
+
+        if "flowdroid" in srcs and len(srcs) > 1:
+            fd_rec = next(
+                (
+                    r for r in (f.get("source_records") or [])
+                    if isinstance(r, dict) and r.get("engine") == "flowdroid"
+                ),
+                {},
+            )
+            fd_ev_entry = next(
+                (
+                    m for m in (f.get("merged_evidence") or [])
+                    if isinstance(m, dict) and m.get("engine") == "flowdroid"
+                ),
+                {},
+            )
+            fd_rid = str(
+                fd_rec.get("rule_id")
+                or fd_ev_entry.get("rule_id")
+                or next((a for a in (f.get("also_reported_as") or []) if str(a).startswith("FLOW-")), "")
+                or "FLOW"
+            )
+            f_extra = f.get("extra") if isinstance(f.get("extra"), dict) else {}
+            corrob: dict[str, Any] = {
+                "state": "taint_corroborated",
+                "engine": "flowdroid",
+                "rule_id": fd_rid,
+                "flows": len(f.get("code_flows") or []),
+                "evidence": C.redact(str(fd_ev_entry.get("evidence") or f.get("evidence") or ""))[:240],
+            }
+            src_loc = str(f.get("source_location") or f_extra.get("source_location") or "").strip()
+            if src_loc:
+                corrob["source_location"] = C.redact(src_loc)
+            if fd_ev_entry.get("location"):
+                corrob["sink_location"] = C.redact(str(fd_ev_entry["location"]))
+            f["corroboration"] = corrob
+            continue
+
+        f_anchors = CORR.extract_anchors(f)
+        single_cand = len(by_canon_non_flow.get(canon) or []) == 1
+        for fl, fl_canon, fl_anch in flow_anchors:
+            if fl is f or fl_canon != canon:
+                continue
+            tier, _ = CORR.match_pair(f_anchors, fl_anch)
+            if tier in ("exact_method", "class_fallback", "smali_fallback") or (
+                tier == "no_context" and single_cand and not CORR.has_entity_context(fl_anch)
+            ):
+                fl_rid = str(
+                    next((a for a in (fl.get("also_reported_as") or []) if str(a).startswith("FLOW-")), "")
+                    or fl.get("rule_id")
+                    or "FLOW"
+                )
+                fl_extra = fl.get("extra") if isinstance(fl.get("extra"), dict) else {}
+                corrob = {
+                    "state": "taint_corroborated",
+                    "engine": "flowdroid",
+                    "rule_id": fl_rid,
+                    "flows": len(fl.get("code_flows") or []),
+                    "evidence": C.redact(str(fl.get("evidence") or ""))[:240],
+                }
+                src_loc = str(fl.get("source_location") or fl_extra.get("source_location") or "").strip()
+                if src_loc:
+                    corrob["source_location"] = C.redact(src_loc)
+                if fl.get("location"):
+                    corrob["sink_location"] = C.redact(str(fl["location"]))
+                f["corroboration"] = corrob
+                if not f.get("code_flows") and isinstance(fl.get("code_flows"), list):
+                    f["code_flows"] = C.redact_data(list(fl["code_flows"]))
+                break
+
+    return findings
+
+
 def _arbitration_section(refuted: list[dict]) -> str:
     """Render the Evidence arbitration section for findings downgraded by dynamic observation."""
     if not refuted:

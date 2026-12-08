@@ -1462,7 +1462,7 @@
       "severity": "high",
       "masvs": "MASVS-NETWORK-1",
       "confidence": "likely",
-      "evidence": "2 occurrence(s) across 2 file(s); impact: Plain HTTP exposes traffic to interception on hostile networks.",
+      "evidence": "2 occurrence(s) across 2 file(s)",
       "location": "com/secaudit/fixture/KotlinSample.java:29",
       "snippet": "URL url = new URL(\"http://api.insecure.org/feed\");",
       "cwe": "CWE-319",
@@ -1493,7 +1493,7 @@
       "origin": "app",
       "sdk_package": "",
       "schema_version": "1.0",
-      "finding_id": "a945f3fce4a5fdbe",
+      "finding_id": "9342d110d48a4617",
       "canonical_rule_id": "NET-CLEARTEXT",
       "taxonomy": {
         "masvs": [
@@ -1519,7 +1519,7 @@
         "id": "com/secaudit/fixture/KotlinSample.java",
         "package": ""
       },
-      "evidence_sha256": "0c9b99aa70802870fbd32d3f555d208547ec20bb6792d7dd392fb7f26d9f2c38",
+      "evidence_sha256": "1239eb45b8a47295dbec7b1e04689d489b04fc501b188ff97854d7effdd48f23",
       "source_records": [
         {
           "engine": "static",
@@ -1556,23 +1556,23 @@
       "severity": "critical",
       "masvs": "MASVS-NETWORK-2",
       "confidence": "likely",
-      "evidence": "2 occurrence(s) across 2 file(s); impact: Ignoring certificate errors permits silent MITM.",
+      "evidence": "2 occurrence(s) across 2 file(s)",
       "location": "com/secaudit/fixture/KotlinSample.java:21",
-      "snippet": "public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {\n            if (handler != null) {\n                handler.proceed();",
+      "snippet": "public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {",
       "cwe": "CWE-295",
       "source": "static",
       "locations": [
         {
           "file": "com/secaudit/fixture/KotlinSample.java",
           "line": 21,
-          "snippet": "public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {\n            if (handler != null) {\n                handler.proceed();",
+          "snippet": "public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {",
           "cls": "com.secaudit.fixture.KotlinSample",
           "smali_class": "Lcom/secaudit/fixture/KotlinSample;"
         },
         {
           "file": "com/secaudit/fixture/VulnApp.java",
           "line": 82,
-          "snippet": "public void onReceivedSslError(WebView webView2, SslErrorHandler sslErrorHandler, SslError sslError) {\n                sslErrorHandler.proceed();",
+          "snippet": "public void onReceivedSslError(WebView webView2, SslErrorHandler sslErrorHandler, SslError sslError) {",
           "cls": "com.secaudit.fixture.VulnApp",
           "method": "configureWebView",
           "smali_class": "Lcom/secaudit/fixture/VulnApp;"
@@ -1589,7 +1589,7 @@
       "origin": "app",
       "sdk_package": "",
       "schema_version": "1.0",
-      "finding_id": "96c00a13d3eb7de8",
+      "finding_id": "950d9721c2ff7cca",
       "canonical_rule_id": "WEB-SSL-ERROR",
       "taxonomy": {
         "masvs": [
@@ -1614,7 +1614,7 @@
         "id": "com/secaudit/fixture/KotlinSample.java",
         "package": ""
       },
-      "evidence_sha256": "eb6df660c39eed1a934d2c4da26c7b5bd0a0ac4f188ddd40a05f50b3f7ad27e7",
+      "evidence_sha256": "b4473e75106d920e89143fc017517763e2df6d1716a6f3c9cdc27d0062b0a7f8",
       "source_records": [
         {
           "engine": "static",
@@ -1651,7 +1651,7 @@
       "severity": "critical",
       "masvs": "MASVS-STORAGE-2",
       "confidence": "confirmed",
-      "evidence": "2 occurrence(s) across 2 file(s); impact: Stripe live secret key grants full access to merchant payment processing and customer records.",
+      "evidence": "2 occurrence(s) across 2 file(s)",
       "location": "com/secaudit/fixture/KotlinSample.java:17",
       "snippet": "public static final String API_SECRET_TOKEN = \"[REDACTED]\";",
       "cwe": "CWE-798",
@@ -1680,7 +1680,7 @@
       "origin": "app",
       "sdk_package": "",
       "schema_version": "1.0",
-      "finding_id": "b773ab554b2ce33f",
+      "finding_id": "52d45c45c66cbbbb",
       "canonical_rule_id": "SECRET-STRIPE-KEY",
       "taxonomy": {
         "masvs": [
@@ -1704,7 +1704,7 @@
         "id": "com/secaudit/fixture/KotlinSample.java",
         "package": ""
       },
-      "evidence_sha256": "eb2bcdbba05edc59429c35370f9674544e5e733237363bc9c8e149b095ef1d3d",
+      "evidence_sha256": "acefb2414823320d857c952a6f919a931c5f440295706bebe748bb21f99823e1",
       "source_records": [
         {
           "engine": "static",
@@ -1741,7 +1741,7 @@
       "severity": "medium",
       "masvs": "MASVS-CRYPTO-2",
       "confidence": "potential",
-      "evidence": "1 occurrence(s) across 1 file(s); impact: Hardcoded byte array used as initialization vector or cryptographic parameter in Kotlin.",
+      "evidence": "1 occurrence(s) across 1 file(s)",
       "location": "com/secaudit/fixture/KotlinSample.java:18",
       "snippet": "private final byte[] insecureIv = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};",
       "cwe": "CWE-1204",
@@ -1765,7 +1765,7 @@
       "origin": "app",
       "sdk_package": "",
       "schema_version": "1.0",
-      "finding_id": "29ff5224a7e7238d",
+      "finding_id": "50ab0529cc72e052",
       "canonical_rule_id": "CRYPTO-STATICIV",
       "taxonomy": {
         "masvs": [
@@ -1788,7 +1788,7 @@
         "id": "com/secaudit/fixture/KotlinSample.java",
         "package": ""
       },
-      "evidence_sha256": "6bea55ca6f8eeed767d16a9c2ebf1f3bcab2edb5c5f09b4a036ef5809bad0fe2",
+      "evidence_sha256": "bc1c246214fbbaadeed71aafb5d5e38a12f6dcdfa8544f2637f425085bf1fc07",
       "source_records": [
         {
           "engine": "static",
@@ -1825,16 +1825,16 @@
       "severity": "high",
       "masvs": "MASVS-NETWORK-2",
       "confidence": "likely",
-      "evidence": "1 occurrence(s) across 1 file(s); impact: Kotlin WebViewClient object expression proceeds through SSL errors unconditionally.",
+      "evidence": "1 occurrence(s) across 1 file(s)",
       "location": "com/secaudit/fixture/KotlinSample.java:19",
-      "snippet": "private final WebViewClient client = new WebViewClient() { // from class: com.secaudit.fixture.KotlinSample$client$1\n        @Override // android.webkit.WebViewClient\n        public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {\n            if (handler != null) {\n  ",
+      "snippet": "private final WebViewClient client = new WebViewClient() { // from class: com.secaudit.fixture.KotlinSample$client$1",
       "cwe": "CWE-295",
       "source": "static",
       "locations": [
         {
           "file": "com/secaudit/fixture/KotlinSample.java",
           "line": 19,
-          "snippet": "private final WebViewClient client = new WebViewClient() { // from class: com.secaudit.fixture.KotlinSample$client$1\n        @Override // android.webkit.WebViewClient\n        public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {\n            if (handler != null) {\n  ",
+          "snippet": "private final WebViewClient client = new WebViewClient() { // from class: com.secaudit.fixture.KotlinSample$client$1",
           "cls": "com.secaudit.fixture.KotlinSample",
           "smali_class": "Lcom/secaudit/fixture/KotlinSample;"
         }
@@ -1851,7 +1851,7 @@
       "origin": "app",
       "sdk_package": "",
       "schema_version": "1.0",
-      "finding_id": "16278d637062d9e1",
+      "finding_id": "d28c8eb98afee8c5",
       "canonical_rule_id": "WEB-SSL-ERROR",
       "taxonomy": {
         "masvs": [
@@ -1876,7 +1876,7 @@
         "id": "com/secaudit/fixture/KotlinSample.java",
         "package": ""
       },
-      "evidence_sha256": "0983576bef09bdf283b9e22c1d112b246163a068081085c3bd5768d2ca318d0e",
+      "evidence_sha256": "e59909bb2faba89681e65ca5cee46dbcd8f185910109015c33e3de9955c32449",
       "source_records": [
         {
           "engine": "static",
@@ -1913,16 +1913,16 @@
       "severity": "high",
       "masvs": "MASVS-NETWORK-1",
       "confidence": "likely",
-      "evidence": "1 occurrence(s) across 1 file(s); impact: Cleartext HTTP or WebSocket endpoint used within Kotlin coroutine or suspending function.",
+      "evidence": "1 occurrence(s) across 1 file(s)",
       "location": "com/secaudit/fixture/KotlinSample.java:28",
-      "snippet": "public final Object fetchExternalData(Continuation<? super String> continuation) {\n        URL url = new URL(\"http://api.insecure.org/feed\");",
+      "snippet": "public final Object fetchExternalData(Continuation<? super String> continuation) {",
       "cwe": "CWE-319",
       "source": "static",
       "locations": [
         {
           "file": "com/secaudit/fixture/KotlinSample.java",
           "line": 28,
-          "snippet": "public final Object fetchExternalData(Continuation<? super String> continuation) {\n        URL url = new URL(\"http://api.insecure.org/feed\");",
+          "snippet": "public final Object fetchExternalData(Continuation<? super String> continuation) {",
           "cls": "com.secaudit.fixture.KotlinSample",
           "smali_class": "Lcom/secaudit/fixture/KotlinSample;"
         }
@@ -1937,7 +1937,7 @@
       "origin": "app",
       "sdk_package": "",
       "schema_version": "1.0",
-      "finding_id": "049cb4f958f4fe00",
+      "finding_id": "7e37a91b71b79b39",
       "canonical_rule_id": "NET-CLEARTEXT",
       "taxonomy": {
         "masvs": [
@@ -1963,7 +1963,7 @@
         "id": "com/secaudit/fixture/KotlinSample.java",
         "package": ""
       },
-      "evidence_sha256": "7a4a1ea58b86d8c4246461dad2dc0154fbdd091f2afc275a0349381b29a1e434",
+      "evidence_sha256": "74f0a64f3d375839ec047835bed6384ec9d408cc27b6f27f4bc2f75dd1329f6f",
       "source_records": [
         {
           "engine": "static",
@@ -2000,16 +2000,16 @@
       "severity": "high",
       "masvs": "MASVS-STORAGE-2",
       "confidence": "potential",
-      "evidence": "1 occurrence(s) across 1 file(s); impact: Hardcoded credential constant defined in Kotlin companion object.",
+      "evidence": "1 occurrence(s) across 1 file(s)",
       "location": "com/secaudit/fixture/KotlinSample.java:15",
-      "snippet": "@Metadata(d1 = {\"\\u0000$\\n\\u0002\\u0018\\u0002\\n\\u0002\\u0010\\u0000\\n\\u0002\\b\\u0003\\n\\u0002\\u0010\\u0012\\n\\u0002\\b\\u0003\\n\\u0002\\u0018\\u0002\\n\\u0002\\b\\u0003\\n\\u0002\\u0010\\u000e\\n\\u0002\\b\\u0002\\u0018\\u0000 \\u000f2\\u00020\\u0001:\\u0001\\u000fB\\u0007¢\\u0006\\u0004\\b\\u0002\\u0010\\u0003J\\u000e\\u0010\\f\\u001a\\u000",
+      "snippet": "public final class KotlinSample {",
       "cwe": "CWE-798",
       "source": "static",
       "locations": [
         {
           "file": "com/secaudit/fixture/KotlinSample.java",
           "line": 15,
-          "snippet": "@Metadata(d1 = {\"\\u0000$\\n\\u0002\\u0018\\u0002\\n\\u0002\\u0010\\u0000\\n\\u0002\\b\\u0003\\n\\u0002\\u0010\\u0012\\n\\u0002\\b\\u0003\\n\\u0002\\u0018\\u0002\\n\\u0002\\b\\u0003\\n\\u0002\\u0010\\u000e\\n\\u0002\\b\\u0002\\u0018\\u0000 \\u000f2\\u00020\\u0001:\\u0001\\u000fB\\u0007¢\\u0006\\u0004\\b\\u0002\\u0010\\u0003J\\u000e\\u0010\\f\\u001a\\u000",
+          "snippet": "public final class KotlinSample {",
           "cls": "com.secaudit.fixture.KotlinSample",
           "smali_class": "Lcom/secaudit/fixture/KotlinSample;"
         }
@@ -2024,7 +2024,7 @@
       "origin": "app",
       "sdk_package": "",
       "schema_version": "1.0",
-      "finding_id": "cfe15f762be36395",
+      "finding_id": "9e46123c38e895b8",
       "canonical_rule_id": "SECRET-ASSIGN",
       "taxonomy": {
         "masvs": [
@@ -2048,7 +2048,7 @@
         "id": "com/secaudit/fixture/KotlinSample.java",
         "package": ""
       },
-      "evidence_sha256": "955e11a805526544e0f2f109b30f0a4697685ca92ece1fc8d4a9de4966717903",
+      "evidence_sha256": "61e80f86b94747c07ef74e4f183c179f0bf174c60f48743a84ca6fb6cab6e9a2",
       "source_records": [
         {
           "engine": "static",
@@ -2085,7 +2085,7 @@
       "severity": "high",
       "masvs": "MASVS-CRYPTO-1",
       "confidence": "likely",
-      "evidence": "1 occurrence(s) across 1 file(s); impact: ECB mode (and bare Cipher.getInstance(\"AES\"), which defaults to ECB/PKCS5 on Android) leaks plaintext structure; identical blocks map to identical ciphertext.",
+      "evidence": "1 occurrence(s) across 1 file(s)",
       "location": "com/secaudit/fixture/VulnApp.java:89",
       "snippet": "Cipher cipher = Cipher.getInstance(\"AES/ECB/PKCS5Padding\");",
       "cwe": "CWE-327",
@@ -2111,7 +2111,7 @@
       "origin": "app",
       "sdk_package": "",
       "schema_version": "1.0",
-      "finding_id": "84ac6ffb36117ab8",
+      "finding_id": "e419a728e7b9e187",
       "canonical_rule_id": "CRYPTO-ECB",
       "taxonomy": {
         "masvs": [
@@ -2137,7 +2137,7 @@
         "id": "com/secaudit/fixture/VulnApp.java",
         "package": ""
       },
-      "evidence_sha256": "b1fc1df42054209cdc4505aadc4e3e967c6155848ca96a5ccdbad5137b871444",
+      "evidence_sha256": "27d9082af5e2472f9ac74ff4c4c1ef72b59614b7ace768027ff4d756f96cf3b8",
       "source_records": [
         {
           "engine": "static",
@@ -2174,7 +2174,7 @@
       "severity": "info",
       "masvs": "MASVS-CRYPTO-1",
       "confidence": "potential",
-      "evidence": "2 occurrence(s) across 1 file(s); impact: CBC/CTR/GCM/CFB/OFB transformation in use; confirm every Cipher.init supplies an IvParameterSpec/GCMParameterSpec.",
+      "evidence": "2 occurrence(s) across 1 file(s)",
       "location": "com/secaudit/fixture/VulnApp.java:95",
       "snippet": "Cipher cipher = Cipher.getInstance(\"AES/CBC/PKCS5Padding\");",
       "cwe": "CWE-329",
@@ -2207,7 +2207,7 @@
       "origin": "app",
       "sdk_package": "",
       "schema_version": "1.0",
-      "finding_id": "46e0f1375b50b910",
+      "finding_id": "0367726dc3dac86f",
       "canonical_rule_id": "CRYPTO-NOIV",
       "taxonomy": {
         "masvs": [
@@ -2233,7 +2233,7 @@
         "id": "com/secaudit/fixture/VulnApp.java",
         "package": ""
       },
-      "evidence_sha256": "587ae51ab18eee46ded7ea9fe753387b4d7bafaa8b1d75a324ca6ee086cb8ec6",
+      "evidence_sha256": "7cfc1ef2ecdf8a47a76c3acc32e6340eaa511178bcc1116d68199905c594aa64",
       "source_records": [
         {
           "engine": "static",
@@ -2270,7 +2270,7 @@
       "severity": "medium",
       "masvs": "MASVS-CRYPTO-2",
       "confidence": "likely",
-      "evidence": "1 occurrence(s) across 1 file(s); impact: MD5/SHA-1, HmacMD5, SHA1withRSA, and DES-family primitives are unsuitable for cryptographic security; non-security contexts (cache keys, filenames, download hashes) are downgraded to info.",
+      "evidence": "1 occurrence(s) across 1 file(s)",
       "location": "com/secaudit/fixture/VulnApp.java:121",
       "snippet": "return MessageDigest.getInstance(\"MD5\").digest(str.getBytes());",
       "cwe": "CWE-327",
@@ -2297,7 +2297,7 @@
       "origin": "app",
       "sdk_package": "",
       "schema_version": "1.0",
-      "finding_id": "eabfe847cb99e51d",
+      "finding_id": "605e05041d52e9c7",
       "canonical_rule_id": "CRYPTO-LEGACY",
       "taxonomy": {
         "masvs": [
@@ -2317,7 +2317,7 @@
         "id": "com/secaudit/fixture/VulnApp.java",
         "package": ""
       },
-      "evidence_sha256": "fb892bde3382a5f869ac29b6ec2c985a747ab59835d156ed53f71dfacfe2a298",
+      "evidence_sha256": "97439719f28c5288b5bf0cdd7f84cb05f9f79634cd4625ed86e7b66b95ba18b8",
       "source_records": [
         {
           "engine": "static",
@@ -2354,7 +2354,7 @@
       "severity": "high",
       "masvs": "MASVS-CRYPTO-2",
       "confidence": "potential",
-      "evidence": "1 occurrence(s) across 1 file(s); impact: Static IV/salt defeats semantic security; must be random per record.",
+      "evidence": "1 occurrence(s) across 1 file(s)",
       "location": "com/secaudit/fixture/VulnApp.java:104",
       "snippet": "cipher.init(1, new SecretKeySpec(\"[REDACTED]\".getBytes(), \"AES\"), new IvParameterSpec(new byte[]{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}));",
       "cwe": "CWE-1204",
@@ -2380,7 +2380,7 @@
       "origin": "app",
       "sdk_package": "",
       "schema_version": "1.0",
-      "finding_id": "d27086fecbfe9197",
+      "finding_id": "6d8b908b67f41e96",
       "canonical_rule_id": "CRYPTO-STATICIV",
       "taxonomy": {
         "masvs": [
@@ -2403,7 +2403,7 @@
         "id": "com/secaudit/fixture/VulnApp.java",
         "package": ""
       },
-      "evidence_sha256": "919548f5b768e249e0271e6a18f8b061d03013a805b2a658e5b8417eb29b7c38",
+      "evidence_sha256": "51fe82b87db769018d41c3e338d788ca1f82dce11c0611128891cab41fa1ee97",
       "source_records": [
         {
           "engine": "static",
@@ -2440,7 +2440,7 @@
       "severity": "high",
       "masvs": "MASVS-CRYPTO-1",
       "confidence": "potential",
-      "evidence": "3 occurrence(s) across 1 file(s); impact: Keys derived from string literals live in the APK and are extractable.",
+      "evidence": "3 occurrence(s) across 1 file(s)",
       "location": "com/secaudit/fixture/VulnApp.java:90",
       "snippet": "cipher.init(1, new SecretKeySpec(\"[REDACTED]\".getBytes(), \"AES\"));",
       "cwe": "CWE-922",
@@ -2481,7 +2481,7 @@
       "origin": "app",
       "sdk_package": "",
       "schema_version": "1.0",
-      "finding_id": "a1c1aecf9920329e",
+      "finding_id": "60bbe1710b7b6a37",
       "canonical_rule_id": "CRYPTO-KEYSTORE",
       "taxonomy": {
         "masvs": [
@@ -2507,7 +2507,7 @@
         "id": "com/secaudit/fixture/VulnApp.java",
         "package": ""
       },
-      "evidence_sha256": "3ac5d21a94f9072333e07e90980b3f3d233962448ab53f86bc196076b1480be1",
+      "evidence_sha256": "4575502e2889c20ac88cdaf9a2351a51047cdb716db6d6aee31ac1b1a73ae8e9",
       "source_records": [
         {
           "engine": "static",
@@ -2544,16 +2544,16 @@
       "severity": "critical",
       "masvs": "MASVS-NETWORK-2",
       "confidence": "likely",
-      "evidence": "1 occurrence(s) across 1 file(s); impact: Non-throwing checkServerTrusted body or SSLContext.init with a trust-all manager disables PKI validation entirely; bodies that throw on failure are the secure pattern and are excluded.",
+      "evidence": "1 occurrence(s) across 1 file(s)",
       "location": "com/secaudit/fixture/VulnApp.java:52",
-      "snippet": "public void checkServerTrusted(X509Certificate[] x509CertificateArr, String str) {\n                }",
+      "snippet": "public void checkServerTrusted(X509Certificate[] x509CertificateArr, String str) {",
       "cwe": "CWE-295",
       "source": "static",
       "locations": [
         {
           "file": "com/secaudit/fixture/VulnApp.java",
           "line": 52,
-          "snippet": "public void checkServerTrusted(X509Certificate[] x509CertificateArr, String str) {\n                }",
+          "snippet": "public void checkServerTrusted(X509Certificate[] x509CertificateArr, String str) {",
           "cls": "com.secaudit.fixture.VulnApp",
           "method": "badTrustManager",
           "smali_class": "Lcom/secaudit/fixture/VulnApp;"
@@ -2570,7 +2570,7 @@
       "origin": "app",
       "sdk_package": "",
       "schema_version": "1.0",
-      "finding_id": "a4f72b83acc99408",
+      "finding_id": "30f1b8fe4a4e957a",
       "canonical_rule_id": "NET-TRUST-ALL",
       "taxonomy": {
         "masvs": [
@@ -2595,7 +2595,7 @@
         "id": "com/secaudit/fixture/VulnApp.java",
         "package": ""
       },
-      "evidence_sha256": "d564107036aa5f1ff5fac5b0293eb6db693bdf47536e8bf9375246b69229d922",
+      "evidence_sha256": "a13c048504b521313fe239956ec8fc201c19f0cbe3909e4e74ea8d3a221ed0ab",
       "source_records": [
         {
           "engine": "static",
@@ -2632,7 +2632,7 @@
       "severity": "medium",
       "masvs": "MASVS-STORAGE-1",
       "confidence": "likely",
-      "evidence": "4 occurrence(s) across 1 file(s); impact: Plaintext credentials/PII in app-private SharedPreferences, unencrypted Jetpack DataStore, or files; readable when backup or root is available.",
+      "evidence": "4 occurrence(s) across 1 file(s)",
       "location": "com/secaudit/fixture/VulnApp.java:148",
       "snippet": "context.getSharedPreferences(\"creds\", 0).edit().putString(\"auth_token\", [REDACTED]).putString(\"user_pin\", [REDACTED]).putString(\"password\", [REDACTED]).commit();",
       "cwe": "CWE-312",
@@ -2682,7 +2682,7 @@
       "origin": "app",
       "sdk_package": "",
       "schema_version": "1.0",
-      "finding_id": "3d15debbae34c2c2",
+      "finding_id": "57c406a5ba3e0534",
       "canonical_rule_id": "STORE-PLAINTEXT",
       "taxonomy": {
         "masvs": [
@@ -2709,7 +2709,7 @@
         "id": "com/secaudit/fixture/VulnApp.java",
         "package": ""
       },
-      "evidence_sha256": "7ebbea3f399f8eb057d7d4516ffcf33d833d29ec236d40c6f7d1dae1e1a5ffff",
+      "evidence_sha256": "e38b3a3b09b6b8eb3e6d37bed26f28e633baa0e635dd392a4f566a39a0a86a7b",
       "source_records": [
         {
           "engine": "static",
@@ -2746,7 +2746,7 @@
       "severity": "medium",
       "masvs": "MASVS-STORAGE-1",
       "confidence": "likely",
-      "evidence": "1 occurrence(s) across 1 file(s); impact: External storage is globally readable by peer apps on most devices.",
+      "evidence": "1 occurrence(s) across 1 file(s)",
       "location": "com/secaudit/fixture/VulnApp.java:156",
       "snippet": "new FileOutputStream(String.valueOf(Environment.getExternalStorageDirectory()) + \"/secret.jpg\").write(bArr);",
       "cwe": "CWE-312",
@@ -2776,7 +2776,7 @@
         "CWE-522"
       ],
       "schema_version": "1.0",
-      "finding_id": "ae77bda5529f2947",
+      "finding_id": "9251746367a8eec2",
       "canonical_rule_id": "STORE-EXTERNAL",
       "taxonomy": {
         "masvs": [
@@ -2804,7 +2804,7 @@
         "id": "com/secaudit/fixture/VulnApp.java",
         "package": ""
       },
-      "evidence_sha256": "1fd15b73ee703bac11a14b8db013ff05c53f8886487471dc21c0f55d0a9a6370",
+      "evidence_sha256": "92f3973c96e8d439c91e04ed1525af9098c77fa72325dfa3cc06da866e24edf0",
       "source_records": [
         {
           "engine": "static",
@@ -2841,7 +2841,7 @@
       "severity": "medium",
       "masvs": "MASVS-PRIVACY-1",
       "confidence": "potential",
-      "evidence": "1 occurrence(s) across 1 file(s); impact: Logcat is readable by any app with READ_LOGS on older platforms.",
+      "evidence": "1 occurrence(s) across 1 file(s)",
       "location": "com/secaudit/fixture/VulnApp.java:129",
       "snippet": "Log.d(\"Session\", \"token=\" + str);",
       "cwe": "CWE-532",
@@ -2867,7 +2867,7 @@
       "origin": "app",
       "sdk_package": "",
       "schema_version": "1.0",
-      "finding_id": "7f54bea24e756989",
+      "finding_id": "9f442d243ba16f19",
       "canonical_rule_id": "LOG-SENSITIVE",
       "taxonomy": {
         "masvs": [
@@ -2890,7 +2890,7 @@
         "id": "com/secaudit/fixture/VulnApp.java",
         "package": ""
       },
-      "evidence_sha256": "6479dd41e61e9ece06447e4bc2f5b3d61bf5339fec840b46c26d192e9caeb322",
+      "evidence_sha256": "4accf7d8ba297cf8f10fb982e6f80dfbefe9c7c1e2a14f41ac333cb02fdd6423",
       "source_records": [
         {
           "engine": "static",
@@ -2927,7 +2927,7 @@
       "severity": "high",
       "masvs": "MASVS-PLATFORM-2",
       "confidence": "likely",
-      "evidence": "1 occurrence(s) across 1 file(s); impact: Injected objects are reachable by any page the WebView loads.",
+      "evidence": "1 occurrence(s) across 1 file(s)",
       "location": "com/secaudit/fixture/VulnApp.java:79",
       "snippet": "webView.addJavascriptInterface(new Bridge(), \"nativeBridge\");",
       "cwe": "CWE-749",
@@ -2955,7 +2955,7 @@
       "origin": "app",
       "sdk_package": "",
       "schema_version": "1.0",
-      "finding_id": "063c0597564192a2",
+      "finding_id": "796a6d213b883faf",
       "canonical_rule_id": "WEB-JS-BRIDGE",
       "taxonomy": {
         "masvs": [
@@ -2974,7 +2974,7 @@
         "id": "com/secaudit/fixture/VulnApp.java",
         "package": ""
       },
-      "evidence_sha256": "cdf7b352f1377d384075b41a34babf13ab468cd8ce7be4fe36c80104ba551290",
+      "evidence_sha256": "a7a2ec42e85762a3d205419eefff56acd25f0ce158081b2e49e42d5d1e3a689a",
       "source_records": [
         {
           "engine": "static",
@@ -3011,7 +3011,7 @@
       "severity": "low",
       "masvs": "MASVS-PLATFORM-2",
       "confidence": "potential",
-      "evidence": "1 occurrence(s) across 1 file(s); impact: Only an issue when combined with remote content or bridges.",
+      "evidence": "1 occurrence(s) across 1 file(s)",
       "location": "com/secaudit/fixture/VulnApp.java:76",
       "snippet": "settings.setJavaScriptEnabled(true);",
       "cwe": "CWE-749",
@@ -3039,7 +3039,7 @@
       "origin": "app",
       "sdk_package": "",
       "schema_version": "1.0",
-      "finding_id": "c04e87fa03846c87",
+      "finding_id": "8cb602315920a7aa",
       "canonical_rule_id": "WEB-JS-ENABLED",
       "taxonomy": {
         "masvs": [
@@ -3062,7 +3062,7 @@
         "id": "com/secaudit/fixture/VulnApp.java",
         "package": ""
       },
-      "evidence_sha256": "efd856a3c53f5e032546b4845abb0f36251cf0619fdf7ba1914c6754117cfb9b",
+      "evidence_sha256": "8f66a9f6f17eef40d55792cfb00f64319e1bd1740f927d4f42af23496e303153",
       "source_records": [
         {
           "engine": "static",
@@ -3099,7 +3099,7 @@
       "severity": "high",
       "masvs": "MASVS-PLATFORM-2",
       "confidence": "likely",
-      "evidence": "2 occurrence(s) across 1 file(s); impact: Allows file:// pages to reach local data and other origins.",
+      "evidence": "2 occurrence(s) across 1 file(s)",
       "location": "com/secaudit/fixture/VulnApp.java:77",
       "snippet": "settings.setAllowFileAccessFromFileURLs(true);",
       "cwe": "CWE-79",
@@ -3135,7 +3135,7 @@
       "origin": "app",
       "sdk_package": "",
       "schema_version": "1.0",
-      "finding_id": "ca691f96a540617c",
+      "finding_id": "94f9767d4e65c133",
       "canonical_rule_id": "WEB-FILE-ACCESS",
       "taxonomy": {
         "masvs": [
@@ -3160,7 +3160,7 @@
         "id": "com/secaudit/fixture/VulnApp.java",
         "package": ""
       },
-      "evidence_sha256": "79d9a328250c47bd8a48dcd6c22c630970988a60c2d66f0ecf0c8bca87590343",
+      "evidence_sha256": "c9bbee723d7208d0f969457d97aa7ef627815e6b1fb7f5ced75b303f574472f8",
       "source_records": [
         {
           "engine": "static",
@@ -3197,7 +3197,7 @@
       "severity": "high",
       "masvs": "MASVS-PLATFORM-1",
       "confidence": "potential",
-      "evidence": "1 occurrence(s) across 1 file(s); impact: Native execution widens impact of any code-exec flaw.",
+      "evidence": "1 occurrence(s) across 1 file(s)",
       "location": "com/secaudit/fixture/VulnApp.java:142",
       "snippet": "Runtime.getRuntime().exec(new String[]{\"su\", \"-c\", \"id\"});",
       "cwe": "CWE-78",
@@ -3223,7 +3223,7 @@
       "origin": "app",
       "sdk_package": "",
       "schema_version": "1.0",
-      "finding_id": "ebb233c694714f12",
+      "finding_id": "4dc6f31ca7d17d16",
       "canonical_rule_id": "IPC-EXEC",
       "taxonomy": {
         "masvs": [
@@ -3246,7 +3246,7 @@
         "id": "com/secaudit/fixture/VulnApp.java",
         "package": ""
       },
-      "evidence_sha256": "738acbc267f11098824a10e4987cbe4aaa37c7ba7f60f5763dcb0da3b81e0ec7",
+      "evidence_sha256": "7340baeaca8ebdd55fca9e1d2bf154522b3db6c813f6b671a9a08edd749ce2b3",
       "source_records": [
         {
           "engine": "static",
@@ -3283,7 +3283,7 @@
       "severity": "medium",
       "masvs": "MASVS-PLATFORM-3",
       "confidence": "potential",
-      "evidence": "2 occurrence(s) across 1 file(s); impact: Intent extras from exported components are attacker-controlled.",
+      "evidence": "2 occurrence(s) across 1 file(s)",
       "location": "com/secaudit/fixture/VulnApp.java:111",
       "snippet": "String stringExtra = intent.getStringExtra(\"callback\");",
       "cwe": "CWE-20",
@@ -3317,7 +3317,7 @@
       "origin": "app",
       "sdk_package": "",
       "schema_version": "1.0",
-      "finding_id": "9fce35a22e939a10",
+      "finding_id": "b8c05e499d248596",
       "canonical_rule_id": "IPC-EXPLICIT-INTENT",
       "taxonomy": {
         "masvs": [
@@ -3336,7 +3336,7 @@
         "id": "com/secaudit/fixture/VulnApp.java",
         "package": ""
       },
-      "evidence_sha256": "ba99dd299958e90fb6c77526d336df1b4d43a25a0acb462fa6a3d94575ba29ab",
+      "evidence_sha256": "a112802902630d498623fb856f3515c8589a14995452ac386f161655d91eca7f",
       "source_records": [
         {
           "engine": "static",
@@ -3373,7 +3373,7 @@
       "severity": "high",
       "masvs": "MASVS-RESILIENCE-2",
       "confidence": "likely",
-      "evidence": "2 occurrence(s) across 1 file(s); impact: Runtime-loaded code cannot be statically audited and is a common hiding place.",
+      "evidence": "2 occurrence(s) across 1 file(s)",
       "location": "com/secaudit/fixture/VulnApp.java:16",
       "snippet": "import dalvik.system.DexClassLoader;",
       "cwe": "CWE-470",
@@ -3406,7 +3406,7 @@
       "origin": "app",
       "sdk_package": "",
       "schema_version": "1.0",
-      "finding_id": "ab47e511cd8fe600",
+      "finding_id": "f85ea6f54a9b3c4f",
       "canonical_rule_id": "IPC-DYNAMIC-LOAD",
       "taxonomy": {
         "masvs": [
@@ -3425,7 +3425,7 @@
         "id": "com/secaudit/fixture/VulnApp.java",
         "package": ""
       },
-      "evidence_sha256": "55722cee2e68e108998bd01b052cdc12af4a42d38a05ecd9083277b830bbc1bb",
+      "evidence_sha256": "d1317b1d0fd9b427e8712cca172d19076bad574c58356831768c67d668595319",
       "source_records": [
         {
           "engine": "static",
@@ -3462,7 +3462,7 @@
       "severity": "medium",
       "masvs": "MASVS-PRIVACY-1",
       "confidence": "potential",
-      "evidence": "1 occurrence(s) across 1 file(s); impact: Unprotected broadcasts are visible to any receiver-declaring app.",
+      "evidence": "1 occurrence(s) across 1 file(s)",
       "location": "com/secaudit/fixture/VulnApp.java:67",
       "snippet": "context.sendBroadcast(intent);",
       "cwe": "CWE-927",
@@ -3488,7 +3488,7 @@
       "origin": "app",
       "sdk_package": "",
       "schema_version": "1.0",
-      "finding_id": "d9b247c16e4639ad",
+      "finding_id": "035cac32001df502",
       "canonical_rule_id": "PRIV-BROADCAST",
       "taxonomy": {
         "masvs": [
@@ -3511,7 +3511,7 @@
         "id": "com/secaudit/fixture/VulnApp.java",
         "package": ""
       },
-      "evidence_sha256": "8745b723c9e81ee1531d48c776a8d076c965881bd57e35ba0e005a16dab6eaea",
+      "evidence_sha256": "597cd23cf5afb29094cc3433ec900b1665036e897b0886cebc360f506c412821",
       "source_records": [
         {
           "engine": "static",
@@ -3548,7 +3548,7 @@
       "severity": "critical",
       "masvs": "MASVS-CRYPTO-1",
       "confidence": "confirmed",
-      "evidence": "3 occurrence(s) across 1 file(s); impact: Symmetric cryptographic keys hardcoded as byte arrays or string literals can be extracted by decompilation.",
+      "evidence": "3 occurrence(s) across 1 file(s)",
       "location": "com/secaudit/fixture/VulnApp.java:90",
       "snippet": "cipher.init(1, new SecretKeySpec(\"[REDACTED]\".getBytes(), \"AES\"));",
       "cwe": "CWE-321",
@@ -3589,7 +3589,7 @@
       "origin": "app",
       "sdk_package": "",
       "schema_version": "1.0",
-      "finding_id": "4d7721d8c4b5d6e6",
+      "finding_id": "a64acf0fae58100e",
       "canonical_rule_id": "CRYPTO-HARDCODED-KEY",
       "taxonomy": {
         "masvs": [
@@ -3611,7 +3611,7 @@
         "id": "com/secaudit/fixture/VulnApp.java",
         "package": ""
       },
-      "evidence_sha256": "0b0f9472aa0e9fc7f539956dddfd3cc7cbc30d353eb2edbb6c6c5097d0ae0397",
+      "evidence_sha256": "4575502e2889c20ac88cdaf9a2351a51047cdb716db6d6aee31ac1b1a73ae8e9",
       "source_records": [
         {
           "engine": "static",
@@ -3648,7 +3648,7 @@
       "severity": "high",
       "masvs": "MASVS-STORAGE-2",
       "confidence": "likely",
-      "evidence": "2 occurrence(s) across 1 file(s); impact: Hardcoded JWT found in APK; may grant persistent session privileges or bypass authentication.",
+      "evidence": "2 occurrence(s) across 1 file(s)",
       "location": "com/secaudit/fixture/VulnApp.java:31",
       "snippet": "public static final String AUTH_TOKEN = \"[REDACTED]\";",
       "cwe": "CWE-798",
@@ -3681,7 +3681,7 @@
       "origin": "app",
       "sdk_package": "",
       "schema_version": "1.0",
-      "finding_id": "0e2dcf4e72c24b62",
+      "finding_id": "2484c39d0ae33c6f",
       "canonical_rule_id": "SECRET-JWT-TOKEN",
       "taxonomy": {
         "masvs": [
@@ -3705,7 +3705,7 @@
         "id": "com/secaudit/fixture/VulnApp.java",
         "package": ""
       },
-      "evidence_sha256": "62a752a5e47d6921d1ed483ca65130776d736f4a1e7a66042fdbfc456314777f",
+      "evidence_sha256": "fe36590a1ed949b53479a1517a76d980e265eb4c6d4865a0f1feb4c8f845b590",
       "source_records": [
         {
           "engine": "static",
@@ -3742,7 +3742,7 @@
       "severity": "high",
       "masvs": "MASVS-PLATFORM-2",
       "confidence": "likely",
-      "evidence": "1 occurrence(s) across 1 file(s); impact: file:// content may then request any origin, letting local files be read by injected script.",
+      "evidence": "1 occurrence(s) across 1 file(s)",
       "location": "com/secaudit/fixture/VulnApp.java:78",
       "snippet": "settings.setAllowUniversalAccessFromFileURLs(true);",
       "cwe": "CWE-79",
@@ -3770,7 +3770,7 @@
       "origin": "app",
       "sdk_package": "",
       "schema_version": "1.0",
-      "finding_id": "8c0d6249997cbca3",
+      "finding_id": "904dfd48d9afc6b5",
       "canonical_rule_id": "WEB-UNIVERSAL-FILE-ACCESS",
       "taxonomy": {
         "masvs": [
@@ -3795,7 +3795,7 @@
         "id": "com/secaudit/fixture/VulnApp.java",
         "package": ""
       },
-      "evidence_sha256": "b598ac075bc86b15cea4f98dbe8d102292e07f5b5be6e3dd0e358b45eaccc1f1",
+      "evidence_sha256": "68a6b78beff63a1875dd3eec2d12a5e4e68bcbc3a51c4301b8db83a3498f76fa",
       "source_records": [
         {
           "engine": "static",
@@ -4964,6 +4964,7 @@
     "decompile": "partial",
     "decompile_error_files": 1,
     "code_engine": "jadx",
+    "comment_only_occurrences": 0,
     "native_scan": {
       "libraries_total": 1,
       "libraries_scanned": 1,
@@ -4993,12 +4994,12 @@
     "reused_decode": false,
     "reused_decompile": false,
     "reused_findings": false,
-    "key": "9fca83cbe061b706_f5909967702b1e5f1c36ac1f",
+    "key": "9fca83cbe061b706_ca7f98d7767da722e89fccaf",
     "tool_versions": {
       "apktool": "3.0.3",
       "jadx": "1.5.6"
     },
-    "analyzer_version": "static/1.3+0.1.0+dc0d640b3442",
+    "analyzer_version": "static/1.3+0.1.0+70c79a095cab",
     "reason": "cold_miss"
   },
   "generated_at": "2026-01-01T00:00:00+0000"

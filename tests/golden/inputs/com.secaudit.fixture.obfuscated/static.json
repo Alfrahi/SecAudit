@@ -1454,12 +1454,410 @@
       }
     },
     {
+      "rule_id": "SECRET-JWT-TOKEN",
+      "title": "Hardcoded JSON Web Token (JWT)",
+      "severity": "high",
+      "masvs": "MASVS-STORAGE-2",
+      "confidence": "likely",
+      "evidence": "5 occurrence(s) in smali",
+      "location": "smali/com/secaudit/fixture/BootReceiver.smali:26",
+      "snippet": "const-string v0, \"[REDACTED_JWT]\"",
+      "cwe": "CWE-798",
+      "source": "static",
+      "locations": [
+        {
+          "file": "smali/com/secaudit/fixture/BootReceiver.smali",
+          "line": 26,
+          "snippet": "const-string v0, \"[REDACTED_JWT]\"",
+          "cls": "com.secaudit.fixture.BootReceiver",
+          "method": "onReceive",
+          "smali_class": "Lcom/secaudit/fixture/BootReceiver;"
+        },
+        {
+          "file": "smali/com/secaudit/fixture/MainActivity.smali",
+          "line": 53,
+          "snippet": "const-string v1, \"[REDACTED_JWT]\"",
+          "cls": "com.secaudit.fixture.MainActivity",
+          "method": "onCreate",
+          "smali_class": "Lcom/secaudit/fixture/MainActivity;"
+        },
+        {
+          "file": "smali/com/secaudit/fixture/SyncService.smali",
+          "line": 34,
+          "snippet": "const-string p2, \"[REDACTED_JWT]\"",
+          "cls": "com.secaudit.fixture.SyncService",
+          "method": "onStartCommand",
+          "smali_class": "Lcom/secaudit/fixture/SyncService;"
+        },
+        {
+          "file": "smali/com/secaudit/fixture/VulnApp$Bridge.smali",
+          "line": 49,
+          "snippet": "const-string v0, \"[REDACTED_JWT]\"",
+          "cls": "com.secaudit.fixture.VulnApp$Bridge",
+          "method": "getToken",
+          "smali_class": "Lcom/secaudit/fixture/VulnApp$Bridge;"
+        },
+        {
+          "file": "smali/com/secaudit/fixture/VulnApp.smali",
+          "line": 17,
+          "snippet": ".field public static final AUTH_TOKEN:[REDACTED] = \"[REDACTED_JWT]\"",
+          "cls": "com.secaudit.fixture.VulnApp",
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+        }
+      ],
+      "description": "Hardcoded JWT found in bytecode; may grant persistent session privileges.",
+      "impact": "Hardcoded JWT found in bytecode; may grant persistent session privileges.",
+      "remediation": "Remove hardcoded JWT tokens from code; request dynamic tokens from your OAuth/OIDC authorization server.",
+      "verify": "Search sources for eyJ* tokens and verify tokens are obtained via runtime network authentication.",
+      "engine": "smali",
+      "occurrences": 5,
+      "origin": "app",
+      "sdk_package": "",
+      "schema_version": "1.0",
+      "finding_id": "fc982ab3be867c0f",
+      "canonical_rule_id": "SECRET-JWT-TOKEN",
+      "taxonomy": {
+        "masvs": [
+          "MASVS-STORAGE-2"
+        ],
+        "maswe": [
+          "MASWE-0001",
+          "MASWE-0004"
+        ],
+        "mastg_tests": [
+          "MASTG-TEST-0207",
+          "MASTG-TEST-0287",
+          "MASTG-TEST-0320"
+        ],
+        "cwe": [
+          "CWE-798"
+        ]
+      },
+      "entity": {
+        "type": "file",
+        "id": "smali/com/secaudit/fixture/BootReceiver.smali",
+        "package": ""
+      },
+      "evidence_sha256": "029cac1dd80842c6fdce3c2d8fd619a40a34941df8ce56eebab553848fdc187f",
+      "source_records": [
+        {
+          "engine": "static",
+          "rule_id": "SECRET-JWT-TOKEN",
+          "severity": "high",
+          "confidence": "likely",
+          "analyzer": "static/1.0",
+          "tool_version": "",
+          "raw_finding_id": "",
+          "artefact": "static.json"
+        }
+      ],
+      "provenance": {
+        "first_seen": "",
+        "run_id": "",
+        "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
+        "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "SECRET-JWT-TOKEN",
+        "entity_id": "smali/com/secaudit/fixture/BootReceiver.smali",
+        "class_name": "com.secaudit.fixture.BootReceiver",
+        "smali_class": "Lcom/secaudit/fixture/BootReceiver;",
+        "method": "onReceive",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "com.secaudit.fixture.BootReceiver#onReceive",
+        "join_id": "SECRET-JWT-TOKEN|com.secaudit.fixture.BootReceiver#onReceive"
+      }
+    },
+    {
+      "rule_id": "SECRET-STRIPE-KEY",
+      "title": "Hardcoded Stripe live secret key",
+      "severity": "critical",
+      "masvs": "MASVS-STORAGE-2",
+      "confidence": "confirmed",
+      "evidence": "2 occurrence(s) in smali",
+      "location": "smali/com/secaudit/fixture/SecretActivity.smali:22",
+      "snippet": "const-string v0, \"sk_live_9f2a[REDACTED]\"",
+      "cwe": "CWE-798",
+      "source": "static",
+      "locations": [
+        {
+          "file": "smali/com/secaudit/fixture/SecretActivity.smali",
+          "line": 22,
+          "snippet": "const-string v0, \"sk_live_9f2a[REDACTED]\"",
+          "cls": "com.secaudit.fixture.SecretActivity",
+          "method": "getSecret",
+          "smali_class": "Lcom/secaudit/fixture/SecretActivity;"
+        },
+        {
+          "file": "smali/com/secaudit/fixture/VulnApp.smali",
+          "line": 15,
+          "snippet": ".field public static final API_KEY:[REDACTED] = \"sk_live_9f2a[REDACTED]\"",
+          "cls": "com.secaudit.fixture.VulnApp",
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+        }
+      ],
+      "description": "Stripe live secret key grants full access to merchant payment processing and customer records.",
+      "impact": "Stripe live secret key grants full access to merchant payment processing and customer records.",
+      "remediation": "Revoke the live secret key immediately in Stripe Dashboard; use only publishable keys (pk_live_...) in mobile apps.",
+      "verify": "Confirm no sk_live_* tokens exist in decompiled code.",
+      "engine": "smali",
+      "method": "getSecret",
+      "occurrences": 2,
+      "origin": "app",
+      "sdk_package": "",
+      "schema_version": "1.0",
+      "finding_id": "5f618a94ea13f322",
+      "canonical_rule_id": "SECRET-STRIPE-KEY",
+      "taxonomy": {
+        "masvs": [
+          "MASVS-STORAGE-2"
+        ],
+        "maswe": [
+          "MASWE-0001",
+          "MASWE-0004"
+        ],
+        "mastg_tests": [
+          "MASTG-TEST-0207",
+          "MASTG-TEST-0287",
+          "MASTG-TEST-0320"
+        ],
+        "cwe": [
+          "CWE-798"
+        ]
+      },
+      "entity": {
+        "type": "file",
+        "id": "smali/com/secaudit/fixture/SecretActivity.smali",
+        "package": ""
+      },
+      "evidence_sha256": "e7bffa23ae5283c4c2e6b13621e737c1827e7f0f38d71098064f6fce813d6b43",
+      "source_records": [
+        {
+          "engine": "static",
+          "rule_id": "SECRET-STRIPE-KEY",
+          "severity": "critical",
+          "confidence": "confirmed",
+          "analyzer": "static/1.0",
+          "tool_version": "",
+          "raw_finding_id": "",
+          "artefact": "static.json"
+        }
+      ],
+      "provenance": {
+        "first_seen": "",
+        "run_id": "",
+        "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
+        "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "SECRET-STRIPE-KEY",
+        "entity_id": "smali/com/secaudit/fixture/SecretActivity.smali",
+        "class_name": "com.secaudit.fixture.SecretActivity",
+        "smali_class": "Lcom/secaudit/fixture/SecretActivity;",
+        "method": "getSecret",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "com.secaudit.fixture.SecretActivity#getSecret",
+        "join_id": "SECRET-STRIPE-KEY|com.secaudit.fixture.SecretActivity#getSecret"
+      }
+    },
+    {
+      "rule_id": "WEB-SSL-ERROR",
+      "title": "WebView proceeds through TLS errors",
+      "severity": "critical",
+      "masvs": "MASVS-NETWORK-2",
+      "confidence": "likely",
+      "evidence": "3 occurrence(s) in smali",
+      "location": "smali/com/secaudit/fixture/VulnApp$1.smali:47",
+      "snippet": "invoke-virtual {p2}, Landroid/webkit/SslErrorHandler;->proceed()V",
+      "cwe": "CWE-295",
+      "source": "static",
+      "locations": [
+        {
+          "file": "smali/com/secaudit/fixture/VulnApp$1.smali",
+          "line": 47,
+          "snippet": "invoke-virtual {p2}, Landroid/webkit/SslErrorHandler;->proceed()V",
+          "cls": "com.secaudit.fixture.VulnApp$1",
+          "method": "onReceivedSslError",
+          "smali_class": "Lcom/secaudit/fixture/VulnApp$1;"
+        },
+        {
+          "file": "smali/com/secaudit/fixture/VulnApp.smali",
+          "line": 707,
+          "snippet": "invoke-virtual {v4}, Landroid/webkit/SslErrorHandler;->proceed()V",
+          "cls": "com.secaudit.fixture.VulnApp",
+          "method": "triggerSslErrorProceed",
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+        },
+        {
+          "file": "smali/com/secaudit/fixture/VulnApp.smali",
+          "line": 713,
+          "snippet": "invoke-virtual {v4}, Landroid/webkit/SslErrorHandler;->proceed()V",
+          "cls": "com.secaudit.fixture.VulnApp",
+          "method": "triggerSslErrorProceed",
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+        }
+      ],
+      "description": "Ignoring certificate errors permits silent MITM.",
+      "impact": "Ignoring certificate errors permits silent MITM.",
+      "remediation": "Never call SslErrorHandler.proceed(); cancel the load and surface an error to the user.",
+      "verify": "Inspect onReceivedSslError overrides for handler.proceed() calls.",
+      "engine": "smali",
+      "occurrences": 3,
+      "origin": "app",
+      "sdk_package": "",
+      "schema_version": "1.0",
+      "finding_id": "bd618549444789a8",
+      "canonical_rule_id": "WEB-SSL-ERROR",
+      "taxonomy": {
+        "masvs": [
+          "MASVS-NETWORK-2"
+        ],
+        "maswe": [
+          "MASWE-0028",
+          "MASWE-0027"
+        ],
+        "mastg_tests": [
+          "MASTG-TEST-0242",
+          "MASTG-TEST-0243",
+          "MASTG-TEST-0244",
+          "MASTG-TEST-0284"
+        ],
+        "cwe": [
+          "CWE-295"
+        ]
+      },
+      "entity": {
+        "type": "file",
+        "id": "smali/com/secaudit/fixture/VulnApp$1.smali",
+        "package": ""
+      },
+      "evidence_sha256": "5a12d4a3017b7dc0284bf344c62e1e9ad861d97be243fa251b4beade770d7212",
+      "source_records": [
+        {
+          "engine": "static",
+          "rule_id": "WEB-SSL-ERROR",
+          "severity": "critical",
+          "confidence": "likely",
+          "analyzer": "static/1.0",
+          "tool_version": "",
+          "raw_finding_id": "",
+          "artefact": "static.json"
+        }
+      ],
+      "provenance": {
+        "first_seen": "",
+        "run_id": "",
+        "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
+        "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "WEB-SSL-ERROR",
+        "entity_id": "smali/com/secaudit/fixture/VulnApp$1.smali",
+        "class_name": "com.secaudit.fixture.VulnApp$1",
+        "smali_class": "Lcom/secaudit/fixture/VulnApp$1;",
+        "method": "onReceivedSslError",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "com.secaudit.fixture.VulnApp$1#onReceivedSslError",
+        "join_id": "WEB-SSL-ERROR|com.secaudit.fixture.VulnApp$1#onReceivedSslError"
+      }
+    },
+    {
+      "rule_id": "NET-TRUST-ALL",
+      "title": "TLS trust manager accepts any certificate",
+      "severity": "critical",
+      "masvs": "MASVS-NETWORK-2",
+      "confidence": "likely",
+      "evidence": "1 occurrence(s) in smali",
+      "location": "smali/com/secaudit/fixture/VulnApp$2.smali:6",
+      "snippet": ".implements Ljavax/net/ssl/X509TrustManager;\n\n\n# annotations\n.annotation system Ldalvik/annotation/EnclosingMethod;\n    value = Lcom/secaudit/fixture/VulnApp;->badTrustManager()V\n.end annotation\n\n.annotation system Ldalvik/annotation/InnerClass;\n    accessFlags = 0x0\n    name = null\n.end annotation\n",
+      "cwe": "CWE-295",
+      "source": "static",
+      "locations": [
+        {
+          "file": "smali/com/secaudit/fixture/VulnApp$2.smali",
+          "line": 6,
+          "snippet": ".implements Ljavax/net/ssl/X509TrustManager;\n\n\n# annotations\n.annotation system Ldalvik/annotation/EnclosingMethod;\n    value = Lcom/secaudit/fixture/VulnApp;->badTrustManager()V\n.end annotation\n\n.annotation system Ldalvik/annotation/InnerClass;\n    accessFlags = 0x0\n    name = null\n.end annotation\n",
+          "cls": "com.secaudit.fixture.VulnApp$2",
+          "smali_class": "Lcom/secaudit/fixture/VulnApp$2;"
+        }
+      ],
+      "description": "TrustManager.checkServerTrusted returns without throwing CertificateException.",
+      "impact": "TrustManager.checkServerTrusted returns without throwing CertificateException.",
+      "remediation": "Delete empty/custom trust managers that return from checkServerTrusted; rely on the platform PKIX validation.",
+      "verify": "Inspect every X509TrustManager implementation: checkServerTrusted must validate the chain and throw on failure.",
+      "engine": "smali",
+      "cls": "com.secaudit.fixture.VulnApp$2",
+      "smali_class": "Lcom/secaudit/fixture/VulnApp$2;",
+      "occurrences": 1,
+      "origin": "app",
+      "sdk_package": "",
+      "schema_version": "1.0",
+      "finding_id": "02833a931cabb7a0",
+      "canonical_rule_id": "NET-TRUST-ALL",
+      "taxonomy": {
+        "masvs": [
+          "MASVS-NETWORK-2"
+        ],
+        "maswe": [
+          "MASWE-0028",
+          "MASWE-0027"
+        ],
+        "mastg_tests": [
+          "MASTG-TEST-0242",
+          "MASTG-TEST-0243",
+          "MASTG-TEST-0244",
+          "MASTG-TEST-0282"
+        ],
+        "cwe": [
+          "CWE-295"
+        ]
+      },
+      "entity": {
+        "type": "file",
+        "id": "smali/com/secaudit/fixture/VulnApp$2.smali",
+        "package": ""
+      },
+      "evidence_sha256": "7cd908b72e4befd5c1d5b56583be1cf6a8f88f1e551832d6b4d75dd64608717d",
+      "source_records": [
+        {
+          "engine": "static",
+          "rule_id": "NET-TRUST-ALL",
+          "severity": "critical",
+          "confidence": "likely",
+          "analyzer": "static/1.0",
+          "tool_version": "",
+          "raw_finding_id": "",
+          "artefact": "static.json"
+        }
+      ],
+      "provenance": {
+        "first_seen": "",
+        "run_id": "",
+        "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
+        "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "NET-TRUST-ALL",
+        "entity_id": "smali/com/secaudit/fixture/VulnApp$2.smali",
+        "class_name": "com.secaudit.fixture.VulnApp$2",
+        "smali_class": "Lcom/secaudit/fixture/VulnApp$2;",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "com.secaudit.fixture.VulnApp$2",
+        "join_id": "NET-TRUST-ALL|com.secaudit.fixture.VulnApp$2"
+      }
+    },
+    {
       "rule_id": "NET-CLEARTEXT",
       "title": "Cleartext HTTP endpoint in code",
       "severity": "high",
       "masvs": "MASVS-NETWORK-1",
       "confidence": "likely",
-      "evidence": "1 occurrence(s) in smali; impact: Plain HTTP exposes traffic to interception on hostile networks.",
+      "evidence": "1 occurrence(s) in smali",
       "location": "smali/com/secaudit/fixture/VulnApp.smali:81",
       "snippet": "const-string v1, \"http://api.sec-fixture.test/v1/balance\"",
       "cwe": "CWE-319",
@@ -1486,7 +1884,7 @@
       "origin": "app",
       "sdk_package": "",
       "schema_version": "1.0",
-      "finding_id": "af531fb8a361a545",
+      "finding_id": "e77735b2d8fe44fe",
       "canonical_rule_id": "NET-CLEARTEXT",
       "taxonomy": {
         "masvs": [
@@ -1512,7 +1910,7 @@
         "id": "smali/com/secaudit/fixture/VulnApp.smali",
         "package": ""
       },
-      "evidence_sha256": "c57b740b46138100a71ff00f4076391f0eeaf09e0cc41bc178ecc3814a5485c6",
+      "evidence_sha256": "d7281ad5ba9202c54ea6854a41c0d4bceffdfc769417d379b0253f08a3641eea",
       "source_records": [
         {
           "engine": "static",
@@ -1549,7 +1947,7 @@
       "severity": "high",
       "masvs": "MASVS-CRYPTO-1",
       "confidence": "likely",
-      "evidence": "1 occurrence(s) in smali; impact: ECB leaks plaintext structure; identical blocks map to identical ciphertext.",
+      "evidence": "1 occurrence(s) in smali",
       "location": "smali/com/secaudit/fixture/VulnApp.smali:138",
       "snippet": "const-string v0, \"AES/ECB/PKCS5Padding\"",
       "cwe": "CWE-327",
@@ -1576,7 +1974,7 @@
       "origin": "app",
       "sdk_package": "",
       "schema_version": "1.0",
-      "finding_id": "c12e910bb04813c2",
+      "finding_id": "f26be3a95f3e367e",
       "canonical_rule_id": "CRYPTO-ECB",
       "taxonomy": {
         "masvs": [
@@ -1602,7 +2000,7 @@
         "id": "smali/com/secaudit/fixture/VulnApp.smali",
         "package": ""
       },
-      "evidence_sha256": "15dfb5ea740d2fa1200489397fe27dacdfec0fd5c354e8ab9365ca24ceed79ec",
+      "evidence_sha256": "feebabd6991dc89510120bf170ff5b540d30890599d7d4276e93a2e627fd0364",
       "source_records": [
         {
           "engine": "static",
@@ -1639,7 +2037,7 @@
       "severity": "medium",
       "masvs": "MASVS-CRYPTO-2",
       "confidence": "likely",
-      "evidence": "1 occurrence(s) in smali; impact: MD5/SHA-1, HmacMD5, SHA1withRSA, and DES-family primitives are unsuitable for cryptographic security; non-security contexts (cache keys, filenames, download hashes) are downgraded to info.",
+      "evidence": "1 occurrence(s) in smali",
       "location": "smali/com/secaudit/fixture/VulnApp.smali:377",
       "snippet": "const-string v0, \"MD5\"",
       "cwe": "CWE-327",
@@ -1667,7 +2065,7 @@
       "origin": "app",
       "sdk_package": "",
       "schema_version": "1.0",
-      "finding_id": "08f6f8930b0ecbac",
+      "finding_id": "4773e19a730f1d0f",
       "canonical_rule_id": "CRYPTO-LEGACY",
       "taxonomy": {
         "masvs": [
@@ -1687,7 +2085,7 @@
         "id": "smali/com/secaudit/fixture/VulnApp.smali",
         "package": ""
       },
-      "evidence_sha256": "ed4eafe1ccc38d4e46abc890024b3660d5fef1b41334c64ae6c22e0ede760a3c",
+      "evidence_sha256": "0c9089240fd1b1b00bd1b117dba00c3553a3e5b5daeb3323faa4d2ff34f77866",
       "source_records": [
         {
           "engine": "static",
@@ -1724,7 +2122,7 @@
       "severity": "high",
       "masvs": "MASVS-PLATFORM-1",
       "confidence": "potential",
-      "evidence": "1 occurrence(s) in smali; impact: Runtime.exec / ProcessBuilder shells out from the app; review arguments for attacker-controlled input.",
+      "evidence": "1 occurrence(s) in smali",
       "location": "smali/com/secaudit/fixture/VulnApp.smali:485",
       "snippet": "invoke-virtual {v0, v1}, Ljava/lang/Runtime;->exec([Ljava/lang/String;)Ljava/lang/Process;",
       "cwe": "CWE-78",
@@ -1751,7 +2149,7 @@
       "origin": "app",
       "sdk_package": "",
       "schema_version": "1.0",
-      "finding_id": "573bb41aad291784",
+      "finding_id": "9b0a06c6592ab750",
       "canonical_rule_id": "IPC-EXEC",
       "taxonomy": {
         "masvs": [
@@ -1774,7 +2172,7 @@
         "id": "smali/com/secaudit/fixture/VulnApp.smali",
         "package": ""
       },
-      "evidence_sha256": "8ca5ecb8b045e344c3b2dc623a25ef1e8e43111998ae957b3a7cdc40ba65b57f",
+      "evidence_sha256": "264f90197bac2ff2223c022a49dac60978b24c9e41116848913e6f0644867511",
       "source_records": [
         {
           "engine": "static",
@@ -1811,7 +2209,7 @@
       "severity": "medium",
       "masvs": "MASVS-STORAGE-1",
       "confidence": "likely",
-      "evidence": "1 occurrence(s) in smali; impact: Files on shared external storage are readable by other apps with storage permissions.",
+      "evidence": "1 occurrence(s) in smali",
       "location": "smali/com/secaudit/fixture/VulnApp.smali:568",
       "snippet": "invoke-static {}, Landroid/os/Environment;->getExternalStorageDirectory()Ljava/io/File;",
       "cwe": "CWE-522",
@@ -1842,7 +2240,7 @@
         "CWE-312"
       ],
       "schema_version": "1.0",
-      "finding_id": "ef1929be3feb34fa",
+      "finding_id": "df63c13ef7ac6931",
       "canonical_rule_id": "STORE-EXTERNAL",
       "taxonomy": {
         "masvs": [
@@ -1870,7 +2268,7 @@
         "id": "smali/com/secaudit/fixture/VulnApp.smali",
         "package": ""
       },
-      "evidence_sha256": "ec45f02a80628f40a91e40ff3abe44d0cd1d97308e6be9d1d1598d06d44552ae",
+      "evidence_sha256": "6467b791c47274946654386b7609a6925301cf66a848882eb71285888a92000a",
       "source_records": [
         {
           "engine": "static",
@@ -1907,7 +2305,7 @@
       "severity": "medium",
       "masvs": "MASVS-PRIVACY-1",
       "confidence": "potential",
-      "evidence": "1 occurrence(s) in smali; impact: Unprotected broadcasts are visible to any receiver-declaring app.",
+      "evidence": "1 occurrence(s) in smali",
       "location": "smali/com/secaudit/fixture/VulnApp.smali:65",
       "snippet": "invoke-virtual {p1, v0}, Landroid/content/Context;->sendBroadcast(Landroid/content/Intent;)V",
       "cwe": "CWE-927",
@@ -1934,7 +2332,7 @@
       "origin": "app",
       "sdk_package": "",
       "schema_version": "1.0",
-      "finding_id": "5f383f0b0252283f",
+      "finding_id": "23ab12bf15dba22b",
       "canonical_rule_id": "PRIV-BROADCAST",
       "taxonomy": {
         "masvs": [
@@ -1957,7 +2355,7 @@
         "id": "smali/com/secaudit/fixture/VulnApp.smali",
         "package": ""
       },
-      "evidence_sha256": "df72474c09c6b845d43da7f68bf24e7ccb8ade71c36ad4837f287e28f6d42752",
+      "evidence_sha256": "39e9c2afdd4b036d96296133f01f8c63dd38743153b331ef260356f59e1325b2",
       "source_records": [
         {
           "engine": "static",
@@ -1986,6 +2384,1161 @@
         "hook_method": "",
         "discriminator": "com.secaudit.fixture.VulnApp#broadcastToken",
         "join_id": "PRIV-BROADCAST|com.secaudit.fixture.VulnApp#broadcastToken"
+      }
+    },
+    {
+      "rule_id": "WEB-JS-BRIDGE",
+      "title": "JavaScript bridge exposed to WebView",
+      "severity": "high",
+      "masvs": "MASVS-PLATFORM-2",
+      "confidence": "likely",
+      "evidence": "1 occurrence(s) in smali",
+      "location": "smali/com/secaudit/fixture/VulnApp.smali:117",
+      "snippet": "invoke-virtual {p1, v0, v1}, Landroid/webkit/WebView;->addJavascriptInterface(Ljava/lang/Object;Ljava/lang/String;)V",
+      "cwe": "CWE-749",
+      "source": "static",
+      "locations": [
+        {
+          "file": "smali/com/secaudit/fixture/VulnApp.smali",
+          "line": 117,
+          "snippet": "invoke-virtual {p1, v0, v1}, Landroid/webkit/WebView;->addJavascriptInterface(Ljava/lang/Object;Ljava/lang/String;)V",
+          "cls": "com.secaudit.fixture.VulnApp",
+          "method": "configureWebView",
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+        }
+      ],
+      "description": "Injected objects are reachable by any page the WebView loads.",
+      "impact": "Injected objects are reachable by any page the WebView loads.",
+      "remediation": "Remove addJavascriptInterface or expose only a minimal, validated @JavascriptInterface API to trusted origins.",
+      "verify": "Enumerate addJavascriptInterface targets and confirm each exposed method validates input and is not reachable from arbitrary remote content.",
+      "engine": "smali",
+      "cls": "com.secaudit.fixture.VulnApp",
+      "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+      "method": "configureWebView",
+      "occurrences": 1,
+      "origin": "app",
+      "sdk_package": "",
+      "schema_version": "1.0",
+      "finding_id": "7ee197c1d4dae1b9",
+      "canonical_rule_id": "WEB-JS-BRIDGE",
+      "taxonomy": {
+        "masvs": [
+          "MASVS-PLATFORM-2"
+        ],
+        "maswe": [
+          "MASWE-0033"
+        ],
+        "mastg_tests": [],
+        "cwe": [
+          "CWE-749"
+        ]
+      },
+      "entity": {
+        "type": "file",
+        "id": "smali/com/secaudit/fixture/VulnApp.smali",
+        "package": ""
+      },
+      "evidence_sha256": "299900722f14f77b7130fc0380c17d745615efe3cbcb245959fcc87d19db225e",
+      "source_records": [
+        {
+          "engine": "static",
+          "rule_id": "WEB-JS-BRIDGE",
+          "severity": "high",
+          "confidence": "likely",
+          "analyzer": "static/1.0",
+          "tool_version": "",
+          "raw_finding_id": "",
+          "artefact": "static.json"
+        }
+      ],
+      "provenance": {
+        "first_seen": "",
+        "run_id": "",
+        "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
+        "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "WEB-JS-BRIDGE",
+        "entity_id": "smali/com/secaudit/fixture/VulnApp.smali",
+        "class_name": "com.secaudit.fixture.VulnApp",
+        "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+        "method": "configureWebView",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "com.secaudit.fixture.VulnApp#configureWebView",
+        "join_id": "WEB-JS-BRIDGE|com.secaudit.fixture.VulnApp#configureWebView"
+      }
+    },
+    {
+      "rule_id": "WEB-JS-ENABLED",
+      "title": "WebView JavaScript execution enabled",
+      "severity": "low",
+      "masvs": "MASVS-PLATFORM-2",
+      "confidence": "likely",
+      "evidence": "1 occurrence(s) in smali",
+      "location": "smali/com/secaudit/fixture/VulnApp.smali:99",
+      "snippet": "const/4 v1, 0x1\n\n    .line 100\n    invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;->setJavaScriptEnabled(Z)V",
+      "cwe": "CWE-749",
+      "source": "static",
+      "locations": [
+        {
+          "file": "smali/com/secaudit/fixture/VulnApp.smali",
+          "line": 99,
+          "snippet": "const/4 v1, 0x1\n\n    .line 100\n    invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;->setJavaScriptEnabled(Z)V",
+          "cls": "com.secaudit.fixture.VulnApp",
+          "method": "configureWebView",
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+        }
+      ],
+      "description": "Only an issue when combined with remote content or bridges.",
+      "impact": "Only an issue when combined with remote content or bridges.",
+      "remediation": "Disable JavaScript unless required; when enabled, restrict file access, avoid bridges, and validate all navigations.",
+      "verify": "Confirm setJavaScriptEnabled(true) is paired with safe file/URL access settings and no JS bridge.",
+      "engine": "smali",
+      "cls": "com.secaudit.fixture.VulnApp",
+      "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+      "method": "configureWebView",
+      "occurrences": 1,
+      "origin": "app",
+      "sdk_package": "",
+      "schema_version": "1.0",
+      "finding_id": "0c0512162a6af126",
+      "canonical_rule_id": "WEB-JS-ENABLED",
+      "taxonomy": {
+        "masvs": [
+          "MASVS-PLATFORM-2"
+        ],
+        "maswe": [
+          "MASWE-0035"
+        ],
+        "mastg_tests": [
+          "MASTG-TEST-0398",
+          "MASTG-TEST-0399",
+          "MASTG-TEST-0400"
+        ],
+        "cwe": [
+          "CWE-749"
+        ]
+      },
+      "entity": {
+        "type": "file",
+        "id": "smali/com/secaudit/fixture/VulnApp.smali",
+        "package": ""
+      },
+      "evidence_sha256": "6adc9ad518b20cfb9fa741f9d5683550f4e33109f3fd6486108b0aa33c48a726",
+      "source_records": [
+        {
+          "engine": "static",
+          "rule_id": "WEB-JS-ENABLED",
+          "severity": "low",
+          "confidence": "likely",
+          "analyzer": "static/1.0",
+          "tool_version": "",
+          "raw_finding_id": "",
+          "artefact": "static.json"
+        }
+      ],
+      "provenance": {
+        "first_seen": "",
+        "run_id": "",
+        "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
+        "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "WEB-JS-ENABLED",
+        "entity_id": "smali/com/secaudit/fixture/VulnApp.smali",
+        "class_name": "com.secaudit.fixture.VulnApp",
+        "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+        "method": "configureWebView",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "com.secaudit.fixture.VulnApp#configureWebView",
+        "join_id": "WEB-JS-ENABLED|com.secaudit.fixture.VulnApp#configureWebView"
+      }
+    },
+    {
+      "rule_id": "WEB-FILE-ACCESS",
+      "title": "WebView file/universal access from file URLs enabled",
+      "severity": "high",
+      "masvs": "MASVS-PLATFORM-2",
+      "confidence": "likely",
+      "evidence": "1 occurrence(s) in smali",
+      "location": "smali/com/secaudit/fixture/VulnApp.smali:99",
+      "snippet": "const/4 v1, 0x1\n\n    .line 100\n    invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;->setJavaScriptEnabled(Z)V\n\n    .line 101\n    invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;->setAllowFileAccessFromFileURLs(Z)V",
+      "cwe": "CWE-200",
+      "source": "static",
+      "locations": [
+        {
+          "file": "smali/com/secaudit/fixture/VulnApp.smali",
+          "line": 99,
+          "snippet": "const/4 v1, 0x1\n\n    .line 100\n    invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;->setJavaScriptEnabled(Z)V\n\n    .line 101\n    invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;->setAllowFileAccessFromFileURLs(Z)V",
+          "cls": "com.secaudit.fixture.VulnApp",
+          "method": "configureWebView",
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+        }
+      ],
+      "description": "Allows file:// pages to reach local data and other origins.",
+      "impact": "Allows file:// pages to reach local data and other origins.",
+      "remediation": "Set setAllowFileAccess(false), setAllowFileAccessFromFileURLs(false), and setAllowUniversalAccessFromFileURLs(false).",
+      "verify": "Confirm all three WebView file-access settings are false in every WebView configuration path.",
+      "engine": "smali",
+      "cls": "com.secaudit.fixture.VulnApp",
+      "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+      "method": "configureWebView",
+      "occurrences": 1,
+      "origin": "app",
+      "sdk_package": "",
+      "cwes": [
+        "CWE-200",
+        "CWE-79"
+      ],
+      "schema_version": "1.0",
+      "finding_id": "fb93cdba3021bec2",
+      "canonical_rule_id": "WEB-FILE-ACCESS",
+      "taxonomy": {
+        "masvs": [
+          "MASVS-PLATFORM-2"
+        ],
+        "maswe": [
+          "MASWE-0034"
+        ],
+        "mastg_tests": [
+          "MASTG-TEST-0250",
+          "MASTG-TEST-0251",
+          "MASTG-TEST-0252",
+          "MASTG-TEST-0253",
+          "MASTG-TEST-0334"
+        ],
+        "cwe": [
+          "CWE-200",
+          "CWE-79"
+        ]
+      },
+      "entity": {
+        "type": "file",
+        "id": "smali/com/secaudit/fixture/VulnApp.smali",
+        "package": ""
+      },
+      "evidence_sha256": "23cb1a39928071998204b084b49b1aeeb6025be86d8e646672478b27308c09ee",
+      "source_records": [
+        {
+          "engine": "static",
+          "rule_id": "WEB-FILE-ACCESS",
+          "severity": "high",
+          "confidence": "likely",
+          "analyzer": "static/1.0",
+          "tool_version": "",
+          "raw_finding_id": "",
+          "artefact": "static.json"
+        }
+      ],
+      "provenance": {
+        "first_seen": "",
+        "run_id": "",
+        "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
+        "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "WEB-FILE-ACCESS",
+        "entity_id": "smali/com/secaudit/fixture/VulnApp.smali",
+        "class_name": "com.secaudit.fixture.VulnApp",
+        "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+        "method": "configureWebView",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "com.secaudit.fixture.VulnApp#configureWebView",
+        "join_id": "WEB-FILE-ACCESS|com.secaudit.fixture.VulnApp#configureWebView"
+      }
+    },
+    {
+      "rule_id": "WEB-UNIVERSAL-FILE-ACCESS",
+      "title": "WebView universal file access enabled",
+      "severity": "high",
+      "masvs": "MASVS-PLATFORM-2",
+      "confidence": "likely",
+      "evidence": "1 occurrence(s) in smali",
+      "location": "smali/com/secaudit/fixture/VulnApp.smali:99",
+      "snippet": "const/4 v1, 0x1\n\n    .line 100\n    invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;->setJavaScriptEnabled(Z)V\n\n    .line 101\n    invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;->setAllowFileAccessFromFileURLs(Z)V\n\n    .line 102\n    invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;->se",
+      "cwe": "CWE-200",
+      "source": "static",
+      "locations": [
+        {
+          "file": "smali/com/secaudit/fixture/VulnApp.smali",
+          "line": 99,
+          "snippet": "const/4 v1, 0x1\n\n    .line 100\n    invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;->setJavaScriptEnabled(Z)V\n\n    .line 101\n    invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;->setAllowFileAccessFromFileURLs(Z)V\n\n    .line 102\n    invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;->se",
+          "cls": "com.secaudit.fixture.VulnApp",
+          "method": "configureWebView",
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+        }
+      ],
+      "description": "file:// content may request any origin, letting local files be read by injected script.",
+      "impact": "file:// content may request any origin, letting local files be read by injected script.",
+      "remediation": "Keep setAllowUniversalAccessFromFileURLs(false) (the default) and serve page assets over https.",
+      "verify": "Search WebSettings setup code for setAllowUniversalAccessFromFileURLs(true).",
+      "engine": "smali",
+      "cls": "com.secaudit.fixture.VulnApp",
+      "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+      "method": "configureWebView",
+      "occurrences": 1,
+      "origin": "app",
+      "sdk_package": "",
+      "cwes": [
+        "CWE-200",
+        "CWE-79"
+      ],
+      "schema_version": "1.0",
+      "finding_id": "1966e63ebc547a2b",
+      "canonical_rule_id": "WEB-UNIVERSAL-FILE-ACCESS",
+      "taxonomy": {
+        "masvs": [
+          "MASVS-PLATFORM-2"
+        ],
+        "maswe": [
+          "MASWE-0034"
+        ],
+        "mastg_tests": [
+          "MASTG-TEST-0250",
+          "MASTG-TEST-0251",
+          "MASTG-TEST-0252",
+          "MASTG-TEST-0253",
+          "MASTG-TEST-0334"
+        ],
+        "cwe": [
+          "CWE-200",
+          "CWE-79"
+        ]
+      },
+      "entity": {
+        "type": "file",
+        "id": "smali/com/secaudit/fixture/VulnApp.smali",
+        "package": ""
+      },
+      "evidence_sha256": "a119f7df0e4162ca171be72155787013f9caf1469d1ffa66b3a9830ede348886",
+      "source_records": [
+        {
+          "engine": "static",
+          "rule_id": "WEB-UNIVERSAL-FILE-ACCESS",
+          "severity": "high",
+          "confidence": "likely",
+          "analyzer": "static/1.0",
+          "tool_version": "",
+          "raw_finding_id": "",
+          "artefact": "static.json"
+        }
+      ],
+      "provenance": {
+        "first_seen": "",
+        "run_id": "",
+        "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
+        "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "WEB-UNIVERSAL-FILE-ACCESS",
+        "entity_id": "smali/com/secaudit/fixture/VulnApp.smali",
+        "class_name": "com.secaudit.fixture.VulnApp",
+        "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+        "method": "configureWebView",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "com.secaudit.fixture.VulnApp#configureWebView",
+        "join_id": "WEB-UNIVERSAL-FILE-ACCESS|com.secaudit.fixture.VulnApp#configureWebView"
+      }
+    },
+    {
+      "rule_id": "CRYPTO-HARDCODED-KEY",
+      "title": "Hardcoded symmetric key in code",
+      "severity": "critical",
+      "masvs": "MASVS-CRYPTO-1",
+      "confidence": "confirmed",
+      "evidence": "3 occurrence(s) in smali",
+      "location": "smali/com/secaudit/fixture/VulnApp.smali:261",
+      "snippet": "const-string v3, \"sk_live_9f2a7c41\"\n\n    invoke-virtual {v3}, Ljava/lang/String;->getBytes()[B\n\n    move-result-object v3\n\n    const-string v4, \"AES\"\n\n    invoke-direct {v2, v3, v4}, Ljavax/crypto/spec/SecretKeySpec;-><init>([BLjava/lang/String;)V",
+      "cwe": "CWE-321",
+      "source": "static",
+      "locations": [
+        {
+          "file": "smali/com/secaudit/fixture/VulnApp.smali",
+          "line": 147,
+          "snippet": "const-string v2, \"sk_live_9f2a7c41\"\n\n    invoke-virtual {v2}, Ljava/lang/String;->getBytes()[B\n\n    move-result-object v2\n\n    const-string v3, \"AES\"\n\n    invoke-direct {v1, v2, v3}, Ljavax/crypto/spec/SecretKeySpec;-><init>([BLjava/lang/String;)V",
+          "cls": "com.secaudit.fixture.VulnApp",
+          "method": "encryptEcb",
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+        },
+        {
+          "file": "smali/com/secaudit/fixture/VulnApp.smali",
+          "line": 204,
+          "snippet": "const-string v3, \"sk_live_9f2a7c41\"\n\n    invoke-virtual {v3}, Ljava/lang/String;->getBytes()[B\n\n    move-result-object v3\n\n    const-string v4, \"AES\"\n\n    invoke-direct {v2, v3, v4}, Ljavax/crypto/spec/SecretKeySpec;-><init>([BLjava/lang/String;)V",
+          "cls": "com.secaudit.fixture.VulnApp",
+          "method": "encryptRandomIv",
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+        },
+        {
+          "file": "smali/com/secaudit/fixture/VulnApp.smali",
+          "line": 261,
+          "snippet": "const-string v3, \"sk_live_9f2a7c41\"\n\n    invoke-virtual {v3}, Ljava/lang/String;->getBytes()[B\n\n    move-result-object v3\n\n    const-string v4, \"AES\"\n\n    invoke-direct {v2, v3, v4}, Ljavax/crypto/spec/SecretKeySpec;-><init>([BLjava/lang/String;)V",
+          "cls": "com.secaudit.fixture.VulnApp",
+          "method": "encryptStaticIv",
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+        }
+      ],
+      "description": "Symmetric cryptographic keys hardcoded as byte arrays or string literals can be extracted by decompilation.",
+      "impact": "Symmetric cryptographic keys hardcoded as byte arrays or string literals can be extracted by decompilation.",
+      "remediation": "Generate and store symmetric keys inside AndroidKeyStore with KeyGenParameterSpec; never embed key bytes in code.",
+      "verify": "Confirm SecretKeySpec is not initialized from byte arrays or string literals.",
+      "engine": "smali",
+      "cls": "com.secaudit.fixture.VulnApp",
+      "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+      "occurrences": 3,
+      "origin": "app",
+      "sdk_package": "",
+      "schema_version": "1.0",
+      "finding_id": "00212ae6eebb15a5",
+      "canonical_rule_id": "CRYPTO-HARDCODED-KEY",
+      "taxonomy": {
+        "masvs": [
+          "MASVS-CRYPTO-1"
+        ],
+        "maswe": [
+          "MASWE-0003",
+          "MASWE-0004"
+        ],
+        "mastg_tests": [
+          "MASTG-TEST-0212"
+        ],
+        "cwe": [
+          "CWE-321"
+        ]
+      },
+      "entity": {
+        "type": "file",
+        "id": "smali/com/secaudit/fixture/VulnApp.smali",
+        "package": ""
+      },
+      "evidence_sha256": "d248d47fca3333399553bd88ee94f9b25ab834b1f884887616dd0b19418b9012",
+      "source_records": [
+        {
+          "engine": "static",
+          "rule_id": "CRYPTO-HARDCODED-KEY",
+          "severity": "critical",
+          "confidence": "confirmed",
+          "analyzer": "static/1.0",
+          "tool_version": "",
+          "raw_finding_id": "",
+          "artefact": "static.json"
+        }
+      ],
+      "provenance": {
+        "first_seen": "",
+        "run_id": "",
+        "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
+        "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "CRYPTO-HARDCODED-KEY",
+        "entity_id": "smali/com/secaudit/fixture/VulnApp.smali",
+        "class_name": "com.secaudit.fixture.VulnApp",
+        "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+        "method": "encryptEcb",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "com.secaudit.fixture.VulnApp#encryptEcb",
+        "join_id": "CRYPTO-HARDCODED-KEY|com.secaudit.fixture.VulnApp#encryptEcb"
+      }
+    },
+    {
+      "rule_id": "CRYPTO-KEYSTORE",
+      "title": "Key material stored outside Android Keystore",
+      "severity": "high",
+      "masvs": "MASVS-CRYPTO-1",
+      "confidence": "potential",
+      "evidence": "3 occurrence(s) in smali",
+      "location": "smali/com/secaudit/fixture/VulnApp.smali:269",
+      "snippet": "invoke-direct {v2, v3, v4}, Ljavax/crypto/spec/SecretKeySpec;-><init>([BLjava/lang/String;)V",
+      "cwe": "CWE-922",
+      "source": "static",
+      "locations": [
+        {
+          "file": "smali/com/secaudit/fixture/VulnApp.smali",
+          "line": 155,
+          "snippet": "invoke-direct {v1, v2, v3}, Ljavax/crypto/spec/SecretKeySpec;-><init>([BLjava/lang/String;)V",
+          "cls": "com.secaudit.fixture.VulnApp",
+          "method": "encryptEcb",
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+        },
+        {
+          "file": "smali/com/secaudit/fixture/VulnApp.smali",
+          "line": 212,
+          "snippet": "invoke-direct {v2, v3, v4}, Ljavax/crypto/spec/SecretKeySpec;-><init>([BLjava/lang/String;)V",
+          "cls": "com.secaudit.fixture.VulnApp",
+          "method": "encryptRandomIv",
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+        },
+        {
+          "file": "smali/com/secaudit/fixture/VulnApp.smali",
+          "line": 269,
+          "snippet": "invoke-direct {v2, v3, v4}, Ljavax/crypto/spec/SecretKeySpec;-><init>([BLjava/lang/String;)V",
+          "cls": "com.secaudit.fixture.VulnApp",
+          "method": "encryptStaticIv",
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+        }
+      ],
+      "description": "Keys derived from app bytes live in memory outside hardware-backed AndroidKeyStore.",
+      "impact": "Keys derived from app bytes live in memory outside hardware-backed AndroidKeyStore.",
+      "remediation": "Create keys inside AndroidKeyStore (KeyGenParameterSpec) or derive them from a keystore-held master key; never build SecretKeySpec from a literal.",
+      "verify": "Confirm SecretKeySpec is not constructed from hardcoded bytes and Cipher.init uses a KeyStore key.",
+      "engine": "smali",
+      "cls": "com.secaudit.fixture.VulnApp",
+      "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+      "occurrences": 3,
+      "origin": "app",
+      "sdk_package": "",
+      "schema_version": "1.0",
+      "finding_id": "899ebc28eae16fda",
+      "canonical_rule_id": "CRYPTO-KEYSTORE",
+      "taxonomy": {
+        "masvs": [
+          "MASVS-CRYPTO-1"
+        ],
+        "maswe": [
+          "MASWE-0007"
+        ],
+        "mastg_tests": [
+          "MASTG-TEST-0221",
+          "MASTG-TEST-0232",
+          "MASTG-TEST-0307",
+          "MASTG-TEST-0308",
+          "MASTG-TEST-0312",
+          "MASTG-TEST-0350"
+        ],
+        "cwe": [
+          "CWE-922"
+        ]
+      },
+      "entity": {
+        "type": "file",
+        "id": "smali/com/secaudit/fixture/VulnApp.smali",
+        "package": ""
+      },
+      "evidence_sha256": "a4607f8902e3a4ddffefac47c10e7e391e695a48bf474d9177eaed367a69e6da",
+      "source_records": [
+        {
+          "engine": "static",
+          "rule_id": "CRYPTO-KEYSTORE",
+          "severity": "high",
+          "confidence": "potential",
+          "analyzer": "static/1.0",
+          "tool_version": "",
+          "raw_finding_id": "",
+          "artefact": "static.json"
+        }
+      ],
+      "provenance": {
+        "first_seen": "",
+        "run_id": "",
+        "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
+        "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "CRYPTO-KEYSTORE",
+        "entity_id": "smali/com/secaudit/fixture/VulnApp.smali",
+        "class_name": "com.secaudit.fixture.VulnApp",
+        "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+        "method": "encryptEcb",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "com.secaudit.fixture.VulnApp#encryptEcb",
+        "join_id": "CRYPTO-KEYSTORE|com.secaudit.fixture.VulnApp#encryptEcb"
+      }
+    },
+    {
+      "rule_id": "CRYPTO-STATICIV",
+      "title": "Hardcoded IV / salt in crypto setup",
+      "severity": "high",
+      "masvs": "MASVS-CRYPTO-2",
+      "confidence": "potential",
+      "evidence": "2 occurrence(s) in smali",
+      "location": "smali/com/secaudit/fixture/VulnApp.smali:261",
+      "snippet": "const-string v3, \"sk_live_9f2a7c41\"\n\n    invoke-virtual {v3}, Ljava/lang/String;->getBytes()[B\n\n    move-result-object v3\n\n    const-string v4, \"AES\"\n\n    invoke-direct {v2, v3, v4}, Ljavax/crypto/spec/SecretKeySpec;-><init>([BLjava/lang/String;)V\n\n    new-instance v3, Ljavax/crypto/spec/IvParameter",
+      "cwe": "CWE-329",
+      "source": "static",
+      "locations": [
+        {
+          "file": "smali/com/secaudit/fixture/VulnApp.smali",
+          "line": 204,
+          "snippet": "const-string v3, \"sk_live_9f2a7c41\"\n\n    invoke-virtual {v3}, Ljava/lang/String;->getBytes()[B\n\n    move-result-object v3\n\n    const-string v4, \"AES\"\n\n    invoke-direct {v2, v3, v4}, Ljavax/crypto/spec/SecretKeySpec;-><init>([BLjava/lang/String;)V\n\n    new-instance v3, Ljavax/crypto/spec/IvParameter",
+          "cls": "com.secaudit.fixture.VulnApp",
+          "method": "encryptRandomIv",
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+        },
+        {
+          "file": "smali/com/secaudit/fixture/VulnApp.smali",
+          "line": 261,
+          "snippet": "const-string v3, \"sk_live_9f2a7c41\"\n\n    invoke-virtual {v3}, Ljava/lang/String;->getBytes()[B\n\n    move-result-object v3\n\n    const-string v4, \"AES\"\n\n    invoke-direct {v2, v3, v4}, Ljavax/crypto/spec/SecretKeySpec;-><init>([BLjava/lang/String;)V\n\n    new-instance v3, Ljavax/crypto/spec/IvParameter",
+          "cls": "com.secaudit.fixture.VulnApp",
+          "method": "encryptStaticIv",
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+        }
+      ],
+      "description": "Static IV/salt defeats semantic security; must be random per record.",
+      "impact": "Static IV/salt defeats semantic security; must be random per record.",
+      "remediation": "Never hardcode IVs or salts; generate them with SecureRandom and store only the per-record IV with the ciphertext.",
+      "verify": "Inspect crypto setup for byte[] constants passed to IvParameterSpec/Arrays.copyOf.",
+      "engine": "smali",
+      "cls": "com.secaudit.fixture.VulnApp",
+      "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+      "occurrences": 2,
+      "origin": "app",
+      "sdk_package": "",
+      "cwes": [
+        "CWE-329",
+        "CWE-1204"
+      ],
+      "schema_version": "1.0",
+      "finding_id": "3358137b4d12eb34",
+      "canonical_rule_id": "CRYPTO-STATICIV",
+      "taxonomy": {
+        "masvs": [
+          "MASVS-CRYPTO-2"
+        ],
+        "maswe": [
+          "MASWE-0001"
+        ],
+        "mastg_tests": [
+          "MASTG-TEST-0207",
+          "MASTG-TEST-0287",
+          "MASTG-TEST-0320"
+        ],
+        "cwe": [
+          "CWE-329",
+          "CWE-1204"
+        ]
+      },
+      "entity": {
+        "type": "file",
+        "id": "smali/com/secaudit/fixture/VulnApp.smali",
+        "package": ""
+      },
+      "evidence_sha256": "1b4604fa001e5d5b09f9e6302be70e865ae6df9ab39ec4f3ac8316d81b7720f9",
+      "source_records": [
+        {
+          "engine": "static",
+          "rule_id": "CRYPTO-STATICIV",
+          "severity": "high",
+          "confidence": "potential",
+          "analyzer": "static/1.0",
+          "tool_version": "",
+          "raw_finding_id": "",
+          "artefact": "static.json"
+        }
+      ],
+      "provenance": {
+        "first_seen": "",
+        "run_id": "",
+        "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
+        "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "CRYPTO-STATICIV",
+        "entity_id": "smali/com/secaudit/fixture/VulnApp.smali",
+        "class_name": "com.secaudit.fixture.VulnApp",
+        "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+        "method": "encryptRandomIv",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "com.secaudit.fixture.VulnApp#encryptRandomIv",
+        "join_id": "CRYPTO-STATICIV|com.secaudit.fixture.VulnApp#encryptRandomIv"
+      }
+    },
+    {
+      "rule_id": "IPC-DYNAMIC-LOAD",
+      "title": "Dynamic code loading (DexClassLoader)",
+      "severity": "high",
+      "masvs": "MASVS-RESILIENCE-2",
+      "confidence": "likely",
+      "evidence": "2 occurrence(s) in smali",
+      "location": "smali/com/secaudit/fixture/VulnApp.smali:403",
+      "snippet": "invoke-direct {v0, p1, v1, v1, v1}, Ldalvik/system/DexClassLoader;-><init>(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/ClassLoader;)V",
+      "cwe": "CWE-470",
+      "source": "static",
+      "locations": [
+        {
+          "file": "smali/com/secaudit/fixture/VulnApp.smali",
+          "line": 399,
+          "snippet": "new-instance v0, Ldalvik/system/DexClassLoader;",
+          "cls": "com.secaudit.fixture.VulnApp",
+          "method": "loadPlugin",
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+        },
+        {
+          "file": "smali/com/secaudit/fixture/VulnApp.smali",
+          "line": 403,
+          "snippet": "invoke-direct {v0, p1, v1, v1, v1}, Ldalvik/system/DexClassLoader;-><init>(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/ClassLoader;)V",
+          "cls": "com.secaudit.fixture.VulnApp",
+          "method": "loadPlugin",
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+        }
+      ],
+      "description": "Runtime-loaded code cannot be statically audited and is a common hiding place.",
+      "impact": "Runtime-loaded code cannot be statically audited and is a common hiding place.",
+      "remediation": "Remove DexClassLoader/PathClassLoader/InMemoryDexClassLoader usage unless there is a reviewed reason; ship code in the APK.",
+      "verify": "List all dynamic class loading call sites and confirm the source path/class bytes are trusted and integrity-checked.",
+      "engine": "smali",
+      "cls": "com.secaudit.fixture.VulnApp",
+      "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+      "method": "loadPlugin",
+      "occurrences": 2,
+      "origin": "app",
+      "sdk_package": "",
+      "schema_version": "1.0",
+      "finding_id": "c4c413497b811fe8",
+      "canonical_rule_id": "IPC-DYNAMIC-LOAD",
+      "taxonomy": {
+        "masvs": [
+          "MASVS-RESILIENCE-2"
+        ],
+        "maswe": [
+          "MASWE-0055"
+        ],
+        "mastg_tests": [],
+        "cwe": [
+          "CWE-470"
+        ]
+      },
+      "entity": {
+        "type": "file",
+        "id": "smali/com/secaudit/fixture/VulnApp.smali",
+        "package": ""
+      },
+      "evidence_sha256": "6b9ae3092a6401e08b5a682390a54ebcf694f3bb0d975654543f9ccf281696a2",
+      "source_records": [
+        {
+          "engine": "static",
+          "rule_id": "IPC-DYNAMIC-LOAD",
+          "severity": "high",
+          "confidence": "likely",
+          "analyzer": "static/1.0",
+          "tool_version": "",
+          "raw_finding_id": "",
+          "artefact": "static.json"
+        }
+      ],
+      "provenance": {
+        "first_seen": "",
+        "run_id": "",
+        "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
+        "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "IPC-DYNAMIC-LOAD",
+        "entity_id": "smali/com/secaudit/fixture/VulnApp.smali",
+        "class_name": "com.secaudit.fixture.VulnApp",
+        "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+        "method": "loadPlugin",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "com.secaudit.fixture.VulnApp#loadPlugin",
+        "join_id": "IPC-DYNAMIC-LOAD|com.secaudit.fixture.VulnApp#loadPlugin"
+      }
+    },
+    {
+      "rule_id": "IPC-EXPLICIT-INTENT",
+      "title": "Untrusted Intent extra consumed without validation",
+      "severity": "medium",
+      "masvs": "MASVS-PLATFORM-3",
+      "confidence": "potential",
+      "evidence": "2 occurrence(s) in smali",
+      "location": "smali/com/secaudit/fixture/VulnApp.smali:350",
+      "snippet": "invoke-virtual {p1, v0}, Landroid/content/Intent;->getParcelableExtra(Ljava/lang/String;)Landroid/os/Parcelable;",
+      "cwe": "CWE-20",
+      "source": "static",
+      "locations": [
+        {
+          "file": "smali/com/secaudit/fixture/VulnApp.smali",
+          "line": 328,
+          "snippet": "invoke-virtual {v0, v2}, Landroid/content/Intent;->getStringExtra(Ljava/lang/String;)Ljava/lang/String;",
+          "cls": "com.secaudit.fixture.VulnApp",
+          "method": "handleIntent",
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+        },
+        {
+          "file": "smali/com/secaudit/fixture/VulnApp.smali",
+          "line": 350,
+          "snippet": "invoke-virtual {p1, v0}, Landroid/content/Intent;->getParcelableExtra(Ljava/lang/String;)Landroid/os/Parcelable;",
+          "cls": "com.secaudit.fixture.VulnApp",
+          "method": "handleIntent",
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+        }
+      ],
+      "description": "Intent extras from exported components are attacker-controlled.",
+      "impact": "Intent extras from exported components are attacker-controlled.",
+      "remediation": "Validate type, action, package, and every extra of incoming Intents; reject unexpected extras and verify caller permissions on exported components.",
+      "verify": "Trace getStringExtra/getParcelableExtra/getSerializableExtra values to their use; confirm exported components check permissions and input.",
+      "engine": "smali",
+      "cls": "com.secaudit.fixture.VulnApp",
+      "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+      "method": "handleIntent",
+      "occurrences": 2,
+      "origin": "app",
+      "sdk_package": "",
+      "schema_version": "1.0",
+      "finding_id": "6cea9e126cdf418e",
+      "canonical_rule_id": "IPC-EXPLICIT-INTENT",
+      "taxonomy": {
+        "masvs": [
+          "MASVS-PLATFORM-3"
+        ],
+        "maswe": [
+          "MASWE-0023"
+        ],
+        "mastg_tests": [],
+        "cwe": [
+          "CWE-20"
+        ]
+      },
+      "entity": {
+        "type": "file",
+        "id": "smali/com/secaudit/fixture/VulnApp.smali",
+        "package": ""
+      },
+      "evidence_sha256": "006ecc52ddc3d457eee4a83d80ae774a789855d174708ee6cadd00152d1cece8",
+      "source_records": [
+        {
+          "engine": "static",
+          "rule_id": "IPC-EXPLICIT-INTENT",
+          "severity": "medium",
+          "confidence": "potential",
+          "analyzer": "static/1.0",
+          "tool_version": "",
+          "raw_finding_id": "",
+          "artefact": "static.json"
+        }
+      ],
+      "provenance": {
+        "first_seen": "",
+        "run_id": "",
+        "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
+        "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "IPC-EXPLICIT-INTENT",
+        "entity_id": "smali/com/secaudit/fixture/VulnApp.smali",
+        "class_name": "com.secaudit.fixture.VulnApp",
+        "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+        "method": "handleIntent",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "com.secaudit.fixture.VulnApp#handleIntent",
+        "join_id": "IPC-EXPLICIT-INTENT|com.secaudit.fixture.VulnApp#handleIntent"
+      }
+    },
+    {
+      "rule_id": "STORE-PLAINTEXT",
+      "title": "Sensitive value written to SharedPreferences, DataStore, or private file without encryption",
+      "severity": "medium",
+      "masvs": "MASVS-STORAGE-1",
+      "confidence": "likely",
+      "evidence": "3 occurrence(s) in smali",
+      "location": "smali/com/secaudit/fixture/VulnApp.smali:524",
+      "snippet": "const-string p3, \"password\"\n\n    const-string v0, \"Sup3rS3cretDbPwd!\"\n\n    .line 77\n    invoke-interface {p1, p3, v0}, Landroid/content/SharedPreferences$Editor;->putString(Ljava/lang/String;Ljava/lang/String;)Landroid/content/SharedPreferences$Editor;",
+      "cwe": "CWE-312",
+      "source": "static",
+      "locations": [
+        {
+          "file": "smali/com/secaudit/fixture/VulnApp.smali",
+          "line": 510,
+          "snippet": "const-string v0, \"auth_token\"\n\n    .line 75\n    invoke-interface {p1, v0, p2}, Landroid/content/SharedPreferences$Editor;->putString(Ljava/lang/String;Ljava/lang/String;)Landroid/content/SharedPreferences$Editor;",
+          "cls": "com.secaudit.fixture.VulnApp",
+          "method": "saveToken",
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+        },
+        {
+          "file": "smali/com/secaudit/fixture/VulnApp.smali",
+          "line": 517,
+          "snippet": "const-string v0, \"user_pin\"\n\n    .line 76\n    invoke-interface {p1, v0, p3}, Landroid/content/SharedPreferences$Editor;->putString(Ljava/lang/String;Ljava/lang/String;)Landroid/content/SharedPreferences$Editor;",
+          "cls": "com.secaudit.fixture.VulnApp",
+          "method": "saveToken",
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+        },
+        {
+          "file": "smali/com/secaudit/fixture/VulnApp.smali",
+          "line": 524,
+          "snippet": "const-string p3, \"password\"\n\n    const-string v0, \"Sup3rS3cretDbPwd!\"\n\n    .line 77\n    invoke-interface {p1, p3, v0}, Landroid/content/SharedPreferences$Editor;->putString(Ljava/lang/String;Ljava/lang/String;)Landroid/content/SharedPreferences$Editor;",
+          "cls": "com.secaudit.fixture.VulnApp",
+          "method": "saveToken",
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+        }
+      ],
+      "description": "Plaintext credentials/PII in app-private SharedPreferences are readable when backup or root is available.",
+      "impact": "Plaintext credentials/PII in app-private SharedPreferences are readable when backup or root is available.",
+      "remediation": "Encrypt sensitive values using Jetpack DataStore with Google Tink AEAD backed by AndroidKeyStore before persisting keys or files.",
+      "verify": "Confirm token/password/secret keys are written only through Tink/AndroidKeyStore-encrypted DataStore or equivalent.",
+      "engine": "smali",
+      "cls": "com.secaudit.fixture.VulnApp",
+      "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+      "method": "saveToken",
+      "occurrences": 3,
+      "origin": "app",
+      "sdk_package": "",
+      "schema_version": "1.0",
+      "finding_id": "5d3d83996e2d46cb",
+      "canonical_rule_id": "STORE-PLAINTEXT",
+      "taxonomy": {
+        "masvs": [
+          "MASVS-STORAGE-1"
+        ],
+        "maswe": [
+          "MASWE-0001",
+          "MASWE-0002"
+        ],
+        "mastg_tests": [
+          "MASTG-TEST-0200",
+          "MASTG-TEST-0201",
+          "MASTG-TEST-0202",
+          "MASTG-TEST-0207",
+          "MASTG-TEST-0287",
+          "MASTG-TEST-0320"
+        ],
+        "cwe": [
+          "CWE-312"
+        ]
+      },
+      "entity": {
+        "type": "file",
+        "id": "smali/com/secaudit/fixture/VulnApp.smali",
+        "package": ""
+      },
+      "evidence_sha256": "887cd35247ba5261cd6c919d0d2a975b6629317048f6d295b035dea3558dbe7b",
+      "source_records": [
+        {
+          "engine": "static",
+          "rule_id": "STORE-PLAINTEXT",
+          "severity": "medium",
+          "confidence": "likely",
+          "analyzer": "static/1.0",
+          "tool_version": "",
+          "raw_finding_id": "",
+          "artefact": "static.json"
+        }
+      ],
+      "provenance": {
+        "first_seen": "",
+        "run_id": "",
+        "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
+        "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "STORE-PLAINTEXT",
+        "entity_id": "smali/com/secaudit/fixture/VulnApp.smali",
+        "class_name": "com.secaudit.fixture.VulnApp",
+        "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+        "method": "saveToken",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "com.secaudit.fixture.VulnApp#saveToken",
+        "join_id": "STORE-PLAINTEXT|com.secaudit.fixture.VulnApp#saveToken"
+      }
+    },
+    {
+      "rule_id": "LOG-SENSITIVE",
+      "title": "Possibly sensitive data written to logcat",
+      "severity": "medium",
+      "masvs": "MASVS-PRIVACY-1",
+      "confidence": "potential",
+      "evidence": "1 occurrence(s) in smali",
+      "location": "smali/com/secaudit/fixture/VulnApp.smali:414",
+      "snippet": "const-string v1, \"token=\"\n\n    invoke-direct {v0, v1}, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V\n\n    invoke-virtual {v0, p1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;\n\n    invoke-virtual {v0}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;",
+      "cwe": "CWE-532",
+      "source": "static",
+      "locations": [
+        {
+          "file": "smali/com/secaudit/fixture/VulnApp.smali",
+          "line": 414,
+          "snippet": "const-string v1, \"token=\"\n\n    invoke-direct {v0, v1}, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V\n\n    invoke-virtual {v0, p1}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;\n\n    invoke-virtual {v0}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;",
+          "cls": "com.secaudit.fixture.VulnApp",
+          "method": "logSession",
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+        }
+      ],
+      "description": "Logcat is readable by privileged debugging tools or bugreport captures.",
+      "impact": "Logcat is readable by privileged debugging tools or bugreport captures.",
+      "remediation": "Remove sensitive values from Log.* calls or gate them behind a debug-only, redacted logger.",
+      "verify": "Search Log.* calls for tokens/passwords/PII and confirm release builds disable verbose logging.",
+      "engine": "smali",
+      "cls": "com.secaudit.fixture.VulnApp",
+      "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+      "method": "logSession",
+      "occurrences": 1,
+      "origin": "app",
+      "sdk_package": "",
+      "schema_version": "1.0",
+      "finding_id": "bb97c541dda2a4c0",
+      "canonical_rule_id": "LOG-SENSITIVE",
+      "taxonomy": {
+        "masvs": [
+          "MASVS-PRIVACY-1"
+        ],
+        "maswe": [
+          "MASWE-0066",
+          "MASWE-0005"
+        ],
+        "mastg_tests": [
+          "MASTG-TEST-0254",
+          "MASTG-TEST-0231"
+        ],
+        "cwe": [
+          "CWE-532"
+        ]
+      },
+      "entity": {
+        "type": "file",
+        "id": "smali/com/secaudit/fixture/VulnApp.smali",
+        "package": ""
+      },
+      "evidence_sha256": "5f562c4053317cc86b46273e5bb0c11ec5e2a44485621e495494e0913caaa4aa",
+      "source_records": [
+        {
+          "engine": "static",
+          "rule_id": "LOG-SENSITIVE",
+          "severity": "medium",
+          "confidence": "potential",
+          "analyzer": "static/1.0",
+          "tool_version": "",
+          "raw_finding_id": "",
+          "artefact": "static.json"
+        }
+      ],
+      "provenance": {
+        "first_seen": "",
+        "run_id": "",
+        "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
+        "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "LOG-SENSITIVE",
+        "entity_id": "smali/com/secaudit/fixture/VulnApp.smali",
+        "class_name": "com.secaudit.fixture.VulnApp",
+        "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+        "method": "logSession",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "com.secaudit.fixture.VulnApp#logSession",
+        "join_id": "LOG-SENSITIVE|com.secaudit.fixture.VulnApp#logSession"
+      }
+    },
+    {
+      "rule_id": "SECRET-ASSIGN",
+      "title": "Hardcoded credential-shaped literal",
+      "severity": "high",
+      "masvs": "MASVS-STORAGE-2",
+      "confidence": "potential",
+      "evidence": "5 occurrence(s) in smali",
+      "location": "smali/com/secaudit/fixture/VulnApp.smali:524",
+      "snippet": "const-string p3, \"password\"\n\n    const-string v0, \"Sup3rS3cretDbPwd!\"",
+      "cwe": "CWE-798",
+      "source": "static",
+      "locations": [
+        {
+          "file": "smali/com/secaudit/fixture/VulnApp.smali",
+          "line": 15,
+          "snippet": ".field public static final API_KEY:[REDACTED] = \"sk_live_9f2a[REDACTED]\"",
+          "cls": "com.secaudit.fixture.VulnApp",
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+        },
+        {
+          "file": "smali/com/secaudit/fixture/VulnApp.smali",
+          "line": 17,
+          "snippet": ".field public static final AUTH_TOKEN:[REDACTED] = \"[REDACTED_JWT]\"",
+          "cls": "com.secaudit.fixture.VulnApp",
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+        },
+        {
+          "file": "smali/com/secaudit/fixture/VulnApp.smali",
+          "line": 19,
+          "snippet": ".field private static final DB_PASSWORD:[REDACTED] = \"Sup3rS3cretDbPwd!\"",
+          "cls": "com.secaudit.fixture.VulnApp",
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+        },
+        {
+          "file": "smali/com/secaudit/fixture/VulnApp.smali",
+          "line": 450,
+          "snippet": "const-string v1, \"secret\"\n\n    const-string v2, \"Sup3rS3cretDbPwd!\"",
+          "cls": "com.secaudit.fixture.VulnApp",
+          "method": "provide",
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+        },
+        {
+          "file": "smali/com/secaudit/fixture/VulnApp.smali",
+          "line": 524,
+          "snippet": "const-string p3, \"password\"\n\n    const-string v0, \"Sup3rS3cretDbPwd!\"",
+          "cls": "com.secaudit.fixture.VulnApp",
+          "method": "saveToken",
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+        }
+      ],
+      "description": "Hardcoded credential-shaped constant or literal found in bytecode.",
+      "impact": "Hardcoded credential-shaped constant or literal found in bytecode.",
+      "remediation": "Move credentials out of source/APK into server-issued tokens, Android Keystore, or build-time injection excluded from artifacts; rotate any exposed value.",
+      "verify": "Manually triage each match to confirm whether it is a real secret; rotate confirmed secrets.",
+      "engine": "smali",
+      "cls": "com.secaudit.fixture.VulnApp",
+      "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+      "occurrences": 5,
+      "origin": "app",
+      "sdk_package": "",
+      "schema_version": "1.0",
+      "finding_id": "1d6cb5b3bd98f2b0",
+      "canonical_rule_id": "SECRET-ASSIGN",
+      "taxonomy": {
+        "masvs": [
+          "MASVS-STORAGE-2"
+        ],
+        "maswe": [
+          "MASWE-0001",
+          "MASWE-0004"
+        ],
+        "mastg_tests": [
+          "MASTG-TEST-0207",
+          "MASTG-TEST-0287",
+          "MASTG-TEST-0320"
+        ],
+        "cwe": [
+          "CWE-798"
+        ]
+      },
+      "entity": {
+        "type": "file",
+        "id": "smali/com/secaudit/fixture/VulnApp.smali",
+        "package": ""
+      },
+      "evidence_sha256": "68260a00fd11f8685efdbd827be371c57c0310d42bb5c03a928abede1f6e81e1",
+      "source_records": [
+        {
+          "engine": "static",
+          "rule_id": "SECRET-ASSIGN",
+          "severity": "high",
+          "confidence": "potential",
+          "analyzer": "static/1.0",
+          "tool_version": "",
+          "raw_finding_id": "",
+          "artefact": "static.json"
+        }
+      ],
+      "provenance": {
+        "first_seen": "",
+        "run_id": "",
+        "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
+        "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "SECRET-ASSIGN",
+        "entity_id": "smali/com/secaudit/fixture/VulnApp.smali",
+        "class_name": "com.secaudit.fixture.VulnApp",
+        "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "com.secaudit.fixture.VulnApp",
+        "join_id": "SECRET-ASSIGN|com.secaudit.fixture.VulnApp"
       }
     },
     {
@@ -2304,20 +3857,25 @@
     }
   },
   "counts": {
-    "high": 8,
-    "medium": 7,
+    "high": 16,
+    "medium": 10,
     "info": 4,
-    "low": 1,
-    "critical": 1
+    "low": 2,
+    "critical": 5
   },
   "coverage": {
     "notes": [
-      "jadx produced no Java sources; fell back to smali scan"
+      "jadx produced no Java sources; fell back to smali scan",
+      "smali fallback covers 52/109 code rules (57 Java-AST/Kotlin rules skipped)"
     ],
     "decode": "ok",
     "decompile": "failed",
     "code_engine": "smali",
     "fallback": "smali",
+    "code_rules_total": 109,
+    "code_rules_smali_covered": 52,
+    "code_rules_skipped_fallback": 57,
+    "comment_only_occurrences": 0,
     "native_scan": {
       "libraries_total": 0,
       "libraries_scanned": 0,
@@ -2345,12 +3903,12 @@
     "reused_decode": false,
     "reused_decompile": false,
     "reused_findings": false,
-    "key": "146a30145eba5b31_0723c6ecbd1ea46a611f944e",
+    "key": "146a30145eba5b31_4c96510a0827b774bfc4b3ea",
     "tool_versions": {
       "apktool": "3.0.3",
       "jadx": "1.5.6"
     },
-    "analyzer_version": "static/1.3+0.1.0+dc0d640b3442",
+    "analyzer_version": "static/1.3+0.1.0+70c79a095cab",
     "reason": "cold_miss"
   },
   "generated_at": "2026-01-01T00:00:00+0000"

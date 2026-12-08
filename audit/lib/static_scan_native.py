@@ -24,6 +24,51 @@ def _ascii_strings(data: bytes, min_len: int = 8) -> list[str]:
             for m in re.finditer(rb"[\x20-\x7e]{%d,}" % min_len, data)]
 
 
+_THIRD_PARTY_RUNTIME_LIBS: tuple[tuple[str, str], ...] = (
+    ("libc++_shared", "ndk-runtime"),
+    ("libc++_static", "ndk-runtime"),
+    ("libstdc++", "ndk-runtime"),
+    ("libgnustl_shared", "ndk-runtime"),
+    ("libflutter", "flutter"),
+    ("libhermes", "react-native"),
+    ("libreactnative", "react-native"),
+    ("libreactnativejni", "react-native"),
+    ("libfbjni", "react-native"),
+    ("libfolly", "react-native"),
+    ("libjsi", "react-native"),
+    ("libyoga", "react-native"),
+    ("libglog", "react-native"),
+    ("libjsc", "react-native"),
+    ("libmonodroid", "xamarin"),
+    ("libmonosgen", "xamarin"),
+    ("libxamarin", "xamarin"),
+    ("libunity", "unity"),
+    ("libil2cpp", "unity"),
+    ("libconscrypt", "conscrypt"),
+    ("libcronet", "chromium-cronet"),
+    ("libsqlcipher", "sqlcipher"),
+    ("libsqlite", "sqlite"),
+    ("librealm", "realm"),
+    ("libv8", "v8-runtime"),
+)
+
+
+def _classify_native_origin(filename: str, *, unity_present: bool = False) -> tuple[str, str]:
+    """Classify known NDK/cross-platform runtime .so libraries as SDK origin."""
+    lower = Path(str(filename or "")).name.lower()
+    if lower == "libmain.so":
+        return ("sdk", "unity") if unity_present else ("app", "")
+    for prefix, sdk_pkg in _THIRD_PARTY_RUNTIME_LIBS:
+        if (
+            lower == f"{prefix}.so"
+            or lower.startswith((f"{prefix}-", f"{prefix}."))
+            or re.match(rf"^{re.escape(prefix)}\d*\.so$", lower)
+            or re.match(rf"^{re.escape(prefix)}_(?:jni|openjdk_jni|shared|static|runtime|plugin|android)\.so$", lower)
+        ):
+            return "sdk", sdk_pkg
+    return "app", ""
+
+
 def _native_coverage_skeleton(libs_total: int, *, native_enabled: bool) -> dict:
     """Coverage block for the native scan, stated even when nothing was scanned."""
     return {
@@ -81,7 +126,7 @@ def scan_native(lib_dir: Path, cfg: C.Config | dict | None = None,
                 decode_failed=bool(cov.get("decode") == "failed"),
             )
         return []
-    hits: dict[str, list[dict]] = {}
+    hits: dict[tuple[str, str, str], list[dict]] = {}
     skipped_cap: list[str] = []
     read_errors: list[str] = []
     parse_errors: list[str] = []
@@ -89,6 +134,11 @@ def scan_native(lib_dir: Path, cfg: C.Config | dict | None = None,
     path_fallbacks: list[str] = []
     elf_parsed = 0
     elf_unresolved_symbols = 0
+    present_names = {p.name.lower() for p in libs}
+    unity_present = any(
+        n in ("libunity.so", "libil2cpp.so") or n.startswith(("libunity-", "libil2cpp-"))
+        for n in present_names
+    )
     for lib in libs:
         # Resolve the in-tree label first (pure path arithmetic, no I/O) so every
         # error list below — stat, cap, read, parse — names the library the same
@@ -128,7 +178,8 @@ def scan_native(lib_dir: Path, cfg: C.Config | dict | None = None,
                     if elf_info.has_dynamic and not elf_info.symbols_resolved:
                         elf_unresolved_symbols += 1
                     for hit in NAT.evaluate_elf(elf_info):
-                        hits.setdefault(hit["rule_id"], []).append({
+                        n_origin, n_sdk = _classify_native_origin(lib.name, unity_present=unity_present)
+                        hits.setdefault((hit["rule_id"], n_origin, n_sdk), []).append({
                             "lib": rel,
                             "string": hit["snippet"],
                             "abi": hit["abi"],
@@ -140,10 +191,11 @@ def scan_native(lib_dir: Path, cfg: C.Config | dict | None = None,
             except Exception as exc:  # struct.error / ValueError etc. from a malformed ELF
                 C.warn(f"skipping {lib.name}: failed to parse native library ({exc})")
                 parse_errors.append(rel)
+        n_origin, n_sdk = _classify_native_origin(lib.name, unity_present=unity_present)
         for s in _ascii_strings(data):
             for entry in RC.NATIVE_COMPILED:
                 if entry["regex_c"].search(s):
-                    hits.setdefault(entry["id"], []).append({"lib": rel, "string": s})
+                    hits.setdefault((entry["id"], n_origin, n_sdk), []).append({"lib": rel, "string": s})
     if cov is not None:
         native_cov = _native_coverage_skeleton(len(libs), native_enabled=native_enabled)
         native_cov.update({
@@ -194,7 +246,7 @@ def scan_native(lib_dir: Path, cfg: C.Config | dict | None = None,
             )
         cov["native_scan"] = native_cov
     out: list[RM.Finding] = []
-    for rule_id, locs in hits.items():
+    for (rule_id, n_origin, n_sdk), locs in hits.items():
         rule = next((r for r in RC.NATIVE_RULES if r["id"] == rule_id), None)
         if rule is None:
             C.warn(f"skipping unknown native rule_id: {rule_id}")
@@ -228,6 +280,8 @@ def scan_native(lib_dir: Path, cfg: C.Config | dict | None = None,
                 "locations": loc_items,
                 "locations_truncated": len(locs) > cap,
                 "engine": "native",
+                "origin": n_origin,
+                **({"sdk_package": n_sdk} if n_sdk else {}),
             }
         else:
             evidence = (f"{len(locs)} literal(s) in {len(libs_hit)} library(ies); "
@@ -239,6 +293,8 @@ def scan_native(lib_dir: Path, cfg: C.Config | dict | None = None,
                               for ln in locs[:cap]],
                 "locations_truncated": len(locs) > cap,
                 "engine": "native",
+                "origin": n_origin,
+                **({"sdk_package": n_sdk} if n_sdk else {}),
             }
         out.append(RM.Finding(
             rule_id=rule_id,
@@ -254,6 +310,8 @@ def scan_native(lib_dir: Path, cfg: C.Config | dict | None = None,
             impact=rule.get("note", ""),
             remediation=meta.get("remediation", ""),
             verify=meta.get("verify", ""),
+            origin=n_origin,
+            sdk_package=n_sdk,
             positive=(rule_id in RC.POSITIVE),
             locations_truncated=(len(locs) > cap),
             extra=extra_payload,

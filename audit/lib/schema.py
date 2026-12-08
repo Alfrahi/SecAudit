@@ -165,6 +165,17 @@ class Provenance:
     secaudit_version: str = ""
 
 
+_PRESERVED_V2_OPTIONAL_KEYS: tuple[str, ...] = (
+    "code_flows",
+    "merged_evidence",
+    "corroboration",
+    "reachability_annotation",
+    "component_reachability",
+    "trust_boundary",
+    "trust_boundary_annotation",
+)
+
+
 @dataclass
 class Finding:
     """Canonical SecAudit finding matching finding-v1.schema.json."""
@@ -217,6 +228,10 @@ class Finding:
             "suppression": copy.deepcopy(self.suppression),
             "positive": bool(self.positive),
         }
+        for key in _PRESERVED_V2_OPTIONAL_KEYS:
+            val = self.extra.get(key)
+            if val not in (None, "", [], {}):
+                doc[key] = _redact_value(copy.deepcopy(val))
         return doc
 
     def to_v2(self) -> dict[str, Any]:
@@ -247,6 +262,11 @@ class Finding:
             )
             for s in (data.get("sources") or [])
         ]
+        extra_out: dict[str, Any] = {}
+        for key in _PRESERVED_V2_OPTIONAL_KEYS:
+            val = data.get(key)
+            if val not in (None, "", [], {}):
+                extra_out[key] = copy.deepcopy(val)
         return cls(
             schema_version=str(data.get("schema_version") or SCHEMA_VERSION),
             finding_id=str(data["finding_id"]),
@@ -295,6 +315,7 @@ class Finding:
             correlation=copy.deepcopy(data.get("correlation")) if isinstance(data.get("correlation"), dict) else None,
             suppression=copy.deepcopy(data.get("suppression")),
             positive=bool(data.get("positive", False)),
+            extra=extra_out,
         )
 
     @classmethod
@@ -423,10 +444,16 @@ def assert_valid_finding(finding: Finding | dict[str, Any]) -> None:
         raise SchemaValidationError(errors)
 
 
+def _normalize_evidence_component(val: str) -> str:
+    cleaned = C.redact(str(val or "")).replace("\r\n", "\n").replace("\r", "\n")
+    lines = [re.sub(r"[ \t]+", " ", ln.rstrip()) for ln in cleaned.split("\n")]
+    return "\n".join(lines).strip()
+
+
 def make_evidence_sha256(text: str, snippet: str = "") -> str:
-    """Return a deterministic SHA-256 over redacted evidence text and snippet."""
-    norm_text = C.redact(str(text or "")).strip()
-    norm_snip = C.redact(str(snippet or "")).strip()
+    """Return a deterministic SHA-256 over whitespace-normalized redacted evidence and snippet."""
+    norm_text = _normalize_evidence_component(text)
+    norm_snip = _normalize_evidence_component(snippet)
     payload = f"{norm_text}\n{norm_snip}".encode("utf-8")
     return hashlib.sha256(payload).hexdigest()
 

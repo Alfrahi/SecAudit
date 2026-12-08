@@ -1,8 +1,8 @@
 ## Fixture Precision & Recall Harness Report
 
 - **Fixtures Evaluated:** 4
-- **Labelled Assertions:** 381
-- **Counts:** TP=104, FP=0, TN=277, FN=0
+- **Labelled Assertions:** 396
+- **Counts:** TP=119, FP=0, TN=277, FN=0
 - **Metrics:** Precision=100.0%, Recall=100.0%, F1=100.0%
 - **Metadata Mismatches:** 0 | **Unlabelled Rule Hits:** 0
 - **Active Rule Coverage:** 161/161 (100.0%) | **Positive-Asserted Rules:** 50
@@ -13,7 +13,7 @@
 |---|---|---|---|---|---|---|---|
 | com.secaudit.fixture | 35 | 0 | 53 | 0 | 100.0% | 100.0% | 0 |
 | com.secaudit.fixture.clean | 6 | 0 | 155 | 0 | 100.0% | 100.0% | 0 |
-| com.secaudit.fixture.obfuscated | 18 | 0 | 24 | 0 | 100.0% | 100.0% | 0 |
+| com.secaudit.fixture.obfuscated | 33 | 0 | 24 | 0 | 100.0% | 100.0% | 0 |
 | com.secaudit.fixture.v1only | 45 | 0 | 45 | 0 | 100.0% | 100.0% | 0 |
 
 ### Per-Rule FP/FN Breakdown
@@ -34,10 +34,10 @@
 | CRYPTO-DEVICE-LOCK-CHECK | 0 | 0 | 4 | 0 | n/a | n/a | 0 |
 | CRYPTO-ECB | 3 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |
 | CRYPTO-GCM-IV-REUSE | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
-| CRYPTO-HARDCODED-KEY | 2 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |
+| CRYPTO-HARDCODED-KEY | 3 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |
 | CRYPTO-INSECURE-PRNG | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
 | CRYPTO-KEY-PROTECTION | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
-| CRYPTO-KEYSTORE | 2 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |
+| CRYPTO-KEYSTORE | 3 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |
 | CRYPTO-KEYSTORE-NO-AUTH | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
 | CRYPTO-LEGACY | 3 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |
 | CRYPTO-LOW-ITERATIONS | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
@@ -45,15 +45,15 @@
 | CRYPTO-PRNG-STATIC-SEED | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
 | CRYPTO-RSA-PKCS1 | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
 | CRYPTO-SIGNATURE-WEAK | 0 | 0 | 4 | 0 | n/a | n/a | 0 |
-| CRYPTO-STATICIV | 2 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |
+| CRYPTO-STATICIV | 3 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |
 | CRYPTO-TIMING-COMPARE | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
 | CRYPTO-WEAK-CIPHER | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
 | CRYPTO-WEAK-EC-CURVE | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
 | CRYPTO-WEAK-RSA-KEY | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
 | IPC-CLIPBOARD-LEAK | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
-| IPC-DYNAMIC-LOAD | 2 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |
+| IPC-DYNAMIC-LOAD | 3 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |
 | IPC-EXEC | 3 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |
-| IPC-EXPLICIT-INTENT | 2 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |
+| IPC-EXPLICIT-INTENT | 3 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |
 | IPC-IMPLICIT-SERVICE-INTENT | 0 | 0 | 4 | 0 | n/a | n/a | 0 |
 | IPC-INTENT-REDIRECT | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
 | IPC-PENDING-BUILDER | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
@@ -66,7 +66,7 @@
 | KT-COMPANION-SECRET | 1 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |
 | KT-STATIC-IV | 1 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |
 | KT-WEBVIEW-CLIENT | 1 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |
-| LOG-SENSITIVE | 2 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |
+| LOG-SENSITIVE | 3 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |
 | LOG-TOKEN-DUMP | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
 | MANIFEST-ACCESSIBILITY-SERVICE | 0 | 0 | 3 | 0 | n/a | n/a | 0 |
 | MANIFEST-ALLOWBACKUP | 3 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |
@@ -122,7 +122,7 @@
 | NET-PIN-STRENGTH | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
 | NET-SSLSOCKET-NO-HOSTNAME | 0 | 0 | 4 | 0 | n/a | n/a | 0 |
 | NET-TLS-VERSION | 0 | 0 | 3 | 0 | n/a | n/a | 0 |
-| NET-TRUST-ALL | 2 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |
+| NET-TRUST-ALL | 3 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |
 | NET-WEAK-CIPHER-SUITE | 0 | 0 | 3 | 0 | n/a | n/a | 0 |
 | PLAT-DEEPLINK-UNVALIDATED | 0 | 0 | 4 | 0 | n/a | n/a | 0 |
 | PLAT-ENCRYPTED-SP | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
@@ -146,11 +146,11 @@
 | RES-DEBUGGER-DETECTION | 0 | 0 | 4 | 0 | n/a | n/a | 0 |
 | RES-DEVICE-ATTESTATION | 0 | 0 | 4 | 0 | n/a | n/a | 0 |
 | RES-EMULATOR-DETECTION | 0 | 0 | 4 | 0 | n/a | n/a | 0 |
-| SECRET-ASSIGN | 2 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |
+| SECRET-ASSIGN | 3 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |
 | SECRET-AWS-KEY | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
 | SECRET-FIREBASE-URL | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
 | SECRET-GOOGLE-API | 1 | 0 | 0 | 0 | 100.0% | 100.0% | 0 |
-| SECRET-JWT-TOKEN | 2 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |
+| SECRET-JWT-TOKEN | 3 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |
 | SECRET-PRIVATEKEY | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
 | SECRET-SLACK-WEBHOOK | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
 | SECRET-STRIPE-KEY | 3 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |
@@ -158,7 +158,7 @@
 | STORE-ENCRYPTED-DB | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
 | STORE-EXTERNAL | 3 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |
 | STORE-MODE | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
-| STORE-PLAINTEXT | 2 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |
+| STORE-PLAINTEXT | 3 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |
 | STORE-PLAINTEXT-DB | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
 | STORE-SQLI | 0 | 0 | 2 | 0 | n/a | n/a | 0 |
 | STORE-TEMP-FILE | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
@@ -168,15 +168,15 @@
 | WEB-ASSET-LOADER | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
 | WEB-CONTENT-ACCESS | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
 | WEB-EVALUATE-JS | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
-| WEB-FILE-ACCESS | 2 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |
+| WEB-FILE-ACCESS | 3 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |
 | WEB-HTTPAUTH-PROCEED | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
 | WEB-INTENT-REDIRECT | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
 | WEB-INTENT-SCHEME | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
-| WEB-JS-BRIDGE | 2 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |
-| WEB-JS-ENABLED | 2 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |
+| WEB-JS-BRIDGE | 3 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |
+| WEB-JS-ENABLED | 3 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |
 | WEB-MIXED-CONTENT | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
 | WEB-RENDER-CRASH | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
 | WEB-SAFEBROWSING-DISABLED | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
 | WEB-SAVE-PASSWORD | 0 | 0 | 1 | 0 | n/a | n/a | 0 |
-| WEB-SSL-ERROR | 2 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |
-| WEB-UNIVERSAL-FILE-ACCESS | 2 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |
+| WEB-SSL-ERROR | 3 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |
+| WEB-UNIVERSAL-FILE-ACCESS | 3 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |

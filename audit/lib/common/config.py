@@ -296,6 +296,8 @@ KNOWN_CONFIG_SCHEMA = {
         "evidence_locations": (int,),
         "baseline_v2": (bool,),
         "history_enabled": (bool,),
+        "explain_score_in_report": (bool,),
+        "include_comment_only": (bool,),
     },
 }
 
@@ -631,6 +633,18 @@ def validate_config(cfg: dict) -> list[str]:
             if not isinstance(bv2, bool):
                 warnings.append(
                     f"report.baseline_v2 expected bool, got {type(bv2).__name__}"
+                )
+        if "explain_score_in_report" in rep:
+            esr = rep["explain_score_in_report"]
+            if not isinstance(esr, bool):
+                warnings.append(
+                    f"report.explain_score_in_report expected bool, got {type(esr).__name__}"
+                )
+        if "include_comment_only" in rep:
+            ico = rep["include_comment_only"]
+            if not isinstance(ico, bool):
+                warnings.append(
+                    f"report.include_comment_only expected bool, got {type(ico).__name__}"
                 )
 
     cache_cfg = cfg.get("cache")
@@ -983,6 +997,8 @@ def default_config() -> dict:
             "evidence_locations": 15,
             "baseline_v2": True,
             "history_enabled": False,
+            "explain_score_in_report": True,
+            "include_comment_only": False,
         },
     }
 

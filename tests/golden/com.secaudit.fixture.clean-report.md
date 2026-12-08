@@ -23,6 +23,11 @@ _Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); 1 p
 
 **Risk score: 100/100** — no material findings
 
+```text
+Score: 100 (no material findings)
+Base: 100 - total_penalty(0.0000) -> raw_score=100
+```
+
 ### 1.1 Stage coverage
 
 | Stage | Result | Age | Findings | Covers |
@@ -42,7 +47,7 @@ evidence is not evidence of absence._
 |---|---|---|---|---|---|
 | MASVS-STORAGE-1 | MASVS-STORAGE | `not_run` | 4/4 | 0 | `DYN-STORE-EXTERNAL`, `DYN-STORE-FILE-MODE`, `DYN-STORE-READBACK` (+19) |
 | MASVS-STORAGE-2 | MASVS-STORAGE | `not_tested` | 14/15 | 0 | `KT-COMPANION-SECRET`, `NATIVE-SECRET`, `SECRET-ASSIGN` (+13) |
-| MASVS-CRYPTO-1 | MASVS-CRYPTO | `not_tested` | 6/7 | 1 | `CRYPTO-ATTESTATION-CHALLENGE`, `CRYPTO-ECB`, `CRYPTO-HARDCODED-KEY` (+12) |
+| MASVS-CRYPTO-1 | MASVS-CRYPTO | `not_tested` | 6/7 | 0 | `CRYPTO-ATTESTATION-CHALLENGE`, `CRYPTO-ECB`, `CRYPTO-HARDCODED-KEY` (+12) |
 | MASVS-CRYPTO-2 | MASVS-CRYPTO | `not_tested` | 12/13 | 0 | `CRYPTO-DEVICE-LOCK-CHECK`, `CRYPTO-GCM-IV-REUSE`, `CRYPTO-LEGACY` (+13) |
 | MASVS-AUTH-1 | MASVS-AUTH | `not_tested` | 2/3 | 0 | `AUTH-AUTOFILL-BLOCKED`, `AUTH-CREDENTIAL-AUTOFILL`, `DYN-AUTH-TOKEN` |
 | MASVS-AUTH-2 | MASVS-AUTH | `not_run` | 4/4 | 0 | `AUTH-BIOMETRIC-CREDENTIAL-FALLBACK`, `AUTH-BIOMETRIC-NO-CRYPTO`, `CRYPTO-BIOMETRIC-INVALIDATION` (+3) |
@@ -82,12 +87,13 @@ _Control coverage (24 controls, pessimistic roll-up): `not_tested`: 13, `not_run
 
 | Control | Findings | Worst severity | Result | Examples |
 |---|---|---|---|---|
-| MASVS-CRYPTO-1 | 1 | Informational | info | Symmetric cipher used without an IV |
 | MASVS-NETWORK-2 | 0 | Informational | positive | — |
 | MASVS-PLATFORM-2 | 1 | Informational | info | Exported component inventory |
 | MASVS-PRIVACY-1 | 0 | Informational | positive | — |
 | MASVS-RESILIENCE-1 | 0 | Informational | positive | — |
 | MASVS-STORAGE-2 | 0 | Informational | positive | — |
+
+_Population: primary (`confirmed`/`likely`) and arbitration-downgraded first-party findings (excluding Appendix B potential leads and third-party SDK findings; suppressed-only controls appear as `accepted risk`)._
 
 _No failures for a control means no defect was *detected*, not that the
 control was exhaustively verified; "positive" rows are controls observed in
@@ -97,7 +103,7 @@ the app (for example `CertificatePinner` or encrypted DataStore in use)._
 
 - Certificate pinning configured in network_security_config — api.example.com
 - APK signed with modern signature schemes (v2/v3+) — APK is signed with modern signature schemes: v2 scheme (APK Signature Scheme v2), v3 scheme (APK Signature Scheme v3)
-- Screen capture and recents snapshot protection enabled — 1 occurrence(s) across 1 file(s); impact: Positive control: screen capture or recent-apps task snapshot capture is restricted on the UI surface.
+- Screen capture and recents snapshot protection enabled — 1 occurrence(s) across 1 file(s)
 - Hardcoded Google API key — Hardcoded public_client_key in resource file (Google API key; public client key, verify restrictions in Google Cloud Console); surface: resource
 
 ## 4. Findings
@@ -156,11 +162,10 @@ the app (for example `CertificatePinner` or encrypted DataStore in use)._
 - **Confidence:** confirmed
 - **Source:** static
 - **Location:** `com/secaudit/fixture/clean/MainActivity.java:84`
-- **Evidence:** 1 occurrence(s) across 1 file(s); impact: Positive control: screen capture or recent-apps task snapshot capture is restricted on the UI surface. [runtime call: onCreate]
+- **Evidence:** 1 occurrence(s) across 1 file(s) [static call site: onCreate]
 **More:** `com/secaudit/fixture/clean/MainActivity.java:84`
 - **CWE:** CWE-200
 - **Description:** Positive control: screen capture or recent-apps task snapshot capture is restricted on the UI surface.
-- **Impact:** Positive control: screen capture or recent-apps task snapshot capture is restricted on the UI surface.
 - **Remediation:** Maintain FLAG_SECURE, setRecentsScreenshotEnabled(false), and SecureFlagPolicy.SecureOn across all authentication, payment, and secret screens.
 - **Verification:** Confirm sensitive activities and dialogs retain FLAG_SECURE / setRecentsScreenshotEnabled(false) and test task switcher thumbnails.
 ```text
@@ -178,7 +183,6 @@ getWindow().setFlags(8192, 8192);
 - **Evidence:** Hardcoded public_client_key in resource file (Google API key; public client key, verify restrictions in Google Cloud Console); surface: resource
 - **CWE:** CWE-798
 - **Description:** Hardcoded Google API key found in source code; public client key, verify restrictions in Google Cloud Console.
-- **Impact:** Hardcoded Google API key found in source code; public client key, verify restrictions in Google Cloud Console.
 - **Remediation:** Restrict the Google API key in Google Cloud Console by Android package name and SHA-1 signing certificate fingerprint.
 - **Verification:** Check Google Cloud Console credentials page to ensure application and API restrictions are active.
 ```text
@@ -234,7 +238,7 @@ SCA stage was not run; bundled library inventory not assessed.
 
 _Potential findings represent heuristic leads that carry reduced weight (0.35) in the risk score and cannot gate the build._
 
-### 1. Symmetric cipher used without an IV
+### B1. Symmetric cipher used without an IV
 
 - **ID:** CRYPTO-NOIV
 - **Severity:** Informational
@@ -242,11 +246,10 @@ _Potential findings represent heuristic leads that carry reduced weight (0.35) i
 - **Confidence:** potential
 - **Source:** static
 - **Location:** `com/secaudit/fixture/clean/MainActivity.java:74`
-- **Evidence:** 1 occurrence(s) across 1 file(s); impact: CBC/CTR/GCM/CFB/OFB transformation in use; confirm every Cipher.init supplies an IvParameterSpec/GCMParameterSpec. [runtime call: encryptWithKeystore]
+- **Evidence:** 1 occurrence(s) across 1 file(s) [static call site: encryptWithKeystore]
 **More:** `com/secaudit/fixture/clean/MainActivity.java:74`
 - **CWE:** CWE-329
 - **Description:** CBC/CTR/GCM/CFB/OFB transformation in use; confirm every Cipher.init supplies an IvParameterSpec/GCMParameterSpec.
-- **Impact:** CBC/CTR/GCM/CFB/OFB transformation in use; confirm every Cipher.init supplies an IvParameterSpec/GCMParameterSpec.
 - **Remediation:** Generate a cryptographically random IV for every encryption operation and prepend/store it with the ciphertext.
 - **Verification:** Check that CBC/CTR/GCM/CFB/OFB encryption calls initialize with a new IvParameterSpec or GCMParameterSpec.
 ```text

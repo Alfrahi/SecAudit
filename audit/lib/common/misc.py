@@ -16,6 +16,7 @@ from .config import Config
 
 
 SEV_ORDER = {"critical": 5, "high": 4, "medium": 3, "low": 2, "info": 1}
+CONF_ORDER = {"confirmed": 3, "likely": 2, "potential": 1, "info": 0}
 SEV_LABEL = {
     "critical": "Critical",
     "high": "High",
@@ -85,6 +86,15 @@ def max_sev(findings: list[str]) -> str:
         if SEV_ORDER.get(s, 0) > SEV_ORDER.get(best, 0):
             best = s
     return best
+
+
+def finding_sort_key(finding: dict) -> tuple[int, int, str, str]:
+    """Return a deterministic sort key ordering by severity, confidence, then rule_id."""
+    sev = str(finding.get("severity") or "info").lower()
+    conf = str(finding.get("confidence") or "potential").lower()
+    rid = str(finding.get("rule_id") or "")
+    loc = str(finding.get("location") or "")
+    return (-SEV_ORDER.get(sev, 0), -CONF_ORDER.get(conf, 1), rid, loc)
 
 
 def evidence_locations_cap(cfg: Config | dict | None = None) -> int:

@@ -332,6 +332,46 @@ def _flow_steps(path: Any) -> list[dict[str, Any]]:
     return steps
 
 
+def _flow_anchor_locations(steps: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Build normalized anchor dicts (file/line/cls/method) from FlowDroid steps."""
+    anchors: list[dict[str, Any]] = []
+    seen: set[tuple[str, Any, str, str]] = set()
+    for step in steps:
+        if not isinstance(step, dict):
+            continue
+        f_val = str(step.get("file") or "").strip()
+        c_val = str(step.get("class") or "").strip()
+        m_val = str(step.get("method") or "").strip()
+        raw_line = step.get("line")
+        line_val: int | None = None
+        if isinstance(raw_line, int) and not isinstance(raw_line, bool) and raw_line > 0:
+            line_val = raw_line
+        elif isinstance(raw_line, str) and raw_line.strip().isdigit():
+            parsed = int(raw_line.strip())
+            if parsed > 0:
+                line_val = parsed
+        if not any((f_val, c_val, m_val)):
+            continue
+        key = (f_val, line_val, c_val, m_val)
+        if key in seen:
+            continue
+        seen.add(key)
+        entry: dict[str, Any] = {}
+        if f_val:
+            entry["file"] = f_val
+        if line_val is not None:
+            entry["line"] = line_val
+        if c_val:
+            entry["cls"] = c_val
+        if m_val:
+            entry["method"] = m_val
+        if entry:
+            anchors.append(entry)
+        if len(anchors) >= 10:
+            break
+    return anchors
+
+
 def _load_xml_results(payload: str) -> list[dict[str, Any]]:
     """Parse FlowDroid XML output, refusing DTD/entity payloads (untrusted tool output).
 
@@ -451,10 +491,32 @@ def parse_flowdroid_output(
             continue
         seen.add(key)
 
+        anchor_locs = _flow_anchor_locations(steps)
+        src_step = next(
+            (s for s in steps if isinstance(s, dict) and (s.get("file") or s.get("class") or s.get("method"))),
+            {},
+        )
+        snk_step = next(
+            (s for s in reversed(steps) if isinstance(s, dict) and (s.get("file") or s.get("class") or s.get("method"))),
+            {},
+        )
+        source_loc = ""
+        if src_step.get("file"):
+            source_loc = str(src_step["file"])
+            if src_step.get("line"):
+                source_loc = f"{source_loc}:{src_step['line']}"
+
         masvs = ""
         if maswe:
             masvs = _maswe_to_masvs(maswe)
-        findings.append({
+        extra_meta: dict[str, Any] = {
+            "source_kind": src_id,
+            "sink_kind": snk_id,
+            "taint_steps": len(steps),
+        }
+        if source_loc:
+            extra_meta["source_location"] = source_loc
+        item_dict: dict[str, Any] = {
             "rule_id": rule_id,
             "canonical_rule_id": canonical or None,
             "title": _clean_text(title, limit=200),
@@ -477,8 +539,21 @@ def parse_flowdroid_output(
             "verify": _clean_text(verify, limit=400),
             "source": "flowdroid",
             "code_flows": steps,
-            "extra": {"source_kind": src_id, "sink_kind": snk_id, "taint_steps": len(steps)},
-        })
+            "extra": extra_meta,
+        }
+        if anchor_locs:
+            item_dict["locations"] = anchor_locs
+        if src_step.get("class"):
+            item_dict["caller_cls"] = str(src_step["class"])
+        if src_step.get("method"):
+            item_dict["caller_method"] = str(src_step["method"])
+        if snk_step.get("class"):
+            item_dict["cls"] = str(snk_step["class"])
+        if snk_step.get("method"):
+            item_dict["method"] = str(snk_step["method"])
+        if source_loc:
+            item_dict["source_location"] = source_loc
+        findings.append(item_dict)
         if len(findings) >= cap:
             hit_cap = True
             break
