@@ -90,6 +90,7 @@ apks/*
 !apks/sec-fixture-clean.apk.idsig
 !apks/sec-fixture-v1only.apk
 !apks/sec-fixture-obfuscated.apk
+!apks/sec-fixture-obfuscated.apk.idsig
 
 # ------------------------------------------------------------------------------
 # Test Fixture Build Artifacts

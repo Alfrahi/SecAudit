@@ -1,29 +1,34 @@
 #!/usr/bin/env python3
-"""SecAudit - Android app security audit toolkit (defensive, client-side).
+"""SecAudit - Android and iOS app security audit toolkit (defensive, client-side).
 
 Usage:
-  audit preflight                     # verify tools, device, MobSF, ZAP
-  audit inventory [--apk X]           # APK metadata + signer info
-  audit static    [--apk X] [--no-decompile]  # apktool + jadx + rule scan
-  audit sca       [--apk X]           # dependency-check (CVE)
-  audit sbom      [--apk X]           # export CycloneDX/SPDX SBOM
-  audit mobsf     start|stop|status   # manage the local MobSF container
-  audit mobsf     [--apk X]           # MobSF static analysis via API
-  audit start     {mobsf,zap}         # alias for `<service> start`
-  audit dynamic   [--apk X] [--pkg P] [--duration N]
+  ./sec-audit preflight                     # verify tools, device, MobSF, ZAP
+  ./sec-audit inventory [--apk X]           # APK/IPA metadata + signer info
+  ./sec-audit static    [--apk X] [--no-decompile]  # apktool + jadx + rules (or iOS IPA)
+  ./sec-audit sca       [--apk X]           # dependency-check (CVE)
+  ./sec-audit sbom      [--apk X]           # export CycloneDX/SPDX SBOM
+  ./sec-audit apkid     [--apk X]           # APKiD triage (optional subprocess plugin)
+  ./sec-audit plugins   [--list] [--name N] # optional subprocess analyzer plugins
+  ./sec-audit mobsf     start|stop|status   # manage the local MobSF container
+  ./sec-audit mobsf     [--apk X]           # MobSF static analysis via API
+  ./sec-audit start     {mobsf,zap}         # alias for `<service> start`
+  ./sec-audit dynamic   [--apk X] [--pkg P] [--duration N]
               [--spoof] [--hide-root] [--unpin] [--proxy]
               [--no-clear] [--exercise [MODE]]
-  audit zap start                     # start passive ZAP daemon
-  audit zap export [--out DIR] [--apk X]   # export passive alerts
-  audit report    [--apk X] [--fail-on SEV]   # render reports
-  audit clean     [--apk X] [--yes]   # drop intermediate work/ artefacts
-  audit all       [--apk X] [--skip X ...] [--no-decompile]
+  ./sec-audit zap start                     # start passive ZAP daemon
+  ./sec-audit zap export [--out DIR] [--apk X]   # export passive alerts
+  ./sec-audit patch-gadget --apk X --gadget-so SO   # re-sign an APK with Frida-Gadget
+  ./sec-audit report    [--apk X] [--fail-on SEV]   # render reports
+  ./sec-audit clean     [--apk X] [--yes]   # drop intermediate work/ artefacts
+  ./sec-audit all       [--apk X] [--skip X ...] [--no-decompile]
               [--with-dynamic] [--duration N] [--proxy]
               [--spoof] [--hide-root] [--unpin]
               [--no-clear] [--exercise [MODE]]
 
-Every command accepts --config / --work-dir / --reports-dir; without --apk it
-targets every apks/*.apk (sorted).  Full reference: audit/README.md.
+Every command accepts --config / --work-dir / --reports-dir and --strict;
+stage commands take --platform {auto,android,ios} and without --apk target
+every apks/*.apk, apks/*.aab and apks/*.ipa (sorted).  Full reference:
+audit/README.md.
 
 Scope guard: no module in this toolkit sends active traffic to any
 third-party service.  ZAP runs passive-only, and dynamic testing targets
@@ -76,8 +81,8 @@ def build_parser() -> argparse.ArgumentParser:
                               default=argparse.SUPPRESS)
 
     p = argparse.ArgumentParser(
-        prog="audit",
-        description="Android app security audit toolkit",
+        prog="sec-audit",
+        description="Android and iOS app security audit toolkit",
         parents=[common_p],
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
@@ -99,9 +104,9 @@ def build_parser() -> argparse.ArgumentParser:
         if apk:
             s.add_argument("--apk", help="APK/IPA path (default: every APK in apks/)")
         if pkg:
-            # Only dynamic consumes the package override; other apk stages
-            # resolve the package from the APK itself.
-            s.add_argument("--pkg", help="package/bundle identifier override (dynamic only)")
+            # Only dynamic and all consume the package override; the other apk
+            # stages resolve the package from the APK itself.
+            s.add_argument("--pkg", help="package/bundle identifier override (dynamic, or all with a single target)")
         if platform:
             s.add_argument("--platform", choices=["auto", "android", "ios"], default="auto",
                            help="target platform routing: auto (.ipa->iOS, .apk->Android), android, or ios")
@@ -1363,7 +1368,7 @@ def main(argv=None) -> int:
                 if getattr(args, "strict", False):
                     return 2
                 return 0
-        C.info("usage: audit zap {start|export} [--out DIR] [--apk APK]")
+        C.info("usage: sec-audit zap {start|export} [--out DIR] [--apk APK]")
         return 1
 
     if args.cmd == "clean":

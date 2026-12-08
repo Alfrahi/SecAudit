@@ -28,6 +28,7 @@ import audit as CLI  # noqa: E402
 from lib import common as C  # noqa: E402
 from lib import coverage_engine as CE  # noqa: E402
 from lib import device as D  # noqa: E402
+from lib import frida_setup as FS  # noqa: E402
 from lib import objection_plugin as OBJ  # noqa: E402
 from lib import report_load as RL  # noqa: E402
 from lib import report_render as RR  # noqa: E402
@@ -575,6 +576,7 @@ gum-js-loop        0x77000000  49152 (48.0 KiB)      /data/local/tmp/gum-js-loop
                 mock.patch.object(OBJ, "_probe_cli_capabilities", return_value=("1.12.5", "-n", True, True)), \
                 mock.patch.object(D, "list_devices", return_value=[{"serial": "192.168.1.9:5555"}, {"serial": "emulator-5554"}]), \
                 mock.patch.object(D, "is_emulator", side_effect=lambda s: s.startswith("emulator-")), \
+                mock.patch.object(OBJ, "_prepare_live_target", return_value={"installed_here": False, "launched_here": False}), \
                 mock.patch("subprocess.Popen", side_effect=fake_popen):
             res = OBJ.scan_apk(self.apk, wd, cfg=cfg_live)
         self.assertFalse(res["offline"])
@@ -609,6 +611,7 @@ gum-js-loop        0x77000000  49152 (48.0 KiB)      /data/local/tmp/gum-js-loop
                 mock.patch.object(OBJ, "_probe_cli_capabilities", return_value=("1.12.5", "-n", True, True)), \
                 mock.patch.object(D, "list_devices", return_value=[{"serial": "emulator-5554"}]), \
                 mock.patch.object(D, "is_emulator", return_value=True), \
+                mock.patch.object(OBJ, "_prepare_live_target", return_value={"installed_here": False, "launched_here": False}), \
                 mock.patch("subprocess.Popen", side_effect=fake_popen_unavail):
             with self.assertRaises(OBJ.ObjectionStageError) as ctx_err:
                 OBJ.scan_apk(self.apk, wd, cfg=cfg_live)
@@ -628,6 +631,7 @@ gum-js-loop        0x77000000  49152 (48.0 KiB)      /data/local/tmp/gum-js-loop
                 mock.patch.object(OBJ, "_probe_cli_capabilities", return_value=("1.12.5", "-n", True, True)), \
                 mock.patch.object(D, "list_devices", return_value=[{"serial": "emulator-5554"}]), \
                 mock.patch.object(D, "is_emulator", return_value=True), \
+                mock.patch.object(OBJ, "_prepare_live_target", return_value={"installed_here": False, "launched_here": False}), \
                 mock.patch("subprocess.Popen", side_effect=fake_popen_timeout), \
                 mock.patch.object(OBJ, "_kill_tree") as m_kill:
             with self.assertRaises(OBJ.ObjectionStageError) as ctx_to:
@@ -807,6 +811,169 @@ gum-js-loop        0x77000000  49152 (48.0 KiB)      /data/local/tmp/gum-js-loop
             "--skip", "report",
         ])
         self.assertEqual(rc, 0)
+
+    def test_prepare_live_target_bootstraps_frida_install_and_launch(self):
+        # 0) Default prepare_target=False never mutates device when frida-server / app is not ready
+        with mock.patch.object(FS, "is_running", return_value=False), \
+                mock.patch.object(FS, "ensure_running") as m_fs_no_start:
+            with self.assertRaises(OBJ.ObjectionStageError) as ctx_no_prep_fs:
+                OBJ._prepare_live_target(
+                    "emulator-5554",
+                    apk_path=self.apk,
+                    package="com.example.app",
+                    mode="attach",
+                    cfg=self._cfg(),
+                )
+        self.assertEqual(ctx_no_prep_fs.exception.outcome, "unavailable")
+        m_fs_no_start.assert_not_called()
+
+        with mock.patch.object(FS, "is_running", return_value=True), \
+                mock.patch.object(D, "pkg_installed", return_value=False), \
+                mock.patch.object(D, "install") as m_no_inst_default:
+            with self.assertRaises(OBJ.ObjectionStageError) as ctx_no_prep_inst:
+                OBJ._prepare_live_target(
+                    "emulator-5554",
+                    apk_path=self.apk,
+                    package="com.example.app",
+                    mode="attach",
+                    cfg=self._cfg(),
+                )
+        self.assertEqual(ctx_no_prep_inst.exception.outcome, "unavailable")
+        m_no_inst_default.assert_not_called()
+
+        with mock.patch.object(FS, "is_running", return_value=True), \
+                mock.patch.object(D, "pkg_installed", return_value=True), \
+                mock.patch.object(D, "adb", return_value=SimpleNamespace(returncode=1, stdout="error: device offline\n", stderr="")):
+            # Non-zero pidof returncode with noisy stdout must not be treated as running
+            self.assertFalse(OBJ._is_target_running("emulator-5554", "com.example.app"))
+            with self.assertRaises(OBJ.ObjectionStageError) as ctx_no_prep_run:
+                OBJ._prepare_live_target(
+                    "emulator-5554",
+                    apk_path=self.apk,
+                    package="com.example.app",
+                    mode="attach",
+                    cfg=self._cfg(),
+                )
+        self.assertEqual(ctx_no_prep_run.exception.outcome, "unavailable")
+
+        cfg_prep = self._cfg({"analyzers": {"objection": {"prepare_target": True}}})
+
+        # 1) Exhausted deadline fails as timeout without starting frida-server/install/launch
+        import time as _time
+        with mock.patch.object(FS, "ensure_running") as m_fs_exp, \
+                mock.patch.object(D, "install") as m_inst_exp:
+            with self.assertRaises(OBJ.ObjectionStageError) as ctx_exp:
+                OBJ._prepare_live_target(
+                    "emulator-5554",
+                    apk_path=self.apk,
+                    package="com.example.app",
+                    mode="attach",
+                    cfg=cfg_prep,
+                    deadline=_time.monotonic() + 0.2,
+                )
+        self.assertEqual(ctx_exp.exception.outcome, "timeout")
+        m_fs_exp.assert_not_called()
+        m_inst_exp.assert_not_called()
+
+        # 2) frida-server unavailable -> raises unavailable, respecting offline_only posture
+        with mock.patch.object(FS, "ensure_running", return_value=False) as m_fs:
+            with self.assertRaises(OBJ.ObjectionStageError) as ctx_fs:
+                OBJ._prepare_live_target(
+                    "emulator-5554",
+                    apk_path=self.apk,
+                    package="com.example.app",
+                    mode="attach",
+                    cfg=cfg_prep,
+                )
+        self.assertEqual(ctx_fs.exception.outcome, "unavailable")
+        m_fs.assert_called_once_with("emulator-5554", cfg=mock.ANY, offline_only=True, timeout=None)
+
+        # 3) Not installed -> installs APK, then launches for attach mode
+        adb_calls: list[tuple] = []
+
+        def fake_adb(*args, **kwargs):
+            adb_calls.append(args)
+            if "pidof" in args:
+                n_pidof = sum(1 for c in adb_calls if "pidof" in c)
+                return SimpleNamespace(returncode=0, stdout="" if n_pidof == 1 else "12345\n", stderr="")
+            if "monkey" in args:
+                return SimpleNamespace(returncode=0, stdout="Events injected: 1\n", stderr="")
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        with mock.patch.object(FS, "ensure_running", return_value=True), \
+                mock.patch.object(D, "pkg_installed", return_value=False), \
+                mock.patch.object(D, "install", return_value=True) as m_inst, \
+                mock.patch.object(D, "adb", side_effect=fake_adb):
+            meta = OBJ._prepare_live_target(
+                "emulator-5554",
+                apk_path=self.apk,
+                package="com.example.app",
+                mode="attach",
+                cfg=cfg_prep,
+            )
+        m_inst.assert_called_once()
+        self.assertEqual(
+            meta,
+            {"prepare_target": True, "installed_here": True, "existing_install_reused": False, "launched_here": True},
+        )
+        self.assertTrue(any("monkey" in c for c in adb_calls))
+
+        # 4) Already installed & running in attach mode -> reuses install, does not launch
+        with mock.patch.object(FS, "ensure_running", return_value=True), \
+                mock.patch.object(D, "pkg_installed", return_value=True), \
+                mock.patch.object(D, "install") as m_no_inst, \
+                mock.patch.object(D, "adb", return_value=SimpleNamespace(returncode=0, stdout="999\n", stderr="")) as m_adb:
+            meta_running = OBJ._prepare_live_target(
+                "emulator-5554",
+                apk_path=self.apk,
+                package="com.example.app",
+                mode="attach",
+                cfg=cfg_prep,
+            )
+        m_no_inst.assert_not_called()
+        self.assertEqual(
+            meta_running,
+            {"prepare_target": True, "installed_here": False, "existing_install_reused": True, "launched_here": False},
+        )
+        self.assertFalse(any("monkey" in c.args for c in m_adb.call_args_list))
+
+        # 5) Spawn mode -> skips monkey launch even when not running
+        with mock.patch.object(FS, "ensure_running", return_value=True), \
+                mock.patch.object(D, "pkg_installed", return_value=True), \
+                mock.patch.object(D, "adb") as m_adb_spawn:
+            meta_spawn = OBJ._prepare_live_target(
+                "emulator-5554",
+                apk_path=self.apk,
+                package="com.example.app",
+                mode="spawn",
+                cfg=cfg_prep,
+            )
+        m_adb_spawn.assert_not_called()
+        self.assertEqual(
+            meta_spawn,
+            {"prepare_target": True, "installed_here": False, "existing_install_reused": True, "launched_here": False},
+        )
+
+        # 6) Failed monkey launch in attach mode -> unavailable
+        with mock.patch.object(FS, "ensure_running", return_value=True), \
+                mock.patch.object(D, "pkg_installed", return_value=True), \
+                mock.patch.object(D, "adb", side_effect=[
+                    SimpleNamespace(returncode=1, stdout="", stderr=""),
+                    SimpleNamespace(returncode=1, stdout="", stderr="No activities found"),
+                ]):
+            with self.assertRaises(OBJ.ObjectionStageError) as ctx_launch:
+                OBJ._prepare_live_target(
+                    "emulator-5554",
+                    apk_path=self.apk,
+                    package="com.example.app",
+                    mode="attach",
+                    cfg=cfg_prep,
+                )
+        self.assertEqual(ctx_launch.exception.outcome, "unavailable")
+
+        # 7) validate_config rejects non-bool prepare_target
+        warns = C.validate_config({"analyzers": {"objection": {"prepare_target": "yes"}}})
+        self.assertTrue(any("objection.prepare_target" in w for w in warns))
 
 
 if __name__ == "__main__":

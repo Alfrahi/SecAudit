@@ -1,7 +1,10 @@
-# SecAudit — Android App Security Audit Toolkit
+# SecAudit — Android & iOS App Security Audit Toolkit
 
 Defensive, **client-side** security assessment of Android apps (local shops,
-e-wallets, official portals) using OWASP **MASVS v2 / MASTG** criteria.
+e-wallets, official portals) and iOS apps (`.ipa` bundles) using OWASP
+**MASVS v2 / MASTG** criteria. Both platforms share one pipeline, one report
+and one set of gates — each with its own rule catalogue — and the Android-only
+stages (`apkid`, `sca`) are skipped cleanly for `.ipa` targets.
 
 Everything runs locally. **No active traffic is ever sent to any third-party
 service.** ZAP runs passive-only, and dynamic testing uses apps installed on
@@ -28,28 +31,29 @@ attacked or probed.
 9. [Static analysis](#static-analysis)
 10. [Rule catalogue](#rule-catalogue)
 11. [Framework fingerprinting](#framework-fingerprinting)
-12. [Dynamic analysis](#dynamic-analysis)
-13. [Frida hook catalogue](#frida-hook-catalogue)
-14. [Privacy hooks (10_privacy.js)](#privacy-hooks-10_privacyjs)
-15. [Device privacy hooks (11_deviceprivacy.js)](#device-privacy-hooks-11_deviceprivacyjs)
-16. [Binary & SDK triage plugin (APKiD)](#binary--sdk-triage-plugin-apkid)
-17. [SCA (dependency-check)](#sca-dependency-check)
-18. [SBOM export](#sbom-export)
-19. [ZAP passive proxy](#zap-passive-proxy)
-20. [Reports](#reports)
-21. [Stage coverage](#stage-coverage)
-22. [Dedupe and scoring](#dedupe-and-scoring)
-23. [Evidence arbitration](#evidence-arbitration)
-24. [Accepted risks (baseline)](#accepted-risks-baseline)
-25. [Continuous assessment (differential regression)](#continuous-assessment-differential-regression)
-26. [Emulator notes](#emulator-notes)
-27. [Confidence & honesty policy](#confidence--honesty-policy)
-28. [Disk usage](#disk-usage)
-29. [Optional AI triage (experimental, opt-in)](#optional-ai-triage-experimental-opt-in)
-30. [Fixture apps](#fixture-apps)
-31. [Tests](#tests)
-32. [Troubleshooting](#troubleshooting)
-33. [Adding a rule](#adding-a-rule)
+12. [iOS support (`.ipa`)](#ios-support-ipa)
+13. [Dynamic analysis](#dynamic-analysis)
+14. [Frida hook catalogue](#frida-hook-catalogue)
+15. [Privacy hooks (10_privacy.js)](#privacy-hooks-10_privacyjs)
+16. [Device privacy hooks (11_deviceprivacy.js)](#device-privacy-hooks-11_deviceprivacyjs)
+17. [Binary & SDK triage plugin (APKiD)](#binary--sdk-triage-plugin-apkid)
+18. [SCA (dependency-check)](#sca-dependency-check)
+19. [SBOM export](#sbom-export)
+20. [ZAP passive proxy](#zap-passive-proxy)
+21. [Reports](#reports)
+22. [Stage coverage](#stage-coverage)
+23. [Dedupe and scoring](#dedupe-and-scoring)
+24. [Evidence arbitration](#evidence-arbitration)
+25. [Accepted risks (baseline)](#accepted-risks-baseline)
+26. [Continuous assessment (differential regression)](#continuous-assessment-differential-regression)
+27. [Emulator notes](#emulator-notes)
+28. [Confidence & honesty policy](#confidence--honesty-policy)
+29. [Disk usage](#disk-usage)
+30. [Optional AI triage (experimental, opt-in)](#optional-ai-triage-experimental-opt-in)
+31. [Fixture apps](#fixture-apps)
+32. [Tests](#tests)
+33. [Troubleshooting](#troubleshooting)
+34. [Adding a rule](#adding-a-rule)
 
 ## Quick start
 
@@ -93,12 +97,22 @@ audit/
   lib/common/      shared helpers package (config, paths, exec, tools, log,
                    redact, stage, cache, baseline, misc); `common/__init__.py`
                    is the compatibility facade imported as `lib.common`
+  lib/dynamic/     Frida driver package (facade + hooks/events/exercise/
+                   session/run/common submodules)
+  lib/ios/         iOS ingestion package (ipa, macho, rules_ios, analyse,
+                   events, dynamic_ios) + the `__init__.py` facade
   lib/catalog/     vendored OWASP MASVS v2.1.0 / MASTG / MASWE data + rule taxonomy
   lib/plugins/    subprocess plugin host (discovery, isolation, failure contract)
-  plugins/<name>/  one dir per external analyzer (plugin.json + runner.py;
-                   BENCHMARK.md only for the gated plugins that were measured)
-  schemas/         vendored CycloneDX 1.5 + SPDX 2.3 JSON schemas (SBOM validation)
-  frida/           hook scripts _util.js + 01_crypto .. 16_analytics
+  plugins/<name>/  one dir per external analyzer (plugin.json + runner.py, plus
+                   per-analyzer payloads: semgrep/rules/, exodus/trackers.json,
+                   androguard/_inspect.py, mitmproxy/_passive_addon.py,
+                   ghidra/scripts/; BENCHMARK.md only for the gated plugins
+                   that were measured)
+  schemas/         vendored JSON schemas: cyclonedx-1.5, spdx-2.3 (SBOM
+                   validation) + finding-v1, baseline-v2, sarif-2.1.0
+  frida/           Android hooks: _util.js + 01_crypto .. 16_analytics
+  frida/ios/       iOS hooks: _util_ios.js + 01_keychain, 02_network_ios,
+                   03_ssl_ios, 04_auth_ios, 05_webview_ios, 06_privacy_ios
   fixtures/        synthetic vulnerable APK sources + build_testapk.sh
   data/            curated analyzer specifications (flowspec.json for the taint plugin)
   README.md        this file
@@ -111,21 +125,30 @@ reports/           rendered reports (SUMMARY.md + <slug>-report.md + <slug>-find
 .frida/            cached frida-server binaries
 .dependency-check-data/   OWASP dependency-check CVE cache
 .mobsf/            MobSF container data
+.zap/              ZAP daemon session + generated api-key (0600)
 .env               git-ignored credentials (template: .env.example)
 tools/             apktool, dependency-check, jadx, zap, Docker (MobSF) - vendored
-tests/             unittest suite (also collected by pytest)
-scripts/           helper CLIs (rule corpus check, golden report regen, precision
-                   harness, baseline migration, benchmark protocol for gated plugins,
-                   run-to-run comparison for CI differential regression, setup_analyzers.sh)
+tests/             unittest suite (also collected by pytest); golden/ holds the
+                  4 fixtures x 4 formats golden reports + their inputs, precision/
+                   holds BASELINE.md, the labelled fixture JSONs and the synthetic cases
+scripts/           helper CLIs (rule corpus check, config-defaults drift check, golden
+                   report regen, precision harness/report, baseline migration, benchmark
+                   protocol for gated plugins, run-to-run comparison for CI differential
+                   regression, setup_analyzers.sh)
 Dockerfile.analyzers  reproducible container image pre-installing optional CLI analyzers
-.github/workflows/  CI: unit tests, script syntax, rule corpus, suite coverage,
-                    fixture smoke, and the differential-regression job
+.github/workflows/  CI (five jobs): test (frida syntax, rule corpus, config-defaults
+                    drift, golden reports, live canary, precision harness, fast suite),
+                    lint (ruff + mypy, blocking, needs: []), coverage, smoke (the four
+                    fixture smoke tests) and differential (needs: test; compare_runs.py
+                    reproducibility + regression gate)
 ```
 
-`work/`, `reports/`, `.frida/`, `.mobsf/`, `apks/*` are git-ignored output; only
-the four synthetic fixture APKs (`sec-fixture-vuln.apk`, `sec-fixture-clean.apk`,
-`sec-fixture-v1only.apk`, `sec-fixture-obfuscated.apk`) are tracked. Agents must
-not commit regenerated reports.
+`work/`, `reports/`, `.frida/`, `.mobsf/`, `apks/*` are git-ignored output; the
+four synthetic fixture APKs (`sec-fixture-vuln.apk`, `sec-fixture-clean.apk`,
+`sec-fixture-v1only.apk`, `sec-fixture-obfuscated.apk`) are tracked, together
+with the `.idsig` sidecars of three of them — `sec-fixture-v1only.apk` was
+signed with the v1 (JAR) scheme only and carries no `.idsig` in the tree.
+Agents must not commit regenerated reports.
 
 Note the work directory is named after the **package**, not the APK file:
 `static.analyse_apk()` moves `work/<apk-stem>/` to `work/<package-slug>/`, deleting
@@ -141,11 +164,17 @@ never by hand.
 | apktool | 3.0.3 | `tools/apktool/apktool.jar` | manifest + resources decode |
 | jadx | 1.5.6 | `tools/jadx/bin/jadx` | Java decompilation |
 | OWASP dependency-check | 13.0.0 | `tools/dependency-check` | CVE matching for bundled libs |
-| MobSF | 4.6.2 | Docker `127.0.0.1:8000` | second static engine + component inventory |
+| MobSF | image tag from `config.json: mobsf.image` (`latest`) — **not version-pinned** | Docker `127.0.0.1:8000` | second static engine + component inventory |
 | Frida | 17.26.2 | `.venv` + `.frida/frida-server` | runtime instrumentation |
 | ZAP | 2.17.0 | `tools/zap/zap.sh` | **passive** traffic inspection |
 | Android SDK / emulator | host | auto-detected (`ANDROID_HOME`, `ANDROID_SDK_ROOT`, standard SDK paths) | devices |
 | Docker | host | `PATH` | MobSF container |
+
+Only apktool, jadx, dependency-check and ZAP are version-pinned: their expected
+versions live in `audit/tool_versions.json`, and `preflight` compares them
+against what is actually installed. MobSF is deliberately **not** pinned — the
+config carries the floating `…:latest` image tag, so the version in service is
+whatever that tag resolves to and `preflight` only checks that the API answers.
 
 Nothing else is vendored: the optional analyzer binaries driven by
 `audit/plugins/<name>/` (APKiD, semgrep, rizin, capa, Ghidra, FlowDroid,
@@ -169,14 +198,25 @@ its own flag list.
 
 `--strict` exits with status `2` instead of `0` **when a stage cannot run at
 all** — a missing tool/binary/docker raises `StageUnavailable` (recorded
-`not_run`), and an *enabled optional plugin* that fails (`error`,
-`unavailable`, `timeout`) does the same. It deliberately does **not** convert
-an ordinary stage failure into a hard error: an unreachable MobSF or a failed
+`not_run`), and an *enabled optional plugin* whose status is anything other
+than `ok` / `ran_no_findings` / `not_run` (`error`, `unavailable`, `timeout`,
+`denied_network`) does the same. It deliberately does **not** convert an
+ordinary stage failure into a hard error: an unreachable MobSF or a failed
 scan is recorded with an `error` status in `run_manifest.json` and `all`
-continues (the standalone stage command still exits `1`). Gate on those with
-`report`/`all --fail-on-coverage` (exit `4`), which fails when a stage's
-result is missing or stale. Commands that are not stages (`preflight`,
-`clean`) accept the flag for CLI uniformity but ignore it. Likewise, the
+continues. What the standalone command returns on an ordinary failure depends
+on the stage *kind* (`lib/pipeline.py:run_stage` for single-target stages,
+`run_batch_stage` for the batch ones):
+
+* single-target stages (`inventory`, `static`, `sbom`, `apkid`, `plugins`)
+  record the failure and exit **`0`** — the failure lives in
+  `run_manifest.json`, not in the exit code;
+* batch stages (`sca`, `mobsf`, `dynamic`) propagate their module's exit
+  code, so a failed batch stage exits **`1`**.
+
+Either way, gate on the outcome with `report`/`all --fail-on-coverage`
+(exit `4`), which fails when a stage's result is missing or stale. Commands
+that are not stages (`preflight`, `clean`) accept the flag for CLI uniformity
+but ignore it. Likewise, the
 container-lifecycle service forms (`mobsf start|stop|status`, `zap start`)
 accept `--work-dir`/`--reports-dir` for uniformity and ignore them — they read
 only the `mobsf`/`zap` config sections; `--config` and `--strict` apply there,
@@ -187,31 +227,32 @@ globals may be given before or after the command at any nesting depth.
 |---|---|
 | `preflight` | Checks every tool, device, MobSF and ZAP (and compares versions against tool_versions.json) |
 | `inventory [--apk X] [--platform P]` | SHA-256, signer cert, aapt badging, SDK levels (supports `.apk`, `.aab`, and `.ipa` `Info.plist`) |
-| `static [--apk X] [--platform P] [--no-decompile] [--no-cache] [--include-sdk-sources]` | apktool + jadx + 141 MASVS rules (Java, native `.so`, smali fallback; plus 35 manifest/resource/graph rules — 176 entries across 161 distinct ids) + component/permission graph + WebView trust-boundary analysis + bounded cross-platform asset/snapshot scan (supports `.apk`, `.aab`, and `.ipa` `Info.plist`/entitlements/Mach-O scan) |
+| `static [--apk X] [--platform P] [--no-decompile] [--no-cache] [--include-sdk-sources] [--ios-optional-tools]` | apktool + jadx + 141 MASVS rules (Java, native `.so`, smali fallback; plus 35 manifest/resource/graph rules — 176 entries across 161 distinct ids) + component/permission graph + WebView trust-boundary analysis + bounded cross-platform asset/snapshot scan (supports `.apk`, `.aab`, and `.ipa` `Info.plist`/entitlements/Mach-O scan). `--ios-optional-tools` lets the iOS Mach-O analysis call the optional `rizin`/`ipsw` helpers when installed (overrides `config.json: ios.enable_optional_tools`); Android-only stages ignore it |
 | `sca [--apk X] [--platform P]` | dependency-check (needs internet for the NVD feed; Android JAR/DEX) |
 | `apkid [--apk X] [--platform P]` | APKiD packer/obfuscator/anti-analysis/tracker triage (optional subprocess plugin; also runs inside `all` on Android targets) |
 | `plugins [--apk X] [--platform P] [--list] [--name NAME] [--skip NAME]` | List discovered optional analyzer plugins, or run them (explicit `--name` overrides `enabled: false`; `--name` and `--skip` repeatable; `.ipa` runs compatible plugins such as `osv_scanner`/`syft`/`mitmproxy`) |
 | `sbom [--apk X] [--platform P]` | Export CycloneDX 1.5 + SPDX 2.3 SBOM (DEX fingerprints on Android; `Frameworks/*.framework/Info.plist`, CocoaPods, SPM on `.ipa`; also run by `all`; skip with `--skip sbom`) |
-| `patch-gadget [--apk X] --gadget-so SO [--arch ARCH] [--host HOST] [--port N] [--on-load wait\|resume] [--no-inject-smali]` | Repackage and re-sign an APK with `libfrida-gadget.so`, config JSON, `INTERNET`/`extractNativeLibs`, and launcher `<clinit>` smali loader (`gadget.py`) for non-rooted `--attach` runs |
+| `patch-gadget --apk X --gadget-so SO [--arch {arm64-v8a\|armeabi-v7a\|x86\|x86_64}] [--host H] [--port N] [--on-load wait\|resume] [--no-inject-smali]` | Repackage and re-sign an APK with `libfrida-gadget.so`, config JSON, `INTERNET`/`extractNativeLibs`, and launcher `<clinit>` smali loader (`gadget.py`) for non-rooted `--attach` runs. `--apk` and `--gadget-so` are **required**; `--arch` defaults to `arm64-v8a`, `--host` to `127.0.0.1`, `--port` to `27042`, `--on-load` to `wait` |
 | `mobsf start\|stop\|status` | Manage the local MobSF container (create/stop/inspect) |
 | `mobsf [--apk X] [--platform P]` | MobSF upload/scan/report via REST API (`.apk`/`.aab` and `.ipa`) |
 | `start mobsf\|zap` | Alias for `<service> start` (same code path) |
 | `dynamic [--apk X] [--pkg P] [--platform P] [--duration N] [--spoof] [--hide-root] [--unpin] [--proxy] [--proxy-engine zap\|mitmproxy] [--attach] [--no-clear] [--exercise [MODE]]` | Frida hooks on device (Android Java or iOS ObjC; `--attach` attaches to an already-running process or Frida-Gadget over USB/`adb forward`; `--proxy-engine mitmproxy` captures live traffic concurrently via `mitmdump`) |
 | `zap start` / `zap export [--out DIR] [--apk X]` | Start passive proxy / dump findings |
 | `report [--apk X] [--platform P] [--format FMT] [--compact-json] [--fail-on SEV] [--fail-on-confidence CONF] [--fail-on-coverage] [--coverage-gate GATE] [--include-potential] [--compare PREV_JSON] [--fail-on-regression] [--explain-score] [--bundle OUT_ZIP]` | Render reports (markdown, json, sarif, html) per app, plus SUMMARY (`--compact-json` strips markdown blobs from JSON metadata; `--compare` and `--bundle` target a single `--apk`) |
-| `clean [--apk X] [--yes]` | Reclaim work/ disk + `.cache/`; keeps every JSON result |
-| `all [--apk X] [--platform P] [--jobs N] [--format FMT] [--compact-json] [--fail-on-coverage] [--coverage-gate GATE] [--skip X] [--no-decompile] [--no-cache] [--include-sdk-sources] [--with-dynamic] [--duration N] [--proxy] [--proxy-engine zap\|mitmproxy] [--spoof] [--hide-root] [--unpin] [--attach] [--no-clear] [--exercise [MODE]] [--compare PREV_JSON] [--fail-on-regression] [--explain-score] [--bundle OUT_ZIP] ...` | Full pipeline (`--platform auto` discovers `*.apk`, `*.aab`, and `*.ipa`; Android-only stages/plugins are skipped cleanly for `.ipa`) |
+| `clean [--apk X] [--yes\|-y]` | Reclaim work/ disk + `.cache/`; keeps every JSON result |
+| `all [--apk X] [--pkg P] [--platform P] [--jobs N\|-j] [--format FMT] [--compact-json] [--fail-on-coverage] [--coverage-gate GATE] [--skip X] [--no-decompile] [--no-cache] [--include-sdk-sources] [--ios-optional-tools] [--with-dynamic] [--duration N] [--proxy] [--proxy-engine zap\|mitmproxy] [--spoof] [--hide-root] [--unpin] [--attach] [--no-clear] [--exercise [MODE]] [--compare PREV_JSON] [--fail-on-regression] [--explain-score] [--bundle OUT_ZIP] [--fail-on SEV] [--fail-on-confidence CONF] [--include-potential] ...` | Full pipeline (`--platform auto` discovers `*.apk`, `*.aab`, and `*.ipa`; Android-only stages/plugins are skipped cleanly for `.ipa`). `--pkg` is accepted but requires exactly one target — otherwise re-run with `--apk` (exit `2`) |
 
 `--format` accepts `markdown` (default), `json`, `sarif` or `html`.
 `--coverage-gate` (`stage`, `control` or `test`) selects which coverage
-dimension `--fail-on-coverage` evaluates. Exit statuses: `0` success, `1`
-nothing to do / no APKs found / stage failure, `2` from `--strict` (see above)
-and from `plugins` on an unknown plugin name, `3` from `report`/`all`
-`--fail-on SEV` **or** `--fail-on-regression`, `4` from `--fail-on-coverage`
-when the selected gate finds incomplete coverage — with `stage` that means a
-missing or stale result, with `control`/`test` a control or surface whose
-status is `not_tested`/`error`/`timeout`/`unavailable`/`not_run` (evaluated
-before `--fail-on`).
+dimension `--fail-on-coverage` evaluates. Exit statuses:
+
+| Code | Meaning |
+|---|---|
+| `0` | success — including a single-target stage that recorded an `error` (see `--strict` above: its failure is in `run_manifest.json`, not the exit code) |
+| `1` | nothing to do (no `apks/` targets found, or `clean` with nothing to reclaim), or a failed **batch** stage (`sca`, `mobsf`, `dynamic`) |
+| `2` | any CLI validation failure — unreadable `--config`, missing/empty/directory `--apk`, empty `--pkg`, `--duration` below 1, `--jobs` below 1, a non-directory `--work-dir`/`--reports-dir`, `--apk` combined with a `mobsf start\|stop\|status` action, a missing or non-ELF `--gadget-so`, a blocked `--out`, a malformed `--compare`/`--bundle`, `--pkg` with more than one target, argparse usage errors — plus `--strict` (see above) and an unknown `--name` in `plugins` |
+| `3` | `report`/`all` `--fail-on SEV` **or** `--fail-on-regression` |
+| `4` | `--fail-on-coverage` when the selected gate finds incomplete coverage — with `stage` that means a missing or stale result, with `control`/`test` a control or surface whose status is `not_tested`/`error`/`timeout`/`unavailable`/`not_run` (evaluated before `--fail-on`) |
 
 `--spoof` / `--hide-root` / `--unpin` are **only** for apps that refuse to run
 in the emulator; they are recorded in the report as environment controls so the
@@ -290,7 +331,7 @@ docker rm -f mobsf-audit && ./sec-audit mobsf start
 ```
 
 `preflight` reports the same state as a PASS/FAIL line and points at
-`audit mobsf start` when the API is down, so the pipeline never silently
+`./sec-audit mobsf start` when the API is down, so the pipeline never silently
 skips the MobSF stage.
 
 
@@ -313,7 +354,8 @@ a "why is this 42 and not 80?" question is answered without reading
 `report_score.py`.  Exit statuses come from the gating flags only; an explanation
 never changes one.
 
-`clean` requires `--yes` when stdout is not a TTY.
+`clean` requires `--yes` (or `-y`) when **stdin** is not a TTY — that is the
+stream the confirmation prompt reads.
 
 ## Configuration reference
 
@@ -409,7 +451,8 @@ machine-specific absolute paths.
                                 "max_output_bytes": 16777216,
                                 "max_findings": 500, "timeout_sec": 180 },
                  "objection": { "enabled": false, "binary": "objection",
-                                "mode": "attach", "session_file": "",
+                                "mode": "attach", "prepare_target": false,
+                                "session_file": "",
                                 "serial": "", "package": "",
                                 "commands": ["env", "android keystore list",
                                              "android hooking list activities",
@@ -443,6 +486,9 @@ machine-specific absolute paths.
              "dex_max_entries": 40 },
 
   "plugins": { "allow_network": false, "inherit_env": false,
+               "container_image": "secaudit-analyzers:latest",
+               // container fallback for the optional analyzer CLIs (see Tools);
+               // built from Dockerfile.analyzers, used when a binary is absent
                "ai": { "allow_remote": false } },   // AI triage remote-endpoint gate
 
   "ai":     { "enabled": false,        // experimental: also needs SECAUDIT_EXPERIMENTAL=1
@@ -453,16 +499,27 @@ machine-specific absolute paths.
 
   "scan":   { "skip_thirdparty_paths": ["com/google/", "com/android/", "androidx/",
               "kotlin/", "okhttp3/", "com/squareup/okhttp/", "retrofit2/",
-              "com/google/gson/", "io/realm/", "com/facebook/react/", "dagger/",
-              "butterknife/"],
+              "com/google/gson/", "io/realm/", "com/facebook/react/",
+              "com/airbnb/", "dagger/", "butterknife/"],
               "thirdparty_weight": 0.5, "include_sdk_scan": false,
               "sdk_findings_cap": 20,
               "graph_enabled": true,   // build the component/permission graph
+              "graph_max_nodes": 500,  // component-graph node cap (truncated notice in §4)
+              "graph_max_edges": 2000, // component-graph edge cap
+              "crossplatform": { "max_file_bytes": 67108864,    // 64 MiB per bundle
+                                 "max_total_bytes": 134217728,  // 128 MiB per app
+                                 "chunk_bytes": 1048576 },     // 1 MiB streaming chunks
               "secrets": { "min_entropy": 3.5, "min_length": 16,
                            "resource_file_max_bytes": 2097152,
                            "resource_total_max_bytes": 20971520 } },
 
   "native": { "enabled": true },        // pure-Python ELF hardening/JNI .so rules
+
+  "ios":    { "enable_optional_tools": false },
+           // let the iOS Mach-O analysis call the optional rizin/ipsw helpers
+           // when they are installed (overridden by --ios-optional-tools);
+           // their binary names are read from analyzers.ipsw.binary (default
+           // "ipsw") and analyzers.rizin.binary, and both degrade to unavailable
 
   "dynamic": { "surface_unmatched_events": false, "uninstall_after": true,
                "enable_child_gating": true, "clear_data": true,
@@ -1083,6 +1140,168 @@ are never missed. `static.json` (`coverage.crossplatform_scan`) and
 | `XPLAT-CAPACITOR-SECRET` | Credential or API token in Capacitor web assets | high | MASVS-STORAGE-2 | CWE-798 |
 | `XPLAT-CAPACITOR-STORAGE` | Sensitive key stored in unencrypted Capacitor storage | medium | MASVS-STORAGE-1 | CWE-922 |
 
+## iOS support (`.ipa`)
+
+`.ipa` bundles are first-class targets: `--platform ios` forces the iOS routing
+and `--platform auto` (the default) sends every `.ipa` to the iOS path and every
+`.apk`/`.aab` to the Android one. An `.ipa` is read as a ZIP (`Payload/<App>.app/`,
+main and sub-bundles) and flows through the same work-directory, report,
+scoring and gating machinery as an APK — only the stage *implementations*
+differ. Nothing is executed; the bundle is parsed, never installed.
+
+| Stage | Runs for `.ipa`? | Notes |
+|---|---|---|
+| `inventory` | yes | `lib/ios/analyse.py:inventory_ipa()` — bundle id, display name, short/build version, `MinimumOSVersion`, executable name, framework fingerprint, ZIP entry count, SHA-256 → `inventory.json` |
+| `static` | yes | `lib/ios/{ipa,macho,rules_ios,analyse}.py` — Info.plist, entitlements, `PrivacyInfo.xcprivacy`, bounded Mach-O parsing, the 56-rule iOS catalogue below + cross-platform bundle extraction |
+| `apkid`, `sca` | **no** | Android-only (DEX/YARA). Skipped cleanly and recorded as not applicable, never as a failure |
+| `sbom` | yes | `Frameworks/*.framework/Info.plist` (+ framework binary SHA-1), CocoaPods (`Podfile.lock` / `Manifest.lock`), SwiftPM (`Package.resolved`) |
+| optional plugins | some | the three analyzers that declare `"platforms": ["android", "ios"]` (`osv_scanner`, `syft`, `mitmproxy`); the Android-only ones are skipped, not run against an iOS target |
+| `mobsf` | yes | uploaded with `scan_type=ipa` |
+| `dynamic` | yes | `lib/ios/dynamic_ios.py` + `audit/frida/ios/*.js` (below) |
+| `report` | yes | iOS methodology section, SARIF `"ios"` rule tags, and `mastg_v2_ios.json` (24 tests) coverage |
+
+`static --ios-optional-tools` (or `config.json: ios.enable_optional_tools`,
+default `false`) lets the Mach-O analysis call the optional `rizin` and `ipsw`
+helpers: the binary is resolved from `analyzers.rizin.binary` /
+`analyzers.ipsw.binary` (code default `ipsw`), then from `PATH`, then from the
+`plugins.container_image` analyzer container — and it records an honest
+`unavailable` when none is present. `--exercise` and `--no-clear` are
+Android-only and are logged and ignored on iOS.
+
+### What the iOS static stage looks at
+
+* **Info.plist** — App Transport Security (`NSAllowsArbitraryLoads`, weak TLS
+  minimums, forward-secrecy exceptions), `UIFileSharingEnabled`, background
+  UI snapshotting, registered custom URL schemes, `LSApplicationQueriesSchemes`,
+  document types / open-in-place handlers, privacy usage descriptions, and
+  embedded `.appex` extensions.
+* **Entitlements** — `get-task-allow` (debuggable), App Groups, Keychain access
+  groups, iCloud containers, associated domains, development
+  `aps-environment`, and privileged-sandbox / code-signing bypasses.
+* **`PrivacyInfo.xcprivacy`** — Required Reason API declarations, tracking and
+  linked-data declarations, and a *missing* privacy manifest.
+* **Mach-O** (main binary, embedded frameworks, app extensions) — bounded
+  pure-Python parsing of headers, load commands and segments: PIE, stack-canary
+  symbols, ARC, FairPlay `cryptid`, `__cstring` literals, and imported symbols
+  (banned C string functions, `_dlopen`/`_dlsym`, `CCCrypt`, command execution).
+* **Cross-platform assets** — `Frameworks/App.framework/App`,
+  Unity `global-metadata.dat`, `*.jsbundle`, and bundled Capacitor/Cordova
+  native bridge plugins.
+
+Coverage counters are recorded per input: how many app extensions, frameworks
+and privacy manifests were *seen* versus *inspected*, so a capped or truncated
+bundle reads as "not inspected" rather than "nothing found". Hardening markers
+(`IOS-MACHO-ENCRYPTED`, `IOS-MACHO-ANTIDEBUG`, biometric Keychain ACLs) are
+informational or positive controls, never defects.
+
+### iOS dynamic analysis
+
+`lib/ios/dynamic_ios.py` instruments an authorized USB device, the Simulator,
+or a Frida-Gadget-attached app (`--attach`, with a spawn → attach fallback for
+non-jailbroken builds), loading `audit/frida/ios/`:
+
+| Hook | Observes |
+|---|---|
+| `_util_ios.js` | ObjC/Swift bootstrap primitives; never emits secret values |
+| `01_keychain.js` | Keychain item classes, `kSecAttrAccessible` and `SecAccessControl` ACL flags (never `kSecValueData`) |
+| `02_network_ios.js` | `NSURLSession` / `NSURLConnection` / `Network.framework` endpoints |
+| `03_ssl_ios.js` | `SecTrust`, URLSession challenge delegates, Network.framework, BoringSSL — plus `--unpin` |
+| `04_auth_ios.js` | `LAContext` biometric evaluation (with and without a Keychain-bound `CryptoObject`) |
+| `05_webview_ios.js` | `WKWebView` / `WKUserContentController` script bridges and `UIWebView` |
+| `06_privacy_ios.js` | `UIPasteboard` and `NSLog` (flags and lengths only) |
+
+The order comes from `IOS_DEFAULT_HOOKS` (`lib/ios/dynamic_ios.py`), **not**
+from `config.json: frida.hooks` — that key and `DEFAULT_HOOKS` are the Android
+list, and nothing merges the two. Runtime events become `DYN-IOS-*` findings
+through the platform-provider seam (`dynamic/common.py` + `lib/ios/events.py`),
+which is what keeps the Android driver free of any `lib.ios` import.
+
+iOS persistence deliberately differs from Android: the iOS driver does not
+instrument child processes and does not run the exerciser, so
+`dynamic/findings.json` carries **no** `process_coverage` and **no**
+`exercise_coverage` keys. An empty dict would read as "measured, nothing
+found"; the absent keys say "not measured".
+
+### iOS rule catalogue (56)
+
+`IOS_RULE_META` in `audit/lib/ios/rules_ios.py`. 43 are static (Info.plist,
+entitlements, privacy manifest, Mach-O, cross-platform) and 13 are runtime
+(`DYN-IOS-*`, emitted by the hooks above). Severity split: 10 `high`,
+17 `medium`, 7 `low`, 22 `info`; 3 are positive controls
+(`IOS_POSITIVE_IDS`) and 1 is redaction-registered (`IOS_REDACT_RULES`).
+`DYN-IOS-*` rows are contract rows — their confidence is set per event in
+`lib/ios/events.py`, not by a rule default.
+
+| Rule | Title | Severity | MASVS | CWE |
+|---|---|---|---|---|
+| `IOS-ENT-APP-GROUPS` | App Groups shared container entitlement declared | info | MASVS-STORAGE-1 | CWE-922 |
+| `IOS-ENT-ASSOCIATED-DOMAINS` | Associated Domains entitlement declared | info | MASVS-PLATFORM-1 | — |
+| `IOS-ENT-DEBUGGABLE` | Debuggable entitlement (`get-task-allow=true`) | high | MASVS-RESILIENCE-1 | CWE-489 |
+| `IOS-ENT-DEV-APS` | Development push notification entitlement (`aps-environment=development`) | low | MASVS-RESILIENCE-1 | CWE-489 |
+| `IOS-ENT-ICLOUD` | iCloud container / key-value storage entitlement declared | low | MASVS-STORAGE-2 | CWE-312 |
+| `IOS-ENT-KEYCHAIN-GROUPS` | Shared Keychain access groups declared | info | MASVS-STORAGE-1 | — |
+| `IOS-ENT-PRIVILEGED-SANDBOX` | Privileged sandbox or code-signing bypass entitlement present | high | MASVS-RESILIENCE-1 | CWE-250 |
+| `IOS-PLIST-ATS-ARBITRARY-LOADS` | App Transport Security allows arbitrary cleartext loads | high | MASVS-NETWORK-1 | CWE-319 |
+| `IOS-PLIST-ATS-WEAK-TLS` | App Transport Security weakens TLS version or forward secrecy | medium | MASVS-NETWORK-1 | CWE-326 |
+| `IOS-PLIST-BACKGROUND-SNAPSHOT` | iOS background UI snapshotting not disabled in Info.plist | low | MASVS-PLATFORM-3 | CWE-200 |
+| `IOS-PLIST-DOCUMENT-TYPES` | Document types / external file handlers declared in Info.plist | low | MASVS-PLATFORM-1 | CWE-20 |
+| `IOS-PLIST-FILE-SHARING` | iTunes / Files document sharing enabled in Info.plist | medium | MASVS-STORAGE-1 | CWE-922 |
+| `IOS-PLIST-KEYBOARD-OPEN-ACCESS` | Custom keyboard extension requests full Open Access | high | MASVS-PRIVACY-1 | CWE-200 |
+| `IOS-PLIST-PRIVACY-PERMISSIONS` | Sensitive device privacy usage descriptions declared in Info.plist | info | MASVS-PRIVACY-1 | CWE-250 |
+| `IOS-PLIST-QUERY-SCHEMES` | `LSApplicationQueriesSchemes` app enumeration list | info | MASVS-PRIVACY-1 | CWE-200 |
+| `IOS-PLIST-URL-SCHEMES` | Custom URL schemes registered in Info.plist | info | MASVS-PLATFORM-1 | CWE-926 |
+| `IOS-PLIST-APP-EXTENSION` | Embedded iOS app extension (`.appex`) surface declared | info | MASVS-PLATFORM-1 | — |
+| `IOS-PRIVACY-MANIFEST-API` | `PrivacyInfo.xcprivacy` Required Reasons API declaration | info | MASVS-PRIVACY-1 | CWE-200 |
+| `IOS-PRIVACY-MANIFEST-MISSING` | Main app bundle omits `PrivacyInfo.xcprivacy` manifest | info | MASVS-PRIVACY-3 | — |
+| `IOS-PRIVACY-MANIFEST-TRACKING` | `PrivacyInfo.xcprivacy` declares tracking or linked data collection | low | MASVS-PRIVACY-3 | CWE-359 |
+| `IOS-XPLAT-CAPACITOR-PLUGINS` | Capacitor/Cordova native JS bridge plugins bundled in IPA | info | MASVS-PLATFORM-2 | — |
+| `IOS-MACHO-ALLOW-ANY-HTTPS` | Deprecated `allowsAnyHTTPSCertificate` selector in Mach-O | high | MASVS-NETWORK-2 | CWE-295 |
+| `IOS-MACHO-ANTIDEBUG` | Anti-debugging APIs or indicators referenced in Mach-O | info | MASVS-RESILIENCE-4 | — |
+| `IOS-MACHO-BANNED-STRING-IMPORT` | Mach-O binary imports unsafe C string function | medium | MASVS-CODE-4 | CWE-120 |
+| `IOS-MACHO-CLEARTEXT` | Cleartext HTTP/WS endpoint in Mach-O `__cstring` literals | medium | MASVS-NETWORK-1 | CWE-319 |
+| `IOS-MACHO-COMMAND-EXEC-IMPORT` | Mach-O binary imports shell/command execution symbol | medium | MASVS-CODE-4 | CWE-78 |
+| `IOS-MACHO-CRYPTO-CCRYPT` | CommonCrypto symmetric cipher API (`CCCrypt`) imported | info | MASVS-CRYPTO-1 | — |
+| `IOS-MACHO-CRYPTO-ECB` | ECB cipher mode indicator in Mach-O strings or symbols | high | MASVS-CRYPTO-1 | CWE-327 |
+| `IOS-MACHO-CUSTOM-KEYBOARD` | Custom keyboard / extension point policy API referenced in Mach-O | info | MASVS-PRIVACY-1 | — |
+| `IOS-MACHO-DOCUMENT-PICKER` | `UIDocumentPickerViewController` file import surface in Mach-O | info | MASVS-PLATFORM-1 | CWE-20 |
+| `IOS-MACHO-DYNAMIC-LOADER-IMPORT` | Mach-O binary imports dynamic code loader (`_dlopen`/`_dlsym`) | low | MASVS-CODE-4 | CWE-426 |
+| `IOS-MACHO-ENCRYPTED` | Mach-O binary carries FairPlay encryption (`cryptid!=0`) | info | MASVS-RESILIENCE-1 | — |
+| `IOS-MACHO-NO-ARC` | Mach-O Objective-C binary appears compiled without ARC | medium | MASVS-CODE-4 | CWE-401 |
+| `IOS-MACHO-NO-CANARY` | Mach-O binary references no stack smash canary symbols | medium | MASVS-CODE-4 | CWE-120 |
+| `IOS-MACHO-NO-PIE` | Mach-O binary lacks Position Independent Executable (`MH_PIE`) | medium | MASVS-CODE-4 | CWE-119 |
+| `IOS-MACHO-NSUSERDEFAULTS` | `NSUserDefaults` storage API referenced in Mach-O metadata | info | MASVS-STORAGE-1 | CWE-922 |
+| `IOS-MACHO-PASTEBOARD` | `UIPasteboard` clipboard access in Mach-O metadata | low | MASVS-PRIVACY-1 | CWE-200 |
+| `IOS-MACHO-SECRET` | Credential or secret-shaped literal in Mach-O strings | high | MASVS-STORAGE-2 | CWE-798 |
+| `IOS-MACHO-SQL-INJECTION` | Unparameterized SQL format string in Mach-O literals | medium | MASVS-CODE-4 | CWE-89 |
+| `IOS-MACHO-TLS-VALIDATION` | Custom TLS trust / URLSession challenge handling in Mach-O | info | MASVS-NETWORK-2 | — |
+| `IOS-MACHO-UIWEBVIEW` | Deprecated `UIWebView` referenced in Mach-O metadata or symbols | medium | MASVS-PLATFORM-2 | CWE-749 |
+| `IOS-MACHO-UNENCRYPTED` | Mach-O binary lacks FairPlay encryption (`cryptid=0`) | info | MASVS-RESILIENCE-1 | — |
+| `IOS-MACHO-WEAK-CRYPTO-IMPORT` | Mach-O binary imports legacy CommonCrypto hash (MD5/SHA1) | medium | MASVS-CRYPTO-2 | CWE-327 |
+| `DYN-IOS-KEYCHAIN` | iOS Keychain API operation observed at runtime | medium | MASVS-STORAGE-1 | CWE-922 |
+| `DYN-IOS-LOG-SENSITIVE` | Potentially sensitive payload logged via `NSLog` | medium | MASVS-PRIVACY-1 | CWE-532 |
+| `DYN-IOS-NET-CLEARTEXT` | iOS runtime cleartext HTTP request via NSURLSession/NSURLConnection | high | MASVS-NETWORK-1 | CWE-319 |
+| `DYN-IOS-NET-OBS` | iOS runtime network request observed | info | MASVS-NETWORK-1 | — |
+| `DYN-IOS-PRIV-CLIPBOARD` | iOS `UIPasteboard` read or write observed at runtime | medium | MASVS-PRIVACY-1 | CWE-200 |
+| `DYN-IOS-SSL-OBS` | iOS TLS trust check observed at runtime | info | MASVS-NETWORK-2 | — |
+| `DYN-IOS-SSL-PINNING-ACTIVE` | iOS TLS certificate challenge or pinning enforced | info | MASVS-NETWORK-2 | — |
+| `DYN-IOS-SSL-TRUST-DISABLED` | iOS Network.framework TLS peer authentication disabled at runtime | high | MASVS-NETWORK-2 | CWE-295 |
+| `DYN-IOS-SSL-UNPIN` | iOS TLS validation bypassed by unpin mode | high | MASVS-NETWORK-2 | — |
+| `DYN-IOS-SSL-WEAK-TLS` | iOS Network.framework configured with deprecated minimum TLS version | medium | MASVS-NETWORK-2 | CWE-327 |
+| `DYN-IOS-WEBVIEW` | iOS WebView navigation or script bridge observed at runtime | medium | MASVS-PLATFORM-2 | CWE-749 |
+| `DYN-IOS-AUTH-BIOMETRIC` | iOS LocalAuthentication biometric prompt invoked | medium | MASVS-AUTH-2 | CWE-287 |
+| `DYN-IOS-AUTH-BIOMETRIC-BOUND` | iOS Keychain biometric ACL configured | info | MASVS-AUTH-2 | — |
+
+### iOS coverage and honesty
+
+Scoring, confidence weighting, baseline suppression, cross-engine dedupe and
+`--fail-on` gating are platform-neutral: an `IOS-*` finding scores exactly like
+an Android one. Control coverage rolls up from the 56 iOS taxonomy entries in
+`audit/lib/catalog/rule_taxonomy.json` (`ios_rules`) against the 24 active
+`mastg_v2_ios.json` tests, and report §6 states the iOS limits plainly:
+client-side only, bounded Mach-O inspection without full ARM64 decompilation,
+partial coverage of non-native frameworks (Flutter/React Native/Unity bundles),
+and runtime testing performed with operator-owned test accounts.
+
 ## Dynamic analysis
 
 Frida hooks run in a *suspended spawn*: the app is installed (when a sibling
@@ -1221,7 +1440,7 @@ count, so a polled location API does not flood the score.
 | `DYN-CRYPTO-LEGACY` | Legacy cryptographic algorithm (MD5/SHA-1/HmacMD5/…) used at runtime | medium | MASVS-CRYPTO-2 | confirmed | `MessageDigest`, `Mac`, `Signature` |
 | `DYN-CRYPTO-KEYSTORE` | Key material not held in Android Keystore | high | MASVS-CRYPTO-1 | potential | `Cipher.init` with non-Keystore key |
 | `DYN-CRYPTO-LOW-ITERATIONS` | Low PBKDF2 iteration count (< 10000) used at runtime | medium | MASVS-CRYPTO-2 | confirmed | `SecretKeyFactory.generateSecret(PBEKeySpec)` |
-| `DYN-CRYPTO-PRNG-STATIC-SEED` | Static seed supplied to SecureRandom at runtime | high | MASVS-CRYPTO-1 | confirmed | `SecureRandom` `$init`/`setSeed` |
+| `DYN-CRYPTO-PRNG-STATIC-SEED` | Static or caller-supplied seed into `SecureRandom` at runtime | high | MASVS-CRYPTO-1 | likely | `SecureRandom` `$init`/`setSeed` |
 | `DYN-CRYPTO-KEY-BINDING` | KeyGenParameterSpec authentication binding configured | info | MASVS-CRYPTO-1 | confirmed | `KeyGenParameterSpec.Builder` |
 | `DYN-STORE-SENSITIVE` | Sensitive value stored at runtime | medium | MASVS-STORAGE-1 | likely | SharedPreferences / MMKV writes |
 | `DYN-STORE-EXTERNAL` | Data written to external storage at runtime | medium | MASVS-STORAGE-1 | confirmed | `FileOutputStream` on external path |
@@ -1464,7 +1683,12 @@ declarations and the iOS-capable set in sync.
   device using a strict read-only inspection allowlist (`env`,
   `android keystore list`, `android hooking list activities|services|receivers`,
   `memory list modules`; APK patching/signing, bypasses, remote `-N` targeting,
-  and shell/file transfer commands are blocked) or parses saved analyst session
+  and shell/file transfer commands are blocked; by default
+  `analyzers.objection.prepare_target` is `false` so live mode does not install
+  or launch targets—set `prepare_target: true` to opt into auto-starting cached
+  `frida-server`, installing missing APKs, and launching for `attach`, noting
+  that any already-installed matching package ID on the device is reused without
+  APK hash verification) or parses saved analyst session
   transcripts (`dynamic/objection/session.log`, or `analyzers.objection.session_file`
   confined within `workdir` or the repository root — absolute paths outside
   these directories are rejected; transcripts under `$HOME` or elsewhere
@@ -2123,7 +2347,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1549 passed, 6 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1553 passed, 6 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .
@@ -2139,10 +2363,17 @@ ruff check .                                # lint the whole tree (rule set: pyp
 ./scripts/precision_harness.py --ios-only --strict --min-precision 1.0 --min-recall 1.0 --max-fp 0 --max-fn 0 --max-mismatches 0 --max-unlabelled 0 --min-rule-coverage 1.0
 ```
 
-The suite is `unittest.TestCase` (pytest collects it unchanged), touches no
-device, no tool and no network, and there is no pytest config file.
-Both direct module loading (e.g. `tests.test_core_common`) and discovery
-(`discover -s tests -t .`) are supported.
+The suite is `unittest.TestCase`, so both runners collect it; pytest reads its
+`testpaths` / `python_files` from `pyproject.toml`'s
+`[tool.pytest.ini_options]` (there is no standalone `pytest.ini` /
+`setup.cfg` / `tox.ini`), and `tests/conftest.py` adds the `--requires-device`
+option plus the `device` marker. The suite touches no device and no network,
+but it is **not** tool-free: the fixture-pipeline tests in
+`TestFindingIdentityStability` (`tests/test_evidence_findings.py`) run
+apktool/jadx through `static.analyse_apk()`, so a checkout without the
+vendored tools is not assumed green. Both direct module loading (e.g.
+`tests.test_core_common`) and discovery (`discover -s tests -t .`) are
+supported.
 
 The core-library tests are split by area under `tests/` (each file carries the
 class names it always had, so `-k` selectors and patch targets keep working):
@@ -2201,13 +2432,13 @@ time, never hand-maintained).
 
 | Symptom | Cause / fix |
 |---|---|
-| `preflight` fails on `MobSF API` / `ZAP API` | Docker container or daemon not running — `audit start mobsf` / `audit zap start`; HTTP 401 means the container predates `MOBSF_API_KEY` — `docker rm -f mobsf-audit && audit start mobsf` |
+| `preflight` fails on `MobSF API` / `ZAP API` | Docker container or daemon not running — `./sec-audit mobsf start` / `./sec-audit zap start`; HTTP 401 means the container predates `MOBSF_API_KEY` — `docker rm -f mobsf-audit && ./sec-audit mobsf start` |
 | Static stage crashes with `KeyError: 'MANIFEST-…'` | A rule id passed to `static._mk()` is missing from `MANIFEST_RULES` |
 | Code findings cite the wrong app directory | `static.analyse_apk()` may rename `work/<apk-stem>/` to `work/<package>/`; resolve via `common.workdir_for()` |
 | Hooks silently never fire | Frida 17 needs the embedded `java.js` bridge; check `dynamic.load_scripts()` order and `hook_unavailable`/`DYN-COVERAGE-GAP` in the report |
 | App disappears from `frida-ps` | Stale frida-server — re-push it (`ensure_running()` normally does) |
 | App not visible in frida at all | Android 15 lists processes by app **label**; attach by `adb shell pidof <pkg>` |
-| `sca` finds nothing | NVD cache empty/stale — re-run `--updateonly`; verify with the `commons-collections` smoke test |
+| `sca` finds nothing | NVD cache empty/stale — re-prime it (`tools/dependency-check/bin/dependency-check.sh --updateonly --nvdApiKey "$NVD_API_KEY"`, see [SCA](#sca-dependency-check)); `sec-audit sca` itself has no `--updateonly` flag, it only forwards `--nvdApiKey` |
 | jadx "failed" (non-zero exit) | jadx exits non-zero even on success; success = `sources/**/*.java` exist |
 | Emulator SIGSEGVs at boot | Headless `-no-window`; boot with a window (or Xvfb) |
 | Results land in `/tmp/secaudit-…/` | `work/`/`reports/` unwritable — fallback directory created with mode 0700 |
