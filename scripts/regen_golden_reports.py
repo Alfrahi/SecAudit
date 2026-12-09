@@ -397,6 +397,11 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Run live static analysis on the primary fixture APK into a temp dir and verify derived findings match the golden report.",
     )
+    mode.add_argument(
+        "--canary-all",
+        action="store_true",
+        help="Run the live static-to-golden canary for every fixture APK (slower: one apktool/jadx pass per fixture).",
+    )
     parser.add_argument(
         "--render-only",
         action="store_true",
@@ -427,6 +432,18 @@ def main(argv: list[str] | None = None) -> int:
                     print(msg, file=sys.stderr)
                 return 1
             print("OK: Live static-to-golden canary matches com.secaudit.fixture-report.json.")
+            return 0
+
+        if args.canary_all:
+            mismatches = []
+            for apk_name, slug in FIXTURES:
+                print(f"canary: {slug}")
+                mismatches.extend(check_canary(apk_name=apk_name, slug=slug))
+            if mismatches:
+                for msg in mismatches:
+                    print(msg, file=sys.stderr)
+                return 1
+            print(f"OK: Live static-to-golden canary matches for all {len(FIXTURES)} fixtures.")
             return 0
 
         mismatches = sync_golden_reports(write=False)

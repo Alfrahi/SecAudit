@@ -486,7 +486,20 @@ def export(outdir: Path, cfg: C.Config | dict | None = None) -> bool:
     if r2.status_code != 200:
         C.warn(f"ZAP sites request failed: HTTP {r2.status_code}")
         return False
-    sites = r2.json().get("sites", [])
+    try:
+        sites_doc = r2.json()
+    except ValueError:
+        C.warn("ZAP sites response was not JSON; export aborted")
+        return False
+    if not isinstance(sites_doc, dict):
+        C.warn("ZAP sites response was valid JSON but not an object; export aborted")
+        return False
+    sites = sites_doc.get("sites")
+    if sites is None:
+        sites = []
+    if not isinstance(sites, list):
+        C.warn("ZAP sites response carried a non-list 'sites' field; export aborted")
+        return False
     alerts = []
     page_size = 500
     max_pages = 50
@@ -505,12 +518,35 @@ def export(outdir: Path, cfg: C.Config | dict | None = None) -> bool:
             if a.status_code != 200:
                 C.warn(f"ZAP alerts request returned HTTP {a.status_code} for {site}")
                 break
-            batch = a.json().get("alerts", [])
+            try:
+                alerts_doc = a.json()
+            except ValueError:
+                C.warn(f"ZAP alerts response was not JSON for {site} (start={start}); skipping this page")
+                break
+            if not isinstance(alerts_doc, dict):
+                C.warn(f"ZAP alerts response was valid JSON but not an object for {site}; skipping this page")
+                break
+            batch = alerts_doc.get("alerts")
+            if batch is None:
+                batch = []
+            if not isinstance(batch, list):
+                C.warn(f"ZAP alerts response carried a non-list 'alerts' field for {site}; skipping this page")
+                break
             alerts.extend(batch)
             if len(batch) < page_size:
                 break
             start += page_size
     valid_alerts = []
+    try:
+        scanners = r.json() if r.status_code == 200 else {}
+    except ValueError:
+        C.warn("ZAP pscan recordsToScan response was not JSON; recording an empty scanners block")
+        scanners = {}
+    if scanners is None:
+        scanners = {}
+    if not isinstance(scanners, dict):
+        C.warn("ZAP pscan recordsToScan response was not an object; recording an empty scanners block")
+        scanners = {}
     for a in alerts:
         try:
             SC.from_zap(a)
@@ -519,7 +555,7 @@ def export(outdir: Path, cfg: C.Config | dict | None = None) -> bool:
             C.warn(f"ZAP: skipped invalid alert: {exc}")
     C.write_json(outdir / "zap_passive.json",
                  {"schema_version": SC.SCHEMA_VERSION,
-                  "scanners": r.json() if r.status_code == 200 else {},
+                  "scanners": scanners,
                   "sites": C.redact_data(sites),
                   "alerts": C.redact_data(valid_alerts),
                   "generated_at": C.now_iso()})

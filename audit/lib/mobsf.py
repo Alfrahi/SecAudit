@@ -150,8 +150,16 @@ def _upload(apk: Path, url: str, headers: dict) -> str | None:
     if r.status_code != 200:
         C.warn(f"MobSF upload failed: {r.status_code} {r.text[:200]}")
         return None
-    data = r.json()
-    return data.get("hash")
+    try:
+        data = r.json()
+    except ValueError:
+        C.warn("MobSF upload returned a non-JSON 200 body")
+        return None
+    if not isinstance(data, dict):
+        C.warn("MobSF upload returned valid JSON but not an object")
+        return None
+    hash_ = data.get("hash")
+    return hash_ if isinstance(hash_, str) and hash_ else None
 
 
 def _scan(hash_: str, url: str, headers: dict, scan_type: str = "apk") -> bool:
@@ -174,7 +182,17 @@ def _report(hash_: str, url: str, headers: dict) -> dict | None:
     if r.status_code != 200:
         C.warn(f"MobSF report failed: {r.status_code} {r.text[:200]}")
         return None
-    return r.json()
+    try:
+        data = r.json()
+    except ValueError:
+        # A 200 with a non-JSON body (API drift, proxy error page) must degrade
+        # to the same "no data" path as a failed report, not crash the stage.
+        C.warn("MobSF report returned a non-JSON 200 body")
+        return None
+    if not isinstance(data, dict):
+        C.warn("MobSF report returned valid JSON but not an object")
+        return None
+    return data
 
 
 def _redact_payload(value):

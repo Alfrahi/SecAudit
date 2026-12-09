@@ -1,6 +1,7 @@
 """ZAP proxy: start/stop/scope/API behaviour, command-line surface, pagination, and the clean/zap target selection."""
 
 import copy
+import json
 import os
 import sys
 import tempfile
@@ -176,6 +177,58 @@ class TestZapProxy(unittest.TestCase):
         finally:
             srv.close()
         self.assertFalse(Z.is_proxy_reachable("127.0.0.1", bound_port, timeout=0.5))
+
+    def test_export_degrades_gracefully_on_non_json_200_bodies(self):
+        # A 200 with a non-JSON body (API drift, proxy error page) must not
+        # crash the export: a non-JSON sites body aborts with False, per-page
+        # alert bodies skip, and the scanners block degrades to {}.
+        class _Resp:
+            _NULL = object()
+
+            def __init__(self, payload=None, status=200, raw="<html>gateway error</html>"):
+                self.status_code = status
+                self.text = raw
+                self._payload = payload
+
+            def json(self):
+                if self._payload is _Resp._NULL:
+                    return None  # a valid JSON `null` body
+                if self._payload is None:
+                    raise ValueError("No JSON object could be decoded")
+                return self._payload
+
+        cfg = C.Config({"zap": {"port": 8090, "proxy_port": 8090, "host": "127.0.0.1",
+                                 "mode": "safe", "api_key_env": "TEST_ZAP_KEY"}})
+        with tempfile.TemporaryDirectory() as td:
+            outdir = Path(td) / "zap"
+            with mock.patch.dict(os.environ, {"TEST_ZAP_KEY": "testkey123"}), \
+                 mock.patch("requests.get", side_effect=[_Resp(), _Resp()]):
+                self.assertFalse(Z.export(outdir, cfg=cfg))
+            self.assertFalse(outdir.is_dir() and (outdir / "zap_passive.json").exists(),
+                             "aborted export must not write a partial artefact")
+            # Valid JSON that is not an object, or a null/non-list field, must
+            # also abort/skip cleanly instead of raising AttributeError/TypeError.
+            with mock.patch.dict(os.environ, {"TEST_ZAP_KEY": "testkey123"}), \
+                 mock.patch("requests.get", side_effect=[_Resp(), _Resp([])]):
+                self.assertFalse(Z.export(outdir, cfg=cfg))
+            with mock.patch.dict(os.environ, {"TEST_ZAP_KEY": "testkey123"}), \
+                 mock.patch("requests.get", side_effect=[_Resp(), _Resp({"sites": None})]):
+                self.assertTrue(Z.export(outdir, cfg=cfg))
+            doc_null = json.loads((outdir / "zap_passive.json").read_text(encoding="utf-8"))
+            self.assertEqual(doc_null["sites"], [])
+            self.assertEqual(doc_null["alerts"], [])
+            with mock.patch.dict(os.environ, {"TEST_ZAP_KEY": "testkey123"}), \
+                 mock.patch("requests.get",
+                            side_effect=[_Resp(), _Resp({"sites": ["h"]}), _Resp({"alerts": None})]):
+                self.assertTrue(Z.export(outdir, cfg=cfg))
+            with mock.patch.dict(os.environ, {"TEST_ZAP_KEY": "testkey123"}), \
+                 mock.patch("requests.get",
+                            side_effect=[_Resp(_Resp._NULL), _Resp({"sites": ["h"]}),
+                                         _Resp({"alerts": []})]):
+                self.assertTrue(Z.export(outdir, cfg=cfg))
+            doc = json.loads((outdir / "zap_passive.json").read_text(encoding="utf-8"))
+        self.assertEqual(doc["scanners"], {})
+        self.assertEqual(doc["alerts"], [])
 
 
 class TestZapScopeMethodology(unittest.TestCase):

@@ -1,7 +1,7 @@
 # Minimal containerized sidecar for SecAudit system-wide external analyzer CLIs
 # that cannot be installed via Python venv (.venv-analyzers):
 #   - rizin (v0.9.1)
-#   - osv-scanner (v1.9.2)
+#   - osv-scanner (v2.7.1)
 #   - syft (v1.20.0)
 #
 # Python-based analyzer CLIs (apkid, semgrep, mitmproxy, androguard, objection)

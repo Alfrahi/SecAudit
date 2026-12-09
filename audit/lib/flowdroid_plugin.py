@@ -718,8 +718,10 @@ def scan_apk(
                 env=_sanitized_env(c),
             )
         except subprocess.TimeoutExpired as exc:
-            # subprocess.run kills the child on timeout; the group was started
-            # session-less here, so also sweep any orphaned JVM children.
+            # subprocess.run kills only the direct java child on timeout; any
+            # grandchild the JVM itself spawned is not reaped here.  The
+            # process-group sweep currently lives in lib/plugins/runner.py,
+            # so a timed-out FlowDroid worker may briefly outlive this stage.
             raise FlowdroidStageError(
                 f"flowdroid timed out after {timeout}s",
                 outcome="timeout",

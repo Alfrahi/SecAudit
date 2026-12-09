@@ -90,6 +90,47 @@ class TestScaCommandBuilder(unittest.TestCase):
             self.assertEqual(f["cve"], "CVE-2023-1234")
             self.assertEqual(f["cvss"], 8.5)
 
+    def test_sca_report_parsing_tolerates_malformed_cvss_values(self):
+        # A future dependency-check emitting malformed CVSS fields must degrade
+        # the severity guess, not the stage - and a valid v2 score is still used
+        # when v3 carries nothing usable. A real 0.0 stays a score (no v2
+        # fallback); non-finite floats never serialise as JSON NaN/Infinity.
+        from lib import sca as SCA
+
+        with tempfile.TemporaryDirectory() as td:
+            rep = Path(td) / "dependency-check-report.json"
+            rep.write_text(json.dumps({
+                "dependencies": [
+                    {
+                        "fileName": "weird-lib-1.0.jar",
+                        "filePath": "/path/weird-lib-1.0.jar",
+                        "vulnerabilities": [
+                            # cvssv3 not an object at all
+                            {"name": "CVE-A", "cvssv3": "critical", "cvssv2": {"score": 9.1}},
+                            # cvssv3 0.0 is a genuine score; the v2 9.1 must NOT win
+                            {"name": "CVE-B", "cvssv3": {"baseScore": 0.0}, "cvssv2": {"score": 9.1}},
+                            # malformed v3 string falls back to the valid v2
+                            {"name": "CVE-C", "cvssv3": {"baseScore": "critical"}, "cvssv2": {"score": 9.1}},
+                            # non-finite floats are rejected, not serialised as NaN
+                            {"name": "CVE-D", "cvssv3": {"baseScore": "nan"}},
+                            # no scores anywhere
+                            {"name": "CVE-E"},
+                            # unusable CVSS but a usable report severity field
+                            {"name": "CVE-F", "cvssv3": "critical", "severity": "HIGH"},
+                        ],
+                    }
+                ]
+            }), encoding="utf-8")
+            findings = {f["cve"]: f for f in SCA._parse(rep, Path("app.apk"))}
+        self.assertEqual(findings["CVE-A"]["severity"], "critical")
+        self.assertEqual(findings["CVE-B"]["severity"], "low")
+        self.assertEqual(findings["CVE-B"]["cvss"], 0.0)
+        self.assertEqual(findings["CVE-C"]["severity"], "critical")
+        self.assertEqual(findings["CVE-D"]["severity"], "low")
+        self.assertEqual(findings["CVE-D"]["cvss"], 0.0)
+        self.assertEqual(findings["CVE-E"]["severity"], "low")
+        self.assertEqual(findings["CVE-F"]["severity"], "high")
+
 
 class TestOsvClient(unittest.TestCase):
     """OSV batch API client, identity extraction, and duplicate merging."""

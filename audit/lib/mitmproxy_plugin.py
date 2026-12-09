@@ -2266,7 +2266,9 @@ def _write_passive_artefacts(
         "offline": is_offline,
         "capture_source": capture_source,
         "mitmproxy_version": mitm_version,
-        "apk": str(apk_path),
+        # Bare file name, like every other plugin artefact: full host paths
+        # (usernames, layout) must not persist into CI-compared artefacts.
+        "apk": apk_path.name,
         "package": package,
         "passive_artefact": PASSIVE_RECORD_REL,
         "flows_analyzed": len(flows),

@@ -194,7 +194,11 @@ The pipeline never downloads or installs one.
 Global options (accepted by every sub-command): `--config PATH` (extra
 config file merged over `audit/config.json`), `--work-dir DIR`,
 `--reports-dir DIR`, and `--strict`. Every command also accepts `--help` for
-its own flag list.
+its own flag list. Machine-local overrides (such as enabling individual
+optional analyzers) belong in a git-ignored overlay file — e.g.
+`config.local.json`, passed as `--config config.local.json` — never in the
+tracked `audit/config.json`, whose values must keep matching the in-code
+defaults (`scripts/check_config_defaults.py`).
 
 `--strict` exits with status `2` instead of `0` **when a stage cannot run at
 all** — a missing tool/binary/docker raises `StageUnavailable` (recorded
@@ -846,7 +850,7 @@ with the equivalent Java findings in this catalogue.
 | `CRYPTO-LEGACY` | medium | MASVS-CRYPTO-2 | CWE-327 | likely |
 | `CRYPTO-WEAK-CIPHER` | high | MASVS-CRYPTO-2 | CWE-327 | likely |
 | `IPC-EXEC` | high | MASVS-PLATFORM-1 | CWE-78 | potential |
-| `STORE-EXTERNAL` | medium | MASVS-STORAGE-1 | CWE-522 | likely |
+| `STORE-EXTERNAL` | medium | MASVS-STORAGE-1 | CWE-312 | likely |
 | `CODE-DESERIALIZE` | high | MASVS-CODE-4 | CWE-502 | potential |
 | `PRIV-DEVICE-ID` | medium | MASVS-PRIVACY-2 | CWE-200 | potential |
 | `PRIV-SMS` | high | MASVS-PRIVACY-2 | CWE-200 | likely |
@@ -2347,7 +2351,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1582 passed, 6 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1594 passed, 6 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .
@@ -2358,6 +2362,7 @@ ruff check .                                # lint the whole tree (rule set: pyp
 ./scripts/check_config_defaults.py          # verify audit/config.json and the in-code defaults have not drifted
 ./scripts/regen_golden_reports.py --check   # verify golden reports for all 4 fixtures x 4 formats
 ./scripts/regen_golden_reports.py --canary  # run live static analysis on the primary fixture and diff derived findings against golden
+./scripts/regen_golden_reports.py --canary-all  # same, for every fixture (clean/v1only/obfuscated included; one apktool/jadx pass per fixture)
 ./scripts/precision_harness.py --strict --min-rule-coverage 1.0 --check-baseline  # baseline in tests/precision/BASELINE.md
 ./scripts/precision_harness.py --include-synthetic --strict --min-precision 1.0 --min-recall 1.0 --max-fp 0 --max-fn 0 --max-mismatches 0 --max-unlabelled 0 --min-rule-coverage 1.0
 ./scripts/precision_harness.py --ios-only --strict --min-precision 1.0 --min-recall 1.0 --max-fp 0 --max-fn 0 --max-mismatches 0 --max-unlabelled 0 --min-rule-coverage 1.0

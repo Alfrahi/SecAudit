@@ -143,3 +143,6 @@ logs/
 *.err
 .opencode/
 .env
+
+# Machine-local config overlay (pass with: ./sec-audit --config config.local.json ...)
+config.local.json

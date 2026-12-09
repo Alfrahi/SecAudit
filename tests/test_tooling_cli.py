@@ -716,7 +716,8 @@ class TestCliInputValidation(unittest.TestCase):
                 A._validate_cli_args(argparse.Namespace(apk=None, duration=None, jobs=None, config=None, reports_dir=str(f)))
 
     def test_no_args_ok(self):
-        A._validate_cli_args(argparse.Namespace(apk=None, duration=None, jobs=None, config=None))
+        self.assertIsNone(
+            A._validate_cli_args(argparse.Namespace(apk=None, duration=None, jobs=None, config=None)))
 
 
 class TestCliHelpExamples(unittest.TestCase):

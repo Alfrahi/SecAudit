@@ -200,9 +200,15 @@ class TestPrivacyHookScript(unittest.TestCase):
         cfg = json.loads((ROOT / "audit" / "config.json").read_text())
         self.assertIn("10_privacy", cfg["frida"]["hooks"])
         # config.json wins; the fallback list keeps behaving when it is absent
-        with mock.patch.dict(os.environ, {}, clear=True):
-            C.CONFIG = {"frida": {"hooks": ["01_crypto"]}}
-            js, loaded = D.load_scripts(["01_crypto", "10_privacy"])
+        saved_cfg = C.CONFIG
+        try:
+            with mock.patch.dict(os.environ, {}, clear=True):
+                C.CONFIG = {"frida": {"hooks": ["01_crypto"]}}
+                js, loaded = D.load_scripts(["01_crypto", "10_privacy"])
+        finally:
+            # Restore the process-global config: this test used to leak the
+            # stripped dict into every module loaded after this one.
+            C.CONFIG = saved_cfg
         self.assertIn("10_privacy", loaded)
         self.assertIn("__boot()", js)
 

@@ -321,10 +321,14 @@ def _masvs_table(findings: list[dict]) -> str:
     active_by: dict[str, list[dict]] = {}
     suppressed_by: dict[str, list[dict]] = {}
     for f in findings:
+        # Bucket on the CLEANED control id so plugin-supplied values that differ
+        # only by whitespace/newline/pipe render (and count) as one row, and a
+        # whitespace-only value takes the `unmapped` bucket, not a bare "" cell.
+        control_key = _clean_cell(str(f.get("masvs") or "").strip() or "unmapped")
         if f.get("suppressed"):
-            suppressed_by.setdefault(str(f.get("masvs") or "unmapped"), []).append(f)
+            suppressed_by.setdefault(control_key, []).append(f)
         else:
-            active_by.setdefault(str(f.get("masvs") or "unmapped"), []).append(f)
+            active_by.setdefault(control_key, []).append(f)
     controls = sorted(set(active_by) | set(suppressed_by))
     if not controls:
         header = "| Control | Findings | Worst severity | Result | Examples |"
@@ -362,6 +366,9 @@ def _masvs_table(findings: list[dict]) -> str:
         else:
             verdict = "info"
         examples = "; ".join(sorted({_clean_cell(f.get("title")) for f in defects})[:3]) or "—"
+        # _clean_cell also on the control id: plugin-supplied `masvs` values are
+        # not trusted data, and a `|` or newline would corrupt the table row.
+        # _clean_cell already applied when bucketing (see above).
         rows.append(f"| {control} | {len(defects)} | {C.SEV_LABEL.get(worst, worst)} "
                     f"| {verdict} | {examples} |")
     return "\n".join(rows)
@@ -665,7 +672,7 @@ def _block(f: dict, idx: int, cfg: C.Config | dict | None = None, *, label_prefi
 
 - **ID:** {f.get('rule_id')}{alias_line}
 - **Severity:** {C.SEV_LABEL.get(f.get('severity', 'info'), f.get('severity'))}
-- **MASVS:** {f.get('masvs') or '—'}
+- **MASVS:** {_clean_cell(f.get('masvs')) if str(f.get('masvs') or '').strip() else '—'}
 - **Confidence:** {f.get('confidence', 'potential')}
 - **Source:** {source_line}
 - **Location:** `{loc}`{occ_line}

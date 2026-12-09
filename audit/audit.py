@@ -1033,13 +1033,16 @@ def _run_report_stage(report_mod, apks: list[Path], args, *, cfg: C.Config, stri
             if cur_pkg and prev_pkg and cur_pkg != prev_pkg:
                 C.die(f"--compare package mismatch: current={cur_pkg!r}, previous={prev_pkg!r}")
             # Machine-readable diff artefact for CI trend storage (deterministic).
+            # Written through the shared atomic writer so a crash mid-write can
+            # never leave a truncated diff for scripts/compare_runs.py to trip
+            # on; sort_keys keeps it byte-stable across differently-ordered
+            # previous reports.
             diff_path = C.reports_dir(cfg=cfg) / f"{slug}-compare.json"
             try:
-                diff_path.parent.mkdir(parents=True, exist_ok=True)
-                diff_path.write_text(json.dumps(diff, indent=2, sort_keys=True), encoding="utf-8")
+                C.write_json(diff_path, diff, sort_keys=True)
                 C.ok(f"compare diff written: {diff_path}")
             except OSError as exc:
-                C.warn(f"could not write compare diff {diff_path}: {exc}")
+                C.warn(f"could not write compare diff {diff_path}: {C.redact(str(exc))}")
             print(f"=== {slug} ===")
             print(report_mod.format_compare_text(diff))
             if fail_on_regression and continuous.regression_findings(diff):
@@ -1169,10 +1172,12 @@ def main(argv=None) -> int:
             )
             return 0
         except C.StageUnavailable as exc:
-            C.err(f"patch-gadget: {exc}")
+            C.err(f"patch-gadget: {C.redact(str(exc))}")
             return 2 if getattr(args, "strict", False) else 1
         except (FileNotFoundError, ValueError, RuntimeError, OSError) as exc:
-            C.err(f"patch-gadget: {exc}")
+            # apktool/apksigner stderr embeds APK-derived strings, so the
+            # message passes the redaction sink like every other report text.
+            C.err(f"patch-gadget: {C.redact(str(exc))}")
             return 1
 
     if args.cmd == "inventory":

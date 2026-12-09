@@ -143,7 +143,7 @@ class TestLintToolchainPins(unittest.TestCase):
         pins = {line.split("==")[0]: line.split("==")[1]
                 for line in REQUIREMENTS_DEV.read_text(encoding="utf-8").split()
                 if "==" in line}
-        for tool in ("ruff", "mypy"):
+        for tool in ("ruff", "mypy", "pytest"):
             self.assertIn(f"{tool}=={pins[tool]}", dev_extra, f"{tool} missing/free-floating in the dev extra")
 
     def test_the_pinned_tools_are_the_pinned_versions(self):
