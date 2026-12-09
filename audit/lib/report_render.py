@@ -20,6 +20,7 @@ from . import schema as SC
 from .report_common import (
     _canonical_rule_id,
     _clean_cell,
+    _clean_prose,
     _evidence_locations_cap,
     _format_weight,
     _is_positive,
@@ -508,18 +509,22 @@ def _block(f: dict, idx: int, cfg: C.Config | dict | None = None, *, label_prefi
     # rule, on top of static.py's scan-time snippet redaction.
     f = redact_finding(f)
     loc = str(f.get("location") or "")
-    ev = str(f.get("evidence") or "")
+    # Evidence, method/class names and notes are app/tool-derived text that
+    # lands inside one-line bullets: neutralise line/escape injection there
+    # (``_clean_prose``) while keeping the value readable.
+    ev = _clean_prose(f.get("evidence"))
     # Only label a call as runtime when dynamic instrumentation actually observed it.
     detail = f.get("method") or f.get("cls")
     if detail:
         srcs = _sources(f)
-        rid_upper = str(f.get("rule_id") or "").upper()
+        rid_upper = _clean_prose(f.get("rule_id")).upper()
+        clean_detail = _clean_prose(str(detail))
         if "dynamic" in srcs or rid_upper.startswith(("DYN-", "DYN-IOS-")):
-            ev += f" [runtime call: {C.redact(str(detail))}]"
+            ev += f" [runtime call: {clean_detail}]"
         elif f.get("method"):
-            ev += f" [static call site: {C.redact(str(f['method']))}]"
+            ev += f" [static call site: {clean_detail}]"
         else:
-            ev += f" [static class: {C.redact(str(f['cls']))}]"
+            ev += f" [static class: {clean_detail}]"
     snip = (f.get("snippet") or "").strip()
     if snip:
         snip = C.redact(snip)
@@ -663,8 +668,9 @@ def _block(f: dict, idx: int, cfg: C.Config | dict | None = None, *, label_prefi
     if clean_title in ("n/a", ""):
         clean_title = "Untitled finding"
     title = f"{clean_title}{reach_suffix}"
-    note_line = f"\n- **Note:** {C.redact(str(f['note']))}" if f.get("note") else ""
-    alias_line = f"\n- **Also Reported As:** {', '.join(f['also_reported_as'])}" if f.get("also_reported_as") else ""
+    note_line = f"\n- **Note:** {_clean_prose(f.get('note'))}" if f.get("note") else ""
+    alias_line = (f"\n- **Also Reported As:** {', '.join(map(_clean_prose, f['also_reported_as']))}"
+                  if f.get("also_reported_as") else "")
     occ = _occurrence_count(f)
     occ_line = f"\n- **Occurrences:** {occ}" if occ > 1 else ""
     source_line = _format_source(f)

@@ -58,7 +58,40 @@ def _sink_expr(depth: int, lazy: bool = False) -> str:
 # so the terminating quote is unambiguous and the surrounding JSON structure
 # survives redaction.  The greedy pair after them still redacts values that
 # *do* contain escaped quotes (no structure preservation there, but no leak).
+# URL parameter names that carry credentials.  Namespaced forms (x-amz-,
+# oauth-) and underscore/hyphen/dot-separated words are accepted, but the
+# keyword must be a whole segment so a benign `monkey=`/`keywords=` survives.
+# The interior character classes deliberately EXCLUDE the separators: a segment
+# list whose members can themselves match the separator makes the trailing
+# group ambiguous, and an ambiguous `(?:sep[chars]*)*` backtracks
+# exponentially (`?key____…!` held redact() for minutes).  Keeping the class
+# and the separator disjoint makes each segmentation unique and linear.
+_URL_SECRET_PARAM = (
+    r"(?:[A-Za-z0-9~]*[-_.])*"
+    r"(?:api[_-]?key|apikey|access[_-]?key|secret[_-]?key|"
+    r"access[_-]?token|refresh[_-]?token|auth[_-]?token|id[_-]?token|token|secret|"
+    r"client[_-]?secret|password|passwd|pwd|signature|sig|session(?:id)?|"
+    r"jsessionid|phpsessid|jwt|credential|key)"
+    r"(?:[-_.][A-Za-z0-9~]*)*"
+)
+
 _redact_patterns = [
+    # URL userinfo carries a credential in `scheme://user:password@host`; keep
+    # the scheme/username readable and mask everything after the first colon.
+    (
+        re.compile(
+            r'(?i)(\b[a-z][a-z0-9+.-]*://[^/\s:@]{0,256}:)([^@\s/]{1,512})(@)'
+        ),
+        r"\1[REDACTED]\3",
+    ),
+    # URL query/fragment parameters: mask only the value, so sibling
+    # parameters and the rest of the URL stay intact.
+    (
+        re.compile(
+            r'(?i)([?&;#]' + _URL_SECRET_PARAM + r'=)([^&\s"\'<>#]+)'
+        ),
+        r"\1[REDACTED]",
+    ),
     # Escaped-JSON wrapper, value without escaped quotes: "..."
     # Guards on the closing delimiter: the opening quote must be explicitly
     # escaped (\\+), the closing quote must NOT be preceded by an escape

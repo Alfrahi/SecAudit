@@ -208,6 +208,62 @@ class TestRedactionShapeCoverage(unittest.TestCase):
             red = C.redact(sample)
             self.assertIn("[REDACTED]", red, sample)
 
+    def test_url_userinfo_password_is_masked(self):
+        for sample, leaked in (
+            ("https://alice:hunter2@api.example.com/v1", "hunter2"),
+            ("jdbc:mysql://root:pa55word@db:3306/app", "pa55word"),
+            ("redis://:s3cr3t-token@cache:6379/0", "s3cr3t-token"),
+        ):
+            red = C.redact(sample)
+            self.assertNotIn(leaked, red, sample)
+            self.assertIn("[REDACTED]@", red, sample)
+        # Host, path and username stay readable; a port is not a credential.
+        self.assertEqual(
+            C.redact("https://alice:hunter2@api.example.com:8443/v1"),
+            "https://alice:[REDACTED]@api.example.com:8443/v1",
+        )
+        self.assertEqual(C.redact("https://example.com:8443/x"), "https://example.com:8443/x")
+
+    def test_url_query_secret_name_is_not_a_backtracking_bomb(self):
+        # The trailing segment group used to overlap its own separator
+        # (`(?:[-_.][A-Za-z0-9_.~-]*)*`), which makes `?key___…!` backtrack
+        # exponentially: 26 deps took 5s and 30 took >80s, stalling every
+        # redact() call in the pipeline.  The classes are now disjoint.
+        import time
+
+        worst = 0.0
+        for n in (16, 24, 40, 80, 200):
+            sample = "https://example.com/?key_" + "_" * n + "!"
+            t0 = time.monotonic()
+            C.redact(sample)
+            worst = max(worst, time.monotonic() - t0)
+        self.assertLess(worst, 1.0,
+                        f"redaction of a boundary-hard parameter name took {worst:.2f}s")
+
+    def test_url_query_credentials_are_masked_without_eating_siblings(self):
+        for sample, leaked in (
+            ("https://api.example.com/x?signature=abc123&x=1", "abc123"),
+            ("https://api.example.com/x?key=abcdef123&alt=json", "abcdef123"),
+            ("https://storage.example.com/f?X-Amz-Signature=deadbeef&X-Amz-Expires=60", "deadbeef"),
+            ("https://api.example.com/cb#access_token=fragment-secret", "fragment-secret"),
+        ):
+            red = C.redact(sample)
+            self.assertNotIn(leaked, red, sample)
+            self.assertIn("[REDACTED]", red)
+        # Sibling parameters survive the mask (value replaced, not the query).
+        self.assertEqual(
+            C.redact("https://api.example.com/x?signature=abc123&x=1"),
+            "https://api.example.com/x?signature=[REDACTED]&x=1",
+        )
+        # Whole-segment matching: key-like substrings in benign names stay put.
+        self.assertEqual(
+            C.redact("https://api.example.com/?monkey=banana&keywords=weather"),
+            "https://api.example.com/?monkey=banana&keywords=weather",
+        )
+        # Redaction is idempotent on an already-masked value.
+        once = C.redact("https://alice:hunter2@host/x?key=abcdef")
+        self.assertEqual(C.redact(once), once)
+
 
 # ---------------------------------------------------------------------------
 # DEFECT 1: a crashing semgrep must not masquerade as `ok` / 0 findings

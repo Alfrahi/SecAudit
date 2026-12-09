@@ -303,6 +303,36 @@ class TestCoverageGate(unittest.TestCase):
             self.assertIn("sca (error)", summary_md)
             self.assertIn("failed: sca (error:", summary_md)
 
+    def test_all_coverage_gates_fail_when_stage_results_are_stale(self):
+        # Staleness is a property of the artefacts, not of the gate's
+        # granularity: every mode re-reads the same stage_status, so the
+        # control and test gates must fail just like the stage gate instead of
+        # passing on month-old results.
+        import os
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            apk, cfg = self._complete_stages_workdir(root)
+            app_dir = root / "work" / "com.example.app"
+            for artefact in ("sca.json", "mobsf.json", "static.json",
+                             "dynamic/findings.json", "dynamic/zap/zap_passive.json"):
+                target = app_dir / artefact
+                if target.exists():
+                    old = target.stat().st_mtime - 40 * 86400
+                    os.utime(target, (old, old))
+            for gate in ("stage", "control", "test"):
+                    with self.subTest(gate=gate):
+                        self.assertEqual(
+                            R.run([apk], fail_on_coverage=True, coverage_gate=gate, cfg=cfg),
+                            4,
+                            f"the {gate} gate must fail on stale stage results",
+                        )
+            # The summary must record *which* stages were stale, so the exit
+            # code alone never hides the reason from someone reading the report.
+            summary = (root / "reports" / "SUMMARY.md").read_text(encoding="utf-8")
+            self.assertIn("stale (older than", summary)
+            self.assertIn("sca", summary)
+
     def test_cli_parses_coverage_gate_for_report_and_all(self):
         with mock.patch("lib.report.run", return_value=0) as mock_run:
             with mock.patch.object(CLI, "targets", return_value=[Path("app.apk")]):

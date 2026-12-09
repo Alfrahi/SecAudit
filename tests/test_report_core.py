@@ -420,6 +420,33 @@ class TestReportBaselineAndCoverage(unittest.TestCase):
         self.assertEqual(len([ln for ln in table.splitlines() if "MASVS-A B" in ln]), 1)
         self.assertIn("| MASVS-A B | 2 | High | fail |", table)
 
+    def test_report_block_neutralises_embedded_newlines_in_untrusted_prose(self):
+        # Every CR/LF in an evidence/note/method value must be escaped, not
+        # only a value that IS a bare newline - otherwise app- or tool-derived
+        # text mints its own heading/list/table line out of the finding block.
+        for field, value in (
+            ("evidence", "api_key=SECRET\n### Injected heading\nmore"),
+            ("note", "note line\n- injected item"),
+            ("method", "androidx.work.Worker\n## Fake Section"),
+            ("cls", "com.evil\n> quoted injection"),
+        ):
+            with self.subTest(field=field):
+                base = {"rule_id": "X", "title": "t", "severity": "high",
+                        "confidence": "likely"}
+                clean = R._block({**base, field: "clean single line value"}, 1)
+                block = R._block({**base, field: value}, 1)
+                # Same number of rendered lines as a clean value: the untrusted
+                # text cannot mint an extra heading/list/quote line.
+                self.assertEqual(len(block.splitlines()), len(clean.splitlines()), block)
+                self.assertIn("\\n", block, "the escaped newline must stay visible")
+                self.assertNotIn("\n###", block, block)
+                # The rendered lines stay exactly the finding's own bullets.
+                self.assertEqual(
+                    [ln.split(":**")[0] for ln in block.splitlines()][1:],
+                    [ln.split(":**")[0] for ln in clean.splitlines()][1:],
+                    block,
+                )
+
     def test_report_block_renders_dash_for_missing_masvs(self):
         # _clean_cell maps None to the truthy "n/a", so a missing masvs must be
         # guarded BEFORE the helper to keep rendering the "—" placeholder.

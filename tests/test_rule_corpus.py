@@ -655,33 +655,47 @@ class TestSmaliRuleCorpus(unittest.TestCase):
         "WEB-JS-ENABLED": (
             [
                 '    const/4 v1, 0x1\n    invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;->setJavaScriptEnabled(Z)V',
+                # /range register-list form: the flag is the last range member
+                '    const/4 v1, 0x1\n    invoke-virtual/range {v0 .. v1}, Landroid/webkit/WebSettings;->setJavaScriptEnabled(Z)V',
+                '    const/4 v1, 0x1\n    invoke-virtual/range {v1 .. v1}, Landroid/webkit/WebSettings;->setJavaScriptEnabled(Z)V',
             ],
             [
                 '    const/4 v1, 0x0\n    invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;->setJavaScriptEnabled(Z)V',
+                '    const/4 v1, 0x0\n    invoke-virtual/range {v0 .. v1}, Landroid/webkit/WebSettings;->setJavaScriptEnabled(Z)V',
+                # the tracked register is NOT the list's last member here
+                '    const/4 v1, 0x1\n    invoke-virtual/range {v1 .. v3}, Landroid/webkit/WebSettings;->setJavaScriptEnabled(Z)V',
             ],
         ),
         "WEB-FILE-ACCESS": (
             [
                 '    const/4 v1, 0x1\n    invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;->setAllowFileAccessFromFileURLs(Z)V',
+                '    const/4 v1, 0x1\n    invoke-virtual/range {v0 .. v1}, Landroid/webkit/WebSettings;->setAllowFileAccessFromFileURLs(Z)V',
             ],
             [
                 '    const/4 v1, 0x0\n    invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;->setAllowFileAccessFromFileURLs(Z)V',
+                '    const/4 v1, 0x0\n    invoke-virtual/range {v0 .. v1}, Landroid/webkit/WebSettings;->setAllowFileAccessFromFileURLs(Z)V',
+                '    const/4 v1, 0x1\n    invoke-virtual/range {v1 .. v4}, Landroid/webkit/WebSettings;->setAllowFileAccessFromFileURLs(Z)V',
             ],
         ),
         "WEB-UNIVERSAL-FILE-ACCESS": (
             [
                 '    const/4 v1, 0x1\n    invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;->setAllowUniversalAccessFromFileURLs(Z)V',
+                '    const/4 v1, 0x1\n    invoke-virtual/range {v0 .. v1}, Landroid/webkit/WebSettings;->setAllowUniversalAccessFromFileURLs(Z)V',
             ],
             [
                 '    const/4 v1, 0x0\n    invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;->setAllowUniversalAccessFromFileURLs(Z)V',
+                '    const/4 v1, 0x0\n    invoke-virtual/range {v0 .. v1}, Landroid/webkit/WebSettings;->setAllowUniversalAccessFromFileURLs(Z)V',
+                '    const/4 v1, 0x1\n    invoke-virtual/range {v1 .. v4}, Landroid/webkit/WebSettings;->setAllowUniversalAccessFromFileURLs(Z)V',
             ],
         ),
         "WEB-MIXED-CONTENT": (
             [
                 '    const/4 v1, 0x0\n    invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;->setMixedContentMode(I)V',
+                '    const/4 v1, 0x0\n    invoke-virtual/range {v0 .. v1}, Landroid/webkit/WebSettings;->setMixedContentMode(I)V',
             ],
             [
                 '    const/4 v1, 0x1\n    invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;->setMixedContentMode(I)V',
+                '    const/4 v1, 0x1\n    invoke-virtual/range {v0 .. v1}, Landroid/webkit/WebSettings;->setMixedContentMode(I)V',
             ],
         ),
         "WEB-HTTPAUTH-PROCEED": (
@@ -751,9 +765,13 @@ class TestSmaliRuleCorpus(unittest.TestCase):
         "CRYPTO-WEAK-RSA-KEY": (
             [
                 '    const/16 v0, 0x400\n    invoke-virtual {v1, v0}, Ljava/security/KeyPairGenerator;->initialize(I)V',
+                '    const/16 v0, 0x400\n    invoke-virtual/range {v1 .. v0}, Ljava/security/KeyPairGenerator;->initialize(I)V',
             ],
             [
                 '    const/16 v0, 0x800\n    invoke-virtual {v1, v0}, Ljava/security/KeyPairGenerator;->initialize(I)V',
+                # 0x1000 (4096) and 0x2000 (8192) are adequately sized keys
+                '    const/16 v0, 0x1000\n    invoke-virtual {v1, v0}, Ljava/security/KeyPairGenerator;->initialize(I)V',
+                '    const/16 v0, 0x2000\n    invoke-virtual/range {v1 .. v0}, Ljava/security/KeyPairGenerator;->initialize(I)V',
             ],
         ),
         "CRYPTO-INSECURE-PRNG": (

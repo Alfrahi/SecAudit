@@ -11,7 +11,6 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
-from subprocess import CompletedProcess
 from unittest import mock
 
 HERE = Path(__file__).resolve().parent
@@ -130,28 +129,33 @@ class TestCommon(unittest.TestCase):
             self.assertNotIn("s-secret", out)
             self.assertNotIn("def123", out)
 
+    @staticmethod
+    def _child_env_report(env) -> dict:
+        probe = (
+            "import json, os;"
+            "print(json.dumps({k: os.environ.get(k) for k in ("
+            "'SECAUDIT_PLUGIN_ISOLATED', 'SAFE_CHILD_ONLY', 'MOBSF_API_KEY',"
+            "'NVD_API_KEY', 'JAVA_HOME', 'HOST_MARKER')}))"
+        )
+        out = C.run([sys.executable, "-c", probe], env=env)
+        return json.loads(out.stdout)
+
     def test_run_uses_isolated_child_env_verbatim(self):
         """A child_env()-built environment must not be re-merged over host secrets."""
         cfg = C.Config({"plugins": {"inherit_env": False}})
         isolated = C.child_env(cfg)
         isolated["SAFE_CHILD_ONLY"] = "1"
         with mock.patch.dict(os.environ, {"MOBSF_API_KEY": "host-secret-key",
-                                          "NVD_API_KEY": "host-nvd-key"}), \
-             mock.patch("lib.common.subprocess.run",
-                        return_value=CompletedProcess([], 0, "", "")) as mrun:
-            C.run(["echo", "ok"], env=isolated)
-        child_env = mrun.call_args.kwargs["env"]
+                                          "NVD_API_KEY": "host-nvd-key"}):
+            child_env = self._child_env_report(isolated)
         self.assertEqual(child_env.get("SECAUDIT_PLUGIN_ISOLATED"), "1")
         self.assertEqual(child_env.get("SAFE_CHILD_ONLY"), "1")
-        self.assertNotIn("MOBSF_API_KEY", child_env)
-        self.assertNotIn("NVD_API_KEY", child_env)
+        self.assertIsNone(child_env.get("MOBSF_API_KEY"))
+        self.assertIsNone(child_env.get("NVD_API_KEY"))
 
         # A partial overlay keeps the historical overlay semantics.
-        with mock.patch.dict(os.environ, {"HOST_MARKER": "1"}), \
-             mock.patch("lib.common.subprocess.run",
-                        return_value=CompletedProcess([], 0, "", "")) as mrun_partial:
-            C.run(["echo", "ok"], env={"JAVA_HOME": "/tmp/java"})
-        partial_env = mrun_partial.call_args.kwargs["env"]
+        with mock.patch.dict(os.environ, {"HOST_MARKER": "1"}):
+            partial_env = self._child_env_report({"JAVA_HOME": "/tmp/java"})
         self.assertEqual(partial_env.get("JAVA_HOME"), "/tmp/java")
         self.assertEqual(partial_env.get("HOST_MARKER"), "1")
 
@@ -207,6 +211,91 @@ class TestRunShellGuard(unittest.TestCase):
         p = C.run(["sleep", "5"], timeout=1, check=False)
         self.assertEqual(p.returncode, 124)
         self.assertIn("timeout after 1s", p.stderr)
+
+    def test_missing_binary_stops_the_heartbeat_thread(self):
+        # A Popen() failure (ENOENT) must not leave the heartbeat logging for
+        # the rest of the process lifetime.
+        msgs: list[str] = []
+        with mock.patch.object(C, "info", side_effect=lambda msg="", **kw: msgs.append(msg)):
+            with self.assertRaises(FileNotFoundError):
+                C.run(["/nonexistent/secaudit-tool-xyz"], timeout=600,
+                      progress_interval=0.05, progress_label="dead tool")
+        self.assertEqual(msgs, [], "no heartbeat may outlive a failed launch")
+
+    def test_fine_grained_progress_interval_is_clamped(self):
+        # A 1ms heartbeat would emit ~1000 log lines/second: spam, not progress.
+        # The clamped floor caps it at ~20/s, so a 0.3s run logs a handful.
+        msgs: list[str] = []
+        with mock.patch.object(C, "info", side_effect=lambda msg="", **kw: msgs.append(msg)):
+            C.run([sys.executable, "-c", "import time; time.sleep(0.3)"],
+                  timeout=600, progress_interval=0.001, capture=False)
+        self.assertGreaterEqual(len(msgs), 1, msgs)
+        self.assertLessEqual(len(msgs), 12, f"heartbeat spam: {len(msgs)} lines")
+
+    def test_stdin_is_detached_not_inherited(self):
+        # A tool that reads stdin must get an immediate EOF (a clear failure),
+        # never steal the operator's terminal or hang the stage.
+        reader = ("import sys;"
+                  "sys.stdout.write('read:' + sys.stdin.read())")
+        p = C.run([sys.executable, "-c", reader])
+        self.assertEqual(p.returncode, 0)
+        self.assertEqual(p.stdout, "read:")  # EOF read as empty, no hang
+
+    def test_capture_failure_warning_is_redacted(self):
+        # The capture-failure and reader-thread warning paths log the command
+        # line; a caller can put a CLI credential in argv (--nvdApiKey <key>),
+        # so those paths must mask it exactly like the timeout/failure paths do.
+        from lib.common.exec import _capture
+
+        secret = "dc --nvdApiKey super-secret-nvd-key-value"
+        warned: list[str] = []
+
+        class _Broken:
+            def read1(self, _n):
+                raise OSError(f"boom while handling {secret}")
+
+        with mock.patch.object(C, "warn", side_effect=warned.append):
+            results: dict = {}
+            _capture(_Broken(), results, "stdout", 1024, tail=False, label=secret)
+        self.assertEqual(len(warned), 1)
+        self.assertNotIn("super-secret-nvd-key-value", warned[0])
+        self.assertIn("--nvdApiKey [REDACTED]", warned[0])
+        # The retained text marks the stream as LOST, not empty.
+        self.assertIn("capture of stdout failed", results["stdout"][0])
+
+    def test_bounded_capture_retains_head_of_stdout_and_tail_of_stderr(self):
+        # Direct unit-pin of the reader's byte accounting: stdout keeps the
+        # deterministic head (parsers), stderr the diagnostic tail, and the
+        # retained bytes are preserved exactly (plus a truncation note).
+        from lib.common.exec import _pump
+
+        data = (b"".join(bytes([c]) if c < 128 else b"?" for c in range(256))) * 8
+
+        class _BinIO:
+            def __init__(self, payload):
+                self._payload = payload
+                self._pos = 0
+
+            def read1(self, n):
+                chunk = self._payload[self._pos:self._pos + n]
+                self._pos += len(chunk)
+                return chunk
+
+        head, trunc_h = _pump(_BinIO(data), 700, tail=False)
+        self.assertTrue(trunc_h)
+        self.assertTrue(head.startswith(data[:700].decode()))
+        self.assertIn("output truncated at 700 bytes", head)
+
+        tail, trunc_t = _pump(_BinIO(data), 700, tail=True)
+        self.assertTrue(trunc_t)
+        self.assertTrue(tail.endswith(data[-700:].decode()))
+        self.assertTrue(tail.startswith("... (output truncated at 700 bytes; showing tail)"))
+
+        # At or under the cap nothing is trimmed and no note is added.
+        for tail_mode in (False, True):
+            text, trunc = _pump(_BinIO(data), len(data), tail=tail_mode)
+            self.assertFalse(trunc)
+            self.assertEqual(text, data.decode())
 
 
 class TestConfigSchemaValidation(unittest.TestCase):

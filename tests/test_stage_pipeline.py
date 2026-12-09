@@ -896,24 +896,16 @@ class TestTempDirCleanup(unittest.TestCase):
 class TestTimeoutProgressHandling(unittest.TestCase):
     """Long-running subprocess calls report periodic progress and retain timeout output."""
 
-    def test_progress_heartbeats_emitted_during_slow_command(self):
-        import threading as real_threading
+    @staticmethod
+    def _sleep_cmd(seconds: float) -> list[str]:
+        return [sys.executable, "-c", f"import time; time.sleep({seconds})"]
 
-        two_ticks = real_threading.Event()
+    def test_progress_heartbeats_emitted_during_slow_command(self):
         msgs: list[str] = []
 
-        def fake_info(msg="", **kwargs):
-            msgs.append(msg)
-            if len(msgs) >= 2:
-                two_ticks.set()
-
-        def slow_run(cmd, **kwargs):
-            two_ticks.wait(timeout=2.0)
-            return CompletedProcess(cmd, 0, "ok", "")
-
-        with mock.patch("lib.common.subprocess.run", side_effect=slow_run), \
-             mock.patch.object(C, "info", side_effect=fake_info):
-            res = C.run(["jadx", "app.apk"], timeout=120, progress_interval=0.01, progress_label="jadx decompile")
+        with mock.patch.object(C, "info", side_effect=lambda msg="", **kw: msgs.append(msg)):
+            res = C.run(self._sleep_cmd(0.2), timeout=120, progress_interval=0.01,
+                        progress_label="jadx decompile")
 
         self.assertEqual(res.returncode, 0)
         self.assertGreaterEqual(len(msgs), 2)
@@ -942,9 +934,8 @@ class TestTimeoutProgressHandling(unittest.TestCase):
                 pass
 
         fake_threading = type("FakeThreading", (), {"Event": FakeEvent, "Thread": FakeThread})()
-        with mock.patch("lib.common.subprocess.run", return_value=CompletedProcess(["jadx"], 0, "", "")), \
-             mock.patch.object(C, "threading", fake_threading):
-            C.run(["jadx", "app.apk"], timeout=600)
+        with mock.patch.object(C, "threading", fake_threading):
+            C.run([sys.executable, "-c", "pass"], timeout=600)
 
         self.assertEqual(waits, [30.0])
 
@@ -960,69 +951,96 @@ class TestTimeoutProgressHandling(unittest.TestCase):
                 created.append((args, kwargs))
                 raise AssertionError("Thread should not be created")
 
-        with mock.patch("lib.common.subprocess.run", return_value=CompletedProcess(["echo"], 0, "", "")), \
-             mock.patch.object(C, "info", side_effect=msgs.append), \
+        with mock.patch.object(C, "info", side_effect=msgs.append), \
              mock.patch.object(C, "threading", SpyThreading()):
-            C.run(["echo", "a"], timeout=10)
-            C.run(["echo", "b"], timeout=120, progress_interval=0)
+            C.run([sys.executable, "-c", "pass"], timeout=10, capture=False)
+            C.run([sys.executable, "-c", "pass"], timeout=120, progress_interval=0, capture=False)
         self.assertEqual(created, [])
         self.assertEqual(msgs, [])
 
     def test_timeout_preserves_partial_stdout_and_stderr(self):
-        exc = subprocess.TimeoutExpired(
-            ["apktool", "d"],
-            timeout=10,
-            output=b"decoded 12 classes\n",
-            stderr=b"WARN: slow smali\n",
+        script = (
+            "import sys, time;"
+            "print('decoded 12 classes');"
+            "print('WARN: slow smali', file=sys.stderr);"
+            "sys.stdout.flush(); sys.stderr.flush();"
+            "time.sleep(30)"
         )
         warns: list[str] = []
-        with mock.patch("lib.common.subprocess.run", side_effect=exc), \
-             mock.patch.object(C, "warn", side_effect=warns.append):
-            res = C.run(["apktool", "d"], timeout=10, check=False)
+        with mock.patch.object(C, "warn", side_effect=warns.append):
+            res = C.run([sys.executable, "-c", script], timeout=0.3, check=False)
 
         self.assertEqual(res.returncode, 124)
-        self.assertEqual(res.stdout, "decoded 12 classes\n")
+        self.assertIn("decoded 12 classes", res.stdout)
         self.assertIn("WARN: slow smali", res.stderr)
-        self.assertIn("timeout after 10s", res.stderr)
+        self.assertIn("timeout after 0.3s", res.stderr)
         self.assertEqual(len(warns), 1)
-        self.assertIn("timeout (10s)", warns[0])
+        self.assertIn("timeout (0.3s)", warns[0])
+
+    @unittest.skipUnless(os.name == "posix", "process-group reaping is POSIX-specific")
+    def test_timeout_reaps_grandchildren_not_just_the_direct_child(self):
+        # The direct child spawns a grandchild in the same process group; a
+        # plain kill would leave the grandchild alive to write its marker.
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            marker = root / "grandchild-survived"
+            grand = root / "grand.py"
+            grand.write_text(
+                "import sys, time\n"
+                "time.sleep(1.2)\n"
+                "open(sys.argv[1], 'w').write('alive')\n",
+                encoding="utf-8",
+            )
+            parent = root / "parent.py"
+            parent.write_text(
+                "import subprocess, sys, time\n"
+                "subprocess.Popen([sys.executable, sys.argv[1], sys.argv[2]])\n"
+                "time.sleep(30)\n",
+                encoding="utf-8",
+            )
+            res = C.run([sys.executable, str(parent), str(grand), str(marker)], timeout=0.5)
+            self.assertEqual(res.returncode, 124)
+            time.sleep(1.5)  # past the grandchild's write deadline
+            self.assertFalse(marker.exists(),
+                             "a timed-out command must not leave an orphaned grandchild")
 
     def test_timeout_with_check_true_reraises_and_stops_heartbeat(self):
-        exc = subprocess.TimeoutExpired(["jadx"], timeout=120)
-        with mock.patch("lib.common.subprocess.run", side_effect=exc):
-            with self.assertRaises(subprocess.TimeoutExpired):
-                C.run(["jadx"], timeout=120, check=True, progress_interval=0.05)
+        with self.assertRaises(subprocess.TimeoutExpired) as ctx:
+            C.run(self._sleep_cmd(30), timeout=0.2, check=True, progress_interval=0.05)
+        self.assertEqual(ctx.exception.timeout, 0.2)
 
     def test_capture_false_nonzero_and_heartbeat_do_not_crash(self):
-        with mock.patch("lib.common.subprocess.run", return_value=CompletedProcess(["tool"], 1, None, None)), \
-             mock.patch.object(C, "err") as m_err:
+        with mock.patch.object(C, "err") as m_err:
             with self.assertRaises(SystemExit) as cm:
-                C.run(["tool", "--nvdApiKey", "super-secret-nvd-key"], capture=False, check=True, progress_interval=0.05)
+                C.run([sys.executable, "-c", "import sys; sys.exit(1)",
+                       "--nvdApiKey", "super-secret-nvd-key"],
+                      capture=False, check=True, progress_interval=0.05)
         self.assertEqual(cm.exception.code, 2)
         err_msg = m_err.call_args[0][0]
         self.assertNotIn("super-secret-nvd-key", err_msg)
         self.assertIn("--nvdApiKey [REDACTED]", err_msg)
 
     def test_cli_flag_and_stderr_secrets_redacted_on_failure_and_timeout(self):
-        exc = subprocess.TimeoutExpired(
-            ["dc", "--nvdApiKey", "nvd-secret-1234"],
-            timeout=5,
-            output=b"api_key=leaky_stdout_secret",
-            stderr=b"token=leaky_stderr_secret",
+        leaky = (
+            "import sys, time;"
+            "print('api_key=leaky_stdout_secret');"
+            "print('token=leaky_stderr_secret', file=sys.stderr);"
+            "sys.stdout.flush(); sys.stderr.flush();"
+            "time.sleep(30)"
         )
         warns: list[str] = []
-        with mock.patch("lib.common.subprocess.run", side_effect=exc), \
-             mock.patch.object(C, "warn", side_effect=warns.append):
-            res = C.run(["dc", "--nvdApiKey", "nvd-secret-1234"], timeout=5, check=False)
+        with mock.patch.object(C, "warn", side_effect=warns.append):
+            res = C.run([sys.executable, "-c", leaky, "--nvdApiKey", "nvd-secret-1234"],
+                        timeout=0.3, check=False)
         self.assertNotIn("nvd-secret-1234", warns[0])
         self.assertIn("--nvdApiKey [REDACTED]", warns[0])
         self.assertNotIn("leaky_stdout_secret", res.stdout)
         self.assertNotIn("leaky_stderr_secret", res.stderr)
 
-        with mock.patch("lib.common.subprocess.run", return_value=CompletedProcess(["dc"], 1, "", "password=stderr_pw")), \
-             mock.patch.object(C, "err") as m_err:
+        failing = "import sys; sys.stderr.write('password=stderr_pw\\n'); sys.exit(1)"
+        with mock.patch.object(C, "err") as m_err:
             with self.assertRaises(SystemExit):
-                C.run(["dc", "--nvdApiKey=inline-secret"], check=True)
+                C.run([sys.executable, "-c", failing, "--nvdApiKey=inline-secret"], check=True)
         err_msg = m_err.call_args[0][0]
         self.assertNotIn("inline-secret", err_msg)
         self.assertNotIn("stderr_pw", err_msg)

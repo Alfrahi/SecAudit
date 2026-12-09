@@ -1,12 +1,19 @@
 """Subprocess execution and minimal child environments.
 
-Every external tool call goes through ``run()`` here so the project-wide rule
-("argv lists only, never a shell string") is enforced in one place.
+Every external tool call goes through ``run()`` here so the project-wide rules
+are enforced in one place: argv lists only (never a shell string), a minimal
+child environment, stdin detached, and — on timeout or Ctrl-C — the *whole*
+process group is reaped so a tool cannot orphan workers.  Captured output is
+bounded per stream, so a runaway analyzer cannot exhaust host memory.
 """
 from __future__ import annotations
 
 import os
+import signal
 import subprocess
+import threading
+import time
+from collections import deque
 from pathlib import Path
 
 from .config import Config
@@ -21,6 +28,17 @@ _TOOL_ENV_ALLOWLIST = (
     "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR",
     "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH",
 )
+
+# Upper bound on bytes retained per captured stream.  Tools normally emit far
+# less; the cap only bites on runaway/hostile output, where holding everything
+# in memory would be a denial-of-service against the host.
+_MAX_CAPTURE_BYTES = 8 * 1024 * 1024
+_READ_CHUNK = 64 * 1024
+# How long to wait for reader threads after the child exits before giving the
+# caller whatever was captured (a leaked grandchild can hold the pipe open).
+_READER_JOIN_TIMEOUT = 5.0
+# Finest heartbeat cadence: a smaller value logs thousands of lines a second.
+_MIN_PROGRESS_INTERVAL = 0.05
 
 
 def child_env(cfg: Config | dict | None = None) -> dict[str, str]:
@@ -48,6 +66,91 @@ def _coerce_output(val) -> str:
     return str(val)
 
 
+def _kill_tree(proc: subprocess.Popen) -> None:
+    """Kill the child and every process in its group (best-effort).
+
+    POSIX: the child is its own session leader (``start_new_session``), so the
+    whole group is signalled and grandchildren die with it.  Windows has no
+    equivalent ``killpg``: ``CREATE_NEW_PROCESS_GROUP`` only affects console
+    Ctrl-C delivery, so ``proc.kill()`` reaches the direct child alone and a
+    grandchild it spawned (a JVM launcher, for instance) can outlive the
+    timeout.  Killing a Windows tree correctly needs a Job Object; until one is
+    wired in this is a documented limitation on non-POSIX hosts.
+    """
+    try:
+        if os.name == "posix":
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+        else:  # pragma: no cover - non-POSIX
+            proc.kill()
+    except (ProcessLookupError, OSError):
+        try:
+            proc.kill()
+        except Exception:
+            pass
+
+
+def _pump(stream, limit: int, *, tail: bool) -> tuple[str, bool]:
+    """Read ``stream`` to EOF, retaining at most ``limit`` bytes.
+
+    ``tail=False`` keeps the head (stdout: deterministic prefix for parsers);
+    ``tail=True`` keeps the last bytes (stderr: the diagnostic is at the end).
+    Reading continues past the cap so the child never blocks on a full pipe.
+    """
+    chunks: deque[bytes] = deque()
+    kept = 0
+    truncated = False
+    while True:
+        read = getattr(stream, "read1", None) or stream.read
+        chunk = read(_READ_CHUNK)
+        if not chunk:
+            break
+        if not isinstance(chunk, bytes):
+            chunk = str(chunk).encode("utf-8", errors="replace")
+        if kept + len(chunk) <= limit:
+            chunks.append(chunk)
+            kept += len(chunk)
+            continue
+        truncated = True
+        if not tail:
+            room = limit - kept
+            if room > 0:
+                chunks.append(chunk[:room])
+                kept += room
+            continue
+        chunks.append(chunk)
+        kept += len(chunk)
+        while chunks and kept - len(chunks[0]) >= limit:
+            kept -= len(chunks.popleft())
+        if kept > limit and chunks:
+            excess = kept - limit
+            chunks[0] = chunks[0][excess:]
+            kept -= excess
+    text = b"".join(chunks).decode("utf-8", errors="replace")
+    if not truncated:
+        return text, False
+    note = f"output truncated at {limit} bytes"
+    return (f"... ({note}; showing tail)\n{text}" if tail else f"{text}\n... ({note})"), True
+
+
+def _capture(stream, results: dict[str, tuple[str, bool]], name: str,
+             limit: int, *, tail: bool, label: str = "command") -> None:
+    """Read one stream to EOF into ``results[name]``.
+
+    A failed read must not silently erase the stream: the caller is warned and
+    the retained text says the output was LOST, so a genuinely empty result is
+    never confused with one that could not be captured.
+    """
+    from .. import common as C
+    try:
+        results[name] = _pump(stream, limit, tail=tail)
+    except Exception as exc:
+        # label and the exception text are app/tool-sourced; a command line can
+        # carry a `--nvdApiKey <key>` or URL credentials, so both are masked.
+        C.warn(f"failed to capture {name} of {C.redact(label)}: "
+               f"{type(exc).__name__}: {C.redact(str(exc))}")
+        results[name] = (f"... (capture of {name} failed: {type(exc).__name__})", False)
+
+
 def run(
     cmd,
     cwd=None,
@@ -65,6 +168,18 @@ def run(
     hosts from the app under test) could be interpreted as shell syntax.  A
     shell is genuinely needed only rarely; pass ["sh", "-c", ...] explicitly.
 
+    The child runs in its own session/process group with stdin detached.  On
+    timeout (or Ctrl-C) the whole group is killed, so helpers that leave a JVM
+    or worker behind cannot outlive the stage.  Captured output is bounded to
+    ``_MAX_CAPTURE_BYTES`` per stream.
+
+    ``stdin`` is detached (``DEVNULL``) deliberately: every tool this pipeline
+    drives takes its input from argv, and inheriting the operator's terminal
+    would let a tool's interactive prompt consume the ``dynamic`` stage's own
+    duration prompt or hang a stage forever.  A tool that genuinely needs a
+    stdin payload is launched by its own module via ``subprocess.run(input=…)``
+    (see ``lib/ai.py``), never through here.
+
     When ``progress_interval`` is positive (or omitted on commands with
     ``timeout >= 60`` where it defaults to 30s), emits periodic ``info()``
     progress heartbeats while waiting.
@@ -78,7 +193,12 @@ def run(
     if isinstance(cmd, str):
         raise TypeError("run() requires a list of argv entries, not a string; "
                         "pass ['sh', '-c', ...] when a shell is genuinely required")
+    # Display-only rendering of the command line.  It is redacted once here and
+    # reused by every log path (capture failure, reader-thread warning, timeout,
+    # failure) so no new call site can forget to mask a `--nvdApiKey <key>` or a
+    # URL credential that a caller placed in argv.
     shown = " ".join(map(str, cmd))
+    shown_log = C.redact(shown)
     e = dict(os.environ)
     if env:
         if env.get("SECAUDIT_PLUGIN_ISOLATED") == "1":
@@ -89,7 +209,9 @@ def run(
     if progress_interval is None:
         interval = 30.0 if (timeout is not None and timeout >= 60) else None
     elif progress_interval > 0:
-        interval = float(progress_interval)
+        # Floor the interval: an explicit 1ms heartbeat would emit ~1000 log
+        # lines per second for the whole run, which is spam, not progress.
+        interval = max(float(progress_interval), _MIN_PROGRESS_INTERVAL)
     else:
         interval = None
 
@@ -97,7 +219,6 @@ def run(
     hb_thread = None
     if interval is not None:
         label = progress_label or (Path(str(cmd[0])).name if cmd else "command")
-        import time
         started = time.monotonic()
         stop_event = C.threading.Event()
 
@@ -110,36 +231,87 @@ def run(
         hb_thread = C.threading.Thread(target=_heartbeat, daemon=True)
         hb_thread.start()
 
+    popen_kwargs = {
+        "shell": False,
+        "cwd": cwd,
+        "env": e,
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.PIPE if capture else None,
+        "stderr": subprocess.PIPE if capture else None,
+    }
+    if os.name == "posix":
+        popen_kwargs["start_new_session"] = True
+    elif os.name == "nt":  # pragma: no cover - non-POSIX
+        popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+
+    results: dict[str, tuple[str, bool]] = {}
+    readers: list = []
+    proc = None
+    timed_out = False
+    # One try/finally spans launch *and* wait: if Popen itself raises (missing
+    # binary, EMFILE...) the heartbeat must still be stopped, or it logs for
+    # the rest of the process lifetime.
     try:
-        p = C.subprocess.run(
-            cmd,
-            shell=False,
-            cwd=cwd,
-            timeout=timeout,
-            env=e,
-            stdout=subprocess.PIPE if capture else None,
-            stderr=subprocess.PIPE if capture else None,
-            text=True,
-            errors="replace",
-        )
-    except subprocess.TimeoutExpired as exc:
-        if check:
-            raise
-        C.warn(f"timeout ({timeout}s): {C.redact(shown)}")
-        raw_out = getattr(exc, "output", None)
-        if raw_out is None:
-            raw_out = getattr(exc, "stdout", None)
-        out_str = C.redact(_coerce_output(raw_out))
-        err_tail = C.redact(_coerce_output(getattr(exc, "stderr", None)).strip())
-        timeout_msg = f"timeout after {timeout}s"
-        err_str = f"{err_tail}\n{timeout_msg}" if err_tail else timeout_msg
-        return subprocess.CompletedProcess(cmd, 124, out_str, err_str)
+        proc = subprocess.Popen(cmd, **popen_kwargs)
+        if capture:
+            for name, tail in (("stdout", False), ("stderr", True)):
+                stream = getattr(proc, name)
+                if stream is None:
+                    continue
+                th = threading.Thread(
+                    target=_capture,
+                    args=(stream, results, name, _MAX_CAPTURE_BYTES),
+                    kwargs={"tail": tail, "label": shown_log}, daemon=True,
+                )
+                th.start()
+                readers.append(th)
+        try:
+            proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            _kill_tree(proc)
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:  # pragma: no cover - unkillable child
+                proc.kill()
+    except KeyboardInterrupt:
+        # The child is in its own session, so the terminal's SIGINT reaches
+        # only us; reap the group before propagating the interrupt.
+        if proc is not None:
+            _kill_tree(proc)
+            try:
+                proc.wait(timeout=5)
+            except (subprocess.TimeoutExpired, OSError):
+                pass
+        raise
     finally:
         if stop_event is not None:
             stop_event.set()
         if hb_thread is not None:
             hb_thread.join(timeout=1.0)
+        for th in readers:
+            # A child that leaked a grandchild holding the pipe can keep EOF
+            # away past the join deadline; warn instead of blocking the caller.
+            th.join(timeout=_READER_JOIN_TIMEOUT)
+            if th.is_alive():
+                from .. import common as C
+                C.warn(f"output reader thread for {shown_log} did not finish within "
+                       f"{_READER_JOIN_TIMEOUT}s; captured output may be incomplete")
 
+    # Truncation notes are already embedded in the retained text.
+    out_text = results.get("stdout", ("", False))[0]
+    err_text = results.get("stderr", ("", False))[0]
+
+    if timed_out:
+        if check:
+            raise subprocess.TimeoutExpired(cmd, timeout, output=out_text, stderr=err_text)
+        C.warn(f"timeout ({timeout}s): {shown_log}")
+        err_tail = C.redact(err_text.strip())
+        timeout_msg = f"timeout after {timeout}s"
+        err_str = f"{err_tail}\n{timeout_msg}" if err_tail else timeout_msg
+        return subprocess.CompletedProcess(cmd, 124, C.redact(out_text), err_str)
+
+    p = subprocess.CompletedProcess(cmd, proc.returncode, out_text, err_text)
     if check and p.returncode != 0:
-        C.die(f"command failed ({p.returncode}): {C.redact(shown)}\n{C.redact((p.stderr or '')[-2000:])}")
+        C.die(f"command failed ({p.returncode}): {shown_log}\n{C.redact((p.stderr or '')[-2000:])}")
     return p

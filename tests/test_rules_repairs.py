@@ -6,6 +6,7 @@ import re
 import shutil
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -106,6 +107,150 @@ class TestFalsePositiveRepairs(unittest.TestCase):
             findings = S.scan_code(src)
             self.assertFalse(any(f.rule_id == "NET-TRUST-ALL" for f in findings),
                              "a body longer than the bounded window is not matched")
+
+
+class TestWebSslErrorRegexBounds(unittest.TestCase):
+    """WEB-SSL-ERROR must not be a ReDoS, and must still fire on real code.
+
+    The pre-bound pattern used ``[^)]*`` in front of a repeated group, so a
+    source file with many unclosed ``onReceivedSslError(`` fragments made the
+    stage quadratic (an 800k-char file hung the scanner for minutes).  The
+    parameter windows are now bounded; real signatures are far shorter.
+
+    **Known false-negative boundary (documented, like NET-TRUST-ALL's body
+    window):** a parameter list longer than 200 characters between ``(`` and
+    ``SslErrorHandler`` cannot match.  The longest real annotated/qualified
+    signature measured here needs 114 characters, so 200 keeps ~75% headroom;
+    anything beyond that is generated or hand-expanded code, and the linear
+    scan is the deliberate trade against a stage-killing quadratic one.  These
+    tests pin *both* halves: the scan stays fast on the adversarial shape and
+    every real idiom — including maximally verbose ones — still fires.
+    """
+
+    # (must fire, must stay silent)
+    SAMPLES = (
+        # Java anonymous-client idiom (the dominant one)
+        (
+            'public void onReceivedSslError(WebView view, SslErrorHandler handler, '
+            'SslError error) { handler.proceed(); }',
+            'public void onReceivedSslError(WebView view, SslErrorHandler handler, '
+            'SslError error) { handler.cancel(); }',
+        ),
+        # redecompiled-style long parameter names
+        (
+            'public void onReceivedSslError(WebView webView2, SslErrorHandler '
+            'sslErrorHandler, SslError sslError) { sslErrorHandler.proceed(); }',
+            'public void onReceivedSslError(WebView webView2, SslErrorHandler '
+            'sslErrorHandler, SslError sslError) { other.proceed(); }',
+        ),
+        # Kotlin object-expression idiom (named-argument syntax)
+        (
+            'override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, '
+            'error: SslError) { handler.proceed() }',
+            'override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, '
+            'error: SslError) { handler?.cancel() }',
+        ),
+        # signature prefixes: final / annotations / qualified type
+        (
+            'public void onReceivedSslError(final SslErrorHandler handler, SslError error) '
+            '{ handler.proceed(); }',
+            'public void onReceivedSslError(final SslErrorHandler handler, SslError error) '
+            '{ handler.cancel(); }',
+        ),
+        (
+            'public void onReceivedSslError(@NonNull SslErrorHandler handler, SslError error) '
+            '{ handler.proceed(); }',
+            'public void onReceivedSslError(@NonNull SslErrorHandler handler, SslError error) '
+            '{ handler.cancel(); }',
+        ),
+        (
+            'public void onReceivedSslError(final @Nullable SslErrorHandler handler, '
+            'SslError error) { handler.proceed(); }',
+            'public void onReceivedSslError(final @Nullable SslErrorHandler handler, '
+            'SslError error) { handler.cancel(); }',
+        ),
+        (
+            'public void onReceivedSslError(WebViewClient.SslErrorHandler handler, '
+            'SslError error) { handler.proceed(); }',
+            'public void onReceivedSslError(WebViewClient.SslErrorHandler handler, '
+            'SslError error) { handler.cancel(); }',
+        ),
+        # the bound parameter identifier must be the one that calls proceed()
+        (
+            'public void onReceivedSslError(WebView view, SslErrorHandler h, '
+            'SslError error) { h.proceed(); }',
+            'public void onReceivedSslError(WebView view, SslErrorHandler h, '
+            'SslError error) { k.proceed(); }',
+        ),
+        # maximally verbose but realistic: long parameter names plus stacked
+        # annotations - the worst case for the bounded window (114 chars).
+        (
+            'public void onReceivedSslError(@NonNull @Nullable final WebView '
+            'theWebViewWithAVeryLongParameterName, final @Keep SslErrorHandler '
+            'theSslErrorHandlerInstance, SslError error) '
+            '{ theSslErrorHandlerInstance.proceed(); }',
+            'public void onReceivedSslError(@NonNull @Nullable final WebView '
+            'theWebViewWithAVeryLongParameterName, final @Keep SslErrorHandler '
+            'theSslErrorHandlerInstance, SslError error) '
+            '{ theSslErrorHandlerInstance.cancel(); }',
+        ),
+        # fully qualified types on every parameter
+        (
+            'public void onReceivedSslError(final android.webkit.WebView webViewInstance, '
+            'final android.webkit.SslErrorHandler sslErrorHandlerCallback, '
+            'final android.net.http.SslError sslErrorObject) '
+            '{ sslErrorHandlerCallback.proceed(); }',
+            'public void onReceivedSslError(final android.webkit.WebView webViewInstance, '
+            'final android.webkit.SslErrorHandler sslErrorHandlerCallback, '
+            'final android.net.http.SslError sslErrorObject) '
+            '{ sslErrorHandlerCallback.cancel(); }',
+        ),
+    )
+
+    def _ids(self, src: Path) -> set[str]:
+        old_config = C.CONFIG
+        C.CONFIG = {"scan": {"skip_thirdparty_paths": []}}
+        try:
+            return {f.rule_id for f in S.scan_code(src)}
+        finally:
+            C.CONFIG = old_config
+
+    def test_real_idioms_fire_and_secure_forms_stay_silent(self):
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td)
+            for idx, (vuln, safe) in enumerate(self.SAMPLES):
+                d = src / f"case{idx}"
+                d.mkdir()
+                (d / "W.java").write_text(
+                    "import android.webkit.WebView;\n"
+                    "import android.webkit.WebViewClient;\n"
+                    "import android.webkit.SslErrorHandler;\n"
+                    "class W {\n" + vuln + "\n}\n", encoding="utf-8")
+                self.assertIn("WEB-SSL-ERROR", self._ids(d), vuln)
+                (d / "W.java").write_text(
+                    "import android.webkit.WebView;\n"
+                    "import android.webkit.WebViewClient;\n"
+                    "import android.webkit.SslErrorHandler;\n"
+                    "class W {\n" + safe + "\n}\n", encoding="utf-8")
+                self.assertNotIn("WEB-SSL-ERROR", self._ids(d), safe)
+
+    def test_unclosed_signature_fragments_are_scanned_in_bounded_time(self):
+        # The adversarial shape that used to hang the stage: many callback
+        # openings that never close, inside a single 200k-char source file.
+        # The pre-bound regex needed minutes here; a bounded window keeps the
+        # scan fast, so the whole stage cannot be stalled by one file.
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td)
+            body = ("class B { void f() { onReceivedSslError(" + "a" * 300 + "\n") * 250
+            (src / "B.java").write_text(body, encoding="utf-8")
+            t0 = time.monotonic()
+            findings = self._ids(src)
+            elapsed = time.monotonic() - t0
+        self.assertNotIn("WEB-SSL-ERROR", findings,
+                         "no closed signature means no finding, at any size")
+        self.assertLess(elapsed, 20.0,
+                        f"adversarial source scan took {elapsed:.1f}s; the parameter "
+                        "windows must stay bounded")
 
     def test_netsec_debug_only_issues_are_gated_on_release(self):
         with tempfile.TemporaryDirectory() as td:
