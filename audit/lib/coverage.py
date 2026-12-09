@@ -172,7 +172,8 @@ def dynamic_coverage_details(path_or_base: Path) -> dict[str, Any] | None:
         return None
     ex = data.get("exercise_coverage")
     pc = data.get("process_coverage")
-    if not isinstance(ex, dict) and not isinstance(pc, dict):
+    trunc = data.get("event_truncation")
+    if not isinstance(ex, dict) and not isinstance(pc, dict) and not isinstance(trunc, dict):
         return None
 
     out: dict[str, Any] = {}
@@ -234,6 +235,21 @@ def dynamic_coverage_details(path_or_base: Path) -> dict[str, Any] | None:
                 if isinstance(u, dict)
             ]
         out["process"] = proc_info
+    if isinstance(trunc, dict) and _safe_int(trunc.get("dropped_events")):
+        # A capped session is not a complete one: the report says how much of
+        # the run the retained events represent.
+        by_hook: dict[str, int] = {}
+        raw_by_hook = trunc.get("dropped_by_hook")
+        if isinstance(raw_by_hook, dict):
+            for key, val in raw_by_hook.items():
+                count = _safe_int(val)
+                if count:
+                    by_hook[str(key)] = count
+        out["event_truncation"] = {
+            "dropped_events": _safe_int(trunc.get("dropped_events")),
+            "retained_events": _safe_int(trunc.get("retained_events")),
+            "dropped_by_hook": by_hook,
+        }
     return C.redact_data(out)
 
 
@@ -272,6 +288,12 @@ def dynamic_coverage_summary(details: dict[str, Any] | None) -> str:
         parts.append(f"pids={_safe_int(pc.get('instrumented_count'))}/{_safe_int(pc.get('observed_count'))}")
         if _safe_int(pc.get("uninstrumented_count")):
             parts.append(f"uninstrumented={_safe_int(pc.get('uninstrumented_count'))}")
+    trunc = details.get("event_truncation")
+    if isinstance(trunc, dict) and _safe_int(trunc.get("dropped_events")):
+        parts.append(
+            f"events_dropped={_safe_int(trunc.get('dropped_events'))} "
+            f"(retained={_safe_int(trunc.get('retained_events'))})"
+        )
     return C.redact("; ".join(parts))
 
 
@@ -311,6 +333,19 @@ def render_dynamic_coverage_section(details: dict[str, Any] | None) -> str:
         lines.append(
             f"| Target processes instrumented | {_safe_int(pc.get('instrumented_count'))}/{_safe_int(pc.get('observed_count'))} "
             f"(uninstrumented: {_safe_int(pc.get('uninstrumented_count'))}) |"
+        )
+    trunc = details.get("event_truncation")
+    if isinstance(trunc, dict) and _safe_int(trunc.get("dropped_events")):
+        by_hook = trunc.get("dropped_by_hook") if isinstance(trunc.get("dropped_by_hook"), dict) else {}
+        worst = ", ".join(
+            f"{_clean_reason(k, escape_pipes=False)}={_safe_int(v)}"
+            for k, v in sorted(by_hook.items(), key=lambda kv: -_safe_int(kv[1]))[:5]
+        )
+        lines.append(
+            f"| Hook events dropped by the collection cap | {_safe_int(trunc.get('dropped_events'))} "
+            f"(retained: {_safe_int(trunc.get('retained_events'))})"
+            + (f" — loudest: {worst}" if worst else "")
+            + " |"
         )
 
     if isinstance(ex, dict):

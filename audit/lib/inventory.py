@@ -1,7 +1,6 @@
 """APK inventory: hashes, signer certificate, manifest-level metadata."""
 from __future__ import annotations
 
-import math
 import re
 import time
 from pathlib import Path
@@ -48,21 +47,11 @@ def _parse_badging(text: str) -> dict:
     return {"lines": out, "firsts": firsts}
 
 
-def _remaining_timeout(deadline: float | None, fallback: int) -> int:
-    if deadline is None:
-        return max(1, fallback)
-    remaining = deadline - time.monotonic()
-    if remaining <= 0:
-        return 1
-    return min(max(1, fallback), max(1, math.ceil(remaining)))
-
-
 def _cert_info(apk: Path, cfg: C.Config | dict | None = None, *, deadline: float | None = None) -> dict:
-    budget_sec = max(1, int(round(C.stage_budget("inventory", cfg=cfg, default=120) or 120)))
     tool = apksigner_bin(cfg=cfg)
     if tool:
         cmd = [tool, "verify", "--verbose", "--print-certs", str(apk)]
-        p = C.run(cmd, timeout=_remaining_timeout(deadline, budget_sec))
+        p = C.run(cmd, deadline=deadline)
         if p.returncode == 0:
             txt = p.stdout + p.stderr
             certs = re.findall(r"Signer #\d+ certificate DN:\s*(.+)", txt)
@@ -89,7 +78,7 @@ def _cert_info(apk: Path, cfg: C.Config | dict | None = None, *, deadline: float
     kt = keytool_bin(cfg=cfg)
     if kt:
         cmd = [kt, "-printcert", "-jarfile", str(apk)]
-        p = C.run(cmd, timeout=_remaining_timeout(deadline, budget_sec))
+        p = C.run(cmd, deadline=deadline)
         if p.returncode == 0:
             txt = p.stdout + p.stderr
             owner = re.findall(r"Owner:\s*(.+)", txt)
@@ -185,7 +174,7 @@ def inventory(apk: Path, cfg: C.Config | dict | None = None) -> dict:
             data["aab_limitation"] = aab_meta["limitation"]
     aapt = aapt_bin(c)
     if aapt:
-        p = C.run([aapt, "dump", "badging", str(scan_apk)], timeout=_remaining_timeout(deadline, budget_sec))
+        p = C.run([aapt, "dump", "badging", str(scan_apk)], deadline=deadline)
         if p.returncode == 0:
             data["badging"] = _parse_badging(p.stdout)
         else:

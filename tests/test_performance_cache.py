@@ -917,15 +917,24 @@ class TestCacheIntegrityAndBudgetGuards(unittest.TestCase):
         self.assertFalse((cache_root / res_big["cache"]["key"]).exists())
 
     def test_inventory_enforces_cumulative_stage_budget_across_subprocesses(self):
+        """The inventory budget is one absolute deadline, not a per-child timeout.
+
+        ``exec.run()`` now owns the deadline arithmetic (a child is waited on
+        for ``min(timeout, deadline - now)``), so the stage hands each child
+        the *same* monotonic stamp.  What this test pins is that the stamp
+        really is the stage budget: an absolute ``now + 10``, and the same
+        stamp for every child so the total is bounded no matter how many tools
+        the stage spawns.
+        """
         apk = _make_fake_apk(self.root / "inv.apk", b"inv-bytes")
         clock = {"now": 100.0}
-        timeouts: list[int | None] = []
+        deadlines: list[float | None] = []
 
         def fake_monotonic():
             return clock["now"]
 
         def fake_run(cmd, **kwargs):
-            timeouts.append(kwargs.get("timeout"))
+            deadlines.append(kwargs.get("deadline"))
             if "badging" in cmd:
                 clock["now"] += 7.0
                 return subprocess.CompletedProcess(
@@ -954,7 +963,75 @@ class TestCacheIntegrityAndBudgetGuards(unittest.TestCase):
             res = INV.inventory(apk, cfg=inv_cfg)
 
         self.assertEqual(res["package"], "com.example.inv")
-        self.assertEqual(timeouts, [10, 3])
+        self.assertEqual(len(deadlines), 2, deadlines)
+        # Every child shares one absolute deadline: now + the stage budget.
+        self.assertEqual(deadlines[0], 110.0, deadlines)
+        self.assertEqual(deadlines[1], 110.0, deadlines)
+        self.assertEqual(deadlines[0], deadlines[1])
+
+    def test_inventory_deadline_caps_a_child_that_would_outlive_the_budget(self):
+        """Enforcement lives in exec.run(); this runs a real child under it.
+
+        With 7s of the 10s budget consumed by the first tool, the next child
+        gets a deadline only ~3s away and is reaped by it rather than by its
+        own request - so the stage cannot overrun its budget no matter how
+        many tools it launches.
+        """
+        apk = _make_fake_apk(self.root / "inv2.apk", b"inv-bytes")
+        clock = {"now": 100.0}
+        deadlines: list[object] = []
+        seen: dict[str, object] = {}
+        real_run = C.run
+
+        def fake_monotonic():
+            return clock["now"]
+
+        inv_cfg = C.Config({
+            "paths": {
+                "apks": str(self.root / "apks"),
+                "work": str(self.work),
+                "reports": str(self.reports),
+            },
+            "budgets": {"inventory": 10},
+        })
+
+        def fake_run(cmd, **kwargs):
+            deadlines.append(kwargs.get("deadline"))
+            if "badging" in cmd:
+                clock["now"] += 7.0
+                return subprocess.CompletedProcess(
+                    cmd, 0, "package: name='com.example.inv2' versionCode='1'\n", ""
+                )
+            if seen.get("launched"):
+                # The point is made by one real reaped child; the remaining
+                # tools return instantly so the test stays fast.
+                return subprocess.CompletedProcess(cmd, 1, "", "simulated tool failure")
+            seen["launched"] = True
+            # A real child, launched against the stage deadline exactly the
+            # way the stage passes it.
+            # ``C.run`` is patched here, so go through a direct reference to
+            # the real implementation instead of recursing into the mock.
+            return real_run([sys.executable, "-c", "import time; time.sleep(30)"],
+                            deadline=kwargs.get("deadline"), check=False)
+
+        with mock.patch.object(INV.time, "monotonic", side_effect=fake_monotonic), \
+             mock.patch.object(INV, "aapt_bin", return_value="/bin/aapt"), \
+             mock.patch.object(INV, "apksigner_bin", return_value="/bin/apksigner"), \
+             mock.patch.object(INV, "keytool_bin", return_value="/bin/keytool"), \
+             mock.patch.object(C, "run", side_effect=fake_run):
+            res = INV.inventory(apk, cfg=inv_cfg)
+
+        self.assertEqual(res["package"], "com.example.inv2")
+        # badging, apksigner, and the keytool fallback share one deadline.
+        # keytool_bin is mocked too: on a JDK-less runner the fallback would
+        # not launch, and this assertion would depend on the ambient JDK.
+        self.assertGreaterEqual(len(deadlines), 3, deadlines)
+        self.assertEqual(deadlines[0], 110.0, deadlines)
+        self.assertTrue(all(d == 110.0 for d in deadlines), deadlines)
+        # apksigner saw a nonzero exit under its remaining budget, so the
+        # cert block records the failure instead of pretending it verified.
+        self.assertNotIn("schemes", res["cert"], res["cert"])
+        self.assertTrue(res["cert"].get("error"), res["cert"])
 
     def test_cli_static_records_stage_status_once(self):
         apk = _make_fake_apk(self.root / "once.apk", b"once-bytes")

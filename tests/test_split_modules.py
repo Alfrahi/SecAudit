@@ -783,11 +783,17 @@ class TestFacadePrivateReExportTax(unittest.TestCase):
         "lib.dynamic": "lib/dynamic/__init__.py",
     }
     # The surface after the F8 trim; the tax may shrink, it may not grow.
+    # lib.dynamic 58 -> 59: ``_APPEND_LOCK`` is the shared primitive that makes
+    # every bounded event append atomic (check-then-append must not be
+    # interleaved across Frida's callback threads); it is a module-level
+    # constant in ``dynamic/common.py`` and therefore must be patchable via the
+    # facade like every other such constant.  (The companion event-cap ceiling
+    # is public ``EVENT_CAP_LIMIT``, so it costs no private surface.)
     PINNED_PRIVATE_COUNTS = {
         "lib.common": 18,
         "lib.report": 46,
         "lib.static": 28,
-        "lib.dynamic": 58,
+        "lib.dynamic": 59,
     }
 
     @classmethod

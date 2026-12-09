@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import sys
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -224,6 +225,12 @@ def run_ios_dynamic(
         outdir = base / "dynamic"
         outdir.mkdir(parents=True, exist_ok=True)
         events: list[dict[str, Any]] = []
+        # Same bounded-collection contract as the Android driver: the Frida
+        # callback runs on Frida's own thread here too, and a chatty iOS app
+        # would otherwise grow this list (and events.json) without limit.
+        event_counters: dict[str, Any] = {}
+        event_caps = DYN_COMMON.event_caps(c)
+        events_lock = threading.Lock()
         try:
             spawned_pid: int | None = None
             resumed = False
@@ -276,7 +283,9 @@ def run_ios_dynamic(
 
             try:
                 script = session.create_script(js)
-                script.on("message", DYN_COMMON._events_to(events))
+                script.on("message", DYN_COMMON._events_to(
+                    events, lock=events_lock, counters=event_counters, caps=event_caps,
+                ))
                 script.load()
             except Exception:
                 if spawned_pid is not None and not resumed:
@@ -316,12 +325,13 @@ def run_ios_dynamic(
                 session.detach()
             except Exception:
                 pass
-            summary = DYN_COMMON._persist(outdir, events, cfg=c)
+            summary = DYN_COMMON._persist(outdir, events, cfg=c,
+                                          event_counters=event_counters)
             if summary.get("partial"):
                 failed = True
             C.ok(f"{bundle_id} (iOS): {len(summary['findings'])} dynamic finding(s)")
         except Exception as exc:
             C.err(f"{bundle_id} (iOS): instrumentation failed: {exc}")
-            DYN_COMMON._persist(outdir, events, cfg=c)
+            DYN_COMMON._persist(outdir, events, cfg=c, event_counters=event_counters)
             failed = True
     return 1 if failed else 0

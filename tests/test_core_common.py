@@ -358,6 +358,31 @@ class TestConfigSchemaValidation(unittest.TestCase):
             self.assertTrue(any("scan.secrets.resource_file_max_bytes must be at least 1" in w for w in warnings))
             self.assertTrue(any("scan.secrets.resource_total_max_bytes expected int" in w for w in warnings))
 
+    def test_event_cap_cross_field_relationship_is_validated(self):
+        # A per-hook cap above the total cap can never bind on its own, so the
+        # config must say so instead of silently clamping at runtime.
+        cfg = {"dynamic": {"max_events": 100, "max_events_per_hook": 5000}}
+        warnings = C.validate_config(cfg)
+        self.assertTrue(
+            any("max_events_per_hook (5000) is above dynamic.max_events (100)" in w
+                for w in warnings),
+            warnings,
+        )
+        # A sane pair, and a single-sided config, stay silent.
+        self.assertEqual(C.validate_config(
+            {"dynamic": {"max_events": 20000, "max_events_per_hook": 5000}}), [])
+        self.assertEqual(C.validate_config({"dynamic": {"max_events": 100}}), [])
+
+    def test_event_cap_bounds_are_validated_independently(self):
+        for key in ("max_events", "max_events_per_hook"):
+            warnings = C.validate_config({"dynamic": {key: 0}})
+            self.assertTrue(any(f"dynamic.{key} must be at least 1" in w for w in warnings),
+                            (key, warnings))
+            warnings = C.validate_config({"dynamic": {key: 10_000_000}})
+            self.assertTrue(any(f"dynamic.{key} must be at most 1000000" in w
+                                for w in warnings),
+                            (key, warnings))
+
     def test_invalid_zap_mode_warns(self):
         cfg = {"zap": {"mode": "extreme_attack"}}
         with mock.patch.object(C, "warn") as mock_warn:

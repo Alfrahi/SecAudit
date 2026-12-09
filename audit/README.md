@@ -527,6 +527,7 @@ machine-specific absolute paths.
 
   "dynamic": { "surface_unmatched_events": false, "uninstall_after": true,
                "enable_child_gating": true, "clear_data": true,
+               "max_events": 20000, "max_events_per_hook": 5000,
                "exercise": "none", "exercise_max_components": 25,
                "exercise_ui_steps": 15, "exercise_monkey_events": 25 },
 
@@ -1401,6 +1402,24 @@ uninstrumented child or Zygote-forked process is recorded in
 `DYN-COVERAGE-GAP` (`uninstrumented_child_process`) rather than omitted
 silently.
 
+### Bounded event collection
+
+Every hook event — Frida callbacks on the main agent, the child-gating
+scripts, the iOS driver, and the driver's own synthetic events — is collected
+under a hard cap: `dynamic.max_events` (default 20000) in total and
+`dynamic.max_events_per_hook` (default 5000) per hook family, so one chatty
+hook (a busy logging callback, a polling `getInstalledPackages`) cannot starve
+the other families or exhaust host memory on a long session. Retention is
+first-N per family, so the launch window — where the interesting
+crypto/storage calls happen — survives. A session that hits the cap is never
+reported as a clean one: the dropped counts are persisted as
+`event_truncation` in `dynamic/findings.json` (with a per-hook breakdown),
+warned at persist time, and surfaced in the report's §1.1 "Dynamic Runtime &
+Exercise Coverage" table ("Hook events dropped by the collection cap") and its
+SUMMARY line (`events_dropped=N (retained=M)`). Raise the caps for a
+known-chatty target; values outside 1..1000000 are rejected by config
+validation, and a per-hook cap above the total is clamped (with a warning).
+
 With `--unpin`, `04_ssl.js` also covers Android Network Security Config
 (`NetworkSecurityTrustManager.checkPins` / `checkServerTrusted`), Conscrypt
 `TrustManagerImpl.checkTrustedRecursive`, and Kotlin OkHttp 4 pinning
@@ -2007,6 +2026,17 @@ and read tool `informationUri` (and unmapped rule `#rules` fallback) from
 configured in `pyproject.toml`, `informationUri` and unmapped `helpUri` fields
 are omitted rather than emitting placeholder repository links.
 
+Like the SBOM documents, every SARIF render is validated against the vendored
+`audit/schemas/sarif-schema-2.1.0.json` before anything is written (the
+compiled validator is checked to be the real 2.1.0 schema, and `jsonschema` is
+imported lazily so the non-SARIF renderers do not require it). A document that
+fails validation is refused — nothing is written for that app, the other apps
+in the run still render, the refusal is named on stderr, and `report`/`all`
+exit 1 (never 0) when any app's report could not be rendered. A staged budget
+deadline (`config.json: budgets`) is handed to every tool the pipeline
+launches: `exec.run(deadline=…)` caps each child's wait to the remaining
+budget, so a stage cannot overrun it however many tools it spawns.
+
 Finding evidence locations are sampled up to `report.evidence_locations` (default 15),
 recording `locations_truncated: true` in the finding JSON when hits exceed the cap.
 Per-rule finding and pre-cap occurrence totals appear in §1.3 (`Occurrences by rule`)
@@ -2351,7 +2381,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1608 passed, 6 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1641 passed, 6 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

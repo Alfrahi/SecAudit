@@ -248,6 +248,8 @@ KNOWN_CONFIG_SCHEMA = {
         "uninstall_after": (bool,),
         "enable_child_gating": (bool,),
         "clear_data": (bool,),
+        "max_events": (int,),
+        "max_events_per_hook": (int,),
         "exercise": (str,),
         "exercise_max_components": (int,),
         "exercise_ui_steps": (int,),
@@ -698,6 +700,11 @@ def validate_config(cfg: dict) -> list[str]:
             ("exercise_max_components", 1, 200),
             ("exercise_ui_steps", 0, 100),
             ("exercise_monkey_events", 0, 500),
+            # Event-collection caps: zero would disable collection entirely and
+            # a typo'd 10^12 would let one session exhaust host memory, so both
+            # bounds are enforced the same way as the exercise limits.
+            ("max_events", 1, 1_000_000),
+            ("max_events_per_hook", 1, 1_000_000),
         ):
             if dkey in dyn_cfg and dyn_cfg[dkey] is not None:
                 dval = dyn_cfg[dkey]
@@ -711,6 +718,22 @@ def validate_config(cfg: dict) -> list[str]:
                     warnings.append(
                         f"dynamic.{dkey} must be at most {dmax}, got {dval} (will be capped at {dmax})"
                     )
+        # Cross-field: a per-hook cap above the total cap can never bind on its
+        # own (the total bound is reached first), so say so instead of silently
+        # clamping it at runtime.  Warning-only is deliberate: validate_config
+        # never fails a run (the schema warnings are advisory by contract); the
+        # runtime clamp in dynamic.event_caps() makes the advice true.
+        max_total = dyn_cfg.get("max_events")
+        max_hook = dyn_cfg.get("max_events_per_hook")
+        if (
+            isinstance(max_total, int) and not isinstance(max_total, bool)
+            and isinstance(max_hook, int) and not isinstance(max_hook, bool)
+            and max_total >= 1 and max_hook >= 1 and max_hook > max_total
+        ):
+            warnings.append(
+                f"dynamic.max_events_per_hook ({max_hook}) is above dynamic.max_events "
+                f"({max_total}); it will be clamped to {max_total}"
+            )
 
     for w in warnings:
         _warn(f"config schema warning: {w}")
@@ -975,6 +998,8 @@ def default_config() -> dict:
             "uninstall_after": True,
             "enable_child_gating": True,
             "clear_data": True,
+            "max_events": 20000,
+            "max_events_per_hook": 5000,
             "exercise": "none",
             "exercise_max_components": 25,
             "exercise_ui_steps": 15,
