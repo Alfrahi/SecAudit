@@ -21,13 +21,24 @@ NON_NETWORK_HTTP_HOSTS: tuple[str, ...] = (
     "www.springframework.org",
 )
 
+# A denied host only matches at a real host boundary.  Without the trailing
+# lookahead, `http://localhost.attacker.test` and `http://example.com.evil.test`
+# were suppressed as if they were the local/schema host - a false negative for
+# exactly the remote cleartext endpoints the rule exists to catch.  The boundary
+# must treat a *label* as continuing (RFC 3986 lets `-` inside a label, so
+# `localhost-example.com` is a distinct remote host), while a separator-
+# followed-by-label means the host continues to a new label.  So: not followed
+# by a label char, and not by a `.` that introduces a new label.
+# Resource references (`@string/`, `?attr/`) intentionally keep prefix semantics.
+_HOST_BOUNDARY = r"(?!\.?[A-Za-z0-9-])"
+
 NET_CLEARTEXT_DENYLIST: tuple[str, ...] = (
-    "localhost",
-    r"127\.0\.0\.1",
-    r"10\.0\.2\.2",
+    r"localhost" + _HOST_BOUNDARY,
+    r"127\.0\.0\.1" + _HOST_BOUNDARY,
+    r"10\.0\.2\.2" + _HOST_BOUNDARY,
     r"@string/",
     r"\?attr/",
-) + tuple(h.replace(".", r"\.") for h in NON_NETWORK_HTTP_HOSTS)
+) + tuple(h.replace(".", r"\.") + _HOST_BOUNDARY for h in NON_NETWORK_HTTP_HOSTS)
 
 _NET_CLEARTEXT_LOOKAHEAD = f"(?!{'|'.join(NET_CLEARTEXT_DENYLIST)})"
 
@@ -348,9 +359,16 @@ RULES = [
         # (and every Kotlin `object : WebViewClient()`), which has no class
         # declaration to match.  The window bounds the match to the callback
         # body and binds the SslErrorHandler parameter identifier so an unrelated `.proceed()` elsewhere cannot trigger it.
-        regex=(r'onReceivedSslError\s*\([^)]*(?:(?:final|@\w+)\s+)*(?:[A-Za-z0-9_.]+\.)?SslErrorHandler\s+(\w+)[^)]*\)'
+        # The parameter-list windows are bounded, not `[^)]*`: an unbound
+        # character class in front of a repeated group made the scan quadratic
+        # on a source file with many unclosed/`onReceivedSslError(`-like
+        # fragments (a ReDoS: 800k chars hung the scanner for minutes), and a
+        # real signature (WebView, SslErrorHandler, SslError + a couple of
+        # annotations) fits comfortably in 200 chars.
+        regex=(r'onReceivedSslError\s*\([^)]{0,200}(?:(?:final|@\w{0,40})\s+){0,4}'
+               r'(?:[A-Za-z0-9_.]+\.)?SslErrorHandler\s+(\w+)[^)]{0,200}\)'
                r'(?:(?!@Override|public|private|protected|fun|\bclass\b)[\s\S]){0,400}?\b\1\s*\.\s*proceed\s*\('
-               r'|onReceivedSslError\s*\([^)]*(\w+)\s*:\s*(?:[A-Za-z0-9_.]+\.)?SslErrorHandler\??[^)]*\)'
+               r'|onReceivedSslError\s*\([^)]{0,200}(\w+)\s*:\s*(?:[A-Za-z0-9_.]+\.)?SslErrorHandler\??[^)]{0,200}\)'
                r'(?:(?!@Override|public|private|protected|fun|\bclass\b)[\s\S]){0,400}?\b\2\s*\??\.\s*proceed\s*\('),
         note="Ignoring certificate errors permits silent MITM.",
     ),
@@ -1706,6 +1724,13 @@ NATIVE_COMPILED = [
     if r.get("regex")
 ]
 
+# Smali register-list forms: the plain comma list ``{v0, v1}`` and the
+# ``/range`` form ``{v0 .. v1}``.  The register a rule tracks is the list's
+# *last* member in both forms, so a pattern anchored on the comma form alone
+# silently missed every ``/range`` invocation - exactly the fallback path used
+# when jadx yields no sources.
+_SMALI_LAST_MEMBER = r'(?:,\s*\1\}|\.\.\s*\1\})'
+
 # Fallback rules for apktool smali, used only when jadx produced no Java
 # sources.  They deliberately reuse the canonical rule ids so native and
 # smali observations dedupe with the jadx findings in report.py.  Smali
@@ -1924,7 +1949,9 @@ SMALI_RULES = [
         masvs="MASVS-PLATFORM-2",
         cwe="CWE-749",
         confidence="likely",
-        regex=r'const/4\s+([vp]\d+),\s*0x1\b(?:(?!\.end method|const/4\s+\1,\s*0x0)[\s\S]){0,250}?invoke-[^}]*,\s*\1\},\s*Landroid/webkit/WebSettings;->setJavaScriptEnabled\(Z\)',
+        regex=(r'const/4\s+([vp]\d+),\s*0x1\b(?:(?!\.end method|const/4\s+\1,\s*0x0)[\s\S]){0,250}?'
+               r'invoke-[^}]*' + _SMALI_LAST_MEMBER +
+               r',\s*Landroid/webkit/WebSettings;->setJavaScriptEnabled\(Z\)'),
         note="Only an issue when combined with remote content or bridges.",
     ),
     dict(
@@ -1934,7 +1961,9 @@ SMALI_RULES = [
         masvs="MASVS-PLATFORM-2",
         cwe="CWE-79",
         confidence="likely",
-        regex=r'const/4\s+([vp]\d+),\s*0x1\b(?:(?!\.end method|const/4\s+\1,\s*0x0)[\s\S]){0,300}?invoke-[^}]*,\s*\1\},\s*Landroid/webkit/WebSettings;->setAllowFileAccess(?:FromFileURLs)?\(Z\)',
+        regex=(r'const/4\s+([vp]\d+),\s*0x1\b(?:(?!\.end method|const/4\s+\1,\s*0x0)[\s\S]){0,300}?'
+               r'invoke-[^}]*' + _SMALI_LAST_MEMBER +
+               r',\s*Landroid/webkit/WebSettings;->setAllowFileAccess(?:FromFileURLs)?\(Z\)'),
         note="Allows file:// pages to reach local data and other origins.",
     ),
     dict(
@@ -1944,7 +1973,9 @@ SMALI_RULES = [
         masvs="MASVS-PLATFORM-2",
         cwe="CWE-79",
         confidence="likely",
-        regex=r'const/4\s+([vp]\d+),\s*0x1\b(?:(?!\.end method|const/4\s+\1,\s*0x0)[\s\S]){0,380}?invoke-[^}]*,\s*\1\},\s*Landroid/webkit/WebSettings;->setAllowUniversalAccessFromFileURLs\(Z\)',
+        regex=(r'const/4\s+([vp]\d+),\s*0x1\b(?:(?!\.end method|const/4\s+\1,\s*0x0)[\s\S]){0,380}?'
+               r'invoke-[^}]*' + _SMALI_LAST_MEMBER +
+               r',\s*Landroid/webkit/WebSettings;->setAllowUniversalAccessFromFileURLs\(Z\)'),
         note="file:// content may request any origin, letting local files be read by injected script.",
     ),
     dict(
@@ -1954,7 +1985,9 @@ SMALI_RULES = [
         masvs="MASVS-NETWORK-1",
         cwe="CWE-319",
         confidence="likely",
-        regex=r'const/4\s+([vp]\d+),\s*0x0\b(?:(?!\.end method|const/4\s+\1,)[\s\S]){0,150}?invoke-[^}]*,\s*\1\},\s*Landroid/webkit/WebSettings;->setMixedContentMode\(I\)',
+        regex=(r'const/4\s+([vp]\d+),\s*0x0\b(?:(?!\.end method|const/4\s+\1,)[\s\S]){0,150}?'
+               r'invoke-[^}]*' + _SMALI_LAST_MEMBER +
+               r',\s*Landroid/webkit/WebSettings;->setMixedContentMode\(I\)'),
         note="MIXED_CONTENT_ALWAYS_ALLOW permits insecure HTTP subresources inside HTTPS pages.",
     ),
     dict(
@@ -2048,7 +2081,9 @@ SMALI_RULES = [
         masvs="MASVS-CRYPTO-2",
         cwe="CWE-326",
         confidence="likely",
-        regex=r'(?:const/16|const)\s+([vp]\d+),\s*(?:0x(?:100|200|400)|256|512|1024)\b(?:(?!\.end method)[\s\S]){0,180}?invoke-[^}]*,\s*\1\},\s*Ljava/security/KeyPairGenerator(?:Spi)?;->initialize\(I\)',
+        regex=(r'(?:const/16|const)\s+([vp]\d+),\s*(?:0x(?:100|200|400)|256|512|1024)\b'
+               r'(?:(?!\.end method)[\s\S]){0,180}?invoke-[^}]*' + _SMALI_LAST_MEMBER +
+               r',\s*Ljava/security/KeyPairGenerator(?:Spi)?;->initialize\(I\)'),
         note="RSA keys shorter than 2048 bits provide inadequate security margin.",
     ),
     dict(

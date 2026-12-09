@@ -256,7 +256,7 @@ dimension `--fail-on-coverage` evaluates. Exit statuses:
 | `1` | nothing to do (no `apks/` targets found, or `clean` with nothing to reclaim), or a failed **batch** stage (`sca`, `mobsf`, `dynamic`) |
 | `2` | any CLI validation failure — unreadable `--config`, missing/empty/directory `--apk`, empty `--pkg`, `--duration` below 1, `--jobs` below 1, a non-directory `--work-dir`/`--reports-dir`, `--apk` combined with a `mobsf start\|stop\|status` action, a missing or non-ELF `--gadget-so`, a blocked `--out`, a malformed `--compare`/`--bundle`, `--pkg` with more than one target, argparse usage errors — plus `--strict` (see above) and an unknown `--name` in `plugins` |
 | `3` | `report`/`all` `--fail-on SEV` **or** `--fail-on-regression` |
-| `4` | `--fail-on-coverage` when the selected gate finds incomplete coverage — with `stage` that means a missing or stale result, with `control`/`test` a control or surface whose status is `not_tested`/`error`/`timeout`/`unavailable`/`not_run` (evaluated before `--fail-on`) |
+| `4` | `--fail-on-coverage` when the selected gate finds incomplete coverage — with `stage` that means a missing or stale result, with `control`/`test` a control or surface whose status is `not_tested`/`error`/`timeout`/`unavailable`/`not_run` (evaluated before `--fail-on`). A **stale** stage result (older than `report.stale_after_days`, default 30) fails *every* gate mode, because staleness is a property of the artefacts rather than of the gate's granularity — `--coverage-gate control` cannot pass on month-old results while `--coverage-gate stage` refuses them. The stale stages are also listed in `SUMMARY.md`'s "Stage coverage notes", so the report records the reason the gate failed |
 
 `--spoof` / `--hide-root` / `--unpin` are **only** for apps that refuse to run
 in the emulator; they are recorded in the report as environment controls so the
@@ -2351,7 +2351,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1594 passed, 6 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1608 passed, 6 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

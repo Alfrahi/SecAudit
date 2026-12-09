@@ -94,6 +94,32 @@ def _clean_cell(val: str | None) -> str:
     return s or "n/a"
 
 
+# One-line prose (``- **Evidence:** ...``) built from app-controlled text.
+# CR/LF are rendered as visible escapes so a newline in a compiled source
+# literal, a tool log line, or a runtime event cannot mint a bespoke
+# heading/list/table line or escape the finding block; every other C0 control
+# (terminal escapes, C1) is dropped outright.  ``_clean_cell`` escapes pipes
+# for *table cells*; prose lines are not in a delimiter list, so a pipe here
+# is inert, and backticks only open an inline-code span that closes on the
+# same line.
+_PROSE_CTRL_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\x9b\x9c\x9d\u2028\u2029]")
+_PROSE_ESCAPES = {"\n": "\\n", "\r": "\\r"}
+
+
+def _clean_prose(val: str | None) -> str:
+    """Sanitise untrusted prose destined for a one-line report bullet.
+
+    Every CR/LF in the value is escaped, not just a value that *is* a bare
+    newline: an embedded one would otherwise let app- or tool-derived text
+    (evidence, notes, method names) mint its own heading/list/table line out
+    of the middle of a finding block.
+    """
+    if val is None:
+        return ""
+    out = _PROSE_CTRL_RE.sub("", C.redact(str(val)))
+    return out.replace("\r", "\\r").replace("\n", "\\n")
+
+
 def _format_weight(val: float) -> str:
     """Format confidence weight, preserving one decimal place for whole numbers (e.g. 1.0)."""
     return f"{val:.1f}" if val.is_integer() else f"{val:g}"

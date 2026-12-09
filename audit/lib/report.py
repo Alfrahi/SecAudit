@@ -768,6 +768,23 @@ def run(apks: list[Path], fail_on: str | None = None,
         gate = str(coverage_gate or "stage").lower().strip()
         if gate not in CE.GATE_MODES:
             raise ValueError(f"unsupported coverage gate: '{coverage_gate}'")
+        # Staleness is a property of the *artefacts*, not of the gate's
+        # granularity: every mode re-reads the same ``stage_status``, so a
+        # stale stage must fail the gate identically for {stage,control,test}.
+        # Otherwise `--coverage-gate control` passes on month-old results while
+        # `--coverage-gate stage` refuses them.
+        stale_apps = {
+            name: COV.stale_stages(status)
+            for name, status in coverage_status.items()
+            if COV.stale_stages(status)
+        }
+        if stale_apps:
+            detail = "; ".join(
+                f"{name}: {', '.join(stages)}" for name, stages in sorted(stale_apps.items())
+            )
+            C.err(f"stage results are stale (older than {stale_days}d) for {detail} - "
+                  f"failing as requested by --fail-on-coverage")
+            return 4
         if gate == "stage":
             incomplete = [name for name, status in coverage_status.items()
                           if COV.missing_stages(status) or COV.stale_stages(status)]

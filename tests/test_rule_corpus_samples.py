@@ -1513,31 +1513,72 @@ class TestRuleCorpus(unittest.TestCase):
 class TestRuleParity(unittest.TestCase):
     """Parity tests between Java/Kotlin and smali fallback rule implementations."""
 
+    @staticmethod
+    def _lookahead(pattern: str) -> str | None:
+        # Every denylist entry carries a nested host-boundary lookahead, so the
+        # extractor has to accept one level of inner groups.
+        m = re.search(r"\(\?\!((?:[^()]|\([^()]*\))*)\)", pattern)
+        return m.group(1) if m else None
+
     def test_net_cleartext_denylists_are_byte_identical(self):
         java_rule = next(r for r in RC.RULES if r["id"] == "NET-CLEARTEXT")
         smali_rule = next(r for r in RC.SMALI_RULES if r["id"] == "NET-CLEARTEXT")
-        m_java = re.search(r"\(\?!([^)]+)\)", java_rule["regex"])
-        m_smali = re.search(r"\(\?!([^)]+)\)", smali_rule["regex"])
+        m_java = self._lookahead(java_rule["regex"])
+        m_smali = self._lookahead(smali_rule["regex"])
         self.assertIsNotNone(m_java, "Java NET-CLEARTEXT regex must include negative lookahead")
         self.assertIsNotNone(m_smali, "Smali NET-CLEARTEXT regex must include negative lookahead")
         self.assertEqual(
-            m_java.group(1),
-            m_smali.group(1),
+            m_java,
+            m_smali,
             "Java and Smali NET-CLEARTEXT denylists must be byte-identical",
         )
         self.assertEqual(
-            m_java.group(1),
+            m_java,
             "|".join(RC.NET_CLEARTEXT_DENYLIST),
             "NET-CLEARTEXT denylist must match NET_CLEARTEXT_DENYLIST constant",
         )
         for host in RC.NON_NETWORK_HTTP_HOSTS:
             self.assertIn(
-                host.replace(".", r"\."),
-                m_java.group(1),
-                f"host {host} must be excluded in NET-CLEARTEXT denylist",
+                host.replace(".", r"\.") + RC._HOST_BOUNDARY,
+                m_java,
+                f"host {host} must be excluded at a host boundary in NET-CLEARTEXT denylist",
             )
         for item in ("localhost", r"127\.0\.0\.1", r"10\.0\.2\.2", r"@string/", r"\?attr/"):
-            self.assertIn(item, m_java.group(1), f"prefix {item} must be in NET-CLEARTEXT denylist")
+            self.assertIn(item, m_java, f"prefix {item} must be in NET-CLEARTEXT denylist")
+        # Resource references keep prefix semantics; every textual host ends at
+        # a host boundary so a lookalike host cannot borrow the exclusion.
+        for entry in RC.NET_CLEARTEXT_DENYLIST:
+            if entry.startswith(("@string", r"\?attr")):
+                continue
+            self.assertTrue(
+                entry.endswith(RC._HOST_BOUNDARY),
+                f"denied host {entry!r} must end with the host-boundary lookahead",
+            )
+
+    def test_net_cleartext_denylist_is_bounded_by_host_characters(self):
+        rx = next(r for r in RC.RULES if r["id"] == "NET-CLEARTEXT")["regex"]
+        # A lookalike host over a denied name is a real remote endpoint.
+        denied_prefixes = ("localhost", "example.com")
+        for host in denied_prefixes:
+            self.assertRegex(
+                f'String u = "http://{host}.attacker.test/x";', rx,
+                f"http://{host}.attacker.test must still be flagged as cleartext",
+            )
+            # A hyphen continues the same label (RFC 3986), so
+            # `localhost-example.com` is a distinct remote host, not a
+            # `localhost` reference: it must be flagged, not denied.
+            self.assertRegex(
+                f'String u = "http://{host}-example.test/x";', rx,
+                f"http://{host}-example.test is a distinct host and must be flagged",
+            )
+            self.assertNotRegex(
+                f'String u = "http://{host}/v1";', rx,
+                f"http://{host}/v1 must stay denied",
+            )
+            self.assertNotRegex(
+                f'String u = "http://{host}:8080/v1";', rx,
+                f"http://{host}:8080/v1 (a port, not a label) must stay denied",
+            )
 
     def test_smali_cleartext_positives_and_negatives(self):
         with tempfile.TemporaryDirectory() as td:
