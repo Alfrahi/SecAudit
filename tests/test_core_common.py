@@ -906,6 +906,45 @@ class TestConsistentLogging(unittest.TestCase):
         lines = out.getvalue().splitlines()
         self.assertEqual(lines, ["[+] ", "[!] static: ok"])
 
+    def test_message_control_chars_cannot_forge_log_lines(self):
+        # APK/tool-derived text logged as a raw message must neither inject
+        # terminal escapes nor forge a structured "[tag]" line: CR/LF render as
+        # visible escapes and other C0 controls are neutralised.
+        out = io.StringIO()
+        err = io.StringIO()
+        with mock.patch.dict(os.environ, {"SECAUDIT_LOG_TS": ""}), \
+             mock.patch("sys.stdout", out), \
+             mock.patch("sys.stderr", err):
+            C.warn("line1\n[ok] forged\r\x1b[31mred")
+            C.err("multi\nline\tdetail")
+        out_lines = out.getvalue().splitlines()
+        self.assertEqual(len(out_lines), 1, out_lines)
+        self.assertTrue(out_lines[0].startswith("[!] line1\\n[ok] forged\\r"))
+        self.assertNotIn("\x1b", out.getvalue())
+        self.assertIn("\\n[ok]", out.getvalue())
+        self.assertEqual(err.getvalue().splitlines(), ["[x] multi\\nline\tdetail"])
+
+    def test_emit_log_neutralises_module_control_chars(self):
+        # The module prefix follows the same neutralisation as the message:
+        # CR/LF removed, other C0 controls (incl. ANSI escapes) dropped.
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, {"SECAUDIT_LOG_TS": ""}), \
+             mock.patch("sys.stdout", out):
+            C.info("x", module="sta\x1b[31mtic")
+            C.info("y", module="stat\r\nic")
+        self.assertEqual(out.getvalue().splitlines(),
+                         ["[i] static: x", "[i] static: y"])
+
+    def test_write_json_sort_keys_is_byte_deterministic(self):
+        # Trend artefacts (compare diffs) embed dict order from an earlier read;
+        # sort_keys restores byte-stable output for them.
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / "d.json"
+            C.write_json(p, {"b": 1, "a": 2}, sort_keys=True)
+            self.assertEqual(p.read_text(encoding="utf-8"), '{\n  "a": 2,\n  "b": 1\n}')
+            C.write_json(p, {"b": 1, "a": 2})
+            self.assertEqual(p.read_text(encoding="utf-8"), '{\n  "b": 1,\n  "a": 2\n}')
+
     def test_die_routes_through_err_format(self):
         err = io.StringIO()
         with mock.patch.dict(os.environ, {"SECAUDIT_LOG_TS": ""}), \

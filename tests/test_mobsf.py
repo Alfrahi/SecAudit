@@ -209,6 +209,57 @@ class TestMobsfService(unittest.TestCase):
                 self.assertFalse((work_dir / "app1" / "mobsf.json").exists())
                 self.assertTrue((work_dir / "app2" / "mobsf.json").is_file())
 
+    def test_upload_and_report_tolerate_non_json_200_bodies(self):
+        # A 200 with a non-JSON body (API drift, proxy error page) must degrade
+        # to the same "no data" path as a failed request, never crash the stage.
+        from lib import mobsf as M
+
+        class _NonJsonResponse:
+            status_code = 200
+            text = "<html>proxy error page</html>"
+
+            def json(self):
+                raise ValueError("No JSON object could be decoded")
+
+        fake = _NonJsonResponse()
+        with tempfile.TemporaryDirectory() as td:
+            apk = Path(td) / "app.apk"
+            apk.write_bytes(b"PK\x03\x04stub")
+            with mock.patch("requests.post", return_value=fake):
+                self.assertIsNone(
+                    M._upload(apk, "http://127.0.0.1:8000", {"Authorization": "k"}))
+                self.assertIsNone(
+                    M._report("a" * 32, "http://127.0.0.1:8000", {"Authorization": "k"}))
+
+        # Valid JSON that is not an object (null, a list, a bare string) must
+        # degrade the same way instead of raising AttributeError downstream.
+        class _NonObjectOk:
+            status_code = 200
+            text = "[]"
+
+            def json(self):
+                return []
+
+        class _EmptyHashOk:
+            status_code = 200
+            text = "{}"
+
+            def json(self):
+                return {}
+
+        with tempfile.TemporaryDirectory() as td:
+            apk = Path(td) / "app.apk"
+            apk.write_bytes(b"PK\x03\x04stub")
+            with mock.patch("requests.post", return_value=_NonObjectOk()):
+                self.assertIsNone(
+                    M._upload(apk, "http://127.0.0.1:8000", {"Authorization": "k"}))
+                self.assertIsNone(
+                    M._report("a" * 32, "http://127.0.0.1:8000", {"Authorization": "k"}))
+            with mock.patch("requests.post", return_value=_EmptyHashOk()):
+                # An object without a usable hash is the same "no data" path.
+                self.assertIsNone(
+                    M._upload(apk, "http://127.0.0.1:8000", {"Authorization": "k"}))
+
     def test_generated_key_directory_is_git_ignored(self):
         raw = (ROOT / ".gitignore").read_text()
         self.assertIn(".mobsf/", raw)

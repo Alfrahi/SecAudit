@@ -33,13 +33,15 @@ def read_json(path: Path, default=None):
         return default
 
 
-def write_json(path: Path, data) -> Path:
+def write_json(path: Path, data, *, sort_keys: bool = False) -> Path:
     """Write JSON atomically: serialize to a sibling temp file, then replace.
 
     A direct ``write_text`` leaves a truncated/invalid file if the process dies
     mid-write; readers (``read_json``) then see corruption.  The temp file lives
     in the destination directory so ``os.replace`` is an atomic same-filesystem
     rename, and every caller - durable histories included - gets the guarantee.
+    ``sort_keys`` restores the byte-deterministic form for trend artefacts that
+    embed dict order from an earlier read (CI comparison inputs).
     """
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -48,7 +50,7 @@ def write_json(path: Path, data) -> Path:
     )
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write(json.dumps(data, indent=2, default=str))
+            fh.write(json.dumps(data, indent=2, sort_keys=sort_keys, default=str))
         os.replace(tmp_name, path)
     except BaseException:
         try:

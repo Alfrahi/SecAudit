@@ -539,7 +539,6 @@
                   "android",
                   "MASVS-PLATFORM-2",
                   "MASWE-0034",
-                  "CWE-200",
                   "CWE-79"
                 ]
               },
@@ -624,7 +623,6 @@
                   "android",
                   "MASVS-PLATFORM-2",
                   "MASWE-0034",
-                  "CWE-200",
                   "CWE-79"
                 ]
               },
@@ -796,8 +794,8 @@
                   "MASVS-STORAGE-1",
                   "MASWE-0001",
                   "MASWE-0002",
-                  "CWE-522",
-                  "CWE-312"
+                  "CWE-312",
+                  "CWE-522"
                 ]
               },
               "help": {
@@ -1093,7 +1091,6 @@
                   "android",
                   "MASVS-CRYPTO-2",
                   "MASWE-0001",
-                  "CWE-329",
                   "CWE-1204"
                 ]
               },

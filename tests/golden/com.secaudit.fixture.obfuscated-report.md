@@ -420,7 +420,7 @@ const-string v0, "[REDACTED_JWT]"
 - **Evidence:** 1 occurrence(s) in smali [static call site: configureWebView]
 **More:** `smali/com/secaudit/fixture/VulnApp.smali:99`
   - `smali/com/secaudit/fixture/VulnApp.smali:99`: `const/4 v1, 0x1 .line 100 invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;->setJavaScriptEnabled(Z)V .line 101 invo`
-- **CWE:** CWE-200
+- **CWE:** CWE-79
 - **Description:** Allows file:// pages to reach local data and other origins.
 - **Remediation:** Set setAllowFileAccess(false), setAllowFileAccessFromFileURLs(false), and setAllowUniversalAccessFromFileURLs(false).
 - **Verification:** Confirm all three WebView file-access settings are false in every WebView configuration path.
@@ -463,7 +463,7 @@ invoke-virtual {p1, v0, v1}, Landroid/webkit/WebView;->addJavascriptInterface(Lj
 - **Evidence:** 1 occurrence(s) in smali [static call site: configureWebView]
 **More:** `smali/com/secaudit/fixture/VulnApp.smali:99`
   - `smali/com/secaudit/fixture/VulnApp.smali:99`: `const/4 v1, 0x1 .line 100 invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;->setJavaScriptEnabled(Z)V .line 101 invo`
-- **CWE:** CWE-200
+- **CWE:** CWE-79
 - **Description:** file:// content may request any origin, letting local files be read by injected script.
 - **Remediation:** Keep setAllowUniversalAccessFromFileURLs(false) (the default) and serve page assets over https.
 - **Verification:** Search WebSettings setup code for setAllowUniversalAccessFromFileURLs(true).
@@ -571,7 +571,7 @@ const-string v0, "MD5"
 - **Location:** `smali/com/secaudit/fixture/VulnApp.smali:568`
 - **Evidence:** 1 occurrence(s) in smali [static call site: storeExternalImage]
 **More:** `smali/com/secaudit/fixture/VulnApp.smali:568`
-- **CWE:** CWE-522
+- **CWE:** CWE-312
 - **Description:** Files on shared external storage are readable by other apps with storage permissions.
 - **Remediation:** Keep app data in app-private storage or getExternalFilesDir with scoped storage; never write sensitive data to world-readable external storage.
 - **Verification:** Check FileOutputStream/getExternalStorageDirectory usage for sensitive paths and permissions.
@@ -754,7 +754,7 @@ invoke-direct {v2, v3, v4}, Ljavax/crypto/spec/SecretKeySpec;-><init>([BLjava/la
 **More:** `smali/com/secaudit/fixture/VulnApp.smali:204`, `smali/com/secaudit/fixture/VulnApp.smali:261`
   - `smali/com/secaudit/fixture/VulnApp.smali:204`: `const-string v3, "sk_live_9f2a7c41" invoke-virtual {v3}, Ljava/lang/String;->getBytes()[B move-result-object v3 const-st`
   - `smali/com/secaudit/fixture/VulnApp.smali:261`: `const-string v3, "sk_live_9f2a7c41" invoke-virtual {v3}, Ljava/lang/String;->getBytes()[B move-result-object v3 const-st`
-- **CWE:** CWE-329
+- **CWE:** CWE-1204
 - **Description:** Static IV/salt defeats semantic security; must be random per record.
 - **Remediation:** Never hardcode IVs or salts; generate them with SecureRandom and store only the per-record IV with the ciphertext.
 - **Verification:** Inspect crypto setup for byte[] constants passed to IvParameterSpec/Arrays.copyOf.

@@ -9,6 +9,7 @@ The report is parsed and normalised into the shared finding dict shape.
 """
 from __future__ import annotations
 
+import math
 import os
 import zipfile
 from pathlib import Path
@@ -227,6 +228,34 @@ def _db_usable(report: Path | None) -> tuple[bool, str]:
     return True, f"{with_cpe}/{len(deps)} dependencies carry package identifiers"
 
 
+# dependency-check's per-vulnerability ``severity`` field (last-resort fallback
+# when neither CVSS version yields a usable finite number).
+_SEVERITY_WORDS = {
+    "CRITICAL": "critical",
+    "HIGH": "high",
+    "IMPORTANT": "high",
+    "MEDIUM": "medium",
+    "MODERATE": "medium",
+    "LOW": "low",
+}
+
+
+def _finite_score(val) -> float | None:
+    """Return ``val`` as a finite float, or None when it is unusable.
+
+    Booleans, None, non-numeric strings and the non-finite ``nan``/``inf``
+    families are all rejected: a malformed CVSS field must degrade to the
+    v2 score or 0.0, never crash the stage and never serialise ``NaN``.
+    """
+    if val is None or isinstance(val, bool):
+        return None
+    try:
+        num = float(val)
+    except (TypeError, ValueError):
+        return None
+    return num if math.isfinite(num) else None
+
+
 def _parse(report: Path, apk: Path) -> list[dict]:
     import json
 
@@ -240,11 +269,28 @@ def _parse(report: Path, apk: Path) -> list[dict]:
     for d in deps:
         vulns = d.get("vulnerabilities") or []
         for v in vulns:
-            cvss = v.get("cvssv3") or {}
-            score = cvss.get("baseScore") or v.get("cvssv2", {}).get("score") or 0
-            sev = ("critical" if float(score) >= 9 else
-                   "high" if float(score) >= 7 else
-                   "medium" if float(score) >= 4 else "low")
+            cvss = v.get("cvssv3")
+            if not isinstance(cvss, dict):
+                cvss = {}
+            cvss2 = v.get("cvssv2")
+            if not isinstance(cvss2, dict):
+                cvss2 = {}
+            # Prefer cvssv3, falling back to cvssv2 only when cvssv3 carries no
+            # usable finite number (absent/malformed). A genuine 0.0 counts as a
+            # score; NaN/Infinity are not valid JSON and must not reach reports.
+            score = _finite_score(cvss.get("baseScore"))
+            if score is None:
+                score = _finite_score(cvss2.get("score"))
+            if score is not None:
+                sev = ("critical" if score >= 9 else
+                       "high" if score >= 7 else
+                       "medium" if score >= 4 else "low")
+            else:
+                # No usable CVSS number: a malformed field says nothing about
+                # severity, so take dependency-check's own severity verb when it
+                # is recognised rather than asserting "low".
+                score = 0.0
+                sev = _SEVERITY_WORDS.get(str(v.get("severity") or "").strip().upper(), "low")
             findings.append({
                 "rule_id": "SCA-CVE",
                 "title": f"{v.get('name', v.get('id'))} in {d.get('fileName')}",

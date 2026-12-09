@@ -2212,7 +2212,7 @@
       "evidence": "1 occurrence(s) in smali",
       "location": "smali/com/secaudit/fixture/VulnApp.smali:568",
       "snippet": "invoke-static {}, Landroid/os/Environment;->getExternalStorageDirectory()Ljava/io/File;",
-      "cwe": "CWE-522",
+      "cwe": "CWE-312",
       "source": "static",
       "locations": [
         {
@@ -2236,8 +2236,8 @@
       "origin": "app",
       "sdk_package": "",
       "cwes": [
-        "CWE-522",
-        "CWE-312"
+        "CWE-312",
+        "CWE-522"
       ],
       "schema_version": "1.0",
       "finding_id": "df63c13ef7ac6931",
@@ -2259,8 +2259,8 @@
           "MASTG-TEST-0320"
         ],
         "cwe": [
-          "CWE-522",
-          "CWE-312"
+          "CWE-312",
+          "CWE-522"
         ]
       },
       "entity": {
@@ -2565,7 +2565,7 @@
       "evidence": "1 occurrence(s) in smali",
       "location": "smali/com/secaudit/fixture/VulnApp.smali:99",
       "snippet": "const/4 v1, 0x1\n\n    .line 100\n    invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;->setJavaScriptEnabled(Z)V\n\n    .line 101\n    invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;->setAllowFileAccessFromFileURLs(Z)V",
-      "cwe": "CWE-200",
+      "cwe": "CWE-79",
       "source": "static",
       "locations": [
         {
@@ -2588,10 +2588,6 @@
       "occurrences": 1,
       "origin": "app",
       "sdk_package": "",
-      "cwes": [
-        "CWE-200",
-        "CWE-79"
-      ],
       "schema_version": "1.0",
       "finding_id": "fb93cdba3021bec2",
       "canonical_rule_id": "WEB-FILE-ACCESS",
@@ -2610,7 +2606,6 @@
           "MASTG-TEST-0334"
         ],
         "cwe": [
-          "CWE-200",
           "CWE-79"
         ]
       },
@@ -2659,7 +2654,7 @@
       "evidence": "1 occurrence(s) in smali",
       "location": "smali/com/secaudit/fixture/VulnApp.smali:99",
       "snippet": "const/4 v1, 0x1\n\n    .line 100\n    invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;->setJavaScriptEnabled(Z)V\n\n    .line 101\n    invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;->setAllowFileAccessFromFileURLs(Z)V\n\n    .line 102\n    invoke-virtual {v0, v1}, Landroid/webkit/WebSettings;->se",
-      "cwe": "CWE-200",
+      "cwe": "CWE-79",
       "source": "static",
       "locations": [
         {
@@ -2682,10 +2677,6 @@
       "occurrences": 1,
       "origin": "app",
       "sdk_package": "",
-      "cwes": [
-        "CWE-200",
-        "CWE-79"
-      ],
       "schema_version": "1.0",
       "finding_id": "1966e63ebc547a2b",
       "canonical_rule_id": "WEB-UNIVERSAL-FILE-ACCESS",
@@ -2704,7 +2695,6 @@
           "MASTG-TEST-0334"
         ],
         "cwe": [
-          "CWE-200",
           "CWE-79"
         ]
       },
@@ -2959,7 +2949,7 @@
       "evidence": "2 occurrence(s) in smali",
       "location": "smali/com/secaudit/fixture/VulnApp.smali:261",
       "snippet": "const-string v3, \"sk_live_9f2a7c41\"\n\n    invoke-virtual {v3}, Ljava/lang/String;->getBytes()[B\n\n    move-result-object v3\n\n    const-string v4, \"AES\"\n\n    invoke-direct {v2, v3, v4}, Ljavax/crypto/spec/SecretKeySpec;-><init>([BLjava/lang/String;)V\n\n    new-instance v3, Ljavax/crypto/spec/IvParameter",
-      "cwe": "CWE-329",
+      "cwe": "CWE-1204",
       "source": "static",
       "locations": [
         {
@@ -2989,10 +2979,6 @@
       "occurrences": 2,
       "origin": "app",
       "sdk_package": "",
-      "cwes": [
-        "CWE-329",
-        "CWE-1204"
-      ],
       "schema_version": "1.0",
       "finding_id": "3358137b4d12eb34",
       "canonical_rule_id": "CRYPTO-STATICIV",
@@ -3009,7 +2995,6 @@
           "MASTG-TEST-0320"
         ],
         "cwe": [
-          "CWE-329",
           "CWE-1204"
         ]
       },
@@ -3903,12 +3888,12 @@
     "reused_decode": false,
     "reused_decompile": false,
     "reused_findings": false,
-    "key": "146a30145eba5b31_4c96510a0827b774bfc4b3ea",
+    "key": "146a30145eba5b31_233213f61217c9b96c31fbb5",
     "tool_versions": {
       "apktool": "3.0.3",
       "jadx": "1.5.6"
     },
-    "analyzer_version": "static/1.3+0.1.0+70c79a095cab",
+    "analyzer_version": "static/1.3+0.1.0+5a9d92aacd5e",
     "reason": "cold_miss"
   },
   "generated_at": "2026-01-01T00:00:00+0000"

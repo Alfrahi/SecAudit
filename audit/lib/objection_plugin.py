@@ -1768,7 +1768,9 @@ def scan_apk(
         "offline": is_offline,
         "source": source_kind,
         "objection_version": obj_version,
-        "apk": str(apk_path),
+        # Bare file name, like every other plugin artefact: full host paths
+        # (usernames, layout) must not persist into CI-compared artefacts.
+        "apk": apk_path.name,
         "package": package,
         "session_artefact": SESSION_RECORD_REL,
         "commands_run": observations["commands_run"],

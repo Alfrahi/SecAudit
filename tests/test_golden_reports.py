@@ -241,9 +241,27 @@ class TestCanaryAndCiWorkflow(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertTrue(mismatches)
 
+    def test_canary_all_flag_runs_every_fixture(self):
+        # --canary-all must loop every fixture (the plain --canary only
+        # re-derives FIXTURES[0]) and fail loudly on any mismatch.
+        with mock.patch.object(regen_golden, "check_canary", return_value=[]) as mc:
+            rc = regen_golden.main(["--canary-all"])
+        self.assertEqual(rc, 0)
+        self.assertEqual(
+            [call.kwargs["slug"] for call in mc.call_args_list],
+            [slug for _, slug in regen_golden.FIXTURES],
+        )
+
+    def test_canary_all_reports_mismatch_and_fails(self):
+        with mock.patch.object(regen_golden, "check_canary", return_value=["boom"]) as mc:
+            rc = regen_golden.main(["--canary-all"])
+        self.assertEqual(rc, 1)
+        self.assertEqual(mc.call_count, len(regen_golden.FIXTURES))
+
     def test_ci_workflow_runs_canary_and_parallel_smoke(self):
         ci_text = (ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
         self.assertIn("scripts/regen_golden_reports.py --canary", ci_text)
+        self.assertIn("scripts/regen_golden_reports.py --canary-all", ci_text)
         smoke_section = ci_text.split("\n  smoke:\n", 1)[1].split("\n  differential:\n", 1)[0]
         self.assertIn("needs: []", smoke_section)
         self.assertIn('SECAUDIT_SMOKE: "1"', smoke_section)

@@ -383,6 +383,72 @@ class TestReportBaselineAndCoverage(unittest.TestCase):
         ]
         self.assertIn("| MASVS-NETWORK-2 | 0 | Critical | accepted risk |", R._masvs_table(findings))
 
+    def test_masvs_table_sanitises_plugin_supplied_control_ids(self):
+        # Plugin findings may carry a free-form `masvs` value; a raw pipe or
+        # newline in it must not corrupt the §2 table structure.
+        findings = [
+            {"rule_id": "RIZIN-X", "title": "t", "severity": "high",
+             "masvs": "MASVS-PLATFORM-1 | injected || row", "evidence": "e"},
+        ]
+        table = R._masvs_table(findings)
+        self.assertIn("MASVS-PLATFORM-1 \\| injected", table)
+        row = [ln for ln in table.splitlines() if "injected" in ln][0]
+        # 5 columns => exactly 4 " | " separators; every raw pipe inside the
+        # control cell is escaped, so the row structure survives.
+        self.assertEqual(row.count(" | "), 4, row)
+        # Plugin findings whose masvs strings differ only by trailing
+        # whitespace collapse into ONE control row.
+        findings.append({"rule_id": "RIZIN-Y", "title": "t2", "severity": "high",
+                         "masvs": "MASVS-PLATFORM-1 | injected || row\n", "evidence": "e"})
+        table2 = R._masvs_table(findings)
+        self.assertEqual(len([ln for ln in table2.splitlines() if "MASVS-PLATFORM-1" in ln]), 1)
+
+    def test_masvs_table_buckets_on_the_cleaned_control_id(self):
+        # Whitespace-only values take the `unmapped` bucket (not a bare "n/a"
+        # cell), and values differing only by an embedded newline collapse into
+        # one Control row instead of two rows rendering the same cell.
+        ws_only = [{"rule_id": "X", "title": "t", "severity": "high",
+                    "masvs": "   ", "evidence": "e"}]
+        self.assertIn("| unmapped | 1 | High | fail |", R._masvs_table(ws_only))
+        embedded = [
+            {"rule_id": "X", "title": "t", "severity": "high",
+             "masvs": "MASVS-A\nB", "evidence": "e"},
+            {"rule_id": "Y", "title": "t2", "severity": "high",
+             "masvs": "MASVS-A B", "evidence": "e"},
+        ]
+        table = R._masvs_table(embedded)
+        self.assertEqual(len([ln for ln in table.splitlines() if "MASVS-A B" in ln]), 1)
+        self.assertIn("| MASVS-A B | 2 | High | fail |", table)
+
+    def test_report_block_renders_dash_for_missing_masvs(self):
+        # _clean_cell maps None to the truthy "n/a", so a missing masvs must be
+        # guarded BEFORE the helper to keep rendering the "—" placeholder.
+        block = R._block({
+            "rule_id": "X", "title": "t", "severity": "high",
+            "confidence": "likely", "evidence": "e",
+        }, 1)
+        self.assertIn("- **MASVS:** —", block)
+        self.assertNotIn("n/a", block)
+
+    def test_report_block_sanitises_plugin_supplied_masvs(self):
+        # The per-finding MASVS line is prose, not a table cell - a plugin value
+        # carrying a pipe/newline must still render as ONE line.
+        block = R._block({
+            "rule_id": "RIZIN-X", "title": "t", "severity": "high",
+            "masvs": "MASVS-PLATFORM-1 | injected\n## Fake Section",
+            "confidence": "likely", "evidence": "e",
+        }, 1)
+        masvs_lines = [ln for ln in block.splitlines() if "MASVS:" in ln]
+        self.assertEqual(len(masvs_lines), 1, masvs_lines)
+        # The value stays inlined on its own line: the block must have exactly
+        # as many lines as the same finding with a clean masvs value (the
+        # plugin string cannot mint an extra heading/list/table line).
+        clean = R._block({
+            "rule_id": "RIZIN-X", "title": "t", "severity": "high",
+            "masvs": "MASVS-PLATFORM-1", "confidence": "likely", "evidence": "e",
+        }, 1)
+        self.assertEqual(len(block.splitlines()), len(clean.splitlines()), block)
+
     def test_baseline_suppresses_and_removes_from_score(self):
         self.baseline_file.write_text(json.dumps({"suppressions": [
             {"rule_id": "RULE-X", "reason": "accepted by CISO", "by": "ana", "date": "2026-01-10"},

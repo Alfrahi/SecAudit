@@ -960,12 +960,17 @@ class TestDynamicAttachMitmproxyAndPreflight(unittest.TestCase):
 
             with (
                 mock.patch.object(C, "load_config", return_value=cfg),
-                mock.patch.object(GAD, "patch_apk_with_gadget_info", side_effect=PermissionError("rofs")) as pg_err,
-                mock.patch("sys.stderr", io.StringIO()),
+                mock.patch.object(GAD, "patch_apk_with_gadget_info",
+                                  side_effect=PermissionError("rofs: password=hunter2secret")) as pg_err,
+                mock.patch("sys.stderr", io.StringIO()) as err_out,
             ):
                 rc_os = AUD.main(["patch-gadget", "--apk", str(apk), "--gadget-so", str(gso), "--host", "127.0.0.1"])
             self.assertEqual(rc_os, 1)
             self.assertEqual(pg_err.call_args.kwargs["listen_host"], "127.0.0.1")
+            # The failure message passes the redaction sink: tool stderr can
+            # embed APK-derived (here: credential-shaped) strings.
+            self.assertNotIn("hunter2secret", err_out.getvalue())
+            self.assertIn("password=[REDACTED]", err_out.getvalue())
 
     def test_preflight_venv_scoping_cold_attach_patched_apk_mitmproxy_error_and_gadget_guards(self) -> None:
         with tempfile.TemporaryDirectory() as td:
