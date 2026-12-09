@@ -1101,6 +1101,192 @@ class TestReportRenderers(unittest.TestCase):
         self.assertEqual(locs1[3]["artifactLocation"]["uri"], "src/App.java")
         self.assertEqual(locs1[3]["region"]["startLine"], 42)
 
+    def test_sarif_render_validates_against_the_vendored_schema(self):
+        """Every rendered SARIF document is schema-valid, as the SBOM stage's is.
+
+        The validator is cached and per-process, so re-rendering the same
+        findings must not accumulate errors (a stale cached validator would
+        look like "the schema says this is invalid" on a document that JSON
+        round-trips fine).
+        """
+        try:
+            import jsonschema
+        except ImportError:
+            self.skipTest("jsonschema not installed")
+
+        findings = [
+            {"rule_id": "RULE-A", "title": "Critical A", "severity": "critical",
+             "location": "A.java:10"},
+            {"rule_id": "DYN-NET-CLEARTEXT", "title": "Cleartext HTTP",
+             "severity": "high", "location": "http://10.0.2.2:8080"},
+            {"rule_id": "WEB-SSL-ERROR", "title": "TLS error",
+             "severity": "critical", "confidence": "likely",
+             "evidence": "handler.proceed()", "snippet": "handler.proceed();"},
+        ]
+        for _ in range(3):
+            doc = json.loads(R.render_sarif(findings))
+            schema = C.read_json(R.SARIF_SCHEMA)
+            jsonschema.validate(instance=doc, schema=schema)
+
+    def test_sarif_write_refuses_an_invalid_document(self):
+        """A broken document is refused, never written as if it were valid."""
+        from lib import report_render as RR
+
+        bad = {"version": "2.1.0", "runs": [{"results": [{"notAResult": True}]}]}
+        errors = RR._validate_sarif(bad)
+        self.assertTrue(errors, "the validator must reject a structurally invalid run")
+        with mock.patch.object(RR, "_validate_sarif", return_value=errors):
+            with self.assertRaises(R.SarifValidationError) as ctx:
+                RR.render_sarif([{"rule_id": "X", "title": "T", "severity": "high",
+                                  "location": "X.java"}])
+        self.assertIn("SARIF report failed schema validation", str(ctx.exception))
+        # The message names the failing path, not just "invalid".
+        self.assertIn("runs", str(ctx.exception))
+        # Nothing is written by the failed render: the stage records the error.
+        self.assertEqual(RR._validate_sarif({"version": "2.1.0", "runs": []}), [])
+
+    def test_sarif_validation_error_names_the_vendored_schema_path(self):
+        from lib import report_render as RR
+
+        self.assertEqual(RR.SARIF_SCHEMA.name, "sarif-schema-2.1.0.json")
+        self.assertTrue(RR.SARIF_SCHEMA.is_file())
+        # A missing/corrupt schema is a packaging error, reported as such.
+        with mock.patch.object(RR, "SARIF_SCHEMA", RR.SARIF_SCHEMA.with_name("nope.json")):
+            with self.assertRaises(R.SarifValidationError) as ctx:
+                RR._validate_sarif({"version": "2.1.0", "runs": []})
+        self.assertIn("SARIF schema unavailable", str(ctx.exception))
+
+    def test_sarif_validator_refuses_an_unexpected_schema_identity(self):
+        """A swapped schema file must not silently redefine "valid SARIF"."""
+        from lib import report_render as RR
+
+        real = json.loads(RR.SARIF_SCHEMA.read_text(encoding="utf-8"))
+        self.assertTrue(str(real.get("$id") or "").endswith("sarif-schema-2.1.0.json"),
+                        real.get("$id"))
+        swapped = dict(real, **{"$id": "https://example.invalid/not-sarif.json"})
+        # The compiled validator is cached, so start from an empty cache.
+        with mock.patch.dict(RR._SARIF_VALIDATORS, {}, clear=True), \
+             mock.patch.object(RR.json, "loads", return_value=swapped):
+            with self.assertRaises(R.SarifValidationError) as ctx:
+                RR._validate_sarif({"version": "2.1.0", "runs": []})
+        self.assertIn("not 2.1.0", str(ctx.exception))
+        # A v2.0.0 document renamed to the 2.1.0 filename is still not SARIF
+        # 2.1.0: the schema's own version claim is checked too.
+        relabelled = dict(real, **{"title": "SARIF Version 2.0.0 JSON Schema"})
+        with mock.patch.dict(RR._SARIF_VALIDATORS, {}, clear=True), \
+             mock.patch.object(RR.json, "loads", return_value=relabelled):
+            with self.assertRaises(R.SarifValidationError):
+                RR._validate_sarif({"version": "2.1.0", "runs": []})
+        # A real validation still works afterwards (cache repopulated).
+        self.assertEqual(RR._validate_sarif({"version": "2.1.0", "runs": []}), [])
+
+    def test_report_render_imports_without_jsonschema(self):
+        """lib.report must not require a SARIF-only dependency to import.
+
+        jsonschema is imported lazily inside the validator: without this, every
+        markdown/JSON/HTML consumer of ``lib.report`` would need it just to load
+        the module, and the graceful "schema unavailable" path could never be
+        reached (the ImportError would fire first).
+        """
+        import subprocess
+
+        probe = "\n".join([
+            "import sys",
+            f"sys.path.insert(0, {str(ROOT / 'audit')!r})",
+            "class _Blocker:",
+            "    def find_module(self, name, path=None):",
+            "        return self if name == 'jsonschema' else None",
+            "    def load_module(self, name):",
+            "        raise ImportError('jsonschema blocked for this probe')",
+            "sys.meta_path.insert(0, _Blocker())",
+            "from lib import report_render as RR",
+            "from lib import report as R",
+            "print('imported', bool(R.SARIF_SCHEMA))",
+        ])
+        res = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, res.stderr)
+        self.assertIn("imported True", res.stdout)
+
+    def test_one_invalid_app_does_not_abort_reporting_for_the_others(self):
+        """A schema-invalid document refuses that app, not the whole run.
+
+        Previously an uncaught SarifValidationError escaped render_app() and
+        the per-app loop, so a single finding with a broken URI meant no
+        report at all - and no SUMMARY - for any app.
+        """
+        from lib import report_render as RR
+
+        good_apk, bad_apk, cfg = self._two_workdirs_one_failing_sarif()
+        with mock.patch.object(RR, "render_sarif", side_effect=RR.SarifValidationError("boom")):
+            rc = R.run([bad_apk], fail_on=None, cfg=cfg, fmt="sarif")
+        self.assertEqual(rc, 1, "the app that failed to render must fail the run")
+        reports_dir = Path(cfg.get("paths.reports"))
+        self.assertFalse((reports_dir / "com.example.app-report.sarif").exists(),
+                         "nothing is written for a refused app")
+
+        # Now fail validation only for the one app whose SARIF is broken: the
+        # healthy app must still render and land in the summary.
+        def _validate(doc):
+            pkg = (((doc.get("runs") or [{}])[0].get("properties") or {}).get("package"))
+            return ["runs.0.properties.package: simulated invalid URI"] if pkg == "com.example.app" else []
+
+        with mock.patch.object(RR, "_validate_sarif", side_effect=_validate):
+            rc = R.run([bad_apk, good_apk], cfg=cfg, fmt="sarif")
+        self.assertEqual(rc, 1, "a partial report must not exit 0")
+        summary = (reports_dir / "SUMMARY.md").read_text(encoding="utf-8")
+        self.assertIn("good.example", summary, "the healthy app must still be reported")
+        self.assertTrue((reports_dir / "good.example-report.sarif").exists())
+        self.assertFalse((reports_dir / "com.example.app-report.sarif").exists())
+
+    def test_missing_vendored_schema_refuses_apps_instead_of_aborting(self):
+        """A packaging error is loud and per-app, not a stage abort.
+
+        An incomplete checkout / broken CI cache removes the schema file.  The
+        error is a SarifValidationError like any other, so each app is refused
+        with a message naming the missing file, nothing unvalidated is written,
+        and the run exits 1 - it does not raise past run() and kill the stage.
+        Degrading to an accept-everything validator would instead write SARIF
+        that only looks validated.
+        """
+        from lib import report_render as RR
+
+        good_apk, bad_apk, cfg = self._two_workdirs_one_failing_sarif()
+        reports_dir = Path(cfg.get("paths.reports"))
+        missing = RR.SARIF_SCHEMA.with_name("sarif-schema-missing.json")
+        with mock.patch.object(RR, "SARIF_SCHEMA", missing), \
+             mock.patch.dict(RR._SARIF_VALIDATORS, {}, clear=True):
+            rc = R.run([bad_apk, good_apk], cfg=cfg, fmt="sarif")
+        self.assertEqual(rc, 1)
+        self.assertEqual(list(reports_dir.glob("*.sarif")), [],
+                         "no unvalidated SARIF may be written")
+        self.assertFalse((reports_dir / "SUMMARY.md").exists())
+
+    def _two_workdirs_one_failing_sarif(self):
+        td = tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        root = Path(td.name)
+        work, reports = root / "work", root / "reports"
+        work.mkdir()
+        reports.mkdir()
+        cfg = C.Config({"paths": {"work": str(work), "reports": str(reports)}})
+        paths = []
+        for slug, pkg in (("com.example.app", "com.example.app"),
+                          ("good.example", "good.example")):
+            app = work / slug
+            app.mkdir()
+            apk = root / f"{slug}.apk"
+            apk.write_bytes(b"PK\x03\x04")
+            (app / "apk.path").write_text(str(apk), encoding="utf-8")
+            C.write_json(app / "inventory.json", {"package": pkg})
+            C.write_json(app / "static.json", {"package": pkg, "findings": [
+                {"rule_id": "WEB-SSL-ERROR", "title": "WebView proceeds through TLS errors",
+                 "severity": "critical", "confidence": "likely",
+                 "evidence": "handler.proceed()",
+                 "location": "W.java:10", "sources": ["static"]},
+            ]})
+            paths.append(apk)
+        return paths[0], paths[1], cfg
+
     def test_report_formats_redact_secrets(self):
         token = "ghp_123456789012345678901234567890123456"
         zap_url = f"https://example.com/callback?token={token}"

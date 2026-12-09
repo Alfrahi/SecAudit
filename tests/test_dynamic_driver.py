@@ -1166,6 +1166,31 @@ class TestDynamicPersist(unittest.TestCase):
             self.assertTrue(persisted.get("partial"))
             self.assertEqual(persisted.get("skipped_events"), 1)
 
+    def test_persist_records_a_truncated_event_collection(self):
+        # A capped session is not a complete one: the events that were dropped
+        # are recorded on disk so the report can say the sample was truncated.
+        with tempfile.TemporaryDirectory() as td:
+            outdir = Path(td)
+            counters = {"dropped": 4, "_kept": 6, "by_hook": {"logs": 3, "ipc": 1}}
+            D._persist(outdir, [{"hook": "storage", "data": {"event": "put"}}],
+                       event_counters=counters)
+            persisted = C.read_json(outdir / "findings.json")
+            self.assertEqual(persisted.get("event_truncation"), {
+                "dropped_events": 4, "retained_events": 6,
+                "dropped_by_hook": {"ipc": 1, "logs": 3},
+            })
+            self.assertNotIn("partial", persisted)  # the run itself completed
+            self.assertEqual(persisted.get("skipped_events"), 0)
+
+    def test_persist_without_drops_omits_truncation_entirely(self):
+        with tempfile.TemporaryDirectory() as td:
+            outdir = Path(td)
+            summary = D._persist(outdir, [{"hook": "storage", "data": {"event": "put"}}],
+                                 event_counters={})
+            persisted = C.read_json(outdir / "findings.json")
+            self.assertNotIn("event_truncation", persisted)
+            self.assertEqual(summary.get("event_truncation"), None)
+
 
 class TestDynamicFindings(unittest.TestCase):
     def test_confidence_is_not_hardcoded_confirmed(self):

@@ -586,6 +586,204 @@ class TestFridaScriptErrorsSurface(unittest.TestCase):
         self.assertEqual(findings, [])
 
 
+class TestBoundedEventCollection(unittest.TestCase):
+    """A session's raw event list is capped, and a capped session says so.
+
+    The collector is appended from Frida's message callback, so a chatty app
+    (busy logging / polling hooks) could otherwise grow it without bound and
+    serialise the whole thing into events.json.  The cap is per hook family as
+    well as total, and every drop is counted so the report can state that the
+    retained sample was truncated instead of reading as a clean session.
+    """
+
+    def test_total_cap_stops_unbounded_growth(self):
+        events: list[dict] = []
+        counters: dict = {}
+        for i in range(50):
+            D.append_event(events, {"hook": "logs", "ts": i, "data": {}},
+                           counters=counters, caps=(20, 100))
+        self.assertEqual(len(events), 20)
+        self.assertEqual(counters["dropped"], 30)
+        self.assertEqual(counters["by_hook"], {"logs": 30})
+
+    def test_one_noisy_hook_cannot_starve_the_others(self):
+        events: list[dict] = []
+        counters: dict = {}
+        for i in range(40):
+            D.append_event(events, {"hook": "logs", "ts": i}, counters=counters, caps=(100, 10))
+        for i in range(5):
+            D.append_event(events, {"hook": "crypto", "ts": i}, counters=counters, caps=(100, 10))
+        self.assertEqual(sum(1 for e in events if e["hook"] == "logs"), 10)
+        self.assertEqual(sum(1 for e in events if e["hook"] == "crypto"), 5)
+        self.assertEqual(counters["dropped"], 30)
+        self.assertEqual(counters["by_hook"], {"logs": 30})
+
+    def test_events_are_dropped_in_callback_order_not_randomly(self):
+        # Retention is "first N per family": the earliest events (the launch
+        # window, where the interesting crypto/storage calls happen) survive.
+        events: list[dict] = []
+        for i in range(10):
+            D.append_event(events, {"hook": "ssl", "ts": i}, caps=(5, 5))
+        self.assertEqual([e["ts"] for e in events], [0, 1, 2, 3, 4])
+
+    def test_caps_are_opt_in_and_uncapped_appends_are_unchanged(self):
+        events: list[dict] = []
+        for i in range(2000):
+            self.assertTrue(D.append_event(events, {"hook": "logs", "ts": i}))
+        self.assertEqual(len(events), 2000)
+
+    def test_defaults_cover_a_real_session(self):
+        total, per_hook = D.event_caps({"dynamic": {}})
+        self.assertEqual((total, per_hook), (D.DEFAULT_MAX_EVENTS, D.DEFAULT_MAX_EVENTS_PER_HOOK))
+        self.assertLessEqual(per_hook, total)
+
+    def test_config_values_are_validated_and_bounded(self):
+        self.assertEqual(D.event_caps({"dynamic": {"max_events": 7, "max_events_per_hook": 3}}),
+                         (7, 3))
+        # A per-hook cap above the total cap can never be reached; it is
+        # clamped so the total cap remains the binding bound.
+        self.assertEqual(D.event_caps({"dynamic": {"max_events": 5, "max_events_per_hook": 500}}),
+                         (5, 5))
+        # Garbage / non-positive values fall back to the defaults.
+        self.assertEqual(D.event_caps({"dynamic": {"max_events": 0, "max_events_per_hook": -2}}),
+                         (D.DEFAULT_MAX_EVENTS, D.DEFAULT_MAX_EVENTS_PER_HOOK))
+
+    def test_caps_are_clamped_to_the_documented_ceiling(self):
+        # validate_config's over-max warning says "will be capped at 1000000";
+        # the runtime has to keep that promise.
+        self.assertEqual(
+            D.event_caps({"dynamic": {"max_events": 5_000_000}}),
+            (D.EVENT_CAP_LIMIT, D.DEFAULT_MAX_EVENTS_PER_HOOK),
+        )
+        self.assertEqual(
+            D.event_caps({"dynamic": {"max_events": 5_000_000,
+                                      "max_events_per_hook": 2_000_000}}),
+            (D.EVENT_CAP_LIMIT, D.EVENT_CAP_LIMIT),
+        )
+        self.assertEqual(D.EVENT_CAP_LIMIT, 1_000_000)
+
+    def test_boolean_config_values_are_rejected_not_coerced(self):
+        # ``"max_events": true`` must not become a cap of 1 event (int(True));
+        # it is a type error in the config, so the default applies.
+        self.assertEqual(D.event_caps({"dynamic": {"max_events": True,
+                                                   "max_events_per_hook": True}}),
+                         (D.DEFAULT_MAX_EVENTS, D.DEFAULT_MAX_EVENTS_PER_HOOK))
+
+    def test_every_agent_script_in_the_android_driver_is_capped(self):
+        """The main agent script is the noisiest channel - it must be bound.
+
+        This is a structural pin over ``dynamic/run.py``: every ``_events_to``
+        registration in the driver must pass the session's caps and counters.
+        A new script registration that forgets them fails here instead of
+        leaving one unbounded channel.
+        """
+        source = (ROOT / "audit" / "lib" / "dynamic" / "run.py").read_text(encoding="utf-8")
+        call_sites = [m.start() for m in re.finditer(r"_events_to\(", source)]
+        self.assertGreaterEqual(len(call_sites), 2, call_sites)
+        for start in call_sites:
+            depth = 0
+            for idx in range(start, len(source)):
+                if source[idx] == "(":
+                    depth += 1
+                elif source[idx] == ")":
+                    depth -= 1
+                    if depth == 0:
+                        break
+            call_text = source[start:idx]
+            self.assertIn("caps=event_caps", call_text,
+                          f"_events_to registration without caps: …{call_text}…")
+            self.assertIn("counters=event_counters", call_text,
+                          f"_events_to registration without counters: …{call_text}…")
+
+    def test_events_to_applies_the_bounds_from_the_message_callback(self):
+        events: list[dict] = []
+        counters: dict = {}
+        on_message = D._events_to(events, counters=counters, caps=(3, 3))
+        for i in range(10):
+            on_message({"type": "send", "payload": {"hook": "ssl", "ts": i}}, None)
+        self.assertEqual(len(events), 3)
+        self.assertEqual(counters["dropped"], 7)
+
+    def test_lock_is_taken_for_append_and_bookkeeping(self):
+        # Two writer threads must not lose a count or duplicate an entry.
+        import threading
+
+        events: list[dict] = []
+        counters: dict = {}
+        caps = (5000, 2500)
+
+        def writer(base: int):
+            for i in range(500):
+                D.append_event(events, {"hook": "logs", "ts": base + i},
+                               lock=threading.Lock(), counters=counters, caps=caps)
+
+        threads = [threading.Thread(target=writer, args=(n * 1000,)) for n in range(4)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=10)
+        self.assertEqual(len(events), 2000)
+        self.assertEqual(counters["_kept"], 2000)
+        self.assertEqual(counters["_kept_by_hook"]["logs"], 2000)
+        # Nothing was dropped, so no per-hook drop accounting was created.
+        self.assertEqual(counters.get("dropped", 0), 0)
+        self.assertNotIn("by_hook", counters)
+
+    def test_drop_summary_is_public_and_persistable(self):
+        self.assertEqual(D.drop_summary({}), {})
+        self.assertEqual(D.drop_summary({"dropped": 0, "by_hook": {"logs": 0}}), {})
+        counters = {"dropped": 12, "_kept": 88, "by_hook": {"logs": 12}}
+        summary = D.drop_summary(counters)
+        self.assertEqual(summary, {"dropped_events": 12, "retained_events": 88,
+                                   "dropped_by_hook": {"logs": 12}})
+        # The internal bookkeeping keys never reach the report artefact.
+        self.assertNotIn("_kept", summary)
+
+    def test_drop_summary_tolerates_drops_without_a_family_breakdown(self):
+        # Total-cap drops are attributed to whatever hook they came from, but a
+        # caller may report a count with no per-hook detail: the summary must
+        # still state the truncation rather than lose it.
+        summary = D.drop_summary({"dropped": 3, "_kept": 7})
+        self.assertEqual(summary, {"dropped_events": 3, "retained_events": 7})
+        self.assertNotIn("dropped_by_hook", summary)
+
+    def test_per_hook_cap_binds_without_counters(self):
+        # A caller supplying caps but no counters must not silently skip the
+        # per-hook bound: only the total cap works without bookkeeping unless
+        # the family is counted from the list itself.
+        events: list[dict] = []
+        for i in range(10):
+            D.append_event(events, {"hook": "logs", "ts": i}, caps=(100, 3))
+        self.assertEqual(len(events), 3)
+        for i in range(5):
+            D.append_event(events, {"hook": "crypto", "ts": i}, caps=(100, 3))
+        self.assertEqual([e["hook"] for e in events].count("crypto"), 3)
+
+    def test_concurrent_writers_cannot_exceed_the_per_hook_cap(self):
+        # The check and the append must be one step: interleaved deliveries of
+        # the same hook family must not both pass the bound.
+        import threading
+
+        events: list[dict] = []
+        counters: dict = {}
+        barrier = threading.Barrier(8)
+        caps = (10_000, 40)
+
+        def writer(n: int):
+            barrier.wait()
+            for i in range(40):
+                D.append_event(events, {"hook": "logs", "ts": n * 1000 + i},
+                               counters=counters, caps=caps)
+
+        threads = [threading.Thread(target=writer, args=(n,)) for n in range(8)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(timeout=20)
+        self.assertEqual(sum(1 for e in events if e["hook"] == "logs"), 40,
+                         "a concurrent writer must not slip past the per-hook cap")
+
+
 class TestHookInstallContract(unittest.TestCase):
     """Every install-time `Java.use()` must retry via `__install()`.
 

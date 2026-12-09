@@ -26,6 +26,20 @@ from .. import dynamic as DYN
 from .. import schema as SC
 
 
+# Bounded raw-event collection.  A 60s session on a chatty app can emit far
+# more hook events than the findings derivation can use (the derivation counts
+# rule hits and dedupes, so the 501st identical event adds nothing), and every
+# retained event is both memory and a line of events.json.  20k events total /
+# 5k per hook family is far above any fixture session (the noisiest tracked
+# fixture run stays in the low thousands) while capping the worst case.
+DEFAULT_MAX_EVENTS = 20000
+DEFAULT_MAX_EVENTS_PER_HOOK = 5000
+# Hard ceiling on either cap, mirroring the 1..1000000 range validate_config
+# enforces: the over-max warning promises "will be capped at 1000000", so the
+# runtime has to keep that promise.
+EVENT_CAP_LIMIT = 1_000_000
+
+
 # Hook-name prefix -> dotted module path of the classifier for that platform.
 # Deliberately *data* rather than an import: importing it from here would put
 # this shared leaf back on the Android→iOS edge of the cycle.
@@ -89,7 +103,9 @@ def platform_provider(hook: str | None) -> ModuleType | None:
     return DYN._provider_cache[prefix]
 
 
-def _events_to(findings: list[dict], lock: threading.Lock | None = None):
+def _events_to(findings: list[dict], lock: threading.Lock | None = None,
+               counters: dict[str, Any] | None = None,
+               caps: tuple[int, int] | None = None):
     def on_message(msg, data):
         payload = msg.get("payload") if isinstance(msg, dict) else None
         item: dict | None = None
@@ -106,12 +122,146 @@ def _events_to(findings: list[dict], lock: threading.Lock | None = None):
                 "msg": C.redact(str(msg.get("description", ""))[:200]),
             }}
         if item is not None:
-            if lock is not None:
-                with lock:
-                    findings.append(item)
-            else:
-                findings.append(item)
+            append_event(findings, item, lock=lock, counters=counters, caps=caps)
     return on_message
+
+
+def event_caps(cfg: Any = None) -> tuple[int, int]:
+    """Return ``(total_cap, per_hook_cap)`` for one session's raw event list.
+
+    The bounds exist because the collector is an unbounded ``list`` appended
+    from Frida's message callback (and from the driver's own synthetic events):
+    a chatty app - a busy logging hook, a polling ``getInstalledPackages``
+    callback - can deliver hundreds of thousands of events inside a 60s
+    session, and every one of them is held in memory *and* serialised into
+    ``events.json``.  The cap is per hook family as well as total, so one noisy
+    hook cannot starve the other fifteen of their budget.  The 1,000,000
+    ceiling mirrors ``validate_config``'s upper bound, so the over-max
+    config warning ("will be capped at 1000000") states what actually happens.
+    """
+    dyn = cfg.get("dynamic") if cfg is not None else None
+    dyn = dyn if isinstance(dyn, dict) else {}
+    total = min(_positive_int(dyn.get("max_events"), DEFAULT_MAX_EVENTS),
+                EVENT_CAP_LIMIT)
+    per_hook = min(_positive_int(dyn.get("max_events_per_hook"),
+                                 DEFAULT_MAX_EVENTS_PER_HOOK), total)
+    return total, per_hook
+
+
+def _positive_int(val: Any, default: int) -> int:
+    # A bool is rejected outright: ``int(True) == 1`` would otherwise let a
+    # YAML/JSON ``"max_events": true`` silently truncate a session to a single
+    # event instead of falling back to the default.
+    if isinstance(val, bool) or not isinstance(val, int):
+        return default
+    return val if val > 0 else default
+
+
+def append_event(
+    events: list[dict],
+    item: dict,
+    *,
+    lock: threading.Lock | None = None,
+    counters: dict[str, Any] | None = None,
+    caps: tuple[int, int] | None = None,
+) -> bool:
+    """Append one event under the bounded-collection contract.
+
+    Returns ``True`` when the event was retained.  A dropped event is counted
+    (by hook family) in ``counters`` so the persisted summary can state that
+    the session was truncated and by how much - a silent drop would make a
+    capped session indistinguishable from a clean one in the report.
+
+    The bound check and the append are one atomic step: Frida delivers
+    messages from its own thread, and a check-then-append across two threads
+    lets both writers pass the same per-hook cap.  ``lock`` keeps the
+    *caller's* list and counters consistent with the code around the append
+    (and is what a driver already holding its own lock leaves as ``None``);
+    ``_APPEND_LOCK``, taken innermost and always after ``lock``, is what makes
+    the bound itself atomic.
+
+    ``counters`` carries the *retained* counts, which is what keeps the
+    per-hook bound O(1): a counterless caller falls back to counting the
+    family in the list, which is correct but O(n) - every real driver passes
+    counters, so the slow path is only a defensive one.
+    """
+    total_cap, per_hook_cap = caps if caps else (None, None)
+    hook = str(item.get("hook") or "unknown")
+    if lock is not None:
+        with lock:
+            with _APPEND_LOCK:
+                return _append_locked(events, item, hook, counters, total_cap, per_hook_cap)
+    with _APPEND_LOCK:
+        return _append_locked(events, item, hook, counters, total_cap, per_hook_cap)
+
+
+# Serialises the cap check with the append across every writer.  Held only for
+# a handful of integer comparisons and/or one short list scan, so contention is
+# irrelevant next to Frida's message delivery itself.  Taking it *inside* the
+# caller's lock in both branches keeps a single lock order (caller lock ->
+# _APPEND_LOCK), so the lock=None driver sites cannot deadlock against a
+# locked one.  Deliberately NOT reentrant: nothing re-enters append_event, and
+# a plain lock fails fast (instead of silently nesting) if a future callback
+# path ever tries to.
+_APPEND_LOCK = threading.Lock()
+
+
+def _append_locked(
+    events: list[dict],
+    item: dict,
+    hook: str,
+    counters: dict[str, Any] | None,
+    total_cap: int | None,
+    per_hook_cap: int | None,
+) -> bool:
+    if total_cap is not None and len(events) >= total_cap:
+        _count_drop(counters, hook)
+        return False
+    if per_hook_cap is not None:
+        kept = _kept_for_hook(events, hook, counters)
+        if kept >= per_hook_cap:
+            _count_drop(counters, hook)
+            return False
+    events.append(item)
+    if counters is not None:
+        counters["_kept"] = int(counters.get("_kept") or 0) + 1
+        counters.setdefault("_kept_by_hook", {})[hook] = \
+            int(counters["_kept_by_hook"].get(hook) or 0) + 1
+    return True
+
+
+def _kept_for_hook(events: list[dict], hook: str,
+                   counters: dict[str, Any] | None) -> int:
+    """How many events of this hook family are already retained."""
+    if counters is not None:
+        return int(counters.setdefault("_kept_by_hook", {}).get(hook) or 0)
+    return sum(1 for ev in events if str(ev.get("hook") or "unknown") == hook)
+
+
+def _count_drop(counters: dict[str, Any] | None, hook: str) -> None:
+    if counters is None:
+        return
+    counters["dropped"] = int(counters.get("dropped") or 0) + 1
+    by_hook = counters.setdefault("by_hook", {})
+    by_hook[hook] = int(by_hook.get(hook) or 0) + 1
+
+
+def drop_summary(counters: dict[str, Any] | None) -> dict[str, Any]:
+    """Public, persistable view of the truncation bookkeeping (empty when none)."""
+    if not counters or not int(counters.get("dropped") or 0):
+        return {}
+    by_hook = {
+        str(k): int(v)
+        for k, v in sorted((counters.get("by_hook") or {}).items())
+        if int(v or 0)
+    }
+    out: dict[str, Any] = {
+        "dropped_events": int(counters.get("dropped") or 0),
+        "retained_events": int(counters.get("_kept") or 0),
+    }
+    if by_hook:
+        out["dropped_by_hook"] = by_hook
+    return out
 
 def _persist(
     outdir: Path,
@@ -120,6 +270,7 @@ def _persist(
     *,
     process_coverage: dict[str, Any] | None = None,
     exercise_coverage: dict[str, Any] | None = None,
+    event_counters: dict[str, Any] | None = None,
 ) -> dict:
     """Write the dynamic stage's result JSONs and return the finding summary.
 
@@ -129,7 +280,10 @@ def _persist(
     partial and report.load_findings() still has a file to read.  ``partial``
     is therefore strictly a persistence-failure signal; malformed events that
     the per-event classifier skipped are recorded in ``skipped_events`` without
-    marking the run partial, because the run itself completed.
+    marking the run partial, because the run itself completed.  Events dropped
+    by the bounded-collection caps are recorded the same way
+    (``dropped_events`` / ``dropped_by_hook``): the run completed, but the
+    collected sample was truncated, and the report must say so.
     """
     outdir.mkdir(parents=True, exist_ok=True)
     partial = False
@@ -145,6 +299,19 @@ def _persist(
             engine="dynamic",
         )
         summary["skipped_events"] = sum(int(v) for v in skipped.values()) if skipped else 0
+        truncation = drop_summary(event_counters)
+        if truncation:
+            summary["event_truncation"] = truncation
+            dropped_by_hook = truncation.get("dropped_by_hook") or {}
+            detail = ", ".join(f"{k}={v}" for k, v in dropped_by_hook.items())
+            C.warn(
+                f"dynamic: event collection hit its cap - "
+                f"{truncation['dropped_events']} hook event(s) dropped"
+                + (f" ({detail})" if detail else "")
+                + ". Adjust dynamic.max_events / dynamic.max_events_per_hook to keep "
+                  "more of the session.",
+                module="dynamic",
+            )
         if process_coverage is not None:
             summary["process_coverage"] = process_coverage
         if exercise_coverage is not None:

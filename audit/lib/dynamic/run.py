@@ -210,6 +210,11 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
 
             events: list[dict] = []
             events_lock = threading.Lock()
+            # Truncation bookkeeping for the bounded collection: every append
+            # (Frida callbacks and the driver's own synthetic events alike)
+            # goes through ``DYN.append_event``, so a capped session is recorded, not silently emptied.
+            event_counters: dict[str, Any] = {}
+            event_caps = DYN.event_caps(c)
             child_lock = threading.Lock()
             saved = False
             detaching = False
@@ -268,16 +273,22 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                     }
                     for row in uninst:
                         if row["pid"] not in seen_gap:
-                            events.append({
-                                "hook": "_util",
-                                "ts": 0,
-                                "data": {
+                            DYN.append_event(
+                                events,
+                                {"hook": "_util", "ts": 0, "data": {
                                     "event": "uninstrumented_child_process",
                                     "pid": row["pid"],
                                     "process": row.get("name") or package,
                                     "child_gating_enabled": child_gating_active,
-                                },
-                            })
+                                }},
+                                # already holding events_lock: a second acquire would self-deadlock
+                                lock=None, counters=event_counters, caps=event_caps,
+                            )
+                            # Accounted for whether it landed or was cap-dropped:
+                            # a dropped event is never going to land, and
+                            # re-attempting it at every later checkpoint would
+                            # count drop *attempts* rather than dropped events.
+                            # The same pids survive in process_coverage.
                             seen_gap.add(row["pid"])
                 cov_out: dict[str, Any] = {
                     "spawned_pid": spawned_pid,
@@ -309,6 +320,7 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                         outdir, events, cfg=c,
                         process_coverage=proc_cov,
                         exercise_coverage=exercise_cov,
+                        event_counters=event_counters,
                     )
                     saved = True
                     return summary
@@ -318,6 +330,7 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                         outdir, events, cfg=c,
                         process_coverage=proc_cov,
                         exercise_coverage=exercise_cov,
+                        event_counters=event_counters,
                     )
                     saved = True
                     raise
@@ -430,7 +443,9 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                                 except Exception as cg_exc:
                                     C.warn(f"grandchild gating unavailable on pid {cpid}: {cg_exc}")
                             cscript_l = csess_l.create_script(js)
-                            cscript_l.on("message", DYN._events_to(events, lock=events_lock))
+                            cscript_l.on("message", DYN._events_to(events, lock=events_lock,
+                                                    counters=event_counters,
+                                                    caps=event_caps))
                             cscript_l.load()
                             dev.resume(cpid)
                             child_box["csess"] = csess_l
@@ -460,16 +475,17 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                                 _bounded(lambda s=csess: s.detach(), _DETACH_TIMEOUT_SEC, f"child-late-detach-{cpid}")
                                 return
                             with events_lock:
-                                events.append({
-                                    "hook": "_util",
-                                    "ts": 0,
-                                    "data": {
+                                DYN.append_event(
+                                    events,
+                                    {"hook": "_util", "ts": 0, "data": {
                                         "event": "child_attached",
                                         "pid": cpid,
                                         "identifier": c_ident,
                                         "origin": c_origin,
-                                    },
-                                })
+                                    }},
+                                    # already holding events_lock: a second acquire would self-deadlock
+                                lock=None, counters=event_counters, caps=event_caps,
+                                )
                         except Exception as exc:
                             # Always resume a suspended child on attach/load failure so the
                             # app cannot deadlock; absence from instrumented_pids preserves
@@ -478,15 +494,16 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                             # unbounded call would hang this callback thread too.
                             _bounded(lambda: dev.resume(cpid), _DETACH_TIMEOUT_SEC, f"child-resume-{cpid}")
                             with events_lock:
-                                events.append({
-                                    "hook": "_util",
-                                    "ts": 0,
-                                    "data": {
+                                DYN.append_event(
+                                    events,
+                                    {"hook": "_util", "ts": 0, "data": {
                                         "event": "installer_error",
                                         "cls": f"child_pid_{cpid}",
                                         "msg": C.redact(str(exc)[:160]),
-                                    },
-                                })
+                                    }},
+                                    # already holding events_lock: a second acquire would self-deadlock
+                                lock=None, counters=event_counters, caps=event_caps,
+                                )
 
                     can_listen = callable(getattr(dev, "on", None))
                     can_gate = callable(getattr(session, "enable_child_gating", None))
@@ -523,7 +540,9 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
 
                 def _load_agent():
                     script_l = session.create_script(js)
-                    script_l.on("message", DYN._events_to(events, lock=events_lock))
+                    script_l.on("message", DYN._events_to(events, lock=events_lock,
+                                                          counters=event_counters,
+                                                          caps=event_caps))
                     script_l.load()
                     return script_l
 

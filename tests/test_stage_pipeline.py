@@ -257,6 +257,44 @@ class TestStageCoverage(unittest.TestCase):
         self.assertEqual(dcov["process"]["instrumented_count"], 0)
         self.assertIn("dynamic", COV.render_dynamic_coverage_section(dcov).lower())
 
+        # A truncated event collection is surfaced as truncation, not read as
+        # a complete session, and malformed values degrade to zeroes.
+        C.write_json(pkg_dir / "dynamic" / "findings.json", {
+            "schema_version": "2.0",
+            "findings": [],
+            "event_truncation": {
+                "dropped_events": "not-an-int",
+                "retained_events": None,
+                "dropped_by_hook": {"logs": 12, "quiet": 0},
+            },
+        })
+        dcov = COV.stage_status(pkg_dir)["dynamic"]["dynamic_coverage"]
+        self.assertNotIn("event_truncation", dcov,
+                         "a non-count drop total must not invent truncation")
+        # With neither exercise nor process coverage recorded, and no real
+        # truncation to report, there is no coverage payload at all.
+        self.assertEqual(dcov, {})
+
+        C.write_json(pkg_dir / "dynamic" / "findings.json", {
+            "schema_version": "2.0",
+            "findings": [],
+            "event_truncation": {
+                "dropped_events": 37,
+                "retained_events": 963,
+                "dropped_by_hook": {"logs": 30, "ipc": 7},
+            },
+        })
+        dcov = COV.stage_status(pkg_dir)["dynamic"]["dynamic_coverage"]
+        self.assertEqual(dcov["event_truncation"],
+                         {"dropped_events": 37, "retained_events": 963,
+                          "dropped_by_hook": {"ipc": 7, "logs": 30}})
+        summary_line = COV.dynamic_coverage_summary(dcov)
+        self.assertIn("events_dropped=37", summary_line)
+        self.assertIn("retained=963", summary_line)
+        section = COV.render_dynamic_coverage_section(dcov)
+        self.assertIn("| Hook events dropped by the collection cap | 37", section)
+        self.assertIn("loudest: logs=30", section)
+
 
 class TestStageNotRun(unittest.TestCase):
     """Tests for stage-level not_run results when prerequisites are missing."""
@@ -1069,6 +1107,58 @@ class TestTimeoutProgressHandling(unittest.TestCase):
                 SCA._run_dc([apk], root / "dc", "proj")
 
         self.assertEqual(seen_labels, ["apktool decode", "jadx decompile", "dependency-check"])
+
+
+class TestStageDeadlineContract(unittest.TestCase):
+    """A stage hands one wall-clock deadline to every child it launches."""
+
+    @staticmethod
+    def _sleep_cmd(seconds: float) -> list[str]:
+        return [sys.executable, "-c", f"import time; time.sleep({seconds})"]
+
+    def test_deadline_caps_a_longer_explicit_timeout(self):
+        # A child that would outlive the stage's remaining budget is reaped at
+        # the deadline even when the caller's own timeout is much larger.
+        deadline = time.monotonic() + 0.3
+        p = C.run(self._sleep_cmd(30), timeout=60, deadline=deadline, check=False)
+        self.assertEqual(p.returncode, 124)
+        self.assertIn("timeout after 0.3s", p.stderr)
+
+    def test_deadline_is_narrower_or_wider_than_timeout_whichever_binds(self):
+        # deadline already far out -> the explicit timeout still binds.
+        deadline = time.monotonic() + 60
+        p = C.run(self._sleep_cmd(5), timeout=1, deadline=deadline, check=False)
+        self.assertEqual(p.returncode, 124)
+        self.assertIn("timeout after 1s", p.stderr)
+        # timeout generous -> the deadline binds.
+        deadline = time.monotonic() + 0.3
+        p = C.run(self._sleep_cmd(30), timeout=600, deadline=deadline, check=False)
+        self.assertEqual(p.returncode, 124)
+        self.assertIn("timeout after 0.3s", p.stderr)
+
+    def test_exhausted_deadline_still_launches_and_reaps(self):
+        # An already-expired budget degrades to the floor rather than refusing
+        # to launch: the caller keeps the ordinary 124/TimeoutExpired
+        # contract, and the process group is still reaped.
+        deadline = time.monotonic() - 5
+        p = C.run(self._sleep_cmd(30), deadline=deadline, check=False)
+        self.assertEqual(p.returncode, 124)
+        with self.assertRaises(subprocess.TimeoutExpired):
+            C.run(self._sleep_cmd(30), deadline=deadline, check=True)
+
+    def test_no_deadline_leaves_timeout_semantics_untouched(self):
+        # A caller that never passes a deadline keeps the exact contract it
+        # always had: an int timeout logs as an int, a short command succeeds,
+        # and check=True still raises TimeoutExpired.
+        p = C.run([sys.executable, "-c", "print('ok')"])
+        self.assertEqual((p.returncode, p.stdout.strip()), (0, "ok"))
+
+        p = C.run(self._sleep_cmd(5), timeout=1, check=False)
+        self.assertEqual(p.returncode, 124)
+        self.assertIn("timeout after 1s", p.stderr)  # int form, not "1.0s"
+
+        with self.assertRaises(subprocess.TimeoutExpired):
+            C.run(self._sleep_cmd(5), timeout=1, check=True)
 
 
 if __name__ == "__main__":

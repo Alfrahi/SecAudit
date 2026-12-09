@@ -2388,5 +2388,85 @@ console.log(JSON.stringify({ emitted, blockInvocations, verifyUnpinEvents: emitt
             self.assertTrue(all(t["status"] == "partial" for t in cleartext_tests))
 
 
-if __name__ == "__main__":
-    unittest.main()
+class TestIosDynamicEventCaps(unittest.TestCase):
+    """The iOS driver is bound by the same collection caps as Android's.
+
+    The iOS session attaches its message handler through
+    ``DYN_COMMON._events_to``; without caps a chatty iOS app grows the in-memory
+    list and events.json without limit - exactly the guard the Android driver
+    got.  These tests are behavioural: a chatty session is simulated through the
+    driver's *own registered handler* (the fake agent emits events from
+    ``script.load()``), and the persisted artefacts must show the truncation.
+    """
+
+    def _run_chatty_session(self, cfg, n_events: int):
+        """Run the iOS driver with a fake agent that emits ``n_events`` events.
+
+        Returns ``(rc, findings_doc)`` for the driver's own persist.
+        """
+        def _make_script(*_args, **_kwargs):
+            script = mock.MagicMock()
+            holder: dict[str, object] = {}
+
+            def _on(channel, handler):
+                holder["handler"] = handler
+
+            def _load():
+                # The agent emits through the driver's own registered handler,
+                # so what is tested is exactly the wiring the driver built.
+                emit = holder.get("handler")
+                for i in range(n_events):
+                    emit({"type": "send", "payload": {
+                        "hook": "ios_network", "ts": i,
+                        "data": {"event": "NSURLSession.dataTask",
+                                 "url": f"http://api.example.invalid/item{i}",
+                                 "cleartext": True}}}, None)
+
+            script.on.side_effect = _on
+            script.load.side_effect = _load
+            return script
+
+        fake_proc = mock.MagicMock()
+        fake_proc.pid = 4321
+        fake_proc.name = "Gadget"
+        fake_proc.parameters = {}
+        fake_dev = mock.MagicMock()
+        fake_dev.type = "usb"
+        fake_dev.enumerate_processes.return_value = [fake_proc]
+        fake_dev.attach.return_value.create_script.side_effect = _make_script
+        fake_frida = mock.MagicMock()
+        fake_frida.get_usb_device.return_value = fake_dev
+        with mock.patch.dict(sys.modules, {"frida": fake_frida}), \
+             mock.patch("time.sleep"):
+            rc = IOS.run_ios_dynamic([], pkg="com.example.ioscap", duration=0,
+                                     cfg=cfg, attach=True)
+        work = C.work_dir(cfg=cfg) / "com.example.ioscap"
+        return rc, C.read_json(work / "dynamic" / "findings.json")
+
+    def test_ios_driver_bounds_its_event_collection(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cfg = C.Config({"paths": {"work": str(root / "work"),
+                                      "reports": str(root / "reports")},
+                            "dynamic": {"max_events": 5, "max_events_per_hook": 3}})
+            rc, findings = self._run_chatty_session(cfg, n_events=20)
+            self.assertEqual(rc, 0, rc)
+            # The per-hook cap (3) binds before the total cap (5).
+            self.assertEqual(findings.get("event_truncation"), {
+                "dropped_events": 17,
+                "retained_events": 3,
+                "dropped_by_hook": {"ios_network": 17},
+            })
+            events = C.read_json(root / "work" / "com.example.ioscap"
+                                 / "dynamic" / "events.json")
+            self.assertEqual(len(events), 3, "events.json is bounded too")
+
+    def test_ios_session_under_the_caps_stays_unmarked(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cfg = C.Config({"paths": {"work": str(root / "work"),
+                                      "reports": str(root / "reports")}})
+            rc, findings = self._run_chatty_session(cfg, n_events=12)
+            self.assertEqual(rc, 0, rc)
+            self.assertNotIn("event_truncation", findings,
+                             "a session inside the caps is not a truncated one")

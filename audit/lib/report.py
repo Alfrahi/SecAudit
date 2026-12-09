@@ -117,6 +117,8 @@ from .report_render import (
     render_json,
     render_markdown,
     render_sarif,
+    SarifValidationError,
+    SARIF_SCHEMA,
     IOS_TEMPLATE,
     TEMPLATE,
 )
@@ -643,10 +645,24 @@ def run(apks: list[Path], fail_on: str | None = None,
         return 1
     c = C.as_config(cfg)
     rendered: list[tuple[Path, Path, list[dict]]] = []
+    failed: list[str] = []
     for apk in apks:
-        res = render_app(apk, include_potential=include_potential, cfg=c, fmt=fmt, compact_json=compact_json)
+        try:
+            res = render_app(apk, include_potential=include_potential, cfg=c, fmt=fmt, compact_json=compact_json)
+        except SarifValidationError as exc:
+            # A schema-invalid SARIF document is a defect in *this* app's
+            # findings, so nothing is written for it - but one bad finding must
+            # not abort reporting for every other app in the run, and the
+            # operator must be told which app refused to render and why.
+            failed.append(f"{apk.name}: {exc}")
+            C.err(f"report refused for {apk.name}: {exc}")
+            continue
         rendered.append((apk, res.path, res.findings))
         C.ok(f"report -> {res.path}")
+    if not rendered:
+        C.err("no applications could be reported on"
+              + (f" ({'; '.join(failed)})" if failed else ""))
+        return 1
     summary = C.reports_dir(cfg=c) / "SUMMARY.md"
     existing_rows: dict[str, str] = {}
     existing_notes: dict[str, str] = {}
@@ -833,8 +849,20 @@ def run(apks: list[Path], fail_on: str | None = None,
         if threshold and C.SEV_ORDER.get(worst_eligible, 0) >= threshold:
             C.err(f"findings at or above {fail_on} severity with {effective_conf}+ confidence (worst: {worst_eligible}) - "
                   f"failing as requested by --fail-on")
+            if failed:
+                # Exit 3 (the security gate) wins over the partial-render exit
+                # 1, so say plainly that the report is also incomplete - the
+                # exit code alone cannot carry both signals.
+                C.warn(f"note: the rendered report is also incomplete: {'; '.join(failed)}")
             return 3
         C.ok(f"--fail-on {fail_on} (confidence: {effective_conf}): worst eligible severity across apps is {worst_eligible}")
+    if failed:
+        # Some apps rendered and are in the summary; the ones that refused are
+        # not.  Exit 1 rather than 0 so a pipeline reading the exit code cannot
+        # mistake a partial report for a complete one.
+        C.err(f"report incomplete: {len(failed)} of {len(apks)} app(s) failed to render - "
+              + "; ".join(failed))
+        return 1
     return 0
 
 __all__ = [
@@ -844,7 +872,7 @@ __all__ = [
     "load_baseline", "apply_baseline", "migrate_baseline", "load_findings",
     "apply_arbitration", "apply_taint_corroboration", "partition_app_findings", "redact_finding",
     "render", "render_app", "render_markdown", "render_json", "render_sarif",
-    "render_html", "run", "build_json_report_doc",
+    "render_html", "SarifValidationError", "SARIF_SCHEMA", "run", "build_json_report_doc",
     "compare_reports", "format_compare_text", "export_evidence_bundle",
     "explain_score", "format_explain_score_text",
     "_canonical_rule_id", "_norm", "_sources", "_is_positive",

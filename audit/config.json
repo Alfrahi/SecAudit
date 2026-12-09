@@ -271,6 +271,8 @@
     "uninstall_after": true,
     "enable_child_gating": true,
     "clear_data": true,
+    "max_events": 20000,
+    "max_events_per_hook": 5000,
     "exercise": "none",
     "exercise_max_components": 25,
     "exercise_ui_steps": 15,

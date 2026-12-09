@@ -39,6 +39,10 @@ _READ_CHUNK = 64 * 1024
 _READER_JOIN_TIMEOUT = 5.0
 # Finest heartbeat cadence: a smaller value logs thousands of lines a second.
 _MIN_PROGRESS_INTERVAL = 0.05
+# Wait granted to a child launched after its stage deadline has already passed.
+# A positive floor keeps the ordinary timeout path (kill the group, report 124)
+# instead of introducing a second failure mode for an exhausted budget.
+_DEADLINE_FLOOR = 1.0
 
 
 def child_env(cfg: Config | dict | None = None) -> dict[str, str]:
@@ -151,6 +155,21 @@ def _capture(stream, results: dict[str, tuple[str, bool]], name: str,
         results[name] = (f"... (capture of {name} failed: {type(exc).__name__})", False)
 
 
+def _round_timeout(value: float) -> float | int:
+    """Normalise a wait for readable log lines.
+
+    A deadline-derived budget is a fractional monotonic delta; passing it
+    through untouched makes the timeout message read "timeout after
+    0.2998291s".  Whole seconds keep the integer form the rest of the module
+    already logs ("timeout after 1s" - so a float ``timeout=30.0`` and an
+    integer ``timeout=30`` render identically) and a fractional remainder
+    keeps two decimals: enough precision for a stage budget, not enough to be
+    noise.  The wait itself is unaffected - 30 and 30.0 are the same duration.
+    """
+    val = float(value)
+    return int(val) if val.is_integer() else round(val, 2)
+
+
 def run(
     cmd,
     cwd=None,
@@ -160,6 +179,7 @@ def run(
     capture=True,
     progress_interval: float | None = None,
     progress_label: str | None = None,
+    deadline: float | None = None,
 ) -> subprocess.CompletedProcess:
     """Run a command. Returns CompletedProcess; raises on timeout when check=True.
 
@@ -188,11 +208,32 @@ def run(
     :func:`child_env` under the isolated posture, it is used verbatim; a partial
     ``env`` overlay is still merged over the process environment for
     backward compatibility with callers that only need to add ``JAVA_HOME``.
+
+    ``deadline`` is an absolute ``time.monotonic()`` stamp for the whole stage:
+    the child is waited on for at most ``min(timeout, deadline - now)``.  It is
+    the shared contract for stage budgets (``config.json: budgets``), so a
+    stage hands the same stamp to every child it launches instead of
+    re-deriving a per-child timeout by hand.  An already-expired deadline
+    degrades to ``_DEADLINE_FLOOR`` seconds rather than refusing to launch: the
+    child still starts, is reaped under the ordinary timeout path, and the
+    caller gets the same ``124``/``TimeoutExpired`` contract it always got.
     """
     from .. import common as C
     if isinstance(cmd, str):
         raise TypeError("run() requires a list of argv entries, not a string; "
                         "pass ['sh', '-c', ...] when a shell is genuinely required")
+    if deadline is not None:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            remaining = _DEADLINE_FLOOR
+        budget = float(timeout) if timeout is not None else None
+        timeout = remaining if budget is None else min(budget, remaining)
+    if timeout is not None:
+        # Normalised on *both* paths, so a deadline-derived budget and a plain
+        # ``timeout=`` render identically (30 and 30.0 both log "30s", 0.3
+        # keeps one meaningful decimal) and no caller sees the message format
+        # change depending on which argument bound the wait.
+        timeout = _round_timeout(timeout)
     # Display-only rendering of the command line.  It is redacted once here and
     # reused by every log path (capture failure, reader-thread warning, timeout,
     # failure) so no new call site can forget to mask a `--nvdApiKey <key>` or a

@@ -30,6 +30,10 @@ discrepancy and fix the right doc — don't silently pick one.
   as `error` in `run_manifest.json` and `all` continues, so gate on those with
   `--fail-on-coverage` (exit `4`). `preflight`/`clean` accept the flag but ignore
   it. `report`/`all` exit `3` on `--fail-on SEV` **or** `--fail-on-regression`;
+  `report` also exits `1` when any app's report could not be rendered (a SARIF
+  schema-validation refusal skips that app only — the others still render and
+  land in SUMMARY; if `--fail-on` also fires, exit `3` wins and the
+  partial-render fact is logged as a warning).
   `--compare`/`--bundle` require exactly one `--apk` (guards fire before any
   report work).  The mapping itself is uniform (`lib/pipeline.py:run_stage`);
   before F4 each stage carried its own copy of it and `sbom`'s `not_run` path
@@ -66,7 +70,7 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1608 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1641 passed,
   6 skipped (~60s). No device or network is touched, but the fixture-pipeline
   tests in `TestFindingIdentityStability` do invoke apktool/jadx, so a checkout
   without the vendored tools is not assumed green. (The count is asserted

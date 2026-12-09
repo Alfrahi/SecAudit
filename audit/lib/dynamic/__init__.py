@@ -59,10 +59,17 @@ from .. import schema as SC
 
 from .common import (
     PLATFORM_PROVIDERS,
+    DEFAULT_MAX_EVENTS,
+    DEFAULT_MAX_EVENTS_PER_HOOK,
+    EVENT_CAP_LIMIT,
+    _APPEND_LOCK,
     _events_to,
     _persist,
     _provider_cache,
     _provider_failures,
+    append_event,
+    drop_summary,
+    event_caps,
     platform_provider,
     register_platform_provider,
 )
@@ -152,6 +159,10 @@ __all__ = [
     "BRIDGE", "DEFAULT_HOOKS", "HOOK_DIR", "load_scripts",
     # Event translation and persistence.
     "collect_observations",
+    # Bounded raw-event collection.
+    "append_event", "drop_summary", "event_caps",
+    "DEFAULT_MAX_EVENTS", "DEFAULT_MAX_EVENTS_PER_HOOK", "EVENT_CAP_LIMIT",
+    "_APPEND_LOCK",
     # Cross-platform event-classification contract.
     "PLATFORM_PROVIDERS", "platform_provider", "register_platform_provider",
     "_provider_cache", "_provider_failures",

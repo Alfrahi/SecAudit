@@ -32,6 +32,73 @@ from .report_score import _sdk_findings_cap, _thirdparty_weight
 
 _URI_SCHEME_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
 
+SARIF_SCHEMA = Path(__file__).resolve().parent.parent / "schemas" / "sarif-schema-2.1.0.json"
+
+_SARIF_VALIDATORS: dict[str, Any] = {}
+
+
+class SarifValidationError(ValueError):
+    """A rendered SARIF document violates the vendored 2.1.0 schema."""
+
+
+def _sarif_validator():
+    """Compile (and cache) a validator for the vendored SARIF 2.1.0 schema.
+
+    Mirrors ``sbom._validator_for``: ``validator_for`` picks the draft the
+    schema declares (draft-07 here), ``check_schema`` proves the vendored file
+    itself is well-formed, and format checking is enabled because SARIF
+    constrains URIs to RFC 3986 - a broken URI is a rejected upload even though
+    plain structural validation passes.
+
+    ``jsonschema`` is imported here rather than at module level so the
+    markdown/json/html renderers - and every other consumer of ``lib.report``
+    - do not require a SARIF-only dependency, and so the "schema unavailable"
+    path below is reachable instead of dead code.
+    """
+    import jsonschema
+
+    key = str(SARIF_SCHEMA)
+    validator = _SARIF_VALIDATORS.get(key)
+    if validator is None:
+        schema = json.loads(SARIF_SCHEMA.read_text(encoding="utf-8"))
+        # Guard the schema file itself: a swapped/rebundled schema that merely
+        # parses would silently redefine what "valid SARIF" means here.  Both
+        # the file identity ($id) and the version the schema claims in its
+        # title are checked - a v2.0.0 document renamed to the 2.1.0 filename
+        # is still not SARIF 2.1.0.
+        schema_id = str(schema.get("$id") or "")
+        schema_title = str(schema.get("title") or "")
+        if not schema_id.endswith("sarif-schema-2.1.0.json") \
+                or "Version 2.1.0" not in schema_title:
+            raise SarifValidationError(
+                f"vendored SARIF schema is not 2.1.0 "
+                f"($id {schema_id!r}, title {schema_title!r}); "
+                "refusing to validate against an unexpected schema"
+            )
+        validator_cls = jsonschema.validators.validator_for(schema)
+        validator_cls.check_schema(schema)
+        validator = validator_cls(schema, format_checker=jsonschema.FormatChecker())
+        _SARIF_VALIDATORS[key] = validator
+    return validator
+
+
+def _validate_sarif(doc: Any) -> list[str]:
+    """Validate a SARIF document against the vendored schema; [] when valid."""
+    try:
+        # str() the path parts: a mixed int/str path (array index vs object key
+        # under one parent) would make a plain list() comparison raise TypeError
+        # and turn a validation report into an unhandled stage error.
+        errors = sorted(_sarif_validator().iter_errors(doc),
+                        key=lambda e: [str(p) for p in e.path])
+    except SarifValidationError:
+        raise
+    except Exception as exc:
+        # A missing/corrupt vendored schema or library is a SecAudit packaging
+        # error, not a report defect: report it as such rather than emitting an
+        # unvalidated document as though it had passed.
+        raise SarifValidationError(f"SARIF schema unavailable: {exc}") from exc
+    return [f"{'.'.join(str(p) for p in e.path) or '<root>'}: {e.message}" for e in errors]
+
 TEMPLATE = """# Security Assessment Report — {pkg}
 
 **Target:** {pkg} ({version})
@@ -1433,6 +1500,19 @@ def render_sarif(findings: list[dict], context: dict | None = None) -> str:
         "version": "2.1.0",
         "runs": [run_obj],
     }
+    # Validate before returning, exactly like the SBOM stage validates both
+    # documents against their vendored schemas before anything is written: a
+    # SARIF consumer (CI upload, code-scanning merge protection) rejects the
+    # whole file on one violation, and that rejection would look like an
+    # "empty" scan rather than a broken report.  The document is the one that
+    # gets written - nothing is fixed up, silently or otherwise.
+    errors = _validate_sarif(sarif_doc)
+    if errors:
+        raise SarifValidationError(
+            "SARIF report failed schema validation: "
+            + "; ".join(errors[:5])
+            + (f" (+{len(errors) - 5} more)" if len(errors) > 5 else "")
+        )
     return json.dumps(sarif_doc, indent=2)
 
 
