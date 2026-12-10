@@ -914,7 +914,7 @@ gum-js-loop        0x77000000  49152 (48.0 KiB)      /data/local/tmp/gum-js-loop
         m_inst.assert_called_once()
         self.assertEqual(
             meta,
-            {"prepare_target": True, "installed_here": True, "existing_install_reused": False, "launched_here": True},
+            {"prepare_target": True, "installed_here": True, "existing_install_reused": False, "launched_here": True, "unfrozen_pids": []},
         )
         self.assertTrue(any("monkey" in c for c in adb_calls))
 
@@ -933,7 +933,7 @@ gum-js-loop        0x77000000  49152 (48.0 KiB)      /data/local/tmp/gum-js-loop
         m_no_inst.assert_not_called()
         self.assertEqual(
             meta_running,
-            {"prepare_target": True, "installed_here": False, "existing_install_reused": True, "launched_here": False},
+            {"prepare_target": True, "installed_here": False, "existing_install_reused": True, "launched_here": False, "unfrozen_pids": []},
         )
         self.assertFalse(any("monkey" in c.args for c in m_adb.call_args_list))
 
@@ -951,7 +951,7 @@ gum-js-loop        0x77000000  49152 (48.0 KiB)      /data/local/tmp/gum-js-loop
         m_adb_spawn.assert_not_called()
         self.assertEqual(
             meta_spawn,
-            {"prepare_target": True, "installed_here": False, "existing_install_reused": True, "launched_here": False},
+            {"prepare_target": True, "installed_here": False, "existing_install_reused": True, "launched_here": False, "unfrozen_pids": []},
         )
 
         # 6) Failed monkey launch in attach mode -> unavailable
@@ -974,6 +974,313 @@ gum-js-loop        0x77000000  49152 (48.0 KiB)      /data/local/tmp/gum-js-loop
         # 7) validate_config rejects non-bool prepare_target
         warns = C.validate_config({"analyzers": {"objection": {"prepare_target": "yes"}}})
         self.assertTrue(any("objection.prepare_target" in w for w in warns))
+
+    def test_prepare_live_target_handles_cached_apps_freezer(self):
+        """Frozen cached-apps targets are detected, thawed (when permitted), or degrade cleanly."""
+        cfg_prep = self._cfg({"analyzers": {"objection": {"prepare_target": True}}})
+        cgroup_out = "4:memory:/\n3:cpuset:/background\n0::/uid_10263/pid_111\n"
+        state = {"frozen": True}
+
+        def fake_adb(*args, **kwargs):
+            joined = " ".join(str(a) for a in args)
+            if "pidof" in args:
+                return SimpleNamespace(returncode=0, stdout="111\n", stderr="")
+            if "cat" in args and "/proc/111/cgroup" in joined:
+                return SimpleNamespace(returncode=0, stdout=cgroup_out, stderr="")
+            if "cat" in args and "cgroup.events" in joined:
+                out = "populated 1\nfrozen 1\n" if state["frozen"] else "populated 1\nfrozen 0\n"
+                return SimpleNamespace(returncode=0, stdout=out, stderr="")
+            if "unfreeze" in args or "monkey" in args:
+                state["frozen"] = False
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        # 1) Frozen + prepare_target: am unfreeze + foreground relaunch, then proceeds
+        with mock.patch.object(FS, "ensure_running", return_value=True), \
+                mock.patch.object(D, "pkg_installed", return_value=True), \
+                mock.patch.object(D, "adb", side_effect=fake_adb) as m_adb:
+            meta = OBJ._prepare_live_target(
+                "emulator-5554",
+                apk_path=self.apk,
+                package="com.example.app",
+                mode="attach",
+                cfg=cfg_prep,
+            )
+        self.assertEqual(
+            meta,
+            {"prepare_target": True, "installed_here": False, "existing_install_reused": True,
+             "launched_here": False, "unfrozen_pids": ["111"]},
+        )
+        self.assertTrue(any("unfreeze" in c.args for c in m_adb.call_args_list))
+        self.assertTrue(any("monkey" in c.args for c in m_adb.call_args_list))
+
+        # 2) Frozen + prepare_target=False: unavailable with actionable message, zero device mutation
+        state["frozen"] = True
+        calls_no_prep: list[tuple] = []
+
+        def fake_adb_no_prep(*args, **kwargs):
+            calls_no_prep.append(args)
+            return fake_adb(*args, **kwargs)
+
+        with mock.patch.object(FS, "ensure_running", return_value=True), \
+                mock.patch.object(D, "pkg_installed", return_value=True), \
+                mock.patch.object(D, "adb", side_effect=fake_adb_no_prep):
+            with self.assertRaises(OBJ.ObjectionStageError) as ctx_frozen:
+                OBJ._prepare_live_target(
+                    "emulator-5554",
+                    apk_path=self.apk,
+                    package="com.example.app",
+                    mode="attach",
+                    cfg=self._cfg(),
+                )
+        self.assertEqual(ctx_frozen.exception.outcome, "unavailable")
+        self.assertIn("cached-apps freezer", str(ctx_frozen.exception))
+        # Detection is read-only: the cgroup.events cat ran, but nothing mutated the device.
+        self.assertTrue(any("cgroup.events" in " ".join(map(str, c)) for c in calls_no_prep))
+        self.assertFalse(any("unfreeze" in c for c in calls_no_prep))
+        self.assertFalse(any("monkey" in c for c in calls_no_prep))
+
+        # 3) Still frozen after unfreeze -> unavailable
+        state["frozen"] = True
+
+        def fake_adb_stuck(*args, **kwargs):
+            if "unfreeze" in args or "monkey" in args:
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
+            return fake_adb(*args, **kwargs)
+
+        with mock.patch.object(FS, "ensure_running", return_value=True), \
+                mock.patch.object(D, "pkg_installed", return_value=True), \
+                mock.patch.object(D, "adb", side_effect=fake_adb_stuck):
+            with self.assertRaises(OBJ.ObjectionStageError) as ctx_stuck:
+                OBJ._prepare_live_target(
+                    "emulator-5554",
+                    apk_path=self.apk,
+                    package="com.example.app",
+                    mode="attach",
+                    cfg=cfg_prep,
+                )
+        self.assertEqual(ctx_stuck.exception.outcome, "unavailable")
+        self.assertIn("still cgroup-frozen", str(ctx_stuck.exception))
+
+        # 4) Unreadable cgroup state (no root) degrades to a normal run, never a crash
+        def fake_adb_denied(*args, **kwargs):
+            if "cat" in args:
+                return SimpleNamespace(returncode=1, stdout="", stderr="Permission denied")
+            return fake_adb(*args, **kwargs)
+
+        state["frozen"] = True
+        with mock.patch.object(FS, "ensure_running", return_value=True), \
+                mock.patch.object(D, "pkg_installed", return_value=True), \
+                mock.patch.object(D, "adb", side_effect=fake_adb_denied):
+            meta_denied = OBJ._prepare_live_target(
+                "emulator-5554",
+                apk_path=self.apk,
+                package="com.example.app",
+                mode="attach",
+                cfg=cfg_prep,
+            )
+        self.assertEqual(meta_denied["unfrozen_pids"], [])
+
+        # 5) Spawn mode never touches the freezer path (fresh process is unfrozen)
+        with mock.patch.object(FS, "ensure_running", return_value=True), \
+                mock.patch.object(D, "pkg_installed", return_value=True), \
+                mock.patch.object(D, "adb", side_effect=fake_adb) as m_adb_spawn:
+            meta_spawn = OBJ._prepare_live_target(
+                "emulator-5554",
+                apk_path=self.apk,
+                package="com.example.app",
+                mode="spawn",
+                cfg=cfg_prep,
+            )
+        m_adb_spawn.assert_not_called()
+        self.assertEqual(meta_spawn["unfrozen_pids"], [])
+
+        # 6) The residual frida-core frozen-attach failure classifies as unavailable
+        frozen_err = (
+            "objection exited 1: Traceback (most recent call last):\n"
+            '  File "/x/.venv-analyzers/lib64/python3.13/site-packages/frida/__init__.py", '
+            "line 240, in _invoke\\nraise error\\n"
+            "frida.TimedOutError: unexpectedly timed out while waiting for stop from process with PID 13578"
+        )
+        exc = OBJ._classify_cli_failure(frozen_err, "objection exited 1")
+        self.assertEqual(exc.outcome, "unavailable")
+        self.assertEqual(OBJ._classify_cli_failure("some other CLI failure", "objection exited 1").outcome, "error")
+
+        # 7) cgroup v1 / hybrid system (no 0:: unified-hierarchy line) -> freezer
+        #    detection implicitly skipped, stage proceeds normally
+        def fake_adb_v1(*args, **kwargs):
+            if "cat" in args and "/proc/111/cgroup" in " ".join(str(a) for a in args):
+                return SimpleNamespace(
+                    returncode=0,
+                    stdout="1:name=systemd:/user.slice\n2:memory:/bg\n",
+                    stderr="",
+                )
+            return fake_adb(*args, **kwargs)
+
+        state["frozen"] = True
+        with mock.patch.object(FS, "ensure_running", return_value=True), \
+                mock.patch.object(D, "pkg_installed", return_value=True), \
+                mock.patch.object(D, "adb", side_effect=fake_adb_v1):
+            meta_v1 = OBJ._prepare_live_target(
+                "emulator-5554",
+                apk_path=self.apk,
+                package="com.example.app",
+                mode="attach",
+                cfg=cfg_prep,
+            )
+        self.assertEqual(meta_v1["unfrozen_pids"], [])
+
+        # 8) cgroup.events read contract: only a successful read with the exact
+        #    `frozen 0|1` line is trusted; failed reads and junk never parse
+        with mock.patch.object(D, "adb", return_value=SimpleNamespace(
+                returncode=1, stdout="cat: frozen 1: Permission denied", stderr="")):
+            self.assertIsNone(OBJ._cgroup_frozen("emulator-5554", "/uid_1/pid_2"))
+        with mock.patch.object(D, "adb", return_value=SimpleNamespace(
+                returncode=0, stdout="frozen yes\n", stderr="")):
+            self.assertIsNone(OBJ._cgroup_frozen("emulator-5554", "/uid_1/pid_2"))
+        with mock.patch.object(D, "adb", return_value=SimpleNamespace(
+                returncode=0, stdout="populated 1\nfrozen 0\n", stderr="")):
+            self.assertIs(OBJ._cgroup_frozen("emulator-5554", "/uid_1/pid_2"), False)
+        with mock.patch.object(D, "adb", return_value=SimpleNamespace(
+                returncode=0, stdout="populated 1\nfrozen 1\n", stderr="")):
+            self.assertIs(OBJ._cgroup_frozen("emulator-5554", "/uid_1/pid_2"), True)
+
+    def test_stop_timeout_classified_beyond_detail_window(self):
+        """The stop-timeout token is matched against full stderr, not only the 300-char tail."""
+        token_line = "frida.TimedOutError: unexpectedly timed out while waiting for stop from process with PID 9"
+
+        def fake_popen_factory(stderr_text):
+            def fake_popen(cmd, **kwargs):
+                proc = mock.MagicMock()
+                proc.stdout = io.BytesIO(b"")
+                proc.stderr = io.BytesIO(stderr_text.encode("utf-8"))
+                proc.wait.return_value = 1
+                return proc
+            return fake_popen
+
+        argv = ["objection", "-S", "emulator-5554", "-n", "com.x", "run", "env"]
+
+        # Token pushed out of the 300-char detail window by trailing output still
+        # classifies as unavailable, and classify_src preserves the full source
+        with mock.patch("subprocess.Popen", side_effect=fake_popen_factory(f"{token_line}\n{'y' * 400}")):
+            with self.assertRaises(OBJ.ObjectionStageError) as ctx_window:
+                OBJ._run_single_command(argv, timeout=5, max_output=10000, cfg={"analyzers": {"objection": {}}})
+        self.assertEqual(ctx_window.exception.outcome, "unavailable")
+        self.assertNotIn("unexpectedly timed out", str(ctx_window.exception))
+        self.assertIn("unexpectedly timed out", ctx_window.exception.classify_src)
+
+        # The same stderr without the token stays a hard error
+        with mock.patch("subprocess.Popen", side_effect=fake_popen_factory(f"some other failure\n{'y' * 400}")):
+            with self.assertRaises(OBJ.ObjectionStageError) as ctx_other:
+                OBJ._run_single_command(argv, timeout=5, max_output=10000, cfg={"analyzers": {"objection": {}}})
+        self.assertEqual(ctx_other.exception.outcome, "error")
+
+    def test_live_run_recovers_after_refreeze(self):
+        """A mid-batch cached-apps re-freeze is re-thawed once per command when permitted."""
+        pkg = "com.example.objapp"
+        wd = self.work / pkg
+        wd.mkdir(parents=True, exist_ok=True)
+        C.write_json(wd / "inventory.json", {"package": pkg})
+
+        def make_popen_calls(calls, failure_stderr=None):
+            failure_stderr = failure_stderr or (
+                "objection: frida.TimedOutError: unexpectedly timed out while "
+                "waiting for stop from process with PID 14780\n"
+            )
+
+            def fake_popen(cmd, **kwargs):
+                proc = mock.MagicMock()
+                if not calls:
+                    proc.stdout = io.BytesIO(b"")
+                    proc.stderr = io.BytesIO(failure_stderr.encode("utf-8"))
+                    proc.wait.return_value = 1
+                else:
+                    proc.stdout = io.BytesIO(
+                        b"Documents Path       /data/user/0/com.example.objapp/files\n"
+                    )
+                    proc.stderr = io.BytesIO(b"")
+                    proc.wait.return_value = 0
+                calls.append(cmd)
+                return proc
+            return fake_popen
+
+        cfg_live = self._cfg({
+            "analyzers": {
+                "objection": {
+                    "prepare_target": True,
+                    "commands": ["env"],
+                }
+            }
+        })
+        # 1) Frozen detected on the retry check -> thaw + verify + retry succeeds
+        calls: list = []
+        with mock.patch.object(OBJ, "objection_bin", return_value="/usr/bin/objection"), \
+                mock.patch.object(OBJ, "_probe_cli_capabilities", return_value=("1.12.5", "-n", True, True)), \
+                mock.patch.object(D, "list_devices", return_value=[{"serial": "emulator-5554"}]), \
+                mock.patch.object(D, "is_emulator", return_value=True), \
+                mock.patch.object(
+                    OBJ,
+                    "_prepare_live_target",
+                    return_value={"installed_here": False, "launched_here": False, "unfrozen_pids": []},
+                ), \
+                mock.patch.object(OBJ, "_frozen_target_pids", side_effect=[["14780"], []]), \
+                mock.patch.object(OBJ, "_unfreeze_target", return_value=True) as m_unfreeze, \
+                mock.patch.object(OBJ, "_launch_target_app", return_value=True), \
+                mock.patch("subprocess.Popen", side_effect=make_popen_calls(calls)):
+            res = OBJ.scan_apk(self.apk, wd, cfg=cfg_live)
+        self.assertEqual(res["commands_run"], ["env"])
+        self.assertEqual(calls[0], calls[1])  # the same argv was retried once
+        m_unfreeze.assert_called_once()
+        sess = C.read_json(wd / OBJ.SESSION_RECORD_REL)
+        self.assertEqual(sess["live"]["refreeze_recoveries"], 1)
+
+        # 1b) Token pushed beyond the 300-char detail window: classification and
+        #     the recovery trigger must agree (exc.classify_src carries the token)
+        calls_out: list = []
+        with mock.patch.object(OBJ, "objection_bin", return_value="/usr/bin/objection"), \
+                mock.patch.object(OBJ, "_probe_cli_capabilities", return_value=("1.12.5", "-n", True, True)), \
+                mock.patch.object(D, "list_devices", return_value=[{"serial": "emulator-5554"}]), \
+                mock.patch.object(D, "is_emulator", return_value=True), \
+                mock.patch.object(
+                    OBJ,
+                    "_prepare_live_target",
+                    return_value={"installed_here": False, "launched_here": False, "unfrozen_pids": []},
+                ), \
+                mock.patch.object(OBJ, "_frozen_target_pids", side_effect=[["14780"], []]), \
+                mock.patch.object(OBJ, "_unfreeze_target", return_value=True), \
+                mock.patch.object(OBJ, "_launch_target_app", return_value=True), \
+                mock.patch("subprocess.Popen", side_effect=make_popen_calls(
+                    calls_out,
+                    failure_stderr=(
+                        "objection: frida.TimedOutError: unexpectedly timed out while "
+                        f"waiting for stop from process with PID 14780\n{'y' * 400}\n"
+                    ),
+                )):
+            res_out = OBJ.scan_apk(self.apk, wd, cfg=cfg_live)
+        self.assertEqual(res_out["commands_run"], ["env"])
+        self.assertEqual(len(calls_out), 2)  # recovered despite the truncated message
+
+        # 2) Without prepare_target the failure propagates; no recovery is attempted
+        cfg_no_prep = self._cfg({"analyzers": {"objection": {"commands": ["env"]}}})
+        calls2: list = []
+        with mock.patch.object(OBJ, "objection_bin", return_value="/usr/bin/objection"), \
+                mock.patch.object(OBJ, "_probe_cli_capabilities", return_value=("1.12.5", "-n", True, True)), \
+                mock.patch.object(D, "list_devices", return_value=[{"serial": "emulator-5554"}]), \
+                mock.patch.object(D, "is_emulator", return_value=True), \
+                mock.patch.object(
+                    OBJ,
+                    "_prepare_live_target",
+                    return_value={"installed_here": False, "launched_here": False, "unfrozen_pids": []},
+                ), \
+                mock.patch.object(OBJ, "_frozen_target_pids") as m_frozen, \
+                mock.patch.object(OBJ, "_unfreeze_target") as m_unfreeze2, \
+                mock.patch("subprocess.Popen", side_effect=make_popen_calls(calls2)):
+            with self.assertRaises(OBJ.ObjectionStageError) as ctx_refreeze:
+                OBJ.scan_apk(self.apk, wd, cfg=cfg_no_prep)
+        self.assertEqual(ctx_refreeze.exception.outcome, "unavailable")
+        self.assertEqual(len(calls2), 1)  # no retry
+        m_frozen.assert_not_called()
+        m_unfreeze2.assert_not_called()
 
 
 if __name__ == "__main__":
