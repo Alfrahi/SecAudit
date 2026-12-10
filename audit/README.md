@@ -1711,7 +1711,18 @@ declarations and the iOS-capable set in sync.
   or launch targets—set `prepare_target: true` to opt into auto-starting cached
   `frida-server`, installing missing APKs, and launching for `attach`, noting
   that any already-installed matching package ID on the device is reused without
-  APK hash verification) or parses saved analyst session
+  APK hash verification. Before attaching in `attach` mode the plugin also
+  detects targets suspended by Android's cached-apps freezer (cgroup v2
+  `frozen 1` under `/sys/fs/cgroup/uid_<uid>/pid_<pid>/`), which frida-core
+  cannot ptrace-attach to (the injection stop never arrives and the attach
+  times out): with `prepare_target: true` it thaws the app (`am unfreeze`) and
+  re-foregrounds it so it is not immediately re-frozen between commands;
+  otherwise the stage degrades to `unavailable` with remediation guidance;
+  a target that re-freezes between the check and a later attach fails that
+  command with the same `unavailable` classification (`objection exited 1: …`,
+  no extra remediation text), and with `prepare_target: true` the plugin
+  re-thaws it once per command before the failure stands) or parses saved
+  analyst session
   transcripts (`dynamic/objection/session.log`, or `analyzers.objection.session_file`
   confined within `workdir` or the repository root — absolute paths outside
   these directories are rejected; transcripts under `$HOME` or elsewhere
@@ -2381,7 +2392,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1641 passed, 6 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1644 passed, 6 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

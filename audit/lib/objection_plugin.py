@@ -81,6 +81,10 @@ _SHELL_META_RE = re.compile(r"[;&|`$><\\]")
 _URL_SCHEME_RE = re.compile(r"^(?:[a-zA-Z][a-zA-Z0-9+.-]*://|//)")
 _LOCAL_SERIAL_RE = re.compile(r"^[A-Za-z0-9._-]+$")
 _PKG_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)+$")
+# cgroup v2 unified-hierarchy line in `/proc/<pid>/cgroup`, e.g. `0::/uid_10263/pid_13578`.
+# The captured device-supplied path is concatenated into a further adb `cat` argument,
+# so the character class deliberately excludes `.`: `..` traversal segments can never match.
+_CGROUP_V2_RE = re.compile(r"^0::(/[A-Za-z0-9_/-]+)$")
 _VERSION_RE = re.compile(r"\bobjection\b(?:\s+version)?[:\s/]*v?(\d+\.\d+(?:\.\d+)?)", re.IGNORECASE)
 _PROMPT_CMD_RE = re.compile(r"^(?:\([^)]*\)\s*(?:\[[^\]]*\]\s*)?#\s*|>>>\s*)(.+)$")
 _FRIDA_OWN_RE = re.compile(r"frida[-_]?(?:agent|gadget)|gum-js-loop", re.IGNORECASE)
@@ -152,6 +156,12 @@ _SENSITIVE_ENV_SUBSTRINGS = (
     "CREDENTIAL",
 )
 
+# frida-core's Linux injector never receives the ptrace stop when the target
+# is suspended by the Android cached-apps freezer (cgroup v2 `frozen 1`); the
+# attach then fails with `TimedOutError: unexpectedly timed out while waiting
+# for stop from process with PID <pid>` (frida-core#1317).
+_STOP_TIMEOUT_TOKEN = "unexpectedly timed out while waiting for stop"
+
 _UNAVAILABLE_ERR_TOKENS = (
     "no such file or directory",
     "unable to connect",
@@ -161,6 +171,7 @@ _UNAVAILABLE_ERR_TOKENS = (
     "not running on the target",
     "need gadget to attach",
     "failed to attach",
+    _STOP_TIMEOUT_TOKEN,
     "device not found",
     "process not found",
     "no usb device",
@@ -173,12 +184,21 @@ class ObjectionStageError(C.StageUnavailable):
 
     Callers should inspect ``exc.outcome`` (``not_run``, ``unavailable``,
     ``timeout``, or ``error``) rather than assuming ``C.StageUnavailable``
-    always implies a missing binary.
+    always implies a missing binary. ``classify_src`` (when set) preserves the
+    full classification source the outcome was derived from — the exception
+    ``msg`` may itself be truncated to the detail window.
     """
 
-    def __init__(self, msg: str, *, outcome: str = "unavailable") -> None:
+    def __init__(
+        self,
+        msg: str,
+        *,
+        outcome: str = "unavailable",
+        classify_src: str | None = None,
+    ) -> None:
         super().__init__(msg)
         self.outcome = outcome
+        self.classify_src = classify_src
 
 
 def _objection_cfg(cfg: C.Config | dict | None = None) -> dict[str, Any]:
@@ -816,11 +836,15 @@ def _live_objection_guard(
             _LIVE_LOCK.release()
 
 
-def _classify_cli_failure(raw_err: str, msg: str) -> ObjectionStageError:
+def _classify_cli_failure(
+    raw_err: str,
+    msg: str,
+    *,
+    classify_src: str | None = None,
+) -> ObjectionStageError:
     low = raw_err.lower()
-    if any(tok in low for tok in _UNAVAILABLE_ERR_TOKENS):
-        return ObjectionStageError(msg, outcome="unavailable")
-    return ObjectionStageError(msg, outcome="error")
+    outcome = "unavailable" if any(tok in low for tok in _UNAVAILABLE_ERR_TOKENS) else "error"
+    return ObjectionStageError(msg, outcome=outcome, classify_src=classify_src)
 
 
 def _prepare_target_enabled(cfg: C.Config | dict | None = None) -> bool:
@@ -834,15 +858,25 @@ def _prepare_target_enabled(cfg: C.Config | dict | None = None) -> bool:
 _IDUND_NOISE_RE = re.compile(r"^(?:\d{2}:\d{2}:\d{2}\s+)?Unable to start idund:")
 
 
-def _extract_cli_error_detail(raw_out: str, raw_err: str) -> str:
-    """Return redacted CLI error detail without letting Frida idund stderr noise mask stdout."""
+def _clean_cli_stderr(raw_err: str) -> str:
+    """Return ANSI-stripped, idund-noise-dropped stderr (callers pass redacted input).
+
+    The same cleaning the detail message applies, but without the 300-char
+    truncation, so failure classification can match tokens anywhere in the
+    filtered stderr while noise lines can never contribute a token.
+    """
     err_lines = []
     for ln in (raw_err or "").splitlines():
         clean_ln = _ANSI_ESCAPE_RE.sub("", ln).strip()
         if not clean_ln or _IDUND_NOISE_RE.match(clean_ln):
             continue
         err_lines.append(clean_ln)
-    clean_err = "\n".join(err_lines).strip()
+    return "\n".join(err_lines).strip()
+
+
+def _extract_cli_error_detail(raw_out: str, raw_err: str) -> str:
+    """Return redacted CLI error detail without letting Frida idund stderr noise mask stdout."""
+    clean_err = _clean_cli_stderr(raw_err)
     if clean_err:
         return clean_err[-300:] if len(clean_err) > 300 else clean_err
     clean_out = C.redact((raw_out or "").strip())
@@ -864,10 +898,109 @@ def _remaining_budget(deadline: float | None, what: str) -> float | None:
     return rem
 
 
+def _target_pids(serial: str, package: str, *, timeout: int = 15) -> list[str]:
+    """Return the live PIDs of ``package`` on ``serial`` (empty when not running)."""
+    p = D.adb("-s", serial, "shell", "pidof", package, timeout=max(1, int(timeout)))
+    if p.returncode != 0:
+        return []
+    return [tok for tok in (p.stdout or "").split() if tok.strip().isdigit()]
+
+
 def _is_target_running(serial: str, package: str, *, timeout: int = 15) -> bool:
     """Return True when ``package`` has a live process on ``serial``."""
-    p = D.adb("-s", serial, "shell", "pidof", package, timeout=max(1, int(timeout)))
-    return p.returncode == 0 and bool((p.stdout or "").strip())
+    return bool(_target_pids(serial, package, timeout=timeout))
+
+
+def _proc_cgroup_v2_path(serial: str, pid: str, *, timeout: int = 10) -> str | None:
+    """Return the process's cgroup v2 hierarchy path, or None when unavailable."""
+    p = D.adb("-s", serial, "shell", "cat", f"/proc/{pid}/cgroup", timeout=max(1, int(timeout)))
+    for ln in (p.stdout or "").splitlines():
+        m = _CGROUP_V2_RE.match(ln.strip())
+        if m:
+            return m.group(1)
+    return None
+
+
+def _cgroup_frozen(serial: str, cgroup_path: str, *, timeout: int = 10) -> bool | None:
+    """Return the cgroup v2 freezer flag for ``cgroup_path`` (None when unreadable).
+
+    Reading ``cgroup.events`` requires root (or an ``adb root`` userdebug build);
+    when the read fails the state is unknown and callers must proceed — the
+    residual failure mode is the stop-timeout classification below, not a crash.
+    Only a successful read is parsed, and only the exact ``frozen 0|1`` line is
+    trusted, so error text on stdout can never yield a false freezer verdict.
+    """
+    p = D.adb(
+        "-s", serial, "shell", "cat", f"/sys/fs/cgroup{cgroup_path}/cgroup.events",
+        timeout=max(1, int(timeout)),
+    )
+    if p.returncode != 0:
+        return None
+    for ln in (p.stdout or "").splitlines():
+        parts = ln.split()
+        if len(parts) == 2 and parts[0] == "frozen":
+            if parts[1] in ("0", "1"):
+                return parts[1] == "1"
+            return None
+    return None
+
+
+def _frozen_target_pids(
+    serial: str,
+    package: str,
+    *,
+    timeout: int = 15,
+    deadline: float | None = None,
+) -> list[str]:
+    """Return the subset of ``package`` PIDs suspended by the cgroup v2 freezer.
+
+    ``pidof`` lists frozen PIDs just like running ones, so a cached-apps-freezer
+    suspension is invisible to the plain running check yet fatal to frida-core's
+    ptrace-based injection. Returns ``[]`` on cgroup v1 / hybrid systems (no
+    unified-hierarchy ``0::`` entry in ``/proc/<pid>/cgroup``), where freezer
+    detection is implicitly skipped — the cached-apps freezer itself requires
+    the cgroup v2 hierarchy. When ``deadline`` is given, each adb call is capped
+    at the remaining stage budget so many-PID scans cannot overrun the deadline.
+    """
+    frozen: list[str] = []
+    for pid in _target_pids(serial, package, timeout=timeout):
+        if deadline is not None:
+            rem = deadline - time.monotonic()
+            if rem <= 0.5:
+                break
+            timeout = max(1, min(timeout, int(rem)))
+        cg = _proc_cgroup_v2_path(serial, pid, timeout=timeout)
+        if not cg:
+            continue
+        if _cgroup_frozen(serial, cg, timeout=timeout):
+            frozen.append(pid)
+    return frozen
+
+
+def _unfreeze_target(serial: str, package: str, *, deadline: float | None = None) -> bool:
+    """Thaw a cached-apps-freezer-frozen target via ``am unfreeze``.
+
+    Returns the adb returncode only; callers must verify the thawed state, since
+    unsupported/old ``am`` builds report failure without the freezer state being
+    the blocker.
+    """
+    rem = _remaining_budget(deadline, f"unfreezing '{package}'")
+    unfreeze_timeout = 15 if rem is None else max(1, min(15, int(rem)))
+    p = D.adb("-s", serial, "shell", "am", "unfreeze", package, timeout=unfreeze_timeout)
+    return p.returncode == 0
+
+
+def _is_refreeze_failure(exc: ObjectionStageError) -> bool:
+    """True when a command failure matches the cached-apps-freezer attach timeout.
+
+    Matches against ``exc.classify_src`` (the full classification source) so the
+    recovery trigger uses the same window as the outcome classification — the
+    exception message alone may be truncated to the 300-char detail window.
+    Used to distinguish a mid-batch re-freeze (recoverable by re-thawing) from
+    any other attach failure, which must propagate unchanged.
+    """
+    src = exc.classify_src if exc.classify_src is not None else str(exc)
+    return exc.outcome == "unavailable" and _STOP_TIMEOUT_TOKEN in src
 
 
 def _launch_target_app(
@@ -908,7 +1041,7 @@ def _prepare_live_target(
     mode: str,
     cfg: C.Config | dict | None = None,
     deadline: float | None = None,
-) -> dict[str, bool]:
+) -> dict[str, Any]:
     """Verify (and optionally bootstrap) frida-server, APK install, and running process."""
     c = C.as_config(cfg)
     prepare_target = _prepare_target_enabled(c)
@@ -967,6 +1100,7 @@ def _prepare_live_target(
         )
 
     launched_here = False
+    unfrozen_pids: list[str] = []
     if mode == "attach":
         rem_pid = _remaining_budget(deadline, f"checking process '{package}'")
         pid_timeout = 15 if rem_pid is None else max(1, min(15, int(rem_pid)))
@@ -989,11 +1123,85 @@ def _prepare_live_target(
                     outcome="unavailable",
                 )
             launched_here = True
+        else:
+            # A process we just launched cannot be cached yet; only pre-existing
+            # processes may already be suspended by the cached-apps freezer.
+            rem_frz = _remaining_budget(deadline, f"freezer check for '{package}'")
+            frozen_pids = _frozen_target_pids(
+                serial, package,
+                timeout=15 if rem_frz is None else max(1, min(15, int(rem_frz))),
+                deadline=deadline,
+            )
+            if frozen_pids:
+                if not prepare_target:
+                    raise ObjectionStageError(
+                        f"target app {package} is suspended by the Android cached-apps freezer "
+                        f"on {serial} (frozen pid(s): {', '.join(frozen_pids)}); frida cannot attach "
+                        "to a frozen process. Foreground or unfreeze it "
+                        f"('adb shell am unfreeze {package}'), or set "
+                        "analyzers.objection.prepare_target=true, or use "
+                        "analyzers.objection.mode=spawn",
+                        outcome="unavailable",
+                    )
+                C.log(
+                    f"objection: {package} is cgroup-frozen (pid(s) {', '.join(frozen_pids)}); "
+                    f"unfreezing on {serial}"
+                )
+                unfroze_rc = _unfreeze_target(serial, package, deadline=deadline)
+                if not unfroze_rc:
+                    # Old am builds or transient failures: verification below, not
+                    # the exit code, decides whether the target actually thawed.
+                    C.warn(
+                        f"objection: 'am unfreeze {package}' failed on {serial}; "
+                        "verifying freezer state directly"
+                    )
+                # Re-foregrounding keeps the app out of the cached state so it is
+                # not re-frozen between the per-command attach/detach cycles.
+                foregrounded = _launch_target_app(serial, package, deadline=deadline)
+                if not foregrounded:
+                    C.info(
+                        f"objection: could not re-foreground {package} on {serial}; "
+                        "relying on the verified thaw"
+                    )
+                rem_chk = _remaining_budget(deadline, f"verifying unfreeze of '{package}'")
+                still_frozen = _frozen_target_pids(
+                    serial, package,
+                    timeout=15 if rem_chk is None else max(1, min(15, int(rem_chk))),
+                    deadline=deadline,
+                )
+                if still_frozen:
+                    diag = []
+                    if not unfroze_rc:
+                        diag.append("'am unfreeze' exited non-zero")
+                    if not foregrounded:
+                        diag.append("re-foreground launch failed")
+                    suffix = f" ({'; '.join(diag)})" if diag else ""
+                    raise ObjectionStageError(
+                        f"target app {package} is still cgroup-frozen on {serial} after "
+                        f"'am unfreeze' (frozen pid(s): {', '.join(still_frozen)}){suffix}; "
+                        "frida cannot attach to a frozen process",
+                        outcome="unavailable",
+                    )
+                # Record only pre-thaw PIDs confirmed still alive after the
+                # recovery; a PID that died mid-recovery must not read as thawed.
+                # A re-freeze between here and a later attach degrades through the
+                # stop-timeout classification; scan_apk re-thaws once per attach
+                # command when prepare_target is on (accepted residual TOCTOU).
+                rem_live = deadline - time.monotonic() if deadline is not None else None
+                if rem_live is None or rem_live > 1.0:
+                    # Metadata-only confirmation: capped well below the 15s adb
+                    # ceiling so it can never crowd out the actual commands.
+                    live_after = _target_pids(
+                        serial, package,
+                        timeout=5 if rem_live is None else max(1, min(5, int(rem_live))),
+                    )
+                    unfrozen_pids = [p for p in frozen_pids if p in live_after]
     return {
         "prepare_target": prepare_target,
         "installed_here": installed_here,
         "existing_install_reused": not installed_here,
         "launched_here": launched_here,
+        "unfrozen_pids": unfrozen_pids,
     }
 
 
@@ -1084,8 +1292,12 @@ def _run_single_command(
             detail = _extract_cli_error_detail(raw_out, raw_err)
             if detail:
                 msg += f": {detail}"
-            classify_src = detail if detail else C.redact(raw_out[-300:])
-            raise _classify_cli_failure(classify_src, msg)
+            # Classify against the full noise-filtered stderr (not only the
+            # 300-char detail window), so a decisive token pushed out of the
+            # tail by trailing CLI output still degrades to the right outcome;
+            # filtered idund noise never contributes a token.
+            classify_src = _clean_cli_stderr(raw_err) or C.redact(raw_out[-300:])
+            raise _classify_cli_failure(classify_src, msg, classify_src=classify_src)
         if out_trunc[0]:
             C.warn("objection: command output truncated at max_output_bytes")
         return raw_out, raw_err
@@ -1719,6 +1931,7 @@ def scan_apk(
                 "supports_no_pause": supports_no_pause,
                 **prep_meta,
             }
+            refreeze_recoveries = 0
             for idx, cmd_str in enumerate(commands):
                 remaining = deadline - time.monotonic()
                 if remaining < 1.0:
@@ -1736,13 +1949,69 @@ def scan_apk(
                     name_flag=name_flag,
                     supports_no_pause=supports_no_pause,
                 )
-                stdout_s, _ = _run_single_command(
-                    argv,
-                    timeout=min(cmd_timeout, remaining),
-                    max_output=max_output,
-                    cfg=c,
-                )
+                try:
+                    stdout_s, _ = _run_single_command(
+                        argv,
+                        timeout=min(cmd_timeout, remaining),
+                        max_output=max_output,
+                        cfg=c,
+                    )
+                except ObjectionStageError as exc:
+                    # A cached-apps re-freeze between the prepare-time thaw check
+                    # and a later attach surfaces as the frida-core stop-timeout.
+                    # With prepare_target (device-mutation consent) re-thaw once
+                    # per attach command; any other failure propagates unchanged.
+                    if not (
+                        eff_mode == "attach"
+                        and _is_refreeze_failure(exc)
+                        and _prepare_target_enabled(c)
+                    ):
+                        raise
+                    rem_chk = _remaining_budget(deadline, f"re-thaw check for '{cmd_str}'")
+                    if not _frozen_target_pids(
+                        serial, package,
+                        timeout=15 if rem_chk is None else max(1, min(15, int(rem_chk))),
+                        deadline=deadline,
+                    ):
+                        raise
+                    C.warn(
+                        f"objection: '{cmd_str}' hit a frozen-process attach failure; "
+                        f"re-thawing {package} on {serial} and retrying once"
+                    )
+                    unfroze_rc = _unfreeze_target(serial, package, deadline=deadline)
+                    if not unfroze_rc:
+                        C.warn(
+                            f"objection: 'am unfreeze {package}' failed on {serial}; "
+                            "verifying freezer state directly"
+                        )
+                    foregrounded = _launch_target_app(serial, package, deadline=deadline)
+                    if not foregrounded:
+                        C.info(
+                            f"objection: could not re-foreground {package} on {serial}; "
+                            "relying on the verified thaw"
+                        )
+                    rem_ver = _remaining_budget(deadline, f"verifying re-thaw of '{cmd_str}'")
+                    still_frozen = _frozen_target_pids(
+                        serial, package,
+                        timeout=15 if rem_ver is None else max(1, min(15, int(rem_ver))),
+                        deadline=deadline,
+                    )
+                    if still_frozen:
+                        raise
+                    # Same clean budget boundary as the loop top, so an exhausted
+                    # budget reports "budget exceeded", not a 1s command timeout.
+                    _remaining_budget(deadline, f"retrying '{cmd_str}'")
+                    remaining = deadline - time.monotonic()
+                    stdout_s, _ = _run_single_command(
+                        argv,
+                        timeout=min(cmd_timeout, remaining),
+                        max_output=max_output,
+                        cfg=c,
+                    )
+                    refreeze_recoveries += 1
                 command_outputs[cmd_str] = stdout_s
+            if refreeze_recoveries:
+                live_meta["refreeze_recoveries"] = refreeze_recoveries
 
     observations = _collect_observations(command_outputs, package=package)
     findings, meta = findings_from_observations(observations, package=package, cfg=c)
