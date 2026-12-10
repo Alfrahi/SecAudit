@@ -1999,6 +1999,20 @@ and `ZAP proxy` (`zap.proxy_port`). `zap export [--apk X]` writes
 `zap_passive.json` into the application's `work/<package>/dynamic/zap/` (auto-attributed
 when exactly one dynamic target exists, or explicitly via `--apk`/`--out`, so `report` merges it).
 
+**Alert severity mapping.** ZAP's core alerts API returns the *textual* risk
+label (`Informational` / `Low` / `Medium` / `High` — the numeric risk codes
+`0`…`3` survive in some API shapes). `schema.from_zap()` maps those labels to
+SecAudit severities directly, so an informational alert stays `info`: it is a
+coverage statement, not a low-severity defect, and it can neither move the risk
+score nor trip `--fail-on low`. An unrecognised risk spelling maps to `medium`
+with a note on the finding rather than silently demoting the alert to `low`.
+Alert names are also filed under the MASVS control they describe
+(`CSP` → `MASVS-PLATFORM-2`, `X-Frame-Options`/clickjacking → `MASVS-PLATFORM-3`,
+cookie/session flags → `MASVS-AUTH-1`, XSS/injection → `MASVS-CODE-4`,
+disclosures → `MASVS-RESILIENCE-1`, `Heartbleed` → `MASVS-NETWORK-1`) with an
+ordered keyword table and `MASVS-NETWORK-1` as the transport default, so §2 and
+§1.2 no longer bucket every proxy alert under one control.
+
 Whatever ends a dynamic run — success, interrupt or crash — the prior device
 proxy is restored (or cleared if none existed) once at the end and the audited app is uninstalled
 (`dynamic.uninstall_after`, default `true`; set it `false`, or pass `--no-clear` /
@@ -2054,8 +2068,54 @@ Per-rule finding and pre-cap occurrence totals appear in §1.3 (`Occurrences by 
 and JSON `metadata.rule_occurrences`, with cross-engine merges keeping the highest
 explicit occurrence count rather than double-counting overlapping engine views.
 
+**Redaction happens once, at the canonical-adapter boundary.** Each finding's
+evidence is redacted exactly once when the loader canonicalises it — that is
+what `finding_id` hashes, which is what keeps ids content-derived and stable
+across runs and work directories. The report stage must not add a *second*
+redaction pass before scoring: the risk score's internal re-correlation keys
+exact duplicates on `(rule, evidence, location, discriminator)`, and scoring a
+twice-redacted list could collapse findings the loader kept apart, leaving the
+§1 counts and the score's breakdown disagreeing. `render_app()` therefore
+scores the loader's list directly and hands the same list to `run()` for the
+SUMMARY row and the `--fail-on` gate, while every rendered or persisted
+artefact (Markdown, JSON, SARIF, HTML, `<slug>-findings.json`,
+`findings.all.json`, `coverage.json`, the SUMMARY body) redacts independently at
+write time.
+
+**SARIF readout.** SARIF 2.1.0 output includes baseline-suppressed findings as
+results carrying a `suppressions` block (`kind: "external"` plus the accepted-risk
+justification), so a SARIF-only CI consumer no longer reads an accepted risk as
+an absent finding; they stay out of the Markdown findings list and Section 7
+still names them. `invocations[0].executionSuccessful` is `false` when any stage
+ended `not_run`, `unavailable`, `error` or `timeout` (a `partial` stage that ran
+keeps it `true`), so the headline completeness flag agrees with
+`properties.stage_coverage`. A rule's `defaultConfiguration` level /
+`security-severity` is derived from the rule's *worst* result rather than the
+first result the renderer happens to visit, so a descriptor can never advertise
+a weaker level than one of its own results.
+
+SARIF de-duplication semantics (result identity, not provenance):
+
+* A result's identity is `(finding_id, rule_id, location)`. `finding_id` hashes
+  the (already redacted) evidence and location, so two distinct findings — two
+  different accepted risks, two different secrets — keep distinct ids, distinct
+  `partialFingerprints` and distinct `suppressions` justifications. Nothing is
+  collapsed by suppression: each signed-off row keeps the reason its own baseline
+  entry carries.
+* An exact identity repeat is emitted once. That is one finding reported by more
+  than one population (an accepted risk that is also a primary finding), not two
+  authorisations to reconcile.
+* The loader always supplies a canonical `finding_id`; when `render_sarif` is
+  called directly with hand-built findings that lack one, the key degrades to
+  `(rule_id, location)` so those duplicates are still collapsed instead of
+  emitted twice.
+
 MobSF severities are canonicalised (`warning`/`good`/`secure` mapped to standard levels,
-and unrecognised severities mapped to `medium` with an explanatory note). Findings whose
+and unrecognised severities mapped to `medium` with an explanatory note). MobSF's
+`good`/`secure` rows describe controls the app got *right* (modern signature scheme,
+secure random, …): they are flagged as positive controls (`positive: true`), so they
+render in §2 with the `positive` verdict and appear in §3 Positive controls instead of
+counting as informational defects in §1. Findings whose
 ids were not canonicalised (e.g. `MSTG-CRYPTO-3`) survive into §2 with their original
 control id; `DYN-*`/`ZAP-*` ids have no rule-table entry and receive generated
 impact/remediation/verify text pointing at the underlying hook and `dynamic/events.json`.
@@ -2125,8 +2185,11 @@ feeds scoring, the severity table or the MASVS coverage table.
 * `--include-potential` sets weights to 1.0 across all confidences and folds
   heuristic leads into primary findings and severity clamps (escape hatch for
   aggressive scoring).
-* Informational inventory items, positive controls and suppressed findings do
-  not reduce the score.
+* Informational inventory items, positive controls, suppressed findings and
+  arbitration-downgraded findings do not reduce the score.
+* Mapping a finding to several MASVS controls keeps every one of them: the
+  canonical v1 dict records the full list (`masvs_controls`) and §2 counts the
+  finding under each control it covers, instead of only under the first.
 * Every manifest/code finding carries `cwe`, `description`, `impact`,
   `remediation` and `verify` metadata in JSON and Markdown reports.
 
@@ -2136,6 +2199,13 @@ Findings observed on instrumented dynamic paths are corroborated or refuted:
 * Corroborated observations alone maintain severity and are promoted to `confirmed` confidence.
 * Conflicting observations (both corroborating and refuting evidence matched on the same rule/entity) preserve original severity and confidence rather than promoting to `confirmed`, and flag `needs_review` with `correlation.state = "conflicting"` when `report.correlation` is enabled.
 * Refuted observations alone (where defensive controls are verified on the active execution path) are downgraded by one severity level and annotated with runtime evidence in a dedicated report section, never deleted outright.
+
+A downgraded finding is *reported, not scored*: it appears in the Evidence
+arbitration section, in §2's population note, in the §1 `Evidence arbitration
+(downgraded)` row and in `SUMMARY.md`'s `(+N arbitrated)` total — and is kept
+out of the risk score and out of `--fail-on` gating, so "Critical 0 / High 0"
+never sits next to a score or a gate that still counted it. One execution path
+cannot clear another path, so a downgraded finding is never removed either.
 
 ## Accepted risks (baseline)
 
@@ -2392,7 +2462,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1644 passed, 6 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1663 passed, 6 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

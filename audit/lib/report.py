@@ -74,6 +74,7 @@ from .report_score import (
     _active_weights,
     _honesty_note,
     _is_lead,
+    _is_refuted,
     _merge_duplicates,
     _merge_into,
     _rule_occurrences,
@@ -231,12 +232,20 @@ def render_app(apk: Path, include_potential: bool = False,
                compact_json: bool = False) -> RenderResult:
     c = C.as_config(cfg)
     slug = C.workdir_for(apk, cfg=c).name
-    findings = [redact_finding(f) for f in load_findings(slug, cfg=c)]
-    active = _active(findings)
-    suppressed = [f for f in findings if f.get("suppressed")]
+    # Redaction is applied exactly once, by the canonical adapter at load time
+    # (that is what ``finding_id`` hashes, and what makes the id content-derived
+    # and stable across runs).  The report stage must not add a second
+    # redaction pass before scoring: redaction is idempotent per value, but a
+    # second pass over the *list* re-keys the score's internal re-correlation
+    # on re-redacted evidence and can collapse findings that the loader kept
+    # apart, leaving §1 counts and the score's breakdown disagreeing.  Every
+    # renderer and every persisted artefact below still redacts explicitly.
+    raw_findings = load_findings(slug, cfg=c)
+    score, rating = _score(raw_findings, include_potential=include_potential, cfg=c)
+    score_basis = explain_score(raw_findings, include_potential=include_potential, cfg=c)
+    active = _active(raw_findings)
+    suppressed = [f for f in raw_findings if f.get("suppressed")]
     inv = C.read_json(C.work_dir(cfg=c) / slug / "inventory.json") or {}
-    score, rating = _score(findings, include_potential=include_potential, cfg=c)
-    score_basis = explain_score(findings, include_potential=include_potential, cfg=c)
     score_explanation = (
         f"\n```text\n{format_explain_score_text(score_basis)}\n```\n"
         if bool(c.get("report.explain_score_in_report", True))
@@ -328,14 +337,14 @@ def render_app(apk: Path, include_potential: bool = False,
     elif inv.get("version"):
         ver = str(inv.get("version") or "")
     static_data = C.read_json(C.work_dir(cfg=c) / slug / "static.json") or {}
-    platform_val = _resolve_report_platform(apk, inv, static_data if isinstance(static_data, dict) else {}, findings)
+    platform_val = _resolve_report_platform(apk, inv, static_data if isinstance(static_data, dict) else {}, raw_findings)
     # Which engines produced this app's results, and how old they are.  The
     # apktool/jadx trees are gone after `clean`, but every stage's result JSON
     # survives it, so coverage stays truthful through the whole lifecycle.
     status = COV.stage_status(C.work_dir(cfg=c) / slug, stale_after_days=_stale_after_days(cfg=c))
     _, cov_doc = CE.write_coverage(
         C.work_dir(cfg=c) / slug,
-        findings,
+        raw_findings,
         package=inv.get("package") or slug,
         stage_status=status,
         stale_after_days=_stale_after_days(cfg=c),
@@ -508,11 +517,16 @@ def render_app(apk: Path, include_potential: bool = False,
     ext = ext_map.get(fmt.lower(), "md")
     out = C.reports_dir(cfg=c) / f"{slug}-report.{ext}"
     out.write_text(text, encoding="utf-8")
-    redacted_all = [redact_finding(f) for f in findings]
+    redacted_all = [redact_finding(f) for f in raw_findings]
     C.write_json(C.reports_dir(cfg=c) / f"{slug}-findings.json", redacted_all)
     # Persist findings.all.json through the same write-time redaction boundary.
     C.write_json(C.work_dir(cfg=c) / slug / "findings.all.json", redacted_all)
-    return RenderResult(out, findings)
+    # In-process loaded findings as the loader produced them: ``run`` re-uses
+    # them for the SUMMARY row and the ``--fail-on`` gate so both agree with the
+    # score computed above over the same list.  They are already single-pass
+    # redacted (see above); every rendered or persisted artefact redacts
+    # independently.
+    return RenderResult(out, raw_findings)
 
 
 def build_json_report_doc(
@@ -525,21 +539,25 @@ def build_json_report_doc(
     """Build the curated SecAudit JSON report payload matching ``render_app`` schema."""
     c = C.as_config(cfg)
     slug = C.workdir_for(apk, cfg=c).name
-    findings = [redact_finding(f) for f in load_findings(slug, cfg=c)]
-    active = _active(findings)
-    suppressed = [f for f in findings if f.get("suppressed")]
+    # Same boundary as render_app: the loader redacts each finding once (it is
+    # what finding_id hashes); this driver scores the loader's list directly
+    # instead of redacting a second time, and render_json redacts every record
+    # it emits.
+    raw_findings = load_findings(slug, cfg=c)
+    active = _active(raw_findings)
+    suppressed = [f for f in raw_findings if f.get("suppressed")]
     inv = C.read_json(C.work_dir(cfg=c) / slug / "inventory.json") or {}
     static_data = C.read_json(C.work_dir(cfg=c) / slug / "static.json") or {}
     framework = inv.get("framework") or static_data.get("framework") or {}
-    score, rating = _score(findings, include_potential=include_potential, cfg=c)
-    score_basis = explain_score(findings, include_potential=include_potential, cfg=c)
+    score, rating = _score(raw_findings, include_potential=include_potential, cfg=c)
+    score_basis = explain_score(raw_findings, include_potential=include_potential, cfg=c)
     pos = [f for f in active if _is_positive(f)]
     weights = _active_weights(include_potential=include_potential, cfg=c)
     sdk_findings = [f for f in active if f.get("origin") == "sdk"]
     app_findings = [f for f in active if f.get("origin") != "sdk"]
     primary, potential_leads, refuted = partition_app_findings(app_findings, include_potential=include_potential)
     honesty_note = _honesty_note(len(potential_leads), weights=weights, include_potential=include_potential)
-    platform_val = _resolve_report_platform(apk, inv, static_data if isinstance(static_data, dict) else {}, findings)
+    platform_val = _resolve_report_platform(apk, inv, static_data if isinstance(static_data, dict) else {}, raw_findings)
     ts_iso = C.now_iso()
     eng_info = _engagement_info(cfg=c)
     context: dict[str, Any] = {
@@ -563,7 +581,7 @@ def build_json_report_doc(
         stale_days = int(c.get("report.stale_after_days", 30) or 30)
         cov_doc = CE.evaluate_coverage(
             C.work_dir(cfg=c) / slug,
-            findings,
+            raw_findings,
             package=inv.get("package") or slug,
             stale_after_days=stale_days,
             platform=platform_val,
@@ -702,6 +720,10 @@ def run(apks: list[Path], fail_on: str | None = None,
         eligible = [
             f for f in fs
             if f.get("origin") != "platform"
+            # Arbitration-downgraded findings stay visible in the report's
+            # arbitration section but must not gate the build: the gate has to
+            # agree with the §1/SUMMARY severity counts the anchor row shows.
+            and not _is_refuted(f)
             and CONF_RANK.get(str(f.get("confidence", "potential")).lower(), 1) >= min_conf_rank
         ]
         worst_eligible = max((worst_eligible, _worst_severity(eligible)), key=lambda s: C.SEV_ORDER.get(s, 0))

@@ -377,6 +377,88 @@ class TestMobsfSeverityMapping(unittest.TestCase):
             self.assertEqual(findings[0]["severity"], expected, f"Failed for raw severity {raw_sev}")
             self.assertNotIn("mapped to medium", findings[0].get("note", ""))
 
+    def test_mobsf_findings_are_emitted_through_a_single_finaliser(self):
+        """Every MobSF finding must be finalised in one place.
+
+        A "got it right" row (severity ``good``/``secure``) has to become a
+        positive control wherever it comes from; scattering the check across
+        construction sites meant a new analysis section silently rendered as
+        an informational defect again.
+        """
+        import ast
+        import inspect
+
+        src = inspect.getsource(M._normalise)
+        tree = ast.parse(src)
+        fn = tree.body[0]
+        appends = [
+            n for n in ast.walk(fn)
+            if isinstance(n, ast.Call)
+            and isinstance(n.func, ast.Attribute)
+            and n.func.attr == "append"
+            and isinstance(n.func.value, ast.Name)
+            and n.func.value.id == "out"
+        ]
+        # One call site per emitting block: the _emit finaliser, the dangerous
+        # permission inventory and the component inventory (the last two are
+        # deliberately never "good"/"secure" rows).
+        append_line_owners = sorted(n.lineno for n in appends)
+        self.assertGreaterEqual(len(appends), 3, ast.dump(tree))
+        # _emit owns the single classifier; assert its name appears so a
+        # re-implementation that drops it fails here.
+        emit_names = [
+            n for n in ast.walk(fn)
+            if isinstance(n, ast.FunctionDef) and n.name == "_emit"
+        ]
+        self.assertEqual(len(emit_names), 1)
+        # Every construction site that classifies MobSF's own severity routes
+        # through _emit rather than appending directly.
+        direct_appends = 0
+        for node in ast.walk(fn):
+            if not isinstance(node, ast.Call):
+                continue
+            if not (isinstance(node.func, ast.Attribute) and node.func.attr == "append"):
+                continue
+            if not (isinstance(node.func.value, ast.Name) and node.func.value.id == "out"):
+                continue
+            # appends inside nested functions (_emit) belong to the finaliser
+            parent = next(
+                (p for p in ast.walk(fn) if isinstance(p, ast.FunctionDef) and p is not fn
+                 and node.lineno in range(p.lineno, (p.end_lineno or p.lineno) + 1)),
+                None,
+            )
+            if parent is None:
+                direct_appends += 1
+        # Two inventory sections append directly (documented exception).
+        self.assertEqual(direct_appends, 2)
+        self.assertTrue(append_line_owners)
+
+    def test_mobsf_positive_flag_covers_all_analysis_sections(self):
+        """good/secure must yield a positive control from every section that
+        reads MobSF's own severity (code/binary analysis, Mach-O, ATS)."""
+        base = {"description": "control in place", "files": {"A.java": "11"}}
+        code = M._normalise({"code_analysis": {"findings": {
+            "r": {"metadata": dict(base, severity="good")}}}})
+        binary = M._normalise({"binary_analysis": {"findings": {
+            "r": {"metadata": dict(base, severity="secure")}}}})
+        macho = M._normalise({"app_type": "ipa", "macho_analysis": {
+            "pie": {"severity": "good", "description": "PIE enabled"}}})
+        ats = M._normalise({"app_type": "ipa", "ats_analysis": [
+            {"severity": "secure", "issue": "ATS configured",
+             "description": "App Transport Security configured"}]})
+        for name, fs in (("code", code), ("binary", binary), ("macho", macho), ("ats", ats)):
+            self.assertTrue(fs, name)
+            for f in fs:
+                self.assertTrue(f.get("positive"), f"{name}: {f['rule_id']}")
+        # And a defect must never acquire the flag from a sibling row.
+        mixed = M._normalise({"code_analysis": {"findings": {
+            "ok": {"metadata": dict(base, severity="good")},
+            "bad": {"metadata": dict(base, severity="high")},
+        }}})
+        by_id = {f["rule_id"]: f for f in mixed}
+        self.assertTrue(by_id["MOBSF-ok"].get("positive"))
+        self.assertFalse(by_id["MOBSF-bad"].get("positive"))
+
 
 if __name__ == "__main__":
     unittest.main()

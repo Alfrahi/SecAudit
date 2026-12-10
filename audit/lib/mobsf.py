@@ -17,6 +17,7 @@ import secrets
 import subprocess
 import time
 from pathlib import Path
+from typing import Any
 
 from . import common as C
 from . import schema as SC
@@ -229,6 +230,25 @@ def _normalise(rep: dict, cfg: C.Config | dict | None = None, *, platform: str =
         "good": "info",
         "secure": "info",
     }
+    # MobSF "good"/"secure" rows describe a control the app got *right*
+    # (modern signature scheme, secure random, ...).  Severity alone leaves
+    # them indistinguishable from informational defects: the MASVS table
+    # counted them as failures/Informational rows and the §3 "positive
+    # controls" list never showed them.  Flag them as positive controls so
+    # every renderer buckets them as strengths, not defects.
+    positive_sevs = frozenset({"good", "secure"})
+
+    def _emit(f_dict: dict[str, Any], raw_sev: str) -> None:
+        """Append one MobSF finding, flagging "done right" rows as controls.
+
+        The single finalisation point for every MobSF finding: any analysis
+        section (present or future) that emits a ``good``/``secure`` row is
+        classified as a positive control here instead of each construction
+        site repeating the check and silently missing new sections.
+        """
+        if raw_sev in positive_sevs:
+            f_dict["positive"] = True
+        out.append(f_dict)
 
     def _bucket(bucket):
         if not isinstance(bucket, dict):
@@ -273,7 +293,7 @@ def _normalise(rep: dict, cfg: C.Config | dict | None = None, *, platform: str =
             }
             if note:
                 f_dict["note"] = note
-            out.append(f_dict)
+            _emit(f_dict, raw_sev)
 
     ca = rep.get("code_analysis")
     if isinstance(ca, dict):
@@ -294,7 +314,7 @@ def _normalise(rep: dict, cfg: C.Config | dict | None = None, *, platform: str =
                 continue
             raw_sev = str(item.get("severity") or "info").lower()
             sev = sev_rank.get(raw_sev, "medium")
-            out.append({
+            macho_f: dict[str, Any] = {
                 "rule_id": f"MOBSF-MACHO-{str(key).upper()}",
                 "title": f"MobSF Mach-O {str(key).replace('_', ' ').strip()}",
                 "severity": sev,
@@ -305,7 +325,8 @@ def _normalise(rep: dict, cfg: C.Config | dict | None = None, *, platform: str =
                 "snippet": "",
                 "cwe": str(item.get("cwe") or "").split(":")[0],
                 "source": "mobsf",
-            })
+            }
+            _emit(macho_f, raw_sev)
 
     if is_ios and isinstance(rep.get("ats_analysis"), (list, dict)):
         ats_items = (
@@ -319,7 +340,7 @@ def _normalise(rep: dict, cfg: C.Config | dict | None = None, *, platform: str =
                     continue
                 raw_sev = str(item.get("severity") or "info").lower()
                 sev = sev_rank.get(raw_sev, "medium")
-                out.append({
+                ats_f: dict[str, Any] = {
                     "rule_id": "MOBSF-IOS-ATS",
                     "title": str(item.get("issue") or "MobSF App Transport Security issue"),
                     "severity": sev,
@@ -329,9 +350,16 @@ def _normalise(rep: dict, cfg: C.Config | dict | None = None, *, platform: str =
                     "location": "Info.plist",
                     "snippet": "",
                     "source": "mobsf",
-                })
+                }
+                _emit(ats_f, raw_sev)
 
     # permissions and interesting structural data
+    # NOTE: the two inventory sections below append directly (not via _emit)
+    # on purpose: a dangerous permission and a component inventory are never
+    # MobSF "good"/"secure" rows - the former is a defect, the latter is an
+    # inventory that must stay out of positive controls (see
+    # tests.test_report_core.TestReportScoringAndDeduplication
+    # .test_inventory_is_not_a_positive_control).
     perms = rep.get("permissions") or {}
     if isinstance(perms, list):
         perms = {p.get("name", ""): p for p in perms if isinstance(p, dict)}

@@ -793,6 +793,147 @@ class TestSarifEnrichment(unittest.TestCase):
         self.assertIn("unable to load MASVS taxonomy", buf.getvalue())
         self.assertNotIn("taxa", sarif_doc["runs"][0]["taxonomies"][0])
 
+    def test_sarif_reports_suppressed_findings_as_external_suppressions(self):
+        """A SARIF-only CI consumer used to read an accepted risk as *absent*:
+        suppressed findings never reached render_sarif, so its suppressions
+        block was unreachable for report output."""
+        results = [
+            {"rule_id": "SECRET-ASSIGN", "title": "Hardcoded key", "severity": "high",
+             "confidence": "likely", "location": "A.java:1", "evidence": "token=..."},
+        ]
+        suppressed = [{
+            "rule_id": "SECRET-ASSIGN", "title": "Hardcoded key", "severity": "critical",
+            "confidence": "confirmed", "location": "B.java:2", "evidence": "token=...",
+            "suppressed": True, "suppressed_reason": "documented accepted risk",
+            "suppression": {"reason": "documented accepted risk", "by": "bob"},
+        }]
+        # Deduplication must not depend on finding_id being present: hand-built
+        # findings without a canonical id still dedupe on (rule, location), so
+        # a suppressed twin of an active finding is not emitted twice.
+        same_site = [dict(a, finding_id="") for a in suppressed]
+        doc_twice = json.loads(R.render_sarif(results, context={
+            "suppressed_findings": suppressed + same_site,
+        }))
+        self.assertEqual(
+            len([r for r in doc_twice["runs"][0]["results"] if r.get("suppressions")]), 1
+        )
+        shared_site = [dict(a, finding_id="") for a in suppressed]
+        shared_site[0]["location"] = "A.java:1"
+        doc_shared = json.loads(R.render_sarif(results, context={
+            "suppressed_findings": shared_site,
+        }))
+        self.assertEqual(len(doc_shared["runs"][0]["results"]), 1)
+
+        sarif_doc = json.loads(R.render_sarif(results, context={
+            "suppressed_findings": suppressed,
+        }))
+        schema = json.loads((AUDIT_DIR / "schemas" / "sarif-schema-2.1.0.json").read_text(encoding="utf-8"))
+        jsonschema.validate(instance=sarif_doc, schema=schema)
+        # Both instances are reported: the active one plain, the accepted one
+        # externally suppressed with the baseline justification.
+        sup_results = [r for r in sarif_doc["runs"][0]["results"] if r.get("suppressions")]
+        self.assertEqual(len(sup_results), 1)
+        self.assertEqual(sup_results[0]["ruleId"], "SECRET-ASSIGN")
+        self.assertEqual(sup_results[0]["suppressions"][0]["kind"], "external")
+        self.assertEqual(sup_results[0]["suppressions"][0]["justification"],
+                         "documented accepted risk")
+        active = [r for r in sarif_doc["runs"][0]["results"] if not r.get("suppressions")]
+        self.assertEqual(len(active), 1)
+        self.assertEqual(active[0]["kind"], "fail")
+        self.assertEqual(sarif_doc["runs"][0]["properties"]["suppressed_count"], 1)
+
+    def test_sarif_keeps_every_distinct_suppression_and_its_justification(self):
+        """Dedup is by *finding identity*, never by suppression record.
+
+        Two accepted risks are separate findings (``finding_id`` hashes the
+        evidence + location), so both must reach SARIF with their own
+        justification - an analyst cannot tell which risk was signed off from
+        one merged row.  Only an exact identity repeat collapses, and then one
+        record is the same finding, not a lost authorisation.
+        """
+        suppressed = [
+            {"finding_id": "aaaa1111aaaa1111", "rule_id": "NET-CLEARTEXT",
+             "title": "Cleartext HTTP endpoint", "severity": "critical",
+             "confidence": "confirmed", "location": "N.java:10", "evidence": "ev-1",
+             "suppressed": True, "suppressed_reason": "Approved for test environment"},
+            {"finding_id": "bbbb2222bbbb2222", "rule_id": "NET-CLEARTEXT",
+             "title": "Cleartext HTTP endpoint", "severity": "high",
+             "confidence": "likely", "location": "N.java:10", "evidence": "ev-2",
+             "suppressed": True, "suppressed_reason": "Authorized for production"},
+        ]
+        doc = json.loads(R.render_sarif([], context={"suppressed_findings": suppressed}))
+        schema = json.loads((AUDIT_DIR / "schemas" / "sarif-schema-2.1.0.json").read_text(encoding="utf-8"))
+        jsonschema.validate(instance=doc, schema=schema)
+        rows = doc["runs"][0]["results"]
+        self.assertEqual(len(rows), 2)
+        reasons = {r["suppressions"][0]["justification"] for r in rows}
+        self.assertEqual(reasons,
+                         {"Approved for test environment", "Authorized for production"})
+        # Distinct identities keep distinct fingerprints.
+        self.assertEqual(
+            len({json.dumps(r["partialFingerprints"], sort_keys=True) for r in rows}), 2
+        )
+
+    def test_sarif_rule_descriptor_uses_the_rules_worst_finding(self):
+        """defaultConfiguration level / security-severity came from the
+        first-seen finding of a rule, so a low example ahead of a critical one
+        advertised a weaker descriptor than its own results."""
+        results = [
+            {"rule_id": "CRYPTO-STATICIV", "title": "Static IV", "severity": "low",
+             "confidence": "likely", "location": "A.java:1", "evidence": "low"},
+            {"rule_id": "CRYPTO-STATICIV", "title": "Static IV", "severity": "critical",
+             "confidence": "likely", "location": "B.java:2", "evidence": "critical"},
+        ]
+        sarif_doc = json.loads(R.render_sarif(results))
+        rules_by_id = {r["id"]: r for r in sarif_doc["runs"][0]["tool"]["driver"]["rules"]}
+        self.assertEqual(rules_by_id["CRYPTO-STATICIV"]["defaultConfiguration"]["level"], "error")
+        self.assertEqual(
+            rules_by_id["CRYPTO-STATICIV"]["properties"]["security-severity"], "9.0"
+        )
+        # The same must hold for lead-only rules (leads do not pass through the
+        # ``findings`` argument), and across severity *and* confidence tiers.
+        lead_results = [
+            {"finding_id": "aaaa1111aaaa1111", "rule_id": "LEAD-RULE", "title": "Lead low",
+             "severity": "low", "confidence": "potential", "location": "A.java:1", "evidence": "low"},
+            {"finding_id": "bbbb2222bbbb2222", "rule_id": "LEAD-RULE", "title": "Lead critical",
+             "severity": "critical", "confidence": "potential", "location": "B.java:2", "evidence": "crit"},
+        ]
+        lead_doc = json.loads(R.render_sarif([], context={"potential_leads": lead_results}))
+        lead_rules = {r["id"]: r for r in lead_doc["runs"][0]["tool"]["driver"]["rules"]}
+        self.assertEqual(lead_rules["LEAD-RULE"]["defaultConfiguration"]["level"], "error")
+        self.assertEqual(lead_rules["LEAD-RULE"]["properties"]["security-severity"], "9.0")
+        # The order the renderer visits the results in must not matter for the rule
+        # descriptor itself (results keep their encounter order by design).
+        rev_doc = json.loads(R.render_sarif(list(reversed(results))))
+        rev_rules = {r["id"]: r for r in rev_doc["runs"][0]["tool"]["driver"]["rules"]}
+        self.assertEqual(rev_rules["CRYPTO-STATICIV"], rules_by_id["CRYPTO-STATICIV"])
+
+    def test_sarif_execution_successful_is_false_when_a_stage_did_not_run(self):
+        """The headline completeness flag only flipped on error/timeout, so a
+        run whose stages were not run still advertised a complete assessment."""
+        results = [{"rule_id": "NET-CLEARTEXT", "title": "Cleartext", "severity": "high",
+                    "confidence": "confirmed", "location": "runtime", "evidence": "http://a"}]
+        coverage = {"stages": {
+            "inventory": {"state": "ok"},
+            "static": {"state": "ok"},
+            "sca": {"state": "not_run", "ran": False},
+            "mobsf": {"state": "not_run", "ran": False},
+            "dynamic": {"state": "not_run", "ran": False},
+            "zap": {"state": "not_run", "ran": False},
+        }}
+        doc = json.loads(R.render_sarif(results, context={"coverage_data": coverage}))
+        self.assertFalse(doc["runs"][0]["invocations"][0]["executionSuccessful"])
+        # A partial stage that ran keeps the flag honest-true.
+        doc_partial = json.loads(R.render_sarif(results, context={"coverage_data": {
+            "stages": {"static": {"state": "partial", "ran": True}, "sca": {"state": "ok", "ran": True}},
+        }}))
+        self.assertTrue(doc_partial["runs"][0]["invocations"][0]["executionSuccessful"])
+        # A failed stage still flips it, as before.
+        doc_err = json.loads(R.render_sarif(results, context={"coverage_data": {
+            "stages": {"mobsf": {"state": "error", "ran": False}},
+        }}))
+        self.assertFalse(doc_err["runs"][0]["invocations"][0]["executionSuccessful"])
+
 
 class TestExplicitConfigPropagation(unittest.TestCase):
     """Ensure render_app() and run() forward explicit cfg to every helper."""

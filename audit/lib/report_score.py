@@ -208,6 +208,12 @@ def _compute_score_breakdown(
             # Positive controls and accepted-risk baseline suppressions
             # recorded in audit/baseline.json must not move the risk score.
             continue
+        if _is_refuted(f):
+            # Arbitration-downgraded findings are reported in the Evidence
+            # arbitration section and the SUMMARY's "arbitrated" bucket, not
+            # in the §1 severity counts: scoring them as well made "High 0"
+            # sit next to a score and a --fail-on gate that both counted them.
+            continue
         if _is_unattributed_cross_engine_duplicate(f):
             # Counted through the local findings it may duplicate; see helper.
             continue

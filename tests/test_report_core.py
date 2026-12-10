@@ -1392,7 +1392,12 @@ class TestReportRenderers(unittest.TestCase):
             sarif_by_id = {r["ruleId"]: r for r in sarif_doc["runs"][0]["results"]}
             self.assertIn("ACTIVE-HIGH", sarif_by_id)
             self.assertEqual(sarif_by_id["ACTIVE-HIGH"]["kind"], "fail")
-            self.assertNotIn("SUPPRESSED-CRIT", sarif_by_id)
+            # Accepted-risk suppressions now reach SARIF as externally
+            # suppressed results, so a SARIF-only consumer no longer reads an
+            # accepted risk as an absent finding.  They stay out of the
+            # JSON/markdown *findings* lists above.
+            self.assertIn("SUPPRESSED-CRIT", sarif_by_id)
+            self.assertEqual(sarif_by_id["SUPPRESSED-CRIT"]["suppressions"][0]["kind"], "external")
             self.assertIn("LEAD-LOW", sarif_by_id)
             self.assertEqual(sarif_by_id["LEAD-LOW"]["kind"], "review")
 
@@ -1410,7 +1415,9 @@ class TestReportRenderers(unittest.TestCase):
             self.assertIn("ACTIVE-HIGH", sarif_pot_by_id)
             self.assertIn("LEAD-LOW", sarif_pot_by_id)
             self.assertEqual(sarif_pot_by_id["LEAD-LOW"]["kind"], "fail")
-            self.assertNotIn("SUPPRESSED-CRIT", sarif_pot_by_id)
+            # The suppressed row is present in SARIF (population != suppression),
+            # while it stays out of the JSON findings list above.
+            self.assertEqual(sarif_pot_by_id["SUPPRESSED-CRIT"]["suppressions"][0]["kind"], "external")
 
     def test_static_findings_never_claim_runtime_call_and_masvs_table_uses_primary_only(self):
         static_method = {

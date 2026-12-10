@@ -385,18 +385,33 @@ def _masvs_table(findings: list[dict]) -> str:
 
     Controls whose only findings were suppressed are still listed, marked
     `accepted risk`, so the table mirrors what was tested and decided.
+
+    A finding mapped to several MASVS controls is counted under each of them:
+    flattening to a single control under-counted every other control the rule
+    covers (``to_v1`` preserves the full list in ``masvs_controls``).
     """
     active_by: dict[str, list[dict]] = {}
     suppressed_by: dict[str, list[dict]] = {}
-    for f in findings:
-        # Bucket on the CLEANED control id so plugin-supplied values that differ
-        # only by whitespace/newline/pipe render (and count) as one row, and a
+
+    def _controls_of(f: dict) -> list[str]:
+        raw = [str(f.get("masvs") or "").strip()]
+        raw.extend(str(x).strip() for x in (f.get("masvs_controls") or []) if str(x).strip())
+        # CLEANED control ids so plugin-supplied values that differ only by
+        # whitespace/newline/pipe render (and count) as one row, and a
         # whitespace-only value takes the `unmapped` bucket, not a bare "" cell.
-        control_key = _clean_cell(str(f.get("masvs") or "").strip() or "unmapped")
-        if f.get("suppressed"):
-            suppressed_by.setdefault(control_key, []).append(f)
-        else:
-            active_by.setdefault(control_key, []).append(f)
+        out: list[str] = []
+        for r in raw:
+            key = _clean_cell(r or "unmapped")
+            if key and key not in out:
+                out.append(key)
+        return out or ["unmapped"]
+
+    for f in findings:
+        for control_key in _controls_of(f):
+            if f.get("suppressed"):
+                suppressed_by.setdefault(control_key, []).append(f)
+            else:
+                active_by.setdefault(control_key, []).append(f)
     controls = sorted(set(active_by) | set(suppressed_by))
     if not controls:
         header = "| Control | Findings | Worst severity | Result | Examples |"
@@ -754,7 +769,14 @@ def _block(f: dict, idx: int, cfg: C.Config | dict | None = None, *, label_prefi
 
 
 class RenderResult(NamedTuple):
-    """Result of render_app: (report_path, findings)."""
+    """Result of render_app: (report_path, findings).
+
+    ``findings`` is the loaded list, as the loader produced it: single-pass
+    redacted by the canonical adapter once (what ``finding_id`` hashes), so the
+    caller (``report.run``) derives the SUMMARY row and the ``--fail-on`` gate
+    from the same list the score was computed from.  It is never written out;
+    every rendered or persisted artefact redacts independently.
+    """
     path: Path
     findings: list[dict]
 
@@ -1229,8 +1251,10 @@ def render_sarif(findings: list[dict], context: dict | None = None) -> str:
             str(raw_f.get("rule_id") or ""),
             str(raw_f.get("location") or ""),
         )
-        if k[0]:
-            seen_keys.add(k)
+        # Register unconditionally: a hand-built finding without a canonical
+        # finding_id must still de-duplicate against a twin sharing its
+        # (rule, location) identity instead of being emitted twice.
+        seen_keys.add(k)
         is_pot = (
             not include_potential
             and not _is_positive(raw_f)
@@ -1247,11 +1271,45 @@ def render_sarif(findings: list[dict], context: dict | None = None) -> str:
             str(lead_f.get("rule_id") or ""),
             str(lead_f.get("location") or ""),
         )
-        if k[0] and k in seen_keys:
+        if k in seen_keys:
             continue
-        if k[0]:
-            seen_keys.add(k)
+        seen_keys.add(k)
         combined.append((lead_f, True))
+
+    # Accepted-risk suppressions live in §7 of the Markdown report and in the
+    # JSON report's ``suppressed`` array; a SARIF-only CI consumer had no way
+    # to see that a finding was found and accepted, so a baseline-cleared
+    # critical looked *absent*.  Re-append them here (already redacted by the
+    # caller) so the renderer's own ``suppressions`` block is populated.
+    for sup_f in (ctx.get("suppressed_findings") or []):
+        if not isinstance(sup_f, dict):
+            continue
+        k = (
+            str(sup_f.get("finding_id") or ""),
+            str(sup_f.get("rule_id") or ""),
+            str(sup_f.get("location") or ""),
+        )
+        if k in seen_keys:
+            continue
+        seen_keys.add(k)
+        combined.append((sup_f, False))
+
+    # A rule's ``defaultConfiguration`` level / security-severity must describe
+    # the rule's *worst* finding, not whichever instance the renderer happened
+    # to visit first: a low-severity example ahead of a critical one made the
+    # reportingDescriptor advertise a weaker level than the results below it.
+    # Aggregate over *every* combined result - including the leads and
+    # suppressions appended above - then emit each descriptor once.
+    worst_by_rule: dict[str, tuple[str, str]] = {}
+    for raw_f, _is_lead in combined:
+        rid = str(raw_f.get("rule_id") or "UNKNOWN")
+        sev = str(raw_f.get("severity", "info")).lower()
+        # Same derivation the result entry below uses, so a descriptor can
+        # never claim a weaker level than one of its own results.
+        level = "note" if _is_positive(raw_f) else sev_map.get(sev, "note")
+        cur = worst_by_rule.get(rid)
+        if cur is None or C.SEV_ORDER.get(sev, 0) > C.SEV_ORDER.get(cur[0], 0):
+            worst_by_rule[rid] = (sev, level)
 
     for raw_f, is_lead in combined:
         f = redact_finding(raw_f)
@@ -1263,8 +1321,9 @@ def render_sarif(findings: list[dict], context: dict | None = None) -> str:
         level = "note" if is_pos else sev_map.get(sev, "note")
 
         if rule_id not in sarif_rules:
+            worst_sev, worst_level = worst_by_rule.get(rule_id, (sev, level))
             sarif_rules[rule_id] = _sarif_rule_metadata(
-                f, rule_id, sev, level, masvs_idx, platform=ctx_platform,
+                f, rule_id, worst_sev, worst_level, masvs_idx, platform=ctx_platform,
             )
 
         locations = []
@@ -1458,8 +1517,13 @@ def render_sarif(findings: list[dict], context: dict | None = None) -> str:
     }
     cov_data = ctx.get("coverage_data") if isinstance(ctx.get("coverage_data"), dict) else {}
     stages_map = cov_data.get("stages") if isinstance(cov_data.get("stages"), dict) else {}
+    # executionSuccessful is the headline completeness flag a CI consumer reads
+    # before the stage_coverage properties block.  It flipped to False only
+    # for error/timeout, so a run whose stages were ``not_run`` or
+    # ``unavailable`` still advertised a complete assessment.  ``partial`` is
+    # a stage that ran and produced usable artefacts, so it stays True.
     exec_ok = not any(
-        isinstance(st, dict) and st.get("state") in ("error", "timeout")
+        isinstance(st, dict) and st.get("state") in ("error", "timeout", "unavailable", "not_run")
         for st in stages_map.values()
     )
     run_props: dict[str, Any] = {}

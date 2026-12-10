@@ -70,7 +70,7 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1644 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1663 passed,
   6 skipped (~60s). No device or network is touched, but the fixture-pipeline
   tests in `TestFindingIdentityStability` do invoke apktool/jadx, so a checkout
   without the vendored tools is not assumed green. (The count is asserted
@@ -413,6 +413,23 @@ discrepancy and fix the right doc — don't silently pick one.
   for every `REDACT_RULES` entry (`test_every_redact_rule_masks_secret_values`).
 - Confidence vocabulary is fixed: `confirmed | likely | potential`; heuristic
   matches (e.g. a key outside Keystore) must not be promoted to `confirmed`.
+- ZAP alerts enter through `schema.from_zap()` only: the textual risk label
+  (`Informational/Low/Medium/High`, or the numeric `0…3` codes) maps to
+  severity there, an unknown spelling becomes `medium` + a note (never a silent
+  demotion to `low`), and the alert name selects its MASVS control from
+  `schema.ZAP_MASVS_KEYWORDS`. Never re-introduce a hardcoded
+  `MASVS-NETWORK-1`/`low` default.
+- MobSF `good`/`secure` rows are positive controls (`positive: True`), not
+  informational defects; keep them out of `_is_positive` negative handling.
+- Arbitration-`refuted_by_observation` findings are reported but never scored
+  and never `--fail-on`-eligible; `_compute_score_breakdown` and `run()`'s
+  `eligible` list both exclude them so the score agrees with §1/SUMMARY.
+- Evidence is redacted exactly once, by the canonical adapter at load time
+  (that is what `finding_id` hashes, so the id stays content-derived); the
+  report stage scores/partitions the loader's list directly and every renderer
+  redacts independently. Do not add a second `redact_finding` pass above
+  `_score`/`explain_score` — the score-time dedupe keys on evidence, and a
+  twice-redacted list can collapse findings the loader kept apart.
 - Cross-engine duplicates are canonicalised via `report.DEDUPE_ALIASES`
   (e.g. `mobsf-android_aes_ecb → CRYPTO-ECB`; alias lookup is case-insensitive)
   before scoring; the risk score
