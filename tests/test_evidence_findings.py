@@ -3,6 +3,7 @@
 import copy
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -1711,6 +1712,371 @@ class TestConfigurableEvidenceLocationCap(unittest.TestCase):
         self.assertEqual(diff["identity_churn"], [])
         self.assertEqual(diff["summary"]["new"], 1)
         self.assertEqual(diff["summary"]["fixed"], 1)
+
+
+class TestEngineAdapterReportAccuracy(unittest.TestCase):
+    """Engine adapters must not invent severity, verdicts, or score/gate mass.
+
+    Covers the ZAP risk-label mapping (F1), the MASVS bucketing of proxy
+    alerts (F6), MobSF "good"/"secure" rows (F2), the canonical v1 retention
+    of every MASVS control (F7), and the redaction boundary the score is
+    computed behind (F5).
+    """
+
+    def test_zap_informational_risk_is_informational_not_low(self):
+        """ZAP's API emits MSG_RISK[getRisk()] = Informational/Low/Medium/High.
+
+        An informational proxy alert is a coverage statement: it must not be
+        rendered as a low-severity defect (a §2 fail row, a §1 Low count) and
+        must not be able to trip ``--fail-on low``.
+        """
+        from lib import schema as SC
+
+        expected = {
+            "Informational": "info",
+            "Low": "low",
+            "Medium": "medium",
+            "High": "high",
+            # Numeric risk spellings (RISK_INFO..RISK_HIGH) survive some shapes.
+            "0": "info", "1": "low", "2": "medium", "3": "high",
+        }
+        for risk, sev in expected.items():
+            f = SC.from_zap({"alert": "Test Alert", "risk": risk,
+                             "url": "https://a.test/x", "evidence": "ev"})
+            self.assertEqual(f.severity, sev, f"risk {risk!r}")
+            self.assertIn(f.confidence, ("likely", "potential"))
+
+    def test_zap_unknown_risk_is_not_silently_demoted_to_low(self):
+        from lib import schema as SC
+
+        f = SC.from_zap({"alert": "Test Alert", "risk": "extreme_hazard",
+                         "url": "https://a.test/x", "evidence": "ev"})
+        self.assertEqual(f.severity, "medium")
+        self.assertIn("extreme_hazard", str(f.to_v1().get("note") or ""))
+
+    def test_zap_informational_alerts_do_not_move_score_or_gate(self):
+        """20 informational alerts used to max out the low-severity cap (90)."""
+        from lib import schema as SC
+
+        alerts = [
+            SC.from_zap({"alert": "CSP: Notices", "risk": "Informational",
+                         "url": "https://a.test/gen_204", "evidence": "e"}).to_v1()
+            for _ in range(20)
+        ]
+        score, rating = R._score(alerts)
+        self.assertEqual(score, 100)
+        self.assertEqual(rating, "no material findings")
+        worst = R._worst_severity(alerts)
+        self.assertEqual(worst, "info")
+        self.assertLess(C.SEV_ORDER.get(worst, 0), C.SEV_ORDER.get("low", 0))
+
+    def test_zap_informational_alert_renders_as_an_informational_row(self):
+        """The MASVS row verdict must be ``info`` (not ``fail``) for info alerts."""
+        from lib import schema as SC
+
+        alert = SC.from_zap({"alert": "CSP: Notices", "risk": "Informational",
+                             "url": "https://a.test/gen_204", "evidence": "e"}).to_v1()
+        table = R._masvs_table([alert])
+        self.assertIn("| info |", table)
+        self.assertNotIn("| fail |", table)
+
+    def test_zap_alerts_are_not_all_filed_under_masvs_network_1(self):
+        """Every proxy alert used to be filed under MASVS-NETWORK-1 regardless
+        of its type, distorting §2 and §1.2 for CSP/Cookie/XSS/alerts alike."""
+        from lib import schema as SC
+
+        by_name = {
+            "CSP: Notices": "MASVS-PLATFORM-2",
+            "X-Frame-Options Header Not Set": "MASVS-PLATFORM-3",
+            "Cookie Without Secure Flag": "MASVS-AUTH-1",
+            "Session ID in URL Rewrite": "MASVS-AUTH-1",
+            "XSS (Passive)": "MASVS-CODE-4",
+            "Timestamp Disclosure - Unix": "MASVS-RESILIENCE-1",
+            "Heartbleed OpenSSL Detection": "MASVS-NETWORK-1",
+        }
+        for name, control in by_name.items():
+            f = SC.from_zap({"alert": name, "risk": "Informational",
+                             "url": "https://a.test/x", "evidence": "e"})
+            self.assertEqual(f.to_v1()["masvs"], control, name)
+
+    def test_zap_mapping_places_httponly_cookies_outside_the_transport_bucket(self):
+        """The bare 'http' transport keyword must not swallow 'httponly'."""
+        from lib import schema as SC
+
+        self.assertEqual(
+            SC.zap_masvs_for_alert("Cookie (HTTP) Without HttpOnly Flag"),
+            "MASVS-AUTH-1",
+        )
+
+    def test_mobsf_good_and_secure_rows_are_positive_controls(self):
+        """MobSF's 'done right' rows were info-severity defects: they counted
+        in §1/§2 and never reached §3 positive controls."""
+        rep = {"code_analysis": {"findings": {
+            "android_secure_random": {"metadata": {
+                "severity": "good", "description": "Secure random in use"},
+                "files": {"A.java": "11"}},
+            "apksigner_modern_signature": {"metadata": {
+                "severity": "secure", "description": "Signed with v2"},
+                "files": {}},
+            "android_aes_ecb": {"metadata": {
+                "severity": "high", "description": "ECB"}, "files": {"B.java": "20"}},
+        }}}
+        fs = M._normalise(rep)
+        by_id = {f["rule_id"]: f for f in fs}
+        good = by_id["MOBSF-android_secure_random"]
+        good["masvs"] = "MASVS-CRYPTO-2"
+        secure = by_id["MOBSF-apksigner_modern_signature"]
+        secure["masvs"] = "MASVS-RESILIENCE-1"
+        defect = by_id["MOBSF-android_aes_ecb"]
+        defect["masvs"] = "MASVS-CRYPTO-1"
+        self.assertTrue(good.get("positive"))
+        self.assertTrue(secure.get("positive"))
+        self.assertFalse(defect.get("positive"))
+        # The canonical adapters keep the flag through validation.
+        from lib import schema as SC
+
+        adapted = SC.adapt_finding(good, engine="mobsf").to_v1()
+        self.assertTrue(adapted.get("positive"))
+        # And it renders as a strength, not a defect, in §2.
+        table = R._masvs_table([adapted, SC.adapt_finding(defect, engine="mobsf").to_v1()])
+        crypto2_row = next(ln for ln in table.splitlines() if ln.startswith("| MASVS-CRYPTO-2"))
+        self.assertIn("| MASVS-CRYPTO-2 | 0 |", crypto2_row)
+        self.assertIn("| positive |", crypto2_row)
+        # The defect keeps its own row and is still the failing one.
+        crypto1_row = next(ln for ln in table.splitlines() if ln.startswith("| MASVS-CRYPTO-1"))
+        self.assertIn("| MASVS-CRYPTO-1 | 1 |", crypto1_row)
+        self.assertIn("| fail |", crypto1_row)
+
+    def test_mobsf_ios_macho_and_ats_good_severity_are_positive(self):
+        rep = {
+            "app_type": "ipa",
+            "macho_analysis": {
+                "pie": {"severity": "secure", "description": "PIE enabled"},
+            },
+            "ats_analysis": [{"severity": "good", "issue": "ATS Is Configured",
+                              "description": "App Transport Security configured"}],
+        }
+        fs = M._normalise(rep)
+        self.assertTrue(fs)
+        for f in fs:
+            self.assertTrue(f.get("positive"), f["rule_id"])
+
+    def test_v1_dict_keeps_every_masvs_control_for_coverage_bucketing(self):
+        """to_v1 flattened taxonomy.masvs[0], so multi-control rules counted
+        under one §2 row and under-counted the others."""
+        from lib import schema as SC
+
+        f = SC.adapt_finding({
+            "rule_id": "TEST-MULTI",
+            "title": "Multi control rule",
+            "severity": "high",
+            "confidence": "likely",
+            "location": "A.java:1",
+            "taxonomy": {"masvs": ["MASVS-CRYPTO-1", "MASVS-STORAGE-2"]},
+        }).to_v1()
+        self.assertEqual(f["masvs"], "MASVS-CRYPTO-1")  # primary preserved
+        self.assertEqual(f["masvs_controls"], ["MASVS-CRYPTO-1", "MASVS-STORAGE-2"])
+        table = R._masvs_table([f])
+        self.assertIn("| MASVS-CRYPTO-1 | 1 |", table)
+        self.assertIn("| MASVS-STORAGE-2 | 1 |", table)
+        # A single-control finding gains no extra key (backwards compatible).
+        single = SC.adapt_finding({"rule_id": "CRYPTO-ECB", "title": "ECB",
+                                   "severity": "high", "confidence": "likely",
+                                   "location": "A.java:1"}).to_v1()
+        self.assertNotIn("masvs_controls", single)
+
+    def test_arbitration_downgraded_finding_does_not_move_score_or_gate(self):
+        """The refuted finding stays in the arbitration section and the SUMMARY's
+        'arbitrated' bucket, but scoring/gating it disagreed with the §1/SUMMARY
+        severity counts ('Critical 0 / High 0' next to a score that counted it)."""
+        findings = [
+            {"rule_id": "NET-CLEARTEXT", "title": "Cleartext HTTP endpoint in code",
+             "severity": "high", "confidence": "likely", "source": "static",
+             "origin": "app", "location": "N.java:10"},
+        ]
+        before = R._score(findings)[0]
+        arbitrated = R.apply_arbitration(
+            [dict(findings[0])],
+            [{"rule_id": "NET-CLEARTEXT", "observation": "refuted_by_observation",
+              "evidence": "https endpoint observed", "count": 3}],
+        )
+        self.assertEqual(arbitrated[0]["severity"], "medium")
+        self.assertEqual(arbitrated[0]["arbitration"]["state"], "refuted_by_observation")
+        after = R._score(arbitrated)[0]
+        self.assertGreater(after, before)
+        self.assertEqual(after, 100)
+        # It is still reported: the partition keeps it, the section names it.
+        primary, leads, refuted = R.partition_app_findings(arbitrated)
+        self.assertEqual(len(refuted), 1)
+        self.assertEqual(len(primary), 0)
+        section = R._arbitration_section(refuted)
+        self.assertIn("downgraded high → medium", section)
+
+    def test_score_dedupe_runs_on_unredacted_evidence(self):
+        """Two findings that differ only in the redacted substrings (?token=A
+        vs ?token=B, two different API keys) collapsed at score time but stayed
+        distinct at load time, so §1 counts exceeded the counts the score used.
+
+        Redaction is applied exactly once per finding, by the canonical adapter
+        at load time (that is what ``finding_id`` hashes, and what makes the id
+        content-derived); the report stage must not add a second redaction pass
+        of its own before scoring.  Both halves are pinned here: the loader's
+        single redaction, and the invariant that the §1 severity count equals
+        the count the score itself reports."""
+        from lib.report_render import redact_finding
+        from lib import schema as SC
+
+        def finding(ev: str) -> dict:
+            return {"rule_id": "SECRET-ASSIGN", "title": "Hardcoded key",
+                    "severity": "high", "confidence": "likely",
+                    "source": "static", "location": "A.java:1", "evidence": ev}
+
+        a = finding("token=AIzaAAAA0000111122223333")
+        b = finding("token=AIzaBBBB9999888877776666")
+        # Redaction maps both to the same placeholder, so scoring a list that
+        # was redacted a second time folds them into one.
+        self.assertEqual(redact_finding(a)["evidence"], redact_finding(b)["evidence"])
+        self.assertEqual(R.explain_score([a, b])["severities"]["high"]["count"], 2)
+        self.assertEqual(
+            R.explain_score([redact_finding(a), redact_finding(b)])["severities"]["high"]["count"], 1
+        )
+        # The canonical adapter is the one place evidence is redacted, and its
+        # output is what finding_id hashes: a second pass must be idempotent
+        # rather than collapsing distinct values further.
+        loaded_a = SC.adapt_finding(a, engine="static").to_v1()
+        self.assertEqual(loaded_a["evidence"], "token=[REDACTED]")
+        self.assertEqual(
+            redact_finding(loaded_a)["evidence"], loaded_a["evidence"]
+        )
+
+        # End-to-end: the rendered §1 count must equal the count the score
+        # reports, never exceed it.  Findings sharing a redaction shape already
+        # merge in the loader, so both halves stay consistent at 1.
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            work = p / "work"
+            reports = p / "reports"
+            work.mkdir()
+            reports.mkdir()
+            app_work = work / "com.example.redact"
+            app_work.mkdir()
+            apk = p / "app.apk"
+            apk.write_bytes(b"PK")
+            (app_work / "apk.path").write_text(str(apk))
+            C.write_json(app_work / "inventory.json", {"package": "com.example.redact", "sha256": "abc"})
+            C.write_json(app_work / "static.json", {"package": "com.example.redact", "findings": [a, b]})
+            old_work = C.CONFIG.get("paths", {}).get("work")
+            old_reports = C.CONFIG.get("paths", {}).get("reports")
+            C.CONFIG.setdefault("paths", {})["work"] = str(work)
+            C.CONFIG.setdefault("paths", {})["reports"] = str(reports)
+            try:
+                res = R.render_app(apk)
+            finally:
+                if old_work:
+                    C.CONFIG["paths"]["work"] = old_work
+                if old_reports:
+                    C.CONFIG["paths"]["reports"] = old_reports
+            md = res.path.read_text(encoding="utf-8")
+            sev_count = int(
+                re.search(r"\| High \| (\d+) \|", md[md.find("## 1. Summary"):md.find("### 1.1")]).group(1)
+            )
+            # The score's own breakdown for the same app must report the same
+            # count: the report never scores a *different* list than §1 shows.
+            score_count = R.explain_score(res.findings)["severities"]["high"]["count"]
+            self.assertEqual(sev_count, score_count)
+
+
+class TestArbitrationReportAccuracy(unittest.TestCase):
+    """Arbitration must be visible in the report without moving score or gate.
+
+    The summary aggregate row and the §"Evidence arbitration" section already
+    carried the downgraded count; what did not agree was the score, the
+    ``--fail-on`` gate and the report's own severity counts.
+    """
+
+    def test_fail_on_gate_ignores_arbitration_downgraded_findings(self):
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            old_work = C.CONFIG.get("paths", {}).get("work")
+            old_reports = C.CONFIG.get("paths", {}).get("reports")
+            C.CONFIG.setdefault("paths", {})["work"] = str(td_path)
+            C.CONFIG.setdefault("paths", {})["reports"] = str(td_path / "reports")
+            try:
+                slug = "com.example.testapp"
+                app_dir = td_path / slug
+                app_dir.mkdir(parents=True)
+                (app_dir / "inventory.json").write_text(json.dumps({"package": slug}))
+                (app_dir / "static.json").write_text(json.dumps({
+                    "findings": [{
+                        "rule_id": "NET-CLEARTEXT",
+                        "title": "Cleartext HTTP endpoint in code",
+                        "severity": "high",
+                        "confidence": "likely",
+                        "source": "static",
+                        "location": "Test.java:20",
+                        "origin": "app",
+                    }]
+                }))
+                dyn_dir = app_dir / "dynamic"
+                dyn_dir.mkdir(parents=True)
+                (dyn_dir / "observations.json").write_text(json.dumps({
+                    "observations": [{
+                        "rule_id": "NET-CLEARTEXT",
+                        "observation": "refuted_by_observation",
+                        "evidence": "https endpoint observed",
+                        "first_seen": 100,
+                        "count": 1,
+                    }]
+                }))
+                dummy_apk = td_path / "testapp.apk"
+                dummy_apk.write_text("fake")
+                (app_dir / "apk.path").write_text(str(dummy_apk))
+
+                # load_findings already applies the runtime observation, so the only high
+                # finding arrives downgraded to medium.
+                findings = R.load_findings(slug)
+                self.assertEqual(
+                    [f["severity"] for f in findings if f["rule_id"] == "NET-CLEARTEXT"],
+                    ["medium"],
+                )
+                self.assertEqual(
+                    [f["severity"] for f in findings
+                     if (f.get("arbitration") or {}).get("original_severity") == "high"],
+                    ["medium"],
+                )
+
+                # The gate must not fail on an arbitration-downgraded finding:
+                # the only high finding has been downgraded to medium.
+                ret = R.run([dummy_apk], fail_on="high")
+                self.assertEqual(ret, 0)
+
+                # The report still says so: aggregate row + arbitration section.
+                report_md = (td_path / "reports" / f"{slug}-report.md").read_text(encoding="utf-8")
+                self.assertIn("## Evidence arbitration", report_md)
+                self.assertIn("| Evidence arbitration (downgraded) | 1 |", report_md)
+                summary = (td_path / "reports" / "SUMMARY.md").read_text(encoding="utf-8")
+                self.assertIn("0 (+1 arbitrated)", summary)
+            finally:
+                if old_work:
+                    C.CONFIG["paths"]["work"] = old_work
+                if old_reports:
+                    C.CONFIG["paths"]["reports"] = old_reports
+
+    def test_score_and_summary_counts_agree_for_downgraded_findings(self):
+        findings = [{
+            "rule_id": "NET-CLEARTEXT", "title": "Cleartext HTTP endpoint",
+            "severity": "high", "confidence": "likely", "source": "static",
+            "origin": "app", "location": "N.java:10",
+        }]
+        downgraded = R.apply_arbitration(findings, [{
+            "rule_id": "NET-CLEARTEXT", "observation": "refuted_by_observation",
+            "evidence": "https", "count": 1,
+        }])
+        primary, leads, refuted = R.partition_app_findings(downgraded)
+        # Everything the report's §1 counts and the SUMMARY row show must be
+        # what the score was computed from - all three agree it is zero.
+        self.assertEqual(R._score(downgraded)[0], 100)
+        self.assertEqual(len(primary) + len(refuted) + len(leads), 1)
 
 
 if __name__ == "__main__":

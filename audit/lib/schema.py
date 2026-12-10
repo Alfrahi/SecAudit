@@ -92,6 +92,178 @@ CANONICAL_ALIASES: dict[str, str] = {
 _TRAILING_LINE_RE = re.compile(r":\d+$")
 _NON_ALNUM_RE = re.compile(r"[^A-Za-z0-9]+")
 
+# ZAP 2.17 emits the *textual* risk label in the core alerts API response
+# (org.parosproxy.paros.core.scanner.Alert.MSG_RISK = [Informational, Low,
+# Medium, High]), while the numeric risk code (RISK_INFO=0 ... RISK_HIGH=3)
+# survives in some API/alert shapes.  Both spellings must map to the same
+# SecAudit severity: an informational proxy alert is a coverage statement, not
+# a low-severity defect that can gate a build.  An unrecognised spelling maps
+# to medium (with a note in the finding) rather than silently demoting to low.
+ZAP_RISK_SEVERITY: dict[str, str] = {
+    "informational": "info",
+    "info": "info",
+    "0": "info",
+    "low": "low",
+    "1": "low",
+    "medium": "medium",
+    "warning": "medium",
+    "2": "medium",
+    "high": "high",
+    "critical": "high",
+    "3": "high",
+}
+
+# ZAP's per-alert confidence label is its own heuristic level.  A "false
+# positive"/Low alert is a lead, not a defect; High is still a text match, so
+# it never becomes SecAudit's *confirmed* vocabulary - a heuristic must not be
+# promoted to confirmed.
+ZAP_CONFIDENCE: dict[str, str] = {
+    "false positive": "potential",
+    "low": "potential",
+    "medium": "likely",
+    "high": "likely",
+    "confirmed": "likely",
+}
+
+# Passive-scan alerts describe a response surface, not an app code path, so a
+# single MASVS row for every alert type mis-files them (a CSP/Cookie alert
+# read as a transport defect and vice versa).  Ordered keyword → MASVS
+# control, first match wins; unmatched alerts keep the transport default
+# below.  Entries are deliberately broad substrings of ZAP's stable
+# passive-scan alert names, ordered *specific before general* so that e.g.
+# "httponly" does not file under the bare "http" transport keyword.
+ZAP_MASVS_KEYWORDS: tuple[tuple[str, str], ...] = (
+    # --- transport defects that are genuinely observed on the wire ---
+    ("cleartext", "MASVS-NETWORK-1"),
+    ("insecure authentication", "MASVS-NETWORK-1"),
+    ("strict-transport-security", "MASVS-NETWORK-1"),
+    ("hsts", "MASVS-NETWORK-1"),
+    ("heartbleed", "MASVS-NETWORK-1"),
+    ("cipher", "MASVS-NETWORK-1"),
+    ("alpn", "MASVS-NETWORK-1"),
+    ("redirect", "MASVS-NETWORK-1"),
+    ("httpoxy", "MASVS-NETWORK-1"),
+    ("off-url", "MASVS-NETWORK-1"),
+    # --- user-identifying privacy disclosures ---
+    ("pii", "MASVS-PRIVACY-1"),
+    ("privacy", "MASVS-PRIVACY-1"),
+    ("geolocation", "MASVS-PRIVACY-1"),
+    ("location provider", "MASVS-PRIVACY-1"),
+    # --- session / cookie handling (client-side auth state) ---
+    ("cookie", "MASVS-AUTH-1"),
+    ("httponly", "MASVS-AUTH-1"),
+    ("samesite", "MASVS-AUTH-1"),
+    ("csrf", "MASVS-AUTH-1"),
+    ("session fixation", "MASVS-AUTH-1"),
+    ("session id", "MASVS-AUTH-1"),
+    ("session", "MASVS-AUTH-1"),
+    ("authentication", "MASVS-AUTH-1"),
+    ("password", "MASVS-AUTH-1"),
+    ("sso", "MASVS-AUTH-1"),
+    ("oauth", "MASVS-AUTH-1"),
+    ("jwt", "MASVS-AUTH-1"),
+    ("bearer", "MASVS-AUTH-1"),
+    ("elevation of privilege", "MASVS-RESILIENCE-2"),
+    ("privilege escalation", "MASVS-RESILIENCE-2"),
+    # --- client-side storage surfaces ---
+    ("localstorage", "MASVS-STORAGE-1"),
+    ("sessionstorage", "MASVS-STORAGE-1"),
+    ("indexeddb", "MASVS-STORAGE-1"),
+    ("web sql", "MASVS-STORAGE-1"),
+    ("websql", "MASVS-STORAGE-1"),
+    ("sqlite", "MASVS-STORAGE-1"),
+    # --- injection / untrusted input handling ---
+    ("xslt", "MASVS-CODE-4"),
+    ("viewstate", "MASVS-CODE-4"),
+    ("charset", "MASVS-CODE-4"),
+    ("injection", "MASVS-CODE-4"),
+    ("cross-site scripting", "MASVS-CODE-4"),
+    ("xss", "MASVS-CODE-4"),
+    ("xss-protection", "MASVS-CODE-4"),
+    ("path traversal", "MASVS-CODE-4"),
+    ("directory traversal", "MASVS-CODE-4"),
+    ("lfi", "MASVS-CODE-4"),
+    ("rfi", "MASVS-CODE-4"),
+    ("command", "MASVS-CODE-4"),
+    ("ssti", "MASVS-CODE-4"),
+    ("format string", "MASVS-CODE-4"),
+    ("xxe", "MASVS-CODE-4"),
+    ("xpath", "MASVS-CODE-4"),
+    ("user controllable", "MASVS-CODE-4"),
+    ("vulnerable", "MASVS-CODE-4"),
+    ("vulnerability", "MASVS-CODE-4"),
+    ("outdated", "MASVS-CODE-4"),
+    ("deprecated", "MASVS-CODE-4"),
+    ("obsolete", "MASVS-CODE-4"),
+    ("buffer overflow", "MASVS-CODE-4"),
+    ("out of bounds", "MASVS-CODE-4"),
+    ("integer overflow", "MASVS-CODE-4"),
+    ("traversal", "MASVS-CODE-4"),
+    # --- content policy / UI protection ---
+    ("content security policy", "MASVS-PLATFORM-2"),
+    ("csp", "MASVS-PLATFORM-2"),
+    ("permissions policy", "MASVS-PLATFORM-3"),
+    ("x-frame", "MASVS-PLATFORM-3"),
+    ("frame-options", "MASVS-PLATFORM-3"),
+    ("clickjacking", "MASVS-PLATFORM-3"),
+    ("reverse tabnabbing", "MASVS-PLATFORM-3"),
+    ("x-content-type-options", "MASVS-CODE-4"),
+    ("nosniff", "MASVS-CODE-4"),
+    ("mime", "MASVS-CODE-4"),
+    ("cross-domain", "MASVS-PLATFORM-2"),
+    ("misconfiguration", "MASVS-PLATFORM-2"),
+    ("script", "MASVS-PLATFORM-2"),
+    ("integrity", "MASVS-PLATFORM-2"),
+    ("dom", "MASVS-PLATFORM-2"),
+    # --- server/platform information leakage ---
+    ("disclosure", "MASVS-RESILIENCE-1"),
+    ("disclose", "MASVS-RESILIENCE-1"),
+    ("timestamp", "MASVS-RESILIENCE-1"),
+    ("stack trace", "MASVS-RESILIENCE-1"),
+    ("error", "MASVS-RESILIENCE-1"),
+    ("debug", "MASVS-RESILIENCE-1"),
+    ("source code", "MASVS-RESILIENCE-1"),
+    ("sql injection", "MASVS-RESILIENCE-1"),
+    ("private ip", "MASVS-RESILIENCE-1"),
+    ("hash", "MASVS-RESILIENCE-1"),
+    ("information", "MASVS-RESILIENCE-1"),
+    ("banner", "MASVS-RESILIENCE-1"),
+    ("software", "MASVS-RESILIENCE-1"),
+    ("component", "MASVS-RESILIENCE-1"),
+    ("framework", "MASVS-RESILIENCE-1"),
+    ("modern web", "MASVS-RESILIENCE-1"),
+    ("version", "MASVS-RESILIENCE-1"),
+    ("header", "MASVS-RESILIENCE-1"),
+    ("backup", "MASVS-RESILIENCE-1"),
+    ("leak", "MASVS-RESILIENCE-1"),
+    ("directory", "MASVS-RESILIENCE-1"),
+    ("cache", "MASVS-RESILIENCE-1"),
+    # --- broad transport catch-alls, deliberately last ---
+    ("tls", "MASVS-NETWORK-1"),
+    ("ssl", "MASVS-NETWORK-1"),
+    ("http", "MASVS-NETWORK-1"),
+    ("https", "MASVS-NETWORK-1"),
+    ("proxy", "MASVS-NETWORK-1"),
+    ("port", "MASVS-NETWORK-1"),
+    ("network", "MASVS-NETWORK-1"),
+)
+
+# The proxy observes transport by construction, so an unmapped alert keeps
+# this control rather than being dropped from the MASVS coverage rows.
+ZAP_DEFAULT_MASVS = "MASVS-NETWORK-1"
+
+
+def zap_masvs_for_alert(alert_name: str) -> str:
+    """Resolve the MASVS control a ZAP passive-scan alert belongs to.
+
+    Falls back to ``ZAP_DEFAULT_MASVS`` (transport) when no keyword matches.
+    """
+    name = str(alert_name or "").lower()
+    for keyword, control in ZAP_MASVS_KEYWORDS:
+        if keyword in name:
+            return control
+    return ZAP_DEFAULT_MASVS
+
 
 class SchemaValidationError(ValueError):
     """Raised when a finding fails canonical schema validation."""
@@ -369,6 +541,11 @@ class Finding:
             out["reachability"] = reach
         if self.taxonomy.cwe and "cwes" not in out and len(self.taxonomy.cwe) > 1:
             out["cwes"] = [c for c in self.taxonomy.cwe if c is not None and str(c).strip() not in ("", "None")]
+        # Every MASVS control the rule was mapped to, not just the first: the
+        # per-control coverage tables bucket a finding per control it covers,
+        # and flattening to taxonomy.masvs[0] silently under-counted the rest.
+        if len(self.taxonomy.masvs) > 1:
+            out["masvs_controls"] = list(self.taxonomy.masvs)
 
         # Verification, correlation & suppression round-trip fields.
         arb = self.verification.get("arbitration") if isinstance(self.verification, dict) else None
@@ -797,6 +974,7 @@ _KNOWN_HANDLED_KEYS = frozenset({
     "also_reported_as", "title", "severity", "masvs", "confidence",
     "evidence", "evidence_sha256", "location", "snippet", "locations",
     "locations_truncated", "cwe", "cwes", "source", "sources",
+    "masvs_controls",
     "source_records", "taxonomy", "entity", "provenance", "positive",
     "occurrences", "origin", "sdk_package", "reachability", "cve",
     "cvss", "dependency", "version", "arbitration", "verification",
@@ -973,6 +1151,8 @@ def _adapt_common(
         preserved_extra["occurrences"] = occ_int
     if "cwes" in raw:
         preserved_extra["cwes"] = copy.deepcopy(raw["cwes"])
+    if "masvs_controls" in raw:
+        preserved_extra["masvs_controls"] = copy.deepcopy(raw["masvs_controls"])
     if str(raw.get("confidence") or "").strip().lower() == "info":
         preserved_extra["_v1_confidence"] = "info"
     preserved_extra = C.redact_data(preserved_extra)
@@ -1040,7 +1220,7 @@ def from_zap(raw: dict[str, Any], *, artefact: str = "dynamic/zap/zap_passive.js
     alert_raw = raw.get("alert")
     if not alert_raw:
         raise SchemaValidationError(["ZAP alert missing 'alert' or 'rule_id'"])
-    risk = str(raw.get("risk") or "").lower()
+    risk = str(raw.get("risk") or "").strip().lower()
     alert_name = C.redact(str(alert_raw))
     clean_rule_name = _NON_ALNUM_RE.sub("-", alert_name)[:24].strip("-") or "PASSIVE"
     cwes: list[Any] = []
@@ -1049,22 +1229,34 @@ def from_zap(raw: dict[str, Any], *, artefact: str = "dynamic/zap/zap_passive.js
             val = c.get("id") if isinstance(c, dict) else c
             if val is not None and str(val).strip() not in ("", "None"):
                 cwes.append(val)
+    severity = ZAP_RISK_SEVERITY.get(risk)
+    sev_note = ""
+    if severity is None:
+        # An unrecognised risk spelling must not demote the alert into a
+        # low-severity defect by falling through an else-branch.
+        severity = "medium"
+        sev_note = f"unrecognised ZAP risk {risk!r} mapped to medium"
+    conf_note = ""
+    conf = ZAP_CONFIDENCE.get(str(raw.get("confidence") or "").strip().lower())
+    if conf is None:
+        conf = "likely"
+        if str(raw.get("confidence") or "").strip():
+            conf_note = (f"unrecognised ZAP confidence {raw.get('confidence')!r} "
+                         f"mapped to likely")
     normalized = {
         "rule_id": f"ZAP-{clean_rule_name}".upper(),
         "title": f"Passive proxy alert: {alert_name}",
-        "severity": (
-            "high" if risk in ("high", "critical")
-            else "medium" if risk == "medium"
-            else "low"
-        ),
-        "masvs": "MASVS-NETWORK-1",
-        "confidence": "likely",
+        "severity": severity,
+        "masvs": zap_masvs_for_alert(alert_name),
+        "confidence": conf,
         "evidence": C.redact(f"{raw.get('url', '')} — {raw.get('evidence', '')}"[:400]),
         "location": C.redact(str(raw.get("url", ""))),
         "snippet": "",
         "source": "zap",
         "cwes": cwes,
     }
+    if sev_note or conf_note:
+        normalized["note"] = "; ".join(n for n in (sev_note, conf_note) if n)
     return _adapt_common(normalized, engine="zap", artefact=artefact, **kw)
 
 
