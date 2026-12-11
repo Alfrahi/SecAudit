@@ -690,9 +690,27 @@ copy of the error handling. It holds:
 - `run_batch_stage()` + `SCA_RULE` / `MOBSF_RULE` / `DYNAMIC_RULE` — the
   per-target recording for the stages that scan several targets in one call. A
   failed run is taken from an explicit `lib.common.StageFailure` (raised with
-  the targets it names) when a module can declare it; otherwise the artefact
+  the targets it names) when a module can declare it: the Android and iOS
+  dynamic, MobSF, and SCA drivers raise it for every per-target failure they
+  know about, so the named targets are recorded `error` with the driver's own
+  reason and the targets it does *not* name may still read `ok` on a fresh
+  artefact. A declaration is matched against each entry's effective path,
+  its original `--apk` path, and its work directory (so a `--pkg`-only run can
+  be named by the package it audited); a key matching **no** scanned target is
+  a driver bug that is warned about and vouches for nothing. A stage-level
+  non-zero exit code that names no scanned target means "at least one target
+  failed and none was named": the driver cannot vouch for any target, so
+  every scanned target is recorded `error` — a fresh artefact alone never
+  proves success on a failed run (the dynamic drivers persist
+  `dynamic/findings.json` even when instrumentation crashed), and the fallback
+  is announced with a warning.  Otherwise the artefact
   cross-check decides, and a module that both declares a failure and leaves a
   fresh artefact is warned about instead of being silently believed.
+  For a mixed Android/iOS dynamic batch the wrapper merges each half's
+  declared failures (translating a `--pkg`-only run's bundle-id keys onto the
+  entry's work directory) and records an iOS device unavailability as a
+  per-target declared failure rather than a stage-wide `not_run`, so one
+  platform's crash or missing device cannot erase the other's results.
 
 The `all` handler reads the registry for ordering, `--skip`, platform support,
 the service lock and the `--with-dynamic` gate; optional analyzers are spliced
@@ -2019,7 +2037,9 @@ proxy is restored (or cleared if none existed) once at the end and the audited a
 `dynamic.clear_data: false`, to keep the app and its data installed). Events collected before a mid-run failure are still persisted, so
 `report` sees the evidence. A single uncooperative APK (frida refuses the
 attach, an agent crash) is logged, cleaned up and skipped — the remaining
-targets still run and the stage reports failure with exit code 1 — while a
+targets still run and the stage declares its failure by raising
+`StageFailure` with the failed target paths (exit code 1), so the run
+manifest records exactly which targets could not be scanned — while a
 Ctrl-C saves the current target and then stops the whole stage.
 
 ## Reports
@@ -2474,7 +2494,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1670 passed, 6 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1680 passed, 6 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

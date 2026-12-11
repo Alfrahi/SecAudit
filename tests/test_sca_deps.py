@@ -142,6 +142,40 @@ class TestOsvClient(unittest.TestCase):
     def tearDown(self):
         C.CONFIG = self.old_config
 
+    def test_sca_run_declares_stage_failure_naming_the_failed_targets(self):
+        # dependency-check produced no report for either target: the stage
+        # declares the failure with both targets named (the explicit batch
+        # signal) instead of leaving the orchestrator to guess from artefacts.
+        from lib import sca
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            apk1 = td_path / "one.apk"
+            apk2 = td_path / "two.apk"
+            for apk in (apk1, apk2):
+                with zipfile.ZipFile(apk, "w") as z:
+                    z.writestr("classes.dex", b"dexcode")
+
+            old_work = C.CONFIG["paths"]["work"]
+            C.CONFIG["paths"]["work"] = str(td_path / "work")
+            try:
+                with mock.patch("lib.sca._run_dc", return_value=None):
+                    with self.assertRaises(C.StageFailure) as ctx:
+                        sca.run([apk1, apk2])
+            finally:
+                C.CONFIG["paths"]["work"] = old_work
+            self.assertEqual(ctx.exception.rc, 1)
+            self.assertEqual(set(ctx.exception.failures), {str(apk1), str(apk2)})
+            for key in (str(apk1), str(apk2)):
+                self.assertIn("no report", ctx.exception.failures[key])
+            # The per-target sca.json artefacts are still written (their
+            # db_state self-declares the failure) before the raise.
+            for apk in (apk1, apk2):
+                self.assertTrue(
+                    (td_path / "work" / apk.stem / "sca.json").is_file(),
+                    f"{apk.stem}: sca.json must persist for the report stage",
+                )
+
     def test_identity_extraction_jar_and_aar_and_so(self):
         import io
         import zipfile
@@ -455,7 +489,8 @@ class TestOsvClient(unittest.TestCase):
 
                 with mock.patch("requests.post", side_effect=requests.ConnectionError("Network unreachable")):
                     with mock.patch("lib.sca._run_dc", return_value=None):
-                        sca.run([dummy_apk])
+                        with self.assertRaises(C.StageFailure):
+                            sca.run([dummy_apk])
                         sca_json_path = td_path / "work" / dummy_apk.stem / "sca.json"
                         self.assertTrue(sca_json_path.is_file())
                         data = C.read_json(sca_json_path)
@@ -596,7 +631,10 @@ class TestSbomEmission(unittest.TestCase):
             C.CONFIG["paths"]["reports"] = str(td_path / "reports")
             try:
                 with mock.patch("lib.sca._run_dc", return_value=None):
-                    sca.run([dummy_apk])
+                    # dependency-check produced no report: the stage declares the
+                    # failure (naming the target) after writing sca.json.
+                    with self.assertRaises(C.StageFailure):
+                        sca.run([dummy_apk])
 
                 sca_json_path = td_path / "work" / dummy_apk.stem / "sca.json"
                 self.assertTrue(sca_json_path.is_file())

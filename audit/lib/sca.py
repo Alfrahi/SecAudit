@@ -320,6 +320,10 @@ def run(apks: list[Path], cfg: C.Config | dict | None = None) -> int:
 
     c = C.as_config(cfg)
     rc = 0
+    # Per-target failures, keyed by the target path the stage was handed: the
+    # explicit StageFailure signal the batch orchestrator prefers over guessing
+    # from artefact state.
+    failures: dict[str, str] = {}
     for apk in apks:
         base = C.workdir_for(apk, cfg=c)
         base.mkdir(parents=True, exist_ok=True)
@@ -406,6 +410,15 @@ def run(apks: list[Path], cfg: C.Config | dict | None = None) -> int:
         else:
             osv_status = "osv: not run (offline/disabled)"
         rc |= apk_rc
+        if apk_rc:
+            # Registered only once apk_rc is final: the offline-OSV recovery
+            # above resets it to 0 whenever the offline DB ran without detail
+            # failures - even when zero coordinate-bearing dependencies meant
+            # no query executed at all (that driver-level signal gap is
+            # covered by the artefact: a fresh sca.json whose db_state
+            # self-declares the missing dependency-check report still errors
+            # the target through SCA_RULE.report_missing).
+            failures[str(apk)] = "dependency-check produced no report"
 
         combined_state = f"{why}; {osv_status}"
 
@@ -451,6 +464,14 @@ def run(apks: list[Path], cfg: C.Config | dict | None = None) -> int:
             C.redact_data(sca_doc),
         )
         C.ok(f"{apk.name}: {len(findings)} known-vulnerable dependency finding(s)")
+    if failures:
+        # Declared failure: name the targets dependency-check could not report
+        # on so the batch orchestrator can attribute the failure exactly.
+        raise C.StageFailure(
+            f"SCA failed for {len(failures)} target(s)",
+            failures=failures,
+            rc=1,
+        )
     return rc
 
 

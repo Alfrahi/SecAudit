@@ -577,43 +577,70 @@ def run(apks: list[Path], cfg: C.Config | dict | None = None) -> int:
                f"container with `docker rm -f {container_name()} && "
                f"./sec-audit mobsf start`)")
         return 1
+    if not apks:
+        C.warn("no APKs for MobSF")
+        return 1
     failed = False
+    # Per-target failures, keyed by the target path the stage was handed: the
+    # explicit StageFailure signal the batch orchestrator prefers over guessing
+    # from artefact state.
+    failures: dict[str, str] = {}
     for apk in apks:
         base = C.workdir_for(apk, cfg=c)
         inv_doc = C.read_json(base / "inventory.json")
         is_ios = Path(apk).suffix.lower() == ".ipa" or (
             isinstance(inv_doc, dict) and str(inv_doc.get("platform") or "").strip().lower() == "ios"
         )
-        C.log(f"MobSF upload {apk.name}")
-        h = _upload(apk, url, headers)
-        if not h:
+        try:
+            C.log(f"MobSF upload {apk.name}")
+            h = _upload(apk, url, headers)
+            if not h:
+                failures[str(apk)] = f"{apk.name}: MobSF upload failed"
+                failed = True
+                continue
+            C.log(f"MobSF scan ({h[:16]}...)")
+            scan_ok = _scan(h, url, headers, scan_type="ipa") if is_ios else _scan(h, url, headers)
+            if not scan_ok:
+                failures[str(apk)] = f"{apk.name}: MobSF scan failed"
+                failed = True
+                continue
+            rep = _report(h, url, headers)
+            if not rep:
+                C.warn(f"{apk.name}: MobSF report returned no data")
+                failures[str(apk)] = f"{apk.name}: MobSF report returned no data"
+                failed = True
+                continue
+            base.mkdir(parents=True, exist_ok=True)
+            # The raw report is evidence, so it must sit inside the same
+            # redaction boundary as `mobsf.json` and every rendered report.
+            C.write_json(base / "mobsf_raw.json", _redact_payload(rep))
+            findings = SC.adapt_findings(
+                C.redact_data(_normalise(rep, cfg=c, platform=("ios" if is_ios else "android"))),
+                engine="mobsf",
+                apk_sha256=str(h or ""),
+            )
+            # `mobsf.json` is a persisted work artefact (clean keeps it), so it
+            # must sit in the same redaction boundary as mobsf_raw.json - not
+            # only be redacted later at report-render time.
+            C.write_json(base / "mobsf.json",
+                         {"schema_version": SC.SCHEMA_VERSION,
+                          "hash": h, "findings": _redact_payload(findings),
+                          "generated_at": C.now_iso()})
+        except Exception as exc:
+            # A transient API failure (network blip, malformed body surfaced as
+            # an exception) fails its own target and the remaining targets
+            # still run: one uncooperative request must not discard the batch.
+            C.err(f"{apk.name}: MobSF scan error: {C.redact(str(exc))}")
+            failures[str(apk)] = f"{apk.name}: MobSF scan error: {C.redact(str(exc))}"
             failed = True
             continue
-        C.log(f"MobSF scan ({h[:16]}...)")
-        scan_ok = _scan(h, url, headers, scan_type="ipa") if is_ios else _scan(h, url, headers)
-        if not scan_ok:
-            failed = True
-            continue
-        rep = _report(h, url, headers)
-        if not rep:
-            C.warn(f"{apk.name}: MobSF report returned no data")
-            failed = True
-            continue
-        base.mkdir(parents=True, exist_ok=True)
-        # The raw report is evidence, so it must sit inside the same
-        # redaction boundary as `mobsf.json` and every rendered report.
-        C.write_json(base / "mobsf_raw.json", _redact_payload(rep))
-        findings = SC.adapt_findings(
-            C.redact_data(_normalise(rep, cfg=c, platform=("ios" if is_ios else "android"))),
-            engine="mobsf",
-            apk_sha256=str(h or ""),
-        )
-        # `mobsf.json` is a persisted work artefact (clean keeps it), so it
-        # must sit in the same redaction boundary as mobsf_raw.json - not
-        # only be redacted later at report-render time.
-        C.write_json(base / "mobsf.json",
-                     {"schema_version": SC.SCHEMA_VERSION,
-                      "hash": h, "findings": _redact_payload(findings),
-                      "generated_at": C.now_iso()})
         C.ok(f"{apk.name}: {len(findings)} MobSF finding(s)")
-    return 1 if failed else 0
+    if failed:
+        # Declared failure: name the targets the API could not scan so the
+        # batch orchestrator can attribute the failure exactly.
+        raise C.StageFailure(
+            f"MobSF scan failed for {len(failures)} target(s)",
+            failures=failures,
+            rc=1,
+        )
+    return 0

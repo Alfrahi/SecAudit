@@ -875,34 +875,116 @@ def _run_dynamic_stage(
                     if no_clear or (exercise and exercise != "none"):
                         C.info("iOS dynamic stage ignores Android --no-clear/--exercise flags")
                     ios_kwargs = {"attach": True} if attach else {}
-                    return run_ios_dynamic([], pkg=pkg, duration=duration, opts=opts, cfg=cfg, **ios_kwargs)
+                    try:
+                        return run_ios_dynamic([], pkg=pkg, duration=duration, opts=opts,
+                                               cfg=cfg, **ios_kwargs)
+                    except C.StageFailure as exc:
+                        # A --pkg-only run has no target path, so the driver
+                        # keys its declared failures by bundle id while the
+                        # batch orchestrator matches by the entry's workdir
+                        # path.  Translate by matching the bundle id against
+                        # each entry's workdir slug - never a cross product of
+                        # entries x reasons, which would attach the wrong
+                        # reason to an entry if the shapes ever changed.
+                        translated: dict[str, str] = {}
+                        for e in _included:
+                            dest = str(e.effective) if e.effective is not None else str(e.workdir)
+                            for key, reason in exc.failures.items():
+                                if C.slugify(key) == e.workdir.name:
+                                    translated[dest] = reason
+                        if translated:
+                            raise C.StageFailure(str(exc), failures=translated,
+                                                 rc=exc.rc) from exc
+                        raise
                 return dyn_mod.run([], pkg=pkg, duration=duration, opts=opts, via_proxy=via_proxy,
                                    cfg=cfg, **dyn_extra)
+            failures: dict[str, str] = {}
+            failure_rc = 0
+            # Per-platform anonymous declarations: a driver that raised
+            # StageFailure without naming a target (or, for iOS, reported
+            # failure through a bare exit code) still declares a failure, and
+            # its targets must not read ok behind the other platform's named
+            # failures.
+            android_anon = ""
+            ios_anon = ""
             rc = 0
             if android_apks:
-                rc = dyn_mod.run(
-                    android_apks,
-                    pkg=pkg,
-                    duration=duration,
-                    opts=opts,
-                    via_proxy=via_proxy,
-                    cfg=cfg,
-                    **dyn_extra,
-                )
+                try:
+                    rc = dyn_mod.run(
+                        android_apks,
+                        pkg=pkg,
+                        duration=duration,
+                        opts=opts,
+                        via_proxy=via_proxy,
+                        cfg=cfg,
+                        **dyn_extra,
+                    )
+                except C.StageFailure as exc:
+                    # The Android driver declares its per-target failures; keep
+                    # them and still give the iOS targets their run - one
+                    # uncooperative platform must not discard the other's batch.
+                    failures.update(exc.failures)
+                    failure_rc = failure_rc or exc.rc
+                    rc = exc.rc if rc == 0 else rc
+                    if not exc.failures:
+                        android_anon = C.redact(str(exc))
             if ios_apks:
                 from lib.ios import run_ios_dynamic
                 if no_clear or (exercise and exercise != "none"):
                     C.info("iOS dynamic stage ignores Android --no-clear/--exercise flags")
                 ios_kwargs = {"attach": True} if attach else {}
-                ios_rc = run_ios_dynamic(
-                    ios_apks,
-                    pkg=pkg,
-                    duration=duration,
-                    opts=opts,
-                    cfg=cfg,
-                    **ios_kwargs,
+                try:
+                    ios_rc = run_ios_dynamic(
+                        ios_apks,
+                        pkg=pkg,
+                        duration=duration,
+                        opts=opts,
+                        cfg=cfg,
+                        **ios_kwargs,
+                    )
+                except C.StageFailure as exc:
+                    failures.update(exc.failures)
+                    failure_rc = failure_rc or exc.rc
+                    rc = exc.rc if rc == 0 else rc
+                    if not exc.failures:
+                        ios_anon = C.redact(str(exc))
+                except C.StageUnavailable as exc:
+                    # No iOS device/Gadget.  A pure-iOS batch could not run at
+                    # all, so the documented StageUnavailable -> not_run
+                    # (strict 2) contract applies unchanged.  In a mixed batch
+                    # the Android half ran (or declared failures) and its
+                    # results must stand, so the iOS targets are named failed
+                    # with the unavailability reason instead of letting a
+                    # stage-wide "cannot run" recording erase them.
+                    if not android_apks:
+                        raise
+                    reason = f"iOS dynamic unavailable: {C.redact(str(exc))}"
+                    for _ios_a in ios_apks:
+                        failures.setdefault(str(_ios_a), reason)
+                    failure_rc = failure_rc or 1
+                    rc = rc if rc != 0 else 1
+                else:
+                    rc = ios_rc if rc == 0 else rc
+                    if ios_rc:
+                        # A bare exit code declares the failure but carries no
+                        # reason and cannot be partitioned, so its targets are
+                        # recorded unnamed rather than believed.
+                        failure_rc = failure_rc or ios_rc
+                        ios_anon = ios_anon or "iOS dynamic run failed (no target named)"
+                if android_anon:
+                    for _an_a in android_apks:
+                        failures.setdefault(str(_an_a),
+                                            f"dynamic analysis failed: {android_anon}")
+                if ios_anon:
+                    for _ios_a in ios_apks:
+                        failures.setdefault(str(_ios_a),
+                                            f"iOS dynamic analysis failed: {ios_anon}")
+            if failures:
+                raise C.StageFailure(
+                    f"dynamic analysis failed for {len(failures)} target(s)",
+                    failures=failures,
+                    rc=failure_rc or 1,
                 )
-                rc = ios_rc if rc == 0 else rc
             return rc
 
         return PL.run_batch_stage(PL.stage_spec("dynamic"), cfg=cfg, strict=strict,

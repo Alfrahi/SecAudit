@@ -445,19 +445,83 @@ class TestBatchStageContract(_Tmp):
         self.assertEqual(entry["reason"], "MobSF scan failed or unreachable")
 
     def test_batch_marks_only_the_targets_that_wrote_nothing(self):
-        # Pre-seed a stale artefact for the second target only.
+        # A driver that declares its failures partitions the batch exactly:
+        # the target it names is recorded with the declared reason (even with a
+        # stale artefact), the target it does not name may still read ok.
         self._write(self.wds[1], "mobsf.json", {"findings": [], "stale": True})
 
         def fn(paths, included):
             self._write(included[0].workdir, "mobsf.json", {"findings": [], "generated_at": C.now_iso()})
-            return 1
+            raise C.StageFailure("one scan failed",
+                                 failures={str(self.apks[1]): "MobSF API unreachable"}, rc=1)
 
         rc, err_rc = self._run(fn)
         self.assertEqual((rc, err_rc), (1, None))
         self.assertEqual(C.load_run_manifest(self.wds[0])["mobsf"]["status"], "ok")
         entry = C.load_run_manifest(self.wds[1])["mobsf"]
         self.assertEqual(entry["status"], "error")
-        self.assertEqual(entry["reason"], "MobSF scan failed or unreachable")
+        self.assertEqual(entry["reason"], "MobSF API unreachable")
+
+    def test_batch_rc_failure_without_naming_marks_every_included_target_error(self):
+        # A stage-level non-zero rc with no target named means "at least one
+        # target failed and none was named": the driver cannot vouch for any
+        # target, and a fresh artefact no longer proves success (the dynamic
+        # driver persists findings.json even when instrumentation crashed).
+        # Every included target is recorded as failed and rc still propagates.
+        def fn(paths, included):
+            for entry in included:
+                self._write(entry.workdir, "mobsf.json", {"findings": [], "generated_at": C.now_iso()})
+            return 1
+
+        with mock.patch.object(C, "warn") as warn:
+            rc, err_rc = self._run(fn)
+        self.assertEqual((rc, err_rc), (1, None))
+        for wd in self.wds:
+            entry = C.load_run_manifest(wd)["mobsf"]
+            self.assertEqual(entry["status"], "error")
+            self.assertEqual(entry["reason"], "MobSF scan failed or unreachable")
+        self.assertTrue(warn.called, "the anonymous-failure fallback is announced")
+
+    def test_driver_raised_stage_failure_names_exactly_the_failed_targets(self):
+        # The preferred signal: a driver that both writes fresh artefacts and
+        # raises StageFailure partitioning the batch - the named target errors,
+        # the unnamed one keeps its ok.
+        def fn(paths, included):
+            for entry in included:
+                self._write(entry.workdir, "mobsf.json", {"findings": [], "generated_at": C.now_iso()})
+            raise C.StageFailure("one upload failed",
+                                 failures={str(self.apks[1]): "upload rejected"}, rc=1)
+
+        rc, err_rc = self._run(fn)
+        self.assertEqual((rc, err_rc), (1, None))
+        self.assertEqual(C.load_run_manifest(self.wds[0])["mobsf"]["status"], "ok")
+        entry = C.load_run_manifest(self.wds[1])["mobsf"]
+        self.assertEqual(entry["status"], "error")
+        self.assertEqual(entry["reason"], "upload rejected")
+
+    def test_declared_failure_matching_no_scanned_target_marks_every_target_error(self):
+        # A driver bug the orchestrator must not pay for: declarations keyed by
+        # a path that is not a scanned target match nothing, so the driver
+        # vouched for nothing - every included target is recorded error and the
+        # mismatch is warned about, instead of the unmatched key letting fresh
+        # artefacts read as a completed run.
+        def fn(paths, included):
+            for entry in included:
+                self._write(entry.workdir, "mobsf.json", {"findings": [], "generated_at": C.now_iso()})
+            raise C.StageFailure("upload rejected",
+                                 failures={"/not/a/scanned/target.apk": "upload rejected"}, rc=1)
+
+        with mock.patch.object(C, "warn") as warn:
+            rc, err_rc = self._run(fn)
+        self.assertEqual((rc, err_rc), (1, None))
+        for wd in self.wds:
+            entry = C.load_run_manifest(wd)["mobsf"]
+            self.assertEqual(entry["status"], "error")
+            self.assertEqual(entry["reason"], "MobSF scan failed or unreachable")
+        self.assertTrue(
+            any("not a scanned target" in str(c.args[0] if c.args else "") for c in warn.call_args_list),
+            "the unmatched declared key is surfaced, not swallowed",
+        )
 
     def test_unchanged_artefact_is_error_not_a_silent_ok(self):
         self._write(self.wds[0], "mobsf.json", {"findings": [], "generated_at": "2020-01-01T00:00:00+0000"})
@@ -569,17 +633,20 @@ class TestBatchStageContract(_Tmp):
 
     def test_sca_rule_reads_the_artefacts_own_failure_state(self):
         # A real SCA run always rewrites sca.json, so the db_state it carries is
-        # what decides the status - not the module's return code.
+        # what decides the status on an otherwise-successful run - a target whose
+        # artefact self-declares "no report" is an error even though the file is
+        # fresh.  (On a failed run the driver now raises StageFailure naming the
+        # target; an anonymous non-zero rc marks every target failed.)
         def fn(paths, included):
             self._write(included[0].workdir, "sca.json", {"db_state": "no report; osv: not run"})
             self._write(included[1].workdir, "sca.json", {"db_state": "ok; osv: not run"})
-            return 1
+            return 0
 
         rc, _err = PL.run_batch_stage(
             PL.stage_spec("sca"), cfg=self.cfg, strict=False,
             targets=list(self.apks), rule=PL.SCA_RULE, started=0.0, run=fn,
         )
-        self.assertEqual(rc, 1)
+        self.assertEqual(rc, 0)
         self.assertEqual(C.load_run_manifest(self.wds[0])["sca"]["status"], "error")
         self.assertEqual(C.load_run_manifest(self.wds[1])["sca"]["status"], "ok")
 
@@ -593,6 +660,108 @@ class TestBatchStageContract(_Tmp):
         )
         self.assertEqual(rc, 1)
         self.assertEqual(C.load_run_manifest(self.wds[0])["dynamic"]["status"], "error")
+
+
+class TestDynamicBatchWrapper(_Tmp):
+    """`_run_dynamic_stage` merges each platform half's declared failures."""
+
+    def _targets(self):
+        apk = self._apk("app.apk")
+        ipa = self.root / "app.ipa"
+        ipa.write_bytes(b"PK\x03\x04ipa")
+        wd_apk = self._wd_for(apk, "com.example.app")
+        wd_ipa = self._wd_for(ipa, "com.example.iosapp")
+        return apk, ipa, wd_apk, wd_ipa
+
+    def _run(self, dyn_mod, targets, *, strict=False):
+        import types
+
+        with mock.patch("lib.ios.run_ios_dynamic", side_effect=self.ios_effect):
+            return AUD._run_dynamic_stage(
+                types.SimpleNamespace(run=dyn_mod), targets, pkg=None, duration=None,
+                opts=None, via_proxy=False, cfg=self.cfg, strict=strict,
+            )
+
+    def test_mixed_batch_ios_unavailable_names_ios_targets_and_keeps_android_results(self):
+        apk, ipa, wd_apk, wd_ipa = self._targets()
+
+        def android_ok(paths, **kwargs):
+            out = wd_apk / "dynamic"
+            out.mkdir(parents=True, exist_ok=True)
+            C.write_json(out / "findings.json", {"findings": [], "generated_at": C.now_iso()})
+            return 0
+
+        self.ios_effect = C.StageUnavailable("no USB iOS device")
+        rc, err_rc = self._run(android_ok, [apk, ipa])
+        self.assertEqual((rc, err_rc), (1, None))
+        self.assertEqual(C.load_run_manifest(wd_apk)["dynamic"]["status"], "ok")
+        entry = C.load_run_manifest(wd_ipa)["dynamic"]
+        self.assertEqual(entry["status"], "error")
+        self.assertIn("iOS dynamic unavailable", entry["reason"])
+        self.assertIn("no USB iOS device", entry["reason"])
+
+    def test_pure_ios_unavailable_keeps_the_documented_not_run_strict_contract(self):
+        _apk, ipa, _wd_apk, wd_ipa = self._targets()
+        self.ios_effect = C.StageUnavailable("no USB iOS device")
+
+        def never_run(paths, **kwargs):
+            self.fail("a pure-iOS batch must not reach the Android driver")
+
+        rc, err_rc = self._run(never_run, [ipa], strict=True)
+        self.assertEqual((rc, err_rc), (2, 2))
+        entry = C.load_run_manifest(wd_ipa)["dynamic"]
+        self.assertEqual(entry["status"], "not_run")
+        self.assertEqual(entry["reason"], "no USB iOS device")
+
+    def test_anonymous_android_declaration_and_ios_failure_name_both_platforms(self):
+        apk, ipa, wd_apk, wd_ipa = self._targets()
+
+        def android_anonymous(paths, **kwargs):
+            raise C.StageFailure("Android batch failed without naming a target",
+                                 failures={}, rc=1)
+
+        self.ios_effect = C.StageFailure(
+            "iOS dynamic analysis failed for 1 target(s)",
+            failures={str(ipa): "instrumentation failed: agent crashed"}, rc=1,
+        )
+        rc, err_rc = self._run(android_anonymous, [apk, ipa])
+        self.assertEqual((rc, err_rc), (1, None))
+        android_entry = C.load_run_manifest(wd_apk)["dynamic"]
+        self.assertEqual(android_entry["status"], "error")
+        self.assertIn("Android batch failed without naming a target", android_entry["reason"])
+        ios_entry = C.load_run_manifest(wd_ipa)["dynamic"]
+        self.assertEqual(ios_entry["status"], "error")
+        self.assertIn("agent crashed", ios_entry["reason"])
+
+    def test_named_android_failure_and_anonymous_ios_declaration_do_not_mask_each_other(self):
+        # Each platform's declaration is tracked on its own: the Android driver
+        # names its failed target, and the iOS driver's anonymous declaration
+        # (no failures mapping) still names the iOS target instead of letting
+        # it read ok behind the Android driver's named failure.
+        apk, ipa, wd_apk, wd_ipa = self._targets()
+
+        def android_named(paths, **kwargs):
+            out = wd_apk / "dynamic"
+            out.mkdir(parents=True, exist_ok=True)
+            C.write_json(out / "findings.json", {"findings": [], "generated_at": C.now_iso()})
+            raise C.StageFailure("dynamic analysis failed for 1 target(s)",
+                                 failures={str(apk): "instrumentation failed: frida refused"},
+                                 rc=1)
+
+        self.ios_effect = C.StageFailure(
+            "iOS dynamic analysis failed for 0 target(s)", failures={}, rc=1,
+        )
+        rc, err_rc = self._run(android_named, [apk, ipa])
+        self.assertEqual((rc, err_rc), (1, None))
+        android_entry = C.load_run_manifest(wd_apk)["dynamic"]
+        self.assertEqual(android_entry["status"], "error")
+        self.assertIn("frida refused", android_entry["reason"])
+        ios_entry = C.load_run_manifest(wd_ipa)["dynamic"]
+        self.assertEqual(ios_entry["status"], "error")
+        self.assertEqual(
+            ios_entry["reason"],
+            "iOS dynamic analysis failed: iOS dynamic analysis failed for 0 target(s)",
+        )
 
 
 class TestPluginManifestPlatformParity(_Tmp):

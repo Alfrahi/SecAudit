@@ -102,6 +102,11 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
         effective_proxy_engine = "zap"
     use_mitmproxy = bool(via_proxy and effective_proxy_engine == "mitmproxy")
     failed = False
+    # Per-target failures, keyed by the target path the stage was handed: the
+    # explicit StageFailure signal the batch orchestrator prefers over guessing
+    # from artefact state (findings.json is persisted even for a crashed run,
+    # so a fresh artefact cannot vouch for the target that produced it).
+    target_failures: dict[str, str] = {}
     proxy_applied = False
     prev_proxy = ""
     try:
@@ -200,6 +205,7 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                 C.log(f"installing {install_apk.name} on {serial}")
                 if not D.install(serial, install_apk, cfg=c):
                     C.warn("install failed, skipping")
+                    target_failures[str(orig_apk)] = f"{package}: install failed"
                     failed = True
                     continue
                 installed_here = True
@@ -699,11 +705,15 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                         # observations.json could not be written cleanly, so the
                         # stage must be recorded as an error in the manifest.
                         C.err(f"{package}: dynamic results were only partially persisted")
+                        target_failures[str(orig_apk)] = (
+                            f"{package}: dynamic results were only partially persisted"
+                        )
                         failed = True
                     total_ev = sum(summary["counts"].values())
                     C.ok(f"{package}: {len(summary['findings'])} dynamic finding(s), {total_ev} hook events")
                 else:
                     C.err(f"{package}: no events could be persisted")
+                    target_failures[str(orig_apk)] = f"{package}: no dynamic events could be persisted"
                     failed = True
                 if via_proxy and not use_mitmproxy:
                     Z.export(outdir / "zap", cfg=c)
@@ -719,8 +729,11 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                 # an agent crash, a broken hook script) keeps its evidence, its
                 # cleanup and its log line, and the remaining targets still run:
                 # one uncooperative APK must not discard the whole batch.
-                C.err(f"{package}: instrumentation failed: {exc}")
+                C.err(f"{package}: instrumentation failed: {C.redact(str(exc))}")
                 _save_events()
+                target_failures[str(orig_apk)] = (
+                    f"{package}: instrumentation failed: {C.redact(str(exc))}"
+                )
                 failed = True
             finally:
                 if mitm_handle is not None and mitm_mod is not None:
@@ -788,4 +801,13 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
     finally:
         if proxy_applied:
             Z.restore_proxy_on_device(serial, prev_proxy)
-    return 1 if failed else 0
+    if failed:
+        # Declared failure: name every target the stage could not complete so
+        # the batch orchestrator can attribute the failure exactly instead of
+        # trusting the fresh findings.json a crashed run also persists.
+        raise C.StageFailure(
+            f"dynamic analysis failed for {len(target_failures)} target(s)",
+            failures=target_failures,
+            rc=1,
+        )
+    return 0

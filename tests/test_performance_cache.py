@@ -1349,7 +1349,7 @@ class TestCacheIntegrityAndBudgetGuards(unittest.TestCase):
         self.assertEqual(seen_dc[0][0][0], str(dc_script))
         self.assertEqual((seen_dc[0][1] or {}).get("JAVA_HOME"), str(custom_jdk))
 
-    def test_multi_apk_batch_rc_failure_only_marks_failed_apks_as_error(self):
+    def test_multi_apk_batch_declared_failure_only_marks_failed_apks_as_error(self):
         apk_ok = _make_fake_apk(self.root / "batch_ok.apk", b"ok-bytes")
         apk_fail = _make_fake_apk(self.root / "batch_fail.apk", b"fail-bytes")
         wd_ok = self.work / "com.example.batchok"
@@ -1375,16 +1375,19 @@ class TestCacheIntegrityAndBudgetGuards(unittest.TestCase):
         def batch_sca(apks, cfg=None):
             C.write_json(wd_ok / "sca.json", {"findings": [], "db_state": "ok; osv: not run"})
             C.write_json(wd_fail / "sca.json", {"findings": [], "db_state": "no report; osv: not run"})
-            return 1
+            raise C.StageFailure("SCA failed for 1 target(s)",
+                                 failures={str(apk_fail): "dependency-check produced no report"}, rc=1)
 
         def batch_mobsf(apks, cfg=None):
             C.write_json(wd_ok / "mobsf.json", {"findings": [], "generated_at": C.now_iso()})
-            return 1
+            raise C.StageFailure("MobSF scan failed for 1 target(s)",
+                                 failures={str(apk_fail): "MobSF upload failed"}, rc=1)
 
         def batch_dyn(apks, **kwargs):
             (wd_ok / "dynamic").mkdir(parents=True, exist_ok=True)
             C.write_json(wd_ok / "dynamic" / "findings.json", [])
-            return 1
+            raise C.StageFailure("dynamic analysis failed for 1 target(s)",
+                                 failures={str(apk_fail): "instrumentation failed"}, rc=1)
 
         CLI._run_sca_stage(type("ScaMod", (), {"run": staticmethod(batch_sca)})(), [apk_ok, apk_fail], cfg=batch_cfg, strict=False)
         CLI._run_mobsf_stage(type("MobsfMod", (), {"run": staticmethod(batch_mobsf)})(), [apk_ok, apk_fail], cfg=batch_cfg, strict=False)

@@ -219,6 +219,11 @@ def run_ios_dynamic(
     C.log(f"loaded iOS hooks: {', '.join(hooks)}")
 
     failed = False
+    # Per-target failures, keyed by the target path the stage was handed (the
+    # bundle id for a --pkg-only run): the explicit StageFailure signal the
+    # batch orchestrator prefers over guessing from artefact state
+    # (findings.json is persisted even for a crashed run).
+    target_failures: dict[str, str] = {}
     for ipa_p, bundle_id, app_name, executable in targets_list:
         slug = C.slugify(bundle_id)
         base = C.workdir_for(ipa_p, cfg=c) if ipa_p is not None else (C.work_dir(cfg=c) / slug)
@@ -328,10 +333,28 @@ def run_ios_dynamic(
             summary = DYN_COMMON._persist(outdir, events, cfg=c,
                                           event_counters=event_counters)
             if summary.get("partial"):
+                C.err(f"{bundle_id} (iOS): dynamic results were only partially persisted")
+                target_failures[str(ipa_p) if ipa_p is not None else bundle_id] = (
+                    f"{bundle_id} (iOS): dynamic results were only partially persisted"
+                )
                 failed = True
             C.ok(f"{bundle_id} (iOS): {len(summary['findings'])} dynamic finding(s)")
         except Exception as exc:
-            C.err(f"{bundle_id} (iOS): instrumentation failed: {exc}")
+            # A per-target instrumentation failure keeps its evidence, its
+            # cleanup and its log line, and the remaining targets still run.
+            C.err(f"{bundle_id} (iOS): instrumentation failed: {C.redact(str(exc))}")
             DYN_COMMON._persist(outdir, events, cfg=c, event_counters=event_counters)
+            target_failures[str(ipa_p) if ipa_p is not None else bundle_id] = (
+                f"{bundle_id} (iOS): instrumentation failed: {C.redact(str(exc))}"
+            )
             failed = True
-    return 1 if failed else 0
+    if failed:
+        # Declared failure: name every target the stage could not complete so
+        # the batch orchestrator can attribute the failure exactly instead of
+        # trusting the fresh findings.json a crashed run also persists.
+        raise C.StageFailure(
+            f"iOS dynamic analysis failed for {len(target_failures)} target(s)",
+            failures=target_failures,
+            rc=1,
+        )
+    return 0

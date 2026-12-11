@@ -262,11 +262,15 @@ class TestDynamicRobustness(unittest.TestCase):
 
     def test_crash_path_persists_events_and_cleans_up(self):
         # A per-target instrumentation failure keeps its evidence, its cleanup
-        # and its log line, and reports the stage as failed (rc 1).
+        # and its log line, and declares the stage failed by raising
+        # StageFailure naming the target (the explicit batch signal).
         calls = {"uninstalled": [], "cleared": 0}
         with self._enter(calls, crash=True):
-            rc = D.run([self.apk], duration=0, via_proxy=True, cfg=self.cfg)
-        self.assertEqual(rc, 1)
+            with self.assertRaises(C.StageFailure) as ctx:
+                D.run([self.apk], duration=0, via_proxy=True, cfg=self.cfg)
+        self.assertEqual(ctx.exception.rc, 1)
+        self.assertEqual(set(ctx.exception.failures), {str(self.apk)})
+        self.assertIn("instrumentation failed", ctx.exception.failures[str(self.apk)])
         outdir = self.p / "work" / "test" / "dynamic"
         events = C.read_json(outdir / "events.json")
         self.assertEqual(len(events), 1)
@@ -277,13 +281,17 @@ class TestDynamicRobustness(unittest.TestCase):
 
     def test_failure_does_not_skip_remaining_targets(self):
         # One uncooperative APK must not discard the rest of the batch, and the
-        # proxy is cleared exactly once for the whole run.
+        # proxy is cleared exactly once for the whole run. The declared failure
+        # names exactly the target that crashed - the surviving target is not
+        # implicated.
         second = self.p / "test2.apk"
         second.write_bytes(b"")
         calls = {"uninstalled": [], "cleared": 0}
         with self._enter(calls, crash=True, crash_first_only=True):
-            rc = D.run([self.apk, second], duration=0, via_proxy=True, cfg=self.cfg)
-        self.assertEqual(rc, 1)
+            with self.assertRaises(C.StageFailure) as ctx:
+                D.run([self.apk, second], duration=0, via_proxy=True, cfg=self.cfg)
+        self.assertEqual(ctx.exception.rc, 1)
+        self.assertEqual(set(ctx.exception.failures), {str(self.apk)})
         for stem in ("test", "test2"):
             outdir = self.p / "work" / stem / "dynamic"
             self.assertTrue((outdir / "events.json").is_file(),
@@ -336,15 +344,18 @@ class TestDynamicRobustness(unittest.TestCase):
             # applied after the base patches so the install fails
             stack.enter_context(mock.patch.object(DEV, "pkg_installed", return_value=False))
             stack.enter_context(mock.patch.object(DEV, "install", return_value=False))
-            rc = D.run([self.apk], duration=0, via_proxy=True, cfg=self.cfg)
-        self.assertEqual(rc, 1)
+            with self.assertRaises(C.StageFailure) as ctx:
+                D.run([self.apk], duration=0, via_proxy=True, cfg=self.cfg)
+        self.assertEqual(set(ctx.exception.failures), {str(self.apk)})
+        self.assertIn("install failed", ctx.exception.failures[str(self.apk)])
         self.assertEqual(calls["cleared"], 1)
         self.assertEqual(calls["uninstalled"], [])
 
-    def test_install_failure_returns_nonzero_and_records_error_in_manifest(self):
-        # Single-target install failure returns 1 and records error in run_manifest.json;
-        # multi-target install failure still runs remaining targets and skips uninstall
-        # for the target that never installed.
+    def test_install_failure_raises_stage_failure_and_records_error_in_manifest(self):
+        # Single-target install failure raises StageFailure naming the target and
+        # records error in run_manifest.json; multi-target install failure still
+        # runs remaining targets and skips uninstall for the target that never
+        # installed.
         import contextlib
         second = self.p / "test2.apk"
         second.write_bytes(b"")
@@ -354,8 +365,9 @@ class TestDynamicRobustness(unittest.TestCase):
                 stack.enter_context(p_)
             stack.enter_context(mock.patch.object(DEV, "pkg_installed", return_value=False))
             stack.enter_context(mock.patch.object(DEV, "install", side_effect=[False, True]))
-            rc = D.run([self.apk, second], duration=0, via_proxy=False, cfg=self.cfg)
-        self.assertEqual(rc, 1)
+            with self.assertRaises(C.StageFailure) as ctx:
+                D.run([self.apk, second], duration=0, via_proxy=False, cfg=self.cfg)
+        self.assertEqual(set(ctx.exception.failures), {str(self.apk)})
         self.assertFalse((self.p / "work" / "test" / "dynamic" / "findings.json").exists())
         self.assertTrue((self.p / "work" / "test2" / "dynamic" / "findings.json").is_file())
         self.assertEqual(calls["uninstalled"], ["com.example.testapp"])
@@ -579,13 +591,16 @@ class TestDynamicRobustness(unittest.TestCase):
         self.assertEqual(calls["cleared"], 0)
 
     def test_unpersistable_events_fail_the_stage(self):
-        # If nothing can be persisted, the stage must report failure (rc != 0)
-        # so the manifest records it as an error rather than a clean run.
+        # If nothing can be persisted, the stage must declare the failure
+        # (StageFailure naming the target) so the manifest records it as an
+        # error rather than a clean run.
         calls = {"uninstalled": [], "cleared": 0}
         with self._enter(calls), \
                 mock.patch.object(D, "_persist", side_effect=OSError("disk full")):
-            rc = D.run([self.apk], duration=0, via_proxy=False, cfg=self.cfg)
-        self.assertEqual(rc, 1)
+            with self.assertRaises(C.StageFailure) as ctx:
+                D.run([self.apk], duration=0, via_proxy=False, cfg=self.cfg)
+        self.assertEqual(set(ctx.exception.failures), {str(self.apk)})
+        self.assertIn("persisted", ctx.exception.failures[str(self.apk)])
 
     def test_partially_persisted_results_fail_the_stage(self):
         # A summary marked partial (findings or observations could not be
@@ -596,8 +611,10 @@ class TestDynamicRobustness(unittest.TestCase):
                                   return_value={"findings": [], "counts": {},
                                                 "skipped_events": 0,
                                                 "partial": True}):
-            rc = D.run([self.apk], duration=0, via_proxy=False, cfg=self.cfg)
-        self.assertEqual(rc, 1)
+            with self.assertRaises(C.StageFailure) as ctx:
+                D.run([self.apk], duration=0, via_proxy=False, cfg=self.cfg)
+        self.assertEqual(set(ctx.exception.failures), {str(self.apk)})
+        self.assertIn("partially persisted", ctx.exception.failures[str(self.apk)])
 
     def test_skipped_events_do_not_fail_the_stage(self):
         # Graceful skipping of malformed events is not a persistence failure:
