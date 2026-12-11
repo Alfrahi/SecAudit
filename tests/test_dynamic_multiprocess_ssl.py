@@ -284,9 +284,11 @@ class TestDynamicMultiProcessCoverage(unittest.TestCase):
                 mock.patch("lib.frida_setup.ensure_running", return_value=True),
                 mock.patch.object(sys, "__stdin__", None),
             ):
-                rc = D.run([apk], pkg=pkg, duration=None, cfg=cfg)
+                with self.assertRaises(C.StageFailure) as ctx:
+                    D.run([apk], pkg=pkg, duration=None, cfg=cfg)
 
-            self.assertEqual(rc, 1)
+            self.assertEqual(ctx.exception.rc, 1)
+            self.assertEqual(set(ctx.exception.failures), {str(apk)})
             findings_doc = C.read_json(wd / "dynamic" / "findings.json")
             self.assertEqual(findings_doc["process_coverage"]["instrumented_pids"], [])
             self.assertEqual([p["pid"] for p in findings_doc["process_coverage"]["uninstrumented_processes"]], [4001])

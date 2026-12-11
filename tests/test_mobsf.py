@@ -160,7 +160,7 @@ class TestMobsfService(unittest.TestCase):
              mock.patch.dict(os.environ, {"TEST_MOBSF_KEY": "t"}):
             self.assertEqual(M.run([]), 1)
 
-    def test_mobsf_run_returns_nonzero_on_upload_scan_report_failures(self):
+    def test_mobsf_run_raises_stage_failure_on_upload_scan_report_failures(self):
         from lib import mobsf as M
 
         with tempfile.TemporaryDirectory() as td:
@@ -174,7 +174,8 @@ class TestMobsfService(unittest.TestCase):
                 "mobsf": {"enabled": True, "api_url": "http://127.0.0.1:8000"},
             })
 
-            # Single-APK failure on each stage returns 1.
+            # Single-APK failure on each stage declares the failure with the
+            # target named (the explicit StageFailure signal, rc 1).
             for label, upload_ret, scan_ret, report_ret in (
                 ("upload", None, True, {"code_analysis": {}}),
                 ("scan", "a" * 32, False, {"code_analysis": {}}),
@@ -185,9 +186,14 @@ class TestMobsfService(unittest.TestCase):
                      mock.patch.object(M, "_upload", return_value=upload_ret), \
                      mock.patch.object(M, "_scan", return_value=scan_ret), \
                      mock.patch.object(M, "_report", return_value=report_ret):
-                    self.assertEqual(M.run([apk1], cfg=cfg), 1, f"single-APK {label} failure should return 1")
+                    with self.assertRaises(C.StageFailure) as ctx:
+                        M.run([apk1], cfg=cfg)
+                self.assertEqual(ctx.exception.rc, 1, f"single-APK {label} failure should carry rc 1")
+                self.assertEqual(set(ctx.exception.failures), {str(apk1)})
+                self.assertIn(label, ctx.exception.failures[str(apk1)])
 
-            # Multi-APK: first fails each stage, second succeeds -> writes app2 artefact and returns 1.
+            # Multi-APK: first fails each stage, second succeeds -> writes app2
+            # artefact and declares the failure naming only the failed target.
             ok_rep = {"code_analysis": {"findings": {}}}
             for label, up_se, sc_se, rp_se in (
                 ("upload", [None, "b" * 32], [True], [ok_rep]),
@@ -204,8 +210,10 @@ class TestMobsfService(unittest.TestCase):
                      mock.patch.object(M, "_upload", side_effect=up_se), \
                      mock.patch.object(M, "_scan", side_effect=sc_se), \
                      mock.patch.object(M, "_report", side_effect=rp_se):
-                    rc = M.run([apk1, apk2], cfg=m_cfg)
-                self.assertEqual(rc, 1, f"multi-APK {label} failure should return 1")
+                    with self.assertRaises(C.StageFailure) as ctx:
+                        M.run([apk1, apk2], cfg=m_cfg)
+                self.assertEqual(ctx.exception.rc, 1, f"multi-APK {label} failure should carry rc 1")
+                self.assertEqual(set(ctx.exception.failures), {str(apk1)})
                 self.assertFalse((work_dir / "app1" / "mobsf.json").exists())
                 self.assertTrue((work_dir / "app2" / "mobsf.json").is_file())
 

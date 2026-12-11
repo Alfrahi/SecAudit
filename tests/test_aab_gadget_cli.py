@@ -523,8 +523,9 @@ class TestDynamicAttachMitmproxyAndPreflight(unittest.TestCase):
                 mock.patch.object(MP, "abort_live_proxy") as ab_mock2,
                 mock.patch("sys.stdout", io.StringIO()),
             ):
-                rc_err = D.run([apk], duration=0, via_proxy=True, proxy_engine="mitmproxy", cfg=cfg)
-            self.assertNotEqual(rc_err, 0)
+                with self.assertRaises(C.StageFailure) as err_ctx:
+                    D.run([apk], duration=0, via_proxy=True, proxy_engine="mitmproxy", cfg=cfg)
+            self.assertNotEqual(err_ctx.exception.rc, 0)
             ab_mock2.assert_called_once_with(fake_handle)
 
             # CLI forwarding via `dynamic` and `all --with-dynamic --proxy --proxy-engine mitmproxy --attach`.
@@ -703,7 +704,10 @@ class TestDynamicAttachMitmproxyAndPreflight(unittest.TestCase):
                 mock.patch.object(SCA, "collect_dependencies", return_value=[]),
             ):
                 eff_fresh, _ = AAB.resolve_aab_if_needed(fresh_aab, cfg=fresh_cfg)
-                SCA.run([eff_fresh], cfg=fresh_cfg)
+                # dependency-check produced no report: the stage still writes
+                # sca.json, then declares the failure naming the target.
+                with self.assertRaises(C.StageFailure):
+                    SCA.run([eff_fresh], cfg=fresh_cfg)
             sca_doc = C.read_json(pkg_wd / "sca.json") or {}
             self.assertEqual(sca_doc.get("apk_sha256"), C.sha256_file(fresh_aab))
 
@@ -743,7 +747,11 @@ class TestDynamicAttachMitmproxyAndPreflight(unittest.TestCase):
                 mock.patch.object(SCA, "_db_usable", return_value=(False, "mocked offline")),
                 mock.patch.object(SCA, "collect_dependencies", return_value=[dep_item]),
             ):
-                SCA.run([eff_apk], cfg=cfg)
+                # The stage writes sca.json first, then declares the failure
+                # (StageFailure naming the target) because dependency-check
+                # produced no report.
+                with self.assertRaises(C.StageFailure):
+                    SCA.run([eff_apk], cfg=cfg)
 
             syft_payload = json.dumps({
                 "artifacts": [
@@ -894,8 +902,10 @@ class TestDynamicAttachMitmproxyAndPreflight(unittest.TestCase):
                 mock.patch.object(MP, "abort_live_proxy") as ab_mock,
                 mock.patch("sys.stdout", io.StringIO()),
             ):
-                rc_fail = D.run([apk], duration=0, via_proxy=True, proxy_engine="mitmproxy", cfg=cfg, attach=True)
-            self.assertEqual(rc_fail, 1)
+                with self.assertRaises(C.StageFailure) as fail_ctx:
+                    D.run([apk], duration=0, via_proxy=True, proxy_engine="mitmproxy", cfg=cfg, attach=True)
+            self.assertEqual(fail_ctx.exception.rc, 1)
+            self.assertEqual(set(fail_ctx.exception.failures), {str(apk)})
             ab_mock.assert_called_once_with(real_shaped_handle)
             manifest = C.read_json(wd / "run_manifest.json") or {}
             self.assertEqual(manifest.get("stages", {}).get("mitmproxy", {}).get("status"), "error")

@@ -928,7 +928,9 @@ class TestRedactionPropertyFuzz(unittest.TestCase):
                     for shape, canary in canaries:
                         self.assertNotIn(canary, text, f"{fname} leaked {shape}")
 
-                # 3. sca.json (dependencies + db_state)
+                # 3. sca.json (dependencies + db_state); dependency-check
+                # produced no report, so the stage declares the failure (the
+                # artefact is written first and stays redaction-clean).
                 with mock.patch.object(SCA, "_run_dc", return_value=None), \
                      mock.patch.object(SCA, "_extract_jars", return_value=[]), \
                      mock.patch.object(SCA, "_db_usable", return_value=(False, combined_payload)), \
@@ -936,7 +938,8 @@ class TestRedactionPropertyFuzz(unittest.TestCase):
                          "fileName": f"lib-token={cases[0][2]}.jar",
                          "description": combined_payload,
                      }]):
-                    SCA.run([apk], cfg=cfg)
+                    with self.assertRaises(C.StageFailure):
+                        SCA.run([apk], cfg=cfg)
                 sca_text = (base / "sca.json").read_text(encoding="utf-8")
                 for shape, canary in canaries:
                     self.assertNotIn(canary, sca_text, f"sca.json leaked {shape}")

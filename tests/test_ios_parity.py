@@ -422,6 +422,81 @@ class TestIosStaticAndMacho(unittest.TestCase):
 
 
 class TestIosFridaHooks(unittest.TestCase):
+    def test_pkg_only_ios_declared_failure_lands_on_the_manifest_entry(self) -> None:
+        # A --pkg-only run has no target path: the iOS driver keys its declared
+        # failures by bundle id, so the batch wrapper must translate them onto
+        # the pkg entry's effective workdir path.  Without the translation the
+        # declared reason degrades to the generic stage-failure text.
+        import audit as CLI
+        from lib import dynamic as ANDR
+
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            pkg = "com.example.ttypkg"
+            cfg = C.as_config({"paths": {"work": str(tmp / "work"), "reports": str(tmp / "reports")}})
+            reason = "com.example.ttypkg (iOS): instrumentation failed: agent crashed"
+
+            def _fake_ios_dyn(ipas, pkg=None, duration=None, opts=None, cfg=None, **kwargs):
+                raise C.StageFailure("iOS dynamic analysis failed for 1 target(s)",
+                                     failures={pkg: reason}, rc=1)
+
+            with mock.patch("lib.ios.run_ios_dynamic", side_effect=_fake_ios_dyn):
+                rc_stage, _ = CLI._run_dynamic_stage(
+                    ANDR, [], pkg=pkg, duration=0, opts=None, via_proxy=False,
+                    cfg=cfg, strict=False, platform="ios",
+                )
+            self.assertEqual(rc_stage, 1)
+            entry = C.load_run_manifest(tmp / "work" / C.slugify(pkg))["dynamic"]
+            self.assertEqual(entry["status"], "error")
+            self.assertEqual(entry["reason"], reason)
+
+    def test_ios_run_declares_stage_failure_naming_only_the_failed_target(self) -> None:
+        # Two .ipa targets, the first one's agent fails to load: the driver
+        # raises StageFailure naming exactly the failed target (the explicit
+        # batch signal), and both targets keep their persisted evidence.
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            cfg = C.as_config({"paths": {"work": str(tmp / "work"), "reports": str(tmp / "reports")}})
+            ipa_a = tmp / "crashy.ipa"
+            ipa_b = tmp / "healthy.ipa"
+            for ipa in (ipa_a, ipa_b):
+                ipa.write_bytes(b"PK\x03\x04ipa")
+
+            loads = {"n": 0}
+
+            class Script:
+                def on(self, event, cb):
+                    pass
+
+                def load(self):
+                    loads["n"] += 1
+                    if loads["n"] == 1:
+                        raise RuntimeError("agent crashed")
+
+                def detach(self):
+                    pass
+
+            dev = mock.MagicMock()
+            dev.type = "usb"
+            dev.spawn.return_value = 111
+            dev.attach.return_value = mock.MagicMock()
+            dev.attach.return_value.create_script.return_value = Script()
+            fake_frida = mock.MagicMock()
+            fake_frida.get_usb_device.return_value = dev
+            with mock.patch.dict(sys.modules, {"frida": fake_frida}), \
+                 mock.patch("time.sleep"):
+                with self.assertRaises(C.StageFailure) as ctx:
+                    IOS.run_ios_dynamic([ipa_a, ipa_b], duration=0, cfg=cfg)
+            self.assertEqual(ctx.exception.rc, 1)
+            self.assertEqual(set(ctx.exception.failures), {str(ipa_a)})
+            self.assertIn("instrumentation failed", ctx.exception.failures[str(ipa_a)])
+            # Both targets persisted their (per-target) evidence before the raise.
+            for stem in ("crashy", "healthy"):
+                self.assertTrue(
+                    (tmp / "work" / stem / "dynamic" / "findings.json").is_file(),
+                    f"{stem} did not persist its dynamic evidence",
+                )
+
     def test_ios_hook_scripts_syntax_and_bundle_order(self) -> None:
         hook_dir = ROOT / "audit" / "frida" / "ios"
         js_files = sorted(hook_dir.glob("*.js"))
@@ -1502,8 +1577,12 @@ class TestIosPipelineParityExtensions(unittest.TestCase):
             fake_frida_lf = mock.MagicMock()
             fake_frida_lf.get_usb_device.return_value = load_fail_dev
             with mock.patch.dict(sys.modules, {"frida": fake_frida_lf}):
-                rc_lf = IOS.run_ios_dynamic([], pkg="com.example.loadfail", duration=0, cfg=cfg, attach=False)
-            self.assertEqual(rc_lf, 1)
+                with self.assertRaises(C.StageFailure) as lf_ctx:
+                    IOS.run_ios_dynamic([], pkg="com.example.loadfail", duration=0, cfg=cfg, attach=False)
+            # The declared failure names the pkg-only target by bundle id.
+            self.assertEqual(set(lf_ctx.exception.failures), {"com.example.loadfail"})
+            self.assertIn("instrumentation failed", lf_ctx.exception.failures["com.example.loadfail"])
+            self.assertEqual(lf_ctx.exception.rc, 1)
             load_fail_dev.resume.assert_called_once_with(888)
 
             # ios_privacy unknown/status event must not emit DYN-IOS-LOG-SENSITIVE

@@ -22,7 +22,13 @@ class StageFailure(RuntimeError):
     ``failures`` maps each failed target (keyed by the path the module was
     handed, or by the target it corresponds to) to the reason;
     ``rc`` carries the exit code the stage would have returned, so wrapping a
-    stage in it does not change the code its callers observe.
+    stage in it does not change the code its callers observe.  The batch
+    orchestrator matches each failure key against a scanned entry's effective
+    path, its original target path, and its work directory: a key that
+    matches none of them is a driver bug (warned about) and vouches for
+    nothing.  Raising with an empty ``failures`` mapping is the anonymous
+    shape: nothing is named, so the orchestrator treats the run as vouching
+    for no target and records every included target as failed.
     """
 
     def __init__(

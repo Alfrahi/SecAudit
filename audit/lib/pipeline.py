@@ -25,7 +25,9 @@ This module is the single contract both sides share:
 * :func:`run_batch_stage` covers the stages that scan several targets in one
   call (``sca``, ``mobsf``, ``dynamic``): it records per target, and a failed
   run is taken from an explicit :class:`~lib.common.StageFailure` when the
-  module raises one, falling back to the artefact cross-check otherwise.
+  module raises one, falling back to the artefact cross-check otherwise.  A
+  stage-level non-zero rc that names *no* target marks every scanned target
+  failed: a driver that cannot say which target it lost vouches for none.
 
 ``audit.py`` keeps argparse and the lazy imports that let ``preflight`` work
 with a broken module tree; it owns only the per-stage keyword plumbing, so a
@@ -540,9 +542,12 @@ def run_batch_stage(
     The order of business is: resolve each target's workdir and artefact
     snapshot, drop the targets a ``select`` filter refuses, call ``run`` once,
     then decide the per-target status. A failed run is taken from an explicit
-    :class:`~lib.common.StageFailure` when the module raises one; otherwise the
-    artefact state decides. A target whose resolution failed is already
-    recorded and excluded, and counts as a ``--strict`` failure.
+    :class:`~lib.common.StageFailure` when the module raises one - targets it
+    names are recorded as ``error``, targets it does not name may still read
+    ``ok`` on a fresh artefact.  An anonymous non-zero rc names nothing, so
+    every included target is recorded ``error`` regardless of artefact state.
+    A target whose resolution failed is already recorded and excluded, and
+    counts as a ``--strict`` failure.
     """
     if started is None:
         started = time.monotonic()
@@ -591,26 +596,54 @@ def run_batch_stage(
     failed = isinstance(rc, int) and rc != 0
     single = len(included) == 1
     disabled = bool(rule.disabled(cfg)) if rule.disabled is not None else False
+    # Match the declared failures to the entries once, before any status is
+    # recorded: a key that matches no included target is a driver bug (a
+    # path-form mismatch) that must not masquerade as a partitioned failure.
+    # A driver that named at least one scanned target implicitly vouches for
+    # the rest; a driver whose declarations matched nothing - or named nothing
+    # at all - vouches for nothing.
+    declared = dict(explicit_failures)
+    named_reasons: list[str | None] = []
+    vouched = False
     for entry in included:
+        found: str | None = None
+        # A ``--pkg``-only entry carries neither a target nor an effective
+        # path, so its work directory (the package slug the manifest entry
+        # lives in) is the third candidate: a driver that keys such a run by
+        # the package it audited still lands on the right entry.
+        for key in (str(entry.effective) if entry.effective is not None else "",
+                    str(entry.target) if entry.target is not None else "",
+                    str(entry.workdir)):
+            if key and key in declared:
+                found = declared.pop(key)
+                break
+        named_reasons.append(found)
+        vouched = vouched or found is not None
+    for key, reason in declared.items():
+        C.warn(f"{stage}: declared a failure for {key} ({reason}), which is not a "
+               "scanned target; the driver's failure keys must match the paths "
+               "it was handed")
+    if failed and not vouched and included:
+        C.warn(f"{stage}: run reported failure without naming a scanned target; "
+               "recording every scanned target as failed")
+    for idx, entry in enumerate(included):
         if rule.require_existing_workdir and not entry.workdir.is_dir() and not failed:
             continue
         post = artefact_snapshot(entry.artefact_path)
         stale = entry.stale(post)
         # An explicit failure names the target it could not scan by the path it
-        # was handed (``effective``) or by the original target; consume it so
-        # one failure never marks two entries.
-        named = ""
-        for key in (str(entry.effective) if entry.effective is not None else "",
-                    str(entry.target) if entry.target is not None else ""):
-            if key and key in explicit_failures:
-                named = explicit_failures.pop(key)
-                break
+        # was handed (``effective``) or by the original target; the match was
+        # resolved once above, so one failure never marks two entries.
+        named = named_reasons[idx] or ""
         if named:
             # Explicit signal wins; the artefact state is still compared below
-            # so a silent disagreement is surfaced rather than hidden.
+            # so a silent disagreement is surfaced rather than hidden.  The
+            # reason is redacted here as a safety net: well-behaved drivers
+            # redact their own dynamic-content reasons, but the manifest must
+            # not depend on every future driver remembering to.
             _cross_check(stage, entry, post, stale, failed, single, rule)
             record_stage_run(entry.workdir, stage, status="error",
-                             started=started, cfg=cfg, reason=named)
+                             started=started, cfg=cfg, reason=C.redact(named))
             continue
         if disabled and (post is None or stale):
             record_stage_run(entry.workdir, stage, status="not_run",
@@ -620,7 +653,14 @@ def run_batch_stage(
             record_stage_run(entry.workdir, stage, status="error",
                              started=started, cfg=cfg, reason=rule.missing_reason)
             continue
-        if stale or (rule.report_missing is not None and rule.report_missing(entry.artefact_path)) or (single and failed):
+        # A fresh artefact alone never proves success on a failed run: the
+        # dynamic driver persists findings.json even when instrumentation
+        # crashed, so a stage-level rc with no target named means "at least
+        # one target failed and none was named" - the driver cannot vouch
+        # for any target, and none may read as a completed scan.  (With one
+        # target there is no other artefact to blame either way.)
+        if stale or (rule.report_missing is not None and rule.report_missing(entry.artefact_path)) \
+                or (single and failed) or (failed and not vouched):
             record_stage_run(entry.workdir, stage, status="error",
                              started=started, cfg=cfg, reason=rule.failure_reason)
             continue
