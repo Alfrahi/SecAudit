@@ -346,6 +346,9 @@ Heuristic `potential` findings alone cannot fail the build unless
 `--fail-on-confidence potential` is selected (or `--include-potential` is used
 without an explicit `--fail-on-confidence` threshold; an explicit `--fail-on-confidence`
 always takes precedence).
+The gate reads the same primary population §1 and the SUMMARY severity columns
+count — see *One population per number* under Reports; third-party SDK findings
+never gate `--fail-on SEV`.
 `all` also accepts `--fail-on`, `--fail-on-confidence`, and `--include-potential`.
 `all` runs the pipeline through reporting (`--skip report` skips report rendering).
 `all` never runs `dynamic` by itself because it needs a device;
@@ -2046,12 +2049,43 @@ Ctrl-C saves the current target and then stops the whole stage.
 
 `report` renders, per app: `reports/<slug>-report.{md,json,sarif,html}` (format selected via `--format`),
 `reports/<slug>-findings.json`, plus `work/<package>/findings.all.json` and a
-cross-app `reports/SUMMARY.md` (score, primary critical/high/medium counts, total with
-`(+N leads)` notation, coverage, and "Stage coverage notes", merging earlier application
+cross-app `reports/SUMMARY.md` (score, primary critical/high/medium counts — the same
+population §1 counts — total with `+N leads` / `+N sdk` / `+N arbitrated` annotations,
+coverage, and "Stage coverage notes", merging earlier application
 rows and notes across sequential runs). Every JSON report — with or without
 `--compact-json` — carries the `sdk_findings`, `refuted_findings` and
 `positives` buckets alongside `findings`/`leads`/`suppressed`, so a snapshot
 archived for `--compare` records the app's full population.
+
+**One population per number.** Every defect count answers the same question —
+"how many first-party defects of this severity are there?" — from the same list:
+
+- **§1 severity table, §4 finding blocks, and the SUMMARY severity columns and
+  Total** count *primary* findings only: first-party (non-`sdk` origin),
+  non-refuted, non-positive defects (heuristic leads fold in only via
+  `--include-potential`). Positive controls are defects nowhere: they render in
+  §3 and the JSON `positives` bucket only, never as §1 rows, §4 blocks, or
+  JSON `findings` entries (§2 still reports them as observed-control rows).
+  Third-party SDK findings, leads, refuted, and suppressed findings appear as
+  labelled extras (`+N sdk`, `+N leads`, `+N arbitrated`, §7, Appendix B),
+  never inside the defect counts. Platform-origin entries (`origin: "platform"`)
+  would render in §1/§4 but never move the score or any gate, matching the
+  score's documented platform exclusion — no in-repo stage emits that origin
+  (every scanner skips platform paths), so the score/gate platform filters are
+  defensive.
+- **The risk score** keeps its documented broader population: primary defects
+  plus heuristic leads plus third-party SDK findings (the latter weighted at
+  `scan.thirdparty_weight`). The score's consumed count is printed next to the
+  score in §1, so the §1-vs-score relationship is self-describing.
+- **The `--fail-on SEV` gate** derives from the same primary population §1
+  counts, plus heuristic leads when the confidence threshold admits them
+  (`--fail-on-confidence potential`, or `--include-potential` folding leads
+  into primary). Third-party SDK findings never gate `--fail-on SEV` — they
+  are annotated in §1/SUMMARY and weighted in the score, while *run-over-run*
+  third-party regressions are what `--fail-on-regression` gates. Note that
+  `--fail-on-regression` needs an archived previous snapshot: a third-party
+  finding introduced before the first archived run is covered by neither
+  gate, so size your first-run tolerance accordingly.
 
 Per-app report anatomy:
 
@@ -2523,7 +2557,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1702 passed, 6 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1705 passed, 6 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

@@ -116,7 +116,7 @@ _{honesty_note}_
 {sev_table}
 
 **Risk score: {score}/100** — {rating}
-{score_explanation}
+{score_population}{score_explanation}
 ### 1.1 Stage coverage
 
 {coverage}
@@ -182,7 +182,7 @@ _{honesty_note}_
 {sev_table}
 
 **Risk score: {score}/100** — {rating}
-{score_explanation}
+{score_population}{score_explanation}
 ### 1.1 Stage coverage
 
 {coverage}
@@ -789,6 +789,7 @@ class _SafeDict(dict):
         "static_limit",
         "reachability_summary",
         "score_explanation",
+        "score_population",
         "masvs_population_note",
     })
 
@@ -864,6 +865,7 @@ _MARKDOWN_CONTEXT_KEYS = frozenset({
     "sev_table",
     "engagement",
     "score_explanation",
+    "score_population",
     "masvs_table",
     "masvs_population_note",
     "positives",

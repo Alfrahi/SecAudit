@@ -18,10 +18,11 @@ _Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); 12 
 | High | 12 |
 | Medium | 7 |
 | Low | 1 |
-| Informational | 2 |
+| Informational | 1 |
 | Heuristic leads (Appendix B) | 12 |
 
 **Risk score: 5/100** — critical
+_Population: §1 counts primary defects only (26 above); the risk score additionally weighs heuristic leads (Appendix B) and third-party SDK findings at `scan.thirdparty_weight` = 0.5 — 34 scorable finding(s) consumed. Positive controls, suppressed, and arbitrated-downgraded findings never move the score._
 
 ```text
 Score: 5 (critical)
@@ -103,7 +104,6 @@ _Control coverage (24 controls, pessimistic roll-up): `not_tested`: 13, `not_run
 | `STORE-EXTERNAL` | Medium | 1 | 1 |
 | `MANIFEST-SDK` | Low | 1 | 1 |
 | `MANIFEST-EXPORTED-COMPONENTS` | Informational | 1 | 1 |
-| `MANIFEST-SIGNING-MODERN` | Informational | 1 | 1 |
 
 
 ## 2. Coverage by MASVS control
@@ -122,7 +122,7 @@ _Control coverage (24 controls, pessimistic roll-up): `not_tested`: 13, `not_run
 | MASVS-STORAGE-1 | 3 | Medium | fail | Data written to external storage; Sensitive value written to SharedPreferences, DataStore, or private file without encryption; android:allowBackup=true (data extractable via backup transport) |
 | MASVS-STORAGE-2 | 3 | Critical | fail | Hardcoded JSON Web Token (JWT); Hardcoded Stripe live secret key |
 
-_Population: primary (`confirmed`/`likely`) and arbitration-downgraded first-party findings (excluding Appendix B potential leads and third-party SDK findings; suppressed-only controls appear as `accepted risk`)._
+_Population: primary defects (`confirmed`/`likely`), positive controls, and arbitration-downgraded first-party findings (excluding Appendix B potential leads and third-party SDK findings; suppressed-only controls appear as `accepted risk`)._
 
 _No failures for a control means no defect was *detected*, not that the
 control was exhaustively verified; "positive" rows are controls observed in
@@ -589,21 +589,6 @@ context.getSharedPreferences("creds", 0).edit().putString("auth_token", [REDACTE
 - **Remediation:** Review each entry and confirm it is intentional.
 - **Verification:** Decoded AndroidManifest.xml export analysis.
 - **Reachability:** `any_app` — (5 any app; 0 unresolved edge(s))
-
-### 27. APK signed with modern signature schemes (v2/v3+)
-
-- **ID:** MANIFEST-SIGNING-MODERN
-- **Severity:** Informational
-- **MASVS:** MASVS-RESILIENCE-1
-- **Confidence:** confirmed
-- **Source:** static
-- **Location:** `APK signature`
-- **Evidence:** APK is signed with modern signature schemes: v2 scheme (APK Signature Scheme v2), v3 scheme (APK Signature Scheme v3)
-- **CWE:** CWE-345
-- **Description:** The APK is signed with modern APK Signature Scheme v2/v3, protecting both archive contents and ZIP metadata against modification.
-- **Impact:** Positive control: APK is protected by full-archive cryptographic signing schemes against tampering and Janus attacks.
-- **Remediation:** Maintain modern APK signature scheme v2 and v3/v4 signing in build and release pipelines.
-- **Verification:** Run `apksigner verify --verbose <apk>` and confirm v2/v3/v4 schemes are verified.
 
 
 

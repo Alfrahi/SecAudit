@@ -260,8 +260,13 @@ def render_app(apk: Path, include_potential: bool = False,
         pos_lines.append(f"- _Showing 10 of {len(pos)} positive controls detected._")
     pos_block = "\n".join(pos_lines) or "- none detected"
     weights = _active_weights(include_potential=include_potential, cfg=c)
-    sdk_findings = [f for f in active if f.get("origin") == "sdk"]
-    app_findings = [f for f in active if f.get("origin") != "sdk"]
+    # One population per number: positive controls are defects nowhere.  They
+    # are rendered from §3 and the JSON ``positives`` bucket only, so every
+    # population below (§1 table, §4 blocks, §2 rows, SUMMARY columns, the
+    # JSON ``findings`` list) is derived from this defects-only list.
+    defects = [f for f in active if not _is_positive(f)]
+    sdk_findings = [f for f in defects if f.get("origin") == "sdk"]
+    app_findings = [f for f in defects if f.get("origin") != "sdk"]
     primary, potential_leads, refuted = partition_app_findings(app_findings, include_potential=include_potential)
     honesty_note = _honesty_note(len(potential_leads), weights=weights, include_potential=include_potential)
 
@@ -453,15 +458,36 @@ def render_app(apk: Path, include_potential: bool = False,
 
     ts_iso = C.now_iso()
     eng_info = _engagement_info(cfg=c)
-    masvs_population = primary + refuted + [f for f in suppressed if f.get("origin") != "sdk"]
+    # The score's population is deliberately broader than §1's (leads and
+    # third-party SDK findings carry weight); state the relationship next to
+    # the score instead of leaving the reader to diff the numbers.  The
+    # consumed count comes from the score's own breakdown, so it is exact
+    # even after cross-engine dedupe.  Only render_app emits this prose
+    # (mirroring score_explanation, which build_json_report_doc also omits);
+    # JSON consumers read the exact counts from metadata.score_basis.
+    scored_total = sum(
+        int(v.get("count", 0)) for v in (score_basis.get("severities") or {}).values()
+        if isinstance(v, dict)
+    )
+    score_population = (
+        f"_Population: §1 counts primary defects only ({len(primary)} above); the risk score "
+        f"additionally weighs heuristic leads (Appendix B) and third-party SDK findings at "
+        f"`scan.thirdparty_weight` = {_format_weight(_thirdparty_weight(cfg=c))} — "
+        f"{scored_total} scorable finding(s) consumed. Positive controls, suppressed, and "
+        f"arbitrated-downgraded findings never move the score._\n"
+    )
+    # §2 aggregates by control, so the positive controls it reports as
+    # "positive" rows are re-added here explicitly: they left `primary` above
+    # (defects-only) but remain part of the control-coverage picture.
+    masvs_population = primary + pos + refuted + [f for f in suppressed if f.get("origin") != "sdk"]
     masvs_pop_note = (
-        "\n_Population: primary (including potential leads via `--include-potential`) and "
-        "arbitration-downgraded first-party findings (excluding third-party SDK findings; "
-        "suppressed-only controls appear as `accepted risk`)._\n"
+        "\n_Population: primary defects (including potential leads via `--include-potential`), "
+        "positive controls, and arbitration-downgraded first-party findings "
+        "(excluding third-party SDK findings; suppressed-only controls appear as `accepted risk`)._\n"
         if include_potential
-        else "\n_Population: primary (`confirmed`/`likely`) and arbitration-downgraded "
-        "first-party findings (excluding Appendix B potential leads and third-party SDK findings; "
-        "suppressed-only controls appear as `accepted risk`)._\n"
+        else "\n_Population: primary defects (`confirmed`/`likely`), positive controls, and "
+        "arbitration-downgraded first-party findings (excluding Appendix B potential leads and "
+        "third-party SDK findings; suppressed-only controls appear as `accepted risk`)._\n"
     )
     context = {
         "pkg": inv.get("package") or slug,
@@ -480,6 +506,7 @@ def render_app(apk: Path, include_potential: bool = False,
         "score": score,
         "rating": rating,
         "score_basis": score_basis,
+        "score_population": score_population,
         "score_explanation": score_explanation,
         "positives": pos_block,
         "coverage": COV.coverage_table(status, platform=platform_val),
@@ -553,8 +580,11 @@ def build_json_report_doc(
     score_basis = explain_score(raw_findings, include_potential=include_potential, cfg=c)
     pos = [f for f in active if _is_positive(f)]
     weights = _active_weights(include_potential=include_potential, cfg=c)
-    sdk_findings = [f for f in active if f.get("origin") == "sdk"]
-    app_findings = [f for f in active if f.get("origin") != "sdk"]
+    # Same defects-only population render_app uses: positive controls are
+    # listed in doc["positives"] only, never inside doc["findings"].
+    defects = [f for f in active if not _is_positive(f)]
+    sdk_findings = [f for f in defects if f.get("origin") == "sdk"]
+    app_findings = [f for f in defects if f.get("origin") != "sdk"]
     primary, potential_leads, refuted = partition_app_findings(app_findings, include_potential=include_potential)
     honesty_note = _honesty_note(len(potential_leads), weights=weights, include_potential=include_potential)
     platform_val = _resolve_report_platform(apk, inv, static_data if isinstance(static_data, dict) else {}, raw_findings)
@@ -717,11 +747,24 @@ def run(apks: list[Path], fail_on: str | None = None,
         inv = C.read_json(base / "inventory.json") or {}
         fs = _active(findings)
         score, rating = _score(fs, include_potential=include_potential, cfg=c)
-        app_fs = [f for f in fs if f.get("origin") != "sdk"]
-        sdk_fs = [f for f in fs if f.get("origin") == "sdk"]
+        # One population per number: the SUMMARY severity columns, the Total,
+        # and the --fail-on gate all derive from the same defects-only lists
+        # §1 counts.  Positive controls are defects nowhere; third-party SDK
+        # findings are a labelled extra population (weighted in the score,
+        # annotated here, and gated run-over-run by --fail-on-regression).
+        defect_fs = [f for f in fs if not _is_positive(f)]
+        app_fs = [f for f in defect_fs if f.get("origin") != "sdk"]
+        sdk_fs = [f for f in defect_fs if f.get("origin") == "sdk"]
         primary_fs, lead_fs, refuted_fs = partition_app_findings(app_fs, include_potential=include_potential)
+        # The gate pool is the §1 population plus the labelled lead bucket:
+        # with the default `likely` threshold the confidence filter holds
+        # potential-confidence leads out, so the gate equals §1; an explicit
+        # `--fail-on-confidence potential` (or --include-potential folding
+        # leads into primary) admits them on purpose.  Third-party SDK
+        # findings never gate --fail-on SEV; third-party *regressions* gate
+        # via --fail-on-regression instead.
         eligible = [
-            f for f in fs
+            f for f in primary_fs + lead_fs
             if f.get("origin") != "platform"
             # Arbitration-downgraded findings stay visible in the report's
             # arbitration section but must not gate the build: the gate has to
@@ -730,10 +773,9 @@ def run(apks: list[Path], fail_on: str | None = None,
             and CONF_RANK.get(str(f.get("confidence", "potential")).lower(), 1) >= min_conf_rank
         ]
         worst_eligible = max((worst_eligible, _worst_severity(eligible)), key=lambda s: C.SEV_ORDER.get(s, 0))
-        substantive = primary_fs + sdk_fs
-        crit = sum(1 for f in substantive if f.get("severity") == "critical")
-        high = sum(1 for f in substantive if f.get("severity") == "high")
-        med = sum(1 for f in substantive if f.get("severity") == "medium")
+        crit = sum(1 for f in primary_fs if f.get("severity") == "critical")
+        high = sum(1 for f in primary_fs if f.get("severity") == "high")
+        med = sum(1 for f in primary_fs if f.get("severity") == "medium")
         total_parts = [str(len(primary_fs))]
         if lead_fs:
             total_parts.append(f"+{len(lead_fs)} leads")

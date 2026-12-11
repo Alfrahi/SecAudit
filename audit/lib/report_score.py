@@ -169,16 +169,25 @@ def partition_app_findings(
     """Partition caller-supplied app findings into (primary, potential_leads, refuted).
 
     The caller is expected to remove third-party (``origin == "sdk"``)
-    findings first; this function does not filter by origin itself, and
-    positive controls are not excluded here either.
+    findings first; this function does not filter by origin itself.
+    Arbitration-refuted findings always come back in ``refuted``.  Every
+    other positive control is excluded from all three buckets — ``primary``
+    is the defects-only population that §1, the SUMMARY severity columns,
+    and the ``--fail-on`` gate all count.  The exclusion is enforced here
+    *as well as* by each caller, not instead: callers still capture positive
+    controls themselves (they render them from §3 and the JSON ``positives``
+    bucket, and must keep them out of their own third-party lists), while
+    this filter guarantees ``primary``/``leads`` stay defects-only even when
+    a caller forgets.
     """
     refuted = [f for f in app_findings if _is_refuted(f)]
+    defects = [f for f in app_findings if not _is_refuted(f) and not _is_positive(f)]
     if include_potential:
-        primary = [f for f in app_findings if not _is_refuted(f)]
+        primary = list(defects)
         leads: list[dict] = []
     else:
-        primary = [f for f in app_findings if not _is_lead(f) and not _is_refuted(f)]
-        leads = [f for f in app_findings if _is_lead(f) and not _is_refuted(f)]
+        primary = [f for f in defects if not _is_lead(f)]
+        leads = [f for f in defects if _is_lead(f)]
     return primary, leads, refuted
 
 
