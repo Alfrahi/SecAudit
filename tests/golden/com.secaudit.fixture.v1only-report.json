@@ -4635,5 +4635,93 @@
         "join_id": "MANIFEST-NO-PINNING|AndroidManifest.xml"
       }
     }
-  ]
+  ],
+  "positives": [
+    {
+      "rule_id": "NATIVE-CERT-PINNING",
+      "title": "Certificate pinning indicator in native library",
+      "severity": "info",
+      "masvs": "MASVS-NETWORK-2",
+      "confidence": "confirmed",
+      "evidence": "1 literal(s) in 1 library(ies); impact: Positive control: certificate or public key pinning indicator detected in native code.",
+      "location": "lib/arm64-v8a/libnative-test.so",
+      "snippet": "cert_pinner",
+      "cwe": "CWE-295",
+      "source": "static",
+      "positive": true,
+      "locations": [
+        {
+          "file": "lib/arm64-v8a/libnative-test.so",
+          "snippet": "cert_pinner"
+        }
+      ],
+      "description": "Positive control: certificate or public key pinning indicator detected in native code.",
+      "impact": "Positive control: certificate or public key pinning indicator detected in native code.",
+      "remediation": "Positive control: maintain public key pins and ensure backup keys are configured.",
+      "verify": "Confirm native certificate pinning remains valid and pins are rotated appropriately.",
+      "libraries": [
+        "lib/arm64-v8a/libnative-test.so"
+      ],
+      "engine": "native",
+      "occurrences": 1,
+      "origin": "app",
+      "sdk_package": "",
+      "schema_version": "1.0",
+      "finding_id": "3fa3c84e3b9e204e",
+      "canonical_rule_id": "NATIVE-CERT-PINNING",
+      "taxonomy": {
+        "masvs": [
+          "MASVS-NETWORK-2"
+        ],
+        "maswe": [
+          "MASWE-0028"
+        ],
+        "mastg_tests": [
+          "MASTG-TEST-0242",
+          "MASTG-TEST-0243",
+          "MASTG-TEST-0244"
+        ],
+        "cwe": [
+          "CWE-295"
+        ]
+      },
+      "entity": {
+        "type": "file",
+        "id": "lib/arm64-v8a/libnative-test.so",
+        "package": ""
+      },
+      "evidence_sha256": "0e66d70275bc60d11ca104df250b804b9e5fe0bf5a7356daf9df6372991f7866",
+      "source_records": [
+        {
+          "engine": "static",
+          "rule_id": "NATIVE-CERT-PINNING",
+          "severity": "info",
+          "confidence": "confirmed",
+          "analyzer": "static/1.0",
+          "tool_version": "",
+          "raw_finding_id": "",
+          "artefact": "static.json"
+        }
+      ],
+      "provenance": {
+        "first_seen": "",
+        "run_id": "",
+        "apk_sha256": "9fca83cbe061b7065bc3423b841f57b42ef69edb1abe9ef34a58c132b8b40eb8",
+        "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "NATIVE-CERT-PINNING",
+        "entity_id": "lib/arm64-v8a/libnative-test.so",
+        "class_name": "",
+        "smali_class": "",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "lib/arm64-v8a/libnative-test.so",
+        "join_id": "NATIVE-CERT-PINNING|lib/arm64-v8a/libnative-test.so"
+      }
+    }
+  ],
+  "sdk_findings": [],
+  "refuted_findings": []
 }

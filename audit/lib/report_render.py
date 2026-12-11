@@ -933,21 +933,6 @@ def render_json(
         "findings": redacted_findings,
     }
     if compact:
-        doc["positives"] = [
-            redact_finding(_ensure_canonical_v1(f))
-            for f in (raw_ctx.get("positive_findings") or [])
-            if isinstance(f, dict)
-        ]
-        doc["sdk_findings"] = [
-            redact_finding(_ensure_canonical_v1(f))
-            for f in (raw_ctx.get("sdk_findings_list") or [])
-            if isinstance(f, dict)
-        ]
-        doc["refuted_findings"] = [
-            redact_finding(_ensure_canonical_v1(f))
-            for f in (raw_ctx.get("refuted_findings_list") or [])
-            if isinstance(f, dict)
-        ]
         doc["suppressed"] = [
             redact_finding(_ensure_canonical_v1(f))
             for f in (raw_ctx.get("suppressed_findings") or [])
@@ -967,6 +952,25 @@ def render_json(
             doc["suppressed"] = [redact_finding(_ensure_canonical_v1(f)) for f in raw_ctx["suppressed_findings"]]
         if "potential_leads" in raw_ctx and isinstance(raw_ctx["potential_leads"], list):
             doc["leads"] = [redact_finding(_ensure_canonical_v1(f)) for f in raw_ctx["potential_leads"]]
+    # Third-party, arbitration-refuted, and positive-control findings are part
+    # of every JSON report (not only --compact-json) so a cross-run comparison
+    # of default-format snapshots sees the full gating population instead of
+    # silently missing third-party regressions.
+    doc["positives"] = [
+        redact_finding(_ensure_canonical_v1(f))
+        for f in (raw_ctx.get("positive_findings") or [])
+        if isinstance(f, dict)
+    ]
+    doc["sdk_findings"] = [
+        redact_finding(_ensure_canonical_v1(f))
+        for f in (raw_ctx.get("sdk_findings_list") or [])
+        if isinstance(f, dict)
+    ]
+    doc["refuted_findings"] = [
+        redact_finding(_ensure_canonical_v1(f))
+        for f in (raw_ctx.get("refuted_findings_list") or [])
+        if isinstance(f, dict)
+    ]
     if compact:
         return json.dumps(doc, separators=(",", ":"), default=str)
     return json.dumps(doc, indent=2, default=str)

@@ -2048,7 +2048,10 @@ Ctrl-C saves the current target and then stops the whole stage.
 `reports/<slug>-findings.json`, plus `work/<package>/findings.all.json` and a
 cross-app `reports/SUMMARY.md` (score, primary critical/high/medium counts, total with
 `(+N leads)` notation, coverage, and "Stage coverage notes", merging earlier application
-rows and notes across sequential runs).
+rows and notes across sequential runs). Every JSON report — with or without
+`--compact-json` — carries the `sdk_findings`, `refuted_findings` and
+`positives` buckets alongside `findings`/`leads`/`suppressed`, so a snapshot
+archived for `--compare` records the app's full population.
 
 Per-app report anatomy:
 
@@ -2298,10 +2301,36 @@ versions by id rather than by line numbers that shift with every build.
   `new / fixed / regressed / improved / unchanged` (a package mismatch exits
   with an error instead of reporting fake deltas).  The diff is also written to
   `reports/<slug>-compare.json` — deterministic, machine-readable, and suitable
-  for CI trend storage.
+  for CI trend storage.  Bucket transitions dominate severity/confidence
+  deltas, and suppression is the dominant signal: a finding that became
+  suppressed (accepted risk) is classified *improved* — never regressed — even
+  when its severity or confidence increased, because it no longer gates
+  anything, while lifting a suppression stays *regressed*.  The comparison
+  reads every report bucket — `findings` / `leads` / `suppressed` plus the
+  `sdk_findings` / `refuted_findings` / `positives` keys, which are part of
+  **every** JSON report (compact or not), so default-format snapshots gate on
+  the full population: SDK findings are treated like primary findings for
+  new/worsened detection (they score and gate, so a brand-new third-party
+  finding trips the gate), while refuted and positive-control findings never
+  score or gate — their refuted/positive *state*, not the list they were
+  found in, decides that — and are unchanged-count only in every direction
+  (a gating↔non-gating move shows up in the score delta instead).  A snapshot
+  without an `sdk_findings` key (an older default-format report) never
+  recorded third-party findings, so its SDK population counts as *not
+  measured* rather than empty: upgrading the snapshot format does not fail
+  the gate on findings the old snapshot could not have measured.  The mirror
+  case is inherent to comparing report populations: a run in which the SCA
+  stage did not run still emits an empty `sdk_findings` list, so third-party
+  findings from the previous snapshot read as *fixed* — check §1.1 stage
+  coverage (or the diff's score context) before reading a disappearing CVE as
+  remediation.  Note that
+  new third-party (SCA) findings now trip `--fail-on-regression` where older
+  builds silently ignored them — size `scan.thirdparty_weight` and the SCA
+  stage's CVE output for your CI tolerance.
 * **`report --compare PREV.json --fail-on-regression`** turns that into a
   gate: exit status 3 when any finding is new or worsened (severity or
-  confidence regressions bucket changes included).
+  confidence regressions bucket changes included; newly-suppressed findings
+  count as improvements and never trip it).
 * **`scripts/compare_runs.py CURRENT.json PREVIOUS.json [--out diff.json]
   [--fail-on-regressed] [--summary-out FILE]`** is the CI entry point
   (exit codes `0` clean, `3` regressions, `2` unusable input).  Output is
@@ -2494,7 +2523,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1680 passed, 6 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1702 passed, 6 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .
@@ -2595,7 +2624,7 @@ time, never hand-maintained).
 | `plugins` prints `unavailable` for an analyzer | The external binary/jar is not installed (or `python_bin` is wrong) — the honest default-off status; install the tool or leave the plugin disabled |
 | `plugins` prints `not_run` for flowdroid/capa/ghidra | An experimental gate is unmet, and the recorded reason names it: flowdroid needs `analyzers.flowdroid.enabled` **and** `SECAUDIT_EXPERIMENTAL=1`; capa/ghidra additionally need `analyzers.<name>.analyst_mode: true` |
 | `--compare` exits with a package mismatch error | The previous JSON report is for a different app — compare only two reports of the same package |
-| `report --compare ... --fail-on-regression` exits 3 | A finding is new or worsened versus the previous run; the diff is in `reports/<slug>-compare.json` |
+| `report --compare ... --fail-on-regression` exits 3 | A finding is new or worsened versus the previous run (a newly-suppressed finding is an improvement and never trips it); the diff is in `reports/<slug>-compare.json` |
 | Appendix B shows no AI hypotheses | AI triage is gated off, or no provider is reachable/stub model is missing — the deterministic "triage unavailable" note is the expected output |
 | An analyzer stage disappears from §1.1 stage coverage | Its result JSON was never written (stage skipped, errored, or `clean`-ed before it ran) — rerun the stage; `report` never assumes a stage ran |
 

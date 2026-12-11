@@ -102,8 +102,12 @@ class TestCompactJsonReport(unittest.TestCase):
             self.assertNotIn("compact", default_doc)
             self.assertIn("findings", default_doc["metadata"])
             self.assertIn("masvs_table", default_doc["metadata"])
-            self.assertNotIn("sdk_findings", default_doc)
-            self.assertNotIn("refuted_findings", default_doc)
+            # The third-party/refuted/positive buckets are part of every JSON
+            # report (not only --compact-json) so a cross-run comparison of
+            # default-format snapshots gates on the full population.
+            self.assertIn("sdk_findings", default_doc)
+            self.assertIn("refuted_findings", default_doc)
+            self.assertIn("positives", default_doc)
             self.assertNotIn("coverage", default_doc)
 
             res_compact = R.render_app(apk, cfg=cfg, fmt="json", compact_json=True)
@@ -145,10 +149,17 @@ class TestCompactJsonReport(unittest.TestCase):
             # Redaction holds inside compact JSON too
             self.assertNotIn("51H9xYzAbCdEfGhIjKlMnOpQrStUvWx", compact_raw)
 
-            # Differential comparison remains compatible between default/compact JSON reports
+            # Differential comparison remains compatible between default/compact
+            # JSON reports: both expose every bucket, so the mixed comparison is
+            # clean instead of manufacturing new/fixed entries on a format change.
             diff = RD.compare_reports(compact_doc, default_doc)
             self.assertEqual(diff["current_package"], "com.example.compact")
             self.assertEqual(diff["previous_package"], "com.example.compact")
+            self.assertEqual(diff["summary"], {
+                "new": 0, "fixed": 0, "regressed": 0, "improved": 0, "unchanged": 5,
+            })
+            diff_rev = RD.compare_reports(default_doc, compact_doc)
+            self.assertEqual(diff_rev["summary"], diff["summary"])
 
     def test_cli_compact_json_position_and_execution(self) -> None:
         with tempfile.TemporaryDirectory() as td:

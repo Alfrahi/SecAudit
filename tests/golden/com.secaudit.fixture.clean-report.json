@@ -615,5 +615,319 @@
         "join_id": "CRYPTO-NOIV|com.secaudit.fixture.clean.MainActivity#encryptWithKeystore"
       }
     }
-  ]
+  ],
+  "positives": [
+    {
+      "rule_id": "MANIFEST-PINNING",
+      "title": "Certificate pinning configured in network_security_config",
+      "severity": "info",
+      "masvs": "MASVS-NETWORK-2",
+      "confidence": "confirmed",
+      "evidence": "api.example.com",
+      "location": "res/xml/",
+      "snippet": "",
+      "cwe": "CWE-295",
+      "source": "static",
+      "positive": true,
+      "description": "At least one <domain-config> declares a <pin-set> with certificate pins, binding the app to specific CAs or keys.",
+      "impact": "Positive control: pinning raises the bar for on-path interception on pinned hosts. Note pins carry an expiration date that must be maintained.",
+      "remediation": "No action - this is a strength. Keep pin sets and their expiration dates maintained, and ship a backup pin.",
+      "verify": "Decoded res/xml/network_security_config.xml contains a <pin-set> under the relevant <domain-config>.",
+      "origin": "app",
+      "sdk_package": "",
+      "schema_version": "1.0",
+      "finding_id": "b1e36011391bd37f",
+      "canonical_rule_id": "MANIFEST-PINNING",
+      "taxonomy": {
+        "masvs": [
+          "MASVS-NETWORK-2"
+        ],
+        "maswe": [
+          "MASWE-0028"
+        ],
+        "mastg_tests": [
+          "MASTG-TEST-0242",
+          "MASTG-TEST-0243",
+          "MASTG-TEST-0244"
+        ],
+        "cwe": [
+          "CWE-295"
+        ]
+      },
+      "entity": {
+        "type": "file",
+        "id": "res/xml/",
+        "package": ""
+      },
+      "evidence_sha256": "6904eb18ad678ea60bfe270f6b2f6215d29261cb91ad123c13b9937946e16485",
+      "source_records": [
+        {
+          "engine": "static",
+          "rule_id": "MANIFEST-PINNING",
+          "severity": "info",
+          "confidence": "confirmed",
+          "analyzer": "static/1.0",
+          "tool_version": "",
+          "raw_finding_id": "",
+          "artefact": "static.json"
+        }
+      ],
+      "provenance": {
+        "first_seen": "",
+        "run_id": "",
+        "apk_sha256": "22eee1124d4d656cc1dda6505415cf05f5946855ae4319305524ff7e9a78b834",
+        "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "MANIFEST-PINNING",
+        "entity_id": "res/xml/",
+        "class_name": "",
+        "smali_class": "",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "res/xml/",
+        "join_id": "MANIFEST-PINNING|res/xml/"
+      }
+    },
+    {
+      "rule_id": "MANIFEST-SIGNING-MODERN",
+      "title": "APK signed with modern signature schemes (v2/v3+)",
+      "severity": "info",
+      "masvs": "MASVS-RESILIENCE-1",
+      "confidence": "confirmed",
+      "evidence": "APK is signed with modern signature schemes: v2 scheme (APK Signature Scheme v2), v3 scheme (APK Signature Scheme v3)",
+      "location": "APK signature",
+      "snippet": "",
+      "cwe": "CWE-345",
+      "source": "static",
+      "positive": true,
+      "description": "The APK is signed with modern APK Signature Scheme v2/v3, protecting both archive contents and ZIP metadata against modification.",
+      "impact": "Positive control: APK is protected by full-archive cryptographic signing schemes against tampering and Janus attacks.",
+      "remediation": "Maintain modern APK signature scheme v2 and v3/v4 signing in build and release pipelines.",
+      "verify": "Run `apksigner verify --verbose <apk>` and confirm v2/v3/v4 schemes are verified.",
+      "schemes": [
+        "v2 scheme (APK Signature Scheme v2)",
+        "v3 scheme (APK Signature Scheme v3)"
+      ],
+      "v1_only": false,
+      "origin": "app",
+      "sdk_package": "",
+      "schema_version": "1.0",
+      "finding_id": "cbc3cb10212ea669",
+      "canonical_rule_id": "MANIFEST-SIGNING-MODERN",
+      "taxonomy": {
+        "masvs": [
+          "MASVS-RESILIENCE-1"
+        ],
+        "maswe": [
+          "MASWE-0056"
+        ],
+        "mastg_tests": [
+          "MASTG-TEST-0224",
+          "MASTG-TEST-0225"
+        ],
+        "cwe": [
+          "CWE-345"
+        ]
+      },
+      "entity": {
+        "type": "file",
+        "id": "APK signature",
+        "package": ""
+      },
+      "evidence_sha256": "ab0b29e01e392d250891922319ca0886050b6cc69ff615d08a49a4a65bc1121f",
+      "source_records": [
+        {
+          "engine": "static",
+          "rule_id": "MANIFEST-SIGNING-MODERN",
+          "severity": "info",
+          "confidence": "confirmed",
+          "analyzer": "static/1.0",
+          "tool_version": "",
+          "raw_finding_id": "",
+          "artefact": "static.json"
+        }
+      ],
+      "provenance": {
+        "first_seen": "",
+        "run_id": "",
+        "apk_sha256": "22eee1124d4d656cc1dda6505415cf05f5946855ae4319305524ff7e9a78b834",
+        "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "MANIFEST-SIGNING-MODERN",
+        "entity_id": "APK signature",
+        "class_name": "",
+        "smali_class": "",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "APK signature",
+        "join_id": "MANIFEST-SIGNING-MODERN|APK signature"
+      }
+    },
+    {
+      "rule_id": "PLAT-SCREEN-PROTECTION",
+      "title": "Screen capture and recents snapshot protection enabled",
+      "severity": "info",
+      "masvs": "MASVS-PRIVACY-1",
+      "confidence": "confirmed",
+      "evidence": "1 occurrence(s) across 1 file(s)",
+      "location": "com/secaudit/fixture/clean/MainActivity.java:84",
+      "snippet": "getWindow().setFlags(8192, 8192);",
+      "cwe": "CWE-200",
+      "source": "static",
+      "positive": true,
+      "locations": [
+        {
+          "file": "com/secaudit/fixture/clean/MainActivity.java",
+          "line": 84,
+          "snippet": "getWindow().setFlags(8192, 8192);",
+          "cls": "com.secaudit.fixture.clean.MainActivity",
+          "method": "onCreate",
+          "smali_class": "Lcom/secaudit/fixture/clean/MainActivity;"
+        }
+      ],
+      "description": "Positive control: screen capture or recent-apps task snapshot capture is restricted on the UI surface.",
+      "impact": "Positive control: screen capture or recent-apps task snapshot capture is restricted on the UI surface.",
+      "remediation": "Maintain FLAG_SECURE, setRecentsScreenshotEnabled(false), and SecureFlagPolicy.SecureOn across all authentication, payment, and secret screens.",
+      "verify": "Confirm sensitive activities and dialogs retain FLAG_SECURE / setRecentsScreenshotEnabled(false) and test task switcher thumbnails.",
+      "cls": "com.secaudit.fixture.clean.MainActivity",
+      "smali_class": "Lcom/secaudit/fixture/clean/MainActivity;",
+      "method": "onCreate",
+      "occurrences": 1,
+      "origin": "app",
+      "sdk_package": "",
+      "schema_version": "1.0",
+      "finding_id": "31cb899b0d9f5ecb",
+      "canonical_rule_id": "PLAT-SCREEN-PROTECTION",
+      "taxonomy": {
+        "masvs": [
+          "MASVS-PRIVACY-1"
+        ],
+        "maswe": [
+          "MASWE-0036",
+          "MASWE-0038"
+        ],
+        "mastg_tests": [],
+        "cwe": [
+          "CWE-200"
+        ]
+      },
+      "entity": {
+        "type": "file",
+        "id": "com/secaudit/fixture/clean/MainActivity.java",
+        "package": ""
+      },
+      "evidence_sha256": "e3eed01bc70ccd6c55a7b06fa225227aaa49e7477c3315cfd874e39e8e5faeee",
+      "source_records": [
+        {
+          "engine": "static",
+          "rule_id": "PLAT-SCREEN-PROTECTION",
+          "severity": "info",
+          "confidence": "confirmed",
+          "analyzer": "static/1.0",
+          "tool_version": "",
+          "raw_finding_id": "",
+          "artefact": "static.json"
+        }
+      ],
+      "provenance": {
+        "first_seen": "",
+        "run_id": "",
+        "apk_sha256": "22eee1124d4d656cc1dda6505415cf05f5946855ae4319305524ff7e9a78b834",
+        "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "PLAT-SCREEN-PROTECTION",
+        "entity_id": "com/secaudit/fixture/clean/MainActivity.java",
+        "class_name": "com.secaudit.fixture.clean.MainActivity",
+        "smali_class": "Lcom/secaudit/fixture/clean/MainActivity;",
+        "method": "onCreate",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "com.secaudit.fixture.clean.MainActivity#onCreate",
+        "join_id": "PLAT-SCREEN-PROTECTION|com.secaudit.fixture.clean.MainActivity#onCreate"
+      }
+    },
+    {
+      "rule_id": "SECRET-GOOGLE-API",
+      "title": "Hardcoded Google API key",
+      "severity": "info",
+      "masvs": "MASVS-STORAGE-2",
+      "confidence": "likely",
+      "evidence": "Hardcoded public_client_key in resource file (Google API key; public client key, verify restrictions in Google Cloud Console); surface: resource",
+      "location": "res/values/strings.xml:4",
+      "snippet": "<string name=\"google_api_key\">[REDACTED]</string>",
+      "cwe": "CWE-798",
+      "source": "static",
+      "positive": true,
+      "description": "Hardcoded Google API key found in source code; public client key, verify restrictions in Google Cloud Console.",
+      "impact": "Hardcoded Google API key found in source code; public client key, verify restrictions in Google Cloud Console.",
+      "remediation": "Restrict the Google API key in Google Cloud Console by Android package name and SHA-1 signing certificate fingerprint.",
+      "verify": "Check Google Cloud Console credentials page to ensure application and API restrictions are active.",
+      "surface": "resource",
+      "key": "google_api_key",
+      "origin": "app",
+      "sdk_package": "",
+      "schema_version": "1.0",
+      "finding_id": "4e6867bbd8043c9b",
+      "canonical_rule_id": "SECRET-GOOGLE-API",
+      "taxonomy": {
+        "masvs": [
+          "MASVS-STORAGE-2"
+        ],
+        "maswe": [
+          "MASWE-0001",
+          "MASWE-0004"
+        ],
+        "mastg_tests": [
+          "MASTG-TEST-0207",
+          "MASTG-TEST-0287",
+          "MASTG-TEST-0320"
+        ],
+        "cwe": [
+          "CWE-798"
+        ]
+      },
+      "entity": {
+        "type": "file",
+        "id": "res/values/strings.xml",
+        "package": ""
+      },
+      "evidence_sha256": "7fd1efad6d856d3ada100e1d6fae4c2fba0a649d7b7a7503725fe6ae49728437",
+      "source_records": [
+        {
+          "engine": "static",
+          "rule_id": "SECRET-GOOGLE-API",
+          "severity": "info",
+          "confidence": "likely",
+          "analyzer": "static/1.0",
+          "tool_version": "",
+          "raw_finding_id": "",
+          "artefact": "static.json"
+        }
+      ],
+      "provenance": {
+        "first_seen": "",
+        "run_id": "",
+        "apk_sha256": "22eee1124d4d656cc1dda6505415cf05f5946855ae4319305524ff7e9a78b834",
+        "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "SECRET-GOOGLE-API",
+        "entity_id": "res/values/strings.xml",
+        "class_name": "",
+        "smali_class": "",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "res/values/strings.xml",
+        "join_id": "SECRET-GOOGLE-API|res/values/strings.xml"
+      }
+    }
+  ],
+  "sdk_findings": [],
+  "refuted_findings": []
 }

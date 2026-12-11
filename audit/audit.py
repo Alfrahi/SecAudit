@@ -1059,16 +1059,26 @@ def _run_report_stage(report_mod, apks: list[Path], args, *, cfg: C.Config, stri
                     continue
                 try:
                     # Reuse the already-loaded findings instead of re-running the
-                    # whole render pipeline for the history document.
+                    # whole render pipeline for the history document.  Same
+                    # split build_json_report_doc uses, so history tracks every
+                    # bucket the regression gate sees: third-party findings are
+                    # recorded as sdk (not first-party primary) and refuted
+                    # findings are tracked instead of dropped.  Positive
+                    # controls stay inside primary; history derives their
+                    # bucket from the finding's own state, like --compare does.
                     findings = report_mod.load_findings(wd.name, cfg=cfg)
                     suppressed = [f for f in findings if f.get("suppressed")]
                     active = [f for f in findings if not f.get("suppressed")]
-                    primary, leads, _refuted = report_mod.partition_app_findings(active)
+                    sdk_findings = [f for f in active if f.get("origin") == "sdk"]
+                    app_findings = [f for f in active if f.get("origin") != "sdk"]
+                    primary, leads, refuted = report_mod.partition_app_findings(app_findings)
                     doc = {
                         "metadata": {"pkg": wd.name},
                         "findings": primary,
                         "leads": leads,
                         "suppressed": suppressed,
+                        "sdk_findings": sdk_findings,
+                        "refuted_findings": refuted,
                     }
                     delta = continuous.trend_summary(wd, doc, cfg=cfg)
                     continuous.record_history(wd, doc, cfg=cfg)

@@ -113,7 +113,11 @@ def _active_weights(include_potential: bool = False, cfg: C.Config | dict | None
 
 def _is_refuted(f: dict) -> bool:
     """True if a finding has been refuted by runtime evidence arbitration."""
-    return (f.get("arbitration") or {}).get("state") == "refuted_by_observation"
+    arb = f.get("arbitration")
+    # Tolerate malformed shapes: compare inputs include operator-supplied
+    # snapshot files, and a non-dict arbitration field must degrade to
+    # "not refuted" rather than crash the comparison.
+    return isinstance(arb, dict) and arb.get("state") == "refuted_by_observation"
 
 
 def _is_unattributed_cross_engine_duplicate(f: dict) -> bool:
@@ -162,7 +166,12 @@ def partition_app_findings(
     app_findings: list[dict],
     include_potential: bool = False,
 ) -> tuple[list[dict], list[dict], list[dict]]:
-    """Partition non-SDK findings into (primary, potential_leads, refuted)."""
+    """Partition caller-supplied app findings into (primary, potential_leads, refuted).
+
+    The caller is expected to remove third-party (``origin == "sdk"``)
+    findings first; this function does not filter by origin itself, and
+    positive controls are not excluded here either.
+    """
     refuted = [f for f in app_findings if _is_refuted(f)]
     if include_potential:
         primary = [f for f in app_findings if not _is_refuted(f)]

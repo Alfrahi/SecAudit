@@ -1,4 +1,13 @@
-"""Cross-run report comparison and evidence bundle export helpers."""
+"""Cross-run report comparison and evidence bundle export helpers.
+
+``compare_reports`` classifies findings across runs by content-derived
+``finding_id``.  Bucket transitions dominate severity/confidence deltas, with
+suppression as the dominant signal (newly-suppressed = improved, unsuppressed
+= regressed).  SDK findings take part in new/worsened detection like primary
+findings because they score and gate; refuted (arbitration-downgraded) and
+positive-control findings never gate or score, so they are unchanged-count
+only in every direction.
+"""
 from __future__ import annotations
 
 import hashlib
@@ -11,7 +20,8 @@ from pathlib import Path
 from typing import Any
 
 from . import common as C
-from .report_common import CONF_RANK
+from .report_common import CONF_RANK, _is_positive
+from .report_score import _is_refuted
 
 _BUNDLE_EXACT_JSONS = frozenset({
     "inventory.json",
@@ -23,6 +33,11 @@ _BUNDLE_EXACT_JSONS = frozenset({
     "findings.all.json",
     "run_manifest.json",
 })
+
+# Buckets that never score and never gate: their items cannot regress or
+# improve a run, so compare_reports keeps them out of the new/fixed/regressed/
+# improved lists entirely (unchanged-count only).
+_NON_GATING_BUCKETS = frozenset({"refuted", "positive"})
 
 
 def _finding_key(f: dict[str, Any]) -> str:
@@ -49,16 +64,50 @@ def _finding_key(f: dict[str, Any]) -> str:
 
 
 def _collect_bucketed_findings(doc: dict[str, Any]) -> dict[str, tuple[str, dict[str, Any]]]:
-    """Flatten ``findings``, ``leads``, and ``suppressed`` with bucket provenance."""
+    """Flatten every report finding bucket with provenance.
+
+    Besides ``findings``/``leads``/``suppressed`` this reads the JSON keys
+    ``sdk_findings``/``refuted_findings``/``positives`` (part of every JSON
+    report, compact or not) so a cross-run comparison sees the whole
+    population: a brand-new third-party finding in ``sdk_findings`` must trip
+    the regression gate instead of rendering as ``new=0``.
+
+    The bucket is derived from the item's own state before the list it was
+    found in: a ``suppressed`` flag wins first, then arbitration refutation
+    (``arbitration.state == "refuted_by_observation"``), then a positive
+    control.  That keeps the classification independent of report format — a
+    refuted SDK finding or a positive control is non-gating no matter which
+    list carries it.  JSON reports (compact and default) list positive
+    controls in both ``findings`` and ``positives``; both copies classify
+    identically, because the field-derived state wins before the containing
+    list is consulted.  The field precedence above is per entry: when the
+    same key is listed under two buckets with different states (only
+    possible in hand-built documents), the later list listed here wins.
+    That rule is deterministic, and the winning bucket decides the gate
+    outcome.
+    """
     out: dict[str, tuple[str, dict[str, Any]]] = {}
-    for bucket, key in (("primary", "findings"), ("leads", "leads"), ("suppressed", "suppressed")):
+    for bucket, key in (
+        ("primary", "findings"),
+        ("leads", "leads"),
+        ("sdk", "sdk_findings"),
+        ("refuted", "refuted_findings"),
+        ("positive", "positives"),
+        ("suppressed", "suppressed"),
+    ):
         items = doc.get(key)
         if not isinstance(items, list):
             continue
         for item in items:
             if not isinstance(item, dict):
                 continue
-            eff_bucket = "suppressed" if item.get("suppressed") else bucket
+            eff_bucket = bucket
+            if item.get("suppressed"):
+                eff_bucket = "suppressed"
+            elif _is_refuted(item):
+                eff_bucket = "refuted"
+            elif _is_positive(item):
+                eff_bucket = "positive"
             out[_finding_key(item)] = (eff_bucket, item)
     return out
 
@@ -85,11 +134,42 @@ def compare_reports(
     current: dict[str, Any] | Any,
     previous: dict[str, Any] | Any,
 ) -> dict[str, Any]:
-    """Compare two JSON report payloads by ``finding_id`` across primary/leads/suppressed buckets."""
+    """Compare two JSON report payloads by ``finding_id`` across report buckets.
+
+    Bucket transitions are evaluated before severity/confidence deltas, and
+    suppression is the dominant signal: a finding that became suppressed
+    (accepted risk) no longer gates or scores, so it is an improvement no
+    matter how its severity or confidence moved, while lifting a suppression
+    stays a regression.  SDK findings participate like primary findings for
+    new/worsened detection (they score and gate).  Refuted and positive
+    items never gate or score, so they are unchanged-count only in every
+    direction: appearing, persisting, disappearing, or moving between a
+    non-gating bucket and a gating one never produces new/fixed/regressed/
+    improved entries (their effect is visible in the score delta instead).
+
+    A document without an ``sdk_findings`` key never recorded third-party
+    findings (older default-format snapshots), so its SDK population is
+    "not measured" rather than empty: SDK-bucket items are not classified
+    new/fixed against such a document, which keeps a report-format change
+    from manufacturing gate trips.
+    """
     cur_doc: dict[str, Any] = current if isinstance(current, dict) else {}
     prev_doc: dict[str, Any] = previous if isinstance(previous, dict) else {}
     cur_map = _collect_bucketed_findings(cur_doc)
     prev_map = _collect_bucketed_findings(prev_doc)
+    # A document records its third-party population iff "sdk_findings" is a
+    # list — every JSON report emits the key, empty or not.  An absent OR
+    # malformed (null/string/dict) key counts as "not measured": the fail-safe
+    # direction for a gate, since a malformed snapshot then stays silent
+    # instead of manufacturing false new/fixed classifications.  A malformed
+    # value is warned about so an operator knows their snapshot's third-party
+    # population is not being gated.
+    for label, doc in (("previous", prev_doc), ("current", cur_doc)):
+        if "sdk_findings" in doc and not isinstance(doc.get("sdk_findings"), list):
+            C.warn(f"compare: {label} snapshot's sdk_findings is not a list; "
+                   "its third-party population cannot be gated")
+    prev_sdk_measured = isinstance(prev_doc.get("sdk_findings"), list)
+    cur_sdk_measured = isinstance(cur_doc.get("sdk_findings"), list)
 
     new_findings: list[dict[str, Any]] = []
     fixed_findings: list[dict[str, Any]] = []
@@ -100,10 +180,36 @@ def compare_reports(
     sup_unchanged = 0
     sup_removed = 0
 
+    def _transition_item(
+        key: str, f: dict[str, Any], pf: dict[str, Any],
+        prev_bucket: str, cur_bucket: str,
+    ) -> dict[str, Any]:
+        return {
+            "finding_id": key,
+            "rule_id": f.get("rule_id"),
+            "title": f.get("title"),
+            "location": f.get("location"),
+            "previous_severity": pf.get("severity"),
+            "current_severity": f.get("severity"),
+            "previous_confidence": pf.get("confidence"),
+            "current_confidence": f.get("confidence"),
+            "previous_bucket": prev_bucket,
+            "current_bucket": cur_bucket,
+        }
+
     for key, (cur_bucket, f) in cur_map.items():
         if key not in prev_map:
             if cur_bucket == "suppressed":
                 sup_new += 1
+                unchanged_count += 1
+            elif cur_bucket in _NON_GATING_BUCKETS:
+                # A refuted/positive item's first appearance is not a new
+                # defect: neither bucket gates or scores.
+                unchanged_count += 1
+            elif cur_bucket == "sdk" and not prev_sdk_measured:
+                # The previous document never recorded third-party findings;
+                # classifying this one as new would trip the gate on a
+                # report-format change rather than on an app change.
                 unchanged_count += 1
             else:
                 new_findings.append(f)
@@ -117,47 +223,37 @@ def compare_reports(
             unchanged_count += 1
             continue
 
+        if prev_bucket in _NON_GATING_BUCKETS or cur_bucket in _NON_GATING_BUCKETS:
+            # Refuted/positive items are unchanged-count only in every
+            # direction (including transitions with gating buckets); the
+            # score delta reflects any gating-population change.
+            unchanged_count += 1
+            continue
+
         cur_sev = C.SEV_ORDER.get(str(f.get("severity", "info")).lower(), 0)
         prev_sev = C.SEV_ORDER.get(str(pf.get("severity", "info")).lower(), 0)
         cur_conf = CONF_RANK.get(str(f.get("confidence", "potential")).lower(), 1)
         prev_conf = CONF_RANK.get(str(pf.get("confidence", "potential")).lower(), 1)
 
-        if (
-            (was_suppressed and not is_suppressed)
-            or (prev_bucket == "leads" and cur_bucket == "primary")
+        if was_suppressed and not is_suppressed:
+            # Unsuppression re-activates a previously accepted risk.
+            regressed_findings.append(_transition_item(key, f, pf, prev_bucket, cur_bucket))
+        elif not was_suppressed and is_suppressed:
+            # Newly-suppressed dominates any severity/confidence movement:
+            # the accepted risk removes the finding from the gate entirely.
+            improved_findings.append(_transition_item(key, f, pf, prev_bucket, cur_bucket))
+        elif (
+            (prev_bucket == "leads" and cur_bucket == "primary")
             or cur_sev > prev_sev
             or cur_conf > prev_conf
         ):
-            regressed_findings.append({
-                "finding_id": key,
-                "rule_id": f.get("rule_id"),
-                "title": f.get("title"),
-                "location": f.get("location"),
-                "previous_severity": pf.get("severity"),
-                "current_severity": f.get("severity"),
-                "previous_confidence": pf.get("confidence"),
-                "current_confidence": f.get("confidence"),
-                "previous_bucket": prev_bucket,
-                "current_bucket": cur_bucket,
-            })
+            regressed_findings.append(_transition_item(key, f, pf, prev_bucket, cur_bucket))
         elif (
-            (not was_suppressed and is_suppressed)
-            or (prev_bucket == "primary" and cur_bucket == "leads")
+            (prev_bucket == "primary" and cur_bucket == "leads")
             or cur_sev < prev_sev
             or cur_conf < prev_conf
         ):
-            improved_findings.append({
-                "finding_id": key,
-                "rule_id": f.get("rule_id"),
-                "title": f.get("title"),
-                "location": f.get("location"),
-                "previous_severity": pf.get("severity"),
-                "current_severity": f.get("severity"),
-                "previous_confidence": pf.get("confidence"),
-                "current_confidence": f.get("confidence"),
-                "previous_bucket": prev_bucket,
-                "current_bucket": cur_bucket,
-            })
+            improved_findings.append(_transition_item(key, f, pf, prev_bucket, cur_bucket))
         else:
             unchanged_count += 1
 
@@ -165,6 +261,13 @@ def compare_reports(
         if key not in cur_map:
             if prev_bucket == "suppressed":
                 sup_removed += 1
+            elif prev_bucket in _NON_GATING_BUCKETS:
+                # A non-gating item leaving the report is not a fix.
+                unchanged_count += 1
+            elif prev_bucket == "sdk" and not cur_sdk_measured:
+                # The current document does not record third-party findings,
+                # so their absence proves nothing and is not a fix.
+                unchanged_count += 1
             else:
                 fixed_findings.append(pf)
 
