@@ -176,6 +176,31 @@ class TestTrendSummary(unittest.TestCase):
         self.assertEqual(s1, s2)
         self.assertIn("new=", s1)
 
+    def test_trend_summary_counts_every_bucket_and_renders_them(self):
+        # History entries recorded with the extended bucket vocabulary are
+        # counted under their real category instead of folding into primary.
+        sdk = dict(_finding("s" * 16, rule="SCA-CVE-2026-1234", severity="high"),
+                   origin="sdk")
+        refuted = dict(_finding("r" * 16, severity="high"),
+                       arbitration={"state": "refuted_by_observation"})
+        positive = dict(_finding("p" * 16, rule="MANIFEST-PINNING", severity="info"),
+                        positive=True)
+        doc = {
+            "metadata": {"pkg": "com.example.app"},
+            "findings": [_finding("a" * 16), positive],
+            "leads": [_finding("l" * 16, rule="CRYPTO-STATIC-IV", severity="medium")],
+            "suppressed": [dict(_finding("x" * 16, severity="low"), suppressed=True)],
+            "sdk_findings": [sdk],
+            "refuted_findings": [refuted],
+        }
+        CT.record_history(self.wd, doc)
+        summary = CT.trend_summary(self.wd)
+        self.assertEqual(summary["by_bucket"], {
+            "primary": 1, "leads": 1, "suppressed": 1,
+            "sdk": 1, "refuted": 1, "positive": 1,
+        })
+        self.assertIn("sdk=1 refuted=1 positive=1", CT.format_trend_text(summary))
+
 
 class TestRegressionGate(unittest.TestCase):
     def test_regression_findings_includes_new_and_regressed(self):
@@ -192,6 +217,233 @@ class TestRegressionGate(unittest.TestCase):
         cur = _doc([])
         prev = _doc([_finding("a" * 16)])
         self.assertEqual(CT.regression_findings(R.compare_reports(cur, prev)), [])
+
+
+    def test_collect_sees_every_bucket_compare_reports_sees(self):
+        # Parity contract: history tracking derives keys and buckets through
+        # the same helper as the regression gate, so a finding that reaches
+        # --compare is also recorded in history (and field-derived states
+        # classify identically in both views).
+        sdk = dict(_finding("s" * 16, rule="SCA-CVE-2026-1234", severity="high"),
+                   origin="sdk")
+        refuted = dict(_finding("r" * 16, severity="high"),
+                       arbitration={"state": "refuted_by_observation"})
+        positive = dict(_finding("p" * 16, rule="MANIFEST-PINNING", severity="info"),
+                        positive=True)
+        doc = {
+            "metadata": {"pkg": "com.example.app"},
+            "findings": [positive],
+            "leads": [],
+            "suppressed": [],
+            "sdk_findings": [sdk],
+            "refuted_findings": [refuted],
+            "positives": [positive],
+        }
+        collected = CT._collect(doc)
+        self.assertEqual(collected["s" * 16]["bucket"], "sdk")
+        self.assertEqual(collected["r" * 16]["bucket"], "refuted")
+        self.assertEqual(collected["p" * 16]["bucket"], "positive")
+
+
+class TestRegressionGateClassification(unittest.TestCase):
+    """Suppression-dominant classification and non-gating bucket semantics.
+
+    Bucket transitions dominate severity/confidence deltas: suppression is an
+    accepted risk that no longer gates, so newly-suppressed is improved even
+    when severity/confidence increased, while unsuppression stays regressed.
+    SDK findings behave like primary for new/worsened detection (they score
+    and gate); refuted/positive items are unchanged-count only.
+    """
+
+    @staticmethod
+    def _doc_with(findings: list[dict], suppressed: list[dict] | None = None,
+                  sdk: list[dict] | None = None, refuted: list[dict] | None = None,
+                  positives: list[dict] | None = None, score: float = 50.0) -> dict:
+        return {
+            "schema_version": "2.0",
+            "metadata": {"pkg": "com.example.app", "score": score},
+            "findings": findings,
+            "suppressed": suppressed or [],
+            "sdk_findings": sdk or [],
+            "refuted_findings": refuted or [],
+            "positives": positives or [],
+        }
+
+    def test_newly_suppressed_finding_is_improved_not_regressed(self):
+        prev = self._doc_with([_finding("a" * 16, severity="high", confidence="likely")])
+        suppressed = _finding("a" * 16, severity="critical", confidence="confirmed")
+        suppressed["suppressed"] = True
+        cur = self._doc_with([], suppressed=[suppressed])
+        diff = R.compare_reports(cur, prev)
+        self.assertEqual(diff["summary"]["improved"], 1)
+        self.assertEqual(diff["summary"]["regressed"], 0)
+        self.assertEqual(CT.regression_findings(diff), [])
+        # The severity/confidence movement is recorded on the improved item
+        # for transparency, alongside the bucket transition.
+        item = diff["improved"][0]
+        self.assertEqual(item["previous_severity"], "high")
+        self.assertEqual(item["current_severity"], "critical")
+        self.assertEqual(item["previous_bucket"], "primary")
+        self.assertEqual(item["current_bucket"], "suppressed")
+
+    def test_unsuppressed_finding_stays_regressed(self):
+        prev = self._doc_with([], suppressed=[_finding("a" * 16, severity="low")])
+        cur = self._doc_with([_finding("a" * 16, severity="low")])
+        diff = R.compare_reports(cur, prev)
+        self.assertEqual(diff["summary"]["regressed"], 1)
+        self.assertEqual(diff["summary"]["improved"], 0)
+        self.assertEqual(len(CT.regression_findings(diff)), 1)
+
+    def test_new_sdk_finding_is_detected_like_primary(self):
+        prev = self._doc_with([])
+        sdk = dict(_finding("s" * 16, rule="SCA-CVE-2026-1234", severity="critical"),
+                   origin="sdk")
+        cur = self._doc_with([], sdk=[sdk], score=60.0)
+        diff = R.compare_reports(cur, prev)
+        self.assertEqual(diff["summary"]["new"], 1)
+        self.assertEqual(len(CT.regression_findings(diff)), 1)
+
+    def test_worsened_sdk_finding_is_regressed(self):
+        sdk_prev = dict(_finding("s" * 16, rule="SCA-CVE-2026-1234", severity="medium"),
+                        origin="sdk")
+        sdk_cur = dict(_finding("s" * 16, rule="SCA-CVE-2026-1234", severity="critical"),
+                       origin="sdk")
+        diff = R.compare_reports(self._doc_with([], sdk=[sdk_cur]),
+                                 self._doc_with([], sdk=[sdk_prev]))
+        self.assertEqual(diff["summary"]["regressed"], 1)
+        self.assertEqual(len(CT.regression_findings(diff)), 1)
+
+    def test_disappeared_sdk_finding_is_fixed(self):
+        sdk = dict(_finding("s" * 16, rule="SCA-CVE-2026-1234", severity="high"),
+                   origin="sdk")
+        diff = R.compare_reports(self._doc_with([]), self._doc_with([], sdk=[sdk]))
+        self.assertEqual(diff["summary"]["fixed"], 1)
+        self.assertEqual(CT.regression_findings(diff), [])
+
+    def test_refuted_and_positive_items_are_unchanged_count_only(self):
+        refuted = dict(_finding("r" * 16, severity="high"),
+                       arbitration={"state": "refuted_by_observation"})
+        positive = dict(_finding("p" * 16, rule="MANIFEST-PINNING", severity="info"),
+                        positive=True)
+        prev = self._doc_with([])
+        cur = self._doc_with([], refuted=[refuted], positives=[positive])
+        diff = R.compare_reports(cur, prev)
+        self.assertEqual(diff["summary"], {
+            "new": 0, "fixed": 0, "regressed": 0, "improved": 0, "unchanged": 2,
+        })
+        self.assertEqual(CT.regression_findings(diff), [])
+        # Disappearing non-gating items are not fixes either.
+        diff2 = R.compare_reports(prev, cur)
+        self.assertEqual(diff2["summary"], {
+            "new": 0, "fixed": 0, "regressed": 0, "improved": 0, "unchanged": 2,
+        })
+        self.assertEqual(CT.regression_findings(diff2), [])
+
+    def test_gating_to_refuted_transition_is_unchanged_count_only(self):
+        refuted = dict(_finding("a" * 16, severity="critical", confidence="confirmed"),
+                       arbitration={"state": "refuted_by_observation"})
+        diff = R.compare_reports(self._doc_with([], refuted=[refuted]),
+                                 self._doc_with([_finding("a" * 16, severity="high")]))
+        self.assertEqual(diff["summary"]["improved"], 0)
+        self.assertEqual(diff["summary"]["regressed"], 0)
+        self.assertEqual(diff["summary"]["unchanged"], 1)
+        self.assertEqual(CT.regression_findings(diff), [])
+
+    def test_refuted_sdk_finding_is_non_gating_wherever_it_is_listed(self):
+        # Arbitration applies to third-party findings too: a refuted SDK item
+        # is listed under "sdk_findings", and its refuted state - not the
+        # containing list - must decide that it does not gate.
+        sdk = dict(_finding("s" * 16, rule="SCA-CVE-2026-1234", severity="critical"),
+                   origin="sdk", arbitration={"state": "refuted_by_observation"})
+        diff = R.compare_reports(self._doc_with([], sdk=[sdk]), self._doc_with([]))
+        self.assertEqual(diff["summary"]["new"], 0)
+        self.assertEqual(diff["summary"]["unchanged"], 1)
+        self.assertEqual(CT.regression_findings(diff), [])
+
+    def test_positive_control_in_primary_findings_is_non_gating(self):
+        # Default-format reports list positive controls inside "findings";
+        # the positive state, not the containing list, keeps them non-gating.
+        positive = dict(_finding("p" * 16, rule="MANIFEST-PINNING", severity="info"),
+                        positive=True)
+        diff = R.compare_reports(self._doc_with([positive]), self._doc_with([]))
+        self.assertEqual(diff["summary"]["new"], 0)
+        self.assertEqual(diff["summary"]["unchanged"], 1)
+        self.assertEqual(CT.regression_findings(diff), [])
+
+    def test_sdk_findings_not_measured_by_the_other_document_are_not_classified(self):
+        # A document without an sdk_findings key (older default-format
+        # snapshot) never recorded third-party findings: its SDK population is
+        # "not measured", so a report-format change must not manufacture gate
+        # trips in either direction.
+        sdk = dict(_finding("s" * 16, rule="SCA-CVE-2026-1234", severity="critical"),
+                   origin="sdk")
+        old_prev = {
+            "schema_version": "2.0",
+            "metadata": {"pkg": "com.example.app"},
+            "findings": [], "leads": [], "suppressed": [],
+        }
+        diff = R.compare_reports(self._doc_with([], sdk=[sdk]), old_prev)
+        self.assertEqual(diff["summary"]["new"], 0)
+        self.assertEqual(CT.regression_findings(diff), [])
+        diff2 = R.compare_reports(old_prev, self._doc_with([], sdk=[sdk]))
+        self.assertEqual(diff2["summary"]["fixed"], 0)
+        self.assertEqual(diff2["summary"]["unchanged"], 1)
+        self.assertEqual(CT.regression_findings(diff2), [])
+
+    def test_malformed_arbitration_field_degrades_to_not_refuted(self):
+        # Compare inputs include operator-supplied snapshot files: a malformed
+        # arbitration field must not crash the comparison.  An unparseable
+        # state is treated as not refuted (fail-closed toward gating).
+        item = dict(_finding("m" * 16, severity="high"),
+                    arbitration="refuted_by_observation")
+        diff = R.compare_reports(self._doc_with([item]), self._doc_with([]))
+        self.assertEqual(diff["summary"]["new"], 1)
+
+    def test_malformed_rule_id_degrades_without_crashing(self):
+        # A non-string rule_id must not crash the positive-control check
+        # (set membership on an unhashable value); the item still gates like
+        # a plain finding.
+        for bad in (["bad"], {"a": 1}, 42, None):
+            item = {"rule_id": bad, "severity": "high", "confidence": "likely",
+                    "location": "A.java:1"}
+            diff = R.compare_reports(self._doc_with([item]), self._doc_with([]))
+            self.assertEqual(diff["summary"]["new"], 1)
+        # An explicit positive flag still wins even with a malformed rule_id.
+        flagged = {"rule_id": ["bad"], "positive": True, "severity": "info",
+                   "confidence": "confirmed", "location": "A.java:1"}
+        diff2 = R.compare_reports(self._doc_with([flagged]), self._doc_with([]))
+        self.assertEqual(diff2["summary"]["new"], 0)
+        self.assertEqual(diff2["summary"]["unchanged"], 1)
+
+    def test_malformed_sdk_findings_value_warns_and_stays_not_measured(self):
+        # A snapshot whose sdk_findings value is malformed (present but not a
+        # list) warns the operator and stays "not measured" — the fail-safe
+        # direction for the gate.
+        sdk = dict(_finding("s" * 16, rule="SCA-CVE-2026-1234", severity="critical"),
+                   origin="sdk")
+        prev = {"schema_version": "2.0", "metadata": {"pkg": "com.example.app"},
+                "findings": [], "sdk_findings": {"corrupted": True}}
+        with mock.patch.object(C, "warn") as warn:
+            diff = R.compare_reports(self._doc_with([], sdk=[sdk]), prev)
+        self.assertEqual(diff["summary"]["new"], 0)
+        self.assertEqual(CT.regression_findings(diff), [])
+        self.assertTrue(
+            any("sdk_findings is not a list" in str(call) for call in warn.call_args_list),
+            "expected a warning about the malformed sdk_findings value",
+        )
+
+    def test_positive_control_listed_in_findings_and_positives_classifies_once(self):
+        # Every JSON report lists positive controls in both "findings" and
+        # "positives"; field derivation classifies both copies identically, so
+        # the control is counted once and never gates.
+        positive = dict(_finding("p" * 16, rule="MANIFEST-PINNING", severity="info"),
+                        positive=True)
+        diff = R.compare_reports(self._doc_with([positive], positives=[positive]),
+                                 self._doc_with([]))
+        self.assertEqual(diff["summary"], {
+            "new": 0, "fixed": 0, "regressed": 0, "improved": 0, "unchanged": 1,
+        })
+        self.assertEqual(CT.regression_findings(diff), [])
 
 
 class TestCompareRunsCli(unittest.TestCase):
@@ -221,12 +473,47 @@ class TestCompareRunsCli(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("new=0, fixed=0", proc.stdout)
 
+    def test_malformed_snapshot_items_do_not_crash_the_cli(self):
+        # scripts/compare_runs.py must tolerate malformed finding items the
+        # way compare_reports does (exit by content, never a traceback).
+        malformed = {"metadata": {"pkg": "com.example.app"},
+                     "findings": [{"rule_id": ["bad"], "severity": "high"}]}
+        path = self._write("bad.json", malformed)
+        proc = self._run(str(path), str(path), "--fail-on-regressed")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("no regressions", proc.stdout)
+
     def test_regression_gate_exits_three(self):
         prev = self._write("prev.json", _doc([]))
         cur = self._write("cur.json", _doc([_finding("a" * 16)]))
         proc = self._run(str(cur), str(prev), "--fail-on-regressed")
         self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
         self.assertIn("REGRESSIONS: 1", proc.stdout)
+
+    def test_newly_suppressed_report_exits_zero(self):
+        # Suppression is an accepted risk that no longer gates: a finding
+        # whose severity/confidence increased while being suppressed must not
+        # trip the regression gate.
+        prev = self._write("prev.json", _doc([_finding("a" * 16, severity="high",
+                                                       confidence="likely")]))
+        suppressed = _finding("a" * 16, severity="critical", confidence="confirmed")
+        suppressed["suppressed"] = True
+        cur = self._write("cur.json", {**_doc([]), "suppressed": [suppressed]})
+        proc = self._run(str(cur), str(prev), "--fail-on-regressed")
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("regressed=0, improved=1", proc.stdout)
+        self.assertIn("no regressions", proc.stdout)
+
+    def test_new_sdk_finding_in_compact_doc_exits_three(self):
+        # Compact-JSON docs carry third-party findings in "sdk_findings"; the
+        # gate must see them like primary findings.
+        prev = self._write("prev.json", {**_doc([]), "sdk_findings": []})
+        sdk = dict(_finding("s" * 16, rule="SCA-CVE-2026-1234", severity="critical"),
+                   origin="sdk")
+        cur = self._write("cur.json", {**_doc([]), "sdk_findings": [sdk]})
+        proc = self._run(str(cur), str(prev), "--fail-on-regressed")
+        self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
+        self.assertIn("new=1", proc.stdout)
 
     def test_no_gate_flag_reports_zero_exit(self):
         prev = self._write("prev.json", _doc([]))
@@ -326,6 +613,160 @@ class TestReportStageIntegration(unittest.TestCase):
             self.assertTrue(diff_path.is_file())
             diff_doc = json.loads(diff_path.read_text(encoding="utf-8"))
             self.assertEqual(diff_doc["summary"]["new"], 1)
+
+    def _seed_sdk_diff_app(self, root: Path) -> tuple[object, object, object, str, object]:
+        """Seed a one-SDK-finding app for default-format --compare stage tests."""
+        work = root / "work"
+        reports = root / "reports"
+        slug = "com.example.sdkdiff"
+        app_dir = work / slug
+        app_dir.mkdir(parents=True)
+        reports.mkdir(parents=True)
+        apk = root / "sdkdiff.apk"
+        apk.write_bytes(b"PK\x03\x04dummy")
+        (app_dir / "apk.path").write_text(str(apk.resolve()), encoding="utf-8")
+        C.write_json(app_dir / "inventory.json", {"package": slug, "sha256": "abcd"})
+        C.write_json(app_dir / "static.json", {
+            "schema_version": "1.0",
+            "package": slug,
+            "findings": [{
+                "rule_id": "MANIFEST-EXPORTED",
+                "title": "Exported SDK component",
+                "severity": "high",
+                "masvs": "MASVS-PLATFORM-1",
+                "confidence": "likely",
+                "evidence": "exported SDK activity",
+                "location": "AndroidManifest.xml:20",
+                "origin": "sdk",
+                "sdk_package": "com.analytics.sdk",
+                "source": "static",
+            }],
+        })
+        cfg = C.Config({
+            "paths": {"work": str(work), "reports": str(reports)},
+            "report": {"confidence_weights": {"confirmed": 1.0, "likely": 0.75,
+                                              "potential": 0.35},
+                       "dynamic_arbitration": True, "correlation": True},
+            "scan": {"skip_thirdparty_paths": []},
+        })
+        return CLI, apk, cfg, slug, reports
+
+    def _run_sdk_diff_stage(self, apk, cfg, prev_report: Path) -> tuple[int, Path, object]:
+        A = CLI
+        args = A.build_parser().parse_args(
+            ["report", "--apk", str(apk), "--compare", str(prev_report),
+             "--fail-on-regression", "--format", "json"])
+        buf = io.StringIO()
+        root = Path(cfg.get("paths.work")).parent
+        with mock.patch.object(C, "baseline_path", return_value=root / "baseline.json"), \
+                mock.patch.object(C, "load_config", return_value=cfg), \
+                redirect_stdout(buf):
+            rc = A._run_report_stage(R, [apk], args, cfg=cfg, strict=False)
+        diff_path = Path(cfg.get("paths.reports")) / "com.example.sdkdiff-compare.json"
+        return rc, diff_path, buf
+
+    def test_report_stage_default_json_gates_on_new_sdk_finding(self):
+        # The default (non-compact) `report --compare` path must see the
+        # third-party bucket: the stage compares default-format JSON
+        # documents, and a brand-new SDK finding trips --fail-on-regression.
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            A, apk, cfg, slug, reports = self._seed_sdk_diff_app(root)
+            prev_report = root / "prev.json"
+            prev_report.write_text(json.dumps({
+                "metadata": {"pkg": slug},
+                "findings": [],
+                "sdk_findings": [],
+            }), encoding="utf-8")
+            rc, diff_path, _buf = self._run_sdk_diff_stage(apk, cfg, prev_report)
+            self.assertEqual(rc, 3)
+            diff_doc = json.loads(diff_path.read_text(encoding="utf-8"))
+            self.assertEqual(diff_doc["summary"]["new"], 1)
+
+    def test_report_stage_old_snapshot_without_sdk_bucket_does_not_trip(self):
+        # A previous snapshot from before the buckets existed never recorded
+        # third-party findings: upgrading the snapshot format must not fail
+        # the gate on findings it could not have measured.
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            A, apk, cfg, slug, reports = self._seed_sdk_diff_app(root)
+            prev_report = root / "prev.json"
+            prev_report.write_text(json.dumps({
+                "metadata": {"pkg": slug},
+                "findings": [],
+            }), encoding="utf-8")
+            rc, diff_path, _buf = self._run_sdk_diff_stage(apk, cfg, prev_report)
+            self.assertEqual(rc, 0)
+            diff_doc = json.loads(diff_path.read_text(encoding="utf-8"))
+            self.assertEqual(diff_doc["summary"]["new"], 0)
+            self.assertEqual(diff_doc["summary"]["unchanged"], 1)
+
+    def test_report_stage_history_records_every_bucket(self):
+        # Production history documents are split like the compare documents:
+        # third-party findings are recorded as sdk (not first-party primary)
+        # and arbitration-refuted findings are tracked instead of dropped.
+        A = CLI
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            work = root / "work"
+            reports = root / "reports"
+            slug = "com.example.histbuckets"
+            app_dir = work / slug
+            app_dir.mkdir(parents=True)
+            reports.mkdir(parents=True)
+            apk = root / "histb.apk"
+            apk.write_bytes(b"PK\x03\x04dummy")
+            (app_dir / "apk.path").write_text(str(apk.resolve()), encoding="utf-8")
+            C.write_json(app_dir / "inventory.json", {"package": slug, "sha256": "abcd"})
+            C.write_json(app_dir / "static.json", {
+                "schema_version": "1.0",
+                "package": slug,
+                "findings": [
+                    {"rule_id": "NET-CLEARTEXT", "title": "Cleartext HTTP",
+                     "severity": "high", "masvs": "MASVS-NETWORK-1",
+                     "confidence": "likely", "evidence": "http://api.example.test",
+                     "location": "com/example/A.java:1", "source": "static"},
+                    {"rule_id": "MANIFEST-EXPORTED", "title": "Exported SDK component",
+                     "severity": "medium", "masvs": "MASVS-PLATFORM-1",
+                     "confidence": "likely", "evidence": "exported SDK activity",
+                     "location": "AndroidManifest.xml:20", "origin": "sdk",
+                     "sdk_package": "com.analytics.sdk", "source": "static"},
+                    {"rule_id": "NET-TRUST-ALL", "title": "Permissive TrustManager",
+                     "severity": "high", "masvs": "MASVS-NETWORK-2",
+                     "confidence": "likely", "evidence": "Custom TrustManager",
+                     "location": "src/Pin.java:3",
+                     "arbitration": {"state": "refuted_by_observation"},
+                     "source": "static"},
+                    {"rule_id": "MANIFEST-PINNING", "title": "Pinning configured",
+                     "severity": "info", "masvs": "MASVS-NETWORK-2",
+                     "confidence": "confirmed", "evidence": "pin-set configured",
+                     "location": "res/xml/", "positive": True, "source": "static"},
+                ],
+            })
+            cfg = C.Config({
+                "paths": {"work": str(work), "reports": str(reports)},
+                "report": {
+                    "confidence_weights": {"confirmed": 1.0, "likely": 0.75, "potential": 0.35},
+                    "dynamic_arbitration": True, "correlation": True,
+                    "history_enabled": True,
+                },
+                "scan": {"skip_thirdparty_paths": []},
+            })
+            args = A.build_parser().parse_args(["report", "--apk", str(apk), "--format", "markdown"])
+            buf = io.StringIO()
+            with mock.patch.object(C, "baseline_path", return_value=root / "baseline.json"), \
+                    mock.patch.object(C, "load_config", return_value=cfg), \
+                    mock.patch.object(C, "workdir_for", return_value=app_dir), \
+                    redirect_stdout(buf):
+                rc = A._run_report_stage(R, [apk], args, cfg=cfg, strict=False)
+            self.assertEqual(rc, 0)
+            self.assertIn("sdk=1 refuted=1 positive=1", buf.getvalue())
+            history = C.read_json(CT.history_path(app_dir))
+            buckets = {e["rule_id"]: e["bucket"] for e in history["findings"].values()}
+            self.assertEqual(buckets["NET-CLEARTEXT"], "primary")
+            self.assertEqual(buckets["MANIFEST-EXPORTED"], "sdk")
+            self.assertEqual(buckets["NET-TRUST-ALL"], "refuted")
+            self.assertEqual(buckets["MANIFEST-PINNING"], "positive")
 
     def test_report_stage_history_computes_delta_before_recording(self):
         """History delta reports new/recurring/absent counts accurately across runs."""

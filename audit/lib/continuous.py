@@ -50,32 +50,25 @@ def is_history_enabled(cfg: C.Config | dict | None = None) -> bool:
 def _collect(doc: Any) -> dict[str, dict[str, Any]]:
     """Index a report document's findings by key with their bucket and shape.
 
-    The key is the same one ``report_diff`` uses for comparison
-    (``finding_id`` with a rule/location fallback), so a finding that reaches
-    ``--compare`` is also tracked in history - neither view silently drops
-    findings the other one sees.
+    Delegates bucket and key derivation to
+    ``report_diff._collect_bucketed_findings`` so history tracking sees
+    exactly what ``--compare`` sees: the same keys, the same bucket
+    provenance (``findings``/``leads``/``suppressed`` plus the
+    ``sdk_findings``/``refuted_findings``/``positives`` keys and the
+    field-derived suppressed/refuted/positive states), and the same dedupe
+    order - neither view silently drops findings the other one sees.
     """
-    from .report_diff import _finding_key
+    from .report_diff import _collect_bucketed_findings
 
     out: dict[str, dict[str, Any]] = {}
-    if not isinstance(doc, dict):
-        return out
-    for bucket, key in (("primary", "findings"), ("leads", "leads"), ("suppressed", "suppressed")):
-        items = doc.get(key)
-        if not isinstance(items, list):
-            continue
-        for item in items:
-            if not isinstance(item, dict):
-                continue
-            eff = "suppressed" if item.get("suppressed") else bucket
-            fid = _finding_key(item)
-            if fid:
-                out[fid] = {
-                    "bucket": eff,
-                    "rule_id": str(item.get("rule_id") or ""),
-                    "severity": str(item.get("severity") or "info"),
-                    "confidence": str(item.get("confidence") or ""),
-                }
+    flattened = _collect_bucketed_findings(doc if isinstance(doc, dict) else {})
+    for fid, (bucket, item) in flattened.items():
+        out[fid] = {
+            "bucket": bucket,
+            "rule_id": str(item.get("rule_id") or ""),
+            "severity": str(item.get("severity") or "info"),
+            "confidence": str(item.get("confidence") or ""),
+        }
     return out
 
 
@@ -140,7 +133,18 @@ def trend_summary(workdir: Path | str, doc: Any | None = None,
     summary: dict[str, Any] = {
         "schema_version": HISTORY_SCHEMA_VERSION,
         "tracked_findings": len(entries),
-        "by_bucket": {"primary": 0, "leads": 0, "suppressed": 0},
+        # The same bucket vocabulary _collect produces (and report_diff
+        # compares on): first-party buckets plus the third-party/refuted/
+        # positive-control categories, so history totals cannot silently
+        # fold non-gating or third-party findings into primary.
+        "by_bucket": {
+            "primary": 0,
+            "leads": 0,
+            "suppressed": 0,
+            "sdk": 0,
+            "refuted": 0,
+            "positive": 0,
+        },
     }
     for entry in entries.values():
         if not isinstance(entry, dict):
@@ -180,11 +184,15 @@ def regression_findings(diff: dict[str, Any]) -> list[dict[str, Any]]:
 
 def format_trend_text(summary: dict[str, Any]) -> str:
     """Render a deterministic, human-readable trend summary for CI logs."""
+    by_bucket = summary.get("by_bucket", {})
     lines = [
         f"Trend: tracked={summary.get('tracked_findings', 0)} "
-        f"primary={summary.get('by_bucket', {}).get('primary', 0)} "
-        f"leads={summary.get('by_bucket', {}).get('leads', 0)} "
-        f"suppressed={summary.get('by_bucket', {}).get('suppressed', 0)}",
+        f"primary={by_bucket.get('primary', 0)} "
+        f"leads={by_bucket.get('leads', 0)} "
+        f"suppressed={by_bucket.get('suppressed', 0)} "
+        f"sdk={by_bucket.get('sdk', 0)} "
+        f"refuted={by_bucket.get('refuted', 0)} "
+        f"positive={by_bucket.get('positive', 0)}",
     ]
     delta = summary.get("delta")
     if isinstance(delta, dict):

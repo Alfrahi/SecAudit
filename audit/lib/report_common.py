@@ -61,9 +61,17 @@ def _sources(finding: dict) -> set[str]:
 
 
 def _is_positive(f: dict) -> bool:
-    if bool(f.get("positive")) or f.get("rule_id") in POSITIVE_IDS:
+    if bool(f.get("positive")):
         return True
-    rid = str(f.get("rule_id") or "")
+    rid = f.get("rule_id")
+    # Compare inputs include operator-supplied snapshot files, so a malformed
+    # (non-string) rule_id must degrade to "not a positive control" instead of
+    # raising TypeError on the set-membership test — the same posture as
+    # report_score._is_refuted for malformed arbitration fields.
+    if not isinstance(rid, str):
+        return False
+    if rid in POSITIVE_IDS:
+        return True
     if rid.startswith(("IOS-", "DYN-IOS-")):
         from .ios import rules_ios as RI
         return rid in RI.IOS_POSITIVE_IDS

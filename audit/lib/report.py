@@ -575,6 +575,12 @@ def build_json_report_doc(
         "honesty_note": honesty_note,
         "suppressed_findings": [redact_finding(f) for f in suppressed],
         "potential_leads": [redact_finding(f) for f in potential_leads],
+        # Part of every JSON report (render_json emits the buckets in both
+        # modes), not only --compact-json, so default-format snapshots carry
+        # the full population a cross-run comparison gates on.
+        "positive_findings": [redact_finding(f) for f in pos],
+        "sdk_findings_list": [redact_finding(f) for f in sdk_findings],
+        "refuted_findings_list": [redact_finding(f) for f in refuted],
     }
     plugins_status = COV.plugin_status_notes(C.work_dir(cfg=c) / slug, cfg=c, platform=platform_val)
     if compact_json:
@@ -600,9 +606,6 @@ def build_json_report_doc(
         context.update({
             "version": inv.get("version_name") or inv.get("version") or "?",
             "framework_info": framework if isinstance(framework, dict) else {},
-            "positive_findings": [redact_finding(f) for f in pos],
-            "sdk_findings_list": [redact_finding(f) for f in sdk_findings],
-            "refuted_findings_list": [redact_finding(f) for f in refuted],
             "coverage_data": _compact_coverage_payload(cov_doc, plugins_status=plugins_status),
             "reachability_data": _compact_reachability_payload(comp_graph, wv_trust),
         })

@@ -3636,5 +3636,86 @@
         "join_id": "MANIFEST-NO-PINNING|AndroidManifest.xml"
       }
     }
-  ]
+  ],
+  "positives": [
+    {
+      "rule_id": "MANIFEST-SIGNING-MODERN",
+      "title": "APK signed with modern signature schemes (v2/v3+)",
+      "severity": "info",
+      "masvs": "MASVS-RESILIENCE-1",
+      "confidence": "confirmed",
+      "evidence": "APK is signed with modern signature schemes: v2 scheme (APK Signature Scheme v2), v3 scheme (APK Signature Scheme v3)",
+      "location": "APK signature",
+      "snippet": "",
+      "cwe": "CWE-345",
+      "source": "static",
+      "positive": true,
+      "description": "The APK is signed with modern APK Signature Scheme v2/v3, protecting both archive contents and ZIP metadata against modification.",
+      "impact": "Positive control: APK is protected by full-archive cryptographic signing schemes against tampering and Janus attacks.",
+      "remediation": "Maintain modern APK signature scheme v2 and v3/v4 signing in build and release pipelines.",
+      "verify": "Run `apksigner verify --verbose <apk>` and confirm v2/v3/v4 schemes are verified.",
+      "schemes": [
+        "v2 scheme (APK Signature Scheme v2)",
+        "v3 scheme (APK Signature Scheme v3)"
+      ],
+      "v1_only": false,
+      "origin": "app",
+      "sdk_package": "",
+      "schema_version": "1.0",
+      "finding_id": "cbc3cb10212ea669",
+      "canonical_rule_id": "MANIFEST-SIGNING-MODERN",
+      "taxonomy": {
+        "masvs": [
+          "MASVS-RESILIENCE-1"
+        ],
+        "maswe": [
+          "MASWE-0056"
+        ],
+        "mastg_tests": [
+          "MASTG-TEST-0224",
+          "MASTG-TEST-0225"
+        ],
+        "cwe": [
+          "CWE-345"
+        ]
+      },
+      "entity": {
+        "type": "file",
+        "id": "APK signature",
+        "package": ""
+      },
+      "evidence_sha256": "ab0b29e01e392d250891922319ca0886050b6cc69ff615d08a49a4a65bc1121f",
+      "source_records": [
+        {
+          "engine": "static",
+          "rule_id": "MANIFEST-SIGNING-MODERN",
+          "severity": "info",
+          "confidence": "confirmed",
+          "analyzer": "static/1.0",
+          "tool_version": "",
+          "raw_finding_id": "",
+          "artefact": "static.json"
+        }
+      ],
+      "provenance": {
+        "first_seen": "",
+        "run_id": "",
+        "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
+        "secaudit_version": ""
+      },
+      "runtime_join_key": {
+        "canonical_rule_id": "MANIFEST-SIGNING-MODERN",
+        "entity_id": "APK signature",
+        "class_name": "",
+        "smali_class": "",
+        "method": "",
+        "hook_class": "",
+        "hook_method": "",
+        "discriminator": "APK signature",
+        "join_id": "MANIFEST-SIGNING-MODERN|APK signature"
+      }
+    }
+  ],
+  "sdk_findings": [],
+  "refuted_findings": []
 }
