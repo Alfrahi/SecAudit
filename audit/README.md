@@ -2165,6 +2165,18 @@ feeds scoring, the severity table or the MASVS coverage table.
   escalate the severity of) an arbitrary local finding either way round.  The
   copy stays listed in the report tables and in `--fail-on` gating, like any
   other real report awaiting analyst resolution.
+* Cross-engine copies are attributed in one deferred post-pass that runs after
+  every local finding of the rule has been placed: anchor agreement
+  (`exact_method`, then `smali_fallback`/`class_fallback`) picks the local site,
+  equally-strong candidates are broken by a content-derived key, and a copy that
+  matches no local anchor either folds into a lone local site of the rule (for
+  MobSF and locationless FlowDroid reports, with `merge_into`'s cross-file
+  severity guard keeping a differing MobSF location from laundering severity)
+  or stays standalone.  A finding is a foldable copy only while its provenance
+  is auxiliary-only; a local finding that already absorbed a copy (e.g.
+  `source: static+mobsf`) is never re-folded as a copy, so correlating an
+  already-correlated list — as the risk score does — folds nothing again and
+  the score's per-severity counts always equal the rendered population.
 * The risk score uses confidence-aware evidence weighting: `confirmed` carries
   1.0 weight, `likely` carries 0.75 weight, and `potential` heuristic leads
   carry 0.35 weight (configurable via `report.confidence_weights` in `config.json`).
@@ -2462,7 +2474,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1663 passed, 6 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1670 passed, 6 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

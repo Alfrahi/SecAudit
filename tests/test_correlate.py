@@ -854,6 +854,260 @@ class TestCorrelationEngineAndFixtureFlows(unittest.TestCase):
                 exp = R.explain_score(list(items))
                 self.assertEqual(exp["severities"].get("medium", {}).get("count"), 3)
 
+    def test_recorrelating_an_already_correlated_list_is_idempotent(self):
+        alpha = self._static_finding(
+            "CRYPTO-ECB", "sources/com/example/Alpha.java", "com.example.Alpha", "run",
+            confidence="potential", severity="low",
+        )
+        beta = self._static_finding(
+            "CRYPTO-ECB", "sources/com/example/Beta.java", "com.example.Beta", "run",
+            confidence="likely", severity="critical",
+        )
+        mobsf_copies = [
+            SC.from_mobsf({
+                "rule_id": "MOBSF-android_aes_ecb",
+                "title": "AES ECB",
+                "severity": "medium",
+                "masvs": "MASVS-CRYPTO-1",
+                "confidence": "likely",
+                "evidence": "AES ECB usage",
+                "location": f"sources/com/example/{name}.java:25",
+            }).to_v1()
+            for name in ("Alpha", "Beta")
+        ]
+
+        once = CORR.correlate_findings([alpha, mobsf_copies[0], beta, mobsf_copies[1]], log_summary=False)
+        self.assertEqual(len(once), 2)
+        by_location = {str(f.get("location")): f for f in once}
+        self.assertEqual(
+            sorted(by_location),
+            ["sources/com/example/Alpha.java:25", "sources/com/example/Beta.java:25"],
+        )
+        # Each site keeps its own location and severity: the same-location copy
+        # corroborates Alpha, and Beta's critical rating is not laundered onto
+        # the surviving Alpha site.
+        self.assertEqual(by_location["sources/com/example/Alpha.java:25"]["severity"], "medium")
+        self.assertEqual(by_location["sources/com/example/Beta.java:25"]["severity"], "critical")
+
+        # Re-correlating the correlated list (what the risk score does) must be
+        # a no-op, however many times it runs.
+        expected = [(f["rule_id"], f["location"], f["severity"]) for f in once]
+        current = copy.deepcopy(once)
+        for _ in range(3):
+            current = CORR.correlate_findings(current, log_summary=False)
+            self.assertEqual(
+                [(f["rule_id"], f["location"], f["severity"]) for f in current],
+                expected,
+            )
+
+        # The score breakdown counts the same population the report renders.
+        exp = R.explain_score(once)
+        self.assertEqual(
+            sum(v["count"] for v in (exp["severities"] or {}).values()),
+            len(once),
+        )
+        self.assertEqual(exp["severities"]["critical"]["count"], 1)
+        self.assertEqual(exp["severities"]["medium"]["count"], 1)
+
+    def test_cross_engine_copy_attribution_is_order_invariant(self):
+        def build():
+            return [
+                self._static_finding(
+                    "CRYPTO-ECB", "sources/com/example/Alpha.java", "com.example.Alpha", "run",
+                    confidence="likely", severity="medium",
+                ),
+                self._static_finding(
+                    "CRYPTO-ECB", "sources/com/example/Beta.java", "com.example.Beta", "run",
+                    confidence="likely", severity="medium",
+                ),
+                SC.from_mobsf({
+                    "rule_id": "MOBSF-android_aes_ecb",
+                    "title": "AES ECB",
+                    "severity": "high",
+                    "masvs": "MASVS-CRYPTO-1",
+                    "confidence": "likely",
+                    "evidence": "AES ECB usage",
+                    "location": "com/example/Elsewhere.java:77",
+                }).to_v1(),
+            ]
+
+        def signature(findings):
+            return sorted(
+                (f["rule_id"], str(f.get("location")), f["severity"])
+                for f in findings
+            )
+
+        baseline = signature(CORR.correlate_findings(build(), log_summary=False))
+        self.assertEqual(len(baseline), 3)
+        for perm in itertools.permutations(range(3)):
+            items = build()
+            ordered = [items[i] for i in perm]
+            out = CORR.correlate_findings(ordered, log_summary=False)
+            self.assertEqual(
+                signature(out),
+                baseline,
+                f"input order {perm} changed the correlation outcome",
+            )
+
+    def test_score_breakdown_counts_match_the_primary_population(self):
+        st = self._static_finding(
+            "CRYPTO-ECB", "sources/com/example/Alpha.java", "com.example.Alpha", "run",
+            confidence="likely", severity="high",
+        )
+        mobsf_copy = SC.from_mobsf({
+            "rule_id": "MOBSF-android_aes_ecb",
+            "title": "AES ECB",
+            "severity": "medium",
+            "masvs": "MASVS-CRYPTO-1",
+            "confidence": "likely",
+            "evidence": "AES ECB usage",
+            "location": "sources/com/example/Alpha.java:25",
+        }).to_v1()
+
+        correlated = CORR.correlate_findings([st, mobsf_copy], log_summary=False)
+        primary, leads, refuted = R.partition_app_findings(correlated)
+        self.assertEqual(len(correlated), 1)
+        self.assertEqual(len(primary), 1)
+        self.assertEqual(leads, [])
+        self.assertEqual(refuted, [])
+        exp = R.explain_score(correlated)
+        counted = sum(v["count"] for v in (exp["severities"] or {}).values())
+        self.assertEqual(counted, len(primary))
+        self.assertEqual(exp["severities"].get("high", {}).get("count"), 1)
+
+    def test_anchor_tie_break_is_deterministic(self):
+        def build():
+            locals_ = [
+                self._static_finding(
+                    "CRYPTO-ECB", "sources/com/example/HashHelper.java", "com.example.HashHelper",
+                    "digest", confidence="likely", severity="high", line=line,
+                )
+                for line in (10, 30)
+            ]
+            copy = SC.from_mobsf({
+                "rule_id": "MOBSF-android_aes_ecb",
+                "title": "AES ECB",
+                "severity": "medium",
+                "masvs": "MASVS-CRYPTO-1",
+                "confidence": "likely",
+                "evidence": "AES ECB usage",
+                "location": "com/example/HashHelper.java",
+            }).to_v1()
+            return locals_[0], locals_[1], copy
+
+        # Both local sites anchor-match the copy at the same tier; the
+        # content-derived tiebreak must attribute it to the lowest location
+        # no matter which order the findings arrive in.
+        for order in ((0, 1, 2), (1, 0, 2), (2, 0, 1), (2, 1, 0)):
+            with self.subTest(order=order):
+                items = build()
+                ordered = [items[i] for i in order]
+                out = CORR.correlate_findings(ordered, log_summary=False)
+                self.assertEqual(len(out), 2)
+                absorbed = [f for f in out if "mobsf" in CORR.sources_of(f)]
+                untouched = [f for f in out if "mobsf" not in CORR.sources_of(f)]
+                self.assertEqual(len(absorbed), 1)
+                self.assertTrue(str(absorbed[0]["location"]).endswith(":10"))
+                self.assertEqual(len(untouched), 1)
+                self.assertTrue(str(untouched[0]["location"]).endswith(":30"))
+
+    def test_combined_aux_provenance_copy_folds_into_a_lone_local(self):
+        local = self._static_finding(
+            "CRYPTO-ECB", "sources/com/example/Alpha.java", "com.example.Alpha", "run",
+            confidence="likely", severity="medium",
+        )
+
+        def build_copy():
+            combined = SC.from_mobsf({
+                "rule_id": "MOBSF-android_aes_ecb",
+                "title": "AES ECB",
+                "severity": "medium",
+                "masvs": "MASVS-CRYPTO-1",
+                "confidence": "likely",
+                "evidence": "AES ECB usage",
+                "location": "",
+            }).to_v1()
+            combined["sources"] = ["mobsf", "semgrep"]
+            combined["source"] = "mobsf+semgrep"
+            return combined
+
+        # A copy carrying combined auxiliary provenance folds into the rule's
+        # only local site, exactly like a single-engine MobSF report would.
+        for order in ((0, 1), (1, 0)):
+            with self.subTest(order=order):
+                items = [dict(local), build_copy()]
+                ordered = [items[i] for i in order]
+                out = CORR.correlate_findings(ordered, log_summary=False)
+                self.assertEqual(len(out), 1)
+                self.assertEqual(
+                    sorted(CORR.sources_of(out[0])),
+                    ["mobsf", "semgrep", "static"],
+                )
+
+    def test_combined_aux_provenance_copy_is_flagged_and_unscored_among_several_locals(self):
+        def build():
+            locals_ = [
+                self._static_finding(
+                    "CRYPTO-ECB", f"sources/com/example/{name}.java", f"com.example.{name}", "run",
+                    confidence="likely", severity="medium",
+                )
+                for name in ("Alpha", "Beta")
+            ]
+            combined = SC.from_mobsf({
+                "rule_id": "MOBSF-android_aes_ecb",
+                "title": "AES ECB",
+                "severity": "medium",
+                "masvs": "MASVS-CRYPTO-1",
+                "confidence": "likely",
+                "evidence": "AES ECB usage",
+                "location": "",
+            }).to_v1()
+            combined["sources"] = ["mobsf", "semgrep"]
+            combined["source"] = "mobsf+semgrep"
+            return locals_, combined
+
+        locals_, combined = build()
+        out = CORR.correlate_findings([*locals_, combined], log_summary=False)
+        self.assertEqual(len(out), 3)
+        dup = next(f for f in out if CORR.sources_of(f) == {"mobsf", "semgrep"})
+        self.assertTrue(dup.get("needs_review"))
+        self.assertEqual(dup["correlation"]["state"], "ambiguous")
+        self.assertEqual(
+            set(dup["correlation"]["candidate_ids"]),
+            {f["finding_id"] for f in locals_},
+        )
+        # Flagged but unscored: the defect class is counted through the local
+        # findings, so the unresolved copy cannot inflate the score.
+        exp = R.explain_score(locals_ + [combined])
+        self.assertEqual(exp["severities"].get("medium", {}).get("count"), 2)
+
+    def test_stored_canonical_override_resolves_to_its_own_rule_bucket(self):
+        local = self._static_finding(
+            "CRYPTO-ECB", "sources/com/example/Alpha.java", "com.example.Alpha", "run",
+            confidence="likely", severity="medium",
+        )
+        # Both findings carry an explicit canonical override that is itself an
+        # alias key; the copy must be attributed within the bucket that key
+        # defines, not re-resolved through the alias table.
+        local["rule_id"] = "custom-ecb"
+        local["canonical_rule_id"] = "mobsf-android_aes_ecb"
+        copy = SC.from_mobsf({
+            "rule_id": "MOBSF-android_aes_ecb",
+            "title": "AES ECB",
+            "severity": "medium",
+            "masvs": "MASVS-CRYPTO-1",
+            "confidence": "likely",
+            "evidence": "ECB report from the other engine",
+            "location": "com/example/Alpha.java:25",
+        }).to_v1()
+        copy["rule_id"] = "custom-ecb"
+        copy["canonical_rule_id"] = "mobsf-android_aes_ecb"
+
+        out = CORR.correlate_findings([local, copy], log_summary=False)
+        self.assertEqual(len(out), 1)
+        self.assertEqual(sorted(CORR.sources_of(out[0])), ["mobsf", "static"])
+        self.assertEqual(out[0]["location"], "sources/com/example/Alpha.java:25")
+
     def test_ambiguous_dynamic_join_keeps_its_score_contribution(self):
         """A runtime observation flagged for ambiguous attribution stays
         independent evidence: unlike an unattributed cross-engine report, it
