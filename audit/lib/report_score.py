@@ -125,12 +125,15 @@ def _is_unattributed_cross_engine_duplicate(f: dict) -> bool:
     duplicate.  The underlying defect is still counted through those local
     findings, so counting each unattributed copy again would score one defect
     once per unresolved duplicate.  Such a copy stays visible in the report
-    (flagged for review) but never moves the score.
+    (flagged for review) but never moves the score.  Combined auxiliary
+    provenance (e.g. ``mobsf``+``semgrep`` from an exact-duplicate fold
+    between copies) qualifies the same way as a single-engine report.
     """
     corr = f.get("correlation")
     if not isinstance(corr, dict) or corr.get("state") != "ambiguous":
         return False
-    return CORR.engine_sources(f) == {"mobsf"}
+    srcs = CORR.engine_sources(f)
+    return bool(srcs) and srcs <= {"mobsf", "semgrep", "flowdroid"} and "mobsf" in srcs
 
 
 def _is_lead(f: dict) -> bool:

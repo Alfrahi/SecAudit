@@ -3,6 +3,13 @@
 Links static and dynamic (and auxiliary) findings on normalized
 ``(rule, file/class/smali_class, method)`` keys while preserving per-engine
 provenance records and never promoting confidence from merging alone.
+
+Correlation is deterministic and idempotent: cross-engine copies are
+attributed in a single deferred post-pass that sees the complete rule
+population (anchor tiers first, then a content-derived tiebreak), so the
+outcome never depends on the order findings were processed in, and
+re-correlating an already-correlated list is a no-op because merged findings
+carry local provenance and are never re-treated as foldable copies.
 """
 from __future__ import annotations
 
@@ -1004,6 +1011,74 @@ def _link_endpoint_corroboration(findings: list[dict]) -> None:
     _pair_groups(mitm_tls, peer_tls)
 
 
+_ANCHOR_TIER_RANK: dict[str, int] = {"exact_method": 0, "smali_fallback": 1, "class_fallback": 1}
+_ANCHOR_MATCH_TIERS = frozenset(_ANCHOR_TIER_RANK)
+
+
+def _content_order_key(finding: dict) -> tuple[str, str, str]:
+    """Content-derived ordering key that is stable across input orders."""
+    return (
+        _norm(finding.get("location")),
+        str(finding.get("finding_id") or ""),
+        _norm(finding.get("evidence")),
+    )
+
+
+def _copy_order_key(finding: dict) -> tuple[str, str, str, str]:
+    """Deterministic processing order for deferred cross-engine copies."""
+    return (
+        canonical_rule_id(str(finding.get("rule_id") or "")),
+        *_content_order_key(finding),
+    )
+
+
+def _local_anchor_target(
+    copy: dict,
+    locals_of_rule: list[dict],
+) -> dict | None:
+    """Pick the local finding a cross-engine copy should fold into, or None.
+
+    Anchor agreement decides first: the strongest match tier wins, and
+    equally-strong candidates are broken by a content-derived key so the
+    chosen site never depends on the order findings were processed in.
+    """
+    copy_anchors = extract_anchors(copy)
+    best_rank: int | None = None
+    best: list[dict] = []
+    for lc in locals_of_rule:
+        tier, _ = match_pair(extract_anchors(lc), copy_anchors)
+        rank = _ANCHOR_TIER_RANK.get(tier)
+        if rank is None:
+            continue
+        if best_rank is None or rank < best_rank:
+            best_rank = rank
+            best = [lc]
+        elif rank == best_rank:
+            best.append(lc)
+    if not best:
+        return None
+    if len(best) == 1:
+        return best[0]
+    return min(best, key=_content_order_key)
+
+
+def _allows_unanchored_rule_fold(copy: dict) -> bool:
+    """Whether a copy may fold into a lone local site without anchor agreement.
+
+    A MobSF report naming another entity still describes the rule's only local
+    site when just one exists; ``merge_into`` keeps the cross-file severity
+    guard so a differing location cannot launder severity onto the local
+    evidence.  A locationless FlowDroid report is attributed the same way.
+    Semgrep reports fold only onto matching anchors.
+    """
+    srcs = engine_sources(copy)
+    if "mobsf" in srcs:
+        return True
+    if srcs == {"flowdroid"}:
+        return not has_entity_context(extract_anchors(copy))
+    return False
+
+
 def correlate_findings(
     findings: list[dict],
     *,
@@ -1016,7 +1091,13 @@ def correlate_findings(
 
     When ``report.correlation`` is enabled (default):
     - Exact duplicates and SCA CVEs fold cleanly.
-    - MobSF folds prefer matching location/entity over arbitrary rule-only folds.
+    - Cross-engine copies (MobSF/Semgrep/FlowDroid provenance only) are folded
+      in one deferred post-pass: anchor agreement picks the local site, a
+      stable tiebreak breaks ties, and a copy that cannot be attributed stays
+      visible (flagged ``needs_review`` when locationless among several local
+      sites) instead of folding into an arbitrary site.  Merged findings carry
+      local provenance, so correlating an already-correlated list folds
+      nothing again.
     - Static <-> Dynamic findings join on ``(rule, file/class/smali_class, method)``,
       recording provenance and join metadata without promoting confidence by itself.
     - Ambiguous joins (multiple candidates without disambiguator) and incompatible
@@ -1046,10 +1127,10 @@ def correlate_findings(
     # Isolated v2 finding_id-suppressed instances keyed by finding_id so a
     # finding_id suppression applies only to that exact engine instance.
     isolated_by_fid: dict[str, dict] = {}
-    # Local finding -> cross-engine copy whose fold decision is deferred until
-    # every local finding of the rule has been placed, so processing order
-    # cannot decide whether the copy can be attributed.
-    deferred_cross_engine: list[tuple[dict, dict]] = []
+    # Cross-engine copies (auxiliary-only provenance) whose fold decision is
+    # deferred until every local finding of the rule has been placed, so
+    # processing order cannot decide whether — or where — a copy is attributed.
+    deferred_cross_engine: list[dict] = []
 
     def _replace_aux_anchor(
         anchored: dict,
@@ -1142,21 +1223,26 @@ def correlate_findings(
                     else ("flowdroid" if prev_srcs == {"flowdroid"} else "mobsf")
                 )
                 _replace_aux_anchor(anchored, prev, prev_reason, canonical, rule_hits)
-                f_anchors = extract_anchors(anchored)
-                extra_sg = [
-                    m for m in list(rule_hits)
-                    if sources_of(m) == {"semgrep"}
-                    and match_pair(f_anchors, extract_anchors(m))[0]
-                    in ("exact_method", "class_fallback", "smali_fallback")
-                ]
-                _absorb_aux_list(anchored, extra_sg, "semgrep", canonical, rule_hits)
-                extra_fd = [
-                    m for m in list(rule_hits)
-                    if sources_of(m) == {"flowdroid"}
-                    and match_pair(f_anchors, extract_anchors(m))[0]
-                    in ("exact_method", "class_fallback", "smali_fallback")
-                ]
-                _absorb_aux_list(anchored, extra_fd, "flowdroid", canonical, rule_hits)
+                if not corr_enabled:
+                    # Anchor-matching copies beyond the exact-key one are left
+                    # to the deferred post-pass in correlation mode, which owns
+                    # every copy attribution; the non-correlation fallback
+                    # keeps first-match absorption here.
+                    f_anchors = extract_anchors(anchored)
+                    extra_sg = [
+                        m for m in list(rule_hits)
+                        if sources_of(m) == {"semgrep"}
+                        and match_pair(f_anchors, extract_anchors(m))[0]
+                        in _ANCHOR_MATCH_TIERS
+                    ]
+                    _absorb_aux_list(anchored, extra_sg, "semgrep", canonical, rule_hits)
+                    extra_fd = [
+                        m for m in list(rule_hits)
+                        if sources_of(m) == {"flowdroid"}
+                        and match_pair(f_anchors, extract_anchors(m))[0]
+                        in _ANCHOR_MATCH_TIERS
+                    ]
+                    _absorb_aux_list(anchored, extra_fd, "flowdroid", canonical, rule_hits)
                 exact[key] = anchored
             else:
                 _fold(prev, f, "exact", canonical)
@@ -1195,37 +1281,37 @@ def correlate_findings(
                 _fold(match, f, "cve", canonical)
                 exact[key] = match
                 continue
-        elif "mobsf" in sources_of(f):
+        elif _is_aux_only(f) and "mobsf" in sources_of(f):
+            # A MobSF-provenance finding is a foldable copy only while its
+            # provenance is auxiliary-only; a finding that already absorbed
+            # such a copy ({"static", "mobsf"}) is a local site and must never
+            # re-enter this branch as a source copy.
+            if corr_enabled:
+                deferred_cross_engine.append(f)
+                merged.append(f)
+                exact[key] = f
+                rule_hits.append(f)
+                continue
             local_cands = [m for m in rule_hits if _is_local_static_side(m)]
-            match = None
-            if local_cands:
-                if corr_enabled and len(local_cands) > 1:
-                    f_anchors = extract_anchors(f)
-                    for lc in local_cands:
-                        tier, _ = match_pair(extract_anchors(lc), f_anchors)
-                        if tier in ("exact_method", "class_fallback", "smali_fallback"):
-                            match = lc
-                            break
-                if match is None and len(local_cands) == 1:
-                    if corr_enabled and not has_entity_context(extract_anchors(f)):
-                        # A locationless report: the rule may still gain local
-                        # findings, so attribution waits until the pass ends and
-                        # the post-pass decides fold-or-flag on complete evidence.
-                        deferred_cross_engine.append((local_cands[0], f))
-                    else:
-                        match = local_cands[0]
-            if match is not None:
+            if local_cands and len(local_cands) == 1:
+                match = local_cands[0]
                 _fold(match, f, "mobsf", canonical)
                 exact[key] = match
                 continue
         elif sources_of(f) == {"semgrep"}:
+            if corr_enabled:
+                deferred_cross_engine.append(f)
+                merged.append(f)
+                exact[key] = f
+                rule_hits.append(f)
+                continue
             local_cands = [m for m in rule_hits if _is_local_static_side(m)]
             match = None
             if local_cands:
                 f_anchors = extract_anchors(f)
                 for lc in local_cands:
                     tier, _ = match_pair(extract_anchors(lc), f_anchors)
-                    if tier in ("exact_method", "class_fallback", "smali_fallback"):
+                    if tier in _ANCHOR_MATCH_TIERS:
                         match = lc
                         break
             if match is not None:
@@ -1233,108 +1319,91 @@ def correlate_findings(
                 exact[key] = match
                 continue
         elif sources_of(f) == {"flowdroid"}:
+            if corr_enabled:
+                deferred_cross_engine.append(f)
+                merged.append(f)
+                exact[key] = f
+                rule_hits.append(f)
+                continue
             local_cands = [m for m in rule_hits if _is_local_static_side(m)]
             match = None
             if local_cands:
                 f_anchors = extract_anchors(f)
                 for lc in local_cands:
                     tier, _ = match_pair(extract_anchors(lc), f_anchors)
-                    if tier in ("exact_method", "class_fallback", "smali_fallback"):
+                    if tier in _ANCHOR_MATCH_TIERS:
                         match = lc
                         break
                 if match is None and len(local_cands) == 1 and not has_entity_context(f_anchors):
-                    if corr_enabled:
-                        deferred_cross_engine.append((local_cands[0], f))
-                    else:
-                        match = local_cands[0]
+                    match = local_cands[0]
             if match is not None:
                 _fold(match, f, "flowdroid", canonical)
                 exact[key] = match
                 continue
         elif not _is_dynamic_only(f) and sources_of(f) != {"flowdroid"}:
-            f_anchors = extract_anchors(f)
-            mobsf_cands = [
-                m for m in rule_hits
-                if _is_aux_only(m) and "mobsf" in sources_of(m)
-            ]
-            sg_cands = [
-                m for m in rule_hits
-                if _is_aux_only(m)
-                and "semgrep" in sources_of(m)
-                and not ("mobsf" in sources_of(m) and not has_entity_context(extract_anchors(m)))
-                and match_pair(f_anchors, extract_anchors(m))[0]
-                in ("exact_method", "class_fallback", "smali_fallback")
-            ]
-            fd_cands = (
-                [
+            if not corr_enabled:
+                # Non-correlation fallback: auxiliary reports fold into the
+                # first local finding of the rule (first-match semantics,
+                # without anchor or ambiguity checks).  Correlation-enabled
+                # runs attribute every copy in the deferred post-pass instead.
+                f_anchors = extract_anchors(f)
+                mobsf_cands = [
+                    m for m in rule_hits
+                    if _is_aux_only(m) and "mobsf" in sources_of(m)
+                ]
+                sg_cands = [
                     m for m in rule_hits
                     if _is_aux_only(m)
-                    and "flowdroid" in sources_of(m)
-                    and not (set(sources_of(m)) & {"mobsf", "semgrep"})
+                    and "semgrep" in sources_of(m)
+                    and not ("mobsf" in sources_of(m) and not has_entity_context(extract_anchors(m)))
                     and match_pair(f_anchors, extract_anchors(m))[0]
-                    in ("exact_method", "class_fallback", "smali_fallback")
+                    in _ANCHOR_MATCH_TIERS
                 ]
-                if _is_local_static_side(f)
-                else []
-            )
-            deferred_flowdroid = (
-                [
-                    m for m in rule_hits
-                    if _is_aux_only(m)
-                    and "flowdroid" in sources_of(m)
-                    and not (set(sources_of(m)) & {"mobsf", "semgrep"})
-                    and not has_entity_context(extract_anchors(m))
-                    and not any(_is_local_static_side(x) for x in rule_hits)
-                ]
-                if corr_enabled and _is_local_static_side(f)
-                else []
-            )
+                fd_cands = (
+                    [
+                        m for m in rule_hits
+                        if _is_aux_only(m)
+                        and "flowdroid" in sources_of(m)
+                        and not (set(sources_of(m)) & {"mobsf", "semgrep"})
+                        and match_pair(f_anchors, extract_anchors(m))[0]
+                        in _ANCHOR_MATCH_TIERS
+                    ]
+                    if _is_local_static_side(f)
+                    else []
+                )
 
-            anchored_out: dict | None = None
-            deferred_mobsf: list[dict] = []
-            absorbed_ids: set[int] = set()
-            for mc in mobsf_cands:
-                if corr_enabled and not has_entity_context(extract_anchors(mc)):
-                    deferred_mobsf.append(mc)
-                elif anchored_out is None:
-                    anchored_out = dict(f)
-                    _replace_aux_anchor(anchored_out, mc, "mobsf", canonical, rule_hits)
-                    absorbed_ids.add(id(mc))
-                else:
-                    _absorb_aux_list(anchored_out, [mc], "mobsf", canonical, rule_hits)
+                anchored_out: dict | None = None
+                absorbed_ids: set[int] = set()
+                for mc in mobsf_cands:
+                    if anchored_out is None:
+                        anchored_out = dict(f)
+                        _replace_aux_anchor(anchored_out, mc, "mobsf", canonical, rule_hits)
+                    else:
+                        _absorb_aux_list(anchored_out, [mc], "mobsf", canonical, rule_hits)
                     absorbed_ids.add(id(mc))
 
-            remaining_sg = [m for m in sg_cands if id(m) not in absorbed_ids]
-            if remaining_sg:
-                if anchored_out is None:
-                    anchored_out = dict(f)
-                    _replace_aux_anchor(anchored_out, remaining_sg[0], "semgrep", canonical, rule_hits)
-                    _absorb_aux_list(anchored_out, remaining_sg[1:], "semgrep", canonical, rule_hits)
-                else:
-                    _absorb_aux_list(anchored_out, remaining_sg, "semgrep", canonical, rule_hits)
-                absorbed_ids.update(id(m) for m in remaining_sg)
+                remaining_sg = [m for m in sg_cands if id(m) not in absorbed_ids]
+                if remaining_sg:
+                    if anchored_out is None:
+                        anchored_out = dict(f)
+                        _replace_aux_anchor(anchored_out, remaining_sg[0], "semgrep", canonical, rule_hits)
+                        _absorb_aux_list(anchored_out, remaining_sg[1:], "semgrep", canonical, rule_hits)
+                    else:
+                        _absorb_aux_list(anchored_out, remaining_sg, "semgrep", canonical, rule_hits)
+                    absorbed_ids.update(id(m) for m in remaining_sg)
 
-            remaining_fd = [m for m in fd_cands if id(m) not in absorbed_ids]
-            if remaining_fd:
-                if anchored_out is None:
-                    anchored_out = dict(f)
-                    _replace_aux_anchor(anchored_out, remaining_fd[0], "flowdroid", canonical, rule_hits)
-                    _absorb_aux_list(anchored_out, remaining_fd[1:], "flowdroid", canonical, rule_hits)
-                else:
-                    _absorb_aux_list(anchored_out, remaining_fd, "flowdroid", canonical, rule_hits)
-                absorbed_ids.update(id(m) for m in remaining_fd)
+                remaining_fd = [m for m in fd_cands if id(m) not in absorbed_ids]
+                if remaining_fd:
+                    if anchored_out is None:
+                        anchored_out = dict(f)
+                        _replace_aux_anchor(anchored_out, remaining_fd[0], "flowdroid", canonical, rule_hits)
+                        _absorb_aux_list(anchored_out, remaining_fd[1:], "flowdroid", canonical, rule_hits)
+                    else:
+                        _absorb_aux_list(anchored_out, remaining_fd, "flowdroid", canonical, rule_hits)
 
-            remaining_deferred_fd = [df for df in deferred_flowdroid if id(df) not in absorbed_ids]
-            if deferred_mobsf or remaining_deferred_fd:
-                target_local = anchored_out if anchored_out is not None else f
-                for dm in deferred_mobsf:
-                    deferred_cross_engine.append((target_local, dm))
-                for df in remaining_deferred_fd:
-                    deferred_cross_engine.append((target_local, df))
-
-            if anchored_out is not None:
-                exact[key] = anchored_out
-                continue
+                if anchored_out is not None:
+                    exact[key] = anchored_out
+                    continue
 
         if _is_dynamic_only(f) and corr_enabled:
             deferred_dynamic.append(f)
@@ -1361,41 +1430,53 @@ def correlate_findings(
         exact[key] = f
         rule_hits.append(f)
 
-    # Second pass: settle cross-engine copies whose fold decision was deferred
-    # because they arrived before the local findings, now that every local
-    # finding of the rule is placed.
-    if corr_enabled:
-        for local_f, copy in deferred_cross_engine:
-            canon = str(local_f.get("canonical_rule_id") or canonical_rule_id(str(local_f.get("rule_id") or "")))
+    # Second pass: settle cross-engine copies now that every local finding of
+    # each rule has been placed.  Every copy fold routes through this post-pass
+    # so the decision always sees the complete rule population: anchor
+    # agreement picks the site (strongest tier first, then a content-derived
+    # tiebreak), and a copy that cannot be attributed is kept — flagged when
+    # locationless among several local sites — instead of folding into an
+    # arbitrary one.
+    if corr_enabled and deferred_cross_engine:
+        for copy in sorted(deferred_cross_engine, key=_copy_order_key):
+            if not any(item is copy for item in merged):
+                # Absorbed while the first pass was still placing findings
+                # (exact-duplicate anchor swap); nothing left to fold.
+                continue
+            # The first pass already resolved rule_id onto the key that indexes
+            # by_rule, honouring an explicit canonical_rule_id override stored
+            # on the finding; re-resolving through the alias table here could
+            # map that stored override away from its own bucket and orphan the
+            # copy with an empty candidate list.
+            canon = str(copy.get("rule_id") or "")
             locals_of_rule = [
                 m for m in by_rule.get(canon, [])
                 if _is_local_static_side(m)
             ]
-            if len(locals_of_rule) != 1:
-                # Zero locals cannot happen (the local finding itself is one),
-                # and with several locals the copy must not fold into an
-                # arbitrary site: the flag scan below marks it for review.
+            target: dict | None = None
+            if locals_of_rule:
+                target = _local_anchor_target(copy, locals_of_rule)
+                if target is None and len(locals_of_rule) == 1 and _allows_unanchored_rule_fold(copy):
+                    # A single possible site describes the copy even without
+                    # shared anchors; merge_into keeps the cross-file severity
+                    # guard for a MobSF report naming a different location.
+                    target = locals_of_rule[0]
+            if target is None:
+                # No defensible attribution: with several local sites the copy
+                # must not fold into an arbitrary one.  The ambiguity scan
+                # below flags locationless copies for review; a copy naming
+                # its own entity stays standalone.
                 continue
-            anchored = dict(local_f)
-            fold_reason = "flowdroid" if sources_of(copy) == {"flowdroid"} else "mobsf"
-            _fold(anchored, copy, fold_reason, canon)
-            # The anchored finding takes the local finding's place and the
-            # copy is absorbed, mirroring the inline fold path.
-            merged[:] = [
-                anchored if item is local_f else item
-                for item in merged
-                if item is not copy
-            ]
+            copy_srcs = engine_sources(copy)
+            fold_reason = sorted(copy_srcs)[0] if copy_srcs else "external"
+            _fold(target, copy, fold_reason, canon)
+            merged[:] = [item for item in merged if item is not copy]
             hits = by_rule.get(canon, [])
             if hits:
-                hits[:] = [
-                    anchored if item is local_f else item
-                    for item in hits
-                    if item is not copy
-                ]
+                hits[:] = [item for item in hits if item is not copy]
             for k_ex, v_ex in list(exact.items()):
-                if v_ex is copy or v_ex is local_f:
-                    exact[k_ex] = anchored
+                if v_ex is copy:
+                    exact[k_ex] = target
 
         # A locationless copy that no single local finding can absorb: flag it
         # (and the candidates it may duplicate) for review instead of letting
@@ -1420,7 +1501,14 @@ def correlate_findings(
             if len(locals_of_rule) < 2:
                 continue
             for m in hits:
-                if sources_of(m) != {"mobsf"} or has_entity_context(extract_anchors(m)):
+                # The judged copy is exactly the population the fold machinery
+                # treats as a cross-engine copy: auxiliary-only provenance that
+                # a lone local site would have absorbed.  Combined auxiliary
+                # provenance (e.g. {"mobsf", "semgrep"} from an exact-duplicate
+                # fold between copies) qualifies the same way.
+                if not _is_aux_only(m) or "mobsf" not in sources_of(m):
+                    continue
+                if has_entity_context(extract_anchors(m)):
                     continue
                 existing = m.get("correlation")
                 if not isinstance(existing, dict):
