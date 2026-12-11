@@ -1300,6 +1300,44 @@ def render_sarif(findings: list[dict], context: dict | None = None) -> str:
         seen_keys.add(k)
         combined.append((sup_f, False))
 
+    # Third-party SDK findings and arbitration-refuted findings are part of the
+    # JSON report's population (``sdk_findings`` / ``refuted_findings``); a
+    # SARIF-only consumer used to see neither, so an app whose only defects are
+    # third-party rendered ``results: []`` and a refuted row read as absent
+    # rather than arbitrated.  Re-append them here the same way (already
+    # redacted by the caller); each result is flagged with an ``origin`` /
+    # ``arbitration`` property below so a consumer can filter.  Appending
+    # before the worst-finding aggregation keeps every reportingDescriptor's
+    # level honest for these buckets too.
+    for bucket_key in ("sdk_findings_list", "refuted_findings_list"):
+        is_sdk_bucket = bucket_key == "sdk_findings_list"
+        for extra_f in (ctx.get(bucket_key) or []):
+            if not isinstance(extra_f, dict):
+                continue
+            k = (
+                str(extra_f.get("finding_id") or ""),
+                str(extra_f.get("rule_id") or ""),
+                str(extra_f.get("location") or ""),
+            )
+            if k in seen_keys:
+                continue
+            seen_keys.add(k)
+            # Same lead rule the primary list applies: an unverified
+            # potential-confidence third-party row is as heuristic as a
+            # first-party one, so it renders as review + ``properties.lead``
+            # instead of a hard fail (and folds to fail only when
+            # ``include_potential`` admits potential findings everywhere).
+            # Refuted rows are adjudicated, not heuristic, so they never take
+            # the lead flag; their kind is decided by ``is_refuted`` below.
+            is_pot = bool(
+                is_sdk_bucket
+                and not include_potential
+                and not _is_positive(extra_f)
+                and not extra_f.get("suppressed")
+                and str(extra_f.get("confidence") or "").lower() == "potential"
+            )
+            combined.append((extra_f, is_pot))
+
     # A rule's ``defaultConfiguration`` level / security-severity must describe
     # the rule's *worst* finding, not whichever instance the renderer happened
     # to visit first: a low-severity example ahead of a critical one made the
@@ -1324,6 +1362,15 @@ def render_sarif(findings: list[dict], context: dict | None = None) -> str:
         sev = str(f.get("severity", "info")).lower()
         conf = str(f.get("confidence", "potential")).lower()
         is_pos = _is_positive(f)
+        # The refuted-bucket state.  Malformed arbitration shapes degrade to
+        # "not refuted" the same way report_score._is_refuted does, so an
+        # operator-supplied snapshot can never crash the render.  Only
+        # refuted_by_observation is surfaced (below and for the result kind):
+        # it is the only arbitration state that moves a finding into its own
+        # population — corroborated/conflicting rows stay primary defects.
+        arb_prop = f.get("arbitration") if isinstance(f.get("arbitration"), dict) else {}
+        arb_state = str(arb_prop.get("state") or "").strip()
+        is_refuted = arb_state == "refuted_by_observation"
         level = "note" if is_pos else sev_map.get(sev, "note")
 
         if rule_id not in sarif_rules:
@@ -1405,7 +1452,17 @@ def render_sarif(findings: list[dict], context: dict | None = None) -> str:
         result_kind = (
             "informational"
             if (is_pos or rule_id in ("MANIFEST-EXPORTED-COMPONENTS", "MANIFEST-FRAMEWORK"))
-            else ("review" if is_lead and not f.get("suppressed") else "fail")
+            else (
+                "review"
+                # A refuted row is a finding the tool itself concluded is a
+                # false positive (dynamic evidence observed the defensive
+                # control); like a heuristic lead it must never read as an
+                # open fail, so a SARIF-only CI gate does not trip on defects
+                # SecAudit refuted — mirroring the JSON contract where
+                # refuted findings never score and never gate.
+                if (is_lead or is_refuted) and not f.get("suppressed")
+                else "fail"
+            )
         )
         result_entry: dict[str, Any] = {
             "ruleId": rule_id,
@@ -1484,6 +1541,13 @@ def render_sarif(findings: list[dict], context: dict | None = None) -> str:
         }
         if is_lead:
             props["lead"] = True
+        # Bucket flags for the appended SDK / refuted populations (and for any
+        # result carrying the same field), so a SARIF consumer can filter
+        # third-party and arbitrated rows exactly like the JSON buckets.
+        if str(f.get("origin") or "").strip().lower() == "sdk":
+            props["origin"] = "sdk"
+        if is_refuted:
+            props["arbitration"] = arb_state
         src_lang = _infer_source_language(locations[0]["physicalLocation"]["artifactLocation"]["uri"]) if locations else ""
         if src_lang:
             props["sourceLanguage"] = src_lang
@@ -1550,6 +1614,10 @@ def render_sarif(findings: list[dict], context: dict | None = None) -> str:
         run_props["leads_count"] = len(ctx.get("potential_leads") or [])
     if "suppressed_findings" in ctx:
         run_props["suppressed_count"] = len(ctx.get("suppressed_findings") or [])
+    if "sdk_findings_list" in ctx:
+        run_props["sdk_count"] = len(ctx.get("sdk_findings_list") or [])
+    if "refuted_findings_list" in ctx:
+        run_props["refuted_count"] = len(ctx.get("refuted_findings_list") or [])
     if ctx.get("honesty_note"):
         run_props["honesty_note"] = ctx["honesty_note"]
     plugins_prop = cov_data.get("plugins") if isinstance(cov_data.get("plugins"), dict) else ctx.get("plugin_status")
