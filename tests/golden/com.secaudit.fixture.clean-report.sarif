@@ -423,6 +423,8 @@
         },
         "leads_count": 1,
         "suppressed_count": 0,
+        "sdk_count": 0,
+        "refuted_count": 0,
         "honesty_note": "Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); 1 potential lead(s) are itemised in Appendix B and cannot gate the build."
       }
     }

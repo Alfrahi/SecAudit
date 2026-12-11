@@ -761,6 +761,155 @@ class TestReportBaselineAndCoverage(unittest.TestCase):
             self.assertEqual(R.run([apk], fail_on="high"), 0)
             self.assertEqual(R.run([apk], fail_on="critical"), 0)
 
+    def test_sarif_carries_sdk_refuted_suppressed_and_primary_buckets(self):
+        """A SARIF-only consumer sees the full population a JSON consumer sees.
+
+        Third-party SDK and arbitration-refuted findings used to be absent
+        from SARIF entirely, so an app whose defects were third-party
+        rendered ``results: []`` and a refuted row read as absent rather than
+        arbitrated.  Every bucket is flagged with its own property so a
+        consumer can filter, and baseline-suppressed rows keep their
+        ``suppressions`` block.
+        """
+        try:
+            import jsonschema
+        except ImportError:
+            self.skipTest("jsonschema not installed")
+        work = self.root / "work"
+        pkg = "com.example.sarifbuckets"
+        pkg_dir = work / pkg
+        pkg_dir.mkdir(parents=True)
+        apk = self.root / "buckets.apk"
+        (pkg_dir / "apk.path").write_text(str(apk))
+        (pkg_dir / "inventory.json").write_text(json.dumps({"package": pkg}))
+        (pkg_dir / "static.json").write_text(json.dumps({"findings": [
+            {"rule_id": "DEFECT-HIGH", "title": "Defect High", "severity": "high",
+             "confidence": "likely", "evidence": "e", "location": "A.java:1"},
+            # Critical third-party row: its reportingDescriptor must advertise
+            # the worst level across the whole rule, including this bucket.
+            {"rule_id": "SCA-CVE-2026-9999", "title": "Third-party CVE", "severity": "critical",
+             "confidence": "likely", "evidence": "e", "location": "libs/sdk.jar",
+             "origin": "sdk", "sdk_package": "com.thirdparty.sdk"},
+            {"rule_id": "NET-TRUST-ALL", "title": "Permissive TrustManager", "severity": "high",
+             "confidence": "likely", "evidence": "TrustManager", "location": "C.java:3",
+             "arbitration": {"state": "refuted_by_observation"}},
+            {"rule_id": "SECRET-ASSIGN", "title": "Hardcoded key", "severity": "high",
+             "confidence": "confirmed", "evidence": "token", "location": "S.java:9",
+             "suppressed": True, "suppressed_reason": "accepted test credential"},
+        ]}))
+        env = {"SECAUDIT_WORK_DIR": str(work),
+               "SECAUDIT_REPORTS_DIR": str(self.root / "reports")}
+        with mock.patch.dict(os.environ, env):
+            res = R.render_app(apk, fmt="sarif")
+            doc = json.loads(res.path.read_text(encoding="utf-8"))
+        schema = C.read_json(R.SARIF_SCHEMA)
+        jsonschema.validate(instance=doc, schema=schema)
+        run = doc["runs"][0]
+        by_id = {r["ruleId"]: r for r in run["results"]}
+        self.assertEqual(set(by_id), {"DEFECT-HIGH", "SCA-CVE-2026-9999", "NET-TRUST-ALL", "SECRET-ASSIGN"})
+
+        # Primary defect: plain fail result, no bucket flags.
+        self.assertEqual(by_id["DEFECT-HIGH"]["kind"], "fail")
+        self.assertNotIn("origin", by_id["DEFECT-HIGH"]["properties"])
+        self.assertNotIn("arbitration", by_id["DEFECT-HIGH"]["properties"])
+        # Third-party finding: fail result flagged for filtering.
+        self.assertEqual(by_id["SCA-CVE-2026-9999"]["kind"], "fail")
+        self.assertEqual(by_id["SCA-CVE-2026-9999"]["properties"]["origin"], "sdk")
+        # Refuted finding: present and flagged, not silently absent — and it
+        # must not read as an open fail: the tool itself concluded it is a
+        # false positive, so a SARIF-only CI gate must not trip on it (the
+        # JSON gate never admits refuted findings either).
+        self.assertEqual(by_id["NET-TRUST-ALL"]["kind"], "review")
+        self.assertNotIn("lead", by_id["NET-TRUST-ALL"]["properties"])
+        self.assertEqual(by_id["NET-TRUST-ALL"]["properties"]["arbitration"], "refuted_by_observation")
+        # Accepted risk keeps its external suppressions block.
+        self.assertEqual(by_id["SECRET-ASSIGN"]["suppressions"][0]["kind"], "external")
+        self.assertEqual(by_id["SECRET-ASSIGN"]["suppressions"][0]["justification"],
+                         "accepted test credential")
+        # Run-level counts mirror the JSON buckets.
+        self.assertEqual(run["properties"]["sdk_count"], 1)
+        self.assertEqual(run["properties"]["refuted_count"], 1)
+        # The critical third-party row must drive its rule's advertised level.
+        rules = {r["id"]: r for r in run["tool"]["driver"]["rules"]}
+        self.assertEqual(rules["SCA-CVE-2026-9999"]["defaultConfiguration"]["level"], "error")
+
+    def test_sarif_sdk_only_app_reports_non_empty_results(self):
+        """An app whose only defects are third-party must not render ``results: []``."""
+        try:
+            import jsonschema
+        except ImportError:
+            self.skipTest("jsonschema not installed")
+        work = self.root / "work"
+        pkg = "com.example.sdkonly"
+        pkg_dir = work / pkg
+        pkg_dir.mkdir(parents=True)
+        apk = self.root / "sdkonly.apk"
+        (pkg_dir / "apk.path").write_text(str(apk))
+        (pkg_dir / "inventory.json").write_text(json.dumps({"package": pkg}))
+        (pkg_dir / "static.json").write_text(json.dumps({"findings": [
+            {"rule_id": "SCA-CVE-2026-0001", "title": "Third-party CVE", "severity": "high",
+             "confidence": "likely", "evidence": "e", "location": "libs/only.jar",
+             "origin": "sdk", "sdk_package": "com.thirdparty.only"},
+        ]}))
+        env = {"SECAUDIT_WORK_DIR": str(work),
+               "SECAUDIT_REPORTS_DIR": str(self.root / "reports")}
+        with mock.patch.dict(os.environ, env):
+            res = R.render_app(apk, fmt="sarif")
+            doc = json.loads(res.path.read_text(encoding="utf-8"))
+        schema = C.read_json(R.SARIF_SCHEMA)
+        jsonschema.validate(instance=doc, schema=schema)
+        run = doc["runs"][0]
+        self.assertEqual(len(run["results"]), 1)
+        self.assertEqual(run["results"][0]["ruleId"], "SCA-CVE-2026-0001")
+        self.assertEqual(run["results"][0]["properties"]["origin"], "sdk")
+        self.assertEqual(run["properties"]["sdk_count"], 1)
+
+    def test_sarif_potential_sdk_finding_follows_the_first_party_lead_model(self):
+        """An unverified potential-confidence third-party row is a lead, not a fail.
+
+        A first-party potential finding renders as ``kind: "review"`` with
+        ``properties.lead`` (and folds to fail only under
+        ``--include-potential``); a third-party row of equal confidence must
+        not be presented as a hard fail while the verified ones above it are.
+        """
+        try:
+            import jsonschema
+        except ImportError:
+            self.skipTest("jsonschema not installed")
+        work = self.root / "work"
+        pkg = "com.example.sdklead"
+        pkg_dir = work / pkg
+        pkg_dir.mkdir(parents=True)
+        apk = self.root / "sdklead.apk"
+        (pkg_dir / "apk.path").write_text(str(apk))
+        (pkg_dir / "inventory.json").write_text(json.dumps({"package": pkg}))
+        (pkg_dir / "static.json").write_text(json.dumps({"findings": [
+            {"rule_id": "SCA-CVE-2026-0002", "title": "Unverified third-party lead",
+             "severity": "high", "confidence": "potential", "evidence": "e",
+             "location": "libs/lead.jar", "origin": "sdk",
+             "sdk_package": "com.thirdparty.lead"},
+        ]}))
+        env = {"SECAUDIT_WORK_DIR": str(work),
+               "SECAUDIT_REPORTS_DIR": str(self.root / "reports")}
+        with mock.patch.dict(os.environ, env):
+            schema = C.read_json(R.SARIF_SCHEMA)
+            doc = json.loads(R.render_app(apk, fmt="sarif").path.read_text(encoding="utf-8"))
+            jsonschema.validate(instance=doc, schema=schema)
+            result = doc["runs"][0]["results"][0]
+            self.assertEqual(result["kind"], "review")
+            self.assertEqual(result["properties"]["lead"], True)
+            self.assertEqual(result["properties"]["origin"], "sdk")
+            # Same fold rule as first-party leads: --include-potential admits
+            # potential findings everywhere, so the row becomes a plain fail.
+            doc_pot = json.loads(
+                R.render_app(apk, fmt="sarif", include_potential=True).path.read_text(encoding="utf-8")
+            )
+            jsonschema.validate(instance=doc_pot, schema=schema)
+            result_pot = doc_pot["runs"][0]["results"][0]
+            self.assertEqual(result_pot["kind"], "fail")
+            self.assertNotIn("lead", result_pot["properties"])
+            self.assertEqual(result_pot["properties"]["origin"], "sdk")
+
     def test_report_warns_about_unattributed_zap_export(self):
         work = self.root / "work"
         pkg_dir = work / "com.example"

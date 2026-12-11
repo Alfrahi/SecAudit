@@ -2143,11 +2143,29 @@ write time.
 results carrying a `suppressions` block (`kind: "external"` plus the accepted-risk
 justification), so a SARIF-only CI consumer no longer reads an accepted risk as
 an absent finding; they stay out of the Markdown findings list and Section 7
-still names them. `invocations[0].executionSuccessful` is `false` when any stage
+still names it. Third-party SDK findings and arbitration-refuted findings are
+appended the same way, each flagged with a `properties.origin: "sdk"` /
+`properties.arbitration: "refuted_by_observation"` property so a consumer can
+filter them exactly like the JSON `sdk_findings`/`refuted_findings` buckets
+(run-level `sdk_count`/`refuted_count` mirror `leads_count`/`suppressed_count`).
+Without this, an app whose only defects are third-party would render
+`results: []`. Upgrade note: both buckets are new additions to `results`, so a
+pipeline that counts `results` or alerts on every open row will see new entries
+after upgrading — filter on `properties.origin` / `properties.arbitration`.
+`kind` helps too: refuted rows always carry `kind: "review"` — deliberately
+`review` rather than `notApplicable`, which some consumers drop entirely;
+`review` is the renderer's established non-failing encoding (shared with
+heuristic leads) and never opens an alert. Potential-confidence rows carry
+`review` too under default flags, folding to `fail` only when
+`--include-potential` admits potential findings everywhere, exactly like
+first-party leads. Positive controls are not SARIF results — they are
+strengths, rendered in §3 and the JSON `positives` bucket only.
+`invocations[0].executionSuccessful` is `false` when any stage
 ended `not_run`, `unavailable`, `error` or `timeout` (a `partial` stage that ran
 keeps it `true`), so the headline completeness flag agrees with
 `properties.stage_coverage`. A rule's `defaultConfiguration` level /
-`security-severity` is derived from the rule's *worst* result rather than the
+`security-severity` is derived from the rule's *worst* result — including the
+appended SDK, refuted, and suppressed buckets — rather than the
 first result the renderer happens to visit, so a descriptor can never advertise
 a weaker level than one of its own results.
 
@@ -2557,7 +2575,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1705 passed, 6 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1708 passed, 6 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .
