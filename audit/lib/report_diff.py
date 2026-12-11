@@ -4,9 +4,10 @@
 ``finding_id``.  Bucket transitions dominate severity/confidence deltas, with
 suppression as the dominant signal (newly-suppressed = improved, unsuppressed
 = regressed).  SDK findings take part in new/worsened detection like primary
-findings because they score and gate; refuted (arbitration-downgraded) and
-positive-control findings never gate or score, so they are unchanged-count
-only in every direction.
+findings — they carry score weight and gate run-over-run regressions, though
+they never gate the per-run ``--fail-on SEV`` threshold.  Refuted
+(arbitration-downgraded) and positive-control findings never gate or score,
+so they are unchanged-count only in every direction.
 """
 from __future__ import annotations
 
@@ -77,14 +78,14 @@ def _collect_bucketed_findings(doc: dict[str, Any]) -> dict[str, tuple[str, dict
     (``arbitration.state == "refuted_by_observation"``), then a positive
     control.  That keeps the classification independent of report format — a
     refuted SDK finding or a positive control is non-gating no matter which
-    list carries it.  JSON reports (compact and default) list positive
-    controls in both ``findings`` and ``positives``; both copies classify
-    identically, because the field-derived state wins before the containing
-    list is consulted.  The field precedence above is per entry: when the
-    same key is listed under two buckets with different states (only
-    possible in hand-built documents), the later list listed here wins.
-    That rule is deterministic, and the winning bucket decides the gate
-    outcome.
+    list carries it.  Current JSON reports (compact and default) list
+    positive controls in ``positives`` only; older snapshots or hand-built
+    documents may additionally carry them inside ``findings``, and the
+    field-derived state classifies every copy identically.  The field
+    precedence above is per entry: when the same key is listed under two
+    buckets with different states (only possible in hand-built documents),
+    the later list listed here wins.  That rule is deterministic, and the
+    winning bucket decides the gate outcome.
     """
     out: dict[str, tuple[str, dict[str, Any]]] = {}
     for bucket, key in (
@@ -141,7 +142,9 @@ def compare_reports(
     (accepted risk) no longer gates or scores, so it is an improvement no
     matter how its severity or confidence moved, while lifting a suppression
     stays a regression.  SDK findings participate like primary findings for
-    new/worsened detection (they score and gate).  Refuted and positive
+    new/worsened detection (they carry score weight and gate run-over-run
+    regressions; they never gate the per-run ``--fail-on SEV`` threshold).
+    Refuted and positive
     items never gate or score, so they are unchanged-count only in every
     direction: appearing, persisting, disappearing, or moving between a
     non-gating bucket and a gating one never produces new/fixed/regressed/

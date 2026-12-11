@@ -139,6 +139,12 @@ class TestCompactJsonReport(unittest.TestCase):
             self.assertEqual(compact_doc["refuted_findings"][0]["rule_id"], "NET-TRUST-ALL")
             self.assertEqual(len(compact_doc["positives"]), 1)
             self.assertEqual(compact_doc["positives"][0]["rule_id"], "MANIFEST-PINNING")
+            # One population per number: the positive control is listed once —
+            # in doc["positives"], never duplicated inside doc["findings"].
+            listed_ids = ([f["rule_id"] for f in compact_doc["findings"]]
+                          + [f["rule_id"] for f in compact_doc["positives"]])
+            self.assertEqual(listed_ids.count("MANIFEST-PINNING"), 1)
+            self.assertNotIn("MANIFEST-PINNING", [f["rule_id"] for f in compact_doc["findings"]])
             self.assertIn("stages", compact_doc["coverage"])
             self.assertIn("controls", compact_doc["coverage"])
             built = R.build_json_report_doc(apk, cfg=cfg, compact_json=True)

@@ -946,48 +946,6 @@
               ]
             },
             {
-              "id": "MANIFEST-SIGNING-MODERN",
-              "name": "APK_signed_with_modern_signature_schemes_v2_v3",
-              "shortDescription": {
-                "text": "APK signed with modern signature schemes (v2/v3+)"
-              },
-              "fullDescription": {
-                "text": "The APK is signed with modern APK Signature Scheme v2/v3, protecting both archive contents and ZIP metadata against modification."
-              },
-              "defaultConfiguration": {
-                "level": "note"
-              },
-              "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-RESILIENCE-1",
-              "properties": {
-                "security-severity": "2.0",
-                "tags": [
-                  "security",
-                  "android",
-                  "MASVS-RESILIENCE-1",
-                  "MASWE-0056",
-                  "CWE-345"
-                ]
-              },
-              "help": {
-                "text": "Maintain modern APK signature scheme v2 and v3/v4 signing in build and release pipelines."
-              },
-              "relationships": [
-                {
-                  "target": {
-                    "id": "MASVS-RESILIENCE-1",
-                    "index": 16,
-                    "toolComponent": {
-                      "name": "OWASP-MASVS",
-                      "index": 0
-                    }
-                  },
-                  "kinds": [
-                    "relevant"
-                  ]
-                }
-              ]
-            },
-            {
               "id": "CRYPTO-KEYSTORE",
               "name": "Key_material_stored_outside_Android_Keystore",
               "shortDescription": {
@@ -3069,56 +3027,6 @@
             },
             "reachability": "any_app",
             "reachabilityAnnotation": "(5 any app; 0 unresolved edge(s))"
-          }
-        },
-        {
-          "ruleId": "MANIFEST-SIGNING-MODERN",
-          "kind": "informational",
-          "level": "note",
-          "message": {
-            "text": "APK signed with modern signature schemes (v2/v3+): APK is signed with modern signature schemes: v2 scheme (APK Signature Scheme v2), v3 scheme (APK Signature Scheme v3)"
-          },
-          "locations": [
-            {
-              "physicalLocation": {
-                "artifactLocation": {
-                  "uri": "META-INF/MANIFEST.MF"
-                },
-                "properties": {
-                  "logicalLocation": "APK signature"
-                }
-              }
-            }
-          ],
-          "partialFingerprints": {
-            "primaryLocationHash": "a351e92c006753cb8faf93bb4ca4af37661580214d2b1ec47460bbe7e85ca5d0",
-            "primaryLocationLineHash": "93cbc9740f4f17a66b0ea19fec88daa05405ac4c56b6ad87bcffc7b7dd26738a"
-          },
-          "suppressions": [
-            {
-              "kind": "inSource",
-              "justification": "Positive security control"
-            }
-          ],
-          "properties": {
-            "severity": "info",
-            "confidence": "confirmed",
-            "security-severity": "2.0",
-            "precision": "very-high",
-            "sources": [
-              "static"
-            ],
-            "runtimeJoinKey": {
-              "canonical_rule_id": "MANIFEST-SIGNING-MODERN",
-              "entity_id": "APK signature",
-              "class_name": "",
-              "smali_class": "",
-              "method": "",
-              "hook_class": "",
-              "hook_method": "",
-              "discriminator": "APK signature",
-              "join_id": "MANIFEST-SIGNING-MODERN|APK signature"
-            }
           }
         },
         {

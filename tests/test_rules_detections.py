@@ -1430,9 +1430,14 @@ class TestDetectionBreadthPhase4(unittest.TestCase):
         self.assertEqual(score_info["score"], 100)
         self.assertEqual(score_info["rating"], "no material findings")
         self.assertEqual(score_info["severities"], {})
-        primary, leads, _ = R.partition_app_findings(dyn_findings)
+        # Positive controls are defects nowhere: the partition itself excludes
+        # them from every bucket, so only a caller that renders §3 / the JSON
+        # positives bucket sees them.  Their "scored as strengths" role is
+        # pinned by the score assertions above.
+        primary, leads, refuted = R.partition_app_findings(dyn_findings)
+        self.assertEqual(primary, [])
         self.assertEqual(leads, [])
-        self.assertEqual({f["rule_id"] for f in primary}, set(expected_ids))
+        self.assertEqual(refuted, [])
 
     def test_kotlin_only_jadx_sources_use_code_engine_not_smali(self):
         """Verify Kotlin-only decompiled trees run scan_code rather than falling back to smali."""

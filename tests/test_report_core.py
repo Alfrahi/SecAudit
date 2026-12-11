@@ -653,6 +653,114 @@ class TestReportBaselineAndCoverage(unittest.TestCase):
             # explicit fail_on_confidence="confirmed" overrides include_potential for the gate
             self.assertEqual(R.run([apk], fail_on="high", fail_on_confidence="confirmed", include_potential=True), 0)
 
+    def test_gate_and_summary_derive_from_the_section1_population(self):
+        """§1 High == SUMMARY High == gate-eligible High for a mixed population.
+
+        The population carries one first-party defect, a heuristic lead, a
+        third-party SDK finding, a positive control, and an arbitration-refuted
+        finding — only the first is a defect, and every number that claims to
+        count defects must agree on that.
+        """
+        work = self.root / "work"
+        pkg = "com.example.popmix"
+        pkg_dir = work / pkg
+        pkg_dir.mkdir(parents=True)
+        apk = self.root / "popmix.apk"
+        (pkg_dir / "apk.path").write_text(str(apk))
+        (pkg_dir / "inventory.json").write_text(json.dumps({"package": pkg}))
+        findings = [
+            {"rule_id": "DEFECT-HIGH", "title": "Defect High", "severity": "high",
+             "confidence": "likely", "evidence": "e", "location": "A.java:1"},
+            {"rule_id": "LEAD-LOW", "title": "Heuristic lead", "severity": "low",
+             "confidence": "potential", "evidence": "e", "location": "B.java:2"},
+            {"rule_id": "SCA-CVE-2026-9999", "title": "Third-party CVE", "severity": "high",
+             "confidence": "likely", "evidence": "e", "location": "libs/sdk.jar",
+             "origin": "sdk", "sdk_package": "com.thirdparty.sdk"},
+            {"rule_id": "MANIFEST-PINNING", "title": "Pinning configured", "severity": "info",
+             "confidence": "confirmed", "evidence": "pin-set", "location": "res/xml/"},
+            {"rule_id": "NET-TRUST-ALL", "title": "Permissive TrustManager", "severity": "high",
+             "confidence": "likely", "evidence": "TrustManager", "location": "C.java:3",
+             "arbitration": {"state": "refuted_by_observation"}},
+        ]
+        (pkg_dir / "static.json").write_text(json.dumps({"findings": findings}))
+        env = {"SECAUDIT_WORK_DIR": str(work),
+               "SECAUDIT_REPORTS_DIR": str(self.root / "reports")}
+        with mock.patch.dict(os.environ, env):
+            reports = Path(os.environ["SECAUDIT_REPORTS_DIR"])
+            R.run([apk])
+            md = (reports / f"{pkg}-report.md").read_text(encoding="utf-8")
+            sec1 = md.split("## 1. Summary", 1)[1].split("### 1.1", 1)[0]
+            self.assertIn("| High | 1 |", sec1)
+            row = next(line for line in (reports / "SUMMARY.md").read_text(encoding="utf-8").splitlines()
+                       if line.startswith(f"| {pkg} |"))
+            cells = [c.strip() for c in row.split("|")[1:-1]]
+            # SUMMARY severity columns equal §1: the lead, the third-party
+            # finding, and the refuted finding are labelled extras.
+            self.assertEqual([cells[2], cells[3], cells[4]], ["0", "1", "0"])
+            self.assertIn("+1 leads", cells[5])
+            self.assertIn("+1 sdk", cells[5])
+            self.assertIn("+1 arbitrated", cells[5])
+            # The gate answers the same question §1 does: the defect high
+            # gates; the third-party high, the refuted high, and the lead do not.
+            self.assertEqual(R.run([apk], fail_on="high"), 3)
+            self.assertEqual(R.run([apk], fail_on="critical"), 0)
+
+            # Same population with the first-party defect demoted: now the only
+            # high finding is the third-party one, and all three numbers drop
+            # to 0 together — third-party findings never gate --fail-on SEV
+            # (run-over-run third-party regressions gate via
+            # --fail-on-regression instead).
+            findings[0]["severity"] = "medium"
+            (pkg_dir / "static.json").write_text(json.dumps({"findings": findings}))
+            R.run([apk])
+            md = (reports / f"{pkg}-report.md").read_text(encoding="utf-8")
+            sec1 = md.split("## 1. Summary", 1)[1].split("### 1.1", 1)[0]
+            self.assertIn("| High | 0 |", sec1)
+            row = next(line for line in (reports / "SUMMARY.md").read_text(encoding="utf-8").splitlines()
+                       if line.startswith(f"| {pkg} |"))
+            cells = [c.strip() for c in row.split("|")[1:-1]]
+            self.assertEqual([cells[2], cells[3], cells[4]], ["0", "0", "1"])
+            self.assertEqual(R.run([apk], fail_on="high"), 0)
+
+    def test_high_severity_positive_control_never_gates(self):
+        """A positive control keeps its rule severity, not a defect role.
+
+        The gate pool is built from defects-only lists, so even a
+        high-severity positive control must stay out of §1, the SUMMARY
+        severity columns, and the --fail-on eligible set.
+        """
+        work = self.root / "work"
+        pkg = "com.example.positive"
+        pkg_dir = work / pkg
+        pkg_dir.mkdir(parents=True)
+        apk = self.root / "positive.apk"
+        (pkg_dir / "apk.path").write_text(str(apk))
+        (pkg_dir / "inventory.json").write_text(json.dumps({"package": pkg}))
+        (pkg_dir / "static.json").write_text(json.dumps({"findings": [
+            # Flag-based positive control at defect severity: the flag, not
+            # the rule id, must keep it out of every defect population.
+            {"rule_id": "CUSTOM-CONTROL", "title": "Defensive control",
+             "severity": "high", "confidence": "confirmed",
+             "evidence": "control observed", "location": "D.java:1",
+             "positive": True},
+        ]}))
+        env = {"SECAUDIT_WORK_DIR": str(work),
+               "SECAUDIT_REPORTS_DIR": str(self.root / "reports")}
+        with mock.patch.dict(os.environ, env):
+            reports = Path(os.environ["SECAUDIT_REPORTS_DIR"])
+            R.run([apk])
+            md = (reports / f"{pkg}-report.md").read_text(encoding="utf-8")
+            sec1 = md.split("## 1. Summary", 1)[1].split("### 1.1", 1)[0]
+            self.assertIn("| High | 0 |", sec1)
+            sec3 = md.split("## 3. Positive controls / public configuration", 1)[1].split("## 4.", 1)[0]
+            self.assertIn("Defensive control", sec3)
+            row = next(line for line in (reports / "SUMMARY.md").read_text(encoding="utf-8").splitlines()
+                       if line.startswith(f"| {pkg} |"))
+            cells = [c.strip() for c in row.split("|")[1:-1]]
+            self.assertEqual([cells[2], cells[3], cells[4]], ["0", "0", "0"])
+            self.assertEqual(R.run([apk], fail_on="high"), 0)
+            self.assertEqual(R.run([apk], fail_on="critical"), 0)
+
     def test_report_warns_about_unattributed_zap_export(self):
         work = self.root / "work"
         pkg_dir = work / "com.example"
@@ -880,6 +988,84 @@ class TestRenderAppResult(unittest.TestCase):
     def tearDown(self):
         C.CONFIG.clear()
         C.CONFIG.update(self._orig_config)
+
+    def _seed_mixed_population(self, work: Path, pkg: str) -> Path:
+        """Defect + positive control + third-party + refuted finding on disk."""
+        app_work = work / pkg
+        app_work.mkdir(parents=True)
+        apk = work.parent / "app.apk"
+        apk.write_bytes(b"PK...")
+        (app_work / "apk.path").write_text(str(apk))
+        C.write_json(app_work / "inventory.json", {"package": pkg, "sha256": "abc"})
+        C.write_json(app_work / "static.json", {
+            "package": pkg,
+            "findings": [
+                {"rule_id": "NET-CLEARTEXT", "title": "Cleartext HTTP",
+                 "severity": "high", "confidence": "likely",
+                 "masvs": "MASVS-NETWORK-1", "evidence": "http://api.example.test",
+                 "location": "com/example/A.java:1"},
+                {"rule_id": "MANIFEST-PINNING", "title": "Certificate pinning configured",
+                 "severity": "info", "confidence": "confirmed",
+                 "masvs": "MASVS-NETWORK-2", "evidence": "pin-set configured",
+                 "location": "res/xml/network_security_config.xml"},
+                {"rule_id": "MANIFEST-EXPORTED", "title": "Exported SDK receiver",
+                 "severity": "medium", "confidence": "likely",
+                 "masvs": "MASVS-PLATFORM-1", "evidence": "exported SDK receiver",
+                 "location": "AndroidManifest.xml:20", "origin": "sdk",
+                 "sdk_package": "com.analytics.sdk"},
+                {"rule_id": "NET-TRUST-ALL", "title": "Permissive TrustManager",
+                 "severity": "high", "confidence": "likely",
+                 "masvs": "MASVS-NETWORK-3", "evidence": "Custom TrustManager",
+                 "location": "com/example/Pin.java:3",
+                 "arbitration": {"state": "refuted_by_observation"}},
+            ],
+        })
+        return apk
+
+    def test_positive_controls_are_defects_nowhere(self):
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            work = p / "work"
+            reports = p / "reports"
+            work.mkdir()
+            reports.mkdir()
+            apk = self._seed_mixed_population(work, "com.example.mixed")
+
+            with mock.patch.dict("os.environ", {"SECAUDIT_WORK_DIR": str(work), "SECAUDIT_REPORTS_DIR": str(reports)}):
+                C.CONFIG.setdefault("paths", {})["work"] = str(work)
+                C.CONFIG.setdefault("paths", {})["reports"] = str(reports)
+
+                res_md = R.render_app(apk)
+                md = res_md.path.read_text(encoding="utf-8")
+                sec1 = md.split("## 1. Summary", 1)[1].split("### 1.1", 1)[0]
+                # The positive control is a defensive control, not a defect: it
+                # is absent from the §1 severity counts ...
+                self.assertIn("| High | 1 |", sec1)
+                self.assertIn("| Informational | 0 |", sec1)
+                # ... absent from the §4 finding blocks ...
+                sec4 = md.split("## 4. Findings", 1)[1].split("## 5. Methodology", 1)[0]
+                self.assertIn("NET-CLEARTEXT", sec4)
+                self.assertNotIn("MANIFEST-PINNING", sec4)
+                # ... present in §3 positive controls ...
+                sec3 = md.split("## 3. Positive controls / public configuration", 1)[1].split("## 4.", 1)[0]
+                self.assertIn("Certificate pinning configured", sec3)
+                # ... and §2 still reports the control as an observed strength.
+                sec2 = md.split("## 2. Coverage by MASVS control", 1)[1].split("## 3.", 1)[0]
+                self.assertIn("| MASVS-NETWORK-2 | 0 | Informational | positive |", sec2)
+                # The §1/score relationship is self-describing next to the score.
+                self.assertIn("Population: §1 counts primary defects only (1 above)", sec1)
+
+                res_json = R.render_app(apk, fmt="json")
+                doc = json.loads(res_json.path.read_text(encoding="utf-8"))
+                self.assertEqual([f["rule_id"] for f in doc["findings"]], ["NET-CLEARTEXT"])
+                self.assertEqual([f["rule_id"] for f in doc["positives"]], ["MANIFEST-PINNING"])
+
+                res_compact = R.render_app(apk, fmt="json", compact_json=True)
+                compact_doc = json.loads(res_compact.path.read_text(encoding="utf-8"))
+                listed = ([f["rule_id"] for f in compact_doc["findings"]]
+                          + [f["rule_id"] for f in compact_doc["positives"]])
+                self.assertEqual(listed.count("MANIFEST-PINNING"), 1)
+                self.assertEqual(listed.count("NET-CLEARTEXT"), 1)
 
     def test_render_app_returns_render_result_and_properties(self):
         with tempfile.TemporaryDirectory() as td:

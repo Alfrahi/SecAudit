@@ -1031,48 +1031,6 @@
               ]
             },
             {
-              "id": "NATIVE-CERT-PINNING",
-              "name": "Certificate_pinning_indicator_in_native_library",
-              "shortDescription": {
-                "text": "Certificate pinning indicator in native library"
-              },
-              "fullDescription": {
-                "text": "Positive control: certificate or public key pinning indicator detected in native code."
-              },
-              "defaultConfiguration": {
-                "level": "note"
-              },
-              "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-NETWORK-2",
-              "properties": {
-                "security-severity": "2.0",
-                "tags": [
-                  "security",
-                  "android",
-                  "MASVS-NETWORK-2",
-                  "MASWE-0028",
-                  "CWE-295"
-                ]
-              },
-              "help": {
-                "text": "Positive control: maintain public key pins and ensure backup keys are configured."
-              },
-              "relationships": [
-                {
-                  "target": {
-                    "id": "MASVS-NETWORK-2",
-                    "index": 8,
-                    "toolComponent": {
-                      "name": "OWASP-MASVS",
-                      "index": 0
-                    }
-                  },
-                  "kinds": [
-                    "relevant"
-                  ]
-                }
-              ]
-            },
-            {
               "id": "NATIVE-KEYSTORE",
               "name": "Hardware_keystore_integration_indicator_in_native_library",
               "shortDescription": {
@@ -3552,53 +3510,6 @@
             },
             "reachability": "any_app",
             "reachabilityAnnotation": "(5 any app; 0 unresolved edge(s))"
-          }
-        },
-        {
-          "ruleId": "NATIVE-CERT-PINNING",
-          "kind": "informational",
-          "level": "note",
-          "message": {
-            "text": "Certificate pinning indicator in native library: 1 literal(s) in 1 library(ies); impact: Positive control: certificate or public key pinning indicator detected in native code."
-          },
-          "locations": [
-            {
-              "physicalLocation": {
-                "artifactLocation": {
-                  "uri": "lib/arm64-v8a/libnative-test.so"
-                }
-              }
-            }
-          ],
-          "partialFingerprints": {
-            "primaryLocationHash": "e7cf134c7cdf404a28ac0662388cd80f63b6f77979f8f757ea104890aa2cf13d",
-            "primaryLocationLineHash": "2c5d0c15724bf6b22564ec956e6eb32f333ee8aaa84e2ef1fb9cc97c88ec8f66"
-          },
-          "suppressions": [
-            {
-              "kind": "inSource",
-              "justification": "Positive security control"
-            }
-          ],
-          "properties": {
-            "severity": "info",
-            "confidence": "confirmed",
-            "security-severity": "2.0",
-            "precision": "very-high",
-            "sources": [
-              "static"
-            ],
-            "runtimeJoinKey": {
-              "canonical_rule_id": "NATIVE-CERT-PINNING",
-              "entity_id": "lib/arm64-v8a/libnative-test.so",
-              "class_name": "",
-              "smali_class": "",
-              "method": "",
-              "hook_class": "",
-              "hook_method": "",
-              "discriminator": "lib/arm64-v8a/libnative-test.so",
-              "join_id": "NATIVE-CERT-PINNING|lib/arm64-v8a/libnative-test.so"
-            }
           }
         },
         {

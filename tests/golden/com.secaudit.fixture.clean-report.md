@@ -18,10 +18,11 @@ _Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); 1 p
 | High | 0 |
 | Medium | 0 |
 | Low | 0 |
-| Informational | 5 |
+| Informational | 1 |
 | Heuristic leads (Appendix B) | 1 |
 
 **Risk score: 100/100** — no material findings
+_Population: §1 counts primary defects only (1 above); the risk score additionally weighs heuristic leads (Appendix B) and third-party SDK findings at `scan.thirdparty_weight` = 0.5 — 0 scorable finding(s) consumed. Positive controls, suppressed, and arbitrated-downgraded findings never move the score._
 
 ```text
 Score: 100 (no material findings)
@@ -77,10 +78,6 @@ _Control coverage (24 controls, pessimistic roll-up): `not_tested`: 13, `not_run
 | Rule | Worst severity | Findings | Occurrences |
 |---|---|---|---|
 | `MANIFEST-EXPORTED-COMPONENTS` | Informational | 1 | 1 |
-| `MANIFEST-PINNING` | Informational | 1 | 1 |
-| `MANIFEST-SIGNING-MODERN` | Informational | 1 | 1 |
-| `PLAT-SCREEN-PROTECTION` | Informational | 1 | 1 |
-| `SECRET-GOOGLE-API` | Informational | 1 | 1 |
 
 
 ## 2. Coverage by MASVS control
@@ -93,7 +90,7 @@ _Control coverage (24 controls, pessimistic roll-up): `not_tested`: 13, `not_run
 | MASVS-RESILIENCE-1 | 0 | Informational | positive | — |
 | MASVS-STORAGE-2 | 0 | Informational | positive | — |
 
-_Population: primary (`confirmed`/`likely`) and arbitration-downgraded first-party findings (excluding Appendix B potential leads and third-party SDK findings; suppressed-only controls appear as `accepted risk`)._
+_Population: primary defects (`confirmed`/`likely`), positive controls, and arbitration-downgraded first-party findings (excluding Appendix B potential leads and third-party SDK findings; suppressed-only controls appear as `accepted risk`)._
 
 _No failures for a control means no defect was *detected*, not that the
 control was exhaustively verified; "positive" rows are controls observed in
@@ -123,71 +120,6 @@ the app (for example `CertificatePinner` or encrypted DataStore in use)._
 - **Remediation:** Review each entry and confirm it is intentional.
 - **Verification:** Decoded AndroidManifest.xml export analysis.
 - **Reachability:** `launcher` — (1 internal, 1 launcher; 0 unresolved edge(s))
-
-### 2. Certificate pinning configured in network_security_config
-
-- **ID:** MANIFEST-PINNING
-- **Severity:** Informational
-- **MASVS:** MASVS-NETWORK-2
-- **Confidence:** confirmed
-- **Source:** static
-- **Location:** `res/xml/`
-- **Evidence:** api.example.com
-- **CWE:** CWE-295
-- **Description:** At least one <domain-config> declares a <pin-set> with certificate pins, binding the app to specific CAs or keys.
-- **Impact:** Positive control: pinning raises the bar for on-path interception on pinned hosts. Note pins carry an expiration date that must be maintained.
-- **Remediation:** No action - this is a strength. Keep pin sets and their expiration dates maintained, and ship a backup pin.
-- **Verification:** Decoded res/xml/network_security_config.xml contains a <pin-set> under the relevant <domain-config>.
-
-### 3. APK signed with modern signature schemes (v2/v3+)
-
-- **ID:** MANIFEST-SIGNING-MODERN
-- **Severity:** Informational
-- **MASVS:** MASVS-RESILIENCE-1
-- **Confidence:** confirmed
-- **Source:** static
-- **Location:** `APK signature`
-- **Evidence:** APK is signed with modern signature schemes: v2 scheme (APK Signature Scheme v2), v3 scheme (APK Signature Scheme v3)
-- **CWE:** CWE-345
-- **Description:** The APK is signed with modern APK Signature Scheme v2/v3, protecting both archive contents and ZIP metadata against modification.
-- **Impact:** Positive control: APK is protected by full-archive cryptographic signing schemes against tampering and Janus attacks.
-- **Remediation:** Maintain modern APK signature scheme v2 and v3/v4 signing in build and release pipelines.
-- **Verification:** Run `apksigner verify --verbose <apk>` and confirm v2/v3/v4 schemes are verified.
-
-### 4. Screen capture and recents snapshot protection enabled
-
-- **ID:** PLAT-SCREEN-PROTECTION
-- **Severity:** Informational
-- **MASVS:** MASVS-PRIVACY-1
-- **Confidence:** confirmed
-- **Source:** static
-- **Location:** `com/secaudit/fixture/clean/MainActivity.java:84`
-- **Evidence:** 1 occurrence(s) across 1 file(s) [static call site: onCreate]
-**More:** `com/secaudit/fixture/clean/MainActivity.java:84`
-- **CWE:** CWE-200
-- **Description:** Positive control: screen capture or recent-apps task snapshot capture is restricted on the UI surface.
-- **Remediation:** Maintain FLAG_SECURE, setRecentsScreenshotEnabled(false), and SecureFlagPolicy.SecureOn across all authentication, payment, and secret screens.
-- **Verification:** Confirm sensitive activities and dialogs retain FLAG_SECURE / setRecentsScreenshotEnabled(false) and test task switcher thumbnails.
-```text
-getWindow().setFlags(8192, 8192);
-```
-
-### 5. Hardcoded Google API key
-
-- **ID:** SECRET-GOOGLE-API
-- **Severity:** Informational
-- **MASVS:** MASVS-STORAGE-2
-- **Confidence:** likely
-- **Source:** static
-- **Location:** `res/values/strings.xml:4`
-- **Evidence:** Hardcoded public_client_key in resource file (Google API key; public client key, verify restrictions in Google Cloud Console); surface: resource
-- **CWE:** CWE-798
-- **Description:** Hardcoded Google API key found in source code; public client key, verify restrictions in Google Cloud Console.
-- **Remediation:** Restrict the Google API key in Google Cloud Console by Android package name and SHA-1 signing certificate fingerprint.
-- **Verification:** Check Google Cloud Console credentials page to ensure application and API restrictions are active.
-```text
-<string name="google_api_key">[REDACTED]</string>
-```
 
 
 

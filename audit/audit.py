@@ -1062,15 +1062,17 @@ def _run_report_stage(report_mod, apks: list[Path], args, *, cfg: C.Config, stri
                     # whole render pipeline for the history document.  Same
                     # split build_json_report_doc uses, so history tracks every
                     # bucket the regression gate sees: third-party findings are
-                    # recorded as sdk (not first-party primary) and refuted
-                    # findings are tracked instead of dropped.  Positive
-                    # controls stay inside primary; history derives their
-                    # bucket from the finding's own state, like --compare does.
+                    # recorded as sdk (not first-party primary), refuted
+                    # findings are tracked instead of dropped, and positive
+                    # controls are recorded in their own bucket — primary is
+                    # defects-only, matching the report's population.
                     findings = report_mod.load_findings(wd.name, cfg=cfg)
                     suppressed = [f for f in findings if f.get("suppressed")]
                     active = [f for f in findings if not f.get("suppressed")]
-                    sdk_findings = [f for f in active if f.get("origin") == "sdk"]
-                    app_findings = [f for f in active if f.get("origin") != "sdk"]
+                    positives = [f for f in active if report_mod._is_positive(f)]
+                    defects = [f for f in active if not report_mod._is_positive(f)]
+                    sdk_findings = [f for f in defects if f.get("origin") == "sdk"]
+                    app_findings = [f for f in defects if f.get("origin") != "sdk"]
                     primary, leads, refuted = report_mod.partition_app_findings(app_findings)
                     doc = {
                         "metadata": {"pkg": wd.name},
@@ -1079,6 +1081,7 @@ def _run_report_stage(report_mod, apks: list[Path], args, *, cfg: C.Config, stri
                         "suppressed": suppressed,
                         "sdk_findings": sdk_findings,
                         "refuted_findings": refuted,
+                        "positives": positives,
                     }
                     delta = continuous.trend_summary(wd, doc, cfg=cfg)
                     continuous.record_history(wd, doc, cfg=cfg)

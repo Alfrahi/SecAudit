@@ -44,10 +44,10 @@ ul { padding-left: 2em; }
 <tr><td>High</td><td>14</td></tr>
 <tr><td>Medium</td><td>9</td></tr>
 <tr><td>Low</td><td>1</td></tr>
-<tr><td>Informational</td><td>3</td></tr>
+<tr><td>Informational</td><td>2</td></tr>
 <tr><td>Heuristic leads (Appendix B)</td><td>17</td></tr>
 </table>
-<p><strong>Risk score: 5/100</strong> — critical</p>
+<p><strong>Risk score: 5/100</strong> — critical _Population: §1 counts primary defects only (31 above); the risk score additionally weighs heuristic leads (Appendix B) and third-party SDK findings at <code>scan.thirdparty_weight</code> = 0.5 — 43 scorable finding(s) consumed. Positive controls, suppressed, and arbitrated-downgraded findings never move the score._</p>
 <pre><code>Score: 5 (critical)
 Base: 100 - total_penalty(146.6750) -&gt; raw_score=5
   critical: count=5 total_weight=4.5000 weight=40.0 cap=80.0 penalty=71.5681
@@ -122,7 +122,6 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <tr><td><code>STORE-EXTERNAL</code></td><td>Medium</td><td>1</td><td>1</td></tr>
 <tr><td><code>MANIFEST-SDK</code></td><td>Low</td><td>1</td><td>1</td></tr>
 <tr><td><code>MANIFEST-EXPORTED-COMPONENTS</code></td><td>Informational</td><td>1</td><td>1</td></tr>
-<tr><td><code>NATIVE-CERT-PINNING</code></td><td>Informational</td><td>1</td><td>1</td></tr>
 <tr><td><code>NATIVE-KEYSTORE</code></td><td>Informational</td><td>1</td><td>1</td></tr>
 </table>
 <h2 id="2-coverage-by-masvs-control">2. Coverage by MASVS control</h2>
@@ -140,7 +139,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <tr><td>MASVS-STORAGE-1</td><td>3</td><td>Medium</td><td>fail</td><td>Data written to external storage; Sensitive value written to SharedPreferences, DataStore, or private file without encryption; android:allowBackup=true (data extractable via backup transport)</td></tr>
 <tr><td>MASVS-STORAGE-2</td><td>3</td><td>Critical</td><td>fail</td><td>Hardcoded JSON Web Token (JWT); Hardcoded Stripe live secret key</td></tr>
 </table>
-<p>_Population: primary (<code>confirmed</code>/<code>likely</code>) and arbitration-downgraded first-party findings (excluding Appendix B potential leads and third-party SDK findings; suppressed-only controls appear as <code>accepted risk</code>)._</p>
+<p>_Population: primary defects (<code>confirmed</code>/<code>likely</code>), positive controls, and arbitration-downgraded first-party findings (excluding Appendix B potential leads and third-party SDK findings; suppressed-only controls appear as <code>accepted risk</code>)._</p>
 <p>_No failures for a control means no defect was *detected*, not that the control was exhaustively verified; &quot;positive&quot; rows are controls observed in the app (for example <code>CertificatePinner</code> or encrypted DataStore in use)._</p>
 <h2 id="3-positive-controls-public-configuration">3. Positive controls / public configuration</h2>
 <ul>
@@ -679,25 +678,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Verification:</strong> Decoded AndroidManifest.xml export analysis.</li>
 <li><strong>Reachability:</strong> <code>any_app</code> — (5 any app; 0 unresolved edge(s))</li>
 </ul>
-<h3 id="31-certificate-pinning-indicator-in-native-library">31. Certificate pinning indicator in native library</h3>
-<ul>
-<li><strong>ID:</strong> NATIVE-CERT-PINNING</li>
-<li><strong>Severity:</strong> <span class="badge sev-informational">Informational</span></li>
-<li><strong>MASVS:</strong> MASVS-NETWORK-2</li>
-<li><strong>Confidence:</strong> confirmed</li>
-<li><strong>Source:</strong> static</li>
-<li><strong>Location:</strong> <code>lib/arm64-v8a/libnative-test.so</code></li>
-<li><strong>Evidence:</strong> 1 literal(s) in 1 library(ies); impact: Positive control: certificate or public key pinning indicator detected in native code.</li>
-</ul>
-<p><strong>More:</strong> <code>lib/arm64-v8a/libnative-test.so</code></p>
-<ul>
-<li><strong>CWE:</strong> CWE-295</li>
-<li><strong>Description:</strong> Positive control: certificate or public key pinning indicator detected in native code.</li>
-<li><strong>Remediation:</strong> Positive control: maintain public key pins and ensure backup keys are configured.</li>
-<li><strong>Verification:</strong> Confirm native certificate pinning remains valid and pins are rotated appropriately.</li>
-</ul>
-<pre><code>cert_pinner</code></pre>
-<h3 id="32-hardware-keystore-integration-indicator-in-native-library">32. Hardware keystore integration indicator in native library</h3>
+<h3 id="31-hardware-keystore-integration-indicator-in-native-library">31. Hardware keystore integration indicator in native library</h3>
 <ul>
 <li><strong>ID:</strong> NATIVE-KEYSTORE</li>
 <li><strong>Severity:</strong> <span class="badge sev-informational">Informational</span></li>
