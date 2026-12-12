@@ -70,7 +70,7 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1723 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1728 passed,
   6 skipped (~60s). No device or network is touched, but the fixture-pipeline
   tests in `TestFindingIdentityStability` do invoke apktool/jadx, so a checkout
   without the vendored tools is not assumed green. (The count is asserted
@@ -219,8 +219,10 @@ discrepancy and fix the right doc — don't silently pick one.
   delete a re-export.  Anything else is a dead seam and must be deleted from
   both the import block and `__all__`; the per-facade private counts are
   ratcheted downward in `PINNED_PRIVATE_COUNTS` (F8 trimmed 31 dead names:
-  179 → 150 private re-exports), so widening the surface is a deliberate,
-  test-failing act.
+  179 → 150 private re-exports; the one documented widening since is
+  `lib.static` 28 → 31 for the shared private occurrence-prose rewriter,
+  its file-count extractor, and the suffix helper the fold/merge adjusters
+  call), so widening the surface is a deliberate, test-failing act.
 - Plugins — external analyzers are subprocess-only; their Python is *never*
   imported into the SecAudit process.  The host is `audit/lib/plugins/runner.py`
   (discovery of `audit/plugins/<name>/plugin.json`, manifest validation with a

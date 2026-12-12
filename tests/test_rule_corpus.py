@@ -846,6 +846,23 @@ class TestSmaliRuleCorpus(unittest.TestCase):
                 '    const/high16 v0, 0x4000000\n    invoke-static {p0, v1, v2, v0}, Landroid/app/PendingIntent;->getActivity(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;',
             ],
         ),
+        "IPC-PENDING-MUTABLE": (
+            [
+                '    invoke-static {p0, v1, v2, v3}, Landroid/app/PendingIntent;->getBroadcast(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;',
+                '    invoke-virtual {p0, v1, v2, v3}, Landroid/app/PendingIntent;->getActivity(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;',
+                # A later reassignment invalidates an earlier immutable constant.
+                '    const/high16 v3, 0x4000000\n    sget v3, Landroid/app/PendingIntent;->FLAG_MUTABLE:I\n    invoke-static {p0, v1, v2, v3}, Landroid/app/PendingIntent;->getBroadcast(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;',
+            ],
+            [
+                '    invoke-virtual {p0, v1}, Landroid/app/PendingIntent;->send(Landroid/content/Context;ILandroid/content/Intent;)V',
+                '    const/high16 v3, 0x4000000\n    invoke-static {p0, v1, v2, v3}, Landroid/app/PendingIntent;->getBroadcast(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;',
+                '    sget v3, Landroid/app/PendingIntent;->FLAG_IMMUTABLE:I\n    invoke-static {p0, v1, v2, v3}, Landroid/app/PendingIntent;->getBroadcast(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;',
+                # Flags flowing through move or bitwise assembly stay immutable.
+                '    const/high16 v0, 0x4000000\n    move v3, v0\n    invoke-static {p0, v1, v2, v3}, Landroid/app/PendingIntent;->getBroadcast(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;',
+                '    const/high16 v3, 0x4000000\n    const/high16 v4, 0x8000000\n    or-int/2addr v3, v4\n    invoke-static {p0, v1, v2, v3}, Landroid/app/PendingIntent;->getBroadcast(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;',
+                '    const/4 v3, 0x0\n    const/high16 v4, 0x4000000\n    or-int v3, v3, v4\n    invoke-static {p0, v1, v2, v3}, Landroid/app/PendingIntent;->getBroadcast(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;',
+            ],
+        ),
         "STORE-MODE": (
             [
                 '    const/4 v1, 0x1\n    invoke-virtual {p0, v0, v1}, Landroid/content/Context;->getSharedPreferences(Ljava/lang/String;I)Landroid/content/SharedPreferences;',

@@ -792,7 +792,10 @@ class TestFacadePrivateReExportTax(unittest.TestCase):
     PINNED_PRIVATE_COUNTS = {
         "lib.common": 18,
         "lib.report": 46,
-        "lib.static": 28,
+        # 31: static's fold/merge adjusters share static_common's private
+        # occurrence-prose rewriter, its file-count extractor, and the
+        # suffix helper (one home for the evidence format).
+        "lib.static": 31,
         "lib.dynamic": 59,
     }
 

@@ -969,6 +969,129 @@ class TestNewRulesNativeAndFallback(unittest.TestCase):
         (glide / "G.smali").write_text('const-string v0, "http://api.example.test/v1"')
         self.assertEqual(S.scan_smali(self.src / "smali"), [])
 
+    def test_smali_pending_intent_creation_flagged_and_anchored_first(self):
+        # The smali twin of the Java IPC-PENDING-MUTABLE rule: a class jadx
+        # could not decompile that creates a mutable PendingIntent must not
+        # lose the base detection.  The finding anchors to the FIRST live
+        # occurrence (scan order), never to an arbitrary last-per-file hit.
+        app = self.src / "smali" / "com" / "app"
+        app.mkdir(parents=True)
+        (app / "Multi.smali").write_text(
+            ".class public Lcom/app/Multi;\n"
+            ".super Ljava/lang/Object;\n"
+            ".method public first()V\n"
+            "    .locals 1\n"
+            "    invoke-static {}, Landroid/app/PendingIntent;->getBroadcast(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;\n"
+            "    move-result-object v0\n"
+            "    return-void\n"
+            ".end method\n"
+            ".method public second()V\n"
+            "    .locals 1\n"
+            "    invoke-static {}, Landroid/app/PendingIntent;->getActivity(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;\n"
+            "    move-result-object v0\n"
+            "    return-void\n"
+            ".end method\n")
+        findings = S.scan_smali(self.src)
+        mutable = [f for f in findings if f.rule_id == "IPC-PENDING-MUTABLE"]
+        self.assertEqual(len(mutable), 1)
+        f = mutable[0]
+        self.assertEqual(f.extra["occurrences"], 2)
+        self.assertEqual(f.location, "smali/com/app/Multi.smali:5")
+        self.assertIn("getBroadcast", f.snippet)
+        self.assertNotIn("getActivity", f.snippet)
+        self.assertEqual(f.extra["locations"][0]["line"], 5)
+
+    def test_smali_pending_intent_mutable_parity_with_java_rule(self):
+        # Canonical-id parity: the smali twin must agree with the Java rule,
+        # which never flags an explicitly immutable PendingIntent (inline
+        # FLAG_IMMUTABLE, an sget of the constant, or the flags register
+        # holding the immutable bit — last assignment before the call wins).
+        def smali(setup: str, call: str) -> str:
+            return (
+                ".class public Lcom/app/Imm;\n"
+                ".super Ljava/lang/Object;\n"
+                ".method public send(Landroid/content/Context;)V\n"
+                "    .locals 4\n"
+                "    new-instance v0, Landroid/content/Intent;\n"
+                "    invoke-direct {v0}, Landroid/content/Intent;-><init>()V\n"
+                f"    {setup}\n"
+                f"    {call}\n"
+                "    return-void\n"
+                ".end method\n"
+            )
+
+        def fires(setup: str, call: str) -> bool:
+            app = self.src / "smali" / "com" / "app"
+            app.mkdir(parents=True, exist_ok=True)
+            (app / "Imm.smali").write_text(smali(setup, call))
+            return any(
+                f.rule_id == "IPC-PENDING-MUTABLE"
+                for f in S.scan_smali(self.src)
+            )
+
+        get_bc = ("invoke-static {p0, v2, v0, v3}, Landroid/app/PendingIntent;->"
+                  "getBroadcast(Landroid/content/Context;ILandroid/content/Intent;I)"
+                  "Landroid/app/PendingIntent;")
+        # Recommended practice (explicitly immutable) stays silent on smali,
+        # exactly as it does on the jadx path.
+        self.assertFalse(fires("const/high16 v3, 0x4000000", get_bc))
+        self.assertFalse(fires("sget v3, Landroid/app/PendingIntent;->FLAG_IMMUTABLE:I", get_bc))
+        # ... including flags flowing through move or or-int assembly (the
+        # same instruction semantics the graph handler-fact scan models).
+        self.assertFalse(fires("const/high16 v0, 0x4000000\n    move v3, v0", get_bc))
+        self.assertFalse(fires(
+            "const/high16 v3, 0x4000000\n    const/high16 v4, 0x8000000\n    or-int/2addr v3, v4", get_bc))
+        self.assertFalse(fires(
+            "const/4 v3, 0x0\n    const/high16 v4, 0x4000000\n    or-int v3, v3, v4", get_bc))
+        # Last assignment before the call decides — a later reassignment
+        # (const or an sget of a different flag) invalidates an earlier
+        # immutable constant.
+        self.assertFalse(fires(
+            "const/high16 v3, 0x2000000\n    const/high16 v3, 0x4000000", get_bc))
+        self.assertTrue(fires(
+            "sget v3, Landroid/app/PendingIntent;->FLAG_IMMUTABLE:I\n    const/high16 v3, 0x2000000", get_bc))
+        self.assertTrue(fires(
+            "const/high16 v3, 0x4000000\n    sget v3, Landroid/app/PendingIntent;->FLAG_MUTABLE:I", get_bc))
+        # Mutable, unspecified (0), and non-immutable flag combinations fire.
+        self.assertTrue(fires("const/high16 v3, 0x2000000", get_bc))
+        self.assertTrue(fires("const/4 v3, 0x0", get_bc))
+        self.assertTrue(fires("const/high16 v3, 0x8000000", get_bc))
+        self.assertTrue(fires("sget v3, Landroid/app/PendingIntent;->FLAG_MUTABLE:I", get_bc))
+        # invoke-static/range: the flags register is the range upper bound.
+        self.assertFalse(fires(
+            "const/high16 v3, 0x4000000",
+            "invoke-static/range {v0 .. v3}, Landroid/app/PendingIntent;->"
+            "getBroadcast(Landroid/content/Context;ILandroid/content/Intent;I)"
+            "Landroid/app/PendingIntent;"))
+        # A ".method" occurrence inside a comment between the flag load and
+        # the call must not truncate the simulation window.
+        self.assertFalse(fires(
+            "const/high16 v3, 0x4000000\n    # note: the old .method signature differed", get_bc))
+        # A commented-out call is recorded as a comment-only info finding
+        # (like every other rule), not swallowed by the immutable skip.
+        app = self.src / "smali" / "com" / "app"
+        app.mkdir(parents=True, exist_ok=True)
+        (app / "Imm.smali").write_text(
+            ".class public Lcom/app/Imm;\n"
+            ".super Ljava/lang/Object;\n"
+            ".method public send(Landroid/content/Context;)V\n"
+            "    .locals 1\n"
+            "#    invoke-static {}, Landroid/app/PendingIntent;->getBroadcast(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;\n"
+            "    return-void\n"
+            ".end method\n")
+        commented = [f for f in S.scan_smali(self.src) if f.rule_id == "IPC-PENDING-MUTABLE"]
+        self.assertEqual(len(commented), 1)
+        self.assertTrue(commented[0].extra.get("comment_only"))
+        self.assertEqual(commented[0].severity, "info")
+        # And the Java engine agrees on the equivalent source.
+        java = (
+            "class Imm { void send(Context c) {\n"
+            "    PendingIntent.getBroadcast(c, 0, new Intent(), PendingIntent.FLAG_IMMUTABLE);\n"
+            "} }\n")
+        (self.src / "Imm.java").write_text(java)
+        self.assertFalse(any(
+            f.rule_id == "IPC-PENDING-MUTABLE" for f in S.scan_code(self.src)))
+
     # ---------------- manifest permission tier ----------------
 
     def test_manifest_query_all_packages_is_reported(self):

@@ -564,6 +564,191 @@ class TestComponentPermissionGraph(unittest.TestCase):
             self.assertIn("CHAIN-PENDINGINTENT-HIJACK", ids)
             self.assertNotIn("IPC-PENDING-MUTABLE", ids)
 
+    def test_smali_handler_facts_cover_multi_dex_roots_with_prefix(self):
+        """Every smali_classesN root feeds handler facts, with prefixes intact.
+
+        A multi-dex apktool tree decodes later dexes into smali_classes2/
+        and beyond; scanning only smali/ made classes jadx could not
+        decompile vanish from the graph entirely.  Reported file/location
+        paths must keep the smali-root prefix so graph-derived locations
+        match the apktool-relative form the smali rule scanner reports.
+        """
+        smali2 = (
+            ".class public Lcom/demo/late/LateSender;\n"
+            ".super Ljava/lang/Object;\n"
+            ".method public send(Landroid/content/Context;)V\n"
+            "    .locals 4\n"
+            "    new-instance v0, Landroid/content/Intent;\n"
+            "    invoke-direct {v0}, Landroid/content/Intent;-><init>()V\n"
+            "    const/4 v2, 0x0\n"
+            "    const/high16 v3, 0x2000000\n"
+            "    invoke-static {p0, v2, v0, v3}, Landroid/app/PendingIntent;->getBroadcast(Landroid/content/Context;ILandroid/content/Intent;I)Landroid/app/PendingIntent;\n"
+            "    return-void\n"
+            ".end method\n"
+        )
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            ap = root / "apktool"
+            _write_tree(ap, {
+                "AndroidManifest.xml": (
+                    '<?xml version="1.0" encoding="utf-8"?>\n'
+                    '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.demo.mt">\n'
+                    '  <uses-sdk android:targetSdkVersion="34"/>\n'
+                    '  <application><activity android:name=".A" android:exported="true"/></application>\n'
+                    '</manifest>\n'
+                ),
+                "smali/com/demo/keep/Keeper.smali": (
+                    ".class public Lcom/demo/keep/Keeper;\n"
+                    ".super Ljava/lang/Object;\n"
+                ),
+                "smali_classes2/com/demo/late/LateSender.smali": smali2,
+            })
+            facts, pis = SG._scan_smali_handler_facts([ap / "smali", ap / "smali_classes2"])
+            self.assertIn("com.demo.keep.Keeper", facts)
+            self.assertIn("com.demo.late.LateSender", facts)
+            self.assertEqual(
+                [p["file"] for p in pis],
+                ["smali_classes2/com/demo/late/LateSender.smali"])
+            self.assertTrue(pis[0]["location"].startswith("smali_classes2/"))
+            # A single root still works (backward-compatible call form).
+            facts1, pis1 = SG._scan_smali_handler_facts(ap / "smali_classes2")
+            self.assertEqual(
+                [p["file"] for p in pis1],
+                ["smali_classes2/com/demo/late/LateSender.smali"])
+            # build_component_graph discovers every root from the apktool tree.
+            md = S.parse_manifest(ap / "AndroidManifest.xml")
+            graph = SG.build_component_graph(md, ap=ap, java_src=None)
+            self.assertEqual(
+                [p["file"] for p in graph.get("pending_intents", [])],
+                ["smali_classes2/com/demo/late/LateSender.smali"])
+            self.assertIn(
+                "CHAIN-PENDINGINTENT-HIJACK",
+                {c["rule_id"] for c in graph.get("chains", [])})
+
+    def test_fold_keeps_base_rule_when_location_sample_is_truncated(self):
+        """Dropping the base rule requires a complete location sample.
+
+        `locations` is capped at the evidence-locations cap: when every
+        SAMPLED location is chain-covered but `occurrences` exceeds the
+        sample, the un-sampled tail was never verified against the chain
+        rule — dropping the finding would hide it.  The base finding stays
+        with the covered sample folded out and the residual count noted in
+        the evidence; a complete sample still drops outright.
+        """
+        covered = [{"file": f"com/demo/A{i}.java", "line": i + 1} for i in range(15)]
+        chain = RM.Finding(
+            rule_id="CHAIN-PENDINGINTENT-HIJACK", title="t", severity="high",
+            masvs="MASVS-PLATFORM-3", confidence="likely", evidence="e",
+            location="com/demo/A0.java:1", snippet="s",
+            description="d", impact="d", remediation="r", verify="v",
+            extra={"occurrences": 15, "locations": covered},
+        )
+
+        def mk_base(occ: int, locs: list[dict]) -> RM.Finding:
+            return RM.Finding(
+                rule_id="IPC-PENDING-MUTABLE", title="t", severity="medium",
+                masvs="MASVS-PLATFORM-3", confidence="potential",
+                evidence=SC._occurrence_prose(occ, len({ln["file"] for ln in locs})),
+                location=f"{locs[0]['file']}:{locs[0]['line']}", snippet="s",
+                description="d", impact="d", remediation="r", verify="v",
+                extra={"occurrences": occ, "locations": list(locs)},
+            )
+
+        # Truncated sample: 20 occurrences, 15 sampled, all chain-covered.
+        base = mk_base(20, covered)
+        findings = [base, chain]
+        S._fold_chain_overlaps(findings, {})
+        self.assertIn("IPC-PENDING-MUTABLE", {f.rule_id for f in findings})
+        self.assertEqual(base.extra["occurrences"], 5)
+        self.assertEqual(base.extra["locations"], [])
+        self.assertIn("5 occurrence(s) beyond the reported location sample", base.evidence)
+        # A qualifier after the occurrence lead-in (test/mock marker) survives
+        # the evidence rewrite.
+        base_marked = mk_base(20, covered)
+        base_marked.evidence += "; test/mock source path"
+        base_marked.extra["test_code"] = True
+        findings_marked = [base_marked, chain]
+        S._fold_chain_overlaps(findings_marked, {})
+        self.assertIn(
+            "5 occurrence(s) beyond the reported location sample "
+            "(sampled sites are chain-covered); test/mock source path",
+            base_marked.evidence)
+        # Boundary: a complete sample (occurrences == len(locations)) drops.
+        base_complete = mk_base(15, covered)
+        findings2 = [base_complete, chain]
+        S._fold_chain_overlaps(findings2, {})
+        self.assertNotIn("IPC-PENDING-MUTABLE", {f.rule_id for f in findings2})
+
+    def test_partial_smali_merge_recomputes_evidence_prose(self):
+        """The merged finding's occurrence prose must match its counts.
+
+        The partial-smali merge adds smali occurrences and re-caps the
+        location list; without recomputing the evidence lead-in it kept
+        reading "2 occurrence(s) across 1 file(s)" above an
+        "Occurrences: 3" extra.  Non-merged smali findings pass through
+        for the caller to append.
+        """
+        jadx = RM.Finding(
+            rule_id="IPC-PENDING-MUTABLE", title="t", severity="medium",
+            masvs="MASVS-PLATFORM-3", confidence="potential",
+            evidence="2 occurrence(s) across 1 file(s)",
+            location="com/demo/A.java:1", snippet="s",
+            description="d", impact="d", remediation="r", verify="v",
+            extra={"occurrences": 2, "locations": [
+                {"file": "com/demo/A.java", "line": 1},
+                {"file": "com/demo/A.java", "line": 9},
+            ]},
+        )
+        smali = RM.Finding(
+            rule_id="IPC-PENDING-MUTABLE", title="t", severity="medium",
+            masvs="MASVS-PLATFORM-3", confidence="potential",
+            evidence="1 occurrence(s) in smali",
+            location="smali/com/demo/A.smali:7", snippet="s",
+            description="d", impact="d", remediation="r", verify="v",
+            extra={"occurrences": 1, "locations": [
+                {"file": "smali/com/demo/A.smali", "line": 7},
+            ]},
+        )
+        passed = S._merge_partial_smali([jadx], [smali])
+        self.assertEqual(passed, [])
+        self.assertEqual(jadx.extra["occurrences"], 3)
+        self.assertEqual(jadx.evidence, "3 occurrence(s) across 2 file(s)")
+        self.assertEqual(len(jadx.extra["locations"]), 3)
+        # The merged file count never drops below what the jadx prose stated:
+        # that count was exact for the uncapped jadx hit list, while the
+        # merged location sample may be capped.
+        jadx2 = RM.Finding(
+            rule_id="IPC-PENDING-MUTABLE", title="t", severity="medium",
+            masvs="MASVS-PLATFORM-3", confidence="potential",
+            evidence="2 occurrence(s) across 5 file(s)",
+            location="com/demo/A.java:1", snippet="s",
+            description="d", impact="d", remediation="r", verify="v",
+            extra={"occurrences": 2, "locations": [
+                {"file": "com/demo/A.java", "line": 1},
+                {"file": "com/demo/B.java", "line": 9},
+            ]},
+        )
+        smali2 = RM.Finding(
+            rule_id="IPC-PENDING-MUTABLE", title="t", severity="medium",
+            masvs="MASVS-PLATFORM-3", confidence="potential",
+            evidence="1 occurrence(s) in smali",
+            location="smali/com/demo/C.smali:7", snippet="s",
+            description="d", impact="d", remediation="r", verify="v",
+            extra={"occurrences": 1, "locations": [
+                {"file": "smali/com/demo/C.smali", "line": 7},
+            ]},
+        )
+        S._merge_partial_smali([jadx2], [smali2])
+        self.assertEqual(jadx2.extra["occurrences"], 3)
+        self.assertEqual(jadx2.evidence, "3 occurrence(s) across 5 file(s)")
+        other = RM.Finding(
+            rule_id="CRYPTO-ECB", title="t", severity="high",
+            masvs="MASVS-CRYPTO-1", confidence="likely",
+            evidence="e", location="x", snippet="s",
+            description="d", impact="d", remediation="r", verify="v",
+        )
+        self.assertEqual(S._merge_partial_smali([], [other]), [other])
+
     def test_pipeline_folds_chain_rule_after_code_findings_exist(self):
         """_fold_chain_overlaps must run after scan_code, not before it.
 

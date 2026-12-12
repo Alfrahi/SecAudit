@@ -28,6 +28,7 @@ from .static_common import (
     _normalize_ident_words,
     _split_top_level_args,
     _strip_comments_preserve_lines,
+    _occurrence_prose,
 )
 from .static_webview import (
     _INTENT_TAINT_RE as _WV_INTENT_TAINT_RE,
@@ -1263,7 +1264,7 @@ def scan_code(src: Path, target_sdk: int | None = None,
             if k:
                 extra["key"] = k
         conf = "potential" if comment_only else (locs[0].get("confidence") or rule.get("confidence", "potential"))
-        ev_text = f"{len(locs)} occurrence(s) across {len(by_file)} file(s)"
+        ev_text = _occurrence_prose(len(locs), len(by_file))
         if has_test_code:
             ev_text += "; test/mock source path"
         findings.append(RM.Finding(

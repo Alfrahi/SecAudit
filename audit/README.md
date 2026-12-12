@@ -231,7 +231,7 @@ globals may be given before or after the command at any nesting depth.
 |---|---|
 | `preflight` | Checks every tool, device, MobSF and ZAP (and compares versions against tool_versions.json) |
 | `inventory [--apk X] [--platform P]` | SHA-256, signer cert, aapt badging, SDK levels (supports `.apk`, `.aab`, and `.ipa` `Info.plist`) |
-| `static [--apk X] [--platform P] [--no-decompile] [--no-cache] [--include-sdk-sources] [--ios-optional-tools]` | apktool + jadx + 179 MASVS rules (Java, native `.so`, smali fallback; plus 35 manifest/resource/graph rules — 214 entries across 161 distinct ids) + component/permission graph + WebView trust-boundary analysis + bounded cross-platform asset/snapshot scan (supports `.apk`, `.aab`, and `.ipa` `Info.plist`/entitlements/Mach-O scan). `--ios-optional-tools` lets the iOS Mach-O analysis call the optional `rizin`/`ipsw` helpers when installed (overrides `config.json: ios.enable_optional_tools`); Android-only stages ignore it |
+| `static [--apk X] [--platform P] [--no-decompile] [--no-cache] [--include-sdk-sources] [--ios-optional-tools]` | apktool + jadx + 180 MASVS rules (Java, native `.so`, smali fallback; plus 35 manifest/resource/graph rules — 215 entries across 161 distinct ids) + component/permission graph + WebView trust-boundary analysis + bounded cross-platform asset/snapshot scan (supports `.apk`, `.aab`, and `.ipa` `Info.plist`/entitlements/Mach-O scan). `--ios-optional-tools` lets the iOS Mach-O analysis call the optional `rizin`/`ipsw` helpers when installed (overrides `config.json: ios.enable_optional_tools`); Android-only stages ignore it |
 | `sca [--apk X] [--platform P]` | dependency-check (needs internet for the NVD feed; Android JAR/DEX) |
 | `apkid [--apk X] [--platform P]` | APKiD packer/obfuscator/anti-analysis/tracker triage (optional subprocess plugin; also runs inside `all` on Android targets) |
 | `plugins [--apk X] [--platform P] [--list] [--name NAME] [--skip NAME]` | List discovered optional analyzer plugins, or run them (explicit `--name` overrides `enabled: false`; `--name` and `--skip` repeatable; `.ipa` runs compatible plugins such as `osv_scanner`/`syft`/`mitmproxy`) |
@@ -735,7 +735,7 @@ boundaries and are gated by `min_target_sdk` against the decoded manifest's
 applies), bundled `lib/<abi>/*.so` (18 native rules: 9 ASCII string literal rules
 plus 9 bounded pure-Python ELF hardening and JNI export rules controlled by
 `config.json: native.enabled`), and — when jadx yields no sources or fails
-to decompile specific classes — apktool smali (52 rules, reusing canonical ids
+to decompile specific classes — apktool smali (53 rules, reusing canonical ids
 so they dedupe with jadx findings) so code coverage is never silently lost.
 The native scan also records a `native_scan` coverage block in `static.json`
 even when the APK bundles no libraries: the block states how many `.so` files
@@ -751,7 +751,7 @@ full in-tree path (`lib/<abi>/name.so`) so libraries from different ABIs stay
 distinguishable.
 
 Plus 35 manifest/resource/graph rules over the decoded `AndroidManifest.xml` and
-resource XML — 214 rule entries in total, 161 distinct rule ids. The OWASP
+resource XML — 215 rule entries in total, 161 distinct rule ids. The OWASP
 catalogue taxonomy (`audit/lib/catalog/rule_taxonomy.json`) maps 241 Android
 rules (static, manifest, SCA, and dynamic) covering 62 / 78 (79.5%) MASWE v1.0.0
 weaknesses and 100 / 100 (100.0%) active Android MASTG v2.0.0 tests (`MASVS` §1.2
@@ -2622,7 +2622,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1723 passed, 6 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1728 passed, 6 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

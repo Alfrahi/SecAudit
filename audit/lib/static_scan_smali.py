@@ -85,6 +85,140 @@ def _find_undecompiled_smali(ap_root: Path, java_root: Path) -> list[Path]:
     return missing
 
 
+_SMALI_PI_ARGS_RE = re.compile(r"\{([^}]+)\}")
+_SMALI_CONST_REG_RE = re.compile(
+    r"^\s*const(?:/4|/16|/high16)?\s+([vp]\d+)\s*,\s*(-?(?:0x[0-9a-fA-F]+|\d+))\s*(?:#.*)?$"
+)
+_SMALI_ANY_SGET_FLAG_RE = re.compile(
+    r"^\s*sget\s+([vp]\d+)\s*,\s*Landroid/app/PendingIntent;->"
+    r"(FLAG_IMMUTABLE|FLAG_MUTABLE|FLAG_ALLOW_UNSAFE_IMPLICIT_INTENT):I"
+)
+_SMALI_MOVE_REG_RE = re.compile(r"^\s*move(?:/from16|/16)?\s+([vp]\d+)\s*,\s*([vp]\d+)")
+_SMALI_OR_INT_2ADDR_RE = re.compile(r"^\s*or-int/2addr\s+([vp]\d+)\s*,\s*([vp]\d+)")
+_SMALI_OR_INT_3REG_RE = re.compile(r"^\s*or-int\s+([vp]\d+)\s*,\s*([vp]\d+)\s*,\s*([vp]\d+)")
+_SMALI_OR_INT_LIT_RE = re.compile(
+    r"^\s*or-int/lit(?:8|16)\s+([vp]\d+)\s*,\s*([vp]\d+)\s*,\s*(-?(?:0x[0-9a-fA-F]+|\d+))"
+)
+# All PendingIntent.get* creation methods take (Context, int, Intent, int);
+# the flags value is the last register of the invoke's argument list.
+_SMALI_PI_IMMUTABLE_FLAG = 0x04000000
+
+
+def _smali_method_start(text: str, call_start: int) -> int:
+    """Line-start offset of the ``.method`` directive governing ``call_start``.
+
+    Walks backwards line by line and matches the directive only at line
+    boundaries, so ".method" text inside a comment or string cannot truncate
+    the simulation window (the graph's line-walking scan is immune the same
+    way).  Returns -1 when no directive precedes the call.
+    """
+    line_start = text.rfind("\n", 0, call_start) + 1  # the call's own line
+    while True:
+        prev_end = line_start - 1
+        if prev_end < 0:
+            return -1
+        prev_start = text.rfind("\n", 0, prev_end) + 1
+        if text[prev_start:prev_end].lstrip().startswith(".method "):
+            return prev_start
+        if prev_start == 0:
+            return -1
+        line_start = prev_start
+
+
+def _smali_pending_intent_immutable(text: str, m: re.Match) -> bool:
+    """True when the matched ``PendingIntent;->get*`` call passes FLAG_IMMUTABLE.
+
+    Bounded register simulation from the enclosing ``.method`` up to the
+    call, with the same instruction semantics the graph handler-fact scan
+    models: ``const`` values, ``sget`` of any ``PendingIntent.FLAG_*``
+    constant, ``move`` propagation, and ``or-int`` (``/2addr``, 3-register,
+    ``/lit8``/``/lit16``) bitwise assembly.  Every write replaces the
+    register's previous state, so a later reassignment invalidates an
+    earlier immutable constant.  The flags register is the invoke's last
+    argument; the range form's upper bound for ``invoke-static/range``.
+
+    Bounded by design (documented, shared with the Java engine's
+    window analysis): branches are not tracked — the linear scan sees
+    both arms of a conditional — and writes from unmodelled instructions
+    (``move-result`` and friends) leave the previous simulated value in
+    place, so a register clobbered by an unmodelled write can read stale.
+    """
+    line_start = text.rfind("\n", 0, m.start()) + 1
+    line_end = text.find("\n", m.end())
+    line = text[line_start:line_end if line_end != -1 else len(text)]
+    args_m = _SMALI_PI_ARGS_RE.search(line)
+    if not args_m:
+        return False
+    arg_text = args_m.group(1).strip()
+    # invoke-static/range writes "{v0 .. v3}": the flags register is the
+    # range's upper bound; a comma list just takes its last element.
+    flags_reg = arg_text.rpartition("..")[2].strip() if ".." in arg_text \
+        else arg_text.split(",")[-1].strip()
+    if not flags_reg:
+        return False
+    method_start = _smali_method_start(text, m.start())
+    window = text[method_start if method_start != -1 else 0:m.start()]
+    regs: dict[str, tuple[str, int | str]] = {}
+    for wline in window.splitlines():
+        stripped = wline.strip()
+        if stripped.startswith((".method", ".end method")):
+            regs.clear()
+            continue
+        cm = _SMALI_CONST_REG_RE.match(wline)
+        if cm:
+            try:
+                regs[cm.group(1)] = ("int", int(cm.group(2), 0))
+            except ValueError:
+                regs.pop(cm.group(1), None)
+            continue
+        sm = _SMALI_ANY_SGET_FLAG_RE.match(wline)
+        if sm:
+            regs[sm.group(1)] = ("sym", sm.group(2))
+            continue
+        mm = _SMALI_MOVE_REG_RE.match(wline)
+        if mm:
+            dst, src = mm.group(1), mm.group(2)
+            if src in regs:
+                regs[dst] = regs[src]
+            else:
+                regs.pop(dst, None)
+            continue
+        o2 = _SMALI_OR_INT_2ADDR_RE.match(wline)
+        o3 = None if o2 else _SMALI_OR_INT_3REG_RE.match(wline)
+        ol = None if (o2 or o3) else _SMALI_OR_INT_LIT_RE.match(wline)
+        if o2 or o3 or ol:
+            if o2:
+                dst, parts = o2.group(1), [o2.group(1), o2.group(2)]
+            elif o3:
+                dst, parts = o3.group(1), [o3.group(2), o3.group(3)]
+            else:
+                dst, parts = ol.group(1), [ol.group(2), ("lit", ol.group(3))]
+            vals: list[int] = []
+            for part in parts:
+                if isinstance(part, tuple):
+                    try:
+                        vals.append(int(part[1], 0))
+                    except ValueError:
+                        break
+                    continue
+                rv = regs.get(part)
+                if not rv or rv[0] != "int":
+                    break
+                vals.append(rv[1])
+            if len(vals) == len(parts):
+                regs[dst] = ("int", vals[0] | vals[1])
+            else:
+                regs.pop(dst, None)
+            continue
+    state = regs.get(flags_reg)
+    if not state:
+        return False
+    kind, val = state
+    if kind == "sym":
+        return val == "FLAG_IMMUTABLE"
+    return (val & _SMALI_PI_IMMUTABLE_FLAG) != 0
+
+
 def scan_smali(root: Path, app_package: str = "",
                include_sdk_sources: bool | None = None,
                cfg: C.Config | dict | None = None,
@@ -147,6 +281,16 @@ def scan_smali(root: Path, app_package: str = "",
                         context_bucket = "unclassified"
                         sev = "medium"
 
+                if rule_id == "IPC-PENDING-MUTABLE" and not in_comment \
+                        and _smali_pending_intent_immutable(text, m):
+                    # Canonical-id parity: the Java rule (scan_code) and the
+                    # graph's handler-fact scan both skip explicitly immutable
+                    # PendingIntents, so the smali twin must not flag the
+                    # recommended practice as "mutable".  Live occurrences
+                    # only: a commented-out call still records as a
+                    # comment-only occurrence like every other rule.
+                    continue
+
                 start = text.rfind("\n", 0, m.start()) + 1
                 end = text.find("\n", m.end())
                 line_no = text.count("\n", 0, m.start()) + 1
@@ -181,8 +325,11 @@ def scan_smali(root: Path, app_package: str = "",
         else:
             live_sevs = [ln.get("severity", rule["severity"]) for ln in locs if not ln.get("in_comment")]
             sev = C.max_sev(live_sevs) if live_sevs else locs[0].get("severity", rule["severity"])
-        by_file = {loc["file"]: loc for loc in locs}
-        first = next(iter(by_file.values()))
+        # Anchor to the first live occurrence: `locs` is in scan order and,
+        # when any live hit exists, already filtered to live (non-comment)
+        # matches. A per-file dict here would keep only the LAST occurrence
+        # of each file and anchor the finding to an arbitrary tail hit.
+        first = locs[0]
         cap = _evidence_locations_cap(cfg=c)
         loc_entries = []
         for ln in locs[:cap]:
