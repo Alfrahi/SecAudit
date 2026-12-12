@@ -1905,7 +1905,14 @@ tools/dependency-check/bin/dependency-check.sh --updateonly --nvdApiKey "$NVD_AP
   ./sec-audit sca  # after placing the jar inside a test APK
   ```
 * Most Android apps are DEX-only, so there is nothing for CPE matching to bite
-  on and the stage will honestly say so. It earns its keep when the app bundles
+  on and the stage will honestly say so: when `sca.json`'s `db_state`
+  self-declares that no dependency carries package identifiers, the stage is
+  recorded as `partial` (with that reason) instead of a clean run, and the
+  report renders a §1.1 coverage note quoting the state — `0` CVE findings
+  never reads as "no vulnerable libraries bundled" (a db_state that
+  self-declares no usable report at all — `no report …` /
+  `unreadable report: …` — takes the `error` path instead: a scan that
+  failed is not partial coverage). It earns its keep when the app bundles
   `.aar`/`.jar`, ships plugin jars under `assets/`, or includes native
   `lib/<abi>/*.so` (NVD has CPE entries for bundled OpenSSL and friends). The
   test fixture bundles such a jar on purpose.
@@ -2120,7 +2127,7 @@ Per-app report anatomy:
 | § | Section | Content |
 |---|---|---|
 | — | Header | package, version, APK path, SHA-256, timestamp, framework line, engagement metadata |
-| 1 | Summary | severity counts, **risk score/100** + rating, §1.1 stage coverage, §1.2 control coverage (MASVS v2.1.0), §1.3 occurrences by rule |
+| 1 | Summary | severity counts, **risk score/100** + rating, §1.1 stage coverage (per-stage *Raw items* counts entries in each stage's result file before cross-engine dedupe and §1 partitioning — they can legitimately exceed §1's totals), §1.2 control coverage (MASVS v2.1.0), §1.3 occurrences by rule |
 | 2 | Coverage by MASVS control | findings, worst severity, verdict and examples per control |
 | 3 | Positive controls | controls observed in the app (`CertificatePinner`, encrypted DataStore, …) |
 | 4 | Findings | numbered blocks: rule, severity, confidence, CWE, evidence, impact, remediation, verify |
@@ -2230,9 +2237,17 @@ derives a per-app **Stage coverage** table (§1.1 of every report) from the
 result JSON files themselves — `inventory.json`, `static.json`, `sca.json`,
 `mobsf.json`, `dynamic/findings.json`, `dynamic/zap/zap_passive.json` — all of
 which `clean` preserves, so coverage stays truthful after intermediates are
-reclaimed. Each row shows whether the stage **ran**, the age of its result
+reclaimed. Each row shows whether the stage **ran** — or **partial** with a
+parenthesised reason when the stage ran but could do only part of its work
+(for example dependency-check over an APK whose dependencies carry no package
+identifiers): a `partial` stage keeps `ran=True`, so it passes the stage gate,
+which keys on missing or stale results; the reason and the §1.1 coverage note
+disclose the gap — the age of its result
 (**stale** when older than `config.json: report.stale_after_days`, default 30),
-the findings it contributed and the surfaces it speaks for (including
+the **Raw items** count — entries in the stage's result file, before
+cross-engine dedupe and §1 partitioning, so it can legitimately exceed §1's
+totals (a ZAP proxy session easily logs more raw alerts than the report has
+deduped findings) — and the surfaces it speaks for (including
 `dynamic/findings.json` `exercise_coverage` and `process_coverage` metrics
 under §1.1 when present). `SUMMARY.md`
 carries a per-app coverage column plus a "Stage coverage notes" list, and
@@ -2424,6 +2439,10 @@ versions by id rather than by line numbers that shift with every build.
   this experimental capability is never default-on), each `report` run merges
   the current findings into `work/<slug>/finding_history.json`: a stable
   `finding_id -> {bucket, rule, last severity/confidence, runs_seen}` map.
+  The history document is built from the same partition the report renders:
+  `primary` is §1's defects-only population (SDK findings, positive controls
+  and suppressed findings carry their own buckets), and `--include-potential`
+  folds heuristic leads into `primary` exactly as it does in §1.
   `continuous.trend_summary()` classifies the current run against it
   (`new / recurring / absent`), which is what makes version-to-version deltas
   durable across more than two runs.
@@ -2603,7 +2622,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1714 passed, 6 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1723 passed, 6 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

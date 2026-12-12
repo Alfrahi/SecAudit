@@ -98,8 +98,19 @@ class TestStageCoverage(unittest.TestCase):
     def test_table_describes_what_each_stage_covers(self):
         self._result("static.json", {"findings": []})
         table = COV.coverage_table(COV.stage_status(self.app))
-        self.assertIn("| Stage | Result | Age | Findings | Covers |", table)
+        self.assertIn("| Stage | Result | Age | Raw items | Covers |", table)
         self.assertIn("native .so rules", table)
+
+    def test_raw_items_column_counts_raw_artefact_entries(self):
+        # The §1.1 count is the raw artefact list length (pre cross-engine
+        # dedupe, pre §1 partitioning) — the header must not label it
+        # "Findings", which would read as the report's deduped population.
+        self._result("static.json", {"findings": [
+            {"rule_id": "A", "severity": "high"}, {"rule_id": "B", "severity": "high"}]})
+        table = COV.coverage_table(COV.stage_status(self.app))
+        self.assertIn("| Stage | Result | Age | Raw items | Covers |", table)
+        self.assertNotIn("| Stage | Result | Age | Findings | Covers |", table)
+        self.assertIn("| static | ran | today | 2 |", table)
 
     def test_fail_on_gate_is_additive_over_incomplete_coverage(self):
         work = self.root / "work"

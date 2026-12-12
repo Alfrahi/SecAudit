@@ -411,6 +411,9 @@ class BatchStatusRule:
 
     ``report_missing`` inspects the artefact the module wrote for a
     self-declared failure state (``sca.json``'s ``db_state`` prefix).
+    ``partial_reason`` inspects a fresh artefact for a self-declared
+    *partial-coverage* state (the scan ran but part of it had no work to do)
+    and returns the reason to record, or ``None`` for a full run.
     ``disabled`` receives the effective config and marks a config-gated stage
     (``mobsf``) whose module therefore wrote nothing.  The remaining fields are
     the reasons recorded on the ``error`` path, kept verbatim because they
@@ -421,6 +424,7 @@ class BatchStatusRule:
     failure_reason: str
     disabled: Callable[[C.Config], bool] | None = None
     report_missing: Callable[[Path], bool] | None = None
+    partial_reason: Callable[[Path], str | None] | None = None
     # Only record when the target's work directory exists (dynamic keeps the
     # pkg-only pseudo-target from writing manifest entries for nothing).
     require_existing_workdir: bool = False
@@ -447,12 +451,37 @@ def artefact_snapshot(path: Path) -> ArtefactSnapshot | None:
 
 
 def report_records_no_scan(path: Path) -> bool:
-    """True when a stage artefact says the scan produced no report."""
+    """True when a stage artefact says the scan produced no usable report.
+
+    Covers both self-declared failure shapes: no report at all
+    (``no report …``) and a report that exists but could not be parsed
+    (``unreadable report: …`` — a truncated/half-written file from a killed
+    dependency-check).  Both are scan failures, not partial coverage, so
+    they take the ``error`` path ahead of the ``partial`` marker.
+    """
     doc = C.read_json(path)
     if not isinstance(doc, dict):
         return True
     db_state = str(doc.get("db_state") or "").strip().lower()
-    return db_state.startswith("no report")
+    return db_state.startswith(("no report", "unreadable report"))
+
+
+def report_identifies_no_dependencies(path: Path) -> str | None:
+    """The no-work state a sca.json db_state self-declares, or ``None``.
+
+    A completed dependency-check whose report carries no package
+    identifiers cannot look up any CVE, so the stage records ``partial``
+    with this reason instead of a clean ``ok``.  The matcher lives next to
+    the db_state's producer (``lib.sca``); the returned reason names the
+    dependency-check half (already redacted by the SCA driver).
+    """
+    doc = C.read_json(path)
+    if not isinstance(doc, dict):
+        return None
+    from .sca import no_dependency_state  # lazy: keep stage modules out of the import graph
+
+    state = no_dependency_state(str(doc.get("db_state") or ""))
+    return state or None
 
 
 def _mobsf_disabled(cfg: C.Config) -> bool:
@@ -465,6 +494,7 @@ SCA_RULE = BatchStatusRule(
     missing_reason="SCA produced no report",
     failure_reason="SCA failed or produced no fresh report",
     report_missing=report_records_no_scan,
+    partial_reason=report_identifies_no_dependencies,
     artefact="sca.json",
 )
 MOBSF_RULE = BatchStatusRule(
@@ -663,6 +693,15 @@ def run_batch_stage(
                 or (single and failed) or (failed and not vouched):
             record_stage_run(entry.workdir, stage, status="error",
                              started=started, cfg=cfg, reason=rule.failure_reason)
+            continue
+        # A fresh artefact from a run whose scan could do no work (SCA over
+        # dependencies with no package identifiers) reads "partial (reason)",
+        # not a clean "ok" — the stage covers its surface only in part.
+        partial_why = rule.partial_reason(entry.artefact_path) if rule.partial_reason else None
+        if partial_why:
+            record_stage_run(entry.workdir, stage, status="partial",
+                             started=started, cfg=cfg, reason=C.redact(partial_why),
+                             artefacts=[entry.artefact or rule.artefact])
             continue
         record_stage_run(entry.workdir, stage, status="ok",
                          started=started, cfg=cfg,

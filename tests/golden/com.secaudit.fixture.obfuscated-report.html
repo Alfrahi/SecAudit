@@ -57,7 +57,7 @@ Base: 100 - total_penalty(144.4312) -&gt; raw_score=5
 Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</code></pre>
 <h3 id="1-1-stage-coverage">1.1 Stage coverage</h3>
 <table>
-<tr><th>Stage</th><th>Result</th><th>Age</th><th>Findings</th><th>Covers</th></tr>
+<tr><th>Stage</th><th>Result</th><th>Age</th><th>Raw items</th><th>Covers</th></tr>
 <tr><td>inventory</td><td>ran</td><td>today</td><td>0</td><td>signer certificate + manifest metadata</td></tr>
 <tr><td>static</td><td>ran</td><td>today</td><td>37</td><td>code, manifest, resource and native .so rules</td></tr>
 <tr><td>sca</td><td><strong>not run</strong></td><td>—</td><td>0</td><td>bundled library CVEs</td></tr>
@@ -65,7 +65,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <tr><td>dynamic</td><td><strong>not run</strong></td><td>—</td><td>0</td><td>runtime crypto/storage/network/TLS/WebView/IPC/logs/device privacy (IDs, SMS, location)</td></tr>
 <tr><td>zap</td><td><strong>not run</strong></td><td>—</td><td>0</td><td>passive proxy traffic alerts</td></tr>
 </table>
-<p>_Stages marked <strong>not run</strong> (or stale) were not part of this result; absent evidence is not evidence of absence._</p>
+<p>_Stages marked <strong>not run</strong> (or stale) were not part of this result; absent evidence is not evidence of absence._ _Raw items counts entries in each stage&#x27;s result file before cross-engine dedupe and §1 partitioning, so it can legitimately exceed §1&#x27;s totals; inventory carries metadata only and counts 0._</p>
 <h3 id="1-2-control-coverage-masvs-v2-1-0">1.2 Control coverage (MASVS v2.1.0)</h3>
 <table>
 <tr><th>Control</th><th>Group</th><th>Status</th><th>Weaknesses</th><th>Findings</th><th>Evidence Rules</th></tr>

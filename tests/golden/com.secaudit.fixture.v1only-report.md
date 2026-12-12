@@ -36,7 +36,7 @@ Clamp: critical >= 2 or (critical == 1 and score < 30) -> <= 29
 
 ### 1.1 Stage coverage
 
-| Stage | Result | Age | Findings | Covers |
+| Stage | Result | Age | Raw items | Covers |
 |---|---|---|---|---|
 | inventory | ran | today | 0 | signer certificate + manifest metadata |
 | static | ran | today | 49 | code, manifest, resource and native .so rules |
@@ -46,7 +46,9 @@ Clamp: critical >= 2 or (critical == 1 and score < 30) -> <= 29
 | zap | **not run** | — | 0 | passive proxy traffic alerts |
 
 _Stages marked **not run** (or stale) were not part of this result; absent
-evidence is not evidence of absence._
+evidence is not evidence of absence._ _Raw items counts entries in each
+stage's result file before cross-engine dedupe and §1 partitioning, so it can
+legitimately exceed §1's totals; inventory carries metadata only and counts 0._
 ### 1.2 Control coverage (MASVS v2.1.0)
 
 | Control | Group | Status | Weaknesses | Findings | Evidence Rules |

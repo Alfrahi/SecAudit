@@ -31,7 +31,7 @@ Base: 100 - total_penalty(0.0000) -> raw_score=100
 
 ### 1.1 Stage coverage
 
-| Stage | Result | Age | Findings | Covers |
+| Stage | Result | Age | Raw items | Covers |
 |---|---|---|---|---|
 | inventory | ran | today | 0 | signer certificate + manifest metadata |
 | static | ran | today | 6 | code, manifest, resource and native .so rules |
@@ -41,7 +41,9 @@ Base: 100 - total_penalty(0.0000) -> raw_score=100
 | zap | **not run** | — | 0 | passive proxy traffic alerts |
 
 _Stages marked **not run** (or stale) were not part of this result; absent
-evidence is not evidence of absence._
+evidence is not evidence of absence._ _Raw items counts entries in each
+stage's result file before cross-engine dedupe and §1 partitioning, so it can
+legitimately exceed §1's totals; inventory carries metadata only and counts 0._
 ### 1.2 Control coverage (MASVS v2.1.0)
 
 | Control | Group | Status | Weaknesses | Findings | Evidence Rules |

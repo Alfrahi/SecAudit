@@ -70,7 +70,7 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1714 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1723 passed,
   6 skipped (~60s). No device or network is touched, but the fixture-pipeline
   tests in `TestFindingIdentityStability` do invoke apktool/jadx, so a checkout
   without the vendored tools is not assumed green. (The count is asserted
@@ -121,7 +121,12 @@ discrepancy and fix the right doc — don't silently pick one.
   `error`, both a `--strict` `2`), `run_plugin_stage()` for the subprocess
   plugin status vocabulary, and `run_batch_stage()` for `sca`/`mobsf`/`dynamic`
   (per-target recording, explicit `C.StageFailure` preferred over the artefact
-  cross-check, which is kept as a disagreement warning).  The `_run_*_stage`
+  cross-check, which is kept as a disagreement warning).  A batch rule may
+  also carry `partial_reason`: SCA records `partial (<reason>)` when a fresh
+  `sca.json` self-declares that dependency-check identified no package
+  identifiers (and `error` when it self-declares no usable report at all);
+  `partial` keeps `ran=True` and never trips `--strict` or the coverage
+  gates.  The `_run_*_stage`
   wrappers in `audit.py` keep their names so `mock.patch("audit._run_*_stage")`
   still intercepts them; the single-target ones must *not* re-implement the
   error contract by hand (pinned by `tests/test_pipeline.py`).
