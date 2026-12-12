@@ -54,8 +54,12 @@ def _rules_digest() -> str:
 # written by the previous behaviour.  1.3 relocates work-directory paths out of
 # finding evidence/location before hashing, which changes the emitted evidence
 # text and therefore evidence_sha256/finding_id; ``_rules_digest`` cannot see
-# that, because it only covers the rule tables.
-ANALYZER_VERSION = "static/1.3"
+# that, because it only covers the rule tables.  1.4 changes output shape in
+# ways the rule digest also cannot see: graph smali fact locations gained
+# their smali-root prefix, chain folds keep truncated-sample base findings
+# with rewritten evidence, and merged partial-smali findings carry recomputed
+# occurrence prose.
+ANALYZER_VERSION = "static/1.4"
 
 
 def static_analyzer_version() -> str:

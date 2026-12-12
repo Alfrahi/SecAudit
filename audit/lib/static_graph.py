@@ -282,149 +282,193 @@ def _parse_smali_int(lit: str) -> int | None:
         return None
 
 
-def _scan_smali_handler_facts(smali_root: Path | None) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]]]:
-    """Smali fallback scan for consumed extras, openFile, and PendingIntent mutability."""
+_SMALI_ROOT_NAME_RE = re.compile(r"smali(?:_classes(\d+))?")
+
+
+def _smali_roots(ap: Path | None) -> list[Path]:
+    """Existing smali roots of an apktool tree: ``smali/`` + ``smali_classesN/``.
+
+    Multi-dex APKs decode to one root per dex; scanning only ``smali/``
+    would silently drop every class jadx could not decompile that lives in
+    a later dex.  Roots sort dex-first (``smali`` before ``smali_classes2``
+    before ``smali_classes10`` — numeric, not lexicographic).
+    """
+    if not ap:
+        return []
+    ap = Path(ap)
+    if not ap.is_dir():
+        return []
+
+    def _dex_order(p: Path) -> tuple[int, int]:
+        m = _SMALI_ROOT_NAME_RE.fullmatch(p.name)
+        return (0, 0) if not m or not m.group(1) else (1, int(m.group(1)))
+
+    return sorted(
+        (p for p in ap.glob("smali*")
+         if p.is_dir() and _SMALI_ROOT_NAME_RE.fullmatch(p.name)),
+        key=_dex_order,
+    )
+
+
+def _scan_smali_handler_facts(
+    smali_roots: Path | list[Path] | None,
+) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]]]:
+    """Smali fallback scan for consumed extras, openFile, and PendingIntent mutability.
+
+    Accepts a single smali root or a list (one per dex).  Reported
+    ``file``/``location`` paths keep their smali-root directory prefix
+    (``smali/...``, ``smali_classes2/...``) so they match the
+    apktool-relative form the smali rule scanner reports.  A class name
+    seen in two roots (duplicate class across dexes — pathological, apktool
+    places a class in exactly one) keeps the first root's record while
+    later roots' extras still append into it.
+    """
     by_class: dict[str, dict[str, Any]] = {}
     pending_intents: list[dict[str, Any]] = []
-    if not smali_root or not smali_root.is_dir():
+    if smali_roots is None:
         return by_class, pending_intents
-    for sf in sorted(smali_root.rglob("*.smali")):
-        if sf.is_symlink() or not sf.is_file():
-            continue
-        try:
-            text = sf.read_text(encoding="utf-8", errors="replace")
-        except Exception:
-            continue
-        cls_m = re.search(r"^\s*\.class\b[^\n]*?\s(L[^;\s]+;)", text, re.MULTILINE)
-        if not cls_m:
-            continue
-        raw_smali_cls = cls_m.group(1)
-        cls_name = SC.normalize_class_name(raw_smali_cls)
-        rel = sf.relative_to(smali_root).as_posix()
-        info = by_class.setdefault(cls_name, {
-            "file": rel,
-            "extras": [],
-            "uses_get_data": "getData()" in text or "getDataString()" in text,
-            "open_file": "openFile(Landroid/net/Uri;" in text,
-            "open_file_canonicalized": any(
-                kw in text for kw in ("getCanonicalPath", "canonicalPath", "startsWith")
-            ),
-            "helpers": set(),
-        })
-        for em in re.finditer(r'const-string\s+[vp]\d+,\s*"([^"\n]{1,64})"[\s\S]{0,120}?->get\w*Extra\(', text):
-            val = C.redact(em.group(1))
-            if val not in info["extras"]:
-                info["extras"].append(val)
-
-        if "Landroid/app/PendingIntent;->get" not in text:
-            continue
-
-        lines = text.splitlines()
-        cur_method = ""
-        reg_ints: dict[str, int] = {}
-        reg_syms: dict[str, set[str]] = {}
-        method_start_idx = 0
-        for idx, line in enumerate(lines, start=1):
-            stripped = line.strip()
-            if stripped.startswith(".method "):
-                cur_method = stripped.rsplit(" ", 1)[-1].split("(", 1)[0]
-                reg_ints = {}
-                reg_syms = {}
-                method_start_idx = idx
+    roots = [Path(r) for r in smali_roots] if isinstance(smali_roots, list) else [Path(smali_roots)]
+    roots = [r for r in roots if r.is_dir()]
+    if not roots:
+        return by_class, pending_intents
+    for smali_root in roots:
+        for sf in sorted(smali_root.rglob("*.smali")):
+            if sf.is_symlink() or not sf.is_file():
                 continue
-            if stripped.startswith(".end method"):
-                cur_method = ""
-                reg_ints = {}
-                reg_syms = {}
+            try:
+                text = sf.read_text(encoding="utf-8", errors="replace")
+            except Exception:
                 continue
-
-            cm = _SMALI_CONST_INT_RE.match(line)
-            if cm:
-                val = _parse_smali_int(cm.group(2))
-                if val is not None:
-                    reg_ints[cm.group(1)] = val
-                    reg_syms.pop(cm.group(1), None)
+            cls_m = re.search(r"^\s*\.class\b[^\n]*?\s(L[^;\s]+;)", text, re.MULTILINE)
+            if not cls_m:
                 continue
-            sm_flag = _SMALI_SGET_FLAG_RE.match(line)
-            if sm_flag:
-                reg_syms[sm_flag.group(1)] = {sm_flag.group(2)}
-                reg_ints.pop(sm_flag.group(1), None)
-                continue
-            mm = _SMALI_MOVE_RE.match(line)
-            if mm:
-                dst, src_r = mm.group(1), mm.group(2)
-                if src_r in reg_ints:
-                    reg_ints[dst] = reg_ints[src_r]
-                if src_r in reg_syms:
-                    reg_syms[dst] = set(reg_syms[src_r])
-                continue
-            o2 = _SMALI_OR_INT_2_RE.match(line)
-            if o2:
-                r1, r2 = o2.group(1), o2.group(2)
-                if r1 in reg_ints and r2 in reg_ints:
-                    reg_ints[r1] = reg_ints[r1] | reg_ints[r2]
-                if r1 in reg_syms or r2 in reg_syms:
-                    reg_syms[r1] = set(reg_syms.get(r1, ())) | set(reg_syms.get(r2, ()))
-                continue
-            o3 = _SMALI_OR_INT_3_RE.match(line)
-            if o3:
-                dst, r1, r2 = o3.group(1), o3.group(2), o3.group(3)
-                if r1 in reg_ints and r2 in reg_ints:
-                    reg_ints[dst] = reg_ints[r1] | reg_ints[r2]
-                if r1 in reg_syms or r2 in reg_syms:
-                    reg_syms[dst] = set(reg_syms.get(r1, ())) | set(reg_syms.get(r2, ()))
-                continue
-            ol = _SMALI_OR_LIT_RE.match(line)
-            if ol:
-                dst, src_r, raw_l = ol.group(1), ol.group(2), ol.group(3)
-                lv = _parse_smali_int(raw_l)
-                if lv is not None and src_r in reg_ints:
-                    reg_ints[dst] = reg_ints[src_r] | lv
-                continue
-
-            pim = _SMALI_PI_CALL_RE.search(line)
-            if not pim:
-                continue
-            regs = _expand_smali_regs(pim.group(1))
-            api_name = pim.group(2)
-            flags_reg = regs[3] if len(regs) >= 4 else ""
-            f_val = reg_ints.get(flags_reg)
-            f_sym = reg_syms.get(flags_reg, set())
-
-            if (f_val is not None and (f_val & 0x04000000) != 0) or ("FLAG_IMMUTABLE" in f_sym):
-                continue
-
-            has_mutable_const = (f_val is not None and (f_val & 0x02000000) != 0) or ("FLAG_MUTABLE" in f_sym)
-            has_unsafe_implicit = (
-                (f_val is not None and (f_val & 0x01000000) != 0)
-                or ("FLAG_ALLOW_UNSAFE_IMPLICIT_INTENT" in f_sym)
-            )
-            explicit_mutable = has_mutable_const or has_unsafe_implicit or (f_val == 0)
-
-            method_slice = "\n".join(lines[max(0, method_start_idx - 1):idx])
-            method_full_end = idx
-            while method_full_end < len(lines) and not lines[method_full_end].strip().startswith(".end method"):
-                method_full_end += 1
-            method_full = "\n".join(lines[max(0, method_start_idx - 1):method_full_end])
-            explicit_target = bool(_SMALI_EXPLICIT_INTENT_RE.search(method_slice))
-            has_creator_check = bool(_SMALI_CREATOR_CHECK_RE.search(method_full))
-
-            pending_intents.append({
+            raw_smali_cls = cls_m.group(1)
+            cls_name = SC.normalize_class_name(raw_smali_cls)
+            rel = f"{smali_root.name}/{sf.relative_to(smali_root).as_posix()}"
+            info = by_class.setdefault(cls_name, {
                 "file": rel,
-                "line": idx,
-                "location": f"{rel}:{idx}",
-                "cls": cls_name,
-                "smali_class": raw_smali_cls,
-                "method": cur_method,
-                "api": api_name,
-                "mutable": True,
-                "explicit_mutable_flag": explicit_mutable,
-                "allow_unsafe_implicit_intent": has_unsafe_implicit,
-                "base_intent_implicit": not explicit_target,
-                "lacks_creator_check": not has_creator_check,
-                "confidence": "likely",
-                "smali": True,
+                "extras": [],
+                "uses_get_data": "getData()" in text or "getDataString()" in text,
+                "open_file": "openFile(Landroid/net/Uri;" in text,
+                "open_file_canonicalized": any(
+                    kw in text for kw in ("getCanonicalPath", "canonicalPath", "startsWith")
+                ),
+                "helpers": set(),
             })
+            for em in re.finditer(r'const-string\s+[vp]\d+,\s*"([^"\n]{1,64})"[\s\S]{0,120}?->get\w*Extra\(', text):
+                val = C.redact(em.group(1))
+                if val not in info["extras"]:
+                    info["extras"].append(val)
+
+            if "Landroid/app/PendingIntent;->get" not in text:
+                continue
+
+            lines = text.splitlines()
+            cur_method = ""
+            reg_ints: dict[str, int] = {}
+            reg_syms: dict[str, set[str]] = {}
+            method_start_idx = 0
+            for idx, line in enumerate(lines, start=1):
+                stripped = line.strip()
+                if stripped.startswith(".method "):
+                    cur_method = stripped.rsplit(" ", 1)[-1].split("(", 1)[0]
+                    reg_ints = {}
+                    reg_syms = {}
+                    method_start_idx = idx
+                    continue
+                if stripped.startswith(".end method"):
+                    cur_method = ""
+                    reg_ints = {}
+                    reg_syms = {}
+                    continue
+
+                cm = _SMALI_CONST_INT_RE.match(line)
+                if cm:
+                    val = _parse_smali_int(cm.group(2))
+                    if val is not None:
+                        reg_ints[cm.group(1)] = val
+                        reg_syms.pop(cm.group(1), None)
+                    continue
+                sm_flag = _SMALI_SGET_FLAG_RE.match(line)
+                if sm_flag:
+                    reg_syms[sm_flag.group(1)] = {sm_flag.group(2)}
+                    reg_ints.pop(sm_flag.group(1), None)
+                    continue
+                mm = _SMALI_MOVE_RE.match(line)
+                if mm:
+                    dst, src_r = mm.group(1), mm.group(2)
+                    if src_r in reg_ints:
+                        reg_ints[dst] = reg_ints[src_r]
+                    if src_r in reg_syms:
+                        reg_syms[dst] = set(reg_syms[src_r])
+                    continue
+                o2 = _SMALI_OR_INT_2_RE.match(line)
+                if o2:
+                    r1, r2 = o2.group(1), o2.group(2)
+                    if r1 in reg_ints and r2 in reg_ints:
+                        reg_ints[r1] = reg_ints[r1] | reg_ints[r2]
+                    if r1 in reg_syms or r2 in reg_syms:
+                        reg_syms[r1] = set(reg_syms.get(r1, ())) | set(reg_syms.get(r2, ()))
+                    continue
+                o3 = _SMALI_OR_INT_3_RE.match(line)
+                if o3:
+                    dst, r1, r2 = o3.group(1), o3.group(2), o3.group(3)
+                    if r1 in reg_ints and r2 in reg_ints:
+                        reg_ints[dst] = reg_ints[r1] | reg_ints[r2]
+                    if r1 in reg_syms or r2 in reg_syms:
+                        reg_syms[dst] = set(reg_syms.get(r1, ())) | set(reg_syms.get(r2, ()))
+                    continue
+                ol = _SMALI_OR_LIT_RE.match(line)
+                if ol:
+                    dst, src_r, raw_l = ol.group(1), ol.group(2), ol.group(3)
+                    lv = _parse_smali_int(raw_l)
+                    if lv is not None and src_r in reg_ints:
+                        reg_ints[dst] = reg_ints[src_r] | lv
+                    continue
+
+                pim = _SMALI_PI_CALL_RE.search(line)
+                if not pim:
+                    continue
+                regs = _expand_smali_regs(pim.group(1))
+                api_name = pim.group(2)
+                flags_reg = regs[3] if len(regs) >= 4 else ""
+                f_val = reg_ints.get(flags_reg)
+                f_sym = reg_syms.get(flags_reg, set())
+
+                if (f_val is not None and (f_val & 0x04000000) != 0) or ("FLAG_IMMUTABLE" in f_sym):
+                    continue
+
+                has_mutable_const = (f_val is not None and (f_val & 0x02000000) != 0) or ("FLAG_MUTABLE" in f_sym)
+                has_unsafe_implicit = (
+                    (f_val is not None and (f_val & 0x01000000) != 0)
+                    or ("FLAG_ALLOW_UNSAFE_IMPLICIT_INTENT" in f_sym)
+                )
+                explicit_mutable = has_mutable_const or has_unsafe_implicit or (f_val == 0)
+
+                method_slice = "\n".join(lines[max(0, method_start_idx - 1):idx])
+                method_full_end = idx
+                while method_full_end < len(lines) and not lines[method_full_end].strip().startswith(".end method"):
+                    method_full_end += 1
+                method_full = "\n".join(lines[max(0, method_start_idx - 1):method_full_end])
+                explicit_target = bool(_SMALI_EXPLICIT_INTENT_RE.search(method_slice))
+                has_creator_check = bool(_SMALI_CREATOR_CHECK_RE.search(method_full))
+
+                pending_intents.append({
+                    "file": rel,
+                    "line": idx,
+                    "location": f"{rel}:{idx}",
+                    "cls": cls_name,
+                    "smali_class": raw_smali_cls,
+                    "method": cur_method,
+                    "api": api_name,
+                    "mutable": True,
+                    "explicit_mutable_flag": explicit_mutable,
+                    "allow_unsafe_implicit_intent": has_unsafe_implicit,
+                    "base_intent_implicit": not explicit_target,
+                    "lacks_creator_check": not has_creator_check,
+                    "confidence": "likely",
+                    "smali": True,
+                })
     return by_class, pending_intents
 
 
@@ -678,14 +722,14 @@ def _collect_handler_facts(
     *,
     app_package: str = "",
     extra_skip: list | None = None,
-    smali_root: Path | None = None,
+    smali_roots: Path | list[Path] | None = None,
 ) -> tuple[dict[str, dict[str, Any]], list[dict[str, Any]]]:
     """Index Java/Kotlin (or fallback smali) classes for IPC extras, helpers, openFile, and PendingIntent."""
     by_class: dict[str, dict[str, Any]] = {}
     pending_intents: list[dict[str, Any]] = []
 
     if not src_root or not Path(src_root).exists():
-        return _scan_smali_handler_facts(smali_root)
+        return _scan_smali_handler_facts(smali_roots)
 
     files = sorted(
         p for p in Path(src_root).rglob("*")
@@ -693,7 +737,7 @@ def _collect_handler_facts(
         and p.name not in ("R.java", "BuildConfig.java") and not p.name.startswith("R$")
     )
     if not files:
-        return _scan_smali_handler_facts(smali_root)
+        return _scan_smali_handler_facts(smali_roots)
 
     simple_to_fqcn: dict[str, str] = {}
     file_records: list[tuple[str, str, str]] = []
@@ -965,8 +1009,8 @@ def _collect_handler_facts(
         info["resolved_uses_get_data"] = uses_data
 
     # Enrich classes absent from jadx with smali fallback facts when available.
-    if smali_root and smali_root.is_dir():
-        smali_by_cls, smali_pis = _scan_smali_handler_facts(smali_root)
+    if smali_roots:
+        smali_by_cls, smali_pis = _scan_smali_handler_facts(smali_roots)
         decompiled_clses = set(by_class)
         for s_cls, s_info in smali_by_cls.items():
             if s_cls not in decompiled_clses:
@@ -1234,15 +1278,20 @@ def build_component_graph(
     uses_perms = {str(p).strip() for p in (manifest_data.get("uses_permissions") or []) if str(p).strip()}
 
     extra_skip = list(c.get("scan.skip_thirdparty_paths", []) or [])
-    if smali_root is None and ap is not None:
-        cand_smali = Path(ap) / "smali"
-        if cand_smali.is_dir():
-            smali_root = cand_smali
+    # Every apktool smali root (smali/, smali_classes2/, ...), so handler
+    # facts cover multi-dex trees.  An explicit `smali_root` argument is an
+    # ADDITIONAL root merged in front when distinct — it widens, never
+    # narrows, the scan (the discovery result is already the full set).
+    smali_roots = _smali_roots(ap)
+    if smali_root is not None:
+        cand = Path(smali_root)
+        if cand.is_dir() and cand not in smali_roots:
+            smali_roots.insert(0, cand)
     handler_facts, pending_intents = _collect_handler_facts(
         java_src,
         app_package=pkg,
         extra_skip=extra_skip,
-        smali_root=smali_root,
+        smali_roots=smali_roots,
     )
 
     fp_entries = fileprovider_paths if fileprovider_paths is not None else (_paths_findings(ap) if ap else [])

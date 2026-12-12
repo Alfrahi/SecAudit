@@ -438,6 +438,54 @@ def _file_has_screen_protection(path: Path) -> bool:
 
 _evidence_locations_cap = C.evidence_locations_cap
 
+_OCCURRENCE_PROSE_RE = re.compile(r"^\d+ occurrence\(s\) across \d+ file\(s\)")
+_OCCURRENCE_PROSE_FILES_RE = re.compile(r"^\d+ occurrence\(s\) across (\d+) file\(s\)")
+_SMALI_OCCURRENCE_PROSE_RE = re.compile(r"^\d+ occurrence\(s\) in smali\b")
+
+
+def _occurrence_prose(occurrences: int, files: int) -> str:
+    """The canonical "N occurrence(s) across M file(s)" evidence lead-in.
+
+    scan_code builds it from its full hit list; fold/merge steps that adjust
+    a finding's occurrence count must rebuild it (via
+    ``_rewrite_occurrence_prose``) so the evidence never contradicts the
+    ``extra["occurrences"]`` value rendered beside it.
+    """
+    return f"{occurrences} occurrence(s) across {files} file(s)"
+
+
+def _occurrence_prose_suffix(evidence: str) -> str:
+    """Whatever follows a canonical occurrence lead-in ("" when absent).
+
+    Used by rewrites that replace the lead-in wholesale so qualifiers such
+    as ``"; test/mock source path"`` survive the change.
+    """
+    ev = evidence or ""
+    m = _OCCURRENCE_PROSE_RE.match(ev) or _SMALI_OCCURRENCE_PROSE_RE.match(ev)
+    return ev[m.end():] if m else ""
+
+
+def _rewrite_occurrence_prose(finding: RM.Finding, occurrences: int, files: int) -> bool:
+    """Replace a finding's leading occurrence prose, keeping any suffix.
+
+    Handles both engine lead-ins — scan_code's
+    "N occurrence(s) across M file(s)" and scan_smali's
+    "N occurrence(s) in smali" (which carries no file count, so ``files``
+    is ignored for it).  Returns False when the evidence carries neither
+    (e.g. a manifest/graph evidence string); the caller then leaves the
+    evidence untouched rather than inventing a different shape.
+    """
+    ev = finding.evidence or ""
+    m = _OCCURRENCE_PROSE_RE.match(ev)
+    if m:
+        finding.evidence = _occurrence_prose(occurrences, files) + ev[m.end():]
+        return True
+    m = _SMALI_OCCURRENCE_PROSE_RE.match(ev)
+    if m:
+        finding.evidence = f"{occurrences} occurrence(s) in smali" + ev[m.end():]
+        return True
+    return False
+
 
 def _get_secrets_config(cfg: C.Config | dict | None = None) -> tuple[float, int, int, int]:
     c = C.as_config(cfg)

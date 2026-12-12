@@ -44,6 +44,9 @@ from .static_common import (
     extract_declared_permissions,
     modulate_reachability_severity,
     relocate_work_paths,
+    _OCCURRENCE_PROSE_FILES_RE,
+    _occurrence_prose_suffix,
+    _rewrite_occurrence_prose,
 )
 from .static_decode import (
     decode,
@@ -134,6 +137,13 @@ def _fold_chain_overlaps(findings: list[RM.Finding], component_graph: dict) -> N
     *uncovered* locations survive, because it legitimately flags mutable
     PendingIntents the chain conditions exclude (explicit base Intent, or a
     creator check in the same file).
+
+    Coverage is matched on (file, line) within one surface.  A class jadx
+    decompiled only with errors yields a chain location in the java form and
+    base-rule locations in both forms (the partial-smali merge), which the
+    (file, line) key cannot equate — such a site stays reported by both
+    rules rather than being hidden: a visible duplicate can be reconciled
+    by a reader, a silently dropped occurrence cannot.
     """
     if not isinstance(component_graph, dict):
         return
@@ -167,12 +177,42 @@ def _fold_chain_overlaps(findings: list[RM.Finding], component_graph: dict) -> N
                 if (str(ln.get("file") or ""), ln.get("line")) not in covered
             ]
             if not remaining:
-                # Every occurrence is reported by the chain finding already.
+                # `locations` is capped at the evidence-locations cap, so an
+                # empty remainder only proves the *sample* is chain-covered.
+                # Drop the finding only when the sample is complete; a
+                # truncated one may sit on un-sampled occurrences the chain
+                # rule never verified, and dropping those would hide them.
+                total = int(f.extra.get("occurrences") or 1)
+                if locs and total <= len(locs):
+                    # Every occurrence is reported by the chain finding already.
+                    continue
+                if locs:
+                    f.extra["occurrences"] = total - len(locs)
+                    f.extra["locations"] = []
+                    # The primary location/snippet stay anchored to the
+                    # chain-covered site on purpose: the un-sampled sites are
+                    # by definition unknown (that is why they were never
+                    # sampled), so there is no truthful location to redirect
+                    # to, and the chain finding at the same site is the
+                    # canonical reporter for the covered part.
+                    f.extra["locations_truncated"] = True
+                    f.locations_truncated = True
+                    f.evidence = (
+                        f"{total - len(locs)} occurrence(s) beyond the reported location "
+                        "sample (sampled sites are chain-covered)"
+                        + _occurrence_prose_suffix(f.evidence)
+                    )
+                # No sample at all: nothing was verified either way — leave
+                # the finding untouched rather than inventing evidence.
+                survivors.append(f)
                 continue
             f.extra["locations"] = remaining
-            f.extra["occurrences"] = max(1, int(f.extra.get("occurrences") or 1) - (len(locs) - len(remaining)))
+            f.extra["occurrences"] = new_occ = max(1, int(f.extra.get("occurrences") or 1) - (len(locs) - len(remaining)))
             f.extra["locations_truncated"] = bool(f.extra.get("locations_truncated")) or len(remaining) < len(locs)
             f.locations_truncated = bool(f.extra["locations_truncated"])
+            # The surviving sample is smaller: rebuild the occurrence prose
+            # so the evidence agrees with the counts rendered beside it.
+            _rewrite_occurrence_prose(f, new_occ, len({str(ln.get("file") or "") for ln in remaining}))
             first = remaining[0]
             line_no = first.get("line")
             f.location = f"{first.get('file')}:{line_no}" if line_no else str(first.get("file"))
@@ -184,6 +224,64 @@ def _fold_chain_overlaps(findings: list[RM.Finding], component_graph: dict) -> N
                 f.extra["method"] = str(first["method"])
             survivors.append(f)
         findings[:] = survivors
+
+
+def _merge_partial_smali(code_findings: list[RM.Finding], smali_extra: list[RM.Finding],
+                         cfg: C.Config | dict | None = None) -> list[RM.Finding]:
+    """Merge partial-smali fallback findings into the jadx code findings.
+
+    Canonical rule findings merge by (rule_id, context, origin, sdk_package)
+    so the partial smali fallback never double-counts findings already found
+    in jadx.  The merged occurrence count, location list, and the
+    "N occurrence(s) across M file(s)" evidence prose are recomputed together
+    so the prose never contradicts the ``occurrences`` value rendered beside
+    it.  Findings with no jadx counterpart are returned for the caller to
+    append; the file count derives from the (capped) merged location sample,
+    which ``locations_truncated`` already flags as incomplete.  The merge
+    keys on (rule_id, context, origin, sdk_package), so when a class jadx
+    decompiled only with errors is scanned on both surfaces, one logical
+    call site can be counted once per surface — visible as a summed
+    occurrence count with both location forms listed; reconciling that
+    cross-surface identity is left to the reader rather than risked on a
+    (class, method) heuristic that overloads break.
+    """
+    existing_by_key = {
+        (
+            f.rule_id,
+            f.extra.get("context", ""),
+            f.origin,
+            f.sdk_package,
+        ): f
+        for f in code_findings
+    }
+    cap = _evidence_locations_cap(cfg=cfg)
+    new_findings: list[RM.Finding] = []
+    for sf in smali_extra:
+        k = (sf.rule_id, sf.extra.get("context", ""), sf.origin, sf.sdk_package)
+        if k in existing_by_key:
+            target = existing_by_key[k]
+            prev_occ = int(target.extra.get("occurrences", 1) or 1)
+            add_occ = int(sf.extra.get("occurrences", 1) or 1)
+            target.extra["occurrences"] = prev_occ + add_occ
+            merged_locs = list(target.extra.get("locations") or []) + list(sf.extra.get("locations") or [])
+            merged_files = {
+                str(ln.get("file") or "")
+                for ln in merged_locs
+                if isinstance(ln, dict)
+            }
+            target.extra["locations"] = merged_locs[:cap]
+            target.extra["locations_truncated"] = target.extra.get("locations_truncated", False) or (len(merged_locs) > cap)
+            target.locations_truncated = bool(target.extra["locations_truncated"])
+            # The jadx side's file count was exact in its prose (scan_code
+            # counts files over its uncapped hit list); the merged prose must
+            # never report fewer files than that side really had.
+            old_m = _OCCURRENCE_PROSE_FILES_RE.match(target.evidence or "")
+            files = max(len(merged_files), int(old_m.group(1))) if old_m else len(merged_files)
+            _rewrite_occurrence_prose(
+                target, int(target.extra["occurrences"]), files)
+        else:
+            new_findings.append(sf)
+    return new_findings
 
 
 # --------------------------------------------------------------------------
@@ -645,7 +743,6 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
         md,
         ap=ap,
         java_src=(java_root if has_java_surface else None),
-        smali_root=(ap / "smali" if (ap / "smali").is_dir() else None),
         cfg=c,
     )
     findings += graph_findings(md, graph=component_graph, cfg=c)
@@ -696,31 +793,7 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
                 cov_markers["notes"].append(
                     f"scanned {len(undecompiled_smali)} undecompiled smali class(es) omitted from jadx output"
                 )
-                # Merge canonical rule findings by (rule_id, context, origin, sdk_package)
-                # so partial smali fallback never double-counts findings already found in jadx.
-                existing_by_key = {
-                    (
-                        f.rule_id,
-                        f.extra.get("context", ""),
-                        f.origin,
-                        f.sdk_package,
-                    ): f
-                    for f in code_findings
-                }
-                cap = _evidence_locations_cap(cfg=c)
-                for sf in smali_extra:
-                    k = (sf.rule_id, sf.extra.get("context", ""), sf.origin, sf.sdk_package)
-                    if k in existing_by_key:
-                        target = existing_by_key[k]
-                        prev_occ = int(target.extra.get("occurrences", 1) or 1)
-                        add_occ = int(sf.extra.get("occurrences", 1) or 1)
-                        target.extra["occurrences"] = prev_occ + add_occ
-                        merged_locs = list(target.extra.get("locations") or []) + list(sf.extra.get("locations") or [])
-                        target.extra["locations"] = merged_locs[:cap]
-                        target.extra["locations_truncated"] = target.extra.get("locations_truncated", False) or (len(merged_locs) > cap)
-                        target.locations_truncated = bool(target.extra["locations_truncated"])
-                    else:
-                        findings.append(sf)
+                findings += _merge_partial_smali(code_findings, smali_extra, cfg=c)
     else:
         # jadx produced no Java sources (protected APK or decompile failure);
         # fall back to apktool smali so code coverage is not silently lost.

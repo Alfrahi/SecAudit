@@ -2182,6 +2182,16 @@ SMALI_RULES = [
         note="FLAG_ALLOW_UNSAFE_IMPLICIT_INTENT overrides Android 14+ protections on mutable implicit PendingIntents.",
     ),
     dict(
+        id="IPC-PENDING-MUTABLE",
+        title="Mutable PendingIntent created",
+        severity="medium",
+        masvs="MASVS-PLATFORM-3",
+        cwe="CWE-1022",
+        confidence="potential",
+        regex=r'Landroid/app/PendingIntent;->get(?:Activity|Activities|Service|Broadcast|ForegroundService)\(',
+        note="Mutable PendingIntents let third parties fill in their own target Intent.",
+    ),
+    dict(
         id="STORE-MODE",
         title="World-readable/writable SharedPreferences mode",
         severity="high",
