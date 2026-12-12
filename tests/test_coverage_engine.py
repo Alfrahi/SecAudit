@@ -18,18 +18,23 @@ from lib import coverage as COV
 from lib import coverage_engine as CE
 from lib import masvs_taxonomy as MT
 from lib import report as R
+from lib import rules_code as RC
 
 
 class TestCoverageRollup(unittest.TestCase):
     """Pessimistic status vocabulary and roll-up ordering."""
 
     def test_rollup_pessimistic_order(self):
+        # ``not_automated`` sits between not_run and partial: a weakness with
+        # no implementing rule is a known catalogue gap — less pessimistic than
+        # a stage that should have run and did not, but never a clean bill.
         ordered = [
             "not_tested",
             "error",
             "timeout",
             "unavailable",
             "not_run",
+            "not_automated",
             "partial",
             "tested_no_finding",
             "covered",
@@ -107,9 +112,16 @@ class TestCoverageEngineEvaluation(unittest.TestCase):
             self.assertEqual(controls["MASVS-NETWORK-2"]["status"], "not_run")
             self.assertEqual(controls["MASVS-PLATFORM-2"]["status"], "not_run")
             self.assertEqual(controls["MASVS-CODE-2"]["status"], "not_run")
-            # Controls without automated rules are not_tested
-            self.assertEqual(controls["MASVS-PRIVACY-3"]["status"], "not_tested")
-            self.assertEqual(controls["MASVS-PRIVACY-4"]["status"], "not_tested")
+            # MASVS-PRIVACY-3 mixes one automatable weakness (its rules are
+            # dynamic-stage, so not_run here) with three catalogue gaps: the
+            # gaps no longer poison the control to not_tested — the run
+            # deficiency dominates the roll-up instead.
+            self.assertEqual(controls["MASVS-PRIVACY-3"]["status"], "not_run")
+            # MASVS-PRIVACY-4 has no implementing rule at all: the control
+            # itself reads not_automated (a known automation gap), never
+            # not_tested, and must not fail --fail-on-coverage.
+            self.assertEqual(controls["MASVS-PRIVACY-4"]["status"], "not_automated")
+            self.assertEqual(controls["MASVS-PRIVACY-4"]["weaknesses_automated"], 0)
             # Static-only controls with all weaknesses mapped are partial / tested_no_finding (never covered)
             self.assertIn(controls["MASVS-CODE-1"]["status"], ("partial", "tested_no_finding"))
             self.assertEqual(controls["MASVS-RESILIENCE-2"]["status"], "tested_no_finding")
@@ -212,9 +224,218 @@ class TestCoverageEngineEvaluation(unittest.TestCase):
             self.assertIn("### 1.2 Control coverage (MASVS v2.1.0)", md)
             for cid in sorted(MT.valid_masvs_controls()):
                 self.assertIn(f"| {cid} |", md)
-            self.assertIn("`not_tested`", md)
+            # not_tested no longer appears at control level: weaknesses with no
+            # implementing rule read not_automated (and never poison the
+            # control), while not_run still discloses stages that did not run.
+            self.assertIn("`not_automated`", md)
             self.assertIn("`not_run`", md)
+            self.assertNotIn("`not_tested`", md)
             self.assertTrue((app_dir / "coverage.json").exists())
+
+
+class TestCoverageHonesty(unittest.TestCase):
+    """Catalogue gaps, smali fallback, and automated-weakness counting."""
+
+    def _workdir(self, root: Path, *, coverage: dict | None = None, complete: bool = False) -> Path:
+        work = root / "work"
+        app_dir = work / "com.example.app"
+        app_dir.mkdir(parents=True)
+        apk = root / "app.apk"
+        apk.write_bytes(b"PK")
+        (app_dir / "apk.path").write_text(str(apk))
+        C.write_json(app_dir / "inventory.json", {"package": "com.example.app", "sha256": "abc"})
+        static_doc = {"package": "com.example.app", "findings": []}
+        if coverage is not None:
+            static_doc["coverage"] = coverage
+        C.write_json(app_dir / "static.json", static_doc)
+        if complete:
+            C.write_json(app_dir / "sca.json", {"package": "com.example.app", "findings": []})
+            C.write_json(app_dir / "mobsf.json", {"package": "com.example.app", "findings": []})
+            (app_dir / "dynamic" / "zap").mkdir(parents=True)
+            C.write_json(app_dir / "dynamic" / "findings.json", {"package": "com.example.app", "findings": []})
+            C.write_json(app_dir / "dynamic" / "zap" / "zap_passive.json", {"alerts": []})
+        return app_dir
+
+    def test_weakness_without_mapped_rules_is_not_automated_and_never_fails_the_gate(self):
+        with tempfile.TemporaryDirectory() as td:
+            app_dir = self._workdir(Path(td))
+            doc = CE.evaluate_coverage(app_dir, [], package="com.example.app")
+            ws = {w["id"]: w for w in doc["weaknesses"]}
+            gaps = [w for w in ws.values() if not w["evidence_rules"]]
+            self.assertTrue(gaps)
+            for w in gaps:
+                self.assertEqual(w["status"], "not_automated")
+            # The vocabulary documents the new status and its roll-up position,
+            # and the gate must never fail on a catalogue gap.
+            self.assertIn("not_automated", CE.STATUS_VOCAB)
+            self.assertIn("not_automated", CE.ROLLUP_ORDER)
+            self.assertNotIn("not_automated", CE.FAIL_STATUSES)
+            controls = {c["id"]: c for c in doc["controls"]}
+            self.assertEqual(controls["MASVS-PRIVACY-4"]["status"], "not_automated")
+            self.assertEqual(controls["MASVS-PRIVACY-4"]["weaknesses_automated"], 0)
+            self.assertNotIn(
+                "MASVS-PRIVACY-4",
+                CE.check_coverage_gate(doc, gate="control"),
+                "a control with no automatable weakness must not fail the gate",
+            )
+            # Direct not_run exclusion: in a static-only run the dynamic-stage
+            # weakness of MASVS-NETWORK-2 never ran, so it is not automated.
+            self.assertEqual(controls["MASVS-NETWORK-2"]["status"], "not_run")
+            self.assertEqual(controls["MASVS-NETWORK-2"]["weaknesses_automated"], 0)
+
+    def test_mixed_control_reads_partial_not_not_tested(self):
+        with tempfile.TemporaryDirectory() as td:
+            app_dir = self._workdir(Path(td), complete=True)
+            doc = CE.evaluate_coverage(app_dir, [], package="com.example.app")
+            controls = {c["id"]: c for c in doc["controls"]}
+            weakness_status = {w["id"]: w["status"] for w in doc["weaknesses"]}
+            # Pick a control whose automatable weaknesses all ran clean yet
+            # still has catalogue gaps: pre-change the gap dragged such a
+            # control down to not_tested (and failed the gate); now the
+            # control reads partial and the gap shows in weaknesses_automated.
+            mixed = [
+                cid for cid, c in controls.items()
+                if 0 < c["weaknesses_automated"] < c["weaknesses_total"]
+                and all(
+                    # no run-deficiency status among the control's weaknesses
+                    weakness_status.get(wid) in {"covered", "tested_no_finding", "partial", "not_automated"}
+                    for wid in c["maswe"]
+                )
+            ]
+            self.assertTrue(mixed)
+            gate_failures = CE.check_coverage_gate(doc, gate="control")
+            for cid in mixed:
+                self.assertEqual(controls[cid]["status"], "partial", cid)
+                self.assertNotIn(cid, gate_failures)
+
+    def test_weaknesses_automated_excludes_run_deficiencies(self):
+        with tempfile.TemporaryDirectory() as td:
+            app_dir = self._workdir(Path(td))
+            C.record_stage_status(app_dir, "dynamic", "error", "frida crashed")
+            doc = CE.evaluate_coverage(app_dir, [], package="com.example.app")
+            controls = {c["id"]: c for c in doc["controls"]}
+            c = controls["MASVS-NETWORK-2"]
+            self.assertEqual(c["status"], "error")
+            self.assertEqual(c["weaknesses_total"], 1)
+            # A failed stage is not automation: the counter must not credit it.
+            self.assertEqual(c["weaknesses_automated"], 0)
+
+    def test_smali_fallback_marks_unimplemented_code_rules_partial(self):
+        # Weaknesses whose evidence rules are all static-stage and all without
+        # a smali implementation: on a pure smali fallback run they never
+        # executed and must read partial, not tested_no_finding.
+        tax = MT.rule_taxonomy(platform="android")
+        uncovered = RC.SMALI_UNCOVERED_CODE_RULES
+        targets = sorted(
+            wid for wid, rules in (
+                (str(w["id"]), [r for r, m in tax.items() if str(w["id"]) in (m.get("maswe") or [])])
+                for w in MT.load_catalog("maswe_v1.json").get("weaknesses", [])
+            )
+            if rules and all(r in uncovered for r in rules)
+        )
+        self.assertTrue(targets)
+        # MASVS-AUTH-2 carries three pure-uncovered static weaknesses plus one
+        # dynamic-stage weakness (not_run in a static-only workdir): under
+        # jadx the three executed and count as automated; under the smali
+        # fallback they were forced-partial without executing, so none may be
+        # credited as automated coverage.
+        for eng, expected_status, expected_automated in (
+            ("jadx", "tested_no_finding", 3),
+            ("smali", "partial", 0),
+        ):
+            with tempfile.TemporaryDirectory() as td:
+                app_dir = self._workdir(Path(td), coverage={
+                    "code_engine": eng,
+                    "code_rules_total": 109,
+                    "code_rules_smali_covered": 52,
+                    "code_rules_skipped_fallback": 57,
+                })
+                doc = CE.evaluate_coverage(app_dir, [], package="com.example.app")
+                ws = {w["id"]: w["status"] for w in doc["weaknesses"]}
+                for wid in targets:
+                    self.assertEqual(
+                        ws[wid], expected_status,
+                        f"weakness {wid} under code_engine={eng}",
+                    )
+                controls = {c["id"]: c for c in doc["controls"]}
+                self.assertEqual(
+                    controls["MASVS-AUTH-2"]["weaknesses_automated"], expected_automated,
+                    f"MASVS-AUTH-2 automated count under code_engine={eng}",
+                )
+
+
+    def test_target_sdk_gated_rule_is_not_credited_as_automated(self):
+        """A rule scan_code skipped as inapplicable is not evidence of coverage.
+
+        PRIV-CLIPBOARD-SENSITIVE (min_target_sdk 33) never runs under scan_code
+        on an app with targetSdkVersion 29, so the weakness it alone evidences
+        (MASWE-0030) must not be credited in weaknesses_automated.  Raising the
+        same app's targetSdkVersion to 35 makes the rule applicable and worth
+        exactly one credit; the workdirs differ in nothing else.
+        """
+        def evaluate_with(target_sdk: int) -> tuple[dict, dict]:
+            with tempfile.TemporaryDirectory() as td:
+                app_dir = self._workdir(Path(td), complete=True)
+                C.write_json(app_dir / "static.json", {
+                    "package": "com.example.app",
+                    "findings": [],
+                    "coverage": {"code_engine": "jadx"},
+                    "manifest": {"sdk": {"targetSdkVersion": target_sdk}},
+                })
+                doc = CE.evaluate_coverage(app_dir, [], package="com.example.app")
+                return (
+                    {c["id"]: c for c in doc["controls"]},
+                    {w["id"]: w for w in doc["weaknesses"]},
+                )
+
+        controls29, ws29 = evaluate_with(29)
+        controls35, ws35 = evaluate_with(35)
+        # The status modelling is unchanged (pre-existing engine behaviour):
+        # an inapplicable rule still reads tested_no_finding in jadx mode.
+        self.assertEqual(ws29["MASWE-0030"]["status"], "tested_no_finding")
+        self.assertEqual(ws29["MASWE-0030"]["evidence_rules"], ["PRIV-CLIPBOARD-SENSITIVE"])
+        # Only the automated-coverage credit is withheld.
+        self.assertEqual(
+            controls35["MASVS-PLATFORM-1"]["weaknesses_automated"],
+            controls29["MASVS-PLATFORM-1"]["weaknesses_automated"] + 1,
+        )
+        self.assertEqual(
+            controls35["MASVS-STORAGE-2"]["weaknesses_automated"],
+            controls29["MASVS-STORAGE-2"]["weaknesses_automated"] + 1,
+        )
+
+    def test_active_unmapped_mastg_test_reads_not_automated_placeholder_stays_not_tested(self):
+        """An active test no rule maps to is a catalogue gap, not a run failure.
+
+        The MASTG test gate must fail on run deficiencies and on the
+        catalogue's own placeholders (surfaced loudly), but never on an active
+        test the platform taxonomy simply has no rule for (iOS's
+        MASTG-TEST-0273 is the live instance).
+        """
+        with tempfile.TemporaryDirectory() as td:
+            app_dir = self._workdir(Path(td), complete=True)
+            real_catalog = MT.load_catalog
+
+            def fake_catalog(name):
+                doc = real_catalog(name)
+                if name == "mastg_v2_android.json":
+                    doc = dict(doc)
+                    doc["tests"] = list(doc.get("tests") or []) + [
+                        {"id": "MASTG-TEST-XXXX", "title": "synthetic active unmapped",
+                         "status": "active", "maswe": []},
+                        {"id": "MASTG-TEST-YYYY", "title": "synthetic placeholder",
+                         "status": "placeholder", "maswe": []},
+                    ]
+                return doc
+
+            with mock.patch.object(MT, "load_catalog", side_effect=fake_catalog):
+                doc = CE.evaluate_coverage(app_dir, [], package="com.example.app")
+            ts = {t["id"]: t["status"] for t in doc["tests"]}
+            self.assertEqual(ts["MASTG-TEST-XXXX"], "not_automated")
+            self.assertEqual(ts["MASTG-TEST-YYYY"], "not_tested")
+            failures = CE.check_coverage_gate(doc, gate="test")
+            self.assertIn("MASTG-TEST-YYYY", failures)
+            self.assertNotIn("MASTG-TEST-XXXX", failures)
 
 
 class TestCoverageGate(unittest.TestCase):
@@ -241,11 +462,19 @@ class TestCoverageGate(unittest.TestCase):
 
     def test_coverage_gate_control_and_test_fail_with_exit_4(self):
         with tempfile.TemporaryDirectory() as td:
-            apk, cfg = self._complete_stages_workdir(Path(td))
-            # Stage gate passes when all stages ran
+            root = Path(td)
+            apk, cfg = self._complete_stages_workdir(root)
+            # Stage gate passes when all six core stages ran
             self.assertEqual(R.run([apk], fail_on_coverage=True, coverage_gate="stage", cfg=cfg), 0)
-            # Control and test gates fail (exit 4) because not_tested controls/tests remain
+            # The control gate still fails (exit 4), but only on real run
+            # deficiencies: here the optional apkid plugin stage never ran, so
+            # weaknesses with PACKER-* evidence read not_run.  Catalogue gaps
+            # must not contribute — the all-gap control reads not_automated and
+            # stays out of the failure list.
             self.assertEqual(R.run([apk], fail_on_coverage=True, coverage_gate="control", cfg=cfg), 4)
+            cov_doc = C.read_json(root / "work" / "com.example.app" / "coverage.json")
+            self.assertNotIn("MASVS-PRIVACY-4", CE.check_coverage_gate(cov_doc, gate="control"))
+            # The test gate fails on placeholder catalogue tests (not_tested)
             self.assertEqual(R.run([apk], fail_on_coverage=True, coverage_gate="test", cfg=cfg), 4)
 
     def test_coverage_gate_stage_fails_with_exit_4_when_stale_artefact_has_error_marker(self):

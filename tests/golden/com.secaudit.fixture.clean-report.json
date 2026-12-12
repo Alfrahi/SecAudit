@@ -33,17 +33,17 @@
     "control_coverage_summary": {
       "controls_total": 24,
       "controls_by_status": {
-        "not_run": 9,
-        "not_tested": 13,
+        "not_run": 21,
         "tested_no_finding": 1,
-        "partial": 1
+        "partial": 1,
+        "not_automated": 1
       },
       "weaknesses_total": 78,
       "weaknesses_by_status": {
         "not_run": 29,
         "tested_no_finding": 30,
         "partial": 3,
-        "not_tested": 16
+        "not_automated": 16
       },
       "tests_total": 114,
       "tests_by_status": {
