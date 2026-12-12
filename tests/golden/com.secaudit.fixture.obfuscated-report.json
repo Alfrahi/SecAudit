@@ -62,22 +62,22 @@
     "control_coverage_summary": {
       "controls_total": 24,
       "controls_by_status": {
-        "not_run": 9,
-        "not_tested": 13,
-        "partial": 2
+        "not_run": 21,
+        "partial": 2,
+        "not_automated": 1
       },
       "weaknesses_total": 78,
       "weaknesses_by_status": {
         "not_run": 29,
-        "partial": 17,
-        "tested_no_finding": 16,
-        "not_tested": 16
+        "partial": 28,
+        "tested_no_finding": 5,
+        "not_automated": 16
       },
       "tests_total": 114,
       "tests_by_status": {
-        "partial": 23,
+        "partial": 40,
         "not_run": 47,
-        "tested_no_finding": 30,
+        "tested_no_finding": 13,
         "not_tested": 14
       }
     },

@@ -15,13 +15,15 @@ from . import common as C
 from . import coverage as COV
 from . import deep_native as DN
 from . import masvs_taxonomy as MT
+from . import rules_code as RC
 
-SCHEMA_VERSION = "1.0"
+SCHEMA_VERSION = "1.1"
 
 STATUS_VOCAB = (
     "covered",
     "partial",
     "tested_no_finding",
+    "not_automated",
     "not_run",
     "unavailable",
     "timeout",
@@ -30,23 +32,39 @@ STATUS_VOCAB = (
 )
 
 # Pessimistic roll-up order (higher rank = worse / more pessimistic):
-# not_tested > error > timeout > unavailable > not_run > partial > tested_no_finding > covered
+# not_tested > error > timeout > unavailable > not_run > not_automated > partial > tested_no_finding > covered
+# ``not_automated`` means "no rule in the catalogue implements this weakness"
+# — a known automation gap, less pessimistic than a stage that should have
+# run and did not (not_run), but never a clean bill (below partial).
 STATUS_RANK = {
     "covered": 0,
     "tested_no_finding": 1,
     "partial": 2,
-    "not_run": 3,
-    "unavailable": 4,
-    "timeout": 5,
-    "error": 6,
-    "not_tested": 7,
+    "not_automated": 3,
+    "not_run": 4,
+    "unavailable": 5,
+    "timeout": 6,
+    "error": 7,
+    "not_tested": 8,
 }
 
 ROLLUP_ORDER = tuple(
     sorted(STATUS_VOCAB, key=lambda s: STATUS_RANK[s], reverse=True)
 )
 
+# ``not_automated`` is deliberately absent: a weakness with no implementing
+# rule is a catalogue gap, not a run deficiency, so a control that is not
+# automatable must never fail --fail-on-coverage.
 FAIL_STATUSES = frozenset({"not_tested", "error", "timeout", "unavailable", "not_run"})
+
+# Weakness statuses that can mean automation actually executed.  A weakness
+# counts toward ``weaknesses_automated`` only when its roll-up status is in
+# this set AND at least one of its evidence rules actually ran this run (see
+# ``rule_executed``): a stage that errored or never ran contributes nothing,
+# and neither does a weakness whose every evidence rule was forced-partial by
+# an engine fallback.  ``not_automated`` weaknesses are counted separately as
+# ``weaknesses_not_automated``.
+AUTOMATED_STATUSES = frozenset({"covered", "tested_no_finding", "partial"})
 
 GATE_MODES = ("stage", "control", "test")
 
@@ -143,6 +161,14 @@ def _index_findings_by_rule(
             else:
                 defects[rid] += 1
     return defects, positives, suppressed
+
+
+# Code rules gated to a minimum target SDK (``scan_code`` skips them as
+# inapplicable when the app's ``targetSdkVersion`` is lower); the smali
+# scanner applies no such gate.
+MIN_TARGET_SDK_BY_RULE = {
+    r["id"]: int(r.get("min_target_sdk") or 0) for r in RC.RULES
+}
 
 
 _ENCRYPTED_MACHO_STRING_RULES = frozenset({
@@ -284,11 +310,64 @@ def evaluate_coverage(
     defects_by_rule, positives_by_rule, suppressed_by_rule = _index_findings_by_rule(findings)
 
     static_cov = (static_doc.get("coverage") or {}) if isinstance(static_doc, dict) else {}
-    partial_rules = (
-        _ENCRYPTED_MACHO_STRING_RULES
-        if (is_ios and isinstance(static_cov, dict) and static_cov.get("string_rules_skipped_encrypted"))
-        else frozenset()
+    partial_rules: set[str] = set()
+    if (
+        is_ios
+        and isinstance(static_cov, dict)
+        and static_cov.get("string_rules_skipped_encrypted")
+    ):
+        # Encrypted Mach-O: string scanning was skipped, so those rules ran at
+        # reduced capability (existing iOS mechanism).
+        partial_rules |= set(_ENCRYPTED_MACHO_STRING_RULES)
+    code_engine = (
+        str(static_cov.get("code_engine") or "").strip().lower()
+        if isinstance(static_cov, dict) else ""
     )
+    if code_engine == "smali":
+        # Pure smali fallback (jadx produced no sources): only SMALI_RULES
+        # executed, so code rules without a smali implementation never ran and
+        # must not read as "tested, nothing found" — they take ``partial``,
+        # mirroring the encrypted-Mach-O mechanism above.  The artefact
+        # counter ``coverage.code_rules_skipped_fallback`` records the same
+        # cardinality (``RC.SMALI_UNCOVERED_CODE_RULES`` is its source of
+        # truth).  ``jadx``/``jadx+smali`` runs executed the full RULES set and
+        # are deliberately not downgraded here.
+        partial_rules |= set(RC.SMALI_UNCOVERED_CODE_RULES)
+
+    # The app's targetSdkVersion, normalized exactly like static.py does
+    # (0 = unknown, and an unknown SDK never gates a rule).
+    target_sdk = 0
+    if isinstance(static_doc, dict):
+        md = static_doc.get("manifest")
+        if isinstance(md, dict):
+            try:
+                target_sdk = int(str((md.get("sdk") or {}).get("targetSdkVersion") or 0) or 0)
+            except ValueError:
+                target_sdk = 0
+
+    # Whether each rule's engine actually executed this run.  A rule forced to
+    # "partial" by an engine-limitation mechanism (smali fallback, encrypted
+    # Mach-O) did not run, so a weakness whose every evidence rule was forced
+    # must not be credited as automated coverage — the §1.2
+    # weaknesses_automated ratio would otherwise be inflated.  The same holds
+    # for rules scan_code skipped as inapplicable (min_target_sdk above the
+    # app's targetSdkVersion) whenever the Java/Kotlin scanner was the
+    # executor (jadx / jadx+smali): skipped-as-inapplicable is not evidence of
+    # coverage.  The pure smali scanner applies no target-SDK gate, so a gated
+    # rule with a smali implementation genuinely ran there and stays credited.
+    # Known conservatism: an inapplicable rule's *status* is not remodelled
+    # (jadx mode keeps the pre-existing tested_no_finding, smali mode its
+    # forced partial) — only the automated-coverage credit is withheld.
+    rule_executed = {
+        rid: stage_states.get(rule_stage(rid)) in ("ok", "partial")
+        and rid not in partial_rules
+        and not (
+            code_engine != "smali"
+            and bool(target_sdk)
+            and MIN_TARGET_SDK_BY_RULE.get(rid, 0) > target_sdk
+        )
+        for rid in rule_tax
+    }
 
     # Evaluate every mapped rule
     rule_statuses = {
@@ -321,8 +400,17 @@ def evaluate_coverage(
     for test in mastg_doc.get("tests", []):
         tid = str(test["id"])
         mapped_rules = test_to_rules.get(tid, [])
-        if test.get("status") == "placeholder" or not mapped_rules:
+        if test.get("status") == "placeholder":
+            # The MASTG catalogue itself flags the test as not yet written: a
+            # permanent catalogue hole that is deliberately surfaced loudly as
+            # not_tested (gate-failing) rather than hidden.
             t_status = "not_tested"
+        elif not mapped_rules:
+            # An active test the platform taxonomy maps no rule to: no
+            # automation exists for it, so it reads not_automated — the same
+            # catalogue-gap treatment as unmapped weaknesses — and never fails
+            # the test gate the way a run deficiency does.
+            t_status = "not_automated"
         else:
             t_status = rollup_status(rule_statuses[r] for r in mapped_rules)
         tests_out.append({
@@ -342,7 +430,12 @@ def evaluate_coverage(
         wid = str(w["id"])
         mapped_rules = maswe_to_rules.get(wid, [])
         if not mapped_rules:
-            w_status = "not_tested"
+            # Catalogue gap: no rule in this platform's taxonomy implements the
+            # weakness, so nothing about it is automatable.  ``not_automated``
+            # says "no automation exists"; the former ``not_tested`` read as a
+            # run deficiency (worst roll-up rank) and poisoned the whole
+            # control — and the coverage gate — regardless of real evidence.
+            w_status = "not_automated"
         else:
             w_status = rollup_status(rule_statuses[r] for r in mapped_rules)
         weakness_status_map[wid] = w_status
@@ -369,7 +462,18 @@ def evaluate_coverage(
             w["id"] for w in maswe_doc.get("weaknesses", [])
             if cid in (w.get("masvs") or [])
         ]
-        c_status = rollup_status(weakness_status_map.get(wid, "not_tested") for wid in ctrl_weaknesses)
+        w_statuses = [weakness_status_map.get(wid, "not_tested") for wid in ctrl_weaknesses]
+        if w_statuses and all(s == "not_automated" for s in w_statuses):
+            # No weakness of this control has any automation: label the control
+            # itself not_automated instead of pretending it was not tested.
+            c_status = "not_automated"
+        else:
+            c_status = rollup_status(w_statuses)
+            if c_status == "not_automated":
+                # Mixed control: the automatable weaknesses ran (or a real run
+                # deficiency dominates the roll-up); the catalogue gaps only
+                # make the control partially automatable, never a clean bill.
+                c_status = "partial"
         c_findings = findings_by_ctrl.get(cid, [])
         first_party = [f for f in c_findings if f.get("origin") != "sdk"]
         active_defects = [
@@ -396,8 +500,19 @@ def evaluate_coverage(
         }
         mapped_rules = set(control_to_rules.get(cid, []))
         evidence_rules = sorted(mapped_rules | observed_rules)
+        # A weakness counts as automated only when its roll-up status indicates
+        # automation AND at least one of its evidence rules actually executed
+        # this run: a forced-partial weakness (engine fallback) ran nothing,
+        # and not_run/error ran nothing usable.  Catalogue gaps are counted
+        # separately so a consumer can tell "partial execution" from
+        # "partial + unautomatable".
         automated_weaknesses = sum(
-            1 for wid in ctrl_weaknesses if weakness_status_map.get(wid) != "not_tested"
+            1 for wid in ctrl_weaknesses
+            if weakness_status_map.get(wid) in AUTOMATED_STATUSES
+            and any(rule_executed[r] for r in maswe_to_rules.get(wid, ()))
+        )
+        not_automated_weaknesses = sum(
+            1 for wid in ctrl_weaknesses if weakness_status_map.get(wid) == "not_automated"
         )
 
         controls_out.append({
@@ -411,6 +526,7 @@ def evaluate_coverage(
             "positive": len(c_positive),
             "weaknesses_total": len(ctrl_weaknesses),
             "weaknesses_automated": automated_weaknesses,
+            "weaknesses_not_automated": not_automated_weaknesses,
             "evidence_rules": evidence_rules,
             "maswe": ctrl_weaknesses,
         })
@@ -502,6 +618,9 @@ def render_control_coverage_section(cov_doc: dict[str, Any]) -> str:
         if not rule_preview:
             rule_preview = "—"
         w_ratio = f"{ctrl.get('weaknesses_automated', 0)}/{ctrl.get('weaknesses_total', 0)}"
+        gaps = int(ctrl.get("weaknesses_not_automated") or 0)
+        if gaps:
+            w_ratio += f" (+{gaps} gaps)"
         lines.append(
             f"| {ctrl['id']} | {ctrl.get('group', '')} | `{ctrl['status']}` "
             f"| {w_ratio} | {ctrl.get('findings', 0)} | {rule_preview} |"

@@ -137,6 +137,7 @@ def _compact_coverage_payload(cov_doc: dict, plugins_status: dict[str, Any] | No
                 "status": ctrl.get("status"),
                 "findings": ctrl.get("findings", 0),
                 "weaknesses_automated": ctrl.get("weaknesses_automated", 0),
+                "weaknesses_not_automated": ctrl.get("weaknesses_not_automated", 0),
                 "weaknesses_total": ctrl.get("weaknesses_total", 0),
             }
             for ctrl in (cov_doc.get("controls") or [])
@@ -892,6 +893,7 @@ def run(apks: list[Path], fail_on: str | None = None,
                         package=name,
                         stage_status=status,
                         stale_after_days=stale_days,
+                        include_potential=include_potential,
                     )
                 failed_items = CE.check_coverage_gate(cov_doc, gate=gate)
                 if failed_items:

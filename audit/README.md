@@ -256,7 +256,7 @@ dimension `--fail-on-coverage` evaluates. Exit statuses:
 | `1` | nothing to do (no `apks/` targets found, or `clean` with nothing to reclaim), or a failed **batch** stage (`sca`, `mobsf`, `dynamic`) |
 | `2` | any CLI validation failure — unreadable `--config`, missing/empty/directory `--apk`, empty `--pkg`, `--duration` below 1, `--jobs` below 1, a non-directory `--work-dir`/`--reports-dir`, `--apk` combined with a `mobsf start\|stop\|status` action, a missing or non-ELF `--gadget-so`, a blocked `--out`, a malformed `--compare`/`--bundle`, `--pkg` with more than one target, argparse usage errors — plus `--strict` (see above) and an unknown `--name` in `plugins` |
 | `3` | `report`/`all` `--fail-on SEV` **or** `--fail-on-regression` |
-| `4` | `--fail-on-coverage` when the selected gate finds incomplete coverage — with `stage` that means a missing or stale result, with `control`/`test` a control or surface whose status is `not_tested`/`error`/`timeout`/`unavailable`/`not_run` (evaluated before `--fail-on`). A **stale** stage result (older than `report.stale_after_days`, default 30) fails *every* gate mode, because staleness is a property of the artefacts rather than of the gate's granularity — `--coverage-gate control` cannot pass on month-old results while `--coverage-gate stage` refuses them. The stale stages are also listed in `SUMMARY.md`'s "Stage coverage notes", so the report records the reason the gate failed |
+| `4` | `--fail-on-coverage` when the selected gate finds incomplete coverage — with `stage` that means a missing or stale result, with `control`/`test` a control or surface whose status is `not_tested`/`error`/`timeout`/`unavailable`/`not_run` (evaluated before `--fail-on`). A **stale** stage result (older than `report.stale_after_days`, default 30) fails *every* gate mode, because staleness is a property of the artefacts rather than of the gate's granularity — `--coverage-gate control` cannot pass on month-old results while `--coverage-gate stage` refuses them. The stale stages are also listed in `SUMMARY.md`'s "Stage coverage notes", so the report records the reason the gate failed. MASWE weaknesses with no implementing rule in the taxonomy read `not_automated` instead of `not_tested` — a known automation gap, not a run deficiency — so a control that is simply not automatable never fails the `control` gate (the gap is still disclosed per control by the `weaknesses_automated`/`weaknesses_total` ratio in §1.2, annotated `(+N gaps)`); the `test` gate mirrors this: an *active* MASTG test with no mapped rule reads `not_automated` and never fails it, while catalogue placeholders stay `not_tested` |
 
 `--spoof` / `--hide-root` / `--unpin` are **only** for apps that refuse to run
 in the emulator; they are recorded in the report as environment controls so the
@@ -756,6 +756,34 @@ catalogue taxonomy (`audit/lib/catalog/rule_taxonomy.json`) maps 241 Android
 rules (static, manifest, SCA, and dynamic) covering 62 / 78 (79.5%) MASWE v1.0.0
 weaknesses and 100 / 100 (100.0%) active Android MASTG v2.0.0 tests (`MASVS` §1.2
 control coverage).
+
+§1.2 control statuses roll up pessimistically from their MASWE weaknesses and
+the weaknesses from their evidence rules, over the vocabulary
+`covered < tested_no_finding < partial < not_automated < not_run < unavailable
+< timeout < error < not_tested`. Two statuses are honesty statements rather
+than run results: `not_automated` marks a MASWE weakness the taxonomy maps no
+rule to — a permanent catalogue gap, counted in §1.2's
+`weaknesses_automated`/`weaknesses_total` ratio but never failing
+`--fail-on-coverage`. A control left with only such gaps reads
+`not_automated`; a control mixing gaps with automatable weaknesses takes the
+worst of its weaknesses' statuses — `partial` when its automatable weaknesses
+ran, or the run deficiency (`not_run`/`error`/…) when one did not — so a
+catalogue gap never *causes* the worst status (and never the gate failure); and
+on a pure smali fallback run (`coverage.code_engine == "smali"`,
+i.e. jadx produced no sources) code rules without a smali implementation never
+executed, so their weaknesses read `partial` instead of the false
+"tested, nothing found" — the artefact counter
+`coverage.code_rules_skipped_fallback` records how many of the code rules the
+fallback does not implement. A weakness counts toward `weaknesses_automated`
+only when its roll-up status indicates automation *and* at least one of its
+evidence rules actually executed — an engine-forced `partial` weakness ran
+nothing and is never credited, so the ratio cannot be inflated by a run that
+could not reach the rule; the number of unautomatable weaknesses is exposed
+separately as `weaknesses_not_automated` (and §1.2 annotates the ratio with
+`(+N gaps)`). MASTG tests follow the same honesty rule: a catalogue
+placeholder stays `not_tested` (the hole is surfaced, and fails the `test`
+gate), while an active test no platform rule maps to reads `not_automated` and
+never fails the gate (iOS's `MASTG-TEST-0273` is the live instance).
 
 Note on comment-level regexes: code rules match regex patterns over decompiled
 source text, so commented-out examples can still trigger regex-only heuristics
@@ -2575,7 +2603,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1708 passed, 6 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1714 passed, 6 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

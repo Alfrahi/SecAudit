@@ -3209,3 +3209,15 @@ def classify_path(path: str, app_package: str = "",
         return "sdk", sdk_pkg
 
     return "app", ""
+
+
+# Code rules with no smali implementation.  On a pure smali fallback run
+# (``coverage.code_engine == "smali"``, i.e. jadx produced no sources) only
+# ``SMALI_RULES`` execute, so these rules never run and must not read as
+# "tested, nothing found" in the coverage engine.  ``static_scan_smali``
+# persists the same cardinality as ``coverage.code_rules_skipped_fallback``;
+# deriving the set next to the two lists keeps that counter and the coverage
+# engine in step with a single source of truth.
+SMALI_UNCOVERED_CODE_RULES = frozenset(
+    r["id"] for r in RULES
+) - frozenset(r["id"] for r in SMALI_RULES)

@@ -69,32 +69,32 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <h3 id="1-2-control-coverage-masvs-v2-1-0">1.2 Control coverage (MASVS v2.1.0)</h3>
 <table>
 <tr><th>Control</th><th>Group</th><th>Status</th><th>Weaknesses</th><th>Findings</th><th>Evidence Rules</th></tr>
-<tr><td>MASVS-STORAGE-1</td><td>MASVS-STORAGE</td><td><code>not_run</code></td><td>4/4</td><td>3</td><td><code>DYN-STORE-EXTERNAL</code>, <code>DYN-STORE-FILE-MODE</code>, <code>DYN-STORE-READBACK</code> (+19)</td></tr>
-<tr><td>MASVS-STORAGE-2</td><td>MASVS-STORAGE</td><td><code>not_tested</code></td><td>14/15</td><td>3</td><td><code>KT-COMPANION-SECRET</code>, <code>NATIVE-SECRET</code>, <code>SECRET-ASSIGN</code> (+13)</td></tr>
-<tr><td>MASVS-CRYPTO-1</td><td>MASVS-CRYPTO</td><td><code>not_tested</code></td><td>6/7</td><td>2</td><td><code>CRYPTO-ATTESTATION-CHALLENGE</code>, <code>CRYPTO-ECB</code>, <code>CRYPTO-HARDCODED-KEY</code> (+12)</td></tr>
-<tr><td>MASVS-CRYPTO-2</td><td>MASVS-CRYPTO</td><td><code>not_tested</code></td><td>12/13</td><td>1</td><td><code>CRYPTO-DEVICE-LOCK-CHECK</code>, <code>CRYPTO-GCM-IV-REUSE</code>, <code>CRYPTO-LEGACY</code> (+13)</td></tr>
-<tr><td>MASVS-AUTH-1</td><td>MASVS-AUTH</td><td><code>not_tested</code></td><td>2/3</td><td>0</td><td><code>AUTH-AUTOFILL-BLOCKED</code>, <code>AUTH-CREDENTIAL-AUTOFILL</code>, <code>DYN-AUTH-TOKEN</code></td></tr>
-<tr><td>MASVS-AUTH-2</td><td>MASVS-AUTH</td><td><code>not_run</code></td><td>4/4</td><td>0</td><td><code>AUTH-BIOMETRIC-CREDENTIAL-FALLBACK</code>, <code>AUTH-BIOMETRIC-NO-CRYPTO</code>, <code>CRYPTO-BIOMETRIC-INVALIDATION</code> (+3)</td></tr>
-<tr><td>MASVS-AUTH-3</td><td>MASVS-AUTH</td><td><code>not_tested</code></td><td>3/5</td><td>0</td><td>—</td></tr>
-<tr><td>MASVS-NETWORK-1</td><td>MASVS-NETWORK</td><td><code>not_tested</code></td><td>3/4</td><td>3</td><td><code>DYN-NET-CLEARTEXT</code>, <code>DYN-NET-OBS</code>, <code>DYN-WEB-OBS</code> (+17)</td></tr>
-<tr><td>MASVS-NETWORK-2</td><td>MASVS-NETWORK</td><td><code>not_run</code></td><td>1/1</td><td>2</td><td><code>DYN-SSL-CUSTOM-TM</code>, <code>DYN-SSL-OBS</code>, <code>DYN-SSL-PINNING-ACTIVE</code> (+14)</td></tr>
-<tr><td>MASVS-PLATFORM-1</td><td>MASVS-PLATFORM</td><td><code>not_tested</code></td><td>4/5</td><td>0</td><td><code>CHAIN-EXPORTED-PROVIDER-TRAVERSAL</code>, <code>DYN-CONTENT-RESOLVER</code>, <code>DYN-EXEC</code> (+10)</td></tr>
-<tr><td>MASVS-PLATFORM-2</td><td>MASVS-PLATFORM</td><td><code>not_run</code></td><td>4/4</td><td>9</td><td><code>DYN-WEB-INTENT-REDIRECT</code>, <code>DYN-WEBVIEW</code>, <code>DYN-WEBVIEW-BRIDGE</code> (+17)</td></tr>
-<tr><td>MASVS-PLATFORM-3</td><td>MASVS-PLATFORM</td><td><code>not_run</code></td><td>6/6</td><td>1</td><td><code>CHAIN-PENDINGINTENT-HIJACK</code>, <code>DYN-IPC-EXTRAS</code>, <code>DYN-IPC-PENDING</code> (+21)</td></tr>
+<tr><td>MASVS-STORAGE-1</td><td>MASVS-STORAGE</td><td><code>not_run</code></td><td>3/4</td><td>3</td><td><code>DYN-STORE-EXTERNAL</code>, <code>DYN-STORE-FILE-MODE</code>, <code>DYN-STORE-READBACK</code> (+19)</td></tr>
+<tr><td>MASVS-STORAGE-2</td><td>MASVS-STORAGE</td><td><code>not_run</code></td><td>7/15 (+1 gaps)</td><td>3</td><td><code>KT-COMPANION-SECRET</code>, <code>NATIVE-SECRET</code>, <code>SECRET-ASSIGN</code> (+13)</td></tr>
+<tr><td>MASVS-CRYPTO-1</td><td>MASVS-CRYPTO</td><td><code>not_run</code></td><td>3/7 (+1 gaps)</td><td>2</td><td><code>CRYPTO-ATTESTATION-CHALLENGE</code>, <code>CRYPTO-ECB</code>, <code>CRYPTO-HARDCODED-KEY</code> (+12)</td></tr>
+<tr><td>MASVS-CRYPTO-2</td><td>MASVS-CRYPTO</td><td><code>not_run</code></td><td>4/13 (+1 gaps)</td><td>1</td><td><code>CRYPTO-DEVICE-LOCK-CHECK</code>, <code>CRYPTO-GCM-IV-REUSE</code>, <code>CRYPTO-LEGACY</code> (+13)</td></tr>
+<tr><td>MASVS-AUTH-1</td><td>MASVS-AUTH</td><td><code>not_run</code></td><td>0/3 (+1 gaps)</td><td>0</td><td><code>AUTH-AUTOFILL-BLOCKED</code>, <code>AUTH-CREDENTIAL-AUTOFILL</code>, <code>DYN-AUTH-TOKEN</code></td></tr>
+<tr><td>MASVS-AUTH-2</td><td>MASVS-AUTH</td><td><code>not_run</code></td><td>0/4</td><td>0</td><td><code>AUTH-BIOMETRIC-CREDENTIAL-FALLBACK</code>, <code>AUTH-BIOMETRIC-NO-CRYPTO</code>, <code>CRYPTO-BIOMETRIC-INVALIDATION</code> (+3)</td></tr>
+<tr><td>MASVS-AUTH-3</td><td>MASVS-AUTH</td><td><code>not_run</code></td><td>0/5 (+2 gaps)</td><td>0</td><td>—</td></tr>
+<tr><td>MASVS-NETWORK-1</td><td>MASVS-NETWORK</td><td><code>not_run</code></td><td>1/4 (+1 gaps)</td><td>3</td><td><code>DYN-NET-CLEARTEXT</code>, <code>DYN-NET-OBS</code>, <code>DYN-WEB-OBS</code> (+17)</td></tr>
+<tr><td>MASVS-NETWORK-2</td><td>MASVS-NETWORK</td><td><code>not_run</code></td><td>0/1</td><td>2</td><td><code>DYN-SSL-CUSTOM-TM</code>, <code>DYN-SSL-OBS</code>, <code>DYN-SSL-PINNING-ACTIVE</code> (+14)</td></tr>
+<tr><td>MASVS-PLATFORM-1</td><td>MASVS-PLATFORM</td><td><code>not_run</code></td><td>2/5 (+1 gaps)</td><td>0</td><td><code>CHAIN-EXPORTED-PROVIDER-TRAVERSAL</code>, <code>DYN-CONTENT-RESOLVER</code>, <code>DYN-EXEC</code> (+10)</td></tr>
+<tr><td>MASVS-PLATFORM-2</td><td>MASVS-PLATFORM</td><td><code>not_run</code></td><td>3/4</td><td>9</td><td><code>DYN-WEB-INTENT-REDIRECT</code>, <code>DYN-WEBVIEW</code>, <code>DYN-WEBVIEW-BRIDGE</code> (+17)</td></tr>
+<tr><td>MASVS-PLATFORM-3</td><td>MASVS-PLATFORM</td><td><code>not_run</code></td><td>3/6</td><td>1</td><td><code>CHAIN-PENDINGINTENT-HIJACK</code>, <code>DYN-IPC-EXTRAS</code>, <code>DYN-IPC-PENDING</code> (+21)</td></tr>
 <tr><td>MASVS-CODE-1</td><td>MASVS-CODE</td><td><code>partial</code></td><td>3/3</td><td>1</td><td><code>MANIFEST-SDK</code></td></tr>
-<tr><td>MASVS-CODE-2</td><td>MASVS-CODE</td><td><code>not_run</code></td><td>1/1</td><td>0</td><td><code>CODE-ENFORCED-UPDATE</code>, <code>DYN-CODE-ENFORCED-UPDATE</code></td></tr>
-<tr><td>MASVS-CODE-3</td><td>MASVS-CODE</td><td><code>not_tested</code></td><td>3/5</td><td>0</td><td><code>SCA-CVE</code></td></tr>
-<tr><td>MASVS-CODE-4</td><td>MASVS-CODE</td><td><code>not_run</code></td><td>7/7</td><td>0</td><td><code>CODE-DESERIALIZE</code>, <code>CODE-ZIP-SLIP</code>, <code>DYN-NATIVE-LOAD</code> (+10)</td></tr>
-<tr><td>MASVS-RESILIENCE-1</td><td>MASVS-RESILIENCE</td><td><code>not_tested</code></td><td>3/4</td><td>1</td><td><code>DYN-DETECTOR</code>, <code>DYN-DETECTOR-VERDICT</code>, <code>DYN-RES-EMULATOR-DETECT</code> (+12)</td></tr>
-<tr><td>MASVS-RESILIENCE-2</td><td>MASVS-RESILIENCE</td><td><code>partial</code></td><td>4/4</td><td>1</td><td><code>IPC-DYNAMIC-LOAD</code>, <code>NATIVE-JNI-EXPORT</code>, <code>RES-APP-INTEGRITY-CHECK</code> (+1)</td></tr>
-<tr><td>MASVS-RESILIENCE-3</td><td>MASVS-RESILIENCE</td><td><code>not_tested</code></td><td>3/4</td><td>0</td><td><code>CODE-STRICTMODE-LEAK</code>, <code>DYN-RES-STRICTMODE</code>, <code>NATIVE-HARDENING-NOT-STRIPPED</code> (+2)</td></tr>
-<tr><td>MASVS-RESILIENCE-4</td><td>MASVS-RESILIENCE</td><td><code>not_run</code></td><td>5/5</td><td>0</td><td><code>DYN-RES-DEBUGGER-DETECT</code>, <code>RES-DEBUGGER-DETECTION</code></td></tr>
-<tr><td>MASVS-PRIVACY-1</td><td>MASVS-PRIVACY</td><td><code>not_run</code></td><td>2/2</td><td>0</td><td><code>DYN-LOG-SENSITIVE</code>, <code>DYN-PRIV-CLIPBOARD</code>, <code>DYN-PRIV-CLIPBOARD-WRITE</code> (+9)</td></tr>
-<tr><td>MASVS-PRIVACY-2</td><td>MASVS-PRIVACY</td><td><code>not_tested</code></td><td>3/5</td><td>0</td><td><code>DYN-PRIV-ANALYTICS</code>, <code>DYN-PRIV-DEVICE-ID</code>, <code>DYN-PRIV-LOCATION</code> (+9)</td></tr>
-<tr><td>MASVS-PRIVACY-3</td><td>MASVS-PRIVACY</td><td><code>not_tested</code></td><td>1/4</td><td>0</td><td>—</td></tr>
-<tr><td>MASVS-PRIVACY-4</td><td>MASVS-PRIVACY</td><td><code>not_tested</code></td><td>0/3</td><td>0</td><td>—</td></tr>
+<tr><td>MASVS-CODE-2</td><td>MASVS-CODE</td><td><code>not_run</code></td><td>0/1</td><td>0</td><td><code>CODE-ENFORCED-UPDATE</code>, <code>DYN-CODE-ENFORCED-UPDATE</code></td></tr>
+<tr><td>MASVS-CODE-3</td><td>MASVS-CODE</td><td><code>not_run</code></td><td>2/5 (+2 gaps)</td><td>0</td><td><code>SCA-CVE</code></td></tr>
+<tr><td>MASVS-CODE-4</td><td>MASVS-CODE</td><td><code>not_run</code></td><td>4/7</td><td>0</td><td><code>CODE-DESERIALIZE</code>, <code>CODE-ZIP-SLIP</code>, <code>DYN-NATIVE-LOAD</code> (+10)</td></tr>
+<tr><td>MASVS-RESILIENCE-1</td><td>MASVS-RESILIENCE</td><td><code>not_run</code></td><td>0/4 (+1 gaps)</td><td>1</td><td><code>DYN-DETECTOR</code>, <code>DYN-DETECTOR-VERDICT</code>, <code>DYN-RES-EMULATOR-DETECT</code> (+12)</td></tr>
+<tr><td>MASVS-RESILIENCE-2</td><td>MASVS-RESILIENCE</td><td><code>partial</code></td><td>3/4</td><td>1</td><td><code>IPC-DYNAMIC-LOAD</code>, <code>NATIVE-JNI-EXPORT</code>, <code>RES-APP-INTEGRITY-CHECK</code> (+1)</td></tr>
+<tr><td>MASVS-RESILIENCE-3</td><td>MASVS-RESILIENCE</td><td><code>not_run</code></td><td>1/4 (+1 gaps)</td><td>0</td><td><code>CODE-STRICTMODE-LEAK</code>, <code>DYN-RES-STRICTMODE</code>, <code>NATIVE-HARDENING-NOT-STRIPPED</code> (+2)</td></tr>
+<tr><td>MASVS-RESILIENCE-4</td><td>MASVS-RESILIENCE</td><td><code>not_run</code></td><td>1/5</td><td>0</td><td><code>DYN-RES-DEBUGGER-DETECT</code>, <code>RES-DEBUGGER-DETECTION</code></td></tr>
+<tr><td>MASVS-PRIVACY-1</td><td>MASVS-PRIVACY</td><td><code>not_run</code></td><td>0/2</td><td>0</td><td><code>DYN-LOG-SENSITIVE</code>, <code>DYN-PRIV-CLIPBOARD</code>, <code>DYN-PRIV-CLIPBOARD-WRITE</code> (+9)</td></tr>
+<tr><td>MASVS-PRIVACY-2</td><td>MASVS-PRIVACY</td><td><code>not_run</code></td><td>1/5 (+2 gaps)</td><td>0</td><td><code>DYN-PRIV-ANALYTICS</code>, <code>DYN-PRIV-DEVICE-ID</code>, <code>DYN-PRIV-LOCATION</code> (+9)</td></tr>
+<tr><td>MASVS-PRIVACY-3</td><td>MASVS-PRIVACY</td><td><code>not_run</code></td><td>0/4 (+3 gaps)</td><td>0</td><td>—</td></tr>
+<tr><td>MASVS-PRIVACY-4</td><td>MASVS-PRIVACY</td><td><code>not_automated</code></td><td>0/3 (+3 gaps)</td><td>0</td><td>—</td></tr>
 </table>
-<p>_Control coverage (24 controls, pessimistic roll-up): <code>not_tested</code>: 13, <code>not_run</code>: 9, <code>partial</code>: 2._</p>
+<p>_Control coverage (24 controls, pessimistic roll-up): <code>not_run</code>: 21, <code>not_automated</code>: 1, <code>partial</code>: 2._</p>
 <h3 id="1-3-occurrences-by-rule">1.3 Occurrences by rule</h3>
 <table>
 <tr><th>Rule</th><th>Worst severity</th><th>Findings</th><th>Occurrences</th></tr>
