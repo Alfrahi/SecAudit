@@ -10,6 +10,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -200,6 +201,86 @@ class TestTrendSummary(unittest.TestCase):
             "sdk": 1, "refuted": 1, "positive": 1,
         })
         self.assertIn("sdk=1 refuted=1 positive=1", CT.format_trend_text(summary))
+
+
+class TestTrendPopulation(unittest.TestCase):
+    """The history doc's primary bucket is exactly the report's §1 population."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        root = Path(self.tmp.name)
+        self.apk = root / "app.apk"
+        self.apk.write_bytes(b"PK")
+        app_dir = root / "work" / "com.example.app"
+        app_dir.mkdir(parents=True)
+        (app_dir / "apk.path").write_text(str(self.apk))
+        C.write_json(app_dir / "inventory.json", {"package": "com.example.app", "sha256": "abc"})
+        C.write_json(app_dir / "static.json", {"package": "com.example.app", "findings": []})
+        self.cfg = C.Config({
+            "paths": {"work": str(root / "work"), "reports": str(root / "reports")},
+            "report": {"history_enabled": True},
+        })
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    @staticmethod
+    def _findings() -> list[dict]:
+        return [
+            _finding("a" * 16, severity="high", confidence="confirmed"),
+            _finding("b" * 16, rule="AUTH-BIOMETRIC-NO-CRYPTO", severity="high",
+                     confidence="potential"),
+            {**_finding("c" * 16, rule="SCA-CVE", severity="medium",
+                        confidence="confirmed"), "origin": "sdk"},
+            {**_finding("d" * 16, rule="KT-COMPANION-SECRET", severity="info",
+                        confidence="likely"), "positive": True},
+            {**_finding("e" * 16, severity="high", confidence="confirmed"),
+             "suppressed": True},
+        ]
+
+    def _capture_trend_doc(self, include_potential: bool) -> tuple[dict, dict]:
+        """Run the report stage, returning (history doc, §1 JSON doc).
+
+        Both documents are produced under the same mocked loader, so their
+        populations come from one and the same finding list.
+        """
+        captured: dict = {}
+        real = CT.record_history
+
+        def spy(wd, doc, **kw):
+            captured["doc"] = doc
+            return real(wd, doc, **kw)
+
+        args = SimpleNamespace(include_potential=include_potential)
+        with mock.patch.object(R, "run", return_value=0), \
+                mock.patch.object(R, "load_findings", return_value=self._findings()), \
+                mock.patch.object(CT, "record_history", spy):
+            CLI._run_report_stage(R, [self.apk], args, cfg=self.cfg, strict=False)
+            ref = R.build_json_report_doc(self.apk, include_potential=include_potential,
+                                          cfg=self.cfg)
+        return captured["doc"], ref
+
+    def test_trend_primary_matches_report_section_1(self):
+        doc, ref = self._capture_trend_doc(include_potential=False)
+        # sdk findings, positive controls and suppressed entries never leak
+        # into primary: the trend tracks the same defects-only population §1.
+        self.assertEqual([f["finding_id"] for f in doc["findings"]], ["a" * 16])
+        self.assertEqual([f["finding_id"] for f in doc["leads"]], ["b" * 16])
+        self.assertEqual([f["finding_id"] for f in doc["sdk_findings"]], ["c" * 16])
+        self.assertEqual([f["finding_id"] for f in doc["positives"]], ["d" * 16])
+        self.assertEqual([f["finding_id"] for f in doc["suppressed"]], ["e" * 16])
+        self.assertEqual(
+            [f["finding_id"] for f in ref["findings"]],
+            [f["finding_id"] for f in doc["findings"]])
+
+    def test_trend_primary_follows_include_potential_like_section_1(self):
+        doc, ref = self._capture_trend_doc(include_potential=True)
+        self.assertEqual(
+            sorted(f["finding_id"] for f in doc["findings"]),
+            sorted(["a" * 16, "b" * 16]))
+        self.assertEqual(
+            sorted(f["finding_id"] for f in ref["findings"]),
+            sorted(f["finding_id"] for f in doc["findings"]))
 
 
 class TestRegressionGate(unittest.TestCase):

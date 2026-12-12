@@ -430,7 +430,10 @@ def _result_label(entry: dict) -> str:
 def coverage_table(status: dict, *, platform: str = "") -> str:
     """Markdown table of stage coverage, ready to drop into a report."""
     is_ios = str(platform or "").strip().lower() == "ios"
-    rows = ["| Stage | Result | Age | Findings | Covers |",
+    # "Raw items", not "Findings": the count is the raw artefact list length
+    # (ZAP's `alerts`, pre cross-engine dedupe, pre §1 partitioning), so it
+    # must not read as the report's deduped primary-defect population.
+    rows = ["| Stage | Result | Age | Raw items | Covers |",
             "|---|---|---|---|---|"]
     for stage in STAGES:
         entry = status.get(stage) or {}

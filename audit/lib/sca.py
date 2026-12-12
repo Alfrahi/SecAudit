@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import math
 import os
+import re
 import zipfile
 from pathlib import Path
 
@@ -201,6 +202,32 @@ def _run_dc(
     return found[0] if found else None
 
 
+# The db_state prefix that says the CVE matching had nothing to work on:
+# dependency-check completed but identified no package identifiers (a
+# DEX-only APK with no bundled jars, or a report whose every dependency
+# lacks CPE/package identifiers).  Owned here because this module writes
+# the db_state; the pipeline's partial marker and the report's coverage
+# note both derive from this one matcher.
+NO_IDENTIFIED_DEPENDENCIES = re.compile(
+    r"^(?:0/\d+ dependencies carry package identifiers|no dependencies identified)"
+)
+
+
+def no_dependency_state(db_state: str) -> str:
+    """The no-work state sca.json's db_state self-declares, or ``""``.
+
+    The returned reason names the dependency-check half explicitly: OSV
+    enrichment can still match advisories (it feeds on the dependency
+    inventory and DEX fingerprints, not on the report's CPEs), so a bare
+    "0/N dependencies carry package identifiers" must never read as "the
+    whole stage did nothing".
+    """
+    m = NO_IDENTIFIED_DEPENDENCIES.match(str(db_state or "").strip())
+    if not m:
+        return ""
+    return f"dependency-check found no package identifiers ({m.group(0)})"
+
+
 def _db_usable(report: Path | None) -> tuple[bool, str]:
     """Detect a database that yields no CVE lookups at all.
 
@@ -216,11 +243,21 @@ def _db_usable(report: Path | None) -> tuple[bool, str]:
         d = json.loads(Path(report).read_text())
     except Exception as exc:
         return False, f"unreadable report: {exc}"
+    if not isinstance(d, dict):
+        # A truncated/half-written report can still be valid JSON of the
+        # wrong shape (a list, a string): treat it as unreadable rather
+        # than crashing the stage.
+        return False, "unreadable report: not a JSON object"
     deps = d.get("dependencies", []) or []
+    if not isinstance(deps, list):
+        return False, "unreadable report: dependencies is not a list"
     with_cpe = 0
     for dep in deps:
-        ids = dep.get("identifiers") or {}
-        pkgs = (ids.get("package") or []) + (ids.get("cpe") or [])
+        if not isinstance(dep, dict):
+            continue
+        ids = dep.get("identifiers")
+        pkgs = list(ids.get("package") or []) + list(ids.get("cpe") or []) \
+            if isinstance(ids, dict) else []
         if pkgs:
             with_cpe += 1
     if not deps:
@@ -264,11 +301,23 @@ def _parse(report: Path, apk: Path) -> list[dict]:
     except Exception as exc:
         C.warn(f"cannot parse SCA report: {exc}")
         return []
+    if not isinstance(raw, dict):
+        C.warn("cannot parse SCA report: not a JSON object")
+        return []
     findings: list[dict] = []
     deps = raw.get("dependencies", []) or []
+    if not isinstance(deps, list):
+        C.warn("cannot parse SCA report: dependencies is not a list")
+        return []
     for d in deps:
+        if not isinstance(d, dict):
+            continue
         vulns = d.get("vulnerabilities") or []
+        if not isinstance(vulns, list):
+            continue
         for v in vulns:
+            if not isinstance(v, dict):
+                continue
             cvss = v.get("cvssv3")
             if not isinstance(cvss, dict):
                 cvss = {}
@@ -305,7 +354,8 @@ def _parse(report: Path, apk: Path) -> list[dict]:
                 "cve": v.get("name"),
                 "aliases": [v.get("name")] if v.get("name") else [],
                 "cwes": v.get("cwes") or [],
-                "references": [r.get("name") for r in (v.get("references") or [])][:5],
+                "references": [r.get("name") for r in (v.get("references") or [])
+                               if isinstance(r, dict)][:5],
                 "version": d.get("version"),
                 "source": "sca",
             })

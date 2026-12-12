@@ -226,6 +226,33 @@ def _engagement_info(cfg: C.Config | dict | None = None) -> dict[str, str]:
     return out
 
 
+def _osv_state_note(db_state: str, keyword: str) -> str:
+    """The ``osv: <keyword>`` segment of a sca.json db_state, or ``""``.
+
+    An OSV reason may carry parenthesised detail with one nesting level
+    ("2 finding(s)", "detail(s) failed"): match balanced parentheses when
+    they close, falling back to a truncation at the first ``)`` so the
+    reason never vanishes entirely on deeper or unbalanced exception text.
+    """
+    m = re.search(
+        rf"osv:\s*{keyword}(?:\s*\((?:[^()]|\([^()]*\))*\)|\s*\([^)]*)?",
+        db_state,
+    )
+    return m.group(0) if m else ""
+
+
+def _sca_db_state_note(db_state: str) -> str:
+    """The no-work state sca.json's db_state self-declares, or ``""``.
+
+    Delegates to the db_state's owner (``lib.sca``) so the §1.1 coverage
+    note and the pipeline's partial marker can never drift apart; the
+    reason names the dependency-check half explicitly.
+    """
+    from .sca import no_dependency_state  # lazy: stage module stays out of the facade import graph
+
+    return no_dependency_state(db_state)
+
+
 def render_app(apk: Path, include_potential: bool = False,
                cfg: C.Config | dict | None = None,
                fmt: str = "markdown",
@@ -419,17 +446,18 @@ def render_app(apk: Path, include_potential: bool = False,
             reason_clean = COV._clean_reason(s["reason"], escape_pipes=False)
             coverage_notes += f"\n\n_Coverage note ({s['stage']}): {prefix}: {s['stage']} ({reason_clean})._"
     if "osv: not run" in db_state:
-        m = re.search(r"osv:\s*not run(?:\s*\([^)]*\))?", db_state)
-        reason = m.group(0) if m else "osv: not run (offline/disabled)"
-        coverage_notes += f"\n\n_Coverage note (SCA): {reason}._"
+        coverage_notes += f"\n\n_Coverage note (SCA): {_osv_state_note(db_state, 'not run')}._"
     elif "osv: failed" in db_state:
-        m = re.search(r"osv:\s*failed(?:\s*\([^)]*\))?", db_state)
-        reason = m.group(0) if m else "osv: failed"
-        coverage_notes += f"\n\n_Coverage note (SCA): {reason}._"
+        coverage_notes += f"\n\n_Coverage note (SCA): {_osv_state_note(db_state, 'failed')}._"
     elif "osv: queried" in db_state:
-        m = re.search(r"osv:\s*queried(?:\s*\([^)]*\))?", db_state)
-        reason = m.group(0) if m else "osv: queried"
-        coverage_notes += f"\n\n_Coverage note (SCA): {reason}._"
+        coverage_notes += f"\n\n_Coverage note (SCA): {_osv_state_note(db_state, 'queried')}._"
+    # Independent of the OSV half: the dependency-identification state says
+    # whether the CVE matching itself had anything to work on.  A "ran" sca
+    # row with 0 identified dependencies means the scan effectively did no
+    # work, so say so instead of letting `0` read as "no vulnerable libraries".
+    no_dep_state = _sca_db_state_note(db_state)
+    if no_dep_state:
+        coverage_notes += f"\n\n_Coverage note (SCA): {no_dep_state}._"
     xplat_cov = static_cov.get("crossplatform_scan") if isinstance(static_cov, dict) else None
     if isinstance(xplat_cov, dict):
         scanned_b = int(xplat_cov.get("text_scanned_bytes", 0)) + int(
@@ -817,13 +845,16 @@ def run(apks: list[Path], fail_on: str | None = None,
             sca_data = C.read_json(app_base / "sca.json") or {}
             db_state = str(sca_data.get("db_state") or "")
             if "osv: not run" in db_state:
-                m = re.search(r"osv:\s*not run(?:\s*\([^)]*\))?", db_state)
-                reason = m.group(0) if m else "osv: not run (offline/disabled)"
-                gaps.append(reason)
+                gaps.append(_osv_state_note(db_state, "not run"))
             elif "osv: failed" in db_state:
-                m = re.search(r"osv:\s*failed(?:\s*\([^)]*\))?", db_state)
-                reason = m.group(0) if m else "osv: failed"
-                gaps.append(reason)
+                gaps.append(_osv_state_note(db_state, "failed"))
+            # "osv: queried" is deliberately absent here: the SUMMARY notes
+            # list records coverage *problems* (not run / failed / stale), and
+            # a successful OSV query is not one — its provenance note lives in
+            # the per-app §1.1 only.
+            no_dep_state = _sca_db_state_note(db_state)
+            if no_dep_state:
+                gaps.append(no_dep_state)
         if gaps:
             current_notes[name] = C.redact(f"- `{name}`: " + "; ".join(gaps))
 

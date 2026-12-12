@@ -1073,7 +1073,8 @@ def _run_report_stage(report_mod, apks: list[Path], args, *, cfg: C.Config, stri
                     defects = [f for f in active if not report_mod._is_positive(f)]
                     sdk_findings = [f for f in defects if f.get("origin") == "sdk"]
                     app_findings = [f for f in defects if f.get("origin") != "sdk"]
-                    primary, leads, refuted = report_mod.partition_app_findings(app_findings)
+                    primary, leads, refuted = report_mod.partition_app_findings(
+                        app_findings, include_potential=include_potential)
                     doc = {
                         "metadata": {"pkg": wd.name},
                         "findings": primary,

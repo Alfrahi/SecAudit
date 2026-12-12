@@ -122,7 +122,9 @@ _{honesty_note}_
 {coverage}
 
 _Stages marked **not run** (or stale) were not part of this result; absent
-evidence is not evidence of absence._{coverage_notes}{dynamic_coverage}{control_coverage}{rule_summary}
+evidence is not evidence of absence._ _Raw items counts entries in each
+stage's result file before cross-engine dedupe and §1 partitioning, so it can
+legitimately exceed §1's totals; inventory carries metadata only and counts 0._{coverage_notes}{dynamic_coverage}{control_coverage}{rule_summary}
 
 ## 2. Coverage by MASVS control
 
@@ -188,7 +190,9 @@ _{honesty_note}_
 {coverage}
 
 _Stages marked **not run** (or stale) were not part of this result; absent
-evidence is not evidence of absence._{coverage_notes}{dynamic_coverage}{control_coverage}{rule_summary}
+evidence is not evidence of absence._ _Raw items counts entries in each
+stage's result file before cross-engine dedupe and §1 partitioning, so it can
+legitimately exceed §1's totals; inventory carries metadata only and counts 0._{coverage_notes}{dynamic_coverage}{control_coverage}{rule_summary}
 
 ## 2. Coverage by MASVS control
 

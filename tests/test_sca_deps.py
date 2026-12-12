@@ -615,6 +615,176 @@ class TestSbomEmission(unittest.TestCase):
     def tearDown(self):
         C.CONFIG = self.old_config
 
+    def test_no_identified_dependencies_notes_the_cve_gap(self):
+        # A dependency-check report whose every dependency lacks package
+        # identifiers (DEX-only APK) cannot match any CVE: the §1.1 row would
+        # otherwise read `sca | ran | 0` as if the scan had looked, so the
+        # db_state reason is surfaced as a coverage note (and a SUMMARY gap).
+        from lib import sca
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            dummy_apk = td_path / "dexonly.apk"
+            with zipfile.ZipFile(dummy_apk, "w") as z:
+                z.writestr("classes.dex", b"dexcode")
+                z.writestr("AndroidManifest.xml", b"manifest")
+            fake_report = td_path / "dc-report.json"
+            fake_report.write_text(json.dumps(
+                {"dependencies": [{"fileName": "dexonly.apk"}]}), encoding="utf-8")
+
+            old_work = C.CONFIG["paths"]["work"]
+            old_reports = C.CONFIG["paths"]["reports"]
+            C.CONFIG["paths"]["work"] = str(td_path / "work")
+            C.CONFIG["paths"]["reports"] = str(td_path / "reports")
+            try:
+                with mock.patch("lib.sca._run_dc", return_value=fake_report):
+                    sca.run([dummy_apk])
+
+                sca_data = C.read_json(td_path / "work" / dummy_apk.stem / "sca.json")
+                self.assertIn("0/1 dependencies carry package identifiers", sca_data["db_state"])
+
+                (td_path / "work" / dummy_apk.stem / "apk.path").write_text(str(dummy_apk))
+                rep_path = R.render_app(dummy_apk).path
+                rep_content = rep_path.read_text(encoding="utf-8")
+                # The note names the dependency-check half: OSV enrichment can
+                # still match advisories independently of the report's CPEs.
+                self.assertIn(
+                    "Coverage note (SCA): dependency-check found no package "
+                    "identifiers (0/1 dependencies carry package identifiers).",
+                    rep_content)
+
+                R.run([dummy_apk])
+                summary_text = (td_path / "reports" / "SUMMARY.md").read_text(encoding="utf-8")
+                self.assertIn("0/1 dependencies carry package identifiers", summary_text)
+            finally:
+                C.CONFIG["paths"]["work"] = old_work
+                C.CONFIG["paths"]["reports"] = old_reports
+
+    def test_osv_queried_note_keeps_balanced_parentheses(self):
+        # The coverage-note regexes tolerate the parenthesised "(s)" inside
+        # "finding(s)"/"detail(s)": the note must not truncate at the first
+        # ')'.  The dependency-identification note co-renders beside it
+        # (OSV can match advisories even when the report carries no CPEs).
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            dummy_apk = td_path / "app.apk"
+            dummy_apk.write_bytes(b"PK")
+            work = td_path / "work" / "app"
+            work.mkdir(parents=True)
+            (work / "apk.path").write_text(str(dummy_apk))
+            C.write_json(work / "sca.json", {
+                "findings": [], "dependencies": [],
+                "db_state": "0/1 dependencies carry package identifiers; "
+                            "osv: queried (2 finding(s))",
+            })
+            old_work = C.CONFIG["paths"]["work"]
+            old_reports = C.CONFIG["paths"]["reports"]
+            C.CONFIG["paths"]["work"] = str(td_path / "work")
+            C.CONFIG["paths"]["reports"] = str(td_path / "reports")
+            try:
+                rep_content = R.render_app(dummy_apk).path.read_text(encoding="utf-8")
+                self.assertIn("Coverage note (SCA): osv: queried (2 finding(s)).", rep_content)
+                self.assertNotIn("Coverage note (SCA): osv: queried (2 finding(s).", rep_content)
+                self.assertIn(
+                    "Coverage note (SCA): dependency-check found no package "
+                    "identifiers (0/1 dependencies carry package identifiers).",
+                    rep_content)
+                # SUMMARY's notes list records coverage problems, so the
+                # successful OSV query is absent there (its note is §1.1-only)
+                # — but the dependency-identification gap still surfaces.
+                R.run([dummy_apk])
+                summary_text = (td_path / "reports" / "SUMMARY.md").read_text(encoding="utf-8")
+                self.assertNotIn("osv: queried (2 finding(s))", summary_text)
+                self.assertIn(
+                    "dependency-check found no package identifiers "
+                    "(0/1 dependencies carry package identifiers)",
+                    summary_text)
+            finally:
+                C.CONFIG["paths"]["work"] = old_work
+                C.CONFIG["paths"]["reports"] = old_reports
+
+    def test_osv_failed_note_survives_unbalanced_parentheses(self):
+        # Deeper or unbalanced exception text (osv: failed carries free-form
+        # exception output) must degrade to a truncated reason, never to a
+        # bare keyword with the detail dropped entirely.
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            dummy_apk = td_path / "app.apk"
+            dummy_apk.write_bytes(b"PK")
+            work = td_path / "work" / "app"
+            work.mkdir(parents=True)
+            (work / "apk.path").write_text(str(dummy_apk))
+            C.write_json(work / "sca.json", {
+                "findings": [], "dependencies": [],
+                "db_state": "no dependencies identified; "
+                            "osv: failed (HTTPError: 503 (Service Unavailable)",
+            })
+            old_work = C.CONFIG["paths"]["work"]
+            old_reports = C.CONFIG["paths"]["reports"]
+            C.CONFIG["paths"]["work"] = str(td_path / "work")
+            C.CONFIG["paths"]["reports"] = str(td_path / "reports")
+            try:
+                rep_content = R.render_app(dummy_apk).path.read_text(encoding="utf-8")
+                self.assertIn(
+                    "Coverage note (SCA): osv: failed "
+                    "(HTTPError: 503 (Service Unavailable",
+                    rep_content)
+                self.assertIn(
+                    "Coverage note (SCA): dependency-check found no package "
+                    "identifiers (no dependencies identified).",
+                    rep_content)
+            finally:
+                C.CONFIG["paths"]["work"] = old_work
+                C.CONFIG["paths"]["reports"] = old_reports
+
+    def test_non_object_report_is_unreadable_not_a_crash(self):
+        # A dependency-check report that is valid JSON of the wrong shape —
+        # a non-object document, a non-list `dependencies`, or non-dict
+        # entries at any nesting level — must read as unreadable (or skip the
+        # malformed entries with an honest 0/N count), never raise
+        # AttributeError out of the stage before any db_state is written.
+        from lib import sca
+
+        with tempfile.TemporaryDirectory() as td:
+            report = Path(td) / "dc.json"
+            report.write_text("[1, 2, 3]", encoding="utf-8")
+            usable, why = sca._db_usable(report)
+            self.assertFalse(usable)
+            self.assertEqual(why, "unreadable report: not a JSON object")
+            with mock.patch.object(C, "warn"):
+                self.assertEqual(sca._parse(report, report), [])
+
+            report.write_text('{"dependencies": "abc"}', encoding="utf-8")
+            usable, why = sca._db_usable(report)
+            self.assertFalse(usable)
+            self.assertEqual(why, "unreadable report: dependencies is not a list")
+            with mock.patch.object(C, "warn"):
+                self.assertEqual(sca._parse(report, report), [])
+
+            # Malformed entries inside an otherwise-list `dependencies` are
+            # skipped, not fatal: the count stays honest, the parse stays
+            # silent about them.
+            report.write_text(
+                '{"dependencies": [1, {"identifiers": "pkg:x"}, '
+                '{"vulnerabilities": {"a": 1}}]}', encoding="utf-8")
+            usable, why = sca._db_usable(report)
+            self.assertTrue(usable)
+            self.assertEqual(why, "0/3 dependencies carry package identifiers")
+            with mock.patch.object(C, "warn"):
+                self.assertEqual(sca._parse(report, report), [])
+
+            # A well-formed finding still parses beside malformed neighbours
+            # (non-dict references entries are skipped, not fatal).
+            report.write_text(
+                '{"dependencies": [{"fileName": "a.jar", '
+                '"vulnerabilities": [{"name": "CVE-1", "cvssv3": {"baseScore": 9.8}, '
+                '"references": ["junk", {"name": "ref"}]}]}]}', encoding="utf-8")
+            parsed = sca._parse(report, report)
+            self.assertEqual(len(parsed), 1)
+            self.assertEqual(parsed[0]["cve"], "CVE-1")
+            self.assertEqual(parsed[0]["severity"], "critical")
+            self.assertEqual(parsed[0]["references"], ["ref"])
+
     def test_clean_scan_emits_dependencies_unconditionally(self):
         from lib import sca
 

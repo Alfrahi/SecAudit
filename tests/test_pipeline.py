@@ -534,6 +534,73 @@ class TestBatchStageContract(_Tmp):
         self.assertEqual(rc, 0)
         self.assertEqual(C.load_run_manifest(self.wds[0])["mobsf"]["status"], "error")
 
+    def test_sca_unreadable_report_records_error_not_ok(self):
+        # A truncated/half-written dependency-check report is a scan failure,
+        # not partial coverage: the fresh sca.json's self-declared
+        # "unreadable report" state takes the error path ahead of the
+        # partial marker, so a corrupt run can never read as a clean ok
+        # with 0 findings (the false-absence the §1.1 row would show).
+        def fn(paths, included):
+            for entry in included:
+                self._write(entry.workdir, "sca.json", {
+                    "findings": [], "dependencies": [], "generated_at": C.now_iso(),
+                    "db_state": "unreadable report: Expecting property name "
+                                "enclosed in double quotes; osv: not run (offline/disabled)",
+                })
+            return 0
+
+        rc, err_rc = PL.run_batch_stage(
+            PL.stage_spec("sca"), cfg=self.cfg, strict=False,
+            targets=list(self.apks), run=fn, rule=PL.SCA_RULE, started=0.0,
+        )
+        self.assertEqual((rc, err_rc), (0, None))
+        for wd in self.wds:
+            entry = C.load_run_manifest(wd)["sca"]
+            self.assertEqual(entry["status"], "error")
+            self.assertEqual(entry["reason"], "SCA failed or produced no fresh report")
+
+    def test_sca_scan_with_no_identified_dependencies_records_partial_not_ok(self):
+        # A dependency-check report whose every dependency lacks package
+        # identifiers means the CVE matching did no work: the fresh sca.json
+        # records "partial" with the db_state's own reason instead of a clean
+        # "ok" that would read as "no vulnerable libraries bundled".
+        def fn(paths, included):
+            for entry in included:
+                self._write(entry.workdir, "sca.json", {
+                    "findings": [], "dependencies": [], "generated_at": C.now_iso(),
+                    "db_state": "0/1 dependencies carry package identifiers; "
+                                "osv: not run (offline/disabled)",
+                })
+            return 0
+
+        rc, err_rc = PL.run_batch_stage(
+            PL.stage_spec("sca"), cfg=self.cfg, strict=False,
+            targets=list(self.apks), run=fn, rule=PL.SCA_RULE, started=0.0,
+        )
+        self.assertEqual((rc, err_rc), (0, None))
+        for wd in self.wds:
+            entry = C.load_run_manifest(wd)["sca"]
+            self.assertEqual(entry["status"], "partial")
+            self.assertEqual(
+                entry["reason"],
+                "dependency-check found no package identifiers "
+                "(0/1 dependencies carry package identifiers)")
+        # A fully usable db_state still records ok.
+        def fn_ok(paths, included):
+            for entry in included:
+                self._write(entry.workdir, "sca.json", {
+                    "findings": [], "dependencies": [], "generated_at": C.now_iso(),
+                    "db_state": "2/2 dependencies carry package identifiers",
+                })
+            return 0
+
+        PL.run_batch_stage(
+            PL.stage_spec("sca"), cfg=self.cfg, strict=False,
+            targets=list(self.apks), run=fn_ok, rule=PL.SCA_RULE, started=0.0,
+        )
+        for wd in self.wds:
+            self.assertEqual(C.load_run_manifest(wd)["sca"]["status"], "ok")
+
     def test_config_gated_stage_is_not_run_not_error(self):
         self._write(self.wds[0], "mobsf.json", {"findings": [], "stale": True})
         cfg = C.Config({"paths": self.cfg["paths"], "mobsf": {"enabled": False}})
