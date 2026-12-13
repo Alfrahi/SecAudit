@@ -158,9 +158,15 @@
     },
     "SECRET-ASSIGN": {
       "expected": "fire",
-      "severity": "high",
-      "reason": "Expected finding on com.secaudit.fixture fixture baseline.",
-      "confidence": "potential"
+      "severity": [
+        "critical",
+        "high"
+      ],
+      "reason": "Expected finding on the fixture baseline; the widened unquoted-key form also reaches the fixture's assigned credential literals, whose token-shape values classify critical/confirmed (shape-based classifier policy).",
+      "confidence": [
+        "confirmed",
+        "potential"
+      ]
     },
     "SECRET-JWT-TOKEN": {
       "expected": "fire",

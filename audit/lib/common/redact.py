@@ -85,10 +85,12 @@ _redact_patterns = [
         r"\1[REDACTED]\3",
     ),
     # URL query/fragment parameters: mask only the value, so sibling
-    # parameters and the rest of the URL stay intact.
+    # parameters and the rest of the URL stay intact.  The value class
+    # consumes backslash escapes (a string literal may carry the value as
+    # ?api_key=\"abcdefgh…\"), stopping at the first unescaped delimiter.
     (
         re.compile(
-            r'(?i)([?&;#]' + _URL_SECRET_PARAM + r'=)([^&\s"\'<>#]+)'
+            r'(?i)([?&;#]' + _URL_SECRET_PARAM + r'=)((?:\\.|[^&\s"\'<>#])+)'
         ),
         r"\1[REDACTED]",
     ),

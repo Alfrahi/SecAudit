@@ -882,6 +882,7 @@ class TestSmaliRuleCorpus(unittest.TestCase):
         "STORE-PLAINTEXT": (
             [
                 '    const-string v0, "auth_token"\n    invoke-interface {p1, v0, p2}, Landroid/content/SharedPreferences$Editor;->putString(Ljava/lang/String;Ljava/lang/String;)Landroid/content/SharedPreferences$Editor;',
+                '    const-string v0, "vault_passphrase"\n    invoke-interface {p1, v0, p2}, Landroid/content/SharedPreferences$Editor;->putString(Ljava/lang/String;Ljava/lang/String;)Landroid/content/SharedPreferences$Editor;',
             ],
             [
                 '    const-string v0, "theme_name"\n    invoke-interface {p1, v0, p2}, Landroid/content/SharedPreferences$Editor;->putString(Ljava/lang/String;Ljava/lang/String;)Landroid/content/SharedPreferences$Editor;',

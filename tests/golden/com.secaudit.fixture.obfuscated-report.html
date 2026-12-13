@@ -151,7 +151,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>MASVS:</strong> MASVS-CRYPTO-1</li>
 <li><strong>Confidence:</strong> confirmed</li>
 <li><strong>Source:</strong> static</li>
-<li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:261</code></li>
+<li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:147</code></li>
 <li><strong>Occurrences:</strong> 3</li>
 <li><strong>Evidence:</strong> 3 occurrence(s) in smali [static class: com.secaudit.fixture.VulnApp]</li>
 </ul>
@@ -165,15 +165,15 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Remediation:</strong> Generate and store symmetric keys inside AndroidKeyStore with KeyGenParameterSpec; never embed key bytes in code.</li>
 <li><strong>Verification:</strong> Confirm SecretKeySpec is not initialized from byte arrays or string literals.</li>
 </ul>
-<pre><code>const-string v3, &quot;sk_live_9f2a7c41&quot;
+<pre><code>const-string v2, &quot;sk_live_9f2a7c41&quot;
 
-    invoke-virtual {v3}, Ljava/lang/String;-&gt;getBytes()[B
+    invoke-virtual {v2}, Ljava/lang/String;-&gt;getBytes()[B
 
-    move-result-object v3
+    move-result-object v2
 
-    const-string v4, &quot;AES&quot;
+    const-string v3, &quot;AES&quot;
 
-    invoke-direct {v2, v3, v4}, Ljavax/crypto/spec/SecretKeySpec;-&gt;&lt;init&gt;([BLjava/lang/String;)V</code></pre>
+    invoke-direct {v1, v2, v3}, Ljavax/crypto/spec/SecretKeySpec;-&gt;&lt;init&gt;([BLjava/lang/String;)V</code></pre>
 <h3 id="2-hardcoded-stripe-live-secret-key">2. Hardcoded Stripe live secret key</h3>
 <ul>
 <li><strong>ID:</strong> SECRET-STRIPE-KEY</li>
@@ -362,20 +362,19 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>MASVS:</strong> MASVS-RESILIENCE-2</li>
 <li><strong>Confidence:</strong> likely</li>
 <li><strong>Source:</strong> static</li>
-<li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:403</code></li>
+<li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:399</code></li>
 <li><strong>Occurrences:</strong> 2</li>
 <li><strong>Evidence:</strong> 2 occurrence(s) in smali [static call site: loadPlugin]</li>
 </ul>
 <p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:399</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:403</code></p>
 <ul>
-<li><code>smali/com/secaudit/fixture/VulnApp.smali:399</code>: <code>new-instance v0, Ldalvik/system/DexClassLoader;</code></li>
 <li><code>smali/com/secaudit/fixture/VulnApp.smali:403</code>: <code>invoke-direct {v0, p1, v1, v1, v1}, Ldalvik/system/DexClassLoader;-&gt;&lt;init&gt;(Ljava/lang/String;Ljava/lang/String;Ljava/lan</code></li>
 <li><strong>CWE:</strong> CWE-470</li>
 <li><strong>Description:</strong> Runtime-loaded code cannot be statically audited and is a common hiding place.</li>
 <li><strong>Remediation:</strong> Remove DexClassLoader/PathClassLoader/InMemoryDexClassLoader usage unless there is a reviewed reason; ship code in the APK.</li>
 <li><strong>Verification:</strong> List all dynamic class loading call sites and confirm the source path/class bytes are trusted and integrity-checked.</li>
 </ul>
-<pre><code>invoke-direct {v0, p1, v1, v1, v1}, Ldalvik/system/DexClassLoader;-&gt;&lt;init&gt;(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/ClassLoader;)V</code></pre>
+<pre><code>new-instance v0, Ldalvik/system/DexClassLoader;</code></pre>
 <h3 id="13-cleartext-http-endpoint-in-code">13. Cleartext HTTP endpoint in code</h3>
 <ul>
 <li><strong>ID:</strong> NET-CLEARTEXT</li>
@@ -593,7 +592,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>MASVS:</strong> MASVS-STORAGE-1</li>
 <li><strong>Confidence:</strong> likely</li>
 <li><strong>Source:</strong> static</li>
-<li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:524</code></li>
+<li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:510</code></li>
 <li><strong>Occurrences:</strong> 3</li>
 <li><strong>Evidence:</strong> 3 occurrence(s) in smali [static call site: saveToken]</li>
 </ul>
@@ -607,12 +606,10 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Remediation:</strong> Encrypt sensitive values using Jetpack DataStore with Google Tink AEAD backed by AndroidKeyStore before persisting keys or files.</li>
 <li><strong>Verification:</strong> Confirm token/password/secret keys are written only through Tink/AndroidKeyStore-encrypted DataStore or equivalent.</li>
 </ul>
-<pre><code>const-string p3, &quot;password&quot;
+<pre><code>const-string v0, &quot;auth_token&quot;
 
-    const-string v0, &quot;Sup3rS3cretDbPwd!&quot;
-
-    .line 77
-    invoke-interface {p1, p3, v0}, Landroid/content/SharedPreferences$Editor;-&gt;putString(Ljava/lang/String;Ljava/lang/String;)Landroid/content/SharedPreferences$Editor;</code></pre>
+    .line 75
+    invoke-interface {p1, v0, p2}, Landroid/content/SharedPreferences$Editor;-&gt;putString(Ljava/lang/String;Ljava/lang/String;)Landroid/content/SharedPreferences$Editor;</code></pre>
 <h3 id="25-weak-sdk-levels-or-missing-latest-platform-protections">25. Weak SDK levels or missing latest-platform protections</h3>
 <ul>
 <li><strong>ID:</strong> MANIFEST-SDK</li>
@@ -685,7 +682,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li>Native libraries (<code>.so</code>) and non-Java frameworks (Flutter/React Native) yield partial coverage.</li>
 <li>Runtime testing was performed with test accounts owned by the operator.</li>
 <li>Static coverage limitation: jadx produced no Java sources; fell back to smali scan.</li>
-<li>Static coverage limitation: smali fallback covers 52/109 code rules (57 Java-AST/Kotlin rules skipped).</li>
+<li>Static coverage limitation: smali fallback covers 53/109 code rules (56 Java-AST/Kotlin rules skipped).</li>
 </ul>
 <h2 id="software-bill-of-materials-sbom">Software Bill of Materials (SBOM)</h2>
 <p>SCA stage was not run; bundled library inventory not assessed.</p>
@@ -699,19 +696,20 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>MASVS:</strong> MASVS-CRYPTO-1</li>
 <li><strong>Confidence:</strong> potential</li>
 <li><strong>Source:</strong> static</li>
-<li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:269</code></li>
+<li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:155</code></li>
 <li><strong>Occurrences:</strong> 3</li>
 <li><strong>Evidence:</strong> 3 occurrence(s) in smali [static class: com.secaudit.fixture.VulnApp]</li>
 </ul>
 <p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:155</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:212</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:269</code></p>
 <ul>
-<li><code>smali/com/secaudit/fixture/VulnApp.smali:155</code>: <code>invoke-direct {v1, v2, v3}, Ljavax/crypto/spec/SecretKeySpec;-&gt;&lt;init&gt;([BLjava/lang/String;)V</code></li>
+<li><code>smali/com/secaudit/fixture/VulnApp.smali:212</code>: <code>invoke-direct {v2, v3, v4}, Ljavax/crypto/spec/SecretKeySpec;-&gt;&lt;init&gt;([BLjava/lang/String;)V</code></li>
+<li><code>smali/com/secaudit/fixture/VulnApp.smali:269</code>: <code>invoke-direct {v2, v3, v4}, Ljavax/crypto/spec/SecretKeySpec;-&gt;&lt;init&gt;([BLjava/lang/String;)V</code></li>
 <li><strong>CWE:</strong> CWE-922</li>
 <li><strong>Description:</strong> Keys derived from app bytes live in memory outside hardware-backed AndroidKeyStore.</li>
 <li><strong>Remediation:</strong> Create keys inside AndroidKeyStore (KeyGenParameterSpec) or derive them from a keystore-held master key; never build SecretKeySpec from a literal.</li>
 <li><strong>Verification:</strong> Confirm SecretKeySpec is not constructed from hardcoded bytes and Cipher.init uses a KeyStore key.</li>
 </ul>
-<pre><code>invoke-direct {v2, v3, v4}, Ljavax/crypto/spec/SecretKeySpec;-&gt;&lt;init&gt;([BLjava/lang/String;)V</code></pre>
+<pre><code>invoke-direct {v1, v2, v3}, Ljavax/crypto/spec/SecretKeySpec;-&gt;&lt;init&gt;([BLjava/lang/String;)V</code></pre>
 <h3 id="b2-hardcoded-iv-salt-in-crypto-setup">B2. Hardcoded IV / salt in crypto setup</h3>
 <ul>
 <li><strong>ID:</strong> CRYPTO-STATICIV</li>
@@ -719,7 +717,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>MASVS:</strong> MASVS-CRYPTO-2</li>
 <li><strong>Confidence:</strong> potential</li>
 <li><strong>Source:</strong> static</li>
-<li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:261</code></li>
+<li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:204</code></li>
 <li><strong>Occurrences:</strong> 2</li>
 <li><strong>Evidence:</strong> 2 occurrence(s) in smali [static class: com.secaudit.fixture.VulnApp]</li>
 </ul>
@@ -768,23 +766,21 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>MASVS:</strong> MASVS-STORAGE-2</li>
 <li><strong>Confidence:</strong> potential</li>
 <li><strong>Source:</strong> static</li>
-<li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:524</code></li>
+<li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:15</code></li>
 <li><strong>Occurrences:</strong> 5</li>
 <li><strong>Evidence:</strong> 5 occurrence(s) in smali [static class: com.secaudit.fixture.VulnApp]</li>
 </ul>
 <p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:15</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:17</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:19</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:450</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:524</code></p>
 <ul>
-<li><code>smali/com/secaudit/fixture/VulnApp.smali:15</code>: <code>.field public static final API_KEY:[REDACTED] = &quot;sk_live_9f2a[REDACTED]&quot;</code></li>
 <li><code>smali/com/secaudit/fixture/VulnApp.smali:17</code>: <code>.field public static final AUTH_TOKEN:[REDACTED] = &quot;[REDACTED_JWT]&quot;</code></li>
 <li><code>smali/com/secaudit/fixture/VulnApp.smali:19</code>: <code>.field private static final DB_PASSWORD:[REDACTED] = &quot;Sup3rS3cretDbPwd!&quot;</code></li>
+<li><code>smali/com/secaudit/fixture/VulnApp.smali:450</code>: <code>const-string v1, &quot;secret&quot; const-string v2, &quot;Sup3rS3cretDbPwd!&quot;</code></li>
 <li><strong>CWE:</strong> CWE-798</li>
 <li><strong>Description:</strong> Hardcoded credential-shaped constant or literal found in bytecode.</li>
 <li><strong>Remediation:</strong> Move credentials out of source/APK into server-issued tokens, Android Keystore, or build-time injection excluded from artifacts; rotate any exposed value.</li>
 <li><strong>Verification:</strong> Manually triage each match to confirm whether it is a real secret; rotate confirmed secrets.</li>
 </ul>
-<pre><code>const-string p3, &quot;password&quot;
-
-    const-string v0, &quot;Sup3rS3cretDbPwd!&quot;</code></pre>
+<pre><code>.field public static final API_KEY:[REDACTED] = &quot;sk_live_9f2a[REDACTED]&quot;</code></pre>
 <h3 id="b5-untrusted-intent-extra-consumed-without-validation">B5. Untrusted Intent extra consumed without validation</h3>
 <ul>
 <li><strong>ID:</strong> IPC-EXPLICIT-INTENT</li>
@@ -792,19 +788,19 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>MASVS:</strong> MASVS-PLATFORM-3</li>
 <li><strong>Confidence:</strong> potential</li>
 <li><strong>Source:</strong> static</li>
-<li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:350</code></li>
+<li><strong>Location:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:328</code></li>
 <li><strong>Occurrences:</strong> 2</li>
 <li><strong>Evidence:</strong> 2 occurrence(s) in smali [static call site: handleIntent]</li>
 </ul>
 <p><strong>More:</strong> <code>smali/com/secaudit/fixture/VulnApp.smali:328</code>, <code>smali/com/secaudit/fixture/VulnApp.smali:350</code></p>
 <ul>
-<li><code>smali/com/secaudit/fixture/VulnApp.smali:328</code>: <code>invoke-virtual {v0, v2}, Landroid/content/Intent;-&gt;getStringExtra(Ljava/lang/String;)Ljava/lang/String;</code></li>
+<li><code>smali/com/secaudit/fixture/VulnApp.smali:350</code>: <code>invoke-virtual {p1, v0}, Landroid/content/Intent;-&gt;getParcelableExtra(Ljava/lang/String;)Landroid/os/Parcelable;</code></li>
 <li><strong>CWE:</strong> CWE-20</li>
 <li><strong>Description:</strong> Intent extras from exported components are attacker-controlled.</li>
 <li><strong>Remediation:</strong> Validate type, action, package, and every extra of incoming Intents; reject unexpected extras and verify caller permissions on exported components.</li>
 <li><strong>Verification:</strong> Trace getStringExtra/getParcelableExtra/getSerializableExtra values to their use; confirm exported components check permissions and input.</li>
 </ul>
-<pre><code>invoke-virtual {p1, v0}, Landroid/content/Intent;-&gt;getParcelableExtra(Ljava/lang/String;)Landroid/os/Parcelable;</code></pre>
+<pre><code>invoke-virtual {v0, v2}, Landroid/content/Intent;-&gt;getStringExtra(Ljava/lang/String;)Ljava/lang/String;</code></pre>
 <h3 id="b6-possibly-sensitive-data-written-to-logcat">B6. Possibly sensitive data written to logcat</h3>
 <ul>
 <li><strong>ID:</strong> LOG-SENSITIVE</li>

@@ -275,6 +275,13 @@ def _mk_resource_finding(rule_id: str,
 
 _RE_KV_QUOTED = re.compile(r'"([^"\\]{3,64})"\s*[,:]?\s*"?\s*[:=]\s*"([^"\\]{8,})"')
 _RE_KV_UNQUOTED = re.compile(r'(?i)\b([A-Za-z0-9_.-]{3,64})\s*[:=]\s*([^\s"\'#;]{8,})')
+# Unquoted key with a quoted value (`api_key = "a1b2..."`): the two patterns
+# above are mutually exclusive here — _RE_KV_QUOTED requires a quoted key and
+# _RE_KV_UNQUOTED's value class excludes quotes — so this form was silent.
+# The value class consumes backslash escapes (a JS/properties literal may
+# carry the credential as "ab\"cd…"), mirroring the URL redaction fix.
+_RE_KV_UNQUOTED_KEY_QUOTED = re.compile(r'(?i)\b([A-Za-z0-9_.-]{3,64})\s*[:=]\s*"((?:\\.|[^"\\]){8,})"')
+_KV_PATTERNS = (_RE_KV_QUOTED, _RE_KV_UNQUOTED, _RE_KV_UNQUOTED_KEY_QUOTED)
 _RE_FORMAT_SCAN = re.compile(
     r'\b(?:sk_live_[0-9a-zA-Z]{16,}|pk_live_[0-9a-zA-Z]{16,}|AKIA[0-9A-Z]{16}|'
     r'AIza[0-9A-Za-z\-_]{35}|gh[pousr]_[0-9A-Za-z]{36}|github_pat_[0-9A-Za-z_]{22,}|'
@@ -349,32 +356,24 @@ def _scan_text_lines(lines: list[str], fpath: Path, rel_path: str,
                         rule_id, val, "", rel_path, idx, line, kind, sev, conf, reason
                     ))
         # Key-value checks
-        for m in _RE_KV_QUOTED.finditer(line):
-            key, val = m.group(1), m.group(2)
-            kind, sev, conf, reason = secrets.classify(
-                val, key_hint=key, min_entropy=min_ent, min_length=min_len
-            )
-            if kind != "non_secret":
-                rule_id = _resource_rule_id(val)
-                loc_key = (rule_id, f"{rel_path}:{idx}")
-                if loc_key not in seen:
-                    seen.add(loc_key)
-                    findings.append(_mk_resource_finding(
-                        rule_id, val, key, rel_path, idx, line, kind, sev, conf, reason
-                    ))
-        for m in _RE_KV_UNQUOTED.finditer(line):
-            key, val = m.group(1), m.group(2)
-            kind, sev, conf, reason = secrets.classify(
-                val, key_hint=key, min_entropy=min_ent, min_length=min_len
-            )
-            if kind != "non_secret":
-                rule_id = _resource_rule_id(val)
-                loc_key = (rule_id, f"{rel_path}:{idx}")
-                if loc_key not in seen:
-                    seen.add(loc_key)
-                    findings.append(_mk_resource_finding(
-                        rule_id, val, key, rel_path, idx, line, kind, sev, conf, reason
-                    ))
+        for kv_re in _KV_PATTERNS:
+            for m in kv_re.finditer(line):
+                key, val = m.group(1), m.group(2)
+                # Unescape escaped characters so entropy classifies the real
+                # value; a no-op for the two patterns whose value classes
+                # exclude backslashes outright.
+                val = re.sub(r"\\(.)", r"\1", val)
+                kind, sev, conf, reason = secrets.classify(
+                    val, key_hint=key, min_entropy=min_ent, min_length=min_len
+                )
+                if kind != "non_secret":
+                    rule_id = _resource_rule_id(val)
+                    loc_key = (rule_id, f"{rel_path}:{idx}")
+                    if loc_key not in seen:
+                        seen.add(loc_key)
+                        findings.append(_mk_resource_finding(
+                            rule_id, val, key, rel_path, idx, line, kind, sev, conf, reason
+                        ))
 
 
 def scan_resources(ap_root: Path, cfg: C.Config | dict | None = None,

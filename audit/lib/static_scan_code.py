@@ -971,6 +971,14 @@ def scan_code(src: Path, target_sdk: int | None = None,
                 elif rule_id == "SECRET-ASSIGN":
                     key = m.group(1) if m.lastindex and m.lastindex >= 1 else ""
                     candidate = m.group(2) if m.lastindex and m.lastindex >= 2 else ""
+                    # A value captured between two escaped quotes inside one
+                    # string literal ("password=\"+getUserInput()+\"") is a
+                    # concatenation middle fragment, not a hardcoded
+                    # credential: both ends sit at a `+` seam.  A leading or
+                    # trailing `+` alone (or parentheses, which real
+                    # passwords contain) is not enough to reject.
+                    if candidate.startswith("+") and candidate.endswith("+"):
+                        continue
                     min_ent, min_len, _, _ = _get_secrets_config(c)
                     kind, c_sev, c_conf, reason = secrets.classify(
                         candidate, key_hint=key, min_entropy=min_ent, min_length=min_len

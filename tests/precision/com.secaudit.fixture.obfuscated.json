@@ -147,7 +147,7 @@
     "SECRET-ASSIGN": {
       "expected": "fire",
       "severity": "high",
-      "reason": "Expected finding on com.secaudit.fixture.obfuscated via smali fallback.",
+      "reason": "Expected finding on the obfuscated fixture via the smali fallback (jadx yields no sources); the canonical id fires on the same SharedPreferences secret constants as the decompiled path, at high/potential. Unchanged by the unquoted-key widening, which only affects the Java engine.",
       "confidence": "potential"
     },
     "SECRET-JWT-TOKEN": {

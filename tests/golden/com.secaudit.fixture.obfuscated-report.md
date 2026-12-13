@@ -144,7 +144,7 @@ the app (for example `CertificatePinner` or encrypted DataStore in use)._
 - **MASVS:** MASVS-CRYPTO-1
 - **Confidence:** confirmed
 - **Source:** static
-- **Location:** `smali/com/secaudit/fixture/VulnApp.smali:261`
+- **Location:** `smali/com/secaudit/fixture/VulnApp.smali:147`
 - **Occurrences:** 3
 - **Evidence:** 3 occurrence(s) in smali [static class: com.secaudit.fixture.VulnApp]
 **More:** `smali/com/secaudit/fixture/VulnApp.smali:147`, `smali/com/secaudit/fixture/VulnApp.smali:204`, `smali/com/secaudit/fixture/VulnApp.smali:261`
@@ -156,15 +156,15 @@ the app (for example `CertificatePinner` or encrypted DataStore in use)._
 - **Remediation:** Generate and store symmetric keys inside AndroidKeyStore with KeyGenParameterSpec; never embed key bytes in code.
 - **Verification:** Confirm SecretKeySpec is not initialized from byte arrays or string literals.
 ```text
-const-string v3, "sk_live_9f2a7c41"
+const-string v2, "sk_live_9f2a7c41"
 
-    invoke-virtual {v3}, Ljava/lang/String;->getBytes()[B
+    invoke-virtual {v2}, Ljava/lang/String;->getBytes()[B
 
-    move-result-object v3
+    move-result-object v2
 
-    const-string v4, "AES"
+    const-string v3, "AES"
 
-    invoke-direct {v2, v3, v4}, Ljavax/crypto/spec/SecretKeySpec;-><init>([BLjava/lang/String;)V
+    invoke-direct {v1, v2, v3}, Ljavax/crypto/spec/SecretKeySpec;-><init>([BLjava/lang/String;)V
 ```
 
 ### 2. Hardcoded Stripe live secret key
@@ -357,18 +357,17 @@ const-string v0, "AES/ECB/PKCS5Padding"
 - **MASVS:** MASVS-RESILIENCE-2
 - **Confidence:** likely
 - **Source:** static
-- **Location:** `smali/com/secaudit/fixture/VulnApp.smali:403`
+- **Location:** `smali/com/secaudit/fixture/VulnApp.smali:399`
 - **Occurrences:** 2
 - **Evidence:** 2 occurrence(s) in smali [static call site: loadPlugin]
 **More:** `smali/com/secaudit/fixture/VulnApp.smali:399`, `smali/com/secaudit/fixture/VulnApp.smali:403`
-  - `smali/com/secaudit/fixture/VulnApp.smali:399`: `new-instance v0, Ldalvik/system/DexClassLoader;`
   - `smali/com/secaudit/fixture/VulnApp.smali:403`: `invoke-direct {v0, p1, v1, v1, v1}, Ldalvik/system/DexClassLoader;-><init>(Ljava/lang/String;Ljava/lang/String;Ljava/lan`
 - **CWE:** CWE-470
 - **Description:** Runtime-loaded code cannot be statically audited and is a common hiding place.
 - **Remediation:** Remove DexClassLoader/PathClassLoader/InMemoryDexClassLoader usage unless there is a reviewed reason; ship code in the APK.
 - **Verification:** List all dynamic class loading call sites and confirm the source path/class bytes are trusted and integrity-checked.
 ```text
-invoke-direct {v0, p1, v1, v1, v1}, Ldalvik/system/DexClassLoader;-><init>(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/ClassLoader;)V
+new-instance v0, Ldalvik/system/DexClassLoader;
 ```
 
 ### 13. Cleartext HTTP endpoint in code
@@ -588,7 +587,7 @@ invoke-static {}, Landroid/os/Environment;->getExternalStorageDirectory()Ljava/i
 - **MASVS:** MASVS-STORAGE-1
 - **Confidence:** likely
 - **Source:** static
-- **Location:** `smali/com/secaudit/fixture/VulnApp.smali:524`
+- **Location:** `smali/com/secaudit/fixture/VulnApp.smali:510`
 - **Occurrences:** 3
 - **Evidence:** 3 occurrence(s) in smali [static call site: saveToken]
 **More:** `smali/com/secaudit/fixture/VulnApp.smali:510`, `smali/com/secaudit/fixture/VulnApp.smali:517`, `smali/com/secaudit/fixture/VulnApp.smali:524`
@@ -600,12 +599,10 @@ invoke-static {}, Landroid/os/Environment;->getExternalStorageDirectory()Ljava/i
 - **Remediation:** Encrypt sensitive values using Jetpack DataStore with Google Tink AEAD backed by AndroidKeyStore before persisting keys or files.
 - **Verification:** Confirm token/password/secret keys are written only through Tink/AndroidKeyStore-encrypted DataStore or equivalent.
 ```text
-const-string p3, "password"
+const-string v0, "auth_token"
 
-    const-string v0, "Sup3rS3cretDbPwd!"
-
-    .line 77
-    invoke-interface {p1, p3, v0}, Landroid/content/SharedPreferences$Editor;->putString(Ljava/lang/String;Ljava/lang/String;)Landroid/content/SharedPreferences$Editor;
+    .line 75
+    invoke-interface {p1, v0, p2}, Landroid/content/SharedPreferences$Editor;->putString(Ljava/lang/String;Ljava/lang/String;)Landroid/content/SharedPreferences$Editor;
 ```
 
 ### 25. Weak SDK levels or missing latest-platform protections
@@ -696,7 +693,7 @@ const/4 v1, 0x1
   yield partial coverage.
 - Runtime testing was performed with test accounts owned by the operator.
 - Static coverage limitation: jadx produced no Java sources; fell back to smali scan.
-- Static coverage limitation: smali fallback covers 52/109 code rules (57 Java-AST/Kotlin rules skipped).
+- Static coverage limitation: smali fallback covers 53/109 code rules (56 Java-AST/Kotlin rules skipped).
 
 ## Software Bill of Materials (SBOM)
 
@@ -715,17 +712,18 @@ _Potential findings represent heuristic leads that carry reduced weight (0.35) i
 - **MASVS:** MASVS-CRYPTO-1
 - **Confidence:** potential
 - **Source:** static
-- **Location:** `smali/com/secaudit/fixture/VulnApp.smali:269`
+- **Location:** `smali/com/secaudit/fixture/VulnApp.smali:155`
 - **Occurrences:** 3
 - **Evidence:** 3 occurrence(s) in smali [static class: com.secaudit.fixture.VulnApp]
 **More:** `smali/com/secaudit/fixture/VulnApp.smali:155`, `smali/com/secaudit/fixture/VulnApp.smali:212`, `smali/com/secaudit/fixture/VulnApp.smali:269`
-  - `smali/com/secaudit/fixture/VulnApp.smali:155`: `invoke-direct {v1, v2, v3}, Ljavax/crypto/spec/SecretKeySpec;-><init>([BLjava/lang/String;)V`
+  - `smali/com/secaudit/fixture/VulnApp.smali:212`: `invoke-direct {v2, v3, v4}, Ljavax/crypto/spec/SecretKeySpec;-><init>([BLjava/lang/String;)V`
+  - `smali/com/secaudit/fixture/VulnApp.smali:269`: `invoke-direct {v2, v3, v4}, Ljavax/crypto/spec/SecretKeySpec;-><init>([BLjava/lang/String;)V`
 - **CWE:** CWE-922
 - **Description:** Keys derived from app bytes live in memory outside hardware-backed AndroidKeyStore.
 - **Remediation:** Create keys inside AndroidKeyStore (KeyGenParameterSpec) or derive them from a keystore-held master key; never build SecretKeySpec from a literal.
 - **Verification:** Confirm SecretKeySpec is not constructed from hardcoded bytes and Cipher.init uses a KeyStore key.
 ```text
-invoke-direct {v2, v3, v4}, Ljavax/crypto/spec/SecretKeySpec;-><init>([BLjava/lang/String;)V
+invoke-direct {v1, v2, v3}, Ljavax/crypto/spec/SecretKeySpec;-><init>([BLjava/lang/String;)V
 ```
 
 ### B2. Hardcoded IV / salt in crypto setup
@@ -735,7 +733,7 @@ invoke-direct {v2, v3, v4}, Ljavax/crypto/spec/SecretKeySpec;-><init>([BLjava/la
 - **MASVS:** MASVS-CRYPTO-2
 - **Confidence:** potential
 - **Source:** static
-- **Location:** `smali/com/secaudit/fixture/VulnApp.smali:261`
+- **Location:** `smali/com/secaudit/fixture/VulnApp.smali:204`
 - **Occurrences:** 2
 - **Evidence:** 2 occurrence(s) in smali [static class: com.secaudit.fixture.VulnApp]
 **More:** `smali/com/secaudit/fixture/VulnApp.smali:204`, `smali/com/secaudit/fixture/VulnApp.smali:261`
@@ -784,21 +782,19 @@ invoke-virtual {v0, v1}, Ljava/lang/Runtime;->exec([Ljava/lang/String;)Ljava/lan
 - **MASVS:** MASVS-STORAGE-2
 - **Confidence:** potential
 - **Source:** static
-- **Location:** `smali/com/secaudit/fixture/VulnApp.smali:524`
+- **Location:** `smali/com/secaudit/fixture/VulnApp.smali:15`
 - **Occurrences:** 5
 - **Evidence:** 5 occurrence(s) in smali [static class: com.secaudit.fixture.VulnApp]
 **More:** `smali/com/secaudit/fixture/VulnApp.smali:15`, `smali/com/secaudit/fixture/VulnApp.smali:17`, `smali/com/secaudit/fixture/VulnApp.smali:19`, `smali/com/secaudit/fixture/VulnApp.smali:450`, `smali/com/secaudit/fixture/VulnApp.smali:524`
-  - `smali/com/secaudit/fixture/VulnApp.smali:15`: `.field public static final API_KEY:[REDACTED] = "sk_live_9f2a[REDACTED]"`
   - `smali/com/secaudit/fixture/VulnApp.smali:17`: `.field public static final AUTH_TOKEN:[REDACTED] = "[REDACTED_JWT]"`
   - `smali/com/secaudit/fixture/VulnApp.smali:19`: `.field private static final DB_PASSWORD:[REDACTED] = "Sup3rS3cretDbPwd!"`
+  - `smali/com/secaudit/fixture/VulnApp.smali:450`: `const-string v1, "secret" const-string v2, "Sup3rS3cretDbPwd!"`
 - **CWE:** CWE-798
 - **Description:** Hardcoded credential-shaped constant or literal found in bytecode.
 - **Remediation:** Move credentials out of source/APK into server-issued tokens, Android Keystore, or build-time injection excluded from artifacts; rotate any exposed value.
 - **Verification:** Manually triage each match to confirm whether it is a real secret; rotate confirmed secrets.
 ```text
-const-string p3, "password"
-
-    const-string v0, "Sup3rS3cretDbPwd!"
+.field public static final API_KEY:[REDACTED] = "sk_live_9f2a[REDACTED]"
 ```
 
 ### B5. Untrusted Intent extra consumed without validation
@@ -808,17 +804,17 @@ const-string p3, "password"
 - **MASVS:** MASVS-PLATFORM-3
 - **Confidence:** potential
 - **Source:** static
-- **Location:** `smali/com/secaudit/fixture/VulnApp.smali:350`
+- **Location:** `smali/com/secaudit/fixture/VulnApp.smali:328`
 - **Occurrences:** 2
 - **Evidence:** 2 occurrence(s) in smali [static call site: handleIntent]
 **More:** `smali/com/secaudit/fixture/VulnApp.smali:328`, `smali/com/secaudit/fixture/VulnApp.smali:350`
-  - `smali/com/secaudit/fixture/VulnApp.smali:328`: `invoke-virtual {v0, v2}, Landroid/content/Intent;->getStringExtra(Ljava/lang/String;)Ljava/lang/String;`
+  - `smali/com/secaudit/fixture/VulnApp.smali:350`: `invoke-virtual {p1, v0}, Landroid/content/Intent;->getParcelableExtra(Ljava/lang/String;)Landroid/os/Parcelable;`
 - **CWE:** CWE-20
 - **Description:** Intent extras from exported components are attacker-controlled.
 - **Remediation:** Validate type, action, package, and every extra of incoming Intents; reject unexpected extras and verify caller permissions on exported components.
 - **Verification:** Trace getStringExtra/getParcelableExtra/getSerializableExtra values to their use; confirm exported components check permissions and input.
 ```text
-invoke-virtual {p1, v0}, Landroid/content/Intent;->getParcelableExtra(Ljava/lang/String;)Landroid/os/Parcelable;
+invoke-virtual {v0, v2}, Landroid/content/Intent;->getStringExtra(Ljava/lang/String;)Ljava/lang/String;
 ```
 
 ### B6. Possibly sensitive data written to logcat
