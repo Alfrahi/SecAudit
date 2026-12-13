@@ -186,6 +186,128 @@ class TestCommon(unittest.TestCase):
                 C.CONFIG.update(orig_config)
 
 
+    def test_baseline_typo_check_accepts_plugin_local_rule_ids(self):
+        # Plugin-local and runtime-generated rule ids are valid baseline
+        # scopes: none of them may warn as unknown.
+        from lib import report_baseline as RB
+        known = RB._known_rule_ids()
+        valid = [
+            "CAPA-NETWORK-CAPABILITY", "GHIDRA-JNI-EXPORTS", "RIZIN-CORRUPT-ELF",
+            "MITM-MISSING-HSTS", "ANDROGUARD-WEAK-CERT-SIGNATURE", "SYFT-COMPONENT",
+            "OBJECTION-KEYSTORE-ALIASES", "EXODUS-TRACKER", "IOS-MACHO-CLEARTEXT",
+            "FLOW-CRYPTO-EXEC", "MOBSF-PERM", "R2FRIDA-RWX-MEMORY",
+        ]
+        self.assertEqual(C.check_rule_id_typos([{"rule_id": v} for v in valid], known), [])
+
+    def test_baseline_typo_check_suggestions_stay_within_the_rule_family(self):
+        # An unknown plugin-family id warns, but its suggestion must come
+        # from its own family (a near-exact canonical match) — never a
+        # cross-family lookalike; ordinary and ZAP ids keep their behavior.
+        from lib import report_baseline as RB
+        known = RB._known_rule_ids()
+        warnings = C.check_rule_id_typos([
+            {"rule_id": "GHIDRA-JNI-EXPORTZ"},
+            {"rule_id": "CAPA-1"},
+            {"rule_id": "IOS-KEYCHAIN-1"},
+            {"rule_id": "NET-TRUST-ALLL"},
+            {"rule_id": "FLOW-"},
+            {"rule_id": "ZAP-X"},
+        ], known)
+        self.assertEqual(len(warnings), 5, warnings)
+        joined = "\n".join(warnings)
+        self.assertIn("unknown rule_id 'GHIDRA-JNI-EXPORTZ'; did you mean 'GHIDRA-JNI-EXPORTS'?", joined)
+        capa_hint = next(w for w in warnings if "CAPA-1" in w)
+        self.assertNotIn("did you mean", capa_hint)
+        # The suggestion for an unknown IOS- id must be the in-family
+        # near-exact match, never a cross-family lookalike (the pre-fix
+        # global pool suggested DYN-IOS-KEYCHAIN here).
+        ios_hint = next(w for w in warnings if "IOS-KEYCHAIN-1" in w)
+        self.assertIn("did you mean 'IOS-ENT-KEYCHAIN-GROUPS'?", ios_hint)
+        self.assertIn("unknown rule_id 'NET-TRUST-ALLL'; did you mean 'NET-TRUST-ALL'?", joined)
+        # A degenerate dynamic-family shape (truncated FLOW-) still warns,
+        # with no suggestion (the dynamic id space has no known members).
+        self.assertIn("unknown rule_id 'FLOW-'", joined)
+        flow_hint = next(w for w in warnings if "'FLOW-'" in w)
+        self.assertNotIn("did you mean", flow_hint)
+        # ZAP- ids stay exempt from the typo check entirely.
+        self.assertFalse(any("ZAP-" in w for w in warnings), warnings)
+        self.assertFalse("DYN-" in joined, warnings)
+
+    def test_every_enumerable_plugin_family_has_a_harvest_source(self):
+        # Each non-dynamic plugin family the typo check knows must have a
+        # harvest source in report_baseline, otherwise that family's valid
+        # ids warn as unknown; IOS- ids come from the MASVS taxonomy and
+        # FLOW-/MOBSF- ids are runtime-generated (accepted by prefix).
+        from lib import report_baseline as RB
+        from lib.common import baseline as CB
+        known = RB._known_rule_ids()
+        self.assertTrue(any(str(k).startswith("IOS-") for k in known))
+        enumerated = set(CB.PLUGIN_RULE_ID_PREFIXES) - set(CB.DYNAMIC_PLUGIN_RULE_ID_PREFIXES) - {"IOS-"}
+        self.assertEqual(enumerated, {prefix for prefix, _ in RB._PLUGIN_RULE_SOURCES})
+        # The harvest must actually land ids for every sourced family: if
+        # the extraction regex rots or a source file goes unreadable, the
+        # family silently reverts to false unknown-id warnings.
+        self.addCleanup(RB._plugin_local_rule_ids.cache_clear)
+        harvested = RB._plugin_local_rule_ids()
+        for prefix, _ in RB._PLUGIN_RULE_SOURCES:
+            self.assertTrue(any(i.startswith(prefix) for i in harvested), prefix)
+
+    def test_every_plugin_rule_id_literal_is_known_or_dynamic(self):
+        # Guardrail sweep: every uppercase-hyphenated id literal emitted
+        # anywhere under audit/lib (all subpackages) and by the plugin
+        # runners must be known to the baseline typo check (or belong to a
+        # runtime-generated family).  This is the check that would have
+        # caught the R2FRIDA- family being missing from every list; it also
+        # flagged SCA-OSV as seed-only (until then covered by its lowercase
+        # alias alone, now registered first-class).
+        from lib import report_baseline as RB
+        from lib.common import baseline as CB
+        self.addCleanup(RB._plugin_local_rule_ids.cache_clear)
+        known = RB._known_rule_ids()
+        pattern = re.compile(r'"([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+)"')
+        literals: set[str] = set()
+        for path in sorted(AUDIT_DIR.glob("lib/**/*.py")) + sorted(AUDIT_DIR.glob("plugins/*/runner.py")):
+            # errors="ignore": the regex only needs ASCII id literals, and a
+            # future non-UTF-8 source file must not turn this guardrail into
+            # a decode error instead of a diagnostic failure.
+            literals.update(pattern.findall(path.read_text(encoding="utf-8", errors="ignore")))
+        # Non-rule-id metadata the tree legitimately carries: CWE/MASVS/
+        # MASWE catalogue ids, hash/algorithm names, CycloneDX categories.
+        metadata_prefixes = ("CWE-", "MASVS-", "MASWE-", "OWASP-", "SHA-", "HMACSHA-", "PACKAGE-")
+        unaccounted = sorted(
+            i for i in literals
+            if i not in known
+            and not i.startswith(CB.DYNAMIC_PLUGIN_RULE_ID_PREFIXES)
+            and not i.startswith(metadata_prefixes)
+        )
+        self.assertEqual(unaccounted, [], unaccounted)
+
+    def test_plugin_prefixes_agree_with_the_stage_router(self):
+        # coverage_engine.rule_stage is the independent stage router: every
+        # plugin-family prefix it routes must be known to the baseline typo
+        # check (a family present in neither list is exactly the gap that
+        # let valid plugin entries warn as unknown), and vice versa.
+        from lib.common import baseline as CB
+        router_src = (AUDIT_DIR / "lib" / "coverage_engine.py").read_text(encoding="utf-8")
+        body = router_src[router_src.index("def rule_stage"):]
+        body = body[:body.index("\ndef ")]
+        routed = set(re.findall(r'"([A-Z0-9]+-)"', body))
+        families = set(CB.PLUGIN_RULE_ID_PREFIXES) | set(CB.DYNAMIC_PLUGIN_RULE_ID_PREFIXES)
+        # SEMGREP- routes defensively but emits no ids of its own (the
+        # semgrep plugin passes the user's own rule ids through); the
+        # core/DYN/ZAP/SCA families are not plugin-local.
+        self.assertEqual(routed - families, {"SEMGREP-", "PACKER-", "TRACKER-", "DYN-", "ZAP-", "SCA-"})
+        self.assertEqual(families - routed, {"IOS-"})
+
+    def test_flow_shape_gate_matches_the_flowdroid_rule_regex(self):
+        # The FLOW- shape gate mirrors the flowdroid plugin's own rule-id
+        # regex: if the emitter tightens or loosens it, this test forces
+        # the typo-check copy to follow.
+        from lib.common import baseline as CB
+        from lib.flowdroid_plugin import _FLOW_RULE_RE
+        self.assertEqual(CB.DYNAMIC_PLUGIN_ID_SHAPES["FLOW-"], _FLOW_RULE_RE.pattern)
+
+
 class TestRunShellGuard(unittest.TestCase):
     """common.run() must only ever receive an argv list."""
 

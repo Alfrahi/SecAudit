@@ -9,7 +9,10 @@ values resolve directly.
 from __future__ import annotations
 
 import datetime
+import functools
+import json
 import re
+from pathlib import Path
 from typing import Any
 
 from . import common as C
@@ -19,9 +22,56 @@ from . import schema as SC
 from .report_common import _canonical_rule_id
 
 
+# Plugin-local rule-id families with an enumerable id space: (family prefix,
+# lib module whose source holds the id literals).  Plugin modules must emit
+# their rule ids as literal strings for the harvest to see them — a
+# dynamically constructed id cannot be harvested and must stay covered by a
+# prefix family instead (FLOW-*/MOBSF-* are generated at runtime from
+# external data and are accepted by family prefix; IOS-* ids are covered by
+# the MASVS taxonomy).
+_PLUGIN_RULE_SOURCES: tuple[tuple[str, str], ...] = (
+    ("CAPA-", "deep_native.py"),
+    ("GHIDRA-", "deep_native.py"),
+    ("RIZIN-", "rizin_plugin.py"),
+    ("MITM-", "mitmproxy_plugin.py"),
+    ("ANDROGUARD-", "androguard_plugin.py"),
+    ("SYFT-", "syft_plugin.py"),
+    ("OBJECTION-", "objection_plugin.py"),
+    ("EXODUS-", "exodus_plugin.py"),
+    ("R2FRIDA-", "r2frida_plugin.py"),
+)
+
+
+@functools.lru_cache(maxsize=1)
+def _plugin_local_rule_ids() -> frozenset[str]:
+    """Literal rule ids emitted by the optional plugin mapping layers.
+
+    Plugin-local ids have no taxonomy or ``RULE_META`` entry, so the owning
+    module's source is scanned for its id literals.  This keeps the baseline
+    typo check from warning on valid plugin findings without importing the
+    plugin modules into this process.  Cached: the sources cannot change
+    during a process lifetime.
+    """
+    ids: set[str] = set()
+    lib_dir = Path(__file__).resolve().parent
+    for prefix, filename in _PLUGIN_RULE_SOURCES:
+        try:
+            text = (lib_dir / filename).read_text(encoding="utf-8")
+        except OSError:
+            C.warn(
+                f"plugin rule-id harvest could not read {filename}; "
+                f"{prefix}* ids may warn as unknown in baseline checks",
+                module="report",
+            )
+            continue
+        pattern = re.compile(rf"\b({re.escape(prefix)}[A-Z0-9]+(?:-[A-Z0-9]+)*)")
+        ids.update(pattern.findall(text))
+    return frozenset(ids)
+
+
 def _known_rule_ids() -> set[str]:
     """Return the set of known SecAudit rule IDs and canonical aliases."""
-    ids: set[str] = {"SCA-CVE"}
+    ids: set[str] = {"SCA-CVE", "SCA-OSV"}
     try:
         from . import masvs_taxonomy as MT
         ids.update(MT.rule_taxonomy(platform="all").keys())
@@ -31,6 +81,7 @@ def _known_rule_ids() -> set[str]:
         if r.get("id"):
             ids.add(str(r["id"]))
     ids.update(RM.MANIFEST_RULES.keys())
+    ids.update(_plugin_local_rule_ids())
     for alias, canon in SC.CANONICAL_ALIASES.items():
         ids.add(alias)
         ids.add(canon)
@@ -239,7 +290,10 @@ def apply_baseline(
                 }
         return findings
 
-    for w in C.check_rule_id_typos(entries, _known_rule_ids()):
+    known_ids = _known_rule_ids()
+    known_lower_ids = {k.lower() for k in known_ids}
+
+    for w in C.check_rule_id_typos(entries, known_ids):
         C.warn(w, module="report")
 
     raw_data = C.read_json(C.baseline_path(), {}) or {}
@@ -346,7 +400,22 @@ def apply_baseline(
             f["suppression"] = sup_meta
 
         if not matched_any and findings:
-            if scope_type in ("finding_id", "entity") or pkg_scope:
+            # A finding_id- or entity-scoped id that matches nothing is stale
+            # or mistyped, and a package-scoped entry points at the wrong
+            # app.  A rule-wide entry whose id the typo check cannot validate
+            # (runtime-generated id spaces are accepted by prefix, so its
+            # typo check is blind there) may be a typo — silence would read
+            # as an accepted risk that suppresses nothing.  A known rule-wide
+            # id that simply did not fire in this app stays quiet: the
+            # identifier is fine, the rule just did not occur here.  The
+            # trade-off is inherent: a *valid* id in a runtime-generated
+            # space (MOBSF-PERM, FLOW-CRYPTO-EXEC — unaliased and
+            # unenumerable) is indistinguishable from a typo, so it warns
+            # too when it does not fire here.  That is deliberate and
+            # fail-safe: the warning is advisory, and silencing it would
+            # reintroduce the silent no-op this check exists to prevent.
+            rid_unknown = bool(e_rid) and e_rid not in known_ids and e_rid.lower() not in known_lower_ids
+            if scope_type in ("finding_id", "entity") or pkg_scope or rid_unknown:
                 C.warn(
                     f"baseline entry {_entry_label(e)} matched no finding "
                     "(verify identifier for typos or stale entries)",
@@ -397,13 +466,31 @@ def migrate_baseline(
 
     raw_entries = (data.get("suppressions") if isinstance(data, dict) else None) or []
     out_entries: list[dict[str, Any]] = []
-    seen_keys: set[tuple[str, str, str]] = set()
+    seen_keys: set[tuple[str, str, str, str]] = set()
+
+    def _entity_scope_key(ent: Any) -> str:
+        """Canonical key for an entry's entity scope, mirroring the matching
+        semantics of ``_entity_matches_entry``: a ``(type, id)`` pair where
+        an absent or empty type means no type constraint.
+
+        Semantically identical scopes (a string entity, the equivalent
+        ``{"id": ...}`` dict, a dict with an empty ``type``) dedupe to one
+        key, while scopes that would match different findings never collide
+        — a string entity's *value* is its id, whatever it looks like.
+        """
+        if isinstance(ent, dict):
+            eid = str(ent.get("id") or "").strip()
+            etype = str(ent.get("type") or "").strip()
+            return json.dumps([etype, eid])
+        stripped = str(ent or "").strip()
+        return json.dumps(["", stripped]) if stripped else ""
 
     def _append_unique(item: dict[str, Any]) -> None:
         key = (
             str(item.get("finding_id") or ""),
             str(item.get("rule_id") or ""),
             str(item.get("package") or ""),
+            _entity_scope_key(item.get("entity")),
         )
         if key not in seen_keys:
             seen_keys.add(key)
