@@ -278,20 +278,26 @@ def _persist(
     events. findings.json and observations.json are then written best-effort:
     if either write (or the derivation of findings) fails, the run is marked
     partial and report.load_findings() still has a file to read.  ``partial``
-    is therefore strictly a persistence-failure signal; malformed events that
-    the per-event classifier skipped are recorded in ``skipped_events`` without
-    marking the run partial, because the run itself completed.  Events dropped
-    by the bounded-collection caps are recorded the same way
+    is therefore strictly a persistence-failure signal; events that the
+    per-event classifier dropped are recorded in ``skipped_events`` without
+    marking the run partial, because the run itself completed
+    (``filtered_events`` counts every log-tag-filter engagement — drops as
+    well as the sensitive lines it kept and reported).  Events dropped by the
+    bounded-collection caps are recorded the same way
     (``dropped_events`` / ``dropped_by_hook``): the run completed, but the
-    collected sample was truncated, and the report must say so.
+    collected sample was truncated, and the report must say so.  When the
+    derivation itself fails, the events the artefact fails to represent are
+    recorded under ``unrepresented_events`` — never as classifier skips.
     """
     outdir.mkdir(parents=True, exist_ok=True)
     partial = False
+    derived = False
     summary: dict = {"schema_version": SC.SCHEMA_VERSION, "findings": [],
                      "counts": {}, "skipped_events": 0}
     try:
         C.write_json(outdir / "events.json", C.redact_data(events))
         summary = DYN._collect_keys(events, cfg=cfg)
+        derived = True
         skipped = summary.get("skipped", {}) or {}
         summary["schema_version"] = SC.SCHEMA_VERSION
         summary["findings"] = SC.adapt_findings(
@@ -320,11 +326,16 @@ def _persist(
         C.write_json(outdir / "findings.json", summary)
     except Exception as exc:
         # findings.json is still written (degraded, then marked partial) so the
-        # derived stage is never silently absent from the report; the skipped
-        # count records how much of the run the summary failed to represent.
+        # derived stage is never silently absent from the report; the lost
+        # events are recorded under their own key — skipped_events means
+        # "the classifier could not represent an event", and a persistence
+        # failure must never read as one.  Only a failed *derivation* claims
+        # the events: when derivation succeeded and a write failed, the
+        # retry below still persists the real findings.
         partial = True
         summary["partial"] = True
-        summary["skipped_events"] = summary.get("skipped_events") or len(events)
+        if not derived:
+            summary["unrepresented_events"] = len(events)
         C.err(f"dynamic: failed to persist findings: {C.redact(str(exc))[:160]}")
         try:
             C.write_json(outdir / "findings.json", summary)

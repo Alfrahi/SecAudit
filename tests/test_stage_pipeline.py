@@ -306,6 +306,134 @@ class TestStageCoverage(unittest.TestCase):
         self.assertIn("| Hook events dropped by the collection cap | 37", section)
         self.assertIn("loudest: logs=30", section)
 
+    def test_dynamic_skipped_events_surface_in_coverage(self):
+        # Classifier drops (malformed events, unknown hooks, noisy-tag log
+        # chatter) and log-tag-filter engagements (including sensitive lines
+        # the filter kept and reported) are measurable rather than silent:
+        # a non-zero count is surfaced in the summary and the section.
+        pkg_dir = self.root / "work" / "com.example.dyncov"
+        findings_path = pkg_dir / "dynamic" / "findings.json"
+        C.write_json(findings_path, {
+            "schema_version": "2.0",
+            "findings": [],
+            "skipped_events": 5,
+            "skipped": {"logs": 3, "crypto": 2},
+            "filtered_events": 3,
+            "filtered": {"logs": 3},
+        })
+        dcov = COV.stage_status(pkg_dir)["dynamic"]["dynamic_coverage"]
+        self.assertEqual(dcov["skipped_events"], {"total": 5, "by_hook": {"crypto": 2, "logs": 3}})
+        self.assertEqual(dcov["log_filter"], {"engaged": 3, "by_hook": {"logs": 3}})
+        summary_line = COV.dynamic_coverage_summary(dcov)
+        self.assertIn("events_skipped=5", summary_line)
+        self.assertIn("tag_filter_engaged=3", summary_line)
+        section = COV.render_dynamic_coverage_section(dcov)
+        self.assertIn("| Hook events skipped by the classifier | 5", section)
+        self.assertIn("loudest: logs=3", section)
+        self.assertIn("| Log-tag filter engagements (drops and sensitive lines reported) | 3", section)
+
+        # The whole report-shape surface is pinned end-to-end: a skipped-only
+        # dynamic run gains the coverage section, the §1.1 note, and the
+        # default- and compact-JSON payloads.
+        (pkg_dir / "apk.path").write_text(str(self.root / "app.apk"), encoding="utf-8")
+        C.write_json(pkg_dir / "inventory.json", {"package": "com.example.dyncov", "sha256": "deadbeef"})
+        C.write_json(pkg_dir / "static.json", {"package": "com.example.dyncov", "findings": []})
+        apk = self.root / "app.apk"
+        apk.write_bytes(b"PK\x03\x04")
+        cfg = C.as_config({"paths": {"work": str(self.root / "work"),
+                                     "reports": str(self.root / "reports")}})
+        res_md = R.render_app(apk, cfg=cfg, fmt="markdown")
+        md = res_md.path.read_text(encoding="utf-8")
+        self.assertIn("#### Dynamic Runtime & Exercise Coverage", md)
+        self.assertIn("| Hook events skipped by the classifier | 5", md)
+        self.assertIn("events_skipped=5", md)
+        self.assertIn("| Log-tag filter engagements (drops and sensitive lines reported) | 3", md)
+
+        res_json = R.render_app(apk, cfg=cfg, fmt="json", compact_json=False)
+        jdoc = json.loads(res_json.path.read_text(encoding="utf-8"))
+        self.assertEqual(jdoc["metadata"]["dynamic_coverage"]["skipped_events"]["total"], 5)
+        self.assertEqual(jdoc["metadata"]["dynamic_coverage"]["log_filter"]["engaged"], 3)
+
+        res_compact = R.render_app(apk, cfg=cfg, fmt="json", compact_json=True)
+        cdoc = json.loads(res_compact.path.read_text(encoding="utf-8"))
+        self.assertEqual(cdoc["coverage"]["dynamic"]["skipped_events"]["total"], 5)
+        self.assertEqual(cdoc["coverage"]["dynamic"]["log_filter"]["engaged"], 3)
+
+        # A hand-edited artefact whose top-level total disagrees with its
+        # per-hook map must not lose the breakdown or render inconsistent
+        # numbers: the map is primary and the total is derived from it, both
+        # when the total is missing and when it disagrees.
+        C.write_json(findings_path, {
+            "schema_version": "2.0",
+            "findings": [],
+            "skipped": {"logs": 3},
+        })
+        dcov = COV.stage_status(pkg_dir)["dynamic"]["dynamic_coverage"]
+        self.assertEqual(dcov["skipped_events"], {"total": 3, "by_hook": {"logs": 3}})
+
+        C.write_json(findings_path, {
+            "schema_version": "2.0",
+            "findings": [],
+            "skipped_events": 2,
+            "skipped": {"logs": 9},
+        })
+        dcov = COV.stage_status(pkg_dir)["dynamic"]["dynamic_coverage"]
+        self.assertEqual(dcov["skipped_events"], {"total": 9, "by_hook": {"logs": 9}})
+
+        # A map-less artefact falls back to the recorded total.
+        C.write_json(findings_path, {
+            "schema_version": "2.0",
+            "findings": [],
+            "skipped_events": 4,
+        })
+        dcov = COV.stage_status(pkg_dir)["dynamic"]["dynamic_coverage"]
+        self.assertEqual(dcov["skipped_events"], {"total": 4, "by_hook": {}})
+
+        # A persistence-failure artefact must not read as classifier skips:
+        # the loss lives under unrepresented_events, and neither counter
+        # section may be invented from it.
+        C.write_json(findings_path, {
+            "schema_version": "2.0",
+            "findings": [],
+            "partial": True,
+            "unrepresented_events": 7,
+        })
+        status = COV.stage_status(pkg_dir)["dynamic"]
+        self.assertNotIn("dynamic_coverage", status,
+                         "a persistence-failure artefact must not render as classifier skips")
+
+        # A clean session must not invent a coverage note: zero drops and
+        # zero engagements alongside real truncation add neither section.
+        C.write_json(findings_path, {
+            "schema_version": "2.0",
+            "findings": [],
+            "skipped_events": 0,
+            "skipped": {"logs": "not-an-int"},
+            "filtered_events": 0,
+            "filtered": {"logs": -3},
+            "event_truncation": {"dropped_events": 2, "retained_events": 8,
+                                 "dropped_by_hook": {"logs": 2}},
+        })
+        clean = COV.stage_status(pkg_dir)["dynamic"]["dynamic_coverage"]
+        self.assertIn("event_truncation", clean)
+        self.assertNotIn("skipped_events", clean)
+        self.assertNotIn("log_filter", clean)
+
+        # Malformed counts degrade to zeroes rather than crashing the
+        # renderer or inventing truncation/skip notes.
+        C.write_json(findings_path, {
+            "schema_version": "2.0",
+            "findings": [],
+            "skipped_events": "nope",
+            "skipped": {"logs": -3},
+            "filtered_events": "nope",
+            "filtered": {"logs": None},
+            "event_truncation": {"dropped_events": "not-an-int",
+                                 "dropped_by_hook": {"logs": 12, "quiet": 0}},
+        })
+        dcov = COV.stage_status(pkg_dir)["dynamic"]["dynamic_coverage"]
+        self.assertEqual(dcov, {})
+
 
 class TestStageNotRun(unittest.TestCase):
     """Tests for stage-level not_run results when prerequisites are missing."""
