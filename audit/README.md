@@ -2430,9 +2430,20 @@ prior to cross-engine merge (so engine-specific IDs and pre-merge `finding_id`
 values match directly, and `finding_id`-scoped suppressions stay isolated to
 that engine instance without suppressing unsuppressed peers), expired entries
 are not applied, and unknown `rule_id` or unmatched identifiers emit warnings.
-Legacy v1 rule-wide entries (`rule_id` without `finding_id`/`entity`) continue
-to work with a `legacy_scope=true` warning and can be migrated with
-`./scripts/migrate_baseline.py`.
+The typo check knows the plugin-local rule-id families (`CAPA-`, `GHIDRA-`,
+`RIZIN-`, `MITM-`, `ANDROGUARD-`, `SYFT-`, `OBJECTION-`, `EXODUS-`,
+`R2FRIDA-`) and the iOS catalogue, so valid plugin findings never warn as
+unknown, and a typo inside those families is only ever suggested a near-exact
+match from its *own* family. The runtime-generated id spaces — `FLOW-<source>`
+`-<sink>` taint pairs and `MOBSF-<MobSF API rule key>` rows — are accepted by
+prefix, because their ids cannot be enumerated up front and typos there cannot
+be detected (a degenerate shape such as a truncated `FLOW-` still warns).
+Legacy v1 rule-wide entries (`rule_id` without
+`finding_id`/`entity`) continue to work with a `legacy_scope=true` warning and
+can be migrated with `./scripts/migrate_baseline.py` — the migration dedupes
+migrated entries on the full scope (`finding_id`, `rule_id`, `package` *and*
+`entity`), so sibling entries that differ only by entity all survive, and
+re-running the migration neither duplicates nor drops entries.
 
 `finding_id` is content-derived: it hashes the (redacted) evidence and location,
 which is what makes it stable when line numbers shift between builds. The report
@@ -2684,7 +2695,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1775 passed, 6 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1784 passed, 6 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

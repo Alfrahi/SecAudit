@@ -50,6 +50,9 @@ except ImportError:  # pragma: no cover - non-POSIX fallback
     fcntl = None
 
 from .baseline import (
+    DYNAMIC_PLUGIN_ID_SHAPES,
+    DYNAMIC_PLUGIN_RULE_ID_PREFIXES,
+    PLUGIN_RULE_ID_PREFIXES,
     baseline_path,
     check_rule_id_typos,
     parse_iso_date,
@@ -207,7 +210,8 @@ __all__ = [
     "touch_cache_entry", "evict_cache_lru", "clear_cache",
     # baseline
     "baseline_path", "parse_iso_date", "check_rule_id_typos",
-    "validate_baseline_data",
+    "validate_baseline_data", "PLUGIN_RULE_ID_PREFIXES",
+    "DYNAMIC_PLUGIN_RULE_ID_PREFIXES", "DYNAMIC_PLUGIN_ID_SHAPES",
     # misc
     "SEV_ORDER", "CONF_ORDER", "SEV_LABEL", "max_sev", "finding_sort_key", "evidence_locations_cap",
     "read_json", "write_json", "sha256_file", "slugify", "now_iso",

@@ -292,6 +292,49 @@ class TestBaselineV2(unittest.TestCase):
         self.assertIn("CRYPTO-ECB", out)
         self.assertIn("matched no finding", out)
 
+    def test_unmatched_rule_wide_entry_warns_even_for_prefix_accepted_families(self):
+        # A rule-wide entry that matches nothing must never be a silent
+        # no-op — for a runtime-generated id space (accepted by prefix, so
+        # the typo check cannot flag it) the unmatched warning is the only
+        # diagnostic a mistyped entry gets.
+        mobsf_f = SC.from_mobsf({
+            "rule_id": "MOBSF-android_aes_ecb",
+            "title": "AES ECB",
+            "severity": "high",
+            "masvs": "MASVS-CRYPTO-1",
+            "confidence": "likely",
+            "evidence": "ECB",
+            "location": "sources/com/example/Crypto.java",
+        }).to_v1()
+        self.baseline_file.write_text(json.dumps({
+            "version": 2,
+            "suppressions": [
+                {"rule_id": "MOBSF-PERMM", "reason": "typo of MOBSF-PERM"},
+                {"rule_id": "MOBSF-PERM", "reason": "valid but absent from this app"},
+                {"rule_id": "MOBSF-android_aes_ecb", "reason": "accepted"},
+                {"rule_id": "NET-TRUST-ALL", "reason": "known rule, absent from this app"},
+            ],
+        }), encoding="utf-8")
+
+        buf = io.StringIO()
+        with mock.patch.object(C, "baseline_path", return_value=self.baseline_file), redirect_stdout(buf):
+            out = R.apply_baseline([dict(mobsf_f)], package="com.example")
+
+        self.assertTrue(out[0].get("suppressed"))
+        # The typo'd MOBSF- id gets no unknown-rule_id warning (prefix
+        # accepted), so the unmatched warning is its only diagnostic.
+        self.assertIn("matched no finding", buf.getvalue())
+        self.assertIn("MOBSF-PERMM", buf.getvalue())
+        # A valid unaliased dynamic id is indistinguishable from a typo in
+        # its runtime-generated space, so it warns too — deliberate and
+        # fail-safe (silencing it would hide the typo case again).
+        self.assertIn("MOBSF-PERM matched no finding", buf.getvalue())
+        # The matching rule-wide entry stays quiet about matching.
+        self.assertNotIn("MOBSF-android_aes_ecb matched no finding", buf.getvalue())
+        # A known rule-wide id that simply did not fire in this app is not
+        # a typo: no matched-no-finding noise for it either.
+        self.assertNotIn("NET-TRUST-ALL matched no finding", buf.getvalue())
+
     def test_rerun_produces_identical_finding_id_set_across_line_shifts(self):
         slug = "com.example.rerun"
         app_dir = self.work_dir / slug
@@ -474,6 +517,85 @@ class TestBaselineV2(unittest.TestCase):
         self.assertEqual(entry["finding_id"], mobsf_f["finding_id"])
         self.assertEqual(entry["rule_id"], "CRYPTO-ECB")
         self.assertEqual(entry["package"], "com.example")
+
+    def test_migrate_baseline_keeps_entity_scoped_siblings_and_stays_idempotent(self):
+        # Entity scope participates in the migration dedupe key: three
+        # entity-scoped entries sharing rule_id and package suppress three
+        # different sites, so all three must survive (an exact duplicate
+        # still folds to one).
+        schema = json.loads((AUDIT_DIR / "schemas" / "baseline-v2.schema.json").read_text(encoding="utf-8"))
+        entries = [
+            {"rule_id": "NET-TRUST-ALL", "entity": {"id": f"com.app.Api.m{i}", "type": "method"},
+             "package": "com.app", "reason": f"r{i}"}
+            for i in (1, 2, 3)
+        ]
+        v2 = R.migrate_baseline({"version": 2, "suppressions": entries}, today="2026-12-13")
+        self.assertEqual(len(v2["suppressions"]), 3)
+        self.assertEqual({e["entity"]["id"] for e in v2["suppressions"]},
+                         {f"com.app.Api.m{i}" for i in (1, 2, 3)})
+        jsonschema.validate(instance=v2, schema=schema)
+
+        # Re-migrating the v2 output neither duplicates nor drops entries.
+        again = R.migrate_baseline(v2, today="2026-12-13")
+        self.assertEqual(len(again["suppressions"]), 3)
+        self.assertEqual({e["reason"] for e in again["suppressions"]}, {"r1", "r2", "r3"})
+
+        dup = R.migrate_baseline(
+            {"version": 2, "suppressions": [entries[0], dict(entries[0])]}, today="2026-12-13",
+        )
+        self.assertEqual(len(dup["suppressions"]), 1)
+
+        # A dict entity and a string entity holding equivalent JSON text are
+        # different scopes: the serialization is type-tagged so they can
+        # never collide in the dedupe key.
+        mixed = R.migrate_baseline({"version": 2, "suppressions": [
+            {"rule_id": "NET-TRUST-ALL", "package": "com.app",
+             "entity": {"id": "com.app.Api.m1", "type": "method"}, "reason": "r-dict"},
+            {"rule_id": "NET-TRUST-ALL", "package": "com.app",
+             "entity": '{"id": "com.app.Api.m1", "type": "method"}', "reason": "r-string"},
+        ]}, today="2026-12-13")
+        self.assertEqual(len(mixed["suppressions"]), 2)
+        self.assertEqual({e["reason"] for e in mixed["suppressions"]}, {"r-dict", "r-string"})
+
+        # Legacy rule-wide expansion over findings that carry no finding_id
+        # keys each v2 entry by entity, so two matched sites both survive.
+        f1 = {"rule_id": "WEB-SSL-ERROR", "cls": "com.example.A", "location": "sources/com/example/A.java"}
+        f2 = {"rule_id": "WEB-SSL-ERROR", "cls": "com.example.B", "location": "sources/com/example/B.java"}
+        v1 = {"version": 1, "suppressions": [{"rule_id": "WEB-SSL-ERROR", "reason": "acc"}]}
+        expanded = R.migrate_baseline(v1, [f1, f2], today="2026-12-13")
+        self.assertEqual(len(expanded["suppressions"]), 2)
+        self.assertEqual({e["entity"] for e in expanded["suppressions"]},
+                         {"sources/com/example/A.java", "sources/com/example/B.java"})
+        jsonschema.validate(instance=expanded, schema=schema)
+
+    def test_migrate_baseline_cli_preserves_entity_scoped_siblings(self):
+        # The CLI wrapper drives the same in-memory migration: entity-scoped
+        # siblings discovered from work-dir findings must all be written out.
+        f1 = {"rule_id": "WEB-SSL-ERROR", "cls": "com.example.A",
+              "location": "sources/com/example/A.java", "package": "com.example"}
+        f2 = {"rule_id": "WEB-SSL-ERROR", "cls": "com.example.B",
+              "location": "sources/com/example/B.java", "package": "com.example"}
+        app_dir = self.work_dir / "com.example"
+        app_dir.mkdir(parents=True)
+        C.write_json(app_dir / "inventory.json", {"package": "com.example"})
+        C.write_json(app_dir / "findings.all.json", [f1, f2])
+        v1 = {"version": 1, "suppressions": [{"rule_id": "WEB-SSL-ERROR", "reason": "acc"}]}
+        in_path = self.root / "v1-entities.json"
+        out_path = self.root / "v2-entities.json"
+        in_path.write_text(json.dumps(v1), encoding="utf-8")
+        rc = MB.main([
+            "--baseline", str(in_path),
+            "--out", str(out_path),
+            "--work-dir", str(self.work_dir),
+            "--expires", "2027-03-01",
+        ])
+        self.assertEqual(rc, 0)
+        cli_doc = json.loads(out_path.read_text(encoding="utf-8"))
+        schema = json.loads((AUDIT_DIR / "schemas" / "baseline-v2.schema.json").read_text(encoding="utf-8"))
+        jsonschema.validate(instance=cli_doc, schema=schema)
+        self.assertEqual(len(cli_doc["suppressions"]), 2)
+        self.assertEqual({e.get("entity") for e in cli_doc["suppressions"]},
+                         {"sources/com/example/A.java", "sources/com/example/B.java"})
 
     def test_entity_id_strips_line_and_column_and_checks_type(self):
         raw = {"location": "sources/com/example/A.java:10:20"}

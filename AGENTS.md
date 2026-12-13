@@ -70,7 +70,7 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1775 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1784 passed,
   6 skipped (~60s). No device or network is touched, but the fixture-pipeline
   tests in `TestFindingIdentityStability` do invoke apktool/jadx, so a checkout
   without the vendored tools is not assumed green. (The count is asserted
@@ -247,7 +247,14 @@ discrepancy and fix the right doc — don't silently pick one.
   `runner.run_plugin` forwards `SECAUDIT_EXPERIMENTAL` only to the specific
   experimental child, never into the shared `common.child_env()`.  Plugin-local
   rule ids (`RIZIN-*`, `MITM-*`, `CAPA-*`, `GHIDRA-*`, `FLOW-*`, …) get no
-  `RULE_META` entry.  `scripts/benchmark_protocol.py --plugin <name>` measures the
+  `RULE_META` entry.  A new plugin rule-id family must be registered in
+  `PLUGIN_RULE_ID_PREFIXES` in `lib/common/baseline.py` (plus
+  `DYNAMIC_PLUGIN_RULE_ID_PREFIXES`, and `DYNAMIC_PLUGIN_ID_SHAPES` when the
+  emitter has an authoritative id shape, for runtime-generated families), in
+  `_PLUGIN_RULE_SOURCES` in `lib/report_baseline.py` when its ids are
+  enumerable literals, and in `coverage_engine.rule_stage` for stage routing —
+  tests in `tests/test_core_common.py` pin all three plus a sweep asserting
+  every plugin-emitted id literal is known.  `scripts/benchmark_protocol.py --plugin <name>` measures the
   adoption gates against the labelled fixtures and writes the JSON measurement to
   `--out FILE` (printing it to stdout otherwise); it never writes
   `audit/plugins/<name>/BENCHMARK.md` — those files are hand-written adoption
