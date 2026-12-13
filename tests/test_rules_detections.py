@@ -842,6 +842,7 @@ class TestNewRulesNativeAndFallback(unittest.TestCase):
             "PRIV-CLIPBOARD-SENSITIVE": ('ClipData.newPlainText("auth", "privClipSecret99")', "privClipSecret99"),
             "STORE-PLAINTEXT": ('ed.putString("token", "plainStoreVal99").apply()', "plainStoreVal99"),
             "NATIVE-SECRET": ("api_key=NATIVE_SECRET_VAL_99", "NATIVE_SECRET_VAL_99"),
+            "LOG-SENSITIVE": ('Log.d("TAG", "password=logSecretVal99");', "logSecretVal99"),
             "SECRET-ASSIGN": ('secret="assignSecretVal99"', "assignSecretVal99"),
             "SECRET-PRIVATEKEY": ('private_key="MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBK"', "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBK"),
             "SECRET-GOOGLE-API": ("AIzaSyDummyKeyValue1234567890abcd", "DummyKeyValue1234567890abcd"),
@@ -1114,9 +1115,151 @@ class TestNewRulesNativeAndFallback(unittest.TestCase):
         self.assertTrue(any(f.rule_id == "IPC-RECEIVER-UNEXPORTED" for f in S.scan_code(self.src)))
 
 
+class TestSecretRuleWidening(unittest.TestCase):
+    """Unquoted-key secret assignment, case/camel log keywords, java/smali
+    STORE-PLAINTEXT parity, and the resource scanner's mixed key=value forms."""
+
+    def setUp(self):
+        self.old_config = C.CONFIG
+        C.CONFIG = {"scan": {"skip_thirdparty_paths": []}}
+        self.td = tempfile.TemporaryDirectory()
+        self.src = Path(self.td.name)
+
+    def tearDown(self):
+        C.CONFIG = self.old_config
+        self.td.cleanup()
+
+    def _code_fires(self, src: str, rule_id: str) -> bool:
+        (self.src / "T.java").write_text(src)
+        return rule_id in {f.rule_id for f in S.scan_code(self.src)}
+
+    def test_secret_assign_matches_unquoted_java_kotlin_keys(self):
+        # The quoted-JSON form keeps firing…
+        self.assertTrue(self._code_fires(
+            'class A { void f() { String s = "{\\"api_key\\": \\"a1b2c3d4e5f6g7h8\\"}"; } }',
+            "SECRET-ASSIGN"))
+        # …and the unquoted Java/Kotlin field & local assignments do now too.
+        self.assertTrue(self._code_fires(
+            'class A { static final String API_KEY = "a1b2c3d4e5f6g7h8"; }', "SECRET-ASSIGN"))
+        self.assertTrue(self._code_fires(
+            'class A { private String password = "hunter2secret12345x"; }', "SECRET-ASSIGN"))
+        self.assertTrue(self._code_fires(
+            'class A { val apiKey = "abcdef0123456789"; }', "SECRET-ASSIGN"))
+        # Real passwords contain parentheses and other punctuation — only a
+        # value that is a concatenation middle fragment (both ends at a `+`
+        # seam inside one string literal) is rejected.
+        self.assertTrue(self._code_fires(
+            'class A { private String password = "P@ssw0rd(2024)xyzZ"; }', "SECRET-ASSIGN"))
+        self.assertFalse(self._code_fires(
+            'class A { void f() { String s = "password=\\"+getUserInput()+\\""; } }',
+            "SECRET-ASSIGN"))
+        self.assertFalse(self._code_fires(
+            'class A { void f() { String s = "token=\\"+buildToken()+\\""; } }',
+            "SECRET-ASSIGN"))
+        # Controls: keyword-shaped names without a literal value, and boundary
+        # blocking (keyword only as a suffix of an unrelated word) stay silent.
+        self.assertFalse(self._code_fires(
+            'class A { int passwordLength = 12; }', "SECRET-ASSIGN"))
+        self.assertFalse(self._code_fires(
+            'class A { void f() { Log.d("T", "passwordStrength ok"); } }', "SECRET-ASSIGN"))
+        self.assertFalse(self._code_fires(
+            'class A { String password = readConfig("password"); }', "SECRET-ASSIGN"))
+
+    def test_log_sensitive_matches_case_and_camel_keyword_forms(self):
+        for line in ('Log.d("TAG", "Password: hunter2");',
+                     'Log.i("TAG", "Token=abc123def456");',
+                     'Log.w("TAG", "Authorization: Bearer eyJa");',
+                     'Log.e("TAG", "apiToken=zzz123456789");',
+                     'Log.v("TAG", "api_key = a1b2c3d4e5f6");',
+                     # pre-existing behavior: lowercase keyword with camel suffix
+                     'Log.d("TAG", "secretKeyVal logged");'):
+            with self.subTest(line=line):
+                self.assertTrue(self._code_fires(f'class B {{ void f() {{ {line} }} }}', "LOG-SENSITIVE"))
+        for line in ('Log.d("TAG", "user logged in fine");',
+                     'Log.d("TAG", "tokens remaining: 5");',
+                     'Log.d("TAG", "TOKENS remaining: 5");',
+                     'Log.d("TAG", "PASSWORDS rotated");',
+                     'Log.d("TAG", "japan trip 2024");',
+                     'Log.i("TAG", "keyboard attached");'):
+            with self.subTest(line=line):
+                self.assertFalse(self._code_fires(f'class B {{ void f() {{ {line} }} }}', "LOG-SENSITIVE"))
+
+    def _smali_fires(self, key: str) -> bool:
+        smali = (
+            ".class public Lcom/app/P;\n"
+            ".super Ljava/lang/Object;\n"
+            ".method public w(Landroid/content/SharedPreferences$Editor;Ljava/lang/String;)V\n"
+            f"    const-string v0, \"{key}\"\n"
+            "    invoke-interface {p1, v0, p2}, Landroid/content/SharedPreferences$Editor;->putString(Ljava/lang/String;Ljava/lang/String;)V\n"
+            "    return-void\n"
+            ".end method\n"
+        )
+        (self.src / "apktool" / "smali" / "com" / "app").mkdir(parents=True, exist_ok=True)
+        (self.src / "apktool" / "smali" / "com" / "app" / "P.smali").write_text(smali)
+        return "STORE-PLAINTEXT" in {
+            f.rule_id for f in S.scan_smali(self.src / "apktool", app_package="com.app")
+        }
+
+    def test_store_plaintext_new_terms_on_both_engines(self):
+        # The four terms this change set adds exist on BOTH engines now (they
+        # were already on the smali twin; the Java engine catches up).
+        # Bare "key" stays excluded on BOTH sides to avoid keyboard/monkey
+        # noise.  Pre-existing term drift beyond this set (java-only:
+        # otp/cvv/card/account; smali-only: user_pin/session_token/
+        # auth_token) is documented here, not silently claimed as parity.
+        for key in ("ssn", "credential", "passphrase", "api_key", "password"):
+            with self.subTest(engine="java", key=key):
+                self.assertTrue(self._code_fires(
+                    'class C { void f(android.content.SharedPreferences.Editor e, String v) '
+                    f'{{ e.putString("{key}", v); }} }}', "STORE-PLAINTEXT"))
+            with self.subTest(engine="smali", key=key):
+                self.assertTrue(self._smali_fires(key))
+        for key in ("keyboard_layout", "display_name"):
+            with self.subTest(engine="java", key=key):
+                self.assertFalse(self._code_fires(
+                    'class C { void f(android.content.SharedPreferences.Editor e, String v) '
+                    f'{{ e.putString("{key}", v); }} }}', "STORE-PLAINTEXT"))
+        # Count/total/num and boolean/flag/last4-style suffixes are metadata,
+        # not stored secrets — the trailing exemption mirrors the
+        # pre-existing count_/total_/num_ prefix exemptions (and also
+        # silences the pre-existing token_count form) on BOTH engines.
+        for key in ("ssn_count", "credential_count", "passphrase_count",
+                    "api_key_count", "token_count", "api_key_enabled",
+                    "ssn_last4", "credential_flag"):
+            with self.subTest(engine="java", key=key):
+                self.assertFalse(self._code_fires(
+                    'class C { void f(android.content.SharedPreferences.Editor e, String v) '
+                    f'{{ e.putString("{key}", v); }} }}', "STORE-PLAINTEXT"))
+        for key in ("credential_count", "api_key_enabled", "ssn_last4"):
+            with self.subTest(engine="smali", key=key):
+                self.assertFalse(self._smali_fires(key))
+
+    def test_resource_kv_matches_all_key_value_forms(self):
+        props = (
+            'api_key = "a1b2c3d4e5f6g7h8"\n'          # unquoted key + quoted value
+            'secret_key=a1b2c3d4e5f6g7h8\n'           # unquoted key + bare value
+            '"api_key": "a1b2c3d4e5f6g7h8"\n'         # quoted key + quoted value
+            '# api_key = "commented-out-key"\n'
+        )
+        (self.src / "assets").mkdir(parents=True)
+        (self.src / "assets" / "config.properties").write_text(props)
+        findings = [f for f in S.scan_resources(self.src) if f.rule_id == "SECRET-ASSIGN"]
+        lines = sorted(int(f.location.rsplit(":", 1)[1]) for f in findings)
+        # Lines 1-3 each yield the SECRET-ASSIGN resource finding once; the
+        # commented line stays silent.
+        self.assertEqual(lines, [1, 2, 3])
+        self.assertTrue(all(f.extra.get("key") for f in findings))
+        # An escaped quote inside the value does not end it early (the same
+        # escape-aware value class the URL redaction half of this change set
+        # uses); the unescaped value is what entropy classifies.
+        (self.src / "assets" / "config.properties").write_text(
+            'api_key = "ab\\"cd1234567890123456"\n')
+        findings2 = [f for f in S.scan_resources(self.src) if f.rule_id == "SECRET-ASSIGN"]
+        self.assertEqual([int(f.location.rsplit(":", 1)[1]) for f in findings2], [1])
+
+
 class TestDetectionBreadthPhase4(unittest.TestCase):
     """Detection breadth regression suite."""
-
     def setUp(self):
         self.old_config = C.CONFIG
         C.load_config()

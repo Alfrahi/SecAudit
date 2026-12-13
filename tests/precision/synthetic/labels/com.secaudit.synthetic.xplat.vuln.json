@@ -111,6 +111,12 @@
       "expected": "fire",
       "severity": "high",
       "confidence": "potential"
+    },
+    "SECRET-ASSIGN": {
+      "expected": "fire",
+      "severity": "high",
+      "confidence": "potential",
+      "reason": "The bundled Cordova asset carries an unquoted-key + quoted-value credential (const cordovaSecretKey = \"...\"), the key=value form the resource scanner previously missed; the same secret is also reported by XPLAT-CORDOVA-SECRET."
     }
   }
 }

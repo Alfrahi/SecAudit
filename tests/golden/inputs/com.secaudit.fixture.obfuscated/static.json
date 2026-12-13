@@ -2741,8 +2741,8 @@
       "masvs": "MASVS-CRYPTO-1",
       "confidence": "confirmed",
       "evidence": "3 occurrence(s) in smali",
-      "location": "smali/com/secaudit/fixture/VulnApp.smali:261",
-      "snippet": "const-string v3, \"sk_live_9f2a7c41\"\n\n    invoke-virtual {v3}, Ljava/lang/String;->getBytes()[B\n\n    move-result-object v3\n\n    const-string v4, \"AES\"\n\n    invoke-direct {v2, v3, v4}, Ljavax/crypto/spec/SecretKeySpec;-><init>([BLjava/lang/String;)V",
+      "location": "smali/com/secaudit/fixture/VulnApp.smali:147",
+      "snippet": "const-string v2, \"sk_live_9f2a7c41\"\n\n    invoke-virtual {v2}, Ljava/lang/String;->getBytes()[B\n\n    move-result-object v2\n\n    const-string v3, \"AES\"\n\n    invoke-direct {v1, v2, v3}, Ljavax/crypto/spec/SecretKeySpec;-><init>([BLjava/lang/String;)V",
       "cwe": "CWE-321",
       "source": "static",
       "locations": [
@@ -2782,7 +2782,7 @@
       "origin": "app",
       "sdk_package": "",
       "schema_version": "1.0",
-      "finding_id": "00212ae6eebb15a5",
+      "finding_id": "f9e0830790458c59",
       "canonical_rule_id": "CRYPTO-HARDCODED-KEY",
       "taxonomy": {
         "masvs": [
@@ -2804,7 +2804,7 @@
         "id": "smali/com/secaudit/fixture/VulnApp.smali",
         "package": ""
       },
-      "evidence_sha256": "d248d47fca3333399553bd88ee94f9b25ab834b1f884887616dd0b19418b9012",
+      "evidence_sha256": "f51c09e6f2b18512a2591295c9cdbdd5ab71e27abbc10e067a344e3c97deec06",
       "source_records": [
         {
           "engine": "static",
@@ -2842,8 +2842,8 @@
       "masvs": "MASVS-CRYPTO-1",
       "confidence": "potential",
       "evidence": "3 occurrence(s) in smali",
-      "location": "smali/com/secaudit/fixture/VulnApp.smali:269",
-      "snippet": "invoke-direct {v2, v3, v4}, Ljavax/crypto/spec/SecretKeySpec;-><init>([BLjava/lang/String;)V",
+      "location": "smali/com/secaudit/fixture/VulnApp.smali:155",
+      "snippet": "invoke-direct {v1, v2, v3}, Ljavax/crypto/spec/SecretKeySpec;-><init>([BLjava/lang/String;)V",
       "cwe": "CWE-922",
       "source": "static",
       "locations": [
@@ -2883,7 +2883,7 @@
       "origin": "app",
       "sdk_package": "",
       "schema_version": "1.0",
-      "finding_id": "899ebc28eae16fda",
+      "finding_id": "0209c02bdd759a5c",
       "canonical_rule_id": "CRYPTO-KEYSTORE",
       "taxonomy": {
         "masvs": [
@@ -2909,7 +2909,7 @@
         "id": "smali/com/secaudit/fixture/VulnApp.smali",
         "package": ""
       },
-      "evidence_sha256": "a4607f8902e3a4ddffefac47c10e7e391e695a48bf474d9177eaed367a69e6da",
+      "evidence_sha256": "974d7fe60679578da8d6a95a1a3c5534988e3550bfb06377a316b95e046e4b3c",
       "source_records": [
         {
           "engine": "static",
@@ -2947,7 +2947,7 @@
       "masvs": "MASVS-CRYPTO-2",
       "confidence": "potential",
       "evidence": "2 occurrence(s) in smali",
-      "location": "smali/com/secaudit/fixture/VulnApp.smali:261",
+      "location": "smali/com/secaudit/fixture/VulnApp.smali:204",
       "snippet": "const-string v3, \"sk_live_9f2a7c41\"\n\n    invoke-virtual {v3}, Ljava/lang/String;->getBytes()[B\n\n    move-result-object v3\n\n    const-string v4, \"AES\"\n\n    invoke-direct {v2, v3, v4}, Ljavax/crypto/spec/SecretKeySpec;-><init>([BLjava/lang/String;)V\n\n    new-instance v3, Ljavax/crypto/spec/IvParameter",
       "cwe": "CWE-1204",
       "source": "static",
@@ -3041,8 +3041,8 @@
       "masvs": "MASVS-RESILIENCE-2",
       "confidence": "likely",
       "evidence": "2 occurrence(s) in smali",
-      "location": "smali/com/secaudit/fixture/VulnApp.smali:403",
-      "snippet": "invoke-direct {v0, p1, v1, v1, v1}, Ldalvik/system/DexClassLoader;-><init>(Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/ClassLoader;)V",
+      "location": "smali/com/secaudit/fixture/VulnApp.smali:399",
+      "snippet": "new-instance v0, Ldalvik/system/DexClassLoader;",
       "cwe": "CWE-470",
       "source": "static",
       "locations": [
@@ -3075,7 +3075,7 @@
       "origin": "app",
       "sdk_package": "",
       "schema_version": "1.0",
-      "finding_id": "c4c413497b811fe8",
+      "finding_id": "420a6e1d061b86c6",
       "canonical_rule_id": "IPC-DYNAMIC-LOAD",
       "taxonomy": {
         "masvs": [
@@ -3094,7 +3094,7 @@
         "id": "smali/com/secaudit/fixture/VulnApp.smali",
         "package": ""
       },
-      "evidence_sha256": "6b9ae3092a6401e08b5a682390a54ebcf694f3bb0d975654543f9ccf281696a2",
+      "evidence_sha256": "e7202953b1ce8932a4ea173b7a51fa9c0a0a7b32e0b6b97840a2290b6a75fc02",
       "source_records": [
         {
           "engine": "static",
@@ -3132,8 +3132,8 @@
       "masvs": "MASVS-PLATFORM-3",
       "confidence": "potential",
       "evidence": "2 occurrence(s) in smali",
-      "location": "smali/com/secaudit/fixture/VulnApp.smali:350",
-      "snippet": "invoke-virtual {p1, v0}, Landroid/content/Intent;->getParcelableExtra(Ljava/lang/String;)Landroid/os/Parcelable;",
+      "location": "smali/com/secaudit/fixture/VulnApp.smali:328",
+      "snippet": "invoke-virtual {v0, v2}, Landroid/content/Intent;->getStringExtra(Ljava/lang/String;)Ljava/lang/String;",
       "cwe": "CWE-20",
       "source": "static",
       "locations": [
@@ -3166,7 +3166,7 @@
       "origin": "app",
       "sdk_package": "",
       "schema_version": "1.0",
-      "finding_id": "6cea9e126cdf418e",
+      "finding_id": "8de22e133c7972d3",
       "canonical_rule_id": "IPC-EXPLICIT-INTENT",
       "taxonomy": {
         "masvs": [
@@ -3185,7 +3185,7 @@
         "id": "smali/com/secaudit/fixture/VulnApp.smali",
         "package": ""
       },
-      "evidence_sha256": "006ecc52ddc3d457eee4a83d80ae774a789855d174708ee6cadd00152d1cece8",
+      "evidence_sha256": "f043bf4b0d2c72eea235f58abd2bb4f6983099c57427c17347a0cf0b372bb4c2",
       "source_records": [
         {
           "engine": "static",
@@ -3223,8 +3223,8 @@
       "masvs": "MASVS-STORAGE-1",
       "confidence": "likely",
       "evidence": "3 occurrence(s) in smali",
-      "location": "smali/com/secaudit/fixture/VulnApp.smali:524",
-      "snippet": "const-string p3, \"password\"\n\n    const-string v0, \"Sup3rS3cretDbPwd!\"\n\n    .line 77\n    invoke-interface {p1, p3, v0}, Landroid/content/SharedPreferences$Editor;->putString(Ljava/lang/String;Ljava/lang/String;)Landroid/content/SharedPreferences$Editor;",
+      "location": "smali/com/secaudit/fixture/VulnApp.smali:510",
+      "snippet": "const-string v0, \"auth_token\"\n\n    .line 75\n    invoke-interface {p1, v0, p2}, Landroid/content/SharedPreferences$Editor;->putString(Ljava/lang/String;Ljava/lang/String;)Landroid/content/SharedPreferences$Editor;",
       "cwe": "CWE-312",
       "source": "static",
       "locations": [
@@ -3265,7 +3265,7 @@
       "origin": "app",
       "sdk_package": "",
       "schema_version": "1.0",
-      "finding_id": "5d3d83996e2d46cb",
+      "finding_id": "c317ad19ce28439c",
       "canonical_rule_id": "STORE-PLAINTEXT",
       "taxonomy": {
         "masvs": [
@@ -3292,7 +3292,7 @@
         "id": "smali/com/secaudit/fixture/VulnApp.smali",
         "package": ""
       },
-      "evidence_sha256": "887cd35247ba5261cd6c919d0d2a975b6629317048f6d295b035dea3558dbe7b",
+      "evidence_sha256": "9f8005f7c5812ba04ed11627ed5db73005fba261e81c1e76da6120ca1756e601",
       "source_records": [
         {
           "engine": "static",
@@ -3417,8 +3417,8 @@
       "masvs": "MASVS-STORAGE-2",
       "confidence": "potential",
       "evidence": "5 occurrence(s) in smali",
-      "location": "smali/com/secaudit/fixture/VulnApp.smali:524",
-      "snippet": "const-string p3, \"password\"\n\n    const-string v0, \"Sup3rS3cretDbPwd!\"",
+      "location": "smali/com/secaudit/fixture/VulnApp.smali:15",
+      "snippet": ".field public static final API_KEY:[REDACTED] = \"sk_live_9f2a[REDACTED]\"",
       "cwe": "CWE-798",
       "source": "static",
       "locations": [
@@ -3471,7 +3471,7 @@
       "origin": "app",
       "sdk_package": "",
       "schema_version": "1.0",
-      "finding_id": "1d6cb5b3bd98f2b0",
+      "finding_id": "10d932d3ce6a2ccf",
       "canonical_rule_id": "SECRET-ASSIGN",
       "taxonomy": {
         "masvs": [
@@ -3495,7 +3495,7 @@
         "id": "smali/com/secaudit/fixture/VulnApp.smali",
         "package": ""
       },
-      "evidence_sha256": "68260a00fd11f8685efdbd827be371c57c0310d42bb5c03a928abede1f6e81e1",
+      "evidence_sha256": "05eefde376dc790681ae6fc4256373c1084b9496b69d67e91d3c1775cf2b75a1",
       "source_records": [
         {
           "engine": "static",
@@ -3851,15 +3851,15 @@
   "coverage": {
     "notes": [
       "jadx produced no Java sources; fell back to smali scan",
-      "smali fallback covers 52/109 code rules (57 Java-AST/Kotlin rules skipped)"
+      "smali fallback covers 53/109 code rules (56 Java-AST/Kotlin rules skipped)"
     ],
     "decode": "ok",
     "decompile": "failed",
     "code_engine": "smali",
     "fallback": "smali",
     "code_rules_total": 109,
-    "code_rules_smali_covered": 52,
-    "code_rules_skipped_fallback": 57,
+    "code_rules_smali_covered": 53,
+    "code_rules_skipped_fallback": 56,
     "comment_only_occurrences": 0,
     "native_scan": {
       "libraries_total": 0,
@@ -3888,12 +3888,12 @@
     "reused_decode": false,
     "reused_decompile": false,
     "reused_findings": false,
-    "key": "146a30145eba5b31_8e78d20cb9cc8bb6751f011e",
+    "key": "146a30145eba5b31_c747aa870556a1e3e6443403",
     "tool_versions": {
       "apktool": "3.0.3",
       "jadx": "1.5.6"
     },
-    "analyzer_version": "static/1.3+0.1.0+621ef29dd6cb",
+    "analyzer_version": "static/1.4+0.1.0+aa4979fbd351",
     "reason": "cold_miss"
   },
   "generated_at": "2026-01-01T00:00:00+0000"

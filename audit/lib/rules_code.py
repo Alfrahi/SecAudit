@@ -226,13 +226,13 @@ RULES = [
         glob="*.java",
         confidence="likely",
         regex=(
-            r'\.putString(?:Set)?\(\s*"((?!(?:[^"]*[._])?(?:is_|has_|last_|next_|ts_|timestamp_|count_|total_|num_|first_|prev_)[^"]*?(?:token|password|pwd|secret|pin|otp|cvv|card|account))[^"]*(?:token|password|pwd|secret|pin|otp|cvv|card|account)[^"]*)"'
-            r'|(?:string|stringSet|int|long|boolean|float|double)PreferencesKey\s*\(\s*"((?!(?:[^"]*[._])?(?:is_|has_|last_|next_|ts_|timestamp_|count_|total_|num_|first_|prev_)[^"]*?(?:token|password|pwd|secret|pin|otp|cvv|card|account))[^"]*(?:token|password|pwd|secret|pin|otp|cvv|card|account)[^"]*)"\s*\)'
+            r'\.putString(?:Set)?\(\s*"((?!(?:[^"]*[._])?(?:is_|has_|last_|next_|ts_|timestamp_|count_|total_|num_|first_|prev_)[^"]*?(?:token|password|passwd|pwd|secret|pin|otp|cvv|card|account|ssn|credential|passphrase|api_?key))[^"]*(?:token|password|passwd|pwd|secret|pin|otp|cvv|card|account|ssn|credential|passphrase|api_?key)(?![^"]*_(?:count|total|num|enabled|flag|present|set|verified|saved|last4))[^"]*)"'
+            r'|(?:string|stringSet|int|long|boolean|float|double)PreferencesKey\s*\(\s*"((?!(?:[^"]*[._])?(?:is_|has_|last_|next_|ts_|timestamp_|count_|total_|num_|first_|prev_)[^"]*?(?:token|password|passwd|pwd|secret|pin|otp|cvv|card|account|ssn|credential|passphrase|api_?key))[^"]*(?:token|password|passwd|pwd|secret|pin|otp|cvv|card|account|ssn|credential|passphrase|api_?key)(?![^"]*_(?:count|total|num|enabled|flag|present|set|verified|saved|last4))[^"]*)"\s*\)'
             r'|DataStoreFactory(?:\s*\.\s*INSTANCE)?\s*\.\s*create\s*\('
             r'|\bby\s+dataStore\s*\('
             r'|\bdataStore\s*\([^;\n]{0,200}(?:serializer|fileName)'
-            r'|openFileOutput\s*\(\s*"([^"]*(?:token|password|pwd|secret|pin|otp|cvv|cred)[^"]*)"'
-            r'|new\s+FileOutputStream\s*\([^;\n]*(?:token|password|pwd|secret|pin|otp|cvv|cred)[^;\n]*\)'
+            r'|openFileOutput\s*\(\s*"([^"]*(?:token|password|passwd|pwd|secret|pin|otp|cvv|cred|ssn|passphrase|api_?key)(?![^"]*_(?:count|total|num|enabled|flag|present|set|verified|saved|last4))[^"]*)"'
+            r'|new\s+FileOutputStream\s*\([^;\n]*(?:token|password|passwd|pwd|secret|pin|otp|cvv|cred|ssn|passphrase|api_?key)(?![^;]*_(?:count|total|num|enabled|flag|present|set|verified|saved|last4))[^;\n]*\)'
         ),
         note="Plaintext credentials/PII in app-private SharedPreferences, unencrypted Jetpack DataStore, or files; readable when backup or root is available.",
     ),
@@ -268,7 +268,7 @@ RULES = [
         cwe="CWE-532",
         glob="*.java",
         confidence="potential",
-        regex=r'Log\s*\.\s*[vdiwe]\s*\([^)]*"(?:[^"]*(?<![a-zA-Z])(?:token|password|pwd|secret|pin|otp|cvv|pan|authorization|bearer)(?![a-z])[^"]*)"',
+        regex=r'(?i)Log\s*\.\s*[vdiwe]\s*\([^)]*"(?:[^"]*(?:(?<![a-zA-Z])|(?<=[a-z])(?=(?-i:[A-Z])))(?:api[_-]?key|apikey|secret[_-]?key|token|password|passwd|pwd|secret|pin|otp|cvv|pan|authorization|bearer)(?!(?-i:[a-z]))(?!(?-i:[A-Z]+(?:[^A-Za-z]|$)))[^"]*)"',
         note="Logcat is readable by any app with READ_LOGS on older platforms.",
     ),
     dict(
@@ -434,7 +434,7 @@ RULES = [
         cwe="CWE-798",
         glob="*.java",
         confidence="potential",
-        regex=r'(?i)\\?"\s*([A-Za-z0-9_.-]*?(?:api[_-]?key|apikey|secret|secret[_-]?key|client[_-]?secret|access[_-]?token|auth[_-]?token|refresh[_-]?token|password|passwd|pwd|bearer|private[_-]?key|encryption[_-]?key)(?:[_-][A-Za-z0-9_.-]*|(?![A-Za-z])))\s*\\?"\s*[,:]?\s*\\?"?\s*[:=]\s*\\?"([^"\\\\]{8,})\\?"',
+        regex=r'(?i)\\?"?\s*([A-Za-z0-9_.-]*?(?:api[_-]?key|apikey|secret|secret[_-]?key|client[_-]?secret|access[_-]?token|auth[_-]?token|refresh[_-]?token|password|passwd|pwd|bearer|private[_-]?key|encryption[_-]?key)(?:[_-][A-Za-z0-9_.-]*|(?![A-Za-z])))\s*\\?"?\s*[,:]?\s*\\?"?\s*[:=]\s*\\?"([^"\\\\]{8,})\\?"',
         note="Credential-shaped literal assigned to a sensitive key name; verify whether key is restricted or public configuration.",
     ),
     dict(
@@ -2218,7 +2218,7 @@ SMALI_RULES = [
         masvs="MASVS-STORAGE-1",
         cwe="CWE-312",
         confidence="likely",
-        regex=r'const-string\s+[vp]\d+,\s*"[^"\n]*(?:auth_token|password|passwd|user_pin|secret_?key|api_?key|session_?token|credential|ssn)[^"\n]*"(?:(?!\.end method)[\s\S]){0,180}?Landroid/content/SharedPreferences\$Editor;->putString\(',
+        regex=r'const-string\s+[vp]\d+,\s*"[^"\n]*(?:auth_token|password|passwd|user_pin|secret_?key|api_?key|session_?token|credential|passphrase|ssn)(?![^"\n]*_(?:count|total|num|enabled|flag|present|set|verified|saved|last4))[^"\n]*"(?:(?!\.end method)[\s\S]){0,180}?Landroid/content/SharedPreferences\$Editor;->putString\(',
         note="Plaintext credentials/PII in app-private SharedPreferences are readable when backup or root is available.",
     ),
     dict(
@@ -2332,6 +2332,7 @@ REDACT_RULES = {
     "PRIV-CLIPBOARD-SENSITIVE",
     "STORE-PLAINTEXT",
     "NATIVE-SECRET",
+    "LOG-SENSITIVE",
     "SECRET-ASSIGN",
     "SECRET-PRIVATEKEY",
     "SECRET-GOOGLE-API",

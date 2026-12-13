@@ -14,7 +14,7 @@ _Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); 12 
 
 | Severity | Count |
 |---|---|
-| Critical | 5 |
+| Critical | 6 |
 | High | 12 |
 | Medium | 7 |
 | Low | 1 |
@@ -22,12 +22,12 @@ _Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); 12 
 | Heuristic leads (Appendix B) | 12 |
 
 **Risk score: 5/100** — critical
-_Population: §1 counts primary defects only (26 above); the risk score additionally weighs heuristic leads (Appendix B) and third-party SDK findings at `scan.thirdparty_weight` = 0.5 — 34 scorable finding(s) consumed. Positive controls, suppressed, and arbitrated-downgraded findings never move the score._
+_Population: §1 counts primary defects only (27 above); the risk score additionally weighs heuristic leads (Appendix B) and third-party SDK findings at `scan.thirdparty_weight` = 0.5 — 35 scorable finding(s) consumed. Positive controls, suppressed, and arbitrated-downgraded findings never move the score._
 
 ```text
 Score: 5 (critical)
-Base: 100 - total_penalty(144.1936) -> raw_score=5
-  critical: count=5 total_weight=4.5000 weight=40.0 cap=80.0 penalty=71.5681
+Base: 100 - total_penalty(147.5113) -> raw_score=5
+  critical: count=6 total_weight=5.5000 weight=40.0 cap=80.0 penalty=74.8858
   high: count=16 total_weight=11.6500 weight=18.0 cap=50.0 penalty=49.2457
   medium: count=11 total_weight=7.6500 weight=6.0 cap=25.0 penalty=21.0137
   low: count=2 total_weight=1.3500 weight=2.0 cap=10.0 penalty=2.3662
@@ -39,7 +39,7 @@ Clamp: critical >= 2 or (critical == 1 and score < 30) -> <= 29
 | Stage | Result | Age | Raw items | Covers |
 |---|---|---|---|---|
 | inventory | ran | today | 0 | signer certificate + manifest metadata |
-| static | ran | today | 39 | code, manifest, resource and native .so rules |
+| static | ran | today | 40 | code, manifest, resource and native .so rules |
 | sca | **not run** | — | 0 | bundled library CVEs |
 | mobsf | **not run** | — | 0 | second static engine cross-check |
 | dynamic | **not run** | — | 0 | runtime crypto/storage/network/TLS/WebView/IPC/logs/device privacy (IDs, SMS, location) |
@@ -54,7 +54,7 @@ legitimately exceed §1's totals; inventory carries metadata only and counts 0._
 | Control | Group | Status | Weaknesses | Findings | Evidence Rules |
 |---|---|---|---|---|---|
 | MASVS-STORAGE-1 | MASVS-STORAGE | `not_run` | 3/4 | 3 | `DYN-STORE-EXTERNAL`, `DYN-STORE-FILE-MODE`, `DYN-STORE-READBACK` (+19) |
-| MASVS-STORAGE-2 | MASVS-STORAGE | `not_run` | 7/15 (+1 gaps) | 3 | `KT-COMPANION-SECRET`, `NATIVE-SECRET`, `SECRET-ASSIGN` (+13) |
+| MASVS-STORAGE-2 | MASVS-STORAGE | `not_run` | 7/15 (+1 gaps) | 4 | `KT-COMPANION-SECRET`, `NATIVE-SECRET`, `SECRET-ASSIGN` (+13) |
 | MASVS-CRYPTO-1 | MASVS-CRYPTO | `not_run` | 4/7 (+1 gaps) | 2 | `CRYPTO-ATTESTATION-CHALLENGE`, `CRYPTO-ECB`, `CRYPTO-HARDCODED-KEY` (+12) |
 | MASVS-CRYPTO-2 | MASVS-CRYPTO | `not_run` | 7/13 (+1 gaps) | 1 | `CRYPTO-DEVICE-LOCK-CHECK`, `CRYPTO-GCM-IV-REUSE`, `CRYPTO-LEGACY` (+13) |
 | MASVS-AUTH-1 | MASVS-AUTH | `not_run` | 1/3 (+1 gaps) | 0 | `AUTH-AUTOFILL-BLOCKED`, `AUTH-CREDENTIAL-AUTOFILL`, `DYN-AUTH-TOKEN` |
@@ -87,6 +87,7 @@ _Control coverage (24 controls, pessimistic roll-up): `not_run`: 21, `not_automa
 | `MANIFEST-EXPORTED-NO-PERM` | High | 4 | 4 |
 | `STORE-PLAINTEXT` | Medium | 1 | 4 |
 | `CRYPTO-HARDCODED-KEY` | Critical | 1 | 3 |
+| `SECRET-ASSIGN` | Critical | 1 | 3 |
 | `SECRET-STRIPE-KEY` | Critical | 2 | 2 |
 | `IPC-DYNAMIC-LOAD` | High | 1 | 2 |
 | `SECRET-JWT-TOKEN` | High | 1 | 2 |
@@ -122,7 +123,7 @@ _Control coverage (24 controls, pessimistic roll-up): `not_run`: 21, `not_automa
 | MASVS-RESILIENCE-1 | 1 | High | fail | Application declares android:debuggable=true |
 | MASVS-RESILIENCE-2 | 1 | High | fail | Dynamic code loading (DexClassLoader) |
 | MASVS-STORAGE-1 | 3 | Medium | fail | Data written to external storage; Sensitive value written to SharedPreferences, DataStore, or private file without encryption; android:allowBackup=true (data extractable via backup transport) |
-| MASVS-STORAGE-2 | 3 | Critical | fail | Hardcoded JSON Web Token (JWT); Hardcoded Stripe live secret key |
+| MASVS-STORAGE-2 | 4 | Critical | fail | Hardcoded JSON Web Token (JWT); Hardcoded Stripe live secret key; Hardcoded credential-shaped literal |
 
 _Population: primary defects (`confirmed`/`likely`), positive controls, and arbitration-downgraded first-party findings (excluding Appendix B potential leads and third-party SDK findings; suppressed-only controls appear as `accepted risk`)._
 
@@ -157,7 +158,28 @@ the app (for example `CertificatePinner` or encrypted DataStore in use)._
 cipher.init(1, new SecretKeySpec("[REDACTED]".getBytes(), "AES"));
 ```
 
-### 2. Hardcoded Stripe live secret key
+### 2. Hardcoded credential-shaped literal
+
+- **ID:** SECRET-ASSIGN
+- **Severity:** Critical
+- **MASVS:** MASVS-STORAGE-2
+- **Confidence:** confirmed
+- **Source:** static
+- **Location:** `com/secaudit/fixture/VulnApp.java:30`
+- **Occurrences:** 3
+- **Evidence:** 3 occurrence(s) across 1 file(s) [static class: com.secaudit.fixture.VulnApp]
+**More:** `com/secaudit/fixture/VulnApp.java:30`, `com/secaudit/fixture/VulnApp.java:31`, `com/secaudit/fixture/VulnApp.java:32`
+  - `com/secaudit/fixture/VulnApp.java:31`: `public static final String AUTH_TOKEN = "[REDACTED]";`
+  - `com/secaudit/fixture/VulnApp.java:32`: `private static final String DB_PASSWORD = "[REDACTED]";`
+- **CWE:** CWE-798
+- **Description:** Credential-shaped literal assigned to a sensitive key name; verify whether key is restricted or public configuration.
+- **Remediation:** Move credentials out of source/APK into server-issued tokens, Android Keystore, or build-time injection excluded from artifacts; rotate any exposed value.
+- **Verification:** Manually triage each match to confirm whether it is a real secret; rotate confirmed secrets.
+```text
+public static final String API_KEY = "[REDACTED]";
+```
+
+### 3. Hardcoded Stripe live secret key
 
 - **ID:** SECRET-STRIPE-KEY
 - **Severity:** Critical
@@ -175,7 +197,7 @@ cipher.init(1, new SecretKeySpec("[REDACTED]".getBytes(), "AES"));
 public static final String API_KEY = "[REDACTED]";
 ```
 
-### 3. Hardcoded Stripe live secret key
+### 4. Hardcoded Stripe live secret key
 
 - **ID:** SECRET-STRIPE-KEY
 - **Severity:** Critical
@@ -192,7 +214,7 @@ public static final String API_KEY = "[REDACTED]";
 <string name="api_key">[REDACTED]</string>
 ```
 
-### 4. TLS trust manager accepts any certificate
+### 5. TLS trust manager accepts any certificate
 
 - **ID:** NET-TRUST-ALL
 - **Severity:** Critical
@@ -210,7 +232,7 @@ public static final String API_KEY = "[REDACTED]";
 public void checkServerTrusted(X509Certificate[] x509CertificateArr, String str) {
 ```
 
-### 5. WebView proceeds through TLS errors
+### 6. WebView proceeds through TLS errors
 
 - **ID:** WEB-SSL-ERROR
 - **Severity:** Critical
@@ -229,7 +251,7 @@ public void checkServerTrusted(X509Certificate[] x509CertificateArr, String str)
 public void onReceivedSslError(WebView webView2, SslErrorHandler sslErrorHandler, SslError sslError) {
 ```
 
-### 6. android:usesCleartextTraffic=true
+### 7. android:usesCleartextTraffic=true
 
 - **ID:** MANIFEST-CLEARTEXT
 - **Severity:** High
@@ -244,7 +266,7 @@ public void onReceivedSslError(WebView webView2, SslErrorHandler sslErrorHandler
 - **Remediation:** Set usesCleartextTraffic=false and use a network_security_config with per-domain exceptions.
 - **Verification:** Decoded AndroidManifest.xml carries android:usesCleartextTraffic="true".
 
-### 7. Application declares android:debuggable=true
+### 8. Application declares android:debuggable=true
 
 - **ID:** MANIFEST-DEBUGGABLE
 - **Severity:** High
@@ -259,7 +281,7 @@ public void onReceivedSslError(WebView webView2, SslErrorHandler sslErrorHandler
 - **Remediation:** Ensure release builds set android:debuggable=false (default) and ship minified/obfuscated release variants.
 - **Verification:** `apktool d` decoded AndroidManifest.xml -> android:debuggable="true".
 
-### 8. Exported component without permission guard
+### 9. Exported component without permission guard
 
 - **ID:** MANIFEST-EXPORTED-NO-PERM
 - **Severity:** High
@@ -275,7 +297,7 @@ public void onReceivedSslError(WebView webView2, SslErrorHandler sslErrorHandler
 - **Verification:** Decoded AndroidManifest.xml: exported="true" and no android:permission on the component (excluding launcher activities declaring MAIN and LAUNCHER).
 - **Reachability:** `any_app` — (Exported service reachable by any third-party app without permission guard)
 
-### 9. Exported component without permission guard
+### 10. Exported component without permission guard
 
 - **ID:** MANIFEST-EXPORTED-NO-PERM
 - **Severity:** High
@@ -291,7 +313,7 @@ public void onReceivedSslError(WebView webView2, SslErrorHandler sslErrorHandler
 - **Verification:** Decoded AndroidManifest.xml: exported="true" and no android:permission on the component (excluding launcher activities declaring MAIN and LAUNCHER).
 - **Reachability:** `any_app` — (Exported provider reachable by any third-party app without permission guard)
 
-### 10. network_security_config weaknesses
+### 11. network_security_config weaknesses
 
 - **ID:** MANIFEST-NETSEC-CFG
 - **Severity:** High
@@ -306,7 +328,7 @@ public void onReceivedSslError(WebView webView2, SslErrorHandler sslErrorHandler
 - **Remediation:** cleartextTrafficPermitted=false globally, pin-set for critical hosts, and no user-trust anchors.
 - **Verification:** decoded res/xml/network_security_config*.xml
 
-### 11. Weak cipher mode (ECB / no IV)
+### 12. Weak cipher mode (ECB / no IV)
 
 - **ID:** CRYPTO-ECB
 - **Severity:** High
@@ -324,7 +346,7 @@ public void onReceivedSslError(WebView webView2, SslErrorHandler sslErrorHandler
 Cipher cipher = Cipher.getInstance("AES/ECB/PKCS5Padding");
 ```
 
-### 12. Dynamic code loading (DexClassLoader)
+### 13. Dynamic code loading (DexClassLoader)
 
 - **ID:** IPC-DYNAMIC-LOAD
 - **Severity:** High
@@ -344,7 +366,7 @@ Cipher cipher = Cipher.getInstance("AES/ECB/PKCS5Padding");
 import dalvik.system.DexClassLoader;
 ```
 
-### 13. Cleartext HTTP endpoint in code
+### 14. Cleartext HTTP endpoint in code
 
 - **ID:** NET-CLEARTEXT
 - **Severity:** High
@@ -362,7 +384,7 @@ import dalvik.system.DexClassLoader;
 new URL("http://api.sec-fixture.test/v1/balance").openConnection();
 ```
 
-### 14. Hardcoded JSON Web Token (JWT)
+### 15. Hardcoded JSON Web Token (JWT)
 
 - **ID:** SECRET-JWT-TOKEN
 - **Severity:** High
@@ -382,7 +404,7 @@ new URL("http://api.sec-fixture.test/v1/balance").openConnection();
 public static final String AUTH_TOKEN = "[REDACTED]";
 ```
 
-### 15. WebView file/universal access from file URLs enabled
+### 16. WebView file/universal access from file URLs enabled
 
 - **ID:** WEB-FILE-ACCESS
 - **Severity:** High
@@ -403,7 +425,7 @@ public static final String AUTH_TOKEN = "[REDACTED]";
 settings.setAllowFileAccessFromFileURLs(true);
 ```
 
-### 16. JavaScript bridge exposed to WebView
+### 17. JavaScript bridge exposed to WebView
 
 - **ID:** WEB-JS-BRIDGE
 - **Severity:** High
@@ -422,7 +444,7 @@ settings.setAllowFileAccessFromFileURLs(true);
 webView.addJavascriptInterface(new Bridge(), "nativeBridge");
 ```
 
-### 17. WebView universal file access enabled
+### 18. WebView universal file access enabled
 
 - **ID:** WEB-UNIVERSAL-FILE-ACCESS
 - **Severity:** High
@@ -441,7 +463,7 @@ webView.addJavascriptInterface(new Bridge(), "nativeBridge");
 settings.setAllowUniversalAccessFromFileURLs(true);
 ```
 
-### 18. android:allowBackup=true (data extractable via backup transport)
+### 19. android:allowBackup=true (data extractable via backup transport)
 
 - **ID:** MANIFEST-ALLOWBACKUP
 - **Severity:** Medium
@@ -456,7 +478,7 @@ settings.setAllowUniversalAccessFromFileURLs(true);
 - **Remediation:** Set android:allowBackup=false, or restrict it with androidx.androidx backup rules; exclude sensitive files explicitly.
 - **Verification:** Decoded AndroidManifest.xml carries android:allowBackup="true".
 
-### 19. Deep link / App Link handler on exported component
+### 20. Deep link / App Link handler on exported component
 
 - **ID:** MANIFEST-DEEPLINK
 - **Severity:** Medium
@@ -472,7 +494,7 @@ settings.setAllowUniversalAccessFromFileURLs(true);
 - **Verification:** Decoded AndroidManifest.xml <intent-filter> with <data android:scheme>.
 - **Reachability:** `any_app` — (Exported activity reachable by any third-party app without permission guard; consumes extras: callback, extra)
 
-### 20. Exported component without permission guard
+### 21. Exported component without permission guard
 
 - **ID:** MANIFEST-EXPORTED-NO-PERM
 - **Severity:** Medium
@@ -488,7 +510,7 @@ settings.setAllowUniversalAccessFromFileURLs(true);
 - **Verification:** Decoded AndroidManifest.xml: exported="true" and no android:permission on the component (excluding launcher activities declaring MAIN and LAUNCHER).
 - **Reachability:** `any_app` — (Exported activity reachable by any third-party app without permission guard)
 
-### 21. Exported component without permission guard
+### 22. Exported component without permission guard
 
 - **ID:** MANIFEST-EXPORTED-NO-PERM
 - **Severity:** Medium
@@ -504,7 +526,7 @@ settings.setAllowUniversalAccessFromFileURLs(true);
 - **Verification:** Decoded AndroidManifest.xml: exported="true" and no android:permission on the component (excluding launcher activities declaring MAIN and LAUNCHER).
 - **Reachability:** `any_app` — (Exported receiver reachable by any third-party app without permission guard)
 
-### 22. Legacy/deprecated cipher or hash
+### 23. Legacy/deprecated cipher or hash
 
 - **ID:** CRYPTO-LEGACY
 - **Severity:** Medium
@@ -522,7 +544,7 @@ settings.setAllowUniversalAccessFromFileURLs(true);
 return MessageDigest.getInstance("MD5").digest(str.getBytes());
 ```
 
-### 23. Data written to external storage
+### 24. Data written to external storage
 
 - **ID:** STORE-EXTERNAL
 - **Severity:** Medium
@@ -540,7 +562,7 @@ return MessageDigest.getInstance("MD5").digest(str.getBytes());
 new FileOutputStream(String.valueOf(Environment.getExternalStorageDirectory()) + "/secret.jpg").write(bArr);
 ```
 
-### 24. Sensitive value written to SharedPreferences, DataStore, or private file without encryption
+### 25. Sensitive value written to SharedPreferences, DataStore, or private file without encryption
 
 - **ID:** STORE-PLAINTEXT
 - **Severity:** Medium
@@ -561,7 +583,7 @@ new FileOutputStream(String.valueOf(Environment.getExternalStorageDirectory()) +
 context.getSharedPreferences("creds", 0).edit().putString("auth_token", [REDACTED]).putString("user_pin", [REDACTED]).putString("password", [REDACTED]).commit();
 ```
 
-### 25. Weak SDK levels or missing latest-platform protections
+### 26. Weak SDK levels or missing latest-platform protections
 
 - **ID:** MANIFEST-SDK
 - **Severity:** Low
@@ -576,7 +598,7 @@ context.getSharedPreferences("creds", 0).edit().putString("auth_token", [REDACTE
 - **Remediation:** Raise targetSdk to a current level and retire support for legacy Android versions.
 - **Verification:** Decoded AndroidManifest.xml uses-sdk.
 
-### 26. Exported component inventory
+### 27. Exported component inventory
 
 - **ID:** MANIFEST-EXPORTED-COMPONENTS
 - **Severity:** Informational
@@ -749,8 +771,10 @@ String stringExtra = intent.getStringExtra("callback");
 - **Confidence:** potential
 - **Source:** static
 - **Location:** `com/secaudit/fixture/VulnApp.java:129`
-- **Evidence:** 1 occurrence(s) across 1 file(s) [static call site: logSession]
-**More:** `com/secaudit/fixture/VulnApp.java:129`
+- **Occurrences:** 2
+- **Evidence:** 2 occurrence(s) across 1 file(s) [static call site: logSession]
+**More:** `com/secaudit/fixture/VulnApp.java:129`, `com/secaudit/fixture/VulnApp.java:130`
+  - `com/secaudit/fixture/VulnApp.java:130`: `Log.e("Http", "Authorization: Bearer [REDACTED_JWT]");`
 - **CWE:** CWE-532
 - **Description:** Logcat is readable by any app with READ_LOGS on older platforms.
 - **Remediation:** Remove sensitive values from Log.* calls or gate them behind a debug-only, redacted logger.
