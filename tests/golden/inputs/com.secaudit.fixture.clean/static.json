@@ -809,12 +809,12 @@
     "reused_decode": false,
     "reused_decompile": false,
     "reused_findings": false,
-    "key": "22eee1124d4d656c_c0b0556226e2dc4262f83a48",
+    "key": "22eee1124d4d656c_2d240847e96c4d12f5e8e377",
     "tool_versions": {
       "apktool": "3.0.3",
       "jadx": "1.5.6"
     },
-    "analyzer_version": "static/1.4+0.1.0+aa4979fbd351",
+    "analyzer_version": "static/1.4+0.1.0+283e1ca5d4f2",
     "reason": "cold_miss"
   },
   "generated_at": "2026-01-01T00:00:00+0000"

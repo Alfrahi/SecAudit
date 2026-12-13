@@ -1432,6 +1432,22 @@ class TestReportSortingAndOrder(unittest.TestCase):
         self.assertIn('<nav class="toc">', html_out)
         self.assertIn('class="badge sev-high"', html_out)
         self.assertIn('<h2 id="', html_out)
+        # The Contents nav precedes the report title instead of splitting the
+        # title from the target metadata block.
+        self.assertLess(html_out.index('<nav class="toc">'), html_out.index("<h1 "))
+
+    def test_html_toc_lands_before_first_h1(self):
+        f = {
+            "rule_id": "NET-CLEARTEXT",
+            "title": "Cleartext endpoint",
+            "severity": "high",
+            "confidence": "likely",
+            "masvs": "MASVS-NETWORK-1",
+            "location": "Net.java:10",
+            "evidence": "Cleartext request",
+        }
+        html_out = R.render_html([f], context={"pkg": "com.example"})
+        self.assertLess(html_out.index('<nav class="toc">'), html_out.index("<h1 "))
 
         lim = R._static_coverage_limit({
             "fallback": "smali",
