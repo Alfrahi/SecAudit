@@ -283,8 +283,16 @@ class TestExpandedStaticRules(unittest.TestCase):
         )
         self.assertTrue(any(f.rule_id == "STORE-TEMP-FILE" for f in S.scan_code(self.src)))
 
+        # The 3-arg form names an explicit (app-private) directory — the
+        # recommended usage the rule's note documents as safe; only the
+        # no-directory form lands in the default shared temp location.
         (self.src / "Temp.java").write_text(
             'class Temp { void f(Context ctx) throws Exception { File.createTempFile("cache", ".tmp", ctx.getCacheDir()); } }'
+        )
+        self.assertFalse(any(f.rule_id == "STORE-TEMP-FILE" for f in S.scan_code(self.src)))
+
+        (self.src / "Temp.java").write_text(
+            'class Temp { void f(Context ctx) { File f = new File(ctx.getCacheDir(), "cache.tmp"); } }'
         )
         self.assertFalse(any(f.rule_id == "STORE-TEMP-FILE" for f in S.scan_code(self.src)))
 
@@ -1113,6 +1121,100 @@ class TestNewRulesNativeAndFallback(unittest.TestCase):
         (self.src / "T.java").write_text(
             'class A { void f(Context c, BroadcastReceiver r, IntentFilter f) { c.registerReceiver(r, f); } }')
         self.assertTrue(any(f.rule_id == "IPC-RECEIVER-UNEXPORTED" for f in S.scan_code(self.src)))
+
+
+class TestDetectionRuleWidenings(unittest.TestCase):
+    """Rule batch: ECB/RSA exclusion, Kotlin expression-body HostnameVerifier,
+    receiver-typed PRNG seeding, FQ ctors, case-insensitive emulator literals,
+    and typed-factory SSLSocket creation."""
+
+    def setUp(self):
+        self.old_config = C.CONFIG
+        C.CONFIG = {"scan": {"skip_thirdparty_paths": []}}
+        self.td = tempfile.TemporaryDirectory()
+        self.src = Path(self.td.name)
+
+    def tearDown(self):
+        C.CONFIG = self.old_config
+        self.td.cleanup()
+
+    def _fires(self, src: str, rule_id: str) -> bool:
+        (self.src / "T.java").write_text(src)
+        return rule_id in {f.rule_id for f in S.scan_code(self.src)}
+
+    def test_ecb_rule_excludes_rsa_transformations(self):
+        # RSA/ECB/PKCS1 is the standard JCE RSA request and CRYPTO-RSA-PKCS1
+        # owns it; AES/DES ECB modes stay flagged.
+        self.assertFalse(self._fires(
+            'class A { void f() throws Exception { Cipher c = Cipher.getInstance("RSA/ECB/PKCS1Padding"); } }',
+            "CRYPTO-ECB"))
+        self.assertTrue(self._fires(
+            'class A { void f() throws Exception { Cipher c = Cipher.getInstance("AES/ECB/PKCS5Padding"); } }',
+            "CRYPTO-ECB"))
+        self.assertTrue(self._fires(
+            'class A { void f() throws Exception { Cipher c = Cipher.getInstance("DES/ECB"); } }',
+            "CRYPTO-ECB"))
+
+    def test_hostname_verifier_kotlin_expression_body(self):
+        self.assertTrue(self._fires(
+            'val v = object : HostnameVerifier { override fun verify(hostname: String, '
+            'session: SSLSession): Boolean = true }', "NET-HOSTNAME"))
+        # An expression body with a real check stays silent.
+        self.assertFalse(self._fires(
+            'val v = object : HostnameVerifier { override fun verify(hostname: String, '
+            'session: SSLSession): Boolean = hostname.equals("api.example.com") }',
+            "NET-HOSTNAME"))
+
+    def test_prng_set_seed_requires_secure_random_receiver(self):
+        # The pinned distinction: seeding a DISTINCT java.util.Random instance
+        # after an unrelated SecureRandom declaration must not fire, while
+        # seeding the SecureRandom-typed receiver does.  (An FQ
+        # `java.util.Random.setSeed(...)` call is not valid Java — setSeed is
+        # an instance method — so receiver typing is the precise contract.)
+        self.assertFalse(self._fires(
+            'class A { void f() { SecureRandom sr = new SecureRandom(); '
+            'java.util.Random rnd = new java.util.Random(); rnd.setSeed(42L); } }',
+            "CRYPTO-PRNG-STATIC-SEED"))
+        self.assertTrue(self._fires(
+            'class A { void f() { SecureRandom sr = new SecureRandom(); sr.setSeed(42L); } }',
+            "CRYPTO-PRNG-STATIC-SEED"))
+        self.assertTrue(self._fires(
+            'class A { private SecureRandom sr; void f() { sr.setSeed(42L); } }',
+            "CRYPTO-PRNG-STATIC-SEED"))
+        self.assertTrue(self._fires(
+            'class A { fun f() { val sr = SecureRandom(); sr.setSeed(42L) } }',
+            "CRYPTO-PRNG-STATIC-SEED"))
+
+    def test_deserialize_and_service_intent_fully_qualified_ctors(self):
+        self.assertTrue(self._fires(
+            'class A { void f() throws Exception { ObjectInputStream o = new java.io.ObjectInputStream(in); } }',
+            "CODE-DESERIALIZE"))
+        self.assertTrue(self._fires(
+            'class A { void f() { startService(new android.content.Intent("com.example.ACTION")); } }',
+            "IPC-IMPLICIT-SERVICE-INTENT"))
+        self.assertFalse(self._fires(
+            'class A { void f() { startService(new Intent("com.example.ACTION", '
+            'null, this, MainActivity.class)); } }', "IPC-IMPLICIT-SERVICE-INTENT"))
+
+    def test_emulator_detection_literals_case_insensitive(self):
+        for literal in ("Goldfish", "Genymotion", "Ranchu"):
+            with self.subTest(literal=literal):
+                self.assertTrue(self._fires(
+                    f'class A {{ boolean f() {{ return Build.FINGERPRINT.contains("{literal}"); }} }}',
+                    "RES-EMULATOR-DETECTION"))
+        # The QEMU device paths stay case-sensitive matches (lowercase on device).
+        self.assertTrue(self._fires(
+            'class A { boolean f() { return new File("/dev/qemu_pipe").exists(); } }',
+            "RES-EMULATOR-DETECTION"))
+
+    def test_sslsocket_typed_factory_variable(self):
+        self.assertTrue(self._fires(
+            'class A { void f() throws Exception { javax.net.ssl.SSLSocketFactory factory = '
+            'javax.net.ssl.SSLSocketFactory.getDefault(); Socket s = factory.createSocket(host, 443); } }',
+            "NET-SSLSOCKET-NO-HOSTNAME"))
+        self.assertTrue(self._fires(
+            'class A { void f() throws Exception { Socket s = sslSocketFactory.createSocket(host, 443); } }',
+            "NET-SSLSOCKET-NO-HOSTNAME"))
 
 
 class TestSecretRuleWidening(unittest.TestCase):

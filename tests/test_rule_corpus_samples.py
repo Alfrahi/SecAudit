@@ -250,6 +250,8 @@ class TestRuleCorpus(unittest.TestCase):
                 ' { return true; }',
                 'override fun verify(hostname: String, session: SSLSession): Boolean'
                 ' { return true }',
+                'override fun verify(hostname: String, session: SSLSession): Boolean = true',
+                'override fun verify(hostname: String, session: SSLSession) = true',
                 'HttpsURLConnection.setDefaultHostnameVerifier((h, s) -> true);',
                 'val hv = HostnameVerifier { _, _ -> true }',
                 'builder.hostnameVerifier { _, _ -> true }',
@@ -578,6 +580,9 @@ class TestRuleCorpus(unittest.TestCase):
             [
                 'Cipher c = Cipher.getInstance("AES/GCM/NoPadding");',
                 'Cipher c = Cipher.getInstance("AES/CBC/PKCS5Padding");',
+                # RSA/ECB/PKCS1 is the standard JCE RSA request; the dedicated
+                # CRYPTO-RSA-PKCS1 rule owns it.
+                'Cipher c = Cipher.getInstance("RSA/ECB/PKCS1Padding");',
             ],
         ),
         "CRYPTO-KEYSTORE-NO-AUTH": (
@@ -617,9 +622,17 @@ class TestRuleCorpus(unittest.TestCase):
             [
                 'SecureRandom rng = new SecureRandom(); rng.setSeed(12345L);',
                 'SecureRandom rng = new SecureRandom("fixed".getBytes());',
+                'class A { fun f() { val sr = SecureRandom(); sr.setSeed(42L) } }',
+                'class A { void f() { new SecureRandom().setSeed(42L); } }',
+                'class A { void f() { var sr = new SecureRandom(); sr.setSeed(42L); } }',
+                'class A { fun f() { val sr: SecureRandom = SecureRandom(); sr.setSeed(42L) } }',
+                'class A { fun f() { val sr = SecureRandom.getInstanceStrong(); sr.setSeed(42L) } }',
             ],
             [
                 'SecureRandom rng = new SecureRandom(); byte[] out = new byte[16]; rng.nextBytes(out);',
+                # The setSeed receiver is a distinct java.util.Random instance;
+                # the unrelated SecureRandom declaration must not bind it.
+                'SecureRandom sr = new SecureRandom(); java.util.Random rnd = new java.util.Random(); rnd.setSeed(42L);',
             ],
         ),
         "CRYPTO-GCM-IV-REUSE": (
@@ -706,6 +719,9 @@ class TestRuleCorpus(unittest.TestCase):
         "CRYPTO-RSA-PKCS1": (
             [
                 'Cipher c = Cipher.getInstance("RSA/ECB/PKCS1Padding");',
+                # Bare RSA/ECB defaults to PKCS1 padding in JCE; the ECB rule's
+                # RSA exclusion hands it to this dedicated rule.
+                'Cipher c = Cipher.getInstance("RSA/ECB");',
             ],
             [
                 'Cipher c = Cipher.getInstance("RSA/ECB/OAEPWithSHA-256AndMGF1Padding");',
@@ -770,6 +786,7 @@ class TestRuleCorpus(unittest.TestCase):
             ],
             [
                 'File f = File.createTempFile("session", ".tmp", context.getCacheDir());',
+                'File f = new File(context.getCacheDir(), "session.tmp");',
             ],
         ),
         "WEB-JS-BRIDGE": (
@@ -1353,6 +1370,8 @@ class TestRuleCorpus(unittest.TestCase):
         "NET-SSLSOCKET-NO-HOSTNAME": (
             [
                 'SSLSocket sock = (SSLSocket) SSLSocketFactory.getDefault().createSocket("api.example.com", 443);\nsock.startHandshake();',
+                'SSLSocketFactory factory = SSLSocketFactory.getDefault();\nSocket sock = factory.createSocket("api.example.com", 443);\nsock.startHandshake();',
+                'val factory = javax.net.ssl.SSLSocketFactory.getDefault() as javax.net.ssl.SSLSocketFactory\nfun f() { val sock = factory.createSocket("api.example.com", 443); sock.startHandshake() }',
             ],
             [
                 'SSLSocket sock = (SSLSocket) SSLSocketFactory.getDefault().createSocket("api.example.com", 443);\nSSLParameters params = sock.getSSLParameters();\nparams.setEndpointIdentificationAlgorithm("HTTPS");\nsock.setSSLParameters(params);\nsock.startHandshake();',

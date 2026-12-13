@@ -54,7 +54,7 @@ RULES = [
         glob="*.java",
         confidence="likely",
         regex=(
-            r'Cipher\s*\.\s*getInstance\s*\(\s*"(?:[A-Za-z0-9_]+/ECB/[A-Za-z0-9_]+|[A-Za-z0-9_]+/ECB)"'
+            r'Cipher\s*\.\s*getInstance\s*\(\s*"(?![Rr][Ss][Aa]/)(?:[A-Za-z0-9_]+/ECB/[A-Za-z0-9_]+|[A-Za-z0-9_]+/ECB)"'
             r'|Cipher\s*\.\s*getInstance\s*\(\s*"AES(?:_(?:128|192|256))?"\s*[,)]'
         ),
         note="ECB mode (and bare Cipher.getInstance(\"AES\"), which defaults to ECB/PKCS5 on Android) leaks plaintext structure; identical blocks map to identical ciphertext.",
@@ -177,6 +177,7 @@ RULES = [
                r'[^{}]{0,80}\{[^{}]{0,300}?return\s+true\b'
                r'|verify\s*\(\s*\w+\s*:\s*(?:java\.lang\.)?String[^)]*SSLSession[^)]*\)'
                r'[^{}]{0,80}\{[^{}]{0,300}?return\s+true\b'
+               r'|verify\s*\(\s*\w+\s*:\s*(?:java\.lang\.)?String[^)]*SSLSession[^)]*\)\s*(?:\s*:\s*[\w?.<>\[\]]+)?\s*=\s*true\b'
                r'|(?:set(?:Default)?HostnameVerifier|hostnameVerifier|HostnameVerifier\s+\w+\s*=)\s*\(?\s*\([^)]*\)\s*->\s*(?:\{\s*return\s+true\s*;?\s*\}|true\b)'
                r'|HostnameVerifier\s*\{\s*(?:[^}{\n]{0,80}->\s*)?(?:return(?:@\w+)?\s+)?true\s*;?\s*\}'
                r'|\.?(?:set(?:Default)?HostnameVerifier|hostnameVerifier)\s*(?:\(\s*|\s*)\{\s*(?:[^}{\n]{0,80}->\s*)?(?:return(?:@\w+)?\s+)?true\s*;?\s*\}\s*\)?'
@@ -738,7 +739,7 @@ RULES = [
         cwe="CWE-327",
         glob="*.java",
         confidence="likely",
-        regex=r'Cipher\s*\.\s*getInstance\s*\(\s*"RSA/ECB/(?:PKCS1Padding|NoPadding)"',
+        regex=r'Cipher\s*\.\s*getInstance\s*\(\s*"RSA/ECB(?:/(?:PKCS1Padding|NoPadding))?"',
         note="PKCS#1 v1.5 padding is exposed to Bleichenbacher/padding-oracle attacks; use OAEPWithSHA-256AndMGF1Padding.",
     ),
     dict(
@@ -824,7 +825,7 @@ RULES = [
         confidence="potential",
         # Construction or an actual readObject() call - a bare class-name
         # mention (import, comment, field type) must not fire.
-        regex=r'new\s+ObjectInputStream\s*\(|\.readObject\s*\(\s*\)',
+        regex=r'new\s+(?:java\.io\.)?ObjectInputStream\s*\(|\.readObject\s*\(\s*\)',
         note="Deserializing attacker-influenced bytes enables gadget-chain RCE; use an allow-listing ObjectInputStream or avoid Java serialization entirely.",
     ),
 
@@ -1153,7 +1154,16 @@ RULES = [
         glob="*.java",
         confidence="likely",
         regex=(
-            r'(?:java\.security\.)?SecureRandom[\s\S]{0,400}?\.setSeed\s*\('
+            # The .setSeed receiver must be the variable declared as
+            # SecureRandom: a loose proximity bind flagged
+            # `SecureRandom sr = …; rnd.setSeed(…)` on an unrelated
+            # java.util.Random instance.  Capture groups are per-branch
+            # (branch 1 owns group 1, the Kotlin-inferred branch group 2, the
+            # typed-Kotlin branch group 3) — the backreferences match.
+            r'\b(?:java\.security\.)?SecureRandom\s+(\w+)\s*(?:=|;)[\s\S]{0,400}?\b\1\s*\.\s*setSeed\s*\('
+            r'|(?:val|var)\s+(\w+)\s*=\s*(?:new\s+)?(?:java\.security\.)?SecureRandom\s*(?:\(|\.\s*getInstanceStrong\s*\()[\s\S]{0,400}?\b\2\s*\.\s*setSeed\s*\('
+            r'|(?:val|var)\s+(\w+)\s*:\s*(?:java\.security\.)?SecureRandom\s*=[\s\S]{0,400}?\b\3\s*\.\s*setSeed\s*\('
+            r'|(?:new\s+)?(?:java\.security\.)?SecureRandom\s*(?:\(\s*\)|\.\s*getInstanceStrong\s*\(\s*\))\s*\.\s*setSeed\s*\('
             r'|\bsecureRandom\w*\s*\.\s*setSeed\s*\('
             r'|new\s+(?:java\.security\.)?SecureRandom\s*\(\s*[^)\s][^)]*\)'
         ),
@@ -1399,6 +1409,14 @@ RULES = [
         confidence="likely",
         regex=(
             r'(?:SSLSocketFactory\s*\.\s*getDefault\s*\(\s*\)|(?:SSLSocketFactory|sslSocketFactory|\(\s*SSLSocket\s*\))[^;\n]{0,120})\.createSocket\s*\('
+            # A variable declared with the SSLSocketFactory type and used as
+            # the createSocket receiver later in the method: the literal-name
+            # forms above miss `SSLSocketFactory factory = …; factory.createSocket(…)`.
+            r'|\bSSLSocketFactory\s+(\w+)\s*=[\s\S]{0,200}?\b\1\s*\.\s*createSocket\s*\('
+            # Kotlin: the factory arrives via an `as SSLSocketFactory` cast on
+            # the initializer, so the type never precedes the `=`
+            # (`val factory = SSLSocketFactory.getDefault() as SSLSocketFactory`).
+            r'|\b(?:val|var)\s+(\w+)\s*=[^;\n]{0,120}\bas\s+(?:[\w.]+\.)?SSLSocketFactory\b[\s\S]{0,200}?\b\2\s*\.\s*createSocket\s*\('
         ),
         note="Raw SSLSocketFactory.createSocket() does not verify server hostnames unless HostnameVerifier.verify() or HTTPS endpoint identification is explicitly enforced.",
     ),
@@ -1421,7 +1439,7 @@ RULES = [
         cwe="CWE-927",
         glob="*.java",
         confidence="likely",
-        regex=r'\b(?:startService|startForegroundService|bindService)\s*\(\s*new\s+Intent\s*\(\s*"[^"]+"\s*\)',
+        regex=r'\b(?:startService|startForegroundService|bindService)\s*\(\s*new\s+(?:android\.content\.)?Intent\s*\(\s*"[^"]+"\s*\)',
         note="Starting or binding a Service with an implicit action Intent allows malicious apps with matching intent-filters to intercept it.",
     ),
     dict(
@@ -1498,7 +1516,7 @@ RULES = [
         cwe="CWE-693",
         glob="*.java",
         confidence="likely",
-        regex=r'(?:Build\s*\.\s*(?:FINGERPRINT|MODEL|MANUFACTURER|HARDWARE|PRODUCT|BRAND|DEVICE)[^;\n]{0,80}(?:goldfish|ranchu|generic|sdk_gphone|vbox|genymotion|emulator|qemu)|/dev/(?:qemu_pipe|socket/qemud)|init\.svc\.qemud|ro\.kernel\.qemu)',
+        regex=r'(?:Build\s*\.\s*(?:FINGERPRINT|MODEL|MANUFACTURER|HARDWARE|PRODUCT|BRAND|DEVICE)[^;\n]{0,80}(?i:goldfish|ranchu|generic|sdk_gphone|vbox|genymotion|emulator|qemu)|/dev/(?:qemu_pipe|socket/qemud)|init\.svc\.qemud|ro\.kernel\.qemu)',
         note="Positive control: inspects device build properties or QEMU artifacts to detect emulated execution environments.",
     ),
 ]
@@ -1753,7 +1771,7 @@ SMALI_RULES = [
         masvs="MASVS-CRYPTO-1",
         cwe="CWE-327",
         confidence="likely",
-        regex=r'const-string[^"]*"(?:[A-Za-z0-9_]+/ECB/[A-Za-z0-9_]+|[A-Za-z0-9_]+/ECB)"|const-string[^"]*"AES"(?=[\s\S]{0,200}?Ljavax/crypto/Cipher;->getInstance)',
+        regex=r'const-string[^"]*"(?![Rr][Ss][Aa]/)(?:[A-Za-z0-9_]+/ECB/[A-Za-z0-9_]+|[A-Za-z0-9_]+/ECB)"|const-string[^"]*"AES"(?=[\s\S]{0,200}?Ljavax/crypto/Cipher;->getInstance)',
         note="ECB leaks plaintext structure; identical blocks map to identical ciphertext.",
     ),
     dict(
@@ -2071,7 +2089,7 @@ SMALI_RULES = [
         masvs="MASVS-CRYPTO-2",
         cwe="CWE-327",
         confidence="likely",
-        regex=r'const-string[^"]*"RSA/(?:ECB|NONE)/PKCS1Padding"',
+        regex=r'const-string[^"]*"RSA/(?:ECB|NONE)(?:/PKCS1Padding)?"',
         note="RSA PKCS#1 v1.5 padding is vulnerable to padding-oracle attacks; prefer OAEP.",
     ),
     dict(
