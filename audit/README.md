@@ -1468,6 +1468,16 @@ Exercise Coverage" table ("Hook events dropped by the collection cap") and its
 SUMMARY line (`events_dropped=N (retained=M)`). Raise the caps for a
 known-chatty target; values outside 1..1000000 are rejected by config
 validation, and a per-hook cap above the total is clamped (with a warning).
+Separately from cap truncation, events the classifier could not represent
+(malformed payloads, unrecognised hooks, an unresolvable iOS event
+classifier) are counted in `skipped_events`/`skipped`, and the log-tag
+filter's engagements — drops as well as the sensitive lines it kept and
+reported — in `filtered_events`/`filtered`; both surface in the same
+coverage table ("Hook events skipped by the classifier", "Log-tag filter
+engagements (drops and sensitive lines reported)") and the SUMMARY line
+(`events_skipped=N`, `tag_filter_engaged=N`).  When the findings derivation
+itself fails, the events the artefact fails to represent are recorded under
+`unrepresented_events` (never as classifier skips).
 
 With `--unpin`, `04_ssl.js` also covers Android Network Security Config
 (`NetworkSecurityTrustManager.checkPins` / `checkServerTrusted`), Conscrypt
@@ -1504,7 +1514,15 @@ exactly which environment control was active.
 `dynamic._collect_keys()` (implemented in `dynamic/events.py`) turns raw hook
 events into findings. Repeated
 runtime events of the same rule collapse into one finding with an `occurrences`
-count, so a polled location API does not flood the score.
+count, so a polled location API does not flood the score. Collapse keys on the
+call site *and* the payload's name-like subject (a preference/DataStore key, a
+log tag, a JS bridge name, a SQL table, an iOS keychain class — names the
+finding's evidence already reports, never values), so distinct subjects
+written from one call site stay distinct findings (info-level observations
+keep the coarse call-site roll-up, and app-controlled subjects are capped per
+call site — beyond twenty the remainder folds into one finding that says how
+many subjects were omitted, while a single overflowing subject is retained as
+an ordinary named finding — so report size stays bounded).
 
 | Rule | Title | Severity | MASVS | Confidence | Event |
 |---|---|---|---|---|---|
@@ -1552,8 +1570,17 @@ device-privacy (`11_deviceprivacy.js`: `DYN-PRIV-DEVICE-ID`, `DYN-PRIV-SMS`,
 `DYN-PRIV-LOCATION`) rules are tabled in their sections below.
 
 Noisy logcat tags (`cr_`, `chromium`, `egl`, `opengl`, `chatty`,
-`inputdispatcher`, `libc`, `art`, `zygote`, `system`) are filtered out, and a
-non-sensitive log line is dropped entirely rather than reported as noise.
+`inputdispatcher`, `libc`, `art`, `zygote`, `system`) are filtered only after
+the sensitivity check: a sensitive line under a noisy tag is still reported as
+`DYN-LOG-SENSITIVE` — as a `potential` lead, since the framework-chatter tag
+makes app attribution uncertain — and never silently dropped, a non-sensitive
+noisy line is dropped, and a non-sensitive normal line is dropped entirely
+rather than reported as noise. Every filter engagement — drops and rescued
+sensitive lines alike — is counted in `filtered_events` (per-hook in
+`filtered`); `skipped_events` (per-hook in `skipped`) is reserved for events
+the classifier could not represent (malformed payloads, unrecognised hooks,
+an unresolvable iOS event classifier). Both surface as coverage notes
+(§1.1 / Dynamic Runtime & Exercise Coverage) rather than affecting the score.
 
 ## Frida hook catalogue
 
@@ -1841,8 +1868,11 @@ declarations and the iOS-capable set in sync.
 | `TRACKER-SDK` | `MASVS-PRIVACY-2` | info | Bundled third-party tracker or analytics SDK signature |
 
 Repeated runtime events of the same rule are collapsed into one finding with
-an `occurrences` count (mirroring the static scanner), so a polled location
-API does not flood the score.
+an `occurrences` count (mirroring the static scanner; the collapse keys on the
+call site and the payload's name-like subject, so distinct keys or tags at one
+call site stay distinct findings — info-level observations keep the coarse
+call-site roll-up, and subjects are capped per call site), so a polled
+location API does not flood the score.
 
 The static counterparts cover the same issues in decompiled code:
 `CODE-DESERIALIZE` (`ObjectInputStream.readObject`), `PRIV-DEVICE-ID`,
@@ -2622,7 +2652,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1738 passed, 6 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1761 passed, 6 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

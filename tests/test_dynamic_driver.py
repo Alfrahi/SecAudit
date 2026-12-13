@@ -1172,16 +1172,66 @@ class TestDynamicPersist(unittest.TestCase):
 
     def test_findings_file_records_event_loss_when_derivation_fails(self):
         # If findings cannot be derived at all, the summary must not pretend
-        # the events were represented: skipped_events accounts for every event.
+        # the events were represented: the loss is recorded under its own key
+        # (skipped_events means "the classifier could not represent an event",
+        # and a persistence failure must never read as one).
         with tempfile.TemporaryDirectory() as td:
             outdir = Path(td)
             events = [{"hook": "storage", "data": {"event": "put"}}]
             with mock.patch.object(D, "_collect_keys", side_effect=RuntimeError("boom")):
                 summary = D._persist(outdir, events)
-            self.assertEqual(summary.get("skipped_events"), 1)
+            self.assertEqual(summary.get("unrepresented_events"), 1)
+            self.assertEqual(summary.get("skipped_events"), 0)
             persisted = C.read_json(outdir / "findings.json")
             self.assertTrue(persisted.get("partial"))
-            self.assertEqual(persisted.get("skipped_events"), 1)
+            self.assertEqual(persisted.get("unrepresented_events"), 1)
+            self.assertEqual(persisted.get("skipped_events"), 0)
+
+    def test_persist_carries_the_filter_engagement_counters(self):
+        # filtered/filtered_events must survive the persistence round-trip so
+        # the coverage renderer can surface tag-filter volume, and a reported
+        # finding must not be double-counted as a drop.
+        with tempfile.TemporaryDirectory() as td:
+            outdir = Path(td)
+            events = [
+                {"hook": "logs", "ts": 1, "data": {"event": "Log.d", "level": "DEBUG",
+                                                   "tag": "chatty_io", "len": 24,
+                                                   "contains_sensitive": True}},
+                {"hook": "logs", "ts": 2, "data": {"event": "Log.d", "level": "DEBUG",
+                                                   "tag": "chatty_io", "len": 24,
+                                                   "contains_sensitive": False}},
+            ]
+            D._persist(outdir, events)
+            persisted = C.read_json(outdir / "findings.json")
+            self.assertEqual(persisted.get("filtered_events"), 2)
+            self.assertEqual(persisted.get("filtered"), {"logs": 2})
+            self.assertEqual(persisted.get("skipped_events"), 0)
+            self.assertNotIn("_payload_key", json.dumps(persisted))
+
+    def test_recovered_write_does_not_claim_events_unrepresented(self):
+        # A write failure after a successful derivation must not claim the
+        # events unrepresented: the retry below still persists the real
+        # findings, so the claim would overstate the loss.
+        with tempfile.TemporaryDirectory() as td:
+            outdir = Path(td)
+            events = [{"hook": "storage", "data": {"event": "put"}}]
+            real_write = C.write_json
+            calls = {"n": 0}
+
+            def flaky_write(*args, **kwargs):
+                calls["n"] += 1
+                if calls["n"] == 2:  # events.json persisted; findings write fails once
+                    raise RuntimeError("disk hiccup")
+                return real_write(*args, **kwargs)
+
+            with mock.patch.object(C, "write_json", side_effect=flaky_write):
+                summary = D._persist(outdir, events)
+            self.assertTrue(summary.get("partial"))
+            self.assertNotIn("unrepresented_events", summary)
+            persisted = C.read_json(outdir / "findings.json")
+            self.assertTrue(persisted.get("partial"))
+            self.assertNotIn("unrepresented_events", persisted)
+            self.assertTrue(persisted.get("findings"))
 
     def test_persist_records_a_truncated_event_collection(self):
         # A capped session is not a complete one: the events that were dropped
@@ -1207,6 +1257,332 @@ class TestDynamicPersist(unittest.TestCase):
             persisted = C.read_json(outdir / "findings.json")
             self.assertNotIn("event_truncation", persisted)
             self.assertEqual(summary.get("event_truncation"), None)
+
+
+class TestDynamicEventSubjectIdentity(unittest.TestCase):
+    """Occurrence collapsing keys on the call site *and* the payload subject.
+
+    Storage/log payloads name their subject (a preference key, a log tag) -
+    a name, never a value - and the hooks already send it, so three distinct
+    sensitive keys written from one call site are three exposures, while the
+    same key written repeatedly from that call site is one finding with an
+    occurrence count.
+    """
+
+    def _sens(self, events):
+        res = D._collect_keys(events)
+        return res, [f for f in res["findings"] if f["rule_id"] == "DYN-STORE-SENSITIVE"]
+
+    @staticmethod
+    def _pref(key, **extra):
+        data = {"event": "SharedPreferences.putString",
+                "cls": "android.app.SharedPreferencesImpl$EditorImpl",
+                "method": "putString", "sensitive": True, "key": key,
+                "caller_cls": "com.app.Login", "caller_method": "saveSession"}
+        data.update(extra)
+        return {"hook": "storage", "ts": 1, "data": data}
+
+    def test_distinct_keys_at_one_call_site_stay_distinct_findings(self):
+        # auth_token / session_cookie / card_number are three different
+        # secrets: they must not collapse into one occurrences=3 finding
+        # whose subjects survive only as capped "; also:" alts.
+        _res, sens = self._sens([
+            self._pref("auth_token"),
+            self._pref("session_cookie"),
+            self._pref("card_number"),
+        ])
+        self.assertEqual(len(sens), 3)
+        self.assertEqual({f["evidence"] for f in sens}, {
+            "SharedPreferences.putString key=auth_token",
+            "SharedPreferences.putString key=session_cookie",
+            "SharedPreferences.putString key=card_number",
+        })
+        self.assertTrue(all(f.get("occurrences") == 1 for f in sens))
+
+    def test_same_key_repeated_still_rolls_up(self):
+        # True repetition of the same subject at the same call site keeps
+        # the roll-up: one finding, occurrences=3.
+        _res, sens = self._sens([self._pref("auth_token")] * 3)
+        self.assertEqual(len(sens), 1)
+        self.assertEqual(sens[0]["occurrences"], 3)
+
+    def test_same_key_at_two_call_sites_stays_two_findings(self):
+        _res, sens = self._sens([
+            self._pref("auth_token", caller_cls="com.app.Login", caller_method="saveSession"),
+            self._pref("auth_token", caller_cls="com.app.Export", caller_method="dump"),
+        ])
+        self.assertEqual(len(sens), 2)
+
+    def test_discriminator_is_a_name_and_never_leaks_into_the_payload(self):
+        # The key names the finding already reports; the private collapse key
+        # must not survive into the persisted record.
+        _res, sens = self._sens([self._pref("auth_token")])
+        serialized = json.dumps(sens)
+        self.assertNotIn("_payload_key", serialized)
+        self.assertNotIn("_base", serialized)
+
+    def test_payloads_without_a_named_subject_keep_the_old_roll_up(self):
+        # External-storage writes carry a path, not a subject name: four
+        # distinct paths at one call site still collapse to one finding.
+        events = [{"hook": "storage", "ts": 1, "data": {
+            "event": "FileOutputStream", "cls": "java.io.FileOutputStream",
+            "method": "$init", "path": p, "in_external": True,
+        }} for p in ("/sdcard/a.bin", "/storage/emulated/0/b.txt",
+                     "/sdcard/c.json", "/storage/self/primary/d.log")]
+        res = D._collect_keys(events)
+        ext = [f for f in res["findings"] if f["rule_id"] == "DYN-STORE-EXTERNAL"]
+        self.assertEqual(len(ext), 1)
+        self.assertEqual(ext[0]["occurrences"], 4)
+
+    def test_distinct_sensitive_log_tags_at_one_call_site_stay_distinct(self):
+        events = [{"hook": "logs", "ts": 1, "data": {
+            "event": "Log.d", "level": "DEBUG", "tag": tag, "len": 12,
+            "contains_sensitive": True,
+        }} for tag in ("SysCrypto", "NetSession", "DbKey")]
+        res = D._collect_keys(events)
+        logs = [f for f in res["findings"] if f["rule_id"] == "DYN-LOG-SENSITIVE"]
+        self.assertEqual(len(logs), 3)
+        self.assertEqual({f["evidence"] for f in logs}, {
+            "tag=SysCrypto len=12", "tag=NetSession len=12", "tag=DbKey len=12",
+        })
+
+    def test_long_keys_sharing_a_prefix_stay_distinct(self):
+        # The identity is a digest of the full normalized name: two distinct
+        # keys that agree on a long prefix must not merge into one finding
+        # whose second subject is invisible in the capped evidence roll-up.
+        long_a = "k" * 64 + "_alpha"
+        long_b = "k" * 64 + "_bravo"
+        _res, sens = self._sens([self._pref(long_a), self._pref(long_b)])
+        self.assertEqual(len(sens), 2)
+        self.assertTrue(any(long_a in f["evidence"] for f in sens))
+        self.assertTrue(any(long_b in f["evidence"] for f in sens))
+
+    def test_info_observations_keep_the_call_site_roll_up(self):
+        # The subject only separates defect findings: thirty ordinary
+        # preference writes at one call site are one info observation (with
+        # the distinct keys visible in the evidence roll-up), not thirty
+        # findings diluting the report.
+        events = [{"hook": "storage", "ts": 1, "data": {
+            "event": "SharedPreferences.putString",
+            "cls": "android.app.SharedPreferencesImpl$EditorImpl",
+            "method": "putString", "sensitive": False, "key": f"pref_{i:02d}",
+        }} for i in range(30)]
+        res = D._collect_keys(events)
+        obs = [f for f in res["findings"] if f["rule_id"] == "DYN-storage"]
+        self.assertEqual(len(obs), 1)
+        self.assertEqual(obs[0]["occurrences"], 30)
+        self.assertTrue(all(f["severity"] == "info" for f in obs))
+
+    def test_mixed_severity_same_rule_splits_defect_from_observation(self):
+        # An info observation and a defect of one rule at one call site land
+        # in two groups: the defect is reported undiluted (the info record
+        # keys without the subject), instead of upgrading one merged group.
+        events = [{"hook": "sqlite", "ts": 1, "data": {
+            "event": "sqlite_query", "cls": "com.app.Db", "method": "query",
+            "table": "t1", "sql_op": "query", "has_raw_sql": True,
+            **({"sensitive_hint": True} if hint else {}),
+        }} for hint in (False, True, True)]
+        res = D._collect_keys(events)
+        rb = [f for f in res["findings"] if f["rule_id"] == "DYN-STORE-READBACK"]
+        self.assertEqual(len(rb), 2)
+        by_sev = {f["severity"]: f for f in rb}
+        self.assertEqual(by_sev["info"]["occurrences"], 1)
+        self.assertEqual(by_sev["medium"]["occurrences"], 2)
+
+    def test_crypto_key_is_an_algorithm_not_a_subject(self):
+        # The crypto hook's `key` field is the key algorithm, not a
+        # stored-secret subject: two key types used outside Keystore at one
+        # call site are one defect with both algorithms in the evidence
+        # roll-up, not two high findings.
+        events = [{"hook": "crypto", "ts": 1, "data": {
+            "event": "Cipher.init", "mode": "ENCRYPT", "key": alg, "keylen": 16,
+            "fromKeystore": False, "has_params": False,
+        }} for alg in ("AES", "DES")]
+        res = D._collect_keys(events)
+        ks = [f for f in res["findings"] if f["rule_id"] == "DYN-CRYPTO-KEYSTORE"]
+        self.assertEqual(len(ks), 1)
+        self.assertEqual(ks[0]["occurrences"], 2)
+        self.assertIn("key algorithm=AES", ks[0]["evidence"])
+        self.assertIn("key algorithm=DES", ks[0]["evidence"])
+
+    def test_non_string_subjects_are_not_identities(self):
+        # Only strings qualify as subjects (hooks send names or null): two
+        # scalar-keyed events at one call site share the subjectless bucket
+        # instead of manufacturing identities from scalars.
+        events = [{"hook": "storage", "ts": 1, "data": {
+            "event": "SharedPreferences.putString", "key": k, "sensitive": True,
+        }} for k in (0, 1)]
+        _res, sens = self._sens(events)
+        self.assertEqual(len(sens), 1)
+        self.assertEqual(sens[0]["occurrences"], 2)
+
+    def test_subject_cardinality_is_capped_per_call_site(self):
+        # Subject names are app-controlled: thirty distinct sensitive keys at
+        # one call site produce twenty named findings plus one folded finding
+        # that says how many subjects were omitted - report size stays
+        # bounded whatever an app emits.  Selected by its evidence marker,
+        # not by list position.
+        events = [self._pref(f"token_{i:03d}") for i in range(30)]
+        _res, sens = self._sens(events)
+        self.assertEqual(len(sens), 21)
+        self.assertEqual(sum(f["occurrences"] for f in sens), 30)
+        overflow = [f for f in sens if "distinct subject(s) omitted" in f["evidence"]]
+        self.assertEqual(len(overflow), 1)
+        self.assertEqual(overflow[0]["occurrences"], 10)
+        self.assertIn("token_020", overflow[0]["evidence"])
+        self.assertIn("+9 more distinct subject(s) omitted", overflow[0]["evidence"])
+        self.assertNotIn("_payload_key", json.dumps(sens))
+
+    def _readback(self, table, hint):
+        return {"hook": "sqlite", "ts": 1, "data": {
+            "event": "sqlite_query", "cls": "com.app.Db", "method": "query",
+            "table": table, "sql_op": "query", "has_raw_sql": True,
+            **({"sensitive_hint": True} if hint else {}),
+        }}
+
+    def test_cap_never_folds_an_info_observation_into_a_defect(self):
+        # The severity-polymorphic read-back rule at one call site: an info
+        # observation created after the defect subjects must neither vanish
+        # into the folded defect finding nor inflate its occurrence count.
+        events = [self._readback(f"t{i:03d}", True) for i in range(25)]
+        events.append(self._readback("benign", False))
+        res = D._collect_keys(events)
+        rb = [f for f in res["findings"] if f["rule_id"] == "DYN-STORE-READBACK"]
+        medium = [f for f in rb if f["severity"] == "medium"]
+        info = [f for f in rb if f["severity"] == "info"]
+        self.assertEqual(sum(f["occurrences"] for f in medium), 25)
+        self.assertEqual(len(info), 1)
+        self.assertEqual(info[0]["occurrences"], 1)
+        self.assertIn("table=benign", info[0]["evidence"])
+
+    def test_cap_budget_is_not_spent_on_info_observations(self):
+        # An info observation created before the defect subjects must not
+        # consume one of the twenty named slots: all twenty defect subjects
+        # stay named.
+        events = [self._readback("benign", False)]
+        events += [self._readback(f"t{i:03d}", True) for i in range(25)]
+        res = D._collect_keys(events)
+        rb = [f for f in res["findings"] if f["rule_id"] == "DYN-STORE-READBACK"]
+        named_medium = [f for f in rb if f["severity"] == "medium"
+                        and "distinct subject(s) omitted" not in f["evidence"]]
+        self.assertEqual(len(named_medium), 20)
+        folded = [f for f in rb if "distinct subject(s) omitted" in f["evidence"]]
+        self.assertEqual(len(folded), 1)
+        self.assertEqual(folded[0]["occurrences"], 5)
+        self.assertEqual(sum(f["occurrences"] for f in rb if f["severity"] == "medium"), 25)
+
+    def test_folded_representative_is_the_strongest_group(self):
+        # The fold's representative is selected by strength, not position:
+        # title and evidence must agree with the severity the folded finding
+        # claims, even when the strongest group is last in the excess.
+        records = []
+        for i in range(22):
+            records.append({
+                "rule_id": "X-RULE", "title": f"title {i}",
+                "severity": "high" if i == 21 else "low",
+                "confidence": "likely", "masvs": "MASVS-TEST",
+                "evidence": f"ev {i}", "location": "runtime", "snippet": "",
+                "source": "dynamic", "method": "m", "cls": "C",
+                "caller_cls": "A", "caller_method": "f",
+                "_payload_key": f"digest-{i:02d}",
+            })
+        out = D._collapse_repeats(records)
+        self.assertEqual(len(out), 21)
+        folded = [f for f in out if f["occurrences"] == 2]
+        self.assertEqual(len(folded), 1)
+        self.assertEqual(folded[0]["severity"], "high")
+        self.assertEqual(folded[0]["title"], "title 21")
+        self.assertIn("ev 21", folded[0]["evidence"])
+        self.assertIn("+1 more distinct subject(s) omitted", folded[0]["evidence"])
+
+    def test_folded_evidence_keeps_the_representative_own_roll_up(self):
+        # The representative subject repeated at the call site merges before
+        # the fold: its occurrence count ("K call(s) total") and any
+        # distinct-observation roll-up must survive into the folded evidence,
+        # so evidence and the reported occurrence count agree.
+        records = []
+        for i in range(22):
+            records.append({
+                "rule_id": "X-RULE", "title": f"title {i}",
+                "severity": "high" if i == 21 else "low",
+                "confidence": "likely", "masvs": "MASVS-TEST",
+                "evidence": f"ev {i}", "location": "runtime", "snippet": "",
+                "source": "dynamic", "method": "m", "cls": "C",
+                "caller_cls": "A", "caller_method": "f",
+                "_payload_key": f"digest-{i:02d}",
+            })
+        records.append(dict(records[21]))  # the representative repeats once
+        out = D._collapse_repeats(records)
+        self.assertEqual(sum(f["occurrences"] for f in out), 23)
+        folded = [f for f in out if "distinct subject(s) omitted" in f["evidence"]]
+        self.assertEqual(len(folded), 1)
+        self.assertEqual(folded[0]["occurrences"], 3)
+        self.assertIn("ev 21; 2 call(s) total", folded[0]["evidence"])
+        self.assertIn("+1 more distinct subject(s) omitted", folded[0]["evidence"])
+
+
+class TestDynamicNoisyTagFiltering(unittest.TestCase):
+    """The log tag filter must never silently drop a sensitive event."""
+
+    @staticmethod
+    def _log(tag, **extra):
+        data = {"event": "Log.d", "level": "DEBUG", "tag": tag, "len": 24,
+                "contains_sensitive": True}
+        data.update(extra)
+        return {"hook": "logs", "ts": 1, "data": data}
+
+    def _run(self, events):
+        res = D._collect_keys(events)
+        return res, [f for f in res["findings"] if f["rule_id"] == "DYN-LOG-SENSITIVE"]
+
+    def test_sensitive_event_under_a_noisy_tag_is_reported_and_counted(self):
+        # chatty_io / artGallery / systemMetrics / libconfig all match a
+        # chatter prefix; a sensitive payload under them used to be dropped
+        # before the sensitivity check ran.
+        for tag in ("chatty_io", "artGallery", "systemMetrics", "libconfig"):
+            with self.subTest(tag=tag):
+                res, logs = self._run([self._log(tag)])
+                self.assertEqual(len(logs), 1)
+                self.assertEqual(logs[0]["evidence"], f"tag={tag} len=24 noisy_tag=true")
+                # the hit came from a framework-chatter tag, so the
+                # app-attribution is uncertain: a heuristic lead, not a likely
+                # defect (a potential finding cannot trip the default gate)
+                self.assertEqual(logs[0]["confidence"], "potential")
+                # the filter's engagement counter records the rescued payload;
+                # the dropped total must not claim a reported finding
+                self.assertEqual(res.get("filtered", {}).get("logs"), 1)
+                self.assertEqual(res.get("filtered_events"), 1)
+                # a reported finding is not a drop: the skipped map stays empty
+                self.assertEqual(res.get("skipped"), {})
+                self.assertEqual(res.get("skipped_events"), 0)
+
+    def test_sensitive_event_under_a_normal_tag_is_reported_without_a_skip(self):
+        res, logs = self._run([self._log("AppCrypto")])
+        self.assertEqual(len(logs), 1)
+        self.assertEqual(logs[0]["confidence"], "likely")
+        self.assertEqual(res.get("skipped", {}).get("logs"), None)
+        self.assertEqual(res.get("skipped_events"), 0)
+        self.assertEqual(res.get("filtered"), {})
+        self.assertEqual(res.get("filtered_events"), 0)
+
+    def test_non_sensitive_noisy_tag_is_filtered_and_counted(self):
+        res, logs = self._run([self._log("chatty_io", contains_sensitive=False)])
+        self.assertEqual(logs, [])
+        self.assertEqual(res.get("counts", {}).get("logs"), 1)
+        # by-design filter drops live solely in the engagement counter: the
+        # degraded-run signal must stay reserved for events the classifier
+        # could not represent
+        self.assertEqual(res.get("skipped"), {})
+        self.assertEqual(res.get("skipped_events"), 0)
+        self.assertEqual(res.get("filtered", {}).get("logs"), 1)
+        self.assertEqual(res.get("filtered_events"), 1)
+
+    def test_non_sensitive_normal_tag_is_dropped_without_a_skip_count(self):
+        # Benign app chatter is still not a finding, and it is not what the
+        # filter counts: only the tag filter and real skips are counted.
+        res, logs = self._run([self._log("AppState", contains_sensitive=False)])
+        self.assertEqual(logs, [])
+        self.assertEqual(res.get("skipped_events"), 0)
 
 
 class TestDynamicFindings(unittest.TestCase):

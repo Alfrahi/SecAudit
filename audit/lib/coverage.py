@@ -173,7 +173,32 @@ def dynamic_coverage_details(path_or_base: Path) -> dict[str, Any] | None:
     ex = data.get("exercise_coverage")
     pc = data.get("process_coverage")
     trunc = data.get("event_truncation")
-    if not isinstance(ex, dict) and not isinstance(pc, dict) and not isinstance(trunc, dict):
+    # The per-hook map is the primary data: the total is derived from it, so a
+    # hand-edited artefact with a mismatched pair still renders one
+    # internally-consistent number.  Only a map-less artefact (e.g. a
+    # persistence-failure summary, whose lost events are recorded under
+    # ``unrepresented_events`` instead) falls back to the recorded total.
+    skipped_by_hook: dict[str, int] = {}
+    skipped_raw = data.get("skipped") if isinstance(data.get("skipped"), dict) else {}
+    for key, val in sorted(skipped_raw.items()):
+        count = _safe_int(val)
+        if count:
+            skipped_by_hook[str(key)] = count
+    skipped_total = sum(skipped_by_hook.values()) or _safe_int(data.get("skipped_events"))
+    filter_by_hook: dict[str, int] = {}
+    filter_raw = data.get("filtered") if isinstance(data.get("filtered"), dict) else {}
+    for key, val in sorted(filter_raw.items()):
+        count = _safe_int(val)
+        if count:
+            filter_by_hook[str(key)] = count
+    filter_total = sum(filter_by_hook.values()) or _safe_int(data.get("filtered_events"))
+    if (
+        not isinstance(ex, dict)
+        and not isinstance(pc, dict)
+        and not isinstance(trunc, dict)
+        and not skipped_total
+        and not filter_total
+    ):
         return None
 
     out: dict[str, Any] = {}
@@ -250,6 +275,17 @@ def dynamic_coverage_details(path_or_base: Path) -> dict[str, Any] | None:
             "retained_events": _safe_int(trunc.get("retained_events")),
             "dropped_by_hook": by_hook,
         }
+    if skipped_total:
+        # Events the classifier could not represent (malformed payloads,
+        # unrecognised hooks, an unresolvable iOS event classifier).  Only a
+        # non-zero count produces a section: a clean session must not invent
+        # coverage notes.
+        out["skipped_events"] = {"total": skipped_total, "by_hook": skipped_by_hook}
+    if filter_total:
+        # How often the log-tag filter engaged — including sensitive lines it
+        # kept and reported — so its volume is measurable without inflating
+        # the dropped count above.
+        out["log_filter"] = {"engaged": filter_total, "by_hook": filter_by_hook}
     return C.redact_data(out)
 
 
@@ -294,6 +330,12 @@ def dynamic_coverage_summary(details: dict[str, Any] | None) -> str:
             f"events_dropped={_safe_int(trunc.get('dropped_events'))} "
             f"(retained={_safe_int(trunc.get('retained_events'))})"
         )
+    sk = details.get("skipped_events")
+    if isinstance(sk, dict) and _safe_int(sk.get("total")):
+        parts.append(f"events_skipped={_safe_int(sk.get('total'))}")
+    lf = details.get("log_filter")
+    if isinstance(lf, dict) and _safe_int(lf.get("engaged")):
+        parts.append(f"tag_filter_engaged={_safe_int(lf.get('engaged'))}")
     return C.redact("; ".join(parts))
 
 
@@ -338,13 +380,37 @@ def render_dynamic_coverage_section(details: dict[str, Any] | None) -> str:
     if isinstance(trunc, dict) and _safe_int(trunc.get("dropped_events")):
         by_hook = trunc.get("dropped_by_hook") if isinstance(trunc.get("dropped_by_hook"), dict) else {}
         worst = ", ".join(
-            f"{_clean_reason(k, escape_pipes=False)}={_safe_int(v)}"
+            f"{_clean_reason(k)}={_safe_int(v)}"
             for k, v in sorted(by_hook.items(), key=lambda kv: -_safe_int(kv[1]))[:5]
         )
         lines.append(
             f"| Hook events dropped by the collection cap | {_safe_int(trunc.get('dropped_events'))} "
             f"(retained: {_safe_int(trunc.get('retained_events'))})"
             + (f" — loudest: {worst}" if worst else "")
+            + " |"
+        )
+    sk = details.get("skipped_events")
+    if isinstance(sk, dict) and _safe_int(sk.get("total")):
+        sk_by_hook = sk.get("by_hook") if isinstance(sk.get("by_hook"), dict) else {}
+        loudest = ", ".join(
+            f"{_clean_reason(k)}={_safe_int(v)}"
+            for k, v in sorted(sk_by_hook.items(), key=lambda kv: -_safe_int(kv[1]))[:5]
+        )
+        lines.append(
+            f"| Hook events skipped by the classifier | {_safe_int(sk.get('total'))}"
+            + (f" — loudest: {loudest}" if loudest else "")
+            + " |"
+        )
+    lf = details.get("log_filter")
+    if isinstance(lf, dict) and _safe_int(lf.get("engaged")):
+        lf_by_hook = lf.get("by_hook") if isinstance(lf.get("by_hook"), dict) else {}
+        loudest = ", ".join(
+            f"{_clean_reason(k)}={_safe_int(v)}"
+            for k, v in sorted(lf_by_hook.items(), key=lambda kv: -_safe_int(kv[1]))[:5]
+        )
+        lines.append(
+            f"| Log-tag filter engagements (drops and sensitive lines reported) | {_safe_int(lf.get('engaged'))}"
+            + (f" — loudest: {loudest}" if loudest else "")
             + " |"
         )
 

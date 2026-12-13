@@ -1,6 +1,7 @@
 """Translate raw Android and iOS Frida events into findings and observations."""
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 
@@ -222,6 +223,30 @@ def _build_dynamic_record(
     }
     if d.get("methods"):
         rec["extra"] = {"methods": d.get("methods")}
+    # Subject identity for occurrence collapsing: the name-like field the
+    # hook already reports - a preference/DataStore key, a log tag, a JS
+    # bridge name, a SQL table, an iOS keychain class.  Only strings qualify
+    # (the hooks send names or null), and the identity is a short digest of
+    # the *full* normalized name, so two distinct long keys sharing a prefix
+    # cannot merge and lose the second exposure; the raw name stays in the
+    # finding's own evidence.  Crypto transformations and IPC components
+    # deliberately stay out of the identity set — as does the crypto hook's
+    # `key`, which carries the key *algorithm* there, not a stored-secret
+    # subject: the defect is the call site, and distinct algorithms stay
+    # visible per-event in the evidence roll-up instead of splitting one
+    # finding into one-per-algorithm.  Kept under a private key because
+    # _collapse_repeats pops it again before the record leaves the event
+    # classifier.
+    subject_fields = ("tag", "bridge", "table", "sec_class") if h == "crypto" else (
+        "key", "tag", "bridge", "table", "sec_class")
+    for field in subject_fields:
+        raw_subject = d.get(field)
+        if not isinstance(raw_subject, str):
+            continue
+        subject = re.sub(r"\s+", " ", raw_subject).strip()
+        if subject:
+            rec["_payload_key"] = hashlib.sha256(subject.encode("utf-8", "replace")).hexdigest()[:16]
+            break
     # Discriminator for occurrence collapsing: hooked class/method plus
     # app-side caller context keeps distinct call sites as distinct findings.
     for k in ("method", "cls"):
@@ -246,14 +271,19 @@ def _collect_keys(findings: list[dict], cfg: dict | None = None) -> dict:
     Each event is parsed inside its own try/except so a single malformed
     event can never discard the whole artefact. ``counts`` reports every
     event seen per hook (i.e. events *attempted*, including any that could
-    not be classified); ``skipped`` reports per hook how many of those were
-    dropped — a malformed event or an unrecognised hook name — and is what
-    the ``skipped_events`` total sums. The skipped counts are the coverage
-    note an operator needs to notice a degraded run.
+    not be classified); ``skipped`` reports per hook how many events the
+    classifier could not represent — a malformed event or an unrecognised
+    hook name — and is what the ``skipped_events`` total sums. That is the
+    coverage note an operator needs to notice a degraded run. ``filtered``
+    reports per hook how often the log tag filter engaged — the non-sensitive
+    framework chatter it dropped as well as the sensitive lines it kept and
+    reported — so the by-design filter volume is measurable without
+    inflating the dropped count; ``filtered_events`` sums it.
     """
     out: list[dict] = []
     counts: dict[str, int] = {}
     skipped: dict[str, int] = {}
+    filtered: dict[str, int] = {}
     _warned_unknown: set[str] = set()
     _warned_provider: set[str] = set()
     last_native_wrapper: tuple[str, str, str, str] | None = None
@@ -548,15 +578,43 @@ def _collect_keys(findings: list[dict], cfg: dict | None = None) -> dict:
                     masvs, rule = "MASVS-RESILIENCE-3", "DYN-RES-STRICTMODE"
                     evidence = f"android.os.StrictMode.{d.get('method')}()"
                 else:
+                    # The noisy-tag filter is evaluated as a boolean first so
+                    # sensitivity can be checked BEFORE it drops anything: a
+                    # sensitive payload logged under a framework-chatter tag
+                    # ("chatty_io", "artGallery", "systemMetrics", "libconfig")
+                    # used to be discarded before this branch ever saw it.
                     noisy = str(d.get("tag", "")).lower()
-                    if any(noisy.startswith(p) for p in ("cr_", "chromium", "egl", "opengl",
-                                                         "chatty", "inputdispatcher", "libc",
-                                                         "art", "zygote", "system")):
-                        continue
+                    tag_noisy = any(noisy.startswith(p) for p in ("cr_", "chromium", "egl", "opengl",
+                                                                  "chatty", "inputdispatcher", "libc",
+                                                                  "art", "zygote", "system"))
+                    if tag_noisy:
+                        # The filter engaged.  Every engagement is counted in
+                        # `filtered` - drops and rescued sensitive lines alike
+                        # - and nowhere else: by-design chatter must not
+                        # dilute skipped_events, the degraded-run signal for
+                        # events the classifier could not represent.
+                        filtered[h] = filtered.get(h, 0) + 1
                     if d.get("contains_sensitive"):
-                        sev, title, confidence = "medium", f"Sensitive data in {d.get('level')} log", "likely"
+                        sev, title = "medium", f"Sensitive data in {d.get('level')} log"
                         masvs, rule = "MASVS-PRIVACY-1", "DYN-LOG-SENSITIVE"
-                        evidence = f"tag={d.get('tag')} len={d.get('len')}"
+                        if tag_noisy:
+                            # The sensitive-keyword hit arrived under a
+                            # framework-chatter tag, so whether the line is
+                            # the app's own leakage is uncertain.  It is still
+                            # reported (never silently dropped), but graded as
+                            # a heuristic lead: potential findings cannot trip
+                            # the default --fail-on-confidence gate on their
+                            # own, which keeps framework chatter from gating a
+                            # build on a broad regex match.
+                            confidence = "potential"
+                            evidence = f"tag={d.get('tag')} len={d.get('len')} noisy_tag=true"
+                        else:
+                            confidence = "likely"
+                            evidence = f"tag={d.get('tag')} len={d.get('len')}"
+                    elif tag_noisy:
+                        # Framework chatter: dropped; its drop is already
+                        # counted in `filtered` above.
+                        continue
                     else:
                         title = f"Log {d.get('level')} (tag={d.get('tag')})"
                         evidence = ""
@@ -829,14 +887,17 @@ def _collect_keys(findings: list[dict], cfg: dict | None = None) -> dict:
             continue
 
     return {"findings": DYN._collapse_repeats(out), "counts": counts, "skipped": skipped,
-            "skipped_events": sum(int(v) for v in skipped.values()) if skipped else 0}
+            "skipped_events": sum(int(v) for v in skipped.values()) if skipped else 0,
+            "filtered": filtered,
+            "filtered_events": sum(int(v) for v in filtered.values()) if filtered else 0}
 
 
 _CONF_RANK = {"confirmed": 3, "likely": 2, "potential": 1, "info": 0}
 
 
 def _collapse_repeats(findings: list[dict]) -> list[dict]:
-    """Group runtime findings by (rule, method/cls, caller_cls, caller_method), mirroring scan_code.
+    """Group runtime findings by (rule, method+cls, caller_cls, caller_method,
+    payload subject), mirroring scan_code.
 
     High-frequency hooks (location polls, clipboard reads, TLS observations)
     would otherwise emit one finding per event and flood the score.  The
@@ -844,16 +905,43 @@ def _collapse_repeats(findings: list[dict]) -> list[dict]:
     evidence gains an occurrence count - plus a capped, redacted roll-up of
     the *distinct* other observations ("; also: ..."), so collapsing never
     hides a second host, provider or sensitive flag.
+
+    The payload subject (the preference key / log tag / bridge name the hook
+    reports, set by ``_build_dynamic_record``) is part of the key: three
+    distinct sensitive keys written from one call site are three different
+    exposures and used to collapse into a single ``occurrences=3`` finding
+    whose distinct subjects survived only as capped alts.  Repeating the same
+    subject at the same call site still rolls up as before.  Info-level
+    observation branches keep the coarse call-site roll-up (thirty ordinary
+    preference writes at one call site are one info observation, not thirty):
+    the subject only separates *defect* findings, whose distinct subjects are
+    distinct exposures.  Because that subject is app-controlled, the distinct
+    subject groups per call site are capped (at twenty, mirroring the
+    evidence roll-up's bounded-philosophy) and the remainder folds into one
+    finding that names how many subjects were omitted - report size stays
+    bounded whatever an app emits.  Info observations and subjectless defect
+    groups are unique per call site by construction and never compete for
+    the cap, so a benign observation can neither vanish into a folded defect
+    finding nor spend one of its slots.
+
+    A same-rule group may therefore split by severity (an info observation
+    and a defect of one rule at one call site land in two groups - e.g. a
+    sensitive-hint SQLite read-back next to benign read-backs of the same
+    table): the defect is reported undiluted, which is the point of the
+    subject split.
     """
+    subject_cap = 20  # distinct subject findings per call site (see docstring)
     out: list[dict] = []
     by_key: dict[tuple, dict] = {}
+    by_site: dict[tuple, list[dict]] = {}
     for f in findings:
-        key = (
+        site = (
             str(f.get("rule_id") or ""),
-            str(f.get("method") or f.get("cls") or ""),
+            (str(f.get("method") or ""), str(f.get("cls") or "")),
             str(f.get("caller_cls") or ""),
             str(f.get("caller_method") or ""),
         )
+        key = site + (str(f.get("_payload_key") or "") if f.get("severity") != "info" else "",)
         cur = by_key.get(key)
         if cur is None:
             g = dict(f)
@@ -864,6 +952,14 @@ def _collapse_repeats(findings: list[dict]) -> list[dict]:
             g["_more"] = 0
             by_key[key] = g
             out.append(g)
+            # Only subject-bearing defect groups compete for the per-site
+            # cap: info observations and subjectless defect groups are
+            # unique per site by construction (their key component is the
+            # empty subject), so they can never exceed it - and folding one
+            # into a defect finding would both vanish a benign observation
+            # and inflate the defect's occurrence count.
+            if f.get("severity") != "info" and g.get("_payload_key"):
+                by_site.setdefault(site, []).append(g)
             continue
         cur["occurrences"] = cur.get("occurrences", 1) + 1
         if C.SEV_ORDER.get(f.get("severity", "info"), 0) > C.SEV_ORDER.get(cur.get("severity", "info"), 0):
@@ -885,11 +981,49 @@ def _collapse_repeats(findings: list[dict]) -> list[dict]:
         if cur["_more"]:
             text += f"; +{cur['_more']} more"
         cur["evidence"] = C.redact(text)
+    # App-controlled subject names must not be able to inflate the report
+    # without bound: keep the first subject_cap subject groups per call site
+    # and fold the remainder into one finding that says how many subjects
+    # were omitted (all occurrences counted).  The representative is the
+    # strongest group, not the first, so title/evidence always agree with
+    # the severity the folded finding claims; with a single excess group no
+    # omission note is added (there is nothing omitted).  Identity-based
+    # removal: group dicts compare by value, and only the id is a safe
+    # discriminator here.
+    folded_findings: list[dict] = []
+    drop_ids: set[int] = set()
+    for groups in by_site.values():
+        excess = groups[subject_cap:]
+        if not excess:
+            continue
+        kept = max(excess, key=lambda g: (C.SEV_ORDER.get(g.get("severity", "info"), 0),
+                                          DYN._CONF_RANK.get(g.get("confidence", ""), 0)))
+        folded = dict(kept)
+        folded["occurrences"] = sum(int(g.get("occurrences", 1)) for g in excess)
+        if len(excess) > 1:
+            # Build on the representative's *rolled-up* evidence (call total
+            # and distinct-observation roll-up included), never its raw
+            # first-occurrence text: the occurrence count below covers the
+            # representative's own merged repeats, and the evidence must
+            # agree with it.
+            folded["evidence"] = C.redact(
+                f"{kept.get('evidence') or kept.get('_base', '')}"
+                f"; +{len(excess) - 1} more distinct subject(s) omitted"
+                f" (capped at {subject_cap})"
+            )
+        folded.pop("_seen", None)
+        folded.pop("_alts", None)
+        folded.pop("_more", None)
+        folded_findings.append(folded)
+        drop_ids.update(id(g) for g in excess)
+    if folded_findings:
+        out = [g for g in out if id(g) not in drop_ids] + folded_findings
     for g in out:
         g.pop("_base", None)
         g.pop("_seen", None)
         g.pop("_alts", None)
         g.pop("_more", None)
+        g.pop("_payload_key", None)
     return out
 
 
