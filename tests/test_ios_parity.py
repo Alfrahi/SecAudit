@@ -1515,8 +1515,14 @@ class TestIosPipelineParityExtensions(unittest.TestCase):
             {"rule_id": "DYN-IOS-AUTH-BIOMETRIC", "severity": "medium", "confidence": "likely", "masvs": "MASVS-AUTH-2", "location": "runtime"},
         ]
         ARB.apply_arbitration(sample_findings, obs)
-        self.assertEqual(sample_findings[0]["confidence"], "confirmed")
-        self.assertEqual(sample_findings[0]["arbitration"]["state"], "corroborated")
+        # The plist observation carries no entity anchors, so it cannot be
+        # attributed to the file-scoped ATS finding: no silent promotion —
+        # the finding is flagged for manual review instead.
+        self.assertEqual(sample_findings[0]["confidence"], "likely")
+        self.assertNotIn("arbitration", sample_findings[0])
+        self.assertTrue(sample_findings[0]["needs_review"])
+        # The biometric finding has no entity context ("runtime"), so the
+        # rule-wide conflicting observations still arbitrate it.
         self.assertEqual(sample_findings[1]["correlation"]["state"], "conflicting")
         self.assertTrue(sample_findings[1]["needs_review"])
         self.assertEqual(sample_findings[1]["confidence"], "likely")

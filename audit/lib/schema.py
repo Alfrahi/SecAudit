@@ -1222,7 +1222,16 @@ def from_zap(raw: dict[str, Any], *, artefact: str = "dynamic/zap/zap_passive.js
         raise SchemaValidationError(["ZAP alert missing 'alert' or 'rule_id'"])
     risk = str(raw.get("risk") or "").strip().lower()
     alert_name = C.redact(str(alert_raw))
-    clean_rule_name = _NON_ALNUM_RE.sub("-", alert_name)[:24].strip("-") or "PASSIVE"
+    # Distinct alert names must yield distinct rule ids: truncating the slug
+    # alone collapsed names sharing a prefix (e.g. ZAP's
+    # "X-Content-Type-Options Header Missing" vs "... Header Not Set"), which
+    # then merged on (rule_id, url) downstream and lost severity/title.  The
+    # id is therefore the full-name slug (length-bounded) plus a stable hash
+    # suffix of the full redacted name — deterministic across runs, no
+    # timestamps, and derived from redacted text so no secret-shaped
+    # substring ever feeds the digest.
+    slug = _NON_ALNUM_RE.sub("-", alert_name).strip("-").upper()[:48].rstrip("-") or "PASSIVE"
+    name_digest = hashlib.sha256(alert_name.encode("utf-8")).hexdigest()[:8].upper()
     cwes: list[Any] = []
     if isinstance(raw.get("cweid"), list):
         for c in raw["cweid"]:
@@ -1244,7 +1253,7 @@ def from_zap(raw: dict[str, Any], *, artefact: str = "dynamic/zap/zap_passive.js
             conf_note = (f"unrecognised ZAP confidence {raw.get('confidence')!r} "
                          f"mapped to likely")
     normalized = {
-        "rule_id": f"ZAP-{clean_rule_name}".upper(),
+        "rule_id": f"ZAP-{slug}-{name_digest}",
         "title": f"Passive proxy alert: {alert_name}",
         "severity": severity,
         "masvs": zap_masvs_for_alert(alert_name),

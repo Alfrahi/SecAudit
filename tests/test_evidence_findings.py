@@ -701,6 +701,9 @@ class TestEvidenceArbitration(unittest.TestCase):
         C.CONFIG = self.old_config
 
     def test_corroborated_elevates_confidence_and_preserves_score_role(self):
+        # The observation carries the finding's entity anchors: attributed
+        # runtime evidence is what arbitrates a finding (an entityless
+        # observation would only flag it for review).
         findings = [
             {
                 "rule_id": "WEB-SSL-ERROR",
@@ -709,6 +712,7 @@ class TestEvidenceArbitration(unittest.TestCase):
                 "confidence": "likely",
                 "source": "static",
                 "location": "com/example/App.java:42",
+                "cls": "com.example.App",
             }
         ]
         observations = [
@@ -718,6 +722,8 @@ class TestEvidenceArbitration(unittest.TestCase):
                 "evidence": "SslErrorHandler.proceed() invoked",
                 "first_seen": 1000,
                 "count": 2,
+                "cls": "com.example.App",
+                "smali_class": "Lcom/example/App;",
             }
         ]
         res = R.apply_arbitration(findings, observations)
@@ -750,6 +756,7 @@ class TestEvidenceArbitration(unittest.TestCase):
                     "confidence": "likely",
                     "source": "static",
                     "location": "Test.java:10",
+                    "cls": "com.example.Storage",
                 }
             ]
             observations = [
@@ -759,6 +766,8 @@ class TestEvidenceArbitration(unittest.TestCase):
                     "evidence": "defensive control observed",
                     "first_seen": 1000,
                     "count": 1,
+                    "cls": "com.example.Storage",
+                    "smali_class": "Lcom/example/Storage;",
                 }
             ]
             res = R.apply_arbitration(findings, observations)
@@ -780,6 +789,7 @@ class TestEvidenceArbitration(unittest.TestCase):
                 "confidence": "likely",
                 "source": "static",
                 "location": "Storage.java:20",
+                "cls": "com.example.Storage",
             }
         ]
         score_before, _ = R._score(finding_baseline)
@@ -791,6 +801,8 @@ class TestEvidenceArbitration(unittest.TestCase):
                 "evidence": "app-private internal storage path observed",
                 "first_seen": 1000,
                 "count": 3,
+                "cls": "com.example.Storage",
+                "smali_class": "Lcom/example/Storage;",
             }
         ]
         findings_arbitrated = R.apply_arbitration(finding_baseline, observations)
@@ -1002,6 +1014,9 @@ class TestEvidenceArbitration(unittest.TestCase):
         self.assertEqual(res[0]["arbitration"]["state"], "corroborated")
 
     def test_acceptance_fixture_rules_arbitration(self):
+        # Both observations carry the findings' entity anchors: attributed
+        # runtime evidence arbitrates; an entityless observation would only
+        # flag the findings for review.
         findings = [
             {
                 "rule_id": "CRYPTO-NOIV",
@@ -1010,6 +1025,7 @@ class TestEvidenceArbitration(unittest.TestCase):
                 "confidence": "potential",
                 "source": "static",
                 "location": "com/secaudit/fixture/VulnApp.java:42",
+                "cls": "com.secaudit.fixture.VulnApp",
             },
             {
                 "rule_id": "WEB-SSL-ERROR",
@@ -1018,6 +1034,7 @@ class TestEvidenceArbitration(unittest.TestCase):
                 "confidence": "likely",
                 "source": "static",
                 "location": "com/secaudit/fixture/VulnApp.java:99",
+                "cls": "com.secaudit.fixture.VulnApp",
             },
         ]
         observations = [
@@ -1027,6 +1044,8 @@ class TestEvidenceArbitration(unittest.TestCase):
                 "evidence": "Cipher.init+params with IvParameterSpec(16)",
                 "first_seen": 1000,
                 "count": 1,
+                "cls": "com.secaudit.fixture.VulnApp",
+                "smali_class": "Lcom/secaudit/fixture/VulnApp;",
             },
             {
                 "rule_id": "WEB-SSL-ERROR",
@@ -1034,6 +1053,8 @@ class TestEvidenceArbitration(unittest.TestCase):
                 "evidence": "SslErrorHandler.proceed() invoked",
                 "first_seen": 1001,
                 "count": 1,
+                "cls": "com.secaudit.fixture.VulnApp",
+                "smali_class": "Lcom/secaudit/fixture/VulnApp;",
             },
         ]
         arbitrated = R.apply_arbitration(findings, observations)
@@ -1297,6 +1318,7 @@ class TestEvidenceArbitration(unittest.TestCase):
                             "confidence": "potential",
                             "source": "static",
                             "location": "Test.java:10",
+                            "cls": "com.example.Test",
                             "origin": "app",
                         },
                         {
@@ -1320,6 +1342,8 @@ class TestEvidenceArbitration(unittest.TestCase):
                             "evidence": "Cipher.init+params with IvParameterSpec(16)",
                             "first_seen": 100,
                             "count": 1,
+                            "cls": "com.example.Test",
+                            "smali_class": "Lcom/example/Test;",
                         }
                     ]
                 }))
@@ -1892,13 +1916,14 @@ class TestEngineAdapterReportAccuracy(unittest.TestCase):
         findings = [
             {"rule_id": "NET-CLEARTEXT", "title": "Cleartext HTTP endpoint in code",
              "severity": "high", "confidence": "likely", "source": "static",
-             "origin": "app", "location": "N.java:10"},
+             "origin": "app", "location": "N.java:10", "cls": "com.example.Net"},
         ]
         before = R._score(findings)[0]
         arbitrated = R.apply_arbitration(
             [dict(findings[0])],
             [{"rule_id": "NET-CLEARTEXT", "observation": "refuted_by_observation",
-              "evidence": "https endpoint observed", "count": 3}],
+              "evidence": "https endpoint observed", "count": 3,
+              "cls": "com.example.Net", "smali_class": "Lcom/example/Net;"}],
         )
         self.assertEqual(arbitrated[0]["severity"], "medium")
         self.assertEqual(arbitrated[0]["arbitration"]["state"], "refuted_by_observation")
@@ -2014,6 +2039,7 @@ class TestArbitrationReportAccuracy(unittest.TestCase):
                         "confidence": "likely",
                         "source": "static",
                         "location": "Test.java:20",
+                        "cls": "com.example.Test",
                         "origin": "app",
                     }]
                 }))
@@ -2026,6 +2052,8 @@ class TestArbitrationReportAccuracy(unittest.TestCase):
                         "evidence": "https endpoint observed",
                         "first_seen": 100,
                         "count": 1,
+                        "cls": "com.example.Test",
+                        "smali_class": "Lcom/example/Test;",
                     }]
                 }))
                 dummy_apk = td_path / "testapp.apk"
@@ -2066,11 +2094,12 @@ class TestArbitrationReportAccuracy(unittest.TestCase):
         findings = [{
             "rule_id": "NET-CLEARTEXT", "title": "Cleartext HTTP endpoint",
             "severity": "high", "confidence": "likely", "source": "static",
-            "origin": "app", "location": "N.java:10",
+            "origin": "app", "location": "N.java:10", "cls": "com.example.Net",
         }]
         downgraded = R.apply_arbitration(findings, [{
             "rule_id": "NET-CLEARTEXT", "observation": "refuted_by_observation",
             "evidence": "https", "count": 1,
+            "cls": "com.example.Net", "smali_class": "Lcom/example/Net;",
         }])
         primary, leads, refuted = R.partition_app_findings(downgraded)
         # Everything the report's §1 counts and the SUMMARY row show must be

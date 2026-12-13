@@ -2092,12 +2092,30 @@ SecAudit severities directly, so an informational alert stays `info`: it is a
 coverage statement, not a low-severity defect, and it can neither move the risk
 score nor trip `--fail-on low`. An unrecognised risk spelling maps to `medium`
 with a note on the finding rather than silently demoting the alert to `low`.
-Alert names are also filed under the MASVS control they describe
+Each alert's rule id is derived from its full alert name — a length-bounded
+slug plus a stable hash of the full redacted name — so distinct alert names
+staying distinct is what keeps same-URL alerts from merging (and losing
+severity or title) downstream, and the same name always maps to the same id
+across runs. Alert names are also filed under the MASVS control they describe
 (`CSP` → `MASVS-PLATFORM-2`, `X-Frame-Options`/clickjacking → `MASVS-PLATFORM-3`,
 cookie/session flags → `MASVS-AUTH-1`, XSS/injection → `MASVS-CODE-4`,
 disclosures → `MASVS-RESILIENCE-1`, `Heartbleed` → `MASVS-NETWORK-1`) with an
 ordered keyword table and `MASVS-NETWORK-1` as the transport default, so §2 and
 §1.2 no longer bucket every proxy alert under one control.
+
+**ZAP rule-id identity across upgrades.** Because the id is now derived from the
+full alert name, ZAP findings reported by older builds carry different
+`rule_id`/`finding_id` values than the same alerts produce today. Historic
+`findings.all.json` snapshots still load, but an old-format id and its
+new-format equivalent are different canonical ids that never alias to each
+other — the same alert seen on both sides of the boundary renders as two
+findings rather than folding. Across that boundary `rule_id`- or
+`finding_id`-scoped baseline entries for `ZAP-*` ids stop matching and one
+`--compare` / `--fail-on-regression` run against a pre-upgrade snapshot will
+classify every ZAP alert as new-and-fixed at once. Re-generate or re-scope
+affected baseline entries (per the accepted-risks guidance) and expect that
+one-time differential spike; it does not repeat once snapshots are
+post-upgrade.
 
 Whatever ends a dynamic run — success, interrupt or crash — the prior device
 proxy is restored (or cleared if none existed) once at the end and the audited app is uninstalled
@@ -2359,6 +2377,20 @@ Findings observed on instrumented dynamic paths are corroborated or refuted:
 * Corroborated observations alone maintain severity and are promoted to `confirmed` confidence.
 * Conflicting observations (both corroborating and refuting evidence matched on the same rule/entity) preserve original severity and confidence rather than promoting to `confirmed`, and flag `needs_review` with `correlation.state = "conflicting"` when `report.correlation` is enabled.
 * Refuted observations alone (where defensive controls are verified on the active execution path) are downgraded by one severity level and annotated with runtime evidence in a dedicated report section, never deleted outright.
+
+Observation scoping: when both the observation and the finding carry entity
+context (class/file/method), the observation must agree with the finding's
+entity before it refutes or promotes it. An observation whose anchors lack any
+class/file context (entityless, method-only, or framework-class-only) cannot
+be attributed to any one site — it stays rule-wide only for findings that lack
+entity context too, and never silently applies to an entity-scoped finding:
+those are flagged `needs_review` (with a `correlation.reason` naming the
+unattributable occurrences) so the dynamic evidence stays visible for manual
+attribution instead of one anchorless observation refuting or promoting every
+site of a rule at once. That flag is a visibility act, not a correlation merge:
+it is governed by `report.dynamic_arbitration` alone and also fires when
+`report.correlation` is off (only the conflicting-observations annotation is
+correlation-gated).
 
 A downgraded finding is *reported, not scored*: it appears in the Evidence
 arbitration section, in §2's population note, in the §1 `Evidence arbitration
@@ -2652,7 +2684,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1761 passed, 6 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1775 passed, 6 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .
