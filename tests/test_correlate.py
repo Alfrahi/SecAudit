@@ -646,6 +646,301 @@ class TestCorrelationEngineAndFixtureFlows(unittest.TestCase):
         self.assertEqual(safe["severity"], "high")
         self.assertEqual(safe["arbitration"]["state"], "refuted_by_observation")
 
+    def test_entityless_refutation_flags_review_instead_of_refuting(self):
+        # An observation without entity anchors cannot be attributed to any
+        # one site: it must not silently refute every entity-scoped finding
+        # of the rule.  The findings stay unchanged and are flagged for
+        # manual review instead.
+        a = self._static_finding(
+            "WEB-SSL-ERROR", "sources/com/example/A.java", "com.example.A",
+            "onReceivedSslError",
+        )
+        b = self._static_finding(
+            "WEB-SSL-ERROR", "sources/com/example/B.java", "com.example.B",
+            "onReceivedSslError",
+        )
+        observations = [{
+            "rule_id": "WEB-SSL-ERROR",
+            "observation": "refuted_by_observation",
+            "evidence": "SslErrorHandler.cancel() invoked",
+            "count": 1,
+        }]
+        R.apply_arbitration([a, b], observations)
+        for f in (a, b):
+            self.assertEqual(f["severity"], "high")
+            self.assertNotIn("arbitration", f)
+            self.assertTrue(f.get("needs_review"))
+            corr = f.get("correlation") or {}
+            self.assertTrue(corr.get("needs_review"))
+            self.assertIn("carry no entity anchors", corr.get("reason", ""))
+        # Re-running the arbitration must not duplicate the note (the
+        # flagged-only path has no arbitration state to skip it).
+        R.apply_arbitration([a], observations)
+        self.assertEqual(a["correlation"]["reason"].count("carry no entity anchors"), 1)
+
+    def test_entityless_corroboration_does_not_promote_entity_scoped_finding(self):
+        # Rule-wide corroboration is reserved for findings that lack entity
+        # context too: an unattributable observation must not promote an
+        # unrelated potential finding with entity context to confirmed.
+        f = self._static_finding(
+            "STORE-PLAINTEXT", "sources/com/example/Repo.java", "com.example.Repo",
+            "save", confidence="potential",
+        )
+        observations = [{
+            "rule_id": "STORE-PLAINTEXT",
+            "observation": "corroborated",
+            "evidence": "plaintext write observed at runtime",
+            "count": 1,
+        }]
+        R.apply_arbitration([f], observations)
+        self.assertEqual(f["confidence"], "potential")
+        self.assertNotIn("arbitration", f)
+        self.assertTrue(f.get("needs_review"))
+
+    def test_method_only_observation_counts_as_unattributable(self):
+        # An observation carrying only a method name has anchors but no
+        # class/file context, so it can never be attributed to an
+        # entity-scoped finding: flagged for review, never applied.
+        f = self._static_finding(
+            "WEB-SSL-ERROR", "sources/com/example/A.java", "com.example.A",
+            "onReceivedSslError",
+        )
+        observations = [{
+            "rule_id": "WEB-SSL-ERROR",
+            "observation": "refuted_by_observation",
+            "evidence": "cancel() invoked",
+            "count": 1,
+            "method": "onReceivedSslError",
+        }]
+        R.apply_arbitration([f], observations)
+        self.assertEqual(f["severity"], "high")
+        self.assertNotIn("arbitration", f)
+        self.assertTrue(f.get("needs_review"))
+        self.assertIn("carry no entity anchors", f["correlation"]["reason"])
+
+    def test_framework_class_observation_counts_as_unattributable(self):
+        # The join contract filters framework classes out of anchors (only
+        # application classes attribute): an observation anchored to a
+        # framework class alone cannot be attributed to an entity-scoped
+        # finding — flagged for review, never applied.
+        f = self._static_finding(
+            "WEB-SSL-ERROR", "sources/com/example/A.java", "com.example.A",
+            "onReceivedSslError",
+        )
+        observations = [{
+            "rule_id": "WEB-SSL-ERROR",
+            "observation": "corroborated",
+            "evidence": "proceed() invoked from the WebViewClient hook",
+            "count": 1,
+            "cls": "android.webkit.WebViewClient",
+            "method": "onReceivedSslError",
+        }]
+        R.apply_arbitration([f], observations)
+        self.assertEqual(f["confidence"], "likely")
+        self.assertNotIn("arbitration", f)
+        self.assertTrue(f.get("needs_review"))
+
+    def test_malformed_observation_count_does_not_abort_arbitration(self):
+        # observations.json is read back without validation: a malformed
+        # count must degrade to one hit instead of aborting the report
+        # stage, both on the flag path and on the attributed-arbitration
+        # sums.
+        f = self._static_finding(
+            "WEB-SSL-ERROR", "sources/com/example/A.java", "com.example.A",
+            "onReceivedSslError",
+        )
+        observations = [{
+            "rule_id": "WEB-SSL-ERROR",
+            "observation": "refuted_by_observation",
+            "evidence": "cancel() invoked",
+            "count": None,
+        }]
+        R.apply_arbitration([f], observations)
+        self.assertTrue(f.get("needs_review"))
+        self.assertIn("1 runtime occurrence(s)", f["correlation"]["reason"])
+
+        f2 = self._static_finding(
+            "WEB-SSL-ERROR", "sources/com/example/B.java", "com.example.B",
+            "onReceivedSslError",
+        )
+        anchored = dict(observations[0])
+        anchored.update({
+            "cls": "com.example.B",
+            "smali_class": "Lcom/example/B;",
+            "method": "onReceivedSslError",
+        })
+        R.apply_arbitration([f2], [anchored])
+        self.assertEqual(f2["severity"], "medium")
+        self.assertEqual(f2["arbitration"]["count"], 1)
+
+    def test_entityless_observation_still_applies_to_entityless_finding(self):
+        # A finding without entity context has no site an entityless
+        # observation could disagree with: rule-wide arbitration stays.
+        f = {
+            "rule_id": "WEB-SSL-ERROR",
+            "title": "WebView proceeds through TLS errors",
+            "severity": "critical",
+            "confidence": "likely",
+            "source": "static",
+            "location": "runtime",
+        }
+        observations = [{
+            "rule_id": "WEB-SSL-ERROR",
+            "observation": "corroborated",
+            "evidence": "SslErrorHandler.proceed() invoked",
+            "count": 1,
+        }]
+        R.apply_arbitration([f], observations)
+        self.assertEqual(f["confidence"], "confirmed")
+        self.assertEqual(f["arbitration"]["state"], "corroborated")
+        self.assertNotIn("needs_review", f)
+
+    def test_attributed_refutation_and_unattributed_observations_coexist(self):
+        # Attributed evidence decides the arbitration state; entityless
+        # observations on the same rule are recorded alongside it — with
+        # their occurrence volume — instead of silently disappearing.
+        f = self._static_finding(
+            "WEB-SSL-ERROR", "sources/com/example/A.java", "com.example.A",
+            "onReceivedSslError",
+        )
+        observations = [
+            {
+                "rule_id": "WEB-SSL-ERROR",
+                "observation": "refuted_by_observation",
+                "evidence": "SslErrorHandler.cancel() invoked",
+                "count": 1,
+                "cls": "com.example.A",
+                "smali_class": "Lcom/example/A;",
+                "method": "onReceivedSslError",
+            },
+            {
+                "rule_id": "WEB-SSL-ERROR",
+                "observation": "corroborated",
+                "evidence": "proceed() invoked on another path",
+                "count": 3,
+            },
+        ]
+        R.apply_arbitration([f], observations)
+        self.assertEqual(f["severity"], "medium")
+        self.assertEqual(f["arbitration"]["state"], "refuted_by_observation")
+        self.assertTrue(f.get("needs_review"))
+        reason = f["correlation"]["reason"]
+        self.assertIn("3 runtime occurrence(s)", reason)
+        self.assertIn("carry no entity anchors", reason)
+        self.assertIn("attributed evidence only", reason)
+
+    def test_unattributed_note_merges_into_an_existing_conflict_reason(self):
+        # A finding already flagged by the conflicting-observations branch
+        # keeps its conflict reason AND gains the unattributed-observation
+        # note; neither annotation replaces the other.
+        f = self._static_finding(
+            "WEB-SSL-ERROR", "sources/com/example/A.java", "com.example.A",
+            "onReceivedSslError",
+        )
+        observations = [
+            {
+                "rule_id": "WEB-SSL-ERROR",
+                "observation": "corroborated",
+                "evidence": "SslErrorHandler.proceed() invoked",
+                "count": 1,
+                "cls": "com.example.A",
+                "smali_class": "Lcom/example/A;",
+                "method": "onReceivedSslError",
+            },
+            {
+                "rule_id": "WEB-SSL-ERROR",
+                "observation": "refuted_by_observation",
+                "evidence": "SslErrorHandler.cancel() invoked",
+                "count": 1,
+                "cls": "com.example.A",
+                "smali_class": "Lcom/example/A;",
+                "method": "onReceivedSslError",
+            },
+            {
+                "rule_id": "WEB-SSL-ERROR",
+                "observation": "corroborated",
+                "evidence": "proceed() invoked on another path",
+                "count": 2,
+            },
+        ]
+        R.apply_arbitration([f], observations)
+        corr = f["correlation"]
+        self.assertEqual(corr["state"], "conflicting")
+        self.assertIn("both corroborated and refuted", corr["reason"])
+        self.assertIn("carry no entity anchors", corr["reason"])
+        self.assertTrue(f.get("needs_review"))
+        # Re-running the arbitration must not duplicate the note.
+        R.apply_arbitration([f], observations)
+        self.assertEqual(f["correlation"]["reason"].count("carry no entity anchors"), 1)
+
+    def test_unattributed_flag_survives_correlation_disabled(self):
+        # The unattributed-observation flag is a visibility act governed by
+        # report.dynamic_arbitration alone: with report.correlation off the
+        # finding is still flagged, never silently dropped.
+        C.CONFIG = C.Config({
+            **self.old_config,
+            "report": {**self.old_config.get("report", {}), "correlation": False},
+        })
+        f = self._static_finding(
+            "WEB-SSL-ERROR", "sources/com/example/A.java", "com.example.A",
+            "onReceivedSslError",
+        )
+        observations = [{
+            "rule_id": "WEB-SSL-ERROR",
+            "observation": "refuted_by_observation",
+            "evidence": "SslErrorHandler.cancel() invoked",
+            "count": 1,
+        }]
+        R.apply_arbitration([f], observations)
+        self.assertEqual(f["severity"], "high")
+        self.assertNotIn("arbitration", f)
+        self.assertTrue(f.get("needs_review"))
+        self.assertIn("carry no entity anchors", f["correlation"]["reason"])
+
+    def test_same_class_observation_arbitrates_at_class_level(self):
+        # Anchor agreement accepts the class_fallback tier (mirroring the
+        # correlate join contract): an observation anchored to the same
+        # class arbitrates the finding even when the concrete method
+        # differs — a located finding always carries method-less anchors
+        # derived from its location, so class-level agreement is designed
+        # attribution, and the observation is not unattributable.
+        f = self._static_finding(
+            "WEB-SSL-ERROR", "sources/com/example/A.java", "com.example.A",
+            "onReceivedSslError",
+        )
+        observations = [{
+            "rule_id": "WEB-SSL-ERROR",
+            "observation": "refuted_by_observation",
+            "evidence": "cancel() invoked in the same class",
+            "count": 1,
+            "cls": "com.example.A",
+            "method": "proceed",
+        }]
+        R.apply_arbitration([f], observations)
+        self.assertEqual(f["severity"], "medium")
+        self.assertEqual(f["arbitration"]["state"], "refuted_by_observation")
+        self.assertNotIn("needs_review", f)
+
+    def test_cls_and_smali_representations_match_for_arbitration(self):
+        # The same entity written cls-only on the finding and smali-only on
+        # the observation resolves to the same class anchor: attributed
+        # evidence arbitrates across representations, like correlation does.
+        f = self._static_finding(
+            "WEB-SSL-ERROR", "sources/com/example/A.java", "com.example.A",
+            "onReceivedSslError",
+        )
+        observations = [{
+            "rule_id": "WEB-SSL-ERROR",
+            "observation": "corroborated",
+            "evidence": "SslErrorHandler.proceed() invoked",
+            "count": 1,
+            "smali_class": "Lcom/example/A;",
+        }]
+        R.apply_arbitration([f], observations)
+        self.assertEqual(f["confidence"], "confirmed")
+        self.assertEqual(f["arbitration"]["state"], "corroborated")
+        self.assertNotIn("needs_review", f)
+
     def test_obfuscated_smali_fallback_links_across_representations(self):
         st = self._static_finding(
             "CRYPTO-ECB",
@@ -1439,7 +1734,7 @@ class TestCorrelationReportRendering(unittest.TestCase):
         md_text = R.render_app(apk, fmt="markdown").path.read_text(encoding="utf-8")
         self.assertIn("📄 static + ⚡ dynamic (source: static+dynamic)", md_text)
         self.assertIn("**Correlation:** Linked static+dynamic evidence via exact_method", md_text)
-        self.assertIn("Needs review (correlation conflict/ambiguous)", md_text)
+        self.assertIn("Needs review (correlation conflict/ambiguous/unattributed evidence)", md_text)
         self.assertIn("**Review Status:** `needs_review`", md_text)
         self.assertNotIn(secret, md_text)
         self.assertIn("ghp_[REDACTED]", md_text)
@@ -1528,7 +1823,7 @@ class TestCorrelationReportRendering(unittest.TestCase):
 
         md_text = R.render_app(apk, fmt="markdown").path.read_text(encoding="utf-8")
         # The summary row reflects the ambiguity across all parties of the join.
-        self.assertIn("| Needs review (correlation conflict/ambiguous) | 3 |", md_text)
+        self.assertIn("| Needs review (correlation conflict/ambiguous/unattributed evidence) | 3 |", md_text)
         self.assertIn("**Review Status:** `needs_review`", md_text)
 
         json_doc = json.loads(R.render_app(apk, fmt="json").path.read_text(encoding="utf-8"))

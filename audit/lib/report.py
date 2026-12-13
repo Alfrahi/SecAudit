@@ -313,7 +313,7 @@ def render_app(apk: Path, include_potential: bool = False,
         or (isinstance(f.get("correlation"), dict) and f["correlation"].get("needs_review"))
     )
     if needs_review_count:
-        sev_table += f"\n| Needs review (correlation conflict/ambiguous) | {needs_review_count} |"
+        sev_table += f"\n| Needs review (correlation conflict/ambiguous/unattributed evidence) | {needs_review_count} |"
     def _format_sup_line(f: dict) -> str:
         sup = f.get("suppression") or {}
         reason = C.redact(str(sup.get("reason") or "accepted risk"))

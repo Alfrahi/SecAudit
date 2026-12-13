@@ -25,6 +25,23 @@ NO_CONFIRM_ON_INFO_RULES: set[str] = {
     "CRYPTO-LEGACY",
 }
 
+# Marker embedded in the unattributed-observation review note.  The
+# idempotency guard in _flag_unattributed_observation keys on it, so the
+# writer and the guard cannot drift apart on a rewording.
+_UNATTRIBUTED_MARKER = "carry no entity anchors"
+
+
+def _obs_count(obs: dict) -> int:
+    """Tolerant observation hit count: malformed values degrade to one hit.
+
+    ``observations.json`` is read back without validation, so a malformed
+    ``count`` must never abort the report stage.
+    """
+    try:
+        return max(1, int(obs.get("count", 1)))
+    except (TypeError, ValueError):
+        return 1
+
 
 def _obs_anchors(obs: dict) -> list[dict[str, Any]]:
     """Extract normalized entity anchors from an arbitration observation record."""
@@ -52,12 +69,51 @@ def _obs_anchors(obs: dict) -> list[dict[str, Any]]:
 
 
 def _obs_matches_finding(obs: dict, f_anchors: list[dict[str, Any]]) -> bool:
-    """True if an observation applies to ``f`` (entity-scoped when entity context exists)."""
+    """True if an observation applies to ``f`` (entity-scoped when entity context exists).
+
+    An observation without entity anchors cannot be attributed to any one
+    site: it stays rule-wide only for findings that lack entity context too,
+    and never silently applies to an entity-scoped finding (the caller
+    flags those for review instead).
+    """
     o_anchors = _obs_anchors(obs)
-    if not o_anchors or not CORR.has_entity_context(f_anchors):
-        return True
-    tier, _ = CORR.match_pair(f_anchors, o_anchors)
-    return tier in ("exact_method", "class_fallback", "smali_fallback")
+    if CORR.has_entity_context(f_anchors):
+        if not o_anchors:
+            return False
+        tier, _ = CORR.match_pair(f_anchors, o_anchors)
+        return tier in ("exact_method", "class_fallback", "smali_fallback")
+    return True
+
+
+def _flag_unattributed_observation(f: dict, cid: str, unattributed: list[dict],
+                                   attributed_applied: bool) -> None:
+    """Flag a finding whose rule has unattributable runtime observations.
+
+    The finding is neither refuted nor promoted by them; ``needs_review``
+    keeps the unattributed dynamic evidence visible for manual attribution.
+    An already-recorded unattributed note is never duplicated (re-flagging
+    the same finding is a no-op), and a pre-existing ``correlation.reason``
+    is preserved and appended to rather than replaced.
+    """
+    hits = sum(_obs_count(o) for o in unattributed)
+    states = ", ".join(sorted({str(o.get("observation") or "") for o in unattributed if o.get("observation")}))
+    note = (
+        f"{hits} runtime occurrence(s) across {len(unattributed)} observation(s) on this rule"
+        f"{f' ({states})' if states else ''} {_UNATTRIBUTED_MARKER} and cannot be "
+        f"attributed to this finding"
+        f"{'; the arbitration above used attributed evidence only' if attributed_applied else ''}"
+    )
+    existing_corr = f.get("correlation") if isinstance(f.get("correlation"), dict) else {}
+    prior_reason = str(existing_corr.get("reason") or "")
+    if _UNATTRIBUTED_MARKER in prior_reason:
+        return
+    f["correlation"] = {
+        **existing_corr,
+        "needs_review": True,
+        "rule_family": cid,
+        "reason": f"{prior_reason}; {note}; review manually" if prior_reason else f"{note}; review manually",
+    }
+    f["needs_review"] = True
 
 
 def apply_arbitration(findings: list[dict], observations: list[dict] | None = None,
@@ -72,8 +128,15 @@ def apply_arbitration(findings: list[dict], observations: list[dict] | None = No
     - refuted_by_observation: dynamic observed the defensive control -> downgrade 1 band and annotate
     - unverified: no dynamic observation on that rule -> unchanged
 
-    When observations carry entity context, matching is scoped by entity
-    ``(class/smali, method)``; entityless observations apply rule-wide.
+    When both an observation and a finding carry entity context, matching is
+    scoped by entity ``(class/smali, method)``: the observation must agree
+    with the finding's entity before it refutes or promotes it.  An
+    observation whose anchors lack any class/file context stays rule-wide
+    only for findings that lack entity context too; against entity-scoped
+    findings it is never applied silently — the finding is flagged
+    ``needs_review`` so the unattributed dynamic evidence stays visible for
+    manual attribution (that flag is governed by ``report.dynamic_arbitration``
+    alone, not by ``report.correlation``).
     Never removes findings; respects ``report.dynamic_arbitration`` config flag.
 
     ``report.correlation`` only suppresses the ``conflicting``/``needs_review``
@@ -106,7 +169,23 @@ def apply_arbitration(findings: list[dict], observations: list[dict] | None = No
 
         f_anchors = CORR.extract_anchors(f)
         scoped_obs = [o for o in rule_obs if _obs_matches_finding(o, f_anchors)]
+        # Observations whose anchors lack any class/file context (entityless,
+        # method-only, or framework-class-only) cannot be attributed to a
+        # specific site: against an entity-scoped finding they no longer
+        # refute or promote it (previously one entityless observation applied
+        # to every site of the rule at once), so the finding is flagged for
+        # review instead of being arbitrated by unattributable evidence.
+        # The flag is a visibility act, not a correlation merge: it is gated
+        # only by report.dynamic_arbitration, never by report.correlation.
+        unattributed: list[dict] = []
+        if CORR.has_entity_context(f_anchors):
+            unattributed = [
+                o for o in rule_obs
+                if not CORR.has_entity_context(_obs_anchors(o))
+            ]
         if not scoped_obs:
+            if unattributed:
+                _flag_unattributed_observation(f, cid, unattributed, attributed_applied=False)
             continue
 
         corroborated_obs = [o for o in scoped_obs if o.get("observation") == "corroborated"]
@@ -136,7 +215,7 @@ def apply_arbitration(findings: list[dict], observations: list[dict] | None = No
             f["arbitration"] = {
                 "state": "corroborated",
                 "evidence": best_obs.get("evidence", ""),
-                "count": sum(o.get("count", 1) for o in corroborated_obs),
+                "count": sum(_obs_count(o) for o in corroborated_obs),
                 "observation": best_obs,
             }
         elif refuted_obs:
@@ -149,9 +228,15 @@ def apply_arbitration(findings: list[dict], observations: list[dict] | None = No
                 "original_severity": orig_sev,
                 "downgraded_severity": new_sev,
                 "evidence": best_obs.get("evidence", ""),
-                "count": sum(o.get("count", 1) for o in refuted_obs),
+                "count": sum(_obs_count(o) for o in refuted_obs),
                 "observation": best_obs,
             }
+
+        if unattributed:
+            # Attributed evidence above decided the arbitration state; the
+            # unattributable observations on this rule still could not be
+            # attributed to this site and must not stay invisible.
+            _flag_unattributed_observation(f, cid, unattributed, attributed_applied=True)
 
     return findings
 

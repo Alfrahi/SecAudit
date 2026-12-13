@@ -275,6 +275,61 @@ class TestSchemaValidationAndRedaction(unittest.TestCase):
         f2 = SC.from_zap({"alert": "Test", "risk": "high", "cweid": [{"id": "CWE-79"}, None]})
         self.assertEqual(f2.taxonomy.cwe, ["CWE-79"])
 
+    def test_zap_rule_ids_distinguish_alert_names(self):
+        # Alert names sharing a prefix are distinct ZAP rules: their rule ids
+        # must stay distinct (the old 24-character slug collapsed them, which
+        # merged same-URL alerts downstream and lost severity/title), and the
+        # same name must map to one stable id across runs (no timestamps).
+        missing = SC.from_zap({
+            "alert": "X-Content-Type-Options Header Missing",
+            "risk": "Medium", "confidence": "Medium", "url": "https://x/",
+        })
+        not_set = SC.from_zap({
+            "alert": "X-Content-Type-Options Header Not Set",
+            "risk": "Low", "confidence": "Medium", "url": "https://x/",
+        })
+        self.assertNotEqual(missing.rule_id, not_set.rule_id)
+        self.assertTrue(missing.rule_id.startswith("ZAP-"))
+        self.assertTrue(not_set.rule_id.startswith("ZAP-"))
+        self.assertEqual(missing.rule_id, SC.from_zap({
+            "alert": "X-Content-Type-Options Header Missing",
+            "risk": "Medium", "confidence": "Medium", "url": "https://other/",
+        }).rule_id)
+        self.assertEqual(missing.severity, "medium")
+        self.assertEqual(not_set.severity, "low")
+        self.assertEqual(missing.taxonomy.masvs, not_set.taxonomy.masvs)
+
+    def test_zap_rule_id_is_length_bounded_and_truncation_safe(self):
+        # A pathological alert name yields a bounded id, and names that slug
+        # to the same bounded prefix still get distinct ids from the hash.
+        long_name = ("Alert ") * 30
+        f1 = SC.from_zap({"alert": long_name, "risk": "low"})
+        f2 = SC.from_zap({"alert": long_name.strip() + " Variant", "risk": "low"})
+        self.assertLessEqual(len(f1.rule_id), 5 + 48 + 1 + 8)
+        self.assertNotEqual(f1.rule_id, f2.rule_id)
+        self.assertTrue(f1.rule_id.startswith("ZAP-"))
+
+    def test_from_zap_is_idempotent_on_raw_and_normalized_forms(self):
+        # Feeding a from_zap result (which carries a rule_id) back through
+        # from_zap must preserve the rule id rather than re-derive it, and
+        # repeated raw adaptations must be stable.  Idempotency is
+        # structural: the normalized branch consumes any dict carrying a
+        # rule_id verbatim (short-circuiting derivation), so a divergent
+        # input fails loudly through schema validation rather than silently
+        # re-deriving a different id.
+        raw = {
+            "alert": "X-Content-Type-Options Header Missing",
+            "risk": "Medium", "confidence": "Medium", "url": "https://x/",
+            "evidence": "missing header",
+        }
+        first = SC.from_zap(raw)
+        second = SC.from_zap(raw)
+        self.assertEqual(first.rule_id, second.rule_id)
+        normalized = dict(first.to_v1())
+        self.assertIn("rule_id", normalized)
+        again = SC.from_zap(normalized)
+        self.assertEqual(again.rule_id, first.rule_id)
+
     def test_info_confidence_is_not_promoted_to_confirmed(self):
         f = SC.from_static({
             "rule_id": "WEB-JS-ENABLED",
