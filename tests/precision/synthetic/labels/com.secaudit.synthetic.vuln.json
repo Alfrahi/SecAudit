@@ -28,9 +28,8 @@
       "confidence": "potential"
     },
     "CRYPTO-ECB": {
-      "expected": "fire",
-      "severity": "high",
-      "confidence": "likely"
+      "expected": "silent",
+      "reason": "The fixture's only ECB-mode literal is RSA/ECB/PKCS1Padding \u2014 the standard JCE RSA request now owned by CRYPTO-RSA-PKCS1 (also expected to fire here); the ECB rule's RSA exclusion correctly leaves it to the dedicated rule."
     },
     "CRYPTO-GCM-IV-REUSE": {
       "expected": "fire",
