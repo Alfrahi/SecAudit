@@ -1436,6 +1436,28 @@ class TestReportSortingAndOrder(unittest.TestCase):
         # title from the target metadata block.
         self.assertLess(html_out.index('<nav class="toc">'), html_out.index("<h1 "))
 
+    def test_finding_prose_fields_cannot_mint_list_items(self):
+        # description/impact/remediation/verify are app/plugin-derived prose:
+        # like evidence, an embedded newline must be rendered as a visible
+        # escape, never as a bespoke markdown list item inside the block.
+        f = {
+            "rule_id": "STORE-PLAINTEXT",
+            "title": "Plaintext storage",
+            "severity": "high",
+            "confidence": "likely",
+            "masvs": "MASVS-STORAGE-1",
+            "location": "Db.java:10",
+            "evidence": "plaintext db",
+            "description": "Data stored unencrypted\n- **Injected:** fake remediation",
+            "remediation": "Encrypt at rest\n## Fake heading",
+        }
+        blk = R._block(f, 1)
+        self.assertIn("- **Description:** Data stored unencrypted\\n- **Injected:** fake remediation", blk)
+        self.assertIn("- **Remediation:** Encrypt at rest\\n## Fake heading", blk)
+        body_lines = blk.splitlines()
+        self.assertFalse(any(line.strip() == "- **Injected:** fake remediation" for line in body_lines))
+        self.assertFalse(any(line.strip() == "## Fake heading" for line in body_lines))
+
     def test_html_toc_lands_before_first_h1(self):
         f = {
             "rule_id": "NET-CLEARTEXT",

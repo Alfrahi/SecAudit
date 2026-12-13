@@ -673,9 +673,13 @@ def _block(f: dict, idx: int, cfg: C.Config | dict | None = None, *, label_prefi
     for label, key in (("CWE", None), ("Description", "description"),
                        ("Impact", "impact"), ("Remediation", "remediation"),
                        ("Verification", "verify")):
-        value = cwe if key is None else f.get(key)
-        if key == "impact" and value and desc_norm and _norm(str(value)) == desc_norm:
+        raw_value = cwe if key is None else f.get(key)
+        if key == "impact" and raw_value and desc_norm and _norm(str(raw_value)) == desc_norm:
             continue
+        # Defence in depth: load-time redaction already ran, but these fields
+        # are still app/plugin-derived prose — same CR/LF escaping as
+        # evidence/note so a newline cannot mint a bespoke list item here.
+        value = raw_value if key is None else _clean_prose(f.get(key))
         if value:
             lines.append(f"- **{label}:** {value}")
     arb = f.get("arbitration") or {}
