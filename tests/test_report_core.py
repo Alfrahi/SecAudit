@@ -342,7 +342,20 @@ class TestReportScoringAndDeduplication(unittest.TestCase):
                 self.assertIn("Potential Heuristic Lead 1", findings_unweighted)
                 self.assertIn("Potential Heuristic Lead 2", findings_unweighted)
                 appendix_unweighted = unweighted_text.split("## Appendix B — Analyst triage (unverified leads)")[1]
-                self.assertIn("**Count:** 0", appendix_unweighted)
+                # The leads are folded into §1 as potential findings now, so
+                # Appendix B must state how many were folded — it must not
+                # read as "no leads found", and it must not re-itemise them.
+                self.assertIn(
+                    "**Count:** 2 (all leads included in primary findings via `--include-potential`)",
+                    appendix_unweighted,
+                )
+                self.assertIn(
+                    "All 2 lead(s) from this app are itemised in §1 as potential findings",
+                    appendix_unweighted,
+                )
+                self.assertNotIn("None.", appendix_unweighted)
+                self.assertNotIn("Potential Heuristic Lead 1", appendix_unweighted)
+                self.assertNotIn("Potential Heuristic Lead 2", appendix_unweighted)
         finally:
             temp_dir.cleanup()
 

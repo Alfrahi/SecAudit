@@ -385,7 +385,17 @@ def render_app(apk: Path, include_potential: bool = False,
         include_potential=include_potential,
     )
     framework = _framework_of(inv, slug, cfg=c)
-    appendix_b = _appendix_b(potential_leads, weights=weights, include_potential=include_potential, cfg=c)
+    # With --include-potential the partition folds the leads into primary and
+    # empties potential_leads; recompute the unfolded lead population so
+    # Appendix B states how many leads §1 now carries instead of "Count: 0".
+    folded_lead_count = 0
+    if include_potential:
+        _, unfolded_leads, _ = partition_app_findings(app_findings, include_potential=False)
+        folded_lead_count = len(unfolded_leads)
+    appendix_b = _appendix_b(
+        potential_leads, weights=weights, include_potential=include_potential, cfg=c,
+        folded_lead_count=folded_lead_count,
+    )
     # Optional AI triage: experimental, double-gated, rendered only inside
     # Appendix B.  Disabled (the default) contributes nothing, so reports stay
     # byte-identical; the module never touches findings, score, or gates.

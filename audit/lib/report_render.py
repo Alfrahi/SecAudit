@@ -466,19 +466,32 @@ def _appendix_b(
     weights: dict[str, float],
     include_potential: bool = False,
     cfg: C.Config | dict | None = None,
+    folded_lead_count: int = 0,
 ) -> str:
-    """Render Appendix B listing heuristic potential leads segregated from primary findings."""
+    """Render Appendix B listing heuristic potential leads segregated from primary findings.
+
+    ``folded_lead_count`` is the number of leads ``--include-potential`` folded
+    into §1 (the partition empties ``potential_leads`` in that mode, so the
+    caller must supply the count): the section must state it rather than read
+    as "no leads found".
+    """
     pot_w = weights.get("potential", 0.35)
     policy = (
         f"Potential findings represent heuristic leads that carry reduced weight ({_format_weight(pot_w)}) "
         "in the risk score and cannot gate the build."
     )
     if include_potential:
+        listing = (
+            "None.\n" if folded_lead_count == 0
+            else f"All {folded_lead_count} lead(s) from this app are itemised in §1 as potential "
+            "findings (`--include-potential`).\n"
+        )
         return (
             "\n## Appendix B — Analyst triage (unverified leads)\n\n"
-            "**Count:** 0 (all leads included in primary findings via `--include-potential`)\n\n"
+            f"**Count:** {folded_lead_count} (all leads included in primary findings via "
+            "`--include-potential`)\n\n"
             f"_{policy}_\n\n"
-            "None.\n"
+            f"{listing}"
         )
     ordered_leads = sorted(potential_leads, key=C.finding_sort_key)
     count = len(ordered_leads)
