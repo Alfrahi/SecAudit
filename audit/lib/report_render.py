@@ -1771,7 +1771,10 @@ def _markdown_to_html(text: str) -> str:
                 raw_heading = m.group(2)
                 slug = _heading_slug(raw_heading, seen_slugs)
                 if level == 1 and first_h1_idx is None:
-                    first_h1_idx = len(out) + 1
+                    # The h1 is about to become element len(out), so that is
+                    # the index the TOC must be inserted at to precede it
+                    # (the +1 here would land the nav *after* the title).
+                    first_h1_idx = len(out)
                 elif level == 2:
                     toc.append((slug, raw_heading))
                 out.append(f'<h{level} id="{html.escape(slug)}">{_inline_html(raw_heading)}</h{level}>')

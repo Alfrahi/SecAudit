@@ -3888,12 +3888,12 @@
     "reused_decode": false,
     "reused_decompile": false,
     "reused_findings": false,
-    "key": "146a30145eba5b31_c747aa870556a1e3e6443403",
+    "key": "146a30145eba5b31_1f589c48896376ee89d4cd7a",
     "tool_versions": {
       "apktool": "3.0.3",
       "jadx": "1.5.6"
     },
-    "analyzer_version": "static/1.4+0.1.0+aa4979fbd351",
+    "analyzer_version": "static/1.4+0.1.0+283e1ca5d4f2",
     "reason": "cold_miss"
   },
   "generated_at": "2026-01-01T00:00:00+0000"

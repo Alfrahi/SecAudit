@@ -4162,12 +4162,12 @@
     "reused_decode": false,
     "reused_decompile": false,
     "reused_findings": false,
-    "key": "5003437ec217ff43_627a5af43ca518cabf3b1006",
+    "key": "5003437ec217ff43_a1ad7ea8eb5d39be0f9f8ced",
     "tool_versions": {
       "apktool": "3.0.3",
       "jadx": "1.5.6"
     },
-    "analyzer_version": "static/1.4+0.1.0+aa4979fbd351",
+    "analyzer_version": "static/1.4+0.1.0+283e1ca5d4f2",
     "reason": "cold_miss"
   },
   "generated_at": "2026-01-01T00:00:00+0000"
