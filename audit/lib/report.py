@@ -84,6 +84,7 @@ from .report_score import (
     _thirdparty_weight,
     explain_score,
     format_explain_score_text,
+    folded_lead_count,
     partition_app_findings,
 )
 from .report_diff import (
@@ -296,6 +297,10 @@ def render_app(apk: Path, include_potential: bool = False,
     sdk_findings = [f for f in defects if f.get("origin") == "sdk"]
     app_findings = [f for f in defects if f.get("origin") != "sdk"]
     primary, potential_leads, refuted = partition_app_findings(app_findings, include_potential=include_potential)
+    # The partition empties potential_leads under --include-potential; this
+    # recomputes the folded lead population so Appendix B and the JSON/SARIF
+    # lead counts state how many leads were folded.
+    folded_lead_n = folded_lead_count(app_findings) if include_potential else 0
     honesty_note = _honesty_note(len(potential_leads), weights=weights, include_potential=include_potential)
 
     sev_table = _table(primary)
@@ -385,16 +390,9 @@ def render_app(apk: Path, include_potential: bool = False,
         include_potential=include_potential,
     )
     framework = _framework_of(inv, slug, cfg=c)
-    # With --include-potential the partition folds the leads into primary and
-    # empties potential_leads; recompute the unfolded lead population so
-    # Appendix B states how many leads §1 now carries instead of "Count: 0".
-    folded_lead_count = 0
-    if include_potential:
-        _, unfolded_leads, _ = partition_app_findings(app_findings, include_potential=False)
-        folded_lead_count = len(unfolded_leads)
     appendix_b = _appendix_b(
         potential_leads, weights=weights, include_potential=include_potential, cfg=c,
-        folded_lead_count=folded_lead_count,
+        folded_lead_count=folded_lead_n,
     )
     # Optional AI triage: experimental, double-gated, rendered only inside
     # Appendix B.  Disabled (the default) contributes nothing, so reports stay
@@ -566,6 +564,7 @@ def render_app(apk: Path, include_potential: bool = False,
         "suppressed": sup_section,
         "suppressed_findings": [redact_finding(f) for f in suppressed],
         "potential_leads": [redact_finding(f) for f in potential_leads],
+        "folded_lead_count": folded_lead_n,
         "arbitration_section": arbitration_section,
         "sbom_section": sbom_section,
         "honesty_note": honesty_note,
@@ -625,6 +624,9 @@ def build_json_report_doc(
     sdk_findings = [f for f in defects if f.get("origin") == "sdk"]
     app_findings = [f for f in defects if f.get("origin") != "sdk"]
     primary, potential_leads, refuted = partition_app_findings(app_findings, include_potential=include_potential)
+    # Same helper render_app uses: the partition empties potential_leads under
+    # --include-potential, and the folded count must not drift from §1.
+    folded_lead_n = folded_lead_count(app_findings) if include_potential else 0
     honesty_note = _honesty_note(len(potential_leads), weights=weights, include_potential=include_potential)
     platform_val = _resolve_report_platform(apk, inv, static_data if isinstance(static_data, dict) else {}, raw_findings)
     ts_iso = C.now_iso()
@@ -644,6 +646,10 @@ def build_json_report_doc(
         "honesty_note": honesty_note,
         "suppressed_findings": [redact_finding(f) for f in suppressed],
         "potential_leads": [redact_finding(f) for f in potential_leads],
+        # How many leads --include-potential folded into the primary findings
+        # instead of listing them (0 otherwise), so JSON/SARIF consumers can
+        # reconstruct the full lead population the way Appendix B states it.
+        "folded_lead_count": folded_lead_n,
         # Part of every JSON report (render_json emits the buckets in both
         # modes), not only --compact-json, so default-format snapshots carry
         # the full population a cross-run comparison gates on.
@@ -685,6 +691,12 @@ def build_json_report_doc(
         if plugins_status:
             context["plugin_status"] = plugins_status
     return json.loads(render_json(primary, context=context, compact=compact_json))
+
+
+# Provenance label appended to SUMMARY.md rows and coverage notes that were
+# carried over from a previous run (kept inside the last cell / after the
+# note text, so re-parsing stays idempotent).
+_CARRIED_MARKER = "_(from previous run)_"
 
 
 def _parse_existing_summary(text: str) -> tuple[dict[str, str], dict[str, str]]:
@@ -761,6 +773,14 @@ def run(apks: list[Path], fail_on: str | None = None,
             existing_rows, existing_notes = _parse_existing_summary(summary.read_text(encoding="utf-8"))
         except Exception as exc:
             C.warn(f"cannot read existing {summary}: {exc}")
+        else:
+            # A SUMMARY without a recognisable application table yields no
+            # rows: every carried row would silently vanish and the rewrite
+            # would read as a fresh single-app run, so say so — even when the
+            # coverage notes below it are still parsable.
+            if not existing_rows:
+                C.warn(f"existing {summary.name} has no parsable application rows; "
+                       "previous summary rows will not be carried over")
     current_rows: dict[str, str] = {}
     current_notes: dict[str, str] = {}
     worst_eligible = "info"
@@ -871,12 +891,29 @@ def run(apks: list[Path], fail_on: str | None = None,
     merged_rows = dict(existing_rows)
     merged_rows.update(current_rows)
 
+    # Apps not re-rendered this run keep their previous row verbatim — a
+    # deliberate cross-run high-water mark so incremental runs do not erase
+    # other apps.  A reader must be able to tell carried data apart from this
+    # run's numbers, so carried rows (and their coverage notes) are labelled
+    # inside the last cell; the app-name key is untouched, making the marker
+    # idempotent under _parse_existing_summary on the next run.
+    for name, row in merged_rows.items():
+        if name in current_rows or _CARRIED_MARKER in row:
+            continue
+        trimmed = row.rstrip()
+        body = trimmed[:-1].rstrip() if trimmed.endswith("|") else trimmed
+        merged_rows[name] = f"{body} {_CARRIED_MARKER} |"
+
     merged_notes = dict(existing_notes)
     for name in current_rows:
         if name in current_notes:
             merged_notes[name] = current_notes[name]
         else:
             merged_notes.pop(name, None)
+    for name, note in merged_notes.items():
+        if name in current_rows or _CARRIED_MARKER in note:
+            continue
+        merged_notes[name] = note.rstrip() + f" {_CARRIED_MARKER}"
 
     notes_block = ""
     if merged_notes:
@@ -995,7 +1032,7 @@ __all__ = [
     "_backfill_metadata", "_corroborate_webview_trust",
     "_rule_occurrences", "_rule_occurrences_section",
     "_merge_into", "_merge_duplicates", "_active_weights",
-    "_is_lead", "_thirdparty_weight", "_sdk_findings_cap", "_score",
+    "_is_lead", "folded_lead_count", "_thirdparty_weight", "_sdk_findings_cap", "_score",
     "_honesty_note", "_engagement_block", "_zap_scope_note",
     "_active", "_stale_after_days", "_framework_of", "_framework_block",
     "_framework_limit", "_static_coverage_limit", "_masvs_table", "_appendix_b",

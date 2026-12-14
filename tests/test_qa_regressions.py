@@ -9,6 +9,7 @@ device, no real external analyzer binary.
 from __future__ import annotations
 
 import io
+import re
 import json
 import os
 import subprocess
@@ -83,11 +84,15 @@ class TestRenderEscapesUntrustedFindingText(unittest.TestCase):
             "sdk_package": "com.evil\n### Injected",
         }])
         lines = sec.splitlines()
-        # The package heading's newline was flattened, so "### Injected" never
-        # becomes its own heading line.
-        self.assertFalse(any(ln.startswith("### Injected") for ln in lines),
+        # The package heading's newline was flattened, so an injected
+        # "### Injected" line never appears as its own heading at any level
+        # (the flattened text may ride along inside the package heading).
+        self.assertFalse(any(re.match(r"^#+\s*Injected\b", ln) for ln in lines),
                          f"sdk_package injected a heading line: {sec}")
-        self.assertIn("### com.evil", sec)
+        # The package heading is an exact h4 line (part of the §4 > package >
+        # finding heading hierarchy) — level-pinned, not a loose substring.
+        self.assertTrue(any(ln == "#### com.evil ### Injected (1 finding(s) — 1 medium)" for ln in lines),
+                        f"package heading missing or wrong level: {sec}")
 
 
 # ---------------------------------------------------------------------------

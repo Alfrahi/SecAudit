@@ -71,8 +71,8 @@
     "suppressed": "",
     "arbitration_section": "",
     "sbom_section": "\n## Software Bill of Materials (SBOM)\n\nSCA stage was not run; bundled library inventory not assessed.\n",
-    "honesty_note": "Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); 1 potential lead(s) are itemised in Appendix B and cannot gate the build.",
-    "appendix_b": "\n## Appendix B \u2014 Analyst triage (unverified leads)\n\n**Count:** 1\n\n_Potential findings represent heuristic leads that carry reduced weight (0.35) in the risk score and cannot gate the build._\n\n### B1. Symmetric cipher used without an IV\n\n- **ID:** CRYPTO-NOIV\n- **Severity:** Informational\n- **MASVS:** MASVS-CRYPTO-1\n- **Confidence:** potential\n- **Source:** static\n- **Location:** `com/secaudit/fixture/clean/MainActivity.java:74`\n- **Evidence:** 1 occurrence(s) across 1 file(s) [static call site: encryptWithKeystore]\n**More:** `com/secaudit/fixture/clean/MainActivity.java:74`\n- **CWE:** CWE-329\n- **Description:** CBC/CTR/GCM/CFB/OFB transformation in use; confirm every Cipher.init supplies an IvParameterSpec/GCMParameterSpec.\n- **Remediation:** Generate a cryptographically random IV for every encryption operation and prepend/store it with the ciphertext.\n- **Verification:** Check that CBC/CTR/GCM/CFB/OFB encryption calls initialize with a new IvParameterSpec or GCMParameterSpec.\n```text\nCipher cipher = Cipher.getInstance(\"AES/GCM/NoPadding\");\n```\n"
+    "honesty_note": "Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); 1 potential lead(s) are itemised in Appendix B and cannot fail the --fail-on severity gate unless --fail-on-confidence potential is selected (a new lead can still trip --fail-on-regression).",
+    "appendix_b": "\n## Appendix B \u2014 Analyst triage (unverified leads)\n\n**Count:** 1\n\n_Potential findings represent heuristic leads that carry reduced weight (0.35) in the risk score and cannot fail `--fail-on` unless `--fail-on-confidence potential` is selected; a new lead can still trip `--fail-on-regression`._\n\n### B1. Symmetric cipher used without an IV\n\n- **ID:** CRYPTO-NOIV\n- **Severity:** Informational\n- **MASVS:** MASVS-CRYPTO-1\n- **Confidence:** potential\n- **Source:** static\n- **Location:** `com/secaudit/fixture/clean/MainActivity.java:74`\n- **Evidence:** 1 occurrence(s) across 1 file(s) [static call site: encryptWithKeystore]\n**More:** `com/secaudit/fixture/clean/MainActivity.java:74`\n- **CWE:** CWE-329\n- **Description:** CBC/CTR/GCM/CFB/OFB transformation in use; confirm every Cipher.init supplies an IvParameterSpec/GCMParameterSpec.\n- **Remediation:** Generate a cryptographically random IV for every encryption operation and prepend/store it with the ciphertext.\n- **Verification:** Check that CBC/CTR/GCM/CFB/OFB encryption calls initialize with a new IvParameterSpec or GCMParameterSpec.\n```text\nCipher cipher = Cipher.getInstance(\"AES/GCM/NoPadding\");\n```\n"
   },
   "findings": [
     {
@@ -283,6 +283,7 @@
       }
     }
   ],
+  "leads_folded_count": 0,
   "positives": [
     {
       "rule_id": "MANIFEST-PINNING",

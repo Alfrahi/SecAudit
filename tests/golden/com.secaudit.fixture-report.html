@@ -36,7 +36,7 @@ ul { padding-left: 2em; }
 <strong>Assessed:</strong> 2026-01-01T00:00:00+0000<br>
 <strong>Method:</strong> OWASP MASVS v2 / MASTG static + dynamic (client-side only)</p>
 <p><strong>Engagement:</strong> Local Services Android App Audit</p>
-<p>_Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); 12 potential lead(s) are itemised in Appendix B and cannot gate the build._</p>
+<p>_Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); 12 potential lead(s) are itemised in Appendix B and cannot fail the --fail-on severity gate unless --fail-on-confidence potential is selected (a new lead can still trip --fail-on-regression)._</p>
 <h2 id="1-summary">1. Summary</h2>
 <table>
 <tr><th>Severity</th><th>Count</th></tr>
@@ -650,7 +650,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <p>SCA stage was not run; bundled library inventory not assessed.</p>
 <h2 id="appendix-b-analyst-triage-unverified-leads">Appendix B — Analyst triage (unverified leads)</h2>
 <p><strong>Count:</strong> 12</p>
-<p>_Potential findings represent heuristic leads that carry reduced weight (0.35) in the risk score and cannot gate the build._</p>
+<p>_Potential findings represent heuristic leads that carry reduced weight (0.35) in the risk score and cannot fail <code>--fail-on</code> unless <code>--fail-on-confidence potential</code> is selected; a new lead can still trip <code>--fail-on-regression</code>._</p>
 <h3 id="b1-key-material-stored-outside-android-keystore">B1. Key material stored outside Android Keystore</h3>
 <ul>
 <li><strong>ID:</strong> CRYPTO-KEYSTORE</li>

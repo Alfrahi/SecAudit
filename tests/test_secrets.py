@@ -244,7 +244,7 @@ class TestThirdPartyPartitioning(unittest.TestCase):
         # Default report has zero SDK rows and no Third-Party Dependencies section
         rep_path = R.render_app(fake_apk).path
         rep_content = rep_path.read_text(encoding="utf-8")
-        self.assertNotIn("## 4.1 Third-Party Dependencies", rep_content)
+        self.assertNotIn("### 4.1 Third-Party Dependencies", rep_content)
         self.assertNotIn("Third-party SDK findings", rep_content)
 
         # Now add an SDK finding
@@ -264,8 +264,22 @@ class TestThirdPartyPartitioning(unittest.TestCase):
         rep_path2 = R.render_app(fake_apk).path
         rep_content2 = rep_path2.read_text(encoding="utf-8")
 
-        self.assertIn("## 4.1 Third-Party Dependencies", rep_content2)
-        self.assertIn("### com.google.firebase", rep_content2)
+        # Heading levels are pinned as exact lines so a drift to a deeper or
+        # shallower level cannot pass as a substring.
+        rep_lines2 = rep_content2.splitlines()
+        findings_part = rep_content2.split("## 4. Findings", 1)[1].split("## 5. Methodology", 1)[0]
+        self.assertIn("### 4.1 Third-Party Dependencies", rep_lines2)
+        # An h3 subsection of §4: it renders inside the Findings section (an
+        # "##"-level heading numbered 4.1 would read as a top-level section).
+        self.assertIn("### 4.1 Third-Party Dependencies", findings_part.splitlines())
+        # Packages nest under the section (h4) and their finding blocks under
+        # the package (h5) — not as siblings of the section heading.
+        self.assertIn("#### com.google.firebase (1 finding(s) — 1 high)", rep_lines2)
+        self.assertLess(
+            findings_part.index("### 4.1 Third-Party Dependencies"),
+            findings_part.index("#### com.google.firebase"),
+        )
+        self.assertIn("##### 1. Command execution in SDK", findings_part.splitlines())
         self.assertIn("Command execution in SDK", rep_content2)
         self.assertIn("| Third-party SDK findings | 1 |", rep_content2)
         self.assertIn("Third-party SDK findings are weighted at", rep_content2)
@@ -286,7 +300,7 @@ class TestThirdPartyPartitioning(unittest.TestCase):
             for i in range(1, 6)
         ]
         section = R._thirdparty_section(sdk_findings, cap=2, weight=0.5)
-        self.assertIn("### com.example.sdk (5 finding(s)", section)
+        self.assertIn("#### com.example.sdk (5 finding(s)", section)
         self.assertIn("SDK Issue 1", section)
         self.assertIn("SDK Issue 2", section)
         self.assertNotIn("SDK Issue 3", section)
@@ -365,8 +379,8 @@ class TestThirdPartyPartitioning(unittest.TestCase):
 
         rep_path = R.render_app(fake_apk).path
         rep_content = rep_path.read_text(encoding="utf-8")
-        self.assertIn("## 4.1 Third-Party Dependencies", rep_content)
-        self.assertIn("### com.google.firebase", rep_content)
+        self.assertIn("### 4.1 Third-Party Dependencies", rep_content.splitlines())
+        self.assertIn("#### com.google.firebase", rep_content)
 
         # Confirm score comparison
         sdk_only = [f for f in flat if f.get("origin") == "sdk"]

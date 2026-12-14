@@ -466,33 +466,44 @@ def _appendix_b(
     weights: dict[str, float],
     include_potential: bool = False,
     cfg: C.Config | dict | None = None,
+    *,
     folded_lead_count: int = 0,
 ) -> str:
     """Render Appendix B listing heuristic potential leads segregated from primary findings.
 
     ``folded_lead_count`` is the number of leads ``--include-potential`` folded
-    into §1 (the partition empties ``potential_leads`` in that mode, so the
-    caller must supply the count): the section must state it rather than read
-    as "no leads found".
+    into the primary population (the partition empties ``potential_leads`` in
+    that mode, so the caller must supply the count): the section must state it
+    rather than read as "no leads found".
     """
     pot_w = weights.get("potential", 0.35)
-    policy = (
-        f"Potential findings represent heuristic leads that carry reduced weight ({_format_weight(pot_w)}) "
-        "in the risk score and cannot gate the build."
-    )
     if include_potential:
+        # The branch's own facts: weights are 1.0 and the folded leads sit in
+        # the primary population, so they are eligible for `--fail-on` — but
+        # an explicit stricter `--fail-on-confidence` still overrides that.
+        policy = (
+            "Potential findings represent heuristic leads; `--include-potential` weights them 1.0 "
+            "(unweighted) in the risk score and counts them in §1 and itemises them in §4; "
+            "they are eligible for `--fail-on` unless an explicit stricter "
+            "`--fail-on-confidence` is selected."
+        )
         listing = (
             "None.\n" if folded_lead_count == 0
-            else f"All {folded_lead_count} lead(s) from this app are itemised in §1 as potential "
-            "findings (`--include-potential`).\n"
+            else f"All {folded_lead_count} lead(s) from this app are counted in §1 and itemised in §4 "
+            "as potential findings (`--include-potential`).\n"
         )
         return (
             "\n## Appendix B — Analyst triage (unverified leads)\n\n"
-            f"**Count:** {folded_lead_count} (all leads included in primary findings via "
+            f"**Count:** {folded_lead_count} (all leads included in the primary findings via "
             "`--include-potential`)\n\n"
             f"_{policy}_\n\n"
             f"{listing}"
         )
+    policy = (
+        f"Potential findings represent heuristic leads that carry reduced weight ({_format_weight(pot_w)}) "
+        "in the risk score and cannot fail `--fail-on` unless `--fail-on-confidence potential` "
+        "is selected; a new lead can still trip `--fail-on-regression`."
+    )
     ordered_leads = sorted(potential_leads, key=C.finding_sort_key)
     count = len(ordered_leads)
     blocks = "\n".join(_block(f, i, cfg=cfg, label_prefix="B") for i, f in enumerate(ordered_leads, 1)) if ordered_leads else "None.\n"
@@ -539,18 +550,24 @@ def _thirdparty_section(sdk_findings: list[dict], cap: int | None = None,
             )
         )
 
-        blocks = "\n".join(_block(f, idx + i, cfg=cfg) for i, f in enumerate(itemised))
+        # Packages are h4 children of the "### 4.1" section and their finding
+        # blocks h5, so the whole subsection nests under §4 instead of every
+        # heading rendering as a sibling.
+        blocks = "\n".join(_block(f, idx + i, cfg=cfg, heading_level=5) for i, f in enumerate(itemised))
         idx += len(itemised)
         cap_note = f"\n_{omitted} findings in {pkg_name} not itemised (cap {cap})._\n" if omitted > 0 else ""
         pkg_blocks.append(
-            f"### {pkg_name} ({total} finding(s) — {sev_summary})\n\n"
+            f"#### {pkg_name} ({total} finding(s) — {sev_summary})\n\n"
             f"{blocks}"
             f"{cap_note}"
         )
 
     w_str = _format_weight(weight)
     return (
-        "\n## 4.1 Third-Party Dependencies\n\n"
+        # An h3 subsection of §4 Findings, where the template places it: a
+        # "##"-level heading carrying a subsection number read as a top-level
+        # section numbered 4.1.
+        "\n### 4.1 Third-Party Dependencies\n\n"
         f"_Third-party SDK findings are weighted at {w_str} in the risk score "
         f"and capped at {cap} findings per package._\n\n"
         + "\n\n".join(pkg_blocks)
@@ -593,21 +610,25 @@ def _format_source(f: dict) -> str:
     corr = f.get("correlation") if isinstance(f.get("correlation"), dict) else {}
     is_linked = (len(srcs) > 1) or (corr.get("state") == "linked")
     if not is_linked:
-        return str(f.get("source") or "static")
+        return _clean_prose(f.get("source") or "static")
     order_idx = {name: i for i, name in enumerate(_SOURCE_DISPLAY_ORDER)}
-    ordered = sorted(srcs, key=lambda s: (order_idx.get(s, 99), s))
+    ordered = sorted((_clean_prose(s) for s in srcs), key=lambda s: (order_idx.get(s, 99), s))
     badges = " + ".join(f"{_PROVENANCE_ICONS.get(s, '🔹')} {s}" for s in ordered)
     return f"{badges} (source: {'+'.join(ordered)})"
 
 
-def _block(f: dict, idx: int, cfg: C.Config | dict | None = None, *, label_prefix: str = "") -> str:
+def _block(f: dict, idx: int, cfg: C.Config | dict | None = None, *,
+           label_prefix: str = "", heading_level: int = 3) -> str:
     # Everything that reaches a report passes through common.redact(): ZAP
     # alerts embed the request URL (whose query string can carry ?token=...)
     # and ZAP's own evidence text, and evidence lines are built by every
     # engine.  Redaction is idempotent, so this is applied regardless of the
     # rule, on top of static.py's scan-time snippet redaction.
     f = redact_finding(f)
-    loc = str(f.get("location") or "")
+    # Location lands inside a one-line code span: an embedded newline would
+    # close the span and let the remainder mint its own list/heading line,
+    # and an unbalanced backtick would leave the span open downstream.
+    loc = _prose_code(f.get("location"))
     # Evidence, method/class names and notes are app/tool-derived text that
     # lands inside one-line bullets: neutralise line/escape injection there
     # (``_clean_prose``) while keeping the value readable.
@@ -630,13 +651,23 @@ def _block(f: dict, idx: int, cfg: C.Config | dict | None = None, *, label_prefi
         if len(snip) > 600:
             rem = len(snip) - 600
             snip = f"{snip[:600]}\n... (truncated at 600 chars; {rem} more)"
-        snip = f"\n```text\n{snip}\n```"
-    cve = f" (CVSS {f.get('cvss')})" if f.get("cvss") else ""
+        # The snippet is intentionally multiline app/tool text and is not
+        # otherwise escaped, so its content could contain a ``` run that
+        # closes a fixed fence and injects report structure.  Use a fence one
+        # longer than the longest backtick run in the payload (min 3);
+        # _markdown_to_html closes a fence only at >= its opening length.
+        longest_run = max((len(m.group(0)) for m in re.finditer(r"`+", snip)), default=0)
+        fence = "`" * max(3, longest_run + 1)
+        snip = f"\n{fence}text\n{snip}\n{fence}"
+    cve = f" (CVSS {_clean_prose(f.get('cvss'))})" if f.get("cvss") else ""
     cap = _evidence_locations_cap(cfg=cfg)
     files = f.get("files") or []
     extra = ""
     if files:
-        safe_files = [str(x).replace("`", "'") for x in files[:cap]]
+        # Zip member names are attacker-controlled (a crafted APK can carry a
+        # "\n" in an entry name): prose-clean them, then neutralise backticks
+        # because each entry renders inside its own code span.
+        safe_files = [_clean_prose(x).replace("`", "'") for x in files[:cap]]
         extra = "\n**Files:** " + ", ".join(f"`{x}`" for x in safe_files)
         if len(files) > cap:
             extra += f" _(truncated; cap {cap})_"
@@ -655,7 +686,9 @@ def _block(f: dict, idx: int, cfg: C.Config | dict | None = None, *, label_prefi
         for item in raw_locs[:cap]:
             if not isinstance(item, dict) or not item.get("file"):
                 continue
-            fname = str(item["file"]).replace("`", "'")
+            # Same trust model as Files: decoded-APK paths, prose-cleaned so a
+            # newline or backtick cannot mint a line or break the code span.
+            fname = _prose_code(item["file"])
             line = item.get("line")
             loc_lbl = f"{fname}:{line}" if line else fname
             more.append(f"`{loc_lbl}`")
@@ -690,23 +723,24 @@ def _block(f: dict, idx: int, cfg: C.Config | dict | None = None, *, label_prefi
         if key == "impact" and raw_value and desc_norm and _norm(str(raw_value)) == desc_norm:
             continue
         # Defence in depth: load-time redaction already ran, but these fields
-        # are still app/plugin-derived prose — same CR/LF escaping as
-        # evidence/note so a newline cannot mint a bespoke list item here.
-        value = raw_value if key is None else _clean_prose(f.get(key))
+        # are still app/plugin-derived prose (CWE ids included — external
+        # analyzers supply them) — same CR/LF escaping as evidence/note so a
+        # newline cannot mint a bespoke list item here.
+        value = _clean_prose(raw_value)
         if value:
             lines.append(f"- **{label}:** {value}")
     arb = f.get("arbitration") or {}
     arb_state = arb.get("state")
     if arb_state == "corroborated":
-        lines.append(f"- **Arbitration:** Corroborated by runtime observation ({C.redact(str(arb.get('evidence')))})")
+        lines.append(f"- **Arbitration:** Corroborated by runtime observation ({_clean_prose(arb.get('evidence'))})")
     elif arb_state == "refuted_by_observation":
-        lines.append(f"- **Arbitration:** Downgraded from {arb.get('original_severity')} based on runtime observation ({C.redact(str(arb.get('evidence')))})")
+        lines.append(f"- **Arbitration:** Downgraded from {_clean_prose(arb.get('original_severity'))} based on runtime observation ({_clean_prose(arb.get('evidence'))})")
     corrob = f.get("corroboration") if isinstance(f.get("corroboration"), dict) else {}
     if corrob.get("state") == "taint_corroborated":
-        c_eng = C.redact(str(corrob.get("engine") or "flowdroid"))
-        c_rid = C.redact(str(corrob.get("rule_id") or "FLOW"))
+        c_eng = _clean_prose(corrob.get("engine") or "flowdroid")
+        c_rid = _prose_code(corrob.get("rule_id") or "FLOW")
         c_flows = int(corrob.get("flows") or 0)
-        c_ev = C.redact(str(corrob.get("evidence") or "")).strip()
+        c_ev = _clean_prose(corrob.get("evidence") or "").strip()
         c_msg = f"Taint flow corroborated via {c_eng} (`{c_rid}`, {c_flows} step(s))"
         if c_ev:
             c_msg += f" — {c_ev}"
@@ -717,9 +751,9 @@ def _block(f: dict, idx: int, cfg: C.Config | dict | None = None, *, label_prefi
         for entry in merged_ev[:3]:
             if not isinstance(entry, dict):
                 continue
-            m_eng = C.redact(str(entry.get("engine") or "external"))
-            m_rid = C.redact(str(entry.get("rule_id") or ""))
-            m_txt = C.redact(str(entry.get("evidence") or entry.get("snippet") or "")).strip()
+            m_eng = _clean_prose(entry.get("engine") or "external")
+            m_rid = _clean_prose(entry.get("rule_id") or "")
+            m_txt = _clean_prose(entry.get("evidence") or entry.get("snippet") or "").strip()
             if m_txt:
                 tag = f"{m_eng}/{m_rid}" if m_rid else m_eng
                 ev_parts.append(f"{tag}: {m_txt[:140]}")
@@ -727,33 +761,33 @@ def _block(f: dict, idx: int, cfg: C.Config | dict | None = None, *, label_prefi
             lines.append(f"- **Additional Engine Evidence:** {'; '.join(ev_parts)}")
     corr = f.get("correlation") if isinstance(f.get("correlation"), dict) else {}
     if corr.get("state") == "linked":
-        tier_label = C.redact(str(corr.get("match_tier") or "linked"))
-        join_key = C.redact(str(corr.get("join_key") or ""))
+        tier_label = _clean_prose(corr.get("match_tier") or "linked")
+        join_key = _clean_prose(corr.get("join_key") or "").replace("`", "'")
         join_suffix = f" (join: `{join_key}`)" if join_key else ""
         lines.append(f"- **Correlation:** Linked static+dynamic evidence via {tier_label}{join_suffix}")
     if f.get("needs_review") or corr.get("needs_review") or corr.get("state") in ("conflicting", "ambiguous"):
-        rev_reason = C.redact(str(corr.get("reason") or "conflicting or ambiguous correlation requires manual review"))
+        rev_reason = _clean_prose(corr.get("reason") or "conflicting or ambiguous correlation requires manual review")
         lines.append(f"- **Review Status:** `needs_review` — {rev_reason}")
     reach_val = str(f.get("reachability") or "").strip()
     reach_note = str(f.get("reachability_annotation") or "").strip()
     if reach_val and reach_val != "unknown" and reach_val != "permission_not_declared":
-        r_text = f"`{C.redact(reach_val)}`" + (f" — {C.redact(reach_note)}" if reach_note else "")
+        r_text = f"`{_prose_code(reach_val)}`" + (f" — {_clean_prose(reach_note)}" if reach_note else "")
         lines.append(f"- **Reachability:** {r_text}")
     elif reach_note and reach_val != "permission_not_declared":
-        lines.append(f"- **Reachability:** {C.redact(reach_note)}")
+        lines.append(f"- **Reachability:** {_clean_prose(reach_note)}")
     tb_val = str(f.get("trust_boundary") or "").strip()
     tb_note = str(f.get("trust_boundary_annotation") or "").strip()
     if tb_val or tb_note:
-        tb_text = (f"`{C.redact(tb_val)}`" if tb_val else "") + (
-            f" — {C.redact(tb_note)}" if (tb_val and tb_note) else C.redact(tb_note)
+        tb_text = (f"`{_prose_code(tb_val)}`" if tb_val else "") + (
+            f" — {_clean_prose(tb_note)}" if (tb_val and tb_note) else _clean_prose(tb_note)
         )
         lines.append(f"- **Trust Boundary:** {tb_text}")
     rt_urls = [str(u) for u in (f.get("runtime_webview_urls") or []) if str(u).strip()]
     if rt_urls:
-        lines.append(f"- **Runtime WebView URLs:** {', '.join(f'`{C.redact(u)}`' for u in rt_urls[:5])}")
+        lines.append(f"- **Runtime WebView URLs:** {', '.join(_CODE_SPAN + _prose_code(u) + _CODE_SPAN for u in rt_urls[:5])}")
     rt_bridges = [str(b) for b in (f.get("runtime_webview_bridges") or []) if str(b).strip()]
     if rt_bridges:
-        lines.append(f"- **Runtime WebView Bridges:** {', '.join(f'`{C.redact(b)}`' for b in rt_bridges[:5])}")
+        lines.append(f"- **Runtime WebView Bridges:** {', '.join(_CODE_SPAN + _prose_code(b) + _CODE_SPAN for b in rt_bridges[:5])}")
     metadata = ("\n" + "\n".join(lines)) if lines else ""
     reach_suffix = ""
     if reach_val == "permission_not_declared":
@@ -765,6 +799,8 @@ def _block(f: dict, idx: int, cfg: C.Config | dict | None = None, *, label_prefi
                 req_perms, _ = req
                 short_names = " or ".join(p.split(".")[-1] for p in req_perms)
                 reach_msg = f"(unreachable at runtime — no {short_names} declared)"
+        # The suffix lands inside the block heading, above all bullets.
+        reach_msg = _clean_prose(reach_msg)
         if reach_msg:
             reach_suffix = f" {reach_msg}"
     clean_title = _clean_cell(f.get("title"))
@@ -777,9 +813,11 @@ def _block(f: dict, idx: int, cfg: C.Config | dict | None = None, *, label_prefi
     occ = _occurrence_count(f)
     occ_line = f"\n- **Occurrences:** {occ}" if occ > 1 else ""
     source_line = _format_source(f)
-    return f"""### {label_prefix}{idx}. {title}
+    rid = _clean_prose(f.get("rule_id"))
+    hashes = "#" * max(2, min(6, int(heading_level)))
+    return f"""{hashes} {label_prefix}{idx}. {title}
 
-- **ID:** {f.get('rule_id')}{alias_line}
+- **ID:** {rid}{alias_line}
 - **Severity:** {C.SEV_LABEL.get(f.get('severity', 'info'), f.get('severity'))}
 - **MASVS:** {_clean_cell(f.get('masvs')) if str(f.get('masvs') or '').strip() else '—'}
 - **Confidence:** {f.get('confidence', 'potential')}
@@ -912,6 +950,9 @@ _MARKDOWN_CONTEXT_KEYS = frozenset({
 _NON_METADATA_CONTEXT_KEYS = frozenset({
     "suppressed_findings",
     "potential_leads",
+    # Emitted as the documented top-level leads_folded_count; a copy in
+    # metadata would duplicate it.
+    "folded_lead_count",
     "rule_summary",
     "control_coverage",
     "dynamic_coverage",
@@ -966,6 +1007,7 @@ def render_json(
             for f in (raw_ctx.get("potential_leads") or [])
             if isinstance(f, dict)
         ]
+        doc["leads_folded_count"] = int(raw_ctx.get("folded_lead_count") or 0)
         cov_data = dict(raw_ctx.get("coverage_data")) if isinstance(raw_ctx.get("coverage_data"), dict) else {}
         if "dynamic" not in cov_data and isinstance(raw_ctx.get("dynamic_coverage_data"), dict):
             cov_data["dynamic"] = raw_ctx["dynamic_coverage_data"]
@@ -975,6 +1017,9 @@ def render_json(
             doc["suppressed"] = [redact_finding(_ensure_canonical_v1(f)) for f in raw_ctx["suppressed_findings"]]
         if "potential_leads" in raw_ctx and isinstance(raw_ctx["potential_leads"], list):
             doc["leads"] = [redact_finding(_ensure_canonical_v1(f)) for f in raw_ctx["potential_leads"]]
+        # Unconditional in both modes (mirrors the compact branch) so the
+        # lead-count contract does not depend on the caller's context shape.
+        doc["leads_folded_count"] = int(raw_ctx.get("folded_lead_count") or 0)
     # Third-party, arbitration-refuted, and positive-control findings are part
     # of every JSON report (not only --compact-json) so a cross-run comparison
     # of default-format snapshots sees the full gating population instead of
@@ -1632,7 +1677,12 @@ def render_sarif(findings: list[dict], context: dict | None = None) -> str:
     if stages_map:
         run_props["stage_coverage"] = stages_map
     if "potential_leads" in ctx:
-        run_props["leads_count"] = len(ctx.get("potential_leads") or [])
+        # The full lead population: segregated Appendix-B leads plus any leads
+        # --include-potential folded into the primary findings (which empty
+        # potential_leads, so len() alone would under-report in that mode).
+        run_props["leads_count"] = (
+            int(ctx.get("folded_lead_count") or 0) + len(ctx.get("potential_leads") or [])
+        )
     if "suppressed_findings" in ctx:
         run_props["suppressed_count"] = len(ctx.get("suppressed_findings") or [])
     if "sdk_findings_list" in ctx:
@@ -1689,6 +1739,21 @@ def _inline_html(text: str) -> str:
     return "".join(rendered)
 
 
+def _prose_code(val) -> str:
+    """Prose-clean *val* for rendering inside a backtick code span.
+
+    ``_clean_prose`` neutralises CR/LF so nothing can mint a new line, but a
+    code span's delimiter itself is a backtick: an unbalanced one would leave
+    the span open downstream, so it is swapped for an apostrophe the same way
+    the ``Files:`` entries and ``_clean_cell`` handle it.
+    """
+    return _clean_prose(val).replace("`", "'")
+
+
+# Single inline-code delimiter used to wrap cleaned values in report prose.
+_CODE_SPAN = "`"
+
+
 def _heading_slug(text: str, seen: dict[str, int]) -> str:
     base = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-") or "section"
     cnt = seen.get(base, 0) + 1
@@ -1702,6 +1767,7 @@ def _markdown_to_html(text: str) -> str:
     toc: list[tuple[str, str]] = []
     seen_slugs: dict[str, int] = {}
     in_code = False
+    open_fence_len = 0
     code_lines: list[str] = []
     in_table = False
     table_header = True
@@ -1730,13 +1796,22 @@ def _markdown_to_html(text: str) -> str:
     for line in lines:
         s = line.strip()
         if s.startswith("```"):
+            run_len = len(s) - len(s.lstrip("`"))
             if in_code:
-                out.append("<pre><code>" + html.escape("\n".join(code_lines)) + "</code></pre>")
-                code_lines = []
-                in_code = False
+                # A closing fence must be backticks only and at least as long
+                # as the opening one: a shorter or content-bearing run inside
+                # the block is literal text, not a terminator.
+                if run_len >= open_fence_len and s == _CODE_SPAN * run_len:
+                    out.append("<pre><code>" + html.escape("\n".join(code_lines)) + "</code></pre>")
+                    code_lines = []
+                    in_code = False
+                    open_fence_len = 0
+                else:
+                    code_lines.append(line)
             else:
                 out.extend(close_blocks())
                 in_code = True
+                open_fence_len = run_len
             continue
         if in_code:
             code_lines.append(line)

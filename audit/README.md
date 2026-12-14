@@ -2135,9 +2135,14 @@ Ctrl-C saves the current target and then stops the whole stage.
 cross-app `reports/SUMMARY.md` (score, primary critical/high/medium counts — the same
 population §1 counts — total with `+N leads` / `+N sdk` / `+N arbitrated` annotations,
 coverage, and "Stage coverage notes", merging earlier application
-rows and notes across sequential runs). Every JSON report — with or without
-`--compact-json` — carries the `sdk_findings`, `refuted_findings` and
-`positives` buckets alongside `findings`/`leads`/`suppressed`, so a snapshot
+rows and notes across sequential runs). Rows and notes carried over for apps
+that were **not re-rendered in the current run** are labelled
+`_(from previous run)_` so previous-run numbers cannot be mistaken for
+current ones; the label is dropped when the app is re-rendered. Every JSON
+report — with or without `--compact-json` — carries the `sdk_findings`,
+`refuted_findings` and `positives` buckets alongside
+`findings`/`leads`/`suppressed` (plus `leads_folded_count`, the number of
+leads `--include-potential` folded into the primary findings), so a snapshot
 archived for `--compare` records the app's full population.
 
 **One population per number.** Every defect count answers the same question —
@@ -2183,7 +2188,7 @@ Per-app report anatomy:
 | 6 | Limitations | plus the framework coverage statement when applicable |
 | 7 | Suppressed findings (accepted risk) | baseline entries with reason and sign-off — still listed, just not scored |
 | — | Software Bill of Materials (SBOM) | always rendered: bundled library inventory from `sca.json` when SCA ran, or a note that SCA was not run |
-| App. B | Analyst triage (unverified leads) | heuristic potential leads carrying reduced score weight (0.35) and segregated from build gates; plus optional experimental AI triage hypotheses when explicitly enabled |
+| App. B | Analyst triage (unverified leads) | heuristic potential leads carrying reduced score weight (0.35) and kept out of `--fail-on` — unless `--fail-on-confidence potential` is selected, or `--include-potential` folds them into the primary population (weight 1.0, itemised in §4, `--fail-on`-eligible subject to an explicit stricter `--fail-on-confidence`); a new lead trips `--fail-on-regression` in either mode; plus optional experimental AI triage hypotheses when explicitly enabled |
 
 SARIF 2.1.0 outputs emit `MASVS-*` / `CWE-*` rule `helpUri` links when mapped
 and read tool `informationUri` (and unmapped rule `#rules` fallback) from
@@ -2230,7 +2235,11 @@ still names it. Third-party SDK findings and arbitration-refuted findings are
 appended the same way, each flagged with a `properties.origin: "sdk"` /
 `properties.arbitration: "refuted_by_observation"` property so a consumer can
 filter them exactly like the JSON `sdk_findings`/`refuted_findings` buckets
-(run-level `sdk_count`/`refuted_count` mirror `leads_count`/`suppressed_count`).
+(run-level `sdk_count`/`refuted_count` mirror `leads_count`/`suppressed_count`;
+`leads_count` is the app's full lead population — the segregated Appendix-B
+leads plus any leads `--include-potential` folded into the results, so it can
+exceed the JSON `leads` bucket, which is empty in that mode with the count in
+`leads_folded_count`).
 Without this, an app whose only defects are third-party would render
 `results: []`. Upgrade note: both buckets are new additions to `results`, so a
 pipeline that counts `results` or alerts on every open row will see new entries
@@ -2549,7 +2558,8 @@ versions by id rather than by line numbers that shift with every build.
   with an explicit count and policy statement.
 * Build gating (`report --fail-on SEV`, `all --fail-on SEV`) filters by
   `--fail-on-confidence` (defaulting to `likely`). A `potential` heuristic finding
-  alone cannot fail a build unless explicitly requested.
+  alone cannot fail the `--fail-on` severity gate unless explicitly requested
+  (a new lead can still trip `--fail-on-regression`).
 * `--include-potential` provides an escape hatch that sets all confidence weights
   to 1.0 and folds heuristic leads into primary findings and build gating.
 * Pattern matches (e.g. `SECRET-ASSIGN`) are meant to be triaged by a human;
@@ -2695,7 +2705,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1784 passed, 6 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1790 passed, 6 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .
