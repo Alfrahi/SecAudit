@@ -54,6 +54,7 @@ attacked or probed.
 32. [Tests](#tests)
 33. [Troubleshooting](#troubleshooting)
 34. [Adding a rule](#adding-a-rule)
+35. [Licensing](#licensing)
 
 ## Quick start
 
@@ -88,6 +89,8 @@ paths, `PATH`).
 
 ```
 sec-audit                    CLI wrapper (exec .venv/bin/python audit/audit.py)
+LICENSE / NOTICE             Apache-2.0 for SecAudit's own code; vendored-tool
+                             licenses + attributions itemised in NOTICE
 audit/
   audit.py         CLI entry point (argparse only; stage logic lives in lib/)
   config.json      tool paths, device policy, MobSF/ZAP settings, scan/report policy
@@ -2879,4 +2882,25 @@ time, never hand-maintained).
 
 Run the test suite afterwards, and `./sec-audit all` against the fixture as an
 end-to-end check.
+
+## Licensing
+
+SecAudit's own code — everything not listed in `NOTICE` as third-party — is
+licensed under the **Apache License 2.0** (see `LICENSE`; also declared as
+`license = "Apache-2.0"` in `pyproject.toml`). `NOTICE` itemises every vendored
+binary under `tools/` — apktool 3.0.3, jadx 1.5.6, OWASP dependency-check 13.0.0
+and OWASP ZAP 2.17.0, all unmodified Apache-2.0 releases with their license
+texts retained in-tree (apktool's are embedded in `apktool.jar`, referenced
+from `NOTICE`) — plus the attributed OWASP MASVS/MASTG/MASWE data extracts and
+vendored JSON schemas (CycloneDX Apache-2.0, SARIF per OASIS, SPDX per its
+upstream terms).
+
+The boundary that keeps this repository free of copyleft obligations is
+deliberate and test-pinned: GPL/AGPL/LGPL-licensed analyzers (APKiD,
+Objection, Semgrep, FlowDroid, Rizin, radare2) are **never vendored** — they
+are resolved at runtime and executed strictly as external subprocesses — and
+the AGPL-3.0 MobSF container image is pulled by `./sec-audit mobsf start`,
+never redistributed here. Python dependencies are pinned in `requirements.txt`
+and installed by pip, each under its own license. `audit/fixtures/debug.keystore`
+is a synthetic test keypair for the bundled fixtures, not a real credential.
 
