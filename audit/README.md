@@ -888,10 +888,15 @@ the manifest rule set below.
 | `NATIVE-JNI-EXPORT` | Exported JNI native entry points detected | info | MASVS-RESILIENCE-2 | CWE-749 | confirmed |
 | `NET-WEAK-CIPHER-SUITE` | Weak TLS cipher suite named in native library | high | MASVS-NETWORK-2 | CWE-327 | likely |
 
-### Smali fallback rules (14)
+### Smali fallback rules (53)
 
-Applied only when jadx produces no sources; ids are canonical so they dedupe
-with the equivalent Java findings in this catalogue.
+Applied when jadx produces no sources or omits specific classes (partial
+fallback); ids are canonical so they dedupe with the equivalent Java findings
+in this catalogue.  Nine rules carry a different default confidence per
+surface — `CODE-ZIP-SLIP` and `WEB-JS-ENABLED` are `potential` in jadx but
+`likely` in smali, the other seven are `likely` in jadx but `potential` in
+smali; in a partial-merge run the jadx value wins for a shared call site and
+smali-only findings keep the smali value.
 
 | Rule | Severity | MASVS | CWE | Confidence |
 |---|---|---|---|---|
@@ -909,6 +914,45 @@ with the equivalent Java findings in this catalogue.
 | `NET-CERT-PINNING` | info | MASVS-NETWORK-2 | CWE-295 | confirmed |
 | `PRIV-BROADCAST` | medium | MASVS-PRIVACY-1 | CWE-927 | potential |
 | `NET-WEAK-CIPHER-SUITE` | high | MASVS-NETWORK-2 | CWE-327 | likely |
+| `WEB-SSL-ERROR` | critical | MASVS-NETWORK-2 | CWE-295 | likely |
+| `NET-TRUST-ALL` | critical | MASVS-NETWORK-2 | CWE-295 | likely |
+| `NET-HOSTNAME` | critical | MASVS-NETWORK-2 | CWE-297 | likely |
+| `NET-SSLSOCKET-NO-HOSTNAME` | high | MASVS-NETWORK-1 | CWE-297 | potential |
+| `WEB-JS-BRIDGE` | high | MASVS-PLATFORM-2 | CWE-749 | likely |
+| `WEB-JS-ENABLED` | low | MASVS-PLATFORM-2 | CWE-749 | likely |
+| `WEB-FILE-ACCESS` | high | MASVS-PLATFORM-2 | CWE-79 | likely |
+| `WEB-UNIVERSAL-FILE-ACCESS` | high | MASVS-PLATFORM-2 | CWE-79 | likely |
+| `WEB-MIXED-CONTENT` | high | MASVS-NETWORK-1 | CWE-319 | likely |
+| `WEB-HTTPAUTH-PROCEED` | high | MASVS-NETWORK-2 | CWE-287 | potential |
+| `WEB-INTENT-SCHEME` | high | MASVS-PLATFORM-2 | CWE-926 | potential |
+| `WEB-INTENT-REDIRECT` | high | MASVS-PLATFORM-2 | CWE-926 | potential |
+| `WEB-EVALUATE-JS` | high | MASVS-PLATFORM-2 | CWE-79 | potential |
+| `CRYPTO-HARDCODED-KEY` | critical | MASVS-CRYPTO-1 | CWE-321 | confirmed |
+| `CRYPTO-KEYSTORE` | high | MASVS-CRYPTO-1 | CWE-922 | potential |
+| `CRYPTO-STATICIV` | high | MASVS-CRYPTO-2 | CWE-1204 | potential |
+| `CRYPTO-RSA-PKCS1` | high | MASVS-CRYPTO-2 | CWE-327 | likely |
+| `CRYPTO-WEAK-RSA-KEY` | high | MASVS-CRYPTO-2 | CWE-326 | likely |
+| `CRYPTO-INSECURE-PRNG` | high | MASVS-CRYPTO-1 | CWE-338 | potential |
+| `CRYPTO-PRNG-STATIC-SEED` | high | MASVS-CRYPTO-1 | CWE-337 | likely |
+| `CRYPTO-SIGNATURE-WEAK` | high | MASVS-CRYPTO-1 | CWE-347 | potential |
+| `CRYPTO-GCM-IV-REUSE` | high | MASVS-CRYPTO-2 | CWE-323 | potential |
+| `IPC-DYNAMIC-LOAD` | high | MASVS-RESILIENCE-2 | CWE-470 | likely |
+| `IPC-EXPLICIT-INTENT` | medium | MASVS-PLATFORM-3 | CWE-20 | potential |
+| `IPC-INTENT-REDIRECT` | high | MASVS-PLATFORM-3 | CWE-926 | potential |
+| `IPC-IMPLICIT-SERVICE-INTENT` | high | MASVS-PLATFORM-1 | CWE-927 | potential |
+| `IPC-PENDING-UNSAFE-IMPLICIT` | high | MASVS-PLATFORM-3 | CWE-1022 | likely |
+| `IPC-PENDING-MUTABLE` | medium | MASVS-PLATFORM-3 | CWE-1022 | potential |
+| `STORE-MODE` | high | MASVS-STORAGE-1 | CWE-732 | likely |
+| `STORE-SQLI` | high | MASVS-CODE-4 | CWE-89 | likely |
+| `STORE-PLAINTEXT` | medium | MASVS-STORAGE-1 | CWE-312 | likely |
+| `CODE-ZIP-SLIP` | high | MASVS-CODE-4 | CWE-22 | likely |
+| `LOG-SENSITIVE` | medium | MASVS-PRIVACY-1 | CWE-532 | potential |
+| `SECRET-STRIPE-KEY` | critical | MASVS-STORAGE-2 | CWE-798 | confirmed |
+| `SECRET-AWS-KEY` | critical | MASVS-STORAGE-2 | CWE-798 | confirmed |
+| `SECRET-PRIVATEKEY` | critical | MASVS-STORAGE-2 | CWE-798 | confirmed |
+| `SECRET-JWT-TOKEN` | high | MASVS-STORAGE-2 | CWE-798 | likely |
+| `SECRET-SLACK-WEBHOOK` | high | MASVS-STORAGE-2 | CWE-798 | confirmed |
+| `SECRET-ASSIGN` | high | MASVS-STORAGE-2 | CWE-798 | potential |
 
 ### Code rules — Java/Kotlin (109)
 
