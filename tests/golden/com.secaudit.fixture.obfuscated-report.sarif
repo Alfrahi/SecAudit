@@ -3858,7 +3858,7 @@
         "suppressed_count": 0,
         "sdk_count": 0,
         "refuted_count": 0,
-        "honesty_note": "Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); 9 potential lead(s) are itemised in Appendix B and cannot gate the build."
+        "honesty_note": "Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); 9 potential lead(s) are itemised in Appendix B and cannot fail the --fail-on severity gate unless --fail-on-confidence potential is selected (a new lead can still trip --fail-on-regression)."
       }
     }
   ]

@@ -1,12 +1,15 @@
 """Report core: scoring and deduplication, baseline and coverage, summary scope, the renderers, render_app's result mapping, and deduplication logging."""
 
 import copy
+import io
 import json
 import math
 import os
+import shutil
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -311,7 +314,13 @@ class TestReportScoringAndDeduplication(unittest.TestCase):
                 report_text = out_path.read_text(encoding="utf-8")
 
                 # Header honesty note mentions count of potential leads (byte-faithful to plan)
-                self.assertIn("Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); 2 potential lead(s) are itemised in Appendix B and cannot gate the build.", report_text)
+                self.assertIn(
+                    "Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); "
+                    "2 potential lead(s) are itemised in Appendix B and cannot fail the --fail-on "
+                    "severity gate unless --fail-on-confidence potential is selected (a new lead "
+                    "can still trip --fail-on-regression).",
+                    report_text,
+                )
 
                 # Section 1 severity table contains confirmed defect and lead row
                 self.assertIn("| High | 1 |", report_text)
@@ -336,7 +345,11 @@ class TestReportScoringAndDeduplication(unittest.TestCase):
                 # Test rendering with include_potential=True
                 out_unweighted = R.render_app(apk, include_potential=True).path
                 unweighted_text = out_unweighted.read_text(encoding="utf-8")
-                self.assertIn("Risk score unweighted (--include-potential active; potential leads weighted 1.0).", unweighted_text)
+                self.assertIn(
+                    "Risk score unweighted (--include-potential active; potential leads weighted 1.0 "
+                    "and eligible for --fail-on unless an explicit stricter --fail-on-confidence is selected).",
+                    unweighted_text,
+                )
                 findings_unweighted = unweighted_text.split("## 4. Findings")[1].split("## 5. Methodology")[0]
                 self.assertIn("Confirmed Vulnerability", findings_unweighted)
                 self.assertIn("Potential Heuristic Lead 1", findings_unweighted)
@@ -346,16 +359,43 @@ class TestReportScoringAndDeduplication(unittest.TestCase):
                 # Appendix B must state how many were folded — it must not
                 # read as "no leads found", and it must not re-itemise them.
                 self.assertIn(
-                    "**Count:** 2 (all leads included in primary findings via `--include-potential`)",
+                    "**Count:** 2 (all leads included in the primary findings via `--include-potential`)",
+                    appendix_unweighted,
+                )
+                # The honesty sentence states the branch's own facts: weight
+                # 1.0 (unweighted), §1 counting plus §4 itemisation, and gate
+                # eligibility subject to an explicit stricter threshold.
+                self.assertIn(
+                    "`--include-potential` weights them 1.0 (unweighted) in the risk score "
+                    "and counts them in §1 and itemises them in §4; they are eligible for "
+                    "`--fail-on` unless an explicit stricter `--fail-on-confidence` is selected.",
                     appendix_unweighted,
                 )
                 self.assertIn(
-                    "All 2 lead(s) from this app are itemised in §1 as potential findings",
+                    "All 2 lead(s) from this app are counted in §1 and itemised in §4 as potential findings",
                     appendix_unweighted,
                 )
                 self.assertNotIn("None.", appendix_unweighted)
                 self.assertNotIn("Potential Heuristic Lead 1", appendix_unweighted)
                 self.assertNotIn("Potential Heuristic Lead 2", appendix_unweighted)
+
+                # The machine-readable lead-count contract: with the leads
+                # folded, the JSON buckets are empty and the folded count is
+                # 2 in the written JSON, the compact JSON, and the SARIF run
+                # property.
+                doc_u = R.build_json_report_doc(apk, include_potential=True)
+                self.assertEqual(doc_u["leads"], [])
+                self.assertEqual(doc_u["leads_folded_count"], 2)
+                self.assertNotIn("folded_lead_count", doc_u.get("metadata") or {})
+                compact_doc = json.loads(R.render_json(doc_u["findings"], context={
+                    "potential_leads": [], "folded_lead_count": 2,
+                    "suppressed_findings": doc_u["suppressed"],
+                }, compact=True))
+                self.assertEqual(compact_doc["leads_folded_count"], 2)
+                sarif_u = json.loads(R.render_sarif(doc_u["findings"], context={
+                    "pkg": "com.example.app", "potential_leads": [], "folded_lead_count": 2,
+                }))
+                self.assertEqual(sarif_u["runs"][0]["properties"]["leads_count"], 2)
         finally:
             temp_dir.cleanup()
 
@@ -1058,6 +1098,99 @@ class TestReportSummaryScope(unittest.TestCase):
                 self.assertIn("com.app2", s3)
                 self.assertIn("critical", s3.lower())
 
+    def test_carried_over_summary_rows_are_labelled_from_previous_run(self):
+        """Rows kept for apps not re-rendered this run must be identifiable."""
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            work = p / "work"
+            reports = p / "reports"
+            work.mkdir()
+            reports.mkdir()
+
+            apk_paths = {}
+            for app in ("com.app1", "com.app2"):
+                app_work = work / app
+                app_work.mkdir()
+                apk = p / f"{app}.apk"
+                apk.write_bytes(b"PK...")
+                (app_work / "apk.path").write_text(str(apk))
+                C.write_json(app_work / "inventory.json", {"package": app, "sha256": app})
+                C.write_json(app_work / "static.json", {"package": app, "findings": []})
+                apk_paths[app] = apk
+
+            with mock.patch.dict("os.environ", {"SECAUDIT_WORK_DIR": str(work), "SECAUDIT_REPORTS_DIR": str(reports)}):
+                C.CONFIG.setdefault("paths", {})["work"] = str(work)
+                C.CONFIG.setdefault("paths", {})["reports"] = str(reports)
+
+                def row_for(text, app):
+                    return next(line for line in text.splitlines() if line.startswith(f"| {app} |"))
+
+                R.run([apk_paths["com.app1"]])
+                s1 = (reports / "SUMMARY.md").read_text(encoding="utf-8")
+                self.assertNotIn("_(from previous run)_", s1)
+
+                # app1 is carried into app2's run: labelled, app2 fresh.
+                R.run([apk_paths["com.app2"]])
+                s2 = (reports / "SUMMARY.md").read_text(encoding="utf-8")
+                self.assertIn("_(from previous run)_", row_for(s2, "com.app1"))
+                self.assertNotIn("_(from previous run)_", row_for(s2, "com.app2"))
+
+                def note_for(text, app):
+                    notes_part = text.split("### Stage coverage notes")[-1]
+                    return next(line for line in notes_part.splitlines() if line.startswith(f"- `{app}`:"))
+
+                # The carried app's note is labelled; the fresh app's note is
+                # not (asserted per app, not on the whole notes tail).
+                self.assertIn("_(from previous run)_", note_for(s2, "com.app1"))
+                self.assertNotIn("_(from previous run)_", note_for(s2, "com.app2"))
+
+                # Re-rendering refreshes the row and drops the label.
+                R.run([apk_paths["com.app1"]])
+                s3 = (reports / "SUMMARY.md").read_text(encoding="utf-8")
+                self.assertNotIn("_(from previous run)_", row_for(s3, "com.app1"))
+                self.assertNotIn("_(from previous run)_", note_for(s3, "com.app1"))
+                # app2 is carried a second time: row and note each labelled
+                # exactly once (no marker accumulation across carries).
+                self.assertEqual(row_for(s3, "com.app2").count("_(from previous run)_"), 1)
+                self.assertEqual(note_for(s3, "com.app2").count("_(from previous run)_"), 1)
+
+    def test_carried_row_survives_deleted_work_dir(self):
+        """A carried row comes from the previous summary, not from disk state."""
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            work = p / "work"
+            reports = p / "reports"
+            work.mkdir()
+            reports.mkdir()
+
+            app_work = work / "com.app1"
+            app_work.mkdir()
+            apk1 = p / "app1.apk"
+            apk1.write_bytes(b"PK...")
+            (app_work / "apk.path").write_text(str(apk1))
+            C.write_json(app_work / "inventory.json", {"package": "com.app1", "sha256": "111"})
+            C.write_json(app_work / "static.json", {"package": "com.app1", "findings": []})
+
+            with mock.patch.dict("os.environ", {"SECAUDIT_WORK_DIR": str(work), "SECAUDIT_REPORTS_DIR": str(reports)}):
+                C.CONFIG.setdefault("paths", {})["work"] = str(work)
+                C.CONFIG.setdefault("paths", {})["reports"] = str(reports)
+
+                R.run([apk1])
+                # The app's work dir is gone (cleaned or moved); its summary
+                # row must survive as a labelled carried row, not vanish.
+                shutil.rmtree(app_work)
+                apk2 = p / "app2.apk"
+                apk2.write_bytes(b"PK...")
+                app2_work = work / "com.app2"
+                app2_work.mkdir()
+                (app2_work / "apk.path").write_text(str(apk2))
+                C.write_json(app2_work / "inventory.json", {"package": "com.app2", "sha256": "222"})
+                C.write_json(app2_work / "static.json", {"package": "com.app2", "findings": []})
+                R.run([apk2])
+                s2 = (reports / "SUMMARY.md").read_text(encoding="utf-8")
+                row1 = next(line for line in s2.splitlines() if line.startswith("| com.app1 |"))
+                self.assertIn("_(from previous run)_", row1)
+
     def test_coverage_notes_merge_and_stale_removal(self):
         with tempfile.TemporaryDirectory() as td:
             p = Path(td)
@@ -1111,6 +1244,69 @@ class TestReportSummaryScope(unittest.TestCase):
                 self.assertIn("com.app1", s3)
                 notes_part = s3.split("### Stage coverage notes")[-1] if "### Stage coverage notes" in s3 else ""
                 self.assertNotIn("`com.app1`", notes_part)
+
+    def test_rowless_summary_with_parsable_notes_warns_about_lost_rows(self):
+        """No parsable application rows must be disclosed even when notes parse."""
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            work = p / "work"
+            reports = p / "reports"
+            work.mkdir()
+            reports.mkdir()
+            app_work = work / "com.app1"
+            app_work.mkdir()
+            apk = p / "app1.apk"
+            apk.write_bytes(b"PK...")
+            (app_work / "apk.path").write_text(str(apk))
+            C.write_json(app_work / "inventory.json", {"package": "com.app1", "sha256": "111"})
+            C.write_json(app_work / "static.json", {"package": "com.app1", "findings": []})
+            # Damaged SUMMARY: application table header gone, but one valid
+            # note line survives — the row loss must still be disclosed.
+            (reports / "SUMMARY.md").write_text(
+                "### Stage coverage notes\n\n- `com.app0`: not run: static\n",
+                encoding="utf-8",
+            )
+            with mock.patch.dict("os.environ", {"SECAUDIT_WORK_DIR": str(work), "SECAUDIT_REPORTS_DIR": str(reports)}):
+                C.CONFIG.setdefault("paths", {})["work"] = str(work)
+                C.CONFIG.setdefault("paths", {})["reports"] = str(reports)
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    R.run([apk])
+                self.assertIn("no parsable application rows", buf.getvalue())
+
+    def test_carried_ragged_row_is_repaired_and_labelled(self):
+        """A carried row without a closing pipe still ends as a well-formed row."""
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td)
+            work = p / "work"
+            reports = p / "reports"
+            work.mkdir()
+            reports.mkdir()
+            app_work = work / "com.app1"
+            app_work.mkdir()
+            apk = p / "app1.apk"
+            apk.write_bytes(b"PK...")
+            (app_work / "apk.path").write_text(str(apk))
+            C.write_json(app_work / "inventory.json", {"package": "com.app1", "sha256": "111"})
+            C.write_json(app_work / "static.json", {"package": "com.app1", "findings": []})
+            # Hand-edited SUMMARY: a complete-but-ragged carried row (no
+            # closing pipe, so one cell short of the 7-cell header).
+            (reports / "SUMMARY.md").write_text(
+                "# Engagement Summary\n\n"
+                "| Application | Risk | Critical | High | Medium | Total | Coverage |\n"
+                "|---|---|---|---|---|---|---|\n"
+                "| com.app0 | 10/100 (good) | 0 | 0 | 0 | 0 | static ok\n",
+                encoding="utf-8",
+            )
+            with mock.patch.dict("os.environ", {"SECAUDIT_WORK_DIR": str(work), "SECAUDIT_REPORTS_DIR": str(reports)}):
+                C.CONFIG.setdefault("paths", {})["work"] = str(work)
+                C.CONFIG.setdefault("paths", {})["reports"] = str(reports)
+                R.run([apk])
+                s2 = (reports / "SUMMARY.md").read_text(encoding="utf-8")
+                row0 = next(line for line in s2.splitlines() if line.startswith("| com.app0 |"))
+                self.assertTrue(row0.endswith("|"), row0)
+                self.assertEqual(len([c for c in row0.split("|") if c.strip() != ""]), 7)
+                self.assertIn("_(from previous run)_", row0)
 
     def test_unreadable_existing_summary_handled_gracefully(self):
         with tempfile.TemporaryDirectory() as td:

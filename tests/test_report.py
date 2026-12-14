@@ -1394,7 +1394,7 @@ class TestReportSortingAndOrder(unittest.TestCase):
                 loaded[3],  # IPC-EXEC high/potential
                 loaded[2],  # WEB-SSL-ERROR critical/potential
             ]
-            app_b = R._appendix_b(leads, R._active_weights(cfg=cfg))
+            app_b = R._appendix_b(leads, R._active_weights(cfg=cfg), folded_lead_count=0)
             self.assertLess(app_b.index("WEB-SSL-ERROR"), app_b.index("IPC-EXEC"))
             self.assertLess(app_b.index("IPC-EXEC"), app_b.index("STORE-PLAINTEXT"))
             self.assertIn("### B1. Critical potential lead", app_b)
@@ -1457,6 +1457,74 @@ class TestReportSortingAndOrder(unittest.TestCase):
         body_lines = blk.splitlines()
         self.assertFalse(any(line.strip() == "- **Injected:** fake remediation" for line in body_lines))
         self.assertFalse(any(line.strip() == "## Fake heading" for line in body_lines))
+
+        # Same one-line-bullet rule for the sibling identifier fields: the
+        # CWE bullet, the ID bullet and the Location code span are all fed
+        # analyzer/tool-derived text.
+        f2 = {
+            "rule_id": "STORE-PLAINTEXT\n- **Injected:** fake id",
+            "title": "Plaintext storage",
+            "severity": "high",
+            "confidence": "likely",
+            "masvs": "MASVS-STORAGE-1",
+            "location": "Db.java:10\n## Fake location heading",
+            "evidence": "plaintext db",
+            "cwe": "CWE-312\n- **Injected:** fake cwe",
+        }
+        blk2 = R._block(f2, 1)
+        self.assertIn("- **ID:** STORE-PLAINTEXT\\n- **Injected:** fake id", blk2)
+        self.assertIn("- **CWE:** CWE-312\\n- **Injected:** fake cwe", blk2)
+        self.assertIn("- **Location:** `Db.java:10\\n## Fake location heading`", blk2)
+        for marker in ("- **Injected:** fake id", "- **Injected:** fake cwe", "## Fake location heading"):
+            self.assertFalse(any(line.strip() == marker for line in blk2.splitlines()), marker)
+
+        # The remaining app/tool-derived fields share the same one-line-bullet
+        # trust model (files[] entries are crafted-APK zip member names):
+        # none of them may mint a standalone list item or heading.
+        injected = "\n- **Injected:** fake"
+        base = {
+            "rule_id": "R-1",
+            "title": "T",
+            "severity": "high",
+            "confidence": "likely",
+            "evidence": "e",
+            "location": "A.java:1",
+        }
+        cases = {
+            "source": "static" + injected,
+            "sources": [{"engine": "zap" + injected}],
+            "cvss": "7.5" + injected,
+            "files": ["lib/arm64/evil.so" + injected],
+            "locations": [{"file": "A.java" + injected, "line": 10}],
+            "arbitration": {"state": "refuted_by_observation", "evidence": "x" + injected,
+                            "original_severity": "high" + injected},
+            "corroboration": {"state": "taint_corroborated", "engine": "fd" + injected,
+                              "rule_id": "FLOW" + injected, "flows": 1, "evidence": "e" + injected},
+            "merged_evidence": [{"engine": "mobsf" + injected, "rule_id": "M" + injected,
+                                 "evidence": "e" + injected}],
+            "correlation": {"state": "conflicting", "reason": "why" + injected},
+            "reachability": "exported" + injected,
+            "reachability_annotation": "note" + injected,
+            "trust_boundary": "remote" + injected,
+            "trust_boundary_annotation": "note" + injected,
+            "runtime_webview_urls": ["http://x" + injected],
+            "runtime_webview_bridges": ["bridge" + injected],
+        }
+        for field, payload in cases.items():
+            blk_n = R._block({**base, field: payload}, 1)
+            self.assertFalse(
+                any(line.strip().startswith("- **Injected:** fake") for line in blk_n.splitlines()),
+                f"{field} minted a report line: {blk_n}",
+            )
+
+        # A snippet containing a ``` run must not close the code fence and
+        # inject a heading (the fence grows past the payload's longest run).
+        from lib import report_render as _RR
+
+        fence_f = {**base, "snippet": "code\n```\n## Injected\n```"}
+        html_f = _RR._markdown_to_html(R._block(fence_f, 1))
+        self.assertNotIn("<h2", html_f)
+        self.assertEqual(html_f.count("<pre><code>"), 1)
 
     def test_html_toc_lands_before_first_h1(self):
         f = {

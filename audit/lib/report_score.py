@@ -162,6 +162,17 @@ def _is_lead(f: dict) -> bool:
     return CONF_RANK.get(conf, 1) == 1
 
 
+def folded_lead_count(app_findings: list[dict]) -> int:
+    """Number of heuristic leads in the app population, regardless of mode.
+
+    ``partition_app_findings(include_potential=True)`` folds exactly this
+    population into its primary list and empties its leads list, so callers
+    that need to state how many leads were folded use this single pass.
+    ``_is_lead`` already excludes positive controls and refuted findings.
+    """
+    return sum(1 for f in app_findings if _is_lead(f))
+
+
 def partition_app_findings(
     app_findings: list[dict],
     include_potential: bool = False,
@@ -375,9 +386,14 @@ def format_explain_score_text(exp: dict[str, Any]) -> str:
 
 def _honesty_note(potential_count: int, weights: dict[str, float], include_potential: bool = False) -> str:
     if include_potential:
-        return "Risk score unweighted (--include-potential active; potential leads weighted 1.0)."
+        return (
+            "Risk score unweighted (--include-potential active; potential leads weighted 1.0 "
+            "and eligible for --fail-on unless an explicit stricter --fail-on-confidence is selected)."
+        )
     return (
         f"Risk score weights evidence (confirmed {_format_weight(weights['confirmed'])} / "
         f"likely {_format_weight(weights['likely'])} / potential {_format_weight(weights['potential'])}); "
-        f"{potential_count} potential lead(s) are itemised in Appendix B and cannot gate the build."
+        f"{potential_count} potential lead(s) are itemised in Appendix B and cannot fail the --fail-on "
+        "severity gate unless --fail-on-confidence potential is selected (a new lead can still trip "
+        "--fail-on-regression)."
     )

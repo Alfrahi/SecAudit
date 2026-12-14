@@ -8,7 +8,7 @@
 
 **Engagement:** Local Services Android App Audit
 
-_Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); 12 potential lead(s) are itemised in Appendix B and cannot gate the build._
+_Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); 12 potential lead(s) are itemised in Appendix B and cannot fail the --fail-on severity gate unless --fail-on-confidence potential is selected (a new lead can still trip --fail-on-regression)._
 
 ## 1. Summary
 
@@ -666,7 +666,7 @@ SCA stage was not run; bundled library inventory not assessed.
 
 **Count:** 12
 
-_Potential findings represent heuristic leads that carry reduced weight (0.35) in the risk score and cannot gate the build._
+_Potential findings represent heuristic leads that carry reduced weight (0.35) in the risk score and cannot fail `--fail-on` unless `--fail-on-confidence potential` is selected; a new lead can still trip `--fail-on-regression`._
 
 ### B1. Key material stored outside Android Keystore
 
