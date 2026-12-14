@@ -920,6 +920,18 @@ class TestAuditFixesRound2(unittest.TestCase):
         m = re.search(r"the (\d+)-rule code\n?set", readme)
         self.assertIsNotNone(m)
         self.assertEqual(int(m.group(1)), len(RC.RULES))
+        # The per-surface catalogue headings drift the same way the overview
+        # counts once did: pin each heading against its module.
+        m = re.search(r"### Native `\.so` rules \((\d+)\)", readme)
+        self.assertIsNotNone(m)
+        self.assertEqual(int(m.group(1)),
+                         len([r for r in RC.NATIVE_RULES if isinstance(r, dict)]))
+        m = re.search(r"### Smali fallback rules \((\d+)\)", readme)
+        self.assertIsNotNone(m)
+        self.assertEqual(int(m.group(1)), len(RC.SMALI_RULES))
+        m = re.search(r"### Manifest / resource / graph rules \((\d+)\)", readme)
+        self.assertIsNotNone(m)
+        self.assertEqual(int(m.group(1)), len(RM.MANIFEST_RULES))
 
 
 class TestRuleRefinements(unittest.TestCase):
