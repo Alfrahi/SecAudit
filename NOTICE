@@ -1,0 +1,86 @@
+SecAudit
+Copyright 2026 The SecAudit contributors
+
+SecAudit's own code is licensed under the Apache License, Version 2.0
+(the "License"); see the LICENSE file in this directory. You may not use
+this file except in compliance with the License, except that everything not
+listed below as third-party is covered by that license.
+
+-------------------------------------------------------------------------------
+Vendored binaries under tools/ (unmodified upstream releases, redistributed
+with their license texts retained in-tree):
+
+  * apktool 3.0.3 -- Apache-2.0 -- https://github.com/iBotPeaches/Apktool
+    The license texts are embedded in tools/apktool/apktool.jar:
+    META-INF/LICENSE.txt (Apache-2.0), META-INF/NOTICE.txt (Apache Commons
+    CLI), and the jar-root LICENSE covering the bundled smali/baksmali
+    (BSD-3-Clause-style, Copyright (c) 2010 Ben Gruver).
+
+  * jadx 1.5.6 -- Apache-2.0 -- https://github.com/skylot/jadx
+    License text: tools/jadx/LICENSE
+
+  * OWASP dependency-check CLI 13.0.0 -- Apache-2.0 --
+    https://github.com/dependency-check/DependencyCheck
+    License/notice texts: tools/dependency-check/LICENSE.txt,
+    tools/dependency-check/NOTICE.txt, tools/dependency-check/licenses/.
+    The third-party jars under tools/dependency-check/lib/ and the NVD
+    data cache under tools/dependency-check/data/ follow the upstream
+    notices summarised in NOTICE.txt (H2 dual MPL-1.1/EPL-1.0, jsoup,
+    jQuery, CWE and NVD data terms).
+
+  * OWASP ZAP 2.17.0 -- Apache-2.0 core -- https://github.com/zaproxy/zaproxy
+    License texts for ZAP and its bundled libraries: tools/zap/license/
+    (Apache-2.0 plus the texts of the embedded GPL-2.0/LGPL-3.0/OFL/BSD/
+    Artistic-licensed components). The 49 bundled add-ons under
+    tools/zap/plugin/ are licensed individually by their upstream authors
+    (declared in each add-on's upstream manifest/marketplace entry).
+
+Corresponding source for these unmodified releases is published by the
+upstream projects linked above; SecAudit does not modify them. The
+GPL-2.0/LGPL-3.0 texts in tools/zap/license/ belong to libraries bundled
+inside the upstream ZAP distribution, whose sources upstream publishes.
+
+-------------------------------------------------------------------------------
+Copyleft boundary (nothing copyleft-licensed is vendored):
+
+SecAudit never imports, bundles, or modifies GPL/AGPL/LGPL-licensed tools.
+Copyleft-licensed analyzers -- APKiD (GPL-3.0-or-later / Commercial dual
+license), Objection (GPL-3.0-only), Semgrep (LGPL-2.1-or-later), FlowDroid
+(LGPL-2.1), Rizin and radare2 (LGPL-3.0-or-later) -- are resolved at runtime
+from PATH, a separate analyzer venv, or the optional analyzer container, and
+are executed strictly as external subprocesses. The MobSF container image
+(opensecurity/mobile-security-framework-mobsf:latest, AGPL-3.0 upstream) is
+pulled by `./sec-audit mobsf start` and is never redistributed by this
+repository.
+
+-------------------------------------------------------------------------------
+Bundled data and schemas (tracked under audit/):
+
+  * audit/lib/catalog/masvs_v2.json, mastg_v2_android.json,
+    mastg_v2_ios.json, maswe_v1.json -- factual extracts (ids, titles,
+    mappings) of the OWASP MASVS v2.1.0, MASTG v2.0.0 and MASWE v1.0.0
+    standards, whose documentation is licensed CC BY-SA 4.0:
+    https://github.com/OWASP/masvs , https://github.com/OWASP/mastg ,
+    https://github.com/OWASP/maswe
+    (the source URL and release tag/commit of each extract are recorded
+    inside the files themselves).
+
+  * audit/schemas/cyclonedx-1.5.schema.json -- CycloneDX JSON schema,
+    Apache-2.0 -- https://github.com/CycloneDX/specification
+  * audit/schemas/sarif-schema-2.1.0.json -- OASIS SARIF 2.1.0 JSON schema
+    -- https://github.com/oasis-tcs/sarif-spec
+  * audit/schemas/spdx-2.3.schema.json -- SPDX 2.3 JSON schema --
+    https://github.com/spdx/spdx-spec
+  * audit/schemas/finding-v1.schema.json, baseline-v2.schema.json and
+    audit/lib/catalog/rule_taxonomy.json -- written for SecAudit.
+
+-------------------------------------------------------------------------------
+Python dependencies are pinned in requirements.txt / requirements-dev.txt and
+installed by pip (not vendored); each ships its own license in its
+distribution metadata (e.g. frida: wxWindows Library Licence 3.1;
+frida-tools: LGPL-2.0-or-later with WxWindows exception 3.1; requests:
+Apache-2.0; pytest, ruff, mypy, jsonschema: MIT; certifi, pathspec: MPL-2.0).
+
+audit/fixtures/debug.keystore is a synthetic debug keypair generated for the
+bundled test fixtures only. It is not a real credential and must never be
+used to sign production artifacts.
