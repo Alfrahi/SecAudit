@@ -8,12 +8,12 @@ from typing import Any
 from . import common as C
 from . import rules_code as RC
 from . import rules_manifest as RM
-from . import schema as SC
 from .static_common import (
-    _extract_java_kotlin_context,
+    _blank_comments_and_strings,
     _matching_paren,
     _split_top_level_args,
     _strip_comments_preserve_lines,
+    _TYPE_DECL_RE,
 )
 
 WEBVIEW_RULE_IDS = frozenset({
@@ -216,7 +216,11 @@ def classify_webview_url(
         low = url.lower()
         if low.startswith(("file:///android_asset/", "file:///android_res/")):
             return ("local_asset", C.redact(url))
-        if has_asset_loader and low.startswith(_TRUSTED_ASSET_LOADER_PREFIXES):
+        # appassets.androidplatform.net is the WebViewAssetLoader's fixed
+        # Play-Services domain: a URL there is local by definition even when
+        # the loader is built in a sibling class (per-class analysis no
+        # longer couples the two facts).
+        if low.startswith(_TRUSTED_ASSET_LOADER_PREFIXES):
             return ("local_asset", C.redact(url))
         if low == "about:blank":
             return ("local_blank", "about:blank")
@@ -288,6 +292,77 @@ def _extract_js_interface_catalog(
     return catalog
 
 
+
+
+
+def _class_decl_spans(
+    structural: str,
+) -> list[tuple[int, int, int, int, str, int]]:
+    """Every type declaration as ``(start_off, end_off, start_line, end_line, name, depth)``.
+
+    *structural* must be an offset-preserving copy of the source with string
+    literals and comments blanked (``_blank_comments_and_strings``), so a
+    ``class`` token inside a string cannot form a declaration and braces
+    inside strings cannot distort spans.  Kotlin ``object``, interfaces and
+    ``enum class`` bodies are boundaries too — the idiomatic home of a
+    WebView bridge singleton.  The span runs from the declaration to the
+    body's matching closing brace (start of file when the brace never
+    closes, so malformed jadx output stays attributable), so an inner class
+    declared and closed on one line cannot swallow the outer class's
+    remaining methods.  Same-named local classes collapse into one bucket by
+    design: findings cannot distinguish them either, so their spelling is
+    the coarsest honest attribution key.
+    """
+    decls: list[tuple[int, int, int, int, str, int]] = []
+    depth = 0
+    pos = 0
+    for m in _TYPE_DECL_RE.finditer(structural):
+        seg = structural[pos:m.start()]
+        depth += seg.count("{") - seg.count("}")
+        pos = m.start()
+        start_off = m.start()
+        start_line = structural.count("\n", 0, start_off) + 1
+        end_off = len(structural) - 1
+        open_p = structural.find("{", m.end())
+        if open_p != -1:
+            bal = 0
+            for i in range(open_p, len(structural)):
+                if structural[i] == "{":
+                    bal += 1
+                elif structural[i] == "}":
+                    bal -= 1
+                    if bal == 0:
+                        end_off = i
+                        break
+        end_line = structural.count("\n", 0, end_off) + 1
+        decls.append((start_off, end_off, start_line, end_line, m.group(1), depth))
+    return decls
+
+
+def _class_keys(
+    decls: list[tuple[int, int, int, int, str, int]], pkg: str
+) -> list[tuple[int, str]]:
+    """``(decl_index, attribution_key)`` per declaration, nested as ``Outer$Middle$Inner``.
+
+    Findings reference classes the way the component graph and rule context
+    extractors spell them — package-qualified with the full ``$``-joined
+    nesting chain — so the keys mirror that spelling for ``by_class`` lookups.
+    """
+    keys: list[tuple[int, str]] = []
+    stack: list[tuple[int, str]] = []  # (depth, qualifier) of enclosing types
+    for idx, (_so, _eo, _sl, _el, simple, depth) in enumerate(decls):
+        while stack and stack[-1][0] >= depth:
+            stack.pop()
+        parent = stack[-1][1] if stack else ""
+        if parent:
+            qual = f"{parent}${simple}"
+        else:
+            qual = f"{pkg}.{simple}" if pkg else simple
+        stack.append((depth, qual))
+        keys.append((idx, qual))
+    return keys
+
+
 def analyze_webview_surfaces(
     src_root: Path,
     *,
@@ -333,22 +408,104 @@ def analyze_webview_surfaces(
         if not _WEBVIEW_INDICATOR_RE.search(masked):
             continue
 
-        file_cls, _, _ = _extract_java_kotlin_context(raw_text, min(len(raw_text), 200), rel)
         pkg_m = re.search(r"^\s*package\s+([A-Za-z_][A-Za-z0-9_.]*)", masked, re.MULTILINE)
         pkg = pkg_m.group(1) if pkg_m else ""
-        top_cls_m = re.search(r"\bclass\s+([A-Za-z_][A-Za-z0-9_]*)\b", masked)
-        cls_name = f"{pkg}.{top_cls_m.group(1)}" if (pkg and top_cls_m) else (file_cls or SC.normalize_class_name(rel))
-
-        has_asset_loader = bool(_ASSET_LOADER_RE.search(masked))
-        intent_vars = {m.group(1) for m in _INTENT_VAR_DEF_RE.finditer(masked)}
-        file_has_intent_taint = bool(_INTENT_TAINT_RE.search(masked))
         is_kt_source = (
             (f.suffix == ".kt")
             or ("compiled from: " in raw_text and ".kt" in raw_text)
             or ("@kotlin.Metadata" in raw_text or "@Metadata" in raw_text)
         )
 
-        bridges: list[dict[str, Any]] = []
+        # Per-class attribution: a fact belongs to the innermost type whose
+        # braces contain it, so a hardened local-only bridge never inherits a
+        # sibling class's remote URL.  Spans are computed on a string- and
+        # comment-blanked copy (offset-preserving), so a ``class`` token or a
+        # brace inside a string literal can neither invent a class nor steal
+        # facts.  Facts outside every type body (top-level Kotlin helpers,
+        # code between classes) and import/package lines belong to a
+        # file-level pseudo-entry rather than the first class.
+        structural = re.sub(
+            r"(?m)^\s*(?:import|package)\b[^\n]*",
+            lambda m: " " * len(m.group(0)),
+            _blank_comments_and_strings(raw_text),
+        )
+        spans = _class_decl_spans(structural)
+        decl_keys = _class_keys(spans, pkg)
+        span_keys = [
+            (start_off, end_off, start_line, end_line, key)
+            for (start_off, end_off, start_line, end_line, _simple, _depth), (_idx, key)
+            in zip(spans, decl_keys)
+        ]
+        # A dedicated file-level pseudo key (the rel path cannot collide with
+        # a real class spelling): code outside every type body — top-level
+        # Kotlin helpers, code between classes — must not contaminate the
+        # first class.
+        fallback_key = f"{rel} (file-level)"
+
+        def _owner(line_no: int) -> str:
+            best: tuple[int, str] | None = None
+            for _so, _eo, start, end, key in span_keys:
+                if start <= line_no <= end and (best is None or start > best[0]):
+                    best = (start, key)
+            return best[1] if best else fallback_key
+
+        def _span_start_off(key: str) -> int:
+            for start_off, _eo, _sl, _el, k in span_keys:
+                if k == key:
+                    return start_off
+            return 0
+
+        def _bucket(key: str) -> dict[str, Any]:
+            fb = owners.get(key)
+            if fb is None:
+                fb = owners[key] = {
+                    "bridges": [], "message_listeners": [], "loads": [], "js_injections": [],
+                    "js_vals": [], "file_access_vals": [], "content_access_vals": [],
+                    "from_file_true": False, "univ_file_true": False, "ssl_proceed": False,
+                    "mixed_always": False, "override_url": False, "asset_loader": False,
+                    "intent_vars": set(), "intent_taint": False,
+                }
+            return fb
+
+        owners: dict[str, dict[str, Any]] = {}
+        # Pass 1 — per-owner settings and taint seeds, so the load
+        # classification below can use the owning class's own context.
+        # Matching runs on the structural copy: import/package lines are
+        # blanked there, so an ``import androidx.webkit.WebViewAssetLoader``
+        # cannot seed its neighbour class, while offsets stay identical.
+        for m in _INTENT_VAR_DEF_RE.finditer(structural):
+            _bucket(_owner(structural.count("\n", 0, m.start()) + 1))["intent_vars"].add(m.group(1))
+        for m in _ASSET_LOADER_RE.finditer(structural):
+            _bucket(_owner(structural.count("\n", 0, m.start()) + 1))["asset_loader"] = True
+        for m in _INTENT_TAINT_RE.finditer(structural):
+            _bucket(_owner(structural.count("\n", 0, m.start()) + 1))["intent_taint"] = True
+        for m in _JS_ENABLED_RE.finditer(structural):
+            _bucket(_owner(structural.count("\n", 0, m.start()) + 1))["js_vals"].append(m.group(1))
+        for m in _FILE_ACCESS_RE.finditer(structural):
+            _bucket(_owner(structural.count("\n", 0, m.start()) + 1))["file_access_vals"].append(m.group(1))
+        for m in _CONTENT_ACCESS_RE.finditer(structural):
+            _bucket(_owner(structural.count("\n", 0, m.start()) + 1))["content_access_vals"].append(m.group(1))
+        for m in _FILE_URLS_RE.finditer(structural):
+            if m.group(1) == "true":
+                _bucket(_owner(structural.count("\n", 0, m.start()) + 1))["from_file_true"] = True
+        for m in _UNIV_URLS_RE.finditer(structural):
+            if m.group(1) == "true":
+                _bucket(_owner(structural.count("\n", 0, m.start()) + 1))["univ_file_true"] = True
+        for m in _SSL_PROCEED_RE.finditer(structural):
+            _bucket(_owner(structural.count("\n", 0, m.start()) + 1))["ssl_proceed"] = True
+        for m in _OVERRIDE_URL_RE.finditer(structural):
+            _bucket(_owner(structural.count("\n", 0, m.start()) + 1))["override_url"] = True
+        for m in _MIXED_CONTENT_RE.finditer(structural):
+            if "ALWAYS_ALLOW" in m.group(1):
+                _bucket(_owner(structural.count("\n", 0, m.start()) + 1))["mixed_always"] = True
+        # Cross-class data flow (a helper class extracts an Intent extra and a
+        # consumer loads it via a field) is invisible to per-class seeds: when
+        # the owning class's own seeds cannot classify a value, the load loops
+        # below fall back to this file-wide taint-variable set.
+        file_intent_vars = set().union(
+            *(fb["intent_vars"] for fb in owners.values())
+        ) if owners else set()
+
         for bm in _BRIDGE_CALL_RE.finditer(masked):
             open_p = masked.find("(", bm.start())
             close_p = _matching_paren(masked, open_p) if open_p != -1 else -1
@@ -363,7 +520,7 @@ def analyze_webview_surfaces(
             new_m = re.search(r'\bnew\s+([A-Za-z_][A-Za-z0-9_]*)', obj_expr)
             bridge_cls = new_m.group(1) if new_m else ""
             exposed_methods = js_catalog.get(bridge_cls) or js_catalog.get(rel) or []
-            bridges.append({
+            _bucket(_owner(line_no))["bridges"].append({
                 "name": C.redact(b_name),
                 "bridge_class": C.redact(bridge_cls),
                 "exposed_methods": list(exposed_methods[:15]),
@@ -371,7 +528,6 @@ def analyze_webview_surfaces(
                 "line": line_no,
             })
 
-        message_listeners: list[dict[str, Any]] = []
         for mlm in _WEB_MESSAGE_LISTENER_RE.finditer(masked):
             open_p = masked.find("(", mlm.start())
             close_p = _matching_paren(masked, open_p) if open_p != -1 else -1
@@ -388,52 +544,51 @@ def analyze_webview_surfaces(
                 "*" in allowed_origins
                 or bool(re.search(r'(?:"\*"|http://\*)', origins_expr))
             )
-            message_listeners.append({
+            ml_line = raw_text.count("\n", 0, mlm.start()) + 1
+            _bucket(_owner(ml_line))["message_listeners"].append({
                 "name": C.redact(m_name),
                 "allowed_origins": [C.redact(o) for o in allowed_origins[:6]],
                 "wildcard_origin": has_wildcard,
                 "file": rel,
-                "line": raw_text.count("\n", 0, mlm.start()) + 1,
+                "line": ml_line,
             })
 
-        js_vals = [m.group(1) for m in _JS_ENABLED_RE.finditer(masked)]
-        js_enabled = "true" in js_vals
-        file_access_vals = [m.group(1) for m in _FILE_ACCESS_RE.finditer(masked)]
-        file_access_true = "true" in file_access_vals
-        content_access_vals = [m.group(1) for m in _CONTENT_ACCESS_RE.finditer(masked)]
-        content_access_explicit = (
-            "false" if "false" in content_access_vals
-            else ("true" if "true" in content_access_vals else "default")
-        )
-        from_file_true = any(m.group(1) == "true" for m in _FILE_URLS_RE.finditer(masked))
-        univ_file_true = any(m.group(1) == "true" for m in _UNIV_URLS_RE.finditer(masked))
-        has_ssl_proceed = bool(_SSL_PROCEED_RE.search(masked))
-        has_override_url = bool(_OVERRIDE_URL_RE.search(masked))
-        has_mixed_always = any("ALWAYS_ALLOW" in m.group(1) for m in _MIXED_CONTENT_RE.finditer(masked))
-
-        loads: list[dict[str, Any]] = []
         for lm in _LOAD_URL_RE.finditer(masked):
             open_p = masked.find("(", lm.start())
             close_p = _matching_paren(masked, open_p) if open_p != -1 else -1
             arg_str = masked[open_p + 1:close_p] if close_p != -1 else ""
             first_arg = _first_top_level_arg(arg_str)
+            lm_line = raw_text.count("\n", 0, lm.start()) + 1
+            owner_key = _owner(lm_line)
+            fb = _bucket(owner_key)
             o_cls, sample = classify_webview_url(
                 first_arg,
-                intent_vars=intent_vars,
-                has_asset_loader=has_asset_loader,
+                intent_vars=fb["intent_vars"],
+                has_asset_loader=fb["asset_loader"],
             )
+            if o_cls == "dynamic_unknown" and file_intent_vars - fb["intent_vars"]:
+                # The owner's scope cannot explain the value, but another
+                # class in this file seeds taint variables — retry file-wide
+                # so a helper→consumer field flow is not under-classified.
+                o_cls, sample = classify_webview_url(
+                    first_arg,
+                    intent_vars=file_intent_vars,
+                    has_asset_loader=fb["asset_loader"],
+                )
             # Propagate method-level intent taint if argument is an unknown local variable
-            if o_cls == "dynamic_unknown" and file_has_intent_taint and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", first_arg):
-                # Check if same method contains getStringExtra/getData before loadUrl
-                back_ctx = masked[max(0, lm.start() - 600):lm.start()]
+            if o_cls == "dynamic_unknown" and fb["intent_taint"] and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", first_arg):
+                # Check if same method contains getStringExtra/getData before loadUrl —
+                # the look-back stays inside the owning class's body so a
+                # sibling's taint site cannot confirm this load.
+                back_ctx = masked[max(_span_start_off(owner_key), lm.start() - 600):lm.start()]
                 if _INTENT_TAINT_RE.search(back_ctx):
                     o_cls = "dynamic_untrusted"
-            loads.append({
+            fb["loads"].append({
                 "api": "postUrl" if "postUrl" in lm.group(0) else "loadUrl",
                 "origin_class": o_cls,
                 "origin": sample,
                 "file": rel,
-                "line": raw_text.count("\n", 0, lm.start()) + 1,
+                "line": lm_line,
             })
 
         for ldm in _LOAD_DATA_BASE_RE.finditer(masked):
@@ -441,15 +596,23 @@ def analyze_webview_surfaces(
             close_p = _matching_paren(masked, open_p) if open_p != -1 else -1
             arg_str = masked[open_p + 1:close_p] if close_p != -1 else ""
             base_arg = _first_top_level_arg(arg_str)
+            fb = _bucket(_owner(raw_text.count("\n", 0, ldm.start()) + 1))
             if base_arg in ("null", '""', "''", ""):
                 o_cls, sample = ("local_blank", "null")
             else:
                 o_cls, sample = classify_webview_url(
                     base_arg,
-                    intent_vars=intent_vars,
-                    has_asset_loader=has_asset_loader,
+                    intent_vars=fb["intent_vars"],
+                    has_asset_loader=fb["asset_loader"],
                 )
-            loads.append({
+                if o_cls == "dynamic_unknown" and file_intent_vars - fb["intent_vars"]:
+                    # Cross-class flow fallback, as in the loadUrl loop.
+                    o_cls, sample = classify_webview_url(
+                        base_arg,
+                        intent_vars=file_intent_vars,
+                        has_asset_loader=fb["asset_loader"],
+                    )
+            fb["loads"].append({
                 "api": "loadDataWithBaseURL",
                 "origin_class": o_cls,
                 "origin": sample,
@@ -462,14 +625,23 @@ def analyze_webview_surfaces(
             close_p = _matching_paren(masked, open_p) if open_p != -1 else -1
             arg_str = masked[open_p + 1:close_p] if close_p != -1 else ""
             data_arg = _first_top_level_arg(arg_str)
+            fb = _bucket(_owner(raw_text.count("\n", 0, ldm.start()) + 1))
             back_ctx = masked[max(0, ldm.start() - 600):ldm.start()]
             o_cls, sample = _classify_webview_data_html(
                 data_arg,
-                intent_vars=intent_vars,
+                intent_vars=fb["intent_vars"],
                 has_taint_ctx=bool(_INTENT_TAINT_RE.search(back_ctx)),
                 is_kt=is_kt_source,
             )
-            loads.append({
+            if o_cls == "dynamic_unknown" and file_intent_vars - fb["intent_vars"]:
+                # Cross-class flow fallback, as in the loadUrl loop.
+                o_cls, sample = _classify_webview_data_html(
+                    data_arg,
+                    intent_vars=file_intent_vars,
+                    has_taint_ctx=bool(_INTENT_TAINT_RE.search(back_ctx)),
+                    is_kt=is_kt_source,
+                )
+            fb["loads"].append({
                 "api": "loadData",
                 "origin_class": o_cls,
                 "origin": sample,
@@ -477,7 +649,6 @@ def analyze_webview_surfaces(
                 "line": raw_text.count("\n", 0, ldm.start()) + 1,
             })
 
-        js_injections: list[dict[str, Any]] = []
         for ejm in _EVALUATE_JS_RE.finditer(masked):
             open_p = masked.find("(", ejm.start())
             close_p = _matching_paren(masked, open_p) if open_p != -1 else -1
@@ -487,11 +658,20 @@ def analyze_webview_surfaces(
             is_dyn, is_tainted = _is_dynamic_js_expr(
                 script_arg,
                 is_kt=is_kt_source,
-                intent_vars=intent_vars,
+                intent_vars=_bucket(_owner(raw_text.count("\n", 0, ejm.start()) + 1))["intent_vars"],
                 has_taint_ctx=bool(_INTENT_TAINT_RE.search(back_ctx)),
             )
+            if is_dyn and not is_tainted and file_intent_vars:
+                # Cross-class flow fallback: a sibling's seeded variable used
+                # in this injection keeps its taint.
+                is_dyn, is_tainted = _is_dynamic_js_expr(
+                    script_arg,
+                    is_kt=is_kt_source,
+                    intent_vars=file_intent_vars,
+                    has_taint_ctx=bool(_INTENT_TAINT_RE.search(back_ctx)),
+                )
             if is_dyn:
-                js_injections.append({
+                _bucket(_owner(raw_text.count("\n", 0, ejm.start()) + 1))["js_injections"].append({
                     "api": "evaluateJavascript",
                     "tainted": is_tainted,
                     "sample": C.redact(script_arg[:120]),
@@ -499,144 +679,12 @@ def analyze_webview_surfaces(
                     "line": raw_text.count("\n", 0, ejm.start()) + 1,
                 })
 
-        origin_classes = {ld["origin_class"] for ld in loads}
-        trusted_origins = {"local_asset", "local_blank"}
-
-        has_untrusted_load = bool(origin_classes & _UNTRUSTED_ORIGIN_CLASSES)
-        strictly_local_loads = (
-            bool(origin_classes & trusted_origins) or has_asset_loader
-        ) and not (origin_classes - trusted_origins)
-        content_access_exposed = ("true" in content_access_vals) or (
-            has_untrusted_load and "false" not in content_access_vals
-        )
-        origin_scoped_messaging = bool(message_listeners) and not any(
-            ml.get("wildcard_origin") for ml in message_listeners
-        )
-        wildcard_message_listener = any(
-            ml.get("wildcard_origin") for ml in message_listeners
-        )
-
-        only_basic_file_or_bridge = not (from_file_true or univ_file_true or has_ssl_proceed or has_mixed_always)
-        has_any_surface = bool(
-            bridges or message_listeners or js_enabled or file_access_true or from_file_true
-            or univ_file_true or has_ssl_proceed or has_asset_loader
-            or has_mixed_always or loads or js_injections or ("true" in content_access_vals)
-        )
-        if not has_any_surface:
-            # All configured settings are explicitly disabled (e.g., setJavaScriptEnabled(false))
-            if not js_vals and not file_access_vals and not content_access_vals:
-                continue
-            verdict = "clean_disabled"
-            reason = "WebView JS and file access explicitly disabled; no bridges or remote loads"
-        elif (bridges or wildcard_message_listener) and has_untrusted_load:
-            verdict = "remote_or_untrusted_to_bridge"
-            sample_origins = ", ".join(sorted({ld["origin"] for ld in loads if ld["origin"]})[:3])
-            bridge_names = [b["name"] for b in bridges]
-            if wildcard_message_listener:
-                bridge_names.extend(
-                    f"addWebMessageListener({ml['name']}, *)"
-                    for ml in message_listeners if ml.get("wildcard_origin")
-                )
-            bridge_desc = (
-                f"addJavascriptInterface ({', '.join(bridge_names)})"
-                if bridges
-                else ", ".join(bridge_names)
-            )
-            reason = (
-                f"untrusted/remote origin ({sample_origins or 'dynamic URL'}) reaches {bridge_desc}"
-            )
-        elif (
-            strictly_local_loads
-            and only_basic_file_or_bridge
-            and not js_injections
-            and not content_access_exposed
-            and (bridges or file_access_true or has_asset_loader or origin_scoped_messaging)
-        ):
-            verdict = "trusted_local_only"
-            asset_note = "WebViewAssetLoader" if has_asset_loader and not origin_classes else "local asset origin only"
-            reason = f"strictly local trusted content ({asset_note}); no remote or untrusted URL loads observed"
-        elif (
-            origin_scoped_messaging
-            and not bridges
-            and not from_file_true
-            and not univ_file_true
-            and not file_access_true
-            and not has_ssl_proceed
-            and not has_mixed_always
-            and not js_injections
-            and not content_access_exposed
-        ):
-            verdict = "origin_scoped_messaging"
-            scoped = ", ".join(
-                o for ml in message_listeners for o in (ml.get("allowed_origins") or [])
-            )[:120]
-            reason = (
-                f"origin-scoped WebViewCompat.addWebMessageListener ({scoped or 'restricted origins'}) "
-                "replaces @JavascriptInterface"
-            )
-        elif (
-            bridges
-            or wildcard_message_listener
-            or from_file_true
-            or univ_file_true
-            or (file_access_true and not strictly_local_loads)
-            or ("true" in content_access_vals and not strictly_local_loads)
-        ):
-            verdict = "unverified_origin"
-            flags_desc = []
-            if bridges:
-                flags_desc.append(f"bridge={','.join(b['name'] for b in bridges)}")
-            if wildcard_message_listener:
-                flags_desc.append("wildcard addWebMessageListener('*')")
-            if univ_file_true or from_file_true:
-                flags_desc.append("universal/file URL access enabled")
-            if has_ssl_proceed:
-                flags_desc.append("SSL error proceed()")
-            if "true" in content_access_vals:
-                flags_desc.append("setAllowContentAccess(true)")
-            reason = (
-                f"bridge/file surface ({', '.join(flags_desc)}) configured without static loadUrl() origin trace; "
-                "do not assume remote JS exploitability without confirming loaded origin"
-            )
-        elif has_untrusted_load or has_ssl_proceed or has_mixed_always or has_override_url or js_injections or content_access_exposed:
-            verdict = "remote_or_untrusted_no_bridge"
-            details: list[str] = []
-            if js_injections:
-                details.append("dynamic evaluateJavascript sink")
-            if content_access_exposed:
-                details.append("allowContentAccess enabled with untrusted load")
-            suffix = f" ({'; '.join(details)})" if details else ""
-            reason = f"remote/dynamic URL or TLS/redirect handler without addJavascriptInterface bridge{suffix}"
-        else:
-            verdict = "clean_disabled"
-            reason = "WebView configured without bridges or untrusted loads"
-
-        comp_info = comp_reach_by_cls.get(cls_name) or {}
-        entry = {
-            "cls": cls_name,
-            "file": rel,
-            "verdict": verdict,
-            "reason": reason,
-            "bridges": bridges,
-            "message_listeners": message_listeners,
-            "origin_scoped_messaging": origin_scoped_messaging,
-            "loads": loads,
-            "js_injections": js_injections,
-            "origin_classes": sorted(origin_classes),
-            "js_enabled": js_enabled,
-            "file_access": file_access_true,
-            "allow_content_access": content_access_explicit,
-            "content_access_exposed": content_access_exposed,
-            "file_access_from_file_urls": from_file_true,
-            "universal_access_from_file_urls": univ_file_true,
-            "has_asset_loader": has_asset_loader,
-            "ssl_error_proceed": has_ssl_proceed,
-            "should_override_url": has_override_url,
-            "mixed_content_unsafe": has_mixed_always,
-            "component_reachability": comp_info.get("reachability") or "",
-        }
-        entries.append(entry)
-        by_class[cls_name] = entry
+        # One trust-boundary entry per class, from that class's own facts.
+        for cls_name, fb in owners.items():
+            entry = _surface_entry(cls_name, fb, rel, comp_reach_by_cls)
+            if entry is not None:
+                entries.append(entry)
+                by_class[cls_name] = entry
 
     by_verdict: dict[str, int] = {}
     for e in entries:
@@ -651,6 +699,176 @@ def analyze_webview_surfaces(
             "by_verdict": by_verdict,
         },
     })
+
+
+def _surface_entry(
+    cls_name: str,
+    fb: dict[str, Any],
+    rel: str,
+    comp_reach_by_cls: dict[str, dict[str, Any]],
+) -> dict[str, Any] | None:
+    """Build one class's trust-boundary entry from that class's own facts.
+
+    Returns ``None`` when the class configures nothing and observes nothing —
+    the per-class equivalent of the historical file-level skip.
+    """
+    js_vals = fb["js_vals"]
+    file_access_vals = fb["file_access_vals"]
+    content_access_vals = fb["content_access_vals"]
+    from_file_true = fb["from_file_true"]
+    univ_file_true = fb["univ_file_true"]
+    has_ssl_proceed = fb["ssl_proceed"]
+    has_override_url = fb["override_url"]
+    has_mixed_always = fb["mixed_always"]
+    has_asset_loader = fb["asset_loader"]
+    bridges = fb["bridges"]
+    message_listeners = fb["message_listeners"]
+    loads = fb["loads"]
+    js_injections = fb["js_injections"]
+
+    js_enabled = "true" in js_vals
+    file_access_true = "true" in file_access_vals
+    content_access_explicit = (
+        "false" if "false" in content_access_vals
+        else ("true" if "true" in content_access_vals else "default")
+    )
+
+    origin_classes = {ld["origin_class"] for ld in loads}
+    trusted_origins = {"local_asset", "local_blank"}
+
+    has_untrusted_load = bool(origin_classes & _UNTRUSTED_ORIGIN_CLASSES)
+    strictly_local_loads = (
+        bool(origin_classes & trusted_origins) or has_asset_loader
+    ) and not (origin_classes - trusted_origins)
+    content_access_exposed = ("true" in content_access_vals) or (
+        has_untrusted_load and "false" not in content_access_vals
+    )
+    origin_scoped_messaging = bool(message_listeners) and not any(
+        ml.get("wildcard_origin") for ml in message_listeners
+    )
+    wildcard_message_listener = any(
+        ml.get("wildcard_origin") for ml in message_listeners
+    )
+
+    only_basic_file_or_bridge = not (from_file_true or univ_file_true or has_ssl_proceed or has_mixed_always)
+    has_any_surface = bool(
+        bridges or message_listeners or js_enabled or file_access_true or from_file_true
+        or univ_file_true or has_ssl_proceed or has_asset_loader
+        or has_mixed_always or loads or js_injections or ("true" in content_access_vals)
+    )
+    if not has_any_surface:
+        # All configured settings are explicitly disabled (e.g., setJavaScriptEnabled(false))
+        if not js_vals and not file_access_vals and not content_access_vals:
+            return None
+        verdict = "clean_disabled"
+        reason = "WebView JS and file access explicitly disabled; no bridges or remote loads"
+    elif (bridges or wildcard_message_listener) and has_untrusted_load:
+        verdict = "remote_or_untrusted_to_bridge"
+        sample_origins = ", ".join(sorted({ld["origin"] for ld in loads if ld["origin"]})[:3])
+        bridge_names = [b["name"] for b in bridges]
+        if wildcard_message_listener:
+            bridge_names.extend(
+                f"addWebMessageListener({ml['name']}, *)"
+                for ml in message_listeners if ml.get("wildcard_origin")
+            )
+        bridge_desc = (
+            f"addJavascriptInterface ({', '.join(bridge_names)})"
+            if bridges
+            else ", ".join(bridge_names)
+        )
+        reason = (
+            f"untrusted/remote origin ({sample_origins or 'dynamic URL'}) reaches {bridge_desc}"
+        )
+    elif (
+        strictly_local_loads
+        and only_basic_file_or_bridge
+        and not js_injections
+        and not content_access_exposed
+        and (bridges or file_access_true or has_asset_loader or origin_scoped_messaging)
+    ):
+        verdict = "trusted_local_only"
+        asset_note = "WebViewAssetLoader" if has_asset_loader and not origin_classes else "local asset origin only"
+        reason = f"strictly local trusted content ({asset_note}); no remote or untrusted URL loads observed"
+    elif (
+        origin_scoped_messaging
+        and not bridges
+        and not from_file_true
+        and not univ_file_true
+        and not file_access_true
+        and not has_ssl_proceed
+        and not has_mixed_always
+        and not js_injections
+        and not content_access_exposed
+    ):
+        verdict = "origin_scoped_messaging"
+        scoped = ", ".join(
+            o for ml in message_listeners for o in (ml.get("allowed_origins") or [])
+        )[:120]
+        reason = (
+            f"origin-scoped WebViewCompat.addWebMessageListener ({scoped or 'restricted origins'}) "
+            "replaces @JavascriptInterface"
+        )
+    elif (
+        bridges
+        or wildcard_message_listener
+        or from_file_true
+        or univ_file_true
+        or (file_access_true and not strictly_local_loads)
+        or ("true" in content_access_vals and not strictly_local_loads)
+    ):
+        verdict = "unverified_origin"
+        flags_desc = []
+        if bridges:
+            flags_desc.append(f"bridge={','.join(b['name'] for b in bridges)}")
+        if wildcard_message_listener:
+            flags_desc.append("wildcard addWebMessageListener('*')")
+        if univ_file_true or from_file_true:
+            flags_desc.append("universal/file URL access enabled")
+        if has_ssl_proceed:
+            flags_desc.append("SSL error proceed()")
+        if "true" in content_access_vals:
+            flags_desc.append("setAllowContentAccess(true)")
+        reason = (
+            f"bridge/file surface ({', '.join(flags_desc)}) configured without static loadUrl() origin trace; "
+            "do not assume remote JS exploitability without confirming loaded origin"
+        )
+    elif has_untrusted_load or has_ssl_proceed or has_mixed_always or has_override_url or js_injections or content_access_exposed:
+        verdict = "remote_or_untrusted_no_bridge"
+        details: list[str] = []
+        if js_injections:
+            details.append("dynamic evaluateJavascript sink")
+        if content_access_exposed:
+            details.append("allowContentAccess enabled with untrusted load")
+        suffix = f" ({'; '.join(details)})" if details else ""
+        reason = f"remote/dynamic URL or TLS/redirect handler without addJavascriptInterface bridge{suffix}"
+    else:
+        verdict = "clean_disabled"
+        reason = "WebView configured without bridges or untrusted loads"
+
+    comp_info = comp_reach_by_cls.get(cls_name) or {}
+    return {
+        "cls": cls_name,
+        "file": rel,
+        "verdict": verdict,
+        "reason": reason,
+        "bridges": bridges,
+        "message_listeners": message_listeners,
+        "origin_scoped_messaging": origin_scoped_messaging,
+        "loads": loads,
+        "js_injections": js_injections,
+        "origin_classes": sorted(origin_classes),
+        "js_enabled": js_enabled,
+        "file_access": file_access_true,
+        "allow_content_access": content_access_explicit,
+        "content_access_exposed": content_access_exposed,
+        "file_access_from_file_urls": from_file_true,
+        "universal_access_from_file_urls": univ_file_true,
+        "has_asset_loader": has_asset_loader,
+        "ssl_error_proceed": has_ssl_proceed,
+        "should_override_url": has_override_url,
+        "mixed_content_unsafe": has_mixed_always,
+        "component_reachability": comp_info.get("reachability") or "",
+    }
 
 
 def _finding_classes(f: RM.Finding | dict) -> list[str]:
@@ -686,7 +904,13 @@ def annotate_webview_findings(
         return findings
 
     by_class = webview_model.get("by_class") or {}
-    by_file = {str(e.get("file") or ""): e for e in (webview_model.get("entries") or []) if e.get("file")}
+    # Per-class analysis yields several entries per file; a file-scoped
+    # finding (no class anchor) is considered against every class entry in
+    # that file, preserving the historical whole-file semantics.
+    by_file: dict[str, list[dict[str, Any]]] = {}
+    for e in (webview_model.get("entries") or []):
+        if isinstance(e, dict) and e.get("file"):
+            by_file.setdefault(str(e["file"]), []).append(e)
     if not by_class and not by_file:
         return findings
 
@@ -713,15 +937,20 @@ def annotate_webview_findings(
             continue
         classes = _finding_classes(f)
         matched: list[dict[str, Any]] = []
+        seen_ids: set[int] = set()
         for c in classes:
             entry_m = by_class.get(c) or by_class.get(c.split("$", 1)[0])
-            if entry_m and entry_m not in matched:
+            # Dedupe by identity: whole-dict equality would silently drop a
+            # class's verdict if two entries ever converged on equal content.
+            if entry_m is not None and id(entry_m) not in seen_ids:
+                seen_ids.add(id(entry_m))
                 matched.append(entry_m)
         if not matched:
             for rel_f in _finding_files(f):
-                entry_m = by_file.get(rel_f)
-                if entry_m and entry_m not in matched:
-                    matched.append(entry_m)
+                for entry_m in by_file.get(rel_f) or []:
+                    if id(entry_m) not in seen_ids:
+                        seen_ids.add(id(entry_m))
+                        matched.append(entry_m)
         if not matched:
             continue
 

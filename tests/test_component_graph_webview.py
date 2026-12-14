@@ -866,6 +866,263 @@ class TestWebViewTrustBoundary(unittest.TestCase):
             self.assertEqual(bridge[0].extra.get("trust_boundary"), "trusted_local_only")
             self.assertNotIn("high", {f.severity for f in findings if f.rule_id == "WEB-JS-BRIDGE"})
 
+    def test_same_file_classes_keep_their_own_trust_boundary(self):
+        """A hardened bridge class must not inherit a sibling class's remote URL.
+
+        WebView facts are collected per class: with both classes in one file,
+        the local-only bridge stays trusted_local_only (downgraded) while the
+        sibling that loads a remote URL escalates — the per-file model
+        attributed everything to the first class and escalated both.
+        """
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td)
+            _write_tree(src, {
+                "com/demo/wvsplit/WebViewSplit.java": (
+                    "package com.demo.wvsplit;\n"
+                    "import android.webkit.WebView;\n"
+                    "import androidx.webkit.WebViewAssetLoader;\n"
+                    "class HardenedSplit {\n"
+                    "  void init(WebView wv) {\n"
+                    "    WebViewAssetLoader loader = new WebViewAssetLoader.Builder().build();\n"
+                    "    wv.addJavascriptInterface(new SplitBridge(), \"splitApi\");\n"
+                    "    wv.loadUrl(\"https://appassets.androidplatform.net/assets/index.html\");\n"
+                    "  }\n"
+                    "}\n"
+                    "class RemoteSplit {\n"
+                    "  void open(WebView wv) {\n"
+                    "    wv.addJavascriptInterface(new SplitBridge2(), \"remoteApi\");\n"
+                    "    wv.loadUrl(\"https://evil.example.test/render\");\n"
+                    "  }\n"
+                    "}\n"
+                ),
+            })
+            wv_model = SW.analyze_webview_surfaces(src, app_package="com.demo.wvsplit")
+            by_cls = wv_model["by_class"]
+            self.assertEqual(
+                sorted(by_cls.keys()),
+                ["com.demo.wvsplit.HardenedSplit", "com.demo.wvsplit.RemoteSplit"],
+            )
+            hard = by_cls["com.demo.wvsplit.HardenedSplit"]
+            remote = by_cls["com.demo.wvsplit.RemoteSplit"]
+            self.assertEqual(hard["verdict"], "trusted_local_only")
+            self.assertEqual(remote["verdict"], "remote_or_untrusted_to_bridge")
+            self.assertEqual(
+                [ld["origin_class"] for ld in remote["loads"]],
+                ["remote_https"],
+            )
+            self.assertEqual(hard["loads"][0]["origin_class"], "local_asset")
+
+            # scan_code merges same-rule occurrences into one finding spanning
+            # both classes, so its annotation is honestly the worst verdict of
+            # the classes its locations actually span.
+            merged = next(
+                f for f in S.scan_code(src, app_package="com.demo.wvsplit", webview_model=wv_model)
+                if f.rule_id == "WEB-JS-BRIDGE"
+            )
+            self.assertEqual(merged.confidence, "likely")
+            self.assertEqual(
+                merged.extra.get("trust_boundary"), "remote_or_untrusted_to_bridge",
+            )
+
+            # The regression itself: a finding anchored only in the hardened
+            # class must NOT inherit the sibling's remote URL — no escalation,
+            # and the trusted_local_only downgrade applies.
+            probe_base = {
+                "rule_id": "WEB-JS-BRIDGE",
+                "title": "JS bridge exposed",
+                "severity": "high",
+                "confidence": "confirmed",
+                "masvs": "MASVS-PLATFORM-2",
+                "location": "com/demo/wvsplit/WebViewSplit.java:7",
+                "evidence": "addJavascriptInterface call site",
+                "source": "static",
+            }
+            hard_probe = dict(probe_base, cls="com.demo.wvsplit.HardenedSplit")
+            out = SW.annotate_webview_findings([hard_probe], wv_model)[0]
+            self.assertEqual(out["trust_boundary"], "trusted_local_only")
+            self.assertEqual(out["severity"], "low")
+            self.assertEqual(out["confidence"], "potential")
+            self.assertIn("[trust boundary: trusted_local_only]", out["evidence"])
+
+            remote_probe = dict(probe_base, cls="com.demo.wvsplit.RemoteSplit")
+            out2 = SW.annotate_webview_findings([remote_probe], wv_model)[0]
+            self.assertEqual(out2["trust_boundary"], "remote_or_untrusted_to_bridge")
+            self.assertEqual(out2["severity"], "high")
+            self.assertEqual(out2["confidence"], "likely")
+
+    def test_ssl_proceed_and_override_attribution_per_class(self):
+        """Every onReceivedSslError proceed() site is modelled, not just the first."""
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td)
+            _write_tree(src, {
+                "com/demo/ssl2/TwoSsl.java": (
+                    "package com.demo.ssl2;\n"
+                    "import android.webkit.WebView;\n"
+                    "import android.webkit.WebViewClient;\n"
+                    "class SslOne {\n"
+                    "  void init(WebView wv) {\n"
+                    "    wv.setWebViewClient(new WebViewClient() {\n"
+                    "      public void onReceivedSslError(WebView v, Object h, Object e) { h.proceed(); }\n"
+                    "    });\n"
+                    "  }\n"
+                    "}\n"
+                    "class SslTwo {\n"
+                    "  void init(WebView wv) {\n"
+                    "    wv.setWebViewClient(new WebViewClient() {\n"
+                    "      public void onReceivedSslError(WebView v, Object h, Object e) { h.proceed(); }\n"
+                    "    });\n"
+                    "  }\n"
+                    "}\n"
+                ),
+            })
+            by_cls = SW.analyze_webview_surfaces(src, app_package="com.demo.ssl2")["by_class"]
+            self.assertEqual(by_cls["com.demo.ssl2.SslOne"]["ssl_error_proceed"], True)
+            self.assertEqual(by_cls["com.demo.ssl2.SslTwo"]["ssl_error_proceed"], True)
+            self.assertEqual(by_cls["com.demo.ssl2.SslTwo"]["verdict"], "remote_or_untrusted_no_bridge")
+
+    def test_kotlin_object_bridge_is_its_own_boundary(self):
+        """Kotlin object/interface/enum bodies are type boundaries like classes."""
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td)
+            _write_tree(src, {
+                "com/demo/ktobj/Container.kt": (
+                    "package com.demo.ktobj\n"
+                    "import android.webkit.WebView\n"
+                    "class Container {\n"
+                    "  fun local(wv: WebView) {\n"
+                    "    wv.addJavascriptInterface(new Cb(), \"cb\")\n"
+                    "    wv.loadUrl(\"https://appassets.androidplatform.net/assets/index.html\")\n"
+                    "  }\n"
+                    "}\n"
+                    "object RemoteBridge {\n"
+                    "  fun go(wv: WebView) {\n"
+                    "    wv.loadUrl(\"https://evil.example.test/render\")\n"
+                    "  }\n"
+                    "}\n"
+                ),
+            })
+            by_cls = SW.analyze_webview_surfaces(src, app_package="com.demo.ktobj")["by_class"]
+            self.assertEqual(by_cls["com.demo.ktobj.Container"]["verdict"], "trusted_local_only")
+            self.assertEqual(
+                by_cls["com.demo.ktobj.RemoteBridge"]["verdict"],
+                "remote_or_untrusted_no_bridge",
+            )
+
+    def test_nested_class_keys_use_the_full_chain(self):
+        """Deeply nested classes key as Outer$Middle$Inner like the findings do."""
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td)
+            _write_tree(src, {
+                "com/demo/nested/Outer.java": (
+                    "package com.demo.nested;\n"
+                    "import android.webkit.WebView;\n"
+                    "class Outer {\n"
+                    "  class Middle {\n"
+                    "    class Inner {\n"
+                    "      void go(WebView wv) {\n"
+                    "        wv.loadUrl(\"https://evil.example.test/r\");\n"
+                    "      }\n"
+                    "    }\n"
+                    "  }\n"
+                    "}\n"
+                ),
+            })
+            by_cls = SW.analyze_webview_surfaces(src, app_package="com.demo.nested")["by_class"]
+            self.assertIn("com.demo.nested.Outer$Middle$Inner", by_cls)
+            self.assertEqual(
+                by_cls["com.demo.nested.Outer$Middle$Inner"]["verdict"],
+                "remote_or_untrusted_no_bridge",
+            )
+
+    def test_class_tokens_inside_strings_are_not_boundaries(self):
+        """A 'class X {' inside a string neither invents a class nor steals facts."""
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td)
+            _write_tree(src, {
+                "com/demo/strcls/Loggy.java": (
+                    "package com.demo.strcls;\n"
+                    "import android.webkit.WebView;\n"
+                    "class Loggy {\n"
+                    "  static final String TPL = \"class Fake { \";\n"
+                    "  void init(WebView wv) {\n"
+                    "    wv.addJavascriptInterface(new Object(), \"api\");\n"
+                    "    wv.loadUrl(\"file:///android_asset/help.html\");\n"
+                    "  }\n"
+                    "}\n"
+                ),
+            })
+            by_cls = SW.analyze_webview_surfaces(src, app_package="com.demo.strcls")["by_class"]
+            self.assertEqual(sorted(by_cls.keys()), ["com.demo.strcls.Loggy"])
+            self.assertEqual(by_cls["com.demo.strcls.Loggy"]["verdict"], "trusted_local_only")
+            self.assertEqual(len(by_cls["com.demo.strcls.Loggy"]["bridges"]), 1)
+
+    def test_top_level_helpers_land_on_a_file_level_entry(self):
+        """Code outside every class body must not contaminate the first class."""
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td)
+            _write_tree(src, {
+                "com/demo/toplevel/Helpers.kt": (
+                    "package com.demo.toplevel\n"
+                    "import android.webkit.WebView\n"
+                    "class Safe {\n"
+                    "  fun init(wv: WebView) {\n"
+                    "    wv.addJavascriptInterface(new Cb(), \"cb\")\n"
+                    "    wv.loadUrl(\"https://appassets.androidplatform.net/a\")\n"
+                    "  }\n"
+                    "}\n"
+                    "fun remoteHelper(wv: WebView) {\n"
+                    "  wv.loadUrl(\"https://evil.example.test/r\")\n"
+                    "}\n"
+                ),
+            })
+            by_cls = SW.analyze_webview_surfaces(src, app_package="com.demo.toplevel")["by_class"]
+            self.assertEqual(by_cls["com.demo.toplevel.Safe"]["verdict"], "trusted_local_only")
+            file_entry = by_cls["com/demo/toplevel/Helpers.kt (file-level)"]
+            self.assertEqual(file_entry["verdict"], "remote_or_untrusted_no_bridge")
+
+    def test_cross_class_intent_flow_stays_tainted(self):
+        """A helper class's seeded extra taints a consumer class's load."""
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td)
+            _write_tree(src, {
+                "com/demo/taintflow/Flow.java": (
+                    "package com.demo.taintflow;\n"
+                    "import android.content.Intent;\n"
+                    "import android.webkit.WebView;\n"
+                    "class Holder {\n"
+                    "  void seed(Intent i) { String token = i.getStringExtra(\"t\"); Holder.token = token; }\n"
+                    "  static String token;\n"
+                    "}\n"
+                    "class Consumer {\n"
+                    "  void open(WebView wv) {\n"
+                    "    wv.loadUrl(Holder.token);\n"
+                    "  }\n"
+                    "}\n"
+                ),
+            })
+            by_cls = SW.analyze_webview_surfaces(src, app_package="com.demo.taintflow")["by_class"]
+            consumer = by_cls["com.demo.taintflow.Consumer"]
+            self.assertEqual(consumer["loads"][0]["origin_class"], "dynamic_untrusted")
+
+    def test_asset_loader_import_does_not_seed_a_class(self):
+        """An import line must not give its neighbour class an asset-loader fact."""
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td)
+            _write_tree(src, {
+                "com/demo/imp/Unrelated.java": (
+                    "package com.demo.imp;\n"
+                    "import androidx.webkit.WebViewAssetLoader;\n"
+                    "import android.webkit.WebView;\n"
+                    "class Unrelated {\n"
+                    "  void open(WebView wv) {\n"
+                    "    wv.loadUrl(\"https://example.test/page\");\n"
+                    "  }\n"
+                    "}\n"
+                ),
+            })
+            by_cls = SW.analyze_webview_surfaces(src, app_package="com.demo.imp")["by_class"]
+            self.assertFalse(by_cls["com.demo.imp.Unrelated"]["has_asset_loader"])
+
     def test_asset_loader_bridge_downgraded_and_remote_bridge_stays_high_with_flow(self):
         with tempfile.TemporaryDirectory() as td:
             src = Path(td)
