@@ -55,6 +55,7 @@ attacked or probed.
 33. [Troubleshooting](#troubleshooting)
 34. [Adding a rule](#adding-a-rule)
 35. [Licensing](#licensing)
+36. [Releases](#releases)
 
 ## Quick start
 
@@ -2903,4 +2904,18 @@ the AGPL-3.0 MobSF container image is pulled by `./sec-audit mobsf start`,
 never redistributed here. Python dependencies are pinned in `requirements.txt`
 and installed by pip, each under its own license. `audit/fixtures/debug.keystore`
 is a synthetic test keypair for the bundled fixtures, not a real credential.
+
+## Releases
+
+Releases are cut from `main` as CalVer-style tags named `vYYYY.M.P`
+(`v2026.12.0` was the first, cut 2026-12-15). A release is cut only when the
+full gate set is green on the tagged commit — the fast suite, `ruff check .`,
+`mypy` over the correctness core, `scripts/check_config_defaults.py`,
+`scripts/check_rule_corpus.py`, and `scripts/regen_golden_reports.py --check`
+— and the results are recorded in the release notes in `CHANGELOG.md` and in
+the tag message. Tags are GPG-signed when a signing key is configured
+(annotated otherwise) and are never pushed automatically; pushing a tag is an
+explicit owner action. Every landed change is summarised in `CHANGELOG.md`,
+grouped by month and conventional prefix; the v2026.12.0 entry also records
+that the 156 commits between 2026-11-11 and 2026-12-14 predate the first tag.
 
