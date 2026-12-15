@@ -117,7 +117,26 @@ def scan_native(lib_dir: Path, cfg: C.Config | dict | None = None,
                 decode_failed=bool(cov.get("decode") == "failed"),
             )
         return []
-    libs = sorted(p for p in lib_dir.rglob("*.so") if p.is_file())
+    libs: list[Path] = []
+    # rglob itself cannot see into an unsearchable subtree (a chmod-000
+    # directory yields no entries on every supported version - verified) —
+    # a library inside one is invisible to discovery entirely, not merely
+    # unrecorded.  Everything below is about entries rglob *does* yield.
+    for p in lib_dir.rglob("*.so"):
+        try:
+            regular = p.is_file()
+        except OSError:
+            # A non-ignored stat error raises out of is_file() on every
+            # supported version alike (3.11, 3.12 and 3.13 - verified
+            # EACCES on all three through a symlink into an unsearchable
+            # directory).  Treat the entry as present and let the
+            # per-library stat below record the failure with its in-tree
+            # path, so an unstatable library reaches read_errors instead
+            # of crashing discovery.
+            regular = True
+        if regular:
+            libs.append(p)
+    libs.sort()
     if not libs:
         # A real but empty lib/ tree: the scan ran and found no libraries.
         if cov is not None:

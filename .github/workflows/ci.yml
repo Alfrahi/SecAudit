@@ -13,14 +13,29 @@ jobs:
   test:
     name: Unit Tests & Syntax
     runs-on: ubuntu-latest
+    strategy:
+      # Every version's result must be visible in one run: a version-specific
+      # failure is fixed in code (with a regression test), never excluded
+      # from the matrix to make CI pass.
+      fail-fast: false
+      matrix:
+        # requires-python = ">=3.11" (pyproject.toml): the floor is proven,
+        # not claimed. Only this job is a matrix - the lint, coverage, smoke
+        # and differential jobs stay on the single 3.13 pin for cost, because
+        # they re-measure artefacts the matrix already gates (ruff/mypy
+        # target py311; coverage/smoke/differential produce
+        # version-independent results). setup-python's `cache: pip` keys per
+        # matrix version automatically; each leg fetches the toolchain
+        # independently (digest-verified, so a bad archive fails every leg).
+        python-version: ["3.11", "3.12", "3.13"]
     steps:
       - name: Checkout repository
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
 
-      - name: Set up Python 3.13
+      - name: Set up Python ${{ matrix.python-version }}
         uses: actions/setup-python@42375524e23c412d93fb67b49958b491fce71c38  # v5.4.0
         with:
-          python-version: "3.13"
+          python-version: ${{ matrix.python-version }}
           cache: "pip"
 
       - name: Fetch the pinned toolchain (SHA-256 verified)

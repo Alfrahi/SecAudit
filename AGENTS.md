@@ -15,7 +15,7 @@ discrepancy and fix the right doc — don't silently pick one.
   audit/audit.py "$@"`). Never `python3 audit/audit.py` — `frida`, `frida_tools`,
   `requests` only exist in `./.venv`.
 - Pinned dependencies in `requirements.txt` and `pyproject.toml` mirror `./.venv`;
-  GitHub Actions CI (`.github/workflows/ci.yml`) runs unit tests, script syntax, rule corpus verification, config-defaults drift verification, golden-report verification, the live static-to-golden canary and the strict precision harness in one job, a `lint` job (`ruff check .` + mypy over the correctness core, both blocking — CI carries no `continue-on-error` step) in parallel (`needs: []`), suite test coverage in a separate job (its `coverage report` enforces the `fail_under` ratchet from `pyproject.toml` — the floor may move up, never down), the fixture smoke test (these three jobs fetch the pinned, SHA-256-verified toolchain first — `tools/` is untracked), and a differential job that gates on `scripts/compare_runs.py` exit `3`.
+  GitHub Actions CI (`.github/workflows/ci.yml`) runs unit tests, script syntax, rule corpus verification, config-defaults drift verification, golden-report verification, the live static-to-golden canary and the strict precision harness in one job — as a `fail-fast: false` matrix over Python 3.11/3.12/3.13 (the `requires-python = ">=3.11"` floor is proven, not claimed; a version-specific failure is fixed in code, never excluded from the matrix; the `lint`/`coverage`/`smoke`/`differential` jobs stay on the single 3.13 pin for cost) — a `lint` job (`ruff check .` + mypy over the correctness core, both blocking — CI carries no `continue-on-error` step) in parallel (`needs: []`), suite test coverage in a separate job (its `coverage report` enforces the `fail_under` ratchet from `pyproject.toml` — the floor may move up, never down), the fixture smoke test (these three jobs fetch the pinned, SHA-256-verified toolchain first — `tools/` is untracked), and a differential job that gates on `scripts/compare_runs.py` exit `3`.
   `.github/` also carries the supply-chain files: `dependabot.yml` (monthly `pip` +
   `github-actions` update streams — a Dependabot PR that bumps a requirements file
   must carry the matching `pyproject.toml` bump in the same change, because the two
@@ -89,7 +89,7 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1842 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1847 passed,
   6 skipped (~60s). No device or network is touched, but the fixture-pipeline
   tests in `TestFindingIdentityStability` do invoke apktool/jadx, so a checkout
   that has not run `scripts/fetch_tools.py` is not assumed green. (The count is asserted

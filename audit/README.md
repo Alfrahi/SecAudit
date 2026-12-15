@@ -61,7 +61,7 @@ attacked or probed.
 
 ```bash
 # one-time
-python3 -m venv .venv                 # Python >= 3.11 (CI runs 3.13)
+python3 -m venv .venv                 # Python >= 3.11 (CI proves 3.11/3.12/3.13)
 .venv/bin/python -m pip install -r requirements.txt -r requirements-dev.txt
 python3 scripts/fetch_tools.py  # install tools/ (pinned, SHA-256-verified)
 cp .env.example .env            # add MOBSF_API_KEY / ZAP_API_KEY / NVD_API_KEY
@@ -151,7 +151,8 @@ Dockerfile.analyzers  reproducible container image pre-installing optional CLI a
                     SECURITY.md (disclosure scope + private channel; apps under
                     audit are out of scope), workflows/ — CI (ci.yml, five jobs:
                     test (frida syntax, rule corpus, config-defaults drift, golden
-                    reports, live canary, precision harness, fast suite), lint
+                    reports, live canary, precision harness, fast suite; Python
+                    3.11/3.12/3.13 matrix), lint
                     (ruff + mypy, blocking, needs: []), coverage, smoke (the four
                     fixture smoke tests) and differential (needs: test;
                     compare_runs.py reproducibility + regression gate)) plus
@@ -2792,7 +2793,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1842 passed, 6 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1847 passed, 6 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .
@@ -2854,17 +2855,24 @@ pushes and pull requests targeting `main`: `test` (Frida script syntax via
 `node --check`, the strict rule-corpus check, the config-defaults drift check,
 golden-report verification,
 the live static-to-golden canary, the strict precision harness with step
-summary output, then the fast suite above), `lint` (running in parallel with
+summary output, then the fast suite above — as a `fail-fast: false` matrix
+over Python 3.11, 3.12 and 3.13, so `requires-python = ">=3.11"` is proven,
+not claimed; a version-specific failure is fixed in code, never excluded
+from the matrix), `lint` (running in parallel with
 `needs: []`: `ruff check .` over the tree and `mypy` over the correctness core,
 both blocking — no step in CI is advisory), `coverage` (suite coverage; the
 job's `coverage report` exit code enforces the `fail_under` floor from
 `pyproject.toml` — a ratchet that may move up, never down), `smoke` (the four
 fixture smoke tests), and `differential`
 (`scripts/compare_runs.py` for reproducibility and for the
-regression gate — exit `3` on a new finding). The `test`, `coverage` and
-`smoke` jobs first materialise `tools/` with `scripts/fetch_tools.py`
-(SHA-256-verified against `audit/toolchain.json`; `lint` and `differential`
-never touch the toolchain). Everything else CI needs comes from the
+regression gate — exit `3` on a new finding). The `lint`, `coverage`, `smoke`
+and `differential` jobs stay on the single Python 3.13 pin for cost — they
+re-measure artefacts the matrix already gates (ruff/mypy target py311;
+coverage/smoke/differential produce version-independent results). The `test`,
+`coverage` and `smoke` jobs first materialise `tools/` with
+`scripts/fetch_tools.py` (SHA-256-verified against `audit/toolchain.json`;
+`lint` and `differential` never touch the toolchain; each matrix leg fetches
+independently). Everything else CI needs comes from the
 repository or from pinned PyPI installs; no workflow sends an APK or a scan
 artefact anywhere.
 

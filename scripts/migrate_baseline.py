@@ -10,10 +10,26 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 venv_py = ROOT / ".venv" / "bin" / "python"
-if venv_py.exists() and Path(sys.executable).resolve() != venv_py.resolve():
+if (
+    __name__ == "__main__"
+    and venv_py.exists()
+    and os.environ.get("SECAUDIT_VENV_REEXEC") != "1"
+    and Path(sys.executable).resolve() != venv_py.resolve()
+):
+    # Script-execution convenience only: re-exec into the repo venv when the
+    # script is run directly with some other interpreter.  The __main__ guard
+    # is load-bearing - tests import this module (test_report.py), and an
+    # import-time execv silently replaced the whole process (a pytest run
+    # under a non-venv interpreter re-executed into the venv python
+    # mid-collection, discarding its own output).  Same contract as
+    # check_config_defaults.py / precision_harness.py; the env sentinel stops
+    # *this script's* re-exec loop when venv_py itself resolves elsewhere
+    # (not every script's guard carries the sentinel - the __main__ scope is
+    # the part that matters for imports).
     if not os.access(venv_py, os.X_OK):
         print(f"error: virtualenv python is not executable: {venv_py}", file=sys.stderr)
         sys.exit(1)
+    os.environ["SECAUDIT_VENV_REEXEC"] = "1"
     try:
         os.execv(str(venv_py), [str(venv_py)] + sys.argv)
     except OSError as exc:
