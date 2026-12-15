@@ -40,7 +40,17 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-import jsonschema
+try:
+    import jsonschema
+except ImportError as _js_exc:
+    # Same contract as schema.py: only an ImportError naming jsonschema
+    # itself means "not installed" - a present but broken jsonschema (a
+    # failing transitive, for example) re-raises with its real traceback
+    # instead of being misread here as absent.  _validator_for below turns
+    # the tolerated absence into a named ImportError at the point of use.
+    if getattr(_js_exc, "name", None) != "jsonschema":
+        raise
+    jsonschema = None
 
 from . import common as C
 from . import osv as OSV
@@ -1424,6 +1434,13 @@ def _validator_for(schema_path: Path):
     key = str(schema_path)
     validator = _VALIDATOR_CACHE.get(key)
     if validator is None:
+        if jsonschema is None:
+            # Same contract as schema._validator: unreachable while the
+            # module-level import made the dependency mandatory; now it fails
+            # here, naming the missing dependency, instead of at import time.
+            raise ImportError(
+                "jsonschema is required to validate SBOM documents - install"
+                " the pinned requirements (requirements.txt)")
         schema = json.loads(Path(schema_path).read_text(encoding="utf-8"))
         validator_cls = jsonschema.validators.validator_for(schema)
         validator_cls.check_schema(schema)

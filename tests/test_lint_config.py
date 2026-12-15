@@ -11,11 +11,13 @@ dependency set).
 """
 from __future__ import annotations
 
+import ast
 import json
 import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import tomllib
 import unittest
 from pathlib import Path
@@ -439,6 +441,230 @@ class TestToolchainFetch(unittest.TestCase):
         self.assertRegex(GITIGNORE.read_text(encoding="utf-8"), r"(?m)^tools/$")
         for doc in (README_MD, AGENTS_MD, RUNBOOK_MD):
             self.assertIn("fetch_tools.py", doc.read_text(encoding="utf-8"), doc.name)
+
+
+class TestScriptVenvReexecGuards(unittest.TestCase):
+    """Several scripts re-exec into the repo venv when run with a foreign
+    interpreter.  That convenience is only safe as *script* execution: the
+    guard must be ``__main__``-scoped, because the suite imports some of
+    these modules (test_report.py imports migrate_baseline, test_config_defaults
+    imports check_config_defaults, test_golden_reports imports
+    regen_golden_reports), and an import-time execv silently replaces the
+    whole host process - a pytest run under a non-venv interpreter
+    re-executed into the venv python mid-collection, discarding its own
+    output (found while screening the P09 Python matrix).  The sweep below
+    is AST-based so it judges every call, not the first line that happens
+    to mention ``os.execv``: **any script that calls ``os.exec*`` must do so
+    from the body of a module-level ``if __name__ == "__main__":``
+    statement** - calls at module level, in module-level functions, or in
+    an ``else`` branch of a ``__name__`` comparison are all offenders, and
+    the test must be a real ``==`` conjunction (``!=`` fires on import;
+    an ``or``-chain can be true at import; ``"__main__" == __name__`` is
+    accepted).  A call inside a function that happens to be defined under
+    the guard is accepted - it cannot fire at import time.  Out of scope:
+    indirect spellings that alias the function (``f = os.execv``) or fetch
+    it dynamically (``getattr(os, "execv")``) are invisible to any
+    name-based rule; none exist today."""
+
+    SCRIPTS = ROOT / "scripts"
+    EXEC_FUNCS = {"execv", "execve", "execvp", "execvpe"}
+
+    def _unguarded_execv_calls(self, path: Path) -> list[int]:
+        """Line numbers of ``os.exec*`` calls outside a ``__main__`` body.
+
+        The guard is judged on the AST: the call's enclosing module-level
+        statement must be an ``if`` whose test is an ``and``-chain with at
+        least one ``__name__ == "__main__"`` comparison (Eq, either operand
+        order - ``!=`` is the import-time hijack shape itself, and an
+        ``or``-chain can be true at import), and the call must sit in that
+        ``if``'s body (not its ``else``).
+        """
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        os_aliases, os_func_aliases = {"os"}, set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name == "os":
+                        os_aliases.add(alias.asname or alias.name)
+            elif isinstance(node, ast.ImportFrom) and node.module == "os":
+                for alias in node.names:
+                    if alias.name in self.EXEC_FUNCS:
+                        os_func_aliases.add(alias.asname or alias.name)
+
+        def is_exec_call(call: ast.Call) -> bool:
+            func = call.func
+            if isinstance(func, ast.Attribute) and func.attr in self.EXEC_FUNCS:
+                return isinstance(func.value, ast.Name) and func.value.id in os_aliases
+            if isinstance(func, ast.Name):
+                return func.id in os_func_aliases
+            return False
+
+        def is_main_eq(cmp: ast.Compare) -> bool:
+            # Exactly one Eq whose operands are `__name__` and "__main__"
+            # in either order; chained or non-Eq comparisons never count.
+            def name(n: ast.AST) -> bool:
+                return isinstance(n, ast.Name) and n.id == "__name__"
+
+            def main(n: ast.AST) -> bool:
+                return isinstance(n, ast.Constant) and n.value == "__main__"
+
+            if len(cmp.ops) != 1 or not isinstance(cmp.ops[0], ast.Eq):
+                return False
+            left, right = cmp.left, cmp.comparators[0]
+            return (name(left) and main(right)) or (main(left) and name(right))
+
+        def conjuncts(node: ast.AST) -> list[ast.AST]:
+            # Flatten `and`-chains only: an `or` operand can be true at
+            # import, so it must stand (or fall) on its own as a guard.
+            if isinstance(node, ast.BoolOp) and isinstance(node.op, ast.And):
+                out: list[ast.AST] = []
+                for value in node.values:
+                    out.extend(conjuncts(value))
+                return out
+            return [node]
+
+        def names_main(test: ast.AST) -> bool:
+            return any(isinstance(c, ast.Compare) and is_main_eq(c)
+                       for c in conjuncts(test))
+
+        unguarded: list[int] = []
+        for stmt in tree.body:
+            calls = [c for c in ast.walk(stmt)
+                     if isinstance(c, ast.Call) and is_exec_call(c)]
+            if not calls:
+                continue
+            body_end = max((child.end_lineno or 0) for child in stmt.body) \
+                if isinstance(stmt, ast.If) and stmt.body else 0
+            for call in calls:
+                guarded = (isinstance(stmt, ast.If) and names_main(stmt.test)
+                           and stmt.body[0].lineno <= call.lineno <= body_end)
+                if not guarded:
+                    unguarded.append(call.lineno)
+        return unguarded
+
+    def test_every_execv_call_sits_in_a_main_guard(self):
+        offenders = []
+        for path in sorted(self.SCRIPTS.glob("*.py")):
+            for lineno in self._unguarded_execv_calls(path):
+                offenders.append(f"{path.relative_to(ROOT)}:{lineno}")
+        self.assertEqual(offenders, [])
+
+    def test_the_sweep_catches_the_shapes_that_broke_it(self):
+        # Non-vacuity: each spelling that defeated the previous line-based
+        # heuristic must be an offender here.  The helper is called directly
+        # on the probe path, so the file lives in a TemporaryDirectory -
+        # never in the tracked scripts/ tree (a killed worker would else
+        # leave an untracked file behind and confuse the next sweep run).
+        planted = {
+            "module-level call": (
+                'import os\nos.execv("/bin/true", ["/bin/true"])\n', [2]),
+            "module-level function": (
+                'import os\ndef helper():\n'
+                '    os.execv("/bin/true", ["/bin/true"])\n', [3]),
+            "after an unrelated __main__ guard": (
+                'import os\nif __name__ == "__main__":\n    main()\n\n'
+                'def helper():\n    os.execv("/bin/true", ["/bin/true"])\n', [6]),
+            "else branch of a __name__ test": (
+                'import os\nif __name__ != "__main__":\n    pass\nelse:\n'
+                '    os.execv("/bin/true", ["/bin/true"])\n', [5]),
+            "NotEq body fires on every import": (
+                'import os\nif __name__ != "__main__":\n'
+                '    os.execv("/bin/true", ["/bin/true"])\n', [3]),
+            "or-chain can be true at import": (
+                'import os, sys\nif sys.flags.verbose or __name__ == "__main__":\n'
+                '    os.execv("/bin/true", ["/bin/true"])\n', [3]),
+            "from os import execv": (
+                'from os import execv\nexecv("/bin/true", ["/bin/true"])\n', [2]),
+            "second call unguarded": (
+                'import os\nif __name__ == "__main__":\n'
+                '    os.execv("/bin/true", ["/bin/true"])\n'
+                'os.execv("/bin/true", ["/bin/true"])\n', [4]),
+        }
+        with tempfile.TemporaryDirectory() as td:
+            probe = Path(td) / "probe.py"
+            for name, (src, expected) in planted.items():
+                probe.write_text(src, encoding="utf-8")
+                self.assertEqual(self._unguarded_execv_calls(probe), expected, name)
+            # And the safe spellings are not flagged: a guarded call, a
+            # guard spelled without spaces, the operands reversed, a
+            # docstring mention, and a function defined under the guard.
+            for name, src in {
+                "guarded call": (
+                    'import os\nif __name__ == "__main__":\n'
+                    '    os.execv("/bin/true", ["/bin/true"])\n'),
+                "guard without spaces": (
+                    'import os\nif(__name__ == "__main__"):\n'
+                    '    os.execv("/bin/true", ["/bin/true"])\n'),
+                "operands reversed": (
+                    'import os\nif "__main__" == __name__:\n'
+                    '    os.execv("/bin/true", ["/bin/true"])\n'),
+                "and-chain with extra conditions": (
+                    'import os\nif __name__ == "__main__" and os.environ.get("X"):\n'
+                    '    os.execv("/bin/true", ["/bin/true"])\n'),
+                "function defined under the guard": (
+                    'import os\nif __name__ == "__main__":\n    def run():\n'
+                    '        os.execv("/bin/true", ["/bin/true"])\n'),
+                "docstring mention only": (
+                    '"""this module never calls os.execv"""\nimport os\n'),
+            }.items():
+                probe.write_text(src, encoding="utf-8")
+                self.assertEqual(self._unguarded_execv_calls(probe), [], name)
+
+    def test_the_suite_imports_stay_in_process(self):
+        # Behavioural half of the pin: importing the script modules the
+        # suite imports must not os.execv.  The printed path is compared
+        # VERBATIM against sys.executable - that is the discriminating
+        # comparison: on this host the venv python and the system python
+        # realpath() to the same binary, so a realpath round-trip cannot
+        # see a code-preserving re-exec (verified), while the verbatim
+        # strings differ the moment the child is a different interpreter.
+        # A returncode-only check is weaker still: it only caught the
+        # re-exec by accident (the old argv shape dropped the -c payload).
+        # Non-vacuous only when the running interpreter is not the repo
+        # venv python (e.g. a 3.11/3.12 screening run with .venv present);
+        # under the venv python and on CI (no .venv) a guard could not
+        # fire either.
+        for mod in ("scripts.migrate_baseline", "scripts.check_config_defaults",
+                    "scripts.regen_golden_reports"):
+            r = _run([sys.executable, "-c",
+                      f"import {mod}; import sys; print(sys.executable)"])
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertEqual(r.stdout.strip(), sys.executable,
+                             f"importing {mod} re-executed the interpreter")
+
+
+class TestCiPythonMatrix(unittest.TestCase):
+    """The docs claim the ``requires-python`` floor is proven, not claimed
+    (P09): the test job's matrix must cover the pyproject lower bound and
+    stay ``fail-fast: false`` so every version's result is visible in one
+    run.  Without this pin the docs could silently stop being true the same
+    way the other CI facts would (text assertions; no YAML parser in the
+    runtime dependency set - the job-block regex follows TestToolchainFetch,
+    and a job rename must update both)."""
+
+    def _test_job_block(self) -> str:
+        ci = CI_WORKFLOW.read_text(encoding="utf-8")
+        match = re.search(r"(?ms)^  test:\n.*?(?=^  \w+:\n|\Z)", ci)
+        self.assertIsNotNone(match, "test job not found in ci.yml")
+        return match.group(0)
+
+    def test_the_matrix_proves_the_pyproject_floor(self):
+        requires = str(_load()["project"]["requires-python"])
+        floor_match = re.search(r">=3\.(\d+)", requires)
+        self.assertIsNotNone(floor_match, f"unparsable requires-python: {requires}")
+        floor = f"3.{floor_match.group(1)}"
+        matrix = re.search(r'python-version:\s*\[([^\]]+)\]', self._test_job_block())
+        self.assertIsNotNone(matrix, "test job has no python-version matrix")
+        versions = [v.strip().strip("\"'") for v in matrix.group(1).split(",")]
+        self.assertIn(floor, versions,
+                      f"the pyproject floor {floor} must stay in the CI matrix")
+        self.assertIn("3.13", versions,
+                      "the version the other jobs pin must stay in the matrix")
+
+    def test_the_matrix_stays_fail_fast_false(self):
+        # A version-specific failure is fixed in code, never hidden by
+        # cancelling the remaining legs after the first one fails.
+        self.assertIn("fail-fast: false", self._test_job_block())
 
 
 class TestCoverageRatchet(unittest.TestCase):

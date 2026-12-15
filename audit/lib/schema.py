@@ -10,7 +10,20 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
-import jsonschema
+# jsonschema is a validation-only dependency: tolerate its genuine absence
+# at import (the way report_render._sarif_validator does inside the
+# function) so every consumer of this module can load without it; anything
+# that actually validates raises a named ImportError at that point
+# (_validator below).  Only an ImportError naming jsonschema itself means
+# "not installed" - a jsonschema that is present but broken (a failing
+# transitive, for example) re-raises with its real traceback instead of
+# being misread here as absent.
+try:
+    import jsonschema
+except ImportError as _js_exc:
+    if getattr(_js_exc, "name", None) != "jsonschema":
+        raise
+    jsonschema = None
 
 from . import common as C
 from . import masvs_taxonomy as MT
@@ -596,6 +609,16 @@ def load_schema() -> dict[str, Any]:
 
 @lru_cache(maxsize=1)
 def _validator() -> jsonschema.Draft202012Validator:
+    if jsonschema is None:
+        # Reachable only when the dependency is genuinely absent (an import
+        # that used to be impossible: the module-level import made every
+        # consumer of lib.schema fail first).  Every call site that reaches
+        # here required jsonschema before this import became lazy, so the
+        # behaviour at this point is unchanged - it just fails later, with
+        # a message that names the missing dependency.
+        raise ImportError(
+            "jsonschema is required to validate findings - install the pinned"
+            " requirements (requirements.txt)")
     schema = _load_raw_schema()
     jsonschema.Draft202012Validator.check_schema(schema)
     return jsonschema.Draft202012Validator(schema)

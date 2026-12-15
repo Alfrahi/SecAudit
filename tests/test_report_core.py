@@ -1727,22 +1727,24 @@ class TestReportRenderers(unittest.TestCase):
     def test_report_render_imports_without_jsonschema(self):
         """lib.report must not require a SARIF-only dependency to import.
 
-        jsonschema is imported lazily inside the validator: without this, every
-        markdown/JSON/HTML consumer of ``lib.report`` would need it just to load
-        the module, and the graceful "schema unavailable" path could never be
-        reached (the ImportError would fire first).
+        jsonschema is imported lazily inside the validators (report_render and
+        schema._validator): without this, every markdown/JSON/HTML consumer of
+        ``lib.report`` would need it just to load the module, and the graceful
+        "schema unavailable" path could never be reached (the ImportError
+        would fire first).  The block is the portable ``sys.modules[name] =
+        None`` idiom: the previous meta_path finder probe relied on the
+        legacy ``find_module`` protocol, which 3.12+ never calls - the
+        blocker went inert there and the test passed vacuously while the
+        module-level import the probe exists to catch was real (found while
+        screening the P09 Python matrix, where 3.11 faithfully propagated the
+        blocker's ImportError).
         """
         import subprocess
 
         probe = "\n".join([
             "import sys",
             f"sys.path.insert(0, {str(ROOT / 'audit')!r})",
-            "class _Blocker:",
-            "    def find_module(self, name, path=None):",
-            "        return self if name == 'jsonschema' else None",
-            "    def load_module(self, name):",
-            "        raise ImportError('jsonschema blocked for this probe')",
-            "sys.meta_path.insert(0, _Blocker())",
+            "sys.modules['jsonschema'] = None",
             "from lib import report_render as RR",
             "from lib import report as R",
             "print('imported', bool(R.SARIF_SCHEMA))",
