@@ -1,0 +1,25 @@
+# Dependabot keeps the supply-chain surface current with two monthly streams
+# (the owner is low-activity on GitHub, so PRs are batched once a month; the
+# weekly pip-audit workflow is the fast detector and emails on a finding):
+#
+#   * pip over "/" — the pinned requirement files (requirements.txt,
+#     requirements-dev.txt, and the CI-scanner pin requirements-pip-audit.txt).
+#     Dependabot bumps the `==` pins; a PR touching requirements.txt or
+#     requirements-dev.txt must carry the matching pyproject.toml bump in the
+#     same change, because the two pin sets mirror the project venv by hand
+#     (see AGENTS.md, "Running things"; enforced by the parity test in
+#     tests/test_lint_config.py). requirements-pip-audit.txt is deliberately
+#     outside that mirror — it pins the CI scanner, not the project venv.
+#   * github-actions over "/" — every action reference in workflows/ is
+#     commit-SHA-pinned with a `# vX.Y.Z` comment, so Dependabot proposes
+#     SHA bumps and keeps that comment in step with the new SHA.
+version: 2
+updates:
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "monthly"
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "monthly"

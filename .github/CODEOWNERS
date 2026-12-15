@@ -1,0 +1,6 @@
+# Default ownership: every path in the repository reviews with the owner.
+# GitHub applies this file on the default branch; it gates pull-request
+# reviews, not direct pushes. Changing the handle is a deliberate, visible
+# edit — dependabot.yml and SECURITY.md sit beside this file and are pinned
+# by tests/test_lint_config.py::TestSupplyChainMeta.
+* @Alfrahi

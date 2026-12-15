@@ -1,0 +1,12 @@
+# Pin for the scheduled pip-audit workflow (.github/workflows/pip-audit.yml).
+#
+# This file is deliberately NOT part of the requirements.txt <-> pyproject.toml
+# venv mirror (the parity test in tests/test_lint_config.py scopes itself to
+# those two files): it pins the CI scanner itself, so the advisory gate's
+# pass/fail baseline cannot be moved by a floating PyPI install or a bad
+# release. Dependabot's monthly pip stream discovers requirements*.txt at the
+# repository root and opens bump PRs for it like any other pin.
+#
+# 2.10.1 is the version the gate was measured silent at adoption (2026-12-15:
+# zero known advisories against the pins, transitively resolved).
+pip-audit==2.10.1

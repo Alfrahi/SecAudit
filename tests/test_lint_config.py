@@ -4,7 +4,9 @@ The repo had no ruff/mypy configuration and no CI job for either, so nothing
 verified the ~72% of type hints that exist or caught undefined names. These
 tests pin the gate: the rule set stays conservative, every exemption is
 load-bearing (lifting it must produce real findings), the CI job runs both
-tools, and the tree is actually clean.
+tools, and the tree is actually clean. The supply-chain class at the bottom
+pins the .github ownership files the same way (text assertions; no YAML
+parser in the runtime dependency set).
 """
 from __future__ import annotations
 
@@ -22,6 +24,12 @@ for _p in (str(ROOT), str(ROOT / "audit")):
 
 PYPROJECT = ROOT / "pyproject.toml"
 CI_WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
+PIP_AUDIT_WORKFLOW = ROOT / ".github" / "workflows" / "pip-audit.yml"
+PIP_AUDIT_PIN = ROOT / "requirements-pip-audit.txt"
+DEPENDABOT = ROOT / ".github" / "dependabot.yml"
+CODEOWNERS = ROOT / ".github" / "CODEOWNERS"
+SECURITY_MD = ROOT / ".github" / "SECURITY.md"
+REQUIREMENTS = ROOT / "requirements.txt"
 REQUIREMENTS_DEV = ROOT / "requirements-dev.txt"
 GITIGNORE = ROOT / ".gitignore"
 CORE_FILES = (
@@ -199,6 +207,157 @@ class TestCiRunsBothGates(unittest.TestCase):
     def test_the_lint_job_needs_nothing_so_it_reports_first(self):
         head = self.text.split("lint:", 1)[1]
         self.assertIn("needs: []", head[:200])
+
+
+class TestSupplyChainMeta(unittest.TestCase):
+    """The .github supply-chain/ownership files (P04).
+
+    Text assertions again: PyYAML is not in the runtime dependency set, and
+    GitHub parses these files itself on push. What is worth pinning here is
+    the *policy*: what Dependabot watches, that the pip-audit schedule stays
+    out of the push path, fails closed, runs least-privilege with a pinned
+    scanner, that SECURITY.md keeps its scope statement and a private
+    reporting channel, and that the documented requirements <-> pyproject
+    pin mirror is real rather than just documented.
+    """
+
+    def setUp(self):
+        self.dependabot = DEPENDABOT.read_text(encoding="utf-8")
+        self.pip_audit = PIP_AUDIT_WORKFLOW.read_text(encoding="utf-8")
+        self.security = SECURITY_MD.read_text(encoding="utf-8")
+
+    def test_dependabot_watches_the_pinned_surfaces_monthly(self):
+        # Monthly on purpose: the owner is low-activity on GitHub, so update
+        # PRs batch once a month. The pip-audit workflow stays weekly and is
+        # the fast detector; Dependabot is the slower fix-delivery path.
+        self.assertIn("version: 2", self.dependabot)
+        for ecosystem in ("pip", "github-actions"):
+            self.assertIn(f'package-ecosystem: "{ecosystem}"', self.dependabot)
+        self.assertEqual(self.dependabot.count('interval: "monthly"'), 2)
+        self.assertNotIn('interval: "weekly"', self.dependabot)
+
+    def test_dependabot_comment_keeps_the_pyproject_sync_rule_visible(self):
+        # A Dependabot pip PR touches requirements*.txt only; pyproject.toml
+        # pins mirror the venv by hand, so the rule must sit beside the config.
+        self.assertIn("pyproject.toml", self.dependabot)
+
+    def test_pip_audit_is_scheduled_not_push_gated(self):
+        # The advisory scan must not gate pushes/PRs (ci.yml is unchanged by
+        # design) and must stay manually runnable. The list and bracket
+        # trigger spellings are checked too: `on: [push]` and a `- push`
+        # entry carry neither the "push:" nor "pull_request:" substring.
+        self.assertNotIn("push:", self.pip_audit)
+        self.assertNotIn("pull_request:", self.pip_audit)
+        head = self.pip_audit.split("jobs:", 1)[0]
+        for banned in ("[push]", "[pull_request]"):
+            self.assertNotIn(banned, head)
+        self.assertNotRegex(head, r"(?m)^\s*-\s*(push|pull_request)\s*$")
+        self.assertNotRegex(head, r"(?m)^\s*(push|pull_request)\s*:")
+        self.assertIn("workflow_dispatch:", self.pip_audit)
+        self.assertRegex(self.pip_audit, r"cron:")
+
+    def test_pip_audit_is_blocking_fail_closed_and_covers_all_pin_files(self):
+        # Line-anchored, and value-aware: an explicit `continue-on-error:
+        # false` is the default and harmless, so only a non-false value
+        # (true, 1, a dynamic expression) fails this test.
+        self.assertNotRegex(
+            self.pip_audit, r"(?mi)^\s*continue-on-error\s*:\s*(?!false\b)\S+")
+        # -S/--strict: a dependency that fails to resolve or collect fails
+        # the audit instead of being skipped, so a partial scan never passes.
+        # The third scan self-audits the scanner's own pin file.
+        self.assertIn("pip-audit -S -r requirements.txt", self.pip_audit)
+        self.assertIn("pip-audit -S -r requirements-dev.txt", self.pip_audit)
+        self.assertIn("pip-audit -S -r requirements-pip-audit.txt", self.pip_audit)
+
+    def test_pip_audit_installs_the_pinned_scanner(self):
+        # The gate's own tool is pinned like every other tool in the repo; a
+        # floating `pip install pip-audit` would let a bad PyPI release move
+        # the pass/fail baseline without any repository change. The pip
+        # bootstrap upgrade is dropped for the same reason: the runner's
+        # bundled pip is sufficient, and upgrading it would float an
+        # unpinned package into the job ahead of the pinned scanner.
+        self.assertNotRegex(self.pip_audit, r"(?m)^\s*pip install pip-audit\b")
+        # Line-anchored: the comment explaining the dropped bootstrap says
+        # "--upgrade pip", and a substring check would match that prose.
+        self.assertNotRegex(
+            self.pip_audit, r"(?m)^\s*python -m pip install --upgrade pip\b")
+        self.assertIn("pip install -r requirements-pip-audit.txt", self.pip_audit)
+        pin_lines = [ln.strip() for ln in PIP_AUDIT_PIN.read_text(encoding="utf-8").splitlines()
+                     if ln.strip() and not ln.lstrip().startswith("#")]
+        self.assertEqual(len(pin_lines), 1, "exactly one scanner pin expected")
+        self.assertRegex(pin_lines[0], r"^pip-audit==\d+\.\d+(\.\d+)?$")
+
+    def test_pip_audit_runs_least_privilege(self):
+        # Read-only checkout is all the job needs (it reports and fails, it
+        # never opens issues or PRs); escalation is a deliberate, visible edit.
+        self.assertIn("contents: read", self.pip_audit)
+        self.assertNotIn("contents: write", self.pip_audit)
+
+    def test_pip_audit_pins_its_actions_by_sha_like_ci(self):
+        # Same convention as ci.yml so the github-actions Dependabot stream
+        # covers this workflow too: a 40-hex SHA plus a version comment
+        # (YAML requires whitespace before a comment, hence \s+ not \s*).
+        for line in self.pip_audit.splitlines():
+            if "uses:" in line:
+                self.assertRegex(line, r"uses: \S+@[0-9a-f]{40}\s+# v\d")
+
+    def test_security_policy_states_scope_and_a_private_reporting_channel(self):
+        lowered = self.security.lower()
+        self.assertIn("in secaudit itself", lowered)
+        # The apps under audit are the toolkit's *output*, never a disclosure
+        # target; the policy must keep saying so.
+        self.assertIn("apps under audit", lowered)
+        # The channel must be the private one and must steer reporters away
+        # from public issues. Whether the owner has flipped the repository
+        # setting is not observable from a checkout — the doc points at it.
+        self.assertIn("reporting a vulnerability", lowered)
+        self.assertIn("private vulnerability reporting", lowered)
+        self.assertIn("do not open a public github issue", lowered)
+
+    def test_requirements_pins_mirror_pyproject(self):
+        # AGENTS.md: the two pin sets mirror the venv. Dependabot bumps only
+        # requirements*.txt, so this is the test that keeps the documented
+        # sync rule true: every == pin in the requirement files must appear
+        # with the identical version in pyproject.toml. Subset, not equality:
+        # pyproject additionally pins pytest's transitives (iniconfig,
+        # packaging, pluggy) that requirements-dev.txt deliberately omits.
+        # requirements-pip-audit.txt is deliberately out of scope — it pins
+        # the CI scanner, not the project venv.
+        def pins(path):
+            out = {}
+            for line in path.read_text(encoding="utf-8").splitlines():
+                # Strip an inline comment before partitioning, so a future
+                # `pkg==1.0  # note` parses as version "1.0" instead of a
+                # confusing false-positive drift failure.
+                line = line.split("#", 1)[0].strip()
+                if "==" in line:
+                    name, _, version = line.partition("==")
+                    out[name.strip().lower()] = version.strip()
+            return out
+
+        project = _load()["project"]
+        deps = {d.split("==")[0].lower(): d.split("==")[1]
+                for d in project["dependencies"] if "==" in d}
+        dev = {d.split("==")[0].lower(): d.split("==")[1]
+               for d in project["optional-dependencies"]["dev"] if "==" in d}
+        for req_file, mirror, label in (
+            (REQUIREMENTS, deps, "[project] dependencies"),
+            (REQUIREMENTS_DEV, dev, "dev extra"),
+        ):
+            for name, version in pins(req_file).items():
+                self.assertEqual(
+                    mirror.get(name), version,
+                    f"{req_file.name} pins {name}=={version} but pyproject.toml "
+                    f"{label} does not — a Dependabot bump must carry the "
+                    "matching pyproject.toml bump in the same change",
+                )
+
+    def test_codeowners_routes_every_review_to_one_owner(self):
+        # Exactly one default rule covering the whole tree; a handle change
+        # is a deliberate, visible edit to this file.
+        rules = [ln.strip() for ln in CODEOWNERS.read_text(encoding="utf-8").splitlines()
+                 if ln.strip() and not ln.lstrip().startswith("#")]
+        self.assertEqual(rules, ["* @Alfrahi"])
 
 
 @unittest.skipUnless(_tool("ruff"), "ruff not installed")
