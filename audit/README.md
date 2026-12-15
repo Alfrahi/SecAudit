@@ -63,6 +63,7 @@ attacked or probed.
 # one-time
 python3 -m venv .venv                 # Python >= 3.11 (CI runs 3.13)
 .venv/bin/python -m pip install -r requirements.txt -r requirements-dev.txt
+python3 scripts/fetch_tools.py  # install tools/ (pinned, SHA-256-verified)
 cp .env.example .env            # add MOBSF_API_KEY / ZAP_API_KEY / NVD_API_KEY
 ./sec-audit preflight           # java, adb, docker, apktool, jadx, frida, AVDs, MobSF, ZAP
 ./sec-audit start mobsf         # create/start the MobSF container (all settings pre-defined)
@@ -81,10 +82,13 @@ SecAudit uses `tools.bundletool` (`build-apks --mode=universal`) when configured
 on `PATH`, and falls back to bounded pure-Python `base/` extraction + protobuf
 `AndroidManifest.xml` parsing (`dynamic` requires `bundletool` universal APK mode).
 
-Requirements are vendored in `tools/` (~600MB, do not delete) except for a JDK,
-the Android SDK/emulator and Docker, which come from the host and are
-auto-detected (`JAVA_HOME`, `ANDROID_HOME`/`ANDROID_SDK_ROOT`, standard SDK
-paths, `PATH`).
+The analyzer toolchain (apktool, jadx, dependency-check, ZAP) is **not tracked
+in git** — the repository stays small and `tools/` is materialised by
+`python3 scripts/fetch_tools.py` from the release archive pinned in
+`audit/toolchain.json` (SHA-256-verified before extraction, fail-closed; CI
+fetches it automatically). A JDK, the Android SDK/emulator and Docker come from
+the host and are auto-detected (`JAVA_HOME`, `ANDROID_HOME`/`ANDROID_SDK_ROOT`,
+standard SDK paths, `PATH`).
 
 ## Repository layout
 
@@ -131,7 +135,8 @@ reports/           rendered reports (SUMMARY.md + <slug>-report.md + <slug>-find
 .mobsf/            MobSF container data
 .zap/              ZAP daemon session + generated api-key (0600)
 .env               git-ignored credentials (template: .env.example)
-tools/             apktool, dependency-check, jadx, zap, Docker (MobSF) - vendored
+tools/             apktool, dependency-check, jadx, zap (MobSF is Docker) -
+                   fetched by scripts/fetch_tools.py, not tracked in git
 tests/             unittest suite (also collected by pytest); golden/ holds the
                   4 fixtures x 4 formats golden reports + their inputs, precision/
                    holds BASELINE.md, the labelled fixture JSONs and the synthetic cases
@@ -184,7 +189,13 @@ never by hand.
 
 Only apktool, jadx, dependency-check and ZAP are version-pinned: their expected
 versions live in `audit/tool_versions.json`, and `preflight` compares them
-against what is actually installed. MobSF is deliberately **not** pinned — the
+against what is actually installed. The binaries themselves are **not tracked
+in git**: `scripts/fetch_tools.py` installs the release archive pinned in
+`audit/toolchain.json` (version, URL, SHA-256 — verified before extraction,
+fail-closed), and `preflight` reports those tools missing until it has run.
+To upgrade a tool: rebuild the archive, attach it to a release, update
+`audit/toolchain.json` (and `tool_versions.json`) — never hand-patch `tools/`
+in place. MobSF is deliberately **not** pinned — the
 config carries the floating `…:latest` image tag, so the version in service is
 whatever that tag resolves to and `preflight` only checks that the API answers.
 
@@ -2761,7 +2772,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1808 passed, 6 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1812 passed, 6 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .
@@ -2957,4 +2968,9 @@ the tag message. Tags are GPG-signed when a signing key is configured
 explicit owner action. Every landed change is summarised in `CHANGELOG.md`,
 grouped by month and conventional prefix; the v2026.12.0 entry also records
 that the 156 commits between 2026-11-11 and 2026-12-14 predate the first tag.
+Release `v2026.12.0` also carries the toolchain archive asset
+(`secaudit-toolchain-<version>.tar.gz`) that `scripts/fetch_tools.py` installs
+and `audit/toolchain.json` pins; refreshing the toolchain means building the
+archive from a verified tree, attaching the new asset to a release, and
+bumping the manifest digest in the same change.
 

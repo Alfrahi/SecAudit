@@ -15,7 +15,7 @@ discrepancy and fix the right doc — don't silently pick one.
   audit/audit.py "$@"`). Never `python3 audit/audit.py` — `frida`, `frida_tools`,
   `requests` only exist in `./.venv`.
 - Pinned dependencies in `requirements.txt` and `pyproject.toml` mirror `./.venv`;
-  GitHub Actions CI (`.github/workflows/ci.yml`) runs unit tests, script syntax, rule corpus verification, config-defaults drift verification, golden-report verification, the live static-to-golden canary and the strict precision harness in one job, a `lint` job (`ruff check .` + mypy over the correctness core, both blocking — CI carries no `continue-on-error` step) in parallel (`needs: []`), suite test coverage in a separate job, the fixture smoke test, and a differential job that gates on `scripts/compare_runs.py` exit `3`.
+  GitHub Actions CI (`.github/workflows/ci.yml`) runs unit tests, script syntax, rule corpus verification, config-defaults drift verification, golden-report verification, the live static-to-golden canary and the strict precision harness in one job, a `lint` job (`ruff check .` + mypy over the correctness core, both blocking — CI carries no `continue-on-error` step) in parallel (`needs: []`), suite test coverage in a separate job, the fixture smoke test (these three jobs fetch the pinned, SHA-256-verified toolchain first — `tools/` is untracked), and a differential job that gates on `scripts/compare_runs.py` exit `3`.
   `.github/` also carries the supply-chain files: `dependabot.yml` (monthly `pip` +
   `github-actions` update streams — a Dependabot PR that bumps a requirements file
   must carry the matching `pyproject.toml` bump in the same change, because the two
@@ -89,10 +89,10 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1808 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1812 passed,
   6 skipped (~60s). No device or network is touched, but the fixture-pipeline
   tests in `TestFindingIdentityStability` do invoke apktool/jadx, so a checkout
-  without the vendored tools is not assumed green. (The count is asserted
+  that has not run `scripts/fetch_tools.py` is not assumed green. (The count is asserted
   against the real suite by the doc-count test, which measures it through
   unittest discovery, so update it whenever tests are added or removed.)
   Fixture smoke tests: `SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke`
@@ -320,8 +320,13 @@ discrepancy and fix the right doc — don't silently pick one.
   the four synthetic fixture APKs are tracked, and the `.idsig` sidecars of
   three of them (v1only was signed v1-only and has none). Agents must
   not commit regenerated reports.
-- `tools/` is ~600MB of vendored binaries (apktool, jadx, dependency-check,
-  the whole ZAP 2.17.0 distribution). Don't re-download or "clean" them.
+- `tools/` (apktool, jadx, dependency-check, the whole ZAP 2.17.0 distribution)
+  is **not tracked in git** — it was removed from history (2026-12-15) and is
+  materialised by `scripts/fetch_tools.py` from the release archive pinned in
+  `audit/toolchain.json` (SHA-256-verified, fail-closed; the `test`/`coverage`/
+  `smoke` CI jobs fetch it automatically). Don't modify fetched tools or
+  "clean" them; to change the toolchain, rebuild the archive, attach it to a
+  release, and bump the digest — never hand-patch files in place.
 
 ## Adding or changing a detection rule (the most common change)
 

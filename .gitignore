@@ -101,6 +101,14 @@ audit/fixtures/build/
 debug.keystore
 
 # ------------------------------------------------------------------------------
+# Analyzer Toolchain (fetched, never tracked)
+# ------------------------------------------------------------------------------
+# tools/ is materialised by scripts/fetch_tools.py from the release archive
+# pinned in audit/toolchain.json (SHA-256-verified); it is deliberately not
+# tracked in git. Do not un-ignore or hand-edit its contents.
+tools/
+
+# ------------------------------------------------------------------------------
 # External Tools Caches & Databases
 # ------------------------------------------------------------------------------
 # Frida cached server binaries
