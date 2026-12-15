@@ -115,10 +115,12 @@ jobs:
           ruff check .
 
       - name: Type-check the correctness core (blocking)
-        # [tool.mypy] checks schema.py, the plugin host and correlate.py - the
-        # three modules whose mistakes are silent - and the tree is clean there,
-        # so this is a real gate. Extend `files` with the next module only when
-        # that module is clean; the file list is the promotion path.
+        # [tool.mypy] checks the modules whose mistakes are silent - schema.py,
+        # the plugin host, correlate.py, the subprocess seam (common/exec.py),
+        # the redaction leaf (common/redact.py), the AAB parser and the
+        # pipeline orchestrator - and the tree is clean there, so this is a
+        # real gate. Extend `files` with the next module only when that module
+        # is clean; the file list is the promotion path.
         run: |
           python -m mypy
 

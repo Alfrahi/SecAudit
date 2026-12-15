@@ -89,7 +89,7 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1814 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1815 passed,
   6 skipped (~60s). No device or network is touched, but the fixture-pipeline
   tests in `TestFindingIdentityStability` do invoke apktool/jadx, so a checkout
   that has not run `scripts/fetch_tools.py` is not assumed green. (The count is asserted
@@ -117,7 +117,8 @@ discrepancy and fix the right doc — don't silently pick one.
   Lint: `ruff check .` (pinned 0.14.9 in the `dev` extra and
   `requirements-dev.txt`; rules from `[tool.ruff.lint]` in `pyproject.toml`) and
   `.venv/bin/python -m mypy` (pinned 1.18.2; `[tool.mypy]` targets
-  `schema.py`/`plugins/runner.py`/`correlate.py`). Both run in CI's `lint` job
+  `schema.py`/`plugins/runner.py`/`correlate.py`/`common/exec.py`/
+  `common/redact.py`/`aab.py`/`pipeline.py`). Both run in CI's `lint` job
   and are blocking — CI has **no** `continue-on-error` step, a property the
   precision-harness test pins. Extending the mypy `files` list is a promotion:
   add a module only once it is clean.

@@ -2772,7 +2772,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1814 passed, 6 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1815 passed, 6 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .
@@ -2823,7 +2823,8 @@ excluded (their host injects the names they use), and two exemptions recorded
 where the code is right and the rule is not: the `lib/plugins` facade
 re-exports and the `scripts/`+`tests/` `sys.path` bootstrap idiom that puts
 imports below top-level code. `[tool.mypy]` checks the correctness core —
-`schema.py`, `plugins/runner.py`, `correlate.py`, the modules whose mistakes
+`schema.py`, `plugins/runner.py`, `correlate.py`, `common/exec.py`,
+`common/redact.py`, `aab.py`, `pipeline.py`, the modules whose mistakes
 are silent — and the `files` list is the promotion path: add a module when it
 is clean, not before. Both tools are pinned in the `dev` extra and in
 `requirements-dev.txt`; their caches are git-ignored.

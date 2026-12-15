@@ -106,15 +106,26 @@ ignore = [
 "tests/*.py" = ["E402"]
 
 [tool.mypy]
-# Report-only type checking over the correctness core (see the "Types" job in
-# .github/workflows/ci.yml): the schema/validator, the plugin host and the
-# cross-engine correlator are the three modules whose mistakes are silent.
+# Report-only type checking over the correctness core (see the blocking
+# "Type-check the correctness core" step in .github/workflows/ci.yml): the
+# modules whose mistakes are silent — the schema/validator, the plugin host,
+# the cross-engine correlator, the subprocess seam (common/exec), the
+# redaction leaf (common/redact), the untrusted AAB parser and the pipeline
+# orchestrator contract. Extending the list is a promotion: append a module
+# only when it is clean as-is under this exact config (no blanket
+# `# type: ignore`, no relaxations here). Next candidates, verified clean in
+# a whole-tree sweep (2026-12-15): common/baseline.py, secrets.py,
+# common/paths.py, common/tools.py, common/log.py, common/misc.py.
 python_version = "3.11"
 mypy_path = "audit"
 files = [
     "audit/lib/schema.py",
     "audit/lib/plugins/runner.py",
     "audit/lib/correlate.py",
+    "audit/lib/common/exec.py",
+    "audit/lib/common/redact.py",
+    "audit/lib/aab.py",
+    "audit/lib/pipeline.py",
 ]
 follow_imports = "silent"
 ignore_missing_imports = true
