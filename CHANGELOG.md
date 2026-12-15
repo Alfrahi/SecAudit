@@ -21,7 +21,7 @@ the first.
   under `tools/` (apktool, jadx, OWASP dependency-check, OWASP ZAP — all
   unmodified Apache-2.0 releases), the OWASP data/schema attributions, and
   the copyleft boundary (external-subprocess-only GPL/AGPL/LGPL analyzers,
-  pull-only MobSF image) (e751457).
+  pull-only MobSF image) (c13ef72).
 - This `CHANGELOG.md` and the README "Releases" section describing the
   `vYYYY.M.P` tag convention and how releases are cut (added by the
   release-preparation commit).
@@ -73,381 +73,381 @@ the first.
 ### Features
 
 - Add cross-platform extractors (bounded offline bundle scans), Frida
-  child-gating/unpinning, `--compact-json`, and iOS pipeline parity (626e0f8).
+  child-gating/unpinning, `--compact-json`, and iOS pipeline parity (1a118fb).
 - Add Cordova/Capacitor config-and-asset scans, Xamarin XABA/XALZ assembly
-  parsing, and chunked cross-platform streaming (bbf803f).
+  parsing, and chunked cross-platform streaming (8fcb683).
 - Update DataStore/WebView/Android 13–15 IPC rules, graph analysis, and
-  Semgrep canonical dedupe (7c2cbe7).
+  Semgrep canonical dedupe (1c8845d).
 - Cover native/R8 TLS unpinning, libc root hiding, crypto/DataStore, and
-  obfuscated IPC in the dynamic hooks (5f4065d).
+  obfuscated IPC in the dynamic hooks (79a6b9c).
 - Add `--no-clear` session reuse, the bounded `--exercise` UI/component
-  driver, and default child gating (9467bdc).
+  driver, and default child gating (9f76b6d).
 - Add `.ipa` auto-discovery, SBOM/MobSF/cross-platform parity, Gadget
-  attach, arbitration, and MASTG v2 iOS coverage (e782833).
+  attach, arbitration, and MASTG v2 iOS coverage (f0a8718).
 - Expand iOS `.appex`/`.framework`/PrivacyInfo ingestion, dyld/ObjC/
   `__cstring` Mach-O analysis, and URLSession/Network.framework/BoringSSL
-  Frida hooks (db724dc).
+  Frida hooks (84c583f).
 - Expand SCA/SBOM R8/DEX/native discovery, canonical dedupe, and offline
-  OSV database support (63ffb77).
+  OSV database support (038bd56).
 - Give `audit/config.json` and the in-code defaults one enforced surface in
-  `default_config()` + `scripts/check_config_defaults.py` (ef39d3e).
+  `default_config()` + `scripts/check_config_defaults.py` (c6ca925).
 - Slim `Dockerfile.analyzers` to system CLIs and wire the container fallback
-  into sec-audit (166c9f0); harden container sidecar execution and align
-  `setup_analyzers.sh` (e9ad360).
+  into sec-audit (48999ce); harden container sidecar execution and align
+  `setup_analyzers.sh` (24f6f1f).
 - Auto-detect sibling split APKs and filter multi-ABI splits on adb install
-  (458876d).
+  (5dea158).
 - Tighten report honesty, taint correlation, smali coverage, and precision
-  calibration (249f7a2).
+  calibration (7995275).
 - Reap process groups with bounded output capture; harden URL/MASVS/coverage
-  gates (7b93e42).
+  gates (1d935fb).
 - Add stage deadlines, validate SARIF at write time, and bound dynamic event
-  collection (501bcb7).
+  collection (1150f02).
 
 ### Fixes
 
 - Derive `finding_id` from APK content rather than the work directory,
-  across all engines (14c8624).
+  across all engines (bcd9b23).
 - Make global CLI options position-independent with suppressed subparser
-  defaults (71a23cd); reject `--apk` on mobsf lifecycle sub-commands and
-  share the zap cfg path with the `start` alias (6d56849).
+  defaults (e339a78); reject `--apk` on mobsf lifecycle sub-commands and
+  share the zap cfg path with the `start` alias (3357e9b).
 - Contain per-event failures, treat partial persistence as a stage error,
   downgrade non-permissive unpin observations, and target the ZAP proxy
-  port (56104fb).
+  port (d1abc63).
 - Decide cross-engine copy attribution on the complete finding set, keeping
   unattributable reports flagged for review and out of the score regardless
-  of engine order (e456acf).
+  of engine order (2c9f1c8).
 - Fix continuous trend ordering, stage-failure coverage reporting, stage
-  exit codes, SARIF URI splitting, and static config forwarding (f13d36e).
+  exit codes, SARIF URI splitting, and static config forwarding (232e524).
 - Fix hook telemetry accuracy and overload coverage in the dynamic Frida
-  bundle (82b3c0b); fix Frida hook unpinning, `Runtime.exec[]`
+  bundle (dad62b8); fix Frida hook unpinning, `Runtime.exec[]`
   classification, native-load dedupe, VirtualDisplay flags, and
-  PendingIntent mutability (0696fa1).
+  PendingIntent mutability (fd6236f).
 - Scope PendingIntent/manifest guards, isolate finding suppressions and dual
-  arbitration, and standardize runner exit outcomes (069cc2d).
+  arbitration, and standardize runner exit outcomes (6add311).
 - Align the default ZAP proxy port on 8090 and harden listener, validation,
-  and device-proxy handling (c90bede).
+  and device-proxy handling (c4b90d6).
 - Normalize iOS keychain pdmn fourcc values and inspect SecAccessControl
-  biometric flags (9f8b2c4).
+  biometric flags (daa2164).
 - Harden static/frida rule scoping, Kotlin analysis, and layout-XML line
-  tracking (17648ac).
+  tracking (3cf6a9b).
 - Fix AAPT2 proto manifest fields, AAB SHA/workdir handling, analyzer venv
-  parity, and gadget/mitmproxy edge cases (615070c).
+  parity, and gadget/mitmproxy edge cases (9c3545b).
 - Resolve ZAP passive scope, Frida child-gating deadlock, inventory
-  ownership, and gadget build/signing issues (edd5411).
+  ownership, and gadget build/signing issues (c41eb6c).
 - Harden plugin crash detection, report rendering, and CLI validation
-  (a258517).
+  (9340310).
 - Make `Dockerfile.analyzers` multi-stage, fix rizin/apkid/semgrep builds,
-  and add `.dockerignore` (1850dd8).
+  and add `.dockerignore` (eb7a36e).
 - Isolate androguard/mitmproxy venvs, fix Cipher.init/SQLite hooks and adb
   stderr logging, and reduce TrustManager/ZAP/Semgrep/APKiD noise
-  (bb4a3b2).
+  (5a91df5).
 - Fix objection live mode: auto-bootstrap frida-server/app and preserve
-  stdout error diagnostics (8fe92ee); detect and thaw cached-apps-frozen
+  stdout error diagnostics (09346ed); detect and thaw cached-apps-frozen
   targets, retry mid-batch re-freezes, and classify frida stop-timeouts as
-  unavailable (b9e0220).
+  unavailable (c86c5af).
 - Pin pytest in CI, add the `--canary-all` golden gate, and harden
-  tool-output parsing (d3cc7c5).
+  tool-output parsing (de9ba5b).
 - File ZAP alerts by real severity and control, mark MobSF strengths
   positive, and keep score, summary counts, and SARIF in agreement
-  (54c5304).
+  (17a3e06).
 - Attribute cross-engine copies in one deterministic deferred post-pass,
-  making correlation idempotent and order-invariant (df6edb7).
+  making correlation idempotent and order-invariant (b83a128).
 - Declare per-target batch failures — drivers raise `StageFailure` naming
   their targets, and an unnamed non-zero exit marks every target failed
-  (84a9a0d).
+  (8bcb908).
 - Make the regression gate suppression-dominant and bucket-complete —
   newly-suppressed counts as improved, SDK findings gate, refuted/positive
-  stay unchanged-count only (915e527).
+  stay unchanged-count only (20405e0).
 - Count one primary-defect population across §1, SUMMARY, and `--fail-on`;
-  positive controls render in §3/positives only (6946b55).
+  positive controls render in §3/positives only (2310a13).
 - Carry SDK and refuted findings into SARIF with filterable properties —
   refuted and potential rows render as review, never as open fails
-  (902f049).
+  (25b0ead).
 - Roll coverage up honestly for smali fallback and catalogue gaps —
   `not_automated` never gates, forced-partial and target-SDK-skipped rules
   never count as automated, and unautomatable MASTG tests stop failing the
-  test gate (df9a2c2).
+  test gate (82aced9).
 - Make stage-coverage counts and SCA `db_state` handling honest — Raw items
   column, partial/error markers and coverage notes for degenerate CVE
-  scans, trend primary follows §1 (2ed11c1).
+  scans, trend primary follows §1 (4477ba0).
 - Fix multi-dex smali graph facts, PI-rule immutability parity, chain-fold
   sample guard, and occurrence-prose recompute — static analyzer version
-  bump for the changed output shape (edc808b).
+  bump for the changed output shape (e4a48c4).
 - Rules: unquoted-key secret assignments, case/camel log keywords, and
   resource key=value forms; `STORE-PLAINTEXT` java/smali parity with
   count/flag/metric-suffix exemptions; `SECRET-ASSIGN` skips only true
   concatenation fragments; escaped-quote values classify and mask correctly
-  (0228bcc).
+  (6f876f2).
 - Rules: the ECB rule defers RSA to its dedicated rule on both engines;
   Kotlin expression-body and typed PRNG/factory receivers close silent
   gaps; fully-qualified `ObjectInputStream`/`Intent` constructors and
-  case-insensitive emulator literals fire (daccbbc).
+  case-insensitive emulator literals fire (b897f42).
 - Dynamic: occurrence collapse keys on the payload subject (crypto's
   key-algorithm field excluded); sensitive log lines under noisy tags are
   reported as potential leads instead of silently dropped; skip/filter/
   unrepresented counters replace the silent tag filter with an honest
-  bounded surface (d01b0a1).
+  bounded surface (c8a0500).
 - Runtime observations must agree with a finding's entity before refuting
   or promoting it — anchorless observations flag `needs_review` instead of
   applying rule-wide; ZAP alert rule ids derive from the full alert name
-  (bounded slug plus a stable digest) (dae0bed).
+  (bounded slug plus a stable digest) (502d4cf).
 - Baseline: migration dedupe keys on the entity scope so entity-scoped
   siblings survive and re-migration stays idempotent; the typo check knows
   every plugin-local rule-id family and keeps suggestions inside a typo's
-  own family (6761285).
+  own family (0c9d585).
 - Insert the HTML Contents nav at the first h1's index so it precedes the
-  report title (5cce0f6).
+  report title (8efec77).
 - Route description/impact/remediation/verify through the prose cleaner so
   an embedded newline in app- or plugin-derived text cannot mint a bespoke
-  list item or heading (f9205b8).
+  list item or heading (859dceb).
 - Make Appendix B state the count of leads folded into §1 under
-  `--include-potential` instead of a hardcoded `Count: 0` (4c55c15).
+  `--include-potential` instead of a hardcoded `Count: 0` (7e96e05).
 - Newline- and backtick-harden every derived finding field against markdown
   injection; state folded-lead counts consistently across markdown, JSON
   and SARIF; distinguish the severity gate from `--fail-on-regression`;
-  warn on unparsable SUMMARY rows instead of dropping them (ff26a19).
+  warn on unparsable SUMMARY rows instead of dropping them (8362911).
 - WebView per-class attribution scans type spans on string-blanked text
   with full Outer keys and a file-level bucket, models every SSL-proceed
   and URL-override site per class, falls back to file-wide taint variables
   for cross-class flows, and keeps heuristics from contaminating sibling
-  classes (6c8f458).
+  classes (526cc17).
 
 ### Performance
 
 - Index Java/Kotlin context in a single pass and add static progress logs
-  (1d27b12).
+  (a49e1b2).
 
 ### Refactoring
 
 - Split `lib/common` into a package facade; restore redaction and child-env
-  safety (e4c9329).
+  safety (849ed9b).
 - Split `lib/dynamic` into a package facade; route constants through the
-  facade and guard the import-time cycle (f9ded94).
+  facade and guard the import-time cycle (0fd7c2d).
 - Dissolve the Android↔iOS dynamic and static↔inventory import cycles
-  behind a platform-provider contract (3e90e57).
+  behind a platform-provider contract (62248bc).
 - Give the ten hand-wired stage wrappers one contract and a declarative
-  registry in `lib/pipeline.py` (f25bc3b).
+  registry in `lib/pipeline.py` (8d88bc0).
 
 ### Tests
 
 - Complete the rule-corpus burn-down, harden static code guards and
-  precision coverage, and make mock-binary tests noexec-safe (c5ea5b4).
+  precision coverage, and make mock-binary tests noexec-safe (7802518).
 - Split the 17K-line `tests/test_audit.py` into 17 area files (byte-exact
   class moves, shared `tests/_suite_meta.py`) and gate the facade private
-  re-export tax, trimming 31 dead seams (9e53f7d).
+  re-export tax, trimming 31 dead seams (39c9b3b).
 
 ### Documentation
 
 - Align redaction and dynamic-PID documentation with the code and verify
-  `REDACT_RULES` masking (bcff1b5).
+  `REDACT_RULES` masking (a885444).
 - Correct the smali-fallback intro to cover jadx's partial-class fallback,
   document the nine per-surface confidence divergences with their
   partial-merge precedence, and pin every per-surface catalogue heading
-  against its rule module (866de60).
+  against its rule module (2c1aad6).
 
 ### CI
 
 - Add the live static-to-golden canary check and run smoke tests in
-  parallel (0dde983).
+  parallel (13f7ef4).
 - Expand the synthetic precision corpus to 100% rule coverage and enforce
-  the strict CI gate (1675a6d).
+  the strict CI gate (cea3cd1).
 - Give the tree two real gates — `[tool.ruff.lint]` + `[tool.mypy]` with a
   blocking CI lint job, gitignored tool caches, and the fixes that made
   them pass (two undefined-Any bugs, 45 core type errors, 186 ruff
-  findings) (939b02d).
+  findings) (e15581d).
 
 ## 2026-11 (2026-11-11 → 2026-11-30)
 
 ### Features
 
-- Initial `init` import of the SecAudit toolkit (90b74b0).
+- Initial `init` import of the SecAudit toolkit (636fcd6).
 - Expand the MASVS code-rule set with universal snippet redaction and
-  clause-gated SQLi detection (c6ab8e0).
+  clause-gated SQLi detection (57f7b09).
 - Add native `.so` and smali scanning surfaces, baseline suppression, the
-  `clean` stage, and per-app ZAP export, plus review fixes (d5d840c).
+  `clean` stage, and per-app ZAP export, plus review fixes (f937b55).
 - Derive the stage-coverage table (§1.1) from the per-stage result files
-  (12532ae).
+  (cea6dbc).
 - Add framework fingerprinting — the informational `MANIFEST-FRAMEWORK`
   finding plus report header/Limitations note for opaque runtimes
-  (dcc05ef).
+  (df06872).
 - Add rules `NET-TLS-VERSION`, FileProvider `<paths>` grants, and native
   GitHub/Slack/Google token shapes; fix the long-standing
-  `MANIFEST-PINNING` KeyError and extend the redact patterns (f96e8e3).
+  `MANIFEST-PINNING` KeyError and extend the redact patterns (5aa2722).
 - Add the `10_privacy` Frida hook — clipboard reads, biometric gates, auth
   tokens, package queries — with secret-free events and dedupe aliases
-  (3d199b5).
+  (c831ca0).
 - Add the device-privacy rule surface (device IDs, SMS, location, weak bare
   ciphers, keystore auth binding, overlays, accessibility services) with a
-  collapsing dynamic collector and smali/jadx parity (5f313f6).
-- Automate the MobSF container lifecycle and API-key management (fd44edf).
+  collapsing dynamic collector and smali/jadx parity (a865954).
+- Automate the MobSF container lifecycle and API-key management (ec54eeb).
 - Add the clean baseline fixture (`sec-fixture-clean.apk`), dynamic
-  build-tools resolution, and the precision reporting harness (0e72260).
+  build-tools resolution, and the precision reporting harness (f834838).
 - Add confidence-aware risk scoring, the Appendix-B triage annex, and
-  `--fail-on` build gating (1cb8d49).
+  `--fail-on` build gating (f26f3e1).
 - Partition component intent filters and exempt launcher entry points from
-  unguarded-export warnings (fa08bea).
+  unguarded-export warnings (e122a5c).
 - Extract a shared non-network HTTP denylist and establish java/smali
-  cleartext rule parity (ee61d56).
+  cleartext rule parity (41da9be).
 - Refine crypto and storage detection precision and classify non-security
-  contexts (687fed7).
+  contexts (21143cc).
 - Implement permission-gated reachability annotation, badging extraction,
-  and triage-annex routing (f2dc335).
+  and triage-annex routing (57de14c).
 - Implement first-party vs third-party source partitioning with
-  segment-boundary prefix matching (39d70a0).
+  segment-boundary prefix matching (40a1dfb).
 - Add the secret entropy engine, allowlist, and resource-surface scanning
-  (89e21e4).
+  (18d9493).
 - Implement dynamic evidence arbitration and observation tracking
-  (e9fb1db).
-- Add SCA OSV enrichment and unconditional SBOM generation (e1bedce).
+  (1526b59).
+- Add SCA OSV enrichment and unconditional SBOM generation (d3ef245).
 - Implement stage-level not-run tracking, unified workdir resolution
-  (`common.workdir_for()`), and device-layer robustness (a26d0eb).
+  (`common.workdir_for()`), and device-layer robustness (ef7b10a).
 - Harden the supply chain, enforce ZAP alert attribution, and assert mirror
-  list invariants (84aa297).
+  list invariants (6f71ec1).
 - Implement end-to-end config threading, CI test-coverage instrumentation,
-  and rule-corpus enforcement (8fd149f).
+  and rule-corpus enforcement (178e6d1).
 - Expand Android security detection coverage with rules and fixtures
-  (155c288).
+  (2ac8744).
 - Add multi-format reporting (markdown/json/sarif/html), coverage gating,
-  parallel execution, and audit hardening (bb2ba72).
+  parallel execution, and audit hardening (1d86544).
 - Harden container lifecycle, escaped-secret redaction, target isolation,
-  and dynamic orchestration (59ecfb2).
+  and dynamic orchestration (cad0b19).
 - Declare the passive ZAP observed-host scope in the report methodology
-  (af0192c).
-- Validate CLI arguments and config readability early (5e81ebe).
+  (e8b9da0).
+- Validate CLI arguments and config readability early (597465e).
 - Unify log formatting with an optional module prefix and `SECAUDIT_LOG_TS`
-  timestamps (9a5bbbd).
+  timestamps (7898698).
 - Add subprocess progress heartbeats, CLI-flag redaction, and safe timeout
-  handling (4a3a4d8).
-- Log a finding-deduplication summary with merge reasons (db612ea).
+  handling (436b544).
+- Log a finding-deduplication summary with merge reasons (7b8bde8).
 - Add per-rule occurrence counts and reconcile merged occurrence totals
-  (e76d596).
+  (04c1bc7).
 - Enforce a configurable evidence-location cap in report rendering
-  (9bf3fc7).
+  (ddfc43e).
 - Add the canonical finding schema (finding-v1), engine adapters, and
-  validation (ba6d2d0).
+  validation (9560243).
 - Add the control-level MASVS coverage engine, the §1.2 matrix, and
-  `--coverage-gate` (5b80a54).
+  `--coverage-gate` (d7e97ee).
 - Add instance-scoped baseline v2 suppressions with expiry,
-  pre-canonicalisation ordering, and a migration helper (d315b3e).
+  pre-canonicalisation ordering, and a migration helper (b47b496).
 - Emit static coverage markers, distinct dynamic SARIF fingerprints,
-  taxonomies, and the package driver version (5e97ac6).
+  taxonomies, and the package driver version (73eda88).
 - Enforce write-time artefact redaction and add property-based value-shape
-  fuzz tests (4df591f).
+  fuzz tests (2ffcd40).
 - Add pure-Python ELF hardening and JNI-export analysis for bundled `.so`
-  libraries (9d428c7).
+  libraries (ec0aa51).
 - Add privileged-service, media-projection, usage-stats, and
   weak-cipher-suite detection across Java, smali, and native rules
-  (54777c0).
+  (2c6c405).
 - Add crypto, storage, clipboard, and notification rules and repair
-  regex/builder/smali detection gaps (aced2b8).
+  regex/builder/smali detection gaps (33e53f4).
 - Add five runtime Frida hooks (sqlite, provider-file, UI capture, native
   load, analytics) and the subprocess APKiD packer/tracker plugin
-  (439d608).
+  (71eac50).
 - Link static and dynamic findings via runtime join keys with provenance
-  and review flags (237b55e).
+  and review flags (aa6b14e).
 - Complete 132-rule fixture expectations, baseline report verification, and
-  advisory CI precision thresholds (3772673).
+  advisory CI precision thresholds (9e11c15).
 - Harden the subprocess plugin host — guarded launch, failure-path artefact
   cleanup, corrupt-artefact errors, minimal-env/cwd isolation, work-root
-  scoping (169d1fc).
+  scoping (db59ac0).
 - Wire APKiD through the isolated plugin host, harden native coverage, and
-  add split-module tests (42cac42).
+  add split-module tests (1888629).
 - Add the optional Semgrep local-rules plugin and generic `plugins` CLI
-  dispatch (5b0374e).
+  dispatch (0bbfe91).
 - Add the optional subprocess-isolated Androguard APK/DEX inspection plugin
-  (ef74ebd).
+  (aa4f527).
 - Add the optional subprocess-isolated Rizin native-binary analysis plugin
-  (9a8c0af).
-- Add the optional data-only Exodus tracker-signature plugin (98e66eb).
-- Add the optional offline Syft SBOM/component-discovery plugin (e233af0).
-- Add the optional r2frida native-runtime instrumentation plugin (30ea546).
-- Add the optional passive mitmproxy traffic-analyzer plugin (5601587).
+  (6a2665c).
+- Add the optional data-only Exodus tracker-signature plugin (bc009ff).
+- Add the optional offline Syft SBOM/component-discovery plugin (b85d64d).
+- Add the optional r2frida native-runtime instrumentation plugin (7799f21).
+- Add the optional passive mitmproxy traffic-analyzer plugin (f9b9b72).
 - Add the optional offline/analyst-mode Objection inspection plugin
-  (703c3d0).
+  (8030408).
 - Add SARIF enrichment, the cross-run `--compare` diff, `--explain-score`,
-  and `--bundle` export (42c73af).
+  and `--bundle` export (b64e275).
 - Add the component/permission graph, the WebView trust-boundary model, and
-  reachability verdicts in reports (d2efa28).
+  reachability verdicts in reports (d522d65).
 - Add the double-gated experimental FlowDroid taint plugin with anchored
   source/sink matching, hardened output parsing, and recorded benchmark
-  rejection (c74affc).
+  rejection (603dc4c).
 - Add the triple-gated analyst-mode capa and Ghidra deep-native plugins
   with contained tool resolution and recorded benchmark rejection
-  (730b28c).
+  (2db5a55).
 - Add the double-gated optional AI triage with redaction-before-prompt,
   Appendix-B-only hypotheses, remote HTTPS enforcement, and deterministic
-  fallback (6f65fb7).
+  fallback (fadd371).
 - Add the opt-in finding-history trend, the `--fail-on-regression` diff
-  gate, and the CI differential-regression job (439dcba).
+  gate, and the CI differential-regression job (b40c5d2).
 
 ### Fixes
 
 - `10_privacy` hooks: retry until framework classes load, preserve `this`
-  in `__safe` callbacks, and unwrap `Java.Field` proxies (007a216).
+  in `__safe` callbacks, and unwrap `Java.Field` proxies (e7f336e).
 - Redact whole sink arguments and keep MobSF/findings artefacts inside the
-  redaction boundary (6d2eb76).
-- Repair four false-positive sources in manifest and code rules (9e185d5).
-- Guard argv-only execution and make dynamic runs crash-safe (d797b12).
-- Qualify score-only "critical" ratings (2cf55b2).
+  redaction boundary (d0457e6).
+- Repair four false-positive sources in manifest and code rules (85ed96d).
+- Guard argv-only execution and make dynamic runs crash-safe (8f0d8b5).
+- Qualify score-only "critical" ratings (b53e751).
 - Canonicalize inventory signer digests and harden the suite-count test
-  helpers (c099e91).
+  helpers (6362dbf).
 - Align MASVS v2.1.0 taxonomy mappings and vendor the OWASP catalogues
-  (a1a38a8).
+  (81e31e0).
 - Redact before finding-ID hashing, forward cfg, isolate tests, and sync
-  docs (aa67839).
+  docs (c6d4f57).
 - Make native coverage honest — real `native.enabled`, read-before-ELF
   ordering, unknown library count on decode failure, consistent in-tree
-  error paths (5f603af).
+  error paths (b828247).
 - Resolve vendored tools without a loaded config and document the
-  cipher-suite rule surface (905896c).
+  cipher-suite rule surface (a23ce3f).
 - SBOM: unify app-hash derivation, version-aware dedupe, lazy SCA import,
-  and config-independent switches (0bf5e36).
-- Clean process-owned temporary and fallback directories safely (ce90316).
+  and config-independent switches (9abf5db).
+- Clean process-owned temporary and fallback directories safely (7ed239d).
 
 ### Performance
 
 - Harden workdir concurrency, per-APK stage reporting, and cache integrity
-  (bf71429).
+  (df8c9e1).
 
 ### Refactoring
 
 - Harden dynamic instrumentation, improve secret redaction, and expand
-  tests (fefb8e4).
+  tests (65ca9da).
 - Remove unused utilities, dedupe SCA dependencies, enable unittest
-  discovery, and mock a clean TTY in tests (1c2e76e).
+  discovery, and mock a clean TTY in tests (1f8035d).
 - Split `report.py` into common/baseline/arbitrate/load/score/render
-  modules behind the facade and harden finding handling (7db9877).
+  modules behind the facade and harden finding handling (2cf86df).
 - Split `static.py` into decode/manifest/scan_code/scan_smali/scan_native/
-  scan_resources/analyse modules behind the facade (bd187f4).
+  scan_resources/analyse modules behind the facade (a690645).
 
 ### Tests
 
-- Drop a shadowed duplicate privacy-hook test method (13ddc64).
-- Derive the documented suite counts from the real test run (d58b70e).
-- Make signer-cert tests assert without requiring the fixture (58c7cdc).
+- Drop a shadowed duplicate privacy-hook test method (6f9742f).
+- Derive the documented suite counts from the real test run (3262746).
+- Make signer-cert tests assert without requiring the fixture (7b2f97f).
 - Add redaction edge-case and backtracking-resilience unit tests
-  (51e6252).
+  (8f9de5b).
 - Add golden-file report tests and a regeneration script for all fixture
-  APKs (d86af02).
+  APKs (9a7b6f7).
 - Enforce the strict rule-corpus burn-down ratchet and expand code-rule
-  samples (bfe4117).
+  samples (473715a).
 - Extend the positive/negative rule corpora to native, smali, and manifest
-  rules (8d76538).
+  rules (e234339).
 - Add the labelled fixture precision/recall harness and baseline
-  expectations (cebc7f6).
+  expectations (98406af).
 - Harden pipeline-orchestration tests, evidence-location sampling, and
-  reporting merge logic (3569623).
+  reporting merge logic (e2572f7).
 
 ### Documentation
 
-- Add AGENTS.md for the SecAudit toolkit (e4e0c2b).
+- Add AGENTS.md for the SecAudit toolkit (45b488b).
 - Make `audit/README.md` a comprehensive reference — rule catalogue,
-  config/stage tables, DYN rules, troubleshooting (c60fb8b).
-- Add a usage-examples epilog to the CLI help output (1e44451).
+  config/stage tables, DYN rules, troubleshooting (37f8ceb).
+- Add a usage-examples epilog to the CLI help output (e60ba97).
 - Correct `--strict`/exit-4 semantics, plugin config keys, and benchmark
-  and fixture coverage in README/AGENTS (99a4244).
+  and fixture coverage in README/AGENTS (3a36c2c).
 
 ### CI
 
 - Enforce the strict corpus, golden-report, and advisory precision-harness
-  gates in CI (d293d7c).
+  gates in CI (ac90e82).
