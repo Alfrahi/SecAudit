@@ -196,7 +196,8 @@ in git**: `scripts/fetch_tools.py` installs the release archive pinned in
 fail-closed), and `preflight` reports those tools missing until it has run.
 To upgrade a tool: rebuild the archive, attach it to a release, update
 `audit/toolchain.json` (and `tool_versions.json`) — never hand-patch `tools/`
-in place. MobSF is **floating by default** — the
+in place (the full procedure, including the gates that catch tool-induced
+drift, is in *Upgrading the fetched toolchain (drift response)* below). MobSF is **floating by default** — the
 config carries the `…:latest` image tag, so the version in service is
 whatever that tag resolves to and `preflight` only checks that the API answers.
 `mobsf start`/`status` and `preflight` say so explicitly with a *floating
@@ -231,6 +232,97 @@ bootstrapped via `./scripts/setup_analyzers.sh`, or built via
 `tools.bundletool` is also
 optional for building universal APKs from `.aab` app bundles (`aab.py`).
 The pipeline never downloads or installs one.
+
+### Upgrading the fetched toolchain (drift response)
+
+`tools/` is never hand-patched or partially re-vendored. The only source is
+the release archive pinned in `audit/toolchain.json` (`version`, `url`,
+`sha256` — the digest is verified before anything is extracted, and a
+mismatched digest or a non-HTTPS URL is refused); the versions the tools are
+expected to report live in `audit/tool_versions.json`. `./sec-audit preflight`
+compares installed against expected for all four pinned tools:
+
+```text
+[!] tool version mismatch for jadx: expected 1.5.6, detected 1.5.7
+```
+
+A mismatch **warns — it does not fail** preflight, and the pipeline keeps
+running, so a tool upgrade nobody reviewed can silently change every
+decompilation and decoded manifest downstream. Four gates exist to catch that
+drift. Run them from the repository root:
+
+| Gate | What it actually pins |
+|---|---|
+| `.venv/bin/python scripts/regen_golden_reports.py --check` | the 16 committed golden reports re-render byte-identically from the committed normalized inputs (`tests/golden/inputs/`) — the *report layer*; no decoder runs |
+| `--canary` (same script) | a **live** apktool + jadx pass on `sec-fixture-vuln` derives exactly the golden findings (rule ids, severities, confidences, evidence — `finding_id` hashes the evidence) |
+| `--canary-all` (same script) | the same for all four fixtures: the obfuscated fixture exercises the apktool smali fallback, the v1-only fixture the native `.so` rules |
+| `.venv/bin/python scripts/precision_harness.py --strict --check-baseline` | the committed `tests/precision/BASELINE.md` (per-rule TP/FP/FN over labelled expectations) reproduces exactly |
+
+The canaries are the drift alarm: they re-run the decoders live, while
+`--check` and the precision harness read committed inputs — they only move
+after goldens are regenerated. Upgrade **one tool at a time**:
+
+1. Install the new tool version into `tools/`, replacing only that tool's
+   files (e.g. unpack the new jadx release over `tools/jadx/`). Run
+   `./sec-audit preflight` and confirm the new version is detected cleanly —
+   if the version string changed shape, fix `tool_versions.json` before
+   running the gates, or every later step trips on the spelling.
+2. Run `--canary-all` and triage **every** golden diff before touching
+   anything else. Two species:
+   - *Decoder drift* — the same rule ids with the same severities and
+     confidences, but different evidence text, snippet formatting or paths
+     (jadx re-indents a snippet, apktool re-orders a resource). Because
+     `finding_id` hashes the evidence, even pure formatting drift is reported
+     as modified findings. This is the expected outcome of most upgrades.
+   - *Genuine detection change* — findings appear or disappear. Triage rule
+     by rule: a new finding is either a real catch the old decoder missed
+     (keep it; update the `tests/precision/` labels if needed) or a false
+     positive the new decoder introduced (fix the rule, not the golden). A
+     missing finding is a decoder regression — do not regenerate goldens to
+     hide it.
+3. Only after reviewing the diff, regenerate the golden corpus:
+   `.venv/bin/python scripts/regen_golden_reports.py --regen-golden`. This
+   rewrites `tests/golden/inputs/` and all 16 reports and then verifies them;
+   on an unchanged toolchain it is a byte-identical no-op. Commit the
+   regenerated goldens with the tool change so the canary is green on `main`.
+4. Re-run the precision harness **after** regenerating goldens (it reads the
+   regenerated inputs): `.venv/bin/python scripts/precision_harness.py
+   --strict --check-baseline`. If the detection set legitimately changed,
+   review the rendered report and refresh the committed baseline with
+   `--write-baseline` in the same change.
+5. Bump the tool's version in `audit/tool_versions.json`.
+6. Rebuild the archive from a **cleanly fetched** tree — never `tar` the live
+   `tools/`: running the pipeline drops runtime state into it (the
+   dependency-check NVD cache under `tools/dependency-check/data/`,
+   `odc.log`), and an archive built from the live tree ships that state and
+   grows on every refresh:
+
+   ```bash
+   rm -rf /tmp/tcbuild && mkdir -p /tmp/tcbuild
+   .venv/bin/python scripts/fetch_tools.py \
+       --archive secaudit-toolchain-PREV.tar.gz --dest /tmp/tcbuild
+   # overlay the upgraded tool's files into /tmp/tcbuild/tools/ ...
+   tar -czf secaudit-toolchain-YYYY.MM.DD.tar.gz -C /tmp/tcbuild tools
+   sha256sum secaudit-toolchain-YYYY.MM.DD.tar.gz
+   ```
+
+   Archive members must be rooted at `tools/` (fetch refuses anything else);
+   sanity-check with `tar -tzf secaudit-toolchain-YYYY.MM.DD.tar.gz | head`.
+7. Attach the new asset to a release and bump the pin in the same change:
+
+   ```bash
+   gh release create vYYYY.M.P --title "vYYYY.M.P" --notes "…"
+   gh release upload vYYYY.M.P secaudit-toolchain-YYYY.MM.DD.tar.gz
+   ```
+
+   then update `audit/toolchain.json` (`version`, `url`, `sha256`) so the new
+   digest and the new asset land together — CI installs exactly this asset.
+   Downloading a release asset from a private repository needs
+   `SECAUDIT_TOOLCHAIN_TOKEN` (CI sets it from `secrets.GITHUB_TOKEN`).
+8. Run the full suite and the fixture smoke tests —
+   `.venv/bin/python -m pytest -q` and
+   `SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke` — then commit,
+   one commit per tool (goldens, version pins, digest together).
 
 ## Commands
 
