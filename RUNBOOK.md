@@ -1,7 +1,9 @@
 # RUNBOOK — Operator environment & hardware verification
 
-This repository carries everything it can: the analyzers are vendored in
-`tools/`, the MASVS/MASTG catalogue and JSON schemas are in `audit/lib/catalog/`
+This repository carries everything it can: the analyzer toolchain is fetched
+into `tools/` by `python3 scripts/fetch_tools.py` (pinned and SHA-256-verified
+in `audit/toolchain.json`; CI fetches it automatically), the MASVS/MASTG
+catalogue and JSON schemas are in `audit/lib/catalog/`
 and `audit/schemas/`, and CI needs nothing from a host. What a repository
 **cannot** carry is the operator machine itself — a JDK, an Android SDK with
 emulator images, Docker, and the secrets that unlock the freshest CVE data.
@@ -24,7 +26,7 @@ the baseline below when you stand the environment up on a new host.
 | **A windowed display for the emulator** | the emulator must boot **windowed** | headless `-no-window` SIGSEGVs this QEMU build (see §4) |
 | **Docker** | the MobSF container (`./sec-audit start mobsf` creates it from config; no hand-written `docker run`) | loopback-only publication |
 | `.env` secrets | `MOBSF_API_KEY` / `ZAP_API_KEY` (auto-generated when unset), `NVD_API_KEY` (free, refreshes the SCA CVE cache) | git-ignored; see `.env.example` and README §Secrets |
-| Network, once | frida-server download (SHA-256-verified, cached in `.frida/`), NVD feed for `sca` | everything else is offline-first |
+| Network, once | toolchain archive (`scripts/fetch_tools.py`, SHA-256-verified), frida-server download (SHA-256-verified, cached in `.frida/`), NVD feed for `sca` | everything else is offline-first |
 
 Everything else — apktool, jadx, dependency-check, ZAP, the MobSF container
 image pull, optional-analyzer containers — is vendored or defined in
@@ -111,6 +113,7 @@ anything: a freshly booted image is busy with first-run system work.
 ```bash
 python3 -m venv .venv                                  # Python >= 3.11
 .venv/bin/python -m pip install -r requirements.txt -r requirements-dev.txt
+python3 scripts/fetch_tools.py                         # install tools/ (pinned, digest-verified)
 cp .env.example .env                                   # $EDITOR .env — see below
 ./sec-audit preflight                                  # must match §2 shape: 18/18 PASS
 ```

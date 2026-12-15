@@ -10,6 +10,8 @@ parser in the runtime dependency set).
 """
 from __future__ import annotations
 
+import json
+import re
 import shutil
 import subprocess
 import sys
@@ -32,6 +34,11 @@ SECURITY_MD = ROOT / ".github" / "SECURITY.md"
 REQUIREMENTS = ROOT / "requirements.txt"
 REQUIREMENTS_DEV = ROOT / "requirements-dev.txt"
 GITIGNORE = ROOT / ".gitignore"
+TOOLCHAIN_MANIFEST = ROOT / "audit" / "toolchain.json"
+FETCH_SCRIPT = ROOT / "scripts" / "fetch_tools.py"
+README_MD = ROOT / "audit" / "README.md"
+AGENTS_MD = ROOT / "AGENTS.md"
+RUNBOOK_MD = ROOT / "RUNBOOK.md"
 CORE_FILES = (
     "audit/lib/schema.py",
     "audit/lib/plugins/runner.py",
@@ -366,6 +373,56 @@ class TestTreeIsRuffClean(unittest.TestCase):
         r = _run([*_tool("ruff"), "check", "--no-cache", "."])
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("All checks passed", r.stdout + r.stderr)
+
+
+class TestToolchainFetch(unittest.TestCase):
+    """tools/ is fetched, not tracked: pin the manifest, the fail-closed
+    fetch script, the CI wiring, and the documented bring-up path."""
+
+    TOOLS_JOBS = ("test", "coverage", "smoke")
+    NO_TOOLS_JOBS = ("lint", "differential")
+
+    @classmethod
+    def setUpClass(cls):
+        cls.manifest = json.loads(TOOLCHAIN_MANIFEST.read_text(encoding="utf-8"))
+        cls.fetch_script = FETCH_SCRIPT.read_text(encoding="utf-8")
+        cls.ci = CI_WORKFLOW.read_text(encoding="utf-8")
+
+    def _job_block(self, job: str) -> str:
+        match = re.search(rf"(?ms)^  {job}:\n.*?(?=^  \w+:\n|\Z)", self.ci)
+        self.assertIsNotNone(match, f"job '{job}' not found in ci.yml")
+        return match.group(0)
+
+    def test_manifest_pins_an_https_release_archive_with_a_digest(self):
+        self.assertEqual(sorted(self.manifest), ["sha256", "url", "version"])
+        self.assertTrue(self.manifest["url"].startswith("https://"))
+        self.assertIn("/releases/download/", self.manifest["url"])
+        digest = self.manifest["sha256"]
+        self.assertEqual(len(digest), 64)
+        self.assertEqual(digest, digest.lower())
+        int(digest, 16)  # hex
+
+    def test_fetch_script_is_fail_closed(self):
+        # Digest before extraction, HTTPS-only downloads, and the manifest as
+        # the single source of the pinned archive.
+        self.assertIn("toolchain.json", self.fetch_script)
+        self.assertIn('startswith("https://")', self.fetch_script)
+        self.assertIn("digest mismatch", self.fetch_script)
+        self.assertIn("sha256", self.fetch_script)
+        self.assertIn("extractall", self.fetch_script)
+
+    def test_ci_fetches_the_toolchain_in_exactly_the_jobs_that_need_it(self):
+        for job in self.TOOLS_JOBS:
+            block = self._job_block(job)
+            self.assertIn("python scripts/fetch_tools.py", block, job)
+            self.assertIn("SECAUDIT_TOOLCHAIN_TOKEN", block, job)
+        for job in self.NO_TOOLS_JOBS:
+            self.assertNotIn("fetch_tools", self._job_block(job), job)
+
+    def test_ignore_and_docs_point_at_the_fetch_path(self):
+        self.assertRegex(GITIGNORE.read_text(encoding="utf-8"), r"(?m)^tools/$")
+        for doc in (README_MD, AGENTS_MD, RUNBOOK_MD):
+            self.assertIn("fetch_tools.py", doc.read_text(encoding="utf-8"), doc.name)
 
 
 @unittest.skipUnless(
