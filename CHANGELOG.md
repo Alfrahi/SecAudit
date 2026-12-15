@@ -68,6 +68,31 @@ the first.
 
 ---
 
+## Unreleased (post-tag, 2026-12-15)
+
+### Features
+
+- Supply-chain automation: monthly Dependabot streams (`pip` +
+  `github-actions`), `CODEOWNERS` (`* @Alfrahi`), `SECURITY.md` (GitHub
+  private vulnerability reporting, toolkit-only scope), and a weekly
+  fail-closed `pip-audit` workflow over the venv pins plus its own
+  digest-pinned scanner (`requirements-pip-audit.txt`), all pinned by
+  `TestSupplyChainMeta` (7f10d53).
+- Fetched toolchain: `tools/` is no longer tracked in git —
+  `scripts/fetch_tools.py` installs the release archive pinned in
+  `audit/toolchain.json` (version, URL, SHA-256; verified before extraction,
+  fail-closed), CI's `test`/`coverage`/`smoke` jobs fetch it automatically,
+  and `TestToolchainFetch` pins the manifest shape, the script's guarantees
+  and the wiring (7cbe571).
+
+### Changed
+
+- Git history rewritten to remove `tools/` from every commit (pack
+  354.03 MiB → 11.03 MiB); the 157 short-hash references in this changelog
+  were remapped to the rewritten history (9c206ef).
+
+---
+
 ## 2026-12 (2026-12-01 → 2026-12-14)
 
 ### Features

@@ -28,9 +28,10 @@ the baseline below when you stand the environment up on a new host.
 | `.env` secrets | `MOBSF_API_KEY` / `ZAP_API_KEY` (auto-generated when unset), `NVD_API_KEY` (free, refreshes the SCA CVE cache) | git-ignored; see `.env.example` and README §Secrets |
 | Network, once | toolchain archive (`scripts/fetch_tools.py`, SHA-256-verified), frida-server download (SHA-256-verified, cached in `.frida/`), NVD feed for `sca` | everything else is offline-first |
 
-Everything else — apktool, jadx, dependency-check, ZAP, the MobSF container
-image pull, optional-analyzer containers — is vendored or defined in
-`audit/config.json`.
+Everything else — the toolchain (`tools/`, installed by
+`python3 scripts/fetch_tools.py` from the digest-pinned release archive in
+`audit/toolchain.json`), the MobSF container image pull, optional-analyzer
+containers — is defined in `audit/config.json` and `audit/toolchain.json`.
 
 ## 2. Known-good baseline (2026-12-15)
 
@@ -128,8 +129,9 @@ Always drive everything through the `./sec-audit` wrapper (it is
   and persist keys themselves (`.mobsf/api-key`, `.zap/api-key`, both `0600`).
 * `NVD_API_KEY` — free key; refreshes the CVE cache for `sca`
   (`tools/dependency-check/bin/dependency-check.sh --updateonly --nvdApiKey "$NVD_API_KEY"`).
-  The vendored `tools/dependency-check/data/odc.mv.db` is already primed; re-run
-  after a long gap.
+  The local (git-ignored) `tools/dependency-check/data/odc.mv.db` is primed on
+  this host; a fresh clone re-populates it on the first `sca` run (or force a
+  refresh with `--updateonly` as above). Re-run after a long gap.
 * `SECAUDIT_FRIDA_SHA256` — optional pin for the frida-server download.
 
 Optional analyzer CLIs (`apkid`, `semgrep`, …) resolve from

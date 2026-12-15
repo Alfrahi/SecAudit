@@ -13,7 +13,7 @@ CHECKS: list[tuple[str, str]] = []
 
 
 def detect_tool_version(tool_name: str, path: Path | str, cfg: C.Config | dict | None = None) -> str | None:
-    """Detect version string of a vendored or system tool."""
+    """Detect version string of a tools/-installed or system tool."""
     p = Path(path)
     if not p.exists():
         return None
