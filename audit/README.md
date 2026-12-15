@@ -94,7 +94,7 @@ standard SDK paths, `PATH`).
 
 ```
 sec-audit                    CLI wrapper (exec .venv/bin/python audit/audit.py)
-LICENSE / NOTICE             Apache-2.0 for SecAudit's own code; vendored-tool
+LICENSE / NOTICE             Apache-2.0 for SecAudit's own code; toolchain
                              licenses + attributions itemised in NOTICE
 audit/
   audit.py         CLI entry point (argparse only; stage logic lives in lib/)
@@ -143,7 +143,7 @@ tests/             unittest suite (also collected by pytest); golden/ holds the
 scripts/           helper CLIs (rule corpus check, config-defaults drift check, golden
                    report regen, precision harness/report, baseline migration, benchmark
                    protocol for gated plugins, run-to-run comparison for CI differential
-                   regression, setup_analyzers.sh)
+                   regression, fetch_tools.py toolchain install, setup_analyzers.sh)
 Dockerfile.analyzers  reproducible container image pre-installing optional CLI analyzers
 .github/            dependabot.yml (monthly pip + github-actions update streams over
                     the pinned requirements files and the SHA-pinned actions),
@@ -2796,8 +2796,8 @@ The suite is `unittest.TestCase`, so both runners collect it; pytest reads its
 option plus the `device` marker. The suite touches no device and no network,
 but it is **not** tool-free: the fixture-pipeline tests in
 `TestFindingIdentityStability` (`tests/test_evidence_findings.py`) run
-apktool/jadx through `static.analyse_apk()`, so a checkout without the
-vendored tools is not assumed green. Both direct module loading (e.g.
+apktool/jadx through `static.analyse_apk()`, so a checkout that has not run
+`python3 scripts/fetch_tools.py` is not assumed green. Both direct module loading (e.g.
 `tests.test_core_common`) and discovery (`discover -s tests -t .`) are
 supported.
 
@@ -2838,8 +2838,12 @@ summary output, then the fast suite above), `lint` (running in parallel with
 both blocking — no step in CI is advisory), `coverage` (suite coverage
 measurement), `smoke` (the four fixture smoke tests), and `differential`
 (`scripts/compare_runs.py` for reproducibility and for the
-regression gate — exit `3` on a new finding).  Everything CI needs is
-vendored, so the workflow never installs a scanner or sends an APK anywhere.
+regression gate — exit `3` on a new finding). The `test`, `coverage` and
+`smoke` jobs first materialise `tools/` with `scripts/fetch_tools.py`
+(SHA-256-verified against `audit/toolchain.json`; `lint` and `differential`
+never touch the toolchain). Everything else CI needs comes from the
+repository or from pinned PyPI installs; no workflow sends an APK or a scan
+artefact anywhere.
 
 Supply-chain automation lives beside it. `.github/dependabot.yml` opens
 monthly update PRs for both streams (the owner is low-activity on GitHub, so
@@ -2889,6 +2893,7 @@ time, never hand-maintained).
 
 | Symptom | Cause / fix |
 |---|---|
+| `preflight` fails on apktool / jadx / dependency-check / zap | `tools/` not installed — run `python3 scripts/fetch_tools.py` (offline: `--archive <tar.gz>`); a digest mismatch means the archive is not the one pinned in `audit/toolchain.json` — never install it |
 | `preflight` fails on `MobSF API` / `ZAP API` | Docker container or daemon not running — `./sec-audit mobsf start` / `./sec-audit zap start`; HTTP 401 means the container predates `MOBSF_API_KEY` — `docker rm -f mobsf-audit && ./sec-audit mobsf start` |
 | Static stage crashes with `KeyError: 'MANIFEST-…'` | A rule id passed to `static._mk()` is missing from `MANIFEST_RULES` |
 | Code findings cite the wrong app directory | `static.analyse_apk()` may rename `work/<apk-stem>/` to `work/<package>/`; resolve via `common.workdir_for()` |
@@ -2938,11 +2943,13 @@ end-to-end check.
 
 SecAudit's own code — everything not listed in `NOTICE` as third-party — is
 licensed under the **Apache License 2.0** (see `LICENSE`; also declared as
-`license = "Apache-2.0"` in `pyproject.toml`). `NOTICE` itemises every vendored
-binary under `tools/` — apktool 3.0.3, jadx 1.5.6, OWASP dependency-check 13.0.0
-and OWASP ZAP 2.17.0, all unmodified Apache-2.0 releases with their license
-texts retained in-tree (apktool's are embedded in `apktool.jar`, referenced
-from `NOTICE`) — plus the attributed OWASP MASVS/MASTG/MASWE data extracts and
+`license = "Apache-2.0"` in `pyproject.toml`). `NOTICE` itemises every toolchain
+binary installed under `tools/` — apktool 3.0.3, jadx 1.5.6, OWASP
+dependency-check 13.0.0 and OWASP ZAP 2.17.0, all unmodified Apache-2.0
+releases distributed via the release archive pinned in `audit/toolchain.json`
+with their license texts retained inside that archive (apktool's are embedded
+in `apktool.jar`, referenced from `NOTICE`) — plus the attributed OWASP
+MASVS/MASTG/MASWE data extracts and
 vendored JSON schemas (CycloneDX Apache-2.0, SARIF per OASIS, SPDX per its
 upstream terms).
 

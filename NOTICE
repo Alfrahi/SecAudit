@@ -7,8 +7,9 @@ this file except in compliance with the License, except that everything not
 listed below as third-party is covered by that license.
 
 -------------------------------------------------------------------------------
-Vendored binaries under tools/ (unmodified upstream releases, redistributed
-with their license texts retained in-tree):
+Toolchain binaries installed under tools/ (unmodified upstream releases,
+redistributed via the release archive pinned in audit/toolchain.json, with
+their license texts retained inside that archive and in the installed tree):
 
   * apktool 3.0.3 -- Apache-2.0 -- https://github.com/iBotPeaches/Apktool
     The license texts are embedded in tools/apktool/apktool.jar:
@@ -24,9 +25,9 @@ with their license texts retained in-tree):
     License/notice texts: tools/dependency-check/LICENSE.txt,
     tools/dependency-check/NOTICE.txt, tools/dependency-check/licenses/.
     The third-party jars under tools/dependency-check/lib/ and the NVD
-    data cache under tools/dependency-check/data/ follow the upstream
-    notices summarised in NOTICE.txt (H2 dual MPL-1.1/EPL-1.0, jsoup,
-    jQuery, CWE and NVD data terms).
+    data cache under tools/dependency-check/data/ (git-ignored, populated
+    at runtime) follow the upstream notices summarised in NOTICE.txt
+    (H2 dual MPL-1.1/EPL-1.0, jsoup, jQuery, CWE and NVD data terms).
 
   * OWASP ZAP 2.17.0 -- Apache-2.0 core -- https://github.com/zaproxy/zaproxy
     License texts for ZAP and its bundled libraries: tools/zap/license/
