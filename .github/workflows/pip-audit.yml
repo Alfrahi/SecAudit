@@ -1,0 +1,74 @@
+name: pip-audit
+
+# Scheduled supply-chain scan over the pinned dependency files. Deliberately
+# separate from CI: ci.yml stays push/PR-gated and byte-identical, while this
+# workflow runs weekly and on demand. It is the repository's only
+# network-dependent workflow step by design — pip-audit queries PyPI/OSV —
+# and it sends only the public package names and versions of the pins in
+# requirements.txt, requirements-dev.txt and requirements-pip-audit.txt,
+# never an APK or a scan artefact.
+#
+# Audit semantics (reviewed at adoption, 2026-12-15): the repository carries
+# no lockfile, so `-r` mode audits the exact pins at their pins and resolves
+# unpinned transitive dependencies at the latest compatible version at audit
+# time — "is anything reachable from the pins vulnerable today", the same
+# resolution the README's `pip install -r` bring-up performs. A committed
+# lockfile audited with `--no-deps` would pin the transitive set exactly;
+# that is documented future work, not a silent divergence.
+#
+# The scanner itself is pinned (requirements-pip-audit.txt, also covered by
+# Dependabot's monthly pip stream): a floating install would let a bad PyPI
+# release move this gate without any repository change.
+#
+# Measured at adoption (pip-audit 2.10.1): zero known advisories against the
+# pins, transitively resolved, so the baseline is silent. Note that GitHub
+# disables scheduled workflows after ~60 days without repository activity;
+# any commit resets that clock.
+
+on:
+  schedule:
+    # Mondays 05:17 UTC. The scan is the fast detector: a new advisory
+    # fails this job and GitHub emails the owner, while Dependabot's
+    # monthly streams (1st of the month) deliver the fix PRs in a batch —
+    # detection runs ahead of remediation, never behind it.
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: pip-audit (pinned dependencies)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@42375524e23c412d93fb67b49958b491fce71c38  # v5.4.0
+        with:
+          python-version: "3.13"
+
+      - name: Install the pinned scanner
+        # No `pip install --upgrade pip` bootstrap: the runner's bundled pip
+        # is sufficient, and upgrading it would float an unpinned package
+        # into this job ahead of the pinned scanner — exactly the trust
+        # boundary this workflow exists to hold.
+        run: |
+          pip install -r requirements-pip-audit.txt
+
+      - name: Audit pinned dependencies (blocking, fail-closed)
+        # -S/--strict: a dependency that fails to resolve or collect fails
+        # the whole audit instead of being skipped with a warning, so a
+        # partial scan can never pass. An advisory against a pin fails the
+        # job; Dependabot's pip stream is the expected remediation path, and
+        # an advisory with no fixed version is suppressed with a documented
+        # `--ignore-vuln` plus a justification comment, never with an
+        # advisory exit code. The third scan self-audits the scanner's own
+        # pin file, so an advisory against pip-audit or its closure cannot
+        # hide behind the tool that would report it.
+        run: |
+          pip-audit -S -r requirements.txt --progress-spinner off
+          pip-audit -S -r requirements-dev.txt --progress-spinner off
+          pip-audit -S -r requirements-pip-audit.txt --progress-spinner off

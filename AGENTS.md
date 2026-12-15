@@ -16,6 +16,25 @@ discrepancy and fix the right doc — don't silently pick one.
   `requests` only exist in `./.venv`.
 - Pinned dependencies in `requirements.txt` and `pyproject.toml` mirror `./.venv`;
   GitHub Actions CI (`.github/workflows/ci.yml`) runs unit tests, script syntax, rule corpus verification, config-defaults drift verification, golden-report verification, the live static-to-golden canary and the strict precision harness in one job, a `lint` job (`ruff check .` + mypy over the correctness core, both blocking — CI carries no `continue-on-error` step) in parallel (`needs: []`), suite test coverage in a separate job, the fixture smoke test, and a differential job that gates on `scripts/compare_runs.py` exit `3`.
+  `.github/` also carries the supply-chain files: `dependabot.yml` (monthly `pip` +
+  `github-actions` update streams — a Dependabot PR that bumps a requirements file
+  must carry the matching `pyproject.toml` bump in the same change, because the two
+  pin sets mirror the venv by hand; the parity test in `TestSupplyChainMeta` keeps
+  that true), `workflows/pip-audit.yml` (weekly scheduled + manual-dispatch
+  advisory scan over the venv pin files plus its own scanner pin (self-audit)
+  — deliberately **not** push-gated, blocking
+  and fail-closed (`-S`), no `continue-on-error`, least-privilege `contents: read`,
+  and the repository's only network-dependent workflow; the scanner itself is
+  pinned in `requirements-pip-audit.txt`, deliberately outside the venv mirror;
+  with no lockfile, unpinned transitives are audited at latest-compatible at
+  audit time — a committed lock audited with `--no-deps` is documented future
+  work; it sends the pins' public names/versions to PyPI/OSV, never an APK or
+  scan artefact), `SECURITY.md` (disclosure scope: the toolkit itself; apps
+  under audit are out of scope; the private channel is GitHub private
+  vulnerability reporting, enabled by the owner in repository settings) and
+  `CODEOWNERS` (one default rule — every
+  pull request's review routes to `@Alfrahi`). `tests/test_lint_config.py::TestSupplyChainMeta`
+  pins all of this.
 - Stage commands: `preflight`, `inventory`, `static [--no-decompile] [--no-cache]
   [--include-sdk-sources] [--ios-optional-tools]`, `sca`,
   `sbom`, `apkid`, `plugins [--list] [--name NAME] [--skip NAME]`, `mobsf`,
@@ -70,7 +89,7 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1798 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1808 passed,
   6 skipped (~60s). No device or network is touched, but the fixture-pipeline
   tests in `TestFindingIdentityStability` do invoke apktool/jadx, so a checkout
   without the vendored tools is not assumed green. (The count is asserted

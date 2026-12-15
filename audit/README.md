@@ -140,11 +140,19 @@ scripts/           helper CLIs (rule corpus check, config-defaults drift check, 
                    protocol for gated plugins, run-to-run comparison for CI differential
                    regression, setup_analyzers.sh)
 Dockerfile.analyzers  reproducible container image pre-installing optional CLI analyzers
-.github/workflows/  CI (five jobs): test (frida syntax, rule corpus, config-defaults
-                    drift, golden reports, live canary, precision harness, fast suite),
-                    lint (ruff + mypy, blocking, needs: []), coverage, smoke (the four
-                    fixture smoke tests) and differential (needs: test; compare_runs.py
-                    reproducibility + regression gate)
+.github/            dependabot.yml (monthly pip + github-actions update streams over
+                    the pinned requirements files and the SHA-pinned actions),
+                    CODEOWNERS (every review request routes to the owner),
+                    SECURITY.md (disclosure scope + private channel; apps under
+                    audit are out of scope), workflows/ — CI (ci.yml, five jobs:
+                    test (frida syntax, rule corpus, config-defaults drift, golden
+                    reports, live canary, precision harness, fast suite), lint
+                    (ruff + mypy, blocking, needs: []), coverage, smoke (the four
+                    fixture smoke tests) and differential (needs: test;
+                    compare_runs.py reproducibility + regression gate)) plus
+                    pip-audit.yml (weekly scheduled + manual-dispatch advisory scan
+                    over the pins; the only network-dependent workflow, never
+                    push-gated)
 ```
 
 `work/`, `reports/`, `.frida/`, `.mobsf/`, `apks/*` are git-ignored output; the
@@ -2753,7 +2761,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1798 passed, 6 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1808 passed, 6 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .
@@ -2821,6 +2829,37 @@ measurement), `smoke` (the four fixture smoke tests), and `differential`
 (`scripts/compare_runs.py` for reproducibility and for the
 regression gate — exit `3` on a new finding).  Everything CI needs is
 vendored, so the workflow never installs a scanner or sends an APK anywhere.
+
+Supply-chain automation lives beside it. `.github/dependabot.yml` opens
+monthly update PRs for both streams (the owner is low-activity on GitHub, so
+update PRs batch monthly; the weekly pip-audit scan is the fast detector and
+emails on a finding): the pinned requirement files
+(`requirements.txt`, `requirements-dev.txt`, and the CI-scanner pin
+`requirements-pip-audit.txt` — a PR that bumps one of the first two must
+carry the matching `pyproject.toml` bump, because the two pin sets mirror
+the venv by hand, a rule the parity test in `TestSupplyChainMeta` enforces)
+and the commit-SHA-pinned actions (Dependabot bumps the SHA and
+keeps its `# vX.Y.Z` comment in step). `.github/workflows/pip-audit.yml`
+runs `pip-audit` over both venv pin files on a weekly schedule and on
+demand — deliberately **not** push-gated (ci.yml is untouched by it),
+blocking and fail-closed (`-S`: a dependency that fails to resolve or
+collect fails the audit instead of being skipped), least-privilege
+(`contents: read`), and with the scanner itself pinned
+(`requirements-pip-audit.txt`, deliberately outside the venv mirror) plus a
+self-audit of the scanner's own pin, so an advisory against the scanner
+cannot hide behind the tool that would report it. It is
+the repository's only network-dependent workflow: it sends the pins' public
+package names and versions to PyPI/OSV, never an APK, extracted source, or
+scan artefact. Measured silent at adoption (2026-12-15, pip-audit 2.10.1:
+zero known advisories against the pins, transitively resolved). Because the
+repository carries no lockfile, unpinned transitive dependencies are audited
+at the latest compatible version at audit time; a committed lockfile audited
+with `--no-deps` is documented future work. `.github/SECURITY.md` states the
+disclosure scope — vulnerabilities in the toolkit itself, never in the apps
+under audit — and routes reports to GitHub private vulnerability reporting
+(the owner enables it in repository settings), and `.github/CODEOWNERS`
+routes every pull request's review to the owner (`* @Alfrahi`).
+`TestSupplyChainMeta` in `tests/test_lint_config.py` pins all of this.
 
 Notable invariants it guards: every rule has remediation/verify metadata and an
 impact-or-note; `MANIFEST-PINNING` exists; cross-engine aliases merge without
