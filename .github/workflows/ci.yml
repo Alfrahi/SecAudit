@@ -142,21 +142,47 @@ jobs:
         run: |
           python scripts/fetch_tools.py
 
+      - name: Set up Node.js
+        # Mirror the test job so the coverage measurement runs in the same
+        # environment the fail_under floor was calibrated in. The suite has
+        # 17 node-gated test methods behind 9 skipUnless gates (verified by
+        # masking node from PATH: 93 passed, 17 skipped) across
+        # test_correlate.py, test_dynamic_hooks_apkid.py,
+        # test_dynamic_multiprocess_ssl.py and test_ios_parity.py that
+        # execute the audit/frida/*.js harnesses; without the pin they
+        # would silently skip (or drift) on a runner-image node bump and
+        # shift the measured total the floor was calibrated against.
+        uses: actions/setup-node@1d0ff469b7ec7b3cb9d8673fde0c81c44821de2a  # v4.2.0
+        with:
+          node-version: "20"
+
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt -r requirements-dev.txt
 
       - name: Run test suite with coverage
+        # The enforcement floor lives in pyproject.toml ([tool.coverage.report]
+        # fail_under — ratchet: may move up, never down). The report runs even
+        # when the suite fails, so the floor is enforced and the summary is
+        # published on every run; the step exits non-zero if the suite failed,
+        # the coverage report itself failed, or coverage is below the floor
+        # (the report output, always printed above, shows which). No `set -e`:
+        # failures are captured in `rc` so the fence always closes before the
+        # exit.
         run: |
-          coverage run -m pytest -q
-          coverage report --fail-under=0
-          if [ -n "$GITHUB_STEP_SUMMARY" ]; then
+          set -uo pipefail
+          rc=0
+          coverage run -m pytest -q || rc=$?
+          if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
             echo "### Code Coverage" >> "$GITHUB_STEP_SUMMARY"
             echo '```' >> "$GITHUB_STEP_SUMMARY"
-            coverage report >> "$GITHUB_STEP_SUMMARY"
+            coverage report | tee -a "$GITHUB_STEP_SUMMARY" || rc=$?
             echo '```' >> "$GITHUB_STEP_SUMMARY"
+          else
+            coverage report || rc=$?
           fi
+          exit "$rc"
 
   smoke:
     name: Fixture Smoke Test
