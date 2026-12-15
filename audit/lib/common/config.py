@@ -178,6 +178,7 @@ KNOWN_CONFIG_SCHEMA = {
     "mobsf": {
         "container": (str,),
         "image": (str,),
+        "image_digest": (str,),
         "api_url": (str,),
         "api_key_env": (str,),
         "data_dir": (str,),
@@ -793,6 +794,9 @@ def default_config() -> dict:
                    "install_flags": "-r -t"},
         "mobsf": {"container": "mobsf-audit",
                   "image": "opensecurity/mobile-security-framework-mobsf:latest",
+                  # sha256:<64 lowercase hex digits> pins the engine ("" runs
+                  # the floating tag); see mobsf.image_ref()/digest_problem().
+                  "image_digest": "",
                   "api_url": "http://127.0.0.1:8000",
                   "api_key_env": "MOBSF_API_KEY",
                   "data_dir": ".mobsf",

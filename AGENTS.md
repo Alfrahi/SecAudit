@@ -89,7 +89,7 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1815 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1842 passed,
   6 skipped (~60s). No device or network is touched, but the fixture-pipeline
   tests in `TestFindingIdentityStability` do invoke apktool/jadx, so a checkout
   that has not run `scripts/fetch_tools.py` is not assumed green. (The count is asserted
@@ -426,7 +426,23 @@ discrepancy and fix the right doc — don't silently pick one.
   the code reports it with a `docker rm -f` + restart hint instead of looping.
   Container is published loopback-only; `startup_timeout_sec` (180s) governs
   the readiness wait; `mount_data_dir` is opt-in because the container runs as
-  uid 9901 and cannot write a host-owned bind mount.
+  uid 9901 and cannot write a host-owned bind mount.  `mobsf.image_digest`
+  (default empty) pins the engine: only `sha256:<64 lowercase hex digits>` is
+  usable (bare hex is prefixed; anything else is malformed — `start()` refuses
+  with a reason, `status`/`preflight` name it, and the floating warning keeps
+  firing so a typo cannot hide the problem).  When set, `start()` runs
+  `<repo>@<digest>` with the floating tag dropped (`mobsf.image_ref()`; a
+  registry `host:port` prefix is never mistaken for a tag), stamps the
+  container `secaudit.image_ref=<ref>` and recreates an existing container
+  whose stamp is missing or stale — setting/changing the pin recreates once.
+  `status`/`preflight` warn while no digest is configured, and the stage
+  records best-effort engine facts (the reference the container was created
+  from — container truth via `.Config.Image`, with a warning when it
+  disagrees with the configured reference — plus the container image ID;
+  MobSF has no version endpoint and the image no version label, so the image
+  ID is the version anchor) into the mobsf `run_manifest.json` entry's
+  `tool_versions` — ok markers only, never on `error`/`not_run`, so an
+  unscanned target claims no engine.
 - Unwritable `work/`/`reports/` silently fall back to `/tmp/secaudit/…`
   (`common.work_dir()`), copying existing contents once.
 

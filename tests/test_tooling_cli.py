@@ -394,6 +394,76 @@ class TestToolingHygiene(unittest.TestCase):
         finally:
             C.CONFIG = old_cfg
 
+    def test_preflight_warns_while_the_mobsf_image_is_floating(self):
+        from lib import preflight
+
+        old_cfg = C.CONFIG
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                custom_apk_dir = Path(td) / "custom_apks"
+                custom_apk_dir.mkdir()
+                C.CONFIG = {"paths": {"apks": str(custom_apk_dir)},
+                            "mobsf": {"enabled": True,
+                                      "api_url": "http://127.0.0.1:8000",
+                                      "image_digest": ""}}
+                with mock.patch("requests.get"), \
+                     mock.patch("lib.mobsf._api_status", return_value=200), \
+                     mock.patch.object(preflight.D, "list_devices", return_value=[]), \
+                     mock.patch.object(preflight.D, "emulator_avds", return_value=[]), \
+                     mock.patch.object(C, "warn") as warn:
+                    preflight.run()
+                self.assertTrue(
+                    any("floating" in str(c) for c in warn.call_args_list),
+                    "preflight must say the MobSF image is floating without a digest")
+        finally:
+            C.CONFIG = old_cfg
+
+    def test_preflight_is_quiet_when_the_mobsf_image_is_pinned(self):
+        from lib import preflight
+
+        old_cfg = C.CONFIG
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                custom_apk_dir = Path(td) / "custom_apks"
+                custom_apk_dir.mkdir()
+                C.CONFIG = {"paths": {"apks": str(custom_apk_dir)},
+                            "mobsf": {"enabled": True,
+                                      "api_url": "http://127.0.0.1:8000",
+                                      "image_digest": "sha256:" + "ab" * 32}}
+                with mock.patch("requests.get"), \
+                     mock.patch("lib.mobsf._api_status", return_value=200), \
+                     mock.patch.object(preflight.D, "list_devices", return_value=[]), \
+                     mock.patch.object(preflight.D, "emulator_avds", return_value=[]), \
+                     mock.patch.object(C, "warn") as warn:
+                    preflight.run()
+                self.assertFalse(any("floating" in str(c) for c in warn.call_args_list))
+        finally:
+            C.CONFIG = old_cfg
+
+    def test_preflight_names_a_malformed_mobsf_digest(self):
+        from lib import preflight
+
+        old_cfg = C.CONFIG
+        try:
+            with tempfile.TemporaryDirectory() as td:
+                custom_apk_dir = Path(td) / "custom_apks"
+                custom_apk_dir.mkdir()
+                C.CONFIG = {"paths": {"apks": str(custom_apk_dir)},
+                            "mobsf": {"enabled": True,
+                                      "api_url": "http://127.0.0.1:8000",
+                                      "image_digest": "v3.9"}}
+                with mock.patch("requests.get"), \
+                     mock.patch("lib.mobsf._api_status", return_value=200), \
+                     mock.patch.object(preflight.D, "list_devices", return_value=[]), \
+                     mock.patch.object(preflight.D, "emulator_avds", return_value=[]), \
+                     mock.patch.object(C, "warn") as warn:
+                    preflight.run()
+                warns = [str(c) for c in warn.call_args_list]
+                self.assertTrue(any("malformed" in w for w in warns))
+                self.assertFalse(any("floating (:latest moves" in w for w in warns))
+        finally:
+            C.CONFIG = old_cfg
+
     def test_preflight_checks_zap_proxy_port_split_override(self):
         from lib import preflight
 

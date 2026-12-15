@@ -25,6 +25,7 @@ class TestMobsfService(unittest.TestCase):
         self.data = Path(self.td.name) / ".mobsf"
         C.CONFIG = {"mobsf": {"container": "mobsf-audit",
                               "image": "opensecurity/mobile-security-framework-mobsf:latest",
+                              "image_digest": "",
                               "api_url": "http://127.0.0.1:8000",
                               "api_key_env": "TEST_MOBSF_KEY",
                               "data_dir": str(self.data),
@@ -288,6 +289,331 @@ class TestMobsfService(unittest.TestCase):
             mock_git.assert_called_once()
             self.assertEqual(kf.read_text(encoding="utf-8"), "token123\n")
             self.assertTrue(any("not git-ignored" in str(arg) for call in mock_warn.call_args_list for arg in call[0]))
+
+
+class TestMobsfImagePin(unittest.TestCase):
+    """`mobsf.image_digest` pins the engine; empty keeps behaviour unchanged."""
+
+    def setUp(self):
+        self.old_config = C.CONFIG
+        self.td = tempfile.TemporaryDirectory()
+        C.CONFIG = {"mobsf": {"container": "mobsf-audit",
+                              "image": "opensecurity/mobile-security-framework-mobsf:latest",
+                              "image_digest": "",
+                              "api_url": "http://127.0.0.1:8000",
+                              "api_key_env": "TEST_MOBSF_KEY",
+                              "data_dir": str(Path(self.td.name) / ".mobsf"),
+                              "startup_timeout_sec": 4,
+                              "enabled": True}}
+
+    def tearDown(self):
+        C.CONFIG = self.old_config
+        self.td.cleanup()
+
+    def _fake_docker(self, inspect="missing"):
+        """Record docker commands; `inspect` decides the container state."""
+        calls = []
+
+        def fake_run(cmd, **kwargs):
+            calls.append(list(cmd))
+            if cmd[:2] == ["docker", "inspect"]:
+                out = "" if inspect == "missing" else inspect
+                return CompletedProcess(cmd, 0 if out else 1, out, "")
+            if cmd[:2] == ["docker", "port"]:
+                return CompletedProcess(cmd, 0, "8000/tcp -> 127.0.0.1:8000\n", "")
+            return CompletedProcess(cmd, 0, "", "")
+
+        return calls, fake_run
+
+    def test_without_a_digest_the_reference_is_the_configured_image(self):
+        from lib import mobsf as M
+
+        # The zero-change pin: empty image_digest passes the tag through.
+        self.assertEqual(M.image_ref(),
+                         "opensecurity/mobile-security-framework-mobsf:latest")
+        self.assertFalse(M.is_pinned())
+
+    def test_a_bare_hex_digest_gets_the_algorithm_prefix(self):
+        from lib import mobsf as M
+
+        C.CONFIG["mobsf"]["image_digest"] = "ab" * 32
+        self.assertEqual(
+            M.image_ref(),
+            "opensecurity/mobile-security-framework-mobsf@sha256:" + "ab" * 32)
+        self.assertTrue(M.is_pinned())
+
+    def test_registry_host_ports_are_never_mistaken_for_a_tag(self):
+        from lib import mobsf as M
+
+        C.CONFIG["mobsf"]["image"] = "localhost:5000/mobsf"
+        C.CONFIG["mobsf"]["image_digest"] = "sha256:" + "cd" * 32
+        # The colon in `host:port` belongs to the registry, not to a tag.
+        self.assertEqual(M.image_ref(),
+                         "localhost:5000/mobsf@sha256:" + "cd" * 32)
+
+    def test_a_digest_already_embedded_in_the_image_wins(self):
+        from lib import mobsf as M
+
+        C.CONFIG["mobsf"]["image"] = "reg.example/mobsf@sha256:" + "ee" * 32
+        C.CONFIG["mobsf"]["image_digest"] = "sha256:" + "cd" * 32
+        self.assertEqual(M.image_ref(), "reg.example/mobsf@sha256:" + "ee" * 32)
+
+    def test_a_whitespace_digest_is_treated_as_unset(self):
+        from lib import mobsf as M
+
+        C.CONFIG["mobsf"]["image_digest"] = "   "
+        self.assertEqual(M._digest(C.CONFIG["mobsf"]), "")
+        self.assertFalse(M.is_pinned())
+        self.assertEqual(M.digest_problem(), "")
+        self.assertEqual(M.image_ref(),
+                         "opensecurity/mobile-security-framework-mobsf:latest")
+
+    def test_an_unsupported_algorithm_is_named_by_digest_problem(self):
+        from lib import mobsf as M
+
+        C.CONFIG["mobsf"]["image_digest"] = "invalid:abc123"
+        self.assertEqual(M._digest(C.CONFIG["mobsf"]), "")
+        self.assertFalse(M.is_pinned())
+        self.assertIn("unsupported algorithm (invalid)", M.digest_problem())
+        # an unusable digest is never built into a broken reference
+        self.assertEqual(M.image_ref(),
+                         "opensecurity/mobile-security-framework-mobsf:latest")
+
+    def test_malformed_digests_never_count_as_pinned(self):
+        from lib import mobsf as M
+
+        for bad in ("v3.9", "sha256:", "sha256:" + "AB" * 32,
+                    "sha256:" + "ab" * 31, "sha512:" + "ab" * 128):
+            C.CONFIG["mobsf"]["image_digest"] = bad
+            self.assertEqual(M._digest(C.CONFIG["mobsf"]), "", bad)
+            self.assertFalse(M.is_pinned(), bad)
+            self.assertTrue(M.digest_problem(), bad)
+
+    def test_start_refuses_a_malformed_digest(self):
+        from lib import mobsf as M
+
+        C.CONFIG["mobsf"]["image_digest"] = "v3.9"
+        calls, fake_run = self._fake_docker(inspect="missing")
+        with mock.patch.object(C, "run", fake_run), \
+             mock.patch.object(C, "err") as err, \
+             mock.patch.dict(os.environ, {"TEST_MOBSF_KEY": "t"}):
+            self.assertEqual(M.start(), 1)
+        self.assertTrue(any("malformed" in str(c) for c in err.call_args_list))
+        self.assertEqual([c for c in calls if c[1] == "run"], [],
+                         "a broken pin must not start a container")
+
+    def test_status_names_a_malformed_digest_instead_of_floating(self):
+        from lib import mobsf as M
+
+        C.CONFIG["mobsf"]["image_digest"] = "v3.9"
+        calls, fake_run = self._fake_docker(inspect="missing")
+        with mock.patch.object(C, "run", fake_run), \
+             mock.patch.object(M, "_api_status", return_value=0), \
+             mock.patch.dict(os.environ, {}, clear=True), \
+             mock.patch.object(C, "info") as info, \
+             mock.patch.object(C, "warn") as warn:
+            M.status()
+        warns = [str(c) for c in warn.call_args_list]
+        self.assertTrue(any("malformed" in w for w in warns))
+        self.assertFalse(any("floating (:latest moves" in w for w in warns))
+        self.assertFalse(any("digest-pinned" in str(c) for c in info.call_args_list))
+
+    def _fake_docker_with_label(self, state="running", label=""):
+        """Record docker commands; `label` decides the stamped reference."""
+        calls = []
+
+        def fake_run(cmd, **kwargs):
+            calls.append(list(cmd))
+            if cmd[:2] == ["docker", "inspect"]:
+                if any("Config.Labels" in str(a) for a in cmd):
+                    return CompletedProcess(cmd, 0, label, "")
+                out = {"running": "true", "stopped": "false"}.get(state, "")
+                return CompletedProcess(cmd, 0 if out else 1, out, "")
+            if cmd[:2] == ["docker", "port"]:
+                return CompletedProcess(cmd, 0, "8000/tcp -> 127.0.0.1:8000\n", "")
+            return CompletedProcess(cmd, 0, "", "")
+
+        return calls, fake_run
+
+    def test_a_pinned_running_container_matching_the_label_is_reused(self):
+        from lib import mobsf as M
+
+        C.CONFIG["mobsf"]["image_digest"] = "sha256:" + "a1" * 32
+        calls, fake_run = self._fake_docker_with_label(
+            state="running", label=M.image_ref())
+        with mock.patch.object(C, "run", fake_run), \
+             mock.patch.object(M, "_api_status", return_value=200), \
+             mock.patch.dict(os.environ, {"TEST_MOBSF_KEY": "t"}):
+            self.assertEqual(M.start(), 0)
+        self.assertEqual([c for c in calls if c[1] in ("run", "start", "rm")], [])
+
+    def test_setting_the_pin_recreates_an_unstamped_container(self):
+        # The adoption path: a container from before the pin exists, the
+        # operator sets a digest - start() recreates rather than keep serving
+        # the old engine behind a pinned-looking reference.
+        from lib import mobsf as M
+
+        C.CONFIG["mobsf"]["image_digest"] = "sha256:" + "a1" * 32
+        calls, fake_run = self._fake_docker_with_label(state="running", label="")
+        with mock.patch.object(C, "run", fake_run), \
+             mock.patch.object(M, "_api_status", return_value=200), \
+             mock.patch.dict(os.environ, {"TEST_MOBSF_KEY": "t"}):
+            self.assertEqual(M.start(), 0)
+        self.assertIn(["docker", "rm", "-f", "mobsf-audit"], calls)
+        run = [c for c in calls if c[:2] == ["docker", "run"]][0]
+        self.assertIn("--label", run)
+        self.assertIn(f"secaudit.image_ref={M.image_ref()}", run)
+
+    def test_changing_the_pin_recreates_the_container(self):
+        from lib import mobsf as M
+
+        C.CONFIG["mobsf"]["image_digest"] = "sha256:" + "a1" * 32
+        old_ref = "opensecurity/mobile-security-framework-mobsf@sha256:" + "ff" * 32
+        calls, fake_run = self._fake_docker_with_label(state="running", label=old_ref)
+        with mock.patch.object(C, "run", fake_run), \
+             mock.patch.object(M, "_api_status", return_value=200), \
+             mock.patch.dict(os.environ, {"TEST_MOBSF_KEY": "t"}):
+            self.assertEqual(M.start(), 0)
+        self.assertIn(["docker", "rm", "-f", "mobsf-audit"], calls)
+        run = [c for c in calls if c[:2] == ["docker", "run"]][0]
+        self.assertIn(f"secaudit.image_ref={M.image_ref()}", run)
+
+    def test_a_digestless_container_is_never_recreated_for_labels(self):
+        # Zero behaviour change without a digest: the label is not even read.
+        from lib import mobsf as M
+
+        C.CONFIG["mobsf"]["image_digest"] = ""
+        calls, fake_run = self._fake_docker_with_label(
+            state="running", label="whatever-stamp")
+        with mock.patch.object(C, "run", fake_run), \
+             mock.patch.object(M, "_api_status", return_value=200), \
+             mock.patch.dict(os.environ, {"TEST_MOBSF_KEY": "t"}):
+            self.assertEqual(M.start(), 0)
+        self.assertEqual([c for c in calls if c[1] in ("run", "start", "rm")], [])
+        self.assertEqual(
+            [c for c in calls if any("Config.Labels" in str(a) for a in c)], [])
+
+    def test_start_runs_the_digest_pinned_reference(self):
+        from lib import mobsf as M
+
+        C.CONFIG["mobsf"]["image_digest"] = "sha256:" + "a1" * 32
+        calls, fake_run = self._fake_docker(inspect="missing")
+        with mock.patch.object(C, "run", fake_run), \
+             mock.patch.object(M, "_api_status", return_value=200), \
+             mock.patch.dict(os.environ, {"TEST_MOBSF_KEY": "container_token"}):
+            self.assertEqual(M.start(), 0)
+        cmd = [c for c in calls if c[:2] == ["docker", "run"]][0]
+        # The digest is the pin: the floating tag is dropped, not combined.
+        self.assertIn("opensecurity/mobile-security-framework-mobsf@sha256:" + "a1" * 32, cmd)
+        self.assertNotIn("opensecurity/mobile-security-framework-mobsf:latest", cmd)
+        self.assertIn(f"secaudit.image_ref={M.image_ref()}", cmd)
+
+    def test_status_warns_while_the_image_is_floating(self):
+        from lib import mobsf as M
+
+        calls, fake_run = self._fake_docker(inspect="missing")
+        with mock.patch.object(C, "run", fake_run), \
+             mock.patch.object(M, "_api_status", return_value=0), \
+             mock.patch.dict(os.environ, {}, clear=True), \
+             mock.patch.object(C, "info"), \
+             mock.patch.object(C, "warn") as warn:
+            M.status()
+        self.assertTrue(any("floating" in str(c) for c in warn.call_args_list),
+                        "status must say the image is floating without a digest")
+
+    def test_status_reports_a_pinned_reference_without_warning(self):
+        from lib import mobsf as M
+
+        C.CONFIG["mobsf"]["image_digest"] = "sha256:" + "a1" * 32
+        calls, fake_run = self._fake_docker(inspect="missing")
+        with mock.patch.object(C, "run", fake_run), \
+             mock.patch.object(M, "_api_status", return_value=0), \
+             mock.patch.dict(os.environ, {}, clear=True), \
+             mock.patch.object(C, "info") as info, \
+             mock.patch.object(C, "warn") as warn:
+            M.status()
+        self.assertFalse(any("floating" in str(c) for c in warn.call_args_list))
+        self.assertTrue(any("digest-pinned" in str(c) for c in info.call_args_list))
+
+    def test_engine_facts_collect_reference_and_image_id(self):
+        from lib import mobsf as M
+
+        C.CONFIG["mobsf"]["image_digest"] = "sha256:" + "a1" * 32
+        ref = "opensecurity/mobile-security-framework-mobsf@sha256:" + "a1" * 32
+
+        def fake_run(cmd, **kwargs):
+            if cmd[:2] == ["docker", "inspect"]:
+                return CompletedProcess(cmd, 0, "sha256:" + "b2" * 32 + "|" + ref, "")
+            return CompletedProcess(cmd, 0, "", "")
+
+        with mock.patch.object(C, "run", fake_run), \
+             mock.patch.object(C, "warn") as warn, \
+             mock.patch.dict(os.environ, {"TEST_MOBSF_KEY": "t"}):
+            facts = M.engine_facts()
+        # Container truth (the reference it was created from) and its image
+        # ID; MobSF exposes no version endpoint (verified 404 on /version and
+        # /api/v1/version) and the image carries no version label, so the
+        # image ID is the version anchor, not a scraped API fact.
+        self.assertEqual(facts, {"mobsf_image": ref, "mobsf_image_id": "sha256:" + "b2" * 32})
+        self.assertEqual(warn.call_args_list, [], "agreement is not announced")
+
+    def test_engine_facts_record_container_truth_over_the_config(self):
+        # The stale-container window: config pins a new digest but the scan
+        # runs against a container from the old engine - the manifest must
+        # name the engine that actually ran, and the disagreement is warned.
+        from lib import mobsf as M
+
+        C.CONFIG["mobsf"]["image_digest"] = "sha256:" + "a1" * 32
+        stale = "opensecurity/mobile-security-framework-mobsf:latest"
+
+        def fake_run(cmd, **kwargs):
+            if cmd[:2] == ["docker", "inspect"]:
+                return CompletedProcess(cmd, 0, "sha256:" + "b2" * 32 + "|" + stale, "")
+            return CompletedProcess(cmd, 0, "", "")
+
+        with mock.patch.object(C, "run", fake_run), \
+             mock.patch.object(C, "warn") as warn, \
+             mock.patch.dict(os.environ, {"TEST_MOBSF_KEY": "t"}):
+            facts = M.engine_facts()
+        self.assertEqual(facts["mobsf_image"], stale)
+        self.assertTrue(any("created from" in str(c) for c in warn.call_args_list))
+
+    def test_a_bare_container_image_name_is_not_flagged_as_drift(self):
+        # docker resolves a bare name to :latest; the comparison must too.
+        from lib import mobsf as M
+
+        C.CONFIG["mobsf"]["image_digest"] = ""
+
+        def fake_run(cmd, **kwargs):
+            if cmd[:2] == ["docker", "inspect"]:
+                return CompletedProcess(
+                    cmd, 0,
+                    "sha256:" + "b2" * 32 + "|opensecurity/mobile-security-framework-mobsf", "")
+            return CompletedProcess(cmd, 0, "", "")
+
+        with mock.patch.object(C, "run", fake_run), \
+             mock.patch.object(C, "warn") as warn, \
+             mock.patch.dict(os.environ, {"TEST_MOBSF_KEY": "t"}):
+            facts = M.engine_facts()
+        self.assertEqual(facts["mobsf_image"],
+                         "opensecurity/mobile-security-framework-mobsf")
+        self.assertEqual(warn.call_args_list, [])
+
+    def test_engine_facts_omit_what_is_unavailable(self):
+        from lib import mobsf as M
+
+        def fake_run(cmd, **kwargs):
+            return CompletedProcess(cmd, 1, "", "No such object")
+
+        with mock.patch.object(C, "run", fake_run), \
+             mock.patch.dict(os.environ, {"TEST_MOBSF_KEY": "t"}):
+            facts = M.engine_facts()
+        # Best effort: no container to ask falls back to the configured
+        # reference (a scan would fail anyway, and ok markers only are
+        # what carry the facts).
+        self.assertEqual(facts, {
+            "mobsf_image": "opensecurity/mobile-security-framework-mobsf:latest",
+        })
 
 
 class TestMobsfPortMapping(unittest.TestCase):

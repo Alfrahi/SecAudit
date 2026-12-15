@@ -133,6 +133,14 @@ def run(cfg: C.Config | dict | None = None) -> int:
         try:
             from . import mobsf as M
 
+            problem = M.digest_problem(c)
+            if problem:
+                C.warn(f"mobsf.image_digest is malformed ({problem}) - the "
+                       f"image runs floating; fix the value or clear the key")
+            elif not M.is_pinned(c):
+                C.warn("MobSF image is floating (:latest moves under you) - "
+                       "set mobsf.image_digest to pin the engine for "
+                       "reproducible scans")
             code = M._api_status()
             hint = "" if code == 200 else " (start with: ./sec-audit mobsf start)"
             check("MobSF API", code == 200,

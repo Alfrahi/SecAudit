@@ -428,6 +428,37 @@ class TestBatchStageContract(_Tmp):
         for wd in self.wds:
             self.assertEqual(C.load_run_manifest(wd)["mobsf"]["status"], "ok")
 
+    def test_tool_versions_are_recorded_on_ok_markers_only(self):
+        # Engine provenance (e.g. the MobSF image reference and image ID)
+        # lands on the markers that say a target was scanned; an error or
+        # not_run claims no engine.
+        facts = {"mobsf_image": "repo@sha256:" + "ab" * 32,
+                 "mobsf_image_id": "sha256:" + "cd" * 64}
+
+        def ok_fn(paths, included):
+            for entry in included:
+                self._write(entry.workdir, "mobsf.json", {"findings": [], "generated_at": C.now_iso()})
+            return 0
+
+        rc, err_rc = PL.run_batch_stage(
+            PL.stage_spec("mobsf"), cfg=self.cfg, strict=False,
+            targets=list(self.apks), run=ok_fn, rule=PL.MOBSF_RULE, started=0.0,
+            tool_versions=facts,
+        )
+        self.assertEqual((rc, err_rc), (0, None))
+        for wd in self.wds:
+            self.assertEqual(C.load_run_manifest(wd)["mobsf"]["tool_versions"], facts)
+
+        rc, _err = PL.run_batch_stage(
+            PL.stage_spec("mobsf"), cfg=self.cfg, strict=False,
+            targets=[self.apks[0]], run=lambda paths, included: 1,
+            rule=PL.MOBSF_RULE, started=0.0,
+            tool_versions=facts,
+        )
+        entry = C.load_run_manifest(self.wds[0])["mobsf"]
+        self.assertEqual(entry["status"], "error")
+        self.assertNotIn("tool_versions", entry)
+
     def test_single_target_rc_failure_is_error_even_with_a_fresh_artefact(self):
         # The single-target rule: with one target there is no other artefact to
         # blame, so a non-zero return code alone marks the run failed.
@@ -727,6 +758,73 @@ class TestBatchStageContract(_Tmp):
         )
         self.assertEqual(rc, 1)
         self.assertEqual(C.load_run_manifest(self.wds[0])["dynamic"]["status"], "error")
+
+
+class TestMobsfEngineFactsPassthrough(_Tmp):
+    """`_run_mobsf_stage` collects engine facts once, only for enabled runs."""
+
+    def setUp(self):
+        super().setUp()
+        self.cfg.setdefault("mobsf", {})["enabled"] = True
+        self.apks = [self._apk("app.apk")]
+        self.wds = [self._wd_for(self.apks[0], "com.example.app")]
+
+    @staticmethod
+    def _mod(facts=None, error: Exception | None = None):
+        """A stub mobsf module whose engine_facts is instrumented."""
+        calls: list = []
+
+        class _Mod:
+            @staticmethod
+            def engine_facts(cfg=None):
+                calls.append(cfg)
+                if error is not None:
+                    raise error
+                return dict(facts or {})
+
+            @staticmethod
+            def run(paths, cfg=None):
+                # like mobsf.run(): disabled config writes nothing
+                if not bool((C.as_config(cfg).get("mobsf") or {}).get("enabled", False)):
+                    return 0
+                for wd in (Path(C.workdir_for(p, cfg=cfg)) for p in paths):
+                    C.write_json(wd / "mobsf.json",
+                                 {"findings": [], "generated_at": C.now_iso()})
+                return 0
+
+        return _Mod, calls
+
+    def test_facts_are_collected_and_recorded_on_the_ok_marker(self):
+        facts = {"mobsf_image": "repo@sha256:" + "ab" * 32}
+        mod, calls = self._mod(facts=facts)
+        rc, err_rc = AUD._run_mobsf_stage(mod, list(self.apks), cfg=self.cfg, strict=False)
+        self.assertEqual((rc, err_rc), (0, None))
+        self.assertEqual([type(c) for c in calls], [type(self.cfg)],
+                         "engine_facts receives the stage config")
+        entry = C.load_run_manifest(self.wds[0])["mobsf"]
+        self.assertEqual(entry["status"], "ok")
+        self.assertEqual(entry["tool_versions"], facts)
+
+    def test_disabled_stage_collects_no_facts(self):
+        self.cfg["mobsf"]["enabled"] = False
+        mod, calls = self._mod(facts={"mobsf_image": "repo"})
+        rc, err_rc = AUD._run_mobsf_stage(mod, list(self.apks), cfg=self.cfg, strict=False)
+        self.assertEqual((rc, err_rc), (0, None))
+        self.assertEqual(calls, [], "a disabled stage claims no engine")
+        entry = C.load_run_manifest(self.wds[0])["mobsf"]
+        self.assertEqual(entry["status"], "not_run")
+        self.assertNotIn("tool_versions", entry)
+
+    def test_fact_collection_failure_never_fails_the_scan(self):
+        mod, calls = self._mod(error=RuntimeError("docker exploded"))
+        with mock.patch.object(C, "warn") as warn:
+            rc, err_rc = AUD._run_mobsf_stage(mod, list(self.apks), cfg=self.cfg, strict=False)
+        self.assertEqual((rc, err_rc), (0, None))
+        self.assertTrue(any("engine facts" in str(c.args[0] if c.args else "")
+                            for c in warn.call_args_list))
+        entry = C.load_run_manifest(self.wds[0])["mobsf"]
+        self.assertEqual(entry["status"], "ok")
+        self.assertNotIn("tool_versions", entry)
 
 
 class TestDynamicBatchWrapper(_Tmp):
