@@ -4,9 +4,10 @@ The repo had no ruff/mypy configuration and no CI job for either, so nothing
 verified the ~72% of type hints that exist or caught undefined names. These
 tests pin the gate: the rule set stays conservative, every exemption is
 load-bearing (lifting it must produce real findings), the CI job runs both
-tools, and the tree is actually clean. The supply-chain class at the bottom
-pins the .github ownership files the same way (text assertions; no YAML
-parser in the runtime dependency set).
+tools, and the tree is actually clean. The supply-chain class and the
+coverage-ratchet class pin the .github ownership files and the CI coverage
+floor the same way (text assertions; no YAML parser in the runtime
+dependency set).
 """
 from __future__ import annotations
 
@@ -423,6 +424,46 @@ class TestToolchainFetch(unittest.TestCase):
         self.assertRegex(GITIGNORE.read_text(encoding="utf-8"), r"(?m)^tools/$")
         for doc in (README_MD, AGENTS_MD, RUNBOOK_MD):
             self.assertIn("fetch_tools.py", doc.read_text(encoding="utf-8"), doc.name)
+
+
+class TestCoverageRatchet(unittest.TestCase):
+    """The suite-coverage floor is a ratchet (P06): ``fail_under`` may move
+    up when coverage measurably improves, never down, and the CI coverage
+    job must rely on the pyproject floor rather than an explicit override.
+    Without this class a future commit could quietly lower the floor or
+    restore ``--fail-under=0`` and nothing in the suite would notice."""
+
+    # Bump upward only, together with pyproject [tool.coverage.report]:
+    # a downward move must fail here exactly like it fails the CI job.
+    # This constant is deliberately NOT derived from pyproject at test
+    # time — that would make the assertion vacuous (fail_under >= fail_under
+    # is always true) and the ratchet unenforced. A pyproject value raised
+    # without bumping this constant leaves the ratchet intact; only this
+    # constant's height decides which future downward moves are caught.
+    FLOOR = 83.67
+
+    def test_fail_under_never_moves_below_the_ratchet(self):
+        report = _load()["tool"]["coverage"]["report"]
+        self.assertGreaterEqual(report["fail_under"], self.FLOOR)
+
+    def test_ci_coverage_job_relies_on_the_pyproject_floor(self):
+        # Text-based block extraction, like TestToolchainFetch._job_block on
+        # the same file: no YAML parser in the runtime dependency set. The
+        # anchor is the literal job name at 2-space indentation; renaming,
+        # re-indenting or restructuring jobs in ci.yml must update this
+        # regex AND TestToolchainFetch's (a mismatch fails loudly here via
+        # assertIsNotNone, never silently).
+        match = re.search(
+            r"(?ms)^  coverage:\n.*?(?=^  \w+:\n|\Z)",
+            CI_WORKFLOW.read_text(encoding="utf-8"),
+        )
+        self.assertIsNotNone(match, "coverage job not found in ci.yml")
+        block = match.group(0)
+        # No explicit --fail-under override: the floor lives in pyproject.
+        self.assertNotIn("--fail-under", block)
+        # The floor is actually enforced and measured from the real suite.
+        self.assertIn("coverage run -m pytest", block)
+        self.assertIn("coverage report", block)
 
 
 @unittest.skipUnless(

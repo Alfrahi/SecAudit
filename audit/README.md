@@ -2772,11 +2772,11 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1812 passed, 6 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1814 passed, 6 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .
-.venv/bin/coverage run -m pytest -q && .venv/bin/coverage report  # suite coverage measurement (~75% statement coverage across audit/)
+.venv/bin/coverage run -m pytest -q && .venv/bin/coverage report  # suite coverage — enforced by the fail_under ratchet floor in pyproject [tool.coverage.report] (may move up, never down; pinned by TestCoverageRatchet)
 ruff check .                                # lint the whole tree (rule set: pyproject [tool.ruff.lint])
 .venv/bin/python -m mypy                     # type-check the correctness core (pyproject [tool.mypy])
 ./scripts/check_rule_corpus.py --strict     # verify code, native, smali & manifest rule corpora + burn-down ratchet
@@ -2835,8 +2835,10 @@ golden-report verification,
 the live static-to-golden canary, the strict precision harness with step
 summary output, then the fast suite above), `lint` (running in parallel with
 `needs: []`: `ruff check .` over the tree and `mypy` over the correctness core,
-both blocking — no step in CI is advisory), `coverage` (suite coverage
-measurement), `smoke` (the four fixture smoke tests), and `differential`
+both blocking — no step in CI is advisory), `coverage` (suite coverage; the
+job's `coverage report` exit code enforces the `fail_under` floor from
+`pyproject.toml` — a ratchet that may move up, never down), `smoke` (the four
+fixture smoke tests), and `differential`
 (`scripts/compare_runs.py` for reproducibility and for the
 regression gate — exit `3` on a new finding). The `test`, `coverage` and
 `smoke` jobs first materialise `tools/` with `scripts/fetch_tools.py`

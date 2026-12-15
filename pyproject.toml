@@ -52,7 +52,17 @@ omit = [
 
 [tool.coverage.report]
 show_missing = true
-fail_under = 0
+# Ratchet rule: this floor may move UP (when coverage measurably improves),
+# NEVER down — a drop below the floor fails `coverage report`, in CI and
+# locally (tests/test_lint_config.py::TestCoverageRatchet fails on any
+# downward move). Floor = measured baseline 85.67% (2026-12-15, full suite
+# in the CI coverage-job environment: Linux, Python 3.13, pinned
+# requirements, Node 20) minus exactly 2 points. Kept fractional rather
+# than rounded to 83: coverage compares round(total, precision-of-floor)
+# against the floor, so with an integer 83 and default precision 0 a total
+# of 82.6% rounds to 83.0 and passes; a fractional floor is compared exact
+# to its two decimals (83.6% fails, 85.67% passes).
+fail_under = 83.67
 
 [tool.ruff]
 # Conservative on purpose: this tree's existing style scores badly on line
