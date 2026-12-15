@@ -13,6 +13,7 @@ checkout needs no hand-written `docker run` line.
 from __future__ import annotations
 
 import os
+import re
 import secrets
 import subprocess
 import time
@@ -411,10 +412,101 @@ def container_name() -> str:
     return str(_cfg().get("container") or DEFAULT_CONTAINER)
 
 
+# The only digest shape the pin accepts: MobSF images are published as
+# sha256, and a canonical lowercase form keeps comparisons unambiguous.
+_DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+
+
+def _digest(section: C.Config | dict | None) -> str:
+    """The ``mobsf`` section's usable digest, normalised, or "".
+
+    Takes the already-narrowed ``mobsf`` section (never a full config): a
+    bare hex string is accepted and prefixed with ``sha256:``; anything that
+    is not ``sha256:<64 lowercase hex digits>`` returns "" - an unusable
+    digest is never built into a broken reference.
+    """
+    raw = str((section or {}).get("image_digest") or "").strip()
+    if not raw:
+        return ""
+    candidate = raw if ":" in raw else f"sha256:{raw}"
+    return candidate if _DIGEST_RE.match(candidate) else ""
+
+
+def digest_problem(cfg: C.Config | dict | None = None) -> str:
+    """Why ``mobsf.image_digest`` is unusable, or "" when unset or valid.
+
+    Distinguishes a malformed value from an unset one so the floating-image
+    warning cannot be suppressed by a typo.  Takes the **full** config (or
+    None for the module config) - never the already-narrowed ``mobsf``
+    section, which ``_cfg()`` would re-narrow to nothing.
+    """
+    raw = str(_cfg(cfg).get("image_digest") or "").strip()
+    if not raw:
+        return ""
+    candidate = raw if ":" in raw else f"sha256:{raw}"
+    if _DIGEST_RE.match(candidate):
+        return ""
+    if ":" in raw and not raw.startswith("sha256:"):
+        return f"unsupported algorithm ({raw.split(':', 1)[0]}) - only sha256 is supported"
+    return "expected sha256:<64 lowercase hex digits>"
+
+
+def is_pinned(cfg: C.Config | dict | None = None) -> bool:
+    """Whether the container reference is pinned to a *usable* digest.
+
+    Takes the **full** config (or None for the module config) - never the
+    already-narrowed ``mobsf`` section, which ``_cfg()`` would re-narrow
+    to nothing.
+    """
+    return bool(_digest(_cfg(cfg)))
+
+
+def image_ref(cfg: C.Config | dict | None = None) -> str:
+    """The container reference the stage runs: ``image@digest`` when pinned.
+
+    Takes the **full** config (or None for the module config) - never the
+    already-narrowed ``mobsf`` section, which ``_cfg()`` would re-narrow
+    to nothing.  With a usable `mobsf.image_digest`, the floating tag is
+    dropped and the digest *is* the pin (``repo@sha256:…`` — the one
+    reference docker resolves byte-exactly); a digest already embedded in
+    `mobsf.image` wins untouched.  With no digest (or an unusable one -
+    `digest_problem()` names that separately), the configured image passes
+    through unchanged, so digest-less users see byte-identical behaviour.
+    """
+    c = _cfg(cfg)
+    image = str(c.get("image") or DEFAULT_IMAGE)
+    digest = _digest(c)
+    if not digest or "@" in image:
+        return image
+    repo, sep, tag = image.rpartition(":")
+    # A colon whose tail carries a slash belongs to a registry host:port,
+    # not to a tag ("localhost:5000/repo" has no tag to drop).
+    if sep and tag and "/" not in tag:
+        image = repo
+    return f"{image}@{digest}"
+
+
 def _docker_required() -> None:
     if not C.which("docker"):
         raise C.StageUnavailable("docker not found on PATH - the MobSF container cannot be "
                                  "started (preflight checks this)")
+
+
+# Stamp the resolved reference on the container at creation so a later
+# start() can tell that the running engine no longer matches the pin.
+IMAGE_REF_LABEL = "secaudit.image_ref"
+
+
+def _container_label(name: str) -> str:
+    """The reference the container was created from, or "" when unstamped."""
+    p = C.run(["docker", "inspect", "-f",
+               f"{{{{index .Config.Labels \"{IMAGE_REF_LABEL}\"}}}}", name],
+              timeout=30)
+    value = (p.stdout or "").strip()
+    # docker renders a missing label key as the literal "<no value>"
+    if p.returncode != 0 or value in ("", "<no value>"):
+        return ""
+    return value
 
 
 def _published_ok(name: str, host_port: int) -> bool:
@@ -444,8 +536,16 @@ def start() -> int:
     _docker_required()
 
     name = container_name()
-    image = str(cfg.get("image") or DEFAULT_IMAGE)
+    image = image_ref()
     port = _port()
+    # Fail loud on a typo'd pin: a malformed digest must neither run the
+    # floating tag silently nor surface as a generic docker error later.
+    problem = digest_problem()
+    if problem:
+        C.err(f"mobsf.image_digest is malformed ({problem}) - refusing to "
+              f"start the container: fix the value or clear the key to run "
+              f"the floating tag")
+        return 1
     key, source = _api_key()
     if not key:
         # Same idea as zap.start()'s ephemeral token, but persisted: the
@@ -460,6 +560,16 @@ def start() -> int:
     if state in ("running", "stopped") and not _published_ok(name, port):
         C.warn(f"container {name} publishes the wrong port (expected "
                f"127.0.0.1:{port}:{CONTAINER_LISTEN_PORT}); recreating it")
+        C.run(["docker", "rm", "-f", name], timeout=120)
+        state = "absent"
+    # A pin only guarantees reproducibility if the running container was
+    # actually created from the pinned reference (the _published_ok
+    # precedent): setting or changing the digest recreates it once.
+    if state in ("running", "stopped") and is_pinned() \
+            and _container_label(name) != image:
+        C.warn(f"container {name} was created from "
+               f"{_container_label(name) or 'an unpinned image'} - recreating "
+               f"it from {image}")
         C.run(["docker", "rm", "-f", name], timeout=120)
         state = "absent"
     if state == "running":
@@ -484,6 +594,8 @@ def start() -> int:
         cmd = ["docker", "run", "-d", "--name", name,
                "-p", f"127.0.0.1:{port}:{CONTAINER_LISTEN_PORT}",
                "-e", f"MOBSF_API_KEY={key}"]
+        if is_pinned():
+            cmd += ["--label", f"{IMAGE_REF_LABEL}={image}"]
         if str(cfg.get("mount_data_dir", "")).lower() in ("1", "true", "yes"):
             data = C.P(str(cfg.get("data_dir", ".mobsf") or ".mobsf"))
             data.mkdir(parents=True, exist_ok=True)
@@ -535,7 +647,17 @@ def status() -> int:
     key, source = _api_key()
     code = _api_status()
     C.info(f"container {name}: {state}")
-    C.info(f"image: {str(cfg.get('image') or DEFAULT_IMAGE)}")
+    if is_pinned():
+        C.info(f"image: {image_ref()} (digest-pinned)")
+    else:
+        C.info(f"image: {image_ref()}")
+        problem = digest_problem()
+        if problem:
+            C.warn(f"mobsf.image_digest is malformed ({problem}) - the image "
+                   f"runs floating; fix the value or clear the key")
+        else:
+            C.warn("MobSF image is floating (:latest moves under you) - set "
+                   "mobsf.image_digest to pin the engine for reproducible scans")
     C.info(f"api {cfg.get('api_url', DEFAULT_API_URL)}: "
            f"HTTP {code}" if code else f"api {cfg.get('api_url', DEFAULT_API_URL)}: unreachable")
     C.info(f"api key: {source}")
@@ -554,6 +676,60 @@ def status() -> int:
                f"check `docker logs {name}`")
     _ = key  # key itself is never printed
     return 1
+
+
+def _normalise_ref(ref: str) -> str:
+    """A canonical form for comparing container references (bare → :latest)."""
+    ref = ref.strip()
+    if not ref or "@" in ref:
+        return ref
+    _repo, sep, tag = ref.rpartition(":")
+    if sep and tag and "/" not in tag:
+        return ref  # already carries a tag
+    return f"{ref}:latest"
+
+
+def engine_facts(cfg: C.Config | dict | None = None) -> dict[str, str]:
+    """Provenance facts for the engine behind a MobSF scan (run manifest).
+
+    The reference the container was **created from** (``docker inspect
+    --format '{{.Config.Image}}'`` - container truth, not config) and the
+    container's image ID (``{{.Image}}``), in one inspect call.  Recording
+    the configured reference here would let a scan that ran against a
+    stale container claim the newly pinned engine, so disagreement between
+    the two is warned about instead.  MobSF exposes no version endpoint
+    (its whole API surface is /api/v1/…, verified 404 on /version and
+    /api/v1/version) and the image carries no version label, so the image
+    ID is the version anchor.  Best effort by design: a fact that cannot
+    be resolved right now (no container to ask) falls back to the
+    configured reference, and the function never raises - missing
+    provenance must never fail a scan.  The stage records the result in
+    the mobsf entry's ``tool_versions``.
+    """
+    c = _cfg(cfg)
+    name = str(c.get("container") or DEFAULT_CONTAINER)
+    facts: dict[str, str] = {}
+    try:
+        p = C.run(["docker", "inspect", "-f", "{{.Image}}|{{.Config.Image}}", name],
+                  timeout=30)
+    except Exception:
+        p = None
+    if p is not None and p.returncode == 0 and "|" in (p.stdout or ""):
+        image_id, _, created_from = (p.stdout or "").partition("|")
+        if image_id.strip():
+            facts["mobsf_image_id"] = image_id.strip()
+        if created_from.strip():
+            facts["mobsf_image"] = created_from.strip()
+            wanted = image_ref(cfg)
+            if _normalise_ref(wanted) != _normalise_ref(facts["mobsf_image"]):
+                C.warn(f"container {name} was created from "
+                       f"{facts['mobsf_image']} but the config resolves to "
+                       f"{wanted} - run ./sec-audit mobsf start to recreate "
+                       f"it from the configured reference")
+    if "mobsf_image" not in facts:
+        # No container to ask: the configured reference is the best known.
+        facts["mobsf_image"] = image_ref(cfg)
+    return facts
 
 
 def run(apks: list[Path], cfg: C.Config | dict | None = None) -> int:

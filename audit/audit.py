@@ -767,6 +767,16 @@ def _run_mobsf_stage(
     lock: threading.Lock | None = None,
 ) -> tuple[int, int | None]:
     enabled = bool((cfg.get("mobsf") or {}).get("enabled", False))
+    # Engine provenance for the run manifest (resolved image reference,
+    # container image ID, MobSF version): collected once for the batch,
+    # recorded on ok markers only, and never allowed to fail the scan.
+    facts: dict[str, str] | None = None
+    if enabled:
+        try:
+            facts = mobsf_mod.engine_facts(cfg) or None
+        except Exception as exc:
+            C.warn(f"mobsf: engine facts unavailable: {C.redact(str(exc))}")
+            facts = None
     guard = lock if lock is not None else nullcontext()
     with guard:
         started = time.monotonic()
@@ -795,6 +805,7 @@ def _run_mobsf_stage(
             select=_select,
             resolve=True,
             started=started,
+            tool_versions=facts,
         )
 
 

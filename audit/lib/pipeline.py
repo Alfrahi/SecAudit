@@ -566,6 +566,7 @@ def run_batch_stage(
     artefact: str | None = None,
     resolve: bool = False,
     started: float | None = None,
+    tool_versions: dict[str, str] | None = None,
 ) -> tuple[int, int | None]:
     """Run one stage over several targets and record per-target status.
 
@@ -577,7 +578,9 @@ def run_batch_stage(
     ``ok`` on a fresh artefact.  An anonymous non-zero rc names nothing, so
     every included target is recorded ``error`` regardless of artefact state.
     A target whose resolution failed is already recorded and excluded, and
-    counts as a ``--strict`` failure.
+    counts as a ``--strict`` failure.  ``tool_versions`` (engine provenance,
+    e.g. the MobSF image reference and version) is recorded on the ``ok``
+    markers only: a target that was not scanned claims no engine.
     """
     if started is None:
         started = time.monotonic()
@@ -705,7 +708,8 @@ def run_batch_stage(
             continue
         record_stage_run(entry.workdir, stage, status="ok",
                          started=started, cfg=cfg,
-                         artefacts=[entry.artefact or rule.artefact])
+                         artefacts=[entry.artefact or rule.artefact],
+                         tool_versions=tool_versions)
     return (rc if isinstance(rc, int) else 0), (2 if (strict and strict_skip) else None)
 
 

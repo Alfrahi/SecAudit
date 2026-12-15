@@ -181,7 +181,7 @@ never by hand.
 | apktool | 3.0.3 | `tools/apktool/apktool.jar` | manifest + resources decode |
 | jadx | 1.5.6 | `tools/jadx/bin/jadx` | Java decompilation |
 | OWASP dependency-check | 13.0.0 | `tools/dependency-check` | CVE matching for bundled libs |
-| MobSF | image tag from `config.json: mobsf.image` (`latest`) — **not version-pinned** | Docker `127.0.0.1:8000` | second static engine + component inventory |
+| MobSF | `config.json: mobsf.image` (`latest`) — **floating** unless `mobsf.image_digest` pins it | Docker `127.0.0.1:8000` | second static engine + component inventory |
 | Frida | 17.26.2 | `.venv` + `.frida/frida-server` | runtime instrumentation |
 | ZAP | 2.17.0 | `tools/zap/zap.sh` | **passive** traffic inspection |
 | Android SDK / emulator | host | auto-detected (`ANDROID_HOME`, `ANDROID_SDK_ROOT`, standard SDK paths) | devices |
@@ -195,9 +195,28 @@ in git**: `scripts/fetch_tools.py` installs the release archive pinned in
 fail-closed), and `preflight` reports those tools missing until it has run.
 To upgrade a tool: rebuild the archive, attach it to a release, update
 `audit/toolchain.json` (and `tool_versions.json`) — never hand-patch `tools/`
-in place. MobSF is deliberately **not** pinned — the
-config carries the floating `…:latest` image tag, so the version in service is
+in place. MobSF is **floating by default** — the
+config carries the `…:latest` image tag, so the version in service is
 whatever that tag resolves to and `preflight` only checks that the API answers.
+`mobsf start`/`status` and `preflight` say so explicitly with a *floating
+image* warning. To pin the engine, set `mobsf.image_digest` to
+`sha256:<64 lowercase hex digits>` (a bare hex is accepted and prefixed;
+only sha256 is supported): `start` then runs `<repo>@<digest>` with the tag
+dropped, and the mobsf stage records the engine facts it resolved — the
+reference the container was **created from** and the container's image ID
+(`docker inspect --format '{{.Image}}|{{.Config.Image}}'`) — into
+`run_manifest.json`'s mobsf entry, so a report names the exact second static
+engine that produced its findings. The recorded reference is container
+truth, not config: scanning against a stale container (config changed, no
+`mobsf start` since) records the engine that actually ran and warns about
+the disagreement. MobSF exposes no version endpoint and the image carries no version
+label, so the image ID is the version anchor. Every fact is best-effort: one
+that cannot be resolved right now is simply absent. A malformed digest never
+silently floats: `mobsf start` refuses to start with a clear reason, and
+`status`/`preflight` name the problem. The pin is enforced on the container:
+it is stamped `secaudit.image_ref=<ref>` at creation, and `mobsf start`
+recreates an existing container whose stamp is missing or stale (setting or
+changing the digest therefore recreates the container once).
 
 Nothing else is vendored: the optional analyzer binaries driven by
 `audit/plugins/<name>/` (APKiD, semgrep, rizin, capa, Ghidra, FlowDroid,
@@ -323,6 +342,7 @@ if it does not exist does it `docker run -d` with the settings below.
 |---|---|---|
 | `container` | container name (also what `stop`/`status` target) | `mobsf-audit` |
 | `image` | image pulled/created from | `opensecurity/mobile-security-framework-mobsf:latest` |
+| `image_digest` | pin: run `<repo>@<digest>` instead of the floating tag — `sha256:<64 lowercase hex digits>`, bare hex accepted; empty = unchanged behaviour (`status`/`preflight` warn while empty; a malformed value makes `mobsf start` refuse; setting/changing it recreates the container) | `""` |
 | `api_url` | where the stage sends requests (host side of the published port) | `http://127.0.0.1:8000` |
 | `api_key_env` | env var holding the REST API key | `MOBSF_API_KEY` |
 | `data_dir` | git-ignored dir for the generated key | `.mobsf` |
@@ -2772,7 +2792,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1815 passed, 6 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1842 passed, 6 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .
