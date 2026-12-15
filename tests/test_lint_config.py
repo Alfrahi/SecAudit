@@ -40,11 +40,6 @@ FETCH_SCRIPT = ROOT / "scripts" / "fetch_tools.py"
 README_MD = ROOT / "audit" / "README.md"
 AGENTS_MD = ROOT / "AGENTS.md"
 RUNBOOK_MD = ROOT / "RUNBOOK.md"
-CORE_FILES = (
-    "audit/lib/schema.py",
-    "audit/lib/plugins/runner.py",
-    "audit/lib/correlate.py",
-)
 
 
 def _load() -> dict:
@@ -131,19 +126,39 @@ class TestMypyConfiguration(unittest.TestCase):
         self.mypy = _load()["tool"]["mypy"]
 
     def test_targets_the_correctness_core_and_nothing_else_yet(self):
-        # The validator, the plugin host and the cross-engine correlator are
-        # the modules whose mistakes are silent. Extending the list is a
-        # promotion: add a module when it is clean, not before.
+        # The modules whose mistakes are silent: the validator, the plugin
+        # host, the cross-engine correlator, the subprocess seam, the
+        # redaction leaf, the untrusted AAB parser and the pipeline
+        # orchestrator contract. Extending the list is a promotion: add a
+        # module when it is clean as-is, not before.
         self.assertEqual(
             list(self.mypy["files"]),
             [
                 "audit/lib/schema.py",
                 "audit/lib/plugins/runner.py",
                 "audit/lib/correlate.py",
+                "audit/lib/common/exec.py",
+                "audit/lib/common/redact.py",
+                "audit/lib/aab.py",
+                "audit/lib/pipeline.py",
             ],
         )
         for rel in self.mypy["files"]:
             self.assertTrue((ROOT / rel).exists(), rel)
+
+    def test_no_promoted_module_blanket_ignores_types(self):
+        # A promotion is earned by clean code, not by suppressing the check:
+        # no module-level `# mypy: ignore-errors` directive (which would
+        # defeat the promotion entirely), and any per-line `# type: ignore`
+        # must carry a precise error code (the config's warn_unused_ignores
+        # catches stale ones; a docstring merely mentioning the literal does
+        # not trip this today — no promoted module contains one).
+        for rel in self.mypy["files"]:
+            text = (ROOT / rel).read_text(encoding="utf-8")
+            self.assertNotIn("# mypy: ignore-errors", text, rel)
+            for line in text.splitlines():
+                if "# type: ignore" in line:
+                    self.assertRegex(line, r"# type: ignore\[[a-z,-]+\]")
 
     def test_followed_imports_stay_quiet_so_the_report_is_about_the_core(self):
         self.assertEqual(self.mypy["follow_imports"], "silent")

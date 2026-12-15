@@ -256,7 +256,7 @@ def run(
     else:
         interval = None
 
-    stop_event: "C.threading.Event | None" = None  # type: ignore[attr-defined]
+    stop_event: "C.threading.Event | None" = None
     hb_thread = None
     if interval is not None:
         label = progress_label or (Path(str(cmd[0])).name if cmd else "command")
