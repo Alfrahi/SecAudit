@@ -625,7 +625,7 @@ class TestScriptVenvReexecGuards(unittest.TestCase):
         # under the venv python and on CI (no .venv) a guard could not
         # fire either.
         for mod in ("scripts.migrate_baseline", "scripts.check_config_defaults",
-                    "scripts.regen_golden_reports"):
+                    "scripts.regen_golden_reports", "scripts.observe_snapshot"):
             r = _run([sys.executable, "-c",
                       f"import {mod}; import sys; print(sys.executable)"])
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)

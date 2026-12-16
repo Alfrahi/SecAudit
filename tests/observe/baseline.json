@@ -1,0 +1,277 @@
+{
+  "fixtures": {
+    "com.secaudit.fixture": {
+      "apk_sha256": "5003437ec217ff43e6ceb837a8e396b35f9862898d64ccdc1cceb4df41e7c301",
+      "findings": {
+        "by_confidence": {
+          "confirmed": 22,
+          "likely": 14,
+          "potential": 13
+        },
+        "by_severity": {
+          "critical": 7,
+          "high": 17,
+          "info": 10,
+          "low": 3,
+          "medium": 12
+        },
+        "by_source": {
+          "mobsf": 8,
+          "mobsf+static": 7,
+          "sca": 1,
+          "static": 33
+        },
+        "total": 49
+      },
+      "stages": {
+        "apkid": {
+          "duration_sec": 0,
+          "over_budget": false,
+          "status": "ok"
+        },
+        "inventory": {
+          "duration_sec": 0,
+          "over_budget": false,
+          "status": "ok"
+        },
+        "mobsf": {
+          "duration_sec": 0,
+          "over_budget": false,
+          "status": "ok"
+        },
+        "report": {
+          "duration_sec": 1,
+          "over_budget": false,
+          "status": "ok"
+        },
+        "sbom": {
+          "duration_sec": 0,
+          "over_budget": false,
+          "status": "ok"
+        },
+        "sca": {
+          "duration_sec": 4,
+          "over_budget": false,
+          "status": "partial"
+        },
+        "static": {
+          "duration_sec": 3,
+          "over_budget": false,
+          "status": "ok"
+        }
+      },
+      "tools": {
+        "apkid": "2.1.5",
+        "apktool": "3.0.3",
+        "jadx": "1.5.6",
+        "mobsf_image": "opensecurity/mobile-security-framework-mobsf:latest",
+        "mobsf_image_id": "sha256:0bfb5ee3eb2e94befeef497564f38632ea2870038a74c93941809267b8954064"
+      },
+      "total_duration_sec": 8
+    },
+    "com.secaudit.fixture.clean": {
+      "apk_sha256": "22eee1124d4d656cc1dda6505415cf05f5946855ae4319305524ff7e9a78b834",
+      "findings": {
+        "by_confidence": {
+          "confirmed": 6,
+          "likely": 2,
+          "potential": 1
+        },
+        "by_severity": {
+          "critical": 0,
+          "high": 0,
+          "info": 8,
+          "low": 0,
+          "medium": 1
+        },
+        "by_source": {
+          "mobsf": 3,
+          "static": 6
+        },
+        "total": 9
+      },
+      "stages": {
+        "apkid": {
+          "duration_sec": 0,
+          "over_budget": false,
+          "status": "ok"
+        },
+        "inventory": {
+          "duration_sec": 0,
+          "over_budget": false,
+          "status": "ok"
+        },
+        "mobsf": {
+          "duration_sec": 0,
+          "over_budget": false,
+          "status": "ok"
+        },
+        "report": {
+          "duration_sec": 0,
+          "over_budget": false,
+          "status": "ok"
+        },
+        "sbom": {
+          "duration_sec": 0,
+          "over_budget": false,
+          "status": "ok"
+        },
+        "sca": {
+          "duration_sec": 4,
+          "over_budget": false,
+          "status": "partial"
+        },
+        "static": {
+          "duration_sec": 2,
+          "over_budget": false,
+          "status": "ok"
+        }
+      },
+      "tools": {
+        "apkid": "2.1.5",
+        "apktool": "3.0.3",
+        "jadx": "1.5.6",
+        "mobsf_image": "opensecurity/mobile-security-framework-mobsf:latest",
+        "mobsf_image_id": "sha256:0bfb5ee3eb2e94befeef497564f38632ea2870038a74c93941809267b8954064"
+      },
+      "total_duration_sec": 6
+    },
+    "com.secaudit.fixture.obfuscated": {
+      "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
+      "findings": {
+        "by_confidence": {
+          "confirmed": 21,
+          "likely": 13,
+          "potential": 9
+        },
+        "by_severity": {
+          "critical": 5,
+          "high": 16,
+          "info": 9,
+          "low": 3,
+          "medium": 10
+        },
+        "by_source": {
+          "mobsf": 6,
+          "static": 37
+        },
+        "total": 43
+      },
+      "stages": {
+        "apkid": {
+          "duration_sec": 0,
+          "over_budget": false,
+          "status": "ok"
+        },
+        "inventory": {
+          "duration_sec": 0,
+          "over_budget": false,
+          "status": "ok"
+        },
+        "mobsf": {
+          "duration_sec": 0,
+          "over_budget": false,
+          "status": "ok"
+        },
+        "report": {
+          "duration_sec": 1,
+          "over_budget": false,
+          "status": "ok"
+        },
+        "sbom": {
+          "duration_sec": 0,
+          "over_budget": false,
+          "status": "ok"
+        },
+        "sca": {
+          "duration_sec": 4,
+          "over_budget": false,
+          "status": "partial"
+        },
+        "static": {
+          "duration_sec": 2,
+          "over_budget": false,
+          "status": "ok"
+        }
+      },
+      "tools": {
+        "apkid": "2.1.5",
+        "apktool": "3.0.3",
+        "jadx": "1.5.6",
+        "mobsf_image": "opensecurity/mobile-security-framework-mobsf:latest",
+        "mobsf_image_id": "sha256:0bfb5ee3eb2e94befeef497564f38632ea2870038a74c93941809267b8954064"
+      },
+      "total_duration_sec": 7
+    },
+    "com.secaudit.fixture.v1only": {
+      "apk_sha256": "9fca83cbe061b7065bc3423b841f57b42ef69edb1abe9ef34a58c132b8b40eb8",
+      "findings": {
+        "by_confidence": {
+          "confirmed": 24,
+          "likely": 17,
+          "potential": 18
+        },
+        "by_severity": {
+          "critical": 7,
+          "high": 20,
+          "info": 11,
+          "low": 3,
+          "medium": 18
+        },
+        "by_source": {
+          "mobsf": 8,
+          "mobsf+static": 7,
+          "sca": 1,
+          "static": 43
+        },
+        "total": 59
+      },
+      "stages": {
+        "apkid": {
+          "duration_sec": 0,
+          "over_budget": false,
+          "status": "ok"
+        },
+        "inventory": {
+          "duration_sec": 0,
+          "over_budget": false,
+          "status": "ok"
+        },
+        "mobsf": {
+          "duration_sec": 0,
+          "over_budget": false,
+          "status": "ok"
+        },
+        "report": {
+          "duration_sec": 1,
+          "over_budget": false,
+          "status": "ok"
+        },
+        "sbom": {
+          "duration_sec": 0,
+          "over_budget": false,
+          "status": "ok"
+        },
+        "sca": {
+          "duration_sec": 4,
+          "over_budget": false,
+          "status": "partial"
+        },
+        "static": {
+          "duration_sec": 3,
+          "over_budget": false,
+          "status": "ok"
+        }
+      },
+      "tools": {
+        "apkid": "2.1.5",
+        "apktool": "3.0.3",
+        "jadx": "1.5.6",
+        "mobsf_image": "opensecurity/mobile-security-framework-mobsf:latest",
+        "mobsf_image_id": "sha256:0bfb5ee3eb2e94befeef497564f38632ea2870038a74c93941809267b8954064"
+      },
+      "total_duration_sec": 9
+    }
+  },
+  "schema_version": "1.0"
+}

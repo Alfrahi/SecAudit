@@ -89,7 +89,7 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1847 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1881 passed,
   6 skipped (~60s). No device or network is touched, but the fixture-pipeline
   tests in `TestFindingIdentityStability` do invoke apktool/jadx, so a checkout
   that has not run `scripts/fetch_tools.py` is not assumed green. (The count is asserted
@@ -501,6 +501,20 @@ discrepancy and fix the right doc — don't silently pick one.
   [--out diff.json] [--fail-on-regressed] [--summary-out FILE]` exits `0` clean,
   `3` on new/worsened findings, `2` on unusable input; `report`/`all --compare`
   write the same diff to `reports/<slug>-compare.json`.
+- Phase-over-phase operational drift (stage statuses/durations/finding counts
+  over the four fixtures) is observed by `scripts/observe_snapshot.py` against
+  the committed `tests/observe/baseline.json` (`--check` exits `3` on
+  regression, `2` on unusable input — including a baseline whose
+  `schema_version` differs). Capture resets fixture state first and needs the
+  environment up (tools fetched, MobSF container running): `clean` deliberately
+  preserves the per-stage `*.status.json` markers and `dynamic/`,
+  `run_manifest.json` is synthesized from those markers when absent, and the
+  report stage re-renders preserved dynamic findings — the documented capture
+  clears all three so the baseline describes exactly one `all` invocation.
+  Durations are host-relative: after changing host or toolchain, re-capture
+  before running `--check` — comparing artifacts from another environment
+  against the committed baseline is meaningless (README → Continuous
+  assessment).
 
 ## Security boundaries
 
