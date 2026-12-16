@@ -55,7 +55,7 @@ the first.
   experimental FlowDroid and AI-triage capabilities and the triple-gated
   capa/Ghidra deep-native plugins.
 
-### Verification at tag time (P00 gate set, all green)
+### Verification at tag time (core gates, all green)
 
 | Gate | Command | Result |
 |---|---|---|

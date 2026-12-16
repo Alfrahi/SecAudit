@@ -7,7 +7,9 @@ emulator (emulator detection, Play Integrity hardware attestation, etc.).
 from __future__ import annotations
 
 import filecmp
+import os
 import re
+import signal
 import subprocess
 import time
 from pathlib import Path
@@ -68,50 +70,336 @@ def is_emulator(serial: str) -> bool:
     return serial.startswith("emulator-")
 
 
+_BOOT_VALUE_FLAGS = ("-gpu", "-memory")
+
+# Key suffixes that mark an environment variable as a credential: the
+# emulator's environment is stripped of these on both boot paths (its output
+# is persisted to the boot log).
+_SECRET_KEY_RE = re.compile(r"(?:API_KEY|TOKEN|SECRET|PASSWORD|_KEY)$", re.IGNORECASE)
+
+
+def _kill_pgid(pgid: int | None, proc: subprocess.Popen | None = None) -> None:
+    """Kill a recorded process group (best-effort; POSIX kills the group).
+
+    The pgid is captured right after Popen (``start_new_session`` makes the
+    launcher its own group leader) so a *dead* leader's group members — e.g.
+    a netsimd that outlived a SIGSEGV'd qemu — are still reached;
+    re-deriving the pgid from the pid after the leader is reaped would not.
+    On non-POSIX hosts there is no process-group kill (the same documented
+    limitation as ``common.exec._kill_tree``): only the direct child is
+    killed, when a proc handle was supplied.
+    """
+    if os.name == "posix":
+        # start_new_session guarantees pgid == child pid, so a failed pgid
+        # capture (reaped-leader race) can still target the child's group.
+        target = pgid if pgid is not None else (proc.pid if proc is not None else None)
+        if target is None:
+            return
+        try:
+            os.killpg(target, signal.SIGKILL)
+        except (ProcessLookupError, OSError):
+            pass
+    elif proc is not None:  # pragma: no cover - non-POSIX
+        try:
+            proc.kill()
+        except OSError:
+            pass
+
+
+def _raw_emulator_serial(before: set[str]) -> str | None:
+    """Any emulator serial adb reports, regardless of state.
+
+    ``list_devices()`` filters to state ``device``, but a booting emulator
+    sits in adb's ``offline`` state first (measured ~8 s on this host) —
+    for the cleanup decision that still counts as registered.  Raises
+    ``C.StageUnavailable`` when the adb probe itself fails: the caller must
+    distinguish "definitively absent" from "could not ask" — the probe only
+    ever decides the fate of a live process, where the conservative action
+    is to keep it.
+    """
+    p = adb("devices", timeout=10)
+    if p.returncode != 0:
+        raise C.StageUnavailable(f"adb devices failed: {(p.stderr or '')[-200:]}")
+    for line in (p.stdout or "").splitlines()[1:]:
+        parts = line.split()
+        if len(parts) >= 2 and parts[0].startswith("emulator-") and parts[0] not in before:
+            return parts[0]
+    return None
+
+
+def _overlay_value(flags: list[str], key: str, value: str) -> None:
+    """Replace ``key``'s value in ``flags`` in place (append the pair if absent)."""
+    for j, flag in enumerate(flags):
+        if flag == key and j + 1 < len(flags):
+            flags[j + 1] = value
+            return
+    flags.extend([key, value])
+
+
+def _merge_boot_flags(base: list[str], opts: list[str] | None,
+                      headless: bool) -> tuple[list[str], bool]:
+    """Merge caller ``opts`` over the default boot flags (pure; unit-tested).
+
+    Returns ``(flags, effective_headless)``.  Defaults always survive: a
+    caller flag with a value (``-gpu X``, ``-memory N``, or the
+    ``-flag=value`` spelling) overlays the matching default's value instead
+    of duplicating it; a *bare* value flag carries no information (the base
+    pair always supplies one) and is dropped rather than shipped as invalid
+    argv; unknown flags are appended verbatim; a default boolean re-supplied
+    by the caller is not duplicated.  Everything after ``-qemu`` belongs to
+    QEMU: it is appended verbatim *after* normalization, so the renderer
+    guarantee never rewrites QEMU's own argv.  When the boot is effectively
+    headless (``headless=True`` or ``-no-window`` supplied via opts), the
+    guarantees hold regardless of argv shape: ``-no-window`` is present and
+    every crashing ``-gpu guest`` occurrence is forced to ``host`` — never
+    relying on the emulator's duplicate-flag precedence.  An explicit
+    software renderer or ``-gpu auto`` is the caller's choice and is honored
+    (only ``guest`` is the verified headless crasher on this build).
+    """
+    flags = list(base)
+    unknown: list[str] = []
+    qemu_tail: list[str] = []
+    seen_bools: set = set()
+    rest = list(opts or [])
+    i = 0
+    while i < len(rest):
+        tok = rest[i]
+        if tok == "-qemu":
+            # Everything after -qemu is QEMU's own argv — never interpreted,
+            # never normalized; appended after the guarantee passes below.
+            qemu_tail.extend(rest[i:])
+            break
+        nxt = rest[i + 1] if i + 1 < len(rest) else None
+        if tok in _BOOT_VALUE_FLAGS and nxt is not None and not nxt.startswith("-"):
+            _overlay_value(flags, tok, nxt)
+            i += 2
+        elif tok.split("=", 1)[0] in _BOOT_VALUE_FLAGS and "=" in tok:
+            key, _, val = tok.partition("=")
+            if not val:
+                # "-gpu=" / "-memory=" carry no value: the base pair already
+                # supplies one — an empty overlay would ship invalid argv.
+                i += 1
+                continue
+            _overlay_value(flags, key, val)
+            i += 1
+        elif tok in _BOOT_VALUE_FLAGS:
+            # Bare value flag: the base pair already supplies the value.
+            i += 1
+        elif tok in ("-no-window", "-no-audio", "-no-snapshot-save"):
+            # Booleans are idempotent: never ship a duplicate, whether the
+            # occurrence comes from the defaults or from opts.
+            if tok not in flags and tok not in seen_bools:
+                seen_bools.add(tok)
+                unknown.append(tok)
+            i += 1
+        else:
+            unknown.append(tok)
+            i += 1
+    flags.extend(unknown)
+    effective_headless = headless or "-no-window" in flags
+    if effective_headless:
+        if "-no-window" not in flags:
+            flags.append("-no-window")
+        j = 0
+        while True:
+            try:
+                j = flags.index("-gpu", j)
+            except ValueError:
+                break
+            if j + 1 < len(flags) and flags[j + 1] == "guest":
+                flags[j + 1] = "host"
+            j += 2
+    flags.extend(qemu_tail)
+    return flags, effective_headless
+
+
 def boot_emulator(avd: str, opts: list[str] | None = None, timeout: int = 300,
                   headless: bool = False) -> str | None:
     """Boot an AVD.
 
     NOTE: on this host the emulator binary segfaults whenever it is started
-    with -no-window (headless), regardless of AVD.  Windowed boots work
-    reliably, so that is the default; pass headless=True at your own risk.
+    headless with SecAudit's ``-gpu guest`` renderer (the emulator's own
+    documented modes are ``auto`` — its default — plus ``host``, ``software``,
+    ``lavapipe``, ``swiftshader`` and ``swangle``; ``guest`` is this
+    toolkit's explicit flag).  Headless boots need ``-gpu host`` — verified
+    2026-12-16: boot completes in ~18 s, while ``-gpu guest -no-window``
+    still SIGSEGVs, rc=139.  The defaults (``-no-snapshot-save``, ``-gpu``,
+    ``-no-audio``, ``-memory``) always survive: custom ``opts`` overlay the
+    matching default's value instead of replacing the flag set, and the
+    headless guarantee is enforced on the merged argv (``-no-window``
+    present, every ``-gpu guest`` forced to ``host`` — explicit software
+    renderers and ``-gpu auto`` are the caller's choice and are not
+    verified headless on this build).  Windowed boots work with either
+    renderer and remain the default.  Returns the emulator serial on
+    success; ``None`` when the emulator died or never registered with adb
+    (that boot is killed — no orphans); or the serial of a *registered but
+    not yet booted* emulator whose boot outlived ``timeout`` (a slow cold
+    boot, left running) — the caller decides whether to wait on it.
     """
     emu = _emulator_bin()
     if not emu:
         raise C.StageUnavailable("emulator binary not found")
     extra = ["-no-snapshot-save", "-gpu", "guest", "-no-audio", "-memory", "4096"]
-    if headless:
-        extra.append("-no-window")
-    cmd = [str(emu), "-avd", avd, *(opts or extra)]
-    C.log(f"booting emulator: {avd} ({'headless' if headless else 'windowed'})")
-    env = dict(os_environ())
+    flags, effective_headless = _merge_boot_flags(extra, opts, headless)
+    cmd = [str(emu), "-avd", avd, *flags]
+    C.log(f"booting emulator: {avd} "
+          f"({'headless' if effective_headless else 'windowed'})")
+    # Credential hygiene: the emulator's output is persisted to the boot log,
+    # so its environment must not carry service credentials.  A headless
+    # boot runs from a tight allowlist — which must still carry the display
+    # session: `-gpu host` renders through the host GL stack and fails with
+    # "Failed to open display" without DISPLAY/XAUTHORITY even in
+    # -no-window mode (verified 2026-12-17).  A windowed boot keeps the host
+    # session minus the credential variables.
+    full_env = os_environ()
+    if effective_headless:
+        keep = ("PATH", "HOME", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL",
+                "ANDROID_HOME", "ANDROID_SDK_ROOT", "ANDROID_SDK_HOME",
+                "ANDROID_AVD_HOME", "ANDROID_USER_HOME", "ANDROID_PREFS_ROOT",
+                # adb-server redirection (shared runners): without these the
+                # child registers with the default server and the cleanup
+                # probe would never see it.
+                "ANDROID_ADB_SERVER_PORT", "ADB_SERVER_SOCKET",
+                "DISPLAY", "XAUTHORITY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR",
+                "XDG_SESSION_TYPE")
+        env = {k: v for k, v in full_env.items() if k in keep}
+    else:
+        # Secret-shaped denylist rather than a fixed three-key list: .env is
+        # injected into os.environ, so any *API_KEY/*TOKEN/*SECRET/*PASSWORD
+        # an operator later adds must not reach the emulator process either.
+        env = {k: v for k, v in full_env.items() if not _SECRET_KEY_RE.search(k)}
+    # Sanitise the AVD into a single safe path component (caller-supplied):
+    # dots are folded too, so no ".." sequence can survive in the filename;
+    # the time suffix keeps a same-process re-boot from truncating the log
+    # of a previous boot whose emulator may still be running.
+    safe_avd = re.sub(r"[^A-Za-z0-9_-]", "_", avd) or "avd"
+    log_path = C.work_dir() / f"emulator-boot-{safe_avd}-{time.time_ns()}.log"
     # Snapshot before launching: a serial that registers between Popen and the
     # first poll would look "not fresh" and we would probe the wrong device.
     before = {d["serial"] for d in list_devices()}
-    subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                     start_new_session=True, cwd=str(C.ROOT), env=env)
-    # adb only hands out emulator-5554 when the port is free; if another
-    # emulator already holds it the new one gets 5556+.  Watch for the serial
-    # the freshly booted emulator actually received instead of assuming 5554.
-    serial = None
-    deadline = time.time() + timeout
+    proc = None
     booted = False
-    while time.time() < deadline:
-        fresh = [d["serial"] for d in list_devices()
-                 if is_emulator(d["serial"]) and d["serial"] not in before]
-        if fresh:
-            serial = fresh[0]
-        elif serial is None and "emulator-5554" not in before:
-            serial = "emulator-5554"
-        if serial:
-            p = adb("-s", serial, "shell", "getprop", "sys.boot_completed", timeout=30)
-            if "1" in (p.stdout or ""):
-                booted = True
+    serial = None
+    registered = False
+    left_running = None
+    pgid = None
+    err_fh = None
+    try:
+        # The emulator's own output is the only diagnosable signal when a
+        # renderer fails (e.g. -gpu host on a GPU-less host) — keep it.
+        # Diagnosability is best-effort: an unwritable work dir degrades to
+        # DEVNULL instead of failing the boot, and the file is operator-only
+        # (0600) and never follows a pre-planted symlink.
+        fd = None
+        try:
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            open_flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+            fd = os.open(log_path, open_flags, 0o600)
+            err_fh = os.fdopen(fd, "wb")
+        except (OSError, AttributeError):
+            if fd is not None:
+                os.close(fd)
+            err_fh = None
+            log_path = None
+        proc = subprocess.Popen(
+            cmd,
+            stdout=err_fh if err_fh is not None else subprocess.DEVNULL,
+            stderr=subprocess.STDOUT if err_fh is not None else subprocess.DEVNULL,
+            start_new_session=True, cwd=str(C.ROOT), env=env,
+        )
+        # start_new_session makes the launcher its own group leader: record
+        # the pgid now, while the pid is alive, so failure cleanup can kill
+        # the whole group even after the leader is reaped.
+        if os.name == "posix":
+            try:
+                pgid = os.getpgid(proc.pid)
+            except OSError:
+                pgid = None
+        # adb only hands out emulator-5554 when the port is free; if another
+        # emulator already holds it the new one gets 5556+.  Watch for the
+        # serial the freshly booted emulator actually received instead of
+        # assuming 5554.
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            if proc.poll() is not None:
+                # Dead (e.g. the renderer SIGSEGV — it kills the process in
+                # about a second): stop polling adb for the rest of the
+                # window; the finally reports the exit code.
                 break
-        time.sleep(3)
+            fresh = [d["serial"] for d in list_devices()
+                     if is_emulator(d["serial"]) and d["serial"] not in before]
+            if fresh:
+                serial = fresh[0]
+                # adb actually sees the emulator: a slow boot is recoverable,
+                # a hung one is not — this is the cleanup discriminator.
+                registered = True
+            elif serial is None and "emulator-5554" not in before:
+                serial = "emulator-5554"
+            if serial:
+                p = adb("-s", serial, "shell", "getprop", "sys.boot_completed", timeout=30)
+                if "1" in (p.stdout or ""):
+                    booted = True
+                    break
+            time.sleep(3)
+    finally:
+        if err_fh is not None:
+            err_fh.close()
+        if not booted and proc is not None:
+            where = f"; see {log_path}" if log_path else ""
+            if proc.poll() is not None:
+                # Died during boot — in-loop or inside the final poll window
+                # (the old code lost that case silently).  POSIX signal
+                # deaths report negative rc; show the conventional 128+n.
+                # The group may still hold live members (e.g. netsimd): kill
+                # it via the pgid recorded while the leader was alive.
+                rc = proc.returncode
+                rc_disp = 128 - rc if isinstance(rc, int) and rc < 0 else rc
+                _kill_pgid(pgid, proc)
+                try:
+                    proc.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    pass
+                C.warn(f"emulator exited during boot (rc={rc_disp}){where}")
+            else:
+                # Still alive at the deadline: adb's offline state counts as
+                # registered (a booting emulator sits offline first —
+                # list_devices() would not see it yet).
+                try:
+                    seen = _raw_emulator_serial(before)
+                    probe_ok = True
+                except Exception:
+                    # A transient adb failure (another job ran adb
+                    # kill-server, say) must not decide a live process's
+                    # fate: fail open and leave the emulator running.
+                    seen, probe_ok = None, False
+                    C.warn(f"cleanup probe failed; leaving the emulator "
+                           f"running{where}")
+                registered = registered or (probe_ok and seen is not None)
+                # start_new_session makes the launcher its own group leader,
+                # so Popen.terminate() would signal only that PID and leave
+                # the QEMU child holding the serial/port: kill the group.
+                if probe_ok and not registered:
+                    # Never registered with adb (in any state) — a hung
+                    # boot, no recoverable state: no orphans on a shared
+                    # host.
+                    _kill_pgid(pgid, proc)
+                    try:
+                        proc.wait(timeout=10)
+                    except subprocess.TimeoutExpired:
+                        pass
+                    C.warn(f"emulator never registered with adb; killed{where}")
+                else:
+                    # Registered but outlived the boot window (or the probe
+                    # could not tell) — likely a slow cold boot (§4), still
+                    # recoverable: left running, and its serial is returned
+                    # so select_device() can wait on that exact emulator.
+                    left_running = serial or seen
+                    who = left_running if left_running else \
+                        "(serial unknown — check adb devices)"
+                    C.warn(f"emulator {who} did not report boot "
+                           "completed within the boot window; left running")
     if not booted:
-        C.warn("emulator did not report boot completed")
-        return None
+        return left_running
     time.sleep(3)
     return serial
 
@@ -122,7 +410,21 @@ def os_environ() -> dict:
     return dict(os.environ)
 
 
-def select_device(prefer_emulator: bool = True, avd: str = "Root") -> str | None:
+def _wait_boot_completed(serial: str, grace: float) -> bool:
+    """Poll ``sys.boot_completed`` for up to ``grace`` seconds."""
+    deadline = time.time() + grace
+    while time.time() < deadline:
+        p = adb("-s", serial, "shell", "getprop", "sys.boot_completed", timeout=30)
+        if "1" in (p.stdout or ""):
+            return True
+        C.log(f"waiting for emulator {serial} to finish booting "
+              f"({max(0, int(deadline - time.time()))}s of grace left)")
+        time.sleep(3)
+    return False
+
+
+def select_device(prefer_emulator: bool = True, avd: str = "Root",
+                  cfg: C.Config | dict | None = None) -> str | None:
     devices = list_devices()
     if devices:
         if prefer_emulator:
@@ -134,13 +436,52 @@ def select_device(prefer_emulator: bool = True, avd: str = "Root") -> str | None
             C.ok(f"using device {d['serial']}")
             return d["serial"]
     if prefer_emulator:
+        c = C.as_config(cfg if cfg is not None else (C.CONFIG if C.CONFIG else C.load_config()))
+        dev = c.get("device", {}) if isinstance(c.get("device"), dict) else {}
+        try:
+            boot_timeout = int(dev.get("boot_timeout_sec") or 300)
+        except (TypeError, ValueError):
+            boot_timeout = 300
+        boot_timeout = max(30, min(boot_timeout, 900))
+        # Config validation is warn-only: a mistyped value must degrade, not
+        # crash device selection (same posture as install_flags() below).
+        headless_raw = dev.get("emulator_headless", False)
+        if isinstance(headless_raw, bool):
+            headless = headless_raw
+        elif isinstance(headless_raw, str) and headless_raw.strip().lower() in (
+                "true", "1", "yes", "on"):
+            headless = True
+        elif isinstance(headless_raw, str) and headless_raw.strip().lower() in (
+                "false", "0", "no", "off"):
+            headless = False
+        else:
+            C.warn(f"invalid device.emulator_headless={headless_raw!r}; using false")
+            headless = False
+        gpu = dev.get("emulator_gpu")
+        if not isinstance(gpu, str):
+            if gpu is not None:
+                C.warn(f"invalid device.emulator_gpu={gpu!r}; ignoring")
+            gpu = ""
+        if gpu.startswith("-"):
+            # A renderer value is a plain name: a flag-shaped value would be
+            # misparsed by the boot-flag merger (e.g. silently enabling
+            # headless via -no-window).
+            C.warn(f"ignoring device.emulator_gpu {gpu!r}: renderer names do not start with '-'")
+            gpu = ""
         avds = emulator_avds()
         want = avd if avd in avds else (avds[0] if avds else None)
         if want:
-            serial = boot_emulator(want)
-            if serial:
+            serial = boot_emulator(want, timeout=boot_timeout, headless=headless,
+                                   opts=(["-gpu", gpu] if gpu else None))
+            if serial and _wait_boot_completed(serial, min(boot_timeout, 60)):
                 return serial
-            C.warn("emulator boot failed")
+            if serial:
+                # A left-running emulator that is still not booted after the
+                # bounded recovery grace: kept for the next run, not killed.
+                C.warn(f"emulator {serial} still booting after the recovery "
+                       "window; left running")
+            else:
+                C.warn("emulator boot failed")
     C.warn("no device/emulator available")
     return None
 

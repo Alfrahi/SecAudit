@@ -523,7 +523,10 @@ machine-specific absolute paths.
   "device": {
     "preference": "emulator",     // physical device only as a fallback
     "emulator_default": "Root",   // userdebug: adb root works
-    "install_flags": "-r -t"
+    "install_flags": "-r -t",
+    "boot_timeout_sec": 300,      // boot window before recovery/teardown (clamped to 30–900 s; an emulator that never reaches adb within it is killed by design)
+    "emulator_headless": false,   // true = boot without a display (-gpu host enforced)
+    "emulator_gpu": ""            // optional -gpu renderer override (e.g. "swiftshader")
   },
 
   "mobsf":  { "container": "mobsf-audit",
@@ -2769,9 +2772,16 @@ versions by id rather than by line numbers that shift with every build.
 ## Emulator notes
 
 * Headless (`-no-window`) boots **crash** this emulator build (SIGSEGV in QEMU,
-  with or without SELinux `user_execheap`). Boots with a window are reliable,
-  so the toolkit always boots windowed. If you want headless, containerise the
-  emulator or use Xvfb.
+  with or without SELinux `user_execheap`) when rendered with this toolkit's
+  `-gpu guest` flag — the emulator's own default mode is `auto`. Passing
+  **`-gpu host`** fixes headless boots (verified 2026-12-16: boot completes in
+  ~18 s; the `-gpu guest` crash still reproduces). Windowed boots work with
+  either renderer, so the toolkit boots windowed by default; set
+  `device.emulator_headless: true` (and optionally `device.emulator_gpu`, e.g.
+  `"swiftshader"` on a GPU-less host) to make the pipeline boot headless
+  itself — the boot-flag merger then forces the renderer off `-gpu guest`
+  onto `-gpu host` (an explicit software renderer is honored, and the value
+  is never executed as shell). The boot window is `device.boot_timeout_sec`.
 * `Root` AVD = `adb root` works (userdebug image), used for Frida + storage
   inspection. `Default` AVD for apps that detect root.
 * Physical devices are only used when the target refuses to run in an emulator
@@ -2819,7 +2829,10 @@ package directory — `inventory.json`, `static.json`, `component_graph.json`,
 under `dynamic/` except the scratch file (`findings.json`, `zap/`, and the
 optional `objection/` / `mitmproxy/` observer outputs) and the opt-in
 `finding_history.json`. `dynamic/` is deliberately **not** reclaimable — it holds
-`findings.json` and `zap/` results that `report.load_findings()` reads. Nothing
+`findings.json` and `zap/` results that `report.load_findings()` reads. Boot
+attempts leave small per-boot emulator logs at the `work/` root
+(`emulator-boot-<avd>-<timestamp>.log`, mode 0600 — operator-only diagnostics,
+kept by `clean`). Nothing
 outside `work/` (no `reports/`, no `.frida/`, no `.mobsf/`) is touched.
 
 ## Optional AI triage (experimental, opt-in)
@@ -2940,7 +2953,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1881 passed, 6 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1909 passed, 6 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .
@@ -3080,7 +3093,7 @@ time, never hand-maintained).
 | App not visible in frida at all | Android 15 lists processes by app **label**; attach by `adb shell pidof <pkg>` |
 | `sca` finds nothing | NVD cache empty/stale — re-prime it (`tools/dependency-check/bin/dependency-check.sh --updateonly --nvdApiKey "$NVD_API_KEY"`, see [SCA](#sca-dependency-check)); `sec-audit sca` itself has no `--updateonly` flag, it only forwards `--nvdApiKey` |
 | jadx "failed" (non-zero exit) | jadx exits non-zero even on success; success = `sources/**/*.java` exist |
-| Emulator SIGSEGVs at boot | Headless `-no-window`; boot with a window (or Xvfb) |
+| Emulator SIGSEGVs at boot | Headless with the toolkit's `-gpu guest` renderer — pass `-gpu host` (windowed boots work either way; a GPU-less host needs a software renderer such as `-gpu swiftshader`) |
 | Results land in `/tmp/secaudit-…/` | `work/`/`reports/` unwritable — fallback directory created with mode 0700 |
 | Report warns about unattributed ZAP alerts | Multiple/no dynamic targets when exporting alerts — pass `--apk <apk>` or `--out <dir>` |
 | NVD/dependency-check slow or blocked | Set `NVD_API_KEY` in `.env` (free key) |
@@ -3144,7 +3157,7 @@ is a synthetic test keypair for the bundled fixtures, not a real credential.
 
 Releases are cut from `main` as CalVer-style tags named `vYYYY.M.P`
 (`v2026.12.0` was the first, cut 2026-12-15). A release is cut only when the
-full gate set is green on the tagged commit — the fast suite, `ruff check .`,
+core gate set is green on the tagged commit — the fast suite, `ruff check .`,
 `mypy` over the correctness core, `scripts/check_config_defaults.py`,
 `scripts/check_rule_corpus.py`, and `scripts/regen_golden_reports.py --check`
 — and the results are recorded in the release notes in `CHANGELOG.md` and in

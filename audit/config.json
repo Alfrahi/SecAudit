@@ -24,7 +24,10 @@
   "device": {
     "preference": "emulator",
     "emulator_default": "Root",
-    "install_flags": "-r -t"
+    "install_flags": "-r -t",
+    "boot_timeout_sec": 300,
+    "emulator_headless": false,
+    "emulator_gpu": ""
   },
   "mobsf": {
     "container": "mobsf-audit",

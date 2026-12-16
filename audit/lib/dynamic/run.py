@@ -73,6 +73,7 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
     serial = D.select_device(
         prefer_emulator=dev_cfg.get("preference", "emulator") == "emulator",
         avd=dev_cfg.get("emulator_default", "Root"),
+        cfg=c,
     )
     if not serial:
         raise C.StageUnavailable("no device available")

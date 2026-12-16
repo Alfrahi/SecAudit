@@ -89,7 +89,7 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1881 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1909 passed,
   6 skipped (~60s). No device or network is touched, but the fixture-pipeline
   tests in `TestFindingIdentityStability` do invoke apktool/jadx, so a checkout
   that has not run `scripts/fetch_tools.py` is not assumed green. (The count is asserted
@@ -403,8 +403,10 @@ discrepancy and fix the right doc — don't silently pick one.
   `dynamic.exercise`) runs the bounded, package-confined component & UI
   exerciser after `07_ipc`'s 2.5s settle (round-robin across exported activities/deeplinks/broadcasts, clamped to hard upper caps 200/100/500 and a 120s interactive TTY deadline; both `--no-clear` and `--exercise` are Android-only and logged/ignored on `--platform ios`) and records `exercise_coverage` in
   `dynamic/findings.json` (surfaced via `coverage.py`, `report.py`, and §1.1 / JSON).
-- Emulator boots must stay windowed (headless `-no-window` SIGSEGVs this QEMU
-  build); AVDs `Root` (userdebug, `adb root`) and `Default` (root-detecting
+- Emulator headless boots need `-gpu host` (headless with this toolkit's
+  `-gpu guest` renderer — the emulator's own default mode is `auto` —
+  SIGSEGVs this QEMU build; windowed boots work either way);
+  AVDs `Root` (userdebug, `adb root`) and `Default` (root-detecting
   apps) per `config.json: device`.
 - `zap.sh` runs in `safe` mode; passive scanning is enabled separately by
   `zap.config_passive()`. ZAP has no real "passive" mode — don't rely on
