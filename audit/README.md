@@ -2710,6 +2710,61 @@ versions by id rather than by line numbers that shift with every build.
   durable across more than two runs.
 * The history file is a JSON result, so `clean` preserves it alongside every
   other result artefact.
+* **Operational snapshot (phase-over-phase):** `scripts/observe_snapshot.py`
+  turns the four fixtures' pipeline artifacts into one deterministic committed
+  snapshot, `tests/observe/baseline.json` — per fixture: every stage's
+  `status`, integer-rounded duration and over-budget flag plus the reported
+  tool versions (from `run_manifest.json`), finding counts by severity,
+  confidence and source (from `reports/<slug>-findings.json`, written by
+  every report run regardless of `--format`), and the fixture APK's sha256.
+  Sorted keys, no timestamps, no host paths — identical artifacts render
+  identical bytes, so a diff of the committed file across phases is
+  meaningful.  `--check` re-derives the snapshot from the current artifacts
+  and exits `3` when a metric regresses beyond the documented thresholds
+  (exit `2` on missing/corrupt artifacts, mirroring `compare_runs.py`): a
+  stage status regressing on the rank `ok`/`ran_no_findings` < `partial` <
+  `not_run`/`unavailable` < `error`/`timeout`/`denied_network` (unknown
+  statuses rank worst — fail closed), a baseline stage missing from the
+  fresh run, a false→true `over_budget` flip (true→false is an improvement,
+  by design), a stage duration above
+  `max(2× baseline, 10s)` or the fixture's total duration above
+  `max(2× baseline, 10s × stage count)` (the aggregate floor scales, so a
+  uniform same-host slowdown stays within the noise the per-stage floors
+  absorb), any finding-count delta (the fixtures are pinned,
+  so both directions are drift needing review), or a changed fixture APK
+  hash.  A baseline whose `schema_version` differs from the script's is
+  refused (exit 2), never structurally compared.  Tool-version changes and
+  stages only the fresh run has are reported as notes, never failures — tool
+  upgrades belong to the toolchain runbook above.  Capture must describe
+  exactly one `all` invocation per fixture on a cold tree, with the
+  environment the baseline should attest (tools fetched, MobSF container up —
+  a MobSF-down capture records `mobsf: error`, and because a status
+  improvement is never a regression, that degraded baseline would silently
+  accept a worse world later):
+
+  ```bash
+  ./sec-audit preflight                  # tools fetched, versions match, MobSF reachable
+  ./sec-audit start mobsf                # the capture records mobsf: ok — keep the container up
+  ./sec-audit clean --yes                # reclaim intermediates (keeps result JSONs)
+  rm -rf work/com.secaudit.fixture*/dynamic          # clean keeps dynamic/; `all` does not run it
+  rm -f work/com.secaudit.fixture*/run_manifest.json work/com.secaudit.fixture*/*.status.json
+  for f in vuln clean v1only obfuscated; do ./sec-audit all --apk apks/sec-fixture-$f.apk; done
+  .venv/bin/python scripts/observe_snapshot.py          # rewrite tests/observe/baseline.json
+  .venv/bin/python scripts/observe_snapshot.py --check  # exit 3 on regression
+  ```
+
+  The marker/manifest reset matters: `clean` deliberately preserves the
+  per-stage `*.status.json` markers (and `dynamic/`), `run_manifest.json` is
+  synthesized from those markers when absent, and the report stage re-renders
+  preserved dynamic findings — without the reset the "baseline" would mix
+  stage entries and dynamic findings from older invocations into one snapshot.
+  Warm-cache checks can only be faster than the cold baseline, so they never
+  trip the duration gate.  The committed baseline is a **same-host
+  reference**: durations are host-relative, so after changing the host,
+  toolchain or fixture set, re-capture before running `--check` — comparing
+  artifacts from a different environment against this baseline trips the
+  duration gate on nearly every stage, which is the gate working as designed,
+  not a pipeline regression.
 
 ## Emulator notes
 
@@ -2885,7 +2940,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1847 passed, 6 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1881 passed, 6 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .
