@@ -590,7 +590,6 @@ class TestConfigSchemaValidation(unittest.TestCase):
     def test_inert_config_keys_warn(self):
         inert_samples = [
             ("device", "emulator_noroot", "Default"),
-            ("device", "boot_timeout_sec", 180),
             ("frida", "spawn_timeout_sec", 60),
             ("tools", "jadx_gui", "tools/jadx/bin/jadx-gui"),
             ("tools", "sdkmanager", ""),
@@ -1213,6 +1212,449 @@ class TestSortingHelpers(unittest.TestCase):
                 ("INFO-POS", "P.java:1"),
             ],
         )
+
+
+class TestBootEmulatorFlags(unittest.TestCase):
+    """Pin the emulator boot argv and boot-failure cleanup (device.boot_emulator).
+
+    The headless SIGSEGV fix (2026-12-16) makes ``-gpu host`` load-bearing:
+    headless boots with ``-gpu guest`` crash this QEMU build.  The defaults
+    always survive (custom ``opts`` overlay per flag, never replace the set),
+    the headless guarantee is enforced on the merged argv regardless of its
+    shape, a renderer failure surfaces the emulator's exit code instead of
+    burning the boot timeout, and a hung boot is group-killed while a
+    registered-but-slow one is left running.
+    """
+
+    def _boot(self, headless=False, opts=None, poll_returns=None,
+              adb_out="1\n", boot_lists=True, timeout=None, devices_out="",
+              work_dir=None, avd="Root", raw_probe_raises=False):
+        """Run boot_emulator under full mocks; return (cmd, proc, serial,
+        warnings, killed).  ``adb_out`` is what getprop reports (``"1"`` =
+        boot completed); ``devices_out`` is the raw ``adb devices`` payload
+        the cleanup check sees (an ``offline`` emulator still counts as
+        registered); ``boot_lists=False`` keeps ``list_devices()`` empty so
+        the emulator never registers through the device-state path;
+        ``work_dir`` overrides the fake work dir (e.g. to test the
+        DEVNULL degradation)."""
+        from lib import device as D
+
+        captured: dict = {}
+        warnings: list[str] = []
+        killed: list = []
+        tmp = tempfile.mkdtemp() if work_dir is None else work_dir
+        self.last_tmp = str(tmp)
+        if work_dir is None:
+            self.addCleanup(shutil.rmtree, tmp, True)
+
+        class FakeProc:
+            def __init__(self):
+                # An exited Popen reports its returncode; a live one None.
+                # A real pid lets the pgid capture succeed under the mocks.
+                self.pid = os.getpid()
+                self.returncode = poll_returns
+                self._poll = (lambda: poll_returns) if poll_returns is not None \
+                    else (lambda: None)
+
+            def poll(self):
+                return self._poll()
+
+            def wait(self, timeout=None):
+                return 0
+
+            def kill(self):
+                pass
+
+        proc_holder: list = []
+
+        def fake_popen(cmd, **kwargs):
+            captured["cmd"] = list(cmd)
+            captured["kwargs"] = dict(kwargs)
+            self.last_popen_kwargs = captured["kwargs"]
+            sink = kwargs.get("stdout")
+            if hasattr(sink, "write"):
+                sink.write(b"emulator boot output\n")
+            proc = FakeProc()
+            proc_holder.append(proc)
+            return proc
+
+        calls = {"n": 0}
+
+        def fake_list():
+            calls["n"] += 1
+            if calls["n"] == 1 or not boot_lists:
+                return []
+            return [{"serial": "emulator-5554"}]
+
+        def fake_adb(*a, **kw):
+            if a and a[0] == "devices":
+                if raw_probe_raises:
+                    raise C.StageUnavailable("adb devices failed: boom")
+                return _completed(devices_out)
+            return _completed(adb_out)
+
+        with mock.patch.object(D, "_emulator_bin", return_value="/fake/emulator"), \
+             mock.patch.object(D, "list_devices", side_effect=fake_list), \
+             mock.patch.object(D, "adb", side_effect=fake_adb), \
+             mock.patch.object(D.subprocess, "Popen", side_effect=fake_popen), \
+             mock.patch.object(D.time, "sleep"), \
+             mock.patch.object(D, "_kill_pgid", side_effect=lambda pg, p=None: killed.append(pg)), \
+             mock.patch.object(D.C, "work_dir", return_value=Path(tmp)), \
+             mock.patch.object(C, "warn", side_effect=lambda msg="": warnings.append(msg)):
+            serial = D.boot_emulator(avd, headless=headless, opts=opts,
+                                     timeout=timeout if timeout is not None else
+                                     (6 if poll_returns is not None else 300))
+        return captured.get("cmd"), (proc_holder[0] if proc_holder else None), \
+            serial, warnings, killed
+
+    def test_windowed_boot_uses_guest_without_no_window(self):
+        cmd, _, _, _, _ = self._boot()
+        self.assertIn("-gpu", cmd)
+        self.assertEqual(cmd[cmd.index("-gpu") + 1], "guest")
+        self.assertNotIn("-no-window", cmd)
+
+    def test_headless_boot_uses_host_and_no_window(self):
+        cmd, _, _, _, _ = self._boot(headless=True)
+        self.assertEqual(cmd[cmd.index("-gpu") + 1], "host")
+        self.assertIn("-no-window", cmd)
+
+    def test_opts_overlay_the_defaults_without_dropping_them(self):
+        """Custom opts overlay the matching default's value — the rest of the
+        default set (-no-snapshot-save, -no-audio) survives, the overridden
+        -memory is replaced rather than duplicated, and a windowed call keeps
+        the caller's renderer choice untouched."""
+        cmd, _, _, _, _ = self._boot(opts=["-memory", "2048"])
+        self.assertIn("-no-snapshot-save", cmd)
+        self.assertIn("-no-audio", cmd)
+        self.assertEqual(cmd.count("-memory"), 1)
+        self.assertEqual(cmd[cmd.index("-memory") + 1], "2048")
+        self.assertEqual(cmd[cmd.index("-gpu") + 1], "guest")
+
+    def test_headless_opts_merge_keeps_custom_flags_and_forces_host(self):
+        """The headless guarantee is enforced on the merged argv: custom flags
+        survive, the crashing guest renderer is forced to host, and
+        -no-window is appended."""
+        cmd, _, _, _, _ = self._boot(headless=True, opts=["-memory", "2048", "-gpu", "guest"])
+        self.assertIn("-no-snapshot-save", cmd)
+        self.assertIn("-no-audio", cmd)
+        self.assertEqual(cmd.count("-memory"), 1)
+        self.assertEqual(cmd[cmd.index("-memory") + 1], "2048")
+        self.assertEqual(cmd[cmd.index("-gpu") + 1], "host")
+        self.assertIn("-no-window", cmd)
+        self.assertNotIn("guest", cmd)
+
+    def test_headless_normalizes_duplicate_and_equals_gpu_forms(self):
+        """Every -gpu occurrence is normalized — a duplicate pair later in
+        the list and the -gpu=value spelling cannot smuggle guest back in."""
+        cmd, _, _, _, _ = self._boot(
+            headless=True, opts=["-gpu", "host", "-gpu", "guest"])
+        self.assertEqual(cmd[cmd.index("-gpu") + 1], "host")
+        self.assertNotIn("guest", cmd)
+        cmd, _, _, _, _ = self._boot(headless=True, opts=["-gpu=guest"])
+        self.assertEqual(cmd[cmd.index("-gpu") + 1], "host")
+        self.assertNotIn("guest", cmd)
+
+    def test_headless_rescues_a_valueless_trailing_gpu(self):
+        """A bare trailing -gpu carries no value; the base pair already
+        supplies one, so the bare token is dropped and the single remaining
+        -gpu is the forced host renderer (no guest, no invalid argv)."""
+        cmd, _, _, _, _ = self._boot(headless=True, opts=["-gpu"])
+        self.assertEqual(cmd.count("-gpu"), 1)
+        self.assertEqual(cmd[cmd.index("-gpu") + 1], "host")
+        self.assertNotIn("guest", cmd)
+
+    def test_headless_explicit_software_renderer_is_honored(self):
+        """A caller choosing a headless-safe software renderer keeps it —
+        only the crashing guest mode is overridden."""
+        cmd, _, _, _, _ = self._boot(headless=True, opts=["-gpu", "swiftshader"])
+        self.assertEqual(cmd[cmd.index("-gpu") + 1], "swiftshader")
+
+    def test_emulator_exit_during_boot_reports_rc_without_burning_timeout(self):
+        """A renderer failure exits the emulator process within a second;
+        the loop must detect the death immediately (not poll adb for the
+        rest of the boot window) and the cleanup must surface the exit code."""
+        import time as time_mod
+        adb_calls = {"n": 0}
+        real_completed = _completed
+
+        def counting_adb(*a, **kw):
+            adb_calls["n"] += 1
+            return real_completed("0\n")
+
+        started = time_mod.monotonic()
+        # A counting adb and a LONG timeout: the in-loop death check must
+        # break out long before the window expires.
+        from lib import device as D
+        warnings: list[str] = []
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp, True)
+
+        class FakeProc:
+            pid = os.getpid()
+            returncode = 1
+
+            def poll(self):
+                return 1
+
+            def wait(self, timeout=None):
+                return 0
+
+            def kill(self):
+                pass
+
+        with mock.patch.object(D, "_emulator_bin", return_value="/fake/emulator"), \
+             mock.patch.object(D, "list_devices", return_value=[]), \
+             mock.patch.object(D, "adb", side_effect=counting_adb), \
+             mock.patch.object(D.subprocess, "Popen",
+                               side_effect=lambda c, **kw: FakeProc()), \
+             mock.patch.object(D.time, "sleep"), \
+             mock.patch.object(D, "_kill_pgid", side_effect=lambda pg, p=None: None), \
+             mock.patch.object(D.C, "work_dir", return_value=Path(tmp)), \
+             mock.patch.object(C, "warn", side_effect=lambda msg="": warnings.append(msg)):
+            serial = D.boot_emulator("Root", timeout=60)
+        elapsed = time_mod.monotonic() - started
+        self.assertIsNone(serial)
+        self.assertLess(elapsed, 10, f"boot loop burned {elapsed:.1f}s on a dead emulator")
+        self.assertLessEqual(adb_calls["n"], 5, "adb polled after the emulator died")
+        self.assertTrue(any("rc=139" in w or "rc=1" in w for w in warnings), warnings)
+        self.assertTrue(any("emulator exited during boot" in w for w in warnings), warnings)
+
+    def test_hung_boot_that_never_registers_is_group_killed(self):
+        """An emulator adb never sees (hung boot) is group-killed — no
+        orphans holding a serial/port on a shared host — and boot_emulator
+        returns None (nothing recoverable to wait on)."""
+        cmd, proc, serial, warnings, killed = self._boot(
+            adb_out="", timeout=0.05, boot_lists=False)
+        self.assertIsNone(serial)
+        self.assertEqual(len(killed), 1)
+        self.assertTrue(any("never registered with adb; killed" in w for w in warnings),
+                        warnings)
+
+    def test_registered_slow_boot_is_left_running_and_surfaced(self):
+        """A registered emulator that outlived the boot window is a slow cold
+        boot — recoverable, so it must NOT be killed, and its serial is
+        returned so the caller can wait on that exact emulator."""
+        cmd, proc, serial, warnings, killed = self._boot(adb_out="0\n", timeout=0.05)
+        self.assertEqual(serial, "emulator-5554")
+        self.assertEqual(len(killed), 0)
+        self.assertTrue(any("left running" in w for w in warnings), warnings)
+
+    def test_transient_probe_failure_fails_open(self):
+        """A transient adb failure during the cleanup probe must not decide
+        a live process's fate: the emulator is left running, not killed."""
+        cmd, proc, serial, warnings, killed = self._boot(
+            adb_out="0\n", timeout=0.05, boot_lists=False, raw_probe_raises=True)
+        self.assertEqual(serial, "emulator-5554")
+        self.assertEqual(len(killed), 0)
+        self.assertTrue(any("cleanup probe failed" in w for w in warnings), warnings)
+
+    def test_boot_log_is_written_and_referenced(self):
+        """The emulator's output is captured under work/ and the failure
+        warning names the file — a regression back to DEVNULL fails this."""
+        cmd, proc, serial, warnings, _ = self._boot(
+            adb_out="", timeout=0.05, boot_lists=False)
+        logs = list(Path(self.last_tmp).glob("emulator-boot-Root-*.log"))
+        self.assertEqual(len(logs), 1, warnings)
+        self.assertGreater(logs[0].stat().st_size, 0)
+        self.assertTrue(any(str(logs[0]) in w for w in warnings), warnings)
+
+    def test_offline_emulator_counts_as_registered(self):
+        """adb reports a booting emulator as ``offline`` before ``device`` —
+        an offline serial in the raw device list means a slow boot is left
+        running (and its serial surfaced), not killed as 'never
+        registered'."""
+        cmd, proc, serial, warnings, killed = self._boot(
+            adb_out="", timeout=0.05, boot_lists=False,
+            devices_out="List of devices attached\nemulator-5554\toffline\n")
+        self.assertEqual(serial, "emulator-5554")
+        self.assertEqual(len(killed), 0)
+        self.assertTrue(any("left running" in w for w in warnings), warnings)
+
+    def test_effectively_headless_via_opts_forces_host(self):
+        """opts=["-no-window"] with headless=False is a headless boot in
+        disguise — the renderer guarantee must apply to it too."""
+        cmd, _, _, _, _ = self._boot(opts=["-no-window"])
+        self.assertEqual(cmd[cmd.index("-gpu") + 1], "host")
+        self.assertIn("-no-window", cmd)
+
+    def test_windowed_bare_value_flag_is_dropped(self):
+        """A bare -gpu carries no value and the base pair already supplies
+        one: it is dropped (both modes) instead of shipped as invalid argv."""
+        cmd, _, _, _, _ = self._boot(opts=["-gpu"])
+        self.assertEqual(cmd.count("-gpu"), 1)
+        self.assertEqual(cmd[cmd.index("-gpu") + 1], "guest")
+
+    def test_boot_log_survives_unwritable_work_dir(self):
+        """An unwritable work dir degrades to DEVNULL — the boot proceeds
+        (no crash from the log setup) and the warning names no log file."""
+        blocker = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, blocker, True)
+        fence = Path(blocker) / "fence"
+        fence.write_text("not a directory")
+        cmd, proc, serial, warnings, _ = self._boot(
+            adb_out="1\n", work_dir=fence / "work")
+        self.assertEqual(serial, "emulator-5554")
+        self.assertTrue(all("see " not in w for w in warnings), warnings)
+
+    def test_dead_after_registration_still_warns(self):
+        """The emulator dying inside the final poll window (after the loop's
+        last check) must still surface the exit code — the old code lost
+        this failure silently."""
+        cmd, proc, serial, warnings, _ = self._boot(
+            adb_out="0\n", poll_returns=1, timeout=0.05)
+        self.assertIsNone(serial)
+        self.assertTrue(any("exited during boot (rc=1)" in w for w in warnings), warnings)
+
+    def test_signal_death_is_reported_as_posix_rc(self):
+        """POSIX signal deaths report negative returncode; the warning shows
+        the conventional 128+n form so the documented rc=139 is greppable."""
+        cmd, proc, serial, warnings, _ = self._boot(
+            adb_out="0\n", poll_returns=-11, timeout=0.05)
+        self.assertTrue(any("rc=139" in w for w in warnings), warnings)
+
+    def test_select_device_recovers_a_slow_booting_emulator(self):
+        """boot_emulator surfaces the serial of a left-running slow boot;
+        select_device waits on that exact emulator for a bounded grace
+        instead of failing immediately."""
+        from lib import device as D
+        with mock.patch.object(D, "list_devices", return_value=[]), \
+             mock.patch.object(D, "emulator_avds", return_value=["Root"]), \
+             mock.patch.object(D, "boot_emulator",
+                               side_effect=lambda avd, **kw: "emulator-5554"), \
+             mock.patch.object(D, "_wait_boot_completed", return_value=True), \
+             mock.patch.object(D.C, "warn") as warn:
+            serial = D.select_device(cfg={"device": {}})
+        self.assertEqual(serial, "emulator-5554")
+        self.assertFalse(any("boot failed" in str(c) for c in warn.call_args_list))
+
+    def test_select_device_gives_up_after_the_recovery_grace(self):
+        """A left-running emulator that is still not booted after the bounded
+        recovery grace is reported and left running — never killed."""
+        from lib import device as D
+        with mock.patch.object(D, "list_devices", return_value=[]), \
+             mock.patch.object(D, "emulator_avds", return_value=["Root"]), \
+             mock.patch.object(D, "boot_emulator",
+                               side_effect=lambda avd, **kw: "emulator-5554"), \
+             mock.patch.object(D, "_wait_boot_completed", return_value=False), \
+             mock.patch.object(D, "_kill_pgid",
+                               side_effect=lambda pg, p=None: (_ for _ in ()).throw(
+                                   AssertionError("recovery must not kill"))), \
+             mock.patch.object(D.C, "warn") as warn:
+            serial = D.select_device(cfg={"device": {}})
+        self.assertIsNone(serial)
+        self.assertTrue(any("still booting after the recovery window" in str(c)
+                            for c in warn.call_args_list), warn.call_args_list)
+        self.assertFalse(any("boot failed" in str(c) for c in warn.call_args_list))
+
+    def test_select_device_threads_boot_config(self):
+        """device.emulator_headless/emulator_gpu/boot_timeout_sec reach
+        boot_emulator (previously an inert key and an unreachable knob)."""
+        from lib import device as D
+        cfg = {"device": {"boot_timeout_sec": 42, "emulator_headless": True,
+                          "emulator_gpu": "swiftshader"}}
+        with mock.patch.object(D, "list_devices", return_value=[]), \
+             mock.patch.object(D, "emulator_avds", return_value=["Root"]), \
+             mock.patch.object(D, "boot_emulator",
+                               side_effect=lambda avd, **kw: "emulator-5554") as be, \
+             mock.patch.object(D.C, "CONFIG", cfg):
+            serial = D.select_device(cfg=cfg)
+        self.assertEqual(serial, "emulator-5554")
+        be.assert_called_once_with("Root", timeout=42, headless=True,
+                                   opts=["-gpu", "swiftshader"])
+
+    def test_select_device_tolerates_mistyped_device_values(self):
+        """Config validation is warn-only: a mistyped emulator_gpu/emulator_headless
+        must degrade (warn + defaults) instead of crashing device selection —
+        and a quoted "false" must not silently enable headless."""
+        from lib import device as D
+        cfg = {"device": {"emulator_gpu": 8080, "emulator_headless": "false"}}
+        with mock.patch.object(D, "list_devices", return_value=[]), \
+             mock.patch.object(D, "emulator_avds", return_value=["Root"]), \
+             mock.patch.object(D, "boot_emulator",
+                               side_effect=lambda avd, **kw: "emulator-5554") as be, \
+             mock.patch.object(D.C, "warn") as warn:
+            serial = D.select_device(cfg=cfg)
+        self.assertEqual(serial, "emulator-5554")
+        be.assert_called_once_with("Root", timeout=300, headless=False, opts=None)
+        self.assertTrue(any("invalid device.emulator_gpu" in str(c)
+                            for c in warn.call_args_list), warn.call_args_list)
+
+    def test_select_device_coerces_and_clamps_the_boot_timeout(self):
+        """boot_timeout_sec was warn-only validated: a string must coerce, a
+        non-numeric value must fall back to 300, and absurd values clamp to
+        a sane 30..900 range instead of reaching time arithmetic raw."""
+        from lib import device as D
+        for raw, expect in (("600", 600), ("garbage", 300), (None, 300), (99999, 900)):
+            with mock.patch.object(D, "list_devices", return_value=[]), \
+                 mock.patch.object(D, "emulator_avds", return_value=["Root"]), \
+                 mock.patch.object(D, "boot_emulator",
+                                   side_effect=lambda avd, **kw: "emulator-5554") as be:
+                D.select_device(cfg={"device": {"boot_timeout_sec": raw}})
+            self.assertEqual(be.call_args.kwargs["timeout"], expect, raw)
+
+    def test_qemu_passthrough_is_never_rewritten(self):
+        """Everything after -qemu is QEMU's own argv: the renderer guarantee
+        applies to the toolkit's flags, never inside the passthrough tail."""
+        cmd, _, _, _, _ = self._boot(headless=True, opts=["-qemu", "-gpu", "guest"])
+        self.assertEqual(cmd[cmd.index("-gpu") + 1], "host")
+        tail = cmd[cmd.index("-qemu"):]
+        self.assertEqual(tail, ["-qemu", "-gpu", "guest"])
+
+    def test_repeated_booleans_are_never_duplicated(self):
+        """A caller re-supplying a boolean (even one not in the defaults,
+        like -no-window) must not ship duplicate switches."""
+        cmd, _, _, _, _ = self._boot(opts=["-no-window", "-no-window"])
+        self.assertEqual(cmd.count("-no-window"), 1)
+        self.assertEqual(cmd[cmd.index("-gpu") + 1], "host")
+        cmd, _, _, _, _ = self._boot(opts=["-no-audio", "-no-audio"])
+        self.assertEqual(cmd.count("-no-audio"), 1)
+
+    def test_log_names_are_unique_across_boots(self):
+        """A same-process re-boot must not truncate the previous boot's log
+        (its emulator may still be running): per-boot names differ."""
+        _, _, _, w1, _ = self._boot(adb_out="", timeout=0.05, boot_lists=False)
+        _, _, _, w2, _ = self._boot(adb_out="", timeout=0.05, boot_lists=False)
+        p1 = next(w.split("see ", 1)[1] for w in w1 if "see " in w)
+        p2 = next(w.split("see ", 1)[1] for w in w2 if "see " in w)
+        self.assertNotEqual(p1, p2)
+
+    def test_boot_log_stays_inside_the_work_dir_for_a_hostile_avd(self):
+        """An AVD name with path separators must not escape the work dir in
+        the boot-log filename."""
+        cmd, proc, serial, warnings, _ = self._boot(
+            adb_out="", timeout=0.05, boot_lists=False, avd="../../evil")
+        logs = list(Path(self.last_tmp).glob("emulator-boot-*.log"))
+        self.assertEqual(len(logs), 1, warnings)
+        self.assertEqual(logs[0].resolve().parent, Path(self.last_tmp).resolve())
+        self.assertNotIn("/", logs[0].name)
+        self.assertTrue(any(str(logs[0]) in w for w in warnings), warnings)
+
+    def test_headless_env_is_allowlisted_and_windowed_env_denylisted(self):
+        """The emulator's output is persisted: a headless boot runs from a
+        tight allowlist that still carries the display session (`-gpu host`
+        renders through the host GL stack — verified it fails without
+        DISPLAY); neither path ever carries the service credentials."""
+        env_overlay = {"MOBSF_API_KEY": "secret", "DISPLAY": ":99", "HOME": "/home/x",
+                       "ANDROID_HOME": "/tmp/fake-sdk"}
+        with mock.patch.dict(os.environ, env_overlay):
+            _, _, _, _, _ = self._boot(headless=True, adb_out="1\n", boot_lists=False)
+            headless_env = self.last_popen_kwargs["env"]
+            _, _, _, _, _ = self._boot(adb_out="1\n", boot_lists=False)
+            windowed_env = self.last_popen_kwargs["env"]
+        self.assertNotIn("MOBSF_API_KEY", headless_env)
+        self.assertEqual(headless_env.get("DISPLAY"), ":99")
+        self.assertIn("PATH", headless_env)
+        self.assertEqual(headless_env.get("ANDROID_HOME"), "/tmp/fake-sdk")
+        self.assertNotIn("MOBSF_API_KEY", windowed_env)
+        self.assertEqual(windowed_env.get("DISPLAY"), ":99")
+        self.assertEqual(windowed_env.get("HOME"), "/home/x")
+
+
+def _completed(stdout: str):
+    import subprocess
+    r = subprocess.CompletedProcess([], 0)
+    r.stdout = stdout
+    return r
 
 
 if __name__ == "__main__":

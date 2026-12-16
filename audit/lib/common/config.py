@@ -165,6 +165,8 @@ KNOWN_CONFIG_SCHEMA = {
         "emulator_default": (str,),
         "emulator_noroot": (str,),
         "boot_timeout_sec": (int,),
+        "emulator_headless": (bool,),
+        "emulator_gpu": (str,),
         "install_flags": (str,),
     },
     "sbom": {
@@ -307,7 +309,6 @@ KNOWN_CONFIG_SCHEMA = {
 
 INERT_CONFIG_KEYS: set[tuple[str, str]] = {
     ("device", "emulator_noroot"),
-    ("device", "boot_timeout_sec"),
     ("frida", "spawn_timeout_sec"),
     ("tools", "jadx_gui"),
     ("tools", "sdkmanager"),
@@ -791,7 +792,10 @@ def default_config() -> dict:
             "android_sdk": "",
         },
         "device": {"preference": "emulator", "emulator_default": "Root",
-                   "install_flags": "-r -t"},
+                   "install_flags": "-r -t",
+                   "boot_timeout_sec": 300,
+                   "emulator_headless": False,
+                   "emulator_gpu": ""},
         "mobsf": {"container": "mobsf-audit",
                   "image": "opensecurity/mobile-security-framework-mobsf:latest",
                   # sha256:<64 lowercase hex digits> pins the engine ("" runs

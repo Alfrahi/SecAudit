@@ -23,7 +23,7 @@ the baseline below when you stand the environment up on a new host.
 |---|---|---|
 | **JDK 21** via `JAVA_HOME` | apktool, dependency-check (java -jar), fixture builds (javac/keytool) | `JAVA_HOME`, **not** PATH `java`, is what the toolkit resolves — see §7 |
 | **Android SDK** + emulator | `adb`, emulator/AVDs, `aapt`/`apksigner`, fixture builds (`ANDROID_HOME`/`ANDROID_SDK_ROOT`/standard paths) | platform-tools, build-tools, at least one system image |
-| **A windowed display for the emulator** | the emulator must boot **windowed** | headless `-no-window` SIGSEGVs this QEMU build (see §4) |
+| **A display or `-gpu host` for the emulator** | the emulator crashes headless with this toolkit's `-gpu guest` renderer (the emulator's own default mode is `auto`) | headless boots need `-gpu host`; windowed works either way (see §4) |
 | **Docker** | the MobSF container (`./sec-audit start mobsf` creates it from config; no hand-written `docker run`) | loopback-only publication |
 | `.env` secrets | `MOBSF_API_KEY` / `ZAP_API_KEY` (auto-generated when unset), `NVD_API_KEY` (free, refreshes the SCA CVE cache) | git-ignored; see `.env.example` and README §Secrets |
 | Network, once | toolchain archive (`scripts/fetch_tools.py`, SHA-256-verified), frida-server download (SHA-256-verified, cached in `.frida/`), NVD feed for `sca` | everything else is offline-first |
@@ -100,11 +100,21 @@ policy.
 
 ## 4. Emulator gotcha (will bite)
 
-**Boot emulators windowed.** Headless boots (`-no-window`) SIGSEGV this QEMU
-build, with or without SELinux `user_execheap`; boots with a window are
-reliable, and the toolkit always boots windowed. If you need headless,
-containerise the emulator or run under Xvfb — see README
-[Emulator notes](audit/README.md#emulator-notes).
+**Headless boots need `-gpu host`.** Headless boots (`-no-window`) with this
+toolkit's `-gpu guest` renderer SIGSEGV this QEMU build — with or without
+SELinux `user_execheap` (re-verified 2026-12-16, rc=139; the emulator's own
+default mode is `auto`, and its documented modes are `auto`, `host`,
+`software`, `lavapipe`, `swiftshader`, `swangle`). Passing **`-gpu host`**
+fixes headless boots: verified 2026-12-16, the emulator reaches
+`sys.boot_completed` in ~18 s windowless. Windowed boots work with either
+renderer and remain the toolkit's default; `device.boot_emulator(...,
+headless=True)` forces headless boots off `-gpu guest` onto `-gpu host`
+itself — custom `opts` are merged, never allowed to drop that guarantee,
+while an explicit software renderer (`swiftshader`/`software`/`lavapipe`)
+in `opts` is honored. On a GPU-less host where `-gpu host` cannot render,
+use a software renderer (`-gpu swiftshader`; check the modes your emulator
+build documents). (Re-baseline note: `-gpu host` changes *only* the boot
+crash — the §7 frida×WebView instrumentation block reproduces headless too.)
 
 Give the emulator a couple of minutes after first boot before measuring
 anything: a freshly booted image is busy with first-run system work.
@@ -189,9 +199,9 @@ Expected on this baseline (recorded 2026-12-15, exit **0**):
 * ZAP has **no** `stop` sub-command: `zap start` launches a self-daemonizing
   process (`-daemon`). Stop it manually (`pkill -f tools/zap/zap.sh`) or leave
   it — it is loopback-bound and passive-only.
-* The dynamic stage manages frida-server on the emulator itself (push, start,
-  cleanup); nothing to tear down there. Close the emulator with its window or
-  `adb emu kill`.
+* The dynamic stage manages frida-server on the emulator itself (push, start)
+  but does **not** stop it — stop a stale one manually (`adb shell pkill
+  frida-server`). Close the emulator with its window or `adb emu kill`.
 * `clean` never touches `reports/`, `.frida/` or `.mobsf/`, and `dynamic/`
   results survive it — see README §Disk usage.
 
@@ -251,3 +261,89 @@ Consequences and options:
 | Preflight/adb disagree with SDK versions | `/usr/bin/adb` (distro package) may be older than `$ANDROID_HOME/platform-tools/adb`. Harmless — both speak the emulator; pin `PATH` if you care |
 | Device smoke fails with ~5 findings / child-attach timeouts | The WebView-block diagnosis in §7 — a host/image/frida combination issue, not a pipeline bug |
 | `sca` recorded `partial` | Expected on DEX-only apps (§6); an `error` would mean no usable report at all — see README §SCA |
+
+## 9. Self-hosted runner for dynamic CI (spike, recorded 2026-12-16)
+
+A planned nightly dynamic workflow would run on a **self-hosted** runner —
+GitHub hosted runners have no emulator, no KVM and no persistent state. This
+section is a **design record, not a committed workflow**: `.github/workflows/`
+currently carries only `ci.yml` and `pip-audit.yml`. It records what such a
+machine needs beyond §1–§6, and what the spike proved on the host this file
+was recorded on.
+
+### Host prerequisites (beyond §1–§6)
+
+| Requirement | Verify | This host (2026-12-16) |
+|---|---|---|
+| **KVM acceleration** | `ls /dev/kvm`; CPU virtualization flags (`vmx`/`svm`) | `/dev/kvm` present, **40** VMX flags |
+| AVDs per §3 (`Root` = `device.emulator_default`) | `./sec-audit preflight` → `emulator AVDs` | `Default`, `PlayStore`, `Root` |
+| **Bootable emulator** (§4) | headless with `-gpu host`, or windowed | both verified — headless boots in ~18 s |
+| frida-server cached (first download needs network **once**) | `ls .frida/` | `frida-server-17.26.2-android-x86_64` + sha256 |
+| MobSF container up (§6) | `./sec-audit mobsf status` | HTTP 200 |
+| NVD cache warm (§5) | `tools/dependency-check/data/odc.mv.db` exists | primed |
+
+### Runner registration and the persistent workspace
+
+1. Register a GitHub **self-hosted** runner on this machine and give it the
+   label `emulator` (the workflow requires `runs-on: [self-hosted, emulator]`).
+2. The runner **workspace must persist** between runs (self-hosted default).
+   Bring it up once per §5 — `.venv`, `python3 scripts/fetch_tools.py`,
+   `.env` — because the workflow deliberately does **not** provision anything:
+   fetching the toolchain from the private release would need
+   `SECAUDIT_TOOLCHAIN_TOKEN` (a GitHub secret) and would make this the second
+   network-dependent workflow, contradicting README/AGENTS (pip-audit is the
+   only one). **No GitHub secrets are required or read** — the run uses the
+   workspace's local `.env` service keys (MobSF/ZAP, auto-generated when
+   unset, §5) and the pre-provisioned `tools/`.
+3. The emulator must already be booted (§4: headless works **only** with
+   `-gpu host`) or bootable by the operator; `device.boot_emulator(...,
+   headless=True)` forces headless boots onto `-gpu host` itself (custom
+   `opts` are merged; an explicit software renderer in `opts` is honored).
+4. The runner must be **repo-scoped** and must never execute `pull_request`
+   jobs: its persistent workspace holds `.env` credentials, and the planned
+   workflow's triggers are `workflow_dispatch` + nightly `cron` only — never
+   `push`/`pull_request`. `workflow_dispatch` can target any ref, so the
+   planned checkout step must pin the default branch
+   (`ref: <default-branch>`, `clean: false` — the default `clean: true`
+   would `git clean -ffdx` the persistent workspace and delete `tools/`,
+   `.venv`, `.frida` and `.env` — and `persist-credentials: false`) so
+   arbitrary-branch code never runs with workspace credentials available.
+
+### What the planned nightly workflow runs (design record — no file committed)
+
+`workflow_dispatch` + nightly `cron`, never `push`/`pull_request` — a flaky
+device must never gate a push (mirrors the pip-audit trigger posture). Steps:
+preflight → device smoke (`--requires-device`) → one bounded
+`./sec-audit all --with-dynamic --duration 30 --apk apks/sec-fixture-vuln.apk`
+→ upload `run_manifest.json` + `reports/` as artifacts, **60-minute** timeout.
+
+### Spike results on this host (2026-12-16)
+
+| Check | Command | Result |
+|---|---|---|
+| KVM | `ls /dev/kvm`; CPU flags | present; 40 VMX flags |
+| Device smoke | `pytest -k TestDeviceSmoke --requires-device` | **FAILED — same signature as §7**: 5 findings / 17 hook events (asserts ≥ 7), 106.5 s. Environmental, not a regression |
+| Bounded dynamic run | `./sec-audit all --with-dynamic --duration 30 --apk apks/sec-fixture-vuln.apk` | **exit 0**; `dynamic` stage `ok` (35.9 s incl. frida setup, budget 600 s), 8 findings / 28 hook events, 6 uninstrumented processes recorded as `DYN-COVERAGE-GAP`, report dedupe 64 → 57 |
+
+**Blocker recorded honestly:** the pipeline-with-dynamic is green on this
+host, but the *device smoke* is red for the §7 WebView/frida reason, so the
+workflow as specified would be born red on every scheduled run — and
+`continue-on-error` is banned repo-wide. The §7 re-baseline (one variable at
+a time: newer system image, newer frida-server, or a physical device) must
+land and produce a green device smoke before the nightly can go up; the
+acceptance criterion (two consecutive green scheduled runs) is measurable
+only after that.
+
+### Flake triage (for the first scheduled runs)
+
+* A **cold-booted** emulator needs `adb wait-for-device` plus the §4
+  first-boot busy period — a cold runner run is slower than a warm one; the
+  60-minute timeout exists for exactly this.
+* The dynamic stage pushes and starts frida-server itself but does **not**
+  stop it afterwards — a running frida-server after a red run is the normal
+  end state, not a leak to chase. Stop it manually before retrying
+  (`adb shell pkill frida-server`).
+* Device smoke failures matching §7's signature (5 findings / WebView
+  silence) are the known environmental issue — check the
+  `dynamic/findings.json` artefact for `DYN-COVERAGE-GAP` before suspecting
+  the pipeline.
