@@ -812,7 +812,11 @@ def default_config() -> dict:
                   "image": "opensecurity/mobile-security-framework-mobsf:latest",
                   # sha256:<64 lowercase hex digits> pins the engine ("" runs
                   # the floating tag); see mobsf.image_ref()/digest_problem().
-                  "image_digest": "",
+                  # The shipped value pins the build the :latest tag resolved
+                  # to when the pin was adopted; moving engines means
+                  # measuring the tag again and bumping this value
+                  # deliberately in both config surfaces.
+                  "image_digest": "sha256:03343c048aa9991b264ecb6ebe702ef3fece00f17a080001e4371639947cc1c0",
                   "api_url": "http://127.0.0.1:8000",
                   "api_key_env": "MOBSF_API_KEY",
                   "data_dir": ".mobsf",

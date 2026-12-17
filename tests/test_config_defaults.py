@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 import sys
 import tempfile
 import unittest
@@ -249,6 +250,15 @@ class TestConfigDefaultsDrift(unittest.TestCase):
         second = default_config()
         self.assertEqual(second["zap"]["port"], 8090)
         self.assertEqual(second["scan"]["skip_thirdparty_paths"], [])
+
+    def test_shipped_mobsf_image_digest_is_a_usable_pin(self):
+        # The engine must not float on a moving tag: both config surfaces
+        # carry a well-formed sha256 digest ("" or a typo would run the
+        # floating tag instead), and the drift gate above keeps the two
+        # values identical.
+        digest = self.committed["mobsf"]["image_digest"]
+        self.assertRegex(digest, re.compile(r"^sha256:[0-9a-f]{64}$"))
+        self.assertEqual(self.defaults["mobsf"]["image_digest"], digest)
 
     def test_loading_a_missing_file_keeps_every_file_key(self):
         # The F5 hazard from the other side: with no config file, no key the

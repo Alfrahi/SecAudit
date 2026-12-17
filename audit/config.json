@@ -32,7 +32,7 @@
   "mobsf": {
     "container": "mobsf-audit",
     "image": "opensecurity/mobile-security-framework-mobsf:latest",
-    "image_digest": "",
+    "image_digest": "sha256:03343c048aa9991b264ecb6ebe702ef3fece00f17a080001e4371639947cc1c0",
     "api_url": "http://127.0.0.1:8000",
     "api_key_env": "MOBSF_API_KEY",
     "data_dir": ".mobsf",

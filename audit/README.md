@@ -186,7 +186,7 @@ never by hand.
 | apktool | 3.0.3 | `tools/apktool/apktool.jar` | manifest + resources decode |
 | jadx | 1.5.6 | `tools/jadx/bin/jadx` | Java decompilation |
 | OWASP dependency-check | 13.0.0 | `tools/dependency-check` | CVE matching for bundled libs |
-| MobSF | `config.json: mobsf.image` (`latest`) — **floating** unless `mobsf.image_digest` pins it | Docker `127.0.0.1:8000` | second static engine + component inventory |
+| MobSF | digest-pinned (`config.json: mobsf.image_digest`); a new engine is a deliberate digest bump — see below | Docker `127.0.0.1:8000` | second static engine + component inventory |
 | Frida | 17.26.2 | `.venv` + `.frida/frida-server` | runtime instrumentation |
 | ZAP | 2.17.0 | `tools/zap/zap.sh` | **passive** traffic inspection |
 | Android SDK / emulator | host | auto-detected (`ANDROID_HOME`, `ANDROID_SDK_ROOT`, standard SDK paths) | devices |
@@ -201,13 +201,24 @@ fail-closed), and `preflight` reports those tools missing until it has run.
 To upgrade a tool: rebuild the archive, attach it to a release, update
 `audit/toolchain.json` (and `tool_versions.json`) — never hand-patch `tools/`
 in place (the full procedure, including the gates that catch tool-induced
-drift, is in *Upgrading the fetched toolchain (drift response)* below). MobSF is **floating by default** — the
-config carries the `…:latest` image tag, so the version in service is
-whatever that tag resolves to and `preflight` only checks that the API answers.
-`mobsf start`/`status` and `preflight` say so explicitly with a *floating
-image* warning. To pin the engine, set `mobsf.image_digest` to
-`sha256:<64 lowercase hex digits>` (a bare hex is accepted and prefixed;
-only sha256 is supported): `start` then runs `<repo>@<digest>` with the tag
+drift, is in *Upgrading the fetched toolchain (drift response)* below). MobSF is **digest-pinned**: `mobsf.image_digest` records the
+`sha256:…` digest the upstream `latest` tag resolved to when the pin was
+adopted, so the engine in service is exactly that build. Moving to a new
+MobSF build is a deliberate digest bump — measure what the tag resolves to
+now and set the result in both `audit/config.json` and `default_config()`:
+
+```bash
+docker pull opensecurity/mobile-security-framework-mobsf:latest
+docker image inspect --format '{{index .RepoDigests 0}}' \
+    opensecurity/mobile-security-framework-mobsf
+```
+
+(the first `mobsf start` after the change recreates the container from the
+new reference). A config without a usable pin runs whatever the tag resolves
+to; `mobsf start`/`status` and `preflight` say so explicitly with a *floating
+image* warning. The pin shape is `sha256:<64 lowercase hex digits>` (a bare
+hex is accepted and prefixed; only sha256 is supported): `start` then runs
+`<repo>@<digest>` with the tag
 dropped, and the mobsf stage records the engine facts it resolved — the
 reference the container was **created from** and the container's image ID
 (`docker inspect --format '{{.Image}}|{{.Config.Image}}'`) — into
@@ -439,7 +450,7 @@ if it does not exist does it `docker run -d` with the settings below.
 |---|---|---|
 | `container` | container name (also what `stop`/`status` target) | `mobsf-audit` |
 | `image` | image pulled/created from | `opensecurity/mobile-security-framework-mobsf:latest` |
-| `image_digest` | pin: run `<repo>@<digest>` instead of the floating tag — `sha256:<64 lowercase hex digits>`, bare hex accepted; empty = unchanged behaviour (`status`/`preflight` warn while empty; a malformed value makes `mobsf start` refuse; setting/changing it recreates the container) | `""` |
+| `image_digest` | pin: run `<repo>@<digest>` instead of the floating tag — `sha256:<64 lowercase hex digits>`, bare hex accepted; empty = unchanged behaviour (`status`/`preflight` warn while empty; a malformed value makes `mobsf start` refuse; setting/changing it recreates the container) | `sha256:03343c048aa9991b264ecb6ebe702ef3fece00f17a080001e4371639947cc1c0` |
 | `api_url` | where the stage sends requests (host side of the published port) | `http://127.0.0.1:8000` |
 | `api_key_env` | env var holding the REST API key | `MOBSF_API_KEY` |
 | `data_dir` | git-ignored dir for the generated key | `.mobsf` |
@@ -538,6 +549,8 @@ machine-specific absolute paths.
 
   "mobsf":  { "container": "mobsf-audit",
               "image": "opensecurity/mobile-security-framework-mobsf:latest",
+              // image_digest pins the engine; "" runs the floating tag
+              "image_digest": "sha256:03343c048aa9991b264ecb6ebe702ef3fece00f17a080001e4371639947cc1c0",
               "api_url": "http://127.0.0.1:8000",
               "api_key_env": "MOBSF_API_KEY", "data_dir": ".mobsf",
               "mount_data_dir": false, "startup_timeout_sec": 180,
@@ -3050,7 +3063,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (2009 passed, 6 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (2010 passed, 6 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

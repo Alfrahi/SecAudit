@@ -78,7 +78,7 @@ by default — an honest `unavailable`, not a failure).
 | System images | `system-images/android-35/google_apis/x86_64` and `.../google_apis_playstore/x86_64` (Android 15, API 35) |
 | Emulator | **36.4.9.0** (build_id 14788078) |
 | Docker | **29.7.2-ce** |
-| MobSF image | `opensecurity/mobile-security-framework-mobsf:latest` — deliberately **not version-pinned**; container `mobsf-audit`, published `127.0.0.1:8000` |
+| MobSF image | digest-pinned in `audit/config.json: mobsf.image_digest` (`sha256:03343c04…`, measured 2026-12-18); a new engine is a deliberate digest bump — see audit/README.md → Tools; container `mobsf-audit`, published `127.0.0.1:8000` |
 | Frida | **17.26.2** (`.venv` + cached `.frida/frida-server-17.26.2-android-x86_64`) |
 | Vendored tools | apktool 3.0.3, jadx 1.5.6, dependency-check 13.0.0, ZAP 2.17.0 (`audit/tool_versions.json` is what preflight compares) |
 
