@@ -37,9 +37,6 @@ reporting*). Reports filed there stay private, notify the maintainer
 directly, and — if you choose — open a private advisory for coordinated
 credit when the fix ships.
 
-<!-- OWNER: enable Settings → Code security → Private vulnerability
-     reporting so the channel above is live before external reports arrive. -->
-
 Please include: the affected commit or tag, a minimal reproduction (a
 synthetic fixture or a described input shape — **never** a real customer APK
 or any credential), the observed vs. expected behaviour, and your assessment
