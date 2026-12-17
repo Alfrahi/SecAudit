@@ -29,6 +29,34 @@ A plugin manifest (``plugin.json``) declares the metadata the host relies on::
       "timeout_sec": 60           // optional; falls back to the stage budget
     }
 
+A ``network: "denied"`` declaration is enforced at the kernel boundary where
+the host allows it, not only by convention.  Under
+``plugins.network_isolation: "auto"`` (the default) a denied-network child is
+launched inside a fresh network namespace: the launcher probes, once per
+process, whether ``unshare --net`` (privileged sessions) or the rootless
+container pattern ``unshare --user --map-root-user --net`` (unprivileged
+analyst users, where the child holds capabilities only inside its own new
+user namespace) is permitted, and wraps the argv with the first form that
+works.  Inside the namespace the child sees itself as uid 0 mapped back to
+the invoking user, and it cannot re-enter the host network namespace.  Where
+no form is permitted the child launches exactly as before and a loud
+once-per-run warning states the host reason and the first affected plugin —
+the denial degrades to convention-only, never silently.  ``optional``
+children are never wrapped (a
+fresh netns has ``lo`` down and would break a loopback listener) and
+``"off"`` restores convention-only behaviour outright; containerised
+analyzers get the stronger ``--network=none`` guarantee.  A manifest may
+declare ``"network_isolation": false`` to opt out of the namespace wrap while
+keeping its ``denied`` declaration — for analyzers that legitimately reach
+local services over host loopback (the adb server on 127.0.0.1:5037, Frida
+and radare2 endpoints) which a fresh netns cannot reach.  Every denied child
+that reaches the launch step records ``network_isolation:
+"netns" | "convention-only"`` on its run result, and the plugin stage
+persists that value in its ``<stage>.status.json`` marker (surfaced in
+``run_manifest.json``), so a consumer can tell a hardened launch from a
+degraded one; a child that never launched (``not_run``, refused, or
+unavailable before launch) records no posture.
+
 Contract derivation from a run:
 - disabled by ``config_key``                       -> ``not_run``
 - ``network: required`` under local-only posture   -> ``denied_network``
@@ -47,11 +75,13 @@ from __future__ import annotations
 import json
 import os
 import secrets
+import shutil
 import signal
 import subprocess
 import sys
 import tempfile
 import time
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -119,6 +149,13 @@ def validate_manifest(data: Any, *, source: str = "plugin",
     if network not in _ALLOWED_NETWORK:
         raise PluginManifestError(
             f"{source}: network must be one of {sorted(_ALLOWED_NETWORK)}, got {network!r}"
+        )
+    # Per-plugin opt-out of the kernel network-namespace wrap (kept convention-
+    # only while still declaring network: denied) — loopback-attached analyzers.
+    iso = data.get("network_isolation")
+    if iso is not None and not isinstance(iso, bool):
+        raise PluginManifestError(
+            f"{source}: network_isolation must be a bool when present, got {iso!r}"
         )
 
 
@@ -235,6 +272,156 @@ def network_allowed(manifest: dict, cfg: C.Config | dict | None = None) -> bool:
     return bool(_cfg_get(cfg, "plugins.allow_network", False))
 
 
+# Kernel-level network isolation for denied-network plugin children.  A
+# manifest's ``network: "denied"`` is a policy statement the host enforces by
+# convention (nothing network-capable is configured for the child); where the
+# host allows it, "auto" additionally launches the child inside a fresh
+# network namespace so a misbehaving analyzer cannot reach the network at all.
+NETWORK_ISOLATION_AUTO = "auto"
+NETWORK_ISOLATION_OFF = "off"
+_NETWORK_ISOLATION_MODES = (NETWORK_ISOLATION_AUTO, NETWORK_ISOLATION_OFF)
+
+# Outcome of the isolation decision, recorded on the run result for every
+# denied-network child: "netns" when the kernel boundary was applied,
+# "convention-only" when the child ran with no namespace (degraded, opted out
+# by manifest, or disabled by config).
+ISOLATION_NETNS = "netns"
+ISOLATION_CONVENTION_ONLY = "convention-only"
+
+# unshare forms probed in order.  Plain ``--net`` needs CAP_SYS_ADMIN in the
+# initial user namespace, which only privileged sessions have; the rootless
+# container pattern (``--user --map-root-user``) first creates a user
+# namespace that grants capabilities inside itself, then the network
+# namespace — the form an unprivileged analyst user can actually use.
+_UNSHARE_FORMS: tuple[tuple[str, ...], ...] = (
+    ("--net",),
+    ("--user", "--map-root-user", "--net"),
+)
+
+# Fixed locations tried before PATH, so the enforcement binary does not
+# depend on an attacker-influencable lookup order when a standard install
+# exists (matching the pinned-toolchain posture for security-relevant tools).
+_UNSHARE_PATHS = ("/usr/bin/unshare", "/bin/unshare")
+
+
+def _find_unshare() -> str | None:
+    """Resolve the unshare binary: standard absolute paths first, then PATH."""
+    for cand in _UNSHARE_PATHS:
+        if os.path.isfile(cand) and os.access(cand, os.X_OK):
+            return cand
+    return shutil.which("unshare")
+
+
+def _unshare_form_works(unshare_bin: str, form: tuple[str, ...]) -> bool:
+    """True when ``unshare <form> true`` runs successfully (a probe child)."""
+    try:
+        res = subprocess.run(
+            [unshare_bin, *form, "true"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return res.returncode == 0
+
+
+@lru_cache(maxsize=1)
+def _unshare_launch_prefix(unshare_bin: str) -> tuple[str, ...] | None:
+    """One-shot per-process probe: which unshare form can this user use?
+
+    Availability must be measured, not assumed: ``--net`` alone is EPERM for
+    an unprivileged user even where unprivileged user namespaces are enabled.
+    The verdict is cached for the binary path so a run with several denied
+    plugins probes once.  Returns the winning argv fragment, or None when
+    neither form is permitted — the caller then launches unwrapped and says
+    so loudly.
+    """
+    for form in _UNSHARE_FORMS:
+        if _unshare_form_works(unshare_bin, form):
+            return form
+    return None
+
+
+# Degradation reasons already warned about in this process; the probe verdict
+# is cached, so the accompanying warning is deduplicated the same way instead
+# of repeating once per denied-plugin launch.
+_DEGRADED_WARNED: set[str] = set()
+
+
+def _warn_degraded_once(key: str, message: str) -> None:
+    """Emit ``message`` through the facade once per process per ``key``."""
+    if key in _DEGRADED_WARNED:
+        return
+    _DEGRADED_WARNED.add(key)
+    C.warn(f"{message} (shown once per run)")
+
+
+def _network_isolation_mode(cfg: C.Config | dict | None) -> str:
+    """Resolve ``plugins.network_isolation``; an unknown value fails closed to auto."""
+    raw = _cfg_get(cfg, "plugins.network_isolation", NETWORK_ISOLATION_AUTO)
+    if isinstance(raw, str) and raw.strip().lower() in _NETWORK_ISOLATION_MODES:
+        return raw.strip().lower()
+    _warn_degraded_once(
+        "invalid-mode",
+        f"invalid plugins.network_isolation={raw!r}; expected "
+        f"auto|off — proceeding with {NETWORK_ISOLATION_AUTO}",
+    )
+    return NETWORK_ISOLATION_AUTO
+
+
+def _apply_network_isolation(
+    cmd: list[str], manifest: dict, cfg: C.Config | dict | None
+) -> tuple[list[str], str | None]:
+    """Decide and apply kernel-boundary network isolation for a plugin child.
+
+    Returns ``(argv, isolation_state)``.  The state is None for children the
+    policy does not speak about (``optional``/``required`` network class);
+    ``netns`` when the child is launched inside a fresh network namespace;
+    ``convention-only`` when a denied-network child runs with no namespace —
+    because the config disabled the wrap, the manifest opted out, or the host
+    permits neither unshare form (announced with a once-per-run warning that
+    states the host reason and the first affected plugin).
+
+    Only denied-network manifests are wrapped: an ``optional``-network child
+    (mitmproxy live capture) binds a loopback listener a fresh netns would
+    break, and a ``required`` one is refused upstream.  A manifest may declare
+    ``"network_isolation": false`` to keep its ``denied`` declaration
+    convention-only — for analyzers that must reach host-loopback services
+    (the adb server, Frida, radare2 endpoints) the namespace cannot provide.
+    """
+    if str(manifest.get("network", "denied")) != "denied":
+        return cmd, None
+    if manifest.get("network_isolation") is False:
+        return cmd, ISOLATION_CONVENTION_ONLY
+    if _network_isolation_mode(cfg) == NETWORK_ISOLATION_OFF:
+        return cmd, ISOLATION_CONVENTION_ONLY
+    name = str(manifest.get("name") or "plugin")
+    unshare_bin = _find_unshare()
+    if not unshare_bin:
+        _warn_degraded_once(
+            "unshare-missing",
+            "network namespace isolation is unavailable on this host ('unshare' "
+            "not found in the standard paths or PATH): denied-network plugin "
+            f"children run without it, first affected: {name} (set "
+            "plugins.network_isolation=off to silence)",
+        )
+        return cmd, ISOLATION_CONVENTION_ONLY
+    form = _unshare_launch_prefix(unshare_bin)
+    if form is None:
+        _warn_degraded_once(
+            "unshare-probe",
+            "network namespace isolation is unavailable on this host: unshare "
+            "cannot create a network namespace for this user (neither the plain "
+            "--net form nor the rootless --user --map-root-user --net form is "
+            "permitted); denied-network plugin children run without it, first "
+            f"affected: {name} (set plugins.network_isolation=off to silence)",
+        )
+        return cmd, ISOLATION_CONVENTION_ONLY
+    return [unshare_bin, *form, *cmd], ISOLATION_NETNS
+
+
 def plugin_timeout(manifest: dict, cfg: C.Config | dict | None = None) -> float:
     """Resolve a plugin's subprocess timeout (manifest > analyzers.<name> > stage budget)."""
     name = str(manifest.get("name") or "")
@@ -343,7 +530,11 @@ def run_plugin(manifest: dict, *, apk: Path, cfg: C.Config | dict | None = None,
 
     Returns a result dict with ``status`` (one of ``CONTRACT_STATUSES``),
     ``reason``, ``findings`` count, ``returncode`` and ``duration_sec`` without
-    ever importing the plugin's code into this process.
+    ever importing the plugin's code into this process.  A denied-network child
+    that reaches the launch step additionally carries ``network_isolation`` —
+    ``netns`` when the launch was wrapped in a fresh network namespace,
+    ``convention-only`` otherwise (wrap disabled by config, manifest opt-out,
+    or host refusal); earlier outcomes carry no posture.
     """
     c = C.as_config(cfg)
     name = str(manifest.get("name") or "plugin")
@@ -430,6 +621,13 @@ def run_plugin(manifest: dict, *, apk: Path, cfg: C.Config | dict | None = None,
     # Process isolation: launch the entry as a separate interpreter, never import it.
     # Resolve both --apk and --workdir so cwd=wd never breaks relative paths.
     cmd = [sys.executable, str(entry), "--apk", str(apk_path), "--workdir", str(wd)]
+    # Kernel-boundary network isolation for denied-network manifests: applies
+    # to the launch argv only, never to the child environment below.  The
+    # outcome is recorded on the result so a consumer can tell a hardened
+    # launch from a convention-only one.
+    cmd, net_isolation = _apply_network_isolation(cmd, manifest, c)
+    if net_isolation is not None:
+        result["network_isolation"] = net_isolation
     env = _child_env(c)
     # The experimental opt-in is not a credential, but it is forwarded only to
     # the specific experimental plugin that needs it - never to every child.

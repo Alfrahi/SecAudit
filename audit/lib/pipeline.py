@@ -268,6 +268,7 @@ def record_stage_run(
     cache: dict | None = None,
     tool_versions: dict[str, str] | None = None,
     apk_sha256: str | None = None,
+    network_isolation: str | None = None,
 ) -> Path:
     """Record duration, runtime budget, and artefact hashes for one stage run."""
     duration = round(max(0.0, time.monotonic() - started), 6)
@@ -291,6 +292,7 @@ def record_stage_run(
         cache=cache,
         tool_versions=tool_versions,
         artefact_hashes=art_hashes,
+        network_isolation=network_isolation,
         cfg=cfg,
     )
 
@@ -390,6 +392,9 @@ def run_plugin_stage(
             on_ok(res, started)
         return None
     reason = str((res or {}).get("reason") or f"{spec.name} {status}")
+    # The posture a denied-network child ran with (or None when the child never
+    # launched) belongs in the persisted record, not only on the console.
+    net_isolation = (res or {}).get("network_isolation")
     if status == "not_run":
         # A stage that is disabled by config is not a failure, strict or not;
         # the stage owns the manifest entry so it can log in its own idiom.
@@ -400,7 +405,8 @@ def run_plugin_stage(
                              started=started, cfg=cfg, reason=reason)
         return None
     record_stage_run(_wd(), spec.manifest_stage(), status=status,
-                     started=started, cfg=cfg, reason=reason)
+                     started=started, cfg=cfg, reason=reason,
+                     network_isolation=net_isolation)
     C.warn(f"{spec.name}: {reason}")
     return 2 if strict else None
 

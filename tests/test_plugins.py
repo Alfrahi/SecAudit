@@ -660,6 +660,7 @@ class TestPluginHostHardening(unittest.TestCase):
                 "findings": 1,
                 "returncode": 0,
                 "duration_sec": 0.05,
+                "network_isolation": "netns",
             }
 
         with mock.patch.object(PR, "run_plugin", side_effect=fake_run_plugin) as m_rp:
@@ -671,6 +672,7 @@ class TestPluginHostHardening(unittest.TestCase):
         self.assertEqual(manifest["apkid"]["status"], "ok")
         self.assertEqual(manifest["apkid"]["budget_sec"], 19.0)
         self.assertEqual(manifest["apkid"]["tool_versions"], {"apkid": "2.1.5"})
+        self.assertEqual(manifest["apkid"]["network_isolation"], "netns")
         self.assertIn("findings.apkid.json", manifest["apkid"]["artefact_hashes"])
 
         # Disabled via config -> real plugin host returns not_run and persists it
@@ -690,6 +692,41 @@ class TestPluginHostHardening(unittest.TestCase):
         rc_strict = CLI.main(["apkid", "--config", str(cfg_file), "--apk", str(self.apk), "--strict"])
         self.assertEqual(rc_strict, 2)
         self.assertEqual(C.load_run_manifest(wd)["apkid"]["status"], "unavailable")
+
+    def test_cli_optional_plugin_stage_persists_network_isolation(self):
+        import audit as CLI
+        from lib import common as C
+
+        cfg_file = self.root / "cfg.json"
+        work_dir = self.root / "cli_work"
+        reports_dir = self.root / "cli_reports"
+        cfg_file.write_text(json.dumps({
+            "paths": {"apks": str(self.root), "work": str(work_dir),
+                      "reports": str(reports_dir)},
+            "analyzers": {"exodus": {"enabled": True}},
+        }), encoding="utf-8")
+
+        def fake_run_plugin(manifest, *, apk, cfg=None, workdir=None, plugins_root=None):
+            wd_path = Path(workdir)
+            wd_path.mkdir(parents=True, exist_ok=True)
+            C.write_json(wd_path / manifest["artefact"], {"findings": []})
+            return {
+                "plugin": "exodus", "stage": "exodus", "status": "ran_no_findings",
+                "reason": "", "artefact": manifest["artefact"], "findings": 0,
+                "returncode": 0, "duration_sec": 0.01,
+                "network_isolation": "convention-only",
+            }
+
+        with mock.patch.object(PR, "run_plugin", side_effect=fake_run_plugin):
+            rc = CLI.main(["plugins", "--name", "exodus",
+                           "--config", str(cfg_file), "--apk", str(self.apk)])
+        self.assertEqual(rc, 0)
+        wd = C.workdir_for(self.apk, cfg=C.CONFIG)
+        entry = C.load_run_manifest(wd)["exodus"]
+        # the optional-plugin handler records ok/ran_no_findings as ok
+        self.assertEqual(entry["status"], "ok")
+        # the posture survives into the persisted stage record, not just stderr
+        self.assertEqual(entry["network_isolation"], "convention-only")
 
     def test_discover_rejects_duplicate_artefact_across_plugins(self):
         root = self.root / "dup_art"
@@ -814,6 +851,282 @@ class TestPluginHostHardening(unittest.TestCase):
         self.assertEqual(C.plugin_exit_code(C.StageUnavailable("apkid CLI not found on PATH")), 0)
         self.assertEqual(C.plugin_exit_code(C.StageUnavailable("subprocess timed out after 30s")), 124)
         self.assertEqual(C.plugin_exit_code(C.StageUnavailable("unexpected crash")), 1)
+
+
+class TestPluginNetworkIsolation(unittest.TestCase):
+    """Kernel-boundary network isolation for denied-network plugin children."""
+
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.root = Path(self.td.name)
+        self.work = self.root / "work"
+        self.work.mkdir(parents=True)
+        self.apk = self.root / "app.apk"
+        self.apk.write_bytes(b"PK\x03\x04dummy")
+        PR._unshare_launch_prefix.cache_clear()
+        PR._DEGRADED_WARNED.clear()
+
+    def tearDown(self):
+        PR._unshare_launch_prefix.cache_clear()
+        PR._DEGRADED_WARNED.clear()
+        self.td.cleanup()
+
+    def _make_plugin(self, name: str, body: str = "pass", *,
+                     network: str = "denied",
+                     network_isolation: bool | None = None) -> dict:
+        proot = self.root / "plugins" / name
+        proot.mkdir(parents=True, exist_ok=True)
+        (proot / "runner.py").write_text(
+            "import argparse, json, sys\n"
+            "p = argparse.ArgumentParser()\n"
+            "p.add_argument('--apk'); p.add_argument('--workdir')\n"
+            "a = p.parse_args()\n"
+            f"{body}\n",
+            encoding="utf-8",
+        )
+        manifest = {
+            "name": name,
+            "entry": "plugins/%s/runner.py" % name,
+            "artefact": "findings.%s.json" % name,
+            "stage": name,
+            "config_key": "analyzers.%s.enabled" % name,
+            "network": network,
+        }
+        if network_isolation is not None:
+            manifest["network_isolation"] = network_isolation
+        PR.validate_manifest(manifest, source=name, plugins_root=self.root)
+        return manifest
+
+    def _expected_base_cmd(self, manifest: dict) -> list[str]:
+        return [
+            sys.executable,
+            str(PR._resolve_entry(manifest["entry"], plugins_root=self.root)),
+            "--apk", str(self.apk.resolve()),
+            "--workdir", str(self.work.resolve()),
+        ]
+
+    def _run_capturing_launch(self, manifest: dict, cfg: dict | None = None, *,
+                              unshare_path: str | None = "/usr/bin/unshare",
+                              prefix_mock: mock.MagicMock | None = None):
+        """Run run_plugin with _launch captured and the isolation seam stubbed.
+
+        Returns ``(result, captured_cmd_or_None, prefix_mock, warn_mock)``.  The
+        plugin is enabled in the passed config (merged over a copy), the
+        unshare lookup is stubbed, and the fake _launch records the argv and
+        behaves like a child that exited 0 without writing an artefact, so the
+        launch path itself stays real.
+        """
+        merged = dict(cfg or {})
+        analyzers = dict(merged.get("analyzers") or {})
+        analyzers[manifest["name"]] = {"enabled": True}
+        merged["analyzers"] = analyzers
+
+        cmds: list[list[str]] = []
+
+        def fake_launch(cmd, timeout, env, cwd=None):
+            cmds.append(list(cmd))
+            return 0, "", "", False, 0.0
+
+        prefix = prefix_mock if prefix_mock is not None \
+            else mock.MagicMock(return_value=("--net",))
+        with mock.patch.object(PR, "_launch", side_effect=fake_launch), \
+             mock.patch.object(PR, "_find_unshare", return_value=unshare_path), \
+             mock.patch.object(PR, "_unshare_launch_prefix", prefix), \
+             mock.patch.object(PR.C, "warn") as warn_mock:
+            res = PR.run_plugin(manifest, apk=self.apk, cfg=merged,
+                                workdir=self.work, plugins_root=self.root)
+        return res, (cmds[0] if cmds else None), prefix, warn_mock
+
+    @staticmethod
+    def _warn_messages(warn_mock) -> list[str]:
+        return [str(c.args[0]) for c in warn_mock.call_args_list]
+
+    def test_denied_plugin_launch_is_wrapped_under_auto(self):
+        m = self._make_plugin("wrapme")
+        res, cmd, _prefix, _warn = self._run_capturing_launch(m)
+        # auto is the default: a denied-network child gets a fresh netns, in
+        # the form the probe measured (privileged sessions: plain --net)
+        self.assertEqual(cmd[:2], ["/usr/bin/unshare", "--net"])
+        self.assertEqual(cmd[2:], self._expected_base_cmd(m))
+        self.assertEqual(res["network_isolation"], "netns")
+        # the wrap touches the argv only: timeout/env/cwd handling is unchanged
+        self.assertEqual(res["status"], "unavailable")  # fake child wrote nothing
+
+    def test_unprivileged_host_uses_the_rootless_form(self):
+        # unshare --net alone is EPERM for an unprivileged user; the probed
+        # rootless container pattern is what must reach the launch argv.
+        m = self._make_plugin("rootless")
+        rootless = ("--user", "--map-root-user", "--net")
+        res, cmd, _prefix, _warn = self._run_capturing_launch(
+            m, prefix_mock=mock.MagicMock(return_value=rootless))
+        self.assertEqual(cmd[:4], ["/usr/bin/unshare", *rootless])
+        self.assertEqual(cmd[4:], self._expected_base_cmd(m))
+        self.assertEqual(res["network_isolation"], "netns")
+
+    def test_probe_selects_plain_net_for_privileged_sessions(self):
+        import subprocess as _sp
+
+        with mock.patch.object(PR.subprocess, "run",
+                               return_value=_sp.CompletedProcess([], 0)) as srun:
+            prefix = PR._unshare_launch_prefix("/usr/bin/unshare")
+        self.assertEqual(prefix, ("--net",))
+        self.assertEqual(srun.call_args.args[0],
+                         ["/usr/bin/unshare", "--net", "true"])
+
+    def test_probe_selects_rootless_form_when_plain_net_is_refused(self):
+        import subprocess as _sp
+
+        def eperm_then_ok(cmd, **kwargs):
+            if "--user" in cmd:
+                return _sp.CompletedProcess(cmd, 0)
+            return _sp.CompletedProcess(cmd, 1)
+
+        with mock.patch.object(PR.subprocess, "run", side_effect=eperm_then_ok):
+            prefix = PR._unshare_launch_prefix("/usr/bin/unshare")
+        self.assertEqual(prefix, ("--user", "--map-root-user", "--net"))
+
+    def test_probe_returns_none_when_both_forms_are_refused(self):
+        import subprocess as _sp
+
+        with mock.patch.object(
+                PR.subprocess, "run",
+                return_value=_sp.CompletedProcess([], 1)) as srun:
+            prefix = PR._unshare_launch_prefix("/usr/bin/unshare")
+        self.assertIsNone(prefix)
+        self.assertEqual(srun.call_count, len(PR._UNSHARE_FORMS))
+
+    def test_optional_network_plugin_is_never_wrapped(self):
+        m = self._make_plugin("lo_bind", network="optional")
+        res, cmd, prefix, _warn = self._run_capturing_launch(m)
+        self.assertEqual(cmd, self._expected_base_cmd(m))
+        # a fresh netns has lo down and would break the loopback listener, so
+        # the optional-network short-circuit happens before any probing, and
+        # the isolation state is not a denied-network statement at all
+        prefix.assert_not_called()
+        self.assertNotIn("network_isolation", res)
+
+    def test_off_mode_launches_unwrapped(self):
+        m = self._make_plugin("offmode")
+        cfg = {"plugins": {"network_isolation": "off"}}
+        res, cmd, prefix, _warn = self._run_capturing_launch(m, cfg=cfg)
+        self.assertEqual(cmd, self._expected_base_cmd(m))
+        prefix.assert_not_called()
+        self.assertEqual(res["network_isolation"], "convention-only")
+
+    def test_manifest_opt_out_launches_unwrapped(self):
+        # analyzers that must reach host-loopback services (adb server,
+        # frida/r2 endpoints) declare the opt-out in their manifest
+        m = self._make_plugin("adb_bound", network_isolation=False)
+        res, cmd, prefix, _warn = self._run_capturing_launch(m)
+        self.assertEqual(cmd, self._expected_base_cmd(m))
+        prefix.assert_not_called()
+        self.assertEqual(res["network_isolation"], "convention-only")
+
+    def test_manifest_opt_out_must_be_a_bool(self):
+        with self.assertRaises(PluginManifestError):
+            PR.validate_manifest(
+                {"name": "x", "entry": "p/runner.py", "artefact": "f.json",
+                 "network_isolation": "false"},
+                source="x", plugins_root=self.root)
+        with self.assertRaises(PluginManifestError):
+            PR.validate_manifest(
+                {"name": "x", "entry": "p/runner.py", "artefact": "f.json",
+                 "network_isolation": 0},
+                source="x", plugins_root=self.root)
+        # a bool passes, in either polarity
+        PR.validate_manifest(
+            {"name": "x", "entry": "p/runner.py", "artefact": "f.json",
+             "network_isolation": True},
+            source="x", plugins_root=self.root)
+
+    def test_missing_unshare_warns_and_launches_unwrapped(self):
+        m = self._make_plugin("nounshare")
+        res, cmd, prefix, warn = self._run_capturing_launch(
+            m, unshare_path=None)
+        self.assertEqual(cmd, self._expected_base_cmd(m))
+        prefix.assert_not_called()
+        self.assertEqual(res["network_isolation"], "convention-only")
+        msgs = self._warn_messages(warn)
+        # the warning is host-scoped (every denied child is affected) and
+        # names the first affected plugin rather than implying others are safe
+        self.assertTrue(
+            any("first affected: nounshare" in msg and "unshare" in msg
+                for msg in msgs),
+            msgs)
+
+    def test_both_probe_forms_refused_warns_and_launches_unwrapped(self):
+        m = self._make_plugin("nons")
+        res, cmd, _prefix, warn = self._run_capturing_launch(
+            m, prefix_mock=mock.MagicMock(return_value=None))
+        self.assertEqual(cmd, self._expected_base_cmd(m))
+        self.assertEqual(res["network_isolation"], "convention-only")
+        msgs = self._warn_messages(warn)
+        self.assertTrue(
+            any("first affected: nons" in msg and "--user --map-root-user" in msg
+                for msg in msgs),
+            msgs)
+
+    def test_degradation_warning_fires_once_per_process(self):
+        m1 = self._make_plugin("degrade1")
+        m2 = self._make_plugin("degrade2")
+        _res1, _cmd1, _prefix, warn1 = self._run_capturing_launch(
+            m1, unshare_path=None)
+        _res2, _cmd2, _prefix, warn2 = self._run_capturing_launch(
+            m2, unshare_path=None)
+        first = [m for m in self._warn_messages(warn1)
+                 if "network namespace isolation is unavailable" in m]
+        second = [m for m in self._warn_messages(warn2)
+                  if "network namespace isolation is unavailable" in m]
+        self.assertEqual(len(first), 1, first)
+        self.assertEqual(second, [], second)
+
+    def test_probe_verdict_is_cached_per_process(self):
+        import subprocess as _sp
+
+        m1 = self._make_plugin("cached1")
+        m2 = self._make_plugin("cached2")
+        cfg = {"analyzers": {"cached1": {"enabled": True},
+                             "cached2": {"enabled": True}}}
+
+        def fake_launch(cmd, timeout, env, cwd=None):
+            return 0, "", "", False, 0.0
+
+        with mock.patch.object(PR, "_launch", side_effect=fake_launch), \
+             mock.patch.object(PR, "_find_unshare",
+                               return_value="/usr/bin/unshare"), \
+             mock.patch.object(PR.subprocess, "run",
+                               return_value=_sp.CompletedProcess([], 0)) as srun:
+            PR.run_plugin(m1, apk=self.apk, cfg=cfg, workdir=self.work,
+                          plugins_root=self.root)
+            PR.run_plugin(m2, apk=self.apk, cfg=cfg, workdir=self.work,
+                          plugins_root=self.root)
+        # the winning form is probed once for two denied children; the probe
+        # is exactly the documented plain --net form (it succeeded first)
+        self.assertEqual(srun.call_count, 1)
+        self.assertEqual(srun.call_args.args[0],
+                         ["/usr/bin/unshare", "--net", "true"])
+
+    def test_find_unshare_prefers_fixed_paths_over_path_lookup(self):
+        with mock.patch.object(PR.os.path, "isfile", return_value=False), \
+             mock.patch.object(PR.os, "access", return_value=False), \
+             mock.patch.object(PR.shutil, "which",
+                               return_value="/found/on/path"):
+            self.assertEqual(PR._find_unshare(), "/found/on/path")
+        with mock.patch.object(PR.os.path, "isfile", return_value=True), \
+             mock.patch.object(PR.os, "access", return_value=True), \
+             mock.patch.object(PR.shutil, "which",
+                               return_value="/found/on/path"):
+            self.assertEqual(PR._find_unshare(), "/usr/bin/unshare")
+
+    def test_invalid_network_isolation_value_fails_closed_to_auto(self):
+        m = self._make_plugin("badmode")
+        cfg = {"plugins": {"network_isolation": "sometimes"}}
+        res, cmd, _prefix, warn = self._run_capturing_launch(m, cfg=cfg)
+        # an unrecognised value must not silently weaken the posture
+        self.assertEqual(cmd[:2], ["/usr/bin/unshare", "--net"])
+        self.assertEqual(res["network_isolation"], "netns")
+        msgs = self._warn_messages(warn)
+        self.assertTrue(any("plugins.network_isolation" in msg for msg in msgs), msgs)
 
 
 if __name__ == "__main__":

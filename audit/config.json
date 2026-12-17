@@ -255,6 +255,7 @@
   "plugins": {
     "allow_network": false,
     "inherit_env": false,
+    "network_isolation": "auto",
     "container_image": "secaudit-analyzers:latest",
     "ai": {
       "allow_remote": false

@@ -168,6 +168,10 @@ class StageResult:
     tool_versions: dict[str, str] | None = None
     artefact_hashes: dict[str, str] | None = None
     recorded_at: str | None = None
+    # Plugin-stage only: whether a denied-network child ran inside a fresh
+    # network namespace ("netns") or with no namespace ("convention-only").
+    # Absent for every other stage and for launches that never happened.
+    network_isolation: str | None = None
 
     def to_dict(self) -> dict:
         from .. import common as C
@@ -190,6 +194,8 @@ class StageResult:
             out["tool_versions"] = dict(self.tool_versions)
         if self.artefact_hashes is not None:
             out["artefact_hashes"] = dict(self.artefact_hashes)
+        if self.network_isolation is not None:
+            out["network_isolation"] = str(self.network_isolation)
         return out
 
 
@@ -238,6 +244,7 @@ def record_stage_status(
     cache: dict | None = None,
     tool_versions: dict[str, str] | None = None,
     artefact_hashes: dict[str, str] | None = None,
+    network_isolation: str | None = None,
     cfg: Config | dict | None = None,
 ) -> Path:
     """Write a per-stage status marker and update the consolidated run manifest."""
@@ -262,6 +269,7 @@ def record_stage_status(
         cache=cache,
         tool_versions=tool_versions,
         artefact_hashes=eff_hashes,
+        network_isolation=network_isolation,
         recorded_at=C.now_iso(),
     )
     with _locked_op(wd / ".manifest.lock", _MANIFEST_LOCK):
