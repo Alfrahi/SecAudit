@@ -8,6 +8,7 @@ import importlib.util
 import io
 import json
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -1282,6 +1283,65 @@ gum-js-loop        0x77000000  49152 (48.0 KiB)      /data/local/tmp/gum-js-loop
         self.assertEqual(len(calls2), 1)  # no retry
         m_frozen.assert_not_called()
         m_unfreeze2.assert_not_called()
+
+
+class TestObjectionDeviceShellQuoting(unittest.TestCase):
+    """The target package is untrusted APK-derived data: every adb shell
+    command the plugin builds around it must carry it as one shlex.quote()
+    wrapped token, so device-shell metacharacters in a crafted manifest can
+    never split the command or append another one on the device."""
+
+    HOSTILE = ("com.ex;id", "com.$(id)x", "com.ex`id`x", "com.ex and id",
+               "com.ex&&id", "com.ex|id", "com.ex'id")
+
+    def test_pidof_probe_quotes_hostile_package(self):
+        for hostile in self.HOSTILE:
+            with self.subTest(pkg=hostile):
+                calls: list[list[str]] = []
+
+                def fake_adb(*args, **kwargs):
+                    calls.append(list(args))
+                    return SimpleNamespace(returncode=0, stdout="12345\n", stderr="")
+
+                with mock.patch.object(D, "adb", side_effect=fake_adb):
+                    pids = OBJ._target_pids("emulator-5554", hostile)
+                self.assertEqual(pids, ["12345"])
+                self.assertEqual(len(calls), 1)
+                self.assertEqual(calls[0][calls[0].index("pidof") + 1],
+                                 shlex.quote(hostile))
+
+    def test_unfreeze_quotes_hostile_package(self):
+        for hostile in self.HOSTILE:
+            with self.subTest(pkg=hostile):
+                calls: list[list[str]] = []
+
+                def fake_adb(*args, **kwargs):
+                    calls.append(list(args))
+                    return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+                with mock.patch.object(D, "adb", side_effect=fake_adb):
+                    self.assertTrue(OBJ._unfreeze_target("emulator-5554", hostile))
+                self.assertEqual(len(calls), 1)
+                self.assertEqual(calls[0][calls[0].index("unfreeze") + 1],
+                                 shlex.quote(hostile))
+
+    def test_monkey_launch_quotes_hostile_package(self):
+        for hostile in self.HOSTILE:
+            with self.subTest(pkg=hostile):
+                calls: list[list[str]] = []
+
+                def fake_adb(*args, **kwargs):
+                    calls.append(list(args))
+                    if "monkey" in args:
+                        return SimpleNamespace(returncode=0, stdout="", stderr="")
+                    return SimpleNamespace(returncode=0, stdout="12345\n", stderr="")
+
+                with mock.patch.object(D, "adb", side_effect=fake_adb):
+                    self.assertTrue(OBJ._launch_target_app("emulator-5554", hostile))
+                monkeys = [c for c in calls if "monkey" in c]
+                self.assertEqual(len(monkeys), 1)
+                self.assertEqual(monkeys[0][monkeys[0].index("-p") + 1],
+                                 shlex.quote(hostile))
 
 
 if __name__ == "__main__":

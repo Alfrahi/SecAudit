@@ -1,13 +1,17 @@
 """Frida runtime driver: session robustness, persistence, finding translation, frida-server download hygiene and digest provenance."""
 
+import ast
 import hashlib
 import json
 import os
+import re
+import shlex
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 from subprocess import CompletedProcess
+from types import SimpleNamespace
 from unittest import mock
 
 HERE = Path(__file__).resolve().parent
@@ -20,6 +24,99 @@ from lib import dynamic as D
 from lib import frida_setup as FS
 from lib import inventory as INV
 from lib import zap as Z
+
+
+# --- adb-shell quoting lint -------------------------------------------------
+#
+# adb joins everything after "shell" into one line that the device shell
+# (mksh/toybox) interprets, so every APK-derived value must be wrapped with
+# shlex.quote() before it is interpolated into an adb shell command.  The
+# per-site tests below pin today's behaviour; this lint keeps it true
+# tomorrow by walking every adb call (and list-assembled adb argv) under
+# audit/ and rejecting shell-position arguments that are neither string
+# literals, shlex.quote() calls, starred argv, explicitly allowlisted
+# fixed/device-derived names, nor expressions naming a package/component/
+# URI-like value.
+
+_ADB_SHELL_UNTRUSTED_RE = re.compile(
+    r"\b(package|pkg|activity|component|comp|act|action|uri|data_uri|deeplink|mime)\b"
+)
+
+# Variables that sit in a shell position without shlex.quote() today.  Keys
+# are paths relative to audit/.  Each is fixed or device-derived data, never
+# APK-derived; the recorded reason is the reviewed contract.  A new variable
+# in a shell position must be quoted or added here with its own reason.
+_ADB_SHELL_NAME_ALLOWLIST = {
+    ("lib/device.py", "run_root", "cmd"):
+        "fixed literal command strings from in-tree callers only",
+    ("lib/device.py", "_device_abis", "prop"):
+        "iterates a fixed tuple of trusted property names",
+    ("lib/zap.py", "restore_proxy_on_device", "prev_proxy"):
+        "device-derived proxy value read back and restored verbatim",
+    ("lib/mitmproxy_plugin.py", "_restore_device_http_proxy", "prev_proxy"):
+        "device-derived proxy value read back and restored verbatim",
+    ("lib/frida_setup.py", "ensure_running", "cmd"):
+        "frida-server start command built from fixed literals",
+}
+
+
+def _adb_shell_quote_violations(rel_source_pairs):
+    """Return one message per unquoted shell-position argument.
+
+    ``rel_source_pairs`` yields ``(relative_path, source_text)``.  A violation
+    is a positional argument after a literal ``"shell"`` in an ``adb()`` call
+    (or in a list/tuple assembled for one) that is none of: a string literal,
+    a ``shlex.quote(...)`` call, starred argv, an allowlisted variable name,
+    or an expression whose source names no package/component/URI-like value.
+    """
+    violations: list[str] = []
+
+    def check_seq(rel, fn, lineno, elems):
+        for j, elem in enumerate(elems):
+            if not (isinstance(elem, ast.Constant) and elem.value == "shell"):
+                continue
+            for arg in elems[j + 1:]:
+                if isinstance(arg, ast.Constant):
+                    continue
+                src = ast.unparse(arg)
+                if isinstance(arg, ast.Call) and "quote" in src:
+                    continue
+                if isinstance(arg, ast.Starred):
+                    continue
+                if isinstance(arg, ast.Name):
+                    if (rel, fn, arg.id) not in _ADB_SHELL_NAME_ALLOWLIST:
+                        violations.append(
+                            f"{rel}:{lineno} [{fn}] variable {arg.id!r} in shell "
+                            "position is not quoted and not allowlisted")
+                elif _ADB_SHELL_UNTRUSTED_RE.search(src):
+                    violations.append(
+                        f"{rel}:{lineno} [{fn}] unquoted shell argument {src!r} "
+                        "names a package/component/URI-like value")
+
+    for rel, source in rel_source_pairs:
+        tree = ast.parse(source)
+        fn_of: dict = {}
+        stack: list[str] = []
+
+        def visit(node):
+            fn_of[node] = stack[-1] if stack else "<module>"
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                stack.append(node.name)
+            for child in ast.iter_child_nodes(node):
+                visit(child)
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                stack.pop()
+
+        visit(tree)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Call) and isinstance(node.func, (ast.Name, ast.Attribute)) \
+                    and getattr(node.func, "id", getattr(node.func, "attr", None)) == "adb":
+                check_seq(rel, fn_of[node], node.lineno, node.args)
+            elif isinstance(node, (ast.List, ast.Tuple)) \
+                    and any(isinstance(e, ast.Constant) and e.value == "shell"
+                            for e in node.elts):
+                check_seq(rel, fn_of[node], node.lineno, node.elts)
+    return violations
 
 
 class TestDynamicRobustness(unittest.TestCase):
@@ -1262,6 +1359,35 @@ class TestDynamicRobustness(unittest.TestCase):
         self.assertEqual(len(seen_deadlines), 1)
         self.assertIsNotNone(seen_deadlines[0])
 
+    def test_run_quotes_untrusted_package_on_device_shell(self):
+        """The package resolved from the APK manifest is untrusted data: the
+        force-stop pre-spawn and every pidof poll must pass it to adb as one
+        shlex.quote()-wrapped token, so device-shell metacharacters in a
+        crafted manifest can never split the command or append another one."""
+        hostile = "com.ex;id"
+        quoted = shlex.quote(hostile)
+        adb_calls: list[list[str]] = []
+
+        def fake_adb(*args, **kwargs):
+            adb_calls.append(list(args))
+            if "pidof" in args:
+                return CompletedProcess(list(args), 0, "4242\n", "")
+            return CompletedProcess(list(args), 0, "", "")
+
+        calls = {"uninstalled": [], "cleared": 0}
+        with self._enter(calls) as stack:
+            stack.enter_context(mock.patch.object(DEV, "adb", side_effect=fake_adb))
+            stack.enter_context(mock.patch.object(INV, "package_of", return_value=hostile))
+            rc = D.run([self.apk], duration=0, via_proxy=False, cfg=self.cfg)
+        self.assertEqual(rc, 0)
+        force_stops = [c for c in adb_calls if "force-stop" in c]
+        self.assertEqual(len(force_stops), 1)
+        self.assertEqual(force_stops[0][force_stops[0].index("force-stop") + 1], quoted)
+        pidofs = [c for c in adb_calls if "pidof" in c]
+        self.assertTrue(pidofs)
+        for c in pidofs:
+            self.assertEqual(c[c.index("pidof") + 1], quoted)
+
 
 class TestDynamicPersist(unittest.TestCase):
     def test_persist_writes_every_result_file(self):
@@ -1997,6 +2123,179 @@ class TestFridaDigestProvenance(unittest.TestCase):
             ok = DV.install("emulator-5554", Path("/tmp/app.apk"))
         self.assertFalse(ok)
         self.assertTrue(any("INSTALL_FAILED_MISSING_SPLIT" in w for w in warnings))
+
+
+class TestDeviceShellQuoting(unittest.TestCase):
+    """APK-derived package/component values reach adb shell commands quoted.
+
+    adb joins everything after "shell" into one line and the device shell
+    (mksh/toybox) interprets it, so every value taken from the untrusted APK
+    manifest must be wrapped with shlex.quote() before it is interpolated.
+    Each construction site is driven with hostile package names and the argv
+    reaching the adb seam (DEV.adb) is asserted to carry exactly one quoted
+    token.  adb install/uninstall are host-side protocol commands (no device
+    shell) and run_root() only ever receives fixed literals, so neither is
+    exercised here.
+    """
+
+    HOSTILE = ("com.ex;id", "com.$(id)x", "com.ex`id`x", "com.ex and id",
+               "com.ex&&id", "com.ex|id", "com.ex'id")
+
+    def setUp(self):
+        self.old_config = C.CONFIG
+        C.load_config()
+        self.td = tempfile.TemporaryDirectory()
+        self.tmp = Path(self.td.name)
+
+    def tearDown(self):
+        C.CONFIG = self.old_config
+        self.td.cleanup()
+
+    @staticmethod
+    def _recording_adb(calls, pidof_stdout="4242\n"):
+        def fake_adb(*args, **kwargs):
+            calls.append(list(args))
+            if "pidof" in args:
+                return CompletedProcess(list(args), 0, pidof_stdout, "")
+            return CompletedProcess(list(args), 0, "", "")
+        return fake_adb
+
+    def test_pm_path_and_pm_clear_quote_hostile_packages(self):
+        for hostile in self.HOSTILE:
+            with self.subTest(pkg=hostile):
+                calls: list[list[str]] = []
+                with mock.patch.object(DEV, "adb",
+                                       side_effect=self._recording_adb(calls)):
+                    DEV.pkg_installed("emulator-5554", hostile)
+                    DEV.clear_data("emulator-5554", hostile)
+                paths = [c for c in calls if "path" in c]
+                clears = [c for c in calls if "clear" in c]
+                self.assertEqual(len(paths), 1)
+                self.assertEqual(len(clears), 1)
+                self.assertEqual(paths[0][paths[0].index("path") + 1],
+                                 shlex.quote(hostile))
+                self.assertEqual(clears[0][clears[0].index("clear") + 1],
+                                 shlex.quote(hostile))
+
+    def test_launch_app_quotes_package_and_component(self):
+        for hostile in self.HOSTILE:
+            with self.subTest(pkg=hostile):
+                calls: list[list[str]] = []
+                with mock.patch.object(DEV, "adb",
+                                       side_effect=self._recording_adb(calls)):
+                    D._launch_app("emulator-5554", hostile, "com.ex.Act")
+                starts = [c for c in calls if "am" in c and "start" in c]
+                self.assertEqual(len(starts), 1)
+                self.assertEqual(starts[0][starts[0].index("-n") + 1],
+                                 shlex.quote(f"{hostile}/com.ex.Act"))
+                calls.clear()
+                with mock.patch.object(DEV, "adb",
+                                       side_effect=self._recording_adb(calls)):
+                    D._launch_app("emulator-5554", hostile, None)
+                monkeys = [c for c in calls if "monkey" in c]
+                self.assertEqual(len(monkeys), 1)
+                self.assertEqual(monkeys[0][monkeys[0].index("-p") + 1],
+                                 shlex.quote(hostile))
+
+    def test_process_discovery_quotes_hostile_package(self):
+        for hostile in self.HOSTILE:
+            with self.subTest(pkg=hostile):
+                calls: list[list[str]] = []
+                with mock.patch.object(DEV, "adb",
+                                       side_effect=self._recording_adb(calls)):
+                    D._discover_target_processes("emulator-5554", hostile)
+                pidofs = [c for c in calls if "pidof" in c]
+                self.assertEqual(len(pidofs), 1)
+                self.assertEqual(pidofs[0][pidofs[0].index("pidof") + 1],
+                                 shlex.quote(hostile))
+
+    def test_attach_pid_poll_quotes_hostile_package(self):
+        for hostile in self.HOSTILE:
+            with self.subTest(pkg=hostile):
+                calls: list[list[str]] = []
+                dev = SimpleNamespace(
+                    attach=lambda target: SimpleNamespace(pid=4242))
+                with mock.patch.object(DEV, "adb",
+                                       side_effect=self._recording_adb(calls)):
+                    D._attach_android_target(SimpleNamespace(), dev,
+                                             "emulator-5554", hostile, None,
+                                             self.tmp)
+                pidofs = [c for c in calls if "pidof" in c]
+                self.assertTrue(pidofs)
+                for c in pidofs:
+                    self.assertEqual(c[c.index("pidof") + 1],
+                                     shlex.quote(hostile))
+
+
+class TestAdbShellSiteLint(unittest.TestCase):
+    """Mechanical guard for the adb-shell quoting discipline.
+
+    Where TestDeviceShellQuoting pins each existing construction site, this
+    lint walks every adb call (and list-assembled adb argv) under audit/ so a
+    future shell-position argument that forgets shlex.quote() fails here
+    instead of shipping.
+    """
+
+    def test_tree_adb_shell_args_are_quoted_or_reviewed(self):
+        audit_dir = ROOT / "audit"
+        pairs = [(str(p.relative_to(audit_dir)), p.read_text(encoding="utf-8"))
+                 for p in sorted(audit_dir.rglob("*.py"))]
+        self.assertTrue(pairs, "expected to scan the audit/ tree")
+        self.assertEqual(
+            _adb_shell_quote_violations(pairs),
+            [],
+            "unquoted shell-position arguments found in adb calls; wrap "
+            "APK-derived values with shlex.quote() or extend the reviewed "
+            "allowlist with a reason",
+        )
+
+    def test_lint_flags_unquoted_untrusted_shell_args(self):
+        cases = [
+            # (relative path, source, expected violation count)
+            ("lib/synthetic.py",
+             "def f(s, pkg):\n"
+             "    adb('-s', s, 'shell', 'pm', 'clear', pkg)\n", 1),
+            ("lib/synthetic.py",
+             "def f(s, package):\n"
+             "    adb('-s', s, 'shell', 'am', 'force-stop', package)\n", 1),
+            ("lib/synthetic.py",
+             "def f(s, package, activity):\n"
+             "    adb('-s', s, 'shell', 'am', 'start', '-n', f'{package}/{activity}')\n",
+             1),
+            ("lib/synthetic.py",
+             "def f(s, pkg):\n"
+             "    argv = ['-s', s, 'shell', 'monkey', '-p', pkg]\n"
+             "    adb(*argv)\n", 1),
+            # Quoted, literal, starred and trusted-shape forms stay silent:
+            ("lib/synthetic.py",
+             "def f(s, pkg):\n"
+             "    adb('-s', s, 'shell', 'pm', 'clear', shlex.quote(pkg))\n", 0),
+            ("lib/synthetic.py",
+             "def f(s):\n"
+             "    adb('-s', s, 'shell', 'pm', 'path', 'com.example.app')\n", 0),
+            ("lib/synthetic.py",
+             "def f(s, extra):\n"
+             "    argv = ['-s', s, 'shell', 'pm', 'path', shlex.quote(extra)]\n"
+             "    adb(*argv)\n", 0),
+            ("lib/synthetic.py",
+             "def f(s, host, port):\n"
+             "    adb('-s', s, 'shell', 'settings', 'put', 'global', "
+             "'http_proxy', f'{host}:{port}')\n", 0),
+            # The allowlist is path-scoped: the same variable name under a
+            # synthetic path is still a violation...
+            ("lib/synthetic.py",
+             "def f(s, cmd):\n"
+             "    adb('-s', s, 'shell', cmd)\n", 1),
+            # ...while the documented exceptions pass under their real paths:
+            ("lib/device.py",
+             "def run_root(serial, cmd, timeout=120):\n"
+             "    return adb('-s', serial, 'shell', 'su', '-c', cmd)\n", 0),
+        ]
+        for idx, (rel, source, expected) in enumerate(cases):
+            with self.subTest(case=idx):
+                got = _adb_shell_quote_violations([(rel, source)])
+                self.assertEqual(len(got), expected,
+                                 f"case {idx}: {got}" if got else f"case {idx}")
 
 
 if __name__ == "__main__":
