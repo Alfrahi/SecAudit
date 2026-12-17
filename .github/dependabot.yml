@@ -19,6 +19,20 @@ updates:
     directory: "/"
     schedule:
       interval: "monthly"
+    # One batched PR per month instead of one per package: the parity rule
+    # above still needs the pyproject.toml bump pushed by hand, and doing it
+    # once per cycle beats doing it for every individual pin.
+    groups:
+      python-pins:
+        patterns:
+          - "*"
+    # websockets is frida-tools-derived, not a SecAudit dependency: the pinned
+    # frida-tools requires websockets<14, so Dependabot's 13.x→17.x PR can
+    # never resolve against the venv mirror. Revisit this ignore when the
+    # frida-tools pin itself moves (its bump re-derives the websockets pin).
+    ignore:
+      - dependency-name: "websockets"
+        versions: [">=14"]
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
