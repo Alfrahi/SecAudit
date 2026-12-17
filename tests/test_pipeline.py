@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import sys
 import tempfile
+import time
 import unittest
 import zipfile
 from pathlib import Path
@@ -655,13 +656,20 @@ class TestBatchStageContract(_Tmp):
         with mock.patch.object(C, "warn") as warn:
             rc, err_rc = PL.run_batch_stage(
                 PL.stage_spec("mobsf"), cfg=self.cfg, strict=False,
-                targets=[self.apks[0]], rule=PL.MOBSF_RULE, started=0.0, run=fn,
+                targets=[self.apks[0]], rule=PL.MOBSF_RULE,
+                # A realistic start: started=0.0 makes every run "exceed" the
+                # runtime budget on a long-uptime host, so a budget warning
+                # masked the assertion below on everything but a fresh
+                # machine (a CI runner is young enough to expose it).
+                started=time.monotonic(), run=fn,
             )
         self.assertEqual((rc, err_rc), (1, None))
         entry = C.load_run_manifest(self.wds[0])["mobsf"]
         self.assertEqual(entry["status"], "error")
         self.assertEqual(entry["reason"], "MobSF API unreachable")
-        self.assertTrue(warn.called)
+        self.assertTrue(any("wrote a fresh artefact" in str(c.args)
+                            for c in warn.call_args_list),
+                        "the fresh-artefact disagreement is announced")
 
     def test_stage_failure_partition_matches_the_targets_it_names(self):
         def fn(paths, included):
