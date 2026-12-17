@@ -273,7 +273,7 @@
   "dynamic": {
     "surface_unmatched_events": false,
     "uninstall_after": true,
-    "enable_child_gating": true,
+    "enable_child_gating": false,
     "clear_data": true,
     "max_events": 20000,
     "max_events_per_hook": 5000,

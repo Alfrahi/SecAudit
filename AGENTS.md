@@ -29,7 +29,13 @@ discrepancy and fix the right doc — don't silently pick one.
   with no lockfile, unpinned transitives are audited at latest-compatible at
   audit time — a committed lock audited with `--no-deps` is documented future
   work; it sends the pins' public names/versions to PyPI/OSV, never an APK or
-  scan artefact), `SECURITY.md` (disclosure scope: the toolkit itself; apps
+  scan artefact), `device-smoke.yml` (nightly scheduled + manual-dispatch
+  device smoke + one bounded dynamic run on the self-hosted `emulator`-labelled
+  runner per RUNBOOK §9 — provisions nothing from the pre-provisioned
+  workspace, reads no GitHub secrets, checks out the default branch with
+  `clean: false` + `persist-credentials: false`, uploads run manifests, dynamic
+  evidence and reports on red runs too, and is never push-gated), `SECURITY.md`
+  (disclosure scope: the toolkit itself; apps
   under audit are out of scope; the private channel is GitHub private
   vulnerability reporting, enabled by the owner in repository settings) and
   `CODEOWNERS` (one default rule — every
@@ -89,7 +95,7 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1956 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1959 passed,
   6 skipped (~60s). No device or network is touched, but the fixture-pipeline
   tests in `TestFindingIdentityStability` do invoke apktool/jadx, so a checkout
   that has not run `scripts/fetch_tools.py` is not assumed green. (The count is asserted
@@ -390,7 +396,9 @@ discrepancy and fix the right doc — don't silently pick one.
   events into findings is `dynamic._collect_keys()`. On Android 15 frida lists
   processes by app *label*, so `dynamic.run()` polls `adb shell pidof <pkg>`
   after spawn and inspects `adb shell ps` for companion/WebView processes. When
-  `config.json: dynamic.enable_child_gating` is `true` (default), `dynamic.run()` enables
+  `config.json: dynamic.enable_child_gating` is `true` (default `false` — on Android 15 emulators the `child-added` attach wedges
+  frida-server's dispatcher for isolated renderers *and* app-uid forks, freezing the target; enable only on proven host+image pairs,
+  and even then sandboxed renderers are resumed uninstrumented instead of attached), `dynamic.run()` enables
   Frida `child-added` gating and attaches child PIDs (falling back gracefully to
   discrete process-discovery checkpoints — post-launch, post-exercise, pre-detach — when the Frida target/session does not support child gating,
   while always resuming failed child-attach PIDs so the app never deadlocks);

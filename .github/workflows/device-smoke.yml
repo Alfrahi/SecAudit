@@ -1,0 +1,68 @@
+# Nightly dynamic-analysis device smoke (P13 Stage 2; design record in
+# RUNBOOK.md §9.3).
+#
+# Runs ONLY on the self-hosted, emulator-labelled runner documented in
+# RUNBOOK.md §9: the workspace must be pre-provisioned (tools/, .venv, .env,
+# frida cache, AVDs) because this workflow deliberately provisions nothing -
+# fetching the toolchain would need a secret and would make this the second
+# network-dependent workflow (pip-audit is the only one by design).  No
+# GitHub secrets are read or required.  The checkout pins the default branch
+# and disables both the workspace wipe (clean: false - a clean checkout would
+# delete tools/, .venv, .frida and .env from the persistent workspace) and
+# credential persistence, so arbitrary-branch code can never run with
+# workspace credentials available (workflow_dispatch can target any ref).
+# Never push- or PR-gated: a flaky device must never gate a push (same
+# posture as pip-audit).  The acceptance for any move toward gating is two
+# consecutive green scheduled runs (RUNBOOK.md §9).
+name: device-smoke
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "23 2 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  # One emulator: a manual dispatch must queue behind the nightly instead of
+  # racing it for the same device.
+  group: device-smoke
+  cancel-in-progress: false
+
+jobs:
+  device-smoke:
+    # The emulator host registered per RUNBOOK.md §9.2 (KVM, AVDs per §3, and
+    # a booted emulator - headless boots need `-gpu host`, see §4).
+    runs-on: [self-hosted, emulator]
+    timeout-minutes: 60
+    steps:
+      - name: Check out the default branch (persistent workspace, no clean)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+        with:
+          ref: main
+          clean: false
+          persist-credentials: false
+
+      - name: Environment self-check
+        run: ./sec-audit preflight
+
+      - name: Device smoke (TestDeviceSmoke, requires a live device)
+        run: .venv/bin/python -m pytest -q -k TestDeviceSmoke --requires-device
+
+      - name: Bounded dynamic run (fixture APK)
+        run: ./sec-audit all --with-dynamic --duration 30 --apk apks/sec-fixture-vuln.apk
+
+      # Triage evidence lands even on red runs; the job still fails - this is
+      # an artifact step, not error suppression.
+      - name: Upload run manifests, dynamic evidence, and reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: dynamic-smoke-artifacts
+          path: |
+            work/*/run_manifest.json
+            work/*/dynamic/
+            reports/
+          if-no-files-found: warn
+          retention-days: 14

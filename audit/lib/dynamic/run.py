@@ -225,7 +225,13 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
             child_lock = threading.Lock()
             saved = False
             detaching = False
-            child_gating_requested = bool(c.get("dynamic.enable_child_gating", True))
+            # Default OFF (mirrors default_config()): on Android 15 the
+            # child-added attach wedges frida-server's dispatcher for both
+            # isolated renderers and app-uid forks, freezing the target for
+            # the rest of the window; the in-code fallback must agree with
+            # the shipped default, not silently re-enable it for partial
+            # config dicts.
+            child_gating_requested = bool(c.get("dynamic.enable_child_gating", False))
             child_gating_active = False
             child_gating_fallback_reason: str | None = None
             instrumented_pids: set[int] = set()
@@ -417,12 +423,36 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                         c_ppid = int(getattr(child, "parent_pid", 0) or 0)
                         if cpid <= 0:
                             return
+                        # A WebView/Chromium sandboxed renderer forks with
+                        # identifier=None and parent_pid set to the
+                        # INSTRUMENTED app (frida's fork probe), so the ppid
+                        # heuristic below can never exclude it - and attaching
+                        # to the isolated process wedges frida-server's
+                        # dispatcher (the app then freezes at WebView creation
+                        # for the rest of the window).  Resolve the child's
+                        # identity first, OUTSIDE child_lock: the probe is a
+                        # bounded adb call, and holding the lock across it
+                        # would stall the pidof poll and the finalize path for
+                        # up to 5s.  Renderers are resumed uninstrumented and
+                        # recorded as a coverage gap instead of attached.
+                        c_row = DYN._resolve_process_identity(serial, cpid)
                         should_resume_only = False
                         with child_lock:
                             if detaching:
                                 should_resume_only = True
                             elif cpid in instrumented_pids:
                                 return
+                            elif DYN._is_sandboxed_renderer(c_row, c_ident):
+                                should_resume_only = True
+                                observed_processes.setdefault(
+                                    cpid,
+                                    {
+                                        "pid": cpid,
+                                        "ppid": c_ppid or spawned_pid,
+                                        "uid": c_row[0] if c_row else "",
+                                        "name": (c_row[1] if c_row else "") or c_ident or package,
+                                    },
+                                )
                             elif c_ppid and c_ppid not in instrumented_pids and package not in c_ident:
                                 should_resume_only = True
                             else:

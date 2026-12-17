@@ -98,6 +98,48 @@ def _discover_target_processes(serial: str, package: str) -> list[dict[str, Any]
     return sorted(out, key=lambda r: int(r["pid"]))
 
 
+def _resolve_process_identity(serial: str, pid: int) -> tuple[str, str] | None:
+    """UID and NAME for one pid, via a bounded ``ps -p`` (None on any failure).
+
+    Used by the child-added handler to classify a forked child before deciding
+    whether to instrument it; a single-row query keeps the callback cheap.
+    """
+    try:
+        res = D.adb(
+            "-s", serial, "shell", "ps", "-p", str(int(pid)), "-o", "UID,NAME=",
+            timeout=5,
+        )
+    except Exception:
+        return None
+    if getattr(res, "returncode", 1) != 0:
+        return None
+    parts = (res.stdout or "").strip().split(None, 1)
+    if len(parts) != 2:
+        return None
+    return parts[0], parts[1].strip()
+
+
+def _is_sandboxed_renderer(row: tuple[str, str] | None, ident: str = "") -> bool:
+    """True when a child process is a WebView/Chromium sandboxed renderer.
+
+    Attaching to these wedges frida-server (isolated-process ptrace never
+    answers), freezing the app at WebView creation - so the child-added
+    handler must resume them without instrumenting.  Name-based first
+    (``sandboxed_process``), with the Android isolated-uid range (>= 99000)
+    as the fallback; an unresolvable child is never classified as a renderer
+    on a guess alone.
+    """
+    name = ((row[1] if row else "") or ident or "").lower()
+    if "sandboxed_process" in name:
+        return True
+    if not row:
+        return False
+    try:
+        return int(row[0]) >= 99000
+    except ValueError:
+        return False
+
+
 def _merge_discovered_processes(
     observed: dict[int, dict[str, Any]],
     rows: list[dict[str, Any]],
