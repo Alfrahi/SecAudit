@@ -156,13 +156,10 @@ const classRegistry = {
     getMediaProjection: makeOverload(() => ({})),
   },
   'java.lang.System': {
-    loadLibrary: makeOverload(() => undefined),
-    load: makeOverload(() => undefined),
+    getProperty: makeOverload(() => undefined),
   },
   'java.lang.Runtime': {
-    loadLibrary: makeOverload(() => undefined),
     loadLibrary0: makeOverload(() => undefined),
-    load: makeOverload(() => undefined),
     load0: makeOverload(() => undefined),
   },
   'com.google.firebase.analytics.FirebaseAnalytics': {
@@ -213,10 +210,13 @@ invoke('android.app.NotificationManager', 'notify', 7, mockNotif);
 invoke('android.content.ClipboardManager', 'setPrimaryClip', mockClip);
 invoke('android.view.Window', 'setFlags', 0x2000, 0x2000);
 invoke('android.media.projection.MediaProjectionManager', 'createScreenCaptureIntent');
-invoke('java.lang.System', 'load', '/data/local/tmp/libpatch.so');
-invoke('java.lang.System', 'load', '/data/user/0/com.example/files/libplugin.so');
-invoke('java.lang.System', 'load', '/data/app/~~hash==/com.example/lib/arm64/libreadonly.so');
-invoke('java.lang.System', 'loadLibrary', 'native-crypto');
+// load0/loadLibrary0 take fromClass explicitly (args[0] = {} mock); the hook
+// must pass it through untouched (caller-sensitivity contract, see
+// 15_native_load.js header).
+invoke('java.lang.Runtime', 'load0', {}, '/data/local/tmp/libpatch.so');
+invoke('java.lang.Runtime', 'load0', {}, '/data/user/0/com.example/files/libplugin.so');
+invoke('java.lang.Runtime', 'load0', {}, '/data/app/~~hash==/com.example/lib/arm64/libreadonly.so');
+invoke('java.lang.Runtime', 'loadLibrary0', {}, 'native-crypto');
 invoke('com.google.firebase.analytics.FirebaseAnalytics', 'logEvent', 'login', {});
 
 process.stdout.write(JSON.stringify(emitted));
@@ -1097,7 +1097,16 @@ process.stdout.write(JSON.stringify(emitted));
         rules = {f["rule_id"] for f in res["findings"]}
         self.assertIn("DYN-PLAT-SCREEN-CAPTURE", rules)
 
-    def test_native_load_deduplicates_internal_runtime_delegation(self):
+    def test_native_load_one_event_per_load_via_innermost_hooks(self):
+        """Caller-sensitivity contract: the hook installs ONLY on
+        Runtime.load0/loadLibrary0 (fromClass-explicit), never on
+        System.load/loadLibrary or Runtime's public wrappers — a Frida
+        replacement frame between an app and a caller-sensitive method breaks
+        ART's VMStack.getStackClass1() classloader-namespace resolution
+        (Trichrome WebView: dlopen failed: libmonochrome_64.so not found).
+        A user-level load delegating System.loadLibrary -> Runtime.loadLibrary
+        -> loadLibrary0 must emit exactly ONE event, from the loadLibrary0 hop.
+        """
         harness = r"""
 const fs = require('fs');
 const path = require('path');
@@ -1115,19 +1124,18 @@ function makeOverload(fn) {
 }
 
 const classRegistry = {
-  'java.lang.Thread': {
-    currentThread() { return { getId() { return 42; }, getStackTrace: () => [] }; }
-  },
   'java.lang.System': {
     loadLibrary: makeOverload((name) => {
-      return classRegistry['java.lang.Runtime'].loadLibrary.overloads[0].implementation.call({}, name);
+      // ART: System.loadLibrary -> Runtime.loadLibrary (both unhooked).
+      return classRegistry['java.lang.Runtime'].loadLibrary.overloads[0].apply({}, [name]);
     }),
     load: makeOverload((p) => {
-      return classRegistry['java.lang.Runtime'].load.overloads[0].implementation.call({}, p);
+      return classRegistry['java.lang.Runtime'].load.overloads[0].apply({}, [p]);
     })
   },
   'java.lang.Runtime': {
     loadLibrary: makeOverload((name) => {
+      // ART: Runtime.loadLibrary -> Runtime.loadLibrary0 (the hooked pair).
       return classRegistry['java.lang.Runtime'].loadLibrary0.overloads[0].implementation.call({}, {}, name);
     }),
     loadLibrary0: makeOverload(() => undefined),
@@ -1156,9 +1164,12 @@ eval(fs.readFileSync(path.join(fridaDir, '_util.js'), 'utf8'));
 eval(fs.readFileSync(path.join(fridaDir, '15_native_load.js'), 'utf8'));
 __boot();
 
-classRegistry['java.lang.System'].loadLibrary.overloads[0].implementation.call({}, 'native-crypto');
-classRegistry['java.lang.System'].load.overloads[0].implementation.call({}, '/data/local/tmp/libpatch.so');
-classRegistry['java.lang.Runtime'].loadLibrary.overloads[0].implementation.call({}, 'direct-runtime');
+// Unhooked wrappers (implementation stays null — that is the contract) are
+// invoked via apply, and delegate into the hooked innermost pair: each
+// user-level load must surface exactly once, as loadLibrary0/load0.
+classRegistry['java.lang.System'].loadLibrary.overloads[0].apply({}, ['native-crypto']);
+classRegistry['java.lang.System'].load.overloads[0].apply({}, ['/data/local/tmp/libpatch.so']);
+classRegistry['java.lang.Runtime'].loadLibrary.overloads[0].apply({}, ['direct-runtime']);
 
 process.stdout.write(JSON.stringify(emitted));
 """
@@ -1166,22 +1177,28 @@ process.stdout.write(JSON.stringify(emitted));
         assert isinstance(events, list)
         native_events = [e for e in events if e.get("hook") == "native_load"]
         self.assertEqual(len(native_events), 3)
+        # Every event comes from the fromClass-explicit innermost pair; the
+        # caller-sensitive entry points are never named.
         self.assertEqual(
             [(e["data"]["cls"], e["data"]["method"]) for e in native_events],
             [
-                ("java.lang.System", "loadLibrary"),
-                ("java.lang.System", "load"),
-                ("java.lang.Runtime", "loadLibrary"),
+                ("java.lang.Runtime", "loadLibrary0"),
+                ("java.lang.Runtime", "load0"),
+                ("java.lang.Runtime", "loadLibrary0"),
             ],
         )
+        for e in native_events:
+            self.assertNotEqual(e["data"]["cls"], "java.lang.System")
+            self.assertNotIn(e["data"]["method"], ("loadLibrary", "load"))
 
-        # Single System.loadLibrary call yields exactly 1 finding with 1 occurrence
+        # Single loadLibrary0 event yields exactly 1 finding with 1 occurrence
         single_res = D._collect_keys([native_events[0]])
         self.assertEqual(len(single_res["findings"]), 1)
         self.assertEqual(single_res["findings"][0]["rule_id"], "DYN-NATIVE-LOAD")
         self.assertEqual(single_res["findings"][0]["occurrences"], 1)
 
-        # Raw delegation pair in _collect_keys also produces a single finding
+        # Raw wrapper+inner pair in _collect_keys also produces a single finding
+        # (defence in depth for events captured by older hook revisions)
         delegated_raw = [
             {"hook": "native_load", "data": {
                 "event": "native_library_load", "cls": "java.lang.System",
@@ -1203,6 +1220,17 @@ process.stdout.write(JSON.stringify(emitted));
         direct_res = D._collect_keys(direct_internal)
         self.assertEqual(len(direct_res["findings"]), 1)
         self.assertEqual(direct_res["findings"][0]["rule_id"], "DYN-NATIVE-LOAD")
+
+    def test_native_load_never_hooks_caller_sensitive_wrappers(self):
+        """Source-level pin for the same contract: System.load/loadLibrary and
+        Runtime's public load/loadLibrary wrappers must never be wrapped."""
+        src = (ROOT / "audit" / "frida" / "15_native_load.js").read_text()
+        self.assertNotIn("__install('java.lang.System'", src)
+        for pair in ("'loadLibrary', 'loadLibrary'", "'load', 'load'",
+                     "'loadLibrary', 'load'", "'load', 'loadLibrary'"):
+            self.assertNotIn(pair, src)
+        self.assertIn("'loadLibrary0', 'loadLibrary'", src)
+        self.assertIn("'load0', 'load'", src)
 
     def test_ipc_pending_intent_mutability_and_perf_enumeration(self):
         harness = r"""

@@ -796,7 +796,11 @@ class TestFacadePrivateReExportTax(unittest.TestCase):
         # occurrence-prose rewriter, its file-count extractor, and the
         # suffix helper (one home for the evidence format).
         "lib.static": 31,
-        "lib.dynamic": 59,
+        # 61: run.py's child-added handler resolves a forked child's
+        # identity and classifies sandboxed renderers through the facade
+        # (DYN._resolve_process_identity / DYN._is_sandboxed_renderer) so
+        # the seam stays patchable like every other session helper.
+        "lib.dynamic": 61,
     }
 
     @classmethod

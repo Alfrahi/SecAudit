@@ -318,9 +318,14 @@ class TestDynamicMultiProcessCoverage(unittest.TestCase):
             mock_ios_run.assert_called_once()
             self.assertEqual(mock_ios_run.call_args.kwargs.get("pkg"), "com.example.iospkg")
 
-    def test_default_config_enables_child_gating_with_graceful_fallback(self) -> None:
+    def test_default_config_child_gating_is_optin_with_graceful_fallback(self) -> None:
         default_cfg = C.load_config()
-        self.assertTrue(default_cfg["dynamic"]["enable_child_gating"])
+        # Default OFF: on Android 15 emulators the child-added attach wedges
+        # frida-server's dispatcher (isolated renderers AND app-uid forks),
+        # freezing the target for the rest of the window.  Gating stays
+        # opt-in for hosts where the pair is proven; the graceful fallback
+        # below still covers hosts that opt in but lack the capability.
+        self.assertFalse(default_cfg["dynamic"]["enable_child_gating"])
 
         with tempfile.TemporaryDirectory() as td:
             tmp = Path(td)

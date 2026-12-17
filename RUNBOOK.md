@@ -253,6 +253,47 @@ Consequences and options:
   persisted (`dynamic/findings.json`), uninstrumented children were recorded
   as `DYN-COVERAGE-GAP` rather than dropped, and the app was cleaned up.
 
+### Resolution (2026-12-17) — the diagnosis was wrong, the smoke is green
+
+logcat under instrumentation showed the real failure: the WebView provider
+itself aborted with `UnsatisfiedLinkError: dlopen failed: library
+"libmonochrome_64.so" not found` → `ProcessInitException` — **not** a
+frida-server/WebView interference. Two root causes, both fixed in-repo:
+
+1. **`15_native_load.js` hooked caller-sensitive ART methods.**
+   `System.load/loadLibrary` and `Runtime.load/loadLibrary` resolve the
+   linker namespace through `VMStack.getStackClass1()` — the immediate
+   caller's class. A Frida implementation replacement inserts a proxy frame,
+   so the caller class became the Frida proxy and the Trichrome WebView's
+   split-APK library (resolvable only through the WebView classloader
+   namespace) failed to load, killing the app at WebView creation. Fixed by
+   hooking only `Runtime.load0/loadLibrary0`, which take `fromClass` as an
+   explicit argument (see the contract header in that file).
+2. **Child-gating attach wedged on forked children.** With gating enabled,
+   the `child-added` attach wedged frida-server's one-device dispatcher — for
+   the isolated WebView renderer *and* for a plain app-uid fork — freezing
+   the app for the rest of the window (verified live: `CHILD-ADDED pid=…
+   identifier=None origin='fork' parent_pid=<app>`). Fixes: sandboxed
+   renderers are resolved via `ps` and resumed uninstrumented (recorded as
+   `DYN-COVERAGE-GAP`), and `dynamic.enable_child_gating` now defaults to
+   `false` (opt-in on proven host+image pairs; checkpoint discovery still
+   records children as coverage gaps).
+
+A **frida-server 17.32.0 caveat** discovered while bisecting: its CModule
+compiler cannot compile the frida-java-bridge's ART trampoline source
+(`compilation failed: module.c:431: cannot take address of non-memory
+expression` — server-side, independent of client version), which silently
+kills ALL Java instrumentation. The venv is back on the pinned
+`frida==17.26.2` / `frida-tools==14.13.1` (== requirements.txt/pyproject).
+Re-test both sides of any future frida bump before trusting it.
+
+Result: `pytest -k TestDeviceSmoke --requires-device` green twice
+consecutively on this host (last run: 23 findings / 104 events at the
+smoke's 12 s duration — asserts are ≥7/≥15 — with all composition
+asserts passing: `CRYPTO-NOIV` refuted-by-observation, `WEB-SSL-ERROR`
+corroborated, all three titled findings). §2/§7's frida pair (17.26.2 /
+17.26.2) remains the known-good baseline.
+
 ## 8. Host-specific troubleshooting (beyond README §Troubleshooting)
 
 | Symptom | Cause / fix |
@@ -278,7 +319,7 @@ was recorded on.
 | **KVM acceleration** | `ls /dev/kvm`; CPU virtualization flags (`vmx`/`svm`) | `/dev/kvm` present, **40** VMX flags |
 | AVDs per §3 (`Root` = `device.emulator_default`) | `./sec-audit preflight` → `emulator AVDs` | `Default`, `PlayStore`, `Root` |
 | **Bootable emulator** (§4) | headless with `-gpu host`, or windowed | both verified — headless boots in ~18 s |
-| frida-server cached (first download needs network **once**) | `ls .frida/` | `frida-server-17.26.2-android-x86_64` + sha256 |
+| frida-server cached (first download needs network **once**) | `ls .frida/` | `17.26.2` (known-good) + `17.32.0` cached; 17.32.0 cannot compile the java bridge — see §7 Resolution |
 | MobSF container up (§6) | `./sec-audit mobsf status` | HTTP 200 |
 | NVD cache warm (§5) | `tools/dependency-check/data/odc.mv.db` exists | primed |
 
@@ -309,21 +350,28 @@ was recorded on.
    `.venv`, `.frida` and `.env` — and `persist-credentials: false`) so
    arbitrary-branch code never runs with workspace credentials available.
 
-### What the planned nightly workflow runs (design record — no file committed)
+### What the nightly workflow runs (committed 2026-12-17: `.github/workflows/device-smoke.yml`)
 
 `workflow_dispatch` + nightly `cron`, never `push`/`pull_request` — a flaky
 device must never gate a push (mirrors the pip-audit trigger posture). Steps:
 preflight → device smoke (`--requires-device`) → one bounded
 `./sec-audit all --with-dynamic --duration 30 --apk apks/sec-fixture-vuln.apk`
-→ upload `run_manifest.json` + `reports/` as artifacts, **60-minute** timeout.
+→ upload `run_manifest.json`, `work/*/dynamic/` and `reports/` as artifacts
+(`if: always()`, so triage evidence lands on red runs too), **60-minute**
+timeout, single `concurrency` group (one emulator — a manual dispatch queues
+behind the nightly). The checkout pins the default branch (`ref: main`) with
+`clean: false` + `persist-credentials: false`, and no step reads a GitHub
+secret.
 
 ### Spike results on this host (2026-12-16)
 
 | Check | Command | Result |
 |---|---|---|
 | KVM | `ls /dev/kvm`; CPU flags | present; 40 VMX flags |
-| Device smoke | `pytest -k TestDeviceSmoke --requires-device` | **FAILED — same signature as §7**: 5 findings / 17 hook events (asserts ≥ 7), 106.5 s. Environmental, not a regression |
-| Bounded dynamic run | `./sec-audit all --with-dynamic --duration 30 --apk apks/sec-fixture-vuln.apk` | **exit 0**; `dynamic` stage `ok` (35.9 s incl. frida setup, budget 600 s), 8 findings / 28 hook events, 6 uninstrumented processes recorded as `DYN-COVERAGE-GAP`, report dedupe 64 → 57 |
+| Device smoke (2026-12-16, pre-fix) | `pytest -k TestDeviceSmoke --requires-device` | **FAILED — same signature as §7**: 5 findings / 17 hook events (asserts ≥ 7), 106.5 s. Environmental, not a regression |
+| Bounded dynamic run (2026-12-16, pre-fix) | `./sec-audit all --with-dynamic --duration 30 --apk apks/sec-fixture-vuln.apk` | **exit 0**; `dynamic` stage `ok` (35.9 s incl. frida setup, budget 600 s), 8 findings / 28 hook events, 6 uninstrumented processes recorded as `DYN-COVERAGE-GAP`, report dedupe 64 → 57 |
+| Device smoke (2026-12-17, post-fix) | same command | **PASSED twice consecutively** (15.1 s / 16.5 s; last run 23 findings / 104 hook events) — the §7 Resolution fixes landed |
+| Bounded dynamic run (2026-12-17, post-fix) | same command | **exit 0**; 23 dynamic findings / 104 hook events, report rendered, dedupe 79 → 68 |
 
 **Blocker recorded honestly:** the pipeline-with-dynamic is green on this
 host, but the *device smoke* is red for the §7 WebView/frida reason, so the
@@ -333,6 +381,12 @@ a time: newer system image, newer frida-server, or a physical device) must
 land and produce a green device smoke before the nightly can go up; the
 acceptance criterion (two consecutive green scheduled runs) is measurable
 only after that.
+
+**Resolved 2026-12-17:** the smoke redness was in-repo (§7 Resolution), not
+environmental — the device smoke is green, so Stage 2 (the workflow committed
+in §9.3) is unblocked. The §7 "newer frida-server" variable is
+answered: frida-server 17.32.0 cannot compile the java bridge (see §7
+Resolution); the known-good pair remains 17.26.2/17.26.2.
 
 ### Flake triage (for the first scheduled runs)
 

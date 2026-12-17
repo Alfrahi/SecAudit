@@ -218,6 +218,9 @@ class TestDynamicRobustness(unittest.TestCase):
             stack.enter_context(mock.patch.object(DEV, "uninstall", side_effect=fake_uninstall))
             stack.enter_context(mock.patch.object(INV, "package_of", return_value="com.example.testapp"))
             stack.enter_context(mock.patch.dict(sys.modules, {"frida": fake_frida}))
+            # This test exercises the child-gating path itself, which is
+            # opt-in since the default flipped to false (Android-15 wedge).
+            self.cfg.setdefault("dynamic", {})["enable_child_gating"] = True
             # Shrink the watchdog so the test stays fast; the wedged worker still
             # outlives it by two orders of magnitude.
             stack.enter_context(mock.patch("lib.dynamic.run._CHILD_ATTACH_TIMEOUT_SEC", 0.4))
@@ -259,6 +262,144 @@ class TestDynamicRobustness(unittest.TestCase):
         # this run is proxy-free, so no device proxy residue is expected
         self.assertEqual(calls["cleared"], 0)
         self.assertEqual(calls["uninstalled"], ["com.example.testapp"])
+
+    def test_sandboxed_renderer_children_are_resumed_never_attached(self):
+        # A WebView sandboxed renderer forks with identifier=None and
+        # parent_pid = the instrumented app (verified live on Android 15:
+        # CHILD-ADDED pid=13599 identifier=None path=None origin='fork'
+        # parent_pid=13578), so the ppid heuristic cannot exclude it and the
+        # attach wedges frida-server's dispatcher - the app then freezes at
+        # WebView creation and the whole observation window is lost.  The
+        # handler must resolve the child's identity and resume renderers
+        # uninstrumented instead.
+        import threading as _th
+        import contextlib
+        from types import SimpleNamespace
+
+        renderer_pid = 13599
+        calls = {"uninstalled": [], "cleared": 0, "child_added": None,
+                 "attached": [], "resumed": []}
+        registered = _th.Event()
+
+        class FakeScript:
+            def on(self, event, cb):
+                pass
+
+            def load(self):
+                pass
+
+            def detach(self):
+                pass
+
+        class FakeSession:
+            def create_script(self, js):
+                return FakeScript()
+
+            def detach(self):
+                pass
+
+            def enable_child_gating(self):
+                return True
+
+        class Device:
+            def spawn(self, pkg):
+                return 4242
+
+            def attach(self, pid):
+                calls["attached"].append(int(pid))
+                return FakeSession()
+
+            def resume(self, pid):
+                calls["resumed"].append(int(pid))
+
+            def on(self, event, cb):
+                if event == "child-added":
+                    calls["child_added"] = cb
+                    registered.set()
+
+            def off(self, event, cb):
+                pass
+
+        fake_frida = SimpleNamespace(get_device=lambda serial, timeout=10: Device())
+
+        def fake_adb(*args, **kwargs):
+            a = list(args)
+            if "pidof" in a:
+                return CompletedProcess(a, 0, "4242\n", "")
+            if "-p" in a and str(renderer_pid) in a:
+                return CompletedProcess(
+                    a, 0,
+                    "99002 com.google.android.webview:sandboxed_process0:"
+                    "org.chromium.content.app.SandboxedProcessService0:0\n", "")
+            return CompletedProcess(a, 0, "", "")
+
+        stack = contextlib.ExitStack()
+        try:
+            stack.enter_context(mock.patch.object(DEV, "select_device", return_value="emulator-5554"))
+            stack.enter_context(mock.patch.object(FS, "ensure_running", return_value=True))
+            stack.enter_context(mock.patch.object(DEV, "pkg_installed", return_value=True))
+            stack.enter_context(mock.patch.object(DEV, "install", return_value=True))
+            stack.enter_context(mock.patch.object(DEV, "clear_data"))
+            stack.enter_context(mock.patch.object(DEV, "adb", side_effect=fake_adb))
+            stack.enter_context(mock.patch.object(DEV, "uninstall",
+                                                  side_effect=lambda s, p: calls["uninstalled"].append(p) or True))
+            stack.enter_context(mock.patch.object(INV, "package_of", return_value="com.example.testapp"))
+            stack.enter_context(mock.patch.dict(sys.modules, {"frida": fake_frida}))
+            # Gating path under test — opt-in since the default flipped.
+            self.cfg.setdefault("dynamic", {})["enable_child_gating"] = True
+            stack.enter_context(mock.patch("lib.dynamic.run._DETACH_TIMEOUT_SEC", 2.0))
+            stack.enter_context(mock.patch("lib.dynamic.run._SPAWN_TIMEOUT_SEC", 5.0))
+
+            def _fire_child_added():
+                registered.wait(5)
+                cb = calls["child_added"]
+                if cb is None:
+                    return
+                cb(SimpleNamespace(pid=renderer_pid, identifier=None,
+                                   origin="fork", parent_pid=4242))
+
+            helper = _th.Thread(target=_fire_child_added, daemon=True)
+            helper.start()
+            try:
+                rc = D.run([self.apk], duration=1, via_proxy=False, cfg=self.cfg)
+            finally:
+                helper.join(5)
+        finally:
+            stack.close()
+
+        self.assertEqual(rc, 0)
+        # The renderer was never attached - the wedge never started - and it
+        # was resumed so the app's WebView creation completes.
+        self.assertNotIn(renderer_pid, calls["attached"])
+        self.assertIn(renderer_pid, calls["resumed"])
+        outdir = self.p / "work" / "test" / "dynamic"
+        findings = (C.read_json(outdir / "findings.json") or {})
+        cov = findings.get("process_coverage") or {}
+        obs = {int(r["pid"]): r for r in cov.get("observed_processes", [])}
+        self.assertIn(renderer_pid, obs, "renderer must be recorded as observed")
+        self.assertEqual(obs[renderer_pid].get("uid"), "99002")
+        self.assertIn("sandboxed_process0", str(obs[renderer_pid].get("name")))
+        uninst = {int(r["pid"]) for r in cov.get("uninstrumented_processes", [])}
+        self.assertIn(renderer_pid, uninst, "renderer must be a recorded coverage gap")
+
+    def test_sandboxed_renderer_classification_rules(self):
+        # Pure classifier: name-based first, isolated-uid fallback, and no
+        # guess-based classification of unresolvable children.
+        self.assertTrue(D._is_sandboxed_renderer(
+            ("99002", "com.google.android.webview:sandboxed_process0:x")))
+        self.assertTrue(D._is_sandboxed_renderer(
+            ("10211", "com.example.testapp:sandboxed_process0")))
+        self.assertTrue(D._is_sandboxed_renderer(
+            ("99002", "")), "isolated uid alone is sufficient")
+        self.assertFalse(D._is_sandboxed_renderer(
+            ("10211", "com.example.testapp")), "app-uid companion stays attachable")
+        self.assertFalse(D._is_sandboxed_renderer(
+            ("10211", "com.example.testapp:remote")))
+        self.assertFalse(D._is_sandboxed_renderer(
+            None, ""), "unresolvable identity is never classified on a guess")
+        self.assertFalse(D._is_sandboxed_renderer(None, "com.example.testapp:remote"))
+        self.assertFalse(D._is_sandboxed_renderer(
+            ("notanumber", "com.example.testapp")), "non-numeric uid degrades to False")
 
     def test_crash_path_persists_events_and_cleans_up(self):
         # A per-target instrumentation failure keeps its evidence, its cleanup
@@ -697,7 +838,11 @@ class TestDynamicRobustness(unittest.TestCase):
 
     def test_dynamic_config_validation_for_clear_data_and_exercise(self):
         cfg = C.load_config()
-        self.assertTrue(cfg["dynamic"]["enable_child_gating"])
+        # Default OFF: on Android 15 emulators the child-added attach wedges
+        # frida-server's dispatcher (isolated renderers AND app-uid forks),
+        # freezing the target for the rest of the window; enable only where
+        # the host+image pair is proven.
+        self.assertFalse(cfg["dynamic"]["enable_child_gating"])
         self.assertTrue(cfg["dynamic"]["clear_data"])
         self.assertEqual(cfg["dynamic"]["exercise"], "none")
         self.assertEqual(C.validate_config(cfg), [])

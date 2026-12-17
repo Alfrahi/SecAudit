@@ -145,9 +145,11 @@ from .run import run
 from .session import (
     _attach_android_target,
     _discover_target_processes,
+    _is_sandboxed_renderer,
     _launchable_activity,
     _launch_app,
     _merge_discovered_processes,
+    _resolve_process_identity,
 )
 
 
@@ -187,10 +189,12 @@ __all__ = [
     "_is_component_effectively_exported", "_is_legacy_crypto_alg",
     "_is_protected_system_action", "_is_safe_action", "_is_safe_component",
     "_is_safe_package", "_is_safe_uri", "_is_unsafe_ui_label",
-    "_launch_app", "_launchable_activity", "_load_manifest_for_exercise",
+    "_is_sandboxed_renderer", "_launch_app", "_launchable_activity",
+    "_load_manifest_for_exercise",
     "_merge_discovered_processes", "_norm_ev", "_normalize_component_name",
     "_permission_skip_reason", "_persist", "_platform_trust_manager",
     "_positive_bound", "_recover_to_package", "_resolve_exercise_mode",
+    "_resolve_process_identity",
     "_run_component_exerciser", "_run_ui_exerciser", "_sanitize_host",
     "_sanitize_path_hint", "_synthesize_uris_for_filter",
 ]

@@ -158,7 +158,10 @@ Dockerfile.analyzers  reproducible container image pre-installing optional CLI a
                     compare_runs.py reproducibility + regression gate)) plus
                     pip-audit.yml (weekly scheduled + manual-dispatch advisory scan
                     over the pins; the only network-dependent workflow, never
-                    push-gated)
+                    push-gated) and device-smoke.yml (nightly scheduled +
+                    manual-dispatch device smoke + bounded dynamic run on the
+                    self-hosted emulator runner, RUNBOOK §9; provisions
+                    nothing, reads no secrets, never push-gated)
 ```
 
 `work/`, `reports/`, `.frida/`, `.mobsf/`, `apks/*` are git-ignored output; the
@@ -668,7 +671,7 @@ machine-specific absolute paths.
            // "ipsw") and analyzers.rizin.binary, and both degrade to unavailable
 
   "dynamic": { "surface_unmatched_events": false, "uninstall_after": true,
-               "enable_child_gating": true, "clear_data": true,
+               "enable_child_gating": false, "clear_data": true,
                "max_events": 20000, "max_events_per_hook": 5000,
                "exercise": "none", "exercise_max_components": 25,
                "exercise_ui_steps": 15, "exercise_monkey_events": 25 },
@@ -1621,8 +1624,16 @@ On Android 15, `frida` enumerates processes by app *label* (e.g. "Vuln
 Fixture"), not package name. The toolkit spawns the package directly, attaches
 to that spawned PID, and polls `adb shell pidof <package>` plus `adb shell ps`
 to detect child/companion processes (`:remote`, WebView `sandboxed_process*`) or
-re-spawned PIDs. `dynamic.enable_child_gating` defaults to `true`, enabling
-Frida child gating (`child-added`) to attach forked child PIDs; when the Frida
+re-spawned PIDs. `dynamic.enable_child_gating` defaults to `false`: on
+Android 15 emulators the `child-added` attach wedges frida-server's one-device
+dispatcher — for the WebView's isolated sandboxed renderers *and* for plain
+app-uid forks — freezing the target for the rest of the window (the resumed
+renderer never answers, and once one call wedges even the cleanup `resume`
+cannot go through). Enable it only where the host+image pair is proven. When
+enabled, `dynamic.run()` attaches forked child PIDs; WebView/Chromium
+sandboxed renderers (resolved via a bounded `ps` identity check) are resumed
+uninstrumented and recorded as a coverage gap instead of attached, because
+attaching to the isolated process is the wedge itself. When the Frida
 device/session lacks child-gating support, `dynamic.run()` cleans up any
 registered listener, falls back gracefully to discrete process-discovery
 checkpoints (post-launch, post-exercise, pre-detach — recording
@@ -2984,7 +2995,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1956 passed, 6 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1959 passed, 6 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

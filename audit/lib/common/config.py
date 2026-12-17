@@ -1004,7 +1004,7 @@ def default_config() -> dict:
         "dynamic": {
             "surface_unmatched_events": False,
             "uninstall_after": True,
-            "enable_child_gating": True,
+            "enable_child_gating": False,
             "clear_data": True,
             "max_events": 20000,
             "max_events_per_hook": 5000,
