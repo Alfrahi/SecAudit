@@ -65,7 +65,16 @@ class TestMobsfService(unittest.TestCase):
         from lib import mobsf as M
 
         calls, fake_run = self._fake_docker(inspect="missing")
-        with mock.patch.object(C, "run", fake_run), \
+        seen: dict = {}
+
+        def recording_run(cmd, **kwargs):
+            if cmd[:2] == ["docker", "run"]:
+                env_path = cmd[cmd.index("--env-file") + 1]
+                seen["mode"] = os.stat(env_path).st_mode & 0o777
+                seen["content"] = Path(env_path).read_text()
+            return fake_run(cmd, **kwargs)
+
+        with mock.patch.object(C, "run", recording_run), \
              mock.patch.object(M, "_api_status", return_value=200), \
              mock.patch.dict(os.environ, {"TEST_MOBSF_KEY": "container_token"}):
             self.assertEqual(M.start(), 0)
@@ -75,18 +84,33 @@ class TestMobsfService(unittest.TestCase):
         self.assertIn("--name", cmd)
         self.assertEqual(cmd[cmd.index("--name") + 1], "mobsf-audit")
         self.assertIn("opensecurity/mobile-security-framework-mobsf:latest", cmd)
-        # the key the container gets is the key our API calls use
-        env = [a for a in cmd if a.startswith("MOBSF_API_KEY=")]
-        self.assertEqual(len(env), 1)
-        self.assertEqual(env[0].split("=", 1)[1], "container_token")
         self.assertIn("127.0.0.1:8000:8000", cmd)
+        # the key the container gets is the key our API calls use — it rides
+        # a 0600 --env-file, never the docker run argv (the process table and
+        # `docker inspect` would expose an `-e KEY=VALUE`)
+        self.assertNotIn("-e", cmd)
+        self.assertFalse(any(a.startswith("MOBSF_API_KEY=") for a in cmd),
+                         "the container key must not appear on argv")
+        self.assertIn("--env-file", cmd)
+        self.assertEqual(seen["mode"], 0o600)
+        self.assertEqual(seen["content"], "MOBSF_API_KEY=container_token\n")
+        # the throwaway file is deleted once docker run returns
+        self.assertFalse(Path(cmd[cmd.index("--env-file") + 1]).exists())
 
     def test_generated_key_is_private_and_reused_by_a_later_run(self):
         from lib import mobsf as M
 
         with mock.patch.dict(os.environ, {}, clear=True):
             calls, fake_run = self._fake_docker(inspect="missing")
-            with mock.patch.object(C, "run", fake_run), \
+            env_seen: dict = {}
+
+            def recording_run(cmd, **kwargs):
+                if cmd[:2] == ["docker", "run"]:
+                    p = Path(cmd[cmd.index("--env-file") + 1])
+                    env_seen["content"] = p.read_text()
+                return fake_run(cmd, **kwargs)
+
+            with mock.patch.object(C, "run", recording_run), \
                  mock.patch.object(M, "_api_status", return_value=200):
                 self.assertEqual(M.start(), 0)
             kf = M.key_file()
@@ -97,8 +121,34 @@ class TestMobsfService(unittest.TestCase):
             self.assertEqual(len(generated), 32)
             url, headers = M._api()
             self.assertEqual(headers["Authorization"], generated)
-        env = [c for c in calls if c[:2] == ["docker", "run"]][0]
-        self.assertIn(f"MOBSF_API_KEY={generated}", env)
+            # the generated key reached the container through the env file
+            self.assertEqual(env_seen["content"], f"MOBSF_API_KEY={generated}\n")
+
+    def test_container_env_file_is_private_and_transient(self):
+        """The env file is 0600 while docker runs and deleted afterwards —
+        including when the docker run itself fails."""
+        from lib import mobsf as M
+
+        for rc in (0, 1):
+            with self.subTest(returncode=rc):
+                calls, fake_run = self._fake_docker(inspect="missing")
+                seen: dict = {}
+
+                def recording_run(cmd, **kwargs):
+                    if cmd[:2] == ["docker", "run"]:
+                        env_path = cmd[cmd.index("--env-file") + 1]
+                        seen["path"] = env_path
+                        seen["mode"] = os.stat(env_path).st_mode & 0o777
+                        if rc:
+                            return CompletedProcess(cmd, 1, "", "simulated docker failure")
+                    return fake_run(cmd, **kwargs)
+
+                with mock.patch.object(C, "run", recording_run), \
+                     mock.patch.object(M, "_api_status", return_value=200), \
+                     mock.patch.dict(os.environ, {"TEST_MOBSF_KEY": "container_token"}):
+                    self.assertEqual(M.start(), 1 if rc else 0)
+                self.assertEqual(seen["mode"], 0o600)
+                self.assertFalse(Path(seen["path"]).exists())
 
     def test_running_container_is_reused_not_recreated(self):
         from lib import mobsf as M

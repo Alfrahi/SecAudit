@@ -2,6 +2,7 @@
 
 import io
 import json
+import os
 import stat
 import sys
 import tempfile
@@ -56,6 +57,96 @@ class TestScaCommandBuilder(unittest.TestCase):
         cmd = self._command_for([Path("solo.jar")])
         self.assertEqual(cmd.count("-s"), 1)
         self.assertEqual(cmd[cmd.index("-s") + 1], "solo.jar")
+
+
+class TestScaNvdKeyChannel(unittest.TestCase):
+    """The NVD API key must never ride argv: a value on the dependency-check
+    command line is readable from the process table for the whole (hour-long)
+    scan, so it travels in a 0600 throwaway ``--propertyfile`` instead
+    (dependency-check 13.x has no environment channel for the key)."""
+
+    KEY = "SYNTHETIC-NVD-KEY-FOR-TESTS"
+
+    def _launch(self, fake_run=None):
+        """Run `_run_dc` with mocked tool/run seams (custom runner optional)."""
+        from lib import sca as SCA
+
+        seen: dict = {}
+
+        def default_run(cmd, **kwargs):
+            seen["cmd"] = list(cmd)
+            return CompletedProcess(cmd, 0, "", "")
+
+        with tempfile.TemporaryDirectory() as td:
+            script = Path(td) / "dependency-check.sh"
+            script.write_text("#!/bin/sh\nexit 0\n")
+            with mock.patch.object(C, "tool", return_value=str(script)), \
+                 mock.patch.object(C, "run", fake_run or default_run), \
+                 mock.patch.dict(os.environ, {"NVD_API_KEY": self.KEY}):
+                SCA._run_dc([Path("a.jar")], Path(td) / "out", "proj")
+        return seen
+
+    def test_key_never_reaches_argv_and_file_is_transient(self):
+        captured: dict = {}
+
+        def fake_run(cmd, **kwargs):
+            captured["cmd"] = list(cmd)
+            prop = cmd[cmd.index("--propertyfile") + 1]
+            captured["mode"] = os.stat(prop).st_mode & 0o777
+            captured["content"] = Path(prop).read_text()
+            return CompletedProcess(cmd, 0, "", "")
+
+        self._launch(fake_run)
+        cmd = captured["cmd"]
+        self.assertNotIn("--nvdApiKey", cmd)
+        for arg in cmd:
+            self.assertNotIn(self.KEY, str(arg), "key leaked onto argv")
+        self.assertIn("--propertyfile", cmd)
+        self.assertEqual(captured["mode"], 0o600)
+        self.assertEqual(captured["content"], f"nvd.api.key={self.KEY}\n")
+        # the throwaway file is deleted once the scan process has exited
+        self.assertFalse(
+            Path(cmd[cmd.index("--propertyfile") + 1]).exists())
+
+    def test_key_file_is_cleaned_up_when_the_scan_fails(self):
+        captured: dict = {}
+
+        def fake_run(cmd, **kwargs):
+            captured["cmd"] = list(cmd)
+            raise OSError("simulated scan launch failure")
+
+        with tempfile.TemporaryDirectory() as td:
+            script = Path(td) / "dependency-check.sh"
+            script.write_text("#!/bin/sh\nexit 0\n")
+            with mock.patch.object(C, "tool", return_value=str(script)), \
+                 mock.patch.object(C, "run", fake_run), \
+                 mock.patch.dict(os.environ, {"NVD_API_KEY": self.KEY}):
+                with self.assertRaises(OSError):
+                    from lib import sca as SCA
+
+                    SCA._run_dc([Path("a.jar")], Path(td) / "out", "proj")
+        self.assertIn("--propertyfile", captured["cmd"])
+        self.assertFalse(
+            Path(captured["cmd"][captured["cmd"].index("--propertyfile") + 1]).exists())
+
+    def test_no_key_means_no_property_file(self):
+        with tempfile.TemporaryDirectory() as td:
+            from lib import sca as SCA
+
+            seen: dict = {}
+
+            def fake_run(cmd, **kwargs):
+                seen["cmd"] = list(cmd)
+                return CompletedProcess(cmd, 0, "", "")
+
+            script = Path(td) / "dependency-check.sh"
+            script.write_text("#!/bin/sh\nexit 0\n")
+            with mock.patch.object(C, "tool", return_value=str(script)), \
+                 mock.patch.object(C, "run", fake_run), \
+                 mock.patch.dict(os.environ, {}, clear=True):
+                SCA._run_dc([Path("a.jar")], Path(td) / "out", "proj")
+        self.assertNotIn("--propertyfile", seen["cmd"])
+        self.assertNotIn("--nvdApiKey", seen["cmd"])
 
     def test_sca_report_parsing_structure(self):
         from lib import sca as SCA

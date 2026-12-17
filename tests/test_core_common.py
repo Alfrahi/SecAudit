@@ -159,6 +159,97 @@ class TestCommon(unittest.TestCase):
         self.assertEqual(partial_env.get("JAVA_HOME"), "/tmp/java")
         self.assertEqual(partial_env.get("HOST_MARKER"), "1")
 
+    def test_isolated_marker_path_is_used_verbatim(self):
+        """The SECAUDIT_PLUGIN_ISOLATED marker path replaces the environment
+        wholesale: every variable the caller put in the dict reaches the
+        child, and nothing from the host environment is re-merged over it."""
+        probe = (
+            "import json, os;"
+            "print(json.dumps({k: os.environ.get(k) for k in ("
+            "'SECAUDIT_PLUGIN_ISOLATED', 'ISOLATED_EXTRA', 'MOBSF_API_KEY')}))"
+        )
+        env = {"SECAUDIT_PLUGIN_ISOLATED": "1", "ISOLATED_EXTRA": "keep-me"}
+        with mock.patch.dict(os.environ, {"MOBSF_API_KEY": "synthetic-host-key"}):
+            out = C.run([sys.executable, "-c", probe], env=env)
+            seen = json.loads(out.stdout)
+        self.assertEqual(seen.get("ISOLATED_EXTRA"), "keep-me")
+        self.assertIsNone(seen.get("MOBSF_API_KEY"))
+
+    def test_default_merge_strips_credential_shaped_names(self):
+        """The backward-compatible overlay merge inherits the host environment,
+        so credential-shaped names are stripped from both the inherited
+        environment and the overlay itself — ordinary names pass through, and
+        a dropped *overlay* key is announced (names only, never values)."""
+        probe = (
+            "import json, os;"
+            "print(json.dumps({k: os.environ.get(k) for k in ("
+            "'MOBSF_API_KEY', 'ZAP_API_KEY', 'NVD_API_KEY',"
+            "'SECAUDIT_TOOLCHAIN_TOKEN', 'GH_TOKEN', 'GITHUB_TOKEN',"
+            "'GOOGLE_APPLICATION_CREDENTIALS', 'AWS_SECRET_ACCESS_KEY',"
+            "'AZURE_CLIENT_SECRET', 'DEPLOY_PASSWORD', 'MYAPP_APIKEY',"
+            "'DOCKER_PASS', 'REGISTRY_SECRETS',"
+            "'HOST_MARKER', 'JAVA_HOME')}))"
+        )
+        ambient = {
+            "MOBSF_API_KEY": "synthetic-mobsf-key",
+            "ZAP_API_KEY": "synthetic-zap-key",
+            "NVD_API_KEY": "synthetic-nvd-key",
+            "SECAUDIT_TOOLCHAIN_TOKEN": "synthetic-toolchain-token",
+            "GH_TOKEN": "synthetic-gh-token",
+            "GITHUB_TOKEN": "synthetic-github-token",
+            "GOOGLE_APPLICATION_CREDENTIALS": "/synthetic/credentials.json",
+            "AWS_SECRET_ACCESS_KEY": "synthetic-aws-secret",
+            "AZURE_CLIENT_SECRET": "synthetic-azure-secret",
+            "DEPLOY_PASSWORD": "synthetic-deploy-password",
+            "MYAPP_APIKEY": "synthetic-app-apikey",
+            "HOST_MARKER": "1",
+        }
+        overlay_dropped: list[str] = []
+        with mock.patch.dict(os.environ, ambient), \
+             mock.patch.object(C, "warn",
+                               side_effect=lambda m: overlay_dropped.append(m)
+                               if "overlay" in m else None):
+            out = C.run([sys.executable, "-c", probe],
+                        env={"JAVA_HOME": "/tmp/java",
+                             "DOCKER_PASS": "synthetic-registry-pass"})
+            seen = json.loads(out.stdout)
+        for stripped in ("MOBSF_API_KEY", "ZAP_API_KEY", "NVD_API_KEY",
+                         "SECAUDIT_TOOLCHAIN_TOKEN", "GH_TOKEN", "GITHUB_TOKEN",
+                         "GOOGLE_APPLICATION_CREDENTIALS", "AWS_SECRET_ACCESS_KEY",
+                         "AZURE_CLIENT_SECRET", "DEPLOY_PASSWORD", "MYAPP_APIKEY",
+                         "DOCKER_PASS", "REGISTRY_SECRETS"):
+            self.assertIsNone(seen.get(stripped), stripped)
+        self.assertEqual(seen.get("HOST_MARKER"), "1")
+        self.assertEqual(seen.get("JAVA_HOME"), "/tmp/java")
+        # the overlay drop is loud (names only) so a deliberate hand-off can
+        # never quietly become a keyless run
+        self.assertEqual(len(overlay_dropped), 1, overlay_dropped)
+        self.assertIn("DOCKER_PASS", overlay_dropped[0])
+        self.assertNotIn("synthetic", overlay_dropped[0])
+
+    def test_credential_env_key_predicate(self):
+        """The denylist matches the credential-shaped suffixes (singular and
+        plural), the explicit CI/cloud names and the AZURE_ prefix family —
+        and nothing else that toolchains legitimately need."""
+        from lib.common.exec import is_credential_env_key
+        for name in ("MOBSF_API_KEY", "ZAP_API_KEY", "NVD_API_KEY",
+                     "SECAUDIT_TOOLCHAIN_TOKEN", "GH_TOKEN", "GITHUB_TOKEN",
+                     "GITLAB_TOKEN", "GITEA_TOKEN", "GOOGLE_APPLICATION_CREDENTIALS",
+                     "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY",
+                     "AWS_SESSION_TOKEN", "AZURE_CLIENT_SECRET",
+                     "AZURE_TENANT_ID", "myapp_PASSWORD", "MYAPP_TOKEN",
+                     "X_API_KEY", "MYAPP_SECRET", "SVC_PASSWD",
+                     "SERVICE_APIKEY", "DOCKER_PASS", "PGPASS",
+                     "REGISTRY_PASS", "MYAPP_SECRETS", "DEPLOY_PASSWORDS",
+                     "SERVICE_KEYS"):
+            self.assertTrue(is_credential_env_key(name), name)
+        for name in ("PATH", "HOME", "LANG", "TMPDIR", "JAVA_HOME",
+                     "ANDROID_HOME", "ANDROID_SDK_ROOT", "ANDROID_SERIAL",
+                     "DISPLAY", "DOCKER_HOST", "DOCKER_CONFIG",
+                     "DOCKER_TLS_VERIFY", "SECAUDIT_LOG_TS",
+                     "SECAUDIT_FRIDA_SHA256"):
+            self.assertFalse(is_credential_env_key(name), name)
+
     def test_redact_leaves_non_secret_json_alone(self):
         """Over-redaction is a real cost: ordinary keys keep their values."""
         for sample in ('{"app_name": "My Cool Application"}',

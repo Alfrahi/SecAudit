@@ -16,6 +16,7 @@ import os
 import re
 import secrets
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 from typing import Any
@@ -497,6 +498,29 @@ def _docker_required() -> None:
 IMAGE_REF_LABEL = "secaudit.image_ref"
 
 
+def _container_env_file(key: str) -> str:
+    """Write the container API key to a throwaway 0600 ``--env-file``.
+
+    The docker CLI reads each ``KEY=VALUE`` line of the file into the
+    container's environment, so the key never appears on the ``docker run``
+    argv (where the process table and ``docker inspect`` would expose it for
+    as long as the command runs).  The caller deletes the file once
+    ``docker run`` has returned.
+    """
+    fd, name = tempfile.mkstemp(prefix=".secaudit-mobsf-env-", suffix=".txt")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(f"MOBSF_API_KEY={key}\n")
+        os.chmod(name, 0o600)
+    except Exception:
+        try:
+            os.unlink(name)
+        except OSError:
+            pass
+        raise
+    return name
+
+
 def _container_label(name: str) -> str:
     """The reference the container was created from, or "" when unstamped."""
     p = C.run(["docker", "inspect", "-f",
@@ -591,21 +615,31 @@ def start() -> int:
             C.warn(f"docker start {name} failed: {(p.stderr or '').strip()[:300]}")
             return 1
     else:
-        cmd = ["docker", "run", "-d", "--name", name,
-               "-p", f"127.0.0.1:{port}:{CONTAINER_LISTEN_PORT}",
-               "-e", f"MOBSF_API_KEY={key}"]
-        if is_pinned():
-            cmd += ["--label", f"{IMAGE_REF_LABEL}={image}"]
-        if str(cfg.get("mount_data_dir", "")).lower() in ("1", "true", "yes"):
-            data = C.P(str(cfg.get("data_dir", ".mobsf") or ".mobsf"))
-            data.mkdir(parents=True, exist_ok=True)
-            cmd += ["-v", f"{data}:/home/mobsf/.MobSF"]
-        cmd += [image]
-        C.log(f"creating container {name} from {image}")
-        p = C.run(cmd, timeout=300)
-        if p.returncode != 0:
-            C.warn(f"docker run failed: {(p.stderr or '').strip()[:300]}")
-            return 1
+        # The container key rides a 0600 --env-file: a `-e KEY=VALUE` on the
+        # docker run argv would expose the key in the process table (and
+        # `docker inspect`) for the lifetime of the command.
+        env_file = _container_env_file(key)
+        try:
+            cmd = ["docker", "run", "-d", "--name", name,
+                   "-p", f"127.0.0.1:{port}:{CONTAINER_LISTEN_PORT}",
+                   "--env-file", env_file]
+            if is_pinned():
+                cmd += ["--label", f"{IMAGE_REF_LABEL}={image}"]
+            if str(cfg.get("mount_data_dir", "")).lower() in ("1", "true", "yes"):
+                data = C.P(str(cfg.get("data_dir", ".mobsf") or ".mobsf"))
+                data.mkdir(parents=True, exist_ok=True)
+                cmd += ["-v", f"{data}:/home/mobsf/.MobSF"]
+            cmd += [image]
+            C.log(f"creating container {name} from {image}")
+            p = C.run(cmd, timeout=300)
+            if p.returncode != 0:
+                C.warn(f"docker run failed: {(p.stderr or '').strip()[:300]}")
+                return 1
+        finally:
+            try:
+                os.unlink(env_file)
+            except OSError:
+                pass
 
     timeout = int(cfg.get("startup_timeout_sec", 180) or 180)
     for _ in range(max(1, timeout // 2)):
