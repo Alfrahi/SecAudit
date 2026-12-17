@@ -89,7 +89,7 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1909 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1956 passed,
   6 skipped (~60s). No device or network is touched, but the fixture-pipeline
   tests in `TestFindingIdentityStability` do invoke apktool/jadx, so a checkout
   that has not run `scripts/fetch_tools.py` is not assumed green. (The count is asserted
@@ -516,7 +516,12 @@ discrepancy and fix the right doc — don't silently pick one.
   Durations are host-relative: after changing host or toolchain, re-capture
   before running `--check` — comparing artifacts from another environment
   against the committed baseline is meaningless (README → Continuous
-  assessment).
+  assessment). `--perf` adds the performance baseline to the same file's
+  `perf` key: median per-stage wall-clock over three cold `all --apk` runs
+  per fixture (run-major order) with a UTC timestamp and host-class note;
+  budgets are the enforcement ceiling, the perf medians are the observation
+  floor and never a gate — `--check` validates only their shape, the reset
+  must drop `dynamic/` or preserved dynamic findings leak into the counts.
 
 ## Security boundaries
 

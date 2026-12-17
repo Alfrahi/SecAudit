@@ -12,6 +12,7 @@ import contextlib
 import hashlib
 import io
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -93,6 +94,18 @@ class SnapshotTestBase(unittest.TestCase):
         return OBS.build_snapshot(
             self.work, self.reports, fixtures=FIXTURES, apks_dir=self.apks, **kwargs
         )
+
+    def _run(self, *extra):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = OBS.main([
+                "--baseline", str(self.baseline),
+                "--work-dir", str(self.work),
+                "--reports-dir", str(self.reports),
+                "--apks-dir", str(self.apks),
+                *extra,
+            ])
+        return rc, out.getvalue()
 
 
 class TestBuildSnapshot(SnapshotTestBase):
@@ -475,18 +488,6 @@ class TestRegressions(unittest.TestCase):
 
 
 class TestMain(SnapshotTestBase):
-    def _run(self, *extra):
-        out = io.StringIO()
-        with contextlib.redirect_stdout(out):
-            rc = OBS.main([
-                "--baseline", str(self.baseline),
-                "--work-dir", str(self.work),
-                "--reports-dir", str(self.reports),
-                "--apks-dir", str(self.apks),
-                *extra,
-            ])
-        return rc, out.getvalue()
-
     def test_capture_then_check_roundtrip(self):
         """Capture writes the file; --check is 0 clean, 3 on regression."""
         rc, out = self._run()
@@ -629,6 +630,760 @@ class TestCommittedBaseline(unittest.TestCase):
                     f"{slug}: stage {stage} is sub-second in the committed baseline "
                     "- captured from a warm tree, not per the documented procedure",
                 )
+        # The committed perf baseline (same file, perf key): the observation
+        # floor must exist and be healthy by the same rules as the snapshot.
+        perf = baseline.get("perf")
+        self.assertIsInstance(perf, dict, "perf baseline missing - run "
+                              "scripts/observe_snapshot.py --perf")
+        self.assertEqual(perf["runs"], OBS.PERF_RUNS)
+        self.assertEqual(perf["budget_fraction"], OBS.BUDGET_FRACTION)
+        self.assertRegex(perf["captured_at"], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+        self.assertEqual(set(perf["fixtures"]), {slug for _, slug in OBS.FIXTURES})
+        for slug, fx in perf["fixtures"].items():
+            self.assertEqual(set(fx["statuses"]), set(fx["stages"]))
+            for stage in ("inventory", "static", "apkid", "sbom", "mobsf"):
+                self.assertEqual(
+                    fx["statuses"].get(stage), "ok",
+                    f"{slug}: perf stage {stage} is not ok in the committed "
+                    "baseline (captured with the environment degraded)",
+                )
+            for stage in ("static", "sca"):
+                self.assertGreaterEqual(
+                    fx["stages"][stage], 1,
+                    f"{slug}: perf stage {stage} median is sub-second - the "
+                    "capture was warm, not per the documented cold procedure",
+                )
+
+
+class TestPerfBaseline(SnapshotTestBase):
+    """--perf: the median-of-runs performance baseline under the ``perf`` key.
+
+    Pins the aggregation (median over per-run manifest durations, worst
+    status, totals collected per run), the mutual preservation of the
+    ``fixtures`` and ``perf`` sections across both capture modes, the budget
+    flagging contract (ran stages only, strictly over the fraction), and the
+    fail-closed --check shape validation.
+    """
+
+    # Three genuinely different runs, each series asymmetric so the median
+    # (the middle run) is distinguishable from BOTH the mean and the last
+    # run: report is 20/19/27 (median 20, mean 22, last 27) and the totals
+    # are 60.0/60.5/65.5 (median 60.5, mean 62.0, last 65.5).
+    RUN_SPECS = [
+        {"inventory": 10.0, "static": 30.0, "report": 20.0},
+        {"inventory": 10.5, "static": 31.0, "report": 19.0},
+        {"inventory": 9.5, "static": 29.0, "report": 27.0},
+    ]
+    MEDIAN_STAGES = {"inventory": 10.0, "static": 30.0, "report": 20.0}
+
+    def _fake_pipeline(self, runs_spec, rc=0, counters=None):
+        """Build an _run_pipeline mock that writes per-run manifests.
+
+        ``runs_spec``: slug -> list of per-run ``{stage: duration}`` maps
+        (all stages status ``ok`` unless the map is ``{stage: (dur, status)}``).
+        """
+        counters = counters if counters is not None else {slug: 0 for _, slug in FIXTURES}
+        slug_of = {name: slug for name, slug in FIXTURES}
+
+        def fake_pipeline(apk, work_dir=None, reports_dir=None):
+            slug = slug_of[apk.name]
+            spec = runs_spec[slug]
+            i = min(counters[slug], len(spec) - 1)
+            counters[slug] += 1
+            stages = {}
+            total = 0.0
+            for name, val in spec[i].items():
+                dur, status = val if isinstance(val, tuple) else (val, "ok")
+                stages[name] = {"status": status, "duration_sec": dur,
+                                "budget_exceeded": False}
+                total += dur
+            self._write_fixture(slug, stages=stages, total=total)
+            return (rc, "pipeline output\n" * 3 if rc else "")
+
+        return fake_pipeline
+
+    def _perf_main(self, *extra, runs_spec=None, rc=0, baseline=True,
+                   captured_at=None):
+        if baseline:
+            # --perf requires the committed operational snapshot to exist.
+            self._run()
+        runs_spec = runs_spec or {
+            slug: list(self.RUN_SPECS) for _, slug in FIXTURES
+        }
+        patches = [
+            mock.patch.object(OBS, "_reset_fixture_state"),
+            mock.patch.object(OBS, "_run_pipeline",
+                              side_effect=self._fake_pipeline(runs_spec, rc=rc)),
+            mock.patch.object(OBS, "host_class",
+                              return_value={"cores": 4, "cpu": "Test CPU",
+                                            "ram_gb": 8.0}),
+        ]
+        if captured_at is not None:
+            patches.append(mock.patch.object(OBS, "_utc_now",
+                                             return_value=captured_at))
+        with contextlib.ExitStack() as stack:
+            for p in patches:
+                stack.enter_context(p)
+            rc, out = self._run("--perf", *extra)
+        return rc, out
+
+    # -- pure helpers -------------------------------------------------------
+
+    def test_median_odd_even_and_empty(self):
+        self.assertEqual(OBS.median([3.0, 1.0, 2.0]), 2.0)
+        self.assertEqual(OBS.median([4.0, 1.0]), 2.5)
+        self.assertIsNone(OBS.median([]))
+        self.assertIsNone(OBS.median(None))
+        # Booleans are not durations even though bool subclasses int.
+        self.assertIsNone(OBS.median([True, False]))
+
+    def test_float_sec_coercion(self):
+        self.assertEqual(OBS._float_sec(None, "s", "f"), 0.0)
+        self.assertEqual(OBS._float_sec(1.6, "s", "f"), 1.6)
+        with self.assertRaises(OBS.SnapshotUnavailable):
+            OBS._float_sec("soon", "s", "f")
+        with self.assertRaises(OBS.SnapshotUnavailable):
+            OBS._float_sec(True, "s", "f")
+
+    def test_host_class_shape(self):
+        host = OBS.host_class()
+        self.assertIsInstance(host["cores"], int)
+        self.assertGreaterEqual(host["cores"], 0)
+        self.assertIsInstance(host["cpu"], str)
+        self.assertTrue(host["cpu"])
+        self.assertTrue(host["ram_gb"] is None or
+                        isinstance(host["ram_gb"], (int, float)))
+
+    # -- aggregation --------------------------------------------------------
+
+    def test_perf_capture_records_medians_and_preserves_fixtures(self):
+        self._run()  # the operational snapshot --perf requires
+        before = C.read_json(self.baseline)["fixtures"]
+        rc, out = self._perf_main()
+        self.assertEqual(rc, 0)
+        baseline = C.read_json(self.baseline)
+        perf = baseline["perf"]
+        self.assertEqual(before, baseline["fixtures"])  # snapshot untouched
+        self.assertEqual(perf["runs"], 3)
+        self.assertEqual(perf["budget_fraction"], 0.5)
+        self.assertEqual(perf["host"], {"cores": 4, "cpu": "Test CPU", "ram_gb": 8.0})
+        self.assertRegex(perf["captured_at"], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+        for _, slug in FIXTURES:
+            fx = perf["fixtures"][slug]
+            # The middle run wins: report is 20/19/27 -> 20, not the mean
+            # (22) or the last run (27); the total median is 60.5, not the
+            # mean (62.0) or the last run (65.5).
+            self.assertEqual(fx["stages"], dict(self.MEDIAN_STAGES))
+            self.assertEqual(fx["total_duration_sec"], 60.5)
+            self.assertEqual(fx["statuses"],
+                             {"inventory": "ok", "static": "ok", "report": "ok"})
+        self.assertIn("perf baseline written", out)
+        self.assertIn("perf: run 3/3 org.fix.b", out)
+
+    def test_perf_capture_is_deterministic_for_fixed_meta(self):
+        """Same artifacts + fixed captured_at/host -> identical perf bytes."""
+        self._perf_main(captured_at="2026-12-17T00:00:00Z")
+        first = C.read_json(self.baseline)["perf"]
+        self._perf_main(captured_at="2026-12-17T00:00:00Z")
+        second = C.read_json(self.baseline)["perf"]
+        self.assertEqual(first, second)
+
+    def test_status_flap_warns_and_records_worst(self):
+        spec = {slug: [
+            {k: (v, "ok") for k, v in self.RUN_SPECS[0].items()},
+            {k: (v, "error") for k, v in self.RUN_SPECS[0].items()},
+            {k: (v, "ok") for k, v in self.RUN_SPECS[0].items()},
+        ] for _, slug in FIXTURES}
+        rc, out = self._perf_main(runs_spec=spec)
+        self.assertEqual(rc, 0)
+        baseline = C.read_json(self.baseline)
+        for _, slug in FIXTURES:
+            fx = baseline["perf"]["fixtures"][slug]
+            self.assertEqual(fx["statuses"]["static"], "error")
+        self.assertIn("status flapped across runs", out)
+
+    def test_extra_run_only_stages_are_recorded(self):
+        """A stage the committed snapshot does not know yet is recorded, not
+        an error (mirrors --check's note-not-failure stance on additions)."""
+        spec = {slug: [
+            {**self.RUN_SPECS[0], "newstage": 5.0},
+        ] * 3 for _, slug in FIXTURES}
+        rc, out = self._perf_main(runs_spec=spec)
+        self.assertEqual(rc, 0)
+        for _, slug in FIXTURES:
+            self.assertEqual(
+                C.read_json(self.baseline)["perf"]["fixtures"][slug]["stages"]["newstage"],
+                5.0,
+            )
+
+    # -- fail-closed contract ------------------------------------------------
+
+    def test_reset_fixture_state_drops_everything_clean_keeps(self):
+        """The reset implements the documented capture procedure: dynamic/
+        (which `clean` deliberately preserves), the *.status.json markers and
+        run_manifest.json must all go - otherwise preserved dynamic findings
+        from an older run leak into the report stage's output."""
+        slug = FIXTURES[0][1]
+        base = self.work / slug
+        dyn = base / "dynamic"
+        dyn.mkdir(parents=True, exist_ok=True)
+        (dyn / "findings.json").write_text("[]", encoding="utf-8")
+        (base / "inventory.status.json").write_text("{}", encoding="utf-8")
+        (base / "run_manifest.json").write_text("{}", encoding="utf-8")
+        with mock.patch.object(OBS.subprocess, "run") as run:
+            run.return_value = subprocess.CompletedProcess([], 0, stdout="")
+            OBS._reset_fixture_state(slug, self.work, self.apks / FIXTURES[0][0])
+        run.assert_called_once()
+        self.assertIn("clean", run.call_args.args[0])
+        self.assertFalse(dyn.exists())
+        self.assertFalse((base / "inventory.status.json").exists())
+        self.assertFalse((base / "run_manifest.json").exists())
+
+    def test_reset_fixture_state_drops_markers_even_without_dynamic(self):
+        """dynamic/ absent (the common case: `all` never runs dynamic) must
+        not skip the marker/manifest drops - orphan markers survive `clean`
+        deliberately and would be globbed into the fresh manifest as stages
+        that "ran"."""
+        slug = FIXTURES[0][1]
+        base = self.work / slug
+        base.mkdir(parents=True, exist_ok=True)
+        (base / "dynamic.status.json").write_text("{}", encoding="utf-8")
+        (base / "run_manifest.json").write_text("{}", encoding="utf-8")
+        with mock.patch.object(OBS.subprocess, "run") as run:
+            run.return_value = subprocess.CompletedProcess([], 0, stdout="")
+            OBS._reset_fixture_state(slug, self.work, self.apks / FIXTURES[0][0])
+        self.assertFalse((base / "dynamic.status.json").exists())
+        self.assertFalse((base / "run_manifest.json").exists())
+        self.assertFalse((base / "dynamic").exists())
+
+    def test_reset_fixture_state_refuses_a_failed_clean(self):
+        """A failed clean would make the next run measure a warm/stale state
+        and commit it as the cold observation floor - unusable input."""
+        slug = FIXTURES[0][1]
+        (self.work / slug / "dynamic").mkdir(parents=True, exist_ok=True)
+        with mock.patch.object(OBS.subprocess, "run") as run:
+            run.return_value = subprocess.CompletedProcess(
+                [], 1, stdout="clean: disk full\n")
+            with self.assertRaises(OBS.SnapshotUnavailable) as ctx:
+                OBS._reset_fixture_state(slug, self.work, self.apks / FIXTURES[0][0])
+        self.assertIn("clean --yes failed (rc=1)", str(ctx.exception))
+        self.assertIn("disk full", str(ctx.exception))
+        # ...and nothing was reset - the stale state stays untouched.
+        self.assertTrue((self.work / slug / "dynamic").exists())
+
+    def test_reset_fixture_state_converts_a_hung_clean_to_unusable(self):
+        with mock.patch.object(OBS.subprocess, "run") as run:
+            run.side_effect = subprocess.TimeoutExpired(cmd=[], timeout=1)
+            with self.assertRaises(OBS.SnapshotUnavailable) as ctx:
+                OBS._reset_fixture_state(FIXTURES[0][1], self.work, self.apks / FIXTURES[0][0])
+        self.assertIn("exceeded", str(ctx.exception))
+
+    # -- child invocations are pinned to the parent's trees (M1) -------------
+
+    def test_reset_and_pipeline_forward_the_resolved_trees(self):
+        """The child invocations must resolve the SAME work/reports trees the
+        parent reads: without the flags a custom --work-dir makes the parent
+        read a tree the child never wrote (exit 2 after real pipeline work)
+        while clean --yes wipes the default tree."""
+        slug = FIXTURES[0][1]
+        with mock.patch.object(OBS.subprocess, "run") as run:
+            run.return_value = subprocess.CompletedProcess([], 0, stdout="")
+            OBS._reset_fixture_state(slug, self.work, self.apks / FIXTURES[0][0])
+        clean_argv = run.call_args.args[0]
+        self.assertIn("--work-dir", clean_argv)
+        self.assertEqual(
+            clean_argv[clean_argv.index("--work-dir") + 1], str(self.work))
+        # The measured APK is named so its decode-cache entry is cleared even
+        # when the parent's --apks-dir differs from the child's resolution.
+        self.assertIn("--apk", clean_argv)
+        self.assertEqual(
+            clean_argv[clean_argv.index("--apk") + 1],
+            str(self.apks / FIXTURES[0][0]))
+        apk = self.apks / FIXTURES[0][0]
+        with mock.patch.object(OBS.subprocess, "run") as run:
+            run.return_value = subprocess.CompletedProcess([], 0, stdout="")
+            OBS._run_pipeline(apk, self.work, self.reports)
+        all_argv = run.call_args.args[0]
+        for flag, tree in (("--work-dir", self.work),
+                           ("--reports-dir", self.reports)):
+            self.assertIn(flag, all_argv)
+            self.assertEqual(all_argv[all_argv.index(flag) + 1], str(tree))
+
+    def test_main_resolves_default_trees_like_the_pipeline(self):
+        """Without explicit flags the parent resolves work/reports through the
+        same seam as the child (env/config/fallback) and hands the resolved
+        trees to the capture; explicit flags bypass the seam."""
+        out = io.StringIO()
+        with mock.patch.object(C, "work_dir", return_value=Path("/x")) as wd, \
+             mock.patch.object(C, "reports_dir", return_value=Path("/y")) as rd, \
+             mock.patch.object(OBS, "run_perf_capture", return_value={}) as rpc, \
+             contextlib.redirect_stdout(out):
+            rc = OBS.main(["--baseline", str(self.baseline), "--perf"])
+        self.assertEqual(rc, 0)
+        wd.assert_called_once()
+        rd.assert_called_once()
+        self.assertEqual(rpc.call_args.kwargs["work_dir"], Path("/x"))
+        self.assertEqual(rpc.call_args.kwargs["reports_dir"], Path("/y"))
+        with mock.patch.object(C, "work_dir", return_value=Path("/x")) as wd, \
+             mock.patch.object(OBS, "run_perf_capture", return_value={}) as rpc, \
+             contextlib.redirect_stdout(out):
+            rc = OBS.main(["--baseline", str(self.baseline), "--perf",
+                           "--work-dir", str(self.work),
+                           "--reports-dir", str(self.reports)])
+        self.assertEqual(rc, 0)
+        wd.assert_not_called()
+        self.assertEqual(rpc.call_args.kwargs["work_dir"], self.work)
+        # Capture and --check keep the static repo defaults: the seam mkdirs
+        # probe-writes and seeds fallback copies - side effects a read-only
+        # gate must not take while reading.
+        with mock.patch.object(C, "work_dir",
+                               side_effect=AssertionError("seam consulted")) as wd, \
+             mock.patch.object(C, "reports_dir",
+                               side_effect=AssertionError("seam consulted")) as rd:
+            rc, _ = self._run()
+        self.assertEqual(rc, 0)
+        rc, _ = self._run("--check")
+        self.assertEqual(rc, 0)
+
+    # -- corrupt shapes fail closed, never crash (L1) ------------------------
+
+    def test_non_string_status_in_a_manifest_is_unusable(self):
+        """A corrupt manifest ("status": ["ok"]) must exit 2, not crash with
+        TypeError: unhashable type on the rank lookup."""
+        self._run()
+        slug_of = {name: slug for name, slug in FIXTURES}
+
+        def fake_pipeline(apk, work_dir=None, reports_dir=None):
+            self._write_fixture(slug_of[apk.name], stages={
+                "report": {"status": ["ok"], "duration_sec": 1.0,
+                           "budget_exceeded": False}}, total=1.0)
+            return (0, "")
+
+        with mock.patch.object(OBS, "_reset_fixture_state"), \
+             mock.patch.object(OBS, "_run_pipeline",
+                               side_effect=fake_pipeline):
+            rc, out = self._run("--perf")
+        self.assertEqual(rc, 2)
+        self.assertIn("not in the known vocabulary", out)
+
+    def test_non_string_status_in_a_committed_baseline_is_unusable(self):
+        """A hand-edited perf section with a list status must fail closed
+        (exit 2), not crash the validator on an unhashable `in` check."""
+        self._run()
+        rc, _ = self._perf_main()
+        self.assertEqual(rc, 0)
+        baseline = C.read_json(self.baseline)
+        baseline["perf"]["fixtures"]["org.fix.a"]["statuses"]["report"] = ["ok"]
+        C.write_json(self.baseline, baseline)
+        rc, out = self._run("--check")
+        self.assertEqual(rc, 2)
+        self.assertIn("perf section malformed", out)
+
+    # -- failed deletions fail closed (L2) ------------------------------------
+
+    def test_reset_fixture_state_refuses_a_failed_deletion(self):
+        """A dynamic/ that cannot be removed must fail the capture: stale
+        findings would otherwise re-render into a run committed as the cold
+        floor - the exact leak the reset exists to prevent."""
+        slug = FIXTURES[0][1]
+        (self.work / slug / "dynamic").mkdir(parents=True, exist_ok=True)
+        with mock.patch.object(OBS.subprocess, "run") as run:
+            run.return_value = subprocess.CompletedProcess([], 0, stdout="")
+            with mock.patch.object(OBS.shutil, "rmtree",
+                                   side_effect=PermissionError(13, "denied")):
+                with self.assertRaises(OBS.SnapshotUnavailable) as ctx:
+                    OBS._reset_fixture_state(slug, self.work, self.apks / FIXTURES[0][0])
+        self.assertIn("reset failed", str(ctx.exception))
+        self.assertIn("denied", str(ctx.exception))
+
+    # -- a missing/non-executable wrapper fails closed (L3) -------------------
+
+    def test_missing_wrapper_is_unusable_not_a_traceback(self):
+        with mock.patch.object(OBS.subprocess, "run",
+                               side_effect=FileNotFoundError(2, "sec-audit")):
+            with self.assertRaises(OBS.SnapshotUnavailable) as ctx:
+                OBS._reset_fixture_state(FIXTURES[0][1], self.work, self.apks / FIXTURES[0][0])
+        self.assertIn("could not be executed", str(ctx.exception))
+
+    # -- child output decoding must not escape the exit-2 contract (L-decode) -
+
+    def test_invalid_utf8_from_the_child_does_not_crash(self):
+        """Tool output on a hostile APK can carry invalid UTF-8: strict
+        decoding inside communicate() would raise UnicodeDecodeError past
+        every handler (traceback, exit 1) - replacement chars instead."""
+        fake_root = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: subprocess.run(
+            ["rm", "-rf", str(fake_root)], check=False))
+        script = fake_root / "sec-audit"
+        script.write_text("#!/bin/sh\nprintf '\\xff\\xfe ok\\n'\n",
+                          encoding="utf-8")
+        script.chmod(0o755)
+        with mock.patch.object(OBS, "ROOT", fake_root):
+            rc, output = OBS._run_sec_audit(["clean", "--yes"], FIXTURES[0][1])
+        self.assertEqual(rc, 0)
+        self.assertIn("ok", output)
+        self.assertNotIn("\udcff", output)  # decoded with errors="replace"
+
+    # -- unknown-but-string statuses fail closed at capture time --------------
+
+    def test_unknown_status_vocabulary_is_rejected_at_capture(self):
+        """A corrupt-but-string status ("ok ") must fail the capture: committing
+        it would brick every later --check on a section the capture itself
+        reported as success."""
+        self._run()
+        slug_of = {name: slug for name, slug in FIXTURES}
+
+        def fake_pipeline(apk, work_dir=None, reports_dir=None):
+            self._write_fixture(slug_of[apk.name], stages={
+                "report": {"status": "ok ", "duration_sec": 1.0,
+                           "budget_exceeded": False}}, total=1.0)
+            return (0, "")
+
+        with mock.patch.object(OBS, "_reset_fixture_state"), \
+             mock.patch.object(OBS, "_run_pipeline",
+                               side_effect=fake_pipeline):
+            rc, out = self._run("--perf")
+        self.assertEqual(rc, 2)
+        self.assertIn("not in the known vocabulary", out)
+
+    # -- budget_lines hardening ----------------------------------------------
+
+    def test_budget_lines_tolerate_unhashable_statuses(self):
+        """A list status must degrade to the not-ran note, not crash the
+        helper on an unhashable frozenset lookup."""
+        perf = self._perf_section(
+            {"mobsf": 0.0}, statuses={"mobsf": ["ok"]})
+        lines = OBS.budget_lines(perf, {"mobsf": 900})
+        self.assertEqual([ln for ln in lines if ln.startswith("flag:")], [])
+        self.assertTrue(any("status ['ok']" in ln for ln in lines), lines)
+
+    def test_perf_and_check_are_mutually_exclusive(self):
+        """--perf --check must not silently run the ~5-minute capture and
+        exit green while never consulting the gate."""
+        with self.assertRaises(SystemExit) as ctx:
+            self._run("--perf", "--check")
+        self.assertEqual(ctx.exception.code, 2)
+        self.assertFalse(self.baseline.exists())
+
+    def test_runs_gate_is_scoped_to_perf_mode(self):
+        """--runs is meaningless without --perf: it must not put surprising
+        exit codes on the read-only paths."""
+        self._run()
+        rc, _ = self._run("--check", "--runs", "0")
+        self.assertEqual(rc, 0)
+
+    def test_budget_output_is_not_double_prefixed(self):
+        """The lines from budget_lines are self-labeled flag:/note:; main
+        prints them verbatim instead of stacking a second prefix."""
+        rc, out = self._perf_main()
+        self.assertEqual(rc, 0)
+        self.assertIn("note: no ran stage exceeds 50%", out)
+        self.assertNotIn("budget: note:", out)
+        self.assertNotIn("budget: flag:", out)
+
+    def test_budget_lines_honor_a_passed_fraction(self):
+        """The fraction is a parameter: a section recorded at a different
+        threshold must be flagged at its own, not the module constant's."""
+        perf = self._perf_section({"report": 26.0})
+        flags = [ln for ln in OBS.budget_lines(perf, {"report": 100},
+                                               fraction=0.25)
+                 if ln.startswith("flag:")]
+        self.assertEqual(
+            flags,
+            ["flag: org.fix.a stage report median 26s is 26% of its 100s "
+             "budget (> 25%)"])
+
+    def test_perf_capture_requires_existing_baseline(self):
+        rc, out = self._perf_main(baseline=False)
+        self.assertEqual(rc, 2)
+        self.assertIn("no usable operational snapshot", out)
+        # ...and without a snapshot at all the file must not be created perf-only.
+        self.assertFalse(self.baseline.exists())
+
+    def test_perf_capture_requires_a_run_to_carry_every_attested_stage(self):
+        """The baseline stage set per fixture is derived from the committed
+        snapshot: a run whose manifest is missing one attested stage is
+        unusable input - a partial capture would silently describe stages
+        that never ran."""
+        self._run()
+        spec = {slug: [
+            {k: v for k, v in self.RUN_SPECS[0].items() if k != "report"},
+        ] * 3 for _, slug in FIXTURES}
+        rc, out = self._perf_main(runs_spec=spec, baseline=False)
+        self.assertEqual(rc, 2)
+        self.assertIn("missing baseline stage(s): report", out)
+
+    def test_missing_total_duration_sec_is_unusable(self):
+        """_sync_consolidated_manifest omits total_duration_sec when no stage
+        entry carried a duration: a silently-0.0 total median would understate
+        the cold floor the same way a missing stage duration would."""
+        self._run()
+        slug_of = {name: slug for name, slug in FIXTURES}
+
+        def fake_pipeline(apk, work_dir=None, reports_dir=None):
+            # All attested stages present with durations - only the total is
+            # missing, so the total check is what fires.
+            self._write_fixture(slug_of[apk.name], stages={
+                name: {"status": "ok", "duration_sec": 1.0,
+                       "budget_exceeded": False}
+                for name in ("inventory", "static", "report")})
+            path = self.work / slug_of[apk.name] / "run_manifest.json"
+            manifest = C.read_json(path)
+            manifest.pop("total_duration_sec", None)
+            C.write_json(path, manifest)
+            return (0, "")
+
+        with mock.patch.object(OBS, "_reset_fixture_state"), \
+             mock.patch.object(OBS, "_run_pipeline",
+                               side_effect=fake_pipeline):
+            rc, out = self._run("--perf")
+        self.assertEqual(rc, 2)
+        self.assertIn("has no total_duration_sec", out)
+
+    def test_snapshot_attesting_dynamic_does_not_dead_end_the_capture(self):
+        """--perf observes the device-less pipeline: a dynamic stage attested
+        in the operational snapshot (captured after a --with-dynamic run) is
+        exempt from the per-run requirement instead of failing every capture
+        with 'missing baseline stage(s): dynamic'."""
+        self._run()
+        baseline = C.read_json(self.baseline)
+        for fx in baseline["fixtures"].values():
+            fx["stages"]["dynamic"] = {"status": "ok", "duration_sec": 30,
+                                       "budget_exceeded": False}
+        C.write_json(self.baseline, baseline)
+        rc, out = self._perf_main(baseline=False)
+        self.assertEqual(rc, 0)
+        for _, slug in FIXTURES:
+            self.assertNotIn("dynamic",
+                             C.read_json(self.baseline)["perf"]["fixtures"][slug]["stages"])
+
+    def test_perf_capture_requires_every_fixture_slug(self):
+        """A snapshot that does not cover every fixture is refused (naming
+        the gap), never silently observed as a subset."""
+        self._run()
+        baseline = C.read_json(self.baseline)
+        del baseline["fixtures"]["org.fix.b"]
+        C.write_json(self.baseline, baseline)
+        rc, out = self._perf_main(baseline=False)
+        self.assertEqual(rc, 2)
+        self.assertIn("does not cover org.fix.b", out)
+
+    def test_perf_capture_rejects_runs_below_one(self):
+        """Programmatic runs=0 would write an empty perf section reported as
+        success (the CLI gates 1..9; the direct call fails closed too)."""
+        self._run()
+        with mock.patch.object(OBS, "_reset_fixture_state"), \
+             self.assertRaises(OBS.SnapshotUnavailable) as ctx:
+            OBS.run_perf_capture(self.baseline, runs=0, work_dir=self.work,
+                                 reports_dir=self.reports, apks_dir=self.apks)
+        self.assertIn("runs must be an integer in 1..9", str(ctx.exception))
+
+    def test_perf_capture_rejects_boolean_runs(self):
+        """bool is an int subclass: runs=True would run once and commit
+        "runs": true - a section the gate then rejects.  Both flags fail
+        closed at the capture, not only at --check."""
+        self._run()
+        for bad in (True, False):
+            with mock.patch.object(OBS, "_reset_fixture_state"), \
+                 self.assertRaises(OBS.SnapshotUnavailable) as ctx:
+                OBS.run_perf_capture(self.baseline, runs=bad,
+                                     work_dir=self.work,
+                                     reports_dir=self.reports,
+                                     apks_dir=self.apks)
+            self.assertIn("runs must be an integer in 1..9", str(ctx.exception))
+
+    def test_perf_capture_rejects_runs_above_the_cap(self):
+        """The 1..9 cap is enforced in the capture itself, not only in the
+        CLI: a programmatic runs=100 must not launch an unexpectedly long
+        capture."""
+        self._run()
+        with mock.patch.object(OBS, "_reset_fixture_state"), \
+             self.assertRaises(OBS.SnapshotUnavailable) as ctx:
+            OBS.run_perf_capture(self.baseline, runs=10, work_dir=self.work,
+                                 reports_dir=self.reports, apks_dir=self.apks)
+        self.assertIn("runs must be an integer in 1..9", str(ctx.exception))
+
+    def test_missing_duration_on_a_ran_stage_is_unusable(self):
+        """A missing duration_sec would be silently coerced to 0.0s - the
+        fastest possible time - understating the cold observation floor.
+        Fail closed, mirroring the status vocabulary check."""
+        self._run()
+        slug_of = {name: slug for name, slug in FIXTURES}
+
+        def fake_pipeline(apk, work_dir=None, reports_dir=None):
+            self._write_fixture(slug_of[apk.name], stages={
+                "report": {"status": "ok", "budget_exceeded": False}},
+                total=0.0)
+            return (0, "")
+
+        with mock.patch.object(OBS, "_reset_fixture_state"), \
+             mock.patch.object(OBS, "_run_pipeline",
+                               side_effect=fake_pipeline):
+            rc, out = self._run("--perf")
+        self.assertEqual(rc, 2)
+        self.assertIn("has no duration_sec", out)
+
+    def test_presence_flapping_extra_stage_warns(self):
+        """An extra stage that appears in only some runs is medianed over
+        just those runs - the warning must fire (a 1-sample median must not
+        pass silently)."""
+        spec = {slug: [
+            {**self.RUN_SPECS[0], "flap": 5.0},
+            dict(self.RUN_SPECS[1]),
+            dict(self.RUN_SPECS[2]),
+        ] for _, slug in FIXTURES}
+        rc, out = self._perf_main(runs_spec=spec)
+        self.assertEqual(rc, 0)
+        self.assertIn("present in only 1/3 runs", out)
+
+    def test_nonzero_pipeline_exit_is_unusable(self):
+        rc, out = self._perf_main(rc=1)
+        self.assertEqual(rc, 2)
+        self.assertIn("exited 1", out)
+        self.assertIn("pipeline output", out)
+
+    def test_runs_out_of_range_returns_2(self):
+        rc, out = self._perf_main("--runs", "0")
+        self.assertEqual(rc, 2)
+        self.assertIn("--runs must be between 1 and 9", out)
+
+    def test_validate_perf_section_rejects_invalid_budget_fraction(self):
+        """A fraction outside (0, 1] flags everything or nothing - a
+        meaningless threshold an operator could mistake for coverage."""
+        self._perf_main()
+        for bad in (1.5, 0, -0.5, True, "half", None):
+            baseline = C.read_json(self.baseline)
+            baseline["perf"]["budget_fraction"] = bad
+            C.write_json(self.baseline, baseline)
+            rc, out = self._run("--check")
+            self.assertEqual(rc, 2, f"fraction {bad!r} was accepted")
+            self.assertIn("perf section malformed", out)
+            self.assertIn("must be a number in (0, 1]", out)
+
+    def test_check_rejects_runs_above_the_cap_in_a_committed_section(self):
+        """Validator parity with capture time: a hand-edited runs=1000 would
+        describe a capture the tool cannot reproduce."""
+        self._perf_main()
+        baseline = C.read_json(self.baseline)
+        baseline["perf"]["runs"] = 1000
+        C.write_json(self.baseline, baseline)
+        rc, out = self._run("--check")
+        self.assertEqual(rc, 2)
+        self.assertIn("not an integer in 1..9", out)
+
+    def test_check_rejects_a_perf_section_missing_fixtures(self):
+        """Validator parity with capture time: a subset silently limits the
+        budget comparison to the covered fixtures."""
+        self._perf_main()
+        baseline = C.read_json(self.baseline)
+        del baseline["perf"]["fixtures"]["org.fix.b"]
+        C.write_json(self.baseline, baseline)
+        rc, out = self._run("--check")
+        self.assertEqual(rc, 2)
+        self.assertIn("does not cover org.fix.b", out)
+
+    def test_check_rejects_statuses_that_do_not_cover_stages(self):
+        """A hand-edited perf section whose statuses map omits a stage would
+        make budget_lines misreport a ran stage as 'did not run' - the
+        validator refuses the shape (the capture always writes both)."""
+        rc, _ = self._perf_main()
+        self.assertEqual(rc, 0)
+        baseline = C.read_json(self.baseline)
+        del baseline["perf"]["fixtures"]["org.fix.a"]["statuses"]["report"]
+        C.write_json(self.baseline, baseline)
+        rc, out = self._run("--check")
+        self.assertEqual(rc, 2)
+        self.assertIn("does not cover every stage", out)
+
+    def test_check_validates_optional_perf_section(self):
+        rc, out = self._perf_main()
+        self.assertEqual(rc, 0)
+        # A perf capture leaves post-`all` artifacts for every fixture; the
+        # operational snapshot is re-captured from them before --check (the
+        # documented refresh order).
+        rc, _ = self._run()
+        self.assertEqual(rc, 0)
+        rc, out = self._run("--check")
+        self.assertEqual(rc, 0)
+        self.assertIn("OK: no regressions", out)
+        # A structurally corrupt perf section is unusable input, never silence.
+        baseline = C.read_json(self.baseline)
+        baseline["perf"]["fixtures"]["org.fix.a"]["statuses"]["static"] = "bogus"
+        C.write_json(self.baseline, baseline)
+        rc, out = self._run("--check")
+        self.assertEqual(rc, 2)
+        self.assertIn("perf section malformed", out)
+
+    def test_check_without_perf_stays_compatible(self):
+        """A pre-P14 baseline (no perf key) still passes --check: the section
+        is additive and optional."""
+        self._run()
+        rc, out = self._run("--check")
+        self.assertEqual(rc, 0)
+
+    def test_snapshot_capture_preserves_perf(self):
+        """The operational snapshot capture must not discard the perf baseline
+        (and --perf preserves `fixtures` - covered by the medians test)."""
+        rc, _ = self._perf_main()
+        self.assertEqual(rc, 0)
+        rc, _ = self._run()
+        self.assertEqual(rc, 0)
+        baseline = C.read_json(self.baseline)
+        self.assertIn("perf", baseline)
+        self.assertEqual(baseline["perf"]["runs"], 3)
+
+    # -- budget flagging -----------------------------------------------------
+
+    def _perf_section(self, stages, statuses=None, slug="org.fix.a"):
+        return {
+            "budget_fraction": 0.5,
+            "captured_at": "2026-12-17T00:00:00Z",
+            "host": {"cores": 4, "cpu": "Test CPU", "ram_gb": 8.0},
+            "runs": 3,
+            "fixtures": {slug: {
+                "stages": stages,
+                "statuses": statuses or {k: "ok" for k in stages},
+                "total_duration_sec": sum(stages.values()),
+            }},
+        }
+
+    def test_budget_lines_flag_only_strictly_over_the_fraction(self):
+        perf = self._perf_section({"report": 51.0, "static": 50.0, "sbom": 0.0})
+        lines = OBS.budget_lines(perf, {"report": 100, "static": 100, "sbom": 100})
+        flags = [ln for ln in lines if ln.startswith("flag:")]
+        self.assertEqual(len(flags), 1, lines)
+        self.assertIn("org.fix.a stage report median 51s is 51%", flags[0])
+        self.assertIn("(> 50%)", flags[0])
+        # exactly 50% is not "exceeds"
+        self.assertFalse(any("stage static" in ln and ln.startswith("flag:")
+                             for ln in lines))
+        self.assertFalse(any(ln.startswith("flag:") and "sbom" in ln for ln in lines))
+
+    def test_budget_lines_skip_stages_that_did_not_run(self):
+        """A non-ran status must never read as a fast stage: no flag, a note
+        that names the status instead."""
+        perf = self._perf_section(
+            {"mobsf": 0.0}, statuses={"mobsf": "unavailable"})
+        lines = OBS.budget_lines(perf, {"mobsf": 900})
+        self.assertEqual([ln for ln in lines if ln.startswith("flag:")], [])
+        self.assertTrue(any("status 'unavailable'" in ln for ln in lines), lines)
+
+    def test_budget_lines_note_missing_budgets_and_clean_sweeps(self):
+        perf = self._perf_section({"report": 1.0, "mystery": 2.0, "zero": 3.0})
+        lines = OBS.budget_lines(perf, {"report": 300, "mystery": None,
+                                        "zero": 0})
+        # A missing budget is no ceiling - and a zero budget is not a
+        # meaningful ceiling either (it would render as inf%).
+        self.assertTrue(any("stage mystery has no usable config budget" in ln
+                            for ln in lines))
+        self.assertTrue(any("stage zero has no usable config budget" in ln
+                            for ln in lines), lines)
+        self.assertFalse(any("inf%" in ln for ln in lines))
+        self.assertTrue(any("no ran stage exceeds 50%" in ln for ln in lines), lines)
+
+    def test_budget_lines_without_perf_section_fail_closed(self):
+        self.assertEqual(OBS.budget_lines({}, {}),
+                         ["perf section missing or unreadable - nothing to compare"])
 
 
 if __name__ == "__main__":

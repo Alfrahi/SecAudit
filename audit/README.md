@@ -2769,6 +2769,37 @@ versions by id rather than by line numbers that shift with every build.
   duration gate on nearly every stage, which is the gate working as designed,
   not a pipeline regression.
 
+* **Performance baseline (budget observation):** `scripts/observe_snapshot.py
+  --perf` records the *observation floor* under the same baseline's `perf`
+  key: every fixture is run `--runs` times (default 3, run-major — run 1 over
+  all four fixtures, then run 2, so every fixture sits at the same
+  cache-warmth position), each run starting from the documented cold state
+  above, and the **median** per-stage wall-clock per fixture is written
+  together with a UTC `captured_at` and a `host` note (cores/CPU/RAM) so
+  numbers stay comparable across hosts and phases.  `config.json` `budgets`
+  are the *enforcement ceiling* — the pipeline refuses stages that exceed
+  them — while the perf baseline is what this host actually took; it is
+  never a gate (`--check` validates only its shape and preserves it across
+  both capture directions, like the snapshot preserves `perf`).  After the
+  capture the script prints a `flag:` line for every ran stage whose median
+  exceeds the section's recorded `budget_fraction` (50% by default) of its
+  config budget — stages whose status is not `ok`/`ran_no_findings`/`partial`
+  are noted, never flagged (a `not_run` stage's 0s must not read as a fast
+  stage).  The perf capture observes the **device-less** pipeline: a
+  `dynamic` stage attested in the operational snapshot (captured after a
+  `--with-dynamic` run) is exempt from the per-run stage requirement, and a
+  dynamic entry never appears in the perf medians.  Same environment
+  requirements as the operational snapshot (tools fetched, MobSF container
+  up).  Because the perf runs leave post-`all` artifacts for every fixture,
+  re-capture the operational snapshot before the next `--check` when the
+  perf runs were colder than the committed snapshot:
+
+  ```bash
+  .venv/bin/python scripts/observe_snapshot.py --perf          # 12 cold `all` runs, ~5 min
+  .venv/bin/python scripts/observe_snapshot.py                 # re-align the snapshot with them
+  .venv/bin/python scripts/observe_snapshot.py --check         # exit 3 on regression
+  ```
+
 ## Emulator notes
 
 * Headless (`-no-window`) boots **crash** this emulator build (SIGSEGV in QEMU,
@@ -2953,7 +2984,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1909 passed, 6 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1956 passed, 6 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

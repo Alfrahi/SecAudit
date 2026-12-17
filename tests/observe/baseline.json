@@ -50,12 +50,12 @@
           "status": "ok"
         },
         "sca": {
-          "duration_sec": 4,
+          "duration_sec": 3,
           "over_budget": false,
           "status": "partial"
         },
         "static": {
-          "duration_sec": 3,
+          "duration_sec": 2,
           "over_budget": false,
           "status": "ok"
         }
@@ -67,7 +67,7 @@
         "mobsf_image": "opensecurity/mobile-security-framework-mobsf:latest",
         "mobsf_image_id": "sha256:0bfb5ee3eb2e94befeef497564f38632ea2870038a74c93941809267b8954064"
       },
-      "total_duration_sec": 8
+      "total_duration_sec": 7
     },
     "com.secaudit.fixture.clean": {
       "apk_sha256": "22eee1124d4d656cc1dda6505415cf05f5946855ae4319305524ff7e9a78b834",
@@ -117,12 +117,12 @@
           "status": "ok"
         },
         "sca": {
-          "duration_sec": 4,
+          "duration_sec": 3,
           "over_budget": false,
           "status": "partial"
         },
         "static": {
-          "duration_sec": 2,
+          "duration_sec": 1,
           "over_budget": false,
           "status": "ok"
         }
@@ -134,7 +134,7 @@
         "mobsf_image": "opensecurity/mobile-security-framework-mobsf:latest",
         "mobsf_image_id": "sha256:0bfb5ee3eb2e94befeef497564f38632ea2870038a74c93941809267b8954064"
       },
-      "total_duration_sec": 6
+      "total_duration_sec": 5
     },
     "com.secaudit.fixture.obfuscated": {
       "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
@@ -174,7 +174,7 @@
           "status": "ok"
         },
         "report": {
-          "duration_sec": 1,
+          "duration_sec": 0,
           "over_budget": false,
           "status": "ok"
         },
@@ -184,7 +184,7 @@
           "status": "ok"
         },
         "sca": {
-          "duration_sec": 4,
+          "duration_sec": 3,
           "over_budget": false,
           "status": "partial"
         },
@@ -201,7 +201,7 @@
         "mobsf_image": "opensecurity/mobile-security-framework-mobsf:latest",
         "mobsf_image_id": "sha256:0bfb5ee3eb2e94befeef497564f38632ea2870038a74c93941809267b8954064"
       },
-      "total_duration_sec": 7
+      "total_duration_sec": 6
     },
     "com.secaudit.fixture.v1only": {
       "apk_sha256": "9fca83cbe061b7065bc3423b841f57b42ef69edb1abe9ef34a58c132b8b40eb8",
@@ -253,12 +253,12 @@
           "status": "ok"
         },
         "sca": {
-          "duration_sec": 4,
+          "duration_sec": 3,
           "over_budget": false,
           "status": "partial"
         },
         "static": {
-          "duration_sec": 3,
+          "duration_sec": 2,
           "over_budget": false,
           "status": "ok"
         }
@@ -270,8 +270,104 @@
         "mobsf_image": "opensecurity/mobile-security-framework-mobsf:latest",
         "mobsf_image_id": "sha256:0bfb5ee3eb2e94befeef497564f38632ea2870038a74c93941809267b8954064"
       },
-      "total_duration_sec": 9
+      "total_duration_sec": 7
     }
+  },
+  "perf": {
+    "budget_fraction": 0.5,
+    "captured_at": "2026-12-16T23:35:13Z",
+    "fixtures": {
+      "com.secaudit.fixture": {
+        "stages": {
+          "apkid": 0.17,
+          "inventory": 0.17,
+          "mobsf": 0.17,
+          "report": 0.56,
+          "sbom": 0.07,
+          "sca": 3.39,
+          "static": 2.39
+        },
+        "statuses": {
+          "apkid": "ok",
+          "inventory": "ok",
+          "mobsf": "ok",
+          "report": "ok",
+          "sbom": "ok",
+          "sca": "partial",
+          "static": "ok"
+        },
+        "total_duration_sec": 6.89
+      },
+      "com.secaudit.fixture.clean": {
+        "stages": {
+          "apkid": 0.17,
+          "inventory": 0.17,
+          "mobsf": 0.11,
+          "report": 0.18,
+          "sbom": 0.07,
+          "sca": 3.13,
+          "static": 1.39
+        },
+        "statuses": {
+          "apkid": "ok",
+          "inventory": "ok",
+          "mobsf": "ok",
+          "report": "ok",
+          "sbom": "ok",
+          "sca": "partial",
+          "static": "ok"
+        },
+        "total_duration_sec": 5.23
+      },
+      "com.secaudit.fixture.obfuscated": {
+        "stages": {
+          "apkid": 0.17,
+          "inventory": 0.17,
+          "mobsf": 0.1,
+          "report": 0.49,
+          "sbom": 0.06,
+          "sca": 3.18,
+          "static": 1.52
+        },
+        "statuses": {
+          "apkid": "ok",
+          "inventory": "ok",
+          "mobsf": "ok",
+          "report": "ok",
+          "sbom": "ok",
+          "sca": "partial",
+          "static": "ok"
+        },
+        "total_duration_sec": 5.69
+      },
+      "com.secaudit.fixture.v1only": {
+        "stages": {
+          "apkid": 0.17,
+          "inventory": 0.17,
+          "mobsf": 0.17,
+          "report": 0.67,
+          "sbom": 0.07,
+          "sca": 3.29,
+          "static": 2.66
+        },
+        "statuses": {
+          "apkid": "ok",
+          "inventory": "ok",
+          "mobsf": "ok",
+          "report": "ok",
+          "sbom": "ok",
+          "sca": "partial",
+          "static": "ok"
+        },
+        "total_duration_sec": 7.27
+      }
+    },
+    "host": {
+      "cores": 20,
+      "cpu": "12th Gen Intel(R) Core(TM) i9-12900H",
+      "ram_gb": 31.0
+    },
+    "runs": 3
   },
   "schema_version": "1.0"
 }
