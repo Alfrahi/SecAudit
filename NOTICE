@@ -32,9 +32,10 @@ their license texts retained inside that archive and in the installed tree):
   * OWASP ZAP 2.17.0 -- Apache-2.0 core -- https://github.com/zaproxy/zaproxy
     License texts for ZAP and its bundled libraries: tools/zap/license/
     (Apache-2.0 plus the texts of the embedded GPL-2.0/LGPL-3.0/OFL/BSD/
-    Artistic-licensed components). The 49 bundled add-ons under
-    tools/zap/plugin/ are licensed individually by their upstream authors
-    (declared in each add-on's upstream manifest/marketplace entry).
+    Artistic-licensed components). The 48 add-on plugins under
+    tools/zap/plugin/ (counted excluding Readme.txt) are licensed
+    individually by their upstream authors (declared in each add-on's
+    upstream manifest/marketplace entry).
 
 Corresponding source for these unmodified releases is published by the
 upstream projects linked above; SecAudit does not modify them. The
