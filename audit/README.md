@@ -451,7 +451,7 @@ if it does not exist does it `docker run -d` with the settings below.
 | `container` | container name (also what `stop`/`status` target) | `mobsf-audit` |
 | `image` | image pulled/created from | `opensecurity/mobile-security-framework-mobsf:latest` |
 | `image_digest` | pin: run `<repo>@<digest>` instead of the floating tag — `sha256:<64 lowercase hex digits>`, bare hex accepted; empty = unchanged behaviour (`status`/`preflight` warn while empty; a malformed value makes `mobsf start` refuse; setting/changing it recreates the container) | `sha256:03343c048aa9991b264ecb6ebe702ef3fece00f17a080001e4371639947cc1c0` |
-| `api_url` | where the stage sends requests (host side of the published port) | `http://127.0.0.1:8000` |
+| `api_url` | where the stage sends requests (host side of the published port); config validation warns when it points off loopback — the REST API key and scan traffic cross that hop and the toolkit offers no TLS for MobSF | `http://127.0.0.1:8000` |
 | `api_key_env` | env var holding the REST API key | `MOBSF_API_KEY` |
 | `data_dir` | git-ignored dir for the generated key | `.mobsf` |
 | `mount_data_dir` | also bind-mount `data_dir` into `/home/mobsf/.MobSF` | `false` |
@@ -3063,7 +3063,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (2010 passed, 6 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (2011 passed, 6 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

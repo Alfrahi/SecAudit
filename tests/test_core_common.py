@@ -669,6 +669,39 @@ class TestConfigSchemaValidation(unittest.TestCase):
         finally:
             C.CONFIG = old_cfg
 
+    def test_invalid_mobsf_api_url_warns_and_loopback_spellings_stay_silent(self):
+        # The MobSF REST API key rides every call to mobsf.api_url and the
+        # toolkit has no TLS channel for MobSF, so a non-loopback endpoint
+        # must draw a config warning instead of passing silently.
+        with mock.patch.object(C, "warn") as mock_warn:
+            warnings = C.validate_config({"mobsf": {"api_url": "http://192.168.1.50:8000"}})
+            self.assertTrue(any("invalid mobsf.api_url" in w and "loopback-only" in w for w in warnings))
+            mock_warn.assert_called()
+        with mock.patch.object(C, "warn"):
+            # a remote https endpoint leaves loopback too, so it warns as well
+            self.assertTrue(
+                any("invalid mobsf.api_url" in w
+                    for w in C.validate_config({"mobsf": {"api_url": "https://mobsf.internal.example:8443"}})))
+            # URLs without an absolute http(s) shape cannot be checked for
+            # loopback and must warn rather than slip through
+            for bad in ("", "not-a-url", "127.0.0.1:8000", "http://", "http://[::1"):
+                self.assertTrue(
+                    any("invalid mobsf.api_url" in w
+                        for w in C.validate_config({"mobsf": {"api_url": bad}})),
+                    bad,
+                )
+        # every loopback spelling stays silent, including bracketed IPv6 and
+        # an https scheme on loopback
+        for lb in ("http://127.0.0.1:8000", "http://localhost:8000",
+                   "http://[::1]:8000", "https://127.0.0.1:8000", "HTTP://LOCALHOST:8000"):
+            self.assertEqual(C.validate_config({"mobsf": {"api_url": lb}}), [], lb)
+        # a non-string api_url is covered by the generic type check
+        self.assertTrue(
+            any("'mobsf.api_url' expected str" in w
+                for w in C.validate_config({"mobsf": {"api_url": 8000}})))
+        # an absent key (hand-built config) stays silent
+        self.assertEqual(C.validate_config({"mobsf": {}}), [])
+
     def test_invalid_confidence_weights_warn(self):
         cfg = {"report": {"confidence_weights": {"confirmed": 1.0, "likely": "not_a_num", "invalid_band": 0.5, "potential": -0.2}}}
         with mock.patch.object(C, "warn") as mock_warn:
