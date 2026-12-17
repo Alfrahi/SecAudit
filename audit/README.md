@@ -62,7 +62,7 @@ attacked or probed.
 ```bash
 # one-time
 python3 -m venv .venv                 # Python >= 3.11 (CI proves 3.11/3.12/3.13)
-.venv/bin/python -m pip install -r requirements.txt -r requirements-dev.txt
+.venv/bin/python -m pip install -r requirements.txt -r requirements-dev.txt -c constraints.txt
 python3 scripts/fetch_tools.py  # install tools/ (pinned, SHA-256-verified)
 cp .env.example .env            # add MOBSF_API_KEY / ZAP_API_KEY / NVD_API_KEY
 ./sec-audit preflight           # java, adb, docker, apktool, jadx, frida, AVDs, MobSF, ZAP
@@ -157,7 +157,8 @@ Dockerfile.analyzers  reproducible container image pre-installing optional CLI a
                     fixture smoke tests) and differential (needs: test;
                     compare_runs.py reproducibility + regression gate)) plus
                     pip-audit.yml (weekly scheduled + manual-dispatch advisory scan
-                    over the pins; the only network-dependent workflow, never
+                    over the pins and the constraints.txt transitive lock; the
+                    only network-dependent workflow, never
                     push-gated) and device-smoke.yml (nightly scheduled +
                     manual-dispatch device smoke + bounded dynamic run on the
                     self-hosted emulator runner, RUNBOOK §9; provisions
@@ -3049,7 +3050,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (2008 passed, 6 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (2009 passed, 6 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .
@@ -3150,7 +3151,8 @@ carry the matching `pyproject.toml` bump, because the two pin sets mirror
 the venv by hand, a rule the parity test in `TestSupplyChainMeta` enforces)
 and the commit-SHA-pinned actions (Dependabot bumps the SHA and
 keeps its `# vX.Y.Z` comment in step). `.github/workflows/pip-audit.yml`
-runs `pip-audit` over both venv pin files on a weekly schedule and on
+runs `pip-audit` over both venv pin files and the `constraints.txt`
+transitive lock on a weekly schedule and on
 demand — deliberately **not** push-gated (ci.yml is untouched by it),
 blocking and fail-closed (`-S`: a dependency that fails to resolve or
 collect fails the audit instead of being skipped), least-privilege
@@ -3161,15 +3163,30 @@ cannot hide behind the tool that would report it. It is
 the repository's only network-dependent workflow: it sends the pins' public
 package names and versions to PyPI/OSV, never an APK, extracted source, or
 scan artefact. Measured silent at adoption (2026-12-15, pip-audit 2.10.1:
-zero known advisories against the pins, transitively resolved). Because the
-repository carries no lockfile, unpinned transitive dependencies are audited
-at the latest compatible version at audit time; a committed lockfile audited
-with `--no-deps` is documented future work. `.github/SECURITY.md` states the
+zero known advisories against the pins, transitively resolved).
+
+The transitive dependency set is locked by a committed `constraints.txt`
+(the `pip freeze` of a fresh venv installed from the two venv pin files,
+regenerated monthly together with the Dependabot batch — RUNBOOK's
+"Monthly dependency review"): every CI install and the README bring-up
+resolve through it with `-c constraints.txt`, so tests, lint, coverage and
+smoke always run against the recorded closure rather than whatever the
+index serves that day. `pip-audit` audits that exact locked set with a
+`--no-deps` scan, beside the `-r` scans whose transitive resolution stays
+at latest-compatible at audit time — the fast detector for an advisory
+against a transitive the lock does not cover yet. The lock is an honest
+snapshot, not a live resolution: it goes stale as the top-level pins move
+ahead of it, which is why the parity test
+(`test_requirements_pins_mirror_pyproject`) fails on any version mismatch
+between the requirement files and the lock, and why regeneration is a
+documented monthly step rather than an automatic one.
+`TestSupplyChainMeta` in `tests/test_lint_config.py` pins all of this.
+
+`.github/SECURITY.md` states the
 disclosure scope — vulnerabilities in the toolkit itself, never in the apps
 under audit — and routes reports to GitHub private vulnerability reporting
 (the owner enables it in repository settings), and `.github/CODEOWNERS`
 routes every pull request's review to the owner (`* @Alfrahi`).
-`TestSupplyChainMeta` in `tests/test_lint_config.py` pins all of this.
 
 Notable invariants it guards: every rule has remediation/verify metadata and an
 impact-or-note; `MANIFEST-PINNING` exists; cross-engine aliases merge without

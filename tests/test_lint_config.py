@@ -37,6 +37,7 @@ CODEOWNERS = ROOT / ".github" / "CODEOWNERS"
 SECURITY_MD = ROOT / ".github" / "SECURITY.md"
 REQUIREMENTS = ROOT / "requirements.txt"
 REQUIREMENTS_DEV = ROOT / "requirements-dev.txt"
+CONSTRAINTS = ROOT / "constraints.txt"
 GITIGNORE = ROOT / ".gitignore"
 TOOLCHAIN_MANIFEST = ROOT / "audit" / "toolchain.json"
 FETCH_SCRIPT = ROOT / "scripts" / "fetch_tools.py"
@@ -251,6 +252,7 @@ class TestSupplyChainMeta(unittest.TestCase):
         self.dependabot = DEPENDABOT.read_text(encoding="utf-8")
         self.pip_audit = PIP_AUDIT_WORKFLOW.read_text(encoding="utf-8")
         self.security = SECURITY_MD.read_text(encoding="utf-8")
+        self.ci = CI_WORKFLOW.read_text(encoding="utf-8")
 
     def test_dependabot_watches_the_pinned_surfaces_monthly(self):
         # Monthly on purpose: the owner is low-activity on GitHub, so update
@@ -290,10 +292,17 @@ class TestSupplyChainMeta(unittest.TestCase):
             self.pip_audit, r"(?mi)^\s*continue-on-error\s*:\s*(?!false\b)\S+")
         # -S/--strict: a dependency that fails to resolve or collect fails
         # the audit instead of being skipped, so a partial scan never passes.
-        # The third scan self-audits the scanner's own pin file.
+        # The third scan self-audits the scanner's own pin file; the fourth
+        # audits the transitive lock exactly as installed — --no-deps skips
+        # resolution, so the pinned closure itself is what gets queried.
         self.assertIn("pip-audit -S -r requirements.txt", self.pip_audit)
         self.assertIn("pip-audit -S -r requirements-dev.txt", self.pip_audit)
         self.assertIn("pip-audit -S -r requirements-pip-audit.txt", self.pip_audit)
+        self.assertIn(
+            "pip-audit -S --no-deps -r constraints.txt", self.pip_audit,
+            "the locked transitive set must be audited with --no-deps so "
+            "the exact installed closure is scanned, not a re-resolution of "
+            "it")
 
     def test_pip_audit_installs_the_pinned_scanner(self):
         # The gate's own tool is pinned like every other tool in the repo; a
@@ -377,6 +386,77 @@ class TestSupplyChainMeta(unittest.TestCase):
                     f"{label} does not — a Dependabot bump must carry the "
                     "matching pyproject.toml bump in the same change",
                 )
+
+        # The transitive lock must carry every venv pin at the identical
+        # version, so `-c constraints.txt` can never silently resolve a
+        # top-level pin away from its requirement file. Same deliberate
+        # scope as the pyproject mirror: requirements-pip-audit.txt pins
+        # the CI scanner environment, not the project venv this lock
+        # freezes, and stays out.
+        constraints = pins(CONSTRAINTS)
+        self.assertTrue(constraints, "constraints.txt locks no versions")
+        for req_file in (REQUIREMENTS, REQUIREMENTS_DEV):
+            for name, version in pins(req_file).items():
+                self.assertEqual(
+                    constraints.get(name), version,
+                    f"{req_file.name} pins {name}=={version} but "
+                    f"constraints.txt locks {name}=="
+                    f"{constraints.get(name)!r} — regenerate the transitive "
+                    "lock in the same change (RUNBOOK: monthly dependency "
+                    "review)",
+                )
+        # The dev extra pins pytest's transitives (iniconfig, packaging,
+        # pluggy) that requirements-dev.txt deliberately omits; they sit in
+        # the lock only as resolved transitives, so that seam is checked
+        # here too — a bump on either side without regenerating the lock
+        # must fail exactly like a requirements bump would.
+        for name, version in dev.items():
+            self.assertEqual(
+                constraints.get(name), version,
+                f"pyproject.toml dev extra pins {name}=={version} but "
+                f"constraints.txt locks {name}=={constraints.get(name)!r} — "
+                "regenerate the transitive lock in the same change (RUNBOOK: "
+                "monthly dependency review)",
+            )
+        # The lock is a pip freeze, so every non-comment line must be a
+        # plain name==version pin: no URLs, markers or options, which pip
+        # would either reject in a constraints file or resolve loosely.
+        for raw in CONSTRAINTS.read_text(encoding="utf-8").splitlines():
+            line = raw.split("#", 1)[0].strip()
+            if not line:
+                continue
+            self.assertRegex(
+                line, r"^[A-Za-z0-9][A-Za-z0-9._-]*==\S+$",
+                f"constraints.txt carries a non-pin line: {line!r} — the "
+                "file must stay a plain pip freeze (header comments only)",
+            )
+
+    def test_ci_installs_resolve_through_the_transitive_lock(self):
+        # The lock only constrains what CI actually installs if every pip
+        # install of a requirement file carries -c constraints.txt; an
+        # install step added without the flag would quietly float the
+        # transitive set again while the lock file still exists. The
+        # match counter keeps the check non-vacuous: if the install-step
+        # spelling ever stops matching this pattern, the test must fail
+        # loudly rather than silently scan nothing.
+        matched = 0
+        for raw in self.ci.splitlines():
+            line = raw.split("#", 1)[0].strip()
+            if "pip install" in line and "requirements" in line:
+                matched += 1
+                self.assertIn(
+                    "-c constraints.txt", line,
+                    f"unconstrained CI install step: {line!r} — pip installs "
+                    "of the requirement files must resolve through "
+                    "constraints.txt",
+                )
+        self.assertGreaterEqual(
+            matched, 7,
+            "expected the seven CI install steps to match this check (one per "
+            "job plus the two wrapper-venv bootstraps) — if the spelling "
+            "changed, update the pattern and re-verify every install still "
+            "resolves through constraints.txt",
+        )
 
     def test_codeowners_routes_every_review_to_one_owner(self):
         # Exactly one default rule covering the whole tree; a handle change

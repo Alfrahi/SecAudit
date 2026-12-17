@@ -84,6 +84,58 @@ by default — an honest `unavailable`, not a failure).
 
 GitHub repository security controls (enabled 2026-12-17): secret scanning, push protection, Dependabot security alerts + automated fixes, and private vulnerability reporting are **on**; non-provider secret patterns and validity checks are not offered by this plan (the API accepts the request but leaves them disabled — re-try if the plan gains them).
 
+### Monthly dependency review (pip + actions)
+
+Dependabot batches both update streams monthly (`python-pins` grouped PR over
+the pinned requirement files, plus the SHA-pinned `github-actions` bumps), and
+the weekly `pip-audit` workflow is the fast detector that fails ahead of the
+fix delivery. Process one batch like this:
+
+1. Review the pending `pip` + `github-actions` PRs. A `python-pins` PR must
+   carry the matching `pyproject.toml` bump in the same change (the pin sets
+   mirror the venv by hand; `TestSupplyChainMeta` keeps that true). The
+   grouped PR may also carry `constraints.txt` bumps if Dependabot picks the
+   lock up as a manifest — never merge those blind: fold them into the
+   regeneration check in the next step, so the recorded closure stays a
+   verbatim fresh-venv freeze rather than a hand- or bot-patched list.
+2. **Regenerate `constraints.txt` in the same merge** — the transitive lock
+   goes stale whenever a top-level pin moves ahead of it. Procedure (fresh
+   venv, never the working `.venv` — the host checkout may carry extra
+   packages that must not enter the lock):
+
+   ```bash
+   python3 -m venv /tmp/sa-lock && /tmp/sa-lock/bin/pip install \
+       -r requirements.txt -r requirements-dev.txt
+   /tmp/sa-lock/bin/pip freeze > /tmp/sa-lock-freeze.txt
+   # rebuild constraints.txt as: its existing header comment, then the freeze
+   ```
+
+   Keep the header's generation date and interpreter line current. If any
+   top-level pin moved, the header is the only thing you rewrite by hand —
+   the pin list must stay a verbatim `pip freeze` of the fresh closure
+   (`test_requirements_pins_mirror_pyproject` fails on any mismatch).
+3. Sanity-check the lock before pushing:
+   a. a fresh venv installed with `-c constraints.txt` must freeze back to
+      exactly the lock's pin list;
+   b. the lock must also resolve on the **lowest** supported interpreter
+      (`requires-python = ">=3.11"` is the floor). The freeze is produced
+      on the newest interpreter, which never evaluates requirement markers
+      scoped to older Pythons — so a lock that resolves on 3.13 can still
+      be unresolvable on 3.11 or 3.12, breaking the CI test job's older
+      matrix legs at install time a month after the merge that produced it:
+
+      ```bash
+      python3.11 -m venv /tmp/sa-lock-311 && \
+          /tmp/sa-lock-311/bin/pip install --dry-run \
+          -r requirements.txt -r requirements-dev.txt -c constraints.txt
+      ```
+
+      `--dry-run` resolves fully and checks installability without
+      installing, so it exercises exactly the resolution CI's constrained
+      installs will perform on that leg.
+4. Record the review (date, merged/rejected + reason) in this section's
+   history or the commit message.
+
 ## 3. AVDs the toolkit expects
 
 `audit/config.json: device` sets `"preference": "emulator"`,
@@ -126,11 +178,15 @@ anything: a freshly booted image is busy with first-run system work.
 
 ```bash
 python3 -m venv .venv                                  # Python >= 3.11
-.venv/bin/python -m pip install -r requirements.txt -r requirements-dev.txt
+.venv/bin/python -m pip install -r requirements.txt -r requirements-dev.txt -c constraints.txt
 python3 scripts/fetch_tools.py                         # install tools/ (pinned, digest-verified)
 cp .env.example .env                                   # $EDITOR .env — see below
 ./sec-audit preflight                                  # must match §2 shape: 18/18 PASS
 ```
+
+`-c constraints.txt` resolves the transitive dependency closure to the locked
+versions (the same constraint every CI install carries); it is regenerated
+monthly with the Dependabot batch — see "Monthly dependency review" above.
 
 Always drive everything through the `./sec-audit` wrapper (it is
 `exec .venv/bin/python audit/audit.py "$@"`); the stage modules only import
