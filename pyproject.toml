@@ -6,18 +6,18 @@ license = "Apache-2.0"
 readme = "audit/README.md"
 requires-python = ">=3.11"
 dependencies = [
-    "certifi==2026.10.23",
-    "charset-normalizer==3.5.2",
+    "certifi==2026.11.20",
+    "charset-normalizer==3.5.3",
     "colorama==0.4.6",
-    "frida==17.26.2",
-    "frida-tools==14.13.1",
-    "idna==3.20",
+    "frida==17.31.1",
+    "frida-tools==14.13.2",
+    "idna==3.22",
     "jsonschema==4.26.0",
     "prompt_toolkit==3.0.53",
     "Pygments==2.21.0",
     "requests==2.34.2",
     "urllib3==2.8.0",
-    "wcwidth==0.9.4",
+    "wcwidth==0.9.6",
     "websockets==13.1",
 ]
 
@@ -25,16 +25,16 @@ dependencies = [
 test = [
     "iniconfig==2.3.1",
     "jsonschema==4.26.0",
-    "packaging==26.3",
+    "packaging==26.4",
     "pluggy==1.7.0",
     "pytest==9.2.0",
 ]
 dev = [
-    "coverage==7.17.3",
+    "coverage==7.18.0",
     "iniconfig==2.3.1",
     "jsonschema==4.26.0",
-    "mypy==1.18.2",
-    "packaging==26.3",
+    "mypy==2.4.1",
+    "packaging==26.4",
     "pluggy==1.7.0",
     "pytest==9.2.0",
     "ruff==0.17.7",
