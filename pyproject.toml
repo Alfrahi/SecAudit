@@ -37,7 +37,7 @@ dev = [
     "packaging==26.3",
     "pluggy==1.7.0",
     "pytest==9.2.0",
-    "ruff==0.14.9",
+    "ruff==0.17.7",
 ]
 
 [tool.pytest.ini_options]

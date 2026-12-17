@@ -183,7 +183,7 @@ class TestLintToolchainPins(unittest.TestCase):
         # Each tool is checked independently: one missing tool must not stop the
         # other's installed version from being verified, and a tool installed
         # only in .venv still counts (this suite runs under .venv/bin/python).
-        pins = {"ruff": "0.14.9", "mypy": "1.18.2"}
+        pins = {"ruff": "0.17.7", "mypy": "1.18.2"}
         found = []
         for tool, version in pins.items():
             binary = _tool(tool)

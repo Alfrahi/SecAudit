@@ -1438,8 +1438,8 @@ def correlate_findings(
     # locationless among several local sites — instead of folding into an
     # arbitrary one.
     if corr_enabled and deferred_cross_engine:
-        for copy in sorted(deferred_cross_engine, key=_copy_order_key):
-            if not any(item is copy for item in merged):
+        for copy_finding in sorted(deferred_cross_engine, key=_copy_order_key):
+            if not any(item is copy_finding for item in merged):
                 # Absorbed while the first pass was still placing findings
                 # (exact-duplicate anchor swap); nothing left to fold.
                 continue
@@ -1448,15 +1448,15 @@ def correlate_findings(
             # on the finding; re-resolving through the alias table here could
             # map that stored override away from its own bucket and orphan the
             # copy with an empty candidate list.
-            canon = str(copy.get("rule_id") or "")
+            canon = str(copy_finding.get("rule_id") or "")
             locals_of_rule = [
                 m for m in by_rule.get(canon, [])
                 if _is_local_static_side(m)
             ]
             target: dict | None = None
             if locals_of_rule:
-                target = _local_anchor_target(copy, locals_of_rule)
-                if target is None and len(locals_of_rule) == 1 and _allows_unanchored_rule_fold(copy):
+                target = _local_anchor_target(copy_finding, locals_of_rule)
+                if target is None and len(locals_of_rule) == 1 and _allows_unanchored_rule_fold(copy_finding):
                     # A single possible site describes the copy even without
                     # shared anchors; merge_into keeps the cross-file severity
                     # guard for a MobSF report naming a different location.
@@ -1467,15 +1467,15 @@ def correlate_findings(
                 # below flags locationless copies for review; a copy naming
                 # its own entity stays standalone.
                 continue
-            copy_srcs = engine_sources(copy)
+            copy_srcs = engine_sources(copy_finding)
             fold_reason = sorted(copy_srcs)[0] if copy_srcs else "external"
-            _fold(target, copy, fold_reason, canon)
-            merged[:] = [item for item in merged if item is not copy]
+            _fold(target, copy_finding, fold_reason, canon)
+            merged[:] = [item for item in merged if item is not copy_finding]
             hits = by_rule.get(canon, [])
             if hits:
-                hits[:] = [item for item in hits if item is not copy]
+                hits[:] = [item for item in hits if item is not copy_finding]
             for k_ex, v_ex in list(exact.items()):
-                if v_ex is copy:
+                if v_ex is copy_finding:
                     exact[k_ex] = target
 
         # A locationless copy that no single local finding can absorb: flag it
