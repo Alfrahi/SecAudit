@@ -1,8 +1,8 @@
 certifi==2026.11.20
 charset-normalizer==3.5.3
 colorama==0.4.6
-frida==17.31.1
-frida-tools==14.13.2
+frida==17.26.2
+frida-tools==14.13.1
 idna==3.22
 jsonschema==4.26.0
 prompt_toolkit==3.0.53
