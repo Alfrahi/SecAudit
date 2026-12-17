@@ -12,6 +12,7 @@ from __future__ import annotations
 import math
 import os
 import re
+import tempfile
 import zipfile
 from pathlib import Path
 
@@ -156,6 +157,33 @@ def collect_dependencies(jars: list[Path], dc_report: Path | None = None) -> lis
     return deps
 
 
+def _nvd_property_file(key: str) -> str:
+    """Write the NVD API key to a throwaway 0600 dependency-check properties file.
+
+    dependency-check (13.x) has no environment channel for the NVD key, and
+    its ``--nvdApiKey`` option exposes the value in the process table
+    (``/proc/<pid>/cmdline``) for the whole scan.  The properties channel is
+    the argv-free alternative: ``--propertyfile <file>`` with the
+    ``nvd.api.key`` setting puts only the *path* on argv, and the caller
+    deletes the file as soon as the scan process has exited.  (The option is
+    an *advanced* option — absent from the basic ``--help`` synopsis — but it
+    is registered for every invocation and fully functional; do not drop the
+    flag because basic help does not list it.)
+    """
+    fd, name = tempfile.mkstemp(prefix=".secaudit-nvd-", suffix=".properties")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(f"nvd.api.key={key}\n")
+        os.chmod(name, 0o600)
+    except Exception:
+        try:
+            os.unlink(name)
+        except OSError:
+            pass
+        raise
+    return name
+
+
 def _run_dc(
     targets: list[Path],
     outdir: Path,
@@ -184,13 +212,26 @@ def _run_dc(
         cmd += ["-s", str(t)]
     # NVD keys live in .env/environment only, never in config.json.
     key = os.environ.get("NVD_API_KEY", "").strip()
-    if key:
-        cmd += ["--nvdApiKey", key]
-    else:
-        C.warn("no NVD_API_KEY set: scans use the local CVE database only")
-    C.log(f"dependency-check -> {outdir}")
-    budget_sec = max(1, int(round(C.stage_budget("sca", cfg=cfg, default=3600) or 3600)))
-    p = C.run(cmd, timeout=budget_sec, env=C.java_env(cfg=cfg), progress_label="dependency-check")
+    prop_file: str | None = None
+    try:
+        if key:
+            # The key rides a 0600 properties file, not argv: a value on the
+            # command line is readable from the process table by same-host
+            # users for the whole (hour-long) scan.
+            prop_file = _nvd_property_file(key)
+            cmd += ["--propertyfile", prop_file]
+        else:
+            C.warn("no NVD_API_KEY set: scans use the local CVE database only")
+        C.log(f"dependency-check -> {outdir}")
+        budget_sec = max(1, int(round(C.stage_budget("sca", cfg=cfg, default=3600) or 3600)))
+        p = C.run(cmd, timeout=budget_sec, env=C.java_env(cfg=cfg),
+                  progress_label="dependency-check")
+    finally:
+        if prop_file is not None:
+            try:
+                os.unlink(prop_file)
+            except OSError:
+                pass
     if p.returncode != 0:
         C.warn(f"dependency-check failed: {(p.stderr or p.stdout)[-500:]}")
         return None

@@ -95,7 +95,7 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1971 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 1978 passed,
   6 skipped (~60s). No device or network is touched, but the fixture-pipeline
   tests in `TestFindingIdentityStability` do invoke apktool/jadx, so a checkout
   that has not run `scripts/fetch_tools.py` is not assumed green. (The count is asserted
@@ -431,8 +431,11 @@ discrepancy and fix the right doc — don't silently pick one.
   `MOBSF_API_KEY` (env/.env) → the generated `mobsf.data_dir/api-key` (0600,
   git-ignored) that `start()` writes, because the stage runs in a different
   process than `start`.  The same key is passed
-  to the container as `-e MOBSF_API_KEY=` (MobSF prefers the env var over a
-  `~/.Mobsf/secret` file), so a hand-made container yields a permanent 401 —
+  to the container via a 0600 `--env-file` (a single `MOBSF_API_KEY=…` line,
+  deleted once `docker run` returns) — never `-e` on the argv, which would
+  expose it in the process table (MobSF prefers the env var over a
+  `~/.Mobsf/secret` file), so a hand-made container without that env yields a
+  permanent 401 —
   the code reports it with a `docker rm -f` + restart hint instead of looping.
   Container is published loopback-only; `startup_timeout_sec` (180s) governs
   the readiness wait; `mount_data_dir` is opt-in because the container runs as

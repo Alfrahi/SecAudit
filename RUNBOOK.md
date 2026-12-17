@@ -139,8 +139,11 @@ Always drive everything through the `./sec-audit` wrapper (it is
 
 * `MOBSF_API_KEY`, `ZAP_API_KEY` — optional; when unset the services generate
   and persist keys themselves (`.mobsf/api-key`, `.zap/api-key`, both `0600`).
-* `NVD_API_KEY` — free key; refreshes the CVE cache for `sca`
-  (`tools/dependency-check/bin/dependency-check.sh --updateonly --nvdApiKey "$NVD_API_KEY"`).
+* `NVD_API_KEY` — free key; refreshes the CVE cache for `sca`.  The toolkit
+  passes it to dependency-check through a 0600 throwaway `--propertyfile`
+  (`nvd.api.key=…`), never on argv.  To prime the cache by hand, follow the
+  command block in README §SCA (a 0600 properties file, deleted after the
+  run).
   The local (git-ignored) `tools/dependency-check/data/odc.mv.db` is primed on
   this host; a fresh clone re-populates it on the first `sca` run (or force a
   refresh with `--updateonly` as above). Re-run after a long gap.
@@ -163,7 +166,8 @@ reports an honest `unavailable` and stays disabled by default. See README
 ```
 
 Both bind **loopback only**. If `mobsf status` reports HTTP 401, the container
-was created by hand without `-e MOBSF_API_KEY`: recreate it with
+was created by hand without the API key environment (the toolkit passes the
+key via a 0600 `--env-file`, not `-e` on the command line): recreate it with
 `docker rm -f mobsf-audit && ./sec-audit mobsf start` (README §Local services).
 
 ### Full fixture run

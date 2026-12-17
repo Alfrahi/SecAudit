@@ -452,8 +452,10 @@ the stage; the `false` default above is what applies when the key is missing.
 The container is published on **loopback only** (`127.0.0.1:<api_url port>:8000` —
 the host side comes from `api_url`, the MobSF image listens on 8000 inside the
 container) and
-receives the API key via `-e MOBSF_API_KEY=…`, which MobSF reads ahead of any
-key it may generate itself.
+receives the API key via a `--env-file` (a single `MOBSF_API_KEY=…` line in a
+0600 temporary file, deleted once `docker run` returns) — never as `-e` on the
+command line, where the process table would expose it. MobSF reads the env var
+ahead of any key it may generate itself.
 
 **API key resolution** (`mobsf._api_key()`), first match wins:
 
@@ -465,7 +467,8 @@ The generated key exists because the stage runs in a *separate process* from
 `start`, so it must be remembered across processes. ZAP follows the same pattern,
 persisting its session key to `.zap/api-key` (`0600`).
 
-A container that was created by hand **without** `-e MOBSF_API_KEY` authenticates
+A container that was created by hand **without** the `MOBSF_API_KEY`
+environment authenticates
 against a key this toolkit cannot know, so `start`/`status`/the stage report
 HTTP 401 and tell you to recreate it:
 
@@ -2112,11 +2115,19 @@ The CVE database lives beside the tool at
 ```bash
 # put this in .env (see .env.example), not in config.json:
 # NVD_API_KEY=<free key: https://nvd.nist.gov/developers/request-an-api-key>
-tools/dependency-check/bin/dependency-check.sh --updateonly --nvdApiKey "$NVD_API_KEY"
+: "${NVD_API_KEY:?set NVD_API_KEY in the environment first}"
+nvd_prop="$(mktemp)" && printf 'nvd.api.key=%s\n' "$NVD_API_KEY" > "$nvd_prop" \
+  && chmod 600 "$nvd_prop"
+tools/dependency-check/bin/dependency-check.sh --updateonly --propertyfile "$nvd_prop"
+rm -f "$nvd_prop"
 ```
 
 * Re-run after a long gap; the incremental download takes about a minute.
-* The toolkit reads the key only from `NVD_API_KEY` in `.env`/environment (no secret on disk or in config).
+* The toolkit reads the key only from `NVD_API_KEY` in `.env`/environment (no
+  secret on disk or in config). It hands the key to dependency-check through a
+  0600 throwaway `--propertyfile` (`nvd.api.key=…`), never on the command
+  line — dependency-check 13.x has no environment channel for the key, and an
+  argv value is readable from the process table for the whole scan.
 * Three scan strategies are tried in order: the APK directly (dependency-check
   >= 6 understands APK files), every `*.jar`/`*.aar` inside the extracted
   archive tree, then a synthetic project dir with those jars copied in.
@@ -2995,7 +3006,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1971 passed, 6 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1978 passed, 6 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .
@@ -3133,7 +3144,7 @@ time, never hand-maintained).
 | Hooks silently never fire | Frida 17 needs the embedded `java.js` bridge; check `dynamic.load_scripts()` order and `hook_unavailable`/`DYN-COVERAGE-GAP` in the report |
 | App disappears from `frida-ps` | Stale frida-server — re-push it (`ensure_running()` normally does) |
 | App not visible in frida at all | Android 15 lists processes by app **label**; attach by `adb shell pidof <pkg>` |
-| `sca` finds nothing | NVD cache empty/stale — re-prime it (`tools/dependency-check/bin/dependency-check.sh --updateonly --nvdApiKey "$NVD_API_KEY"`, see [SCA](#sca-dependency-check)); `sec-audit sca` itself has no `--updateonly` flag, it only forwards `--nvdApiKey` |
+| `sca` finds nothing | NVD cache empty/stale — re-prime it (the `--updateonly` command with a 0600 `--propertyfile` shown in [SCA](#sca-dependency-check)); `sec-audit sca` itself has no `--updateonly` flag, it forwards the key from `NVD_API_KEY` via a throwaway 0600 properties file |
 | jadx "failed" (non-zero exit) | jadx exits non-zero even on success; success = `sources/**/*.java` exist |
 | Emulator SIGSEGVs at boot | Headless with the toolkit's `-gpu guest` renderer — pass `-gpu host` (windowed boots work either way; a GPU-less host needs a software renderer such as `-gpu swiftshader`) |
 | Results land in `/tmp/secaudit-…/` | `work/`/`reports/` unwritable — fallback directory created with mode 0700 |

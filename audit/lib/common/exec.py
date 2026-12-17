@@ -5,10 +5,21 @@ are enforced in one place: argv lists only (never a shell string), a minimal
 child environment, stdin detached, and — on timeout or Ctrl-C — the *whole*
 process group is reaped so a tool cannot orphan workers.  Captured output is
 bounded per stream, so a runaway analyzer cannot exhaust host memory.
+
+The environment contract: a :func:`child_env` environment (carrying the
+``SECAUDIT_PLUGIN_ISOLATED`` marker) is passed to the child verbatim; any
+other ``env=`` overlay is merged over the process environment with
+credential-shaped variables stripped from both sides (``is_credential_env_key``),
+so non-plugin children — the JVM analyzers, adb, docker — never inherit host
+or ``.env`` credentials even though the base environment is otherwise
+inherited.  A secret a tool genuinely needs travels through an argv-free
+0600 file channel instead (see ``lib/sca.py`` for the NVD key and
+``lib/mobsf.py`` for the MobSF container key).
 """
 from __future__ import annotations
 
 import os
+import re
 import signal
 import subprocess
 import threading
@@ -51,7 +62,10 @@ def child_env(cfg: Config | dict | None = None) -> dict[str, str]:
     Plugins and analyzer lib modules use this so every out-of-process tool
     inherits the same posture: only the allowlisted variables plus a marker
     isolating the child from ``.env`` reloading, unless
-    ``plugins.inherit_env`` explicitly opts into the full environment.
+    ``plugins.inherit_env`` explicitly opts into the (credential-stripped)
+    process environment — ``run()`` applies the same
+    ``is_credential_env_key`` filter to that merge path, so even the opt-in
+    never hands an API key or cloud credential to a child.
     """
     from .. import common as C
     if bool(C.as_config(cfg).get("plugins", {}).get("inherit_env", False)):
@@ -59,6 +73,49 @@ def child_env(cfg: Config | dict | None = None) -> dict[str, str]:
     env = {k: os.environ[k] for k in _TOOL_ENV_ALLOWLIST if k in os.environ}
     env["SECAUDIT_PLUGIN_ISOLATED"] = "1"
     return env
+
+
+# Credential-shaped variable names that must never reach a child through the
+# default (non-isolated) environment path.  The suffix rule mirrors the
+# emulator boot-environment stripping in ``lib/device.py``; the exact names
+# and the prefix family catch the well-known CI/cloud credential variables
+# whose names carry no credential suffix.  This is a *best-effort* denylist:
+# it keys on variable names only, so value-embedded credentials (a URL with
+# userinfo, for instance) are out of its scope by design, and a name that
+# carries none of these suffixes is not stripped even when its value is a
+# secret.  A tool that genuinely needs a secret must use an argv-free 0600
+# file channel, never the environment.
+_CREDENTIAL_ENV_EXACT = frozenset({
+    "MOBSF_API_KEY", "ZAP_API_KEY", "NVD_API_KEY",
+    "SECAUDIT_TOOLCHAIN_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "GITLAB_TOKEN",
+    "GOOGLE_APPLICATION_CREDENTIALS", "AWS_ACCESS_KEY_ID",
+    "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN",
+})
+_CREDENTIAL_ENV_SUFFIX_RE = re.compile(
+    r"(?:API_KEY|APIKEY|TOKENS?|SECRETS?|PASSWORDS?|PASS(?:WD)?|_KEYS?|CREDENTIALS?)$",
+    re.IGNORECASE,
+)
+_CREDENTIAL_ENV_PREFIXES = ("AZURE_",)
+
+
+def is_credential_env_key(key: str) -> bool:
+    """True when a variable name marks a credential rather than tool config.
+
+    Best-effort by name shape (see the denylist comment above): singular and
+    plural credential suffixes, the explicit CI/cloud names, and the AZURE_
+    prefix family.
+    """
+    up = key.strip().upper()
+    if up in _CREDENTIAL_ENV_EXACT:
+        return True
+    if up.startswith(_CREDENTIAL_ENV_PREFIXES):
+        return True
+    return bool(_CREDENTIAL_ENV_SUFFIX_RE.search(up))
+
+
+def _credential_free_env(env: dict[str, str]) -> dict[str, str]:
+    """Drop credential-shaped variables from ``env``, preserving order."""
+    return {k: v for k, v in env.items() if not is_credential_env_key(k)}
 
 
 def _coerce_output(val) -> str:
@@ -206,8 +263,12 @@ def run(
 
     If ``env`` is a complete minimal child environment produced by
     :func:`child_env` under the isolated posture, it is used verbatim; a partial
-    ``env`` overlay is still merged over the process environment for
-    backward compatibility with callers that only need to add ``JAVA_HOME``.
+    ``env`` overlay is merged over the process environment after credential-
+    shaped variables are stripped from both sides (``is_credential_env_key``),
+    so the backward-compatible merge that only needs to add ``JAVA_HOME``
+    cannot also hand the host's or ``.env``'s credentials to the child.  A
+    tool that genuinely needs a secret receives it through an argv-free 0600
+    file channel (``lib/sca.py``, ``lib/mobsf.py``), never the environment.
 
     ``deadline`` is an absolute ``time.monotonic()`` stamp for the whole stage:
     the child is waited on for at most ``min(timeout, deadline - now)``.  It is
@@ -240,12 +301,25 @@ def run(
     # URL credential that a caller placed in argv.
     shown = " ".join(map(str, cmd))
     shown_log = C.redact(shown)
-    e = dict(os.environ)
+    # Default path: the child inherits the process environment minus
+    # credential-shaped variables, and the caller's overlay is filtered by the
+    # same rule before merging.  A credential-shaped *overlay* key is a
+    # caller-actively-passed value, so dropping it silently could turn a
+    # deliberate hand-off into a quietly keyless tool run — warn (names only)
+    # and point at the file channels.  The isolated path (child_env()) is used
+    # verbatim — its allowlist already excludes host credentials.
+    e = _credential_free_env(dict(os.environ))
     if env:
         if env.get("SECAUDIT_PLUGIN_ISOLATED") == "1":
             e = dict(env)
         else:
-            e.update(env)
+            dropped = sorted(k for k in env if is_credential_env_key(k))
+            if dropped:
+                C.warn(f"credential-shaped overlay variable(s) "
+                       f"{', '.join(dropped)} stripped from the child "
+                       f"environment; pass secrets via an argv-free 0600 "
+                       f"file channel (see lib/sca.py / lib/mobsf.py)")
+            e.update(_credential_free_env(env))
 
     if progress_interval is None:
         interval = 30.0 if (timeout is not None and timeout >= 60) else None
