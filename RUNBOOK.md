@@ -81,6 +81,8 @@ by default — an honest `unavailable`, not a failure).
 | Frida | **17.26.2** (`.venv` + cached `.frida/frida-server-17.26.2-android-x86_64`) |
 | Vendored tools | apktool 3.0.3, jadx 1.5.6, dependency-check 13.0.0, ZAP 2.17.0 (`audit/tool_versions.json` is what preflight compares) |
 
+GitHub repository security controls (enabled 2026-12-17): secret scanning, push protection, Dependabot security alerts + automated fixes, and private vulnerability reporting are **on**; non-provider secret patterns and validity checks are not offered by this plan (the API accepts the request but leaves them disabled — re-try if the plan gains them).
+
 ## 3. AVDs the toolkit expects
 
 `audit/config.json: device` sets `"preference": "emulator"`,
