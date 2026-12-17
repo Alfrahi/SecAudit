@@ -1,0 +1,72 @@
+# Transitive dependency lock (constraints file) for the SecAudit project venv.
+#
+# What this is: the full resolved closure of requirements.txt +
+# requirements-dev.txt — the top-level pins AND every transitive dependency,
+# exactly as a fresh install resolves them. pip consumes it with
+# `-c constraints.txt`, which forces any install of the requirement files to
+# resolve to exactly these versions without touching the files themselves
+# (a constraints file constrains resolution; it never installs anything).
+# CI's pip installs all carry this flag, so the versions CI tests, lints,
+# measures coverage on and smoke-runs are the locked ones, not whatever the
+# index serves that day.
+#
+# How it was generated (2026-12-18, CPython 3.13.16):
+#   python3 -m venv <fresh-dir>
+#   <fresh-dir>/bin/pip install -r requirements.txt -r requirements-dev.txt
+#   <fresh-dir>/bin/pip freeze > <scratch-file>
+#   ... then rebuild this file as this header followed by the scratch file.
+# The top-level pins inside the freeze must equal the requirements*.txt /
+# pyproject.toml pins exactly; test_requirements_pins_mirror_pyproject in
+# tests/test_lint_config.py fails the build otherwise.
+#
+# Regeneration cadence: monthly, in the same change that merges the
+# Dependabot `python-pins` batch (procedure in RUNBOOK, "Monthly dependency
+# review"). Until regenerated the lock deliberately goes stale as top-level
+# pins move: installs keep resolving to the recorded closure, while the
+# weekly pip-audit `-r` scans keep auditing the top-level pins at
+# latest-compatible resolution as the fast detector for anything new.
+#
+# Cross-version check: a freeze produced on the newest supported
+# interpreter never evaluates requirement markers scoped to older Pythons,
+# so before pushing, verify the lock also resolves on the 3.11 floor
+# (`pip install --dry-run … -c constraints.txt` on python3.11 — RUNBOOK,
+# "Monthly dependency review") or a future lock can break the CI matrix's
+# older legs.
+#
+# Integrity note: these are name==version pins — resolution-reproducible
+# but hash-less, so a same-version republish or mirror swap would still
+# install. A hashed lock with --require-hashes in the weekly scan is
+# deliberate future work, not an oversight.
+#
+# Scope note: requirements-pip-audit.txt (the CI scanner pin) is
+# deliberately outside this lock — it pins a separate environment, the same
+# boundary the parity test draws for the pyproject mirror. Its closure keeps
+# resolving at scanner-install time and is audited by its own `-r` scan.
+
+attrs==26.1.0
+certifi==2026.11.20
+charset-normalizer==3.5.3
+colorama==0.4.6
+coverage==7.18.0
+frida==17.26.2
+frida-tools==14.13.1
+idna==3.22
+iniconfig==2.3.1
+jsonschema==4.26.0
+jsonschema-specifications==2025.9.1
+mypy==1.18.2
+mypy_extensions==1.2.0
+packaging==26.4
+pathspec==1.1.1
+pluggy==1.7.0
+prompt_toolkit==3.0.53
+Pygments==2.21.0
+pytest==9.2.0
+referencing==0.37.0
+requests==2.34.2
+rpds-py==2026.9.1
+ruff==0.17.7
+typing_extensions==4.16.0
+urllib3==2.8.0
+wcwidth==0.9.6
+websockets==13.1

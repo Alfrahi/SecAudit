@@ -21,14 +21,18 @@ discrepancy and fix the right doc — don't silently pick one.
   must carry the matching `pyproject.toml` bump in the same change, because the two
   pin sets mirror the venv by hand; the parity test in `TestSupplyChainMeta` keeps
   that true), `workflows/pip-audit.yml` (weekly scheduled + manual-dispatch
-  advisory scan over the venv pin files plus its own scanner pin (self-audit)
+  advisory scan over the venv pin files, the `constraints.txt` transitive
+  lock, plus its own scanner pin (self-audit)
   — deliberately **not** push-gated, blocking
   and fail-closed (`-S`), no `continue-on-error`, least-privilege `contents: read`,
   and the repository's only network-dependent workflow; the scanner itself is
-  pinned in `requirements-pip-audit.txt`, deliberately outside the venv mirror;
-  with no lockfile, unpinned transitives are audited at latest-compatible at
-  audit time — a committed lock audited with `--no-deps` is documented future
-  work; it sends the pins' public names/versions to PyPI/OSV, never an APK or
+  pinned in `requirements-pip-audit.txt`, deliberately outside the venv mirror
+  and the transitive lock; the `-r` scans resolve the pins' transitives at
+  latest-compatible at audit time (the fast detector) while a `--no-deps`
+  scan audits the exact locked set — the lock is a `pip freeze` of a fresh
+  venv, regenerated monthly with the Dependabot batch (RUNBOOK, "Monthly
+  dependency review") and deliberately stale between regenerations; it sends
+  the pins' public names/versions to PyPI/OSV, never an APK or
   scan artefact), `device-smoke.yml` (nightly scheduled + manual-dispatch
   device smoke + one bounded dynamic run on the self-hosted `emulator`-labelled
   runner per RUNBOOK §9 — provisions nothing from the pre-provisioned
@@ -98,7 +102,7 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 2008 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 2009 passed,
   6 skipped (~60s). No device or network is touched, but the fixture-pipeline
   tests in `TestFindingIdentityStability` do invoke apktool/jadx, so a checkout
   that has not run `scripts/fetch_tools.py` is not assumed green. (The count is asserted
@@ -123,7 +127,7 @@ discrepancy and fix the right doc — don't silently pick one.
   a key on only one side, an undocumented value difference, a type change, a
   key `KNOWN_CONFIG_SCHEMA` does not declare, or a recorded divergence that
   stopped differing. It also runs in CI.
-  Lint: `ruff check .` (pinned 0.14.9 in the `dev` extra and
+  Lint: `ruff check .` (pinned 0.17.7 in the `dev` extra and
   `requirements-dev.txt`; rules from `[tool.ruff.lint]` in `pyproject.toml`) and
   `.venv/bin/python -m mypy` (pinned 1.18.2; `[tool.mypy]` targets
   `schema.py`/`plugins/runner.py`/`correlate.py`/`common/exec.py`/

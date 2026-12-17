@@ -5,20 +5,29 @@ name: pip-audit
 # workflow runs weekly and on demand. It is the repository's only
 # network-dependent workflow step by design — pip-audit queries PyPI/OSV —
 # and it sends only the public package names and versions of the pins in
-# requirements.txt, requirements-dev.txt and requirements-pip-audit.txt,
-# never an APK or a scan artefact.
+# requirements.txt, requirements-dev.txt and requirements-pip-audit.txt plus
+# the transitive lock in constraints.txt, never an APK or a scan artefact.
 #
-# Audit semantics (reviewed at adoption, 2026-12-15): the repository carries
-# no lockfile, so `-r` mode audits the exact pins at their pins and resolves
-# unpinned transitive dependencies at the latest compatible version at audit
-# time — "is anything reachable from the pins vulnerable today", the same
-# resolution the README's `pip install -r` bring-up performs. A committed
-# lockfile audited with `--no-deps` would pin the transitive set exactly;
-# that is documented future work, not a silent divergence.
+# Audit semantics (reviewed at adoption, 2026-12-15; transitive lock added
+# 2026-12-18): the `-r` scans audit the top-level pins and resolve their
+# transitive dependencies at the latest compatible version at audit time —
+# "is anything reachable from the pins vulnerable today". constraints.txt
+# pins that transitive closure (generated from requirements.txt +
+# requirements-dev.txt in a fresh venv; CI installs resolve through it with
+# `-c constraints.txt`), and the fourth scan audits that exact locked set
+# with --no-deps, so the closure the pinned installs actually produce is
+# itself gated. The two views are complementary, not redundant: the `-r`
+# scans stay the fast detector for an advisory against a transitive that a
+# not-yet-regenerated lock does not cover, while the --no-deps scan audits
+# the exact versions on disk. The lock's honesty tradeoff: it goes stale as
+# the top-level pins move ahead of it; regeneration is the documented
+# monthly step (RUNBOOK, "Monthly dependency review"), not an automatic one.
 #
 # The scanner itself is pinned (requirements-pip-audit.txt, also covered by
 # Dependabot's monthly pip stream): a floating install would let a bad PyPI
-# release move this gate without any repository change.
+# release move this gate without any repository change. The scanner pin is
+# deliberately outside the venv mirror and the constraints lock — it pins a
+# separate environment, audited by its own `-r` scan.
 #
 # Measured at adoption (pip-audit 2.10.1): zero known advisories against the
 # pins, transitively resolved, so the baseline is silent. Note that GitHub
@@ -58,7 +67,7 @@ jobs:
         run: |
           pip install -r requirements-pip-audit.txt
 
-      - name: Audit pinned dependencies (blocking, fail-closed)
+      - name: Audit pinned dependencies and the transitive lock (blocking, fail-closed)
         # -S/--strict: a dependency that fails to resolve or collect fails
         # the whole audit instead of being skipped with a warning, so a
         # partial scan can never pass. An advisory against a pin fails the
@@ -67,8 +76,12 @@ jobs:
         # `--ignore-vuln` plus a justification comment, never with an
         # advisory exit code. The third scan self-audits the scanner's own
         # pin file, so an advisory against pip-audit or its closure cannot
-        # hide behind the tool that would report it.
+        # hide behind the tool that would report it. The fourth scan audits
+        # the locked transitive closure with --no-deps — no resolution step,
+        # so exactly the versions constraints.txt records are queried, the
+        # same set CI's `-c constraints.txt` installs produce.
         run: |
           pip-audit -S -r requirements.txt --progress-spinner off
           pip-audit -S -r requirements-dev.txt --progress-spinner off
           pip-audit -S -r requirements-pip-audit.txt --progress-spinner off
+          pip-audit -S --no-deps -r constraints.txt --progress-spinner off
