@@ -30,6 +30,7 @@ for _p in (str(ROOT), str(ROOT / "audit")):
 PYPROJECT = ROOT / "pyproject.toml"
 CI_WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
 PIP_AUDIT_WORKFLOW = ROOT / ".github" / "workflows" / "pip-audit.yml"
+DEVICE_SMOKE_WORKFLOW = ROOT / ".github" / "workflows" / "device-smoke.yml"
 PIP_AUDIT_PIN = ROOT / "requirements-pip-audit.txt"
 DEPENDABOT = ROOT / ".github" / "dependabot.yml"
 CODEOWNERS = ROOT / ".github" / "CODEOWNERS"
@@ -383,6 +384,144 @@ class TestSupplyChainMeta(unittest.TestCase):
         rules = [ln.strip() for ln in CODEOWNERS.read_text(encoding="utf-8").splitlines()
                  if ln.strip() and not ln.lstrip().startswith("#")]
         self.assertEqual(rules, ["* @Alfrahi"])
+
+
+class TestDeviceSmokeArtifactScoping(unittest.TestCase):
+    """The nightly self-hosted device smoke uploads fixture-scoped evidence
+    only.
+
+    The runner's persistent workspace is allowed to accumulate outputs from
+    earlier runs (RUNBOOK §9), and a self-hosted emulator host may also audit
+    real client apps.  Unbounded artifact globs (`work/*/`, a bare
+    `reports/`) would sweep that unrelated output into GitHub artifacts, so
+    every upload path must name the synthetic fixture packages, the aggregate
+    SUMMARY.md must stay off the artifact, and the step must keep its shape:
+    an `if: always()` artifact step (never error suppression) inside a
+    least-privilege workflow that never gates pushes/PRs.
+    """
+
+    # The four synthetic fixture APKs share this package prefix
+    # (com.secaudit.fixture, .clean, .v1only, .obfuscated); work directories
+    # are named after these slugs and rendered report files carry the slug
+    # as their filename prefix (<slug>-report.<ext>).  The prefix is
+    # reserved by the fixture sources under audit/fixtures/, so the wildcard
+    # scoping cannot name a real engagement's package.
+    FIXTURE_PREFIX = "com.secaudit.fixture"
+    SCOPED_PATH_PATTERNS = (
+        r"work/com\.secaudit\.fixture\*/run_manifest\.json",
+        r"work/com\.secaudit\.fixture\*/dynamic/",
+        r"reports/com\.secaudit\.fixture\*\.(?:md|json|html|sarif)",
+    )
+
+    def setUp(self):
+        self.text = DEVICE_SMOKE_WORKFLOW.read_text(encoding="utf-8")
+
+    def _upload_step(self, text: str) -> str:
+        match = re.search(
+            r"(?ms)^      - name: Upload .*?(?=^      - |\Z)", text)
+        self.assertIsNotNone(
+            match, "artifact upload step not found in device-smoke.yml")
+        return match.group(0)
+
+    def _upload_paths(self, text: str) -> list[str]:
+        # Blank and whitespace-only lines are consumed too — neither
+        # terminates a YAML block scalar, so a gap of either shape inside it
+        # cannot hide a later path line from the scoping assertions.
+        match = re.search(
+            r"(?m)^          path: \|\n((?:            .+\n|[ \t]*\n)+)",
+            self._upload_step(text))
+        self.assertIsNotNone(match, "upload-artifact path block not found")
+        return [ln.strip() for ln in match.group(1).splitlines() if ln.strip()]
+
+    def test_every_artifact_path_is_scoped_to_the_fixture_packages(self):
+        paths = self._upload_paths(self.text)
+        self.assertTrue(paths, "the artifact path list must not be empty")
+        for path in paths:
+            self.assertTrue(
+                any(re.fullmatch(p, path) for p in self.SCOPED_PATH_PATTERNS),
+                f"unscoped artifact path {path!r} — every upload path must "
+                f"name the {self.FIXTURE_PREFIX} fixture packages",
+            )
+        # The unbounded spellings must stay gone; a bare `reports/` line is
+        # the dangerous one — it re-uploads everything the persistent
+        # workspace has accumulated, whatever it is.
+        joined = "\n".join(paths)
+        self.assertNotIn("work/*/", joined)
+        self.assertNotRegex(joined, r"(?m)^reports/$")
+
+    def test_the_aggregate_summary_is_never_uploaded(self):
+        # SUMMARY.md gathers whatever is present on the workspace rather than
+        # naming a fixture, so it cannot be part of a per-fixture artifact
+        # contract; the fixture-prefixed report files are the upload surface.
+        self.assertNotRegex(
+            "\n".join(self._upload_paths(self.text)), r"(?m)^reports/SUMMARY\.md$")
+
+    def test_the_extractor_surfaces_paths_hidden_behind_a_blank_line(self):
+        # Non-vacuity: neither a truly empty line nor a whitespace-only line
+        # inside the block scalar may end the capture — an unscoped path
+        # planted below either gap has to appear in the extracted list and
+        # fail the scoping assertions, exactly as it would fail the live
+        # check.
+        gaps = ("\n", "          \t\n", "            \n")
+        for gap in gaps:
+            mutated = self.text.replace(
+                "            reports/com.secaudit.fixture*.md\n",
+                gap + "            reports/\n"
+                "            reports/com.secaudit.fixture*.md\n",
+            )
+            self.assertIsNot(mutated, self.text)
+            paths = self._upload_paths(mutated)
+            offenders = [p for p in paths
+                         if not any(re.fullmatch(pat, p)
+                                    for pat in self.SCOPED_PATH_PATTERNS)]
+            self.assertIn("reports/", offenders, f"gap {gap!r} hid the path")
+            self.assertIn("reports/com.secaudit.fixture*.md", paths)
+
+    def test_the_dynamic_run_targets_a_fixture_apk(self):
+        # The upload scoping is only honest while the run itself targets a
+        # fixture: retargeted at any other app, every fixture glob would
+        # match nothing and the artifact would silently come up empty
+        # (if-no-files-found: warn), voiding the triage-evidence contract
+        # while the scoping assertions above still pass.
+        self.assertRegex(self.text, r"--apk apks/sec-fixture-[\w-]+\.apk")
+
+    def test_the_upload_stays_an_always_artifact_step(self):
+        # `if: always()` lands triage evidence on red runs while the job
+        # still fails; the documenting comment must stay so the step can
+        # never be quietly re-read as error suppression.
+        step = self._upload_step(self.text)
+        self.assertIn("if: always()", step)
+        self.assertIn("artifact step, not error suppression", self.text)
+        self.assertIn("actions/upload-artifact@", step)
+        self.assertIn("if-no-files-found: warn", step)
+
+    def test_the_workflow_stays_least_privilege_and_off_the_push_path(self):
+        self.assertIn("contents: read", self.text)
+        self.assertNotIn("contents: write", self.text)
+        # Trigger checks over the pre-jobs head, mirroring
+        # test_pip_audit_is_scheduled_not_push_gated: list and bracket
+        # spellings carry neither substring, so both shapes are checked.
+        head = self.text.split("jobs:", 1)[0]
+        self.assertNotIn("push:", head)
+        self.assertNotIn("pull_request:", head)
+        for banned in ("[push]", "[pull_request]"):
+            self.assertNotIn(banned, head)
+        self.assertNotRegex(head, r"(?m)^\s*-\s*(push|pull_request)\s*$")
+        self.assertNotRegex(head, r"(?m)^\s*(push|pull_request)\s*:")
+        self.assertIn("workflow_dispatch:", head)
+        self.assertRegex(head, r"cron:")
+
+    def test_checkout_keeps_the_persistent_workspace_intact(self):
+        # clean: false protects the pre-provisioned tools/.venv/.env; without
+        # credential persistence a dispatched arbitrary ref can never run
+        # with workspace credentials available.
+        self.assertIn("clean: false", self.text)
+        self.assertIn("persist-credentials: false", self.text)
+
+    def test_actions_are_sha_pinned_with_a_version_comment(self):
+        for line in self.text.splitlines():
+            if "uses:" in line:
+                self.assertRegex(line, r"uses: \S+@[0-9a-f]{40}\s+# v\d")
 
 
 @unittest.skipUnless(_tool("ruff"), "ruff not installed")

@@ -14,6 +14,17 @@
 # Never push- or PR-gated: a flaky device must never gate a push (same
 # posture as pip-audit).  The acceptance for any move toward gating is two
 # consecutive green scheduled runs (RUNBOOK.md §9).
+#
+# Artifact uploads name the four synthetic fixture packages only
+# (work/com.secaudit.fixture*, reports/com.secaudit.fixture*): the runner's
+# persistent workspace is allowed to accumulate outputs from earlier runs,
+# including runs against real client apps, and only fixture-scoped evidence
+# may leave it as a GitHub artifact.  reports/SUMMARY.md is excluded on
+# purpose - it aggregates whatever is present on the workspace, while this
+# workflow's artifact contract is per-fixture triage evidence.  The
+# com.secaudit.fixture package prefix is reserved for the synthetic fixtures
+# built from audit/fixtures/ - a real engagement must never ship a package
+# under it, which is what makes the prefix match safe here.
 name: device-smoke
 
 on:
@@ -54,15 +65,20 @@ jobs:
         run: ./sec-audit all --with-dynamic --duration 30 --apk apks/sec-fixture-vuln.apk
 
       # Triage evidence lands even on red runs; the job still fails - this is
-      # an artifact step, not error suppression.
-      - name: Upload run manifests, dynamic evidence, and reports
+      # an artifact step, not error suppression.  Fixture-scoped paths only:
+      # see the header comment for why the workspace's other output must
+      # never be swept into the artifact.
+      - name: Upload fixture run manifests, dynamic evidence, and reports
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
           name: dynamic-smoke-artifacts
           path: |
-            work/*/run_manifest.json
-            work/*/dynamic/
-            reports/
+            work/com.secaudit.fixture*/run_manifest.json
+            work/com.secaudit.fixture*/dynamic/
+            reports/com.secaudit.fixture*.md
+            reports/com.secaudit.fixture*.json
+            reports/com.secaudit.fixture*.html
+            reports/com.secaudit.fixture*.sarif
           if-no-files-found: warn
           retention-days: 14

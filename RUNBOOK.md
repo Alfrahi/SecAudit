@@ -363,8 +363,14 @@ was recorded on.
 device must never gate a push (mirrors the pip-audit trigger posture). Steps:
 preflight → device smoke (`--requires-device`) → one bounded
 `./sec-audit all --with-dynamic --duration 30 --apk apks/sec-fixture-vuln.apk`
-→ upload `run_manifest.json`, `work/*/dynamic/` and `reports/` as artifacts
-(`if: always()`, so triage evidence lands on red runs too), **60-minute**
+→ upload **fixture-scoped** evidence as artifacts —
+`work/com.secaudit.fixture*/run_manifest.json`, `work/com.secaudit.fixture*/dynamic/`
+and the `reports/com.secaudit.fixture*` report files (`.md`/`.json`/`.html`/`.sarif`;
+`SUMMARY.md` deliberately excluded — it aggregates whatever is present on the
+persistent workspace, so a bare `reports/` glob would sweep unrelated output,
+including any real client-app evidence the host has accumulated, into GitHub
+artifacts) — (`if: always()`, so triage evidence lands on red runs too),
+**60-minute**
 timeout, single `concurrency` group (one emulator — a manual dispatch queues
 behind the nightly). The checkout pins the default branch (`ref: main`) with
 `clean: false` + `persist-credentials: false`, and no step reads a GitHub

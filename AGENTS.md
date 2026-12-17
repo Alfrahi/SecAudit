@@ -33,8 +33,11 @@ discrepancy and fix the right doc — don't silently pick one.
   device smoke + one bounded dynamic run on the self-hosted `emulator`-labelled
   runner per RUNBOOK §9 — provisions nothing from the pre-provisioned
   workspace, reads no GitHub secrets, checks out the default branch with
-  `clean: false` + `persist-credentials: false`, uploads run manifests, dynamic
-  evidence and reports on red runs too, and is never push-gated), `SECURITY.md`
+  `clean: false` + `persist-credentials: false`, uploads **fixture-scoped** run
+  manifests, dynamic evidence and reports on red runs too (`work/com.secaudit.fixture*`,
+  `reports/com.secaudit.fixture*` — never a bare `reports/`, so nothing the
+  persistent workspace accumulated from other runs can be swept into a GitHub
+  artifact), and is never push-gated), `SECURITY.md`
   (disclosure scope: the toolkit itself; apps
   under audit are out of scope; the private channel is GitHub private
   vulnerability reporting, enabled by the owner in repository settings) and
@@ -95,7 +98,7 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 2000 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 2008 passed,
   6 skipped (~60s). No device or network is touched, but the fixture-pipeline
   tests in `TestFindingIdentityStability` do invoke apktool/jadx, so a checkout
   that has not run `scripts/fetch_tools.py` is not assumed green. (The count is asserted
