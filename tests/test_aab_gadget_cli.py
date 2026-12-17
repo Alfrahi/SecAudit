@@ -217,7 +217,11 @@ class TestAabIngestionAndRouting(unittest.TestCase):
             self.assertTrue(Path(meta["apk_path"]).is_file())
 
             # Without bundletool, dynamic run raises StageUnavailable for split AAB.
-            with mock.patch.object(AAB, "find_bundletool", return_value=None):
+            # Device discovery is mocked so the refusal is hermetic: neither
+            # adb nor the emulator binary needs to exist.
+            with mock.patch.object(AAB, "find_bundletool", return_value=None), \
+                    mock.patch("lib.device.list_devices", return_value=[]), \
+                    mock.patch("lib.device.emulator_avds", return_value=[]):
                 with self.assertRaises(C.StageUnavailable):
                     D.run([aab_path], cfg=cfg)
 
