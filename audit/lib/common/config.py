@@ -453,8 +453,14 @@ def validate_config(cfg: dict) -> list[str]:
             zhost = zap["host"]
             if isinstance(zhost, str):
                 h_norm = zhost.strip().strip("[]").lower()
+                # The ZAP REST API is reached over plain HTTP with the api key
+                # attached to every call, so a non-loopback daemon would
+                # expose the credential beyond the host.
                 if not h_norm:
-                    warnings.append("invalid zap.host ''; must be loopback-only")
+                    warnings.append(
+                        "invalid zap.host ''; the ZAP API key rides a plaintext "
+                        "HTTP API hop — must be loopback-only"
+                    )
                 elif h_norm != "localhost":
                     import ipaddress
                     try:
@@ -463,7 +469,8 @@ def validate_config(cfg: dict) -> list[str]:
                         is_lb = False
                     if not is_lb:
                         warnings.append(
-                            f"invalid zap.host '{zhost}'; must be loopback-only"
+                            f"invalid zap.host '{zhost}'; the ZAP API key rides a "
+                            "plaintext HTTP API hop — must be loopback-only"
                         )
         for pkey in ("port", "proxy_port"):
             if pkey in zap:
@@ -520,7 +527,9 @@ def validate_config(cfg: dict) -> list[str]:
                             is_lb = False
                         if not is_lb:
                             warnings.append(
-                                f"invalid analyzers.mitmproxy.listen_host '{mhost}'; must be loopback-only"
+                                f"invalid analyzers.mitmproxy.listen_host '{mhost}'; the capture "
+                                "listener receives the device's mirrored traffic in plaintext — "
+                                "must be loopback-only"
                             )
         obj = analyzers_cfg.get("objection")
         if isinstance(obj, dict):
@@ -606,6 +615,41 @@ def validate_config(cfg: dict) -> list[str]:
                     warnings.append(f"sca.osv.max_offline_db_bytes expected int, got {type(max_db_b).__name__}")
                 elif max_db_b < 1:
                     warnings.append(f"sca.osv.max_offline_db_bytes must be at least 1, got {max_db_b}")
+
+    mobsf = cfg.get("mobsf")
+    if isinstance(mobsf, dict):
+        api_url = mobsf.get("api_url")
+        # The stage sends the REST API key on every call and the toolkit has no
+        # TLS channel for MobSF (the container is published plain-HTTP on host
+        # loopback only), so a non-loopback endpoint is unprotectable here.
+        # Loopback spellings mirror the zap.host check: localhost, IPv4/IPv6
+        # loopback literals, bracketed IPv6 (urlsplit().hostname strips the
+        # brackets and lowercases).
+        if api_url is not None and isinstance(api_url, str):
+            from urllib.parse import urlsplit
+
+            try:
+                parsed = urlsplit(api_url.strip())
+            except ValueError:
+                parsed = None
+            host = (parsed.hostname or "").strip().strip("[]").lower() if parsed else ""
+            if parsed is None or not parsed.scheme or not host:
+                warnings.append(
+                    f"invalid mobsf.api_url '{api_url}'; expected an absolute "
+                    "http(s) URL whose host is loopback-only"
+                )
+            elif host != "localhost":
+                import ipaddress
+                try:
+                    is_lb = ipaddress.ip_address(host).is_loopback
+                except ValueError:
+                    is_lb = False
+                if not is_lb:
+                    warnings.append(
+                        f"invalid mobsf.api_url '{api_url}'; must be loopback-only — "
+                        "the REST API key and scan traffic cross this hop and the "
+                        "toolkit provides no TLS option for the MobSF endpoint"
+                    )
 
     rep = cfg.get("report")
     if isinstance(rep, dict):
