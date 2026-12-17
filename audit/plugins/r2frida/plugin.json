@@ -6,6 +6,7 @@
   "attribution": "r2frida (https://github.com/nowsecure/r2frida, MIT) invoked via external radare2 CLI (`r2 -q -e cfg.sandbox=true ... frida://...`) as an isolated optional subprocess on an explicitly authorized emulator/device.",
   "offline": true,
   "network": "denied",
+  "network_isolation": false,
   "command": ["r2", "-q", "-e", "cfg.sandbox=true", "-e", "scr.color=0", "-e", "scr.interactive=false", "-e", "log.level=0", "-c", "\\ij;\\ilj;\\dmj", "frida://spawn/usb//<pkg>"],
   "config_key": "analyzers.r2frida.enabled",
   "artefact": "findings.r2frida.json",

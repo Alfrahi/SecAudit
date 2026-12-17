@@ -6,6 +6,7 @@
   "attribution": "Objection (https://github.com/sensepost/objection, GPL-3.0-only) is an optional analyst-mode Frida toolkit invoked strictly via external subprocess (`objection -S <serial> -n <pkg> run ...`). Zero GPL-3.0 objection code is imported or bundled into SecAudit.",
   "offline": true,
   "network": "denied",
+  "network_isolation": false,
   "command": ["objection", "-S", "<serial>", "-n", "<pkg>", "run", "<readonly_cmd>"],
   "config_key": "analyzers.objection.enabled",
   "artefact": "findings.objection.json",

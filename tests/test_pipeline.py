@@ -391,6 +391,57 @@ class TestRunPluginStageContract(_Tmp):
         self.assertEqual(rc, 2)
         self.assertEqual(C.load_run_manifest(wd)["exodus"]["status"], "not_run")
 
+    def test_network_isolation_posture_is_persisted_when_the_child_launched(self):
+        # A denied-network child that reached the launch step carries its
+        # namespace posture on the result; the contract must persist it into
+        # the stage marker (and so into run_manifest.json), not just log it.
+        wd = self.work / "com.example.plugin"
+
+        def _on_ok(res, started):
+            PL.record_stage_run(wd, "exodus", status=str(res["status"]),
+                                started=started, cfg=self.cfg,
+                                artefacts=["findings.exodus.json"],
+                                network_isolation=res.get("network_isolation"))
+
+        for status in ("ok", "ran_no_findings", "timeout", "error", "unavailable"):
+            with self.subTest(status=status):
+                (wd / "exodus.status.json").unlink(missing_ok=True)
+                rc = PL.run_plugin_stage(
+                    PL.plugin_spec({"name": "exodus"}), workdir=wd, cfg=self.cfg,
+                    strict=False,
+                    run=lambda: {"status": status, "reason": "whatever",
+                                 "network_isolation": "convention-only"},
+                    on_ok=_on_ok)
+                self.assertIsNone(rc)
+                entry = C.load_run_manifest(wd)["exodus"]
+                self.assertEqual(entry["status"], status)
+                self.assertEqual(entry["network_isolation"], "convention-only")
+
+    def test_no_network_isolation_posture_when_the_child_never_launched(self):
+        wd = self.work / "com.example.plugin"
+        for status in ("not_run", "denied_network"):
+            with self.subTest(status=status):
+                (wd / "exodus.status.json").unlink(missing_ok=True)
+                rc = PL.run_plugin_stage(
+                    PL.plugin_spec({"name": "exodus"}), workdir=wd, cfg=self.cfg,
+                    strict=False,
+                    run=lambda: {"status": status, "reason": "no child"})
+                self.assertIsNone(rc)
+                entry = C.load_run_manifest(wd)["exodus"]
+                self.assertNotIn("network_isolation", entry)
+
+    def test_non_plugin_stage_markers_gain_no_network_isolation_key(self):
+        wd = self.work / "com.example.plain"
+        PL.record_stage_run(wd, "inventory", status="ok", started=time.monotonic(),
+                            cfg=self.cfg, artefacts=["inventory.json"])
+        marker = json.loads((wd / "inventory.status.json").read_text(encoding="utf-8"))
+        self.assertNotIn("network_isolation", marker)
+        PL.record_stage_run(wd, "sbom", status="ok", started=time.monotonic(),
+                            cfg=self.cfg, artefacts=["sbom.cdx.json"],
+                            network_isolation="netns")
+        marker = json.loads((wd / "sbom.status.json").read_text(encoding="utf-8"))
+        self.assertEqual(marker["network_isolation"], "netns")
+
 
 class TestBatchStageContract(_Tmp):
     """`run_batch_stage` records per target and prefers an explicit failure."""

@@ -269,6 +269,7 @@ KNOWN_CONFIG_SCHEMA = {
     "plugins": {
         "allow_network": (bool,),
         "inherit_env": (bool,),
+        "network_isolation": (str,),
         "container_image": (str,),
         "ai": (dict,),
     },
@@ -481,6 +482,17 @@ def validate_config(cfg: dict) -> list[str]:
             scope = zap["scope"]
             if isinstance(scope, str) and scope.strip().lower() not in ("observed",):
                 warnings.append(f"invalid zap.scope '{scope}'; expected observed")
+
+    plugins_cfg = cfg.get("plugins")
+    if isinstance(plugins_cfg, dict):
+        iso = plugins_cfg.get("network_isolation")
+        if iso is not None and (
+            not isinstance(iso, str)
+            or iso.strip().lower() not in ("auto", "off")
+        ):
+            warnings.append(
+                f"invalid plugins.network_isolation {iso!r}; expected auto|off"
+            )
 
     analyzers_cfg = cfg.get("analyzers")
     if isinstance(analyzers_cfg, dict):
@@ -988,6 +1000,11 @@ def default_config() -> dict:
         "plugins": {
             "allow_network": False,
             "inherit_env": False,
+            # "auto" launches denied-network plugin children inside a fresh
+            # network namespace (plain `--net`, or the rootless
+            # `--user --map-root-user --net` form) where the host allows it;
+            # "off" leaves the manifest's network: denied convention-only.
+            "network_isolation": "auto",
             "container_image": "secaudit-analyzers:latest",
             "ai": {"allow_remote": False},
         },

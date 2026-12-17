@@ -638,6 +638,13 @@ machine-specific absolute paths.
              "dex_max_entries": 40 },
 
   "plugins": { "allow_network": false, "inherit_env": false,
+               "network_isolation": "auto",
+               // "auto" = launch denied-network plugin children inside a fresh
+               // network namespace (plain `--net`, or the rootless
+               // `--user --map-root-user --net` form) where the host allows it;
+               // "off" = the manifest's network: denied stays convention-only.
+               // A manifest may itself declare "network_isolation": false to
+               // opt out (loopback-attached analyzers: objection, r2frida).
                "container_image": "secaudit-analyzers:latest",
                // container fallback for the optional analyzer CLIs (see Tools);
                // built from Dockerfile.analyzers, used when a binary is absent
@@ -1876,6 +1883,42 @@ into `run_manifest.json`. A plugin declaring `network: required` is refused
 set; children inherit the full environment only when `plugins.inherit_env` is set
 (off by default, trusted first-party plugins only).
 
+**Kernel-boundary network isolation.** A manifest's `network: "denied"` is
+enforced at the kernel boundary where the host allows it, not only by
+convention: under `plugins.network_isolation: "auto"` (the default) every
+denied-network plugin child is launched inside a fresh network namespace.
+Because `unshare --net` alone needs `CAP_SYS_ADMIN` in the initial user
+namespace — which an unprivileged analyst user never has — the host probes,
+once per process, which form the kernel actually permits: the plain
+`unshare --net <cmd…>` (root/privileged sessions) or the rootless container
+pattern `unshare --user --map-root-user --net <cmd…>` (unprivileged users;
+the child holds capabilities only inside its own new user namespace). Inside
+the namespace the child sees itself as uid 0 mapped back to the invoking
+user, host file access stays bounded by that user's rights, and the child
+cannot re-enter the host network namespace. `optional`-network plugins
+(mitmproxy live capture) are never wrapped, because a fresh netns has `lo`
+down and would break the loopback listener, and
+`plugins.network_isolation: "off"` restores convention-only behaviour
+verbatim. Two manifests declare a per-plugin opt-out
+(`"network_isolation": false`) for the same loopback reason: `objection` and
+`r2frida` must reach local services over host loopback (the adb server on
+`127.0.0.1:5037`, Frida and radare2 endpoints) that a fresh netns cannot
+provide, so their `denied` declaration stays convention-only. Where no form
+is permitted (no `unshare` binary in the standard paths or PATH, or the
+kernel/seccomp policy refuses both) the child launches exactly as before and
+a loud warning — shown once per run, stating the host reason and the first
+affected plugin — fires, and every denied child that reaches the launch step
+records `network_isolation: "netns"` or `"convention-only"` on its run
+result, which the plugin stage persists into its `<stage>.status.json`
+marker and so into `run_manifest.json` — a consumer can tell a hardened
+launch from a degraded one per plugin, not only from the console; a child
+that never launched (`not_run`, refused, or unavailable before launch)
+records no posture, and no new status is introduced for the degraded case.
+The stronger guarantee remains the container route: analyzers executed
+through the `plugins.container_image` fallback run with `--network=none`
+plus `--cap-drop=ALL`, which this setting cannot weaken. Broader sandbox
+primitives (bubblewrap and friends) are future work, not implemented here.
+
 A manifest's optional `platforms` list (e.g. `["android", "ios"]`) declares which
 targets an analyzer serves; a plugin that omits it is Android-only, so an
 Android-only analyzer is skipped cleanly on `.ipa` targets instead of being run
@@ -3006,7 +3049,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1980 passed, 6 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (2000 passed, 6 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

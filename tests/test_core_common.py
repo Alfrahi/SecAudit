@@ -613,6 +613,21 @@ class TestConfigSchemaValidation(unittest.TestCase):
     def test_zap_scope_value_is_normalized_before_validation(self):
         self.assertEqual(C.validate_config({"zap": {"scope": " Observed "}}), [])
 
+    def test_invalid_plugin_network_isolation_warns(self):
+        with mock.patch.object(C, "warn") as mock_warn:
+            warnings = C.validate_config(
+                {"plugins": {"network_isolation": "whenever"}})
+            self.assertTrue(
+                any("invalid plugins.network_isolation" in w for w in warnings))
+            mock_warn.assert_called()
+        # both supported values are silent, in either spelling; an unset key
+        # stays silent too
+        for value in ("auto", "off", "Auto", "OFF"):
+            self.assertEqual(
+                C.validate_config({"plugins": {"network_isolation": value}}),
+                [], value)
+        self.assertEqual(C.validate_config({"plugins": {}}), [])
+
     def test_invalid_zap_ports_warn(self):
         cfg = {"zap": {"port": 0, "proxy_port": 70000}}
         with mock.patch.object(C, "warn") as mock_warn:

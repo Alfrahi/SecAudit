@@ -25,6 +25,7 @@ the baseline below when you stand the environment up on a new host.
 | **Android SDK** + emulator | `adb`, emulator/AVDs, `aapt`/`apksigner`, fixture builds (`ANDROID_HOME`/`ANDROID_SDK_ROOT`/standard paths) | platform-tools, build-tools, at least one system image |
 | **A display or `-gpu host` for the emulator** | the emulator crashes headless with this toolkit's `-gpu guest` renderer (the emulator's own default mode is `auto`) | headless boots need `-gpu host`; windowed works either way (see §4) |
 | **Docker** | the MobSF container (`./sec-audit start mobsf` creates it from config; no hand-written `docker run`) | loopback-only publication |
+| **`unshare`** (optional) | kernel-level network namespaces for denied-network plugin children (`plugins.network_isolation: auto`) | absent, or both namespace forms refused (plain `--net` and the rootless `--user --map-root-user --net`), degrades to a once-per-run warning and convention-only enforcement — see audit/README.md → plugins |
 | `.env` secrets | `MOBSF_API_KEY` / `ZAP_API_KEY` (auto-generated when unset), `NVD_API_KEY` (free, refreshes the SCA CVE cache) | git-ignored; see `.env.example` and README §Secrets |
 | Network, once | toolchain archive (`scripts/fetch_tools.py`, SHA-256-verified), frida-server download (SHA-256-verified, cached in `.frida/`), NVD feed for `sca` | everything else is offline-first |
 

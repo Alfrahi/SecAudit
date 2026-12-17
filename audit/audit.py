@@ -661,7 +661,8 @@ def _run_optional_plugin_stage(
 
     def _on_ok(res, started):
         PL.record_stage_run(wd(), stage, status="ok", started=started, cfg=cfg,
-                            artefacts=[artefact])
+                            artefacts=[artefact],
+                            network_isolation=res.get("network_isolation"))
         C.ok(f"{apk.name}: {pname} -> {res.get('findings', 0)} finding(s)")
 
     def _on_not_run(res, started):
@@ -734,7 +735,8 @@ def _run_apkid_stage(
         ver = str(doc.get("apkid_version") or "").strip() if isinstance(doc, dict) else ""
         tool_vers = {"apkid": ver} if ver else None
         PL.record_stage_run(wd(), "apkid", status="ok", started=started, cfg=cfg,
-                            artefacts=[artefact], tool_versions=tool_vers)
+                            artefacts=[artefact], tool_versions=tool_vers,
+                            network_isolation=res.get("network_isolation"))
         C.ok(f"{apk.name}: apkid {counts}")
 
     def _on_not_run(res, started):
