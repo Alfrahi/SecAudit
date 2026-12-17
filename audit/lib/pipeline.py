@@ -735,5 +735,10 @@ def _cross_check(
         C.warn(f"{stage}: {entry.target} declared a failure but its artefact is unchanged")
         return
     declared_missing = rule.report_missing is not None and rule.report_missing(entry.artefact_path)
-    if not declared_missing and not failed:
+    # The disagreement is announced whenever the artefact itself does not
+    # corroborate the declaration, regardless of the run's exit code: a named
+    # failure of a failed run that still wrote a fresh artefact is exactly the
+    # "two different stories" case this check exists for (e.g. a driver that
+    # persists partial results before declaring its target unscannable).
+    if not declared_missing:
         C.warn(f"{stage}: {entry.target} declared a failure but wrote a fresh artefact")

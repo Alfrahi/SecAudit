@@ -1556,6 +1556,7 @@ class TestBootEmulatorFlags(unittest.TestCase):
              mock.patch.object(D, "emulator_avds", return_value=["Root"]), \
              mock.patch.object(D, "boot_emulator",
                                side_effect=lambda avd, **kw: "emulator-5554") as be, \
+             mock.patch.object(D, "_wait_boot_completed", return_value=True), \
              mock.patch.object(D.C, "CONFIG", cfg):
             serial = D.select_device(cfg=cfg)
         self.assertEqual(serial, "emulator-5554")
@@ -1572,6 +1573,7 @@ class TestBootEmulatorFlags(unittest.TestCase):
              mock.patch.object(D, "emulator_avds", return_value=["Root"]), \
              mock.patch.object(D, "boot_emulator",
                                side_effect=lambda avd, **kw: "emulator-5554") as be, \
+             mock.patch.object(D, "_wait_boot_completed", return_value=True), \
              mock.patch.object(D.C, "warn") as warn:
             serial = D.select_device(cfg=cfg)
         self.assertEqual(serial, "emulator-5554")
@@ -1588,7 +1590,8 @@ class TestBootEmulatorFlags(unittest.TestCase):
             with mock.patch.object(D, "list_devices", return_value=[]), \
                  mock.patch.object(D, "emulator_avds", return_value=["Root"]), \
                  mock.patch.object(D, "boot_emulator",
-                                   side_effect=lambda avd, **kw: "emulator-5554") as be:
+                                   side_effect=lambda avd, **kw: "emulator-5554") as be, \
+                 mock.patch.object(D, "_wait_boot_completed", return_value=True):
                 D.select_device(cfg={"device": {"boot_timeout_sec": raw}})
             self.assertEqual(be.call_args.kwargs["timeout"], expect, raw)
 

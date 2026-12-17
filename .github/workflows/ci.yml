@@ -102,6 +102,14 @@ jobs:
             python scripts/precision_harness.py --ios-only --strict --min-precision 1.0 --min-recall 1.0 --max-fp 0 --max-fn 0 --max-mismatches 0 --max-unlabelled 0 --min-rule-coverage 1.0
           fi
 
+      - name: Create the repo .venv for the wrapper tests
+        # ./sec-audit execs .venv/bin/python (the documented bring-up), and a
+        # few CLI tests drive that wrapper; the suite itself runs on the
+        # setup-python interpreter above.
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install -q -r requirements.txt
+
       - name: Run test suite
         run: |
           python -m pytest -q
@@ -177,6 +185,13 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Create the repo .venv for the wrapper tests
+        # Same reason as in the test job: the CLI tests exec ./sec-audit,
+        # which resolves .venv/bin/python.
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install -q -r requirements.txt
 
       - name: Run test suite with coverage
         # The enforcement floor lives in pyproject.toml ([tool.coverage.report]
