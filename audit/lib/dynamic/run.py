@@ -1,6 +1,7 @@
 """Android dynamic-analysis stage driver."""
 from __future__ import annotations
 
+import shlex
 import sys
 import threading
 import time
@@ -387,7 +388,8 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                     # bridge is embedded in the script, the installers run as soon as ART is
                     # initialised - i.e. before Activity.onCreate, giving full coverage.
                     C.log(f"spawning {package} (suspended)")
-                    D.adb("-s", serial, "shell", "am", "force-stop", package, timeout=60)
+                    D.adb("-s", serial, "shell", "am", "force-stop",
+                          shlex.quote(package), timeout=60)
                     # spawn/attach are frida RPCs like any other: bounded so a
                     # wedged target fails the target instead of the run.
                     spawn_ok, spawn_val = _bounded(
@@ -614,7 +616,8 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
 
                 for _ in range(90):
                     time.sleep(1)
-                    probe = D.adb("-s", serial, "shell", "pidof", package, timeout=30)
+                    probe = D.adb("-s", serial, "shell", "pidof",
+                                  shlex.quote(package), timeout=30)
                     if probe.stdout.strip():
                         pids = _record_pidof_tokens(probe.stdout)
                         if pids:

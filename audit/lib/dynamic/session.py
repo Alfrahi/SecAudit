@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import shlex
 import time
 from pathlib import Path
 from typing import Any
@@ -35,10 +36,10 @@ def _launch_app(serial: str, package: str, activity: str | None) -> None:
         return
     if activity:
         D.adb("-s", serial, "shell", "am", "start", "-n",
-              f"{package}/{activity}", timeout=60)
+              shlex.quote(f"{package}/{activity}"), timeout=60)
     else:
         # No launch activity in the inventory: let ActivityPicker decide.
-        D.adb("-s", serial, "shell", "monkey", "-p", package,
+        D.adb("-s", serial, "shell", "monkey", "-p", shlex.quote(package),
               "-c", "android.intent.category.LAUNCHER", "1", timeout=60)
 
 def _discover_target_processes(serial: str, package: str) -> list[dict[str, Any]]:
@@ -85,7 +86,7 @@ def _discover_target_processes(serial: str, package: str) -> list[dict[str, Any]
 
     if not out:
         try:
-            probe = D.adb("-s", serial, "shell", "pidof", package, timeout=15)
+            probe = D.adb("-s", serial, "shell", "pidof", shlex.quote(package), timeout=15)
             stdout = (probe.stdout or "").strip() if getattr(probe, "returncode", 1) == 0 else ""
             for tok in stdout.split():
                 if tok.isdigit():
@@ -180,7 +181,7 @@ def _attach_android_target(
 
     def _poll_pid(attempts: int = 8) -> int | None:
         for idx in range(attempts):
-            probe = D.adb("-s", serial, "shell", "pidof", package, timeout=15)
+            probe = D.adb("-s", serial, "shell", "pidof", shlex.quote(package), timeout=15)
             tokens = [int(tok) for tok in (probe.stdout or "").strip().split() if tok.isdigit()]
             if tokens:
                 return tokens[0]

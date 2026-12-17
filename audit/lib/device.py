@@ -9,6 +9,7 @@ from __future__ import annotations
 import filecmp
 import os
 import re
+import shlex
 import signal
 import subprocess
 import time
@@ -34,6 +35,16 @@ _SPLIT_ABI_RE = re.compile(
 )
 
 def adb(*args, serial: str | None = None, timeout: int = 120, check: bool = False):
+    # adb joins everything after "shell" with spaces and the *device* shell
+    # (mksh, or a toybox applet) re-interprets the joined line, so a value
+    # interpolated into a shell command is shell syntax on the device, not a
+    # plain argument.  Every APK-derived value (package, component, URI — a
+    # crafted manifest can carry any string) must therefore be wrapped with
+    # shlex.quote() at the call site: the single-quoted form it emits is
+    # honoured by the device's mksh/toybox shells exactly like a POSIX shell
+    # (inside single quotes nothing is interpreted; an embedded quote is
+    # escaped as '\''), so metacharacters in an untrusted name can never
+    # split the token or append a command.
     cmd = ["adb"]
     if serial:
         cmd += ["-s", serial]
@@ -505,8 +516,6 @@ def run_root(serial: str, cmd: str, timeout: int = 120) -> subprocess.CompletedP
 def install_flags(cfg: C.Config | dict | None = None) -> list[str]:
     """Read `adb install` flags from config.
     """
-    import shlex
-
     raw = C.as_config(cfg).get("device", {}).get("install_flags", "-r -t")
     if isinstance(raw, str):
         return shlex.split(raw)
@@ -630,7 +639,10 @@ def install(serial: str, apk: Path, downgrade: bool | None = None,
 
 
 def pkg_installed(serial: str, pkg: str, *, timeout: int = 60) -> bool:
-    p = adb("-s", serial, "shell", "pm", "path", pkg, timeout=max(1, int(timeout)))
+    # Pre-install probe: Android has not validated the package-name grammar
+    # yet, so pkg here is untrusted APK-derived data reaching a device shell.
+    p = adb("-s", serial, "shell", "pm", "path", shlex.quote(pkg),
+            timeout=max(1, int(timeout)))
     return p.returncode == 0 and "package:" in (p.stdout or "")
 
 
@@ -644,7 +656,7 @@ def uninstall(serial: str, pkg: str) -> bool:
 
 
 def clear_data(serial: str, pkg: str) -> None:
-    adb("-s", serial, "shell", "pm", "clear", pkg, timeout=120)
+    adb("-s", serial, "shell", "pm", "clear", shlex.quote(pkg), timeout=120)
 
 
 def screen(serial: str, out: Path) -> bool:

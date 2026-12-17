@@ -26,6 +26,7 @@ from __future__ import annotations
 import math
 import os
 import re
+import shlex
 import signal
 import subprocess
 import tempfile
@@ -900,7 +901,8 @@ def _remaining_budget(deadline: float | None, what: str) -> float | None:
 
 def _target_pids(serial: str, package: str, *, timeout: int = 15) -> list[str]:
     """Return the live PIDs of ``package`` on ``serial`` (empty when not running)."""
-    p = D.adb("-s", serial, "shell", "pidof", package, timeout=max(1, int(timeout)))
+    p = D.adb("-s", serial, "shell", "pidof", shlex.quote(package),
+              timeout=max(1, int(timeout)))
     if p.returncode != 0:
         return []
     return [tok for tok in (p.stdout or "").split() if tok.strip().isdigit()]
@@ -986,7 +988,8 @@ def _unfreeze_target(serial: str, package: str, *, deadline: float | None = None
     """
     rem = _remaining_budget(deadline, f"unfreezing '{package}'")
     unfreeze_timeout = 15 if rem is None else max(1, min(15, int(rem)))
-    p = D.adb("-s", serial, "shell", "am", "unfreeze", package, timeout=unfreeze_timeout)
+    p = D.adb("-s", serial, "shell", "am", "unfreeze", shlex.quote(package),
+              timeout=unfreeze_timeout)
     return p.returncode == 0
 
 
@@ -1014,7 +1017,7 @@ def _launch_target_app(
     launch_timeout = 30 if rem_launch is None else max(1, min(30, int(rem_launch)))
     p = D.adb(
         "-s", serial, "shell", "monkey",
-        "-p", package, "-c", "android.intent.category.LAUNCHER", "1",
+        "-p", shlex.quote(package), "-c", "android.intent.category.LAUNCHER", "1",
         timeout=launch_timeout,
     )
     if p.returncode != 0:

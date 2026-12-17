@@ -28,6 +28,7 @@ import ipaddress
 import json
 import os
 import re
+import shlex
 import signal
 import socket
 import subprocess
@@ -1245,6 +1246,10 @@ def _wait_for_listener(
 
 
 def _best_effort_launch(serial: str, package: str) -> None:
+    # Unlike the dynamic driver's launch paths — which quote and pass, letting
+    # the on-device command simply fail — an invalid package name is rejected
+    # here so it never reaches a shell at all; the quote below keeps the valid
+    # path safe by construction.
     if not package or not _PKG_RE.fullmatch(package):
         return
     try:
@@ -1252,7 +1257,7 @@ def _best_effort_launch(serial: str, package: str) -> None:
             return
         D.adb(
             "-s", serial, "shell", "monkey",
-            "-p", package,
+            "-p", shlex.quote(package),
             "-c", "android.intent.category.LAUNCHER",
             "1",
             timeout=20,

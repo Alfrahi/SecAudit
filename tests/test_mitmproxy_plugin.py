@@ -8,6 +8,7 @@ import importlib.util
 import io
 import json
 import os
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -1034,6 +1035,41 @@ class TestMitmproxyPlugin(unittest.TestCase):
             "--skip", "report",
         ])
         self.assertEqual(rc, 0)
+
+
+class TestMitmproxyDeviceShellQuoting(unittest.TestCase):
+    """The launch helper's package reaches the adb shell command quoted — and
+    a package that fails the package-name grammar never reaches the shell at
+    all.  The package can come from the APK's inventory, so a crafted
+    manifest must not be able to append device-shell syntax to the command."""
+
+    def test_hostile_package_never_reaches_the_shell(self):
+        calls: list[list[str]] = []
+
+        def fake_adb(*args, **kwargs):
+            calls.append(list(args))
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        with mock.patch.object(D, "adb", side_effect=fake_adb):
+            MP._best_effort_launch("emulator-5554", "com.ex;id")
+            MP._best_effort_launch("emulator-5554", "com.ex$(id)")
+        self.assertEqual(calls, [])
+
+    def test_valid_package_launches_as_single_quoted_token(self):
+        pkg = "com.example.app"
+        calls: list[list[str]] = []
+
+        def fake_adb(*args, **kwargs):
+            calls.append(list(args))
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+
+        with mock.patch.object(D, "adb", side_effect=fake_adb), \
+                mock.patch.object(D, "pkg_installed", return_value=True):
+            MP._best_effort_launch("emulator-5554", pkg)
+        monkeys = [c for c in calls if "monkey" in c]
+        self.assertEqual(len(monkeys), 1)
+        self.assertEqual(monkeys[0][monkeys[0].index("-p") + 1],
+                         shlex.quote(pkg))
 
 
 if __name__ == "__main__":
