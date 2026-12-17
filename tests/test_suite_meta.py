@@ -1,9 +1,11 @@
-"""The helpers that measure the suite itself: documented test counts, baseline skip accounting, and shadowed test methods."""
+"""Suite-harness helpers: documented test counts, baseline skip accounting, shadowed test methods, and the session-environment hermeticity the conftest provides."""
 
+import os
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
@@ -208,6 +210,74 @@ class TestSuiteMetadataHelpers(unittest.TestCase):
             root = Path(td)
             self._write(root, "test_synth.py", src)
             self.assertEqual(_shadowed_test_methods(root), [])
+
+
+class TestConftestHermeticity(unittest.TestCase):
+    """The conftest keeps ambient work/reports path redirects out of the suite."""
+
+    # Synthetic values: nothing in the suite must ever depend on where the
+    # operator's real work/reports directories live.
+    AMBIENT_WORK = "/ambient/not-a-real-work-dir"
+    AMBIENT_REPORTS = "/ambient/not-a-real-reports-dir"
+
+    def test_scrub_and_restore_ambient_path_env(self):
+        # lib.common.paths gives SECAUDIT_WORK_DIR/SECAUDIT_REPORTS_DIR
+        # precedence over the config a caller passes, so an operator-shell
+        # export would redirect tests that point the pipeline at a temporary
+        # directory.  The scrub helper must strip exactly those two variables,
+        # leave the opt-in gates (SECAUDIT_SMOKE / SECAUDIT_DEVICE) visible,
+        # and restore the saved values verbatim.
+        from tests import conftest
+
+        with mock.patch.dict(os.environ):
+            os.environ["SECAUDIT_WORK_DIR"] = self.AMBIENT_WORK
+            os.environ["SECAUDIT_REPORTS_DIR"] = self.AMBIENT_REPORTS
+            os.environ["SECAUDIT_SMOKE"] = "1"
+            os.environ["SECAUDIT_DEVICE"] = "1"
+
+            saved = conftest.scrub_ambient_path_env()
+            self.assertEqual(
+                saved,
+                {
+                    "SECAUDIT_WORK_DIR": self.AMBIENT_WORK,
+                    "SECAUDIT_REPORTS_DIR": self.AMBIENT_REPORTS,
+                },
+            )
+            self.assertNotIn("SECAUDIT_WORK_DIR", os.environ)
+            self.assertNotIn("SECAUDIT_REPORTS_DIR", os.environ)
+            self.assertEqual(os.environ.get("SECAUDIT_SMOKE"), "1")
+            self.assertEqual(os.environ.get("SECAUDIT_DEVICE"), "1")
+
+            conftest.restore_ambient_path_env(saved)
+            self.assertEqual(os.environ["SECAUDIT_WORK_DIR"], self.AMBIENT_WORK)
+            self.assertEqual(os.environ["SECAUDIT_REPORTS_DIR"], self.AMBIENT_REPORTS)
+
+    def test_restore_is_the_exact_inverse_of_scrub(self):
+        # Absence must be restored as absence: a variable the operator never
+        # exported (saved as None) must not be invented by the restore, and a
+        # value a leaky test writes after the scrub must not survive it.  A
+        # value that was present at scrub time comes back verbatim.
+        from tests import conftest
+
+        with mock.patch.dict(os.environ):
+            os.environ["SECAUDIT_WORK_DIR"] = self.AMBIENT_WORK
+            os.environ.pop("SECAUDIT_REPORTS_DIR", None)
+            saved = conftest.scrub_ambient_path_env()
+            self.assertEqual(
+                saved,
+                {
+                    "SECAUDIT_WORK_DIR": self.AMBIENT_WORK,
+                    "SECAUDIT_REPORTS_DIR": None,
+                },
+            )
+
+            # simulate a leaky test setting both overrides after the scrub
+            os.environ["SECAUDIT_WORK_DIR"] = "/leaky/work"
+            os.environ["SECAUDIT_REPORTS_DIR"] = "/leaky/reports"
+
+            conftest.restore_ambient_path_env(saved)
+            self.assertEqual(os.environ["SECAUDIT_WORK_DIR"], self.AMBIENT_WORK)
+            self.assertNotIn("SECAUDIT_REPORTS_DIR", os.environ)
 
 
 if __name__ == "__main__":

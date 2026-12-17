@@ -3006,7 +3006,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (1978 passed, 6 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (1980 passed, 6 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .
@@ -3027,7 +3027,15 @@ The suite is `unittest.TestCase`, so both runners collect it; pytest reads its
 `testpaths` / `python_files` from `pyproject.toml`'s
 `[tool.pytest.ini_options]` (there is no standalone `pytest.ini` /
 `setup.cfg` / `tox.ini`), and `tests/conftest.py` adds the `--requires-device`
-option plus the `device` marker. The suite touches no device and no network,
+option plus the `device` marker. Its session hooks also scrub ambient
+`SECAUDIT_WORK_DIR`/`SECAUDIT_REPORTS_DIR` overrides at session start and
+restore them at session end: the variables are a legitimate deployment
+feature, but `paths.work_dir()`/`paths.reports_dir()` give them precedence
+over the config each test passes, so the suite must not inherit them from the
+operator shell (the opt-in gates `SECAUDIT_SMOKE`/`SECAUDIT_DEVICE` select
+test populations, not paths, and are never touched; the scrub is
+pytest-specific — the `unittest` runner does not load `conftest.py`). The
+suite touches no device and no network,
 but it is **not** tool-free: the fixture-pipeline tests in
 `TestFindingIdentityStability` (`tests/test_evidence_findings.py`) run
 apktool/jadx through `static.analyse_apk()`, so a checkout that has not run
