@@ -1023,6 +1023,7 @@ gum-js-loop        0x77000000  49152 (48.0 KiB)      /data/local/tmp/gum-js-loop
             return fake_adb(*args, **kwargs)
 
         with mock.patch.object(FS, "ensure_running", return_value=True), \
+                mock.patch.object(FS, "is_running", return_value=True), \
                 mock.patch.object(D, "pkg_installed", return_value=True), \
                 mock.patch.object(D, "adb", side_effect=fake_adb_no_prep):
             with self.assertRaises(OBJ.ObjectionStageError) as ctx_frozen:
