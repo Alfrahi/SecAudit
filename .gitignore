@@ -9,6 +9,9 @@ __pycache__/
 *.py[cod]
 *$py.class
 *.so
+# Synthetic precision-fixture cases ship small hand-built ELF binaries as
+# case data (tracked, like audit/fixtures/jni/*.so); never ignore those.
+!tests/precision/synthetic/cases/**/*.so
 .Python
 
 # ------------------------------------------------------------------------------
