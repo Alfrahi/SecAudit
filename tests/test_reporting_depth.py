@@ -25,6 +25,140 @@ from lib import common as C  # noqa: E402
 from lib import report as R  # noqa: E402
 
 
+class TestZapCaptureIdentityLoading(unittest.TestCase):
+    """ZAP evidence is only readable for the target its capture belongs to."""
+
+    def setUp(self):
+        self._old_cfg = copy.deepcopy(dict(C.CONFIG))
+        self.td = tempfile.TemporaryDirectory()
+        self.root = Path(self.td.name)
+        self.work = self.root / "work"
+        self.reports = self.root / "reports"
+        self.work.mkdir()
+        self.reports.mkdir()
+
+    def tearDown(self):
+        C.CONFIG.clear()
+        C.CONFIG.update(self._old_cfg)
+        self.td.cleanup()
+
+    def _cfg(self):
+        return {"paths": {"work": str(self.work), "reports": str(self.reports)}}
+
+    def _workdir(self, package, sha):
+        base = self.work / package
+        base.mkdir(parents=True)
+        apk = self.root / "app.apk"
+        apk.write_bytes(b"PK")
+        (base / "apk.path").write_text(str(apk), encoding="utf-8")
+        C.write_json(base / "inventory.json", {"package": package, "sha256": sha})
+        C.write_json(base / "static.json", {"package": package, "findings": []})
+        return base
+
+    def _capture(self, package, sha=None):
+        cap = {
+            "capture_schema_version": 1,
+            "capture_id": "a" * 32,
+            "batch_id": "b" * 32,
+            "target": {"package": package},
+            "started_at": "2026-01-01T00:00:00+0000",
+            "ended_at": "2026-01-01T00:01:00+0000",
+            "isolation": {"mode": "clean_session", "pre_existing_alerts": 0},
+            "export": {"ok": True, "reason": None},
+            "counts": {"raw_alerts": 1, "attributed_alerts": 1,
+                       "unattributed_alerts": 0},
+        }
+        if sha:
+            cap["target"]["sha256"] = sha
+        return cap
+
+    def _write_zap(self, base, capture):
+        zap_dir = base / "dynamic" / "zap"
+        zap_dir.mkdir(parents=True, exist_ok=True)
+        doc = {"schema_version": "2.0", "scanners": {}, "sites": [],
+               "generated_at": "2026-01-01T00:00:00+0000",
+               "alerts": [{"alert": "Cookie No HttpOnly", "risk": "Low",
+                           "url": "https://app.example.com/login",
+                           "evidence": "cookie"}]}
+        if capture is not None:
+            doc["capture"] = capture
+        C.write_json(zap_dir / "zap_passive.json", doc)
+
+    def _zap_findings(self, package):
+        findings = R.load_findings(package, cfg=self._cfg())
+        return [f for f in findings if str(f.get("rule_id") or "").startswith("ZAP-")]
+
+    def test_matching_capture_identity_loads(self):
+        base = self._workdir("com.example.app", "cafe" * 8)
+        self._write_zap(base, self._capture("com.example.app", "cafe" * 8))
+        zap = self._zap_findings("com.example.app")
+        self.assertEqual(len(zap), 1)
+
+    def test_foreign_capture_identity_is_rejected(self):
+        base = self._workdir("com.example.app", "cafe" * 8)
+        self._write_zap(base, self._capture("com.other.app", "cafe" * 8))
+        with mock.patch.object(C, "warn") as m_warn:
+            zap = self._zap_findings("com.example.app")
+        self.assertEqual(zap, [], "alerts captured for another target are not this "
+                                  "target's evidence")
+        self.assertTrue(any("does not match this target" in str(c.args[0])
+                            for c in m_warn.call_args_list))
+
+    def test_same_package_but_rebuilt_apk_is_rejected(self):
+        base = self._workdir("com.example.app", "beef" * 8)
+        # Captured for the same package before the app was rebuilt.
+        self._write_zap(base, self._capture("com.example.app", "cafe" * 8))
+        with mock.patch.object(C, "warn") as m_warn:
+            zap = self._zap_findings("com.example.app")
+        self.assertEqual(zap, [])
+        self.assertTrue(any("does not match this target" in str(c.args[0])
+                            for c in m_warn.call_args_list))
+
+    def test_artefact_without_capture_block_loads_unchanged(self):
+        base = self._workdir("com.example.app", "cafe" * 8)
+        self._write_zap(base, None)
+        zap = self._zap_findings("com.example.app")
+        self.assertEqual(len(zap), 1)
+
+    def test_capture_without_target_identity_loads_with_warning(self):
+        base = self._workdir("com.example.app", "cafe" * 8)
+        self._write_zap(base, self._capture(None))
+        with mock.patch.object(C, "warn") as m_warn:
+            zap = self._zap_findings("com.example.app")
+        self.assertEqual(len(zap), 1)
+        self.assertTrue(any("identity" in str(c.args[0]).lower()
+                            for c in m_warn.call_args_list))
+
+    def test_methodology_prose_describes_the_capture_boundary(self):
+        base = self._workdir("com.example.app", "cafe" * 8)
+        cap = self._capture("com.example.app", "cafe" * 8)
+        cap["isolation"] = {"mode": "quarantined", "pre_existing_alerts": 4}
+        cap["attribution"] = {
+            "join_sources": ["dynamic/events.json"],
+            "evidence_hosts": 1,
+            "unattributed_hosts": ["tracker.example.net", "ads.example.org"],
+        }
+        cap["counts"] = {"raw_alerts": 3, "attributed_alerts": 1,
+                         "unattributed_alerts": 2}
+        self._write_zap(base, cap)
+        cfg = self._cfg()
+        cfg["zap"] = {"scope": "observed"}
+        text = R.render_app(self.root / "app.apk", cfg=cfg, fmt="markdown").path.read_text(encoding="utf-8")
+        self.assertIn("Capture boundary:", text)
+        self.assertIn("quarantined", text)
+        self.assertIn("4 pre-existing daemon alert(s)", text)
+        self.assertIn("kept out of the findings as unattributed device/background traffic", text)
+        self.assertIn("tracker.example.net", text)
+
+    def test_methodology_prose_without_capture_metadata_is_unchanged(self):
+        base = self._workdir("com.example.app", "cafe" * 8)
+        self._write_zap(base, None)
+        cfg = self._cfg()
+        text = R.render_app(self.root / "app.apk", cfg=cfg, fmt="markdown").path.read_text(encoding="utf-8")
+        self.assertIn("Observation scope: **observed hosts**", text)
+        self.assertNotIn("Capture boundary:", text)
+
+
 class TestReportingDepth(unittest.TestCase):
     """SARIF enrichment, cross-run diff, score explanation, bundle, and CLI tests."""
 

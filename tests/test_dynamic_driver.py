@@ -208,7 +208,10 @@ class TestDynamicRobustness(unittest.TestCase):
             mock.patch.object(Z, "config_passive"),
             mock.patch.object(Z, "is_proxy_reachable", return_value=True),
             mock.patch.object(Z, "set_proxy_on_device", return_value=True),
-            mock.patch.object(Z, "export"),
+            mock.patch.object(Z, "begin_capture",
+                              side_effect=lambda *a, **k: Z.manual_capture(
+                                  target=k.get("target"))),
+            mock.patch.object(Z, "export_capture", return_value=True),
             mock.patch.object(Z, "clear_proxy_on_device",
                               side_effect=lambda *a, **k: calls.__setitem__("cleared", calls["cleared"] + 1)),
             mock.patch("time.sleep"),
@@ -759,7 +762,7 @@ class TestDynamicRobustness(unittest.TestCase):
             rc = D.run([self.apk], duration=0, via_proxy=True, cfg=self.cfg)
             self.assertEqual(rc, 0)
             self.assertFalse(Z.set_proxy_on_device.called)
-            self.assertFalse(Z.export.called)
+            self.assertFalse(Z.export_capture.called)
         self.assertEqual(calls["cleared"], 0)
         self.assertTrue(any("not reachable" in w for w in warnings), warnings)
 
@@ -1387,6 +1390,198 @@ class TestDynamicRobustness(unittest.TestCase):
         self.assertTrue(pidofs)
         for c in pidofs:
             self.assertEqual(c[c.index("pidof") + 1], quoted)
+
+
+class TestDynamicZapCaptureIsolation(unittest.TestCase):
+    """Per-target ZAP capture windows in one multi-target dynamic run.
+
+    Two sequential targets share one daemon: each target's artefact must hold
+    only its own window's alerts, carry its own capture identity under a
+    common batch id, and a failed export must be recorded as an error marker
+    that the coverage model refuses to credit.  The daemon is an in-memory
+    fake; no device, tool, or network is touched.
+    """
+
+    def setUp(self):
+        self.old_config = C.CONFIG
+        C.load_config()
+        self.td = tempfile.TemporaryDirectory()
+        self.p = Path(self.td.name)
+        (self.p / "work").mkdir()
+        self.cfg = {
+            "paths": {"work": str(self.p / "work")},
+            "dynamic": {"uninstall_after": True},
+            "device": {},
+        }
+        self.apks = {}
+        for pkg in ("com.alpha.app", "com.beta.app"):
+            apk = self.p / f"{pkg}.apk"
+            apk.write_bytes(b"")
+            base = self.p / "work" / pkg
+            base.mkdir()
+            (base / "apk.path").write_text(str(apk.resolve()), encoding="utf-8")
+            C.write_json(base / "inventory.json", {"package": pkg, "sha256": "d" * 64})
+            # The target's own endpoint evidence the export-time host-join
+            # needs: without it nothing the proxy saw would be attributable.
+            C.write_json(base / "static.json", {
+                "package": pkg,
+                "findings": [{"rule_id": "R", "severity": "low",
+                              "evidence": f"https://{pkg}.example/v1",
+                              "location": f"https://{pkg}.example/v1"}],
+            })
+            self.apks[pkg] = apk
+
+    def tearDown(self):
+        C.CONFIG = self.old_config
+        self.td.cleanup()
+
+    def _enter(self, calls, daemon):
+        """Base dynamic-run mocks plus a requests-routed fake ZAP daemon.
+
+        The real capture lifecycle (begin/end) runs against the fake daemon;
+        a per-window alert is injected right after each window opens so the
+        daemon looks like it observed each target's traffic.
+        """
+
+        def fake_adb(*args, **kwargs):
+            if "pidof" in args:
+                return CompletedProcess(list(args), 0, "4242\n", "")
+            return CompletedProcess(list(args), 0, "", "")
+
+        class FakeScript:
+            def on(self, event, cb):
+                pass
+
+            def load(self):
+                calls["loads"] = calls.get("loads", 0) + 1
+
+            def detach(self):
+                pass
+
+        class FakeSession:
+            def create_script(self, js):
+                return FakeScript()
+
+            def detach(self):
+                pass
+
+        class FakeDevice:
+            def spawn(self, pkg):
+                return 4242
+
+            def attach(self, pid):
+                return FakeSession()
+
+            def resume(self, pid):
+                pass
+
+        fake_frida = SimpleNamespace(get_device=lambda serial, timeout=10: FakeDevice())
+        real_begin = Z.begin_capture
+
+        def begin_and_generate(*args, **kwargs):
+            cap = real_begin(*args, **kwargs)
+            pkg = (kwargs.get("target") or {}).get("package") or ""
+            daemon.add_alert({
+                "alert": f"{pkg} passive alert", "risk": "Medium",
+                "url": f"https://{pkg}.example/x", "hostname": f"{pkg}.example",
+            })
+            return cap
+
+        def fake_get(url, params=None, timeout=None):
+            return daemon.requests_get(url, params=params, timeout=timeout)
+
+        return (
+            mock.patch.object(DEV, "select_device", return_value="emulator-5554"),
+            mock.patch.object(FS, "ensure_running", return_value=True),
+            mock.patch.object(DEV, "pkg_installed", return_value=True),
+            mock.patch.object(DEV, "install", return_value=True),
+            mock.patch.object(DEV, "clear_data"),
+            mock.patch.object(DEV, "adb", side_effect=fake_adb),
+            mock.patch.object(DEV, "uninstall", return_value=True),
+            mock.patch.object(Z, "start", return_value=0),
+            mock.patch.object(Z, "config_passive"),
+            mock.patch.object(Z, "is_proxy_reachable", return_value=True),
+            mock.patch.object(Z, "set_proxy_on_device", return_value=True),
+            mock.patch.object(Z, "begin_capture", side_effect=begin_and_generate),
+            mock.patch.object(Z, "export_capture", wraps=Z.export_capture),
+            mock.patch("requests.get", side_effect=fake_get),
+            mock.patch("time.sleep"),
+            mock.patch.dict(sys.modules, {"frida": fake_frida}),
+        )
+
+    def _zap_doc(self, pkg):
+        return C.read_json(self.p / "work" / pkg / "dynamic" / "zap" / "zap_passive.json")
+
+    def test_sequential_targets_get_isolated_windows_and_shared_batch(self):
+        import contextlib
+
+        from tests.test_zap import _FakeZapDaemon
+
+        calls = {"loads": 0}
+        with contextlib.ExitStack() as stack:
+            for p_ in self._enter(calls, _FakeZapDaemon()):
+                stack.enter_context(p_)
+            rc = D.run(list(self.apks.values()), duration=0, via_proxy=True,
+                       cfg=self.cfg)
+            self.assertEqual(rc, 0)
+        doc_a = self._zap_doc("com.alpha.app")
+        doc_b = self._zap_doc("com.beta.app")
+        self.assertEqual([a["alert"] for a in doc_a["alerts"]],
+                         ["com.alpha.app passive alert"],
+                         "target A's artefact must not contain target B's alerts")
+        self.assertEqual([a["alert"] for a in doc_b["alerts"]],
+                         ["com.beta.app passive alert"],
+                         "target B's window must not inherit target A's alerts")
+        cap_a, cap_b = doc_a["capture"], doc_b["capture"]
+        self.assertEqual(cap_a["isolation"]["mode"], "clean_session")
+        self.assertEqual(cap_b["isolation"]["mode"], "quarantined")
+        self.assertEqual(cap_b["isolation"]["pre_existing_alerts"], 1)
+        self.assertNotEqual(cap_a["capture_id"], cap_b["capture_id"])
+        self.assertEqual(cap_a["batch_id"], cap_b["batch_id"])
+        self.assertTrue(cap_a["batch_id"])
+        self.assertEqual(cap_a["target"]["package"], "com.alpha.app")
+        self.assertEqual(cap_b["target"]["package"], "com.beta.app")
+        self.assertTrue(cap_a["proxy"]["applied"])
+        self.assertTrue(cap_a["export"]["ok"])
+        for pkg in ("com.alpha.app", "com.beta.app"):
+            marker = C.read_json(self.p / "work" / pkg / "zap.status.json")
+            self.assertEqual(marker.get("status"), "ok")
+            self.assertIn("dynamic/zap/zap_passive.json", marker.get("artefacts") or [])
+
+    def test_failed_export_records_error_and_is_not_coverage(self):
+        import contextlib
+
+        from lib import coverage as COV
+        from lib import coverage_engine as CE
+        from tests.test_zap import _FakeZapDaemon
+
+        calls = {"loads": 0}
+        with contextlib.ExitStack() as stack:
+            for p_ in self._enter(calls, _FakeZapDaemon()):
+                stack.enter_context(p_)
+            # The daemon answered begin_capture; the export itself fails.
+            stack.enter_context(
+                mock.patch.object(Z, "export_capture", return_value=False))
+            rc = D.run([self.apks["com.alpha.app"]], duration=0, via_proxy=True,
+                       cfg=self.cfg)
+            self.assertEqual(rc, 0, "a failed proxy export does not fail the target, "
+                                    "but must be recorded")
+        marker = C.read_json(self.p / "work" / "com.alpha.app" / "zap.status.json")
+        self.assertEqual(marker.get("status"), "error")
+        self.assertTrue(marker.get("reason"))
+        self.assertFalse((self.p / "work" / "com.alpha.app" / "dynamic" / "zap"
+                          / "zap_passive.json").exists())
+        # Coverage must not credit the ZAP stage: the marker overrides the
+        # missing artefact into an explicit error, which the coverage gate and
+        # the report's stage table read as "not completed".
+        status = COV.stage_status(self.p / "work" / "com.alpha.app")
+        self.assertFalse(status["zap"]["ran"])
+        self.assertEqual(status["zap"]["status"], "error")
+        self.assertEqual(
+            CE._effective_stage_state("zap", status,
+                                      C.load_run_manifest(self.p / "work" / "com.alpha.app")),
+            "error",
+        )
 
 
 class TestDynamicPersist(unittest.TestCase):

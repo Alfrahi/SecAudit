@@ -2376,6 +2376,35 @@ and `ZAP proxy` (`zap.proxy_port`). `zap export [--apk X]` writes
 `zap_passive.json` into the application's `work/<package>/dynamic/zap/` (auto-attributed
 when exactly one dynamic target exists, or explicitly via `--apk`/`--out`, so `report` merges it).
 
+**Per-target capture isolation.** The daemon is shared, so every dynamic target
+gets its own *capture window*: before the app is spawned, the driver opens one
+(`zap.begin_capture()`) carrying a per-target `capture_id`, the invocation's
+`batch_id`, the target identity (package + APK SHA-256 from `inventory.json`),
+timestamps, proxy/listener state, and the isolation decision. If the daemon
+already holds alerts — another target, an earlier run, or an operator's own
+session — they are never destroyed: the current ZAP session is snapshotted to
+disk and only then a fresh session is started (quarantine, loudly warned). If
+the snapshot or reset is refused, the window is recorded `unisolated` and
+*nothing* captured in it is attributed to the target. At the end of the window
+`zap.export_capture()` writes `dynamic/zap/zap_passive.json` with an additive
+`capture` block (capture/batch ids, target identity, timestamps, proxy and
+listener state, isolation mode, export health, and raw vs attributed vs
+unattributed counts) plus the attribution result: an alert is attributed to the
+target only when its host also appears in the target's own evidence
+(`dynamic/events.json` runtime hosts or `static.json` endpoints); alerts on
+proxy-only hosts are counted and listed (bare hostnames, capped) as
+unattributed device/background traffic and are kept out of the findings list.
+Repeated exports of the same target atomically replace the artefact. A failed
+export returns `False`, persists nothing, and is recorded as an `error` marker
+(`zap.status.json`), so the coverage table reads an error instead of silently
+reporting "no traffic". The report loader drops a capture-aware artefact whose
+recorded identity does not match the work directory's `inventory.json`
+(another target's copy, or the same package rebuilt with a different digest),
+and the methodology prose states the capture boundary that actually held
+(isolation mode, quarantined counts, unattributed traffic) when the block is
+present — artefacts without one load exactly as before. `zap export --out DIR`
+stays a raw whole-session dump with no target attribution.
+
 **Alert severity mapping.** ZAP's core alerts API returns the *textual* risk
 label (`Informational` / `Low` / `Medium` / `High` — the numeric risk codes
 `0`…`3` survive in some API shapes). `schema.from_zap()` maps those labels to
@@ -3099,7 +3128,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (2028 passed, 7 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (2050 passed, 7 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

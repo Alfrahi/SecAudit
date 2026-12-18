@@ -495,6 +495,11 @@ def render_app(apk: Path, include_potential: bool = False,
 
     ts_iso = C.now_iso()
     eng_info = _engagement_info(cfg=c)
+    # Capture metadata from the ZAP artefact (additive; absent on legacy
+    # exports) drives the proxy capture-boundary prose so the methodology
+    # states the attribution that actually happened.
+    zap_art = C.read_json(C.work_dir(cfg=c) / slug / "dynamic" / "zap" / "zap_passive.json") or {}
+    zap_capture = zap_art.get("capture") if isinstance(zap_art.get("capture"), dict) else None
     # The score's population is deliberately broader than §1's (leads and
     # third-party SDK findings carry weight); state the relationship next to
     # the score instead of leaving the reader to diff the numbers.  The
@@ -553,7 +558,8 @@ def render_app(apk: Path, include_potential: bool = False,
         "control_coverage_summary": cov_doc["summary"],
         "rule_summary": _rule_occurrences_section(primary),
         "rule_occurrences": _rule_occurrences(primary),
-        "zap_scope": _zap_scope_note(cfg=c),
+        "zap_scope": _zap_scope_note(cfg=c, capture=zap_capture),
+        **({"zap_capture": zap_capture} if zap_capture else {}),
         "framework": _framework_block(framework),
         "framework_limit": _framework_limit(framework, platform=platform_val),
         "findings": "\n".join(_block(f, i, cfg=c) for i, f in enumerate(primary, 1)) or "None.",

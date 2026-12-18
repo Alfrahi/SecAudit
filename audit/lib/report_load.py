@@ -222,7 +222,37 @@ def load_findings(slug: str, cfg: C.Config | dict | None = None) -> list[dict]:
             C.warn(f"dynamic: all {rejected} finding(s) failed validation; report counts will differ from stage summary")
     zapd = C.read_json(base / "dynamic" / "zap" / "zap_passive.json")
     if zapd:
-        zap_items = _relocate_engine_findings(zapd.get("alerts", []) or [], base)
+        # A capture-aware artefact carries the identity of the target its
+        # capture window was opened for.  Evidence captured for another target
+        # (a copy artefact in the wrong work directory, a stale work dir
+        # re-used for a rebuilt app) must not become this target's findings.
+        # An artefact without a capture block (older export) loads unchanged.
+        zap_items = zapd.get("alerts", []) or []
+        cap = zapd.get("capture") if isinstance(zapd, dict) else None
+        if isinstance(cap, dict):
+            cap_target = cap.get("target")
+            if isinstance(cap_target, dict) and str(cap_target.get("package") or "").strip():
+                inv_now = C.read_json(base / "inventory.json") or {}
+                cur_pkg = str(inv_now.get("package") or "").strip()
+                cur_sha = str(inv_now.get("sha256") or "").strip().lower()
+                art_pkg = str(cap_target.get("package") or "").strip()
+                art_sha = str(cap_target.get("sha256") or "").strip().lower()
+                mismatch = bool(cur_pkg) and art_pkg != cur_pkg
+                if not mismatch and art_sha and cur_sha:
+                    mismatch = art_sha != cur_sha
+                if mismatch:
+                    C.warn(
+                        f"zap: capture identity {art_pkg!r} does not match this target "
+                        f"({cur_pkg or 'unknown package'}); dropping "
+                        f"{len(zap_items)} alert(s) captured for another target"
+                    )
+                    zap_items = []
+            else:
+                C.warn(
+                    "zap: capture block records no target identity; the alerts cannot "
+                    "be verified as this target's capture and load unverified"
+                )
+        zap_items = _relocate_engine_findings(zap_items, base)
         accepted = 0
         rejected = 0
         for a in zap_items:

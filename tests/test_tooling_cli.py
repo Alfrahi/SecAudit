@@ -1013,9 +1013,10 @@ class TestCliGlobalOptionPosition(unittest.TestCase):
                 tokens = (["--work-dir", str(alt_work), "zap", "export", "--out", str(out_dir)]
                           if prefix else
                           ["zap", "export", "--out", str(out_dir), "--work-dir", str(alt_work)])
-                with mock.patch.object(Z, "export", return_value=True) as export:
+                with mock.patch.object(Z, "export_capture", return_value=True) as export:
                     self.assertEqual(A.main(tokens), 0)
-                    export.assert_called_once_with(out_dir, cfg=mock.ANY)
+                    export.assert_called_once_with(mock.ANY, out_dir, cfg=mock.ANY,
+                                                   base=None)
                     self.assertEqual(C.CONFIG["paths"]["work"], str(alt_work))
 
     def test_mobsf_lifecycle_rejects_apk_override(self):

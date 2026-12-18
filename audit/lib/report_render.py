@@ -252,17 +252,79 @@ def _engagement_block(cfg: C.Config | dict | None = None) -> str:
     return ("\n" + "\n".join(lines) + "\n") if lines else ""
 
 
-def _zap_scope_note(cfg: C.Config | dict | None = None) -> str:
+def _zap_capture_boundary_note(capture: dict) -> str:
+    """Describe what the proxy capture could (and could not) attribute.
+
+    Derived from the additive ``capture`` block the ZAP artefact records, so
+    the methodology states the boundary that was actually observed instead of
+    claiming every proxied host belonged to the target app.  Returns "" for an
+    artefact without capture metadata (legacy export), leaving the prose
+    unchanged.
+    """
+    if not isinstance(capture, dict):
+        return ""
+    iso = capture.get("isolation") if isinstance(capture.get("isolation"), dict) else {}
+    mode = str(iso.get("mode") or "")
+    parts: list[str] = []
+    if mode == "unisolated":
+        parts.append(
+            "the shared ZAP session could not be isolated for this target, so no proxy "
+            "alert was attributed to it"
+        )
+    elif mode == "manual":
+        parts.append(
+            "proxy alerts were exported from a shared session outside an isolated "
+            "per-target capture window"
+        )
+    elif mode in ("clean_session", "quarantined"):
+        cid = str(capture.get("capture_id") or "")[:8]
+        pre = iso.get("pre_existing_alerts")
+        pre_bit = ""
+        if isinstance(pre, int) and pre > 0:
+            pre_bit = f", {pre} pre-existing daemon alert(s) quarantined"
+        parts.append(
+            f"captured in a per-target ZAP session (capture {cid}{pre_bit})"
+        )
+    if mode in ("clean_session", "quarantined", "manual"):
+        parts.append(
+            "an alert is attributed to this target only when its host also appears in "
+            "this target's own runtime or static evidence"
+        )
+    attr = capture.get("attribution") if isinstance(capture.get("attribution"), dict) else {}
+    counts = capture.get("counts") if isinstance(capture.get("counts"), dict) else {}
+    unattr = counts.get("unattributed_alerts")
+    if isinstance(unattr, int) and unattr > 0:
+        hosts = attr.get("unattributed_hosts")
+        host_bit = ""
+        if isinstance(hosts, list) and hosts:
+            shown = ", ".join(str(h) for h in hosts[:5])
+            more = max(0, len(hosts) - 5)
+            host_bit = f" (hosts: {shown}" + (f", +{more} more" if more else "") + ")"
+        parts.append(
+            f"{unattr} proxy alert(s) on hosts not seen in the target's own evidence were "
+            f"kept out of the findings as unattributed device/background traffic{host_bit}"
+        )
+    return "; ".join(parts)
+
+
+def _zap_scope_note(
+    cfg: C.Config | dict | None = None,
+    capture: dict | None = None,
+) -> str:
     """Describe the passive proxy's declared observation boundary."""
     # Local import keeps report rendering decoupled from the ZAP controller.
     from . import zap as Z
     scope = Z.configured_scope(cfg=cfg)
     if scope == "observed":
-        return ("**observed hosts** — every host contacted by the app under test "
+        note = ("**observed hosts** — every host contacted by the app under test "
                 "on the authorised device/emulator, not a pre-declared target list")
-    # Reserved for a future declared-scope vocabulary; today only "observed"
-    # is valid, so configured_scope never returns anything else.
-    return f"**{scope}**"
+    else:
+        # Reserved for a future declared-scope vocabulary; today only "observed"
+        # is valid, so configured_scope never returns anything else.
+        note = f"**{scope}**"
+    boundary = _zap_capture_boundary_note(capture if isinstance(capture, dict) else {})
+    # The report templates already close the sentence after the placeholder.
+    return f"{note}. Capture boundary: {boundary}" if boundary else note
 
 
 def _active(findings: list[dict]) -> list[dict]:

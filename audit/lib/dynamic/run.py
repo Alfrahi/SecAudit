@@ -111,6 +111,11 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
     target_failures: dict[str, str] = {}
     proxy_applied = False
     prev_proxy = ""
+    # One capture batch per stage invocation: every target's proxy capture
+    # window carries it as the parent identity, while each window also gets
+    # its own capture id so sequential targets cannot inherit each other's
+    # evidence.
+    zap_batch_id = ""
     try:
         if via_proxy and not use_mitmproxy:
             # Only ever passive: configure the proxy, verify its listener port
@@ -136,6 +141,7 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                     )
                     via_proxy = False
                 else:
+                    zap_batch_id = Z.new_capture_id()
                     prev_proxy = Z.get_proxy_on_device(serial)
                     if prev_proxy is None:
                         C.warn(
@@ -173,6 +179,38 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                 package = INV.package_of(apk, cfg=c) or f"unknown.{orig_apk.stem}"
             outdir = base / "dynamic"
             outdir.mkdir(parents=True, exist_ok=True)
+
+            # Minimal target identity carried by the ZAP capture artefact and
+            # verified by the report loader: the installed package plus the
+            # APK digest the inventory stage recorded for this work directory.
+            target_identity: dict | None = None
+            inv_sha = str((inv.get("sha256") if isinstance(inv, dict) else "") or "").strip()
+            if package:
+                target_identity = {"package": package}
+                if inv_sha:
+                    target_identity["sha256"] = inv_sha
+            # Per-target capture window on the shared ZAP daemon.  Never lets
+            # a begin failure take the instrumentation down: an unopened
+            # window degrades to an unattributed export instead.
+            zap_capture: dict | None = None
+            if via_proxy and not use_mitmproxy:
+                try:
+                    zap_capture = Z.begin_capture(
+                        cfg=c,
+                        target=target_identity,
+                        batch_id=zap_batch_id,
+                        proxy_requested=True,
+                        proxy_applied=proxy_applied,
+                        listener_verified=True,
+                    )
+                except Exception as exc:
+                    C.warn(f"ZAP capture could not start ({C.redact(str(exc))[:120]}); "
+                           "proxy evidence for this target will not be attributed")
+                    zap_capture = Z.manual_capture(target=target_identity)
+                    zap_capture["isolation"]["mode"] = "unisolated"
+                    zap_capture["isolation"]["reason"] = (
+                        f"capture window could not be opened: {C.redact(str(exc))[:120]}"
+                    )
 
             run_opts = DYN._hook_opts(opts)
             manifest_comps = DYN._extract_manifest_components(base, package=package)
@@ -750,7 +788,33 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                     target_failures[str(orig_apk)] = f"{package}: no dynamic events could be persisted"
                     failed = True
                 if via_proxy and not use_mitmproxy:
-                    Z.export(outdir / "zap", cfg=c)
+                    # The Boolean result is load-bearing: an aborted export
+                    # must be recorded as a proxy/export error, never read
+                    # back as "no traffic found" evidence for this target.
+                    zap_export_ok = False
+                    try:
+                        zap_export_ok = Z.export_capture(
+                            zap_capture, outdir / "zap", cfg=c,
+                            base=base,
+                            listener_verified=True,
+                            proxy_applied=proxy_applied,
+                        )
+                    except Exception as exc:
+                        C.err(f"{package}: ZAP passive export failed: {C.redact(str(exc))[:160]}")
+                    if zap_export_ok:
+                        C.record_stage_status(
+                            base, "zap", "ok",
+                            artefacts=["dynamic/zap/zap_passive.json"],
+                            cfg=c,
+                        )
+                    else:
+                        C.err(f"{package}: ZAP passive export failed; no proxy "
+                              "evidence was persisted for this target")
+                        C.record_stage_status(
+                            base, "zap", "error",
+                            reason="passive proxy export failed; no ZAP artefact was written",
+                            cfg=c,
+                        )
                 dyn_completed = True
             except KeyboardInterrupt:
                 # A Ctrl-C outside the guarded sections stops the whole stage, but

@@ -1468,15 +1468,35 @@ def main(argv=None) -> int:
                 return 0
         if action == "export":
             out = zap_export_target(args, cfg=cfg)
-            if getattr(args, "apk", None):
-                C.info(f"attributing passive alerts to {C.workdir_for(Path(args.apk), cfg=cfg)}")
-                # The passive proxy observes device-wide traffic; the export is
-                # session-scoped, not app-scoped. Say so, so hosts the app never
-                # contacted are not mistaken for this target's own coverage.
-                C.warn("zap export writes the whole passive session; hosts outside this "
-                       "target are device/background noise, not app-specific coverage")
+            # When the export lands in a target's work directory, the target's
+            # own identity and artefacts are the attribution boundary: the
+            # artefact records them, and alerts whose host the target's own
+            # evidence never showed are kept out of the findings as
+            # unattributed device/background traffic.  An explicit --out is a
+            # raw whole-session dump with no target to attribute to.
+            base = None
+            if not getattr(args, "out", None):
+                if getattr(args, "apk", None):
+                    base = C.workdir_for(Path(args.apk), cfg=cfg)
+                elif out.parent.name == "dynamic":
+                    base = out.parent.parent
+            target = None
+            if base is not None:
+                inv = C.read_json(base / "inventory.json") or {}
+                pkg = str(inv.get("package") or "").strip()
+                if pkg:
+                    target = {"package": pkg}
+                    sha = str(inv.get("sha256") or "").strip()
+                    if sha:
+                        target["sha256"] = sha
+            if base is not None:
+                C.info(f"attributing passive alerts to {base}")
+                C.warn("the passive proxy observes device-wide traffic; alerts on hosts "
+                       "outside this target's own evidence are recorded as unattributed "
+                       "background noise, not app-specific coverage")
             try:
-                return 0 if Z.export(out, cfg=cfg) else 1
+                capture = Z.manual_capture(target=target)
+                return 0 if Z.export_capture(capture, out, cfg=cfg, base=base) else 1
             except C.StageUnavailable as exc:
                 C.err(f"zap: {exc}")
                 if getattr(args, "strict", False):

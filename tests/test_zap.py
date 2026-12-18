@@ -18,6 +18,439 @@ from lib import report as R
 from lib import zap as Z
 
 
+class _FakeZapDaemon:
+    """A minimal in-memory stand-in for the ZAP daemon's HTTP surface.
+
+    Models the views/actions the capture lifecycle touches: the alert count,
+    per-site alerts (with message ids so pre-existing history is
+    distinguishable), snapshotSession, and newSession.  ``requests.get`` is
+    routed here so the capture code under test exercises its real
+    request/response handling.
+    """
+
+    def __init__(self, alerts=None):
+        # alerts: list of raw ZAP alert dicts (url/hostname carry the host)
+        self.alerts = list(alerts or [])
+        self.next_message_id = 1000
+        for a in self.alerts:
+            self.next_message_id += 1
+            a.setdefault("messageId", self.next_message_id)
+        self.snapshots = 0
+        self.session_resets = 0
+
+    def add_alert(self, alert):
+        self.next_message_id += 1
+        alert = dict(alert)
+        alert["messageId"] = self.next_message_id
+        self.alerts.append(alert)
+        return alert
+
+    def _sites(self):
+        out = []
+        for a in self.alerts:
+            host = str(a.get("hostname") or "")
+            if host and f"https://{host}" not in out:
+                out.append(f"https://{host}")
+        return out
+
+    def handle(self, url, params=None):
+        if "/core/view/numberOfAlerts/" in url:
+            return {"numberOfAlerts": len(self.alerts)}
+        if "/core/view/sites/" in url:
+            return {"sites": self._sites()}
+        if "/core/view/alerts/" in url:
+            site = str((params or {}).get("baseurl") or "")
+            host = site.replace("https://", "").replace("http://", "")
+            batch = [a for a in self.alerts if str(a.get("hostname")) == host]
+            return {"alerts": batch}
+        if "/core/action/snapshotSession/" in url:
+            self.snapshots += 1
+            return {"Result": "OK"}
+        if "/core/action/newSession/" in url:
+            self.session_resets += 1
+            self.alerts = []
+            return {"Result": "OK"}
+        if "/core/action/setMode/" in url or "/pscan/" in url or "/ascan/" in url:
+            return {"Result": "OK"}
+        return {}
+
+    def requests_get(self, url, params=None, timeout=None):
+        class _Resp:
+            status_code = 200
+
+            def __init__(self, payload):
+                self._payload = payload
+
+            def json(self):
+                return self._payload
+
+        return _Resp(self.handle(url, params))
+
+
+class TestZapCaptureIsolation(unittest.TestCase):
+    """Per-target capture identity, session quarantine, and attribution.
+
+    The daemon is shared across sequential targets and possibly with an
+    operator, so a capture window is only trustworthy after the daemon's
+    pre-existing alerts are quarantined (snapshot + reset) or the window
+    refuses to attribute anything.  No network is touched: requests are routed
+    to an in-memory fake daemon.
+    """
+
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.root = Path(self.td.name)
+        self.cfg = {"zap": {"port": 8090, "proxy_port": 8090,
+                            "host": "127.0.0.1", "api_key_env": "TEST_ZAP_KEY"},
+                    "paths": {"work": str(self.root / "work")}}
+
+    def tearDown(self):
+        self.td.cleanup()
+
+    def _route(self, daemon, resp_calls=None):
+        def fake_get(url, params=None, timeout=None):
+            if resp_calls is not None:
+                resp_calls.append(url)
+            return daemon.requests_get(url, params=params, timeout=timeout)
+        return mock.patch("requests.get", side_effect=fake_get)
+
+    def _workdir(self, package="com.example.app", events_hosts=(), static_hosts=()):
+        base = self.root / "work" / package
+        (base / "dynamic").mkdir(parents=True, exist_ok=True)
+        C.write_json(base / "inventory.json",
+                     {"package": package, "sha256": "cafe" * 16})
+        events = [
+            {"hook": "network", "ts": 1,
+             "data": {"event": "request", "url": f"https://{h}/path", "host": h}}
+            for h in events_hosts
+        ]
+        C.write_json(base / "dynamic" / "events.json", events)
+        findings = [
+            {"rule_id": "R", "severity": "low",
+             "evidence": f"endpoint https://{h}/v1", "location": f"https://{h}/v1"}
+            for h in static_hosts
+        ]
+        C.write_json(base / "static.json", {"package": package, "findings": findings})
+        return base
+
+    def test_begin_capture_clean_session_when_daemon_is_empty(self):
+        daemon = _FakeZapDaemon()
+        with self._route(daemon):
+            cap = Z.begin_capture(cfg=self.cfg, target={"package": "com.a"},
+                                  batch_id="batch1", proxy_requested=True,
+                                  proxy_applied=True)
+        self.assertEqual(cap["isolation"]["mode"], "clean_session")
+        self.assertEqual(cap["isolation"]["pre_existing_alerts"], 0)
+        self.assertTrue(cap["capture_id"])
+        self.assertEqual(cap["batch_id"], "batch1")
+        self.assertEqual(cap["target"], {"package": "com.a"})
+        self.assertTrue(cap["started_at"])
+        self.assertIsNone(cap["ended_at"])
+        self.assertEqual(daemon.session_resets, 0)
+        self.assertEqual(daemon.snapshots, 0)
+
+    def test_begin_capture_quarantines_foreign_history(self):
+        daemon = _FakeZapDaemon([
+            {"alert": "Foreign", "risk": "High", "url": "https://elsewhere.example/x",
+             "hostname": "elsewhere.example"},
+        ])
+        with self._route(daemon):
+            cap = Z.begin_capture(cfg=self.cfg, target={"package": "com.a"})
+        self.assertEqual(cap["isolation"]["mode"], "quarantined")
+        self.assertEqual(cap["isolation"]["pre_existing_alerts"], 1)
+        self.assertTrue(cap["isolation"]["snapshot"]["ok"])
+        self.assertEqual(daemon.snapshots, 1)
+        self.assertEqual(daemon.session_resets, 1)
+
+    def test_begin_capture_never_resets_a_session_it_cannot_snapshot(self):
+        daemon = _FakeZapDaemon([
+            {"alert": "Foreign", "risk": "Low", "url": "https://elsewhere.example/x",
+             "hostname": "elsewhere.example"},
+        ])
+        urls = []
+
+        def failing_snapshot(url, params=None, timeout=None):
+            urls.append(url)
+            if "/core/action/snapshotSession/" in url:
+                class _R:
+                    status_code = 500
+
+                    def json(self):
+                        return {}
+                return _R()
+            return daemon.requests_get(url, params=params, timeout=timeout)
+
+        with mock.patch("requests.get", side_effect=failing_snapshot):
+            cap = Z.begin_capture(cfg=self.cfg, target={"package": "com.a"})
+        self.assertEqual(cap["isolation"]["mode"], "unisolated")
+        self.assertFalse(cap["isolation"]["snapshot"]["ok"])
+        # A reset without a snapshot would destroy the daemon's only copy.
+        self.assertEqual(daemon.session_resets, 0)
+
+    def test_begin_capture_unisolated_when_reset_refused(self):
+        daemon = _FakeZapDaemon([
+            {"alert": "Foreign", "risk": "Low", "url": "https://elsewhere.example/x",
+             "hostname": "elsewhere.example"},
+        ])
+        original_handle = daemon.handle
+
+        def handle(url, params=None):
+            if "/core/action/newSession/" in url:
+                return {"code": "error", "message": "unsaved session"}
+            return original_handle(url, params)
+
+        daemon.handle = handle
+        with self._route(daemon):
+            cap = Z.begin_capture(cfg=self.cfg, target={"package": "com.a"})
+        self.assertEqual(cap["isolation"]["mode"], "unisolated")
+        self.assertIn("refused", cap["isolation"]["reason"])
+        # The foreign alert is still held by the daemon.
+        self.assertEqual(len(daemon.alerts), 1)
+
+    def test_begin_capture_unisolated_when_daemon_probe_fails(self):
+        with mock.patch("requests.get", side_effect=OSError("no route")):
+            cap = Z.begin_capture(cfg=self.cfg, target={"package": "com.a"})
+        self.assertEqual(cap["isolation"]["mode"], "unisolated")
+        self.assertIsNone(cap["isolation"]["pre_existing_alerts"])
+
+    def test_export_capture_writes_metadata_and_joins_target_hosts(self):
+        base = self._workdir(
+            package="com.example.app",
+            events_hosts=("app.example.com",),
+            static_hosts=("api.app.example.com",),
+        )
+        daemon = _FakeZapDaemon()
+        with self._route(daemon):
+            cap = Z.begin_capture(cfg=self.cfg, target={"package": "com.example.app",
+                                                        "sha256": "cafe" * 16},
+                                  batch_id="batch-1", proxy_requested=True,
+                                  proxy_applied=True, listener_verified=True)
+            daemon.add_alert({"alert": "Cookie No HttpOnly", "risk": "Low",
+                              "url": "https://app.example.com/login",
+                              "hostname": "app.example.com"})
+            # Subdomain of a static evidence host joins via dot-boundary.
+            daemon.add_alert({"alert": "CSP Missing", "risk": "Medium",
+                              "url": "https://cdn.api.app.example.com/a",
+                              "hostname": "cdn.api.app.example.com"})
+            # A host no runtime event or static endpoint ever showed.
+            daemon.add_alert({"alert": "CSP Missing", "risk": "Medium",
+                              "url": "https://tracker.example.net/pixel",
+                              "hostname": "tracker.example.net"})
+            outdir = base / "dynamic" / "zap"
+            ok = Z.export_capture(cap, outdir, cfg=self.cfg, base=base,
+                                  listener_verified=True, proxy_applied=True)
+        self.assertTrue(ok)
+        doc = C.read_json(outdir / "zap_passive.json")
+        capture = doc["capture"]
+        self.assertEqual(capture["capture_schema_version"], 1)
+        self.assertEqual(capture["capture_id"], cap["capture_id"])
+        self.assertEqual(capture["batch_id"], "batch-1")
+        self.assertEqual(capture["target"],
+                         {"package": "com.example.app", "sha256": "cafe" * 16})
+        self.assertTrue(capture["started_at"])
+        self.assertTrue(capture["ended_at"])
+        self.assertEqual(capture["proxy"]["requested"], True)
+        self.assertEqual(capture["proxy"]["applied"], True)
+        self.assertEqual(capture["listener"]["verified"], True)
+        self.assertEqual(capture["export"]["ok"], True)
+        self.assertEqual(capture["isolation"]["mode"], "clean_session")
+        self.assertEqual(capture["counts"]["raw_alerts"], 3)
+        self.assertEqual(capture["counts"]["attributed_alerts"], 2)
+        self.assertEqual(capture["counts"]["unattributed_alerts"], 1)
+        self.assertEqual(capture["attribution"]["evidence_hosts"], 2)
+        self.assertIn("dynamic/events.json", capture["attribution"]["join_sources"])
+        self.assertIn("static.json", capture["attribution"]["join_sources"])
+        hosts = capture["attribution"]["unattributed_hosts"]
+        self.assertEqual(hosts, ["tracker.example.net"])
+        self.assertEqual(len(doc["alerts"]), 2)
+        joined_urls = {a["url"] for a in doc["alerts"]}
+        self.assertIn("https://app.example.com/login", joined_urls)
+        self.assertIn("https://cdn.api.app.example.com/a", joined_urls)
+        # No alert body or query-bearing URL for the unattributed host is persisted.
+        self.assertNotIn("tracker.example.net", json.dumps(doc["alerts"]))
+        self.assertNotIn("/pixel", json.dumps(doc["alerts"]))
+
+    def test_export_capture_joins_events_only_when_static_absent(self):
+        base = self.root / "work" / "com.example.app"
+        (base / "dynamic").mkdir(parents=True)
+        C.write_json(base / "inventory.json", {"package": "com.example.app"})
+        C.write_json(base / "dynamic" / "events.json",
+                     [{"hook": "network", "ts": 1,
+                       "data": {"event": "request", "host": "runtime.example.com"}}])
+        daemon = _FakeZapDaemon()
+        with self._route(daemon):
+            cap = Z.begin_capture(cfg=self.cfg, target={"package": "com.example.app"})
+            daemon.add_alert({"alert": "A", "risk": "Low",
+                              "url": "https://runtime.example.com/x",
+                              "hostname": "runtime.example.com"})
+            daemon.add_alert({"alert": "B", "risk": "Low",
+                              "url": "https://noise.example.org/y",
+                              "hostname": "noise.example.org"})
+            ok = Z.export_capture(cap, base / "dynamic" / "zap", cfg=self.cfg,
+                                  base=base)
+        self.assertTrue(ok)
+        doc = C.read_json(base / "dynamic" / "zap" / "zap_passive.json")
+        self.assertEqual(doc["capture"]["counts"]["attributed_alerts"], 1)
+        self.assertEqual(doc["capture"]["attribution"]["join_sources"],
+                         ["dynamic/events.json"])
+
+    def test_export_capture_unisolated_attributes_nothing(self):
+        base = self._workdir(package="com.example.app",
+                             events_hosts=("app.example.com",))
+        daemon = _FakeZapDaemon()
+        with self._route(daemon):
+            cap = Z.begin_capture(cfg=self.cfg, target={"package": "com.example.app"})
+            daemon.add_alert({"alert": "A", "risk": "High",
+                              "url": "https://app.example.com/x",
+                              "hostname": "app.example.com"})
+            # Simulate the isolation refusal the window would have recorded.
+            cap["isolation"]["mode"] = "unisolated"
+            cap["isolation"]["reason"] = "snapshot refused"
+            ok = Z.export_capture(cap, base / "dynamic" / "zap", cfg=self.cfg,
+                                  base=base)
+        self.assertTrue(ok)
+        doc = C.read_json(base / "dynamic" / "zap" / "zap_passive.json")
+        self.assertEqual(doc["alerts"], [])
+        self.assertEqual(doc["capture"]["counts"]["raw_alerts"], 1)
+        self.assertEqual(doc["capture"]["counts"]["attributed_alerts"], 0)
+        self.assertEqual(doc["capture"]["counts"]["unattributed_alerts"], 1)
+
+    def test_export_capture_manual_without_target_keeps_whole_session(self):
+        self._workdir(package="com.example.app",
+                      events_hosts=("app.example.com",))
+        daemon = _FakeZapDaemon()
+        with self._route(daemon):
+            daemon.add_alert({"alert": "A", "risk": "Low",
+                              "url": "https://unrelated.example.org/x",
+                              "hostname": "unrelated.example.org"})
+            cap = Z.manual_capture()
+            ok = Z.export_capture(cap, self.root / "raw_dump", cfg=self.cfg)
+        self.assertTrue(ok)
+        doc = C.read_json(self.root / "raw_dump" / "zap_passive.json")
+        self.assertEqual(len(doc["alerts"]), 1)
+        self.assertEqual(doc["capture"]["isolation"]["mode"], "manual")
+        self.assertIsNone(doc["capture"]["target"])
+
+    def test_repeated_capture_export_replaces_the_artefact(self):
+        base = self._workdir(package="com.example.app",
+                             events_hosts=("app.example.com",))
+        daemon = _FakeZapDaemon()
+        outdir = base / "dynamic" / "zap"
+        with self._route(daemon):
+            cap = Z.begin_capture(cfg=self.cfg, target={"package": "com.example.app"})
+            daemon.add_alert({"alert": "First", "risk": "Low",
+                              "url": "https://app.example.com/1",
+                              "hostname": "app.example.com"})
+            self.assertTrue(Z.export_capture(cap, outdir, cfg=self.cfg, base=base))
+            daemon.add_alert({"alert": "Second", "risk": "Medium",
+                              "url": "https://app.example.com/2",
+                              "hostname": "app.example.com"})
+            self.assertTrue(Z.export_capture(cap, outdir, cfg=self.cfg, base=base))
+        leftovers = [p.name for p in outdir.glob("*.json")
+                     if p.name != "zap_passive.json" and not p.name.startswith(".")]
+        self.assertEqual(leftovers, [], "re-export must replace, not duplicate")
+        doc = C.read_json(outdir / "zap_passive.json")
+        alerts = [a["alert"] for a in doc["alerts"]]
+        self.assertEqual(alerts, ["First", "Second"])
+        self.assertEqual(doc["capture"]["counts"]["raw_alerts"], 2)
+
+    def test_failed_capture_export_returns_false_and_writes_nothing(self):
+        base = self._workdir(package="com.example.app")
+        daemon = _FakeZapDaemon()
+        original_handle = daemon.handle
+
+        def handle(url, params=None):
+            if "/core/view/sites/" in url:
+                class _R:
+                    status_code = 503
+
+                    def json(self):
+                        return {}
+                return _R()
+            return original_handle(url, params)
+
+        daemon.handle = handle
+        with self._route(daemon):
+            cap = Z.begin_capture(cfg=self.cfg, target={"package": "com.example.app"})
+            ok = Z.export_capture(cap, base / "dynamic" / "zap", cfg=self.cfg,
+                                  base=base)
+        self.assertFalse(ok)
+        self.assertFalse((base / "dynamic" / "zap" / "zap_passive.json").exists(),
+                         "an aborted export must not write an artefact that could "
+                         "read as 'no traffic found'")
+
+    def test_zap_confidence_is_never_promoted_above_likely(self):
+        from lib import schema as SC
+
+        for raw_conf in ("confirmed", "high", "medium", "low", "false positive"):
+            f = SC.from_zap({"alert": "A", "risk": "High", "confidence": raw_conf,
+                             "url": "https://a.test/x", "evidence": "e"}).to_v1()
+            self.assertIn(f["confidence"], ("likely", "potential"), raw_conf)
+            self.assertNotEqual(f["confidence"], "confirmed")
+
+    def test_sequential_targets_require_the_capture_reset(self):
+        """The isolation test would fail under the old shared-session behaviour.
+
+        The negative half replays two sequential targets through the legacy
+        whole-session ``export()`` against one shared accumulating daemon:
+        target B's artefact inherits target A's alerts.  The positive half
+        runs the same scenario through the capture lifecycle, which
+        quarantines A's alerts before B's window opens.
+        """
+        base_a = self._workdir(package="com.a", events_hosts=("a.example.com",))
+        base_b = self._workdir(package="com.b", events_hosts=("b.example.com",))
+
+        # Old behaviour: one shared session, whole-session exports per target.
+        daemon = _FakeZapDaemon()
+        with self._route(daemon):
+            daemon.add_alert({"alert": "A-only", "risk": "High",
+                              "url": "https://a.example.com/x",
+                              "hostname": "a.example.com"})
+            self.assertTrue(Z.export(base_a / "dynamic" / "zap", cfg=self.cfg))
+            daemon.add_alert({"alert": "B-only", "risk": "High",
+                              "url": "https://b.example.com/y",
+                              "hostname": "b.example.com"})
+            self.assertTrue(Z.export(base_b / "dynamic" / "zap", cfg=self.cfg))
+        doc_b = C.read_json(base_b / "dynamic" / "zap" / "zap_passive.json")
+        names = [a["alert"] for a in doc_b["alerts"]]
+        self.assertIn("A-only", names,
+                      "without a per-target capture reset, target B inherits "
+                      "target A's alerts")
+        self.assertIn("B-only", names)
+
+        # New behaviour: the capture lifecycle isolates the same scenario.
+        daemon2 = _FakeZapDaemon()
+
+        def export_window(base, alerts):
+            cap = Z.begin_capture(cfg=self.cfg,
+                                  target={"package": base.name},
+                                  batch_id="batch-one")
+            for a in alerts:
+                daemon2.add_alert(a)
+            return Z.export_capture(cap, base / "dynamic" / "zap", cfg=self.cfg,
+                                    base=base)
+
+        with self._route(daemon2):
+            self.assertTrue(export_window(base_a, [
+                {"alert": "A-only", "risk": "High",
+                 "url": "https://a.example.com/x", "hostname": "a.example.com"}]))
+            self.assertTrue(export_window(base_b, [
+                {"alert": "B-only", "risk": "High",
+                 "url": "https://b.example.com/y", "hostname": "b.example.com"}]))
+        doc_a = C.read_json(base_a / "dynamic" / "zap" / "zap_passive.json")
+        doc_b2 = C.read_json(base_b / "dynamic" / "zap" / "zap_passive.json")
+        self.assertEqual([a["alert"] for a in doc_a["alerts"]], ["A-only"])
+        self.assertEqual([a["alert"] for a in doc_b2["alerts"]], ["B-only"])
+        self.assertEqual(doc_b2["capture"]["isolation"]["mode"], "quarantined")
+        self.assertEqual(doc_b2["capture"]["isolation"]["pre_existing_alerts"], 1)
+        self.assertNotEqual(doc_a["capture"]["capture_id"],
+                            doc_b2["capture"]["capture_id"],
+                            "each target gets its own capture identity")
+        self.assertEqual(doc_a["capture"]["batch_id"],
+                         doc_b2["capture"]["batch_id"],
+                         "targets of one batch invocation share the batch id")
+
+
 class TestZapProxy(unittest.TestCase):
     def test_set_and_clear_proxy(self):
         # Mock device.adb
@@ -304,9 +737,9 @@ class TestZapCommandLine(unittest.TestCase):
             start.assert_called_once()
 
     def test_cli_export_uses_optional_directory(self):
-        with mock.patch.object(Z, "export", return_value=True) as export:
+        with mock.patch.object(Z, "export_capture", return_value=True) as export:
             self.assertEqual(A.main(["zap", "export", "--out", "/tmp/out"]), 0)
-            export.assert_called_once_with(Path("/tmp/out"), cfg=mock.ANY)
+            export.assert_called_once_with(mock.ANY, Path("/tmp/out"), cfg=mock.ANY, base=None)
 
     def test_passive_mode_is_not_sent_to_zap(self):
         C.CONFIG = {"zap": {"mode": "passive"}}

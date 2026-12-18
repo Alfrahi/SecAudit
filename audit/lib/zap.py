@@ -6,13 +6,16 @@ never triggers activeScan, spider, fuzzer or break on any third-party host.
 """
 from __future__ import annotations
 
+import copy
 import os
 import re
 import secrets
 import socket
 import subprocess
 import time
+import uuid
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from . import common as C
 from . import schema as SC
@@ -23,8 +26,27 @@ VALID_MODES = ("safe", "protect", "standard", "attack")
 VALID_SCOPES = ("observed",)
 VALID_KEY_RE = re.compile(r"^[0-9A-Za-z_\-]+$")
 _VALID_PROXY_HOST_RE = re.compile(r"^(?:[A-Za-z0-9._\-]+|\[[0-9A-Fa-f:.]+\])$")
+# Hostnames inside URL-shaped text (static evidence strings carry full URLs).
+_URL_HOST_RE = re.compile(
+    r"(?:https?|wss?|ftp)://([A-Za-z0-9._\-]+|\[[0-9A-Fa-f:.]+\])", re.IGNORECASE
+)
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8090
+
+# Version of the additive ``capture`` metadata block written into
+# zap_passive.json.  The block is optional for readers: an artefact without it
+# loads exactly as before.
+CAPTURE_SCHEMA_VERSION = 1
+
+# Isolation modes under which alerts captured inside the window may be
+# attributed to the target (after the host-join).  ``unisolated`` means the
+# shared daemon could not be isolated, so nothing in the window is trusted as
+# target-local; ``manual`` is a whole-session export outside any window.
+ATTRIBUTABLE_MODES = ("clean_session", "quarantined")
+
+# How many unattributed hostnames are listed in the capture metadata (counts
+# are always exact; the list is a bounded sample).
+_UNATTRIBUTED_HOSTS_SAMPLE = 20
 
 # When no operator key is configured we mint a per-session key instead of
 # running an unauthenticated daemon.  It lives only in memory.
@@ -472,34 +494,44 @@ def config_passive(cfg: C.Config | dict | None = None) -> None:
             C.warn(f"zap config {path}: {exc}")
 
 
-def export(outdir: Path, cfg: C.Config | dict | None = None) -> bool:
+def _fetch_passive_session(
+    cfg: C.Config | dict | None = None,
+) -> tuple[bool, str, dict, list, list]:
+    """Fetch the passive scanner state, sites, and alerts from the daemon.
+
+    Returns ``(ok, reason, scanners, sites, raw_alerts)``.  ``ok`` is False for
+    every condition under which the historical export aborted (daemon
+    unreachable, non-JSON or malformed sites body); the reason names what
+    failed so the caller can record the failure instead of reading silence as
+    "no traffic".  The raw alert list is unfiltered: segmentation and
+    attribution happen in the caller.
+    """
     import requests
 
     c = C.as_config(cfg)
-    outdir.mkdir(parents=True, exist_ok=True)
     try:
         r = requests.get(_url("/pscan/view/recordsToScan/", cfg=c), params=_params(cfg=c), timeout=30)
         r2 = requests.get(_url("/core/view/sites/", cfg=c), params=_params(cfg=c), timeout=30)
     except Exception as exc:
         C.warn(f"ZAP export failed (is the daemon running?): {exc}")
-        return False
+        return False, f"daemon unreachable: {exc}", {}, [], []
     if r2.status_code != 200:
         C.warn(f"ZAP sites request failed: HTTP {r2.status_code}")
-        return False
+        return False, f"sites request failed: HTTP {r2.status_code}", {}, [], []
     try:
         sites_doc = r2.json()
     except ValueError:
         C.warn("ZAP sites response was not JSON; export aborted")
-        return False
+        return False, "sites response was not JSON", {}, [], []
     if not isinstance(sites_doc, dict):
         C.warn("ZAP sites response was valid JSON but not an object; export aborted")
-        return False
+        return False, "sites response was not an object", {}, [], []
     sites = sites_doc.get("sites")
     if sites is None:
         sites = []
     if not isinstance(sites, list):
         C.warn("ZAP sites response carried a non-list 'sites' field; export aborted")
-        return False
+        return False, "sites field was not a list", {}, [], []
     alerts = []
     page_size = 500
     max_pages = 50
@@ -536,7 +568,6 @@ def export(outdir: Path, cfg: C.Config | dict | None = None) -> bool:
             if len(batch) < page_size:
                 break
             start += page_size
-    valid_alerts = []
     try:
         scanners = r.json() if r.status_code == 200 else {}
     except ValueError:
@@ -547,6 +578,23 @@ def export(outdir: Path, cfg: C.Config | dict | None = None) -> bool:
     if not isinstance(scanners, dict):
         C.warn("ZAP pscan recordsToScan response was not an object; recording an empty scanners block")
         scanners = {}
+    return True, "", scanners, sites, alerts
+
+
+def export(outdir: Path, cfg: C.Config | dict | None = None) -> bool:
+    """Dump the whole passive session to ``outdir`` without capture metadata.
+
+    Legacy whole-session export: every alert the daemon holds is written, with
+    no capture identity and no attribution.  Capture-aware callers
+    (``dynamic --proxy``, ``zap export --apk``) use :func:`export_capture`
+    instead, which segments the session and records provenance.
+    """
+    c = C.as_config(cfg)
+    outdir.mkdir(parents=True, exist_ok=True)
+    ok, _reason, scanners, sites, alerts = _fetch_passive_session(cfg=c)
+    if not ok:
+        return False
+    valid_alerts = []
     for a in alerts:
         try:
             SC.from_zap(a)
@@ -560,6 +608,415 @@ def export(outdir: Path, cfg: C.Config | dict | None = None) -> bool:
                   "alerts": C.redact_data(valid_alerts),
                   "generated_at": C.now_iso()})
     C.ok(f"ZAP: {len(valid_alerts)} passive alert(s) exported")
+    return True
+
+
+def new_capture_id() -> str:
+    """A fresh opaque identifier (32 hex chars) for a capture window or a batch."""
+    return uuid.uuid4().hex
+
+
+def _normalize_host(val: str) -> str:
+    """Lower-case host without brackets or a trailing ``:port`` (IPv4 only)."""
+    h = str(val or "").strip().strip("[]").lower()
+    if h.count(":") == 1 and h.rsplit(":", 1)[1].isdigit():
+        h = h.rsplit(":", 1)[0]
+    return h
+
+
+def _alert_host(alert: dict) -> str:
+    """Lower-case hostname of a ZAP alert, without port or brackets.
+
+    The alert URL is the primary source (``urlsplit`` strips port and IPv6
+    brackets); ZAP's own ``hostname`` field is the fallback.
+    """
+    url = str(alert.get("url") or "").strip()
+    host = ""
+    if "://" in url:
+        try:
+            host = (urlsplit(url).hostname or "").strip().lower()
+        except ValueError:
+            host = ""
+    if not host:
+        host = _normalize_host(alert.get("hostname"))
+    return host
+
+
+def _hosts_join(alert_host: str, evidence: set[str]) -> bool:
+    """True when the alert's host is (or is a subdomain of) an evidence host.
+
+    Dot-boundary suffix matching keeps ``api.example.com`` joined to
+    ``example.com`` while ``notexample.com`` stays separate.
+    """
+    if not alert_host or not evidence:
+        return False
+    if alert_host in evidence:
+        return True
+    return any(
+        h == alert_host
+        or alert_host.endswith("." + h)
+        or h.endswith("." + alert_host)
+        for h in evidence
+    )
+
+
+def _target_evidence_hosts(base: Path | None) -> tuple[set[str], list[str]]:
+    """Hosts the target itself is known to contact, from its own artefacts.
+
+    Reads the target's runtime observations (``dynamic/events.json`` hook
+    events carry structured ``host``/``url`` fields) and its static scan
+    (URLs inside finding evidence/locations).  Both artefacts live under the
+    target's work directory, so the join never reaches outside it.  Returns
+    the host set and the sources that actually contributed, so the artefact
+    can state what the attribution was based on.
+    """
+    hosts: set[str] = set()
+    sources: list[str] = []
+    if base is None:
+        return hosts, sources
+    base = Path(base)
+    events = C.read_json(base / "dynamic" / "events.json")
+    if isinstance(events, list):
+        sources.append("dynamic/events.json")
+        for ev in events:
+            if not isinstance(ev, dict):
+                continue
+            d = ev.get("data")
+            if not isinstance(d, dict):
+                continue
+            h = d.get("host")
+            if isinstance(h, str) and h.strip():
+                hosts.add(_normalize_host(h))
+            u = d.get("url")
+            if isinstance(u, str) and "://" in u:
+                try:
+                    hu = (urlsplit(u).hostname or "").strip().lower()
+                except ValueError:
+                    hu = ""
+                if hu:
+                    hosts.add(hu)
+    static = C.read_json(base / "static.json")
+    if isinstance(static, dict) and isinstance(static.get("findings"), list):
+        sources.append("static.json")
+        for f in static["findings"][:5000]:
+            if not isinstance(f, dict):
+                continue
+            for key in ("location", "evidence"):
+                val = f.get(key)
+                if isinstance(val, str):
+                    for m in _URL_HOST_RE.findall(val):
+                        hosts.add(_normalize_host(m))
+    return {h for h in hosts if h}, sources
+
+
+def _daemon_alert_count(cfg: C.Config | dict | None = None) -> int | None:
+    """Alerts currently held by the daemon, or None when it did not answer."""
+    import requests
+
+    try:
+        r = requests.get(_url("/core/view/numberOfAlerts/", cfg=cfg),
+                         params=_params(cfg=cfg), timeout=10)
+    except Exception:
+        return None
+    if r.status_code != 200:
+        return None
+    try:
+        doc = r.json()
+    except ValueError:
+        return None
+    if not isinstance(doc, dict):
+        return None
+    try:
+        return max(0, int(doc.get("numberOfAlerts")))
+    except (TypeError, ValueError):
+        return None
+
+
+def _snapshot_session(cfg: C.Config | dict | None = None) -> tuple[bool, str]:
+    """Snapshot the daemon's current session to disk (non-destructive)."""
+    import requests
+
+    try:
+        r = requests.get(_url("/core/action/snapshotSession/", cfg=cfg),
+                         params=_params(cfg=cfg), timeout=60)
+    except Exception as exc:
+        return False, f"snapshot request failed: {C.redact(str(exc))[:120]}"
+    if r.status_code != 200:
+        return False, f"snapshot failed: HTTP {r.status_code}"
+    try:
+        payload = r.json()
+    except ValueError:
+        payload = {}
+    if isinstance(payload, dict) and payload.get("code"):
+        return False, f"snapshot refused: {payload.get('message') or payload.get('code')}"
+    return True, "snapshot written by the daemon"
+
+
+def _new_session(label: str, cfg: C.Config | dict | None = None) -> tuple[bool, str]:
+    """Start a fresh in-memory ZAP session, discarding the snapshotted one."""
+    import requests
+
+    try:
+        r = requests.get(_url("/core/action/newSession/", cfg=cfg),
+                         params=_params({"name": f"secaudit-capture-{label}"}, cfg=cfg),
+                         timeout=60)
+    except Exception as exc:
+        return False, f"session reset request failed: {C.redact(str(exc))[:120]}"
+    if r.status_code != 200:
+        return False, f"session reset failed: HTTP {r.status_code}"
+    try:
+        payload = r.json()
+    except ValueError:
+        payload = {}
+    if isinstance(payload, dict) and payload.get("code"):
+        return False, f"session reset refused: {payload.get('message') or payload.get('code')}"
+    return True, "fresh ZAP session started"
+
+
+def begin_capture(
+    cfg: C.Config | dict | None = None,
+    *,
+    target: dict | None = None,
+    batch_id: str = "",
+    proxy_requested: bool = False,
+    proxy_applied: bool = False,
+    listener_verified: bool | None = None,
+) -> dict:
+    """Open a per-target capture window on the shared passive daemon.
+
+    The daemon is reused across targets and possibly across engagements, so a
+    window is only trustworthy once the alerts already held by the daemon
+    cannot bleed into it.  Foreign history is never destroyed: it is
+    snapshotted to disk first and only then a fresh ZAP session is started
+    (quarantine).  When the daemon refuses the snapshot or the reset, the
+    capture is marked ``unisolated`` and :func:`export_capture` will refuse to
+    attribute anything observed in the window to the target.
+
+    ``target`` is the minimal target identity (``package`` plus the APK
+    ``sha256`` when known) the persisted artefact carries for load-time
+    verification.
+    """
+    capture: dict = {
+        "capture_schema_version": CAPTURE_SCHEMA_VERSION,
+        "capture_id": new_capture_id(),
+        "batch_id": str(batch_id or ""),
+        "target": dict(target) if isinstance(target, dict) else None,
+        "started_at": C.now_iso(),
+        "ended_at": None,
+        "proxy": {
+            "requested": bool(proxy_requested),
+            "applied": bool(proxy_applied),
+            "host": zap_host(cfg=cfg),
+            "port": proxy_port(cfg=cfg),
+        },
+        "listener": {"verified": listener_verified},
+        "isolation": {
+            "mode": "unknown",
+            "pre_existing_alerts": None,
+            "snapshot": None,
+            "reason": None,
+        },
+    }
+    iso = capture["isolation"]
+    pre = _daemon_alert_count(cfg=cfg)
+    if pre is None:
+        iso["mode"] = "unisolated"
+        iso["reason"] = "daemon alert count could not be read; the window cannot be treated as isolated"
+        C.warn("ZAP: could not read the daemon's alert count; no alert in this window "
+               "will be attributed to the target")
+        return capture
+    iso["pre_existing_alerts"] = pre
+    if pre == 0:
+        iso["mode"] = "clean_session"
+        return capture
+    # Non-zero alerts: another target, an earlier run, or an operator's own
+    # session.  Quarantine (snapshot, then reset) instead of clearing.
+    snap_ok, snap_detail = _snapshot_session(cfg=cfg)
+    iso["snapshot"] = {"ok": snap_ok, "detail": snap_detail}
+    if not snap_ok:
+        iso["mode"] = "unisolated"
+        iso["reason"] = (f"pre-existing daemon alerts could not be snapshotted "
+                         f"({snap_detail}); the shared session was not reset")
+        C.warn(f"ZAP: {snap_detail}; refusing to reset the shared session, so no "
+               "alert in this window will be attributed to the target")
+        return capture
+    reset_ok, reset_detail = _new_session(capture["capture_id"][:12], cfg=cfg)
+    if not reset_ok:
+        iso["mode"] = "unisolated"
+        iso["reason"] = f"session reset refused ({reset_detail}); pre-existing alerts were preserved"
+        C.warn(f"ZAP: {reset_detail}; no alert in this window will be attributed to the target")
+        return capture
+    # A fresh session must drop the passive-scanner posture nothing else sets
+    # up if this process did not run start() itself.
+    config_passive(cfg=cfg)
+    after = _daemon_alert_count(cfg=cfg)
+    if after != 0:
+        iso["mode"] = "unisolated"
+        iso["reason"] = "daemon still reports alerts after the session reset"
+        C.warn("ZAP: session reset did not empty the daemon's alerts; no alert in "
+               "this window will be attributed to the target")
+        return capture
+    iso["mode"] = "quarantined"
+    C.warn(f"ZAP: quarantined {pre} pre-existing daemon alert(s) ({snap_detail}) before "
+           "capturing this target; the pre-existing alerts are preserved, never attributed")
+    return capture
+
+
+def manual_capture(target: dict | None = None) -> dict:
+    """A capture record for a whole-session export outside any capture window.
+
+    Used by the standalone ``zap export`` CLI form: it dumps what the daemon
+    holds without opening a window or touching the session.
+    """
+    return {
+        "capture_schema_version": CAPTURE_SCHEMA_VERSION,
+        "capture_id": new_capture_id(),
+        "batch_id": "",
+        "target": dict(target) if isinstance(target, dict) else None,
+        "started_at": C.now_iso(),
+        "ended_at": None,
+        "proxy": None,
+        "listener": None,
+        "isolation": {
+            "mode": "manual",
+            "pre_existing_alerts": None,
+            "snapshot": None,
+            "reason": "whole-session export outside a capture window",
+        },
+    }
+
+
+def _write_capture_artefact(
+    outdir: Path,
+    cap: dict,
+    scanners: dict,
+    sites: list,
+    attributed: list,
+    unattributed: list,
+    unattributed_hosts: list[str],
+    join_sources: list[str],
+    evidence_host_count: int,
+) -> None:
+    """Write zap_passive.json with the additive capture metadata block."""
+    cap["ended_at"] = C.now_iso()
+    cap["export"] = {"ok": True, "reason": None}
+    cap["counts"] = {
+        "sites": len(sites),
+        "raw_alerts": len(attributed) + len(unattributed),
+        "attributed_alerts": len(attributed),
+        "unattributed_alerts": len(unattributed),
+    }
+    cap["attribution"] = {
+        "join_sources": join_sources,
+        "evidence_hosts": evidence_host_count,
+        "unattributed_hosts": unattributed_hosts[:_UNATTRIBUTED_HOSTS_SAMPLE],
+    }
+    C.write_json(outdir / "zap_passive.json",
+                 {"schema_version": SC.SCHEMA_VERSION,
+                  "scanners": scanners,
+                  "sites": C.redact_data(sites),
+                  "alerts": C.redact_data(attributed),
+                  "generated_at": C.now_iso(),
+                  "capture": C.redact_data(cap)})
+    C.ok(
+        f"ZAP: {len(attributed)} passive alert(s) attributed to the target "
+        f"({cap['counts']['raw_alerts']} raw, {len(unattributed)} unattributed)"
+    )
+
+
+def export_capture(
+    capture: dict | None,
+    outdir: Path,
+    cfg: C.Config | dict | None = None,
+    *,
+    base: Path | None = None,
+    listener_verified: bool | None = None,
+    proxy_applied: bool | None = None,
+) -> bool:
+    """Write one target's passive-capture artefact with capture metadata.
+
+    Returns True only when the daemon answered and the artefact was written;
+    an aborted export persists nothing (a missing artefact reads as "no
+    evidence was exported", never as "no traffic found") and the caller
+    records the failure.  Re-exporting the same target replaces the artefact
+    atomically.
+
+    Attribution is deliberately narrow: alerts captured inside an isolated
+    window (``clean_session``/``quarantined``) are attributed to the target
+    only when their host also appears in the target's own runtime or static
+    evidence under ``base``; everything else is counted as unattributed
+    device/background traffic and kept out of the findings list.  A
+    ``manual`` record without a target base keeps the legacy whole-session
+    behaviour.  An ``unisolated`` window attributes nothing.
+    """
+    c = C.as_config(cfg)
+    outdir = Path(outdir)
+    # Deep copy: the artefact's copy is stamped with ended_at/counts and must
+    # never alias the caller's capture record.
+    cap = copy.deepcopy(capture) if isinstance(capture, dict) else manual_capture()
+    iso = cap.get("isolation") if isinstance(cap.get("isolation"), dict) else {}
+    mode = str(iso.get("mode") or "")
+    if isinstance(cap.get("listener"), dict) and listener_verified is not None:
+        cap["listener"]["verified"] = bool(listener_verified)
+    if isinstance(cap.get("proxy"), dict) and proxy_applied is not None:
+        cap["proxy"]["applied"] = bool(proxy_applied)
+
+    ok, reason, scanners, sites, alerts = _fetch_passive_session(cfg=c)
+    if not ok:
+        C.warn(f"ZAP capture export failed: {reason}")
+        return False
+    valid_alerts = []
+    for a in alerts:
+        try:
+            SC.from_zap(a)
+            valid_alerts.append(a)
+        except SC.SchemaValidationError as exc:
+            C.warn(f"ZAP: skipped invalid alert: {exc}")
+
+    attributable_window = mode in ATTRIBUTABLE_MODES
+    # The host-join needs somewhere to read the target's own evidence from and
+    # a target identity to attribute to; without either, the window-level
+    # isolation above is the only attribution boundary.
+    join_applies = (
+        base is not None
+        and isinstance(cap.get("target"), dict)
+        and (attributable_window or mode == "manual")
+    )
+    in_window = attributable_window or mode == "manual"
+    if not in_window and valid_alerts:
+        # unisolated/unknown: the daemon holds history this window cannot be
+        # separated from, so nothing is attributed to the target.  The alerts
+        # stay in the unattributed counts so the artefact states that
+        # something was observed and why it is not target evidence.
+        C.warn(f"ZAP: {len(valid_alerts)} alert(s) were observed but the capture "
+               "window was not isolated; none will be attributed to the target")
+
+    evidence_hosts: set[str] = set()
+    join_sources: list[str] = []
+    if join_applies:
+        evidence_hosts, join_sources = _target_evidence_hosts(base)
+
+    attributed: list = []
+    unattributed: list = []
+    unattributed_hosts: set[str] = set()
+    for a in valid_alerts:
+        if in_window and (not join_applies or _hosts_join(_alert_host(a), evidence_hosts)):
+            attributed.append(a)
+        else:
+            unattributed.append(a)
+            host = _alert_host(a)
+            if host:
+                unattributed_hosts.add(host)
+    if in_window and join_applies and unattributed:
+        C.warn(f"ZAP: {len(unattributed)} alert(s) on {len(unattributed_hosts)} host(s) not seen "
+               "in the target's own evidence were recorded as unattributed device/background "
+               "traffic, not app findings")
+
+    outdir.mkdir(parents=True, exist_ok=True)
+    _write_capture_artefact(
+        outdir, cap, scanners, sites, attributed, unattributed,
+        sorted(unattributed_hosts), join_sources, len(evidence_hosts),
+    )
     return True
 
 
