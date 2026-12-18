@@ -132,9 +132,11 @@ class TestMypyConfiguration(unittest.TestCase):
     def test_targets_the_correctness_core_and_nothing_else_yet(self):
         # The modules whose mistakes are silent: the validator, the plugin
         # host, the cross-engine correlator, the subprocess seam, the
-        # redaction leaf, the untrusted AAB parser and the pipeline
-        # orchestrator contract. Extending the list is a promotion: add a
-        # module when it is clean as-is, not before.
+        # redaction leaf, the untrusted AAB parser, the pipeline orchestrator
+        # contract, the baseline-suppression data, the secret classifier, the
+        # path resolver, the tool resolver, the log leaf and the misc
+        # helpers. Extending the list is a promotion: add a module when it is
+        # clean as-is, not before.
         self.assertEqual(
             list(self.mypy["files"]),
             [
@@ -145,6 +147,12 @@ class TestMypyConfiguration(unittest.TestCase):
                 "audit/lib/common/redact.py",
                 "audit/lib/aab.py",
                 "audit/lib/pipeline.py",
+                "audit/lib/common/baseline.py",
+                "audit/lib/secrets.py",
+                "audit/lib/common/paths.py",
+                "audit/lib/common/tools.py",
+                "audit/lib/common/log.py",
+                "audit/lib/common/misc.py",
             ],
         )
         for rel in self.mypy["files"]:

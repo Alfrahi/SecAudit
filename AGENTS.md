@@ -132,7 +132,8 @@ discrepancy and fix the right doc — don't silently pick one.
   `requirements-dev.txt`; rules from `[tool.ruff.lint]` in `pyproject.toml`) and
   `.venv/bin/python -m mypy` (pinned 1.18.2; `[tool.mypy]` targets
   `schema.py`/`plugins/runner.py`/`correlate.py`/`common/exec.py`/
-  `common/redact.py`/`aab.py`/`pipeline.py`). Both run in CI's `lint` job
+  `common/redact.py`/`aab.py`/`pipeline.py`/`common/baseline.py`/`secrets.py`/
+  `common/paths.py`/`common/tools.py`/`common/log.py`/`common/misc.py`). Both run in CI's `lint` job
   and are blocking — CI has **no** `continue-on-error` step, a property the
   precision-harness test pins. Extending the mypy `files` list is a promotion:
   add a module only once it is clean.
