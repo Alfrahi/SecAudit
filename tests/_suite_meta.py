@@ -14,7 +14,16 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-_OPT_IN_SKIP_MARKERS = ("SECAUDIT_SMOKE", "SECAUDIT_DEVICE", "--requires-device")
+# Every opt-in gate variable that skips a test in the baseline fast suite.
+# The iOS device pair gates one conjunction: a test is opted in only when
+# both the device flag and the gadget .ipa path are supplied.
+_OPT_IN_SKIP_MARKERS = (
+    "SECAUDIT_SMOKE",
+    "SECAUDIT_DEVICE",
+    "SECAUDIT_IOS_DEVICE",
+    "SECAUDIT_IOS_IPA",
+    "--requires-device",
+)
 
 
 def _is_test_class(node) -> bool:

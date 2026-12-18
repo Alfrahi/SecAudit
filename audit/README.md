@@ -1490,6 +1490,24 @@ instrument child processes and does not run the exerciser, so
 `exercise_coverage` keys. An empty dict would read as "measured, nothing
 found"; the absent keys say "not measured".
 
+### Live-device smoke test (opt-in, manual)
+
+`tests/test_ios_device.py` drives the real iOS dynamic stage against
+connected hardware; it is skipped unless both variables are set — build the
+`.ipa` with the Frida Gadget embedded and launch it on the device first (the
+driver's spawn → attach fallback then attaches to the running `Gadget`
+process):
+
+```bash
+SECAUDIT_IOS_DEVICE=1 SECAUDIT_IOS_IPA=/path/to/gadget.ipa \
+  .venv/bin/python -m pytest -q tests/test_ios_device.py
+```
+
+The 10 s run asserts `dynamic/findings.json` is written and complete,
+`run_manifest.json` records the dynamic stage, and event collection stayed
+inside `dynamic.max_events`. Manual by design — no CI wiring, and only for
+apps you are authorized to test.
+
 ### iOS rule catalogue (56)
 
 `IOS_RULE_META` in `audit/lib/ios/rules_ios.py`. 43 are static (Info.plist,
@@ -3074,7 +3092,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (2028 passed, 6 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (2028 passed, 7 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .
@@ -3119,7 +3137,8 @@ class names it always had, so `-k` selectors and patch targets keep working):
 `test_inventory_manifest`, `test_rules_detections`, `test_rules_repairs`,
 `test_rule_corpus_samples`, `test_report_core`, `test_stage_pipeline`,
 `test_evidence_findings`, `test_secrets`, `test_fixture_smoke` (the
-`SECAUDIT_SMOKE=1` end-to-end tests and the device smoke), and
+`SECAUDIT_SMOKE=1` end-to-end tests and the device smoke),
+`test_ios_device` (the opt-in live iOS device smoke), and
 `test_suite_meta` (the helpers that measure the suite itself).  The counting
 machinery behind the documented totals lives in the non-test helper module
 `tests/_suite_meta.py` and is imported by the two files that consume it.
