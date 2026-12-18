@@ -104,7 +104,7 @@ discrepancy and fix the right doc — don't silently pick one.
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
   is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 2028 passed,
-  6 skipped (~60s). No device or network is touched, but the fixture-pipeline
+  7 skipped (~60s). No device or network is touched, but the fixture-pipeline
   tests in `TestFindingIdentityStability` do invoke apktool/jadx, so a checkout
   that has not run `scripts/fetch_tools.py` is not assumed green. (The count is asserted
   against the real suite by the doc-count test, which measures it through
@@ -112,6 +112,8 @@ discrepancy and fix the right doc — don't silently pick one.
   Fixture smoke tests: `SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke`
   (runs vulnerable `TestFixtureSmoke`, clean `TestCleanFixtureSmoke`, v1-only `TestV1OnlyFixtureSmoke`, and obfuscated `TestObfuscatedFixtureSmoke`).
   Live device test: `.venv/bin/python -m pytest -q -k TestDeviceSmoke --requires-device`.
+  Live iOS device test (manual only, needs a Frida-Gadget `.ipa` on a connected
+  device): `SECAUDIT_IOS_DEVICE=1 SECAUDIT_IOS_IPA=<gadget .ipa> .venv/bin/python -m pytest -q tests/test_ios_device.py`.
   Single test: `.venv/bin/python -m pytest tests/test_zap.py::TestZapProxy`.
   The unittest equivalents also work: `.venv/bin/python -m unittest tests.test_zap`
   or `.venv/bin/python -m unittest discover -s tests -t .`.

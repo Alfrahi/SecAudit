@@ -12,16 +12,19 @@ trees.  ``pytest_sessionstart`` therefore strips exactly those two variables
 and ``pytest_sessionfinish`` restores the pre-session state when the run
 ends (a variable that was absent at session start is restored as absent, so
 a leaky test cannot leave one behind).  Opt-in gates such as
-``SECAUDIT_SMOKE`` and ``SECAUDIT_DEVICE`` select test populations rather
-than redirect paths and are never touched; tests that set the overrides
-*inside* a test are unaffected because the scrub runs only once per session.
+``SECAUDIT_SMOKE``, ``SECAUDIT_DEVICE`` and the iOS device pair
+(``SECAUDIT_IOS_DEVICE`` / ``SECAUDIT_IOS_IPA``) select test populations
+rather than redirect paths and are never touched; tests that set the
+overrides *inside* a test are unaffected because the scrub runs only once
+per session.
 """
 from __future__ import annotations
 
 import os
 
-# Path redirects only.  The opt-in gates (SECAUDIT_SMOKE, SECAUDIT_DEVICE)
-# decide which tests run and must stay visible to the suite.
+# Path redirects only.  The opt-in gates (SECAUDIT_SMOKE, SECAUDIT_DEVICE,
+# SECAUDIT_IOS_DEVICE / SECAUDIT_IOS_IPA) decide which tests run and must
+# stay visible to the suite.
 _AMBIENT_PATH_VARS = ("SECAUDIT_WORK_DIR", "SECAUDIT_REPORTS_DIR")
 
 _saved_ambient_path_env: dict[str, str | None] = {}
@@ -65,6 +68,10 @@ def pytest_addoption(parser):
 def pytest_configure(config):
     config.addinivalue_line(
         "markers", "device: mark test as requiring a live Android device/emulator"
+    )
+    config.addinivalue_line(
+        "markers",
+        "ios-device: mark test as requiring a live iOS device with a Frida-Gadget build",
     )
 
 
