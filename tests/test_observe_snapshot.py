@@ -367,6 +367,46 @@ class TestRegressions(unittest.TestCase):
             any("exceeds max(3s x 2, floor 10s) = 10s" in r for r in regs), regs
         )
 
+    @staticmethod
+    def _with_mobsf(slug: str, mobsf_dur: float) -> dict:
+        """A snapshot entry whose mobsf stage carries ``mobsf_dur`` beside six
+        1s stages (total = mobsf_dur + 6), so the aggregate total floor
+        (10s x 7 stages) never masks the per-stage mobsf assertion."""
+        stages = {name: {"status": "ok", "duration_sec": 1, "over_budget": False}
+                  for name in ("inventory", "static", "apkid", "sbom", "report", "sca")}
+        stages["mobsf"] = {"status": "ok", "duration_sec": mobsf_dur, "over_budget": False}
+        return _mini(slug, duration=mobsf_dur + 6, stages=stages)
+
+    def test_mobsf_floor_covers_a_cold_scan_after_a_cached_baseline(self):
+        """MobSF re-serves its own previous scan of the same APK, so a capture
+        against a warm container can baseline the mobsf stage near 0s; the
+        elevated per-stage floor must keep the first genuinely cold scan (a
+        recreated container, empty scan cache) from reading as a regression."""
+        slug = "org.fix.a"
+        base = {"fixtures": {slug: self._with_mobsf(slug, 0)}}
+        self.assertEqual(
+            OBS.regressions(base, {"fixtures": {slug: self._with_mobsf(slug, 16)}}), [])
+        regs = OBS.regressions(base, {"fixtures": {slug: self._with_mobsf(slug, 31)}})
+        self.assertTrue(
+            any("stage mobsf duration 31s exceeds max(0s x 2, floor 30s) = 30s" in r
+                for r in regs),
+            regs,
+        )
+
+    def test_mobsf_bound_still_scales_with_a_cold_baseline(self):
+        """With a genuinely cold mobsf baseline the 2x factor governs: the
+        elevated floor only dominates while the baseline is cache-warm."""
+        slug = "org.fix.a"
+        base = {"fixtures": {slug: self._with_mobsf(slug, 16)}}
+        self.assertEqual(
+            OBS.regressions(base, {"fixtures": {slug: self._with_mobsf(slug, 32)}}), [])
+        regs = OBS.regressions(base, {"fixtures": {slug: self._with_mobsf(slug, 33)}})
+        self.assertTrue(
+            any("stage mobsf duration 33s exceeds max(16s x 2, floor 30s) = 32s" in r
+                for r in regs),
+            regs,
+        )
+
     def test_total_duration_gate(self):
         """total_duration_sec is a captured metric, so it is gated - with an
         aggregate floor that scales with the fresh stage count."""
@@ -621,8 +661,10 @@ class TestCommittedBaseline(unittest.TestCase):
         # decompile; a dependency-check JVM run) cannot plausibly be
         # sub-second - a warm-cache capture (the documented procedure skipped)
         # records 0s here and would produce false duration regressions on the
-        # first cold check.  mobsf may legitimately be 0s (the MobSF server
-        # reuses its own previous scan of the same APK).
+        # first cold check.  mobsf may legitimately be near 0s (the MobSF
+        # server reuses its own previous scan of the same APK): the duration
+        # gate floors mobsf at 30s, so such a baseline still admits one cold
+        # scan (a recreated container, empty scan cache) without tripping.
         for slug, fx in baseline["fixtures"].items():
             for stage in ("static", "sca"):
                 self.assertGreaterEqual(
@@ -639,6 +681,10 @@ class TestCommittedBaseline(unittest.TestCase):
         self.assertEqual(perf["budget_fraction"], OBS.BUDGET_FRACTION)
         self.assertRegex(perf["captured_at"], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
         self.assertEqual(set(perf["fixtures"]), {slug for _, slug in OBS.FIXTURES})
+        # The perf mobsf medians are cache-hit re-scans: the reset reclaims
+        # the work tree but not MobSF's server-side scan cache, so the cold
+        # MobSF cost is only attested by the snapshot's mobsf row above (the
+        # gate's elevated mobsf floor covers one cold pass either way).
         for slug, fx in perf["fixtures"].items():
             self.assertEqual(set(fx["statuses"]), set(fx["stages"]))
             for stage in ("inventory", "static", "apkid", "sbom", "mobsf"):

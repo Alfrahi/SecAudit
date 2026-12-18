@@ -2812,8 +2812,11 @@ versions by id rather than by line numbers that shift with every build.
   `not_run`/`unavailable` < `error`/`timeout`/`denied_network` (unknown
   statuses rank worst — fail closed), a baseline stage missing from the
   fresh run, a false→true `over_budget` flip (true→false is an improvement,
-  by design), a stage duration above
-  `max(2× baseline, 10s)` or the fixture's total duration above
+  by design), a stage duration above `max(2× baseline, 10s)` — the `mobsf`
+  stage uses `max(2× baseline, 30s)`, because MobSF re-serves its own
+  previous scan of the same APK, so a warm-container capture can baseline
+  the stage near 0s and the first cold scan after a container recreate must
+  not read as a regression — or the fixture's total duration above
   `max(2× baseline, 10s × stage count)` (the aggregate floor scales, so a
   uniform same-host slowdown stays within the noise the per-stage floors
   absorb), any finding-count delta (the fixtures are pinned,
@@ -2873,7 +2876,11 @@ versions by id rather than by line numbers that shift with every build.
   `--with-dynamic` run) is exempt from the per-run stage requirement, and a
   dynamic entry never appears in the perf medians.  Same environment
   requirements as the operational snapshot (tools fetched, MobSF container
-  up).  Because the perf runs leave post-`all` artifacts for every fixture,
+  up).  The work-tree reset cannot clear MobSF's server-side scan cache, so
+  the perf medians for the `mobsf` stage measure cached re-scans of a
+  previously uploaded APK; the cold MobSF cost is what the operational
+  snapshot's `mobsf` row records.  Because the perf runs leave post-`all`
+  artifacts for every fixture,
   re-capture the operational snapshot before the next `--check` when the
   perf runs were colder than the committed snapshot:
 
@@ -3067,7 +3074,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (2026 passed, 6 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (2028 passed, 6 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .
