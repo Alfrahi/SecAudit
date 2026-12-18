@@ -604,6 +604,109 @@ class TestDeviceSmokeArtifactScoping(unittest.TestCase):
                 self.assertRegex(line, r"uses: \S+@[0-9a-f]{40}\s+# v\d")
 
 
+class TestSecretScanningInCi(unittest.TestCase):
+    """The CI secret-scanning surface (gitleaks).
+
+    The repository deliberately carries secret-shaped content — the
+    detection-rule and redaction-pattern sources, the vendored catalogue
+    extracts, and the synthetic fixtures/tests with invented credentials —
+    so CI's gitleaks jobs pair the fully-enabled default rule set with a
+    paths-only allowlist for exactly that content. Pushes and PRs scan
+    their commit range; a weekly scheduled job rescans the entire history.
+    These tests pin the policy the same text-assertion way as the
+    supply-chain class: the allowlist stays paths-only and anchored, the
+    action and its scanner version are pinned, the schedule never reruns
+    the core matrix, and both jobs stay blocking and least-privilege.
+    """
+
+    GITLEAKS_CONFIG = ROOT / ".gitleaks.toml"
+
+    # The deliberate synthetic-secret content, as exact path patterns.
+    # Widening this set mutes the default rules for whole paths, so it is
+    # a security-relevant act that must fail here until done deliberately.
+    ALLOWED_PATHS = {
+        r"^audit/lib/rules_code\.py$",
+        r"^audit/lib/ios/rules_ios\.py$",
+        r"^audit/lib/common/redact\.py$",
+        r"^audit/lib/secrets\.py$",
+        r"^audit/lib/catalog/",
+        r"^audit/fixtures/",
+        r"^apks/",
+        r"^tests/",
+    }
+
+    def setUp(self):
+        self.ci = CI_WORKFLOW.read_text(encoding="utf-8")
+        self.config = self.GITLEAKS_CONFIG.read_text(encoding="utf-8")
+
+    def _job_block(self, job: str) -> str:
+        match = re.search(rf"(?ms)^  {job}:\n.*?(?=^  \w+:\n|\Z)", self.ci)
+        self.assertIsNotNone(match, f"job '{job}' not found in ci.yml")
+        return match.group(0)
+
+    def test_the_config_extends_the_default_rules_without_disabling_anything(self):
+        # The default rule set (including generic-api-key) stays fully on:
+        # the extension is allowlist-only. A [[rules]] table here would mean
+        # local rule definitions replacing or shadowing upstream rules.
+        self.assertIn("[extend]", self.config)
+        self.assertIn("useDefault = true", self.config)
+        self.assertNotIn("[[rules]]", self.config)
+
+    def test_the_allowlist_is_exactly_the_deliberate_synthetic_content(self):
+        # Path patterns only (no regex allowlists over finding content) and
+        # every pattern anchored at the start, so an entry cannot silently
+        # match paths it was not written for.
+        match = re.search(r"(?ms)^paths = \[\n(.*?)^\]", self.config)
+        self.assertIsNotNone(match, "allowlist paths table not found")
+        entries = set(re.findall(r"'''(.*?)'''", match.group(1)))
+        self.assertEqual(entries, self.ALLOWED_PATHS)
+        for entry in entries:
+            self.assertTrue(entry.startswith("^"), entry)
+
+    def test_the_push_scan_runs_on_pushes_and_pull_requests(self):
+        block = self._job_block("gitleaks")
+        self.assertIn("if: github.event_name != 'schedule'", block)
+        # gitleaks scans `git log` ranges, so the checkout must be deep.
+        self.assertIn("fetch-depth: 0", block)
+        # The action is SHA-pinned with a version comment like every other
+        # action, and the downloaded scanner binary is version-pinned (a
+        # floating scanner could move the pass/fail baseline).
+        self.assertRegex(
+            block, r"uses: gitleaks/gitleaks-action@[0-9a-f]{40}\s+# v\d")
+        version = re.search(r'GITLEAKS_VERSION:\s*"([^"]+)"', block)
+        self.assertIsNotNone(version, "GITLEAKS_VERSION must be pinned")
+        self.assertRegex(version.group(1), r"^\d+\.\d+\.\d+$")
+        self.assertIn("GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}", block)
+
+    def test_the_weekly_full_history_scan_is_schedule_gated(self):
+        head = self.ci.split("permissions:", 1)[0]
+        self.assertIn("schedule:", head)
+        self.assertRegex(head, r"cron:")
+        block = self._job_block("gitleaks_history")
+        self.assertIn("if: github.event_name == 'schedule'", block)
+        self.assertIn("fetch-depth: 0", block)
+        self.assertRegex(
+            block, r"uses: gitleaks/gitleaks-action@[0-9a-f]{40}\s+# v\d")
+
+    def test_scheduled_runs_do_not_rerun_the_core_matrix(self):
+        # Only the full-history scan runs on the schedule trigger; the five
+        # core jobs opt out explicitly so the weekly cron cannot silently
+        # relaunch the whole matrix.
+        for job in ("test", "lint", "coverage", "smoke", "differential"):
+            self.assertIn(
+                "if: github.event_name != 'schedule'", self._job_block(job), job)
+
+    def test_both_scan_jobs_stay_blocking_and_least_privilege(self):
+        for job in ("gitleaks", "gitleaks_history"):
+            block = self._job_block(job)
+            self.assertNotIn("continue-on-error", block, job)
+            # The workflow token is read-only and gets no write surface:
+            # PR comments would need a pull-requests write permission the
+            # workflow deliberately does not grant.
+            self.assertIn('GITLEAKS_ENABLE_COMMENTS: "false"', block, job)
+        self.assertIn("permissions:\n  contents: read", self.ci)
+
+
 @unittest.skipUnless(_tool("ruff"), "ruff not installed")
 class TestTreeIsRuffClean(unittest.TestCase):
     def test_the_whole_repository_passes_the_configured_rules(self):

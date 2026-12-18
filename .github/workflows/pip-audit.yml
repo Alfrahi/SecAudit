@@ -1,12 +1,13 @@
 name: pip-audit
 
 # Scheduled supply-chain scan over the pinned dependency files. Deliberately
-# separate from CI: ci.yml stays push/PR-gated and byte-identical, while this
-# workflow runs weekly and on demand. It is the repository's only
-# network-dependent workflow step by design — pip-audit queries PyPI/OSV —
-# and it sends only the public package names and versions of the pins in
-# requirements.txt, requirements-dev.txt and requirements-pip-audit.txt plus
-# the transitive lock in constraints.txt, never an APK or a scan artefact.
+# separate from CI: this workflow runs weekly and on demand and never gates
+# pushes or pull requests (ci.yml's core jobs own the push/PR path). It
+# queries PyPI/OSV and sends only the public package names and versions of
+# the pins in requirements.txt, requirements-dev.txt and
+# requirements-pip-audit.txt plus the transitive lock in constraints.txt,
+# never an APK or a scan artefact. (The other network-dependent CI step is
+# ci.yml's gitleaks job, which downloads its version-pinned scanner binary.)
 #
 # Audit semantics (reviewed at adoption, 2026-12-15; transitive lock added
 # 2026-12-18): the `-r` scans audit the top-level pins and resolve their

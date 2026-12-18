@@ -1,0 +1,44 @@
+# Gitleaks configuration for CI secret scanning (.github/workflows/ci.yml).
+#
+# The default rule set stays fully enabled (including the generic-api-key
+# rule) — this file only extends it with a path allowlist for the
+# repository's *deliberate* secret-shaped content: the detection-rule and
+# redaction-pattern sources, whose literals are secret shapes by design, the
+# vendored catalogue data, and the synthetic fixtures/tests whose
+# credentials are invented. A finding in any path NOT listed here is a real
+# candidate leak and fails the job.
+#
+# Keep this allowlist paths-only and as narrow as each claim allows: every
+# entry mutes the default rules for whole paths, so widening one is a
+# security-relevant decision. If gitleaks flags something here, triage the
+# finding itself first — never mute a rule for a whole tree to silence one
+# hit. A genuine secret is rotated first (see .github/SECURITY.md) and only
+# then removed from history per GitHub's docs.
+
+[extend]
+# Scan with the upstream default rules unchanged; nothing below disables a
+# rule, adds a rule, or rewrites allowlist regexes.
+useDefault = true
+
+[allowlist]
+description = "Deliberate synthetic secret-shaped content"
+paths = [
+  # Detection-rule and redaction-pattern sources: their regexes and example
+  # literals exist to match and mask secret shapes, so a token-shaped string
+  # here is a pattern, not a credential.
+  '''^audit/lib/rules_code\.py$''',
+  '''^audit/lib/ios/rules_ios\.py$''',
+  '''^audit/lib/common/redact\.py$''',
+  '''^audit/lib/secrets\.py$''',
+  # Vendored OWASP MASVS/MASTG/MASWE catalogue extracts and JSON schemas
+  # (upstream data, no credentials of this project).
+  '''^audit/lib/catalog/''',
+  # Synthetic fixture sources and their build inputs (deliberately
+  # vulnerable apps with invented credentials).
+  '''^audit/fixtures/''',
+  # Target APK/AAB/IPA payloads — opaque binaries, never credential text.
+  '''^apks/''',
+  # The test suite: synthetic keys, redaction samples, and the committed
+  # golden/precision scan inputs derived from the fixtures.
+  '''^tests/''',
+]
