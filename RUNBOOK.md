@@ -136,6 +136,17 @@ fix delivery. Process one batch like this:
 4. Record the review (date, merged/rejected + reason) in this section's
    history or the commit message.
 
+Review history — **2026-12-18**: packaging PR #11, certifi PR #9, and
+charset-normalizer PR #8 were closed as superseded because `main` already
+carried each proposed version in its requirement surface and lock. Mypy PR #6
+was rejected as submitted: its unit-test matrix and coverage runs were red
+because the deliberate toolchain-version test still required mypy 1.18.2; a
+future checker major upgrade must update that pin and regenerate the lock in a
+dedicated reviewed change. No GitHub Actions update PR was open at review time.
+The lock was regenerated from a fresh CPython 3.13.16 venv and was unchanged; a
+second fresh constrained install froze back to the same 27 pins, and the full
+requirement set also resolved in a Python 3.11 dry run.
+
 ## 3. AVDs the toolkit expects
 
 `audit/config.json: device` sets `"preference": "emulator"`,
