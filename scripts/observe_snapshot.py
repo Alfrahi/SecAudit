@@ -17,10 +17,11 @@ committed snapshot (default ``tests/observe/baseline.json``).
 - a baseline stage is missing from the fresh run;
 - a stage flipped ``over_budget`` false -> true;
 - a stage duration exceeds ``max(DURATION_FACTOR x baseline,
-  DURATION_FLOOR_SEC)``, or the fixture's total duration exceeds
-  ``max(DURATION_FACTOR x baseline, DURATION_FLOOR_SEC x stage count)`` - the
-  aggregate floor scales so a uniform same-host slowdown stays within the
-  noise the per-stage floors absorb;
+  STAGE_DURATION_FLOORS.get(stage, DURATION_FLOOR_SEC))``, or the fixture's
+  total duration exceeds ``max(DURATION_FACTOR x baseline,
+  DURATION_FLOOR_SEC x stage count)`` - the aggregate floor scales so a
+  uniform same-host slowdown stays within the noise the per-stage floors
+  absorb;
 - finding counts (total, by severity, by confidence, by source) differ at
   all - the fixtures are pinned, so any delta is drift needing review;
 - a fixture APK's sha256 changed (the snapshot no longer describes the
@@ -100,6 +101,15 @@ SCHEMA_VERSION = "1.0"
 DEFAULT_BASELINE = ROOT / "tests" / "observe" / "baseline.json"
 DURATION_FACTOR = 2.0
 DURATION_FLOOR_SEC = 10
+
+# Per-stage minimum duration floors.  MobSF re-serves its own previous scan
+# of the same APK, so a capture against a warm MobSF container can
+# legitimately record the mobsf stage near 0s; under the generic floor that
+# baseline would bound mobsf at 10s and the first genuinely cold scan (a
+# recreated container, empty scan cache) would read as a regression it is
+# not.  The elevated floor gives the stage room for one cold pass on top of
+# the 2x factor, the way the aggregate floor scales with the stage count.
+STAGE_DURATION_FLOORS: dict[str, int] = {"mobsf": 30}
 
 # --- Performance baseline (--perf: budget observation) ---------------------
 # config.json "budgets" are the *enforcement ceiling* (the pipeline refuses
@@ -345,11 +355,12 @@ def regressions(baseline: dict, fresh: dict) -> list[str]:
                 regs.append(f"{slug}: stage {name} now exceeds its budget")
             b_dur = _num_or_zero(b.get("duration_sec"))
             f_dur = _num_or_zero(f.get("duration_sec"))
-            bound = max(b_dur * DURATION_FACTOR, DURATION_FLOOR_SEC)
+            floor = STAGE_DURATION_FLOORS.get(name, DURATION_FLOOR_SEC)
+            bound = max(b_dur * DURATION_FACTOR, floor)
             if f_dur > bound:
                 regs.append(
                     f"{slug}: stage {name} duration {f_dur:g}s exceeds "
-                    f"max({b_dur:g}s x {DURATION_FACTOR:g}, floor {DURATION_FLOOR_SEC:g}s) = {bound:g}s"
+                    f"max({b_dur:g}s x {DURATION_FACTOR:g}, floor {floor:g}s) = {bound:g}s"
                 )
         b_total = _num_or_zero(base.get("total_duration_sec"))
         f_total = _num_or_zero(cur.get("total_duration_sec"))

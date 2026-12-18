@@ -103,7 +103,7 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 2026 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 2028 passed,
   6 skipped (~60s). No device or network is touched, but the fixture-pipeline
   tests in `TestFindingIdentityStability` do invoke apktool/jadx, so a checkout
   that has not run `scripts/fetch_tools.py` is not assumed green. (The count is asserted
@@ -541,7 +541,12 @@ discrepancy and fix the right doc — don't silently pick one.
   `perf` key: median per-stage wall-clock over three cold `all --apk` runs
   per fixture (run-major order) with a UTC timestamp and host-class note;
   budgets are the enforcement ceiling, the perf medians are the observation
-  floor and never a gate — `--check` validates only their shape, the reset
+  floor and never a gate — `--check` validates only their shape.  The
+  work-tree reset cannot clear MobSF's server-side scan cache, so the perf
+  `mobsf` medians are cached re-scans of a previously uploaded APK (the cold
+  MobSF cost is the snapshot's `mobsf` row); the duration gate therefore
+  floors `mobsf` at 30s, so a cache-warm baseline cannot turn the first
+  cold scan after a container recreate into a false regression.  The reset
   must drop `dynamic/` or preserved dynamic findings leak into the counts.
 
 ## Security boundaries
