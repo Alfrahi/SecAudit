@@ -469,3 +469,73 @@ Resolution); the known-good pair remains 17.26.2/17.26.2.
   silence) are the known environmental issue — check the
   `dynamic/findings.json` artefact for `DYN-COVERAGE-GAP` before suspecting
   the pipeline.
+
+## 10. Fresh-clone reproduction drill (2026-12-18)
+
+End-to-end bootstrap proved on a second checkout of the published repository:
+clone → venv → pinned install → tokenless toolchain fetch → preflight →
+`static` + `report` on the vulnerable fixture. Recorded so the next operator
+knows the documented bring-up (§5) works from nothing but the repository's
+public state, and what a fresh clone's preflight is *expected* to look like
+before any host-specific service is pointed at it.
+
+| Step | Command | Result |
+|---|---|---|
+| Clone | `git clone https://github.com/Alfrahi/SecAudit.git` | published `main` tip `f76896d`, clean tree, ~11 MiB pack |
+| Venv | `python3 -m venv .venv` then `.venv/bin/pip install -r requirements.txt -r requirements-dev.txt -c constraints.txt` | 24 s (warm pip cache); `frida 17.26.2` / `requests 2.34.2` resolve through the lock |
+| Toolchain | `python3 scripts/fetch_tools.py` | **tokenless** download from the public release, `sha256 verified (2026.12.15): c7a9b7d518878347…` (matches `audit/toolchain.json`), 240 files installed, 2 m 53 s |
+| Preflight | `cp .env.example .env` then `./sec-audit preflight` | **14/18 PASS** (expected fresh-clone shape, below) |
+| Static | `./sec-audit static --apk apks/sec-fixture-vuln.apk` | exit 0; cold decode+decompile 2.9 s; 40 findings (6 critical / 16 high / 11 medium / 2 low / 5 info) |
+| Report | `./sec-audit report --apk apks/sec-fixture-vuln.apk` | exit 0; §1 primary population 27 (+12 potential leads); risk 5/100, rating critical; coverage honestly lists `sca, mobsf, dynamic, zap` as not run |
+
+Host: the same machine as the §2 baseline (i9-12900H, openSUSE, Python
+3.13.16); drill date 2026-12-18.
+
+### Expected fresh-clone preflight state
+
+The four FAILs are environment state, not bootstrap defects — each matches the
+documented behaviour:
+
+* `adb devices` — no emulator booted at drill time (the AVDs themselves were
+  detected; §3 covers bring-up).
+* `MobSF API` — HTTP **401**: the MobSF container running on this host was
+  created from another checkout and carries that checkout's API key, which a
+  fresh clone's empty `.env` cannot know. Give the clone its own container
+  (`docker rm -f mobsf-audit && ./sec-audit mobsf start` from the clone) or
+  copy the operator key into the clone's `.env` — README §Local services
+  documents the 401 recovery.
+* `ZAP API` / `ZAP proxy` — the ZAP daemon is per-checkout and the clone had
+  not started one (`./sec-audit start zap`). TCP 8090 answered because another
+  checkout's daemon was up; the API probe still failed without its key.
+
+Also expected: `APKs present  4 apk(s)` — a clone carries exactly the four
+tracked synthetic fixtures (real client APKs are git-ignored and never enter a
+clone), and optional plugin readiness reflects only what the host provides
+(4/13 here: exodus ships in-repo, three resolve through the analyzer
+container, the rest are absent optional CLIs — an honest `unavailable`, not a
+failure).
+
+### Consistency with the committed observation baseline
+
+`tests/observe/baseline.json` pins the vuln fixture's **full-pipeline** totals
+(49 findings, 7 critical) from a run with MobSF and SCA up. A static+report
+drill exercises only the static engine, and the numbers reconcile exactly:
+static emitted 40 findings, of which the baseline attributes 33 to
+`by_source.static` and 7 to `by_source.mobsf+static` (MobSF corroborated);
+adding the baseline's 8 MobSF-only and 1 SCA rows reaches the pinned 49. The
+fixture SHA-256 in the rendered report (`5003437e…`) matches the baseline's
+`apk_sha256` pin, and all four fixture hashes in the clone match their pins.
+An exact per-row comparison would need the full `all` run in the clone (MobSF
+re-keyed to the clone plus a warm NVD cache); it was deliberately not run here
+to avoid re-keying the shared container, and is the one path this drill did
+not exercise.
+
+### Frictions worth knowing
+
+* GitHub egress on this network is slow and flaky (`api.github.com` ~11 s per
+  call; the web endpoint timed out on first attempts; release asset ~850 KB/s).
+  The tokenless fetch still succeeded in under three minutes — retry once on a
+  timeout before suspecting the toolchain pin.
+* The local checkout was one commit ahead of the published tip at drill time
+  (a type-annotation-only promotion touching no pipeline path), so the drill
+  reflects exactly what any machine cloning the repository receives today.
