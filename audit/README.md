@@ -57,6 +57,11 @@ attacked or probed.
 35. [Licensing](#licensing)
 36. [Releases](#releases)
 
+Project documentation outside this README: the second-maintainer guide
+([docs/ONBOARDING.md](../docs/ONBOARDING.md)), the living security-posture
+register ([docs/SECURITY-POSTURE.md](../docs/SECURITY-POSTURE.md)), and the
+architecture decision records ([docs/adr/](../docs/adr/)).
+
 ## Quick start
 
 ```bash
@@ -140,6 +145,8 @@ tools/             apktool, dependency-check, jadx, zap (MobSF is Docker) -
 tests/             unittest suite (also collected by pytest); golden/ holds the
                   4 fixtures x 4 formats golden reports + their inputs, precision/
                    holds BASELINE.md, the labelled fixture JSONs and the synthetic cases
+docs/              maintainer docs: ONBOARDING.md (second-maintainer guide),
+                   SECURITY-POSTURE.md (living risk register), adr/ (decision records)
 scripts/           helper CLIs (rule corpus check, config-defaults drift check, golden
                    report regen, precision harness/report, baseline migration, benchmark
                    protocol for gated plugins, run-to-run comparison for CI differential
