@@ -4,9 +4,8 @@
 # Runs ONLY on the self-hosted, emulator-labelled runner documented in
 # RUNBOOK.md §9: the workspace must be pre-provisioned (tools/, .venv, .env,
 # frida cache, AVDs) because this workflow deliberately provisions nothing -
-# fetching the toolchain would need a secret and would make this the second
-# network-dependent workflow (pip-audit is the only one by design).  No
-# GitHub secrets are read or required.  The checkout pins the default branch
+# fetching the toolchain would need a secret.  No GitHub secrets are read
+# or required.  The checkout pins the default branch
 # and disables both the workspace wipe (clean: false - a clean checkout would
 # delete tools/, .venv, .frida and .env from the persistent workspace) and
 # credential persistence, so arbitrary-branch code can never run with

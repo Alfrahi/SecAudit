@@ -149,16 +149,20 @@ Dockerfile.analyzers  reproducible container image pre-installing optional CLI a
                     the pinned requirements files and the SHA-pinned actions),
                     CODEOWNERS (every review request routes to the owner),
                     SECURITY.md (disclosure scope + private channel; apps under
-                    audit are out of scope), workflows/ — CI (ci.yml, five jobs:
+                    audit are out of scope), workflows/ — CI (ci.yml, seven jobs:
                     test (frida syntax, rule corpus, config-defaults drift, golden
                     reports, live canary, precision harness, fast suite; Python
                     3.11/3.12/3.13 matrix), lint
                     (ruff + mypy, blocking, needs: []), coverage, smoke (the four
-                    fixture smoke tests) and differential (needs: test;
-                    compare_runs.py reproducibility + regression gate)) plus
+                    fixture smoke tests), differential (needs: test;
+                    compare_runs.py reproducibility + regression gate), and two
+                    gitleaks secret-scanning jobs — a push/PR commit-range scan
+                    plus a weekly scheduled full-history pass (.gitleaks.toml
+                    allowlists the deliberate synthetic-secret content
+                    paths-only; the core jobs guard themselves out of
+                    scheduled runs)) plus
                     pip-audit.yml (weekly scheduled + manual-dispatch advisory scan
-                    over the pins and the constraints.txt transitive lock; the
-                    only network-dependent workflow, never
+                    over the pins and the constraints.txt transitive lock; never
                     push-gated) and device-smoke.yml (nightly scheduled +
                     manual-dispatch device smoke + bounded dynamic run on the
                     self-hosted emulator runner, RUNBOOK §9; provisions
@@ -3063,7 +3067,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (2020 passed, 6 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (2026 passed, 6 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .
@@ -3128,8 +3132,8 @@ are silent — and the `files` list is the promotion path: add a module when it
 is clean, not before. Both tools are pinned in the `dev` extra and in
 `requirements-dev.txt`; their caches are git-ignored.
 
-**Continuous integration** (`.github/workflows/ci.yml`) runs five jobs on
-pushes and pull requests targeting `main`: `test` (Frida script syntax via
+**Continuous integration** (`.github/workflows/ci.yml`) runs seven jobs:
+five on pushes and pull requests targeting `main` — `test` (Frida script syntax via
 `node --check`, the strict rule-corpus check, the config-defaults drift check,
 golden-report verification,
 the live static-to-golden canary, the strict precision harness with step
@@ -3143,7 +3147,12 @@ job's `coverage report` exit code enforces the `fail_under` floor from
 `pyproject.toml` — a ratchet that may move up, never down), `smoke` (the four
 fixture smoke tests), and `differential`
 (`scripts/compare_runs.py` for reproducibility and for the
-regression gate — exit `3` on a new finding). The `lint`, `coverage`, `smoke`
+regression gate — exit `3` on a new finding) — and two gitleaks
+secret-scanning jobs, `gitleaks` (the push/PR commit-range scan, running
+beside the five core jobs) and `gitleaks_history` (a weekly scheduled
+full-history pass on the `schedule` trigger — the five core jobs guard
+themselves out of scheduled runs with `if: github.event_name != 'schedule'`,
+so only the full-history scan runs on schedule). The `lint`, `coverage`, `smoke`
 and `differential` jobs stay on the single Python 3.13 pin for cost — they
 re-measure artefacts the matrix already gates (ruff/mypy target py311;
 coverage/smoke/differential produce version-independent results). The `test`,
@@ -3151,8 +3160,9 @@ coverage/smoke/differential produce version-independent results). The `test`,
 `scripts/fetch_tools.py` (SHA-256-verified against `audit/toolchain.json`;
 `lint` and `differential` never touch the toolchain; each matrix leg fetches
 independently). Everything else CI needs comes from the
-repository or from pinned PyPI installs; no workflow sends an APK or a scan
-artefact anywhere.
+repository, from pinned PyPI installs, or from the version-pinned gitleaks
+binary the secret-scanning jobs download (below); no workflow sends an APK
+or a scan artefact anywhere.
 
 Supply-chain automation lives beside it. `.github/dependabot.yml` opens
 monthly update PRs for both streams (the owner is low-activity on GitHub, so
@@ -3172,11 +3182,32 @@ collect fails the audit instead of being skipped), least-privilege
 (`contents: read`), and with the scanner itself pinned
 (`requirements-pip-audit.txt`, deliberately outside the venv mirror) plus a
 self-audit of the scanner's own pin, so an advisory against the scanner
-cannot hide behind the tool that would report it. It is
-the repository's only network-dependent workflow: it sends the pins' public
+cannot hide behind the tool that would report it. It is network-dependent
+(it sends the pins' public
 package names and versions to PyPI/OSV, never an APK, extracted source, or
-scan artefact. Measured silent at adoption (2026-12-15, pip-audit 2.10.1:
+scan artefact), and its scan never gates a push. Measured silent at
+adoption (2026-12-15, pip-audit 2.10.1:
 zero known advisories against the pins, transitively resolved).
+
+Secret scanning complements the advisory scans. `.github/workflows/ci.yml`
+runs gitleaks (`.gitleaks.toml`, SHA-pinned action, version-pinned scanner
+binary) two ways: on every push and pull request the `gitleaks` job scans
+exactly the commits in that range, and every Monday the scheduled
+`gitleaks_history` job rescans the entire commit history — catching a
+secret a range-scanned run never saw. Both are blocking and fail-closed:
+a detection in any path outside `.gitleaks.toml`'s allowlist fails the
+job, and the allowlisted paths are exactly the deliberate synthetic
+content, not an advisory escape hatch. The action's PR-commenting is
+disabled so the read-only workflow token gains no write surface. The
+allowlist is paths-only and covers exactly the
+repository's deliberate secret-shaped content: the detection-rule and
+redaction-pattern sources (`rules_code.py`, `ios/rules_ios.py`,
+`common/redact.py`, `secrets.py`), the vendored catalogue extracts, the
+synthetic fixture sources, the target binaries under `apks/`, and the test
+suite with its invented credentials. The default rule set — including
+`generic-api-key` — stays fully enabled, so a hit anywhere else fails the
+build; a real credential is rotated first (`.github/SECURITY.md`) and only
+then purged from history.
 
 The transitive dependency set is locked by a committed `constraints.txt`
 (the `pip freeze` of a fresh venv installed from the two venv pin files,

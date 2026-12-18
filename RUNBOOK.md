@@ -394,11 +394,10 @@ was recorded on.
    Bring it up once per §5 — `.venv`, `python3 scripts/fetch_tools.py`,
    `.env` — because the workflow deliberately does **not** provision anything:
    fetching the toolchain from the private release would need
-   `SECAUDIT_TOOLCHAIN_TOKEN` (a GitHub secret) and would make this the second
-   network-dependent workflow, contradicting README/AGENTS (pip-audit is the
-   only one). **No GitHub secrets are required or read** — the run uses the
-   workspace's local `.env` service keys (MobSF/ZAP, auto-generated when
-   unset, §5) and the pre-provisioned `tools/`.
+   `SECAUDIT_TOOLCHAIN_TOKEN` (a GitHub secret). **No GitHub secrets are
+   required or read** — the run uses the workspace's local `.env` service
+   keys (MobSF/ZAP, auto-generated when unset, §5) and the pre-provisioned
+   `tools/`.
 3. The emulator must already be booted (§4: headless works **only** with
    `-gpu host`) or bootable by the operator; `device.boot_emulator(...,
    headless=True)` forces headless boots onto `-gpu host` itself (custom

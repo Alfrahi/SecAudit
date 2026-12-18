@@ -5,6 +5,15 @@ on:
     branches: [ main ]
   pull_request:
     branches: [ main ]
+  schedule:
+    # Mondays 03:41 UTC: the weekly full-history secret scan. On schedule
+    # events gitleaks scans every commit in the checkout, so it also catches
+    # content an earlier range-scanned run allowlisted away. The five core
+    # jobs guard themselves out of scheduled runs (`if:` below) - only the
+    # gitleaks_history job runs on this trigger. (GitHub disables scheduled
+    # workflows after ~60 days without repository activity; any commit
+    # resets that clock.)
+    - cron: "41 3 * * 1"
 
 permissions:
   contents: read
@@ -12,6 +21,7 @@ permissions:
 jobs:
   test:
     name: Unit Tests & Syntax
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     strategy:
       # Every version's result must be visible in one run: a version-specific
@@ -121,6 +131,7 @@ jobs:
   lint:
     name: Lint & Types
     needs: []
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -153,6 +164,7 @@ jobs:
 
   coverage:
     name: Code Coverage
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -223,6 +235,7 @@ jobs:
   smoke:
     name: Fixture Smoke Test
     needs: []
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -261,6 +274,7 @@ jobs:
   differential:
     name: Differential Regression (reproducibility)
     needs: test
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -317,3 +331,58 @@ jobs:
             tests/golden/com.secaudit.fixture-report.json \
             --fail-on-regressed --summary-out "$GITHUB_STEP_SUMMARY" && {
             echo "expected exit 3 for a new finding" >&2; exit 1; } || [ $? -eq 3 ]
+
+  gitleaks:
+    name: Secret Scan (push/PR)
+    needs: []
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository (full history for the commit-range scan)
+        # gitleaks scans `git log` commit ranges, so the shallow default
+        # checkout cannot serve it: the pushed/PR commits must exist locally.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Scan the pushed / PR commits for secrets (blocking, fail-closed)
+        # gitleaks-action maps the event to the scan range: push and PR
+        # events scan exactly that commit range (the weekly whole-history
+        # pass lives in the gitleaks_history job on the schedule trigger).
+        # The action downloads the gitleaks binary from its release feed,
+        # which makes this the one network-dependent step of the push/PR
+        # path; GITLEAKS_VERSION pins it so a bad gitleaks release cannot
+        # move this gate without a repository change (mirrors how
+        # requirements-pip-audit.txt pins the pip-audit scanner). Path
+        # allowlists for the repository's deliberate synthetic secret
+        # content live in .gitleaks.toml; the default rules stay on.
+        # PR comments are disabled: the workflow token carries
+        # contents: read and gets no write surface. The scan itself runs
+        # locally and reports only through the job log (redacted), the job
+        # summary and the gitleaks-results.sarif artifact on a detection.
+        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e  # v3.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_VERSION: "8.30.1"
+          GITLEAKS_ENABLE_COMMENTS: "false"
+
+  gitleaks_history:
+    name: Secret Scan (full history, weekly)
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository (full history)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Scan the entire commit history for secrets (blocking, fail-closed)
+        # On schedule events gitleaks-action runs `gitleaks detect` with no
+        # commit range, i.e. every commit in the checkout — the complement
+        # to the range scan above, catching a secret that a range-scanned
+        # run never saw. Same pinning and allowlist posture as gitleaks.
+        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e  # v3.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_VERSION: "8.30.1"
+          GITLEAKS_ENABLE_COMMENTS: "false"
