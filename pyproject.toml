@@ -110,12 +110,14 @@ ignore = [
 # "Type-check the correctness core" step in .github/workflows/ci.yml): the
 # modules whose mistakes are silent — the schema/validator, the plugin host,
 # the cross-engine correlator, the subprocess seam (common/exec), the
-# redaction leaf (common/redact), the untrusted AAB parser and the pipeline
-# orchestrator contract. Extending the list is a promotion: append a module
-# only when it is clean as-is under this exact config (no blanket
-# `# type: ignore`, no relaxations here). Next candidates, verified clean in
-# a whole-tree sweep (2026-12-15): common/baseline.py, secrets.py,
-# common/paths.py, common/tools.py, common/log.py, common/misc.py.
+# redaction leaf (common/redact), the untrusted AAB parser, the pipeline
+# orchestrator contract, the baseline-suppression data (common/baseline), the
+# secret classifier (secrets), the path resolver (common/paths), the tool
+# resolver (common/tools), the log leaf (common/log) and the misc helpers
+# (common/misc). Extending the list is a promotion: append a module only when
+# it is clean as-is under this exact config (no blanket `# type: ignore`, no
+# relaxations here) — re-verify cleanliness at promotion time, never assume an
+# older sweep still holds.
 python_version = "3.11"
 mypy_path = "audit"
 files = [
@@ -126,6 +128,12 @@ files = [
     "audit/lib/common/redact.py",
     "audit/lib/aab.py",
     "audit/lib/pipeline.py",
+    "audit/lib/common/baseline.py",
+    "audit/lib/secrets.py",
+    "audit/lib/common/paths.py",
+    "audit/lib/common/tools.py",
+    "audit/lib/common/log.py",
+    "audit/lib/common/misc.py",
 ]
 follow_imports = "silent"
 ignore_missing_imports = true

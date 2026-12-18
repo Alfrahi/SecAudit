@@ -3127,7 +3127,9 @@ where the code is right and the rule is not: the `lib/plugins` facade
 re-exports and the `scripts/`+`tests/` `sys.path` bootstrap idiom that puts
 imports below top-level code. `[tool.mypy]` checks the correctness core —
 `schema.py`, `plugins/runner.py`, `correlate.py`, `common/exec.py`,
-`common/redact.py`, `aab.py`, `pipeline.py`, the modules whose mistakes
+`common/redact.py`, `aab.py`, `pipeline.py`, `common/baseline.py`,
+`secrets.py`, `common/paths.py`, `common/tools.py`, `common/log.py`,
+`common/misc.py`, the modules whose mistakes
 are silent — and the `files` list is the promotion path: add a module when it
 is clean, not before. Both tools are pinned in the `dev` extra and in
 `requirements-dev.txt`; their caches are git-ignored.
