@@ -35,7 +35,7 @@
           "status": "ok"
         },
         "mobsf": {
-          "duration_sec": 0,
+          "duration_sec": 16,
           "over_budget": false,
           "status": "ok"
         },
@@ -50,12 +50,12 @@
           "status": "ok"
         },
         "sca": {
-          "duration_sec": 3,
+          "duration_sec": 7,
           "over_budget": false,
           "status": "partial"
         },
         "static": {
-          "duration_sec": 2,
+          "duration_sec": 5,
           "over_budget": false,
           "status": "ok"
         }
@@ -64,10 +64,10 @@
         "apkid": "2.1.5",
         "apktool": "3.0.3",
         "jadx": "1.5.6",
-        "mobsf_image": "opensecurity/mobile-security-framework-mobsf:latest",
-        "mobsf_image_id": "sha256:0bfb5ee3eb2e94befeef497564f38632ea2870038a74c93941809267b8954064"
+        "mobsf_image": "opensecurity/mobile-security-framework-mobsf@sha256:03343c048aa9991b264ecb6ebe702ef3fece00f17a080001e4371639947cc1c0",
+        "mobsf_image_id": "sha256:03343c048aa9991b264ecb6ebe702ef3fece00f17a080001e4371639947cc1c0"
       },
-      "total_duration_sec": 7
+      "total_duration_sec": 31
     },
     "com.secaudit.fixture.clean": {
       "apk_sha256": "22eee1124d4d656cc1dda6505415cf05f5946855ae4319305524ff7e9a78b834",
@@ -102,7 +102,7 @@
           "status": "ok"
         },
         "mobsf": {
-          "duration_sec": 0,
+          "duration_sec": 10,
           "over_budget": false,
           "status": "ok"
         },
@@ -117,12 +117,12 @@
           "status": "ok"
         },
         "sca": {
-          "duration_sec": 3,
+          "duration_sec": 4,
           "over_budget": false,
           "status": "partial"
         },
         "static": {
-          "duration_sec": 1,
+          "duration_sec": 4,
           "over_budget": false,
           "status": "ok"
         }
@@ -131,10 +131,10 @@
         "apkid": "2.1.5",
         "apktool": "3.0.3",
         "jadx": "1.5.6",
-        "mobsf_image": "opensecurity/mobile-security-framework-mobsf:latest",
-        "mobsf_image_id": "sha256:0bfb5ee3eb2e94befeef497564f38632ea2870038a74c93941809267b8954064"
+        "mobsf_image": "opensecurity/mobile-security-framework-mobsf@sha256:03343c048aa9991b264ecb6ebe702ef3fece00f17a080001e4371639947cc1c0",
+        "mobsf_image_id": "sha256:03343c048aa9991b264ecb6ebe702ef3fece00f17a080001e4371639947cc1c0"
       },
-      "total_duration_sec": 5
+      "total_duration_sec": 19
     },
     "com.secaudit.fixture.obfuscated": {
       "apk_sha256": "146a30145eba5b31c16a91d36a0a226f28b73b0b60debae770903ed386a7baab",
@@ -169,12 +169,12 @@
           "status": "ok"
         },
         "mobsf": {
-          "duration_sec": 0,
+          "duration_sec": 10,
           "over_budget": false,
           "status": "ok"
         },
         "report": {
-          "duration_sec": 0,
+          "duration_sec": 1,
           "over_budget": false,
           "status": "ok"
         },
@@ -184,7 +184,7 @@
           "status": "ok"
         },
         "sca": {
-          "duration_sec": 3,
+          "duration_sec": 4,
           "over_budget": false,
           "status": "partial"
         },
@@ -198,10 +198,10 @@
         "apkid": "2.1.5",
         "apktool": "3.0.3",
         "jadx": "1.5.6",
-        "mobsf_image": "opensecurity/mobile-security-framework-mobsf:latest",
-        "mobsf_image_id": "sha256:0bfb5ee3eb2e94befeef497564f38632ea2870038a74c93941809267b8954064"
+        "mobsf_image": "opensecurity/mobile-security-framework-mobsf@sha256:03343c048aa9991b264ecb6ebe702ef3fece00f17a080001e4371639947cc1c0",
+        "mobsf_image_id": "sha256:03343c048aa9991b264ecb6ebe702ef3fece00f17a080001e4371639947cc1c0"
       },
-      "total_duration_sec": 6
+      "total_duration_sec": 18
     },
     "com.secaudit.fixture.v1only": {
       "apk_sha256": "9fca83cbe061b7065bc3423b841f57b42ef69edb1abe9ef34a58c132b8b40eb8",
@@ -238,7 +238,7 @@
           "status": "ok"
         },
         "mobsf": {
-          "duration_sec": 0,
+          "duration_sec": 13,
           "over_budget": false,
           "status": "ok"
         },
@@ -253,12 +253,12 @@
           "status": "ok"
         },
         "sca": {
-          "duration_sec": 3,
+          "duration_sec": 4,
           "over_budget": false,
           "status": "partial"
         },
         "static": {
-          "duration_sec": 2,
+          "duration_sec": 3,
           "over_budget": false,
           "status": "ok"
         }
@@ -267,25 +267,25 @@
         "apkid": "2.1.5",
         "apktool": "3.0.3",
         "jadx": "1.5.6",
-        "mobsf_image": "opensecurity/mobile-security-framework-mobsf:latest",
-        "mobsf_image_id": "sha256:0bfb5ee3eb2e94befeef497564f38632ea2870038a74c93941809267b8954064"
+        "mobsf_image": "opensecurity/mobile-security-framework-mobsf@sha256:03343c048aa9991b264ecb6ebe702ef3fece00f17a080001e4371639947cc1c0",
+        "mobsf_image_id": "sha256:03343c048aa9991b264ecb6ebe702ef3fece00f17a080001e4371639947cc1c0"
       },
-      "total_duration_sec": 7
+      "total_duration_sec": 21
     }
   },
   "perf": {
     "budget_fraction": 0.5,
-    "captured_at": "2026-12-16T23:35:13Z",
+    "captured_at": "2026-12-18T13:12:47Z",
     "fixtures": {
       "com.secaudit.fixture": {
         "stages": {
-          "apkid": 0.17,
-          "inventory": 0.17,
-          "mobsf": 0.17,
-          "report": 0.56,
-          "sbom": 0.07,
-          "sca": 3.39,
-          "static": 2.39
+          "apkid": 0.25,
+          "inventory": 0.18,
+          "mobsf": 0.21,
+          "report": 0.67,
+          "sbom": 0.08,
+          "sca": 4.09,
+          "static": 2.78
         },
         "statuses": {
           "apkid": "ok",
@@ -296,17 +296,17 @@
           "sca": "partial",
           "static": "ok"
         },
-        "total_duration_sec": 6.89
+        "total_duration_sec": 8.28
       },
       "com.secaudit.fixture.clean": {
         "stages": {
-          "apkid": 0.17,
+          "apkid": 0.2,
           "inventory": 0.17,
-          "mobsf": 0.11,
-          "report": 0.18,
-          "sbom": 0.07,
-          "sca": 3.13,
-          "static": 1.39
+          "mobsf": 0.13,
+          "report": 0.19,
+          "sbom": 0.08,
+          "sca": 3.63,
+          "static": 1.68
         },
         "statuses": {
           "apkid": "ok",
@@ -317,17 +317,17 @@
           "sca": "partial",
           "static": "ok"
         },
-        "total_duration_sec": 5.23
+        "total_duration_sec": 6.18
       },
       "com.secaudit.fixture.obfuscated": {
         "stages": {
-          "apkid": 0.17,
-          "inventory": 0.17,
-          "mobsf": 0.1,
-          "report": 0.49,
-          "sbom": 0.06,
-          "sca": 3.18,
-          "static": 1.52
+          "apkid": 0.19,
+          "inventory": 0.18,
+          "mobsf": 0.13,
+          "report": 0.59,
+          "sbom": 0.08,
+          "sca": 3.78,
+          "static": 1.78
         },
         "statuses": {
           "apkid": "ok",
@@ -338,17 +338,17 @@
           "sca": "partial",
           "static": "ok"
         },
-        "total_duration_sec": 5.69
+        "total_duration_sec": 6.7
       },
       "com.secaudit.fixture.v1only": {
         "stages": {
-          "apkid": 0.17,
-          "inventory": 0.17,
-          "mobsf": 0.17,
-          "report": 0.67,
-          "sbom": 0.07,
-          "sca": 3.29,
-          "static": 2.66
+          "apkid": 0.24,
+          "inventory": 0.23,
+          "mobsf": 0.2,
+          "report": 0.76,
+          "sbom": 0.08,
+          "sca": 3.74,
+          "static": 3.14
         },
         "statuses": {
           "apkid": "ok",
@@ -359,7 +359,7 @@
           "sca": "partial",
           "static": "ok"
         },
-        "total_duration_sec": 7.27
+        "total_duration_sec": 8.46
       }
     },
     "host": {
