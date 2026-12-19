@@ -30,6 +30,10 @@
       "expected": "silent",
       "reason": "Hardened iOS bundle in com.secaudit.synthetic.ios.clean avoids insecure Info.plist, entitlement, privacy, and Mach-O defect patterns."
     },
+    "IOS-ENT-PROFILE-MISMATCH": {
+      "expected": "silent",
+      "reason": "Hardened iOS bundle in com.secaudit.synthetic.ios.clean avoids insecure Info.plist, entitlement, privacy, and Mach-O defect patterns."
+    },
     "IOS-MACHO-ALLOW-ANY-HTTPS": {
       "expected": "silent",
       "reason": "Hardened iOS bundle in com.secaudit.synthetic.ios.clean avoids insecure Info.plist, entitlement, privacy, and Mach-O defect patterns."

@@ -37,6 +37,12 @@
       "severity": "high",
       "confidence": "confirmed"
     },
+    "IOS-ENT-PROFILE-MISMATCH": {
+      "expected": "fire",
+      "severity": "medium",
+      "confidence": "confirmed",
+      "reason": "Main binary LC_CODE_SIGNATURE entitlements are a strict subset of the embedded.mobileprovision grants."
+    },
     "IOS-MACHO-ALLOW-ANY-HTTPS": {
       "expected": "fire",
       "severity": "high",

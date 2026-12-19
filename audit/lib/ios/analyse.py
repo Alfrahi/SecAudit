@@ -116,6 +116,13 @@ def analyse_ipa(
             "imports_resolved": m_info.imports_resolved,
             "exports_resolved": m_info.exports_resolved,
             "unsafe_imports": m_info.unsafe_imports,
+            "slice_offset": m_info.slice_offset,
+            "slice_size": m_info.slice_size,
+            **(
+                {"entitlement_keys": sorted(str(k) for k in m_info.entitlements)}
+                if m_info.entitlements
+                else {}
+            ),
         }
 
     cov: dict[str, Any] = {
@@ -126,24 +133,72 @@ def analyse_ipa(
     macho_summary: dict[str, Any] = {}
     macho_bytes = parsed.get("macho_bytes") or b""
     macho_rel = parsed.get("macho_rel") or plist.get("CFBundleExecutable") or "main-binary"
-    if macho_bytes:
+    main_cov: dict[str, Any] = {"path": macho_rel, "status": "skipped", "encrypted": False}
+    if not macho_bytes:
+        main_cov["reason"] = str(
+            parsed.get("macho_skip_reason") or "main Mach-O binary not read from the archive"
+        )
+        cov["notes"].append(f"Main Mach-O binary not analysed: {main_cov['reason']}")
+    else:
         m_info = MACHO.parse_macho(macho_bytes)
-        if m_info is not None:
+        if m_info is None:
+            if len(macho_bytes) > MACHO.MACHO_MAX_BYTES:
+                main_cov["reason"] = (
+                    f"main binary exceeds the Mach-O parser cap "
+                    f"({len(macho_bytes)} > {MACHO.MACHO_MAX_BYTES} bytes)"
+                )
+                macho_summary = {
+                    "path": macho_rel,
+                    "parse_status": "skipped",
+                    "parse_reason": main_cov["reason"],
+                }
+            else:
+                main_cov["status"] = "error"
+                main_cov["reason"] = (
+                    "unrecognized Mach-O structure (invalid magic, truncated header, "
+                    "or no parsable FAT slice)"
+                )
+                macho_summary = {
+                    "path": macho_rel,
+                    "parse_status": "error",
+                    "parse_reason": main_cov["reason"],
+                }
+            cov["notes"].append(f"Main Mach-O binary coverage gap: {main_cov['reason']}")
+        else:
+            main_cov["status"] = "parsed"
+            main_cov["encrypted"] = bool(
+                m_info.has_encryption_info and m_info.cryptid not in (None, 0)
+            )
             raw_findings.extend(MACHO.evaluate_macho(m_info, rel_path=macho_rel, bundle_role="app"))
-            if m_info.has_encryption_info and m_info.cryptid not in (None, 0):
+            if main_cov["encrypted"]:
                 cov["string_rules_skipped_encrypted"] = True
                 cov["notes"].append(
-                    f"Main Mach-O binary is FairPlay-encrypted (cryptid={m_info.cryptid}); Mach-O string/ObjC-selector rules skipped"
+                    f"Main Mach-O binary is FairPlay-encrypted (cryptid={m_info.cryptid}); "
+                    "Mach-O string/ObjC-selector rules skipped"
                 )
-            # If code signature embedded entitlements differ or mobileprovision absent, evaluate those too
-            if m_info.entitlements and not prov_ents:
+            # Code-signature entitlements are evaluated on their own: a present
+            # provisioning profile never suppresses them, and when both sources
+            # exist their divergence is reported explicitly.
+            signed_ents = m_info.entitlements or {}
+            if signed_ents:
                 raw_findings.extend(
                     IPA.entitlement_findings(
-                        m_info.entitlements,
+                        signed_ents,
                         location=f"{macho_rel}#LC_CODE_SIGNATURE",
                     )
                 )
+            if prov_ents and signed_ents:
+                raw_findings.extend(
+                    IPA.entitlement_profile_mismatch_findings(
+                        prov_ents,
+                        signed_ents,
+                        location=macho_rel,
+                        prov_location=f"{parsed['app_prefix']}embedded.mobileprovision",
+                        signed_location=f"{macho_rel}#LC_CODE_SIGNATURE",
+                    )
+                )
             macho_summary = _summarize_macho(m_info, macho_rel)
+    cov["main_binary"] = main_cov
 
     # Evaluate embedded PlugIns/*.appex extensions (Info.plist, entitlements, Mach-O)
     ext_summaries: list[dict[str, Any]] = []
@@ -168,14 +223,29 @@ def analyse_ipa(
         ext_bytes = ext.get("macho_bytes") or b""
         if ext_bytes:
             ext_info = MACHO.parse_macho(ext_bytes)
-            if ext_info is not None:
-                ext_m_rel = str(ext.get("macho_rel") or ext_loc)
+            ext_m_rel = str(ext.get("macho_rel") or ext_loc)
+            if ext_info is None:
+                ext_sum["parse_status"] = "error"
+                ext_sum["parse_reason"] = "unrecognized Mach-O structure (invalid magic or truncated header)"
+                cov["notes"].append(f"Extension Mach-O {ext_m_rel} could not be parsed")
+            else:
                 raw_findings.extend(MACHO.evaluate_macho(ext_info, rel_path=ext_m_rel, bundle_role="extension"))
-                if ext_info.entitlements and not ext_ents:
+                ext_signed = ext_info.entitlements or {}
+                if ext_signed:
                     raw_findings.extend(
                         IPA.entitlement_findings(
-                            ext_info.entitlements,
+                            ext_signed,
                             location=f"{ext_m_rel}#LC_CODE_SIGNATURE",
+                        )
+                    )
+                if ext_ents and ext_signed:
+                    raw_findings.extend(
+                        IPA.entitlement_profile_mismatch_findings(
+                            ext_ents,
+                            ext_signed,
+                            location=ext_m_rel,
+                            prov_location=f"{ext_loc}/embedded.mobileprovision",
+                            signed_location=f"{ext_m_rel}#LC_CODE_SIGNATURE",
                         )
                     )
                 ext_sum.update(_summarize_macho(ext_info, ext_m_rel))
@@ -198,8 +268,12 @@ def analyse_ipa(
         fw_bytes = fw.get("macho_bytes") or b""
         if fw_bytes:
             fw_info = MACHO.parse_macho(fw_bytes)
-            if fw_info is not None:
-                fw_m_rel = str(fw.get("macho_rel") or fw_loc)
+            fw_m_rel = str(fw.get("macho_rel") or fw_loc)
+            if fw_info is None:
+                fw_sum["parse_status"] = "error"
+                fw_sum["parse_reason"] = "unrecognized Mach-O structure (invalid magic or truncated header)"
+                cov["notes"].append(f"Framework Mach-O {fw_m_rel} could not be parsed")
+            else:
                 raw_findings.extend(MACHO.evaluate_macho(fw_info, rel_path=fw_m_rel, bundle_role="framework"))
                 fw_sum.update(_summarize_macho(fw_info, fw_m_rel))
         fw_summaries.append(fw_sum)

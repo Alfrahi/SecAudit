@@ -506,7 +506,7 @@ class TestPrecisionHarness(unittest.TestCase):
         self.assertEqual(ov_ios["precision"], 1.0)
         self.assertEqual(ov_ios["recall"], 1.0)
         self.assertEqual(ov_ios["active_rules_total"], len(PH.active_ios_rule_ids()))
-        self.assertEqual(ov_ios["rules_with_positive_coverage"], 43)
+        self.assertEqual(ov_ios["rules_with_positive_coverage"], 44)
 
         out_merged = io.StringIO()
         with mock.patch("sys.stdout", out_merged):
@@ -522,8 +522,8 @@ class TestPrecisionHarness(unittest.TestCase):
         self.assertTrue(payload_merged["thresholds"]["passed"])
         ov_merged = payload_merged["overall"]
         self.assertEqual(ov_merged["fixtures"], 14)
-        self.assertEqual(ov_merged["active_rules_total"], 226)
-        self.assertEqual(ov_merged["rules_with_positive_coverage"], 226)
+        self.assertEqual(ov_merged["active_rules_total"], 227)
+        self.assertEqual(ov_merged["rules_with_positive_coverage"], 227)
         self.assertEqual(ov_merged["unlabelled_findings"], 0)
 
     def test_surface_recall_obfuscated_parity_and_cross_engine_merge(self):

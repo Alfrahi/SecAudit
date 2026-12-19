@@ -12,6 +12,7 @@ from .events import classify_ios_event, classify_ios_events, ios_event_observati
 from .ipa import (
     capacitor_plugin_findings,
     entitlement_findings,
+    entitlement_profile_mismatch_findings,
     inspect_ipa,
     is_ipa,
     missing_privacy_manifest_finding,
@@ -33,6 +34,7 @@ __all__ = [
     "classify_ios_event",
     "classify_ios_events",
     "entitlement_findings",
+    "entitlement_profile_mismatch_findings",
     "evaluate_macho",
     "inspect_ipa",
     "inventory_ipa",

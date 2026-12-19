@@ -24,6 +24,22 @@ from lib import report as R  # noqa: E402
 from lib import schema as SC  # noqa: E402
 
 
+def _nlist64_records(entries: list[tuple[str, int]]) -> tuple[bytes, bytes]:
+    """Build an nlist_64 symbol table + string table for ``(name, n_type)`` pairs.
+
+    Records carry a real ``n_strx`` offset into the string table so the parser
+    exercises true nlist semantics instead of zeroed placeholder entries.
+    ``n_type`` defaults to external-undefined (0x01) when only names are given.
+    """
+    strtab = bytearray(b"\x00")
+    recs = bytearray()
+    for name, n_type in entries:
+        strx = len(strtab)
+        strtab.extend(name.encode("ascii") + b"\x00")
+        recs.extend(struct.pack("<IBBHQ", strx, n_type, 1, 0, 0))
+    return bytes(recs), bytes(strtab)
+
+
 def _build_macho64(
     *,
     cputype: int = 0x0100000C,
@@ -44,8 +60,8 @@ def _build_macho64(
         cmd_enc = struct.pack("<IIIII", 0x2C, 24, 0x4000, 0x1000, cryptid) + b"\x00" * 4
         cmds_meta.append(("enc", cmd_enc))
     if symbols:
-        strtab = b"\x00" + b"\x00".join(s.encode("ascii") for s in symbols) + b"\x00"
-        cmds_meta.append(("sym", strtab))
+        nlist_table, strtab = _nlist64_records([(s, 0x01) for s in symbols])
+        cmds_meta.append(("sym", (nlist_table, strtab)))
     if entitlements is not None:
         ent_xml = plistlib.dumps(entitlements, fmt=plistlib.FMT_XML)
         ent_blob = struct.pack(">II", 0xFADE7171, 8 + len(ent_xml)) + ent_xml
@@ -70,13 +86,13 @@ def _build_macho64(
         if kind == "enc":
             load_cmds.append(blob)
         elif kind == "sym":
+            nlist_table, strtab = blob
             symoff = cursor
-            nlist_table = b"\x00" * (16 * len(symbols))
             tail_blobs.extend(nlist_table)
             cursor += len(nlist_table)
             stroff = cursor
-            strsize = len(blob)
-            tail_blobs.extend(blob)
+            strsize = len(strtab)
+            tail_blobs.extend(strtab)
             cursor += strsize
             load_cmds.append(struct.pack("<IIIIII", 0x2, 24, symoff, len(symbols), stroff, strsize))
         elif kind == "cs":
@@ -1753,16 +1769,24 @@ def _build_macho64_extended(
     filetype: int = 2,
     pie: bool = True,
     cryptid: int | None = 0,
-    symtab_syms: tuple[str, ...] = (),
+    symtab_syms: tuple[str | tuple[str, int], ...] = (),
     export_trie: bytes | None = None,
     bind_syms: tuple[str, ...] = (),
+    weak_bind_syms: tuple[str, ...] = (),
+    lazy_bind_syms: tuple[str, ...] = (),
     chained_fixup_syms: tuple[str, ...] = (),
     cstrings: tuple[str, ...] = (),
     objc_methnames: tuple[str, ...] = (),
     objc_classes: tuple[str, ...] = (),
     include_objc_classlist: bool = False,
+    entitlements: dict | None = None,
 ) -> bytes:
-    """Build a synthetic 64-bit little-endian Mach-O covering dyld tries, fixups, and ObjC sections."""
+    """Build a synthetic 64-bit little-endian Mach-O covering dyld tries, fixups, and ObjC sections.
+
+    ``symtab_syms`` entries are either plain names (emitted as external-undefined
+    imports, ``n_type=0x01``) or ``(name, n_type)`` pairs for exercising defined
+    (``0x0E`` local / ``0x0F`` external) and debug-stab (``0x64``) records.
+    """
     flags = 0x200000 if pie else 0x0
     cmds: list[bytes] = []
     tail = bytearray()
@@ -1786,9 +1810,11 @@ def _build_macho64_extended(
         sizeofcmds += 24
     if export_trie is not None:
         sizeofcmds += 16
-    if bind_syms:
+    if bind_syms or weak_bind_syms or lazy_bind_syms:
         sizeofcmds += 48
     if chained_fixup_syms:
+        sizeofcmds += 16
+    if entitlements is not None:
         sizeofcmds += 16
     if text_sects:
         sizeofcmds += 72 + 80 * len(text_sects)
@@ -1802,28 +1828,57 @@ def _build_macho64_extended(
         cmds.append(struct.pack("<IIIII", 0x2C, 24, 0x4000, 0x1000, cryptid) + b"\x00" * 4)
 
     if symtab_syms:
-        strtab = b"\x00" + b"\x00".join(s.encode("ascii") for s in symtab_syms) + b"\x00"
+        entries = [(s, 0x01) if isinstance(s, str) else (s[0], s[1]) for s in symtab_syms]
+        nlist_table, strtab = _nlist64_records(entries)
         symoff = cursor
-        nlist = b"\x00" * (16 * len(symtab_syms))
-        tail.extend(nlist)
-        cursor += len(nlist)
+        tail.extend(nlist_table)
+        cursor += len(nlist_table)
         stroff = cursor
         tail.extend(strtab)
         cursor += len(strtab)
-        cmds.append(struct.pack("<IIIIII", 0x2, 24, symoff, len(symtab_syms), stroff, len(strtab)))
+        cmds.append(struct.pack("<IIIIII", 0x2, 24, symoff, len(entries), stroff, len(strtab)))
+
+    if entitlements is not None:
+        ent_xml = plistlib.dumps(entitlements, fmt=plistlib.FMT_XML)
+        ent_blob = struct.pack(">II", 0xFADE7171, 8 + len(ent_xml)) + ent_xml
+        cs_off = 12 + 8
+        superblob = (
+            struct.pack(">III", 0xFADE0CC0, cs_off + len(ent_blob), 1)
+            + struct.pack(">II", 5, cs_off)
+            + ent_blob
+        )
+        cmds.append(struct.pack("<IIII", 0x1D, 16, cursor, len(superblob)))
+        tail.extend(superblob)
+        cursor += len(superblob)
 
     if export_trie is not None:
         cmds.append(struct.pack("<IIII", 0x80000033, 16, cursor, len(export_trie)))
         tail.extend(export_trie)
         cursor += len(export_trie)
 
-    if bind_syms:
-        b_blob = b"".join(b"\x40" + s.encode("ascii") + b"\x00\x90" for s in bind_syms) + b"\x00"
-        b_off = cursor
-        tail.extend(b_blob)
-        cursor += len(b_blob)
-        # LC_DYLD_INFO_ONLY: rebase(0,0), bind(b_off, len), weak(0,0), lazy(0,0), export(0,0)
-        cmds.append(struct.pack("<II10I", 0x80000022, 48, 0, 0, b_off, len(b_blob), 0, 0, 0, 0, 0, 0))
+    if bind_syms or weak_bind_syms or lazy_bind_syms:
+        def _bind_blob(syms: tuple[str, ...]) -> bytes:
+            if not syms:
+                return b""
+            return b"".join(b"\x40" + s.encode("ascii") + b"\x00\x90" for s in syms) + b"\x00"
+
+        b_blob = _bind_blob(bind_syms)
+        w_blob = _bind_blob(weak_bind_syms)
+        l_blob = _bind_blob(lazy_bind_syms)
+        b_off = cursor if b_blob else 0
+        if b_blob:
+            tail.extend(b_blob)
+            cursor += len(b_blob)
+        w_off = cursor if w_blob else 0
+        if w_blob:
+            tail.extend(w_blob)
+            cursor += len(w_blob)
+        l_off = cursor if l_blob else 0
+        if l_blob:
+            tail.extend(l_blob)
+            cursor += len(l_blob)
+        # LC_DYLD_INFO_ONLY: rebase(0,0), bind, weak, lazy, export(0,0)
+        cmds.append(struct.pack("<II10I", 0x80000022, 48, 0, 0, b_off, len(b_blob), w_off, len(w_blob), l_off, len(l_blob), 0, 0))
 
     if chained_fixup_syms:
         str_pool = bytearray()
@@ -2058,8 +2113,11 @@ class TestIosExpandedParity(unittest.TestCase):
             self.assertIn("XPLAT-XAMARIN-CLEARTEXT", {f["rule_id"] for f in xam_res["findings"]})
 
     def test_macho_dyld_trie_fixups_cstrings_objc_and_redaction(self) -> None:
-        # 1. Export-trie-only binary must NOT false-positive NO-CANARY / NO-ARC
-        trie = _build_test_export_trie(("_ExportedSym", "_system"))
+        # 1. Export-trie-only binary must NOT false-positive NO-CANARY / NO-ARC.
+        # An exported symbol is something the binary *provides*, so exported
+        # _system/_dlopen/_CC_MD5 must never satisfy the unsafe-import rules
+        # (those match undefined imports only).
+        trie = _build_test_export_trie(("_ExportedSym", "_system", "_dlopen", "_CC_MD5"))
         trie_bin = _build_macho64_extended(pie=True, cryptid=0, export_trie=trie)
         trie_info = IOS.parse_macho(trie_bin)
         self.assertIsNotNone(trie_info)
@@ -2072,7 +2130,9 @@ class TestIosExpandedParity(unittest.TestCase):
         trie_ids = {f["rule_id"] for f in IOS.evaluate_macho(trie_info)}
         self.assertNotIn("IOS-MACHO-NO-CANARY", trie_ids)
         self.assertNotIn("IOS-MACHO-NO-ARC", trie_ids)
-        self.assertIn("IOS-MACHO-COMMAND-EXEC-IMPORT", trie_ids)
+        self.assertNotIn("IOS-MACHO-COMMAND-EXEC-IMPORT", trie_ids)
+        self.assertNotIn("IOS-MACHO-DYNAMIC-LOADER-IMPORT", trie_ids)
+        self.assertNotIn("IOS-MACHO-WEAK-CRYPTO-IMPORT", trie_ids)
 
         # 2. Chained fixups + bind opcodes + __cstring + ObjC sections (unencrypted)
         raw_ghp = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890"
@@ -2471,6 +2531,368 @@ console.log(JSON.stringify({ emitted, blockInvocations, verifyUnpinEvents: emitt
             ]
             self.assertTrue(cleartext_tests)
             self.assertTrue(all(t["status"] == "partial" for t in cleartext_tests))
+
+
+def _patch_symtab_fields(
+    blob: bytes,
+    *,
+    symoff: int | None = None,
+    nsyms: int | None = None,
+    stroff: int | None = None,
+    strsize: int | None = None,
+) -> bytes:
+    """Rewrite LC_SYMTAB fields in a synthetic Mach-O to exercise malformed tables."""
+    data = bytearray(blob)
+    ncmds = struct.unpack_from("<I", data, 16)[0]  # mach_header_64 ncmds field
+    pos = 32
+    for _ in range(ncmds):
+        cmd, cmdsize = struct.unpack_from("<II", data, pos)
+        if cmd == 0x2:
+            if symoff is not None:
+                struct.pack_into("<I", data, pos + 8, symoff)
+            if nsyms is not None:
+                struct.pack_into("<I", data, pos + 12, nsyms)
+            if stroff is not None:
+                struct.pack_into("<I", data, pos + 16, stroff)
+            if strsize is not None:
+                struct.pack_into("<I", data, pos + 20, strsize)
+            return bytes(data)
+        pos += cmdsize
+    raise AssertionError("fixture has no LC_SYMTAB command")
+
+
+class TestIosSymbolSemanticsAndEntitlementProvenance(unittest.TestCase):
+    """Focused parser semantics: nlist symbol kinds, dyld import sources, and
+    code-signature vs provisioning entitlement provenance."""
+
+    def test_macho_nlist_kinds_distinguish_imports_from_defined_and_debug(self) -> None:
+        # n_type 0x01 = external undefined (import), 0x0F = external defined
+        # (export), 0x0E = local defined, 0x64 = debug stab.
+        bin_blob = _build_macho64_extended(
+            pie=True,
+            cryptid=0,
+            symtab_syms=(
+                ("_system", 0x01),       # genuine undefined import
+                ("_ExportedFn", 0x0F),   # defined external: not an import
+                ("_LocalFn", 0x0E),      # local defined: not an import
+                ("/src/app.m", 0x64),    # debug stab: never a symbol reference
+                ("_strcpy", 0x0E),       # unsafe-named local must not read as import
+                ("_dlopen", 0x0F),       # unsafe-named export must not read as import
+            ),
+        )
+        info = IOS.parse_macho(bin_blob)
+        self.assertIsNotNone(info)
+        assert info is not None
+        # Import semantics resolved (so absence claims are honest), even though
+        # the resolved undefined set holds a single symbol.
+        self.assertTrue(info.imports_resolved)
+        self.assertTrue(info.symbols_resolved)
+        self.assertFalse(info.has_canary)
+        self.assertFalse(info.has_arc)
+        ids = {f["rule_id"] for f in IOS.evaluate_macho(info)}
+        self.assertIn("IOS-MACHO-COMMAND-EXEC-IMPORT", ids)
+        self.assertNotIn("IOS-MACHO-BANNED-STRING-IMPORT", ids)
+        self.assertNotIn("IOS-MACHO-DYNAMIC-LOADER-IMPORT", ids)
+
+    def test_macho_unreadable_string_table_blocks_import_absence_claims(self) -> None:
+        # nsyms > 0 with an out-of-range string table: the import set cannot be
+        # named, so imports are unresolved and canary/ARC absence stays None.
+        bin_blob = _build_macho64_extended(pie=True, cryptid=0, symtab_syms=("_system",))
+        broken = _patch_symtab_fields(bin_blob, stroff=0, strsize=8)
+        info = IOS.parse_macho(broken)
+        self.assertIsNotNone(info)
+        assert info is not None
+        self.assertFalse(info.imports_resolved)
+        self.assertIsNone(info.has_canary)
+        self.assertIsNone(info.has_arc)
+        ids = {f["rule_id"] for f in IOS.evaluate_macho(info)}
+        self.assertNotIn("IOS-MACHO-NO-CANARY", ids)
+        self.assertNotIn("IOS-MACHO-NO-ARC", ids)
+        self.assertNotIn("IOS-MACHO-COMMAND-EXEC-IMPORT", ids)
+
+    def test_macho_empty_symbol_table_resolves_to_zero_imports(self) -> None:
+        # An empty symbol table genuinely resolves: zero imports, so the
+        # canary absence claim is valid and must fire.
+        bin_blob = _build_macho64_extended(pie=True, cryptid=0, symtab_syms=("_system",))
+        empty = _patch_symtab_fields(bin_blob, nsyms=0)
+        info = IOS.parse_macho(empty)
+        self.assertIsNotNone(info)
+        assert info is not None
+        self.assertTrue(info.imports_resolved)
+        self.assertFalse(info.has_canary)
+        ids = {f["rule_id"] for f in IOS.evaluate_macho(info)}
+        self.assertIn("IOS-MACHO-NO-CANARY", ids)
+
+    def test_macho_dyld_bind_weak_lazy_and_chained_fixup_imports_preserved(self) -> None:
+        # Without any symbol table, imports must come from the dyld structures:
+        # regular bind, weak bind, lazy bind, and chained fixups.
+        bin_blob = _build_macho64_extended(
+            pie=True,
+            cryptid=0,
+            bind_syms=("_CCCrypt",),
+            weak_bind_syms=("_popen", "_dlopen"),
+            lazy_bind_syms=("_strcpy",),
+            chained_fixup_syms=("_CC_MD5",),
+        )
+        info = IOS.parse_macho(bin_blob)
+        self.assertIsNotNone(info)
+        assert info is not None
+        self.assertTrue(info.imports_resolved)
+        self.assertFalse(info.has_canary)
+        ids = {f["rule_id"] for f in IOS.evaluate_macho(info)}
+        self.assertIn("IOS-MACHO-CRYPTO-CCRYPT", ids)
+        self.assertIn("IOS-MACHO-COMMAND-EXEC-IMPORT", ids)      # _popen (weak bind)
+        self.assertIn("IOS-MACHO-BANNED-STRING-IMPORT", ids)     # _strcpy (lazy bind)
+        self.assertIn("IOS-MACHO-WEAK-CRYPTO-IMPORT", ids)       # _CC_MD5 (chained fixups)
+        self.assertIn("IOS-MACHO-DYNAMIC-LOADER-IMPORT", ids)    # _dlopen (weak bind)
+
+    def test_signed_entitlements_evaluated_independently_of_provisioning(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cfg = C.as_config({"paths": {"work": str(root / "work"), "reports": str(root / "reports")}})
+
+            # Signature-only: signed entitlements evaluated without any profile
+            ipa_sig = root / "SigOnly.ipa"
+            _write_synthetic_ipa(
+                ipa_sig,
+                plist_obj={"CFBundleIdentifier": "com.example.sigonly", "CFBundleExecutable": "SigOnly"},
+                macho_blob=_build_macho64(pie=True, cryptid=0, entitlements={"get-task-allow": True}),
+            )
+            res_sig = IOS.analyse_ipa(ipa_sig, cfg=cfg)
+            sig_rules = {f["rule_id"]: f for f in res_sig["findings"]}
+            self.assertIn("IOS-ENT-DEBUGGABLE", sig_rules)
+            self.assertTrue(sig_rules["IOS-ENT-DEBUGGABLE"]["location"].endswith("#LC_CODE_SIGNATURE"))
+            self.assertNotIn("IOS-ENT-PROFILE-MISMATCH", sig_rules)
+            self.assertEqual(res_sig["macho"]["entitlement_keys"], ["get-task-allow"])
+
+            # Profile-only: provisioning evaluated alone, no mismatch
+            ipa_prov = root / "ProvOnly.ipa"
+            _write_synthetic_ipa(
+                ipa_prov,
+                plist_obj={"CFBundleIdentifier": "com.example.provonly", "CFBundleExecutable": "ProvOnly"},
+                macho_blob=_build_macho64(pie=True, cryptid=0),
+                mobileprovision_ents={"get-task-allow": True},
+            )
+            res_prov = IOS.analyse_ipa(ipa_prov, cfg=cfg)
+            prov_rules = {f["rule_id"]: f for f in res_prov["findings"]}
+            self.assertIn("IOS-ENT-DEBUGGABLE", prov_rules)
+            self.assertTrue(prov_rules["IOS-ENT-DEBUGGABLE"]["location"].endswith("embedded.mobileprovision"))
+            self.assertNotIn("IOS-ENT-PROFILE-MISMATCH", prov_rules)
+
+            # Agreeing sources: both evaluated, no mismatch raised
+            ipa_agree = root / "Agree.ipa"
+            shared = {"com.apple.security.application-groups": ["group.com.example.shared"]}
+            _write_synthetic_ipa(
+                ipa_agree,
+                plist_obj={"CFBundleIdentifier": "com.example.agree", "CFBundleExecutable": "Agree"},
+                macho_blob=_build_macho64(pie=True, cryptid=0, entitlements=shared),
+                mobileprovision_ents=shared,
+            )
+            res_agree = IOS.analyse_ipa(ipa_agree, cfg=cfg)
+            agree_rules = {f["rule_id"]: f for f in res_agree["findings"]}
+            self.assertIn("IOS-ENT-APP-GROUPS", agree_rules)
+            self.assertNotIn("IOS-ENT-PROFILE-MISMATCH", agree_rules)
+
+            # Conflicting sources: signed entitlements evaluated independently,
+            # provisioning kept as secondary evidence, and the mismatch explicit
+            ipa_conf = root / "Conflict.ipa"
+            _write_synthetic_ipa(
+                ipa_conf,
+                plist_obj={"CFBundleIdentifier": "com.example.conflict", "CFBundleExecutable": "Conflict"},
+                macho_blob=_build_macho64(pie=True, cryptid=0, entitlements={"get-task-allow": True}),
+                mobileprovision_ents={"keychain-access-groups": ["TEAM.com.example.conflict"]},
+            )
+            res_conf = IOS.analyse_ipa(ipa_conf, cfg=cfg)
+            conf_rules = {f["rule_id"]: f for f in res_conf["findings"]}
+            self.assertIn("IOS-ENT-DEBUGGABLE", conf_rules)
+            self.assertTrue(conf_rules["IOS-ENT-DEBUGGABLE"]["location"].endswith("#LC_CODE_SIGNATURE"))
+            self.assertIn("IOS-ENT-KEYCHAIN-GROUPS", conf_rules)
+            self.assertTrue(conf_rules["IOS-ENT-KEYCHAIN-GROUPS"]["location"].endswith("embedded.mobileprovision"))
+            mm = conf_rules["IOS-ENT-PROFILE-MISMATCH"]
+            self.assertEqual(mm["confidence"], "confirmed")
+            self.assertEqual(mm["extra"]["extra_in_signature"], ["get-task-allow"])
+            self.assertEqual(mm["extra"]["missing_from_signature"], ["keychain-access-groups"])
+
+            # Shared key carrying a different value is reported as a divergence
+            ipa_val = root / "ValueDiff.ipa"
+            _write_synthetic_ipa(
+                ipa_val,
+                plist_obj={"CFBundleIdentifier": "com.example.valdiff", "CFBundleExecutable": "ValueDiff"},
+                macho_blob=_build_macho64(
+                    pie=True, cryptid=0, entitlements={"aps-environment": "development"}
+                ),
+                mobileprovision_ents={"aps-environment": "production"},
+            )
+            res_val = IOS.analyse_ipa(ipa_val, cfg=cfg)
+            val_rules = {f["rule_id"]: f for f in res_val["findings"]}
+            mm_val = val_rules["IOS-ENT-PROFILE-MISMATCH"]
+            self.assertEqual(
+                [c["key"] for c in mm_val["extra"]["changed_values"]],
+                ["aps-environment"],
+            )
+            self.assertEqual(mm_val["extra"]["changed_values"][0]["provisioning"], '"production"')
+            self.assertEqual(mm_val["extra"]["changed_values"][0]["signature"], '"development"')
+
+    def test_extension_entitlement_conflict_reported(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cfg = C.as_config({"paths": {"work": str(root / "work"), "reports": str(root / "reports")}})
+            ext_plist = {
+                "CFBundleIdentifier": "com.example.shareext",
+                "CFBundleExecutable": "NoteExt",
+                "NSExtension": {"NSExtensionPointIdentifier": "com.apple.share-services"},
+            }
+            ipa_path = root / "ExtConflict.ipa"
+            _write_synthetic_ipa(
+                ipa_path,
+                plist_obj={"CFBundleIdentifier": "com.example.extconf", "CFBundleExecutable": "MainApp"},
+                macho_blob=_build_macho64(pie=True, cryptid=0),
+                extra_files={
+                    "PlugIns/NoteExt.appex/Info.plist": plistlib.dumps(ext_plist),
+                    "PlugIns/NoteExt.appex/NoteExt": _build_macho64_extended(
+                        pie=True, cryptid=0, entitlements={"get-task-allow": True}
+                    ),
+                    "PlugIns/NoteExt.appex/embedded.mobileprovision": (
+                        b"\x30\x82\x00\x10"
+                        + plistlib.dumps(
+                            {"Entitlements": {"keychain-access-groups": ["TEAM.com.example.shareext"]}},
+                            fmt=plistlib.FMT_XML,
+                        )
+                    ),
+                },
+            )
+            res = IOS.analyse_ipa(ipa_path, cfg=cfg)
+            ext_rules = {
+                f["rule_id"]: f for f in res["findings"]
+                if "NoteExt" in str(f.get("location") or "")
+            }
+            self.assertIn("IOS-ENT-DEBUGGABLE", ext_rules)
+            self.assertTrue(ext_rules["IOS-ENT-DEBUGGABLE"]["location"].endswith("#LC_CODE_SIGNATURE"))
+            self.assertIn("IOS-ENT-KEYCHAIN-GROUPS", ext_rules)
+            mm = ext_rules["IOS-ENT-PROFILE-MISMATCH"]
+            self.assertEqual(mm["location"], "Payload/TestApp.app/PlugIns/NoteExt.appex/NoteExt")
+            self.assertEqual(mm["extra"]["extra_in_signature"], ["get-task-allow"])
+            self.assertEqual(mm["extra"]["missing_from_signature"], ["keychain-access-groups"])
+
+    def test_main_binary_parse_skip_and_encrypted_state_recorded_in_coverage(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cfg = C.as_config({"paths": {"work": str(root / "work"), "reports": str(root / "reports")}})
+
+            # Malformed main binary: read succeeds, parse fails -> explicit error
+            ipa_bad = root / "BadMacho.ipa"
+            _write_synthetic_ipa(
+                ipa_bad,
+                plist_obj={"CFBundleIdentifier": "com.example.badmacho", "CFBundleExecutable": "BadMacho"},
+                macho_blob=b"NOT-A-MACHO-IMAGE-PAYLOAD",
+            )
+            res_bad = IOS.analyse_ipa(ipa_bad, cfg=cfg)
+            main_bad = res_bad["coverage"]["main_binary"]
+            self.assertEqual(main_bad["status"], "error")
+            self.assertIn("unrecognized Mach-O", main_bad["reason"])
+            self.assertFalse(main_bad["encrypted"])
+            self.assertEqual(res_bad["macho"]["parse_status"], "error")
+            self.assertTrue(
+                any("coverage gap" in n for n in res_bad["coverage"]["notes"]),
+                "parse failure must leave a coverage note",
+            )
+
+            # Missing main binary: recorded skip with its reason
+            ipa_missing = root / "NoBinary.ipa"
+            _write_synthetic_ipa(
+                ipa_missing,
+                plist_obj={"CFBundleIdentifier": "com.example.nobin"},
+            )
+            res_missing = IOS.analyse_ipa(ipa_missing, cfg=cfg)
+            main_missing = res_missing["coverage"]["main_binary"]
+            self.assertEqual(main_missing["status"], "skipped")
+            self.assertIn("CFBundleExecutable", main_missing["reason"])
+
+            # Main binary over the bounded reader cap: recorded skip, no crash
+            ipa_cap = root / "Capped.ipa"
+            _write_synthetic_ipa(
+                ipa_cap,
+                plist_obj={"CFBundleIdentifier": "com.example.capped", "CFBundleExecutable": "Capped"},
+                macho_blob=_build_macho64(pie=True, cryptid=0),
+            )
+            parsed_cap = IOS.inspect_ipa(ipa_cap, max_binary_bytes=16)
+            self.assertEqual(parsed_cap["macho_status"], "skipped")
+            self.assertIn("exceeds cap", parsed_cap["macho_skip_reason"])
+            self.assertEqual(parsed_cap["macho_bytes"], b"")
+
+            # FairPlay-encrypted main binary keeps explicit encrypted state
+            ipa_enc = root / "Encrypted2.ipa"
+            _write_synthetic_ipa(
+                ipa_enc,
+                plist_obj={"CFBundleIdentifier": "com.example.enc2", "CFBundleExecutable": "Encrypted"},
+                macho_blob=_build_macho64(pie=True, cryptid=1, symbols=("_objc_release",)),
+            )
+            res_enc = IOS.analyse_ipa(ipa_enc, cfg=cfg)
+            main_enc = res_enc["coverage"]["main_binary"]
+            self.assertEqual(main_enc["status"], "parsed")
+            self.assertTrue(main_enc["encrypted"])
+            self.assertTrue(res_enc["coverage"]["string_rules_skipped_encrypted"])
+
+    def test_extension_and_framework_binary_parse_failure_recorded(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            cfg = C.as_config({"paths": {"work": str(root / "work"), "reports": str(root / "reports")}})
+            ipa_path = root / "BadSubBins.ipa"
+            _write_synthetic_ipa(
+                ipa_path,
+                plist_obj={"CFBundleIdentifier": "com.example.badsubbins", "CFBundleExecutable": "MainApp"},
+                macho_blob=_build_macho64(pie=True, cryptid=0),
+                extra_files={
+                    "PlugIns/Broken.appex/Info.plist": plistlib.dumps(
+                        {"CFBundleIdentifier": "com.example.broken"}
+                    ),
+                    "PlugIns/Broken.appex/Broken": b"GARBAGE-NOT-A-MACHO",
+                    "Frameworks/BrokenFW.framework/Info.plist": plistlib.dumps(
+                        {"CFBundleIdentifier": "com.example.brokenfw"}
+                    ),
+                    "Frameworks/BrokenFW.framework/BrokenFW": b"GARBAGE-NOT-A-MACHO",
+                },
+            )
+            res = IOS.analyse_ipa(ipa_path, cfg=cfg)
+            ext_sum = res["sub_bundles"]["app_extensions"][0]
+            fw_sum = res["sub_bundles"]["frameworks"][0]
+            self.assertEqual(ext_sum["parse_status"], "error")
+            self.assertIn("unrecognized Mach-O", ext_sum["parse_reason"])
+            self.assertEqual(fw_sum["parse_status"], "error")
+            self.assertIn("unrecognized Mach-O", fw_sum["parse_reason"])
+
+    def test_macho_32bit_nlist_records_distinguish_imports_from_defined(self) -> None:
+        # The 12-byte nlist (32-bit) record path: external-undefined reads as a
+        # true import, local-defined does not.
+        def _macho32(n_type: int) -> bytes:
+            strtab = b"\x00_system\x00"
+            nlist = struct.pack("<IBBII", 1, n_type, 1, 0, 0)
+            enc = struct.pack("<IIIII", 0x21, 20, 0x4000, 0x1000, 0)
+            symoff = 28 + 20 + 24
+            symcmd = struct.pack("<IIIIII", 0x2, 24, symoff, 1, symoff + len(nlist), len(strtab))
+            return (
+                struct.pack("<IIIIIII", 0xFEEDFACE, 12, 0, 2, 2, 44, 0x200000)
+                + enc + symcmd + nlist + strtab
+            )
+
+        info = IOS.parse_macho(_macho32(0x01))
+        self.assertIsNotNone(info)
+        assert info is not None
+        self.assertEqual(info.arch, "arm")
+        self.assertFalse(info.is_64bit)
+        self.assertTrue(info.imports_resolved)
+        self.assertIn("system", info.unsafe_imports.get("IOS-MACHO-COMMAND-EXEC-IMPORT", []))
+
+        local_info = IOS.parse_macho(_macho32(0x0E))
+        self.assertIsNotNone(local_info)
+        assert local_info is not None
+        self.assertTrue(local_info.imports_resolved)
+        self.assertNotIn("IOS-MACHO-COMMAND-EXEC-IMPORT", local_info.unsafe_imports)
+
+    def test_macho_parser_cap_covers_ipa_binary_cap(self) -> None:
+        # The parser cap must never sit below the archive reader cap, or a
+        # main binary accepted for analysis could be silently refused.
+        self.assertGreaterEqual(IOS.macho.MACHO_MAX_BYTES, IOS.ipa.IPA_MAX_BINARY_BYTES)
 
 
 class TestIosDynamicEventCaps(unittest.TestCase):

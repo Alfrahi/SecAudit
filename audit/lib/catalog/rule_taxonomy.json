@@ -3164,7 +3164,7 @@
       ]
     }
   },
-  "ios_rule_count": 56,
+  "ios_rule_count": 57,
   "ios_rules": {
     "DYN-IOS-AUTH-BIOMETRIC": {
       "masvs": "MASVS-AUTH-2",
@@ -3395,6 +3395,19 @@
       "mastg_tests": [],
       "cwe": [
         "CWE-250"
+      ]
+    },
+    "IOS-ENT-PROFILE-MISMATCH": {
+      "masvs": "MASVS-RESILIENCE-1",
+      "maswe": [
+        "MASWE-0061",
+        "MASWE-0063"
+      ],
+      "mastg_tests": [
+        "MASTG-TEST-0268"
+      ],
+      "cwe": [
+        "CWE-347"
       ]
     },
     "IOS-MACHO-ALLOW-ANY-HTTPS": {

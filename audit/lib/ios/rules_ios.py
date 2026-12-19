@@ -692,6 +692,30 @@ IOS_RULE_META: dict[str, dict[str, str]] = {
         "remediation": "Remove privileged debug/sandbox-bypass entitlements from production binaries.",
         "verify": "Inspect codesign entitlements and provisioning profiles for disallowed keys.",
     },
+    "IOS-ENT-PROFILE-MISMATCH": {
+        "title": "Code-signature entitlements diverge from provisioning profile",
+        "severity": "medium",
+        "masvs": "MASVS-RESILIENCE-1",
+        "cwe": "CWE-347",
+        "description": (
+            "Entitlements embedded in the Mach-O LC_CODE_SIGNATURE blob differ from the "
+            "Entitlements granted by embedded.mobileprovision: a key exists in one source "
+            "only, or a shared key carries a different value."
+        ),
+        "impact": (
+            "A binary re-signed outside its provisioning profile may exercise capabilities the "
+            "profile never granted (or have lost granted ones); entitlement gating can no longer "
+            "be trusted from either source alone."
+        ),
+        "remediation": (
+            "Rebuild and re-sign the app so code-signature entitlements match the provisioning "
+            "profile exactly, and ship profiles generated for the final signing identity."
+        ),
+        "verify": (
+            "Compare codesign -d --entitlements :- output with the embedded.mobileprovision "
+            "Entitlements dictionary for every bundled binary."
+        ),
+    },
     "IOS-MACHO-CLEARTEXT": {
         "title": "Cleartext HTTP/WS endpoint in Mach-O __cstring literals",
         "severity": "medium",

@@ -267,6 +267,8 @@ def inspect_ipa(ipa_path: Path, *, max_binary_bytes: int = IPA_MAX_BINARY_BYTES)
     provision_doc: dict[str, Any] = {}
     macho_bytes: bytes = b""
     macho_rel = ""
+    macho_status = "skipped"
+    macho_skip_reason = "CFBundleExecutable missing or invalid"
     framework = {"name": "native", "language": "Swift/Objective-C", "opaque": False, "evidence": []}
     bundle_assets: dict[str, bytes] = {}
     app_prefix = ""
@@ -325,9 +327,26 @@ def inspect_ipa(ipa_path: Path, *, max_binary_bytes: int = IPA_MAX_BINARY_BYTES)
         exe_name = _validate_bundle_executable(info_plist.get("CFBundleExecutable"), label="CFBundleExecutable")
         if exe_name:
             candidate_bin = app_prefix + exe_name
-            if candidate_bin in by_name and not by_name[candidate_bin].is_dir():
-                macho_rel = f"Payload/{app_bundle_name}/{exe_name}"
-                macho_bytes = _read_member_bounded(zf, by_name[candidate_bin], max_binary_bytes)
+            zi_bin = by_name.get(candidate_bin)
+            if zi_bin is None:
+                macho_skip_reason = f"main binary {exe_name!r} not present in the archive"
+            elif zi_bin.is_dir():
+                macho_skip_reason = f"main binary {exe_name!r} is a directory entry"
+            else:
+                # A main binary rejected by the bounded size reader is recorded
+                # as a skip (with its reason) instead of failing the whole
+                # inspection; name/path validation for every archive member
+                # already happened above.
+                try:
+                    macho_bytes = _read_member_bounded(zf, zi_bin, max_binary_bytes)
+                    macho_rel = f"Payload/{app_bundle_name}/{exe_name}"
+                    if macho_bytes:
+                        macho_status = "read"
+                        macho_skip_reason = ""
+                    else:
+                        macho_skip_reason = f"main binary {exe_name!r} is empty"
+                except ValueError as exc:
+                    macho_skip_reason = str(exc)
 
         rel_names = [n[len(app_prefix) :] for n in safe_names if n.startswith(app_prefix)]
         framework = _detect_ios_framework(safe_names, app_prefix)
@@ -570,6 +589,8 @@ def inspect_ipa(ipa_path: Path, *, max_binary_bytes: int = IPA_MAX_BINARY_BYTES)
         "provision_entitlements": dict(provision_doc.get("Entitlements") or {}),
         "macho_rel": macho_rel,
         "macho_bytes": macho_bytes,
+        "macho_status": macho_status,
+        "macho_skip_reason": macho_skip_reason,
         "framework": framework,
         "bundle_assets": bundle_assets,
         "entries": len(safe_names),
@@ -1044,3 +1065,78 @@ def entitlement_findings(entitlements: dict[str, Any], location: str = "entitlem
             )
         )
     return out
+
+
+def _entitlement_value_repr(value: Any) -> str:
+    """Canonical string form of a plist entitlement value for comparison."""
+    try:
+        return json.dumps(value, sort_keys=True, default=str)
+    except (TypeError, ValueError):
+        return str(value)
+
+
+def entitlement_profile_mismatch_findings(
+    prov_entitlements: dict[str, Any],
+    signed_entitlements: dict[str, Any],
+    *,
+    location: str = "bundle",
+    prov_location: str = "embedded.mobileprovision",
+    signed_location: str = "LC_CODE_SIGNATURE",
+) -> list[dict[str, Any]]:
+    """Compare provisioning-profile and code-signature entitlement dictionaries.
+
+    The embedded.mobileprovision Entitlements declare what the profile grants
+    while the LC_CODE_SIGNATURE blob carries what the binary was actually
+    signed with; a divergence (a key present in one source only, or a shared
+    key carrying a different value) means the binary was re-signed outside the
+    provisioned identity.  Values are compared canonically and rendered
+    redacted; only key names enter structured extras.
+    """
+    if (
+        not isinstance(prov_entitlements, dict)
+        or not isinstance(signed_entitlements, dict)
+        or not prov_entitlements
+        or not signed_entitlements
+    ):
+        return []
+    prov_keys = set(prov_entitlements)
+    signed_keys = set(signed_entitlements)
+    extra_in_signature = sorted(signed_keys - prov_keys)
+    missing_from_signature = sorted(prov_keys - signed_keys)
+    changed: list[dict[str, str]] = []
+    for key in sorted(prov_keys & signed_keys):
+        prov_repr = _entitlement_value_repr(prov_entitlements[key])
+        signed_repr = _entitlement_value_repr(signed_entitlements[key])
+        if prov_repr != signed_repr:
+            changed.append({
+                "key": key,
+                "provisioning": C.redact(prov_repr)[:160],
+                "signature": C.redact(signed_repr)[:160],
+            })
+    if not extra_in_signature and not missing_from_signature and not changed:
+        return []
+    parts: list[str] = []
+    if extra_in_signature:
+        parts.append(f"signed but not provisioned: {', '.join(extra_in_signature[:8])}")
+    if missing_from_signature:
+        parts.append(f"provisioned but not signed: {', '.join(missing_from_signature[:8])}")
+    if changed:
+        parts.append("value diverges: " + ", ".join(c["key"] for c in changed[:8]))
+    return [
+        _mk_ipa_finding(
+            "IOS-ENT-PROFILE-MISMATCH",
+            "confirmed",
+            (
+                f"code-signature entitlements ({signed_location}) diverge from provisioning "
+                f"profile ({prov_location}): " + "; ".join(parts)
+            ),
+            location=location,
+            extra={
+                "extra_in_signature": extra_in_signature,
+                "missing_from_signature": missing_from_signature,
+                "changed_values": changed,
+                "prov_location": prov_location,
+                "signed_location": signed_location,
+            },
+        )
+    ]

@@ -1442,7 +1442,7 @@ differ. Nothing is executed; the bundle is parsed, never installed.
 | Stage | Runs for `.ipa`? | Notes |
 |---|---|---|
 | `inventory` | yes | `lib/ios/analyse.py:inventory_ipa()` — bundle id, display name, short/build version, `MinimumOSVersion`, executable name, framework fingerprint, ZIP entry count, SHA-256 → `inventory.json` |
-| `static` | yes | `lib/ios/{ipa,macho,rules_ios,analyse}.py` — Info.plist, entitlements, `PrivacyInfo.xcprivacy`, bounded Mach-O parsing, the 56-rule iOS catalogue below + cross-platform bundle extraction |
+| `static` | yes | `lib/ios/{ipa,macho,rules_ios,analyse}.py` — Info.plist, entitlements, `PrivacyInfo.xcprivacy`, bounded Mach-O parsing, the 57-rule iOS catalogue below + cross-platform bundle extraction |
 | `apkid`, `sca` | **no** | Android-only (DEX/YARA). Skipped cleanly and recorded as not applicable, never as a failure |
 | `sbom` | yes | `Frameworks/*.framework/Info.plist` (+ framework binary SHA-1), CocoaPods (`Podfile.lock` / `Manifest.lock`), SwiftPM (`Package.resolved`) |
 | optional plugins | some | the three analyzers that declare `"platforms": ["android", "ios"]` (`osv_scanner`, `syft`, `mitmproxy`); the Android-only ones are skipped, not run against an iOS target |
@@ -1465,15 +1465,23 @@ Android-only and are logged and ignored on iOS.
   UI snapshotting, registered custom URL schemes, `LSApplicationQueriesSchemes`,
   document types / open-in-place handlers, privacy usage descriptions, and
   embedded `.appex` extensions.
-* **Entitlements** — `get-task-allow` (debuggable), App Groups, Keychain access
-  groups, iCloud containers, associated domains, development
-  `aps-environment`, and privileged-sandbox / code-signing bypasses.
+* **Entitlements** — read from `embedded.mobileprovision` and, independently,
+  from the binary's `LC_CODE_SIGNATURE` blob: `get-task-allow` (debuggable),
+  App Groups, Keychain access groups, iCloud containers, associated domains,
+  development `aps-environment`, and privileged-sandbox / code-signing
+  bypasses; when both sources are present, a profile/signature divergence
+  (keys granted in only one source, or shared keys with different values) is
+  reported explicitly.
 * **`PrivacyInfo.xcprivacy`** — Required Reason API declarations, tracking and
   linked-data declarations, and a *missing* privacy manifest.
 * **Mach-O** (main binary, embedded frameworks, app extensions) — bounded
   pure-Python parsing of headers, load commands and segments: PIE, stack-canary
   symbols, ARC, FairPlay `cryptid`, `__cstring` literals, and imported symbols
-  (banned C string functions, `_dlopen`/`_dlsym`, `CCCrypt`, command execution).
+  (banned C string functions, `_dlopen`/`_dlsym`, `CCCrypt`, command execution;
+  only undefined symbol-table and dyld-bind imports count — exports and
+  locally defined symbols do not). A main binary that is missing, over the
+  size cap, or unparseable is recorded as an explicit coverage gap rather than
+  silently skipped.
 * **Cross-platform assets** — `Frameworks/App.framework/App`,
   Unity `global-metadata.dat`, `*.jsbundle`, and bundled Capacitor/Cordova
   native bridge plugins.
@@ -1530,12 +1538,12 @@ The 10 s run asserts `dynamic/findings.json` is written and complete,
 inside `dynamic.max_events`. Manual by design — no CI wiring, and only for
 apps you are authorized to test.
 
-### iOS rule catalogue (56)
+### iOS rule catalogue (57)
 
-`IOS_RULE_META` in `audit/lib/ios/rules_ios.py`. 43 are static (Info.plist,
+`IOS_RULE_META` in `audit/lib/ios/rules_ios.py`. 44 are static (Info.plist,
 entitlements, privacy manifest, Mach-O, cross-platform) and 13 are runtime
 (`DYN-IOS-*`, emitted by the hooks above). Severity split: 10 `high`,
-17 `medium`, 7 `low`, 22 `info`; 3 are positive controls
+18 `medium`, 7 `low`, 22 `info`; 3 are positive controls
 (`IOS_POSITIVE_IDS`) and 1 is redaction-registered (`IOS_REDACT_RULES`).
 `DYN-IOS-*` rows are contract rows — their confidence is set per event in
 `lib/ios/events.py`, not by a rule default.
@@ -1549,6 +1557,7 @@ entitlements, privacy manifest, Mach-O, cross-platform) and 13 are runtime
 | `IOS-ENT-ICLOUD` | iCloud container / key-value storage entitlement declared | low | MASVS-STORAGE-2 | CWE-312 |
 | `IOS-ENT-KEYCHAIN-GROUPS` | Shared Keychain access groups declared | info | MASVS-STORAGE-1 | — |
 | `IOS-ENT-PRIVILEGED-SANDBOX` | Privileged sandbox or code-signing bypass entitlement present | high | MASVS-RESILIENCE-1 | CWE-250 |
+| `IOS-ENT-PROFILE-MISMATCH` | Code-signature entitlements diverge from provisioning profile | medium | MASVS-RESILIENCE-1 | CWE-347 |
 | `IOS-PLIST-ATS-ARBITRARY-LOADS` | App Transport Security allows arbitrary cleartext loads | high | MASVS-NETWORK-1 | CWE-319 |
 | `IOS-PLIST-ATS-WEAK-TLS` | App Transport Security weakens TLS version or forward secrecy | medium | MASVS-NETWORK-1 | CWE-326 |
 | `IOS-PLIST-BACKGROUND-SNAPSHOT` | iOS background UI snapshotting not disabled in Info.plist | low | MASVS-PLATFORM-3 | CWE-200 |
@@ -3311,7 +3320,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (2232 passed, 7 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (2242 passed, 7 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

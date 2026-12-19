@@ -2,6 +2,10 @@
   "Payload/VulnApp.app/VulnApp": {
     "pie": false,
     "cryptid": 0,
+    "entitlements": {
+      "get-task-allow": true,
+      "keychain-access-groups": ["$(AppIdentifierPrefix)com.secaudit.ios.vuln"]
+    },
     "symbols": [
       "_objc_msgSend",
       "_strcpy",
