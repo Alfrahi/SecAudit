@@ -1,6 +1,6 @@
 {
   "schema_version": "1.0.0",
-  "rule_count": 241,
+  "rule_count": 242,
   "rules": {
     "AUTH-AUTOFILL-BLOCKED": {
       "masvs": "MASVS-AUTH-1",
@@ -3151,6 +3151,16 @@
       ],
       "cwe": [
         "CWE-798"
+      ]
+    },
+    "MANIFEST-WEAK-PERM-GUARD": {
+      "masvs": "MASVS-PLATFORM-2",
+      "maswe": [
+        "MASWE-0033"
+      ],
+      "mastg_tests": [],
+      "cwe": [
+        "CWE-926"
       ]
     }
   },

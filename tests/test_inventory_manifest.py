@@ -728,6 +728,72 @@ class TestManifestExportedPartition(unittest.TestCase):
         self.assertTrue(any("com.example.LauncherService" in ev for ev in no_perm_names))
         self.assertTrue(any("com.example.LauncherReceiver" in ev for ev in no_perm_names))
 
+    def test_platform_normal_guard_stays_visible_as_weak_guard(self):
+        # A normal protectionLevel platform permission is granted to every
+        # requesting app, so it must not silence the exported-component
+        # evidence the way a signature guard does.
+        data = {
+            "flags": {},
+            "components": [
+                {
+                    "tag": "service",
+                    "name": "com.example.SyncService",
+                    "exported": True,
+                    "permission": "android.permission.INTERNET",
+                },
+                {
+                    "tag": "activity",
+                    "name": "com.example.CameraActivity",
+                    "exported": True,
+                    "permission": "android.permission.CAMERA",
+                },
+            ],
+            "deeplinks": [],
+            "custom_perms": [],
+            "uses_permissions": ["android.permission.INTERNET", "android.permission.CAMERA"],
+        }
+        findings = S.manifest_findings(data, [], None)
+        self.assertFalse(any(f.rule_id == "MANIFEST-EXPORTED-NO-PERM" for f in findings))
+        weak = [f for f in findings if f.rule_id == "MANIFEST-WEAK-PERM-GUARD"]
+        self.assertEqual(len(weak), 1)
+        self.assertEqual(weak[0].severity, "high")  # service surface
+        self.assertIn("com.example.SyncService", weak[0].evidence)
+        self.assertIn("android.permission.INTERNET", weak[0].evidence)
+        self.assertNotIn("com.example.CameraActivity", weak[0].evidence)
+
+    def test_inherited_platform_normal_guard_reports_inheritance(self):
+        data = {
+            "flags": {"permission": "android.permission.INTERNET"},
+            "components": [{
+                "tag": "service",
+                "name": "com.example.InheritedService",
+                "exported": True,
+            }],
+            "deeplinks": [],
+            "custom_perms": [],
+            "uses_permissions": ["android.permission.INTERNET"],
+        }
+        findings = S.manifest_findings(data, [], None)
+        weak = [f for f in findings if f.rule_id == "MANIFEST-WEAK-PERM-GUARD"]
+        self.assertEqual(len(weak), 1)
+        self.assertIn("inherited via <application android:permission>", weak[0].evidence)
+
+    def test_signature_guarded_component_stays_clean(self):
+        data = {
+            "flags": {},
+            "components": [{
+                "tag": "service",
+                "name": "com.example.SigService",
+                "exported": True,
+                "permission": "com.example.SIG_PERM",
+            }],
+            "deeplinks": [],
+            "custom_perms": [{"name": "com.example.SIG_PERM", "protectionLevel": "signature"}],
+        }
+        findings = S.manifest_findings(data, [], None)
+        self.assertFalse(any(f.rule_id == "MANIFEST-WEAK-PERM-GUARD" for f in findings))
+        self.assertFalse(any(f.rule_id == "MANIFEST-EXPORTED-NO-PERM" for f in findings))
+
 
 class TestFrameworkDetection(unittest.TestCase):
     """Framework fingerprinting must be evidence-based and never scored."""

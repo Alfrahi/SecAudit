@@ -460,6 +460,10 @@
     "RES-EMULATOR-DETECTION": {
       "expected": "silent",
       "reason": "Fixture does not contain this pattern."
+    },
+    "MANIFEST-WEAK-PERM-GUARD": {
+      "expected": "silent",
+      "reason": "v1-only fixture guards no component with a platform normal permission."
     }
   }
 }

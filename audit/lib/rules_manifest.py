@@ -151,6 +151,18 @@ MANIFEST_RULES = {
         verify="Decoded AndroidManifest.xml: exported=\"true\" and no android:permission on the component (excluding launcher activities declaring MAIN and LAUNCHER).",
         slots=("unguarded_exported",),
     ),
+    "MANIFEST-WEAK-PERM-GUARD": dict(
+        id="MANIFEST-WEAK-PERM-GUARD",
+        title="Exported component guarded only by a normal protectionLevel platform permission",
+        severity="medium",
+        masvs="MASVS-PLATFORM-2",
+        cwe="CWE-926",
+        description="An exported component sets android:permission to a platform permission whose protectionLevel is normal (for example android.permission.INTERNET). Normal permissions are granted automatically at install time, so the guard does not restrict which apps can bind, start, or send intents to the component.",
+        impact="The permission guard looks like access control but grants every requesting app passage, leaving the component effectively reachable by any third-party app.",
+        remediation="Guard the component with a protectionLevel=\"signature\" custom permission (or drop the guard and set android:exported=\"false\"), and validate all callers.",
+        verify="Decoded AndroidManifest.xml: exported=\"true\" with android:permission naming a platform normal permission (guard is not signer-equivalent).",
+        slots=("weak_perm_guard",),
+    ),
     "MANIFEST-EXPORTED-COMPONENTS": dict(
         id="MANIFEST-EXPORTED-COMPONENTS",
         title="Exported component inventory",

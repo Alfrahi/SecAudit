@@ -11,6 +11,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
+from . import android_permissions as AP
 from . import common as C
 from . import rules_manifest as RM
 from . import schema as SC
@@ -505,6 +506,15 @@ def manifest_findings(mf: dict, netcfg: list[dict], java_src: Path | None = None
         if isinstance(p, dict) and str(p.get("name") or "").strip()
     }
 
+    def _guard_level(perm: str) -> str:
+        """Protection level of a guard permission via the shared evaluator.
+
+        The evaluator prefers the reviewed platform data over the app's own
+        declarations, so a re-declared platform permission name cannot
+        masquerade as a stronger guard than the platform defines.
+        """
+        return AP.classify(perm, _declared_perm_levels, set(), "")[0] or ""
+
     def _effective_guard(c: dict) -> str | None:
         if c.get("permission"):
             return str(c["permission"])
@@ -512,15 +522,54 @@ def manifest_findings(mf: dict, netcfg: list[dict], java_src: Path | None = None
             r_perm = str(c["readPermission"]).strip()
             w_perm = str(c["writePermission"]).strip()
             # Match reachability graph semantics: any normal-level direction leaves the provider weakly guarded.
-            if _declared_perm_levels.get(r_perm) == "normal" or _declared_perm_levels.get(w_perm) == "normal":
+            if AP.is_weak_normal_level(_guard_level(r_perm)) or AP.is_weak_normal_level(_guard_level(w_perm)):
                 return None
             return f"{r_perm}+{w_perm}"
         return app_perm if _app_perm_is_valid else None
+
+    def _weak_split_provider(c: dict) -> tuple[str, str] | None:
+        """(read, write) when a fully permission-split provider is weakly guarded.
+
+        Mirrors the reachability graph: when both directions carry their own
+        permission and any direction is normal-level, the provider is
+        guarded but not strongly — the normal direction admits every
+        requesting app.
+        """
+        if c.get("tag") != "provider":
+            return None
+        r_perm = str(c.get("readPermission") or "").strip()
+        w_perm = str(c.get("writePermission") or "").strip()
+        if not (r_perm and w_perm):
+            return None
+        if AP.is_weak_normal_level(_guard_level(r_perm)) or AP.is_weak_normal_level(_guard_level(w_perm)):
+            return (r_perm, w_perm)
+        return None
+
+    def _platform_normal_guard(c: dict) -> str | None:
+        """Guard name when a component's effective guard is a platform normal permission.
+
+        Normal protectionLevel permissions are granted automatically at
+        install time, so such a guard does not gate other apps.  Custom
+        permissions are excluded here: their weakness is reported by
+        MANIFEST-CUSTOM-PERM at the declaration level, and partially
+        permission-guarded providers keep their own read/write handling.
+        """
+        perm = str(c.get("permission") or "").strip()
+        if not perm:
+            if c.get("tag") == "provider" and (c.get("readPermission") or c.get("writePermission")):
+                return None
+            perm = str(app_perm or "").strip()
+        if not perm or not AP.is_platform(perm):
+            return None
+        return perm if AP.is_weak_normal_level(_guard_level(perm)) else None
 
     exported = [c for c in mf.get("components", []) if c.get("exported") and _is_component_enabled(c)]
     unguarded = [
         c for c in exported
         if not _effective_guard(c) and not is_launcher_exempt(c)
+        # A fully split provider with a normal-level direction is weakly
+        # guarded, not unguarded — the weak-guard rule reports it.
+        and not _weak_split_provider(c)
     ]
     for c in unguarded:
         comp_cls = SC.normalize_class_name(str(c.get("name") or ""), package=pkg_manifest)
@@ -535,6 +584,46 @@ def manifest_findings(mf: dict, netcfg: list[dict], java_src: Path | None = None
             "MANIFEST-EXPORTED-NO-PERM",
             "confirmed",
             f'{c.get("tag", "component")} {c.get("name", "unknown")} is exported and declares no android:permission',
+            severity="high" if c.get("tag") in ("provider", "service") else "medium",
+            location="AndroidManifest.xml",
+            **({"extra": comp_extra} if comp_extra else {}),
+        ))
+    for c in exported:
+        weak_perm = _platform_normal_guard(c)
+        weak_split = _weak_split_provider(c)
+        if not weak_perm and not weak_split:
+            continue
+        if is_launcher_exempt(c):
+            continue
+        if weak_split:
+            r_perm, w_perm = weak_split
+            guard_desc = (
+                f'separate read (`{r_perm}`) and write (`{w_perm}`) permissions including a '
+                f'normal-level guard, which is granted automatically to every requesting app'
+            )
+        else:
+            inherited_note = (
+                " (inherited via <application android:permission>)"
+                if not str(c.get("permission") or "").strip()
+                else ""
+            )
+            guard_desc = (
+                f'normal protectionLevel permission `{weak_perm}`{inherited_note}, which is '
+                f'granted automatically to every requesting app'
+            )
+        comp_cls = SC.normalize_class_name(str(c.get("name") or ""), package=pkg_manifest)
+        comp_extra = {}
+        if comp_cls:
+            comp_extra = {
+                "cls": comp_cls,
+                "smali_class": SC.to_smali_class(comp_cls),
+                "component": str(c.get("name") or ""),
+            }
+        F.append(_mk(
+            "MANIFEST-WEAK-PERM-GUARD",
+            "confirmed",
+            f'{c.get("tag", "component")} {c.get("name", "unknown")} is exported and guarded by '
+            f'{guard_desc}; callers are not gated by signer identity',
             severity="high" if c.get("tag") in ("provider", "service") else "medium",
             location="AndroidManifest.xml",
             **({"extra": comp_extra} if comp_extra else {}),

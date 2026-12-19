@@ -1671,7 +1671,7 @@ class TestSharedParsingHelpers(unittest.TestCase):
             self.assertNotIn("explicitByChainedPackage", chain_methods)
 
     def test_disabled_components_and_normal_read_write_provider_guards(self):
-        """android:enabled=false excludes components from exported reachability, and normal-level read/write permissions remain unguarded."""
+        """android:enabled=false excludes components from exported reachability, and a normal-level read/write direction reports a weak guard on both surfaces."""
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             ap = root / "apktool"
@@ -1714,8 +1714,13 @@ class TestSharedParsingHelpers(unittest.TestCase):
             no_perm_comps = {f.extra.get("component") for f in by_rule.get("MANIFEST-EXPORTED-NO-PERM", [])}
             self.assertNotIn(".DisabledAct", no_perm_comps)
             self.assertNotIn(".DisabledProvider", no_perm_comps)
-            self.assertIn(".WeakSplitProvider", no_perm_comps)
+            # A fully split provider with a normal-level direction is weakly
+            # guarded (a permission IS declared per direction), so the weak
+            # guard rule carries it instead of the unguarded rule.
+            self.assertNotIn(".WeakSplitProvider", no_perm_comps)
             self.assertNotIn(".StrongSplitProvider", no_perm_comps)
+            weak_guard_comps = {f.extra.get("component") for f in by_rule.get("MANIFEST-WEAK-PERM-GUARD", [])}
+            self.assertEqual(weak_guard_comps, {".WeakSplitProvider"})
 
             prov_path_comps = {f.extra.get("component") for f in by_rule.get("MANIFEST-EXPORTED-PROVIDER-PATH", [])}
             self.assertNotIn(".DisabledProvider", prov_path_comps)

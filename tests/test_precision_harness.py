@@ -401,7 +401,7 @@ class TestPrecisionHarness(unittest.TestCase):
         report, (passed, failures) = PH.run_synthetic_harness()
         self.assertTrue(passed, failures)
         overall = report["overall"]
-        self.assertEqual(overall["fixtures"], 6)
+        self.assertEqual(overall["fixtures"], 7)
         self.assertEqual(overall["fp"], 0)
         self.assertEqual(overall["fn"], 0)
         self.assertEqual(overall["mismatches"], 0)
@@ -442,7 +442,7 @@ class TestPrecisionHarness(unittest.TestCase):
         self.assertEqual(rc_syn, 0)
         payload_syn = json.loads(out_syn.getvalue())
         self.assertTrue(payload_syn["thresholds"]["passed"])
-        self.assertEqual(payload_syn["overall"]["fixtures"], 6)
+        self.assertEqual(payload_syn["overall"]["fixtures"], 7)
 
         out_all = io.StringIO()
         with mock.patch("sys.stdout", out_all):
@@ -450,13 +450,13 @@ class TestPrecisionHarness(unittest.TestCase):
         self.assertEqual(rc_all, 0)
         payload_all = json.loads(out_all.getvalue())
         self.assertTrue(payload_all["thresholds"]["passed"])
-        self.assertEqual(payload_all["overall"]["fixtures"], 10)
+        self.assertEqual(payload_all["overall"]["fixtures"], 11)
         self.assertEqual(payload_all["overall"]["fp"], 0)
         self.assertEqual(payload_all["overall"]["fn"], 0)
         self.assertEqual(payload_all["overall"]["mismatches"], 0)
         self.assertEqual(payload_all["overall"]["unlabelled_findings"], 0)
         self.assertEqual(payload_all["overall"]["rule_coverage"], 1.0)
-        self.assertEqual(payload_all["overall"]["rules_with_positive_coverage"], 182)
+        self.assertEqual(payload_all["overall"]["rules_with_positive_coverage"], 183)
 
         # Required TP/TN rule thresholds catch zero-TP or zero-TN rules explicitly.
         base_rep, _ = PH.run_harness()
@@ -521,9 +521,9 @@ class TestPrecisionHarness(unittest.TestCase):
         payload_merged = json.loads(out_merged.getvalue())
         self.assertTrue(payload_merged["thresholds"]["passed"])
         ov_merged = payload_merged["overall"]
-        self.assertEqual(ov_merged["fixtures"], 13)
-        self.assertEqual(ov_merged["active_rules_total"], 225)
-        self.assertEqual(ov_merged["rules_with_positive_coverage"], 225)
+        self.assertEqual(ov_merged["fixtures"], 14)
+        self.assertEqual(ov_merged["active_rules_total"], 226)
+        self.assertEqual(ov_merged["rules_with_positive_coverage"], 226)
         self.assertEqual(ov_merged["unlabelled_findings"], 0)
 
     def test_surface_recall_obfuscated_parity_and_cross_engine_merge(self):

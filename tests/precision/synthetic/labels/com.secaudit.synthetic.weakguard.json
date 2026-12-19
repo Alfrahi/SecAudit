@@ -1,0 +1,24 @@
+{
+  "package": "com.secaudit.synthetic.weakguard",
+  "rules": {
+    "MANIFEST-WEAK-PERM-GUARD": {
+      "expected": "fire",
+      "severity": "high",
+      "confidence": "confirmed",
+      "reason": "Exported service guarded only by the auto-granted normal platform permission INTERNET."
+    },
+    "MANIFEST-EXPORTED-COMPONENTS": {
+      "expected": "fire",
+      "severity": "info",
+      "confidence": "confirmed"
+    },
+    "MANIFEST-EXPORTED-NO-PERM": {
+      "expected": "silent",
+      "reason": "The component declares a permission; the weak guard is reported by its own rule."
+    },
+    "MANIFEST-SDK": {
+      "expected": "silent",
+      "reason": "targetSdkVersion 34 is current."
+    }
+  }
+}

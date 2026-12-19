@@ -1,20 +1,20 @@
 ## Fixture Precision & Recall Harness Report
 
 - **Fixtures Evaluated:** 4
-- **Labelled Assertions:** 396
-- **Counts:** TP=119, FP=0, TN=277, FN=0
+- **Labelled Assertions:** 400
+- **Counts:** TP=119, FP=0, TN=281, FN=0
 - **Metrics:** Precision=100.0%, Recall=100.0%, F1=100.0%
 - **Metadata Mismatches:** 0 | **Unlabelled Rule Hits:** 0
-- **Active Rule Coverage:** 161/161 (100.0%) | **Positive-Asserted Rules:** 50
+- **Active Rule Coverage:** 162/162 (100.0%) | **Positive-Asserted Rules:** 50
 - **Threshold Status:** PASS
 
 ### Per-Fixture Summary
 | Fixture | TP | FP | TN | FN | Precision | Recall | Unlabelled |
 |---|---|---|---|---|---|---|---|
-| com.secaudit.fixture | 35 | 0 | 53 | 0 | 100.0% | 100.0% | 0 |
-| com.secaudit.fixture.clean | 6 | 0 | 155 | 0 | 100.0% | 100.0% | 0 |
-| com.secaudit.fixture.obfuscated | 33 | 0 | 24 | 0 | 100.0% | 100.0% | 0 |
-| com.secaudit.fixture.v1only | 45 | 0 | 45 | 0 | 100.0% | 100.0% | 0 |
+| com.secaudit.fixture | 35 | 0 | 54 | 0 | 100.0% | 100.0% | 0 |
+| com.secaudit.fixture.clean | 6 | 0 | 156 | 0 | 100.0% | 100.0% | 0 |
+| com.secaudit.fixture.obfuscated | 33 | 0 | 25 | 0 | 100.0% | 100.0% | 0 |
+| com.secaudit.fixture.v1only | 45 | 0 | 46 | 0 | 100.0% | 100.0% | 0 |
 
 ### Per-Rule FP/FN Breakdown
 | Rule ID | TP | FP | TN | FN | Precision | Recall | Mismatches |
@@ -98,6 +98,7 @@
 | MANIFEST-TASKAFFINITY | 1 | 0 | 1 | 0 | 100.0% | 100.0% | 0 |
 | MANIFEST-USER-CA-LEGACY-SDK | 0 | 0 | 4 | 0 | n/a | n/a | 0 |
 | MANIFEST-V1-ONLY-SIGNING | 1 | 0 | 3 | 0 | 100.0% | 100.0% | 0 |
+| MANIFEST-WEAK-PERM-GUARD | 0 | 0 | 4 | 0 | n/a | n/a | 0 |
 | NATIVE-CERT-PINNING | 1 | 0 | 2 | 0 | 100.0% | 100.0% | 0 |
 | NATIVE-CLEARTEXT | 1 | 0 | 2 | 0 | 100.0% | 100.0% | 0 |
 | NATIVE-CLEARTEXT-IP | 1 | 0 | 2 | 0 | 100.0% | 100.0% | 0 |

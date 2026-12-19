@@ -392,7 +392,7 @@ globals may be given before or after the command at any nesting depth.
 |---|---|
 | `preflight` | Checks every tool, device, MobSF and ZAP (and compares versions against tool_versions.json) |
 | `inventory [--apk X] [--platform P]` | SHA-256, signer cert, aapt badging, SDK levels (supports `.apk`, `.aab`, and `.ipa` `Info.plist`) |
-| `static [--apk X] [--platform P] [--no-decompile] [--no-cache] [--include-sdk-sources] [--ios-optional-tools]` | apktool + jadx + 180 MASVS rules (Java, native `.so`, smali fallback; plus 35 manifest/resource/graph rules — 215 entries across 161 distinct ids) + component/permission graph + WebView trust-boundary analysis + bounded cross-platform asset/snapshot scan (supports `.apk`, `.aab`, and `.ipa` `Info.plist`/entitlements/Mach-O scan). `--ios-optional-tools` lets the iOS Mach-O analysis call the optional `rizin`/`ipsw` helpers when installed (overrides `config.json: ios.enable_optional_tools`); Android-only stages ignore it |
+| `static [--apk X] [--platform P] [--no-decompile] [--no-cache] [--include-sdk-sources] [--ios-optional-tools]` | apktool + jadx + 180 MASVS rules (Java, native `.so`, smali fallback; plus 36 manifest/resource/graph rules — 216 entries across 162 distinct ids) + component/permission graph + WebView trust-boundary analysis + bounded cross-platform asset/snapshot scan (supports `.apk`, `.aab`, and `.ipa` `Info.plist`/entitlements/Mach-O scan). `--ios-optional-tools` lets the iOS Mach-O analysis call the optional `rizin`/`ipsw` helpers when installed (overrides `config.json: ios.enable_optional_tools`); Android-only stages ignore it |
 | `sca [--apk X] [--platform P]` | dependency-check (needs internet for the NVD feed; Android JAR/DEX) |
 | `apkid [--apk X] [--platform P]` | APKiD packer/obfuscator/anti-analysis/tracker triage (optional subprocess plugin; also runs inside `all` on Android targets) |
 | `plugins [--apk X] [--platform P] [--list] [--name NAME] [--skip NAME]` | List discovered optional analyzer plugins, or run them (explicit `--name` overrides `enabled: false`; `--name` and `--skip` repeatable; `.ipa` runs compatible plugins such as `osv_scanner`/`syft`/`mitmproxy`) |
@@ -927,9 +927,9 @@ failed decode cannot prove the APK ships no native code. Error lists name the
 full in-tree path (`lib/<abi>/name.so`) so libraries from different ABIs stay
 distinguishable.
 
-Plus 35 manifest/resource/graph rules over the decoded `AndroidManifest.xml` and
-resource XML — 215 rule entries in total, 161 distinct rule ids. The OWASP
-catalogue taxonomy (`audit/lib/catalog/rule_taxonomy.json`) maps 241 Android
+Plus 36 manifest/resource/graph rules over the decoded `AndroidManifest.xml` and
+resource XML — 216 rule entries in total, 162 distinct rule ids. The OWASP
+catalogue taxonomy (`audit/lib/catalog/rule_taxonomy.json`) maps 242 Android
 rules (static, manifest, SCA, and dynamic) covering 62 / 78 (79.5%) MASWE v1.0.0
 weaknesses and 100 / 100 (100.0%) active Android MASTG v2.0.0 tests (`MASVS` §1.2
 control coverage).
@@ -1250,7 +1250,7 @@ and do not reduce the score.
 | `RES-DEBUGGER-DETECTION` | Runtime debugger detection implemented | info | MASVS-RESILIENCE-4 | CWE-489 | confirmed |
 | `RES-EMULATOR-DETECTION` | Runtime emulator / virtual-device detection implemented | info | MASVS-RESILIENCE-1 | CWE-693 | likely |
 
-### Manifest / resource / graph rules (35)
+### Manifest / resource / graph rules (36)
 
 `MANIFEST_RULES` in `audit/lib/rules_manifest.py` is pure data; payload
 extraction and the decision live in `static_manifest.manifest_findings()`
@@ -1265,6 +1265,7 @@ a long time and crashed the whole stage).
 | `MANIFEST-CLEARTEXT` | `android:usesCleartextTraffic=true` | high | MASVS-NETWORK-1 | CWE-319 |
 | `MANIFEST-NETSEC-CFG` | `network_security_config` weaknesses | medium | MASVS-NETWORK-1 | CWE-16 |
 | `MANIFEST-EXPORTED-NO-PERM` | Exported component without permission guard | high | MASVS-PLATFORM-2 | CWE-926 |
+| `MANIFEST-WEAK-PERM-GUARD` | Exported component guarded only by a normal protectionLevel platform permission | medium | MASVS-PLATFORM-2 | CWE-926 |
 | `MANIFEST-EXPORTED-COMPONENTS` | Exported component inventory | info | MASVS-PLATFORM-2 | CWE-926 |
 | `MANIFEST-EXPLICIT-EXPORT` | Component with intent-filter lacks explicit `android:exported` | info | MASVS-PLATFORM-2 | CWE-926 |
 | `MANIFEST-DEEPLINK` | Deep link / App Link handler on exported component | medium | MASVS-PLATFORM-3 | CWE-939 |
@@ -1320,6 +1321,19 @@ Notable recent additions:
   (per Android specification, a `<permission>` omitting
   `android:protectionLevel` defaults to `normal` and does not qualify as a
   strong provider guard).
+* Platform permission protection levels resolve through the reviewed,
+  versioned evaluator in `audit/lib/android_permissions.py`, shared by the
+  component reachability graph and the manifest guard decisions. Normal
+  platform permissions (`android.permission.INTERNET` and peers) never imply
+  privileged reachability: an exported component guarded only by one stays
+  visible as `weak_permission_guarded` in the graph and emits
+  `MANIFEST-WEAK-PERM-GUARD`. Dangerous permissions and special app access
+  (`SYSTEM_ALERT_WINDOW`, `WRITE_SETTINGS`, …) are user-grantable
+  permission gates, not signer-equivalent guards, and `BIND_*` service
+  permissions keep their system-bound strong classification. Platform
+  permission names absent from the reviewed data report an unknown
+  protection level instead of an assumed one; declared custom permissions
+  keep their declared level.
 * `CHAIN-EXPORTED-PROVIDER-TRAVERSAL` / `CHAIN-PENDINGINTENT-HIJACK` — reachability
   chains composed by `static_graph.build_component_graph()` over the decoded
   manifest plus decompiled sources. Each is a *chain* rule and is deliberately not
@@ -3128,7 +3142,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (2050 passed, 7 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (2081 passed, 7 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

@@ -8,6 +8,7 @@ from collections import deque
 from pathlib import Path
 from typing import Any
 
+from . import android_permissions as AP
 from . import common as C
 from . import rules_code as RC
 from . import rules_manifest as RM
@@ -29,26 +30,6 @@ GRAPH_SCHEMA_VERSION = "1.0"
 _ASSETLINKS_MAX_BYTES = 1024 * 1024
 _DEFAULT_MAX_NODES = 500
 _DEFAULT_MAX_EDGES = 2000
-
-_SYSTEM_PRIVILEGED_PERMS = frozenset({
-    "android.permission.BIND_ACCESSIBILITY_SERVICE",
-    "android.permission.BIND_NOTIFICATION_LISTENER_SERVICE",
-    "android.permission.BIND_INPUT_METHOD",
-    "android.permission.BIND_DEVICE_ADMIN",
-    "android.permission.BIND_VPN_SERVICE",
-    "android.permission.BIND_AUTOFILL_SERVICE",
-    "android.permission.BIND_PRINT_SERVICE",
-    "android.permission.BIND_JOB_SERVICE",
-    "android.permission.BIND_VOICE_INTERACTION",
-    "android.permission.BIND_WALLPAPER",
-    "android.permission.BIND_REMOTEVIEWS",
-    "android.permission.SYSTEM_ALERT_WINDOW",
-    "android.permission.WRITE_SETTINGS",
-    "android.permission.REQUEST_INSTALL_PACKAGES",
-    "android.permission.MANAGE_EXTERNAL_STORAGE",
-})
-
-_SYSTEM_SIGNATURE_PREFIXES = ("android.permission.BIND_",)
 
 _EXTRA_KEY_RE = re.compile(
     r'\bget(?:String|CharSequence|Int|Long|Boolean|Float|Double|Parcelable|Serializable|Bundle|Byte|Short)Extra'
@@ -237,29 +218,12 @@ def _perm_level(
     uses_perms: set[str],
     app_package: str,
 ) -> tuple[str | None, bool]:
-    """Classify a permission string into (protection_level, is_undeclared_app_custom)."""
-    if not perm_name:
-        return (None, False)
-    p = str(perm_name).strip()
-    if not p:
-        return (None, False)
-    if p in custom_map:
-        raw_lvl = str(custom_map[p] or "").strip().lower()
-        return (raw_lvl or "normal", False)
-    if p.startswith(_SYSTEM_SIGNATURE_PREFIXES) or p in _SYSTEM_PRIVILEGED_PERMS:
-        if "BIND_" in p:
-            return ("signature|privileged", False)
-        return ("dangerous|privileged", False)
-    if p.startswith("android.permission."):
-        return ("system_declared", False)
-    if p in uses_perms:
-        return ("external_uses_permission", False)
-    # Only flag missing declarations for permissions clearly scoped to this app.
-    is_app_scoped = (
-        bool(app_package and p.startswith(app_package + "."))
-        or ("." not in p)
-    )
-    return ("undeclared_custom" if is_app_scoped else "external_permission", is_app_scoped)
+    """Classify a permission string into (protection_level, is_undeclared_app_custom).
+
+    Delegates to the shared platform permission evaluator so the graph and
+    the manifest guard decisions resolve protection levels identically.
+    """
+    return AP.classify(perm_name, custom_map, uses_perms, app_package)
 
 
 def _expand_smali_regs(raw_regs: str) -> list[str]:
@@ -1062,7 +1026,7 @@ def _classify_path_permissions(
             merged_lvl = "normal"
         elif sub_levels and all("signature" in sl and "privileged" not in sl for sl in sub_levels):
             merged_lvl = "signature"
-        elif sub_levels and all("privileged" in sl or "system" in sl for sl in sub_levels):
+        elif sub_levels and all("privileged" in sl for sl in sub_levels):
             merged_lvl = "privileged"
         elif len(sub_levels) == 1:
             merged_lvl = sub_levels[0]
@@ -1120,7 +1084,7 @@ def _classify_path_permissions(
     perms_str = ", ".join(dict.fromkeys(perm for perm, _ in covering))
     if all("signature" in ln and "privileged" not in ln for ln in levels):
         return ("same_signer", f"Guarded by signature <path-permission> `{perms_str}` (same signer only)")
-    if all("privileged" in ln or "system" in ln for ln in levels):
+    if all("privileged" in ln for ln in levels):
         return ("privileged", f"Guarded by privileged <path-permission> `{perms_str}`")
     if any(ln == "normal" for ln in levels):
         return ("weak_permission_guarded", f"Guarded by normal <path-permission> `{perms_str}` (any app may request)")
@@ -1170,12 +1134,27 @@ def _determine_reachability(
             if "privileged" in lvl:
                 return ("privileged", f"Guarded by privileged/signature permission `{effective_perm}`{inherit_note}")
             return ("same_signer", f"Guarded by signature permission `{effective_perm}`{inherit_note} (same signer only)")
-        if "privileged" in lvl or "system" in lvl or "bind_" in effective_perm.lower():
+        if "privileged" in lvl:
             return ("privileged", f"Guarded by platform/privileged permission `{effective_perm}`{inherit_note}")
         if lvl == "normal":
             return (
                 "weak_permission_guarded",
-                f"Guarded only by normal protectionLevel permission `{effective_perm}`{inherit_note} (any app may request)",
+                f"Guarded only by normal protectionLevel permission `{effective_perm}`{inherit_note} (granted automatically to any requesting app)",
+            )
+        if lvl in ("dangerous", "appop"):
+            grant_ctx = (
+                "runtime permission granted by the user"
+                if lvl == "dangerous"
+                else "special app access granted by the user in Settings"
+            )
+            return (
+                "permission_guarded",
+                f"Exported and guarded by permission `{effective_perm}`{inherit_note} ({lvl}; a caller must hold it, but any app may request it as {grant_ctx})",
+            )
+        if lvl == "platform_unknown":
+            return (
+                "permission_guarded",
+                f"Guarded by platform permission `{effective_perm}`{inherit_note} whose protection level is not in the reviewed permission data (not assumed privileged)",
             )
         return (
             "permission_guarded",
@@ -1200,7 +1179,7 @@ def _determine_reachability(
                     "same_signer",
                     f"Guarded by separate signature read ({r_perm}) and write ({w_perm}) permissions (same signer only)",
                 )
-            if all("privileged" in ln or "system" in ln for ln in lvls):
+            if all("privileged" in ln for ln in lvls):
                 return (
                     "privileged",
                     f"Guarded by separate privileged read ({r_perm}) and write ({w_perm}) permissions",
@@ -1902,6 +1881,7 @@ def annotate_component_reachability(
 
     _COMPONENT_REACHABILITY_RULES = frozenset({
         "MANIFEST-EXPORTED-NO-PERM",
+        "MANIFEST-WEAK-PERM-GUARD",
         "MANIFEST-EXPORTED-COMPONENTS",
         "MANIFEST-DEEPLINK",
         "MANIFEST-AUTOVERIFY",

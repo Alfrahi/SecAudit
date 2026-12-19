@@ -1058,6 +1058,55 @@ class TestManifestRuleCorpus(unittest.TestCase):
                 },
             ],
         ),
+        "MANIFEST-WEAK-PERM-GUARD": (
+            [
+                {
+                    "manifest": _manifest_xml(
+                        app_body=(
+                            '<service android:name=".SyncService" android:exported="true" '
+                            'android:permission="android.permission.INTERNET"/>'
+                        )
+                    )
+                },
+                {
+                    "manifest": _manifest_xml(
+                        app_body=(
+                            '<provider android:name=".SplitProvider" '
+                            'android:authorities="com.example.test.split" android:exported="true" '
+                            'android:readPermission="android.permission.WRITE_SECURE_SETTINGS" '
+                            'android:writePermission="android.permission.INTERNET"/>'
+                        )
+                    )
+                },
+            ],
+            [
+                {
+                    "manifest": _manifest_xml(
+                        manifest_body=(
+                            '<permission android:name="com.example.test.SIG" '
+                            'android:protectionLevel="signature"/>'
+                        ),
+                        app_body=(
+                            '<service android:name=".SyncService" android:exported="true" '
+                            'android:permission="com.example.test.SIG"/>'
+                        ),
+                    )
+                },
+                {
+                    "manifest": _manifest_xml(
+                        app_body=(
+                            '<service android:name=".SyncService" android:exported="true" '
+                            'android:permission="android.permission.CAMERA"/>'
+                        )
+                    )
+                },
+                {
+                    "manifest": _manifest_xml(
+                        app_body='<service android:name=".SyncService" android:exported="true"/>'
+                    )
+                },
+            ],
+        ),
         "MANIFEST-EXPORTED-COMPONENTS": (
             [
                 {
