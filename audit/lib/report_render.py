@@ -104,7 +104,7 @@ TEMPLATE = """# Security Assessment Report — {pkg}
 **Target:** {pkg} ({version})
 **APK:** `{apk}`
 **SHA-256:** `{sha}`
-**Assessed:** {ts}
+{identity_lines}**Assessed:** {ts}
 **Method:** OWASP MASVS v2 / MASTG static + dynamic (client-side only)
 {framework}{engagement}
 _{honesty_note}_
@@ -172,7 +172,7 @@ IOS_TEMPLATE = """# Security Assessment Report — {pkg}
 **Target:** {pkg} ({version})
 **IPA:** `{apk}`
 **SHA-256:** `{sha}`
-**Assessed:** {ts}
+{identity_lines}**Assessed:** {ts}
 **Method:** OWASP MASVS v2 / MASTG static + dynamic (client-side only)
 {framework}{engagement}
 _{honesty_note}_
@@ -249,6 +249,36 @@ def _engagement_block(cfg: C.Config | dict | None = None) -> str:
             ("Authorization", proj.get("authorization_ref"))]
     lines = [f"**{label}:** {str(value).strip()}"
              for label, value in rows if value and str(value).strip()]
+    return ("\n" + "\n".join(lines) + "\n") if lines else ""
+
+
+_DERIVATION_LABELS = {
+    "aab_universal": "AAB analyzed via generated universal APK",
+    "aab_base_extract": "AAB analyzed via extracted base module",
+    "gadget_repackage": "runtime evidence from a Frida-Gadget repackaged build, not the original signed APK",
+}
+
+
+def _identity_lines(target: dict | None, run: dict | None) -> str:
+    """Target/run provenance lines for the report header.
+
+    Rendered only for what the run actually recorded: the run context when an
+    identity-aware run produced this report, and the derivation note when the
+    evidence does not describe the original signed input directly.
+    """
+    run_d = run if isinstance(run, dict) else {}
+    target_d = target if isinstance(target, dict) else {}
+    lines: list[str] = []
+    if run_d.get("run_id"):
+        lines.append(f"**Run:** `{run_d['run_id']}`")
+    if run_d.get("toolkit_version"):
+        rev = str(run_d.get("source_revision") or "")
+        suffix = f" ({rev[:12]})" if rev else ""
+        lines.append(f"**Toolkit:** {run_d['toolkit_version']}{suffix}")
+    derivation = str(target_d.get("derivation") or "")
+    if derivation and derivation != "original":
+        label = _DERIVATION_LABELS.get(derivation, derivation)
+        lines.append(f"**Evidence derivation:** {label}")
     return ("\n" + "\n".join(lines) + "\n") if lines else ""
 
 
@@ -918,6 +948,7 @@ class _SafeDict(dict):
         "score_explanation",
         "score_population",
         "masvs_population_note",
+        "identity_lines",
     })
 
     def __missing__(self, key: str) -> str:
@@ -1739,6 +1770,9 @@ def render_sarif(findings: list[dict], context: dict | None = None) -> str:
         run_props["package"] = ctx["pkg"]
     if ctx.get("sha"):
         run_props["sha256"] = ctx["sha"]
+    run_identity = ctx.get("run_identity") if isinstance(ctx.get("run_identity"), dict) else {}
+    if run_identity.get("run_id"):
+        run_props["run_id"] = run_identity["run_id"]
     if ctx.get("generated_at") or ctx.get("ts"):
         run_props["generated_at"] = ctx.get("generated_at") or ctx.get("ts")
     run_props["platform"] = ctx_platform or "android"

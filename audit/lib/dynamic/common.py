@@ -271,6 +271,7 @@ def _persist(
     process_coverage: dict[str, Any] | None = None,
     exercise_coverage: dict[str, Any] | None = None,
     event_counters: dict[str, Any] | None = None,
+    identity: dict[str, Any] | None = None,
 ) -> dict:
     """Write the dynamic stage's result JSONs and return the finding summary.
 
@@ -288,8 +289,19 @@ def _persist(
     collected sample was truncated, and the report must say so.  When the
     derivation itself fails, the events the artefact fails to represent are
     recorded under ``unrepresented_events`` — never as classifier skips.
+
+    ``identity`` is the assessment identity block (target + run context) the
+    report loader verifies before the runtime evidence may corroborate or
+    refute this target's findings; it is stamped onto findings.json, whose
+    document pairs the observations written by this same persist step.
+    events.json is an intermediate (reclaimed by ``clean``) and keeps its raw
+    list shape.
     """
     outdir.mkdir(parents=True, exist_ok=True)
+    def _stamped(doc: Any) -> Any:
+        if isinstance(identity, dict) and isinstance(doc, dict):
+            return {**doc, "assessment": C.redact_data(identity)}
+        return doc
     partial = False
     derived = False
     summary: dict = {"schema_version": SC.SCHEMA_VERSION, "findings": [],
@@ -323,7 +335,7 @@ def _persist(
         if exercise_coverage is not None:
             summary["exercise_coverage"] = exercise_coverage
         summary = C.redact_data(summary)
-        C.write_json(outdir / "findings.json", summary)
+        C.write_json(outdir / "findings.json", _stamped(summary))
     except Exception as exc:
         # findings.json is still written (degraded, then marked partial) so the
         # derived stage is never silently absent from the report; the lost
@@ -338,7 +350,7 @@ def _persist(
             summary["unrepresented_events"] = len(events)
         C.err(f"dynamic: failed to persist findings: {C.redact(str(exc))[:160]}")
         try:
-            C.write_json(outdir / "findings.json", summary)
+            C.write_json(outdir / "findings.json", _stamped(summary))
         except Exception:
             pass
     try:
@@ -346,13 +358,21 @@ def _persist(
         C.write_json(outdir / "observations.json", observations)
     except Exception as exc:
         partial = True
+        # A failed write must not leave the *previous* run's observations file
+        # behind: the report loader pairs observations with this run's
+        # findings document, and a stale file would read as this run's
+        # arbitration evidence.
+        try:
+            (outdir / "observations.json").unlink(missing_ok=True)
+        except OSError:
+            pass
         C.err(f"dynamic: failed to persist observations: {C.redact(str(exc))[:160]}")
     if partial:
         # findings.json may already be on disk from before this failure, so
         # rewrite it with the flag rather than letting the two disagree.
         summary["partial"] = True
         try:
-            C.write_json(outdir / "findings.json", summary)
+            C.write_json(outdir / "findings.json", _stamped(summary))
         except Exception:
             pass
     return summary

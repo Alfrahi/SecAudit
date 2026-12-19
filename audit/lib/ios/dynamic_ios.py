@@ -229,6 +229,11 @@ def run_ios_dynamic(
         base = C.workdir_for(ipa_p, cfg=c) if ipa_p is not None else (C.work_dir(cfg=c) / slug)
         outdir = base / "dynamic"
         outdir.mkdir(parents=True, exist_ok=True)
+        # The identity block stamped onto the persisted runtime evidence so the
+        # report loader can verify these observations belong to this target.
+        from .. import assessment_context as AC
+
+        persist_identity = AC.assessment_block(base, apk=ipa_p, cfg=c)
         events: list[dict[str, Any]] = []
         # Same bounded-collection contract as the Android driver: the Frida
         # callback runs on Frida's own thread here too, and a chatty iOS app
@@ -331,7 +336,8 @@ def run_ios_dynamic(
             except Exception:
                 pass
             summary = DYN_COMMON._persist(outdir, events, cfg=c,
-                                          event_counters=event_counters)
+                                          event_counters=event_counters,
+                                          identity=persist_identity)
             if summary.get("partial"):
                 C.err(f"{bundle_id} (iOS): dynamic results were only partially persisted")
                 target_failures[str(ipa_p) if ipa_p is not None else bundle_id] = (
@@ -343,7 +349,8 @@ def run_ios_dynamic(
             # A per-target instrumentation failure keeps its evidence, its
             # cleanup and its log line, and the remaining targets still run.
             C.err(f"{bundle_id} (iOS): instrumentation failed: {C.redact(str(exc))}")
-            DYN_COMMON._persist(outdir, events, cfg=c, event_counters=event_counters)
+            DYN_COMMON._persist(outdir, events, cfg=c, event_counters=event_counters,
+                                identity=persist_identity)
             target_failures[str(ipa_p) if ipa_p is not None else bundle_id] = (
                 f"{bundle_id} (iOS): instrumentation failed: {C.redact(str(exc))}"
             )

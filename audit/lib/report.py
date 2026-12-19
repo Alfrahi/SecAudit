@@ -24,6 +24,7 @@ from typing import Any
 # Module aliases kept available for callers that reach through the report
 # module (e.g. report.C.redact); the split submodules use the same objects.
 from . import artifact_health as AH
+from . import assessment_context as AC
 from . import common as C
 from . import correlate as CORR
 from . import coverage as COV
@@ -94,6 +95,7 @@ from .report_diff import (
     export_evidence_bundle,
     format_compare_text,
 )
+from . import report_render as RR
 from .report_render import (
     _PROVENANCE_ICONS,
     _SOURCE_DISPLAY_ORDER,
@@ -158,6 +160,10 @@ def _compact_coverage_payload(cov_doc: dict, plugins_status: dict[str, Any] | No
         ),
         **({"crossplatform": cov_doc["crossplatform"]} if "crossplatform" in cov_doc else {}),
         **({"dynamic": cov_doc["dynamic"]} if "dynamic" in cov_doc else {}),
+        # Only when a plugin artefact carried a non-fresh identity verdict, so
+        # healthy payloads stay byte-identical while a quarantined plugin is
+        # visible to CI consumers of the compact report.
+        **({"plugin_identity": cov_doc["plugin_identity"]} if "plugin_identity" in cov_doc else {}),
     }
 
 
@@ -286,6 +292,11 @@ def render_app(apk: Path, include_potential: bool = False,
     # engine's overlay sees the item-level verdicts; the in-process copy below
     # remains the authoritative gate signal regardless of this write.
     AH.persist_health_document(C.work_dir(cfg=c) / slug, load_health)
+    # The identity this report was rendered against: every quarantined or
+    # verified verdict in the health document was measured against it.
+    app_base = C.work_dir(cfg=c) / slug
+    target_identity = AC.current_target(app_base, cfg=c).to_dict()
+    run_identity = AC.current_run(cfg=c).to_dict()
     score, rating = _score(raw_findings, include_potential=include_potential, cfg=c)
     score_basis = explain_score(raw_findings, include_potential=include_potential, cfg=c)
     active = _active(raw_findings)
@@ -395,7 +406,7 @@ def render_app(apk: Path, include_potential: bool = False,
     # Which engines produced this app's results, and how old they are.  The
     # apktool/jadx trees are gone after `clean`, but every stage's result JSON
     # survives it, so coverage stays truthful through the whole lifecycle.
-    status = COV.stage_status(C.work_dir(cfg=c) / slug, stale_after_days=_stale_after_days(cfg=c))
+    status = COV.stage_status(C.work_dir(cfg=c) / slug, stale_after_days=_stale_after_days(cfg=c), cfg=c)
     _, cov_doc = CE.write_coverage(
         C.work_dir(cfg=c) / slug,
         raw_findings,
@@ -404,6 +415,7 @@ def render_app(apk: Path, include_potential: bool = False,
         stale_after_days=_stale_after_days(cfg=c),
         platform=platform_val,
         include_potential=include_potential,
+        cfg=c,
     )
     framework = _framework_of(inv, slug, cfg=c)
     appendix_b = _appendix_b(
@@ -584,6 +596,9 @@ def render_app(apk: Path, include_potential: bool = False,
         "include_potential": include_potential,
         "sev_table": sev_table,
         "engagement": _engagement_block(cfg=c),
+        "identity_lines": RR._identity_lines(target_identity, run_identity),
+        "target_identity": target_identity,
+        "run_identity": run_identity,
         **({"engagement_info": eng_info} if eng_info else {}),
         "masvs_table": _masvs_table(masvs_population),
         "masvs_population_note": masvs_pop_note,
@@ -687,11 +702,14 @@ def build_json_report_doc(
     platform_val = _resolve_report_platform(apk, inv, static_data if isinstance(static_data, dict) else {}, raw_findings)
     ts_iso = C.now_iso()
     eng_info = _engagement_info(cfg=c)
+    target_identity = AC.current_target(C.work_dir(cfg=c) / slug, cfg=c).to_dict()
     context: dict[str, Any] = {
         "pkg": inv.get("package") or slug,
         **({"platform": platform_val} if platform_val == "ios" else {}),
         "apk": str(apk),
         "sha": inv.get("sha256", "n/a"),
+        "target_identity": target_identity,
+        "run_identity": AC.current_run(cfg=c).to_dict(),
         "ts": ts_iso,
         "generated_at": ts_iso,
         "include_potential": include_potential,
@@ -729,6 +747,7 @@ def build_json_report_doc(
             stale_after_days=stale_days,
             platform=platform_val,
             include_potential=include_potential,
+            cfg=c,
         )
         comp_graph = (
             static_data.get("component_graph")
@@ -907,7 +926,7 @@ def run(apks: list[Path], fail_on: str | None = None,
         if refuted_fs:
             total_parts.append(f"+{len(refuted_fs)} arbitrated")
         total_str = f"{len(primary_fs)} ({', '.join(total_parts[1:])})" if len(total_parts) > 1 else str(len(primary_fs))
-        status = COV.stage_status(base, stale_after_days=stale_days)
+        status = COV.stage_status(base, stale_after_days=stale_days, cfg=c)
         app_key = C.redact(inv.get("package") or slug)
         coverage_status[app_key] = status
         app_bases[app_key] = base
@@ -1065,6 +1084,7 @@ def run(apks: list[Path], fail_on: str | None = None,
                         stage_status=status,
                         stale_after_days=stale_days,
                         include_potential=include_potential,
+                        cfg=c,
                     )
                 failed_items = list(CE.check_coverage_gate(cov_doc, gate=gate))
                 # The run's own integrity verdict (loader-derived, independent

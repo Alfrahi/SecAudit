@@ -228,7 +228,33 @@ def _sync_consolidated_manifest(
     }
     if has_dur:
         doc["total_duration_sec"] = round(total_dur, 6)
+    assessment = _manifest_assessment(wd, cfg=c)
+    if assessment is not None:
+        doc["assessment"] = assessment
     return C._atomic_write_json(wd / "run_manifest.json", C.redact_data(doc))
+
+
+def _manifest_assessment(wd: Path, *, cfg: Config | dict | None) -> dict | None:
+    """Target and run identity provenance for the consolidated manifest.
+
+    Best-effort and side-effect free: a work directory without a resolvable
+    target identity (no inventory yet) records the run context only, and an
+    unavailable identity module can never break stage recording.
+    """
+    from .. import common as C
+
+    try:
+        from .. import assessment_context as AC
+
+        target = AC.current_target(wd, cfg=cfg)
+        return {
+            "identity_schema_version": AC.IDENTITY_SCHEMA_VERSION,
+            "target": target.to_dict(),
+            "run": AC.current_run(cfg).to_dict(),
+        }
+    except Exception as exc:  # pragma: no cover - provenance must not fail stages
+        C.warn(f"could not record run identity: {C.redact(str(exc))[:120]}")
+        return None
 
 
 def record_stage_status(

@@ -10,6 +10,26 @@
     "include_potential": false,
     "sev_table": "| Critical | 6 |\n| High | 14 |\n| Medium | 9 |\n| Low | 1 |\n| Informational | 2 |\n| Heuristic leads (Appendix B) | 17 |",
     "engagement": "\n**Engagement:** Local Services Android App Audit\n",
+    "identity_lines": "\n**Run:** `run-goldenfixed0000`\n**Toolkit:** 0.1.0\n",
+    "target_identity": {
+      "canonical_path": "apks/sec-fixture-v1only.apk",
+      "sha256": "9fca83cbe061b7065bc3423b841f57b42ef69edb1abe9ef34a58c132b8b40eb8",
+      "effective_sha256": "9fca83cbe061b7065bc3423b841f57b42ef69edb1abe9ef34a58c132b8b40eb8",
+      "format": "apk",
+      "package": "com.secaudit.fixture.v1only",
+      "display_path": "sec-fixture-v1only.apk",
+      "derivation": "original",
+      "derived": []
+    },
+    "run_identity": {
+      "run_id": "run-goldenfixed0000",
+      "started_at": "2026-01-01T00:00:00+0000",
+      "toolkit_version": "0.1.0",
+      "source_revision": "",
+      "config_sha256": "run-goldenfixed0000",
+      "rules_sha256": "run-goldenfixed0000",
+      "catalog_sha256": "run-goldenfixed0000"
+    },
     "engagement_info": {
       "name": "Local Services Android App Audit"
     },

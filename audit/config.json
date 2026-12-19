@@ -325,6 +325,7 @@
     "baseline_v2": true,
     "history_enabled": false,
     "explain_score_in_report": true,
-    "include_comment_only": false
+    "include_comment_only": false,
+    "trust_legacy_artefacts": false
   }
 }

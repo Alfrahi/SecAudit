@@ -22,6 +22,7 @@ if __name__ == "__main__" and venv_py.exists() and Path(sys.executable).resolve(
 if str(ROOT / "audit") not in sys.path:
     sys.path.insert(0, str(ROOT / "audit"))
 
+from lib import assessment_context as AC
 from lib import common as C
 from lib import coverage as COV
 from lib import inventory as I
@@ -32,6 +33,9 @@ GOLDEN_DIR = ROOT / "tests" / "golden"
 INPUTS_DIR = GOLDEN_DIR / "inputs"
 FIXED_TS = "2026-01-01T00:00:00+0000"
 FIXED_EPOCH = 1767225600.0
+# Pinned run id for golden rendering: identity provenance is part of the
+# rendered report, and the run id is intentionally unique per real invocation.
+FIXED_RUN_ID = "run-goldenfixed0000"
 
 FIXTURES: tuple[tuple[str, str], ...] = (
     ("sec-fixture-vuln.apk", "com.secaudit.fixture"),
@@ -175,6 +179,17 @@ def render_fixture_report(apk_name: str, slug: str, fmt: str) -> str:
     input_dir = INPUTS_DIR / slug
     if not (input_dir / "inventory.json").is_file() or not (input_dir / "static.json").is_file():
         raise FileNotFoundError(f"Missing normalized inputs under {input_dir}")
+    # The rendered identity provenance must be byte-stable across regen and
+    # verify runs, so the run context is pinned for golden rendering only.
+    fixed_run = AC.AssessmentRun(
+        run_id=FIXED_RUN_ID,
+        started_at=FIXED_TS,
+        toolkit_version=C.package_version(),
+        source_revision="",
+        config_sha256=FIXED_RUN_ID,
+        rules_sha256=FIXED_RUN_ID,
+        catalog_sha256=FIXED_RUN_ID,
+    )
 
     old_cfg = C.CONFIG
     old_work = os.environ.get("SECAUDIT_WORK_DIR")
@@ -202,7 +217,8 @@ def render_fixture_report(apk_name: str, slug: str, fmt: str) -> str:
             C.CONFIG = cfg
 
             with mock.patch.object(C, "now_iso", return_value=FIXED_TS), \
-                 mock.patch.object(COV.time, "time", return_value=FIXED_EPOCH):
+                 mock.patch.object(COV.time, "time", return_value=FIXED_EPOCH), \
+                 mock.patch.object(AC, "current_run", return_value=fixed_run):
                 res = R.render_app(apk_rel, cfg=cfg, fmt=fmt)
             return res.path.read_text(encoding="utf-8")
     finally:

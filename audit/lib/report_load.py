@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from . import artifact_health as AH
+from . import assessment_context as AC
 from . import common as C
 from . import correlate as CORR
 from . import rules_code as RC
@@ -251,11 +252,21 @@ def load_findings_with_diagnostics(
     drivers persist the returned document with
     ``artifact_health.persist_health_document`` so the coverage tables and the
     run gate can overlay the item-level verdicts later.
+
+    Every artefact is also verified against the current target identity
+    (``assessment_context``): evidence recorded for a different build of the
+    same package is quarantined as ``stale_target`` and contributes nothing to
+    findings, score, gates, coverage or arbitration.  Legacy artefacts that
+    record no identity at all are quarantined on an identity-aware work
+    directory (one whose inventory carries the recorded identity), unless the
+    operator sets ``report.trust_legacy_artefacts``; elsewhere they load with a
+    visible note.
     """
     c = C.as_config(cfg)
     base = C.work_dir(cfg=c) / slug
     out: list[dict] = []
     artefacts: dict[str, dict] = {}
+    cur = AC.current_target(base, cfg=c)
 
     def _read(rel: str, list_key: str | None = "findings") -> tuple[dict, Any]:
         health, data = AH.read_artefact(base, rel, list_key=list_key)
@@ -263,16 +274,76 @@ def load_findings_with_diagnostics(
         artefacts[rel] = health
         return health, data
 
+    def _gate(
+        health: dict, rel: str, doc_target: dict | None, *, n_items: int
+    ) -> bool:
+        """Record the identity verdict; False when the artefact is quarantined."""
+        verdict, reason = AC.compare_target(doc_target, cur)
+        note: dict[str, Any] = {"verdict": verdict}
+        if reason:
+            note["reason"] = AH.cap_reason(reason)
+        health["identity"] = note
+        if not AC.quarantine_verdict(verdict, identity_recorded=cur.identity_recorded, cfg=c):
+            if verdict in (AC.LEGACY, AC.UNVERIFIED):
+                # Kept, but visibly not verified: the report must not read
+                # uncomparable evidence as confirmed-current.
+                C.warn(f"{rel}: {reason or 'identity could not be verified'}; "
+                       "loading without target verification")
+            return True
+        C.warn(
+            f"{rel}: {reason or verdict}; quarantining {n_items} item(s) so they "
+            "cannot be attributed to this target"
+        )
+        health["status"] = AH.STATUS_STALE_TARGET
+        health["reason"] = AH.cap_reason(reason or verdict)
+        health["accepted"] = 0
+        health["rejected"] = 0
+        health["dropped"] = n_items
+        return False
+
     # inventory.json first: the health record is always collected, and the
     # parsed document feeds the baseline package and the ZAP capture check.
     _inv_health, inv_doc = _read("inventory.json", list_key=None)
     inv_now = inv_doc if isinstance(inv_doc, dict) else {}
     pkg = str(inv_now.get("package") or "")
+    if cur.known:
+        # Visible drift check: the input file the apk.path marker names no
+        # longer matches the recorded target identity, so the work directory
+        # was keyed to an older build.  The recorded identity stays the
+        # comparison basis (every artefact was stamped against it), but the
+        # drift itself is never silent.
+        marker = base / "apk.path"
+        marker_sha = ""
+        if marker.is_file():
+            try:
+                marker_target = Path(marker.read_text(errors="replace").strip())
+            except OSError:
+                marker_target = None
+            if marker_target and marker_target.is_file():
+                marker_sha = AC.hash_input_file(marker_target)
+        if marker_sha and marker_sha not in cur.accepted_hashes:
+            drift = AH.cap_reason(
+                "input file at apk.path no longer matches the recorded target "
+                "identity; re-run the inventory stage for this build"
+            )
+            C.warn(f"inventory.json: {drift}")
+            prev = _inv_health.get("identity") if isinstance(_inv_health, dict) else None
+            _inv_health["identity"] = {
+                "verdict": AC.STALE,
+                "reason": drift,
+                **({"prior": prev} if isinstance(prev, dict) else {}),
+            }
 
     for name in ("static.json", "sca.json", "mobsf.json"):
         src = name.split(".")[0]
         health, d = _read(name)
         if health["status"] not in (AH.STATUS_OK, AH.STATUS_VALID_EMPTY):
+            continue
+        engine_sha_key = {"static": "hash", "sca": "apk_sha256", "mobsf": "hash"}[src]
+        doc_target = AC.doc_target_identity(d, engine_sha_key)
+        if doc_target is not None and not doc_target.get("package"):
+            doc_target = {**doc_target, "package": str(d.get("package") or "")}
+        if not _gate(health, name, doc_target, n_items=len(d["findings"] or [])):
             continue
         # Static-SCA-MobSF findings carry their engine as `source`; keep the
         # item's own value if the artefact recorded one.
@@ -285,12 +356,15 @@ def load_findings_with_diagnostics(
 
     health, dyn = _read("dynamic/findings.json")
     if health["status"] in (AH.STATUS_OK, AH.STATUS_VALID_EMPTY):
-        _validate_items(
-            health,
-            _relocate_engine_findings(dyn.get("findings", []) or [], base),
-            lambda item: SC.from_dynamic(item, artefact="dynamic/findings.json").to_v1(),
-            engine="dynamic", out=out,
-        )
+        dyn_items = dyn.get("findings", []) or []
+        if _gate(health, "dynamic/findings.json", AC.doc_target_identity(dyn),
+                 n_items=len(dyn_items)):
+            _validate_items(
+                health,
+                _relocate_engine_findings(dyn_items, base),
+                lambda item: SC.from_dynamic(item, artefact="dynamic/findings.json").to_v1(),
+                engine="dynamic", out=out,
+            )
 
     health, zapd = _read("dynamic/zap/zap_passive.json", list_key="alerts")
     if health["status"] in (AH.STATUS_OK, AH.STATUS_VALID_EMPTY):
@@ -298,10 +372,22 @@ def load_findings_with_diagnostics(
         # capture window was opened for.  Evidence captured for another target
         # (a copy artefact in the wrong work directory, a stale work dir
         # re-used for a rebuilt app) must not become this target's findings.
-        # An artefact without a capture block (older export) loads unchanged.
+        # An artefact without a capture block (older export) is legacy
+        # evidence: on an identity-aware work directory it is quarantined,
+        # elsewhere it loads with a visible note.
         zap_items = zapd.get("alerts", []) or []
         cap = zapd.get("capture") if isinstance(zapd, dict) else None
-        if isinstance(cap, dict):
+        zap_loadable = True
+        if not isinstance(cap, dict):
+            if not _gate(health, "dynamic/zap/zap_passive.json", None,
+                         n_items=len(zap_items)):
+                zap_loadable = False
+            else:
+                C.warn(
+                    "zap: artefact records no capture identity; the alerts cannot "
+                    "be verified as this target's capture and load unverified"
+                )
+        else:
             cap_target = cap.get("target")
             if isinstance(cap_target, dict) and str(cap_target.get("package") or "").strip():
                 cur_pkg = str(inv_now.get("package") or "").strip()
@@ -331,7 +417,7 @@ def load_findings_with_diagnostics(
                     "zap: capture block records no target identity; the alerts cannot "
                     "be verified as this target's capture and load unverified"
                 )
-        if zap_items:
+        if zap_items and zap_loadable:
             _validate_items(
                 health,
                 _relocate_engine_findings(zap_items, base),
@@ -353,12 +439,88 @@ def load_findings_with_diagnostics(
         if health["status"] not in (AH.STATUS_OK, AH.STATUS_VALID_EMPTY):
             continue
         eng = str(pdata.get("engine") or p.name.split(".")[1] or "plugin").strip()
+        plugin_items = pdata.get("findings", []) or []
+        if not _gate(health, p.name, AC.doc_target_identity(pdata), n_items=len(plugin_items)):
+            continue
         _validate_items(
             health,
-            _relocate_engine_findings(pdata.get("findings", []) or [], base),
+            _relocate_engine_findings(plugin_items, base),
             lambda item, _eng=eng, _name=p.name: SC.from_plugin(item, engine=_eng, artefact=_name).to_v1(),
             engine=eng, out=out,
         )
+
+    # Runtime observations drive correlation and arbitration; stale or legacy
+    # ones must neither corroborate nor refute this target's findings.
+    # observations.json persists as a bare observation list (no identity block
+    # of its own), so its authority is paired to the dynamic findings document
+    # the same persist step wrote: a quarantined findings document means
+    # quarantined observations, and a findings-less observations file is
+    # standalone legacy evidence governed by the identity-awareness gate.
+    obs_file = base / "dynamic" / "observations.json"
+    obs_health: dict[str, Any] = {
+        "artefact": "dynamic/observations.json",
+        "status": AH.STATUS_MISSING,
+        "reason": "",
+        "declared": None,
+        "bytes": None,
+        "accepted": None,
+        "rejected": None,
+        "core": False,
+    }
+    obs_raw: Any = None
+    if obs_file.is_file():
+        obs_raw = C.read_json(obs_file)
+        if isinstance(obs_raw, list):
+            obs_health["status"] = AH.STATUS_OK if obs_raw else AH.STATUS_VALID_EMPTY
+            obs_health["declared"] = len(obs_raw)
+        elif isinstance(obs_raw, dict) and isinstance(obs_raw.get("observations"), list):
+            obs_raw = obs_raw["observations"]
+            obs_health["status"] = AH.STATUS_OK if obs_raw else AH.STATUS_VALID_EMPTY
+            obs_health["declared"] = len(obs_raw)
+        else:
+            obs_health["status"] = AH.STATUS_INVALID
+            obs_health["reason"] = AH.cap_reason(
+                "observations.json is neither a list nor an observations object"
+            )
+            obs_raw = None
+    artefacts["dynamic/observations.json"] = obs_health
+    obs_items: list | None = None
+    if isinstance(obs_raw, list):
+        dyn_health = artefacts.get("dynamic/findings.json") or {}
+        dyn_identity = dyn_health.get("identity") if isinstance(dyn_health, dict) else None
+        dyn_verdict = str((dyn_identity or {}).get("verdict") or "")
+        if dyn_health.get("status") != AH.STATUS_MISSING:
+            findings_usable = dyn_health.get("status") in (
+                AH.STATUS_OK, AH.STATUS_VALID_EMPTY
+            ) and not AC.quarantine_verdict(
+                dyn_verdict or AC.LEGACY,
+                identity_recorded=cur.identity_recorded,
+                cfg=c,
+            )
+            if findings_usable:
+                obs_health["identity"] = {
+                    "verdict": AC.FRESH,
+                    "reason": "paired to the verified dynamic findings document",
+                }
+                obs_items = [o for o in obs_raw if isinstance(o, dict)]
+            else:
+                reason = (
+                    "runtime observations are paired to the dynamic findings document, "
+                    "which is not usable current evidence for this target"
+                )
+                obs_health["identity"] = {
+                    "verdict": dyn_verdict or AC.LEGACY,
+                    "reason": AH.cap_reason(reason),
+                }
+                if obs_health["status"] in (AH.STATUS_OK, AH.STATUS_VALID_EMPTY):
+                    obs_health["status"] = AH.STATUS_STALE_TARGET
+                    obs_health["reason"] = AH.cap_reason(reason)
+                    obs_health["dropped"] = len(obs_raw)
+                C.warn(f"dynamic/observations.json: {reason}")
+        else:
+            if _gate(obs_health, "dynamic/observations.json", None,
+                     n_items=len(obs_raw)):
+                obs_items = [o for o in obs_raw if isinstance(o, dict)]
 
     out = [_backfill_metadata(f) for f in out]
     if not bool(c.get("report.include_comment_only", False)):
@@ -376,12 +538,9 @@ def load_findings_with_diagnostics(
     # entries match directly.
     doc = AH.health_document(artefacts, package=pkg)
     doc["generated_at"] = C.now_iso()
+    doc["target_identity"] = cur.to_dict()
     apply_baseline(out, package=pkg or None, cfg=c)
-    obs_file = base / "dynamic" / "observations.json"
-    observations = C.read_json(obs_file) if obs_file.exists() else None
-    if isinstance(observations, dict):
-        observations = observations.get("observations", [])
-    obs_list = observations if isinstance(observations, list) else None
+    obs_list = obs_items
     uniq = CORR.correlate_findings(
         out,
         observations=obs_list,

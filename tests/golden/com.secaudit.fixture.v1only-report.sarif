@@ -4632,6 +4632,7 @@
       "properties": {
         "package": "com.secaudit.fixture.v1only",
         "sha256": "9fca83cbe061b7065bc3423b841f57b42ef69edb1abe9ef34a58c132b8b40eb8",
+        "run_id": "run-goldenfixed0000",
         "generated_at": "2026-01-01T00:00:00+0000",
         "platform": "android",
         "score": 5,

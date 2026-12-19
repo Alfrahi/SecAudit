@@ -62,6 +62,7 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
         attach: bool = False) -> int:
     import frida  # type: ignore
     from .. import aab as AAB
+    from .. import assessment_context as AC
     from .. import frida_setup as FS
     from .. import zap as Z
 
@@ -182,13 +183,13 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
 
             # Minimal target identity carried by the ZAP capture artefact and
             # verified by the report loader: the installed package plus the
-            # APK digest the inventory stage recorded for this work directory.
+            # canonical input digest the work directory records.
             target_identity: dict | None = None
-            inv_sha = str((inv.get("sha256") if isinstance(inv, dict) else "") or "").strip()
+            target_ident = AC.target_for(base, apk=orig_apk, cfg=c)
             if package:
                 target_identity = {"package": package}
-                if inv_sha:
-                    target_identity["sha256"] = inv_sha
+                if target_ident.known:
+                    target_identity["sha256"] = target_ident.sha256
             # Per-target capture window on the shared ZAP daemon.  Never lets
             # a begin failure take the instrumentation down: an unopened
             # window degrades to an unattributed export instead.
@@ -253,6 +254,17 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                 D.clear_data(serial, package)
             else:
                 C.log(f"preserving existing app data for {package} (skipping pm clear)")
+
+            # The identity block stamped onto the persisted runtime evidence:
+            # the canonical target, plus the Gadget-repackaged derivative when
+            # one was actually installed, so runtime observations can never be
+            # represented as the original signed build.
+            persist_identity = AC.assessment_block(
+                base,
+                apk=orig_apk,
+                installed_apk=(install_apk if install_apk != apk else None),
+                cfg=c,
+            )
 
             events: list[dict] = []
             events_lock = threading.Lock()
@@ -373,6 +385,7 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                         process_coverage=proc_cov,
                         exercise_coverage=exercise_cov,
                         event_counters=event_counters,
+                        identity=persist_identity,
                     )
                     saved = True
                     return summary
@@ -383,6 +396,7 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                         process_coverage=proc_cov,
                         exercise_coverage=exercise_cov,
                         event_counters=event_counters,
+                        identity=persist_identity,
                     )
                     saved = True
                     raise

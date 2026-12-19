@@ -22,6 +22,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from . import assessment_context as AC
 from . import common as C
 from . import masvs_taxonomy as MT
 from . import schema as SC
@@ -90,6 +91,48 @@ def _int_opt(cfg: C.Config | dict | None, name: str, key: str, default: int) -> 
         return max(1, int(_section(cfg, name).get(key) or default))
     except (TypeError, ValueError):
         return default
+
+
+def _static_input_verdict(base: Path, cfg: C.Config | dict | None) -> tuple[str, str]:
+    """Verdict for the static result/native inputs against the current target.
+
+    The flagged-library surface and every ``.so`` under it come from the build
+    the static stage analyzed, so its recorded hash is the provenance; the
+    work directory's inventory digest is the fallback.  An unknown current
+    target hash degrades to ``unverified`` instead of inventing a verdict.
+    """
+    ident = AC.current_target(base, cfg=cfg)
+    if not ident.known:
+        return AC.UNVERIFIED, ""
+    static_doc = C.read_json(base / "static.json") or {}
+    inv: dict = {}
+    doc_target = AC.doc_target_identity(static_doc, "hash")
+    if doc_target is None:
+        inv = C.read_json(base / "inventory.json") or {}
+        if not isinstance(inv, dict):
+            inv = {}
+        doc_target = AC.doc_target_identity(inv, "sha256")
+    if doc_target is None:
+        return (
+            AC.LEGACY,
+            "static result records no target hash; run the static stage for this build",
+        )
+    if not doc_target.get("package"):
+        doc_target = {
+            **doc_target,
+            "package": str(static_doc.get("package") or inv.get("package") or ""),
+        }
+    return AC.compare_target(doc_target, ident)
+
+
+def _ensure_current_static_input(base: Path, *, cfg: C.Config) -> None:
+    """Refuse native analysis when its inputs may belong to another build."""
+    verdict, reason = _static_input_verdict(base, cfg)
+    if verdict in (AC.STALE, AC.FOREIGN, AC.LEGACY):
+        raise DeepNativeStageError(
+            f"static/native inputs are not verifiably from this build: {reason}",
+            outcome="unavailable",
+        )
 
 
 def flagged_libraries(
@@ -415,6 +458,7 @@ def _persist_doc(
         "counts": counts,
         "meta": meta,
         "findings": adapted,
+        "assessment": AC.assessment_block(base, apk=apk_path, cfg=cfg),
         "generated_at": C.now_iso(),
     }
     C.write_json(base / artefact, C.redact_data(doc))
@@ -575,6 +619,7 @@ def scan_capa(
 
     base = (Path(workdir) if workdir is not None else C.workdir_for(apk_path, cfg=c)).resolve()
     base.mkdir(parents=True, exist_ok=True)
+    _ensure_current_static_input(base, cfg=c)
 
     libs = flagged_libraries(
         base,
@@ -839,6 +884,7 @@ def scan_ghidra(
 
     base = (Path(workdir) if workdir is not None else C.workdir_for(apk_path, cfg=c)).resolve()
     base.mkdir(parents=True, exist_ok=True)
+    _ensure_current_static_input(base, cfg=c)
 
     libs = flagged_libraries(
         base,

@@ -25,6 +25,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
+from . import assessment_context as AC
 from . import common as C
 from . import masvs_taxonomy as MT
 from . import rules_code as RC
@@ -508,6 +509,39 @@ def parse_semgrep_output(
     return findings, meta_out
 
 
+def _tree_target_verdict(base: Path, cfg: C.Config | dict | None) -> tuple[str, str]:
+    """Verdict for the decoded/decompiled trees against the current target.
+
+    The trees are derived from the build the static stage decoded, so the
+    freshest provenance is that stage's own result; the work directory's
+    recorded inventory digest is the fallback.  When the current target hash
+    is unknown there is nothing to compare against and the verdict degrades to
+    ``unverified`` (the pre-identity behavior) instead of inventing a match.
+    """
+    ident = AC.current_target(base, cfg=cfg)
+    if not ident.known:
+        return AC.UNVERIFIED, ""
+    static_doc = C.read_json(base / "static.json") or {}
+    inv: dict = {}
+    doc_target = AC.doc_target_identity(static_doc, "hash")
+    if doc_target is None:
+        inv = C.read_json(base / "inventory.json") or {}
+        if not isinstance(inv, dict):
+            inv = {}
+        doc_target = AC.doc_target_identity(inv, "sha256")
+    if doc_target is None:
+        return (
+            AC.LEGACY,
+            "decoded sources record no target hash; run the static stage for this build",
+        )
+    if not doc_target.get("package"):
+        doc_target = {
+            **doc_target,
+            "package": str(static_doc.get("package") or inv.get("package") or ""),
+        }
+    return AC.compare_target(doc_target, ident)
+
+
 def scan_apk(
     apk: Path | str,
     *,
@@ -543,6 +577,13 @@ def scan_apk(
     if not targets:
         raise SemgrepStageError(
             "no decoded or decompiled sources found under workdir; run static stage first",
+            outcome="unavailable",
+        )
+
+    verdict, verdict_reason = _tree_target_verdict(base, c)
+    if verdict in (AC.STALE, AC.FOREIGN, AC.LEGACY):
+        raise SemgrepStageError(
+            f"decoded sources are not verifiably from this build: {verdict_reason}",
             outcome="unavailable",
         )
 
@@ -670,6 +711,7 @@ def scan_apk(
         "skipped_platform": meta.get("skipped_platform", 0),
         "counts": counts,
         "findings": findings,
+        "assessment": AC.assessment_block(base, apk=apk_path, cfg=c),
         "generated_at": C.now_iso(),
     }
     C.write_json(base / ARTEFACT_NAME, C.redact_data(doc))

@@ -222,6 +222,34 @@ def inventory(apk: Path, cfg: C.Config | dict | None = None) -> dict:
     data["cert"] = _cert_info(scan_apk, cfg=c, deadline=deadline)
     pkg = _package_of(data) or ((aab_meta.get("package") or None) if aab_meta else None)
     data["package"] = pkg
+    # The identity anchor: this block is what every other stage artefact and
+    # the report loader compare against when they verify that their evidence
+    # was produced for the build this work directory describes.
+    try:
+        from .assessment_context import TargetIdentity, assessment_block
+
+        ident = TargetIdentity(
+            canonical_path=str(canonical_apk),
+            sha256=str(data.get("sha256") or ""),
+            effective_sha256=str(data.get("scan_apk_sha256") or data.get("sha256") or ""),
+            format=str(data.get("input_format") or canonical_apk.suffix.lstrip(".").lower() or "apk"),
+            package=str(pkg or ""),
+            display_path=canonical_apk.name,
+            derivation=(
+                "aab_universal"
+                if str((aab_meta or {}).get("mode") or "") == "bundletool_universal"
+                else ("aab_base_extract" if aab_meta else "original")
+            ),
+            derived=(
+                ({"role": "scan_apk", "sha256": str(data["scan_apk_sha256"])},)
+                if data.get("scan_apk_sha256")
+                else ()
+            ),
+        )
+        if ident.sha256:
+            data["assessment"] = assessment_block(base=None, target=ident, cfg=c)
+    except Exception as exc:  # pragma: no cover - identity must never fail inventory
+        C.warn(f"could not record target identity: {C.redact(str(exc))[:120]}")
     slug = C.slugify(pkg or canonical_apk.stem)
     outdir = C.work_dir(cfg=c) / slug
     outdir.mkdir(parents=True, exist_ok=True)

@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 from . import artifact_health as AH
+from . import assessment_context as AC
 from . import common as C
 from . import coverage as COV
 from . import deep_native as DN
@@ -248,6 +249,41 @@ def _is_potential_lead(f: dict) -> bool:
     return str(f.get("confidence", "potential")).lower() == "potential"
 
 
+def _plugin_artefact_state(
+    wd: Path,
+    partefact: str,
+    cur: "AC.TargetIdentity",
+    cfg: C.Config | dict | None,
+) -> tuple[str | None, dict[str, Any]]:
+    """Execution state one plugin artefact may claim, after its identity check.
+
+    Returns ``(state, note)``: ``state`` is the stage state to record (``None``
+    when the artefact may count as it did before identity existed) and ``note``
+    is the additive identity record for the coverage document.  A stale or
+    foreign artefact — or a legacy identity-less one on an identity-aware work
+    directory without the operator's trust override — is an ``error`` state, so
+    rules backed by another build's output take the gate-failing roll-up
+    instead of ``tested_no_finding``.
+    """
+    health, data = AH.read_artefact(wd, partefact, list_key="findings")
+    if health["status"] in AH.UNUSABLE_STATUSES:
+        return "error", {
+            "verdict": health["status"],
+            "reason": AH.cap_reason(health.get("reason") or health["status"]),
+        }
+    if not cur.known:
+        # Nothing to compare against: keep the pre-identity behavior, visibly.
+        return None, {"verdict": AC.UNVERIFIED}
+    verdict, vreason = AC.compare_target(AC.doc_target_identity(data), cur)
+    note: dict[str, Any] = {"verdict": verdict}
+    if vreason:
+        note["reason"] = AH.cap_reason(vreason)
+    if AC.quarantine_verdict(verdict, identity_recorded=cur.identity_recorded, cfg=cfg):
+        note["reason"] = AH.cap_reason(vreason or f"artefact is {verdict} for this target")
+        return "error", note
+    return None, note
+
+
 def evaluate_coverage(
     workdir: Path | str,
     findings: list[dict],
@@ -257,10 +293,11 @@ def evaluate_coverage(
     stale_after_days: int = 30,
     platform: str | None = None,
     include_potential: bool = False,
+    cfg: C.Config | dict | None = None,
 ) -> dict[str, Any]:
     """Compute control, weakness, and MASTG test coverage for one app."""
     wd = Path(workdir)
-    status = stage_status if stage_status is not None else COV.stage_status(wd, stale_after_days=stale_after_days)
+    status = stage_status if stage_status is not None else COV.stage_status(wd, stale_after_days=stale_after_days, cfg=cfg)
     run_manifest = C.load_run_manifest(wd)
     stage_states = {
         s: _effective_stage_state(s, status, run_manifest)
@@ -268,6 +305,8 @@ def evaluate_coverage(
     }
     # Evaluate optional APKiD subprocess plugin independently of core 6-stage COV.STAGES
     # so PACKER-*/TRACKER-* control coverage reflects plugin availability truthfully.
+    plugin_identity: dict[str, dict[str, Any]] = {}
+    cur_identity: AC.TargetIdentity | None = None
     for pname, partefact in (
         ("apkid", "findings.apkid.json"),
         ("rizin", "findings.rizin.json"),
@@ -288,7 +327,18 @@ def evaluate_coverage(
         if pm_status in ("error", "timeout", "unavailable"):
             stage_states[pname] = pm_status
         elif ppath.exists():
-            stage_states[pname] = "partial" if pm_status == "partial" else "ok"
+            if cur_identity is None:
+                cur_identity = AC.current_target(wd, cfg=cfg)
+            pstate, pnote = _plugin_artefact_state(wd, partefact, cur_identity, cfg)
+            if pstate is not None:
+                stage_states[pname] = pstate
+            # Healthy (fresh) artefacts keep the coverage document unchanged;
+            # every other verdict is recorded so the tables can say why a
+            # plugin reads error or loaded unverified.
+            if pnote is not None and pnote.get("verdict") != AC.FRESH:
+                plugin_identity[pname] = pnote
+            if pstate is None:
+                stage_states[pname] = "partial" if pm_status == "partial" else "ok"
         elif pm_status in ("not_run", "partial"):
             stage_states[pname] = pm_status
         else:
@@ -568,6 +618,8 @@ def evaluate_coverage(
         static_cov = static_doc.get("coverage")
         if isinstance(static_cov, dict) and isinstance(static_cov.get("crossplatform_scan"), dict):
             out_doc["crossplatform"] = dict(static_cov["crossplatform_scan"])
+    if plugin_identity:
+        out_doc["plugin_identity"] = plugin_identity
     dyn_cov = COV.dynamic_coverage_details(wd / "dynamic" / "findings.json")
     if isinstance(dyn_cov, dict):
         out_doc["dynamic"] = dyn_cov
@@ -589,6 +641,7 @@ def write_coverage(
     stale_after_days: int = 30,
     platform: str | None = None,
     include_potential: bool = False,
+    cfg: C.Config | dict | None = None,
 ) -> tuple[Path, dict[str, Any]]:
     """Evaluate coverage and persist ``coverage.json`` inside ``workdir``."""
     wd = Path(workdir)
@@ -600,6 +653,7 @@ def write_coverage(
         stale_after_days=stale_after_days,
         platform=platform,
         include_potential=include_potential,
+        cfg=cfg,
     )
     doc = C.redact_data(doc)
     out = wd / "coverage.json"

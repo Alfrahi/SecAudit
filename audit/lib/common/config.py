@@ -304,6 +304,7 @@ KNOWN_CONFIG_SCHEMA = {
         "history_enabled": (bool,),
         "explain_score_in_report": (bool,),
         "include_comment_only": (bool,),
+        "trust_legacy_artefacts": (bool,),
     },
 }
 
@@ -706,6 +707,12 @@ def validate_config(cfg: dict) -> list[str]:
                 warnings.append(
                     f"report.include_comment_only expected bool, got {type(ico).__name__}"
                 )
+        if "trust_legacy_artefacts" in rep:
+            tla = rep["trust_legacy_artefacts"]
+            if not isinstance(tla, bool):
+                warnings.append(
+                    f"report.trust_legacy_artefacts expected bool, got {type(tla).__name__}"
+                )
 
     cache_cfg = cfg.get("cache")
     if isinstance(cache_cfg, dict):
@@ -1097,6 +1104,13 @@ def default_config() -> dict:
             "history_enabled": False,
             "explain_score_in_report": True,
             "include_comment_only": False,
+            # Opt-in acceptance of identity-less (pre-identity) artefacts on an
+            # identity-aware work directory.  Loader output only: the optional
+            # analyzers' *input* gates (decoded trees, static/native inputs,
+            # SBOM) refuse unattributable inputs regardless of this flag —
+            # running over them would mint new evidence labelled as this
+            # target's, which no trust override should mint.
+            "trust_legacy_artefacts": False,
         },
     }
 

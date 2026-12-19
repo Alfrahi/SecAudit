@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from . import artifact_health as AH
+from . import assessment_context as AC
 from . import common as C
 
 # Result artefact per core stage, relative to work/<package>/.  Every path
@@ -89,7 +90,51 @@ def _stage_list_key(stage: str) -> str | None:
     return COUNTS_KEY.get(stage, "findings")
 
 
-def stage_status(base: Path, stale_after_days: int = 30) -> dict:
+# Legacy engine documents record their target hash under engine-specific keys
+# (the same records the SBOM stage reuses); every identity-aware artefact
+# carries the additive ``assessment`` block instead.
+_ENGINE_SHA_FIELDS: dict[str, tuple[str, ...]] = {
+    "static": ("hash",),
+    "sca": ("apk_sha256",),
+    "mobsf": ("hash",),
+}
+
+
+def _stage_identity_verdict(
+    stage: str, data: Any, cur: "AC.TargetIdentity",
+) -> tuple[str, str]:
+    """Identity verdict for one stage artefact ("" when not verifiable here).
+
+    Mirrors the report loader's per-source rules: the inventory stage is the
+    identity anchor itself and is never self-compared, a ZAP artefact with a
+    capture window but no comparable target hash loads unverified (like the
+    loader), and every other stage compares its recorded hash — the additive
+    ``assessment`` block, or the engine's own target-hash field.
+    """
+    if stage == "inventory":
+        return "", ""
+    if not isinstance(data, dict):
+        return AC.LEGACY, "artefact records no target identity"
+    if stage == "zap":
+        cap = data.get("capture")
+        if not isinstance(cap, dict):
+            return AC.LEGACY, "artefact records no capture identity"
+        target = cap.get("target")
+        if isinstance(target, dict) and AC._sha256_hex(target.get("sha256")):
+            return AC.compare_target(target, cur)
+        return "", ""
+    target = AC.doc_target_identity(data, *_ENGINE_SHA_FIELDS.get(stage, ()))
+    if target is not None and stage == "static" and not target.get("package"):
+        target = {**target, "package": str(data.get("package") or "")}
+    return AC.compare_target(target, cur)
+
+
+def stage_status(
+    base: Path,
+    stale_after_days: int = 30,
+    *,
+    cfg: C.Config | dict | None = None,
+) -> dict:
     """Per-stage run/freshness status for one app's work directory.
 
     ``stale_after_days`` marks a result that ran but is old enough that it
@@ -105,10 +150,16 @@ def stage_status(base: Path, stale_after_days: int = 30) -> dict:
     ``ran=False`` and the strict reader's capped reason, so unusable evidence
     cannot pass for a clean zero-finding stage.  The full strict-read record
     is kept on the entry's additive ``health`` key.
+
+    An artefact whose recorded target identity names another build of this
+    package (or a legacy identity-less artefact on an identity-aware work
+    directory, without the operator's trust override) is downgraded the same
+    way: it describes a different assessment, not current coverage.
     """
     base = Path(base)
     now = time.time()
     out: dict[str, dict] = {}
+    cur_identity: AC.TargetIdentity | None = None
     for stage in STAGES:
         marker = base / f"{stage}.status.json"
         marker_data = C.read_json(marker) if marker.exists() else None
@@ -145,7 +196,7 @@ def stage_status(base: Path, stale_after_days: int = 30) -> dict:
             "covers": STAGE_COVERS.get(stage, ""),
         }
         if entry["ran"]:
-            health, _data = AH.read_artefact(
+            health, data = AH.read_artefact(
                 base, STAGE_ARTEFACTS[stage], list_key=_stage_list_key(stage)
             )
             entry["health"] = health
@@ -155,6 +206,29 @@ def stage_status(base: Path, stale_after_days: int = 30) -> dict:
                 entry["reason"] = health.get("reason") or health["status"]
                 entry["findings"] = 0
             else:
+                if cur_identity is None:
+                    cur_identity = AC.current_target(base, cfg=cfg)
+                verdict = ""
+                if cur_identity.known:
+                    verdict, vreason = _stage_identity_verdict(stage, data, cur_identity)
+                    if verdict:
+                        note: dict[str, Any] = {"verdict": verdict}
+                        if vreason:
+                            note["reason"] = _clean_reason(vreason)
+                        health["identity"] = note
+                        if AC.quarantine_verdict(
+                            verdict,
+                            identity_recorded=cur_identity.identity_recorded,
+                            cfg=cfg,
+                        ):
+                            entry["ran"] = False
+                            entry["status"] = "error"
+                            entry["reason"] = _clean_reason(
+                                vreason or f"evidence is {verdict} for this target"
+                            )
+                            entry["findings"] = 0
+                            out[stage] = entry
+                            continue
                 try:
                     entry["age_days"] = round(max(0.0, now - path.stat().st_mtime) / 86400.0, 1)
                 except OSError:

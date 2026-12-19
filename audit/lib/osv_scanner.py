@@ -16,6 +16,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from . import assessment_context as AC
 from . import common as C
 from . import osv as OSV
 from . import sbom as SB
@@ -309,6 +310,24 @@ def parse_osv_scanner_output(payload: dict) -> list[dict]:
     return findings
 
 
+def _sbom_input_sha(sbom_path: Path) -> str:
+    """The app SHA-256 an existing CycloneDX SBOM was built from ("" when absent).
+
+    Same freshness record the SBOM stage itself verifies against before reusing
+    a Syft export: an SBOM whose app component names no digest, or a digest
+    from another build of this package, must not be matched against the
+    current target's dependency inventory.
+    """
+    doc = C.read_json(sbom_path)
+    if not isinstance(doc, dict):
+        return ""
+    app_comp = (doc.get("metadata") or {}).get("component") or {}
+    for h in app_comp.get("hashes") or []:
+        if isinstance(h, dict) and str(h.get("alg") or "").upper() == "SHA-256":
+            return AC._sha256_hex(h.get("content"))
+    return ""
+
+
 def scan_apk(
     apk: Path,
     *,
@@ -344,8 +363,23 @@ def scan_apk(
     base = Path(workdir) if workdir is not None else C.workdir_for(apk_path, cfg=c)
     base.mkdir(parents=True, exist_ok=True)
     sbom_path = base / SB.CDX_FILENAME
-    if not sbom_path.is_file():
+    target_ident = AC.current_target(base, cfg=c)
+    sbom_input_sha = ""
+    if sbom_path.is_file():
+        sbom_input_sha = _sbom_input_sha(sbom_path)
+        if target_ident.known and sbom_input_sha not in target_ident.accepted_hashes:
+            # The cached SBOM describes another build of this package (or
+            # carries no app digest at all): regenerate rather than match
+            # another build's dependency inventory.
+            C.warn(
+                "osv_scanner: cached SBOM is not tied to this target's input "
+                f"hash (recorded {sbom_input_sha[:16] or 'none'}...); regenerating"
+            )
+            SB.export_sbom(apk_path, cfg=c, workdir=base)
+            sbom_input_sha = _sbom_input_sha(sbom_path)
+    else:
         SB.export_sbom(apk_path, cfg=c, workdir=base)
+        sbom_input_sha = _sbom_input_sha(sbom_path)
 
     container_name = ""
     if binary.startswith("docker:"):
@@ -464,7 +498,9 @@ def scan_apk(
         "engine": "osv_scanner",
         "offline": True,
         "offline_db": C.redact_data(db_stats),
+        "sbom_input_sha256": sbom_input_sha,
         "findings": findings,
+        "assessment": AC.assessment_block(base, apk=apk_path, cfg=c),
         "generated_at": C.now_iso(),
     }
     C.write_json(base / ARTEFACT_NAME, C.redact_data(doc))

@@ -42,6 +42,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
+from . import assessment_context as AC
 from . import common as C
 from . import device as D
 from . import inventory as INV
@@ -2282,6 +2283,7 @@ def _write_passive_artefacts(
         "counts": meta["counts"],
         "total_before_cap": meta["total_before_cap"],
         "truncated": meta["truncated"],
+        "assessment": AC.assessment_block(workdir, apk=apk_path, cfg=cfg),
         "generated_at": C.now_iso(),
     })
     C.write_json(workdir / ARTEFACT_NAME, out_doc)

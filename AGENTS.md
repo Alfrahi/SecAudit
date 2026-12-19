@@ -108,7 +108,7 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 2126 passed,
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 2186 passed,
   7 skipped (~60s). No device or network is touched, but the fixture-pipeline
   tests in `TestFindingIdentityStability` do invoke apktool/jadx, so a checkout
   that has not run `scripts/fetch_tools.py` is not assumed green. (The count is asserted
@@ -179,6 +179,25 @@ discrepancy and fix the right doc — don't silently pick one.
   `from .. import common as C` for shared seams (`C.warn`, `C.run`, `C.CONFIG`,
   `C.ROOT`, `C.AUDIT`, `C.subprocess`, `C.threading`, ...) so the existing
   `mock.patch("lib.common.X")` sites keep working.
+- `audit/lib/assessment_context.py` — the target/run identity contract
+  (`TargetIdentity`, `AssessmentRun`) consumed by the report loader, the
+  coverage tables, the plugin host and the optional analyzers.  The identity
+  anchor is the `assessment` block the inventory stage writes into
+  `inventory.json`; a work directory carrying it is *identity-aware*, which is
+  what makes legacy (identity-less) artefacts quarantine instead of load.
+  Freshness comparisons key on the recorded canonical SHA-256 and only
+  enforce when the current target hash is known — never invent a hash, and
+  never derive the "current" identity from an artefact's own claims (only
+  from the work directory's inventory record, `sha256` field, or the
+  `apk.path` marker file).  `observations.json` stays a bare list with no
+  identity block of its own; the loader pairs its authority to the dynamic
+  `findings.json` written by the same persist step.  Legacy acceptance is
+  opt-in via `report.trust_legacy_artefacts` (never overrides a recorded
+  stale/foreign hash, and never extends to the optional analyzers' *input*
+  gates — decoded trees/static native inputs/SBOM inputs are refused on
+  legacy regardless of the flag, because scanning them mints new
+  target-labelled evidence; §1.2 control coverage likewise denies
+  rule-executed credit to a plugin artefact whose identity does not match).
 - `audit/lib/clean.py` — `clean` stage: deletes the reclaimable work/
   intermediates (`RECLAIMABLE` + `DYNAMIC_SCRATCH`) and keeps every JSON
   result, so `report` and `static --no-decompile` still work.  `dynamic/` is

@@ -85,6 +85,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from .. import assessment_context as AC
 from .. import common as C
 
 # Fixed, honest status vocabulary for a plugin run.
@@ -692,6 +693,15 @@ def run_plugin(manifest: dict, *, apk: Path, cfg: C.Config | dict | None = None,
         result["reason"] = "artefact findings are not canonical (each item needs a rule_id)"
         return result
     result["findings"] = len(doc["findings"])
+    # Stamp the host's own view of the target and run onto the validated
+    # artefact: the child is untrusted, the host just verified the document,
+    # and this record is what the report loader compares against before the
+    # plugin's findings may count for this target.
+    try:
+        doc["assessment"] = AC.assessment_block(wd, apk=apk_path, cfg=c)
+        C.write_json(artefact_path, doc)
+    except Exception as exc:  # identity must never fail an honest plugin run
+        C.warn(f"could not record artefact identity: {C.redact(str(exc))[:120]}")
     result["status"] = STATUS_OK if doc["findings"] else STATUS_RAN_NO_FINDINGS
     return result
 

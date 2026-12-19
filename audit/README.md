@@ -742,7 +742,8 @@ machine-specific absolute paths.
     "correlation": true,
     "evidence_locations": 15,
     "baseline_v2": true,              // accept baseline.json schema v2
-    "history_enabled": false          // opt-in finding history (never default-on)
+    "history_enabled": false,         // opt-in finding history (never default-on)
+    "trust_legacy_artefacts": false   // opt-in: loader accepts identity-less legacy artefacts (input gates stay strict)
   }
 }
 ```
@@ -2672,7 +2673,78 @@ can tell the outcomes apart:
 | `invalid` | truncation/corruption/wrong shape/symlink/size or item limit |
 | `missing` | no file at the expected path (coverage fact, never a failure) |
 | `unreadable` | exists but cannot be read (IO error, not a regular file) |
-| `stale_target` | ZAP alerts whose capture identity belongs to another target; deliberately dropped with the drop count recorded |
+| `stale_target` | evidence recorded for another build of this package (or identity-less legacy evidence on an identity-aware work directory); deliberately dropped with the drop count recorded |
+
+### Target and run identity (freshness contract)
+
+Every stage artefact that carries security evidence names the target it was
+produced for and the toolkit invocation that produced it, and every consumer
+verifies that identity before the evidence may count for the current target.
+The contract lives in `audit/lib/assessment_context.py`:
+
+- **Target identity** — canonical input path, canonical SHA-256, format
+  (`apk`/`aab`/`ipa`), package/bundle id, display path, and the provenance of
+  any *derived* input a stage actually processed (an AAB's generated universal
+  or extracted base APK; a Frida-Gadget repackaged build used for `--attach`).
+  A runtime observation from a Gadget build is explicitly labelled
+  `gadget_repackage` — it is never presented as the original signed build.
+- **Run identity** — one opaque run id per toolkit invocation, its start
+  timestamp, the toolkit version and VCS revision (when available), and
+  SHA-256 digests of the sanitized effective configuration (secrets and
+  machine-specific path overrides excluded), the detection rules and the
+  vendored MASVS/MASTG catalogue.
+
+The anchor record is the additive `assessment` block the inventory stage
+writes into `inventory.json`; a work directory whose inventory carries it is
+*identity-aware*. Writers stamp the same block onto their artefacts: dynamic
+`findings.json` (Android and iOS; `observations.json` is a bare list whose
+authority is paired to the findings document written by the same persist
+step), the plugin host for every validated plugin artefact, and the
+OSV-Scanner / Semgrep / deep-native documents. Pre-existing engine fields
+(`static.json` `hash`, `sca.json` `apk_sha256`, `mobsf.json` `hash`, the ZAP
+capture block) continue to serve as the comparison record for those stages.
+
+Before evidence is used it is compared against the current target:
+
+| Verdict | Meaning | Effect |
+|---|---|---|
+| `fresh` | recorded hash matches the current target | loads normally |
+| `stale` | recorded hash belongs to a different build of this package | quarantined — dropped from findings, score, gates, coverage and arbitration |
+| `foreign` | recorded package differs from this work directory's target | quarantined |
+| `legacy` | no comparable identity recorded | quarantined on identity-aware work directories; loads with a visible note elsewhere |
+| `unverified` | the current target hash is unknown | loads unchanged (nothing to compare against), noted in the health record |
+
+A comparison is only ever enforced when the current target hash is known, so
+degraded work directories keep their pre-identity behavior; no hash is ever
+invented for evidence that lacks one. Same-hash reuse stays valid and cheap:
+identities are resolved from the recorded inventory block (no re-hashing per
+render), and the optional analyzers keep their SBOM/SBOM-input reuse when the
+recorded hash matches. The optional analyzers also verify their *inputs*:
+OSV-Scanner regenerates a cached SBOM that is not tied to the current input
+hash, and Semgrep/deep-native refuse to run over decoded trees or static
+native inputs that record a different build (or no provenance) — the stage
+reports `unavailable` and names the remedy (re-run the static stage).
+
+Legacy artefacts (written before this contract existed) are never silently
+reinterpreted as current evidence. After an inventory re-run marks the work
+directory identity-aware, an identity-less artefact is quarantined and
+displayed as previous-run context (the §1.1 row shows `error` with the reason
+and the health record keeps the verdict); an operator who explicitly accepts
+the risk can set `report.trust_legacy_artefacts: true` to load it, which
+still never overrides a recorded `stale`/`foreign` hash. That trust override
+covers *loader output only*: the optional analyzers' input gates (Semgrep's
+decoded trees, deep-native's static/native inputs, OSV-Scanner's SBOM) refuse
+unattributable inputs regardless of the flag, because scanning them would
+mint *new* evidence labelled as this target's — and §1.2 control coverage
+denies rule-executed credit to a plugin artefact whose identity does not
+match the current target, so plugin-backed MASTG tests roll up gate-failing
+(`not_run`/`error`) instead of `tested_no_finding`.
+
+`run_manifest.json` carries the same identity block (`assessment.target` +
+`assessment.run`), and every rendered report header shows the run id and
+toolkit revision, plus an explicit derivation note when the evidence came
+from an AAB-derived APK or a Gadget-repackaged build. The JSON report's
+`metadata` carries the full `target_identity` and `run_identity` records.
 
 The per-artefact records are persisted to `work/<slug>/artefact_health.json`
 (clean keeps it) with accepted/rejected totals and an `integrity_ok` verdict.
@@ -3183,7 +3255,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (2126 passed, 7 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (2186 passed, 7 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

@@ -17,6 +17,7 @@ import uuid
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from . import assessment_context as AC
 from . import common as C
 from . import schema as SC
 
@@ -956,6 +957,9 @@ def export_capture(
     cap = copy.deepcopy(capture) if isinstance(capture, dict) else manual_capture()
     iso = cap.get("isolation") if isinstance(cap.get("isolation"), dict) else {}
     mode = str(iso.get("mode") or "")
+    # The capture already names its window and target; the run context ties
+    # the artefact to the toolkit invocation that exported it.
+    cap["run"] = AC.current_run(cfg=c).to_dict()
     if isinstance(cap.get("listener"), dict) and listener_verified is not None:
         cap["listener"]["verified"] = bool(listener_verified)
     if isinstance(cap.get("proxy"), dict) and proxy_applied is not None:

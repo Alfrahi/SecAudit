@@ -5,6 +5,7 @@ import hashlib
 from pathlib import Path
 from typing import Any
 
+from .. import assessment_context as AC
 from .. import common as C
 from .. import schema as SC
 from .. import static_crossplatform as SX
@@ -51,6 +52,19 @@ def inventory_ipa(ipa_path: Path, cfg: C.Config | dict | None = None) -> tuple[P
         "framework": parsed["framework"],
         "archive_entries": parsed["entries"],
     }
+    # The identity anchor for this work directory, exactly like the Android
+    # inventory stage records it: every other stage artefact and the report
+    # loader compare against this block.
+    ident = AC.TargetIdentity(
+        canonical_path=str(p.resolve()),
+        sha256=str(inv["sha256"]),
+        effective_sha256=str(inv["sha256"]),
+        format="ipa",
+        package=bundle_id,
+        display_path=p.name,
+    )
+    if ident.sha256:
+        inv["assessment"] = AC.assessment_block(base=wd, target=ident, cfg=c)
     inv_clean = C.redact_data(inv)
     C.write_json(wd / "inventory.json", inv_clean)
     return wd, inv_clean
@@ -239,6 +253,10 @@ def analyse_ipa(
                 optional_tools["rizin"] = MACHO.run_rizin_macho(tmp_bin, cfg=c)
 
     norm_findings = SC.adapt_findings(C.redact_data(raw_findings), engine="static")
+    # The target identity block ties this static result to the .ipa it
+    # inspected, so the loader and the coverage tables can refuse a result
+    # produced for another build of the same bundle.
+    assessment = AC.assessment_block(wd, apk=p, cfg=c)
     out = C.redact_data({
         "schema_version": SC.SCHEMA_VERSION,
         "platform": "ios",
@@ -254,6 +272,7 @@ def analyse_ipa(
         },
         "coverage": cov,
         "findings": norm_findings,
+        "assessment": assessment,
         **({"optional_tools": optional_tools} if optional_tools else {}),
     })
     C.write_json(wd / "static.json", out)
