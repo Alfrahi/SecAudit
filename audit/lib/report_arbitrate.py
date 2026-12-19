@@ -1,8 +1,13 @@
 """Three-state evidence arbitration between static findings and runtime observations.
 
 Dynamic control observations are joined onto findings by canonical rule ID and
-entity anchors: a corroborating observation elevates confidence, a refuting one
-downgrades severity one band and annotates the finding, and no observation
+entity anchors.  Authority to refute or promote requires a defensible
+call-site identity: the observation and the finding must agree on class AND
+method, or their method pair must be a reviewed semantic equivalence
+(``_SEMANTIC_CALLSITE_MAPPINGS``) within one class.  Class- or smali-level
+agreement alone never clears or confirms anything — it flags the finding for
+review instead.  A corroborating observation elevates confidence, a refuting
+one downgrades severity one band and annotates the finding, and no observation
 leaves it unchanged.  Findings are never removed.
 """
 from __future__ import annotations
@@ -25,10 +30,98 @@ NO_CONFIRM_ON_INFO_RULES: set[str] = {
     "CRYPTO-LEGACY",
 }
 
+# Arbitration match tiers recorded on the finding so a reviewer can audit why
+# an observation was allowed to refute or promote it.  ``exact_method`` and
+# ``semantic_callsite`` are authoritative call-site identities;
+# ``unique_candidate`` attributes an entity-scoped observation to a finding
+# that names no entity because the finding is the rule's only site;
+# ``rule_wide`` is the entityless-on-both-sides case where no site identity
+# exists to disagree with.
+_TIER_EXACT = "exact_method"
+_TIER_SEMANTIC = "semantic_callsite"
+_TIER_UNIQUE = "unique_candidate"
+_TIER_RULE_WIDE = "rule_wide"
+_AUTHORITATIVE_TIERS = frozenset({_TIER_EXACT, _TIER_SEMANTIC, _TIER_UNIQUE, _TIER_RULE_WIDE})
+
 # Marker embedded in the unattributed-observation review note.  The
 # idempotency guard in _flag_unattributed_observation keys on it, so the
 # writer and the guard cannot drift apart on a rewording.
 _UNATTRIBUTED_MARKER = "carry no entity anchors"
+
+# Marker embedded in the unresolved-call-site review note (class-level
+# agreement without an exact or reviewed call-site match, and entity-scoped
+# evidence that cannot be attributed to an entityless finding).  The
+# idempotency guard keys on it the same way.
+_CALLSITE_REVIEW_MARKER = "cannot clear or confirm this finding"
+
+# Reviewed semantic call-site equivalences for evidence arbitration.
+#
+# Each entry maps one canonical rule id to the method-name pairs that describe
+# the same call site from the static and the runtime side.  A static finding
+# anchors the callback that implements the defect (e.g. the onReceivedSslError
+# override a WebView SSL rule flags), while the runtime observation records the
+# framework action taken inside it (SslErrorHandler.proceed / .cancel).  Within
+# one class those two spellings are the same call site, so the observation may
+# arbitrate the finding; between different classes the equivalence never
+# applies.  Every entry is a deliberate, reviewed decision: an unmapped method
+# pair in the same class is a different call site and must never clear or
+# confirm anything on class-level agreement alone.  Method tokens are
+# normalized by ``_method_key`` before lookup, so an explicitly reviewed
+# overload or event-style spelling matches its bare counterpart.
+_SEMANTIC_CALLSITE_MAPPINGS: dict[str, frozenset[frozenset[str]]] = {
+    "WEB-SSL-ERROR": frozenset({
+        frozenset({"onreceivedsslerror", "proceed"}),
+        frozenset({"onreceivedsslerror", "cancel"}),
+    }),
+}
+
+
+def _method_key(name: str) -> str:
+    """Comparable call-site method token for arbitration matching.
+
+    Java/Kotlin method names never contain a dot, so a dotted value is
+    event-style notation (``SslErrorHandler.proceed``) whose last segment is
+    the method; a parenthesized suffix is an overload-signature spelling of the
+    same method.  Both normalize away, case-insensitively, before comparison so
+    equivalent spellings of one method match while genuinely different method
+    names still disagree.
+    """
+    s = str(name or "").strip()
+    if not s:
+        return ""
+    s = s.split("(", 1)[0].strip()
+    if "." in s:
+        s = s.rsplit(".", 1)[1].strip()
+    return s.lower()
+
+
+def _semantic_callsite_match(cid: str, f_method: str, o_method: str) -> bool:
+    """True when ``(f_method, o_method)`` is a reviewed equivalence for ``cid``."""
+    table = _SEMANTIC_CALLSITE_MAPPINGS.get(cid)
+    if not table:
+        return False
+    k_f, k_o = _method_key(f_method), _method_key(o_method)
+    if not k_f or not k_o or k_f == k_o:
+        return False
+    return frozenset({k_f, k_o}) in table
+
+
+def _strict_same_class(fa: dict[str, Any], oa: dict[str, Any]) -> bool:
+    """True for exact class identity (outer-class agreement is not enough).
+
+    The curated equivalences rename the *method* of one call site; widening the
+    class half to outer-class agreement would let an observation anchored in an
+    enclosing class clear a finding inside an anonymous inner class of it, so
+    the equivalence requires the class itself to agree.
+    """
+    f_cls, o_cls = str(fa.get("class_name") or ""), str(oa.get("class_name") or "")
+    if f_cls and f_cls == o_cls:
+        return True
+    f_sm, o_sm = str(fa.get("smali_class") or ""), str(oa.get("smali_class") or "")
+    if f_sm and f_sm == o_sm:
+        return True
+    f_file, o_file = str(fa.get("file") or ""), str(oa.get("file") or "")
+    return bool(f_file) and f_file.lower() == o_file.lower()
 
 
 def _obs_count(obs: dict) -> int:
@@ -68,44 +161,71 @@ def _obs_anchors(obs: dict) -> list[dict[str, Any]]:
     return out
 
 
-def _obs_matches_finding(obs: dict, f_anchors: list[dict[str, Any]]) -> bool:
-    """True if an observation applies to ``f`` (entity-scoped when entity context exists).
+def _callsite_authority(
+    cid: str,
+    f_anchors: list[dict[str, Any]],
+    o_anchors: list[dict[str, Any]],
+) -> tuple[str, str]:
+    """Classify a runtime observation's authority over an entity-scoped finding.
 
-    An observation without entity anchors cannot be attributed to any one
-    site: it stays rule-wide only for findings that lack entity context too,
-    and never silently applies to an entity-scoped finding (the caller
-    flags those for review instead).
+    Returns ``(tier, reason)``.  Only ``exact_method`` (class and method agree)
+    and ``semantic_callsite`` (a reviewed equivalence from
+    ``_SEMANTIC_CALLSITE_MAPPINGS`` within one class) are authoritative: they may
+    refute or promote.  Class-level agreement without a comparable method
+    (``class_only``) and concrete but different method names in the same class
+    (``method_mismatch``) describe an unresolved or a different call site and
+    never arbitrate — the caller surfaces ``class_only`` for review.  An empty
+    tier means the observation names a different class entirely and is evidence
+    for some other site.
     """
-    o_anchors = _obs_anchors(obs)
-    if CORR.has_entity_context(f_anchors):
-        if not o_anchors:
-            return False
-        tier, _ = CORR.match_pair(f_anchors, o_anchors)
-        return tier in ("exact_method", "class_fallback", "smali_fallback")
-    return True
+    semantic: tuple[str, str] | None = None
+    mismatch = ""
+    class_only = ""
+    for fa in f_anchors:
+        for oa in o_anchors:
+            if not CORR._classes_compatible(fa, oa):
+                continue
+            f_m = str(fa.get("method") or "")
+            o_m = str(oa.get("method") or "")
+            k_f, k_o = _method_key(f_m), _method_key(o_m)
+            if k_f and k_o:
+                if k_f == k_o:
+                    return _TIER_EXACT, f"observation and finding agree on class and method ({f_m or k_f})"
+                if semantic is None and _strict_same_class(fa, oa) and _semantic_callsite_match(cid, f_m, o_m):
+                    cls_p = str(fa.get("class_name") or oa.get("class_name") or "")
+                    semantic = (
+                        _TIER_SEMANTIC,
+                        f"reviewed call-site equivalence for {cid} in {cls_p}: {f_m} <-> {o_m}",
+                    )
+                elif not mismatch:
+                    mismatch = (
+                        f"observation names a different call site in the same class "
+                        f"(method '{o_m}' vs this finding's '{f_m}')"
+                    )
+            elif not class_only:
+                cls_p = str(fa.get("class_name") or oa.get("class_name") or "")
+                class_only = (
+                    f"observation agrees on class {cls_p} but names no comparable method"
+                )
+    if semantic is not None:
+        return semantic
+    if mismatch:
+        return "method_mismatch", mismatch
+    if class_only:
+        return "class_only", class_only
+    return "", ""
 
 
-def _flag_unattributed_observation(f: dict, cid: str, unattributed: list[dict],
-                                   attributed_applied: bool) -> None:
-    """Flag a finding whose rule has unattributable runtime observations.
+def _append_review_note(f: dict, cid: str, note: str, marker: str) -> None:
+    """Append a ``needs_review`` note to a finding's correlation reason.
 
-    The finding is neither refuted nor promoted by them; ``needs_review``
-    keeps the unattributed dynamic evidence visible for manual attribution.
-    An already-recorded unattributed note is never duplicated (re-flagging
-    the same finding is a no-op), and a pre-existing ``correlation.reason``
-    is preserved and appended to rather than replaced.
+    An already-recorded note carrying ``marker`` is never duplicated
+    (re-flagging the same finding is a no-op), and a pre-existing
+    ``correlation.reason`` is preserved and appended to rather than replaced.
     """
-    hits = sum(_obs_count(o) for o in unattributed)
-    states = ", ".join(sorted({str(o.get("observation") or "") for o in unattributed if o.get("observation")}))
-    note = (
-        f"{hits} runtime occurrence(s) across {len(unattributed)} observation(s) on this rule"
-        f"{f' ({states})' if states else ''} {_UNATTRIBUTED_MARKER} and cannot be "
-        f"attributed to this finding"
-        f"{'; the arbitration above used attributed evidence only' if attributed_applied else ''}"
-    )
     existing_corr = f.get("correlation") if isinstance(f.get("correlation"), dict) else {}
     prior_reason = str(existing_corr.get("reason") or "")
-    if _UNATTRIBUTED_MARKER in prior_reason:
+    if marker in prior_reason:
         return
     f["correlation"] = {
         **existing_corr,
@@ -114,6 +234,49 @@ def _flag_unattributed_observation(f: dict, cid: str, unattributed: list[dict],
         "reason": f"{prior_reason}; {note}; review manually" if prior_reason else f"{note}; review manually",
     }
     f["needs_review"] = True
+
+
+def _obs_note_prefix(observations: list[dict]) -> str:
+    """Shared ``N runtime occurrence(s) across M observation(s)`` note prefix."""
+    hits = sum(_obs_count(o) for o in observations)
+    states = ", ".join(sorted({
+        str(o.get("observation") or "") for o in observations if o.get("observation")
+    }))
+    return (
+        f"{hits} runtime occurrence(s) across {len(observations)} observation(s) on this rule"
+        f"{f' ({states})' if states else ''}"
+    )
+
+
+def _flag_unattributed_observation(f: dict, cid: str, unattributed: list[dict],
+                                   attributed_applied: bool) -> None:
+    """Flag a finding whose rule has unattributable runtime observations.
+
+    The finding is neither refuted nor promoted by them; ``needs_review``
+    keeps the unattributed dynamic evidence visible for manual attribution.
+    """
+    note = (
+        f"{_obs_note_prefix(unattributed)} {_UNATTRIBUTED_MARKER} and cannot be "
+        f"attributed to this finding"
+        f"{'; the arbitration above used attributed evidence only' if attributed_applied else ''}"
+    )
+    _append_review_note(f, cid, note, _UNATTRIBUTED_MARKER)
+
+
+def _flag_unresolved_callsite(f: dict, cid: str, unresolved: list[dict], detail: str) -> None:
+    """Flag a finding whose rule has runtime evidence with no defensible call-site match.
+
+    The observations agree with the finding's class but not with an exact or
+    reviewed call site (or carry entity anchors that cannot be attributed to an
+    entityless finding).  Such evidence must never refute or promote the
+    finding; ``needs_review`` keeps it visible for manual attribution instead
+    of a silent class-level clearance.
+    """
+    note = (
+        f"{_obs_note_prefix(unresolved)} {detail} and {_CALLSITE_REVIEW_MARKER} "
+        "without an exact method or reviewed call-site match"
+    )
+    _append_review_note(f, cid, note, _CALLSITE_REVIEW_MARKER)
 
 
 def apply_arbitration(findings: list[dict], observations: list[dict] | None = None,
@@ -128,15 +291,27 @@ def apply_arbitration(findings: list[dict], observations: list[dict] | None = No
     - refuted_by_observation: dynamic observed the defensive control -> downgrade 1 band and annotate
     - unverified: no dynamic observation on that rule -> unchanged
 
-    When both an observation and a finding carry entity context, matching is
-    scoped by entity ``(class/smali, method)``: the observation must agree
-    with the finding's entity before it refutes or promotes it.  An
-    observation whose anchors lack any class/file context stays rule-wide
-    only for findings that lack entity context too; against entity-scoped
-    findings it is never applied silently — the finding is flagged
-    ``needs_review`` so the unattributed dynamic evidence stays visible for
-    manual attribution (that flag is governed by ``report.dynamic_arbitration``
-    alone, not by ``report.correlation``).
+    Refuting or promoting requires a defensible call-site identity.  When the
+    finding carries entity context, an observation arbitrates it only when
+    their anchors agree on class AND method, or when the method pair is a
+    reviewed semantic equivalence (``_SEMANTIC_CALLSITE_MAPPINGS``) within one
+    class.  Class- or smali-level agreement alone never clears or confirms:
+    those observations flag the finding ``needs_review`` so the unresolved
+    dynamic evidence stays visible for manual attribution.
+
+    An observation whose anchors lack any class/file context (entityless,
+    method-only, or framework-class-only) cannot be attributed to any one
+    site: it stays rule-wide only for findings that lack entity context too,
+    and never silently applies to an entity-scoped finding — those are flagged
+    ``needs_review`` (that flag is governed by ``report.dynamic_arbitration``
+    alone, not by ``report.correlation``).  Conversely, entity-scoped evidence
+    reaches an entityless finding only when that finding is the rule's only
+    site, so the attribution is unique; with several sites the evidence could
+    belong to any of them and is flagged for review instead.
+
+    Every applied observation records its match tier and reason on the finding
+    (``arbitration.match_tier`` / ``arbitration.match_reason``) so a reviewer
+    can audit why the evidence was allowed to arbitrate.
     Never removes findings; respects ``report.dynamic_arbitration`` config flag.
 
     ``report.correlation`` only suppresses the ``conflicting``/``needs_review``
@@ -159,6 +334,17 @@ def apply_arbitration(findings: list[dict], observations: list[dict] | None = No
         rid = _canonical_rule_id(obs.get("rule_id", ""))
         obs_by_rule.setdefault(rid, []).append(obs)
 
+    # Entity-scoped evidence may attribute to a finding without entity context
+    # only when that finding is the rule's sole site: with several sites the
+    # observation could belong to any of them and must not clear them all.
+    rule_finding_counts: dict[str, int] = {}
+    for f in findings:
+        if not isinstance(f, dict):
+            continue
+        rid = _canonical_rule_id(f.get("rule_id", ""))
+        if rid:
+            rule_finding_counts[rid] = rule_finding_counts.get(rid, 0) + 1
+
     for f in findings:
         if f.get("arbitration"):
             continue
@@ -168,28 +354,54 @@ def apply_arbitration(findings: list[dict], observations: list[dict] | None = No
             continue
 
         f_anchors = CORR.extract_anchors(f)
-        scoped_obs = [o for o in rule_obs if _obs_matches_finding(o, f_anchors)]
-        # Observations whose anchors lack any class/file context (entityless,
-        # method-only, or framework-class-only) cannot be attributed to a
-        # specific site: against an entity-scoped finding they no longer
-        # refute or promote it (previously one entityless observation applied
-        # to every site of the rule at once), so the finding is flagged for
-        # review instead of being arbitrated by unattributable evidence.
-        # The flag is a visibility act, not a correlation merge: it is gated
-        # only by report.dynamic_arbitration, never by report.correlation.
+        f_entity = CORR.has_entity_context(f_anchors)
+        # attributed: observations with a defensible call-site identity, keyed
+        # by normalized observation state, each with its match tier and reason.
+        attributed: dict[str, list[tuple[dict, str, str]]] = {}
         unattributed: list[dict] = []
-        if CORR.has_entity_context(f_anchors):
-            unattributed = [
-                o for o in rule_obs
-                if not CORR.has_entity_context(_obs_anchors(o))
-            ]
-        if not scoped_obs:
-            if unattributed:
-                _flag_unattributed_observation(f, cid, unattributed, attributed_applied=False)
-            continue
+        unresolved: list[dict] = []
+        for o in rule_obs:
+            state = "refuted_by_observation" if o.get("observation") == "refuted" else str(o.get("observation") or "")
+            if state not in ("corroborated", "refuted_by_observation"):
+                continue
+            o_anchors = _obs_anchors(o)
+            if not CORR.has_entity_context(o_anchors):
+                if f_entity:
+                    # Entityless evidence (no class/file context) cannot be
+                    # attributed to a specific site: against an entity-scoped
+                    # finding it never refutes or promotes (one anchorless
+                    # observation must not apply to every site of the rule at
+                    # once), so the finding is flagged for review instead.
+                    unattributed.append(o)
+                    continue
+                # An entityless finding has no site an entityless observation
+                # could disagree with: rule-wide arbitration stays.
+                attributed.setdefault(state, []).append((
+                    o,
+                    _TIER_RULE_WIDE,
+                    "rule-wide arbitration: neither the observation nor the finding carries entity context",
+                ))
+                continue
+            if not f_entity:
+                if rule_finding_counts.get(cid, 0) == 1:
+                    attributed.setdefault(state, []).append((
+                        o,
+                        _TIER_UNIQUE,
+                        "observation attributed by uniqueness: this finding is the rule's only site and names no entity",
+                    ))
+                else:
+                    unresolved.append(o)
+                continue
+            tier, reason = _callsite_authority(cid, f_anchors, o_anchors)
+            if tier in _AUTHORITATIVE_TIERS:
+                attributed.setdefault(state, []).append((o, tier, reason))
+            elif tier == "class_only":
+                unresolved.append(o)
+            # method_mismatch and cross-class observations name another call
+            # site: they neither arbitrate this finding nor flag it.
 
-        corroborated_obs = [o for o in scoped_obs if o.get("observation") == "corroborated"]
-        refuted_obs = [o for o in scoped_obs if o.get("observation") in ("refuted_by_observation", "refuted")]
+        corroborated_obs = attributed.get("corroborated") or []
+        refuted_obs = attributed.get("refuted_by_observation") or []
         has_conflict = bool(corroborated_obs and refuted_obs)
 
         if has_conflict and corr_enabled:
@@ -204,9 +416,9 @@ def apply_arbitration(findings: list[dict], observations: list[dict] | None = No
             f["needs_review"] = True
 
         if corroborated_obs:
-            best_obs = corroborated_obs[0]
+            best_obs, best_tier, best_reason = corroborated_obs[0]
             # Avoid promoting confidence to confirmed when refuting observations
-            # contradict the corroborating evidence on the same rule/entity.
+            # contradict the corroborating evidence on the same call site.
             if not has_conflict:
                 if cid in NO_CONFIRM_ON_INFO_RULES and str(f.get("severity", "info")).lower() == "info":
                     pass
@@ -214,12 +426,14 @@ def apply_arbitration(findings: list[dict], observations: list[dict] | None = No
                     f["confidence"] = "confirmed"
             f["arbitration"] = {
                 "state": "corroborated",
+                "match_tier": best_tier,
+                "match_reason": C.redact(best_reason),
                 "evidence": best_obs.get("evidence", ""),
-                "count": sum(_obs_count(o) for o in corroborated_obs),
+                "count": sum(_obs_count(o) for o, _, _ in corroborated_obs),
                 "observation": best_obs,
             }
         elif refuted_obs:
-            best_obs = refuted_obs[0]
+            best_obs, best_tier, best_reason = refuted_obs[0]
             orig_sev = str(f.get("severity", "info")).lower()
             new_sev = SEV_DOWNGRADE.get(orig_sev, orig_sev)
             f["severity"] = new_sev
@@ -227,16 +441,33 @@ def apply_arbitration(findings: list[dict], observations: list[dict] | None = No
                 "state": "refuted_by_observation",
                 "original_severity": orig_sev,
                 "downgraded_severity": new_sev,
+                "match_tier": best_tier,
+                "match_reason": C.redact(best_reason),
                 "evidence": best_obs.get("evidence", ""),
-                "count": sum(_obs_count(o) for o in refuted_obs),
+                "count": sum(_obs_count(o) for o, _, _ in refuted_obs),
                 "observation": best_obs,
             }
+
+        if unresolved:
+            # Class-level agreement without a defensible call-site identity (or
+            # entity-scoped evidence an entityless finding cannot uniquely
+            # claim) must not stay invisible either: it can neither refute nor
+            # promote, and the review flag says why.
+            if f_entity:
+                detail = "agree with this finding's class but name no exact or reviewed call site"
+            else:
+                detail = (
+                    "carry entity anchors that cannot be attributed to this finding "
+                    f"({rule_finding_counts.get(cid, 0)} findings of this rule exist and it names no entity)"
+                )
+            _flag_unresolved_callsite(f, cid, unresolved, detail)
 
         if unattributed:
             # Attributed evidence above decided the arbitration state; the
             # unattributable observations on this rule still could not be
             # attributed to this site and must not stay invisible.
-            _flag_unattributed_observation(f, cid, unattributed, attributed_applied=True)
+            _flag_unattributed_observation(
+                f, cid, unattributed, attributed_applied=bool(corroborated_obs or refuted_obs))
 
     return findings
 
@@ -391,10 +622,12 @@ def _arbitration_section(refuted: list[dict]) -> str:
         static_desc = C.redact(str(static_desc))
         count = arb.get("count", 1)
         dyn_ev = C.redact(str(arb.get("evidence") or "defensive control observed"))
+        tier = str(arb.get("match_tier") or "").strip()
+        tier_note = f" — call-site match: {C.redact(tier)}" if tier else ""
         status_desc = f"downgraded {orig} → {curr}" if orig != curr else f"refuted at {curr} severity"
         lines.append(
             f"- **{f.get('title', 'Untitled finding')}** (`{f.get('rule_id')}`) — {status_desc}\n"
             f"  - static: {static_desc} at `{loc}`\n"
-            f"  - dynamic: {dyn_ev} observed {count}×\n"
+            f"  - dynamic: {dyn_ev} observed {count}×{tier_note}\n"
         )
     return "\n".join(lines)

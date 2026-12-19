@@ -206,6 +206,11 @@
               "type": "string",
               "enum": ["corroborated", "refuted_by_observation"]
             },
+            "match_tier": {
+              "type": "string",
+              "enum": ["exact_method", "semantic_callsite", "unique_candidate", "rule_wide"]
+            },
+            "match_reason": { "type": "string" },
             "evidence": { "type": "string" },
             "count": { "type": "integer", "minimum": 0 },
             "observation": { "type": ["object", "null"] },

@@ -713,6 +713,7 @@ class TestEvidenceArbitration(unittest.TestCase):
                 "source": "static",
                 "location": "com/example/App.java:42",
                 "cls": "com.example.App",
+                "method": "onReceivedSslError",
             }
         ]
         observations = [
@@ -724,6 +725,7 @@ class TestEvidenceArbitration(unittest.TestCase):
                 "count": 2,
                 "cls": "com.example.App",
                 "smali_class": "Lcom/example/App;",
+                "method": "onReceivedSslError",
             }
         ]
         res = R.apply_arbitration(findings, observations)
@@ -734,6 +736,7 @@ class TestEvidenceArbitration(unittest.TestCase):
         self.assertIn("arbitration", f)
         self.assertEqual(f["arbitration"]["state"], "corroborated")
         self.assertEqual(f["arbitration"]["count"], 2)
+        self.assertEqual(f["arbitration"]["match_tier"], "exact_method")
 
         score, rating = R._score(res)
         self.assertLessEqual(score, 54)
@@ -757,6 +760,7 @@ class TestEvidenceArbitration(unittest.TestCase):
                     "source": "static",
                     "location": "Test.java:10",
                     "cls": "com.example.Storage",
+                    "method": "write",
                 }
             ]
             observations = [
@@ -768,6 +772,7 @@ class TestEvidenceArbitration(unittest.TestCase):
                     "count": 1,
                     "cls": "com.example.Storage",
                     "smali_class": "Lcom/example/Storage;",
+                    "method": "write",
                 }
             ]
             res = R.apply_arbitration(findings, observations)
@@ -790,6 +795,7 @@ class TestEvidenceArbitration(unittest.TestCase):
                 "source": "static",
                 "location": "Storage.java:20",
                 "cls": "com.example.Storage",
+                "method": "write",
             }
         ]
         score_before, _ = R._score(finding_baseline)
@@ -803,6 +809,7 @@ class TestEvidenceArbitration(unittest.TestCase):
                 "count": 3,
                 "cls": "com.example.Storage",
                 "smali_class": "Lcom/example/Storage;",
+                "method": "write",
             }
         ]
         findings_arbitrated = R.apply_arbitration(finding_baseline, observations)
@@ -1026,6 +1033,7 @@ class TestEvidenceArbitration(unittest.TestCase):
                 "source": "static",
                 "location": "com/secaudit/fixture/VulnApp.java:42",
                 "cls": "com.secaudit.fixture.VulnApp",
+                "method": "initCipher",
             },
             {
                 "rule_id": "WEB-SSL-ERROR",
@@ -1035,6 +1043,7 @@ class TestEvidenceArbitration(unittest.TestCase):
                 "source": "static",
                 "location": "com/secaudit/fixture/VulnApp.java:99",
                 "cls": "com.secaudit.fixture.VulnApp",
+                "method": "onReceivedSslError",
             },
         ]
         observations = [
@@ -1046,6 +1055,7 @@ class TestEvidenceArbitration(unittest.TestCase):
                 "count": 1,
                 "cls": "com.secaudit.fixture.VulnApp",
                 "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+                "method": "initCipher",
             },
             {
                 "rule_id": "WEB-SSL-ERROR",
@@ -1055,6 +1065,7 @@ class TestEvidenceArbitration(unittest.TestCase):
                 "count": 1,
                 "cls": "com.secaudit.fixture.VulnApp",
                 "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+                "method": "onReceivedSslError",
             },
         ]
         arbitrated = R.apply_arbitration(findings, observations)
@@ -1319,6 +1330,7 @@ class TestEvidenceArbitration(unittest.TestCase):
                             "source": "static",
                             "location": "Test.java:10",
                             "cls": "com.example.Test",
+                            "method": "initCipher",
                             "origin": "app",
                         },
                         {
@@ -1344,6 +1356,7 @@ class TestEvidenceArbitration(unittest.TestCase):
                             "count": 1,
                             "cls": "com.example.Test",
                             "smali_class": "Lcom/example/Test;",
+                            "method": "initCipher",
                         }
                     ]
                 }))
@@ -1401,6 +1414,263 @@ class TestEvidenceArbitration(unittest.TestCase):
         self.assertEqual(len(merged), 1)
         self.assertEqual(merged[0]["rule_id"], "WEB-SSL-ERROR")
         self.assertEqual(R._sources(merged[0]), {"static", "dynamic"})
+
+    def test_entity_scoped_evidence_reaches_entityless_finding_only_when_unique(self):
+        # An entity-scoped observation can only be attributed to a finding
+        # without entity context when the finding is the rule's sole site:
+        # the attribution is unique, so the evidence arbitrates it (recorded
+        # as its own match tier).
+        finding = {
+            "rule_id": "STORE-EXTERNAL",
+            "title": "Data written to external storage",
+            "severity": "high",
+            "confidence": "likely",
+            "source": "static",
+            "location": "runtime",
+        }
+        res = R.apply_arbitration([finding], [{
+            "rule_id": "STORE-EXTERNAL",
+            "observation": "refuted_by_observation",
+            "evidence": "app-private internal storage path observed",
+            "count": 2,
+            "cls": "com.example.Storage",
+            "method": "write",
+        }])
+        self.assertEqual(res[0]["severity"], "medium")
+        self.assertEqual(res[0]["arbitration"]["state"], "refuted_by_observation")
+        self.assertEqual(res[0]["arbitration"]["match_tier"], "unique_candidate")
+        self.assertIn("uniqueness", res[0]["arbitration"]["match_reason"])
+
+    def test_entity_scoped_evidence_flags_ambiguous_entityless_findings(self):
+        # With two entityless findings of the rule the entity-scoped
+        # observation could belong to either: it must not clear both, and
+        # the ambiguity must stay visible for review.
+        a = {
+            "rule_id": "STORE-EXTERNAL",
+            "title": "Data written to external storage",
+            "severity": "high",
+            "confidence": "likely",
+            "source": "static",
+            "location": "runtime",
+        }
+        b = dict(a)
+        R.apply_arbitration([a, b], [{
+            "rule_id": "STORE-EXTERNAL",
+            "observation": "refuted_by_observation",
+            "evidence": "app-private internal storage path observed",
+            "count": 2,
+            "cls": "com.example.Storage",
+            "method": "write",
+        }])
+        for f in (a, b):
+            self.assertEqual(f["severity"], "high")
+            self.assertNotIn("arbitration", f)
+            self.assertTrue(f.get("needs_review"))
+            self.assertIn("cannot clear or confirm this finding", f["correlation"]["reason"])
+            self.assertIn("(2 findings of this rule exist", f["correlation"]["reason"])
+
+    def test_entityless_findings_keep_rule_wide_arbitration(self):
+        # Neither side carries entity context: there is no site identity to
+        # disagree with, so the rule-wide arbitration stays — recorded as its
+        # own match tier.
+        a = {
+            "rule_id": "STORE-EXTERNAL",
+            "title": "Data written to external storage",
+            "severity": "high",
+            "confidence": "likely",
+            "source": "static",
+            "location": "runtime",
+        }
+        b = dict(a)
+        R.apply_arbitration([a, b], [{
+            "rule_id": "STORE-EXTERNAL",
+            "observation": "refuted_by_observation",
+            "evidence": "app-private internal storage path observed",
+            "count": 1,
+        }])
+        for f in (a, b):
+            self.assertEqual(f["severity"], "medium")
+            self.assertEqual(f["arbitration"]["state"], "refuted_by_observation")
+            self.assertEqual(f["arbitration"]["match_tier"], "rule_wide")
+            self.assertFalse(f.get("needs_review"))
+
+    def test_conflicting_evidence_on_different_entities_does_not_cross_clear(self):
+        # Corroborating evidence on one entity and refuting evidence on
+        # another must not merge into either entity's clearance or conflict:
+        # each finding is arbitrated only by its own attributed evidence.
+        vuln = {
+            "rule_id": "WEB-SSL-ERROR",
+            "title": "WebView proceeds through TLS errors",
+            "severity": "critical",
+            "confidence": "likely",
+            "source": "static",
+            "location": "sources/com/example/Vuln.java:10",
+            "cls": "com.example.Vuln",
+            "method": "onReceivedSslError",
+        }
+        safe = dict(vuln)
+        safe.update({
+            "location": "sources/com/example/Safe.java:10",
+            "cls": "com.example.Safe",
+        })
+        R.apply_arbitration([vuln, safe], [
+            {
+                "rule_id": "WEB-SSL-ERROR",
+                "observation": "corroborated",
+                "evidence": "SslErrorHandler.proceed() invoked",
+                "count": 1,
+                "cls": "com.example.Vuln",
+                "method": "onReceivedSslError",
+            },
+            {
+                "rule_id": "WEB-SSL-ERROR",
+                "observation": "refuted_by_observation",
+                "evidence": "SslErrorHandler.cancel() invoked",
+                "count": 1,
+                "cls": "com.example.Safe",
+                "method": "onReceivedSslError",
+            },
+        ])
+        self.assertEqual(vuln["confidence"], "confirmed")
+        self.assertEqual(vuln["arbitration"]["state"], "corroborated")
+        self.assertFalse(vuln.get("needs_review"))
+        self.assertNotIn("correlation", vuln)
+        self.assertEqual(safe["severity"], "high")
+        self.assertEqual(safe["arbitration"]["state"], "refuted_by_observation")
+        self.assertFalse(safe.get("needs_review"))
+        self.assertNotIn("correlation", safe)
+
+    def test_conflict_rollup_is_entity_scoped_in_correlation(self):
+        # The cross-finding conflict roll-up must not smear one entity's
+        # contradictory paths onto another entity's finding of the same
+        # rule: only the class that produced both states is flagged.
+        from lib import correlate as CORR
+        from lib import schema as SC
+
+        def finding(cls: str) -> dict:
+            return SC.from_static({
+                "rule_id": "NET-TRUST-ALL",
+                "title": f"Trust manager in {cls}",
+                "severity": "high",
+                "confidence": "likely",
+                "evidence": "empty trust manager",
+                "location": f"sources/com/example/{cls}.java:10",
+                "locations": [{
+                    "file": f"sources/com/example/{cls}.java",
+                    "cls": cls,
+                    "method": "checkServerTrusted",
+                }],
+            }).to_v1()
+
+        vuln = finding("VulnTrust")
+        safe = finding("SafeTrust")
+        out = CORR.correlate_findings(
+            [vuln, safe],
+            observations=[
+                {"rule_id": "NET-TRUST-ALL", "observation": "corroborated",
+                 "evidence": "custom trust manager accepted cert",
+                 "cls": "com.example.VulnTrust", "method": "checkServerTrusted"},
+                {"rule_id": "NET-TRUST-ALL", "observation": "refuted_by_observation",
+                 "evidence": "custom trust manager rejected cert",
+                 "cls": "com.example.SafeTrust", "method": "checkServerTrusted"},
+            ],
+            log_summary=False,
+        )
+        for f in out:
+            corr = f.get("correlation") or {}
+            self.assertNotEqual(corr.get("state"), "conflicting", f.get("location"))
+            self.assertFalse(f.get("needs_review"))
+
+        # Within one class both states do conflict: that class's findings
+        # are flagged for review.
+        mixed = finding("MixedTrust")
+        out_mixed = CORR.correlate_findings(
+            [mixed],
+            observations=[
+                {"rule_id": "NET-TRUST-ALL", "observation": "corroborated",
+                 "evidence": "accepted", "cls": "com.example.MixedTrust",
+                 "method": "checkServerTrusted"},
+                {"rule_id": "NET-TRUST-ALL", "observation": "refuted_by_observation",
+                 "evidence": "rejected", "cls": "com.example.MixedTrust",
+                 "method": "checkServerTrusted"},
+            ],
+            log_summary=False,
+        )
+        self.assertTrue(out_mixed[0].get("needs_review"))
+        self.assertEqual((out_mixed[0].get("correlation") or {}).get("state"), "conflicting")
+
+    def test_unattributed_match_leaves_finding_scored_and_gated(self):
+        # A refutation attempt without a defensible call-site match must not
+        # move the finding out of the scored/gated population: it stays a
+        # primary defect (and would still trip --fail-on), because only a
+        # defensible match may exclude a finding from score and gates.
+        finding = {
+            "rule_id": "NET-CLEARTEXT",
+            "title": "Cleartext HTTP endpoint in code",
+            "severity": "high",
+            "confidence": "likely",
+            "source": "static",
+            "origin": "app",
+            "location": "N.java:10",
+            "cls": "com.example.Net",
+            "method": "fetch",
+        }
+        score_before, _ = R._score([finding])
+        R.apply_arbitration([finding], [{
+            "rule_id": "NET-CLEARTEXT",
+            "observation": "refuted_by_observation",
+            "evidence": "https endpoint observed on another method",
+            "count": 3,
+            "cls": "com.example.Net",
+            "smali_class": "Lcom/example/Net;",
+            "method": "otherMethod",
+        }])
+        score_after, _ = R._score([finding])
+        self.assertEqual(score_after, score_before)
+        primary, leads, refuted = R.partition_app_findings([finding])
+        self.assertEqual(len(primary), 1)
+        self.assertEqual(len(refuted), 0)
+        self.assertEqual(R._arbitration_section(refuted), "")
+
+    def test_arbitration_match_tier_and_reason_are_reported(self):
+        # A reviewer can audit why an observation was allowed to arbitrate:
+        # the match tier and reason ride on the finding metadata and render
+        # into the report section.
+        finding = {
+            "rule_id": "WEB-SSL-ERROR",
+            "title": "WebView proceeds through TLS errors",
+            "severity": "critical",
+            "confidence": "likely",
+            "source": "static",
+            "location": "sources/com/example/A.java:10",
+            "cls": "com.example.A",
+            "method": "onReceivedSslError",
+            "snippet": "handler.proceed()",
+        }
+        R.apply_arbitration([finding], [{
+            "rule_id": "WEB-SSL-ERROR",
+            "observation": "refuted_by_observation",
+            "evidence": "SslErrorHandler.cancel() invoked on SSL error",
+            "count": 2,
+            "cls": "com.example.A",
+            "smali_class": "Lcom/example/A;",
+            "method": "cancel",
+        }])
+        arb = finding["arbitration"]
+        self.assertEqual(arb["state"], "refuted_by_observation")
+        self.assertEqual(arb["match_tier"], "semantic_callsite")
+        self.assertIn("onReceivedSslError", arb["match_reason"])
+        self.assertIn("cancel", arb["match_reason"])
+        section = R._arbitration_section([finding])
+        self.assertIn("call-site match: semantic_callsite", section)
+
+        # The canonical round-trip keeps the metadata and validates against
+        # the finding schema, so JSON consumers see the same audit record.
+        from lib import schema as SC
+
+        doc = SC.from_static(finding).to_v2()
+        self.assertEqual(doc["verification"]["arbitration"]["match_tier"], "semantic_callsite")
+        self.assertEqual(SC.validate_finding(doc), [])
 
 
 class TestEvidenceSampling(unittest.TestCase):
@@ -1916,14 +2186,16 @@ class TestEngineAdapterReportAccuracy(unittest.TestCase):
         findings = [
             {"rule_id": "NET-CLEARTEXT", "title": "Cleartext HTTP endpoint in code",
              "severity": "high", "confidence": "likely", "source": "static",
-             "origin": "app", "location": "N.java:10", "cls": "com.example.Net"},
+             "origin": "app", "location": "N.java:10", "cls": "com.example.Net",
+             "method": "fetch"},
         ]
         before = R._score(findings)[0]
         arbitrated = R.apply_arbitration(
             [dict(findings[0])],
             [{"rule_id": "NET-CLEARTEXT", "observation": "refuted_by_observation",
               "evidence": "https endpoint observed", "count": 3,
-              "cls": "com.example.Net", "smali_class": "Lcom/example/Net;"}],
+              "cls": "com.example.Net", "smali_class": "Lcom/example/Net;",
+              "method": "fetch"}],
         )
         self.assertEqual(arbitrated[0]["severity"], "medium")
         self.assertEqual(arbitrated[0]["arbitration"]["state"], "refuted_by_observation")
@@ -2040,6 +2312,7 @@ class TestArbitrationReportAccuracy(unittest.TestCase):
                         "source": "static",
                         "location": "Test.java:20",
                         "cls": "com.example.Test",
+                        "method": "fetch",
                         "origin": "app",
                     }]
                 }))
@@ -2054,6 +2327,7 @@ class TestArbitrationReportAccuracy(unittest.TestCase):
                         "count": 1,
                         "cls": "com.example.Test",
                         "smali_class": "Lcom/example/Test;",
+                        "method": "fetch",
                     }]
                 }))
                 dummy_apk = td_path / "testapp.apk"
@@ -2095,11 +2369,13 @@ class TestArbitrationReportAccuracy(unittest.TestCase):
             "rule_id": "NET-CLEARTEXT", "title": "Cleartext HTTP endpoint",
             "severity": "high", "confidence": "likely", "source": "static",
             "origin": "app", "location": "N.java:10", "cls": "com.example.Net",
+            "method": "fetch",
         }]
         downgraded = R.apply_arbitration(findings, [{
             "rule_id": "NET-CLEARTEXT", "observation": "refuted_by_observation",
             "evidence": "https", "count": 1,
             "cls": "com.example.Net", "smali_class": "Lcom/example/Net;",
+            "method": "fetch",
         }])
         primary, leads, refuted = R.partition_app_findings(downgraded)
         # Everything the report's §1 counts and the SUMMARY row show must be

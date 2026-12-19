@@ -897,13 +897,59 @@ class TestCorrelationEngineAndFixtureFlows(unittest.TestCase):
         self.assertTrue(f.get("needs_review"))
         self.assertIn("carry no entity anchors", f["correlation"]["reason"])
 
-    def test_same_class_observation_arbitrates_at_class_level(self):
-        # Anchor agreement accepts the class_fallback tier (mirroring the
-        # correlate join contract): an observation anchored to the same
-        # class arbitrates the finding even when the concrete method
-        # differs — a located finding always carries method-less anchors
-        # derived from its location, so class-level agreement is designed
-        # attribution, and the observation is not unattributable.
+    def test_curated_semantic_callsite_still_arbitrates(self):
+        # A WebView SSL finding anchors the onReceivedSslError override while
+        # the runtime observation records the SslErrorHandler action taken
+        # inside it (proceed/cancel).  That reviewed equivalence arbitrates
+        # within one class — and the recorded match tier says why.
+        for obs_method in ("proceed", "cancel", "SslErrorHandler.proceed"):
+            f = self._static_finding(
+                "WEB-SSL-ERROR", "sources/com/example/A.java", "com.example.A",
+                "onReceivedSslError",
+            )
+            observations = [{
+                "rule_id": "WEB-SSL-ERROR",
+                "observation": "refuted_by_observation",
+                "evidence": f"{obs_method} invoked on SSL error",
+                "count": 1,
+                "cls": "com.example.A",
+                "smali_class": "Lcom/example/A;",
+                "method": obs_method,
+            }]
+            R.apply_arbitration([f], observations)
+            self.assertEqual(f["severity"], "medium", obs_method)
+            self.assertEqual(f["arbitration"]["state"], "refuted_by_observation")
+            self.assertEqual(f["arbitration"]["match_tier"], "semantic_callsite", obs_method)
+            self.assertIn("onReceivedSslError", f["arbitration"]["match_reason"])
+            self.assertNotIn("needs_review", f)
+
+    def test_semantic_callsite_normalizes_overload_and_event_spellings(self):
+        # Method tokens normalize before the curated lookup: a parenthesized
+        # overload spelling of a reviewed observation-side method still hits
+        # the mapping, while an unmapped method never does.
+        f = self._static_finding(
+            "WEB-SSL-ERROR", "sources/com/example/A.java", "com.example.A",
+            "onReceivedSslError",
+        )
+        observations = [{
+            "rule_id": "WEB-SSL-ERROR",
+            "observation": "refuted_by_observation",
+            "evidence": "cancel() invoked on SSL error",
+            "count": 1,
+            "cls": "com.example.A",
+            "smali_class": "Lcom/example/A;",
+            "method": "SslErrorHandler.cancel(SslError)",
+        }]
+        R.apply_arbitration([f], observations)
+        self.assertEqual(f["severity"], "medium")
+        self.assertEqual(f["arbitration"]["match_tier"], "semantic_callsite")
+
+    def test_uncurated_same_class_method_cannot_refute_or_promote(self):
+        # An observation anchored to the same class but a different, unmapped
+        # method describes another call site: it must neither refute nor
+        # promote the finding.  (Class-level agreement used to arbitrate
+        # here, letting one method's defensive action clear another
+        # method's defect out of score and gate.)
         f = self._static_finding(
             "WEB-SSL-ERROR", "sources/com/example/A.java", "com.example.A",
             "onReceivedSslError",
@@ -914,17 +960,83 @@ class TestCorrelationEngineAndFixtureFlows(unittest.TestCase):
             "evidence": "cancel() invoked in the same class",
             "count": 1,
             "cls": "com.example.A",
-            "method": "proceed",
+            "smali_class": "Lcom/example/A;",
+            "method": "logResult",
         }]
         R.apply_arbitration([f], observations)
-        self.assertEqual(f["severity"], "medium")
-        self.assertEqual(f["arbitration"]["state"], "refuted_by_observation")
+        self.assertEqual(f["severity"], "high")
+        self.assertNotIn("arbitration", f)
+
+        # The same holds for promotion: an unmapped corroboration in the
+        # same class must not elevate confidence to confirmed.
+        g = self._static_finding(
+            "WEB-SSL-ERROR", "sources/com/example/B.java", "com.example.B",
+            "onReceivedSslError", confidence="likely",
+        )
+        R.apply_arbitration([g], [{
+            "rule_id": "WEB-SSL-ERROR",
+            "observation": "corroborated",
+            "evidence": "proceed() invoked in the same class",
+            "count": 1,
+            "cls": "com.example.B",
+            "smali_class": "Lcom/example/B;",
+            "method": "logResult",
+        }])
+        self.assertEqual(g["confidence"], "likely")
+        self.assertNotIn("arbitration", g)
+
+    def test_class_only_agreement_flags_review_instead_of_arbitrating(self):
+        # Same class, no comparable method on the observation: the evidence
+        # is ambiguous, so it is needs_review — never a silent clearance.
+        f = self._static_finding(
+            "WEB-SSL-ERROR", "sources/com/example/A.java", "com.example.A",
+            "onReceivedSslError",
+        )
+        observations = [{
+            "rule_id": "WEB-SSL-ERROR",
+            "observation": "refuted_by_observation",
+            "evidence": "cancel() invoked in the same class",
+            "count": 1,
+            "cls": "com.example.A",
+            "smali_class": "Lcom/example/A;",
+        }]
+        R.apply_arbitration([f], observations)
+        self.assertEqual(f["severity"], "high")
+        self.assertNotIn("arbitration", f)
+        self.assertTrue(f.get("needs_review"))
+        self.assertIn("cannot clear or confirm this finding", f["correlation"]["reason"])
+        # Re-running the arbitration must not duplicate the note.
+        R.apply_arbitration([f], observations)
+        self.assertEqual(f["correlation"]["reason"].count("cannot clear or confirm this finding"), 1)
+
+    def test_cross_class_observation_never_arbitrates_or_flags(self):
+        # An entity-scoped observation anchored to a different class is
+        # evidence about that other site: without explicit identity it can
+        # neither arbitrate this finding nor flag it for review.
+        f = self._static_finding(
+            "WEB-SSL-ERROR", "sources/com/example/A.java", "com.example.A",
+            "onReceivedSslError",
+        )
+        observations = [{
+            "rule_id": "WEB-SSL-ERROR",
+            "observation": "refuted_by_observation",
+            "evidence": "cancel() invoked elsewhere",
+            "count": 1,
+            "cls": "com.example.Other",
+            "smali_class": "Lcom/example/Other;",
+            "method": "onReceivedSslError",
+        }]
+        R.apply_arbitration([f], observations)
+        self.assertEqual(f["severity"], "high")
+        self.assertNotIn("arbitration", f)
         self.assertNotIn("needs_review", f)
+        self.assertNotIn("correlation", f)
 
     def test_cls_and_smali_representations_match_for_arbitration(self):
         # The same entity written cls-only on the finding and smali-only on
-        # the observation resolves to the same class anchor: attributed
-        # evidence arbitrates across representations, like correlation does.
+        # the observation resolves to the same class anchor: with the method
+        # agreeing, attributed evidence arbitrates across representations,
+        # like correlation does.
         f = self._static_finding(
             "WEB-SSL-ERROR", "sources/com/example/A.java", "com.example.A",
             "onReceivedSslError",
@@ -935,11 +1047,30 @@ class TestCorrelationEngineAndFixtureFlows(unittest.TestCase):
             "evidence": "SslErrorHandler.proceed() invoked",
             "count": 1,
             "smali_class": "Lcom/example/A;",
+            "method": "onReceivedSslError",
         }]
         R.apply_arbitration([f], observations)
         self.assertEqual(f["confidence"], "confirmed")
         self.assertEqual(f["arbitration"]["state"], "corroborated")
+        self.assertEqual(f["arbitration"]["match_tier"], "exact_method")
         self.assertNotIn("needs_review", f)
+
+        # Without the method the observation is class-only evidence: it
+        # cannot promote, and the finding is flagged for review instead.
+        g = self._static_finding(
+            "WEB-SSL-ERROR", "sources/com/example/B.java", "com.example.B",
+            "onReceivedSslError",
+        )
+        R.apply_arbitration([g], [{
+            "rule_id": "WEB-SSL-ERROR",
+            "observation": "corroborated",
+            "evidence": "SslErrorHandler.proceed() invoked",
+            "count": 1,
+            "smali_class": "Lcom/example/B;",
+        }])
+        self.assertEqual(g["confidence"], "likely")
+        self.assertNotIn("arbitration", g)
+        self.assertTrue(g.get("needs_review"))
 
     def test_obfuscated_smali_fallback_links_across_representations(self):
         st = self._static_finding(

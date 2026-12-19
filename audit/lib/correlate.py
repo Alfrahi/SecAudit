@@ -863,23 +863,53 @@ def _annotate_conflicts(
                 _mark_conflict(ni, pi, spec["family"], spec["reason"])
 
     if isinstance(observations, list):
-        obs_states: dict[str, set[str]] = {}
+        # Runtime-observation conflicts are scoped by entity, not rolled up
+        # globally by rule: only a class whose execution paths produced both
+        # corroborating and refuting evidence is in conflict, so one entity's
+        # contradictory paths never become another entity's conflict (or
+        # clearance).  Entityless observations carry no site identity, so their
+        # contradictory evidence stays rule-wide ambiguity for review; a
+        # finding without entity context conflicts only on that entityless
+        # bucket, never on another class's attributed disagreement.
+        obs_states: dict[tuple[str, str], set[str]] = {}
         for obs in observations:
             if not isinstance(obs, dict):
                 continue
             cid = canonical_rule_id(obs.get("rule_id"))
             state = str(obs.get("observation") or "")
-            if cid and state:
-                norm_st = "refuted_by_observation" if state == "refuted" else state
-                obs_states.setdefault(cid, set()).add(norm_st)
-        conflicting_rules = {
-            cid for cid, states in obs_states.items()
+            if not cid or not state:
+                continue
+            norm_st = "refuted_by_observation" if state == "refuted" else state
+            classes: set[str] = set()
+            raw_entities = [obs] + [
+                e for e in (obs.get("entities") or []) if isinstance(e, dict)
+            ]
+            for raw in raw_entities:
+                a = _build_anchor(
+                    raw_cls=str(raw.get("cls") or ""),
+                    raw_smali=str(raw.get("smali_class") or ""),
+                    raw_method=str(raw.get("method") or ""),
+                    is_dynamic=True,
+                )
+                if a and a["class_name"]:
+                    classes.add(a["class_name"])
+            for cls_key in (classes or {""}):
+                obs_states.setdefault((cid, cls_key), set()).add(norm_st)
+        conflicting_entities = {
+            key for key, states in obs_states.items()
             if "corroborated" in states and "refuted_by_observation" in states
         }
-        if conflicting_rules:
-            for f in findings:
+        if conflicting_entities:
+            for idx, f in enumerate(findings):
                 cid = canonical_rule_id(f.get("rule_id"))
-                if cid in conflicting_rules:
+                f_classes = {
+                    a["class_name"] for a in anchors_by_idx[idx] if a["class_name"]
+                }
+                own_keys = (
+                    {(cid, c) for c in f_classes} | {(cid, "")}
+                    if f_classes else {(cid, "")}
+                )
+                if own_keys & conflicting_entities:
                     existing = f.get("correlation")
                     if not isinstance(existing, dict):
                         existing = {}

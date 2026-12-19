@@ -823,10 +823,17 @@ def _block(f: dict, idx: int, cfg: C.Config | dict | None = None, *,
             lines.append(f"- **{label}:** {value}")
     arb = f.get("arbitration") or {}
     arb_state = arb.get("state")
+    arb_tier = _clean_prose(arb.get("match_tier"))
     if arb_state == "corroborated":
-        lines.append(f"- **Arbitration:** Corroborated by runtime observation ({_clean_prose(arb.get('evidence'))})")
+        msg = f"- **Arbitration:** Corroborated by runtime observation ({_clean_prose(arb.get('evidence'))})"
+        if arb_tier:
+            msg += f" — call-site match: {arb_tier}"
+        lines.append(msg)
     elif arb_state == "refuted_by_observation":
-        lines.append(f"- **Arbitration:** Downgraded from {_clean_prose(arb.get('original_severity'))} based on runtime observation ({_clean_prose(arb.get('evidence'))})")
+        msg = f"- **Arbitration:** Downgraded from {_clean_prose(arb.get('original_severity'))} based on runtime observation ({_clean_prose(arb.get('evidence'))})"
+        if arb_tier:
+            msg += f" — call-site match: {arb_tier}"
+        lines.append(msg)
     corrob = f.get("corroboration") if isinstance(f.get("corroboration"), dict) else {}
     if corrob.get("state") == "taint_corroborated":
         c_eng = _clean_prose(corrob.get("engine") or "flowdroid")

@@ -2839,19 +2839,52 @@ Findings observed on instrumented dynamic paths are corroborated or refuted:
 * Conflicting observations (both corroborating and refuting evidence matched on the same rule/entity) preserve original severity and confidence rather than promoting to `confirmed`, and flag `needs_review` with `correlation.state = "conflicting"` when `report.correlation` is enabled.
 * Refuted observations alone (where defensive controls are verified on the active execution path) are downgraded by one severity level and annotated with runtime evidence in a dedicated report section, never deleted outright.
 
-Observation scoping: when both the observation and the finding carry entity
-context (class/file/method), the observation must agree with the finding's
-entity before it refutes or promotes it. An observation whose anchors lack any
-class/file context (entityless, method-only, or framework-class-only) cannot
-be attributed to any one site — it stays rule-wide only for findings that lack
-entity context too, and never silently applies to an entity-scoped finding:
-those are flagged `needs_review` (with a `correlation.reason` naming the
-unattributable occurrences) so the dynamic evidence stays visible for manual
-attribution instead of one anchorless observation refuting or promoting every
-site of a rule at once. That flag is a visibility act, not a correlation merge:
-it is governed by `report.dynamic_arbitration` alone and also fires when
+Observation scoping — call-site authority: refuting or promoting a finding
+requires a defensible call-site identity, not just a shared rule.  When the
+finding carries entity context (class/file/method), an observation arbitrates
+it only when their anchors agree on class **and** method (`exact_method`), or
+when the method pair is a reviewed semantic equivalence in the arbitration
+module's curated call-site table (`report_arbitrate`) within one class
+(`semantic_callsite`) — e.g. a WebView SSL finding anchored on the
+`onReceivedSslError` override and a runtime observation of the
+`SslErrorHandler.proceed`/`.cancel` action taken inside it describe the same
+call site, so that observation may arbitrate the finding.  Class- or
+smali-level agreement alone never clears or confirms anything: those
+observations flag the finding `needs_review` (with a `correlation.reason`
+naming the occurrences) so the unresolved dynamic evidence stays visible for
+manual attribution instead of one method's defensive action clearing another
+method's defect out of score and gate.  An observation naming a different
+method — or a different class — is evidence about that other call site: it
+neither arbitrates the finding nor flags it.  Method tokens are normalized
+before comparison (an event-style `Class.method` spelling or a parenthesized
+overload spelling matches its bare counterpart), and the curated table is
+deliberately small: every entry is a reviewed decision, and an unmapped pair
+stays review-only.
+
+An observation whose anchors lack any class/file context (entityless,
+method-only, or framework-class-only) cannot be attributed to any one site —
+it stays rule-wide only for findings that lack entity context too, and never
+silently applies to an entity-scoped finding: those are flagged `needs_review`
+(with a `correlation.reason` naming the unattributable occurrences) so the
+dynamic evidence stays visible for manual attribution instead of one
+anchorless observation refuting or promoting every site of a rule at once.
+Conversely, entity-scoped evidence reaches a finding without entity context
+only when that finding is the rule's sole site (the attribution is unique);
+with several sites the evidence could belong to any of them and is flagged for
+review instead.  That flag is a visibility act, not a correlation merge: it is
+governed by `report.dynamic_arbitration` alone and also fires when
 `report.correlation` is off (only the conflicting-observations annotation is
 correlation-gated).
+
+Every applied observation records why it was allowed to arbitrate on the
+finding — `arbitration.match_tier` (`exact_method`, `semantic_callsite`,
+`unique_candidate`, or `rule_wide`) plus `arbitration.match_reason` and the
+runtime evidence — in the JSON report and in the Markdown arbitration
+section, so a reviewer can audit each refutation or promotion.  The
+cross-finding conflict roll-up is scoped the same way: a class whose execution
+paths produced both corroborating and refuting evidence is flagged
+`conflicting`, while a different class's clearance or conflict never becomes
+this finding's.
 
 A downgraded finding is *reported, not scored*: it appears in the Evidence
 arbitration section, in §2's population note, in the §1 `Evidence arbitration
@@ -3260,7 +3293,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (2196 passed, 7 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (2207 passed, 7 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .
