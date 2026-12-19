@@ -2537,7 +2537,12 @@ compiled validator is checked to be the real 2.1.0 schema, and `jsonschema` is
 imported lazily so the non-SARIF renderers do not require it). A document that
 fails validation is refused — nothing is written for that app, the other apps
 in the run still render, the refusal is named on stderr, and `report`/`all`
-exit 1 (never 0) when any app's report could not be rendered. A staged budget
+exit 1 (never 0) when any app's report could not be rendered. The refusal is
+also recorded per target in `run_manifest.json`: the refused app's `report`
+entry is an `error` (with a capped, redacted reason and no artefact claims)
+while every rendered app records `ok` naming only the artefacts that exist,
+and the refused target is skipped by finding-history recording and by
+`--explain-score`/`--compare`/`--bundle`. A staged budget
 deadline (`config.json: budgets`) is handed to every tool the pipeline
 launches: `exec.run(deadline=…)` caps each child's wait to the remaining
 budget, so a stage cannot overrun it however many tools it spawns.
@@ -3255,7 +3260,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (2186 passed, 7 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (2196 passed, 7 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

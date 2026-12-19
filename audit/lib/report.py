@@ -19,7 +19,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 # Module aliases kept available for callers that reach through the report
 # module (e.g. report.C.redact); the split submodules use the same objects.
@@ -128,6 +128,48 @@ from .report_render import (
     IOS_TEMPLATE,
     TEMPLATE,
 )
+
+
+# Storage cap for a refused render's reason in the per-target outcome and the
+# run-manifest entry it feeds: enough for the schema path and first violations,
+# small enough that a pathological message cannot bloat the manifest.
+_RENDER_REFUSAL_REASON_CAP = 240
+
+
+class ReportTargetOutcome(NamedTuple):
+    """Per-target outcome of one report batch, for truthful status recording.
+
+    ``status`` is ``ok`` when the app's report was rendered and written and
+    ``error`` when rendering was refused for this app.  ``path`` is the
+    rendered report path (``None`` when refused), ``findings`` the loaded
+    finding count (0 when refused), and ``reason`` the capped, redacted
+    refusal reason (``None`` when ok).  The reason is redacted here so the
+    run-manifest entry it feeds never carries finding or secret material.
+    """
+    target: Path
+    path: Path | None
+    status: str
+    findings: int
+    reason: str | None = None
+
+
+class ReportRunResult(int):
+    """Exit code of one report batch plus its per-target render outcomes.
+
+    Subclasses ``int`` so every consumer of the public ``run()`` contract —
+    equality against a bare code, truthiness, ``isinstance(rc, int)``,
+    ``SystemExit(rc)`` — keeps working unchanged.  ``outcomes`` carries the
+    per-target detail the CLI stage wrapper records into the run manifest;
+    code that replaces ``run`` (a test double returning a plain ``int``)
+    simply has no ``outcomes`` detail to consume.
+    """
+
+    outcomes: tuple[ReportTargetOutcome, ...] = ()
+
+    def __new__(cls, rc: int, outcomes: tuple[ReportTargetOutcome, ...] = ()) -> "ReportRunResult":
+        self = super().__new__(cls, rc)
+        self.outcomes = tuple(outcomes)
+        return self
 
 
 def _compact_coverage_payload(cov_doc: dict, plugins_status: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -823,9 +865,20 @@ def run(apks: list[Path], fail_on: str | None = None,
         cfg: C.Config | dict | None = None,
         *,
         compact_json: bool = False) -> int:
+    """Render every app's report and return the documented exit code.
+
+    The return value is the plain exit-code contract (0/1/3/4, see the CLI
+    docs), carried as a :class:`ReportRunResult` so the CLI stage wrapper can
+    additionally read the per-target render outcomes (``.outcomes``) and
+    record per-target status truthfully: ``ok`` only for apps whose report
+    was actually rendered, ``error`` with a capped, redacted reason for the
+    refused ones.  Gate outcomes (3/4) stay distinct from the render-failure
+    exit (1); the outcomes describe rendering only, whatever the gates decided.
+    """
+    outcomes: list[ReportTargetOutcome] = []
     if not apks:
         C.warn("no APKs to report on")
-        return 1
+        return ReportRunResult(1, outcomes)
     c = C.as_config(cfg)
     rendered: list[tuple[Path, Path, list[dict], dict | None]] = []
     failed: list[str] = []
@@ -837,16 +890,21 @@ def run(apks: list[Path], fail_on: str | None = None,
             # findings, so nothing is written for it - but one bad finding must
             # not abort reporting for every other app in the run, and the
             # operator must be told which app refused to render and why.
+            reason = C.redact(str(exc))[:_RENDER_REFUSAL_REASON_CAP]
+            outcomes.append(ReportTargetOutcome(
+                target=apk, path=None, status="error", findings=0, reason=reason))
             failed.append(f"{apk.name}: {exc}")
             C.err(f"report refused for {apk.name}: {exc}")
             continue
         rendered.append((apk, res.path, res.findings,
                          res.health if isinstance(res.health, dict) else None))
+        outcomes.append(ReportTargetOutcome(
+            target=apk, path=res.path, status="ok", findings=len(res.findings)))
         C.ok(f"report -> {res.path}")
     if not rendered:
         C.err("no applications could be reported on"
               + (f" ({'; '.join(failed)})" if failed else ""))
-        return 1
+        return ReportRunResult(1, outcomes)
     summary = C.reports_dir(cfg=c) / "SUMMARY.md"
     existing_rows: dict[str, str] = {}
     existing_notes: dict[str, str] = {}
@@ -1045,7 +1103,7 @@ def run(apks: list[Path], fail_on: str | None = None,
             )
             C.err(f"stage results are stale (older than {stale_days}d) for {detail} - "
                   f"failing as requested by --fail-on-coverage")
-            return 4
+            return ReportRunResult(4, outcomes)
         if gate == "stage":
             incomplete = [name for name, status in coverage_status.items()
                           if COV.missing_stages(status) or COV.stale_stages(status)]
@@ -1058,7 +1116,7 @@ def run(apks: list[Path], fail_on: str | None = None,
             if incomplete:
                 C.err(f"stage coverage incomplete or stale for {', '.join(incomplete)} - "
                       f"failing as requested by --fail-on-coverage")
-                return 4
+                return ReportRunResult(4, outcomes)
             C.ok("--fail-on-coverage: stage coverage is complete and fresh across all apps")
         else:
             gate_failures: dict[str, list[str]] = {}
@@ -1100,7 +1158,7 @@ def run(apks: list[Path], fail_on: str | None = None,
                     for name, items in gate_failures.items()
                 )
                 C.err(f"{gate} coverage gate failed ({detail}) - failing as requested by --fail-on-coverage")
-                return 4
+                return ReportRunResult(4, outcomes)
             C.ok(f"--fail-on-coverage ({gate}): coverage gate passed across all apps")
     if fail_on:
         incomplete = [name for name, status in coverage_status.items()
@@ -1122,7 +1180,7 @@ def run(apks: list[Path], fail_on: str | None = None,
             if integrity:
                 C.warn(f"note: the rendered report also has stage artefact integrity failures: "
                        f"{', '.join(sorted(integrity))}")
-            return 3
+            return ReportRunResult(3, outcomes)
         C.ok(f"--fail-on {fail_on} (confidence: {effective_conf}): worst eligible severity across apps is {worst_eligible}")
     if integrity:
         # A malformed, truncated, wrong-shaped or fully-rejected stage artefact
@@ -1134,15 +1192,15 @@ def run(apks: list[Path], fail_on: str | None = None,
             for name, failures in sorted(integrity.items())
         )
         C.err(f"report integrity failure: unusable stage artefacts ({detail})")
-        return 1
+        return ReportRunResult(1, outcomes)
     if failed:
         # Some apps rendered and are in the summary; the ones that refused are
         # not.  Exit 1 rather than 0 so a pipeline reading the exit code cannot
         # mistake a partial report for a complete one.
         C.err(f"report incomplete: {len(failed)} of {len(apks)} app(s) failed to render - "
               + "; ".join(failed))
-        return 1
-    return 0
+        return ReportRunResult(1, outcomes)
+    return ReportRunResult(0, outcomes)
 
 __all__ = [
     "C", "CORR", "COV", "CE", "RC", "RM", "SC",

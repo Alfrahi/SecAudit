@@ -945,3 +945,65 @@ class TestReportStageIntegration(unittest.TestCase):
 
                 history = C.read_json(CT.history_path(app_dir))
                 self.assertEqual(len(history["findings"]), 3)
+
+
+class TestReportStageHistoryOutcome(unittest.TestCase):
+    """History records only targets whose report actually rendered."""
+
+    def test_refused_target_records_no_history_and_sibling_records(self):
+        from lib import report_render as RR
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            work = root / "work"
+            reports = root / "reports"
+            work.mkdir()
+            reports.mkdir()
+            cfg = C.Config({
+                "paths": {"work": str(work), "reports": str(reports)},
+                "report": {"history_enabled": True},
+            })
+            apps = {}
+            apks = []
+            for slug, findings in (
+                ("com.example.bad", [{
+                    "rule_id": "NET-CLEARTEXT", "title": "Cleartext HTTP",
+                    "severity": "high", "masvs": "MASVS-NETWORK-1",
+                    "confidence": "likely", "evidence": "http://api.example.test",
+                    "location": "com/example/A.java:1", "source": "static",
+                }]),
+                ("good.example", [{
+                    "rule_id": "CRYPTO-ECB", "title": "ECB Mode",
+                    "severity": "high", "masvs": "MASVS-CRYPTO-1",
+                    "confidence": "confirmed", "evidence": "AES/ECB",
+                    "location": "com/example/B.java:2", "source": "static",
+                }]),
+            ):
+                app_dir = work / slug
+                app_dir.mkdir()
+                apk = root / f"{slug}.apk"
+                apk.write_bytes(b"PK\x03\x04dummy")
+                (app_dir / "apk.path").write_text(str(apk.resolve()), encoding="utf-8")
+                C.write_json(app_dir / "inventory.json", {"package": slug, "sha256": "abcd"})
+                C.write_json(app_dir / "static.json", {
+                    "schema_version": "1.0", "package": slug, "findings": findings,
+                })
+                apps[slug] = app_dir
+                apks.append(apk)
+
+            def _validate(doc):
+                pkg = (((doc.get("runs") or [{}])[0].get("properties") or {}).get("package"))
+                return ["runs.0.properties.package: simulated invalid URI"] if pkg == "com.example.bad" else []
+
+            args = CLI.build_parser().parse_args(
+                ["report", "--apk", str(apks[0]), "--format", "sarif"])
+            with mock.patch.object(C, "baseline_path", return_value=root / "baseline.json"), \
+                    mock.patch.object(C, "load_config", return_value=cfg), \
+                    mock.patch.object(RR, "_validate_sarif", side_effect=_validate):
+                rc = CLI._run_report_stage(R, apks, args, cfg=cfg, strict=False)
+            self.assertEqual(rc, 1)
+            self.assertFalse(CT.history_path(apps["com.example.bad"]).exists(),
+                             "a target whose report was refused must not enter history")
+            history = C.read_json(CT.history_path(apps["good.example"]))
+            self.assertIn("CRYPTO-ECB",
+                          {e["rule_id"] for e in history["findings"].values()})

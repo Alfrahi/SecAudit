@@ -1018,6 +1018,81 @@ def _load_compare_snapshot(compare_path: str) -> dict:
     return doc
 
 
+_REPORT_STAGE_ARTEFACTS = ("findings.all.json", "coverage.json")
+
+
+def _existing_report_artefacts(wd: Path) -> list[str]:
+    """The report stage artefacts that actually exist in ``wd``.
+
+    A stage marker may only name artefacts the run produced: a render that
+    was refused mid-way (or whose outputs were reclaimed) must not have its
+    marker vouch for files that are not there.
+    """
+    return [name for name in _REPORT_STAGE_ARTEFACTS if (wd / name).is_file()]
+
+
+def _record_report_outcomes(
+    rc: int,
+    apks: list[Path],
+    *,
+    started: float,
+    cfg: C.Config,
+) -> set[str]:
+    """Record the report stage marker per target from ``run()``'s outcomes.
+
+    ``run()`` returns the exit code as an ``int`` subclass carrying one
+    outcome per target (``ok`` with the rendered path, or ``error`` with a
+    capped, redacted reason), so a refused render is recorded ``error``
+    instead of silently counting as a successful stage run.  A bare-integer
+    rc — code that replaced ``run()`` and returns a plain exit code — carries
+    no per-target detail: ``ok`` is then recorded for existing work
+    directories only when the rc itself declares success, and a failing rc
+    vouches for no target.
+
+    Returns the set of targets (by ``str`` path) whose report could not be
+    rendered, for the downstream workflows to skip.
+    """
+    raw_outcomes = getattr(rc, "outcomes", None)
+    outcomes = list(raw_outcomes) if isinstance(raw_outcomes, (list, tuple)) else None
+    if outcomes is None:
+        if rc == 0:
+            for apk in apks:
+                wd = C.workdir_for(apk, cfg=cfg)
+                if wd.is_dir():
+                    _record_stage_run(
+                        wd,
+                        "report",
+                        status="ok",
+                        started=started,
+                        cfg=cfg,
+                        artefacts=_existing_report_artefacts(wd),
+                    )
+        return set()
+    failed: set[str] = set()
+    for oc in outcomes:
+        wd = C.workdir_for(oc.target, cfg=cfg)
+        if oc.status != "ok":
+            failed.add(str(oc.target))
+            _record_stage_run(
+                wd,
+                "report",
+                status="error",
+                reason=oc.reason,
+                started=started,
+                cfg=cfg,
+            )
+        elif wd.is_dir():
+            _record_stage_run(
+                wd,
+                "report",
+                status="ok",
+                started=started,
+                cfg=cfg,
+                artefacts=_existing_report_artefacts(wd),
+            )
+    return failed
+
+
 def _run_report_stage(report_mod, apks: list[Path], args, *, cfg: C.Config, strict: bool) -> int:
     from lib import continuous
 
@@ -1053,20 +1128,14 @@ def _run_report_stage(report_mod, apks: list[Path], args, *, cfg: C.Config, stri
             cfg=cfg,
             compact_json=compact_json,
         )
-        for apk in apks:
-            wd = C.workdir_for(apk, cfg=cfg)
-            if wd.is_dir():
-                _record_stage_run(
-                    wd,
-                    "report",
-                    status="ok",
-                    started=started,
-                    cfg=cfg,
-                    artefacts=["findings.all.json", "coverage.json"],
-                )
+        failed_targets = _record_report_outcomes(rc, apks, started=started, cfg=cfg)
         # Opt-in continuous assessment: durable finding_id -> run history.
         if continuous.is_history_enabled(cfg):
             for apk in apks:
+                if str(apk) in failed_targets:
+                    C.warn(f"continuous: no history recorded for {apk.name}: "
+                           f"the report could not be rendered")
+                    continue
                 wd = C.workdir_for(apk, cfg=cfg)
                 if not wd.is_dir():
                     continue
@@ -1115,6 +1184,10 @@ def _run_report_stage(report_mod, apks: list[Path], args, *, cfg: C.Config, stri
                     C.warn(f"continuous: history recording failed for {wd.name}: {exc}")
         if explain_arg:
             for apk in apks:
+                if str(apk) in failed_targets:
+                    C.warn(f"skipping --explain-score for {apk.name}: "
+                           f"the report could not be rendered")
+                    continue
                 slug = C.workdir_for(apk, cfg=cfg).name
                 findings = report_mod.load_findings(slug, cfg=cfg)
                 exp = report_mod.explain_score(
@@ -1124,7 +1197,15 @@ def _run_report_stage(report_mod, apks: list[Path], args, *, cfg: C.Config, stri
                 )
                 print(f"=== {slug} ===")
                 print(report_mod.format_explain_score_text(exp))
-        if prev_doc is not None and apks:
+        # --compare and --bundle consume one target's rendered report; a
+        # target whose report could not be rendered has nothing for them to
+        # read, so they are skipped instead of dressing up a stale or partial
+        # artefact as this run's result.
+        primary_failed = bool(apks) and str(apks[0]) in failed_targets
+        if primary_failed and (prev_doc is not None or bundle_arg):
+            C.warn(f"skipping --compare/--bundle for {apks[0].name}: "
+                   f"the report could not be rendered")
+        if prev_doc is not None and apks and not primary_failed:
             slug = C.workdir_for(apks[0], cfg=cfg).name
             json_report_path = C.reports_dir(cfg=cfg) / f"{slug}-report.json"
             if fmt.lower() == "json" and json_report_path.is_file():
@@ -1157,7 +1238,7 @@ def _run_report_stage(report_mod, apks: list[Path], args, *, cfg: C.Config, stri
             if fail_on_regression and continuous.regression_findings(diff):
                 C.err("differential regression: new or worsened findings vs the previous report")
                 return 3
-        if bundle_arg and apks:
+        if bundle_arg and apks and not primary_failed:
             wd = C.workdir_for(apks[0], cfg=cfg)
             slug = wd.name
             ext = {"markdown": "md", "md": "md", "json": "json", "sarif": "sarif", "html": "html"}.get(fmt.lower(), "md")

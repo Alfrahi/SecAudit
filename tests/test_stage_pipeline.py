@@ -1,6 +1,7 @@
 """Stage contract: stage coverage, not_run handling, coverage gating, `all` orchestration, parallel jobs, temp-directory hygiene, timeout progress, and the device layer."""
 
 import ast
+import contextlib
 import copy
 import json
 import os
@@ -801,6 +802,196 @@ class TestCoverageGating(unittest.TestCase):
             code = R.run([apk], fail_on="critical", fail_on_coverage=True, cfg=cfg)
             # Coverage gate returns exit 4 before fail_on evaluation
             self.assertEqual(code, 4)
+
+
+class TestReportStageOutcomeRecording(unittest.TestCase):
+    """The report stage marker records each target's real render outcome.
+
+    ``report.run()`` returns its exit code carrying one outcome per target, so
+    the stage wrapper can mark a target whose report was refused as ``error``
+    — with a capped, redacted reason and no artefact claims — instead of
+    counting every existing work directory as a successful render.
+    """
+
+    def setUp(self):
+        self._orig_config = copy.deepcopy(C.CONFIG)
+        self.td = tempfile.TemporaryDirectory()
+        root = Path(self.td.name)
+        self.work = root / "work"
+        self.reports = root / "reports"
+        self.work.mkdir()
+        self.reports.mkdir()
+
+    def tearDown(self):
+        C.CONFIG.clear()
+        C.CONFIG.update(self._orig_config)
+        self.td.cleanup()
+
+    def _seed_app(self, slug: str, findings: list[dict]) -> tuple[Path, Path]:
+        app = self.work / slug
+        app.mkdir(parents=True)
+        apk = Path(self.td.name) / f"{slug}.apk"
+        apk.write_bytes(b"PK\x03\x04")
+        (app / "apk.path").write_text(str(apk), encoding="utf-8")
+        C.write_json(app / "inventory.json", {"package": slug, "sha256": "abcd"})
+        if findings:
+            C.write_json(app / "static.json", {"package": slug, "findings": findings})
+        return apk, app
+
+    @staticmethod
+    def _high_finding() -> list[dict]:
+        return [{
+            "rule_id": "NET-CLEARTEXT", "title": "Cleartext HTTP",
+            "severity": "high", "masvs": "MASVS-NETWORK-1",
+            "confidence": "likely", "evidence": "http://api.example.test",
+            "location": "com/example/A.java:1", "source": "static",
+        }]
+
+    def _cfg(self) -> C.Config:
+        return C.Config({"paths": {"work": str(self.work), "reports": str(self.reports)}})
+
+    def _stage_args(self, *extra: str):
+        return A.build_parser().parse_args(["report", *extra])
+
+    def _marker(self, app: Path) -> dict:
+        return C.read_json(app / "report.status.json") or {}
+
+    def _validate_only(self, broken_pkg: str, problem: str):
+        def _validate(doc):
+            pkg = (((doc.get("runs") or [{}])[0].get("properties") or {}).get("package"))
+            return [problem] if pkg == broken_pkg else []
+        return _validate
+
+    def _run_stage(self, apks, args, cfg, validate=None, run_rc=None):
+        """Run the report stage wrapper under an isolated config/baseline.
+
+        ``validate`` replaces the SARIF schema validator (``None`` leaves the
+        real one); ``run_rc`` replaces ``report.run`` with a bare exit code
+        (a stand-in for an embedding that returns no per-target detail).
+        """
+        patches = [
+            mock.patch.object(C, "baseline_path",
+                              return_value=Path(self.td.name) / "baseline.json"),
+            mock.patch.object(C, "load_config", return_value=cfg),
+        ]
+        if validate is not None:
+            patches.append(mock.patch("lib.report_render._validate_sarif", side_effect=validate))
+        if run_rc is not None:
+            patches.append(mock.patch.object(R, "run", return_value=run_rc))
+        with contextlib.ExitStack() as stack:
+            for patch_obj in patches:
+                stack.enter_context(patch_obj)
+            return A._run_report_stage(R, apks, args, cfg=cfg, strict=False)
+
+    def test_refused_target_records_error_and_sibling_records_ok(self):
+        bad_apk, bad_app = self._seed_app("com.example.bad", self._high_finding())
+        good_apk, good_app = self._seed_app("good.example", self._high_finding())
+        cfg = self._cfg()
+        args = self._stage_args("--apk", str(bad_apk), "--format", "sarif")
+        rc = self._run_stage([bad_apk, good_apk], args, cfg, validate=self._validate_only(
+            "com.example.bad", "runs.0.properties.package: simulated invalid URI"))
+        self.assertEqual(rc, 1)
+
+        good_marker = self._marker(good_app)
+        self.assertEqual(good_marker.get("status"), "ok")
+        self.assertIsNone(good_marker.get("reason"))
+        # Only artefacts the render actually produced are claimed, and their
+        # hashes are recorded.
+        self.assertEqual(sorted(good_marker.get("artefacts") or []),
+                         ["coverage.json", "findings.all.json"])
+        hashes = good_marker.get("artefact_hashes") or {}
+        self.assertIn("findings.all.json", hashes)
+        self.assertIn("coverage.json", hashes)
+        self.assertTrue((self.reports / "good.example-report.sarif").is_file(),
+                        "the healthy sibling must still render (partial render)")
+
+        bad_marker = self._marker(bad_app)
+        self.assertEqual(bad_marker.get("status"), "error")
+        self.assertIn("schema validation", str(bad_marker.get("reason") or ""))
+        self.assertEqual(bad_marker.get("artefacts") or [], [])
+        self.assertFalse((self.reports / "com.example.bad-report.sarif").exists(),
+                         "nothing is written for a refused render")
+
+    def test_refused_reason_is_redacted_and_capped(self):
+        apk, app = self._seed_app("com.example.cap", self._high_finding())
+        cfg = self._cfg()
+        args = self._stage_args("--apk", str(apk), "--format", "sarif")
+        problem = ("runs.0.properties.package: simulated invalid URI "
+                   "ghp_123456789012345678901234567890123456 " + "x" * 400)
+        rc = self._run_stage([apk], args, cfg, validate=self._validate_only(
+            "com.example.cap", problem))
+        self.assertEqual(rc, 1)
+        reason = str(self._marker(app).get("reason") or "")
+        self.assertLessEqual(len(reason), 240)
+        self.assertNotIn("ghp_123456789012345678901234567890123456", reason)
+        self.assertIn("[REDACTED]", reason)
+
+    def test_all_refused_targets_record_error_and_none_records_ok(self):
+        apk1, app1 = self._seed_app("com.example.one", self._high_finding())
+        apk2, app2 = self._seed_app("com.example.two", self._high_finding())
+        cfg = self._cfg()
+        args = self._stage_args("--apk", str(apk1), "--format", "sarif")
+        rc = self._run_stage([apk1, apk2], args, cfg, validate=lambda doc: [
+            "runs.0.properties.package: simulated invalid URI"])
+        self.assertEqual(rc, 1)
+        for app in (app1, app2):
+            self.assertEqual(self._marker(app).get("status"), "error")
+        ok_markers = [p for p in sorted(self.work.glob("*/report.status.json"))
+                      if (C.read_json(p) or {}).get("status") == "ok"]
+        self.assertEqual(ok_markers, [])
+
+    def test_severity_gate_exit_is_not_recorded_as_render_failure(self):
+        apk, app = self._seed_app("com.example.gate", self._high_finding())
+        cfg = self._cfg()
+        args = self._stage_args("--apk", str(apk), "--fail-on", "high")
+        rc = self._run_stage([apk], args, cfg)
+        self.assertEqual(rc, 3)
+        marker = self._marker(app)
+        self.assertEqual(marker.get("status"), "ok")
+        self.assertIsNone(marker.get("reason"))
+
+    def test_coverage_gate_exit_is_not_recorded_as_render_failure(self):
+        apk, app = self._seed_app("com.example.cov", [])
+        cfg = self._cfg()
+        args = self._stage_args("--apk", str(apk), "--fail-on-coverage")
+        rc = self._run_stage([apk], args, cfg)
+        self.assertEqual(rc, 4)
+        marker = self._marker(app)
+        self.assertEqual(marker.get("status"), "ok")
+        self.assertIsNone(marker.get("reason"))
+
+    def test_refused_target_stays_error_under_gate_exit(self):
+        # A gate exit (3/4) never relabels a refused render as ok: the gate
+        # outcome and the per-target render outcome are recorded independently.
+
+        bad_apk, bad_app = self._seed_app("com.example.bad", self._high_finding())
+        good_apk, good_app = self._seed_app("good.example", self._high_finding())
+        cfg = self._cfg()
+        args = self._stage_args("--apk", str(bad_apk), "--format", "sarif",
+                                "--fail-on", "high")
+        rc = self._run_stage([bad_apk, good_apk], args, cfg, validate=self._validate_only(
+            "com.example.bad", "runs.0.properties.package: simulated invalid URI"))
+        self.assertEqual(rc, 3)
+        self.assertEqual(self._marker(bad_app).get("status"), "error")
+        self.assertEqual(self._marker(good_app).get("status"), "ok")
+
+    def test_bare_failure_exit_records_no_ok_marker(self):
+        # A replacement run() returning a bare exit code carries no per-target
+        # detail: a failing code vouches for no target, so no ok is recorded.
+        apk, app = self._seed_app("com.example.stub", self._high_finding())
+        cfg = self._cfg()
+        args = self._stage_args("--apk", str(apk))
+        rc = self._run_stage([apk], args, cfg, run_rc=1)
+        self.assertEqual(rc, 1)
+        self.assertFalse((app / "report.status.json").exists())
+
+    def test_bare_success_exit_still_records_ok_for_existing_targets(self):
+        apk, app = self._seed_app("com.example.stub", self._high_finding())
+        cfg = self._cfg()
+        args = self._stage_args("--apk", str(apk))
+        rc = self._run_stage([apk], args, cfg, run_rc=0)
+        self.assertEqual(rc, 0)
+        self.assertEqual(self._marker(app).get("status"), "ok")
 
 
 class TestParallelJobs(unittest.TestCase):

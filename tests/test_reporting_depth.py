@@ -458,6 +458,61 @@ class TestReportingDepth(unittest.TestCase):
             CLI._validate_cli_args(parsed_skip)
         self.assertTrue(any("no effect" in str(c.args[0]) for c in m_warn.call_args_list))
 
+    def test_refused_render_skips_compare_and_bundle(self):
+        # A target whose report could not be rendered has nothing for
+        # --compare/--bundle to read: both are skipped (with a warning)
+        # instead of dressing a stale or partial artefact up as this run's
+        # result, and the run keeps the render-failure exit 1.
+
+        slug = "com.example.refused"
+        wd = self.work / slug
+        wd.mkdir(parents=True)
+        apk = self.apks / "refused.apk"
+        apk.write_bytes(b"PK\x03\x04")
+        (wd / "apk.path").write_text(str(apk), encoding="utf-8")
+        C.write_json(wd / "inventory.json", {"package": slug, "sha256": "deadbeef"})
+        C.write_json(wd / "static.json", {
+            "schema_version": "1.0",
+            "package": slug,
+            "findings": [{
+                "rule_id": "CRYPTO-ECB", "title": "AES/ECB mode",
+                "severity": "high", "confidence": "confirmed",
+                "masvs": "MASVS-CRYPTO-1", "location": "A.java:10",
+                "evidence": "Cipher.getInstance(\"AES/ECB\")", "source": "static",
+            }],
+        })
+        cfg_file = self.root / "cfg.json"
+        C.write_json(cfg_file, self._cfg())
+        prev = self.root / "prev.json"
+        C.write_json(prev, {
+            "schema_version": "2.0",
+            "metadata": {"pkg": slug, "score": 90},
+            "findings": [],
+        })
+        bundle_out = self.root / "never.zip"
+        buf = io.StringIO()
+        with mock.patch("sys.stdout", buf), \
+                mock.patch("lib.report_render._validate_sarif",
+                           return_value=["runs.0.properties.package: simulated invalid URI"]), \
+                mock.patch.object(C, "warn") as m_warn:
+            rc = CLI.main([
+                "report",
+                "--config", str(cfg_file),
+                "--apk", str(apk),
+                "--format", "sarif",
+                "--compare", str(prev),
+                "--bundle", str(bundle_out),
+                "--fail-on-regression",
+            ])
+        self.assertEqual(rc, 1)
+        self.assertFalse((self.reports / f"{slug}-compare.json").exists(),
+                         "no diff artefact may be produced from a refused render")
+        self.assertFalse(bundle_out.exists(), "no bundle may be produced from a refused render")
+        self.assertTrue(any("skipping --compare/--bundle" in str(c.args[0])
+                            for c in m_warn.call_args_list))
+        self.assertFalse(any("--fail-on-regression" in str(c.args[0])
+                             for c in m_warn.call_args_list))
+
 
 if __name__ == "__main__":
     unittest.main()
