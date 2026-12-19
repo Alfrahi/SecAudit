@@ -1452,9 +1452,9 @@ class TestRenderAppResult(unittest.TestCase):
                 self.assertTrue(res.path.exists())
                 self.assertTrue(len(res.path.read_text(encoding="utf-8")) > 0)
 
-                rep_path, findings = R.render_app(apk)
-                self.assertEqual(rep_path, res.path)
-                self.assertEqual(findings, res.findings)
+                res2 = R.render_app(apk)
+                self.assertEqual(res2.path, res.path)
+                self.assertEqual(res2.findings, res.findings)
 
     def test_run_reuses_findings_without_second_load(self):
         with tempfile.TemporaryDirectory() as td:
@@ -1476,7 +1476,8 @@ class TestRenderAppResult(unittest.TestCase):
                 C.CONFIG.setdefault("paths", {})["work"] = str(work)
                 C.CONFIG.setdefault("paths", {})["reports"] = str(reports)
 
-                with mock.patch.object(R, "load_findings", wraps=R.load_findings) as spy_lf:
+                with mock.patch.object(R, "load_findings_with_diagnostics",
+                                       wraps=R.load_findings_with_diagnostics) as spy_lf:
                     rc = R.run([apk])
                     self.assertEqual(rc, 0)
                     self.assertEqual(spy_lf.call_count, 1)

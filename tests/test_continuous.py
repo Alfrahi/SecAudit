@@ -251,9 +251,12 @@ class TestTrendPopulation(unittest.TestCase):
             captured["doc"] = doc
             return real(wd, doc, **kw)
 
+        findings = self._findings()
         args = SimpleNamespace(include_potential=include_potential)
         with mock.patch.object(R, "run", return_value=0), \
-                mock.patch.object(R, "load_findings", return_value=self._findings()), \
+                mock.patch.object(R, "load_findings", return_value=findings), \
+                mock.patch.object(R, "load_findings_with_diagnostics",
+                                  return_value=(findings, {})), \
                 mock.patch.object(CT, "record_history", spy):
             CLI._run_report_stage(R, [self.apk], args, cfg=self.cfg, strict=False)
             ref = R.build_json_report_doc(self.apk, include_potential=include_potential,

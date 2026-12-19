@@ -23,6 +23,7 @@ from typing import Any
 
 # Module aliases kept available for callers that reach through the report
 # module (e.g. report.C.redact); the split submodules use the same objects.
+from . import artifact_health as AH
 from . import common as C
 from . import correlate as CORR
 from . import coverage as COV
@@ -69,6 +70,7 @@ from .report_load import (
     _backfill_metadata,
     _corroborate_webview_trust,
     load_findings,
+    load_findings_with_diagnostics,
 )
 from .report_score import (
     _active_weights,
@@ -127,7 +129,13 @@ from .report_render import (
 
 
 def _compact_coverage_payload(cov_doc: dict, plugins_status: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Return compact structured coverage summary without full rule-list bloat."""
+    """Return compact structured coverage summary without full rule-list bloat.
+
+    ``artefact_health`` is included only when it fails integrity, so healthy
+    payloads (and the reports embedding them) stay byte-identical to earlier
+    output while unusable-evidence runs surface exactly what was rejected.
+    """
+    ah = cov_doc.get("artefact_health")
     return {
         "stages": cov_doc.get("stages", {}),
         "summary": cov_doc.get("summary", {}),
@@ -144,6 +152,10 @@ def _compact_coverage_payload(cov_doc: dict, plugins_status: dict[str, Any] | No
             for ctrl in (cov_doc.get("controls") or [])
         ],
         **({"plugins": plugins_status} if plugins_status else {}),
+        **(
+            {"artefact_health": ah}
+            if isinstance(ah, dict) and not ah.get("integrity_ok", True) else {}
+        ),
         **({"crossplatform": cov_doc["crossplatform"]} if "crossplatform" in cov_doc else {}),
         **({"dynamic": cov_doc["dynamic"]} if "dynamic" in cov_doc else {}),
     }
@@ -269,7 +281,11 @@ def render_app(apk: Path, include_potential: bool = False,
     # on re-redacted evidence and can collapse findings that the loader kept
     # apart, leaving §1 counts and the score's breakdown disagreeing.  Every
     # renderer and every persisted artefact below still redacts explicitly.
-    raw_findings = load_findings(slug, cfg=c)
+    raw_findings, load_health = load_findings_with_diagnostics(slug, cfg=c)
+    # Persist the loader's health document (best-effort) so the coverage
+    # engine's overlay sees the item-level verdicts; the in-process copy below
+    # remains the authoritative gate signal regardless of this write.
+    AH.persist_health_document(C.work_dir(cfg=c) / slug, load_health)
     score, rating = _score(raw_findings, include_potential=include_potential, cfg=c)
     score_basis = explain_score(raw_findings, include_potential=include_potential, cfg=c)
     active = _active(raw_findings)
@@ -492,6 +508,32 @@ def render_app(apk: Path, include_potential: bool = False,
         if pst in ("unavailable", "error", "timeout", "denied_network", "not_run", "partial"):
             preason = COV._clean_reason(pinfo.get("reason") or pst, escape_pipes=False)
             coverage_notes += f"\n\n_Coverage note (plugin {pname}): {pst} ({preason})._"
+        phealth = pinfo.get("health")
+        if isinstance(phealth, dict):
+            coverage_notes += (
+                f"\n\n_Coverage note (plugin {pname}): artefact {phealth.get('status')}"
+                f" ({COV._clean_reason(phealth.get('reason') or phealth.get('status'), escape_pipes=False)})._"
+            )
+    # Unusable stage evidence must be visible in the report prose too, and a
+    # partly-rejected artefact keeps its accepted/rejected split on the record
+    # instead of silently shrinking the engine's finding population.  Notes are
+    # only added when there is something to surface, so healthy runs stay
+    # byte-identical to earlier reports.
+    if isinstance(load_health, dict) and not load_health.get("integrity_ok", True):
+        for failure in (load_health.get("integrity_failures") or [])[:10]:
+            coverage_notes += (
+                "\n\n_Coverage note (artefact integrity): "
+                f"{COV._clean_reason(failure, escape_pipes=False)}._"
+            )
+    if isinstance(load_health, dict):
+        for rel, rec in sorted((load_health.get("artefacts") or {}).items()):
+            if isinstance(rec, dict) and rec.get("status") == "partial":
+                coverage_notes += (
+                    f"\n\n_Coverage note (artefact {COV._clean_reason(rel, escape_pipes=False)}): "
+                    f"{rec.get('accepted', 0)} finding(s) accepted, "
+                    f"{rec.get('rejected', 0)} rejected"
+                    f" ({COV._clean_reason(rec.get('reason') or 'partial', escape_pipes=False)})._"
+                )
 
     ts_iso = C.now_iso()
     eng_info = _engagement_info(cfg=c)
@@ -581,6 +623,12 @@ def render_app(apk: Path, include_potential: bool = False,
         "refuted_findings_list": [redact_finding(f) for f in refuted],
         "coverage_data": _compact_coverage_payload(cov_doc, plugins_status=plugins_status),
         "reachability_data": _compact_reachability_payload(comp_graph, wv_trust),
+        **(
+            {"artefact_health": cov_doc.get("artefact_health")}
+            if isinstance(cov_doc.get("artefact_health"), dict)
+            and not cov_doc["artefact_health"].get("integrity_ok", True)
+            else {}
+        ),
     }
     curated_findings = primary
     text = render(curated_findings, fmt=fmt, context=context, cfg=c, compact_json=compact_json)
@@ -596,8 +644,9 @@ def render_app(apk: Path, include_potential: bool = False,
     # them for the SUMMARY row and the ``--fail-on`` gate so both agree with the
     # score computed above over the same list.  They are already single-pass
     # redacted (see above); every rendered or persisted artefact redacts
-    # independently.
-    return RenderResult(out, raw_findings)
+    # independently.  The artefact-health document rides along so the run-level
+    # integrity gate sees the same evidence the report was built from.
+    return RenderResult(out, raw_findings, load_health if isinstance(load_health, dict) else None)
 
 
 def build_json_report_doc(
@@ -614,7 +663,8 @@ def build_json_report_doc(
     # what finding_id hashes); this driver scores the loader's list directly
     # instead of redacting a second time, and render_json redacts every record
     # it emits.
-    raw_findings = load_findings(slug, cfg=c)
+    raw_findings, load_health = load_findings_with_diagnostics(slug, cfg=c)
+    AH.persist_health_document(C.work_dir(cfg=c) / slug, load_health)
     active = _active(raw_findings)
     suppressed = [f for f in raw_findings if f.get("suppressed")]
     inv = C.read_json(C.work_dir(cfg=c) / slug / "inventory.json") or {}
@@ -652,6 +702,12 @@ def build_json_report_doc(
         "honesty_note": honesty_note,
         "suppressed_findings": [redact_finding(f) for f in suppressed],
         "potential_leads": [redact_finding(f) for f in potential_leads],
+        # Only when integrity fails, so healthy payloads stay byte-identical.
+        **(
+            {"artefact_health": load_health}
+            if isinstance(load_health, dict) and not load_health.get("integrity_ok", True)
+            else {}
+        ),
         # How many leads --include-potential folded into the primary findings
         # instead of listing them (0 otherwise), so JSON/SARIF consumers can
         # reconstruct the full lead population the way Appendix B states it.
@@ -752,7 +808,7 @@ def run(apks: list[Path], fail_on: str | None = None,
         C.warn("no APKs to report on")
         return 1
     c = C.as_config(cfg)
-    rendered: list[tuple[Path, Path, list[dict]]] = []
+    rendered: list[tuple[Path, Path, list[dict], dict | None]] = []
     failed: list[str] = []
     for apk in apks:
         try:
@@ -765,7 +821,8 @@ def run(apks: list[Path], fail_on: str | None = None,
             failed.append(f"{apk.name}: {exc}")
             C.err(f"report refused for {apk.name}: {exc}")
             continue
-        rendered.append((apk, res.path, res.findings))
+        rendered.append((apk, res.path, res.findings,
+                         res.health if isinstance(res.health, dict) else None))
         C.ok(f"report -> {res.path}")
     if not rendered:
         C.err("no applications could be reported on"
@@ -792,6 +849,7 @@ def run(apks: list[Path], fail_on: str | None = None,
     worst_eligible = "info"
     coverage_status: dict[str, dict] = {}
     app_bases: dict[str, Path] = {}
+    integrity: dict[str, list[str]] = {}
     stale_days = _stale_after_days(cfg=c)
     if fail_on_confidence is not None:
         effective_conf = str(fail_on_confidence).lower()
@@ -800,7 +858,7 @@ def run(apks: list[Path], fail_on: str | None = None,
     else:
         effective_conf = "likely"
     min_conf_rank = CONF_RANK.get(effective_conf, 2)
-    for apk, _, findings in rendered:
+    for apk, _, findings, res_health in rendered:
         slug = C.workdir_for(apk, cfg=c).name
         base = C.work_dir(cfg=c) / slug
         # A proxy session that was never attributed to an app produces alerts
@@ -853,6 +911,22 @@ def run(apks: list[Path], fail_on: str | None = None,
         app_key = C.redact(inv.get("package") or slug)
         coverage_status[app_key] = status
         app_bases[app_key] = base
+        # Strict artefact-health over the evidence this report was built from:
+        # a corrupt, truncated, wrong-shaped or symlinked stage artefact — or
+        # one whose every finding was rejected — fails the run's integrity
+        # instead of reading as a clean partial assessment.  The render result
+        # carries the loader's in-process document (independent of whether the
+        # health file could be persisted); the strict disk read is only the
+        # fallback for results constructed without one.
+        health_doc = res_health if res_health is not None else AH.load_health_document(base)
+        if not health_doc.get("integrity_ok", True):
+            integrity[app_key] = list(
+                health_doc.get("integrity_failures") or ["unusable stage artefact(s)"]
+            )
+            C.err(
+                f"stage artefact integrity failure for {app_key}: "
+                + "; ".join(health_doc.get("integrity_failures") or [])
+            )
         current_rows[app_key] = (f"| {app_key} | {score}/100 ({rating}) "
                                  f"| {crit} | {high} | {med} | {total_str} "
                                  f"| {COV.inline_summary(status)} |")
@@ -956,6 +1030,12 @@ def run(apks: list[Path], fail_on: str | None = None,
         if gate == "stage":
             incomplete = [name for name, status in coverage_status.items()
                           if COV.missing_stages(status) or COV.stale_stages(status)]
+            # Unusable stage evidence fails the stage gate too: the gate must
+            # agree with check_coverage_gate's stage mode, where an
+            # artefact-health integrity failure fails every mode.
+            incomplete += [
+                name for name in sorted(integrity) if name not in incomplete
+            ]
             if incomplete:
                 C.err(f"stage coverage incomplete or stale for {', '.join(incomplete)} - "
                       f"failing as requested by --fail-on-coverage")
@@ -969,7 +1049,14 @@ def run(apks: list[Path], fail_on: str | None = None,
                     gate_failures[name] = [name]
                     continue
                 cov_doc = C.read_json(app_base / "coverage.json")
-                if not isinstance(cov_doc, dict) or cov_doc.get("schema_version") != CE.SCHEMA_VERSION:
+                if (
+                    not isinstance(cov_doc, dict)
+                    or cov_doc.get("schema_version") != CE.SCHEMA_VERSION
+                    or not isinstance(cov_doc.get("artefact_health"), dict)
+                ):
+                    # A document from before artefact-health existed (same
+                    # schema version, no health block) must be regenerated, or
+                    # the gate below would never see integrity failures.
                     app_findings = load_findings(app_base.name, cfg=c)
                     _, cov_doc = CE.write_coverage(
                         app_base,
@@ -979,7 +1066,12 @@ def run(apks: list[Path], fail_on: str | None = None,
                         stale_after_days=stale_days,
                         include_potential=include_potential,
                     )
-                failed_items = CE.check_coverage_gate(cov_doc, gate=gate)
+                failed_items = list(CE.check_coverage_gate(cov_doc, gate=gate))
+                # The run's own integrity verdict (loader-derived, independent
+                # of the persisted health file) fails the control/test gate as
+                # well; deduped against what the coverage document already
+                # reported.
+                failed_items += [f for f in integrity.get(name, []) if f not in failed_items]
                 if failed_items:
                     gate_failures[name] = failed_items
             if gate_failures:
@@ -1007,8 +1099,22 @@ def run(apks: list[Path], fail_on: str | None = None,
                 # 1, so say plainly that the report is also incomplete - the
                 # exit code alone cannot carry both signals.
                 C.warn(f"note: the rendered report is also incomplete: {'; '.join(failed)}")
+            if integrity:
+                C.warn(f"note: the rendered report also has stage artefact integrity failures: "
+                       f"{', '.join(sorted(integrity))}")
             return 3
         C.ok(f"--fail-on {fail_on} (confidence: {effective_conf}): worst eligible severity across apps is {worst_eligible}")
+    if integrity:
+        # A malformed, truncated, wrong-shaped or fully-rejected stage artefact
+        # must never yield a successful clean run: the report rendered what
+        # could be loaded, but its evidence is incomplete, so exit 1 - the same
+        # partial-report contract as a refused render - instead of 0.
+        detail = "; ".join(
+            f"{name}: {'; '.join(failures)}"
+            for name, failures in sorted(integrity.items())
+        )
+        C.err(f"report integrity failure: unusable stage artefacts ({detail})")
+        return 1
     if failed:
         # Some apps rendered and are in the summary; the ones that refused are
         # not.  Exit 1 rather than 0 so a pipeline reading the exit code cannot
@@ -1023,6 +1129,7 @@ __all__ = [
     "POSITIVE_IDS", "DEDUPE_ALIASES", "SEV_WEIGHT", "SEV_CAP", "SCORE_FLOOR",
     "CONF_RANK", "CONF_WEIGHT", "IOS_TEMPLATE", "TEMPLATE", "RenderResult",
     "load_baseline", "apply_baseline", "migrate_baseline", "load_findings",
+    "load_findings_with_diagnostics",
     "apply_arbitration", "apply_taint_corroboration", "partition_app_findings", "redact_finding",
     "render", "render_app", "render_markdown", "render_json", "render_sarif",
     "render_html", "SarifValidationError", "SARIF_SCHEMA", "run", "build_json_report_doc",

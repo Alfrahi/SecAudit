@@ -18,6 +18,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from . import artifact_health as AH
 from . import common as C
 
 # Result artefact per core stage, relative to work/<package>/.  Every path
@@ -81,6 +82,13 @@ def _findings_count(stage: str, path: Path) -> int:
     return len(items) if isinstance(items, (list, tuple)) else 0
 
 
+def _stage_list_key(stage: str) -> str | None:
+    """The artefact list key a stage's items are counted from (None = no list)."""
+    if stage in NO_COUNTS:
+        return None
+    return COUNTS_KEY.get(stage, "findings")
+
+
 def stage_status(base: Path, stale_after_days: int = 30) -> dict:
     """Per-stage run/freshness status for one app's work directory.
 
@@ -91,6 +99,12 @@ def stage_status(base: Path, stale_after_days: int = 30) -> dict:
     Markers with ``error``, ``timeout``, ``unavailable``, or ``not_run``
     status override a missing or older artefact by setting ``ran=False`` and
     pointing ``file`` at the status marker; ``partial`` keeps ``ran=True``.
+
+    An artefact that exists but cannot be trusted (truncated, corrupt, wrong
+    shape, symlinked, oversized) is downgraded to ``status=error`` with
+    ``ran=False`` and the strict reader's capped reason, so unusable evidence
+    cannot pass for a clean zero-finding stage.  The full strict-read record
+    is kept on the entry's additive ``health`` key.
     """
     base = Path(base)
     now = time.time()
@@ -131,16 +145,30 @@ def stage_status(base: Path, stale_after_days: int = 30) -> dict:
             "covers": STAGE_COVERS.get(stage, ""),
         }
         if entry["ran"]:
-            try:
-                entry["age_days"] = round(max(0.0, now - path.stat().st_mtime) / 86400.0, 1)
-            except OSError:
-                entry["age_days"] = None
-            entry["stale"] = entry["age_days"] is not None and entry["age_days"] > stale_after_days
-            entry["findings"] = _findings_count(stage, path)
-            if stage == "dynamic":
-                dyn_cov = dynamic_coverage_details(path)
-                if dyn_cov is not None:
-                    entry["dynamic_coverage"] = dyn_cov
+            health, _data = AH.read_artefact(
+                base, STAGE_ARTEFACTS[stage], list_key=_stage_list_key(stage)
+            )
+            entry["health"] = health
+            if health["status"] in AH.UNUSABLE_STATUSES:
+                entry["ran"] = False
+                entry["status"] = "error"
+                entry["reason"] = health.get("reason") or health["status"]
+                entry["findings"] = 0
+            else:
+                try:
+                    entry["age_days"] = round(max(0.0, now - path.stat().st_mtime) / 86400.0, 1)
+                except OSError:
+                    entry["age_days"] = None
+                entry["stale"] = entry["age_days"] is not None and entry["age_days"] > stale_after_days
+                declared = health.get("declared")
+                if stage in NO_COUNTS or not isinstance(declared, int):
+                    entry["findings"] = _findings_count(stage, path)
+                else:
+                    entry["findings"] = declared
+                if stage == "dynamic":
+                    dyn_cov = dynamic_coverage_details(path)
+                    if dyn_cov is not None:
+                        entry["dynamic_coverage"] = dyn_cov
         out[stage] = entry
     return out
 
@@ -446,7 +474,9 @@ def _clean_reason(reason: object, *, escape_pipes: bool = True) -> str:
 
 
 def missing_stages(status: dict, with_reasons: bool = False) -> list[str]:
-    """Stages whose result artefact does not exist (never ran / cleaned away)."""
+    """Stages whose result artefact is absent or unusable (never ran / cleaned
+    away / corrupt, truncated, symlinked or otherwise rejected by the strict
+    artefact reader)."""
     out = []
     for s in status.values():
         if not s.get("ran"):
@@ -612,6 +642,14 @@ def plugin_status_notes(
             entry["reason"] = C.redact(reason)
         if art_exists:
             entry["artefact"] = artefact
+            # Strict read of a pre-existing plugin artefact: the current-run
+            # host already rejects malformed output; this covers artefacts
+            # that were corrupted or replaced after the plugin ran.
+            phealth, _pdata = AH.read_artefact(base, artefact, list_key="findings")
+            if phealth["status"] in (AH.STATUS_PARTIAL, AH.STATUS_REJECTED,
+                                     AH.STATUS_INVALID, AH.STATUS_UNREADABLE,
+                                     AH.STATUS_STALE_TARGET):
+                entry["health"] = phealth
         if marker.get("duration_sec") is not None:
             entry["duration_sec"] = marker["duration_sec"]
         out[name] = entry

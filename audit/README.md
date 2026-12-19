@@ -414,10 +414,10 @@ dimension `--fail-on-coverage` evaluates. Exit statuses:
 | Code | Meaning |
 |---|---|
 | `0` | success — including a single-target stage that recorded an `error` (see `--strict` above: its failure is in `run_manifest.json`, not the exit code) |
-| `1` | nothing to do (no `apks/` targets found, or `clean` with nothing to reclaim), or a failed **batch** stage (`sca`, `mobsf`, `dynamic`) |
+| `1` | nothing to do (no `apks/` targets found, or `clean` with nothing to reclaim), a failed **batch** stage (`sca`, `mobsf`, `dynamic`), a report that could not be rendered for an app, or **stage-artefact integrity failure** — a core stage result that exists but is truncated, corrupt, the wrong shape, symlinked, oversized, or whose every finding failed validation (see *Artefact health* under *Stage coverage*); the report still renders what could be loaded and names the artefact, but never exits `0` on unusable evidence |
 | `2` | any CLI validation failure — unreadable `--config`, missing/empty/directory `--apk`, empty `--pkg`, `--duration` below 1, `--jobs` below 1, a non-directory `--work-dir`/`--reports-dir`, `--apk` combined with a `mobsf start\|stop\|status` action, a missing or non-ELF `--gadget-so`, a blocked `--out`, a malformed `--compare`/`--bundle`, `--pkg` with more than one target, argparse usage errors — plus `--strict` (see above) and an unknown `--name` in `plugins` |
 | `3` | `report`/`all` `--fail-on SEV` **or** `--fail-on-regression` |
-| `4` | `--fail-on-coverage` when the selected gate finds incomplete coverage — with `stage` that means a missing or stale result, with `control`/`test` a control or surface whose status is `not_tested`/`error`/`timeout`/`unavailable`/`not_run` (evaluated before `--fail-on`). A **stale** stage result (older than `report.stale_after_days`, default 30) fails *every* gate mode, because staleness is a property of the artefacts rather than of the gate's granularity — `--coverage-gate control` cannot pass on month-old results while `--coverage-gate stage` refuses them. The stale stages are also listed in `SUMMARY.md`'s "Stage coverage notes", so the report records the reason the gate failed. MASWE weaknesses with no implementing rule in the taxonomy read `not_automated` instead of `not_tested` — a known automation gap, not a run deficiency — so a control that is simply not automatable never fails the `control` gate (the gap is still disclosed per control by the `weaknesses_automated`/`weaknesses_total` ratio in §1.2, annotated `(+N gaps)`); the `test` gate mirrors this: an *active* MASTG test with no mapped rule reads `not_automated` and never fails it, while catalogue placeholders stay `not_tested` |
+| `4` | `--fail-on-coverage` when the selected gate finds incomplete coverage — with `stage` that means a missing, stale, or **unusable (integrity-failed)** result, with `control`/`test` a control or surface whose status is `not_tested`/`error`/`timeout`/`unavailable`/`not_run`, or an `artefact_health` integrity failure in `coverage.json` in every mode (evaluated before `--fail-on`). A **stale** stage result (older than `report.stale_after_days`, default 30) fails *every* gate mode, because staleness is a property of the artefacts rather than of the gate's granularity — `--coverage-gate control` cannot pass on month-old results while `--coverage-gate stage` refuses them. The stale stages are also listed in `SUMMARY.md`'s "Stage coverage notes", so the report records the reason the gate failed. MASWE weaknesses with no implementing rule in the taxonomy read `not_automated` instead of `not_tested` — a known automation gap, not a run deficiency — so a control that is simply not automatable never fails the `control` gate (the gap is still disclosed per control by the `weaknesses_automated`/`weaknesses_total` ratio in §1.2, annotated `(+N gaps)`); the `test` gate mirrors this: an *active* MASTG test with no mapped rule reads `not_automated` and never fails it, while catalogue placeholders stay `not_tested` |
 
 `--spoof` / `--hide-root` / `--unpin` are **only** for apps that refuse to run
 in the emulator; they are recorded in the report as environment controls so the
@@ -2648,6 +2648,47 @@ results (additive only — the exit status still depends purely on severity).
 Absent evidence is not evidence of absence; the table is prose only and never
 feeds scoring, the severity table or the MASVS coverage table.
 
+### Artefact health (strict readers, fail-closed evidence)
+
+A stage result file that is *missing* is a coverage fact; one that exists but
+cannot be trusted must never read as a clean zero-finding engine. The report
+loader (`report.load_findings_with_diagnostics()`, with `load_findings()`
+kept as the list-only compatibility wrapper) consumes every stage artefact
+through `audit/lib/artifact_health.py`'s strict reader instead of the
+permissive `read_json` helper (which stays in place for optional metadata —
+config, status markers, enrichment JSON). The reader refuses symlinked
+artefacts or intermediate directories without following them, rejects files
+beyond 256 MiB or findings lists beyond 200,000 items before parsing, decodes
+strict UTF-8, parses JSON explicitly, and requires a JSON object with the
+expected findings/alerts list. Every status has a distinct name so a reader
+can tell the outcomes apart:
+
+| Status | Meaning |
+|---|---|
+| `ok` | parsed, shape verified, items present |
+| `valid_empty` | parsed, shape verified, findings/alerts list empty — a real "engine ran, nothing found", never conflated with unreadable evidence |
+| `partial` | some items failed canonical validation; accepted/rejected counts and the first capped, redacted error are persisted |
+| `rejected` | every item failed validation — the engine's whole population was lost, not "nothing found" |
+| `invalid` | truncation/corruption/wrong shape/symlink/size or item limit |
+| `missing` | no file at the expected path (coverage fact, never a failure) |
+| `unreadable` | exists but cannot be read (IO error, not a regular file) |
+| `stale_target` | ZAP alerts whose capture identity belongs to another target; deliberately dropped with the drop count recorded |
+
+The per-artefact records are persisted to `work/<slug>/artefact_health.json`
+(clean keeps it) with accepted/rejected totals and an `integrity_ok` verdict.
+The coverage table reads the same strict reader: an unusable artefact
+downgrades its stage row to `error` (`ran=False`, capped reason) so the stage
+gate and the `control`/`test` gates refuse it, `coverage.json` gains an
+additive `artefact_health` block, and SARIF's `invocations[].executionSuccessful`
+flips to `false` (the health block appears in SARIF/JSON only on failure, so
+healthy reports stay byte-identical to earlier output). `report`/`all` exit
+`1` — the partial-report contract — when a core artefact is unusable or its
+findings were all rejected, and never `0` on such evidence; `--fail-on`
+severity `3` and `--fail-on-coverage` exit `4` still take precedence when they
+fire. Partly-rejected artefacts keep both counts on the record (§1.1 coverage
+note and the persisted health document) instead of silently shrinking the
+engine's population.
+
 ## Dedupe and scoring
 
 * Findings from different engines are canonicalised and correlated before scoring
@@ -3142,7 +3183,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (2081 passed, 7 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (2126 passed, 7 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

@@ -945,12 +945,15 @@ class TestMirrorLists(unittest.TestCase):
         from lib import report as R
         import inspect
 
-        source = inspect.getsource(R.load_findings)
+        # load_findings is the public compat wrapper; the artefact-reading
+        # implementation it (and the diagnostics variant) share must reference
+        # every stage artefact the coverage table counts.
+        source = inspect.getsource(R.load_findings_with_diagnostics)
         for stage, rel_path in COV.STAGE_ARTEFACTS.items():
             if stage == "inventory":
                 continue
             fname = Path(rel_path).name
-            self.assertIn(fname, source, f"{fname} should be referenced in load_findings")
+            self.assertIn(fname, source, f"{fname} should be referenced in load_findings_with_diagnostics")
 
         render_source = inspect.getsource(R.render_app)
         self.assertIn("inventory.json", render_source)
@@ -959,7 +962,9 @@ class TestMirrorLists(unittest.TestCase):
         from lib import clean as CL
         from lib import coverage as COV
 
-        preserved = set(COV.STAGE_ARTEFACTS.values()) | {"apk.path", "findings.all.json"}
+        preserved = set(COV.STAGE_ARTEFACTS.values()) | {
+            "apk.path", "findings.all.json", "artefact_health.json",
+        }
         for art in preserved:
             parts = Path(art).parts
             top_dir = parts[0] if len(parts) > 1 else None

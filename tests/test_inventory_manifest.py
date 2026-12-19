@@ -892,7 +892,10 @@ class TestFrameworkDetection(unittest.TestCase):
         apk = self.root / "app.apk"
         (pkg_dir / "apk.path").write_text(str(apk))
         (pkg_dir / "inventory.json").write_text(json.dumps({"package": "com.example"}))
+        # A surviving static.json carries the stage's findings list (the stage
+        # writer always emits it) plus the framework block the fallback reads.
         (pkg_dir / "static.json").write_text(json.dumps({
+            "findings": [],
             "framework": {"name": "flutter", "language": "Dart", "opaque": True,
                           "evidence": ["assets/flutter_assets"]}}))
         env = {"SECAUDIT_WORK_DIR": str(work),

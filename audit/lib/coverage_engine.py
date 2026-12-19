@@ -11,6 +11,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Iterable
 
+from . import artifact_health as AH
 from . import common as C
 from . import coverage as COV
 from . import deep_native as DN
@@ -570,6 +571,12 @@ def evaluate_coverage(
     dyn_cov = COV.dynamic_coverage_details(wd / "dynamic" / "findings.json")
     if isinstance(dyn_cov, dict):
         out_doc["dynamic"] = dyn_cov
+    # Additive: strict per-artefact health over the core stage results and the
+    # optional plugin artefacts, with the loader's item-level accepted/rejected
+    # records overlaid.  An artefact that is corrupt, truncated, wrong-shaped
+    # or whose findings were all rejected fails integrity here instead of
+    # reading as a clean zero-finding engine in the tables above.
+    out_doc["artefact_health"] = C.redact_data(AH.load_health_document(wd))
     return out_doc
 
 
@@ -644,18 +651,28 @@ def check_coverage_gate(
     mode = str(gate or "stage").lower().strip()
     if mode not in GATE_MODES:
         raise ValueError(f"unsupported coverage gate: '{gate}' (expected one of {GATE_MODES})")
+    # Unusable stage evidence (corrupt/truncated/wrong-shaped artefacts, or a
+    # findings document whose every item was rejected) fails every gate mode:
+    # the gate must never hand a clean verdict to a report built on rejected
+    # evidence.
+    health = cov_doc.get("artefact_health") if isinstance(cov_doc.get("artefact_health"), dict) else {}
+    failures = list(health.get("integrity_failures") or []) \
+        if not health.get("integrity_ok", True) else []
     if mode == "stage":
         stages = cov_doc.get("stages") or {}
-        return [
+        failures.extend(
             s for s, info in stages.items()
             if not info.get("ran") or info.get("stale")
-        ]
+        )
+        return failures
     if mode == "control":
-        return [
+        failures.extend(
             c["id"] for c in (cov_doc.get("controls") or [])
             if c.get("status") in FAIL_STATUSES
-        ]
-    return [
+        )
+        return failures
+    failures.extend(
         t["id"] for t in (cov_doc.get("tests") or [])
         if t.get("status") in FAIL_STATUSES
-    ]
+    )
+    return failures

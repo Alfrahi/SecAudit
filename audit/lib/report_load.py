@@ -5,11 +5,19 @@ out of each engine's list so finding identity is content-derived, validates
 through the canonical schema, backfills rule metadata, applies the accepted-risk
 baseline prior to cross-engine merge, then correlates and arbitrates across
 engines.
+
+Every stage artefact is consumed through the strict ``artifact_health`` reader
+(not the permissive ``read_json`` fallback), so a truncated, corrupt,
+wrong-shaped or symlinked pre-existing result file is recorded as unusable
+evidence — and counted, never silently read as a zero-finding engine — while
+``load_findings`` keeps its exact public signature for existing callers.
 """
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
+from . import artifact_health as AH
 from . import common as C
 from . import correlate as CORR
 from . import rules_code as RC
@@ -181,47 +189,111 @@ def _corroborate_webview_trust(findings: list[dict]) -> list[dict]:
     return findings
 
 
-def load_findings(slug: str, cfg: C.Config | dict | None = None) -> list[dict]:
+def _validate_items(
+    health: dict,
+    items: list,
+    adapt,
+    *,
+    engine: str,
+    out: list[dict],
+) -> None:
+    """Adapt one artefact's raw items into canonical findings, counting rejects.
+
+    Every rejected item is counted on the artefact's health record (never
+    silently dropped) and warned with its redacted validation error; the
+    counts land in the persisted artefact-health document.
+    """
+    accepted = 0
+    rejected = 0
+    first_error = ""
+    for item in items:
+        if not isinstance(item, dict):
+            C.warn(f"{engine}: rejected non-object finding")
+            rejected += 1
+            if not first_error:
+                first_error = f"non-object item ({type(item).__name__})"
+            continue
+        try:
+            out.append(adapt(item))
+            accepted += 1
+        except (SC.SchemaValidationError, KeyError, AttributeError, TypeError) as exc:
+            C.warn(f"{engine}: rejected invalid finding: {exc}")
+            rejected += 1
+            if not first_error:
+                first_error = str(exc)
+    AH.record_items(health, accepted, rejected, detail=first_error)
+    if health.get("status") == AH.STATUS_REJECTED:
+        C.warn(
+            f"{engine}: all {rejected} finding(s) in {health.get('artefact')} failed "
+            "validation; report counts will differ from stage summary"
+        )
+
+
+# Findings-bearing artefacts: an integrity failure here (unusable file, or
+# every item rejected) must fail the report/coverage integrity verdict.
+# inventory.json is metadata the report degrades without, so it is recorded
+# but never fails integrity.
+_EVIDENCE_ARTEFACTS = frozenset({
+    "static.json", "sca.json", "mobsf.json",
+    "dynamic/findings.json", "dynamic/zap/zap_passive.json",
+})
+
+
+def load_findings_with_diagnostics(
+    slug: str, cfg: C.Config | dict | None = None
+) -> tuple[list[dict], dict]:
+    """Load every engine's findings and return them with the artefact-health doc.
+
+    The health document distinguishes missing, unreadable, invalid,
+    valid-empty, partly-rejected, fully-rejected and stale-target artefacts so
+    a malformed result file can never pass for a clean zero-finding engine.
+    This function is a pure read plus diagnosis: it writes nothing.  Report
+    drivers persist the returned document with
+    ``artifact_health.persist_health_document`` so the coverage tables and the
+    run gate can overlay the item-level verdicts later.
+    """
     c = C.as_config(cfg)
     base = C.work_dir(cfg=c) / slug
     out: list[dict] = []
+    artefacts: dict[str, dict] = {}
+
+    def _read(rel: str, list_key: str | None = "findings") -> tuple[dict, Any]:
+        health, data = AH.read_artefact(base, rel, list_key=list_key)
+        health["core"] = rel in _EVIDENCE_ARTEFACTS or rel.startswith("findings.")
+        artefacts[rel] = health
+        return health, data
+
+    # inventory.json first: the health record is always collected, and the
+    # parsed document feeds the baseline package and the ZAP capture check.
+    _inv_health, inv_doc = _read("inventory.json", list_key=None)
+    inv_now = inv_doc if isinstance(inv_doc, dict) else {}
+    pkg = str(inv_now.get("package") or "")
+
     for name in ("static.json", "sca.json", "mobsf.json"):
-        d = C.read_json(base / name)
-        if d and d.get("findings"):
-            src = name.split(".")[0]
-            accepted = 0
-            rejected = 0
-            for f in _relocate_engine_findings(d["findings"], base):
-                if not isinstance(f, dict):
-                    C.warn(f"{src}: rejected non-object finding")
-                    rejected += 1
-                    continue
-                item = dict(f)
-                item.setdefault("source", src)
-                try:
-                    out.append(SC.adapt_finding(item, engine=src, artefact=name).to_v1())
-                    accepted += 1
-                except (SC.SchemaValidationError, KeyError, AttributeError, TypeError) as exc:
-                    C.warn(f"{src}: rejected invalid finding: {exc}")
-                    rejected += 1
-            if rejected and not accepted:
-                C.warn(f"{src}: all {rejected} finding(s) in {name} failed validation; report counts will differ from stage summary")
-    dyn = C.read_json(base / "dynamic" / "findings.json")
-    if dyn:
-        dyn_items = _relocate_engine_findings(dyn.get("findings", []) or [], base)
-        accepted = 0
-        rejected = 0
-        for f in dyn_items:
-            try:
-                out.append(SC.from_dynamic(f, artefact="dynamic/findings.json").to_v1())
-                accepted += 1
-            except (SC.SchemaValidationError, KeyError, AttributeError, TypeError) as exc:
-                C.warn(f"dynamic: rejected invalid finding: {exc}")
-                rejected += 1
-        if rejected and not accepted:
-            C.warn(f"dynamic: all {rejected} finding(s) failed validation; report counts will differ from stage summary")
-    zapd = C.read_json(base / "dynamic" / "zap" / "zap_passive.json")
-    if zapd:
+        src = name.split(".")[0]
+        health, d = _read(name)
+        if health["status"] not in (AH.STATUS_OK, AH.STATUS_VALID_EMPTY):
+            continue
+        # Static-SCA-MobSF findings carry their engine as `source`; keep the
+        # item's own value if the artefact recorded one.
+        def _adapt(item, _src=src, _name=name):
+            prepared = dict(item)
+            prepared.setdefault("source", _src)
+            return SC.adapt_finding(prepared, engine=_src, artefact=_name).to_v1()
+        _validate_items(health, _relocate_engine_findings(d["findings"] or [], base),
+                        _adapt, engine=src, out=out)
+
+    health, dyn = _read("dynamic/findings.json")
+    if health["status"] in (AH.STATUS_OK, AH.STATUS_VALID_EMPTY):
+        _validate_items(
+            health,
+            _relocate_engine_findings(dyn.get("findings", []) or [], base),
+            lambda item: SC.from_dynamic(item, artefact="dynamic/findings.json").to_v1(),
+            engine="dynamic", out=out,
+        )
+
+    health, zapd = _read("dynamic/zap/zap_passive.json", list_key="alerts")
+    if health["status"] in (AH.STATUS_OK, AH.STATUS_VALID_EMPTY):
         # A capture-aware artefact carries the identity of the target its
         # capture window was opened for.  Evidence captured for another target
         # (a copy artefact in the wrong work directory, a stale work dir
@@ -232,7 +304,6 @@ def load_findings(slug: str, cfg: C.Config | dict | None = None) -> list[dict]:
         if isinstance(cap, dict):
             cap_target = cap.get("target")
             if isinstance(cap_target, dict) and str(cap_target.get("package") or "").strip():
-                inv_now = C.read_json(base / "inventory.json") or {}
                 cur_pkg = str(inv_now.get("package") or "").strip()
                 cur_sha = str(inv_now.get("sha256") or "").strip().lower()
                 art_pkg = str(cap_target.get("package") or "").strip()
@@ -246,50 +317,49 @@ def load_findings(slug: str, cfg: C.Config | dict | None = None) -> list[dict]:
                         f"({cur_pkg or 'unknown package'}); dropping "
                         f"{len(zap_items)} alert(s) captured for another target"
                     )
+                    health["status"] = AH.STATUS_STALE_TARGET
+                    health["reason"] = AH.cap_reason(
+                        f"alerts captured for {art_pkg!r}, not this target"
+                        f" ({cur_pkg or 'unknown package'})"
+                    )
+                    health["accepted"] = 0
+                    health["rejected"] = 0
+                    health["dropped"] = len(zap_items)
                     zap_items = []
             else:
                 C.warn(
                     "zap: capture block records no target identity; the alerts cannot "
                     "be verified as this target's capture and load unverified"
                 )
-        zap_items = _relocate_engine_findings(zap_items, base)
-        accepted = 0
-        rejected = 0
-        for a in zap_items:
-            try:
-                out.append(SC.from_zap(a, artefact="dynamic/zap/zap_passive.json").to_v1())
-                accepted += 1
-            except (SC.SchemaValidationError, KeyError, AttributeError, TypeError) as exc:
-                C.warn(f"zap: rejected invalid alert: {exc}")
-                rejected += 1
-        if rejected and not accepted:
-            C.warn(f"zap: all {rejected} alert(s) failed validation; report counts will differ from stage summary")
+        if zap_items:
+            _validate_items(
+                health,
+                _relocate_engine_findings(zap_items, base),
+                lambda item: SC.from_zap(item, artefact="dynamic/zap/zap_passive.json").to_v1(),
+                engine="zap", out=out,
+            )
+
+    # findings.apkid.json and other subprocess plugin outputs load through
+    # SC.from_plugin; a pre-existing artefact that the strict reader cannot
+    # parse or shape-check is recorded unhealthy instead of silently skipped
+    # (the plugin host's current-run rejection is a separate contract).
     plugin_files: list[Path] = []
     if base.is_dir():
         for p in sorted(base.glob("findings.*.json")):
             if p.name != "findings.all.json":
                 plugin_files.append(p)
-    # findings.apkid.json and other subprocess plugin outputs load through SC.from_plugin
     for p in plugin_files:
-        pdata = C.read_json(p)
-        if not isinstance(pdata, dict) or not pdata.get("findings"):
+        health, pdata = _read(p.name)
+        if health["status"] not in (AH.STATUS_OK, AH.STATUS_VALID_EMPTY):
             continue
         eng = str(pdata.get("engine") or p.name.split(".")[1] or "plugin").strip()
-        accepted = 0
-        rejected = 0
-        for item in _relocate_engine_findings(pdata.get("findings", []) or [], base):
-            if not isinstance(item, dict):
-                C.warn(f"{eng}: rejected non-object plugin finding")
-                rejected += 1
-                continue
-            try:
-                out.append(SC.from_plugin(item, engine=eng, artefact=p.name).to_v1())
-                accepted += 1
-            except (SC.SchemaValidationError, KeyError, AttributeError, TypeError) as exc:
-                C.warn(f"{eng}: rejected invalid plugin finding: {exc}")
-                rejected += 1
-        if rejected and not accepted:
-            C.warn(f"{eng}: all {rejected} plugin finding(s) in {p.name} failed validation")
+        _validate_items(
+            health,
+            _relocate_engine_findings(pdata.get("findings", []) or [], base),
+            lambda item, _eng=eng, _name=p.name: SC.from_plugin(item, engine=_eng, artefact=_name).to_v1(),
+            engine=eng, out=out,
+        )
+
     out = [_backfill_metadata(f) for f in out]
     if not bool(c.get("report.include_comment_only", False)):
         out = [
@@ -299,12 +369,13 @@ def load_findings(slug: str, cfg: C.Config | dict | None = None) -> list[dict]:
                 or (isinstance(f.get("extra"), dict) and f["extra"].get("comment_only"))
             )
         ]
-    pkg = str((C.read_json(C.work_dir(cfg=c) / slug / "inventory.json") or {}).get("package") or "")
     # Schema adaptation (SC.adapt_finding/from_*) already populated finding_id,
     # canonical_rule_id, and source_records while keeping raw engine rule_id
     # intact.  Apply baseline before correlate_findings() merges across engines
     # so raw engine rule IDs (e.g. MOBSF-* / DYN-*) and per-engine finding_id
     # entries match directly.
+    doc = AH.health_document(artefacts, package=pkg)
+    doc["generated_at"] = C.now_iso()
     apply_baseline(out, package=pkg or None, cfg=c)
     obs_file = base / "dynamic" / "observations.json"
     observations = C.read_json(obs_file) if obs_file.exists() else None
@@ -322,4 +393,15 @@ def load_findings(slug: str, cfg: C.Config | dict | None = None) -> list[dict]:
         apply_arbitration(uniq, obs_list, cfg=c)
     apply_taint_corroboration(uniq, cfg=c)
     _corroborate_webview_trust(uniq)
-    return sorted(uniq, key=C.finding_sort_key)
+    return sorted(uniq, key=C.finding_sort_key), doc
+
+
+def load_findings(slug: str, cfg: C.Config | dict | None = None) -> list[dict]:
+    """Load canonicalised findings for one app (compat wrapper).
+
+    Read-only, exactly as before: existing callers only need the merged
+    finding list, and neither this wrapper nor the diagnostics loader writes
+    anything.  The health document is available through
+    ``load_findings_with_diagnostics``.
+    """
+    return load_findings_with_diagnostics(slug, cfg)[0]

@@ -897,9 +897,15 @@ class RenderResult(NamedTuple):
     caller (``report.run``) derives the SUMMARY row and the ``--fail-on`` gate
     from the same list the score was computed from.  It is never written out;
     every rendered or persisted artefact redacts independently.
+
+    ``health`` carries the loader's in-process artefact-health document (None
+    when constructed without one) so the run-level integrity gate derives its
+    verdict from the same evidence the report was built from, independent of
+    whether the health document could be persisted to disk.
     """
     path: Path
     findings: list[dict]
+    health: dict | None = None
 
 
 class _SafeDict(dict):
@@ -1720,10 +1726,14 @@ def render_sarif(findings: list[dict], context: dict | None = None) -> str:
     # for error/timeout, so a run whose stages were ``not_run`` or
     # ``unavailable`` still advertised a complete assessment.  ``partial`` is
     # a stage that ran and produced usable artefacts, so it stays True.
+    # Unusable stage artefacts (corrupt/truncated/fully-rejected findings
+    # documents) also flip it: a run whose evidence could not be trusted is
+    # not a successful execution, even when every stage state says ran.
+    health = cov_data.get("artefact_health") if isinstance(cov_data.get("artefact_health"), dict) else {}
     exec_ok = not any(
         isinstance(st, dict) and st.get("state") in ("error", "timeout", "unavailable", "not_run")
         for st in stages_map.values()
-    )
+    ) and bool(health.get("integrity_ok", True))
     run_props: dict[str, Any] = {}
     if ctx.get("pkg"):
         run_props["package"] = ctx["pkg"]
@@ -1756,6 +1766,10 @@ def render_sarif(findings: list[dict], context: dict | None = None) -> str:
     plugins_prop = cov_data.get("plugins") if isinstance(cov_data.get("plugins"), dict) else ctx.get("plugin_status")
     if isinstance(plugins_prop, dict) and plugins_prop:
         run_props["plugin_status"] = plugins_prop
+    # Artefact health is only surfaced when there is something to surface: a
+    # healthy run stays byte-identical to earlier output.
+    if health and not health.get("integrity_ok", True):
+        run_props["artefact_health"] = health
 
     run_obj: dict[str, Any] = {
         "tool": {
