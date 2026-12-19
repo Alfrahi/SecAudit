@@ -1501,11 +1501,11 @@ non-jailbroken builds), loading `audit/frida/ios/`:
 | Hook | Observes |
 |---|---|
 | `_util_ios.js` | ObjC/Swift bootstrap primitives; never emits secret values |
-| `01_keychain.js` | Keychain item classes, `kSecAttrAccessible` and `SecAccessControl` ACL flags (never `kSecValueData`) |
-| `02_network_ios.js` | `NSURLSession` / `NSURLConnection` / `Network.framework` endpoints |
+| `01_keychain.js` | Keychain item classes, `kSecAttrAccessible` and `SecAccessControl` ACL flags, and each call's OSStatus outcome (never `kSecValueData`) |
+| `02_network_ios.js` | `NSURLSession` / `NSURLConnection` / `Network.framework` endpoints with lifecycle phases: constructed (intent), attempt (task resumed / send started), outcome (completion/error) |
 | `03_ssl_ios.js` | `SecTrust`, URLSession challenge delegates, Network.framework, BoringSSL — plus `--unpin` |
-| `04_auth_ios.js` | `LAContext` biometric evaluation (with and without a Keychain-bound `CryptoObject`) |
-| `05_webview_ios.js` | `WKWebView` / `WKUserContentController` script bridges and `UIWebView` |
+| `04_auth_ios.js` | `LAContext` biometric policy evaluation and the asynchronous reply outcome (success/failure/cancel/passcode fallback) |
+| `05_webview_ios.js` | `WKWebView` / `WKUserContentController` script bridges and `UIWebView`, with per-navigation host/cleartext metadata |
 | `06_privacy_ios.js` | `UIPasteboard` and `NSLog` (flags and lengths only) |
 
 The order comes from `IOS_DEFAULT_HOOKS` (`lib/ios/dynamic_ios.py`), **not**
@@ -1519,6 +1519,19 @@ instrument child processes and does not run the exerciser, so
 `dynamic/findings.json` carries **no** `process_coverage` and **no**
 `exercise_coverage` keys. An empty dict would read as "measured, nothing
 found"; the absent keys say "not measured".
+
+Runtime findings claim only what the observed lifecycle proves: Keychain
+accessibility/ACL claims require a successful `SecItemAdd`/`SecItemUpdate`
+(`errSecSuccess`) — failed operations and `SecItemCopyMatching` queries are
+attempts and never corroborate stored state or positive controls; network
+events are tagged constructed/attempt/outcome, so a built URL or port-80
+endpoint is informational intent while a resumed task or synchronous send
+proves the cleartext attempt even when the exchange later fails; a cleartext
+WebView navigation raises `DYN-IOS-NET-CLEARTEXT` directly; biometric events
+carry the invoked policy and the reply outcome (success, failure, user/system
+cancel, passcode fallback) so an invocation alone never reads as successful
+authentication; and a cancelled server-trust challenge is recorded as the
+rejection that was observed, without claiming a pinned certificate.
 
 ### Live-device smoke test (opt-in, manual)
 
@@ -1596,11 +1609,11 @@ entitlements, privacy manifest, Mach-O, cross-platform) and 13 are runtime
 | `IOS-MACHO-WEAK-CRYPTO-IMPORT` | Mach-O binary imports legacy CommonCrypto hash (MD5/SHA1) | medium | MASVS-CRYPTO-2 | CWE-327 |
 | `DYN-IOS-KEYCHAIN` | iOS Keychain API operation observed at runtime | medium | MASVS-STORAGE-1 | CWE-922 |
 | `DYN-IOS-LOG-SENSITIVE` | Potentially sensitive payload logged via `NSLog` | medium | MASVS-PRIVACY-1 | CWE-532 |
-| `DYN-IOS-NET-CLEARTEXT` | iOS runtime cleartext HTTP request via NSURLSession/NSURLConnection | high | MASVS-NETWORK-1 | CWE-319 |
+| `DYN-IOS-NET-CLEARTEXT` | iOS runtime cleartext HTTP request or WebView navigation | high | MASVS-NETWORK-1 | CWE-319 |
 | `DYN-IOS-NET-OBS` | iOS runtime network request observed | info | MASVS-NETWORK-1 | — |
 | `DYN-IOS-PRIV-CLIPBOARD` | iOS `UIPasteboard` read or write observed at runtime | medium | MASVS-PRIVACY-1 | CWE-200 |
 | `DYN-IOS-SSL-OBS` | iOS TLS trust check observed at runtime | info | MASVS-NETWORK-2 | — |
-| `DYN-IOS-SSL-PINNING-ACTIVE` | iOS TLS certificate challenge or pinning enforced | info | MASVS-NETWORK-2 | — |
+| `DYN-IOS-SSL-PINNING-ACTIVE` | iOS TLS server-trust challenge rejected by app at runtime | info | MASVS-NETWORK-2 | — |
 | `DYN-IOS-SSL-TRUST-DISABLED` | iOS Network.framework TLS peer authentication disabled at runtime | high | MASVS-NETWORK-2 | CWE-295 |
 | `DYN-IOS-SSL-UNPIN` | iOS TLS validation bypassed by unpin mode | high | MASVS-NETWORK-2 | — |
 | `DYN-IOS-SSL-WEAK-TLS` | iOS Network.framework configured with deprecated minimum TLS version | medium | MASVS-NETWORK-2 | CWE-327 |
@@ -3320,7 +3333,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (2242 passed, 7 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (2263 passed, 7 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

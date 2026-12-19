@@ -645,6 +645,7 @@ console.log(JSON.stringify(emitted));
             rule_ids,
             {
                 "DYN-IOS-KEYCHAIN",
+                "DYN-IOS-NET-OBS",
                 "DYN-IOS-NET-CLEARTEXT",
                 "DYN-IOS-SSL-OBS",
                 "DYN-IOS-SSL-UNPIN",
@@ -654,6 +655,20 @@ console.log(JSON.stringify(emitted));
                 "DYN-IOS-LOG-SENSITIVE",
             },
         )
+        # The constructed-but-never-resumed NSURLSession task is intent only:
+        # the cleartext defect must come from the UIWebView cleartext
+        # navigation, not from request construction.
+        self.assertNotIn("http://api.ios-clear.invalid", json.dumps(
+            [f["evidence"] for f in adapted if f["rule_id"] == "DYN-IOS-NET-CLEARTEXT"]))
+        webview_clear = next(
+            f for f in adapted if f["rule_id"] == "DYN-IOS-NET-CLEARTEXT")
+        self.assertIn("legacy.invalid", webview_clear["evidence"])
+        constructed_task = next(
+            e for e in raw_events
+            if e.get("hook") == "ios_network" and e["data"].get("event") == "NSURLSession.dataTaskWithRequest"
+        )
+        self.assertEqual(constructed_task["data"].get("phase"), "constructed")
+        self.assertTrue(constructed_task["data"].get("cleartext"))
         sec_obs = next(f for f in adapted if f["rule_id"] == "DYN-IOS-SSL-OBS")
         self.assertIn("trusted=True", sec_obs["evidence"])
         kc = next(f for f in adapted if f["rule_id"] == "DYN-IOS-KEYCHAIN")
@@ -1206,6 +1221,976 @@ console.log(JSON.stringify({ emitted, constraintCalls }));
         self.assertIn("biometryAny,+unrecognized", fb_mixed[5])
 
 
+class TestIosRuntimeLifecycleSemantics(unittest.TestCase):
+    """Runtime evidence must claim only what the observed lifecycle proves:
+
+    failed Keychain mutations never become stored-state or positive-control
+    evidence, queries stay attempts, network events distinguish constructed
+    intent / send attempt / wire outcome, WebView cleartext raises the direct
+    defect, and biometric policy + reply outcome are modeled before any
+    weakness claim.
+    """
+
+    # ------------------------------------------------------------------ #
+    # Keychain: mutation success gate and query attempt semantics
+    # ------------------------------------------------------------------ #
+
+    def test_keychain_failed_mutation_is_attempt_not_stored_state(self) -> None:
+        cases = [
+            (-25299, "errSecDuplicateItem"),
+            (-25300, "errSecItemNotFound"),
+            (-25293, "errSecAuthFailed"),
+            (-34018, "errSecMissingEntitlement"),
+            (-9999, None),  # unnamed OSStatus renders its raw number
+        ]
+        for status, name in cases:
+            with self.subTest(status=status):
+                res = IOS.classify_ios_event("ios_keychain", {
+                    "event": "SecItemAdd",
+                    "sec_class": "genp",
+                    "accessible": "dk",
+                    "access_control": False,
+                    "status": status,
+                })
+                assert res is not None
+                sev, title, conf, masvs, rule_id, evidence = res
+                self.assertEqual(sev, "info")
+                self.assertEqual(conf, "confirmed")
+                self.assertEqual(masvs, "MASVS-STORAGE-1")
+                self.assertEqual(rule_id, "DYN-IOS-KEYCHAIN")
+                self.assertIn("failed", title)
+                self.assertIn("no stored state proven", title)
+                self.assertIn(f"status={status}", evidence)
+                self.assertIn("attempted_accessible=kSecAttrAccessibleAlways", evidence)
+                # The failed add must not assert the weak accessibility itself.
+                self.assertNotRegex(evidence, r"(?<!attempted_)accessible=")
+                if name:
+                    self.assertIn(name, title)
+                else:
+                    # Unnamed OSStatus renders as the bare number.
+                    self.assertIn("status=-9999", title)
+                    self.assertNotIn("status=-9999 (", title)
+
+    def test_keychain_failed_mutation_with_acl_and_no_positive_control(self) -> None:
+        payload = {
+            "event": "SecItemAdd",
+            "sec_class": "genp",
+            "accessible": "akpu",
+            "access_control": True,
+            "access_control_flags": 0x8,
+            "access_control_flag_names": ["biometryCurrentSet"],
+            "status": -25299,
+        }
+        items = IOS.classify_ios_events("ios_keychain", payload)
+        self.assertEqual(len(items), 1)
+        sev, title, conf, masvs, rule_id, evidence = items[0]
+        self.assertEqual(rule_id, "DYN-IOS-KEYCHAIN")
+        self.assertEqual(sev, "info")
+        self.assertIn("failed", title)
+        self.assertIn("attempted_acl_flags=biometryCurrentSet", evidence)
+        # A failed add can never mint the biometric-ACL positive control.
+        obs_pairs = {(o["rule_id"], o["observation"]) for o in D.collect_observations(
+            [{"hook": "ios_keychain", "ts": 1, "data": payload}])}
+        self.assertNotIn(("DYN-IOS-AUTH-BIOMETRIC-BOUND", "corroborated"), obs_pairs)
+        self.assertNotIn(("DYN-IOS-AUTH-BIOMETRIC", "refuted_by_observation"), obs_pairs)
+        self.assertNotIn(("DYN-IOS-KEYCHAIN", "corroborated"), obs_pairs)
+        self.assertNotIn(("DYN-IOS-KEYCHAIN", "refuted_by_observation"), obs_pairs)
+
+    def test_keychain_failed_update_same_gate(self) -> None:
+        res = IOS.classify_ios_event("ios_keychain", {
+            "event": "SecItemUpdate",
+            "sec_class": "genp",
+            "accessible": "dku",
+            "access_control": False,
+            "status": -25300,
+        })
+        assert res is not None
+        sev, title, conf, masvs, rule_id, evidence = res
+        self.assertEqual(rule_id, "DYN-IOS-KEYCHAIN")
+        self.assertEqual(sev, "info")
+        self.assertIn("SecItemUpdate failed", title)
+        self.assertIn("errSecItemNotFound", title)
+        self.assertIn("attempted_accessible=kSecAttrAccessibleAlwaysThisDeviceOnly", evidence)
+
+    def test_keychain_query_is_attempt_not_stored_state_proof(self) -> None:
+        # Even a successful query with a weak pdmn filter stays an attempt:
+        # it must not mint the medium/low weak-storage defect or the ACL
+        # positive control.
+        payload = {
+            "event": "SecItemCopyMatching",
+            "sec_class": "genp",
+            "accessible": "dk",
+            "access_control": False,
+            "status": 0,
+        }
+        res = IOS.classify_ios_event("ios_keychain", payload)
+        assert res is not None
+        sev, title, conf, masvs, rule_id, evidence = res
+        self.assertEqual(rule_id, "DYN-IOS-KEYCHAIN")
+        self.assertEqual(sev, "info")
+        self.assertEqual(conf, "confirmed")
+        self.assertIn("query", title)
+        self.assertIn("phase=query", evidence)
+        self.assertIn("accessible=kSecAttrAccessibleAlways", evidence)
+        obs_pairs = {(o["rule_id"], o["observation"]) for o in D.collect_observations(
+            [{"hook": "ios_keychain", "ts": 1, "data": payload}])}
+        self.assertEqual(obs_pairs, set())
+
+        # A failed query (item not found) is a diagnostic, not a claim.
+        miss = IOS.classify_ios_event("ios_keychain", {
+            "event": "SecItemCopyMatching", "sec_class": "genp",
+            "accessible": "dk", "status": -25300,
+        })
+        assert miss is not None
+        self.assertEqual(miss[0], "info")
+        self.assertIn("failed", miss[1])
+        self.assertIn("errSecItemNotFound", miss[1])
+
+        # A query carrying biometric ACL metadata never mints the positive control.
+        query_acl = IOS.classify_ios_event("ios_keychain", {
+            "event": "SecItemCopyMatching", "sec_class": "genp",
+            "access_control": True,
+            "access_control_flags": 0x8,
+            "access_control_flag_names": ["biometryCurrentSet"],
+            "status": 0,
+        })
+        assert query_acl is not None
+        self.assertEqual(query_acl[0], "info")
+        self.assertEqual(query_acl[4], "DYN-IOS-KEYCHAIN")
+        self.assertIn("query", query_acl[1])
+        acl_obs = D.collect_observations([
+            {"hook": "ios_keychain", "ts": 1, "data": {
+                "event": "SecItemCopyMatching", "sec_class": "genp",
+                "access_control": True, "access_control_flags": 0x8,
+                "access_control_flag_names": ["biometryCurrentSet"], "status": 0}},
+        ])
+        self.assertEqual(acl_obs, [])
+
+    def test_keychain_success_and_legacy_events_keep_claim_semantics(self) -> None:
+        # Successful mutation: unchanged claim semantics.
+        ok_add = IOS.classify_ios_event("ios_keychain", {
+            "event": "SecItemAdd", "sec_class": "genp",
+            "accessible": "dk", "status": 0,
+        })
+        assert ok_add is not None
+        self.assertEqual(ok_add[0], "medium")
+        self.assertNotIn("failed", ok_add[1])
+        # Legacy payloads without a status keep the pre-lifecycle semantics.
+        legacy = IOS.classify_ios_event("ios_keychain", {
+            "event": "SecItemAdd", "sec_class": "genp", "accessible": "dk",
+        })
+        assert legacy is not None
+        self.assertEqual(legacy[0], "medium")
+        legacy_obs = D.collect_observations([
+            {"hook": "ios_keychain", "ts": 1, "data": {
+                "event": "SecItemAdd", "sec_class": "genp", "accessible": "dk"}},
+        ])
+        self.assertIn(("DYN-IOS-KEYCHAIN", "corroborated"),
+                      {(o["rule_id"], o["observation"]) for o in legacy_obs})
+
+    def test_keychain_unreadable_outcome_proves_nothing(self) -> None:
+        # The hook marks an unreadable OSStatus with ok=false (no status):
+        # success is unproven, so no weak-storage claim or positive control.
+        payload = {
+            "event": "SecItemAdd", "sec_class": "genp",
+            "accessible": "dk", "ok": False,
+        }
+        res = IOS.classify_ios_event("ios_keychain", payload)
+        assert res is not None
+        sev, title, conf, masvs, rule_id, evidence = res
+        self.assertEqual(rule_id, "DYN-IOS-KEYCHAIN")
+        self.assertEqual(sev, "info")
+        self.assertIn("outcome unreadable", title)
+        self.assertIn("no stored state proven", title)
+        self.assertIn("status=unreadable", evidence)
+        self.assertNotRegex(evidence, r"(?<!attempted_)accessible=")
+        obs = {(o["rule_id"], o["observation"]) for o in D.collect_observations(
+            [{"hook": "ios_keychain", "ts": 1, "data": payload}])}
+        self.assertEqual(obs, set())
+        # ok=true without a status reads as the success it asserts.
+        ok_only = IOS.classify_ios_event("ios_keychain", {
+            "event": "SecItemAdd", "sec_class": "genp",
+            "accessible": "dk", "ok": True,
+        })
+        assert ok_only is not None
+        self.assertEqual(ok_only[0], "medium")
+
+    # ------------------------------------------------------------------ #
+    # Network: constructed / attempt / outcome phases
+    # ------------------------------------------------------------------ #
+
+    def test_network_constructed_is_informational_intent(self) -> None:
+        constructed = IOS.classify_ios_event("ios_network", {
+            "event": "NSURLSession.dataTaskWithRequest", "phase": "constructed",
+            "url": "http://api.clear.invalid/v1", "host": "api.clear.invalid",
+            "host_class": "standard", "cleartext": True,
+        })
+        assert constructed is not None
+        sev, title, conf, masvs, rule_id, evidence = constructed
+        self.assertEqual(rule_id, "DYN-IOS-NET-OBS")
+        self.assertEqual(sev, "info")
+        self.assertEqual(conf, "confirmed")
+        self.assertIn("constructed", title)
+        self.assertIn("not sent", title)
+        self.assertIn("phase=constructed", evidence)
+        # Port-80 endpoint construction is likewise not HTTP transmission proof.
+        port80 = IOS.classify_ios_event("ios_network", {
+            "event": "nw_endpoint_create_host", "phase": "constructed",
+            "url": "", "host": "endpoint.invalid", "port": "80",
+            "host_class": "standard", "cleartext": True,
+        })
+        assert port80 is not None
+        self.assertEqual(port80[4], "DYN-IOS-NET-OBS")
+        self.assertEqual(port80[0], "info")
+        # Construction corroborates only the observation row, never the defect.
+        obs_pairs = {(o["rule_id"], o["observation"]) for o in D.collect_observations([
+            {"hook": "ios_network", "ts": 1, "data": {
+                "event": "NSURLSession.dataTaskWithRequest", "phase": "constructed",
+                "url": "http://api.clear.invalid/v1", "cleartext": True}},
+        ])}
+        self.assertEqual(obs_pairs, {("DYN-IOS-NET-OBS", "corroborated")})
+
+    def test_network_attempt_and_failed_outcome_remain_visible(self) -> None:
+        # Resumed cleartext send: high confirmed even without any completion.
+        attempt = IOS.classify_ios_event("ios_network", {
+            "event": "NSURLSession.task.resume", "phase": "attempt",
+            "url": "http://api.clear.invalid/v1", "host": "api.clear.invalid",
+            "host_class": "standard", "cleartext": True,
+        })
+        assert attempt is not None
+        self.assertEqual(attempt[0], "high")
+        self.assertEqual(attempt[2], "confirmed")
+        self.assertEqual(attempt[4], "DYN-IOS-NET-CLEARTEXT")
+        self.assertIn("phase=attempt", attempt[5])
+        # Error completion never retracts the attempt: DNS/ATS/proxy failure
+        # still proves the app tried to send in cleartext.
+        failed = IOS.classify_ios_event("ios_network", {
+            "event": "NSURLSession.dataTaskWithRequest.complete", "phase": "outcome",
+            "url": "http://api.clear.invalid/v1", "host": "api.clear.invalid",
+            "host_class": "standard", "cleartext": True,
+            "error": True, "error_code": -1009, "status_code": None,
+        })
+        assert failed is not None
+        self.assertEqual(failed[0], "high")
+        self.assertEqual(failed[4], "DYN-IOS-NET-CLEARTEXT")
+        self.assertIn("phase=outcome", failed[5])
+        self.assertIn("error", failed[5])
+        # Completed cleartext exchange: same defect, outcome evidence.
+        done = IOS.classify_ios_event("ios_network", {
+            "event": "NSURLSession.dataTaskWithRequest.complete", "phase": "outcome",
+            "url": "http://api.clear.invalid/v1", "host_class": "standard",
+            "cleartext": True, "error": False, "status_code": 200,
+        })
+        assert done is not None
+        self.assertEqual(done[0], "high")
+        self.assertEqual(done[4], "DYN-IOS-NET-CLEARTEXT")
+        self.assertIn("status=200", done[5])
+        obs_pairs = {(o["rule_id"], o["observation"]) for o in D.collect_observations([
+            {"hook": "ios_network", "ts": 1, "data": {
+                "event": "NSURLSession.task.resume", "phase": "attempt",
+                "url": "http://api.clear.invalid/v1", "cleartext": True}},
+            {"hook": "ios_network", "ts": 2, "data": {
+                "event": "NSURLSession.dataTaskWithRequest.complete", "phase": "outcome",
+                "url": "http://api.clear.invalid/v1", "cleartext": True, "error": True}},
+        ])}
+        self.assertIn(("DYN-IOS-NET-CLEARTEXT", "corroborated"), obs_pairs)
+        self.assertIn(("IOS-PLIST-ATS-ARBITRARY-LOADS", "corroborated"), obs_pairs)
+
+    def test_network_https_and_allowlisted_stay_informational(self) -> None:
+        https_done = IOS.classify_ios_event("ios_network", {
+            "event": "NSURLSession.dataTaskWithRequest.complete", "phase": "outcome",
+            "url": "https://api.ok.invalid/v1", "host_class": "standard",
+            "cleartext": False, "error": False, "status_code": 200,
+        })
+        assert https_done is not None
+        self.assertEqual(https_done[0], "info")
+        self.assertEqual(https_done[4], "DYN-IOS-NET-OBS")
+        self.assertIn("completed", https_done[1])
+        https_err = IOS.classify_ios_event("ios_network", {
+            "event": "NSURLSession.dataTaskWithRequest.complete", "phase": "outcome",
+            "url": "https://api.ok.invalid/v1", "host_class": "standard",
+            "cleartext": False, "error": True, "error_code": -1009,
+        })
+        assert https_err is not None
+        self.assertEqual(https_err[0], "info")
+        self.assertEqual(https_err[4], "DYN-IOS-NET-OBS")
+        self.assertIn("failed (error)", https_err[1])
+        loopback = IOS.classify_ios_event("ios_network", {
+            "event": "NSURLSession.task.resume", "phase": "attempt",
+            "url": "http://127.0.0.1:8080/health", "host": "127.0.0.1",
+            "host_class": "allowlisted", "cleartext": True,
+        })
+        assert loopback is not None
+        self.assertEqual(loopback[0], "info")
+        self.assertEqual(loopback[4], "DYN-IOS-NET-OBS")
+        self.assertIn("allowlisted", loopback[1])
+        loopback_obs = {(o["rule_id"], o["observation"]) for o in D.collect_observations([
+            {"hook": "ios_network", "ts": 1, "data": {
+                "event": "NSURLSession.task.resume", "phase": "attempt",
+                "url": "http://127.0.0.1:8080/health", "host": "127.0.0.1",
+                "host_class": "allowlisted", "cleartext": True}},
+        ])}
+        self.assertNotIn(("DYN-IOS-NET-CLEARTEXT", "corroborated"), loopback_obs)
+        self.assertNotIn(("IOS-PLIST-ATS-ARBITRARY-LOADS", "corroborated"), loopback_obs)
+
+    def test_network_legacy_payloads_fall_back_by_event_name(self) -> None:
+        # Pre-lifecycle payloads: event names that are themselves send
+        # operations read as attempts; every other event keeps the
+        # least-claim construction phase.
+        legacy_sync = IOS.classify_ios_event("ios_network", {
+            "event": "NSURLConnection.sendSynchronousRequest",
+            "url": "http://legacy.clear.invalid/x", "cleartext": True,
+            "host_class": "standard",
+        })
+        assert legacy_sync is not None
+        self.assertEqual(legacy_sync[4], "DYN-IOS-NET-CLEARTEXT")
+        self.assertEqual(legacy_sync[0], "high")
+        legacy_init = IOS.classify_ios_event("ios_network", {
+            "event": "NSURLConnection.initWithRequest",
+            "url": "http://legacy.clear.invalid/x", "cleartext": True,
+            "host_class": "standard",
+        })
+        assert legacy_init is not None
+        self.assertEqual(legacy_init[4], "DYN-IOS-NET-CLEARTEXT")
+        legacy_task = IOS.classify_ios_event("ios_network", {
+            "event": "NSURLSession.dataTask",
+            "url": "http://legacy.clear.invalid/x", "cleartext": True,
+            "host_class": "standard",
+        })
+        assert legacy_task is not None
+        self.assertEqual(legacy_task[4], "DYN-IOS-NET-OBS")
+        self.assertEqual(legacy_task[0], "info")
+
+    # ------------------------------------------------------------------ #
+    # WebView: direct cleartext defect, allowlisted loopback stays a control
+    # ------------------------------------------------------------------ #
+
+    def test_webview_cleartext_navigation_emits_direct_defect(self) -> None:
+        for cls_name, expected_webview_sev in (("WKWebView", "info"), ("UIWebView", "medium")):
+            with self.subTest(cls=cls_name):
+                items = IOS.classify_ios_events("ios_webview", {
+                    "cls": cls_name, "event": "loadRequest",
+                    "url": "http://trackers.clear.invalid/pixel",
+                    "host": "trackers.clear.invalid", "host_class": "standard",
+                    "cleartext": True,
+                })
+                self.assertEqual(len(items), 2)
+                net, webview = items
+                self.assertEqual(net[0], "high")
+                self.assertEqual(net[2], "confirmed")
+                self.assertEqual(net[3], "MASVS-NETWORK-1")
+                self.assertEqual(net[4], "DYN-IOS-NET-CLEARTEXT")
+                self.assertIn(cls_name, net[1])
+                self.assertIn("cleartext navigation", net[5])
+                self.assertEqual(webview[4], "DYN-IOS-WEBVIEW")
+                self.assertEqual(webview[0], expected_webview_sev)
+                # Single-tuple callers see the defect first, never just the note.
+                single = IOS.classify_ios_event("ios_webview", {
+                    "cls": cls_name, "event": "loadRequest",
+                    "url": "http://trackers.clear.invalid/pixel",
+                    "host_class": "standard", "cleartext": True,
+                })
+                self.assertEqual(single, net)
+        obs = D.collect_observations([
+            {"hook": "ios_webview", "ts": 1, "data": {
+                "cls": "WKWebView", "event": "loadRequest",
+                "url": "http://trackers.clear.invalid/pixel",
+                "host_class": "standard", "cleartext": True}},
+        ])
+        pairs = {(o["rule_id"], o["observation"]) for o in obs}
+        self.assertIn(("DYN-IOS-NET-CLEARTEXT", "corroborated"), pairs)
+        self.assertIn(("DYN-IOS-WEBVIEW", "corroborated"), pairs)
+
+    def test_webview_https_and_allowlisted_stay_non_defect(self) -> None:
+        https = IOS.classify_ios_event("ios_webview", {
+            "cls": "WKWebView", "event": "loadRequest",
+            "url": "https://app.ok.invalid/home",
+            "host": "app.ok.invalid", "host_class": "standard", "cleartext": False,
+        })
+        assert https is not None
+        self.assertEqual(https[4], "DYN-IOS-WEBVIEW")
+        self.assertEqual(https[0], "info")
+        loopback = IOS.classify_ios_event("ios_webview", {
+            "cls": "WKWebView", "event": "loadRequest",
+            "url": "http://127.0.0.1:3000/dev",
+            "host": "127.0.0.1", "host_class": "allowlisted", "cleartext": True,
+        })
+        assert loopback is not None
+        self.assertEqual(loopback[4], "DYN-IOS-WEBVIEW")
+        self.assertEqual(loopback[0], "info")
+        loopback_obs = {(o["rule_id"], o["observation"]) for o in D.collect_observations([
+            {"hook": "ios_webview", "ts": 1, "data": {
+                "cls": "WKWebView", "event": "loadRequest",
+                "url": "http://127.0.0.1:3000/dev",
+                "host_class": "allowlisted", "cleartext": True}},
+        ])}
+        self.assertNotIn(("DYN-IOS-NET-CLEARTEXT", "corroborated"), loopback_obs)
+        self.assertIn(("DYN-IOS-WEBVIEW", "corroborated"), loopback_obs)
+
+    # ------------------------------------------------------------------ #
+    # Biometrics: policy identity and reply outcome
+    # ------------------------------------------------------------------ #
+
+    def test_auth_invocation_alone_is_not_successful_authentication(self) -> None:
+        invocation = IOS.classify_ios_event("ios_auth", {
+            "event": "LAContext.evaluatePolicy", "policy": 1,
+            "policy_name": "LAPolicyDeviceOwnerAuthenticationWithBiometrics",
+            "reason_len": 11,
+        })
+        assert invocation is not None
+        sev, title, conf, masvs, rule_id, evidence = invocation
+        self.assertEqual(rule_id, "DYN-IOS-AUTH-BIOMETRIC")
+        self.assertEqual(sev, "medium")
+        self.assertEqual(conf, "likely")
+        self.assertIn("invoked", title)
+        self.assertIn("outcome unknown", title)
+        self.assertIn("LAPolicyDeviceOwnerAuthenticationWithBiometrics", evidence)
+        self.assertNotIn("succeeded", title)
+        # The hook-provided policy name wins; a legacy payload derives it from
+        # the raw value; an explicit null stays empty rather than "None".
+        derived = IOS.classify_ios_event("ios_auth", {
+            "event": "LAContext.evaluatePolicy", "policy": "2",
+        })
+        assert derived is not None
+        self.assertIn("LAPolicyDeviceOwnerAuthentication", derived[5])
+        unnamed = IOS.classify_ios_event("ios_auth", {
+            "event": "LAContext.evaluatePolicy", "policy": 7,
+        })
+        assert unnamed is not None
+        self.assertIn("policy=7", unnamed[5])
+        null_policy = IOS.classify_ios_event("ios_auth", {
+            "event": "LAContext.evaluatePolicy", "policy": None,
+        })
+        assert null_policy is not None
+        self.assertIn("policy=)", null_policy[5])
+        self.assertNotIn("policy=None", null_policy[5])
+
+    def test_auth_reply_success_failure_cancel_and_fallback_distinguishable(self) -> None:
+        cases = [
+            # (payload, expected sev, expected conf, title fragment, evidence fragment)
+            ({"success": True, "outcome": "success"},
+             "medium", "confirmed", "succeeded", "reply=success"),
+            ({"success": False, "outcome": "user_cancel", "error_code": 2},
+             "info", "confirmed", "user_cancel", "outcome=user_cancel"),
+            ({"success": False, "outcome": "user_fallback", "error_code": 3},
+             "info", "confirmed", "user_fallback", "outcome=user_fallback"),
+            ({"success": False, "outcome": "passcode_not_set", "error_code": 5},
+             "info", "confirmed", "passcode_not_set", "error_code=5"),
+            ({"success": False, "outcome": "failed", "error_code": 1},
+             "info", "confirmed", "did not succeed", "outcome=failed"),
+            # Outcome derived from the bare LAError code when the hook
+            # could not name it.
+            ({"success": False, "error_code": 2},
+             "info", "confirmed", "user_cancel", "outcome=user_cancel"),
+            ({"success": False, "error_code": 7},
+             "info", "confirmed", "biometry_not_enrolled", "outcome=biometry_not_enrolled"),
+            ({"success": False},
+             "info", "confirmed", "unknown_error", "outcome=unknown_error"),
+        ]
+        for extra, exp_sev, exp_conf, title_frag, ev_frag in cases:
+            with self.subTest(outcome=extra.get("outcome", extra.get("error_code"))):
+                payload = {
+                    "event": "LAContext.evaluatePolicy.reply",
+                    "policy": 2,
+                    "policy_name": "LAPolicyDeviceOwnerAuthentication",
+                    **extra,
+                }
+                res = IOS.classify_ios_event("ios_auth", payload)
+                assert res is not None
+                sev, title, conf, masvs, rule_id, evidence = res
+                self.assertEqual(rule_id, "DYN-IOS-AUTH-BIOMETRIC")
+                self.assertEqual(sev, exp_sev)
+                self.assertEqual(conf, exp_conf)
+                self.assertEqual(masvs, "MASVS-AUTH-2")
+                self.assertIn(title_frag, title)
+                self.assertIn(ev_frag, evidence)
+                self.assertIn("LAPolicyDeviceOwnerAuthentication", evidence)
+        # Replies corroborate the biometric-usage control with the outcome named.
+        obs = D.collect_observations([
+            {"hook": "ios_auth", "ts": 1, "data": {
+                "event": "LAContext.evaluatePolicy.reply", "policy": 2,
+                "policy_name": "LAPolicyDeviceOwnerAuthentication",
+                "success": False, "outcome": "user_cancel", "error_code": 2}},
+        ])
+        self.assertIn(("DYN-IOS-AUTH-BIOMETRIC", "corroborated"),
+                      {(o["rule_id"], o["observation"]) for o in obs})
+        self.assertTrue(all("user_cancel" in o["evidence"] for o in obs))
+
+    # ------------------------------------------------------------------ #
+    # TLS: challenge cancellation stays a real observation without a
+    # pinning or untrusted-certificate claim
+    # ------------------------------------------------------------------ #
+
+    def test_ssl_challenge_cancellation_worded_as_observed_rejection(self) -> None:
+        res = IOS.classify_ios_event("ios_ssl", {
+            "event": "URLSession.challenge", "disposition": "cancel",
+            "host": "pinned.example.invalid", "cls": "CustomPinningDelegate",
+        })
+        assert res is not None
+        sev, title, conf, masvs, rule_id, evidence = res
+        self.assertEqual(rule_id, "DYN-IOS-SSL-PINNING-ACTIVE")
+        self.assertEqual(sev, "info")
+        self.assertEqual(conf, "confirmed")
+        # The rejection is what was observed; pinning and untrusted-chain
+        # claims require a controlled scenario.
+        self.assertIn("cancelled", title)
+        self.assertNotIn("pinning", title.lower())
+        self.assertNotIn("untrusted", title.lower())
+        self.assertIn("disposition=cancel", evidence)
+        self.assertNotIn("untrusted", evidence.lower())
+        obs = D.collect_observations([
+            {"hook": "ios_ssl", "ts": 1, "data": {
+                "event": "URLSession.challenge", "disposition": "cancel",
+                "host": "pinned.example.invalid"}},
+        ])
+        self.assertIn(("DYN-IOS-SSL-PINNING-ACTIVE", "corroborated"),
+                      {(o["rule_id"], o["observation"]) for o in obs})
+        self.assertTrue(all("untrusted cert" not in o["evidence"] for o in obs))
+        # Ordinary trust rejection (SecTrust rejection, no custom cancel)
+        # remains the plain observation, never a pinning claim.
+        rejected = IOS.classify_ios_event("ios_ssl", {
+            "event": "SecTrustEvaluateWithError", "trusted": False, "outcome": "rejected",
+        })
+        assert rejected is not None
+        self.assertEqual(rejected[4], "DYN-IOS-SSL-OBS")
+        rejected_obs = D.collect_observations([
+            {"hook": "ios_ssl", "ts": 1, "data": {
+                "event": "SecTrustEvaluateWithError", "trusted": False, "outcome": "rejected"}},
+        ])
+        self.assertNotIn(("DYN-IOS-SSL-PINNING-ACTIVE", "corroborated"),
+                         {(o["rule_id"], o["observation"]) for o in rejected_obs})
+
+    # ------------------------------------------------------------------ #
+    # Node harness: the hooks must carry the lifecycle evidence itself
+    # ------------------------------------------------------------------ #
+
+    @unittest.skipUnless(shutil.which("node"), "node runtime required for iOS Frida harness")
+    def test_keychain_hook_carries_mutation_outcome(self) -> None:
+        node = shutil.which("node")
+        assert node is not None
+        bundle, _ = IOS.load_ios_scripts(hooks=["01_keychain"], opts={}, include_objc_bridge=False)
+
+        mock_runner = r"""
+const emitted = [];
+global.send = (msg) => emitted.push(msg);
+global.ptr = (v) => ({ _v: v, isNull: () => v === 0, toInt32: () => Number(v) });
+const attaches = [];
+global.Interceptor = { attach: (addr, cb) => attaches.push({ addr, cb }) };
+global.Module = { findExportByName: (_mod, sym) => ({ sym }) };
+
+function makeNSString(s) { return { toString: () => s }; }
+function makeDict(entries) {
+  return {
+    objectForKey_: (k) => (Object.prototype.hasOwnProperty.call(entries, k) ? entries[k] : null),
+  };
+}
+global.ObjC = { available: true, Object: function (p) { return p; }, classes: {} };
+
+eval(process.argv[1]);
+
+const bySym = {};
+for (const a of attaches) {
+  if (a.addr && a.addr.sym) bySym[a.addr.sym] = a.cb;
+}
+
+function call(sym, dictEntries, status) {
+  const ctx = {};
+  bySym[sym].onEnter.call(ctx, [makeDict(dictEntries)]);
+  bySym[sym].onLeave.call(ctx, ptr(status));
+}
+
+// Duplicate add fails after a prior success: outcome must say so.
+call('SecItemAdd', { class: makeNSString('genp'), pdmn: makeNSString('dk') }, 0);
+call('SecItemAdd', { class: makeNSString('genp'), pdmn: makeNSString('dk') }, -25299);
+// Update of a missing item fails.
+call('SecItemUpdate', { class: makeNSString('genp') }, -25300);
+// Query miss and query hit.
+call('SecItemCopyMatching', { class: makeNSString('genp'), pdmn: makeNSString('ak') }, -25300);
+call('SecItemCopyMatching', { class: makeNSString('genp'), pdmn: makeNSString('ak') }, 0);
+
+console.log(JSON.stringify(emitted));
+"""
+        proc = subprocess.run(
+            [node, "-e", mock_runner, bundle],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+        kc_events = [e for e in json.loads(proc.stdout) if e.get("hook") == "ios_keychain"]
+        self.assertEqual(len(kc_events), 5)
+        by_status = [(e["data"]["event"], e["data"]["status"], e["data"]["ok"]) for e in kc_events]
+        self.assertEqual(by_status, [
+            ("SecItemAdd", 0, True),
+            ("SecItemAdd", -25299, False),
+            ("SecItemUpdate", -25300, False),
+            ("SecItemCopyMatching", -25300, False),
+            ("SecItemCopyMatching", 0, True),
+        ])
+
+        # Successful add keeps the claim; the duplicate failure downgrades to
+        # an attempt with the same requested attributes.
+        ok_add = IOS.classify_ios_event("ios_keychain", kc_events[0]["data"])
+        assert ok_add is not None
+        self.assertEqual(ok_add[0], "medium")
+        dup_add = IOS.classify_ios_event("ios_keychain", kc_events[1]["data"])
+        assert dup_add is not None
+        self.assertEqual(dup_add[0], "info")
+        self.assertIn("failed", dup_add[1])
+        self.assertIn("errSecDuplicateItem", dup_add[1])
+        self.assertIn("attempted_accessible=kSecAttrAccessibleAlways", dup_add[5])
+        self.assertNotRegex(dup_add[5], r"(?<!attempted_)accessible=")
+        upd = IOS.classify_ios_event("ios_keychain", kc_events[2]["data"])
+        assert upd is not None
+        self.assertEqual(upd[0], "info")
+        self.assertIn("SecItemUpdate failed", upd[1])
+        miss = IOS.classify_ios_event("ios_keychain", kc_events[3]["data"])
+        assert miss is not None
+        self.assertEqual(miss[0], "info")
+        self.assertIn("SecItemCopyMatching failed", miss[1])
+        self.assertIn("errSecItemNotFound", miss[1])
+        hit = IOS.classify_ios_event("ios_keychain", kc_events[4]["data"])
+        assert hit is not None
+        self.assertEqual(hit[0], "info")
+        self.assertIn("query", hit[1])
+        self.assertNotIn("failed", hit[1])
+
+        # End to end: the failed duplicate never inflates the scored defects.
+        collected = D._collect_keys(kc_events)
+        kc_findings = [f for f in collected["findings"] if f["rule_id"] == "DYN-IOS-KEYCHAIN"]
+        self.assertTrue(any(f["severity"] == "medium" for f in kc_findings))
+        self.assertTrue(any("failed" in f["title"] for f in kc_findings))
+
+    @unittest.skipUnless(shutil.which("node"), "node runtime required for iOS Frida harness")
+    def test_network_hook_resume_completion_and_sync_outcome(self) -> None:
+        node = shutil.which("node")
+        assert node is not None
+        bundle, _ = IOS.load_ios_scripts(hooks=["02_network_ios"], opts={}, include_objc_bridge=False)
+
+        mock_runner = r"""
+const emitted = [];
+global.send = (msg) => emitted.push(msg);
+global.ptr = (v) => ({ _v: v, isNull: () => v === 0, toInt32: () => Number(v) });
+const attaches = [];
+global.Interceptor = { attach: (addr, cb) => attaches.push({ addr, cb }) };
+global.Module = { findExportByName: (_mod, sym) => ({ sym }) };
+
+// Mock ObjC.Block: keeps the wrapped implementation settable per pointer.
+function makeBlock(orig) {
+  const b = { __impl: orig, isNull: () => false, toString: () => '0xmockblock' };
+  Object.defineProperty(b, 'implementation', {
+    get() { return b.__impl; },
+    set(fn) { b.__impl = fn; },
+  });
+  return b;
+}
+global.ObjC = {
+  available: true,
+  Object: function (p) { return p; },
+  Block: function (p) { return p; },
+  classes: {
+    NSURLSession: {
+      '- dataTaskWithRequest:completionHandler:': { implementation: { sym: 'NSURLSession.dataTask' } },
+      '- dataTaskWithRequest:': { implementation: { sym: 'NSURLSession.dataTaskNoHandler' } },
+    },
+    NSURLSessionTask: { '- resume': { implementation: { sym: 'NSURLSession.task.resume' } } },
+    NSURLConnection: {
+      '+ sendSynchronousRequest:returningResponse:error:': { implementation: { sym: 'NSURLConnection.sync' } },
+    },
+  },
+};
+
+eval(process.argv[1]);
+
+const bySym = {};
+for (const a of attaches) {
+  if (a.addr && a.addr.sym) bySym[a.addr.sym] = a.cb;
+}
+
+const makeReq = (url) => ({ URL: () => ({ absoluteString: () => url }) });
+
+// 1. Constructed task with a completion handler: block wrapped, no outcome yet.
+const handler = makeBlock((data, response, error) => 'orig-result');
+{
+  const ctx = {};
+  bySym['NSURLSession.dataTask'].onEnter.call(ctx, [ptr(0), ptr(0), makeReq('http://api.clear.invalid/v1'), handler]);
+}
+// Constructed task WITHOUT a handler must not crash.
+{
+  const ctx = {};
+  bySym['NSURLSession.dataTaskNoHandler'].onEnter.call(ctx, [ptr(0), ptr(0), makeReq('http://api.clear.invalid/v2')]);
+}
+
+// 2. Task resume: the attempt phase.
+const task = { currentRequest: () => makeReq('http://api.clear.invalid/v1') };
+bySym['NSURLSession.task.resume'].onEnter([task]);
+
+// 3. Completion handler fires with an HTTP 200 response and no error.
+const resp200 = { statusCode: () => 200, URL: () => ({ absoluteString: () => 'http://api.clear.invalid/v1?secret=SuperHiddenTokenValue' }) };
+const out1 = handler.__impl(ptr(0), resp200, { isNull: () => true });
+
+// 4. Synchronous send: attempt on entry, error outcome on return.
+const syncErrOut = { isNull: () => false, readPointer: () => ({ isNull: () => false, code: () => -1009 }) };
+{
+  const ctx = {};
+  bySym['NSURLConnection.sync'].onEnter.call(ctx, [ptr(0), ptr(0), makeReq('http://sync.clear.invalid/x'), { isNull: () => true }, syncErrOut]);
+  bySym['NSURLConnection.sync'].onLeave.call(ctx, { toInt32: () => 0 });
+}
+
+console.log(JSON.stringify({ emitted, out1 }));
+"""
+        proc = subprocess.run(
+            [node, "-e", mock_runner, bundle],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+        self.assertNotIn("SuperHiddenTokenValue", proc.stdout)
+        res = json.loads(proc.stdout)
+        # The wrapped completion handler must still return the original result.
+        self.assertEqual(res["out1"], "orig-result")
+        net = [e["data"] for e in res["emitted"] if e.get("hook") == "ios_network"]
+        phases = [(e["event"], e["phase"]) for e in net]
+        self.assertEqual(phases, [
+            ("NSURLSession.dataTaskWithRequest", "constructed"),
+            ("NSURLSession.dataTaskWithRequest", "constructed"),
+            ("NSURLSession.task.resume", "attempt"),
+            ("NSURLSession.dataTaskWithRequest.complete", "outcome"),
+            ("NSURLConnection.sendSynchronousRequest", "attempt"),
+            ("NSURLConnection.sendSynchronousRequest.complete", "outcome"),
+        ])
+        # Outcomes carry wire facts without payload bytes.
+        done = net[3]
+        self.assertEqual(done["status_code"], 200)
+        self.assertFalse(done["error"])
+        self.assertTrue(done["cleartext"])
+        sync_done = net[5]
+        self.assertTrue(sync_done["error"])
+        self.assertEqual(sync_done["error_code"], -1009)
+
+        # Classifier: construction informational, attempt + outcomes defects.
+        constructed = IOS.classify_ios_event("ios_network", net[0])
+        assert constructed is not None
+        self.assertEqual((constructed[0], constructed[4]), ("info", "DYN-IOS-NET-OBS"))
+        attempt = IOS.classify_ios_event("ios_network", net[2])
+        assert attempt is not None
+        self.assertEqual((attempt[0], attempt[4]), ("high", "DYN-IOS-NET-CLEARTEXT"))
+        ok_outcome = IOS.classify_ios_event("ios_network", net[3])
+        assert ok_outcome is not None
+        self.assertEqual((ok_outcome[0], ok_outcome[4]), ("high", "DYN-IOS-NET-CLEARTEXT"))
+        self.assertIn("status=200", ok_outcome[5])
+        err_outcome = IOS.classify_ios_event("ios_network", net[5])
+        assert err_outcome is not None
+        self.assertEqual((err_outcome[0], err_outcome[4]), ("high", "DYN-IOS-NET-CLEARTEXT"))
+        self.assertIn("error", err_outcome[5])
+
+    @unittest.skipUnless(shutil.which("node"), "node runtime required for iOS Frida harness")
+    def test_auth_hook_policy_name_and_reply_outcomes(self) -> None:
+        node = shutil.which("node")
+        assert node is not None
+        bundle, _ = IOS.load_ios_scripts(hooks=["04_auth_ios"], opts={}, include_objc_bridge=False)
+
+        mock_runner = r"""
+const emitted = [];
+global.send = (msg) => emitted.push(msg);
+global.ptr = (v) => ({ _v: v, isNull: () => v === 0, toInt32: () => Number(v) });
+const attaches = [];
+global.Interceptor = { attach: (addr, cb) => attaches.push({ addr, cb }) };
+global.Module = { findExportByName: (_mod, sym) => ({ sym }) };
+
+function makeNSString(s) { return { toString: () => s }; }
+let nextBlockAddr = 0x1000;
+function makeBlock(orig) {
+  const addr = '0x' + (nextBlockAddr += 0x10).toString(16);
+  const b = { __impl: orig, isNull: () => false, toString: () => addr };
+  Object.defineProperty(b, 'implementation', {
+    get() { return b.__impl; },
+    set(fn) { b.__impl = fn; },
+  });
+  return b;
+}
+global.ObjC = {
+  available: true,
+  Object: function (p) { return p; },
+  Block: function (p) { return p; },
+  classes: {
+    LAContext: { '- evaluatePolicy:localizedReason:reply:': { implementation: { sym: 'LAContext.eval' } } },
+  },
+};
+
+eval(process.argv[1]);
+
+const evalCb = attaches.find((a) => a.addr.sym === 'LAContext.eval').cb;
+
+// 1. Success reply.
+const okReply = makeBlock((ok, err) => 'orig-ok');
+evalCb.onEnter([ptr(0), ptr(0), ptr(1), makeNSString('Unlock the vault'), okReply]);
+okReply.__impl(1, { isNull: () => true });
+
+// 2. User-cancelled reply with an LAError code.
+const cancelReply = makeBlock((ok, err) => 'orig-cancel');
+evalCb.onEnter([ptr(0), ptr(0), ptr(2), makeNSString('Confirm payment'), cancelReply]);
+cancelReply.__impl(0, { isNull: () => false, code: () => 2 });
+
+// 3. Passcode-fallback choice.
+const fallbackReply = makeBlock((ok, err) => 'orig-fallback');
+evalCb.onEnter([ptr(0), ptr(0), ptr(1), makeNSString('Sign in'), fallbackReply]);
+fallbackReply.__impl(0, { isNull: () => false, code: () => 3 });
+
+console.log(JSON.stringify(emitted));
+"""
+        proc = subprocess.run(
+            [node, "-e", mock_runner, bundle],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+        # The localized reason text must never leave the process.
+        self.assertNotIn("Unlock the vault", proc.stdout)
+        self.assertNotIn("Confirm payment", proc.stdout)
+        auth = [e["data"] for e in json.loads(proc.stdout) if e.get("hook") == "ios_auth"]
+        self.assertEqual(len(auth), 6)
+        # Invocations carry the named policy and only the reason length.
+        self.assertEqual(auth[0]["event"], "LAContext.evaluatePolicy")
+        self.assertEqual(auth[0]["policy_name"], "LAPolicyDeviceOwnerAuthenticationWithBiometrics")
+        self.assertEqual(auth[0]["reason_len"], len("Unlock the vault"))
+        self.assertNotIn("reason", auth[0])
+        self.assertEqual(auth[2]["policy_name"], "LAPolicyDeviceOwnerAuthentication")
+        # Replies carry the outcome without any secret-bearing fields.
+        self.assertEqual(
+            [(e["event"], e["success"], e["outcome"]) for e in auth[1::2]],
+            [("LAContext.evaluatePolicy.reply", True, "success"),
+             ("LAContext.evaluatePolicy.reply", False, "user_cancel"),
+             ("LAContext.evaluatePolicy.reply", False, "user_fallback")],
+        )
+
+        inv = IOS.classify_ios_event("ios_auth", auth[0])
+        assert inv is not None
+        self.assertEqual((inv[0], inv[2]), ("medium", "likely"))
+        self.assertIn("invoked", inv[1])
+        succ = IOS.classify_ios_event("ios_auth", auth[1])
+        assert succ is not None
+        self.assertEqual((succ[0], succ[2]), ("medium", "confirmed"))
+        self.assertIn("succeeded", succ[1])
+        cancel = IOS.classify_ios_event("ios_auth", auth[3])
+        assert cancel is not None
+        self.assertEqual(cancel[0], "info")
+        self.assertIn("user_cancel", cancel[1])
+        fb = IOS.classify_ios_event("ios_auth", auth[5])
+        assert fb is not None
+        self.assertEqual(fb[0], "info")
+        self.assertIn("user_fallback", fb[1])
+
+    @unittest.skipUnless(shutil.which("node"), "node runtime required for iOS Frida harness")
+    def test_auth_hook_wraps_reused_reply_block_once(self) -> None:
+        node = shutil.which("node")
+        assert node is not None
+        bundle, _ = IOS.load_ios_scripts(hooks=["04_auth_ios"], opts={}, include_objc_bridge=False)
+
+        mock_runner = r"""
+const emitted = [];
+global.send = (msg) => emitted.push(msg);
+global.ptr = (v) => ({ _v: v, isNull: () => v === 0, toInt32: () => Number(v) });
+const attaches = [];
+global.Interceptor = { attach: (addr, cb) => attaches.push({ addr, cb }) };
+global.Module = { findExportByName: (_mod, sym) => ({ sym }) };
+function makeNSString(s) { return { toString: () => s }; }
+// Reused pointer: distinct JS Block wrappers per construction, shared impl store.
+const sharedImpl = { fn: () => 'orig' };
+global.ObjC = {
+  available: true,
+  Object: function (p) { return p; },
+  Block: function (p) {
+    return {
+      get implementation() { return sharedImpl.fn; },
+      set implementation(fn) { sharedImpl.fn = fn; },
+    };
+  },
+  classes: {
+    LAContext: { '- evaluatePolicy:localizedReason:reply:': { implementation: { sym: 'LAContext.eval' } } },
+  },
+};
+eval(process.argv[1]);
+const evalCb = attaches.find((a) => a.addr.sym === 'LAContext.eval').cb;
+const replyPtr = { isNull: () => false, toString: () => '0xreused-reply' };
+// Two evaluatePolicy calls handing over the SAME reply block pointer.
+evalCb.onEnter([ptr(0), ptr(0), ptr(1), makeNSString('a'), replyPtr]);
+evalCb.onEnter([ptr(0), ptr(0), ptr(1), makeNSString('b'), replyPtr]);
+// One app reply invocation must emit exactly one reply event.
+sharedImpl.fn(0, { isNull: () => true });
+console.log(JSON.stringify(emitted));
+"""
+        proc = subprocess.run(
+            [node, "-e", mock_runner, bundle],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+        replies = [e for e in json.loads(proc.stdout)
+                   if e.get("hook") == "ios_auth" and e["data"].get("event") == "LAContext.evaluatePolicy.reply"]
+        self.assertEqual(len(replies), 1, replies)
+
+    @unittest.skipUnless(shutil.which("node"), "node runtime required for iOS Frida harness")
+    def test_webview_hook_carries_cleartext_metadata(self) -> None:
+        node = shutil.which("node")
+        assert node is not None
+        bundle, _ = IOS.load_ios_scripts(hooks=["05_webview_ios"], opts={}, include_objc_bridge=False)
+
+        mock_runner = r"""
+const emitted = [];
+global.send = (msg) => emitted.push(msg);
+global.ptr = (v) => ({ _v: v, isNull: () => v === 0, toInt32: () => Number(v) });
+const attaches = [];
+global.Interceptor = { attach: (addr, cb) => attaches.push({ addr, cb }) };
+global.Module = { findExportByName: (_mod, sym) => ({ sym }) };
+function makeNSString(s) { return { toString: () => s }; }
+global.ObjC = {
+  available: true,
+  Object: function (p) { return p; },
+  classes: {
+    WKWebView: { '- loadRequest:': { implementation: { sym: 'WKWebView.loadRequest' } } },
+    UIWebView: { '- loadRequest:': { implementation: { sym: 'UIWebView.loadRequest' } } },
+    WKUserContentController: { '- addScriptMessageHandler:name:': { implementation: { sym: 'WKUserCC.addHandler' } } },
+  },
+};
+eval(process.argv[1]);
+const bySym = {};
+for (const a of attaches) {
+  if (a.addr && a.addr.sym) bySym[a.addr.sym] = a.cb;
+}
+const makeReq = (url) => ({ URL: () => ({ absoluteString: () => url }) });
+bySym['WKWebView.loadRequest'].onEnter([ptr(0), ptr(0), makeReq('http://trackers.clear.invalid/pixel?secret=SuperHiddenTokenValue')]);
+bySym['WKWebView.loadRequest'].onEnter([ptr(0), ptr(0), makeReq('https://app.ok.invalid/home')]);
+bySym['WKWebView.loadRequest'].onEnter([ptr(0), ptr(0), makeReq('http://127.0.0.1:3000/dev')]);
+bySym['UIWebView.loadRequest'].onEnter([ptr(0), ptr(0), makeReq('http://legacy.clear.invalid/')]);
+bySym['WKUserCC.addHandler'].onEnter([ptr(0), ptr(0), ptr(0), makeNSString('nativeBridge')]);
+console.log(JSON.stringify(emitted));
+"""
+        proc = subprocess.run(
+            [node, "-e", mock_runner, bundle],
+            capture_output=True, text=True, check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr + proc.stdout)
+        self.assertNotIn("SuperHiddenTokenValue", proc.stdout)
+        wv = [e["data"] for e in json.loads(proc.stdout) if e.get("hook") == "ios_webview"]
+        self.assertEqual(len(wv), 5)
+        self.assertEqual(wv[0]["cleartext"], True)
+        self.assertEqual(wv[0]["host_class"], "standard")
+        self.assertEqual(wv[0]["host"], "trackers.clear.invalid")
+        self.assertEqual(wv[0]["url"], "http://trackers.clear.invalid/pixel")
+        self.assertEqual(wv[1]["cleartext"], False)
+        self.assertEqual(wv[2]["host_class"], "allowlisted")
+        self.assertEqual(wv[3]["cls"], "UIWebView")
+        # End to end: the cleartext navigation raises the direct defect; the
+        # https and loopback loads stay informational observations.
+        collected = D._collect_keys([
+            {"hook": "ios_webview", "ts": i, "data": d} for i, d in enumerate(wv)
+        ])
+        ids = {f["rule_id"] for f in collected["findings"]}
+        self.assertIn("DYN-IOS-NET-CLEARTEXT", ids)
+        self.assertIn("DYN-IOS-WEBVIEW", ids)
+        clear = [f for f in collected["findings"] if f["rule_id"] == "DYN-IOS-NET-CLEARTEXT"]
+        self.assertTrue(all("127.0.0.1" not in f["evidence"] for f in clear))
+        clear_text = " ".join(f["evidence"] for f in clear)
+        self.assertIn("trackers.clear.invalid", clear_text)
+        self.assertIn("legacy.clear.invalid", clear_text)
+
+
 class TestIosPipelineParityExtensions(unittest.TestCase):
     """Tests for iOS target auto-discovery, xplat extraction, SBOM, MobSF, Gadget attach, observations, SARIF, and MASTG iOS coverage."""
 
@@ -1508,7 +2493,9 @@ class TestIosPipelineParityExtensions(unittest.TestCase):
 
         # Verify ios_* events produce observations.json entries that feed arbitration
         ios_events = [
-            {"hook": "ios_network", "ts": 10, "data": {"event": "NSURLSession.dataTask", "url": "http://api.example.invalid/login", "cleartext": True}},
+            # A resumed cleartext send is the attempt that corroborates the
+            # cleartext/ATS controls; a merely constructed task would not.
+            {"hook": "ios_network", "ts": 10, "data": {"event": "NSURLSession.task.resume", "phase": "attempt", "url": "http://api.example.invalid/login", "cleartext": True}},
             {"hook": "ios_keychain", "ts": 20, "data": {"event": "SecItemAdd", "sec_class": "genp", "accessible": "akpu", "access_control": True, "access_control_flag_names": ["biometryCurrentSet"], "access_control_flags": 0x8}},
             {"hook": "ios_auth", "ts": 30, "data": {"event": "LAContext.evaluatePolicy", "cls": "LAContext", "policy": "1"}},
             {"hook": "ios_ssl", "ts": 40, "data": {"event": "URLSession.challenge", "disposition": "cancel", "host": "pin.example.invalid"}},
@@ -1525,6 +2512,15 @@ class TestIosPipelineParityExtensions(unittest.TestCase):
         self.assertNotIn(("DYN-IOS-SSL-OBS", "refuted_by_observation"), obs_pairs)
         self.assertIn(("DYN-IOS-WEBVIEW", "corroborated"), obs_pairs)
         self.assertIn(("DYN-IOS-PRIV-CLIPBOARD", "corroborated"), obs_pairs)
+        # Construction alone corroborates only the observation row, never the
+        # cleartext/ATS defect.
+        constructed_only = D.collect_observations([
+            {"hook": "ios_network", "ts": 11, "data": {
+                "event": "NSURLSession.dataTaskWithRequest", "phase": "constructed",
+                "url": "http://api.example.invalid/login", "cleartext": True}},
+        ])
+        constructed_pairs = {(o["rule_id"], o["observation"]) for o in constructed_only}
+        self.assertEqual(constructed_pairs, {("DYN-IOS-NET-OBS", "corroborated")})
 
         sample_findings = [
             {"rule_id": "IOS-PLIST-ATS-ARBITRARY-LOADS", "severity": "high", "confidence": "likely", "masvs": "MASVS-NETWORK-1", "location": "Info.plist"},
@@ -2310,6 +3306,9 @@ global.ObjC = {
       '- dataTaskWithRequest:completionHandler:': { implementation: { sym: 'NSURLSession.dataTask' } },
       '- webSocketTaskWithURL:': { implementation: { sym: 'NSURLSession.wsUrl' } },
     },
+    NSURLSessionTask: {
+      '- resume': { implementation: { sym: 'NSURLSession.task.resume' } },
+    },
     NSURLConnection: {
       '+ sendSynchronousRequest:returningResponse:error:': { implementation: { sym: 'NSURLConnection.sync' } },
     },
@@ -2435,6 +3434,11 @@ const strippedEmitted = [];
 findAttach('NSURLSession.wsUrl').cb.onEnter([ptr(0), ptr(0), { absoluteString: () => 'ws://stream.clear.invalid/live' }]);
 findAttach('nw_endpoint_create_url').cb.onEnter([{ s: 'http://127.0.0.1:8080/health', isNull: () => false }]);
 findAttach('nw_endpoint_create_url').cb.onEnter([{ s: 'http://remote.nw-clear.invalid/v1', isNull: () => false }]);
+// Resuming the constructed task is what turns intent into a send attempt.
+const wsTask = {
+  currentRequest: () => ({ URL: () => ({ absoluteString: () => 'ws://stream.clear.invalid/live' }) }),
+};
+findAttach('NSURLSession.task.resume').cb.onEnter([wsTask]);
 
 console.log(JSON.stringify({ emitted, blockInvocations, verifyUnpinEvents: emitted.filter((e) => e.hook === 'ios_ssl' && e.data && e.data.event === 'Network.verify_block.unpin').length }));
 """
@@ -2469,8 +3473,23 @@ console.log(JSON.stringify({ emitted, blockInvocations, verifyUnpinEvents: emitt
         # Allowlisted 127.0.0.1 must emit DYN-IOS-NET-OBS, NOT DYN-IOS-NET-CLEARTEXT
         clear_evs = [f["evidence"] for f in collected["findings"] if f["rule_id"] == "DYN-IOS-NET-CLEARTEXT"]
         self.assertTrue(all("127.0.0.1" not in ev for ev in clear_evs))
+        # The cleartext defect comes from the resumed attempt only; both the
+        # constructed ws:// task and the constructed endpoints stay informational.
+        self.assertTrue(all("phase=attempt" in ev for ev in clear_evs), clear_evs)
         obs_evs = [f["evidence"] for f in collected["findings"] if f["rule_id"] == "DYN-IOS-NET-OBS"]
         self.assertTrue(any("127.0.0.1" in ev for ev in obs_evs))
+        net_events = [e["data"] for e in res_js["emitted"] if e.get("hook") == "ios_network"]
+        self.assertTrue(all("phase" in e for e in net_events), net_events)
+        constructed = [e for e in net_events if e["phase"] == "constructed"]
+        attempts = [e for e in net_events if e["phase"] == "attempt"]
+        self.assertEqual(
+            sorted(e["event"] for e in constructed),
+            ["NSURLSession.webSocketTaskWithURL", "nw_endpoint_create_url", "nw_endpoint_create_url"],
+        )
+        self.assertEqual([e["event"] for e in attempts], ["NSURLSession.task.resume"])
+        self.assertTrue(attempts[0]["cleartext"])
+        # Construction events carry the cleartext flag but never the defect.
+        self.assertTrue(any(e["cleartext"] and "127.0.0.1" in e["url"] for e in constructed))
 
         # Verify dynamic.collect_observations maps the new SSL events accurately
         obs = D.collect_observations(res_js["emitted"])
@@ -2482,6 +3501,24 @@ console.log(JSON.stringify({ emitted, blockInvocations, verifyUnpinEvents: emitt
 
         # Verify every IOS_REDACT_RULES id is registered in IOS_RULE_META
         self.assertTrue(set(IOS.IOS_REDACT_RULES).issubset(set(IOS.IOS_RULE_META)))
+
+    def test_network_unknown_phase_falls_back_to_least_claim(self) -> None:
+        # An unrecognized phase must read as construction, never as a send.
+        weird = IOS.classify_ios_event("ios_network", {
+            "event": "NSURLSession.dataTaskWithRequest", "phase": "banana",
+            "url": "http://api.clear.invalid/v1", "host_class": "standard",
+            "cleartext": True,
+        })
+        assert weird is not None
+        self.assertEqual(weird[4], "DYN-IOS-NET-OBS")
+        self.assertEqual(weird[0], "info")
+        weird_obs = D.collect_observations([
+            {"hook": "ios_network", "ts": 1, "data": {
+                "event": "NSURLSession.dataTaskWithRequest", "phase": "banana",
+                "url": "http://api.clear.invalid/v1", "cleartext": True}},
+        ])
+        self.assertEqual({(o["rule_id"], o["observation"]) for o in weird_obs},
+                         {("DYN-IOS-NET-OBS", "corroborated")})
 
     def test_swift_arc_symbols_framework_unencrypted_and_fairplay_partial_coverage(self) -> None:
         from lib import coverage_engine as CE

@@ -344,7 +344,11 @@ __register(function () {
         onLeave: function (retval) {
           var meta = this._meta || {};
           meta.event = evName;
-          meta.status = __safe(function () { return retval.toInt32(); });
+          // errSecSuccess (0) is the only result that proves stored state;
+          // every other OSStatus marks the call as a failed attempt.
+          var st = __safe(function () { return retval.toInt32(); });
+          meta.status = st;
+          meta.ok = (st === 0);
           __send('ios_keychain', meta);
         }
       });

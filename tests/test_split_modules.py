@@ -343,9 +343,11 @@ class TestF3PlatformSeamImportSafety(unittest.TestCase):
         # through the registry, not just the keychain one.
         ios_events = [
             {"hook": "ios_network", "ts": 10, "data": {
-                "event": "NSURLSession.dataTask", "url": "http://api.invalid/x", "cleartext": True}},
+                "event": "NSURLSession.task.resume", "phase": "attempt",
+                "url": "http://api.invalid/x", "cleartext": True}},
             {"hook": "ios_network", "ts": 11, "data": {
-                "event": "NSURLSession.dataTask", "url": "https://ok.invalid/x"}},
+                "event": "NSURLSession.dataTask", "phase": "constructed",
+                "url": "https://ok.invalid/x"}},
             {"hook": "ios_ssl", "ts": 20, "data": {
                 "event": "BoringSSL.set_verify", "mode": 0, "module": "libx.so"}},
             {"hook": "ios_ssl", "ts": 21, "data": {

@@ -277,7 +277,10 @@ IOS_RULE_META: dict[str, dict[str, str]] = {
         "cwe": "CWE-922",
         "description": (
             "Runtime hook intercepted SecItemAdd/SecItemCopyMatching/SecItemUpdate, "
-            "logging Keychain accessibility flags without reading secret bytes."
+            "logging Keychain accessibility flags without reading secret bytes. "
+            "Accessibility/ACL claims require a successful mutation (errSecSuccess): "
+            "failed operations are recorded as attempts, and queries describe what "
+            "was asked for rather than how an item is stored."
         ),
         "impact": (
             "Permissive accessibility attributes such as kSecAttrAccessibleAlways allow "
@@ -287,14 +290,19 @@ IOS_RULE_META: dict[str, dict[str, str]] = {
             "Use kSecAttrAccessibleWhenUnlockedThisDeviceOnly or "
             "kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly for sensitive tokens."
         ),
-        "verify": "Inspect SecItemAdd query attributes during runtime login and token storage.",
+        "verify": "Inspect successful SecItemAdd/SecItemUpdate attributes during runtime login and token storage.",
     },
     "DYN-IOS-NET-CLEARTEXT": {
-        "title": "iOS runtime cleartext HTTP request via NSURLSession/NSURLConnection",
+        "title": "iOS runtime cleartext HTTP request or WebView navigation",
         "severity": "high",
         "masvs": "MASVS-NETWORK-1",
         "cwe": "CWE-319",
-        "description": "Runtime hook observed an unencrypted http:// request submitted by the iOS app.",
+        "description": (
+            "Runtime hook observed an unencrypted http:// request submitted by the iOS "
+            "app (resumed task, synchronous/asynchronous send, or completed exchange) or "
+            "a cleartext WebView navigation. A merely constructed URL is reported as "
+            "informational intent instead."
+        ),
         "impact": "Cleartext HTTP traffic exposes data and tokens to passive interception.",
         "remediation": "Switch endpoints to HTTPS and remove ATS HTTP exceptions.",
         "verify": "Re-run dynamic iOS network monitoring and confirm HTTPS for every request.",
@@ -304,7 +312,11 @@ IOS_RULE_META: dict[str, dict[str, str]] = {
         "severity": "info",
         "masvs": "MASVS-NETWORK-1",
         "cwe": "",
-        "description": "Runtime NSURLSession/NSURLConnection request telemetry observed.",
+        "description": (
+            "Runtime NSURLSession/NSURLConnection/Network.framework request telemetry "
+            "observed, tagged with its lifecycle phase: constructed (intent, not sent), "
+            "attempt (task resumed or send started), or outcome (completion/error)."
+        ),
         "impact": "Documents runtime endpoint inventory without flagging HTTPS as a defect.",
         "remediation": "No action if HTTPS endpoints are intentional.",
         "verify": "Review observed hosts for unexpected endpoints.",
@@ -330,14 +342,23 @@ IOS_RULE_META: dict[str, dict[str, str]] = {
         "verify": "Test with an untrusted test CA while --unpin is disabled.",
     },
     "DYN-IOS-SSL-PINNING-ACTIVE": {
-        "title": "iOS TLS certificate challenge or pinning enforced",
+        "title": "iOS TLS server-trust challenge rejected by app at runtime",
         "severity": "info",
         "masvs": "MASVS-NETWORK-2",
         "cwe": "",
-        "description": "URLSession/SecTrust challenge rejected untrusted certificates at runtime.",
-        "impact": "Positive runtime evidence of active TLS validation.",
+        "description": (
+            "A custom URLSession/NSURLConnection authentication-challenge handler cancelled "
+            "or rejected a server-trust challenge at runtime. This is positive evidence of "
+            "active certificate rejection in custom challenge handling (standard validation "
+            "or pinning); it does not by itself prove a pinned certificate or that the "
+            "presented chain was untrusted."
+        ),
+        "impact": "Positive runtime evidence that server-trust challenges are not silently accepted.",
         "remediation": "None required.",
-        "verify": "Confirm untrusted certificates continue to fail validation.",
+        "verify": (
+            "Pair with a controlled untrusted/pinned-certificate scenario to attribute the "
+            "rejection to pinning rather than default validation."
+        ),
     },
     "DYN-IOS-AUTH-BIOMETRIC": {
         "title": "iOS LocalAuthentication biometric prompt invoked",
@@ -346,7 +367,9 @@ IOS_RULE_META: dict[str, dict[str, str]] = {
         "cwe": "CWE-287",
         "description": (
             "LAContext.evaluatePolicy:localizedReason:reply: was invoked without Keychain "
-            "AccessControl binding evidence."
+            "AccessControl binding evidence. The invoked policy and the asynchronous reply "
+            "outcome (success, failure, user/system cancel, passcode fallback) are modeled "
+            "separately; an invocation alone never reports successful authentication."
         ),
         "impact": (
             "Boolean LAContext success callbacks without Secure Enclave/Keychain ACL checks "
@@ -373,7 +396,11 @@ IOS_RULE_META: dict[str, dict[str, str]] = {
         "severity": "medium",
         "masvs": "MASVS-PLATFORM-2",
         "cwe": "CWE-749",
-        "description": "WKWebView/UIWebView request or WKUserContentController script handler observed.",
+        "description": (
+            "WKWebView/UIWebView request or WKUserContentController script handler observed. "
+            "A non-allowlisted cleartext navigation additionally raises the direct "
+            "DYN-IOS-NET-CLEARTEXT defect; loopback cleartext stays an observation."
+        ),
         "impact": "Untrusted origins or deprecated UIWebView surfaces increase script injection risk.",
         "remediation": "Retire UIWebView, enforce HTTPS origins, and validate WKScriptMessage origin/data.",
         "verify": "Inspect WKWebView navigation delegates and registered script handlers.",
