@@ -71,12 +71,27 @@ def _mk_layout_finding(rule_id: str, rel_path: str, line_no: int, snippet: str,
 _XML_COMMENT_RE = re.compile(r'<!--.*?-->', re.DOTALL)
 
 
-def _scan_layout_xml(ap_root: Path, findings: list[RM.Finding], seen: set[tuple[str, str]]) -> None:
-    """Scan res/layout*/*.xml for tapjacking, keyboard-cache, and autofill attributes."""
+def _scan_layout_xml(ap_root: Path, findings: list[RM.Finding], seen: set[tuple[str, str]],
+                     deadline: C.StageDeadline | None = None,
+                     coverage: dict | None = None) -> bool:
+    """Scan res/layout*/*.xml for tapjacking, keyboard-cache, and autofill attributes.
+
+    Returns True when the pass was cut by the stage deadline (recorded in the
+    coverage sink), so the caller's resource-scan summary stays truthful.
+    """
     res_dir = ap_root / "res"
     if not res_dir.exists():
-        return
+        return False
     for xml_path in sorted(res_dir.glob("layout*/*.xml")):
+        if deadline is not None and deadline.expired():
+            # An interrupted pass is recorded like every other cut: the hardening
+            # signals the remaining layouts would carry stay unreported, so the
+            # coverage sink must not claim a complete resource scan.
+            cov = _cov_sink(coverage)
+            if cov is not None:
+                cov.setdefault("interrupted", (
+                    "stage deadline exceeded while scanning layout XML"))
+            return True
         try:
             text = xml_path.read_text(encoding="utf-8", errors="replace")
             tree = ET.fromstring(text)
@@ -164,7 +179,7 @@ def _scan_layout_xml(ap_root: Path, findings: list[RM.Finding], seen: set[tuple[
                     "AUTH-AUTOFILL-BLOCKED", rel_path, line_no, snippet,
                     f"Credential input {tag_short} ({view_id or hint}) sets android:importantForAutofill=\"{imp_autofill}\"",
                 ))
-
+    return False
 
 
 _BINARY_RESOURCE_EXTS = {
@@ -377,7 +392,8 @@ def _scan_text_lines(lines: list[str], fpath: Path, rel_path: str,
 
 
 def scan_resources(ap_root: Path, cfg: C.Config | dict | None = None,
-                   *, coverage: dict | None = None) -> list[RM.Finding]:
+                   *, coverage: dict | None = None,
+                   deadline: C.StageDeadline | None = None) -> list[RM.Finding]:
     """Scan assets, raw resources, and XML values for hardcoded credentials.
 
     Skips binary files, archives, and files exceeding size thresholds.
@@ -399,12 +415,27 @@ def scan_resources(ap_root: Path, cfg: C.Config | dict | None = None,
     total_bytes = 0
     binary_skipped = 0
     file_size_skipped = 0
+    deadline_interrupted = False
+
+    def _deadline_spent(what: str) -> bool:
+        """Record and report a spent stage deadline; the caller stops its loop."""
+        nonlocal deadline_interrupted
+        if deadline is None or not deadline.expired():
+            return False
+        if not deadline_interrupted:
+            deadline_interrupted = True
+            cov = _cov_sink(coverage)
+            if cov is not None:
+                cov.setdefault("interrupted", f"stage deadline exceeded while {what}")
+        return True
 
     # 1. Scan res/values*/*.xml (e.g. strings.xml across base, variants, and locales)
     res_dir = ap_root / "res"
     if res_dir.exists():
         xml_files = sorted(res_dir.glob("values*/*.xml"))
         for xml_path in xml_files:
+            if _deadline_spent("scanning resource values XML"):
+                break
             try:
                 text = xml_path.read_text(encoding="utf-8", errors="replace")
             except Exception:
@@ -445,7 +476,8 @@ def scan_resources(ap_root: Path, cfg: C.Config | dict | None = None,
                     ))
 
     # 1b. Scan res/layout*/*.xml for UI input/tapjacking/autofill configuration
-    _scan_layout_xml(ap_root, findings, seen)
+    if _scan_layout_xml(ap_root, findings, seen, deadline=deadline, coverage=coverage):
+        deadline_interrupted = True
 
     # 2. Scan assets/** and res/raw/**
     scan_dirs = [ap_root / "assets", ap_root / "res" / "raw"]
@@ -454,6 +486,8 @@ def scan_resources(ap_root: Path, cfg: C.Config | dict | None = None,
         if not s_dir.exists() or cap_reached:
             continue
         for fpath in sorted(p for p in s_dir.rglob("*") if p.is_file()):
+            if _deadline_spent("scanning assets and raw resources"):
+                break
             rel_path = str(fpath.relative_to(ap_root))
             if _is_binary_resource(fpath):
                 C.log(f"skipping binary resource: {rel_path}")
@@ -498,7 +532,12 @@ def scan_resources(ap_root: Path, cfg: C.Config | dict | None = None,
             "total_cap_reached": cap_reached,
             "file_bytes_limit": max_file_bytes,
             "total_bytes_limit": max_total_bytes,
+            "interrupted_deadline": deadline_interrupted,
         }
+        if deadline_interrupted:
+            cov.setdefault("notes", []).append(
+                "resource scan stopped early: stage deadline exceeded"
+            )
         if binary_skipped:
             cov.setdefault("notes", []).append(
                 f"resource scan skipped {binary_skipped} binary or NUL-byte file(s)"

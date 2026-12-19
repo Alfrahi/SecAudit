@@ -313,10 +313,10 @@ class TestCoverageMarkers(unittest.TestCase):
         (app_dir / "apk.path").write_text(str(apk.resolve()), encoding="utf-8")
         C.write_json(app_dir / "inventory.json", {"package": slug, "sha256": "abc", "cert": {"ok": True}})
 
-        def fake_decode(apk_p, outdir):
+        def fake_decode(apk_p, outdir, **_kw):
             return ap_dir
 
-        def fake_decompile(apk_p, outdir):
+        def fake_decompile(apk_p, outdir, **_kw):
             return None
 
         with mock.patch.object(S, "decode", side_effect=fake_decode), \
@@ -341,7 +341,7 @@ class TestCoverageMarkers(unittest.TestCase):
         apk.write_bytes(b"PK\x03\x04dummy")
         calls = {"n": 0}
 
-        def fake_decode(apk_p, outdir):
+        def fake_decode(apk_p, outdir, **_kw):
             calls["n"] += 1
             if calls["n"] == 1:
                 return None
@@ -584,3 +584,144 @@ class TestCoverageMarkers(unittest.TestCase):
         ca = findings["WEB-CONTENT-ACCESS"]
         self.assertEqual(ca.extra.get("occurrences"), 2)
         self.assertEqual(len(ca.extra.get("locations") or []), 2)
+
+
+class TestScanLoopDeadlineCancellation(unittest.TestCase):
+    """Long scan loops check the stage deadline between units, not per run."""
+
+    def setUp(self):
+        self.old_config = C.CONFIG.copy() if isinstance(C.CONFIG, C.Config) else dict(C.CONFIG)
+        self.td = tempfile.TemporaryDirectory()
+        self.root = Path(self.td.name)
+
+    def tearDown(self):
+        C.CONFIG = C.Config(self.old_config)
+        self.td.cleanup()
+
+    def test_scan_code_deadline_stops_between_files_and_keeps_partial_findings(self):
+        src = self.root / "src" / "com" / "example"
+        src.mkdir(parents=True)
+        for i in range(1, 6):
+            finding = (
+                'import javax.crypto.Cipher;\n'
+                'class F { void c() throws Exception { Cipher.getInstance("AES/ECB/PKCS5Padding"); } }\n'
+                if i in (1, 5) else "class F {}\n"
+            )
+            (src / f"F{i}.java").write_text(f"package com.example;\n{finding}", encoding="utf-8")
+        clock = {"now": 1000.0}
+
+        def fake_monotonic():
+            clock["now"] += 1.0
+            return clock["now"]
+
+        # The read loop spends one check per file; the rule pass spends two
+        # (heartbeat + expiry) per file.  A 12-second budget crosses its
+        # deadline part-way through the rule pass, after file 3.
+        dl = C.StageDeadline(budget=12.0, at=1012.0)
+        cov: dict = {}
+        with mock.patch("time.monotonic", side_effect=fake_monotonic):
+            findings = S.scan_code(self.root / "src", cfg=C.Config({}), coverage=cov, deadline=dl)
+
+        self.assertTrue(str(cov.get("interrupted") or "").startswith(
+            "stage deadline exceeded while scanning decompiled sources"))
+        self.assertTrue(any("stopped early" in str(n) for n in cov.get("notes", []))
+                        if cov.get("notes") else True)
+        located = {ln.get("file", "") for f in findings for ln in (f.extra.get("locations") or [])}
+        self.assertTrue(any("F1.java" in p for p in located), located)
+        self.assertFalse(any("F5.java" in p for p in located),
+                         "a file after the deadline must not be scanned")
+
+    def test_scan_native_deadline_stops_between_libraries_and_records_the_cut(self):
+        lib_dir = self.root / "lib" / "arm64-v8a"
+        lib_dir.mkdir(parents=True)
+        for i in range(4):
+            (lib_dir / f"libf{i}.so").write_bytes(b"\x7fELF" + b"\x00" * 64 + b"payload-string-marker")
+        clock = {"now": 1000.0}
+
+        def fake_monotonic():
+            clock["now"] += 1.0
+            return clock["now"]
+
+        dl = C.StageDeadline(budget=3.0, at=1003.0)
+        cov: dict = {}
+        with mock.patch("time.monotonic", side_effect=fake_monotonic):
+            S.scan_native(lib_dir.parent, cfg=C.Config({}), coverage=cov, deadline=dl)
+
+        native = cov["native_scan"]
+        self.assertEqual(native["libraries_total"], 4)
+        self.assertLess(native["libraries_scanned"], 4)
+        self.assertEqual(
+            native["libraries_unscanned_deadline"],
+            4 - native["libraries_scanned"] - native["libraries_skipped_cap"]
+            - native["libraries_read_errors"],
+        )
+        self.assertTrue(str(cov.get("interrupted") or "").startswith(
+            "stage deadline exceeded while scanning native libraries"))
+
+
+class TestToolOutputLogRedaction(unittest.TestCase):
+    """Tool stderr/stdout reaches warnings masked, and parsers keep raw bytes."""
+
+    def setUp(self):
+        self.old_config = C.CONFIG.copy() if isinstance(C.CONFIG, C.Config) else dict(C.CONFIG)
+        self.td = tempfile.TemporaryDirectory()
+        self.root = Path(self.td.name)
+        self.token = "ghp_" + "A" * 30
+
+    def tearDown(self):
+        C.CONFIG = C.Config(self.old_config)
+        self.td.cleanup()
+
+    def test_apktool_failure_stderr_is_masked_in_the_warning(self):
+        fake_jar = self.root / "apktool.jar"
+        fake_jar.write_bytes(b"jar")
+        stderr = f"brut: ExceptionHmm leaked {self.token} at line 1"
+        warns: list[str] = []
+        with mock.patch.object(C, "tool", return_value=str(fake_jar)), \
+             mock.patch.object(C, "java_bin", return_value="java"), \
+             mock.patch.object(C, "run", return_value=subprocess.CompletedProcess(["java"], 1, "", stderr)), \
+             mock.patch.object(C, "warn", side_effect=lambda msg, **kw: warns.append(str(msg))):
+            rc = S.decode(self.root / "x.apk", self.root / "out", cfg=C.Config({}))
+        self.assertIsNone(rc)
+        self.assertTrue(warns)
+        self.assertIn("[REDACTED]", warns[0])
+        self.assertNotIn(self.token, warns[0])
+
+    def test_jadx_failure_stderr_is_masked_but_the_returned_process_stays_raw(self):
+        fake_jadx = self.root / "jadx"
+        fake_jadx.write_bytes(b"bin")
+        stderr = f"ERROR: cannot load dex, token {self.token}"
+        warns: list[str] = []
+        raw = subprocess.CompletedProcess(["jadx"], 1, "", stderr)
+        with mock.patch.object(C, "tool", return_value=str(fake_jadx)), \
+             mock.patch.object(C, "run", return_value=raw), \
+             mock.patch.object(C, "warn", side_effect=lambda msg, **kw: warns.append(str(msg))):
+            rc = S.decompile(self.root / "x.apk", self.root / "out", cfg=C.Config({}))
+        self.assertIsNone(rc)
+        self.assertTrue(warns)
+        self.assertIn("[REDACTED]", warns[0])
+        self.assertNotIn(self.token, warns[0])
+        # The process object the mock handed back is untouched: parser-facing
+        # consumers of exec.run output keep the raw bytes.
+        self.assertEqual(raw.stderr, stderr)
+
+    def test_jadx_error_markers_still_drive_partial_coverage(self):
+        # Raw output remains usable: the decompilation-error detection reads
+        # the tool output (which in a real run may embed secrets) and the
+        # partial-coverage marker still lands.
+        fake_jadx = self.root / "jadx2"
+        fake_jadx.write_bytes(b"bin")
+        outdir = self.root / "jout"
+        srcdir = outdir / "sources" / "com" / "example"
+        srcdir.mkdir(parents=True)
+        (srcdir / "Broken.java").write_text(
+            "package com.example;\n/* JADX ERROR: Method load error */\nclass Broken {}\n",
+            encoding="utf-8")
+        cov: dict = {}
+        with mock.patch.object(C, "tool", return_value=str(fake_jadx)), \
+             mock.patch.object(C, "run", return_value=subprocess.CompletedProcess(
+                 ["jadx"], 0, "", "finished with errors")):
+            rc = S.decompile(self.root / "x.apk", outdir, cfg=C.Config({}), coverage=cov)
+        self.assertIsNotNone(rc)
+        self.assertEqual(cov["decompile"], "partial")
+        self.assertGreaterEqual(cov["decompile_error_files"], 1)

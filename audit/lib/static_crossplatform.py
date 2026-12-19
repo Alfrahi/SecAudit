@@ -2357,6 +2357,7 @@ def scan_crossplatform(
     cfg: C.Config | dict | None = None,
     *,
     coverage: dict | None = None,
+    deadline: C.StageDeadline | None = None,
 ) -> list[RM.Finding]:
     """Bounded offline extractor for React Native, Flutter, Unity, Xamarin/MAUI, Cordova, and Capacitor."""
     if not ap or not Path(ap).exists():
@@ -2413,6 +2414,10 @@ def scan_crossplatform(
         web_reserve_cap = max(0, web_reserve_cap - max(0, scanned_b))
         reserved_web_budget = min(web_bytes_pending, web_reserve_cap)
 
+    # Obtained early so the artifact loop can record a deadline interruption
+    # into the same coverage sink the summary block below finalizes.
+    cov_sink = _cov_sink(coverage)
+
     by_kind: dict[str, dict[str, int]] = {}
 
     def _kind_bucket(k: str) -> dict[str, int]:
@@ -2458,7 +2463,17 @@ def scan_crossplatform(
         kb["skipped_cap_bytes"] += skip
         _release_web_budget(k, f_sz, scanned_b)
 
+    deadline_interrupted = False
     for kind, rel, path, f_size in sized_artifacts:
+        # Between-units cancellation: a spent stage deadline leaves the
+        # remaining cross-platform artifacts unscanned and recorded as such.
+        if deadline is not None and deadline.expired():
+            deadline_interrupted = True
+            if cov_sink is not None:
+                cov_sink.setdefault("interrupted", (
+                    "stage deadline exceeded while scanning cross-platform artifacts "
+                    f"({artifacts_scanned}/{len(sized_artifacts)} scanned)"))
+            break
         total_bytes += f_size
         kb = _kind_bucket(kind)
         kb["artifacts_found"] += 1
@@ -2907,7 +2922,12 @@ def scan_crossplatform(
             "max_total_bytes": max_total_bytes,
             "chunk_bytes": chunk_bytes,
             "by_kind": by_kind,
+            "interrupted_deadline": deadline_interrupted,
         }
+        if deadline_interrupted:
+            cov.setdefault("notes", []).append(
+                f"cross-platform scan stopped early: {cov.get('interrupted')}"
+            )
         cov.setdefault("notes", []).append(
             f"cross-platform assets ({fw_name}): {artifacts_scanned}/{len(artifacts)} artifact(s), "
             f"text={text_scanned_bytes}B, binary_strings={binary_strings_scanned_bytes}B "

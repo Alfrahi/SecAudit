@@ -103,7 +103,8 @@ def _record_zero_library_coverage(cov: dict, *, native_enabled: bool,
 
 
 def scan_native(lib_dir: Path, cfg: C.Config | dict | None = None,
-                *, coverage: dict | None = None) -> list[RM.Finding]:
+                *, coverage: dict | None = None,
+                deadline: C.StageDeadline | None = None) -> list[RM.Finding]:
     """Scan bundled native libraries for ELF hardening, JNI exports, and literal indicators."""
     cov = _cov_sink(coverage)
     c = _effective_cfg(cfg)
@@ -153,12 +154,19 @@ def scan_native(lib_dir: Path, cfg: C.Config | dict | None = None,
     path_fallbacks: list[str] = []
     elf_parsed = 0
     elf_unresolved_symbols = 0
+    deadline_interrupted = False
+    libs_processed = 0
     present_names = {p.name.lower() for p in libs}
     unity_present = any(
         n in ("libunity.so", "libil2cpp.so") or n.startswith(("libunity-", "libil2cpp-"))
         for n in present_names
     )
     for lib in libs:
+        # Between-units cancellation: a spent stage deadline leaves the
+        # remaining libraries unscanned and recorded as such in coverage.
+        if deadline is not None and deadline.expired():
+            deadline_interrupted = True
+            break
         # Resolve the in-tree label first (pure path arithmetic, no I/O) so every
         # error list below — stat, cap, read, parse — names the library the same
         # way and stays unambiguous across ABIs.
@@ -215,10 +223,16 @@ def scan_native(lib_dir: Path, cfg: C.Config | dict | None = None,
             for entry in RC.NATIVE_COMPILED:
                 if entry["regex_c"].search(s):
                     hits.setdefault((entry["id"], n_origin, n_sdk), []).append({"lib": rel, "string": s})
+        libs_processed += 1
     if cov is not None:
         native_cov = _native_coverage_skeleton(len(libs), native_enabled=native_enabled)
+        # Each library is exactly one of: cap-skipped, read-error, processed
+        # (a parse-error library's bytes were still read and string-scanned),
+        # or — only when the deadline stopped the loop — left unprocessed.
+        # Counting the processed libs keeps ``libraries_scanned`` truthful on
+        # an interrupted run instead of crediting libraries never opened.
         native_cov.update({
-            "libraries_scanned": len(libs) - len(skipped_cap) - len(read_errors),
+            "libraries_scanned": libs_processed,
             "libraries_skipped_cap": len(skipped_cap),
             "libraries_read_errors": len(read_errors),
             "libraries_parse_errors": len(parse_errors),
@@ -226,6 +240,12 @@ def scan_native(lib_dir: Path, cfg: C.Config | dict | None = None,
             "elf_non_elf": len(non_elf_libraries),
             "elf_unresolved_symbols": elf_unresolved_symbols,
         })
+        if deadline_interrupted:
+            native_cov["libraries_unscanned_deadline"] = (
+                len(libs) - libs_processed - len(skipped_cap) - len(read_errors))
+            cov.setdefault("interrupted", (
+                "stage deadline exceeded while scanning native libraries "
+                f"({libs_processed}/{len(libs)} processed)"))
         if cov.get("decode") == "failed":
             native_cov["libraries_unknown"] = True
             cov.setdefault("notes", []).append(

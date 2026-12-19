@@ -288,9 +288,32 @@ def _merge_partial_smali(code_findings: list[RM.Finding], smali_extra: list[RM.F
 # Entry point
 # --------------------------------------------------------------------------
 
+def _deadline_kw(dl: C.StageDeadline | None) -> dict:
+    """Keyword args forwarding the stage deadline, or nothing when unbounded.
+
+    The deadline strictly gates its own enforcement: ``None`` (a direct
+    ``analyse_apk`` caller that asked for no deadline) forwards nothing, so
+    every child call site keeps its exact pre-deadline behavior.
+    """
+    return {"deadline": dl} if dl is not None else {}
+
+
 def analyse_apk(apk: Path, skip_decompile: bool = False,
                 include_sdk_sources: bool | None = None,
-                cfg: C.Config | dict | None = None) -> dict:
+                cfg: C.Config | dict | None = None,
+                deadline: C.StageDeadline | None = None) -> dict:
+    """Analyse one APK.
+
+    ``deadline`` is the per-target absolute deadline handed down by the
+    pipeline (``run_stage`` derives it from ``budgets.static``); when it is
+    given, apktool and jadx children are reaped at the remaining time and every
+    scan loop stops between units once it expires.  Work cut short after
+    findings existed is persisted as a partial ``static.json`` whose coverage
+    self-declares the interruption, and the deadline expiry is re-raised as
+    :class:`~lib.common.StageTimeout` so the stage records ``timeout`` instead
+    of a clean ``ok``; an expiry before anything was scanned raises directly
+    (there is no partial artefact to keep).
+    """
     cov_markers: dict = {"notes": []}
     cov_token = _ACTIVE_COVERAGE.set(cov_markers)
     cfg_token = _ACTIVE_CFG.set(C.as_config(cfg))
@@ -301,6 +324,7 @@ def analyse_apk(apk: Path, skip_decompile: bool = False,
             include_sdk_sources=include_sdk_sources,
             cfg=cfg,
             cov_markers=cov_markers,
+            deadline=deadline,
         )
     finally:
         _ACTIVE_CFG.reset(cfg_token)
@@ -356,7 +380,8 @@ def _unpack_aab_fallback_assets(scan_apk: Path, ap_dir: Path) -> None:
 def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
                       include_sdk_sources: bool | None = None,
                       cfg: C.Config | dict | None = None,
-                      cov_markers: dict | None = None) -> dict:
+                      cov_markers: dict | None = None,
+                      deadline: C.StageDeadline | None = None) -> dict:
     from . import aab as AAB
 
     started = time.monotonic()
@@ -364,6 +389,13 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
     if cov_markers is None:
         cov_markers = {"notes": []}
     c = C.as_config(cfg)
+    # The caller's stamp is the whole stage's budget: it is shared by apktool,
+    # jadx, and every scan loop, so no child or phase re-derives a fresh one.
+    # A deadline already spent before the first child means nothing ran.
+    dl = deadline
+    if dl is not None and dl.expired():
+        raise C.StageTimeout(
+            "static stage deadline already exhausted before analysis started")
     aab_meta: dict | None = None
     scan_apk = apk
     if AAB.is_aab(apk):
@@ -458,7 +490,9 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
             inv = {**inv, "package": pkg}
     if not pkg and cached_hit is None:
         # decode first, learn package from the manifest, then populate inventory
-        decoded0 = decode(scan_apk, base / "apktool")
+        if dl is not None:
+            dl.check("decoding resources with apktool")
+        decoded0 = decode(scan_apk, base / "apktool", **_deadline_kw(dl))
         if decoded0 is None and "decode" not in cov_markers:
             cov_markers["decode"] = "failed"
             if aab_meta:
@@ -491,7 +525,7 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
                         ap = new_base / "apktool"
                     except Exception:
                         old_ap = ap
-                        decoded = decode(scan_apk, new_base / "apktool")
+                        decoded = decode(scan_apk, new_base / "apktool", **_deadline_kw(dl))
                         if decoded is not None and old_ap != decoded and old_ap.exists():
                             shutil.rmtree(old_ap, ignore_errors=True)
                         ap = decoded or (new_base / "apktool")
@@ -633,7 +667,9 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
         C.log(f"static cache hit ({cache_key[:16]}...): skipped decode+decompile, re-scanning cached trees")
     else:
         if not ap or not (base / "apktool").exists():
-            decoded1 = decode(scan_apk, base / "apktool")
+            if dl is not None:
+                dl.check("decoding resources with apktool")
+            decoded1 = decode(scan_apk, base / "apktool", **_deadline_kw(dl))
             if decoded1 is not None:
                 cov_markers["decode"] = "ok"
             elif "decode" not in cov_markers:
@@ -674,7 +710,12 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
     findings: list[RM.Finding] = []
     if cached_hit is None:
         if not skip_decompile:
-            dec_res = decompile(scan_apk, jd)
+            # One shared deadline across apktool and jadx: whatever the decode
+            # consumed is gone from it, so a spent budget never starts jadx.
+            # The per-tool partition below stays as the secondary guard.
+            if dl is not None:
+                dl.check("decompiling with jadx")
+            dec_res = decompile(scan_apk, jd, **_deadline_kw(dl))
             if dec_res is None and "decompile" not in cov_markers:
                 cov_markers["decompile"] = "failed"
         else:
@@ -769,6 +810,7 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
             cfg=c,
             webview_model=webview_trust,
             coverage=cov_markers,
+            **_deadline_kw(dl),
         )
         findings += code_findings
         undecompiled_smali = _find_undecompiled_smali(ap, java_root)
@@ -781,7 +823,14 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
                 cfg=c,
                 files=undecompiled_smali,
                 coverage=smali_cov,
+                **_deadline_kw(dl),
             )
+            # The partial-smali fallback scans into its own sink; a deadline
+            # interruption recorded there must reach the stage's coverage or
+            # an incomplete code surface would read as a completed one.
+            smali_interrupted = smali_cov.get("interrupted")
+            if isinstance(smali_interrupted, str) and smali_interrupted:
+                cov_markers.setdefault("interrupted", smali_interrupted)
             if smali_extra:
                 cov_markers["code_engine"] = "jadx+smali"
                 cov_markers["fallback"] = "partial_smali"
@@ -807,6 +856,7 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
             include_sdk_sources=effective_sdk_scan,
             cfg=c,
             coverage=cov_markers,
+            **_deadline_kw(dl),
         )
         findings += smali_findings
         if cov_markers.get("code_rules_total"):
@@ -824,9 +874,10 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
     _fold_chain_overlaps(findings, component_graph)
     # Pass the coverage sink explicitly so native and resource scan statements
     # are recorded for every caller, not only when the ambient contextvar is set.
-    findings += scan_native(ap / "lib", cfg=c, coverage=cov_markers)
-    findings += scan_resources(ap, cfg=c, coverage=cov_markers)
-    findings += scan_crossplatform(ap, framework=framework, cfg=c, coverage=cov_markers)
+    findings += scan_native(ap / "lib", cfg=c, coverage=cov_markers, **_deadline_kw(dl))
+    findings += scan_resources(ap, cfg=c, coverage=cov_markers, **_deadline_kw(dl))
+    findings += scan_crossplatform(ap, framework=framework, cfg=c, coverage=cov_markers,
+                                   **_deadline_kw(dl))
     declared_perms = extract_declared_permissions(md, inv.get("badging"))
     if md.get("unparsed") and not declared_perms:
         C.warn("manifest unparsed and no badging permissions available; skipping permission reachability gating")
@@ -835,6 +886,13 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
     annotate_component_reachability(findings, component_graph)
     annotate_webview_findings(findings, webview_trust)
     modulate_reachability_severity(findings)
+    # A scan loop that stopped between units records the fact itself; the
+    # partial findings collected before the deadline are kept and persisted
+    # below, and the stage records ``timeout`` instead of a clean ``ok``.
+    interrupted = cov_markers.get("interrupted")
+    if isinstance(interrupted, str) and interrupted:
+        cov_markers.setdefault("notes", []).append(
+            f"static analysis stopped early: {interrupted}")
     # flat dicts
     flat = [f.as_dict() for f in findings]
     for f in flat:
@@ -888,6 +946,14 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
     C.write_json(base / "static.json", out)
     C.write_json(base / "component_graph.json", out["component_graph"])
     C.write_json(base / "inventory.json", C.redact_data({**inv, "package": pkg, "framework": framework}))
+
+    if interrupted:
+        # The partial artefact above is persisted on purpose: an explicitly
+        # incomplete scan must never masquerade as a completed one.  Raise
+        # only after static.json records the interruption, and before the
+        # cache store (partial findings must not be cached as complete) and
+        # the stage marker (the orchestrator records ``timeout``).
+        raise C.StageTimeout(str(interrupted))
 
     if cache_enabled and not skip_decompile and (ap / "AndroidManifest.xml").is_file():
         decompile_notes = [

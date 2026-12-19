@@ -837,7 +837,8 @@ def scan_code(src: Path, target_sdk: int | None = None,
               include_sdk_sources: bool | None = None,
               cfg: C.Config | dict | None = None,
               webview_model: dict | None = None,
-              coverage: dict | None = None) -> list[RM.Finding]:
+              coverage: dict | None = None,
+              deadline: C.StageDeadline | None = None) -> list[RM.Finding]:
     if not src.exists():
         return []
     c = _effective_cfg(cfg)
@@ -850,6 +851,14 @@ def scan_code(src: Path, target_sdk: int | None = None,
     encrypted_serializers: set[str] = set()
     file_texts: list[tuple[Path, str, str, str, str, str, bool]] = []
     for f in files:
+        # The stage deadline is checked between units: a spent budget stops
+        # new files from being read, and the coverage sink records the cut.
+        if deadline is not None and deadline.expired():
+            if isinstance(coverage, dict):
+                coverage.setdefault("interrupted", (
+                    "stage deadline exceeded while reading decompiled sources "
+                    f"({len(file_texts)}/{len(files)} files collected)"))
+            break
         rel = str(f.relative_to(src))
         origin, sdk_pkg = RC.classify_path(rel, app_package=app_package, extra=skip)
         if origin == "platform":
@@ -891,6 +900,14 @@ def scan_code(src: Path, target_sdk: int | None = None,
     last_hb = started
     total_files = len(file_texts)
     for file_idx, (f, rel, origin, sdk_pkg, text, comment_mask, is_kt_source) in enumerate(file_texts, 1):
+        # Same between-units cancellation for the rule pass: files scanned so
+        # far keep their findings, the rest are named in the coverage sink.
+        if deadline is not None and deadline.expired():
+            if isinstance(coverage, dict):
+                coverage.setdefault("interrupted", (
+                    "stage deadline exceeded while scanning decompiled sources "
+                    f"({file_idx - 1}/{total_files} files scanned)"))
+            break
         now = time.monotonic()
         if now - last_hb >= 30.0:
             C.info(

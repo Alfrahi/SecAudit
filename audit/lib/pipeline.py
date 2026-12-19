@@ -36,6 +36,7 @@ error contract.
 """
 from __future__ import annotations
 
+import inspect
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -269,11 +270,20 @@ def record_stage_run(
     tool_versions: dict[str, str] | None = None,
     apk_sha256: str | None = None,
     network_isolation: str | None = None,
+    budget_exceeded: bool | None = None,
 ) -> Path:
-    """Record duration, runtime budget, and artefact hashes for one stage run."""
+    """Record duration, runtime budget, and artefact hashes for one stage run.
+
+    ``budget_exceeded`` overrides the wall-clock comparison when the outcome
+    itself settles the question: a ``timeout`` status means the deadline did
+    the interrupting, so the overrun is recorded even when the reaped work
+    finished being counted in slightly less wall time than the budget.
+    """
     duration = round(max(0.0, time.monotonic() - started), 6)
     budget = C.stage_budget(stage, cfg=cfg)
     exceeded = bool(budget is not None and duration > budget)
+    if budget_exceeded is not None:
+        exceeded = bool(budget_exceeded)
     if exceeded:
         C.warn(f"{stage} exceeded runtime budget ({duration:.2f}s > {budget:.1f}s)")
     art_hashes = C.hash_stage_artefacts(wd, artefacts) if artefacts else None
@@ -297,6 +307,49 @@ def record_stage_run(
     )
 
 
+def _stage_deadline(stage: str, *, cfg: C.Config) -> C.StageDeadline:
+    """Derive the per-target absolute deadline from ``budgets.<stage>``."""
+    return C.StageDeadline.at_now(C.stage_budget(stage, cfg=cfg))
+
+
+def _accepts_deadline(fn: Callable) -> bool:
+    """True when ``fn`` can receive the stage deadline as a ``deadline=`` kwarg.
+
+    The pass-through is deliberately opt-in per callable: stages whose modules
+    do not yet consume a deadline (and every pre-existing zero-arg closure or
+    test double) keep their exact signature and behavior, while the deadline
+    flows into the stages that declare the parameter.
+    """
+    try:
+        params = inspect.signature(fn).parameters
+    except (TypeError, ValueError):  # pragma: no cover - exotic built-ins
+        return False
+    for p in params.values():
+        if p.name == "deadline" and p.kind in (
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+            inspect.Parameter.KEYWORD_ONLY,
+        ):
+            return True
+        if p.kind is inspect.Parameter.VAR_KEYWORD:
+            return True
+    return False
+
+
+def _record_stage_timeout(
+    wd: Path,
+    stage: str,
+    *,
+    started: float,
+    cfg: C.Config,
+    reason: str,
+) -> None:
+    """Record the explicit ``timeout`` outcome of a deadline-interrupted run."""
+    record_stage_run(wd, stage, status="timeout",
+                     started=started, cfg=cfg, reason=C.redact(reason),
+                     budget_exceeded=True)
+    C.warn(f"{stage}: {C.redact(reason)}")
+
+
 def run_stage(
     spec: StageSpec,
     *,
@@ -316,6 +369,13 @@ def run_stage(
     artefacts. The return value is the ``--strict`` error code (``2``) or
     ``None`` when the stage did not fail *and* the run is not strict.
 
+    The per-target deadline is derived from ``budgets.<stage>`` here and handed
+    to ``run()`` as ``deadline=`` when the callable accepts it, so the stage's
+    children and scan loops share one absolute stamp; a stage that raises
+    :class:`~lib.common.StageTimeout` (its deadline expired mid-work) is
+    recorded ``timeout`` - distinct from ``not_run`` and ``error`` - and is a
+    ``--strict`` failure like every other non-success outcome.
+
     ``workdir`` may be a callable, resolved *after* ``run()``: stages that
     discover the target's package while running (inventory, static) must
     record into the directory the package resolved to, not into the pre-run
@@ -326,20 +386,29 @@ def run_stage(
     def _wd() -> Path:
         return workdir() if callable(workdir) else Path(workdir)
 
+    stage = spec.manifest_stage()
+    deadline = _stage_deadline(stage, cfg=cfg)
+    # The runtime signature check gates the keyword; the widened view of the
+    # callable only documents that deadline-accepting runners take one more
+    # optional argument than the declared minimum shape.
+    wide_run: Callable[..., Any] = run
     try:
-        result = run()
+        result = wide_run(deadline=deadline) if _accepts_deadline(run) else run()
     except C.StageUnavailable as exc:
-        record_stage_run(_wd(), spec.manifest_stage(), status="not_run",
+        record_stage_run(_wd(), stage, status="not_run",
                          started=started, cfg=cfg, reason=str(exc))
-        C.err(f"{spec.manifest_stage()}: {exc}")
+        C.err(f"{stage}: {exc}")
         if on_not_run is not None:
             on_not_run(str(exc), started)
         return 2 if strict else None
+    except C.StageTimeout as exc:
+        _record_stage_timeout(_wd(), stage, started=started, cfg=cfg, reason=str(exc))
+        return 2 if strict else None
     except Exception as exc:
         reason = C.redact(str(exc))
-        record_stage_run(_wd(), spec.manifest_stage(), status="error",
+        record_stage_run(_wd(), stage, status="error",
                          started=started, cfg=cfg, reason=reason)
-        C.warn(f"{spec.manifest_stage()}: {reason}")
+        C.warn(f"{stage}: {reason}")
         return 2 if strict else None
     if on_ok is not None:
         on_ok(result, started)
@@ -379,6 +448,10 @@ def run_plugin_stage(
         record_stage_run(_wd(), spec.manifest_stage(), status="not_run",
                          started=started, cfg=cfg, reason=str(exc))
         C.err(f"{spec.manifest_stage()}: {exc}")
+        return 2 if strict else None
+    except C.StageTimeout as exc:
+        _record_stage_timeout(_wd(), spec.manifest_stage(),
+                              started=started, cfg=cfg, reason=str(exc))
         return 2 if strict else None
     except Exception as exc:
         reason = C.redact(str(exc))
@@ -583,10 +656,16 @@ def run_batch_stage(
     names are recorded as ``error``, targets it does not name may still read
     ``ok`` on a fresh artefact.  An anonymous non-zero rc names nothing, so
     every included target is recorded ``error`` regardless of artefact state.
-    A target whose resolution failed is already recorded and excluded, and
-    counts as a ``--strict`` failure.  ``tool_versions`` (engine provenance,
-    e.g. the MobSF image reference and version) is recorded on the ``ok``
-    markers only: a target that was not scanned claims no engine.
+    The same partition applies to :class:`~lib.common.StageTimeout` with the
+    ``timeout`` status: a batch module that hit its deadline names the targets
+    it interrupted (each of which owns the full ``budgets.<stage>`` budget,
+    re-stamped by the module per target), and an anonymous deadline expiry
+    vouches for no target.  The deadline computed here is handed to ``run``
+    as ``deadline=`` when the callable accepts it.  A target whose resolution
+    failed is already recorded and excluded, and counts as a ``--strict``
+    failure.  ``tool_versions`` (engine provenance, e.g. the MobSF image
+    reference and version) is recorded on the ``ok`` markers only: a target
+    that was not scanned claims no engine.
     """
     if started is None:
         started = time.monotonic()
@@ -619,12 +698,30 @@ def run_batch_stage(
             included.append(entry)
 
     explicit_failures: dict[str, str] = {}
+    explicit_timeouts: dict[str, str] = {}
+    timeout_message = ""
+    raised_timeout = False
+    deadline = _stage_deadline(stage, cfg=cfg)
+    run_args = [e.effective for e in included if e.effective is not None]
+    # As in run_stage: the signature check gates the keyword, the widened view
+    # only accommodates the optional deadline argument.
+    wide_run: Callable[..., Any] = run
     try:
-        rc = run([e.effective for e in included if e.effective is not None], included)
+        if _accepts_deadline(run):
+            rc = wide_run(run_args, included, deadline=deadline)
+        else:
+            rc = wide_run(run_args, included)
     except C.StageFailure as exc:
         # Preferred signal: the stage named the targets it could not scan.
         explicit_failures = dict(getattr(exc, "failures", {}) or {})
         rc = getattr(exc, "rc", 1)
+    except C.StageTimeout as exc:
+        # The deadline interrupted the run: named targets are recorded
+        # ``timeout`` below; an anonymous expiry vouches for no target.
+        explicit_timeouts = dict(getattr(exc, "failures", {}) or {})
+        timeout_message = str(exc)
+        rc = int(getattr(exc, "rc", 124) or 0) or 124
+        raised_timeout = True
     except C.StageUnavailable as exc:
         C.err(f"{stage}: {exc}")
         for entry in entries:
@@ -635,17 +732,21 @@ def run_batch_stage(
     failed = isinstance(rc, int) and rc != 0
     single = len(included) == 1
     disabled = bool(rule.disabled(cfg)) if rule.disabled is not None else False
-    # Match the declared failures to the entries once, before any status is
-    # recorded: a key that matches no included target is a driver bug (a
-    # path-form mismatch) that must not masquerade as a partitioned failure.
-    # A driver that named at least one scanned target implicitly vouches for
-    # the rest; a driver whose declarations matched nothing - or named nothing
-    # at all - vouches for nothing.
+    # Match the declared failures (and timeouts) to the entries once, before
+    # any status is recorded: a key that matches no included target is a
+    # driver bug (a path-form mismatch) that must not masquerade as a
+    # partitioned failure.  A driver that named at least one scanned target
+    # implicitly vouches for the rest; a driver whose declarations matched
+    # nothing - or named nothing at all - vouches for nothing.
     declared = dict(explicit_failures)
+    timed_out = dict(explicit_timeouts)
     named_reasons: list[str | None] = []
+    timeout_reasons: list[str | None] = []
     vouched = False
+    timeout_vouched = False
     for entry in included:
         found: str | None = None
+        timed: str | None = None
         # A ``--pkg``-only entry carries neither a target nor an effective
         # path, so its work directory (the package slug the manifest entry
         # lives in) is the third candidate: a driver that keys such a run by
@@ -656,15 +757,28 @@ def run_batch_stage(
             if key and key in declared:
                 found = declared.pop(key)
                 break
+            if key and key in timed_out:
+                timed = timed_out.pop(key)
+                break
         named_reasons.append(found)
-        vouched = vouched or found is not None
+        timeout_reasons.append(timed)
+        vouched = vouched or found is not None or timed is not None
+        timeout_vouched = timeout_vouched or timed is not None
     for key, reason in declared.items():
         C.warn(f"{stage}: declared a failure for {key} ({reason}), which is not a "
+               "scanned target; the driver's failure keys must match the paths "
+               "it was handed")
+    for key, reason in timed_out.items():
+        C.warn(f"{stage}: declared a timeout for {key} ({reason}), which is not a "
                "scanned target; the driver's failure keys must match the paths "
                "it was handed")
     if failed and not vouched and included:
         C.warn(f"{stage}: run reported failure without naming a scanned target; "
                "recording every scanned target as failed")
+    anonymous_timeout = raised_timeout and not timeout_vouched
+    if anonymous_timeout:
+        C.warn(f"{stage}: {C.redact(timeout_message)}; recording every scanned "
+               "target as timed out")
     for idx, entry in enumerate(included):
         if rule.require_existing_workdir and not entry.workdir.is_dir() and not failed:
             continue
@@ -674,6 +788,7 @@ def run_batch_stage(
         # was handed (``effective``) or by the original target; the match was
         # resolved once above, so one failure never marks two entries.
         named = named_reasons[idx] or ""
+        timed = timeout_reasons[idx] or ""
         if named:
             # Explicit signal wins; the artefact state is still compared below
             # so a silent disagreement is surfaced rather than hidden.  The
@@ -683,6 +798,25 @@ def run_batch_stage(
             _cross_check(stage, entry, post, stale, failed, single, rule)
             record_stage_run(entry.workdir, stage, status="error",
                              started=started, cfg=cfg, reason=C.redact(named))
+            continue
+        if timed:
+            # A deadline-interrupted target records ``timeout``, never a
+            # clean ``ok``; the partial artefact it managed to write (named
+            # here only when it exists) stays attributed to an explicitly
+            # incomplete scan.
+            record_stage_run(entry.workdir, stage, status="timeout",
+                             started=started, cfg=cfg, reason=C.redact(timed),
+                             artefacts=([entry.artefact or rule.artefact]
+                                        if post is not None else None),
+                             budget_exceeded=True)
+            continue
+        if anonymous_timeout:
+            # An anonymous deadline expiry vouches for no target: none may
+            # read as a completed scan behind it.
+            record_stage_run(entry.workdir, stage, status="timeout",
+                             started=started, cfg=cfg,
+                             reason=C.redact(timeout_message),
+                             budget_exceeded=True)
             continue
         if disabled and (post is None or stale):
             record_stage_run(entry.workdir, stage, status="not_run",

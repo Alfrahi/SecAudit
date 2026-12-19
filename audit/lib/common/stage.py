@@ -1,6 +1,7 @@
 """Stage-result contract: budgets, status markers, and run manifests."""
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -11,6 +12,89 @@ from .config import Config
 class StageUnavailable(RuntimeError):
     """Raised when a pipeline stage cannot run due to missing prerequisites."""
     pass
+
+
+class StageTimeout(RuntimeError):
+    """Raised when a stage's per-target runtime budget expired mid-work.
+
+    Distinct from :class:`StageUnavailable` (the stage never ran) and from an
+    ordinary error (the stage ran and failed for an unrelated reason): the
+    deadline did the interrupting, so the orchestrator records a ``timeout``
+    status instead of ``error`` and the module's partial artefact — persisted
+    before raising — stays attributed to an explicitly incomplete scan rather
+    than reading as a completed one.  Mirrors :class:`StageFailure` for batch
+    stages: ``failures`` maps each interrupted target (keyed by the path the
+    module was handed) to its reason; an empty mapping is the anonymous shape,
+    and the orchestrator then vouches for no target.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        failures: dict[str, str] | None = None,
+        rc: int = 124,
+    ) -> None:
+        super().__init__(message)
+        self.failures: dict[str, str] = dict(failures or {})
+        self.rc = int(rc)
+
+
+@dataclass(frozen=True)
+class StageDeadline:
+    """One per-target absolute deadline derived from ``budgets.<stage>``.
+
+    ``at`` is an absolute ``time.monotonic()`` stamp handed to every child the
+    stage launches (``exec.run(deadline=...)`` caps each wait to the remaining
+    time) and checked between the units of long scan loops, so a stage can
+    neither overrun its budget however many tools it spawns nor start new work
+    after the budget is spent.  ``budget`` is the configured seconds the
+    deadline was derived from; batch stages re-stamp one deadline per target
+    from it (each target owns the full configured budget) instead of sharing
+    the first target's stamp across the batch.  ``at is None`` means no
+    deadline applies (no positive budget configured).
+    """
+
+    budget: float | None = None
+    at: float | None = None
+
+    @classmethod
+    def at_now(cls, budget: float | None) -> "StageDeadline":
+        """Stamp a deadline ``budget`` seconds from now (None budget -> None at)."""
+        from . import stage as _stage
+
+        parsed = _stage._parse_positive_budget(budget)
+        if parsed is None:
+            return cls(budget=None, at=None)
+        return cls(budget=parsed, at=time.monotonic() + parsed)
+
+    def remaining(self) -> float | None:
+        """Seconds left before the deadline, or ``None`` when unbounded."""
+        if self.at is None:
+            return None
+        return self.at - time.monotonic()
+
+    def expired(self) -> bool:
+        """True when a deadline exists and has passed."""
+        rem = self.remaining()
+        return rem is not None and rem <= 0.0
+
+    def check(self, what: str) -> None:
+        """Raise :class:`StageTimeout` when the deadline has already passed."""
+        if self.expired():
+            raise StageTimeout(f"stage deadline exceeded while {what}")
+
+    def per_target(self) -> "StageDeadline":
+        """A fresh deadline for one target of a batch run.
+
+        Batch stages loop over targets inside one ``run()`` call, and each
+        target owns the full configured budget (the per-target manifest entry
+        records ``budget_sec`` as the whole stage budget) — so the module
+        re-stamps the deadline from the configured budget at the top of every
+        target iteration instead of letting the first target spend the
+        batch's stamp.
+        """
+        return StageDeadline.at_now(self.budget)
 
 
 class StageFailure(RuntimeError):

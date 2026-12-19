@@ -846,3 +846,97 @@ class TestMobsfSeverityMapping(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestMobsfLogRedactionAndDeadline(unittest.TestCase):
+    """MobSF response bodies and docker stderr log masked; budget enforced."""
+
+    def setUp(self):
+        self.old_config = C.CONFIG
+        self.td = tempfile.TemporaryDirectory()
+        self.root = Path(self.td.name)
+        self.work = self.root / "work"
+        self.work.mkdir(parents=True)
+        self.token = "sk_live_" + "D" * 20 + "1111"
+
+    def tearDown(self):
+        C.CONFIG = C.Config(self.old_config) if isinstance(self.old_config, C.Config) else self.old_config
+        self.td.cleanup()
+
+    def _apk(self, name: str) -> Path:
+        apk = self.root / name
+        apk.write_bytes(b"PK\x03\x04stub")
+        return apk
+
+    def test_http_error_bodies_are_masked_in_warnings(self):
+        body_text = f"unauthorized: credential {self.token}"
+
+        class _Body:
+            def __init__(self):
+                self.status_code = 401
+                self.text = body_text
+
+            def json(self):
+                raise ValueError("no json")
+
+        body = _Body()
+        warns: list[str] = []
+        with tempfile.TemporaryDirectory() as td:
+            apk = Path(td) / "app.apk"
+            apk.write_bytes(b"PK\x03\x04stub")
+            with mock.patch("requests.post", return_value=body), \
+                 mock.patch.object(C, "warn", side_effect=lambda msg, **kw: warns.append(str(msg))):
+                self.assertIsNone(M._upload(apk, "http://127.0.0.1:8000", {"Authorization": "k"}))
+                self.assertFalse(M._scan("a" * 32, "http://127.0.0.1:8000", {"Authorization": "k"}))
+                self.assertIsNone(M._report("a" * 32, "http://127.0.0.1:8000", {"Authorization": "k"}))
+        self.assertEqual(len(warns), 3)
+        for w in warns:
+            self.assertIn("[REDACTED]", w)
+            self.assertNotIn(self.token, w)
+
+    def test_docker_failure_stderr_is_masked_in_warnings(self):
+        stderr = f"docker: Error response from daemon, token {self.token}"
+        warns: list[str] = []
+        fail = CompletedProcess(["docker"], 1, "", stderr)
+        with mock.patch.object(C, "run", return_value=fail), \
+             mock.patch.object(C, "warn", side_effect=lambda msg, **kw: warns.append(str(msg))), \
+             mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("MOBSF_API_KEY_UNSET_X", None)
+            M.start()
+            M.stop()
+        docker_warns = [w for w in warns if "docker" in w and "failed" in w]
+        self.assertTrue(docker_warns)
+        for w in docker_warns:
+            self.assertIn("[REDACTED]", w)
+            self.assertNotIn(self.token, w)
+
+    def test_spent_deadline_stops_between_phases_and_persists_partial_artefact(self):
+        import time as _time
+
+        apk = self._apk("mobsf-deadline.apk")
+        wd = self.work / "com.example.mobsfdl"
+        wd.mkdir(parents=True)
+        (wd / "apk.path").write_text(str(apk), encoding="utf-8")
+        C.update_work_index(apk, wd, cfg=C.Config({"paths": {"work": str(self.work)}}))
+        cfg = C.Config({
+            "paths": {"work": str(self.work), "reports": str(self.root / "reports")},
+            "mobsf": {"enabled": True},
+            "budgets": {"mobsf": 1},
+        })
+
+        def slow_upload(apk_p, url, headers, deadline=None):
+            _time.sleep(1.5)  # spends the whole 1s budget
+            return "a" * 32
+
+        with mock.patch.object(M, "_api", return_value=("http://127.0.0.1:8000", {"Authorization": "k"})), \
+             mock.patch.object(M, "_api_status", return_value=200), \
+             mock.patch.object(M, "_upload", side_effect=slow_upload), \
+             mock.patch.object(C, "warn"), mock.patch.object(C, "err"):
+            with self.assertRaises(C.StageTimeout) as ctx:
+                M.run([apk], cfg=cfg, deadline=C.StageDeadline.at_now(1.0))
+        self.assertIn(str(apk), ctx.exception.failures)
+        self.assertIn("MobSF scan", str(ctx.exception.failures[str(apk)]))
+        partial = C.read_json(wd / "mobsf.json")
+        self.assertIsInstance(partial, dict)
+        self.assertEqual(partial.get("interrupted"), "stage deadline exceeded")
+        self.assertIn("scan never started", str(partial.get("reason")))

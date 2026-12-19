@@ -544,13 +544,17 @@ def _run_static_stage(
         # wrong place to record a status.
         return C.workdir_for(apk, cfg=cfg)
 
-    def _run():
+    def _run(deadline: C.StageDeadline | None = None):
         # The recorder is toggled only around the analyse call so a nested
         # stage-run re-entry is never mistaken for this one.
         ext_var = getattr(static_mod, "_EXTERNAL_STAGE_RECORDER", None)
         token = ext_var.set(True) if ext_var is not None else None
         try:
             if _resolve_is_ios(apk, platform):
+                # The iOS inspection is bounded by construction (its extractor
+                # caps bundle/Mach-O reads up front), so it takes no deadline
+                # parameter; an over-budget iOS run still reports
+                # budget_exceeded on its marker.
                 from lib.ios import analyse_ipa
                 return analyse_ipa(apk, cfg=cfg, run_optional_tools=ios_optional_tools)
             return static_mod.analyse_apk(
@@ -558,6 +562,7 @@ def _run_static_stage(
                 skip_decompile=skip_decompile,
                 include_sdk_sources=include_sdk_sources,
                 cfg=cfg,
+                deadline=deadline,
             )
         finally:
             if ext_var is not None and token is not None:
@@ -754,7 +759,7 @@ def _run_sca_stage(sca_mod, apks: list[Path], *, cfg: C.Config, strict: bool) ->
         cfg=cfg,
         strict=strict,
         targets=list(apks),
-        run=lambda paths, _included: sca_mod.run(paths, cfg=cfg),
+        run=lambda paths, _included, deadline=None: sca_mod.run(paths, cfg=cfg, deadline=deadline),
         rule=PL.SCA_RULE,
         resolve=True,
     )
@@ -802,7 +807,9 @@ def _run_mobsf_stage(
             cfg=cfg,
             strict=strict,
             targets=list(apks),
-            run=lambda paths, _included: mobsf_mod.run(paths, cfg=cfg) if paths else 0,
+            run=lambda paths, _included, deadline=None: (
+                mobsf_mod.run(paths, cfg=cfg, deadline=deadline) if paths else 0
+            ),
             rule=PL.MOBSF_RULE,
             select=_select,
             resolve=True,

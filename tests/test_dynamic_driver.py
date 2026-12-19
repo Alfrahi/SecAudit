@@ -2493,5 +2493,35 @@ class TestAdbShellSiteLint(unittest.TestCase):
                                  f"case {idx}: {got}" if got else f"case {idx}")
 
 
+
+
+class TestFridaServerPushLogRedaction(unittest.TestCase):
+    """adb push failures warn with the tool output masked."""
+
+    def test_push_failure_stderr_is_masked_in_the_warning(self):
+        from subprocess import CompletedProcess
+        from unittest import mock
+
+        from lib import device as FRIDA_DEVICE
+
+        token = "ghp_" + "E" * 30
+        stderr = f"adb: failed to copy, credential {token}"
+        warns: list[str] = []
+        with tempfile.TemporaryDirectory() as td:
+            bin_path = Path(td) / "frida-server"
+            bin_path.write_bytes(b"bin")
+            with mock.patch.object(FS, "is_running", return_value=False), \
+                 mock.patch.object(FS, "server_path", return_value=str(bin_path)), \
+                 mock.patch.object(FRIDA_DEVICE, "adb", return_value=CompletedProcess(["adb"], 1, "", stderr)), \
+                 mock.patch.object(C, "warn", side_effect=lambda msg, **kw: warns.append(str(msg))):
+                ok = FS.ensure_running("emulator-5554", version="17.0.0", offline_only=True, timeout=60)
+        self.assertFalse(ok)
+        self.assertTrue(warns)
+        push_warns = [w for w in warns if "push" in w]
+        self.assertTrue(push_warns)
+        self.assertIn("[REDACTED]", push_warns[0])
+        self.assertNotIn(token, push_warns[0])
+
+
 if __name__ == "__main__":
     unittest.main()

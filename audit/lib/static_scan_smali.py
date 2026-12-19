@@ -223,7 +223,8 @@ def scan_smali(root: Path, app_package: str = "",
                include_sdk_sources: bool | None = None,
                cfg: C.Config | dict | None = None,
                files: list[Path] | None = None,
-               coverage: dict | None = None) -> list[RM.Finding]:
+               coverage: dict | None = None,
+               deadline: C.StageDeadline | None = None) -> list[RM.Finding]:
     """Scan apktool smali output.
 
     Used when jadx produces no Java sources, or selectively on `.smali` classes
@@ -242,7 +243,16 @@ def scan_smali(root: Path, app_package: str = "",
     skip = c.get("scan.skip_thirdparty_paths", [])
     C.log(f"scanning {len(target_files)} smali files with {len(RC.SMALI_COMPILED)} rules")
     hits: dict[tuple[str, str, str, str], list[dict]] = {}
+    scanned_files = 0
     for f in target_files:
+        # Between-units cancellation: a spent stage deadline stops new smali
+        # classes from being scanned, with the cut recorded in coverage.
+        if deadline is not None and deadline.expired():
+            if isinstance(coverage, dict):
+                coverage.setdefault("interrupted", (
+                    "stage deadline exceeded while scanning smali classes "
+                    f"({scanned_files}/{len(target_files)} files scanned)"))
+            break
         rel = str(f.relative_to(root))
         origin, sdk_pkg = RC.classify_path(rel, app_package=app_package, extra=skip)
         if origin == "platform":
@@ -308,6 +318,7 @@ def scan_smali(root: Path, app_package: str = "",
                     "method": ctx_method,
                     "smali_class": ctx_smali,
                 })
+        scanned_files += 1
     out: list[RM.Finding] = []
     comment_only_occ = 0
     for (rule_id, context_bucket, origin, sdk_pkg), locs in hits.items():

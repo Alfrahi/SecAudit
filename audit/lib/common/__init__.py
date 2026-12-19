@@ -11,7 +11,9 @@ surface so every existing ``from . import common as C`` import (and every
 - ``log``          — structured logging primitives
 - ``redact``       — secret-shape redaction for reports and artefacts
 - ``stage``        — StageResult/manifest/budget stage contract
-  (``StageUnavailable`` = could not run, ``StageFailure`` = ran and failed)
+  (``StageUnavailable`` = could not run, ``StageFailure`` = ran and failed,
+  ``StageTimeout`` = ran and hit its per-target deadline,
+  ``StageDeadline`` = the absolute per-target deadline object)
 - ``cache``        — locks, atomic JSON writes, artefact cache
 - ``baseline``     — accepted-risk baseline validation
 - ``misc``         — small pure helpers (JSON IO, hashing, slugs, metadata)
@@ -151,8 +153,10 @@ from .stage import (
     load_run_manifest,
     plugin_exit_code,
     record_stage_status,
+    StageDeadline,
     StageFailure,
     StageResult,
+    StageTimeout,
     StageUnavailable,
     stage_budget,
 )
@@ -203,7 +207,8 @@ __all__ = [
     # redact
     "redact", "redact_data",
     # stage
-    "StageUnavailable", "StageFailure", "plugin_exit_code", "DEFAULT_STAGE_BUDGETS",
+    "StageUnavailable", "StageFailure", "StageTimeout", "StageDeadline",
+    "plugin_exit_code", "DEFAULT_STAGE_BUDGETS",
     "stage_budget", "hash_stage_artefacts", "StageResult", "record_stage_status",
     "clear_stage_status", "load_run_manifest", "load_consolidated_run_manifest",
     # cache

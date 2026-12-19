@@ -2545,7 +2545,25 @@ and the refused target is skipped by finding-history recording and by
 `--explain-score`/`--compare`/`--bundle`. A staged budget
 deadline (`config.json: budgets`) is handed to every tool the pipeline
 launches: `exec.run(deadline=…)` caps each child's wait to the remaining
-budget, so a stage cannot overrun it however many tools it spawns.
+budget, so a stage cannot overrun it however many tools it spawns. The
+deadline is one absolute per-target stamp shared by the stage's children and
+scan loops — batch stages (`sca`, `mobsf`) re-stamp it per target from the
+configured budget, so the first target never spends the rest's time — and
+long scan loops (decompiled sources, smali classes, native libraries,
+resources, cross-platform artifacts, the SCA scan phases) check it between
+units and stop starting new work once it is spent. Lower per-tool timeouts
+(e.g. apktool's 600s window, the MobSF per-request timeouts) remain in place
+as secondary guards; the deadline binds whichever is shorter. Work interrupted
+by the deadline is explicit, never silent: the stage records `timeout` in
+`run_manifest.json` (distinct from `not_run` and `error`, a `--strict`
+failure like every other non-success outcome), keeps the findings collected
+so far in a partial artefact whose coverage self-declares the interruption
+(`coverage.interrupted` in `static.json`, a `stage deadline exceeded…`
+`db_state` in `sca.json`, an `interrupted` marker in `mobsf.json`), and a
+partial scan is never cached as a complete one. A stage that merely finished
+slower than its budget still records `ok` with the over-budget warning and
+`budget_exceeded: true` — the timeout status is reserved for work the
+deadline actually cut short.
 
 Finding evidence locations are sampled up to `report.evidence_locations` (default 15),
 recording `locations_truncated: true` in the finding JSON when hits exceed the cap.
@@ -3293,7 +3311,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (2207 passed, 7 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (2232 passed, 7 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

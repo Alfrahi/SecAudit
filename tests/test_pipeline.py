@@ -842,7 +842,7 @@ class TestMobsfEngineFactsPassthrough(_Tmp):
                 return dict(facts or {})
 
             @staticmethod
-            def run(paths, cfg=None):
+            def run(paths, cfg=None, deadline=None):
                 # like mobsf.run(): disabled config writes nothing
                 if not bool((C.as_config(cfg).get("mobsf") or {}).get("enabled", False)):
                     return 0
@@ -1058,3 +1058,153 @@ class TestPipelineCLIWiring(_Tmp):
         self.assertIn("from lib import pipeline as PL", module_level)
         for stage in ("static", "dynamic", "mobsf", "sca", "report", "inventory"):
             self.assertNotIn(f"from lib import {stage}", module_level)
+
+
+class TestStageDeadlineContract(_Tmp):
+    """The per-target deadline flows into stages and its expiry is explicit."""
+
+    def test_run_stage_hands_one_absolute_deadline_to_accepting_callables(self):
+        # The deadline is derived from budgets.<stage> once per stage run and
+        # passed as a keyword only to callables that declare the parameter;
+        # pre-existing zero-arg callables keep their exact signature.
+        seen: list[C.StageDeadline | None] = []
+        wd = self.work / "com.example.deadline"
+        C.Config(dict(self.cfg, budgets={"sbom": 25}))
+        cfg = C.Config({**self.cfg, "budgets": {"sbom": 25}})
+
+        def _run(deadline=None):
+            seen.append(deadline)
+            return {}
+
+        rc = PL.run_stage(PL.stage_spec("sbom"), workdir=wd, cfg=cfg,
+                          strict=False, run=_run,
+                          on_ok=lambda _res, _started: None)
+        self.assertIsNone(rc)
+        self.assertEqual(len(seen), 1)
+        self.assertIsInstance(seen[0], C.StageDeadline)
+        self.assertEqual(seen[0].budget, 25.0)
+        self.assertIsNotNone(seen[0].at)
+
+    def test_run_stage_leaves_zero_arg_callables_untouched(self):
+        seen: list = []
+        wd = self.work / "com.example.nodeadline"
+
+        def _run():
+            seen.append(1)
+            return {}
+
+        rc = PL.run_stage(PL.stage_spec("sbom"), workdir=wd, cfg=self.cfg,
+                          strict=False, run=_run,
+                          on_ok=lambda _res, _started: None)
+        self.assertIsNone(rc)
+        self.assertEqual(seen, [1])
+
+    def test_stage_timeout_records_timeout_status_distinct_from_error(self):
+        # The budget expired mid-work: the manifest says ``timeout`` (the
+        # orchestrator vocabulary already carries it for plugins), not
+        # ``error`` and never a clean ``ok``.
+        for strict, expected in ((False, None), (True, 2)):
+            with self.subTest(strict=strict):
+                wd = self.work / "com.example.timedout"
+                (wd / "sbom.status.json").unlink(missing_ok=True)
+                token = "ghp_" + "B" * 30
+                with mock.patch.object(C, "warn"):
+                    rc = PL.run_stage(
+                        PL.stage_spec("sbom"), workdir=wd, cfg=self.cfg, strict=strict,
+                        run=lambda deadline=None: (_ for _ in ()).throw(
+                            C.StageTimeout(f"stage deadline exceeded while scanning ({token})")),
+                    )
+                self.assertEqual(rc, expected)
+                entry = C.load_run_manifest(wd)["sbom"]
+                self.assertEqual(entry["status"], "timeout")
+                self.assertIn("[REDACTED]", entry["reason"])
+                self.assertNotIn("B" * 30, entry["reason"])
+                self.assertTrue(entry["budget_exceeded"])
+
+    def test_batch_stage_timeout_names_only_the_interrupted_target(self):
+        # A driver that raised StageTimeout naming one target partitions the
+        # batch: the named target records ``timeout``, the target it did not
+        # name (fresh artefact, vouched for) records ``ok``.
+        apk_ok = self._apk("t-ok.apk")
+        apk_dead = self._apk("t-dead.apk")
+        wd_ok = self._wd_for(apk_ok, "com.example.tok")
+        wd_dead = self._wd_for(apk_dead, "com.example.tdead")
+
+        def fn(paths, included, deadline=None):
+            C.write_json(wd_ok / "mobsf.json", {"findings": [], "generated_at": C.now_iso()})
+            raise C.StageTimeout(
+                "stage deadline exceeded during the MobSF scan",
+                failures={str(apk_dead): "stage deadline exceeded during the MobSF scan"},
+            )
+
+        rc, _err = PL.run_batch_stage(
+            PL.stage_spec("mobsf"), cfg=self.cfg, strict=False,
+            targets=[apk_ok, apk_dead], run=fn, rule=PL.MOBSF_RULE, started=0.0,
+        )
+        self.assertEqual(rc, 124)
+        self.assertEqual(C.load_run_manifest(wd_ok)["mobsf"]["status"], "ok")
+        dead = C.load_run_manifest(wd_dead)["mobsf"]
+        self.assertEqual(dead["status"], "timeout")
+        self.assertIn("stage deadline exceeded", dead["reason"])
+
+    def test_batch_stage_anonymous_timeout_vouches_for_no_target(self):
+        # An anonymous StageTimeout names nothing: no target may read as a
+        # completed scan behind it, so every included target records timeout.
+        apk1 = self._apk("anon1.apk")
+        apk2 = self._apk("anon2.apk")
+        wd1 = self._wd_for(apk1, "com.example.anon1")
+        wd2 = self._wd_for(apk2, "com.example.anon2")
+        for wd in (wd1, wd2):
+            C.write_json(wd / "mobsf.json", {"findings": [], "generated_at": C.now_iso()})
+
+        with mock.patch.object(C, "warn"):
+            rc, _err = PL.run_batch_stage(
+                PL.stage_spec("mobsf"), cfg=self.cfg, strict=False,
+                targets=[apk1, apk2],
+                run=lambda paths, included, deadline=None: (
+                    (_ for _ in ()).throw(C.StageTimeout("stage deadline exceeded mid-batch"))
+                ),
+                rule=PL.MOBSF_RULE, started=0.0,
+            )
+        self.assertEqual(rc, 124)
+        for wd in (wd1, wd2):
+            self.assertEqual(C.load_run_manifest(wd)["mobsf"]["status"], "timeout")
+
+    def test_batch_stage_hands_the_deadline_to_accepting_runners(self):
+        seen: list[C.StageDeadline | None] = []
+        apk = self._apk("dl.apk")
+        self._wd_for(apk, "com.example.dl")
+        C.write_json(self.work / "com.example.dl" / "mobsf.json",
+                     {"findings": [], "generated_at": C.now_iso()})
+
+        def fn(paths, included, deadline=None):
+            seen.append(deadline)
+            return 0
+
+        PL.run_batch_stage(
+            PL.stage_spec("mobsf"), cfg=self.cfg, strict=False,
+            targets=[apk], run=fn, rule=PL.MOBSF_RULE, started=0.0,
+        )
+        self.assertEqual(len(seen), 1)
+        self.assertIsInstance(seen[0], C.StageDeadline)
+
+    def test_plugin_stage_records_stage_timeout_verbatim(self):
+        wd = self.work / "com.example.plugintimeout"
+        with mock.patch.object(C, "warn"):
+            rc = PL.run_plugin_stage(
+                PL.plugin_spec({"name": "exodus"}), workdir=wd,
+                cfg=self.cfg, strict=True,
+                run=lambda: (_ for _ in ()).throw(C.StageTimeout("plugin deadline hit")),
+            )
+        self.assertEqual(rc, 2)
+        self.assertEqual(C.load_run_manifest(wd)["exodus"]["status"], "timeout")
+
+    def test_stage_deadline_per_target_restamps_the_configured_budget(self):
+        # Batch modules re-stamp per target from the configured budget, so the
+        # first target can never spend the later targets' budgets.
+        import time as _time
+        spent = C.StageDeadline(budget=30.0, at=_time.monotonic() - 300.0)
+        fresh = spent.per_target()
+        self.assertEqual(fresh.budget, 30.0)
+        self.assertGreaterEqual(fresh.remaining(), 29.0)
+        self.assertFalse(fresh.expired())

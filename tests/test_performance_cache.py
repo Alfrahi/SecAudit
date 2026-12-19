@@ -221,12 +221,12 @@ class TestStaticArtefactCache(unittest.TestCase):
         apk = _make_fake_apk(self.root / "sample.apk", b"payload-v1")
         calls = {"decode": 0, "decompile": 0}
 
-        def fake_decode(_apk, outdir):
+        def fake_decode(_apk, outdir, **_kw):
             calls["decode"] += 1
             _write_fake_apktool_tree(outdir, pkg="com.example.cached")
             return outdir
 
-        def fake_decompile(_apk, outdir):
+        def fake_decompile(_apk, outdir, **_kw):
             calls["decompile"] += 1
             _write_fake_jadx_tree(outdir)
             return outdir
@@ -303,12 +303,12 @@ class TestStaticArtefactCache(unittest.TestCase):
         apk = _make_fake_apk(self.root / "cfgchange.apk", b"cfg-payload")
         calls = {"decode": 0, "decompile": 0}
 
-        def fake_decode(_apk, outdir):
+        def fake_decode(_apk, outdir, **_kw):
             calls["decode"] += 1
             _write_fake_apktool_tree(outdir, pkg="com.example.cfgchange")
             return outdir
 
-        def fake_decompile(_apk, outdir):
+        def fake_decompile(_apk, outdir, **_kw):
             calls["decompile"] += 1
             _write_fake_jadx_tree(outdir)
             return outdir
@@ -338,12 +338,12 @@ class TestStaticArtefactCache(unittest.TestCase):
         apk = _make_fake_apk(self.root / "corrupt.apk", b"corrupt-check")
         calls = {"decode": 0, "decompile": 0}
 
-        def fake_decode(_apk, outdir):
+        def fake_decode(_apk, outdir, **_kw):
             calls["decode"] += 1
             _write_fake_apktool_tree(outdir, pkg="com.example.corrupt")
             return outdir
 
-        def fake_decompile(_apk, outdir):
+        def fake_decompile(_apk, outdir, **_kw):
             calls["decompile"] += 1
             _write_fake_jadx_tree(outdir)
             return outdir
@@ -373,12 +373,12 @@ class TestStaticArtefactCache(unittest.TestCase):
         apk = _make_fake_apk(self.root / "obf.apk", b"obf-payload")
         calls = {"decode": 0, "decompile": 0}
 
-        def fake_decode(_apk, outdir):
+        def fake_decode(_apk, outdir, **_kw):
             calls["decode"] += 1
             _write_fake_apktool_tree(outdir, pkg="com.example.obf")
             return outdir
 
-        def fake_decompile(_apk, outdir):
+        def fake_decompile(_apk, outdir, **_kw):
             calls["decompile"] += 1
             return None
 
@@ -402,12 +402,12 @@ class TestStaticArtefactCache(unittest.TestCase):
         apk = _make_fake_apk(self.root / "nodec.apk", b"nodec-payload")
         calls = {"decode": 0, "decompile": 0}
 
-        def fake_decode(_apk, outdir):
+        def fake_decode(_apk, outdir, **_kw):
             calls["decode"] += 1
             _write_fake_apktool_tree(outdir, pkg="com.example.nodec")
             return outdir
 
-        def fake_decompile(_apk, outdir):
+        def fake_decompile(_apk, outdir, **_kw):
             calls["decompile"] += 1
             _write_fake_jadx_tree(outdir)
             return outdir
@@ -435,12 +435,12 @@ class TestStaticArtefactCache(unittest.TestCase):
         apks = [_make_fake_apk(self.root / f"app{i}.apk", f"p{i}".encode()) for i in range(3)]
         pkgs = [f"com.example.lru{i}" for i in range(3)]
 
-        def fake_decode(apk_p, outdir):
+        def fake_decode(apk_p, outdir, **_kw):
             idx = int(apk_p.stem[-1])
             _write_fake_apktool_tree(outdir, pkg=pkgs[idx])
             return outdir
 
-        def fake_decompile(_apk, outdir):
+        def fake_decompile(_apk, outdir, **_kw):
             _write_fake_jadx_tree(outdir)
             return outdir
 
@@ -520,12 +520,12 @@ class TestStaticArtefactCache(unittest.TestCase):
         apk = _make_fake_apk(self.root / "nocache.apk", b"no-cache-payload")
         calls = {"decode": 0, "decompile": 0}
 
-        def fake_decode(_apk, outdir):
+        def fake_decode(_apk, outdir, **_kw):
             calls["decode"] += 1
             _write_fake_apktool_tree(outdir, pkg="com.example.nocache")
             return outdir
 
-        def fake_decompile(_apk, outdir):
+        def fake_decompile(_apk, outdir, **_kw):
             calls["decompile"] += 1
             _write_fake_jadx_tree(outdir)
             return outdir
@@ -808,12 +808,12 @@ class TestCacheIntegrityAndBudgetGuards(unittest.TestCase):
         apk = _make_fake_apk(self.root / "tamper.apk", b"tamper-payload")
         calls = {"decode": 0, "decompile": 0}
 
-        def fake_decode(_apk, outdir):
+        def fake_decode(_apk, outdir, **_kw):
             calls["decode"] += 1
             _write_fake_apktool_tree(outdir, pkg="com.example.tamper")
             return outdir
 
-        def fake_decompile(_apk, outdir):
+        def fake_decompile(_apk, outdir, **_kw):
             calls["decompile"] += 1
             _write_fake_jadx_tree(outdir)
             return outdir
@@ -894,11 +894,11 @@ class TestCacheIntegrityAndBudgetGuards(unittest.TestCase):
             "cache": {"enabled": True, "max_entries": 5, "max_bytes": 24000},
         })
 
-        def fake_decode(target_apk, outdir):
+        def fake_decode(target_apk, outdir, **_kw):
             _write_fake_apktool_tree(outdir, pkg=f"com.example.{Path(target_apk).stem}")
             return outdir
 
-        def fake_decompile(target_apk, outdir):
+        def fake_decompile(target_apk, outdir, **_kw):
             _write_fake_jadx_tree(outdir)
             if Path(target_apk).stem == "big":
                 (outdir / "sources" / "com" / "example" / "Huge.java").write_text(
@@ -1045,11 +1045,11 @@ class TestCacheIntegrityAndBudgetGuards(unittest.TestCase):
             "budgets": {"static": 600},
         }), encoding="utf-8")
 
-        def fake_decode(_apk, outdir):
+        def fake_decode(_apk, outdir, **_kw):
             _write_fake_apktool_tree(outdir, pkg="com.example.once")
             return outdir
 
-        def fake_decompile(_apk, outdir):
+        def fake_decompile(_apk, outdir, **_kw):
             _write_fake_jadx_tree(outdir)
             return outdir
 
@@ -1074,11 +1074,11 @@ class TestCacheIntegrityAndBudgetGuards(unittest.TestCase):
     def test_same_path_apk_replacement_wipes_stale_trees_and_uses_new_package_dir(self):
         apk = _make_fake_apk(self.root / "replaceable.apk", b"apk-v1-bytes")
 
-        def fake_decode_v1(_apk, outdir):
+        def fake_decode_v1(_apk, outdir, **_kw):
             _write_fake_apktool_tree(outdir, pkg="com.example.v1")
             return outdir
 
-        def fake_decompile_v1(_apk, outdir):
+        def fake_decompile_v1(_apk, outdir, **_kw):
             _write_fake_jadx_tree(outdir)
             (outdir / "sources" / "com" / "example" / "OldOnly.java").write_text(
                 "package com.example;\nclass OldOnly {}\n",
@@ -1096,11 +1096,11 @@ class TestCacheIntegrityAndBudgetGuards(unittest.TestCase):
         # Replace the APK at the same path with a new package and verify old dir is not reused
         _make_fake_apk(apk, b"apk-v2-different-pkg-bytes")
 
-        def fake_decode_v2(_apk, outdir):
+        def fake_decode_v2(_apk, outdir, **_kw):
             _write_fake_apktool_tree(outdir, pkg="com.example.v2")
             return outdir
 
-        def fake_decompile_v2(_apk, outdir):
+        def fake_decompile_v2(_apk, outdir, **_kw):
             _write_fake_jadx_tree(outdir, url="http://v2.invalid/api")
             return outdir
 
@@ -1140,12 +1140,12 @@ class TestCacheIntegrityAndBudgetGuards(unittest.TestCase):
         apk = _make_fake_apk(self.root / "race.apk", b"race-bytes")
         calls = {"decode": 0, "decompile": 0}
 
-        def fake_decode(_apk, outdir):
+        def fake_decode(_apk, outdir, **_kw):
             calls["decode"] += 1
             _write_fake_apktool_tree(outdir, pkg="com.example.race")
             return outdir
 
-        def fake_decompile(_apk, outdir):
+        def fake_decompile(_apk, outdir, **_kw):
             calls["decompile"] += 1
             _write_fake_jadx_tree(outdir)
             return outdir
@@ -1200,12 +1200,12 @@ class TestCacheIntegrityAndBudgetGuards(unittest.TestCase):
         stale_dyn.parent.mkdir(parents=True, exist_ok=True)
         C.write_json(stale_dyn, [{"rule_id": "OLD"}])
 
-        def fake_sca_fail(apks, cfg=None):
+        def fake_sca_fail(apks, cfg=None, deadline=None):
             C.write_json(wd / "sca.json", {"findings": [], "db_state": "no report"})
             return 1
 
         mock_sca_mod = type("ScaMod", (), {"run": staticmethod(fake_sca_fail)})()
-        mock_mobsf_skip = type("MobsfMod", (), {"run": staticmethod(lambda apks, cfg=None: 0)})()
+        mock_mobsf_skip = type("MobsfMod", (), {"run": staticmethod(lambda apks, cfg=None, deadline=None: 0)})()
         mock_dyn_skip = type("DynMod", (), {"run": staticmethod(lambda *a, **kw: 0)})()
 
         CLI._run_sca_stage(mock_sca_mod, [apk], cfg=cfg_sca, strict=False)
@@ -1228,7 +1228,7 @@ class TestCacheIntegrityAndBudgetGuards(unittest.TestCase):
             time.sleep(0.05)
             svc_lock.release()
 
-        def fast_mobsf(apks, cfg=None):
+        def fast_mobsf(apks, cfg=None, deadline=None):
             C.write_json(wd / "mobsf.json", {"findings": [], "generated_at": C.now_iso()})
             return 0
 
@@ -1250,14 +1250,14 @@ class TestCacheIntegrityAndBudgetGuards(unittest.TestCase):
         secret_file = self.root / "host_secret.txt"
         secret_file.write_text("SECRET_DO_NOT_COPY", encoding="utf-8")
 
-        def fake_decode(_apk, outdir):
+        def fake_decode(_apk, outdir, **_kw):
             _write_fake_apktool_tree(outdir, pkg="com.example.sym")
             sym_path = outdir / "res" / "leak.txt"
             sym_path.parent.mkdir(parents=True, exist_ok=True)
             sym_path.symlink_to(secret_file)
             return outdir
 
-        def fake_decompile(_apk, outdir):
+        def fake_decompile(_apk, outdir, **_kw):
             _write_fake_jadx_tree(outdir)
             return outdir
 
@@ -1270,7 +1270,7 @@ class TestCacheIntegrityAndBudgetGuards(unittest.TestCase):
         # Now store a clean cache entry, then inject a parent traversal key into meta.json artefact_hashes
         apk2 = _make_fake_apk(self.root / "trav.apk", b"trav-bytes")
 
-        def clean_decode(_apk, outdir):
+        def clean_decode(_apk, outdir, **_kw):
             _write_fake_apktool_tree(outdir, pkg="com.example.trav")
             return outdir
 
@@ -1372,13 +1372,13 @@ class TestCacheIntegrityAndBudgetGuards(unittest.TestCase):
             "mobsf": {"enabled": True},
         })
 
-        def batch_sca(apks, cfg=None):
+        def batch_sca(apks, cfg=None, deadline=None):
             C.write_json(wd_ok / "sca.json", {"findings": [], "db_state": "ok; osv: not run"})
             C.write_json(wd_fail / "sca.json", {"findings": [], "db_state": "no report; osv: not run"})
             raise C.StageFailure("SCA failed for 1 target(s)",
                                  failures={str(apk_fail): "dependency-check produced no report"}, rc=1)
 
-        def batch_mobsf(apks, cfg=None):
+        def batch_mobsf(apks, cfg=None, deadline=None):
             C.write_json(wd_ok / "mobsf.json", {"findings": [], "generated_at": C.now_iso()})
             raise C.StageFailure("MobSF scan failed for 1 target(s)",
                                  failures={str(apk_fail): "MobSF upload failed"}, rc=1)
@@ -1426,3 +1426,174 @@ class TestCacheIntegrityAndBudgetGuards(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestStageDeadlineEnforcement(unittest.TestCase):
+    """The per-target stage budget is enforced, and its expiry is explicit."""
+
+    def setUp(self):
+        self.old_cfg = C.CONFIG.copy() if isinstance(C.CONFIG, C.Config) else dict(C.CONFIG)
+        self.td = tempfile.TemporaryDirectory()
+        self.root = Path(self.td.name)
+        self.work = self.root / "work"
+        self.reports = self.root / "reports"
+        self.work.mkdir(parents=True)
+        self.reports.mkdir(parents=True)
+
+    def tearDown(self):
+        C.CONFIG = C.Config(self.old_cfg)
+        self.td.cleanup()
+
+    def _apk(self, name: str) -> Path:
+        return _make_fake_apk(self.root / name, name.encode())
+
+    def _inv_stub(self, apk: Path, pkg: str) -> dict:
+        return {
+            "package": pkg,
+            "sha256": C.sha256_file(apk),
+            "cert": {"v1_only": False, "schemes": ["v2"]},
+            "badging": {},
+        }
+
+    def test_static_deadline_stops_jadx_after_decode_consumed_the_budget(self):
+        # One shared per-target deadline: the decode child is reaped when the
+        # budget is spent, and jadx never starts.  The stage records
+        # ``timeout`` — under the old warning-only behavior this same run
+        # would have soldiered on to a fresh 60s jadx window and recorded a
+        # clean ``ok`` with only an over-budget warning.
+        apk = self._apk("shared-deadline.apk")
+        cfg_file = self.root / "shared-dl-cfg.json"
+        cfg_file.write_text(json.dumps({
+            "paths": {"apks": str(self.root), "work": str(self.work), "reports": str(self.reports)},
+            "budgets": {"static": 1, "inventory": 60},
+        }), encoding="utf-8")
+        fake_tool = self.root / "tool.jar"
+        fake_tool.write_bytes(b"jar")
+        launched: list[list[str]] = []
+        real_run = C.run
+
+        def fake_run(cmd, **kwargs):
+            launched.append([str(c) for c in cmd])
+            # A real child, waited on with exactly the timeout/deadline the
+            # stage handed over, so the reap exercises the process-group path.
+            return real_run([sys.executable, "-c", "import time; time.sleep(20)"],
+                            timeout=kwargs.get("timeout"),
+                            deadline=kwargs.get("deadline"), check=False)
+
+        with mock.patch("lib.inventory.inventory", return_value=self._inv_stub(apk, "com.example.shared")), \
+             mock.patch.object(C, "tool", return_value=str(fake_tool)), \
+             mock.patch.object(C, "java_bin", return_value="java"), \
+             mock.patch.object(C, "run", side_effect=fake_run), \
+             mock.patch.object(C, "warn"):
+            rc = CLI.main(["static", "--config", str(cfg_file), "--apk", str(apk), "--no-cache"])
+
+        self.assertEqual(rc, 0)
+        wd = C.workdir_for(apk, cfg=C.load_config(str(cfg_file)))
+        marker = C.load_run_manifest(wd)["static"]
+        self.assertEqual(marker["status"], "timeout", marker)
+        self.assertTrue(marker["budget_exceeded"])
+        self.assertIn("deadline", str(marker.get("reason") or ""))
+        # jadx was never launched: every launched command is the decode shape.
+        self.assertTrue(launched)
+        for cmd in launched:
+            self.assertNotIn("--deobf", cmd)
+            self.assertNotIn("-d", cmd[1:], cmd)
+
+    def test_static_deadline_persists_partial_artefact_marked_interrupted(self):
+        # A deadline spent during the scan phases keeps the findings collected
+        # so far in a partial static.json whose coverage self-declares the
+        # interruption, and the cache never stores the partial results.
+        apk = self._apk("partial-keep.apk")
+        cfg = C.Config({
+            "paths": {"apks": str(self.root), "work": str(self.work), "reports": str(self.reports)},
+            "cache": {"enabled": True, "max_entries": 5, "max_bytes": 1024 * 1024},
+        })
+        clock = {"now": 1000.0}
+
+        def fake_monotonic():
+            clock["now"] += 0.1
+            return clock["now"]
+
+        def fake_decode(_apk, outdir, **_kw):
+            clock["now"] = 1008.0  # most of the 10s budget is spent
+            _write_fake_apktool_tree(outdir, pkg="com.example.partial")
+            # A real asset surface: the resource scan has units to iterate so
+            # the spent deadline is observed between them.
+            assets = outdir / "assets"
+            assets.mkdir(parents=True, exist_ok=True)
+            for i in range(30):
+                (assets / f"f{i:02d}.txt").write_text(f"asset {i}\n", encoding="utf-8")
+            return outdir
+
+        def fake_decompile(_apk, outdir, **_kw):
+            clock["now"] = 1009.0
+            _write_fake_jadx_tree(outdir)
+            src = outdir / "sources" / "com" / "example"
+            (src / "Third.java").write_text(
+                'package com.example;\n'
+                'import javax.crypto.Cipher;\n'
+                'public class Third {\n'
+                '    void call() throws Exception { Cipher.getInstance("AES/ECB/PKCS5Padding"); }\n'
+                '}\n', encoding="utf-8")
+            return outdir
+
+        dl = C.StageDeadline(budget=10.0, at=1010.0)
+        with mock.patch("time.monotonic", side_effect=fake_monotonic), \
+             mock.patch.object(S, "decode", side_effect=fake_decode), \
+             mock.patch.object(S, "decompile", side_effect=fake_decompile), \
+             mock.patch.object(INV, "inventory", return_value=self._inv_stub(apk, "com.example.partial")):
+            with self.assertRaises(C.StageTimeout) as ctx:
+                S.analyse_apk(apk, cfg=cfg, deadline=dl)
+        self.assertIn("deadline", str(ctx.exception))
+
+        wd = C.workdir_for(apk, cfg=cfg)
+        doc = C.read_json(wd / "static.json")
+        self.assertIsInstance(doc, dict)
+        cov = doc["coverage"]
+        self.assertTrue(str(cov.get("interrupted") or "").startswith("stage deadline exceeded"))
+        self.assertTrue(any("stopped early" in n for n in cov.get("notes", [])))
+        self.assertTrue(cov["resource_scan"]["interrupted_deadline"])
+        # Findings collected before the deadline are kept in the partial artefact.
+        self.assertTrue(doc["findings"], "code findings from completed files survive")
+        # The interrupted run is never cached as a complete one.
+        cache_root = C.cache_dir(cfg=cfg)
+        self.assertFalse(any(cache_root.glob("*/static.json")) if cache_root.exists() else False)
+
+    def test_expired_static_deadline_raises_before_any_child(self):
+        apk = self._apk("pre-spent.apk")
+        dl = C.StageDeadline(budget=10.0, at=1.0)  # long spent
+        launched: list = []
+
+        def fake_run(cmd, **kwargs):
+            launched.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        with mock.patch.object(C, "run", side_effect=fake_run), \
+             mock.patch.object(C, "tool", return_value=str(self.root / "nope.jar")):
+            with self.assertRaises(C.StageTimeout):
+                S.analyse_apk(apk, cfg=C.Config({
+                    "paths": {"apks": str(self.root), "work": str(self.work),
+                              "reports": str(self.reports)},
+                }), deadline=dl)
+        self.assertEqual(launched, [], "no child may start on a spent deadline")
+
+    def test_decode_child_keeps_its_per_tool_timeout_alongside_the_deadline(self):
+        # The per-tool partition stays as the secondary guard: the child is
+        # waited on for min(per-tool cap, deadline - now), and both values are
+        # handed to exec.run together.
+        apk = self._apk("guard.apk")
+        fake_tool = self.root / "guard.jar"
+        fake_tool.write_bytes(b"jar")
+        seen: list[tuple[object, object]] = []
+
+        def fake_run(cmd, **kwargs):
+            seen.append((kwargs.get("timeout"), kwargs.get("deadline")))
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+
+        dl = C.StageDeadline(budget=90.0, at=424242.0)
+        with mock.patch.object(C, "tool", return_value=str(fake_tool)), \
+             mock.patch.object(C, "java_bin", return_value="java"), \
+             mock.patch.object(C, "run", side_effect=fake_run):
+            S.decode(apk, self.root / "gd", cfg=C.Config({"budgets": {"static": 90}}), deadline=dl)
+            S.decompile(apk, self.root / "gj", cfg=C.Config({"budgets": {"static": 90}}), deadline=dl)
+        self.assertEqual(seen, [(30, 424242.0), (60, 424242.0)])

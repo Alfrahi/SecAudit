@@ -296,7 +296,8 @@ def ensure_running(
     pushed = D.adb("-s", serial, "push", str(bin_), "/data/local/tmp/frida-server",
                    timeout=t_push)
     if pushed.returncode != 0:
-        C.warn(f"failed to push frida-server: {(pushed.stderr or pushed.stdout)[-300:]}")
+        C.warn(f"failed to push frida-server: "
+               f"{C.redact((pushed.stderr or pushed.stdout)[-300:])}")
         return False
     t_chmod = _step_timeout(60, deadline)
     if t_chmod is None:

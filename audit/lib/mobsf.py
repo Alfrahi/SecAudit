@@ -139,7 +139,23 @@ def _container_state(name: str) -> str:
     return "running" if value.lower() == "true" else "stopped"
 
 
-def _upload(apk: Path, url: str, headers: dict) -> str | None:
+def _http_timeout(guard: float, deadline: C.StageDeadline | None) -> float:
+    """Per-request timeout: the phase guard capped by the remaining deadline.
+
+    A requests timeout bounds one socket operation, not the whole call, so the
+    caller also checks the deadline between phases; this cap keeps a single
+    slow request from outrunning the target's budget on its own.
+    """
+    if deadline is None:
+        return guard
+    rem = deadline.remaining()
+    if rem is None:
+        return guard
+    return max(1.0, min(float(guard), rem))
+
+
+def _upload(apk: Path, url: str, headers: dict,
+            deadline: C.StageDeadline | None = None) -> str | None:
     import requests
 
     mime = (
@@ -149,9 +165,10 @@ def _upload(apk: Path, url: str, headers: dict) -> str | None:
     )
     with open(apk, "rb") as fh:
         files = {"file": (apk.name, fh, mime)}
-        r = requests.post(f"{url}/api/v1/upload", headers=headers, files=files, timeout=600)
+        r = requests.post(f"{url}/api/v1/upload", headers=headers, files=files,
+                          timeout=_http_timeout(600, deadline))
     if r.status_code != 200:
-        C.warn(f"MobSF upload failed: {r.status_code} {r.text[:200]}")
+        C.warn(f"MobSF upload failed: {r.status_code} {C.redact(r.text[:200])}")
         return None
     try:
         data = r.json()
@@ -165,25 +182,29 @@ def _upload(apk: Path, url: str, headers: dict) -> str | None:
     return hash_ if isinstance(hash_, str) and hash_ else None
 
 
-def _scan(hash_: str, url: str, headers: dict, scan_type: str = "apk") -> bool:
+def _scan(hash_: str, url: str, headers: dict, scan_type: str = "apk",
+          deadline: C.StageDeadline | None = None) -> bool:
     import requests
 
     r = requests.post(f"{url}/api/v1/scan", headers=headers,
                       data={"scan_type": scan_type, "hash": hash_,
-                            "file_name": ""}, timeout=1800)
+                            "file_name": ""},
+                      timeout=_http_timeout(1800, deadline))
     if r.status_code != 200:
-        C.warn(f"MobSF scan failed: {r.status_code} {r.text[:200]}")
+        C.warn(f"MobSF scan failed: {r.status_code} {C.redact(r.text[:200])}")
         return False
     return True
 
 
-def _report(hash_: str, url: str, headers: dict) -> dict | None:
+def _report(hash_: str, url: str, headers: dict,
+            deadline: C.StageDeadline | None = None) -> dict | None:
     import requests
 
     r = requests.post(f"{url}/api/v1/report_json", headers=headers,
-                      data={"hash": hash_}, timeout=600)
+                      data={"hash": hash_},
+                      timeout=_http_timeout(600, deadline))
     if r.status_code != 200:
-        C.warn(f"MobSF report failed: {r.status_code} {r.text[:200]}")
+        C.warn(f"MobSF report failed: {r.status_code} {C.redact(r.text[:200])}")
         return None
     try:
         data = r.json()
@@ -612,7 +633,7 @@ def start() -> int:
         C.log(f"starting existing container {name}")
         p = C.run(["docker", "start", name], timeout=120)
         if p.returncode != 0:
-            C.warn(f"docker start {name} failed: {(p.stderr or '').strip()[:300]}")
+            C.warn(f"docker start {name} failed: {C.redact((p.stderr or '').strip()[:300])}")
             return 1
     else:
         # The container key rides a 0600 --env-file: a `-e KEY=VALUE` on the
@@ -633,7 +654,7 @@ def start() -> int:
             C.log(f"creating container {name} from {image}")
             p = C.run(cmd, timeout=300)
             if p.returncode != 0:
-                C.warn(f"docker run failed: {(p.stderr or '').strip()[:300]}")
+                C.warn(f"docker run failed: {C.redact((p.stderr or '').strip()[:300])}")
                 return 1
         finally:
             try:
@@ -667,7 +688,7 @@ def stop() -> int:
         return 0
     p = C.run(["docker", "stop", name], timeout=120)
     if p.returncode != 0:
-        C.warn(f"docker stop {name} failed: {(p.stderr or '').strip()[:300]}")
+        C.warn(f"docker stop {name} failed: {C.redact((p.stderr or '').strip()[:300])}")
         return 1
     C.ok(f"stopped {name}")
     return 0
@@ -766,7 +787,24 @@ def engine_facts(cfg: C.Config | dict | None = None) -> dict[str, str]:
     return facts
 
 
-def run(apks: list[Path], cfg: C.Config | dict | None = None) -> int:
+def _write_deadline_partial(base: Path, *, why: str) -> None:
+    """Persist the interrupted target's partial MobSF artefact.
+
+    The file self-declares the interruption so nothing downstream can read the
+    half-scanned target as a completed MobSF analysis.
+    """
+    base.mkdir(parents=True, exist_ok=True)
+    C.write_json(base / "mobsf.json", C.redact_data({
+        "schema_version": SC.SCHEMA_VERSION,
+        "findings": [],
+        "interrupted": "stage deadline exceeded",
+        "reason": why,
+        "generated_at": C.now_iso(),
+    }))
+
+
+def run(apks: list[Path], cfg: C.Config | dict | None = None,
+        deadline: C.StageDeadline | None = None) -> int:
     c = C.as_config(cfg)
     cfg_dict = _cfg(c)
     if not cfg_dict.get("enabled", False):
@@ -796,6 +834,11 @@ def run(apks: list[Path], cfg: C.Config | dict | None = None) -> int:
     # from artefact state.
     failures: dict[str, str] = {}
     for apk in apks:
+        # Per-target deadline: each target owns the full configured budget,
+        # checked between the upload/scan/report phases (each request is also
+        # capped at the remaining time; a requests timeout bounds one socket
+        # operation, not the whole phase).
+        dl = deadline.per_target() if deadline is not None else None
         base = C.workdir_for(apk, cfg=c)
         inv_doc = C.read_json(base / "inventory.json")
         is_ios = Path(apk).suffix.lower() == ".ipa" or (
@@ -803,18 +846,37 @@ def run(apks: list[Path], cfg: C.Config | dict | None = None) -> int:
         )
         try:
             C.log(f"MobSF upload {apk.name}")
-            h = _upload(apk, url, headers)
+            if dl is not None and dl.expired():
+                _write_deadline_partial(base, why="the MobSF upload never started")
+                raise C.StageTimeout(
+                    f"stage deadline exceeded before the MobSF upload ({apk.name})",
+                    failures={str(apk): "stage deadline exceeded before the MobSF upload"},
+                )
+            h = _upload(apk, url, headers, deadline=dl)
             if not h:
                 failures[str(apk)] = f"{apk.name}: MobSF upload failed"
                 failed = True
                 continue
             C.log(f"MobSF scan ({h[:16]}...)")
-            scan_ok = _scan(h, url, headers, scan_type="ipa") if is_ios else _scan(h, url, headers)
+            if dl is not None and dl.expired():
+                _write_deadline_partial(base, why="the MobSF scan never started")
+                raise C.StageTimeout(
+                    f"stage deadline exceeded before the MobSF scan ({apk.name})",
+                    failures={str(apk): "stage deadline exceeded before the MobSF scan"},
+                )
+            scan_ok = (_scan(h, url, headers, scan_type="ipa", deadline=dl)
+                       if is_ios else _scan(h, url, headers, deadline=dl))
             if not scan_ok:
                 failures[str(apk)] = f"{apk.name}: MobSF scan failed"
                 failed = True
                 continue
-            rep = _report(h, url, headers)
+            if dl is not None and dl.expired():
+                _write_deadline_partial(base, why="the MobSF report fetch never started")
+                raise C.StageTimeout(
+                    f"stage deadline exceeded before the MobSF report fetch ({apk.name})",
+                    failures={str(apk): "stage deadline exceeded before the MobSF report fetch"},
+                )
+            rep = _report(h, url, headers, deadline=dl)
             if not rep:
                 C.warn(f"{apk.name}: MobSF report returned no data")
                 failures[str(apk)] = f"{apk.name}: MobSF report returned no data"
@@ -836,7 +898,22 @@ def run(apks: list[Path], cfg: C.Config | dict | None = None) -> int:
                          {"schema_version": SC.SCHEMA_VERSION,
                           "hash": h, "findings": _redact_payload(findings),
                           "generated_at": C.now_iso()})
+        except C.StageTimeout:
+            # A deadline-interrupted target records ``timeout``, not an
+            # ordinary per-target error; the partial artefact was persisted
+            # before raising.
+            raise
         except Exception as exc:
+            if dl is not None and dl.expired():
+                # A request the deadline cut short (its per-request timeout
+                # was capped at the remaining budget) is a timeout outcome,
+                # not an ordinary scan failure.
+                _write_deadline_partial(
+                    base, why="the MobSF request was cut by the stage deadline")
+                raise C.StageTimeout(
+                    f"stage deadline exceeded during the MobSF scan ({apk.name})",
+                    failures={str(apk): "stage deadline exceeded during the MobSF scan"},
+                ) from exc
             # A transient API failure (network blip, malformed body surfaced as
             # an exception) fails its own target and the remaining targets
             # still run: one uncooperative request must not discard the batch.

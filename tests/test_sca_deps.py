@@ -1425,3 +1425,116 @@ class TestOfflineOsvAndDiscovery(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestScaDeadlineAndLogRedaction(unittest.TestCase):
+    """The SCA budget is one per-target deadline, and tool stderr logs masked."""
+
+    def setUp(self):
+        self.old_cfg = C.CONFIG.copy() if isinstance(C.CONFIG, C.Config) else dict(C.CONFIG)
+        self.td = tempfile.TemporaryDirectory()
+        self.root = Path(self.td.name)
+        self.work = self.root / "work"
+        self.work.mkdir(parents=True)
+        self.token = "ghp_" + "C" * 30
+
+    def tearDown(self):
+        C.CONFIG = C.Config(self.old_cfg)
+        self.td.cleanup()
+
+    def _apk_with_jar(self, path: Path) -> Path:
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr("classes.dex", b"dex")
+            z.writestr("assets/lib.jar", b"PK-jar-payload")
+        return path
+
+    def test_dependency_check_failure_stderr_is_masked_in_the_warning(self):
+        from lib import sca as SCA
+
+        script = self.root / "dependency-check.sh"
+        script.write_text("#!/bin/sh\nexit 2\n")
+        warns: list[str] = []
+        with mock.patch.object(C, "tool", return_value=str(script)), \
+             mock.patch.object(C, "run", return_value=CompletedProcess(
+                 ["dc"], 2, "", f"analysis failed, credential {self.token}")), \
+             mock.patch.object(C, "warn", side_effect=lambda msg, **kw: warns.append(str(msg))):
+            report = SCA._run_dc([self.root / "x.apk"], self.root / "out", "proj")
+        self.assertIsNone(report)
+        self.assertTrue(warns)
+        self.assertIn("[REDACTED]", warns[-1])
+        self.assertNotIn(self.token, warns[-1])
+
+    def test_spent_deadline_stops_the_first_dependency_check_from_repeating(self):
+        from lib import sca as SCA
+
+        apk = self._apk_with_jar(self.root / "sca-deadline.apk")
+        script = self.root / "dependency-check.sh"
+        script.write_text("#!/bin/sh\nexit 0\n")
+        cfg = C.Config({
+            "paths": {"apks": str(self.root), "work": str(self.work), "reports": str(self.root / "reports")},
+            "budgets": {"sca": 1},
+        })
+        C.update_work_index(apk, self.work / "com.example.sca", cfg=cfg)
+        (self.work / "com.example.sca").mkdir(parents=True, exist_ok=True)
+        (self.work / "com.example.sca" / "apk.path").write_text(str(apk), encoding="utf-8")
+        dc_calls: list = []
+        real_run = C.run
+
+        def fake_run(cmd, **kwargs):
+            dc_calls.append([str(c) for c in cmd])
+            return real_run([sys.executable, "-c", "import time; time.sleep(20)"],
+                            timeout=kwargs.get("timeout"),
+                            deadline=kwargs.get("deadline"), check=False)
+
+        with mock.patch.object(C, "tool", return_value=str(script)), \
+             mock.patch.object(C, "java_bin", return_value="java"), \
+             mock.patch.object(C, "run", side_effect=fake_run), \
+             mock.patch.object(C, "warn"):
+            with self.assertRaises(C.StageTimeout) as ctx:
+                SCA.run([apk], cfg=cfg, deadline=C.StageDeadline.at_now(1.0))
+        self.assertEqual(len(dc_calls), 1, "a spent budget never starts a second scan")
+        self.assertIn(str(apk), ctx.exception.failures)
+        partial = C.read_json(self.work / "com.example.sca" / "sca.json")
+        self.assertIsInstance(partial, dict)
+        self.assertTrue(str(partial.get("db_state") or "").startswith("stage deadline exceeded"))
+        self.assertEqual(partial.get("interrupted"), "stage deadline exceeded")
+
+    def test_deadline_expiring_between_scans_never_starts_the_library_scan(self):
+        from lib import sca as SCA
+
+        apk = self._apk_with_jar(self.root / "sca-gap.apk")
+        script = self.root / "dependency-check.sh"
+        script.write_text("#!/bin/sh\nexit 0\n")
+        cfg = C.Config({
+            "paths": {"apks": str(self.root), "work": str(self.work), "reports": str(self.root / "reports")},
+            "budgets": {"sca": 25},
+        })
+        wd = self.work / "com.example.scagap"
+        C.update_work_index(apk, wd, cfg=cfg)
+        wd.mkdir(parents=True, exist_ok=True)
+        (wd / "apk.path").write_text(str(apk), encoding="utf-8")
+        dc_calls: list = []
+        clock = {"now": 1000.0}
+
+        def fake_monotonic():
+            clock["now"] += 15.0
+            return clock["now"]
+
+        def fake_run(cmd, **kwargs):
+            dc_calls.append([str(c) for c in cmd])
+            return CompletedProcess(cmd, 0, "", "")
+
+        # at is fixed in the patched clock's frame; per_target() re-stamps it
+        # from the same budget inside the run.
+        with mock.patch("time.monotonic", side_effect=fake_monotonic), \
+             mock.patch.object(C, "tool", return_value=str(script)), \
+             mock.patch.object(C, "run", side_effect=fake_run), \
+             mock.patch.object(C, "warn"):
+            with self.assertRaises(C.StageTimeout) as ctx:
+                SCA.run([apk], cfg=cfg, deadline=C.StageDeadline(budget=25.0, at=1035.0))
+        self.assertEqual(len(dc_calls), 1, dc_calls)
+        self.assertIn("library scan", str(ctx.exception))
+        partial = C.read_json(wd / "sca.json")
+        self.assertTrue(partial["dependencies"], "extracted libraries stay in the partial artefact")
+        self.assertIn("library scan never started", str(partial["db_state"]))
+        self.assertTrue(str(partial["db_state"]).startswith("stage deadline exceeded"))

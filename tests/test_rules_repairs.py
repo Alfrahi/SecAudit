@@ -1321,11 +1321,11 @@ class TestRuleRepairs(unittest.TestCase):
             encoding="utf-8",
         )
 
-        def fake_decode(_apk, outdir):
+        def fake_decode(_apk, outdir, **_kw):
             shutil.copytree(apktool_out, outdir, dirs_exist_ok=True)
             return outdir
 
-        def fake_decompile(_apk, outdir):
+        def fake_decompile(_apk, outdir, **_kw):
             j_pkg = outdir / "sources" / "com" / "example" / "app"
             j_pkg.mkdir(parents=True, exist_ok=True)
             (j_pkg / "Clean.java").write_text(
@@ -1375,11 +1375,11 @@ class TestRuleRepairs(unittest.TestCase):
             encoding="utf-8",
         )
 
-        def fake_decode(_apk, outdir):
+        def fake_decode(_apk, outdir, **_kw):
             shutil.copytree(apktool_out, outdir, dirs_exist_ok=True)
             return outdir
 
-        def fake_decompile(_apk, outdir):
+        def fake_decompile(_apk, outdir, **_kw):
             j_pkg = outdir / "sources" / "com" / "example" / "app"
             j_pkg.mkdir(parents=True, exist_ok=True)
             (j_pkg / "Clean.java").write_text(

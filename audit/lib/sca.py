@@ -190,11 +190,15 @@ def _run_dc(
     project: str,
     *,
     cfg: C.Config | dict | None = None,
+    deadline: C.StageDeadline | None = None,
 ) -> Path | None:
     """Run dependency-check against the local NVD database.
 
     The CVE database lives next to the tool (tools/dependency-check/data/
     odc.mv.db).  Once primed, --noupdate keeps scans offline and fast.
+    ``deadline`` is the target's absolute stage deadline: the child is waited
+    on for at most the remaining time, with the configured budget kept as the
+    secondary per-tool guard.
     """
     script = Path(C.tool("dependency_check", cfg=cfg))
     if not script.exists():
@@ -225,7 +229,8 @@ def _run_dc(
         C.log(f"dependency-check -> {outdir}")
         budget_sec = max(1, int(round(C.stage_budget("sca", cfg=cfg, default=3600) or 3600)))
         p = C.run(cmd, timeout=budget_sec, env=C.java_env(cfg=cfg),
-                  progress_label="dependency-check")
+                  progress_label="dependency-check",
+                  deadline=deadline.at if deadline is not None else None)
     finally:
         if prop_file is not None:
             try:
@@ -233,7 +238,7 @@ def _run_dc(
             except OSError:
                 pass
     if p.returncode != 0:
-        C.warn(f"dependency-check failed: {(p.stderr or p.stdout)[-500:]}")
+        C.warn(f"dependency-check failed: {C.redact((p.stderr or p.stdout)[-500:])}")
         return None
     cand = outdir / "dependency-check-report.json"
     if cand.exists():
@@ -403,7 +408,31 @@ def _parse(report: Path, apk: Path) -> list[dict]:
     return findings
 
 
-def run(apks: list[Path], cfg: C.Config | dict | None = None) -> int:
+def _write_deadline_partial(
+    base: Path,
+    *,
+    dependencies: list[dict],
+    why: str,
+) -> None:
+    """Persist the interrupted target's partial SCA inventory.
+
+    The artefact self-declares the interruption in ``db_state`` so the report
+    stage reads it as an explicitly incomplete scan (never a clean result),
+    while the dependency inventory collected before the deadline stays usable
+    by the SBOM export.
+    """
+    C.write_json(base / "sca.json", C.redact_data({
+        "schema_version": SC.SCHEMA_VERSION,
+        "findings": [],
+        "dependencies": dependencies or [],
+        "db_state": f"stage deadline exceeded: {why}",
+        "interrupted": "stage deadline exceeded",
+        "generated_at": C.now_iso(),
+    }))
+
+
+def run(apks: list[Path], cfg: C.Config | dict | None = None,
+        deadline: C.StageDeadline | None = None) -> int:
     if not apks:
         C.warn("no APKs for SCA")
         return 1
@@ -416,16 +445,44 @@ def run(apks: list[Path], cfg: C.Config | dict | None = None) -> int:
     # from artefact state.
     failures: dict[str, str] = {}
     for apk in apks:
+        # Per-target deadline: each target owns the full configured budget,
+        # shared by both dependency-check invocations below, so a spent budget
+        # never starts the second scan.
+        dl = deadline.per_target() if deadline is not None else None
         base = C.workdir_for(apk, cfg=c)
         base.mkdir(parents=True, exist_ok=True)
-        report = _run_dc([apk], base / "dc-apk", apk.stem, cfg=c)
+        report = _run_dc([apk], base / "dc-apk", apk.stem, cfg=c, deadline=dl)
+        if dl is not None and dl.expired():
+            _write_deadline_partial(
+                base, dependencies=[],
+                why="the dependency-check scan consumed the stage budget")
+            raise C.StageTimeout(
+                f"stage deadline exceeded during dependency-check ({apk.name})",
+                failures={str(apk): "stage deadline exceeded during dependency-check"},
+            )
         n_deps = _count_deps(report)
         jars = _extract_jars(apk, base / "jars")
         # An APK scanned whole yields exactly 1 opaque "dependency"; real CVE
         # matching needs the bundled libraries, so extract them when present.
         if (n_deps is None or n_deps <= 1) and jars:
             C.info(f"extracted {len(jars)} bundled library artifact(s) from the APK")
-            report = _run_dc(jars, base / "dc-jars", apk.stem, cfg=c) or report
+            if dl is not None and dl.expired():
+                _write_deadline_partial(
+                    base, dependencies=collect_dependencies(jars, report),
+                    why="the dependency-check library scan never started")
+                raise C.StageTimeout(
+                    f"stage deadline exceeded before the dependency-check library scan ({apk.name})",
+                    failures={str(apk): "stage deadline exceeded before the dependency-check library scan"},
+                )
+            report = _run_dc(jars, base / "dc-jars", apk.stem, cfg=c, deadline=dl) or report
+            if dl is not None and dl.expired():
+                _write_deadline_partial(
+                    base, dependencies=collect_dependencies(jars, report),
+                    why="the dependency-check library scan consumed the stage budget")
+                raise C.StageTimeout(
+                    f"stage deadline exceeded during the dependency-check library scan ({apk.name})",
+                    failures={str(apk): "stage deadline exceeded during the dependency-check library scan"},
+                )
         elif not jars:
             C.info("no bundled jar/aar in this APK (DEX-only); dependency-check "
                    "CVE matching has little to work on - rely on MobSF + code rules")

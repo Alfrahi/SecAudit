@@ -1490,6 +1490,35 @@ class TestStageDeadlineContract(unittest.TestCase):
         with self.assertRaises(subprocess.TimeoutExpired):
             C.run(self._sleep_cmd(5), timeout=1, check=True)
 
+    @unittest.skipUnless(os.name == "posix", "process-group reaping is POSIX-specific")
+    def test_deadline_expiry_reaps_grandchildren_not_just_the_direct_child(self):
+        # The deadline reap goes through the same process-group kill as the
+        # ordinary timeout: a grandchild in the child's group dies with it.
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            marker = root / "grandchild-survived"
+            grand = root / "grand.py"
+            grand.write_text(
+                "import sys, time\n"
+                "time.sleep(1.2)\n"
+                "open(sys.argv[1], 'w').write('alive')\n",
+                encoding="utf-8",
+            )
+            parent = root / "parent.py"
+            parent.write_text(
+                "import subprocess, sys, time\n"
+                "subprocess.Popen([sys.executable, sys.argv[1], sys.argv[2]])\n"
+                "time.sleep(30)\n",
+                encoding="utf-8",
+            )
+            deadline = time.monotonic() + 0.5
+            res = C.run([sys.executable, str(parent), str(grand), str(marker)],
+                        deadline=deadline)
+            self.assertEqual(res.returncode, 124)
+            time.sleep(1.5)  # past the grandchild's write deadline
+            self.assertFalse(marker.exists(),
+                             "a deadline-reaped command must not leave an orphaned grandchild")
+
 
 if __name__ == "__main__":
     unittest.main()
