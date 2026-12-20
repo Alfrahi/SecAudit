@@ -453,7 +453,19 @@ def classify_ios_events(
         )]
 
     if hook == "ios_ssl":
-        if ev_name in {"native_ssl_hooked", "urlsession_delegate_hooked", "native_ssl_hook_unavailable"}:
+        if ev_name == "native_ssl_hook_unavailable":
+            # The BoringSSL/native TLS hooks did not install: that is a
+            # coverage gap (absent evidence, not evidence of absence), not a
+            # clean TLS observation.
+            return [(
+                "info",
+                "Hook unavailable: native_ssl_hook_unavailable",
+                "confirmed",
+                "",
+                "DYN-COVERAGE-GAP",
+                C.redact(f"native TLS hooks unavailable: module={d.get('module')}"),
+            )]
+        if ev_name in {"native_ssl_hooked", "urlsession_delegate_hooked"}:
             return []
         if ev_name == "Network.peer_auth_disabled" or d.get("peer_auth_required") is False:
             return [(

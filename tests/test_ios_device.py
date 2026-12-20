@@ -12,8 +12,10 @@ set:
 
 The run is bounded to 10 s and asserts the stage contract end to end:
 ``dynamic/findings.json`` written and complete, the batch orchestrator's
-``run_manifest.json`` entry for the dynamic stage recorded ``ok``, and the raw
-event collection kept inside the configured ``dynamic.max_events`` cap.
+``run_manifest.json`` entry for the dynamic stage recorded ``ok``, the
+instrumentation-state record showing a real attach and a loaded agent (never
+an artefact-only pass), and the raw event collection kept inside the
+configured ``dynamic.max_events`` cap.
 """
 from __future__ import annotations
 
@@ -105,12 +107,20 @@ class TestIosDeviceSmoke(unittest.TestCase):
         self.assertNotIn("process_coverage", findings_doc)
         self.assertNotIn("exercise_coverage", findings_doc)
 
+        # Behavioral oracle, not an artefact-only pass: the session must have
+        # attached and the agent must actually have executed on the device
+        # (the bootstrap heartbeat proves the injected script ran).
+        runtime = findings_doc.get("runtime") or {}
+        self.assertIs(runtime.get("attached"), True, "session did not attach")
+        self.assertIs(runtime.get("agent_loaded"), True, "agent did not load")
+
         events = C.read_json(wd / "dynamic" / "events.json")
         total_cap, _per_hook = DYN_COMMON.event_caps(cfg)
         self.assertIsInstance(events, list, "dynamic/events.json missing or not a list")
         self.assertLessEqual(
             len(events), total_cap,
             f"event collection exceeded dynamic.max_events ({total_cap})")
+        self.assertTrue(events, "no hook events captured: the agent never executed")
 
 
 if __name__ == "__main__":

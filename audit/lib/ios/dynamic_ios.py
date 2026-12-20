@@ -178,8 +178,16 @@ def run_ios_dynamic(
     cfg: C.Config | dict | None = None,
     *,
     attach: bool = False,
+    via_proxy: bool = False,
+    proxy_engine: str = "zap",
 ) -> int:
-    """Attach Frida iOS hooks to USB/Simulator iOS device or Frida-Gadget and persist findings."""
+    """Attach Frida iOS hooks to USB/Simulator iOS device or Frida-Gadget and persist findings.
+
+    ``via_proxy``/``proxy_engine`` are accepted for CLI symmetry with the
+    Android driver but there is no iOS passive-proxy implementation yet: the
+    request is warned about and recorded as requested-but-not-applied in the
+    persisted runtime state, never silently discarded.
+    """
     import frida  # type: ignore
 
     c = C.as_config(cfg)
@@ -188,6 +196,12 @@ def run_ios_dynamic(
         return 1
 
     use_attach = bool(attach or (opts or {}).get("attach"))
+    if via_proxy:
+        C.warn(
+            "the iOS dynamic stage has no passive proxy implementation yet; "
+            f"--proxy (engine {str(proxy_engine or 'zap')!r}) is recorded as "
+            "requested but not applied for this run"
+        )
     dev = _acquire_ios_device(frida, attach=use_attach)
 
     targets_list: list[tuple[Path | None, str, str, str]] = []
@@ -241,10 +255,63 @@ def run_ios_dynamic(
         event_counters: dict[str, Any] = {}
         event_caps = DYN_COMMON.event_caps(c)
         events_lock = threading.Lock()
+        # Instrumentation-state record stamped onto findings.json under
+        # ``runtime``: an attached session whose agent never loaded (or whose
+        # hooks never installed) must not read as a measured run.  The
+        # Android-only process/exercise coverage dicts stay absent.
+        runtime_state: dict[str, Any] = {
+            "attach_requested": True,
+            "mode": "attach" if use_attach else "spawn",
+            "attached": False,
+            "agent_loaded": False,
+        }
+        if via_proxy:
+            runtime_state["proxy"] = {
+                "requested": True,
+                "engine": str(proxy_engine or "zap"),
+                "applied": False,
+                "exported": False,
+                "error": "no passive proxy implementation for iOS; the request was not applied",
+            }
+        spawned_pid: int | None = None
+        resumed = False
+        session: Any = None
+        detached = False
+
+        def _teardown() -> None:
+            """Detach the session and resume a suspended spawn (idempotent).
+
+            Runs on the failure paths (before the events are persisted, so the
+            runtime record reflects the final device state) and again from the
+            finally as the last-resort guarantee.
+            """
+            nonlocal detached, resumed
+            if session is not None and not detached:
+                try:
+                    session.detach()
+                    detached = True
+                except Exception:
+                    pass
+            if spawned_pid is not None and not resumed:
+                try:
+                    dev.resume(spawned_pid)
+                    resumed = True
+                except Exception:
+                    pass
+
+        def _persist_events() -> dict:
+            merged = dict(runtime_state)
+            merged.update(DYN_COMMON.hook_runtime_states(events))
+            merged["resumed"] = None if spawned_pid is None else resumed
+            merged["detached"] = detached
+            return DYN_COMMON._persist(
+                outdir, events, cfg=c,
+                event_counters=event_counters,
+                identity=persist_identity,
+                runtime_state=merged,
+            )
+
         try:
-            spawned_pid: int | None = None
-            resumed = False
-            session = None
             if use_attach:
                 pid = _resolve_attach_pid(
                     dev, bundle_id=bundle_id, app_name=app_name, executable=executable,
@@ -290,25 +357,14 @@ def run_ios_dynamic(
                             f"attached to running PID {pid}"
                         )
                         session = dev.attach(pid)
+            runtime_state["attached"] = session is not None
 
-            try:
-                script = session.create_script(js)
-                script.on("message", DYN_COMMON._events_to(
-                    events, lock=events_lock, counters=event_counters, caps=event_caps,
-                ))
-                script.load()
-            except Exception:
-                if spawned_pid is not None and not resumed:
-                    try:
-                        dev.resume(spawned_pid)
-                        resumed = True
-                    except Exception:
-                        pass
-                try:
-                    session.detach()
-                except Exception:
-                    pass
-                raise
+            script = session.create_script(js)
+            script.on("message", DYN_COMMON._events_to(
+                events, lock=events_lock, counters=event_counters, caps=event_caps,
+            ))
+            script.load()
+            runtime_state["agent_loaded"] = True
             if spawned_pid is not None and not resumed:
                 dev.resume(spawned_pid)
                 resumed = True
@@ -333,11 +389,10 @@ def run_ios_dynamic(
                 C.warn("interrupted, detaching")
             try:
                 session.detach()
+                detached = True
             except Exception:
                 pass
-            summary = DYN_COMMON._persist(outdir, events, cfg=c,
-                                          event_counters=event_counters,
-                                          identity=persist_identity)
+            summary = _persist_events()
             if summary.get("partial"):
                 C.err(f"{bundle_id} (iOS): dynamic results were only partially persisted")
                 target_failures[str(ipa_p) if ipa_p is not None else bundle_id] = (
@@ -345,16 +400,32 @@ def run_ios_dynamic(
                 )
                 failed = True
             C.ok(f"{bundle_id} (iOS): {len(summary['findings'])} dynamic finding(s)")
+        except KeyboardInterrupt:
+            # A Ctrl-C outside the guarded sections stops the run, but never
+            # without the collected evidence and the teardown below.
+            C.warn(f"{bundle_id} (iOS): interrupted; saving results")
+            _teardown()
+            try:
+                _persist_events()
+            except Exception:
+                pass
+            raise
         except Exception as exc:
             # A per-target instrumentation failure keeps its evidence, its
             # cleanup and its log line, and the remaining targets still run.
             C.err(f"{bundle_id} (iOS): instrumentation failed: {C.redact(str(exc))}")
-            DYN_COMMON._persist(outdir, events, cfg=c, event_counters=event_counters,
-                                identity=persist_identity)
+            _teardown()
+            _persist_events()
             target_failures[str(ipa_p) if ipa_p is not None else bundle_id] = (
                 f"{bundle_id} (iOS): instrumentation failed: {C.redact(str(exc))}"
             )
             failed = True
+        finally:
+            # Guaranteed teardown whether the run succeeded, was interrupted,
+            # or failed after a successful script load: the session is always
+            # detached and a still-suspended spawn is always resumed, so no
+            # failure path can leave the app frozen under a live session.
+            _teardown()
     if failed:
         # Declared failure: name every target the stage could not complete so
         # the batch orchestrator can attribute the failure exactly instead of

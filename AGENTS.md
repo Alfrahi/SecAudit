@@ -108,8 +108,8 @@ discrepancy and fix the right doc — don't silently pick one.
 ## Verification
 
 - Tests: `.venv/bin/python -m pytest -q` (pytest 9.2.0 in the venv; the suite
-  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 2285 passed,
-  7 skipped (~60s). No device or network is touched, but the fixture-pipeline
+  is `unittest.TestCase`, so pytest collects it unchanged). Fast suite: 2308 passed,
+  8 skipped (~60s). No device or network is touched, but the fixture-pipeline
   tests in `TestFindingIdentityStability` do invoke apktool/jadx, so a checkout
   that has not run `scripts/fetch_tools.py` is not assumed green. (The count is asserted
   against the real suite by the doc-count test, which measures it through

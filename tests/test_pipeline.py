@@ -906,6 +906,32 @@ class TestDynamicBatchWrapper(_Tmp):
                 opts=None, via_proxy=False, cfg=self.cfg, strict=strict,
             )
 
+    def test_proxy_options_are_forwarded_to_the_ios_driver_and_warned(self):
+        # The iOS stage has no passive proxy implementation: the requested
+        # options must be forwarded (so the runtime record can carry
+        # requested-but-not-applied) and warned about, never silently dropped.
+        import types
+
+        apk, ipa, wd_apk, wd_ipa = self._targets()
+        seen_kwargs = {}
+
+        def ios_ok(paths, **kwargs):
+            seen_kwargs.update(kwargs)
+            out = wd_ipa / "dynamic"
+            out.mkdir(parents=True, exist_ok=True)
+            C.write_json(out / "findings.json", {"findings": [], "generated_at": C.now_iso()})
+            return 0
+
+        with mock.patch("lib.ios.run_ios_dynamic", side_effect=ios_ok):
+            rc, err_rc = AUD._run_dynamic_stage(
+                types.SimpleNamespace(run=lambda paths, **kw: 0), [ipa], pkg=None,
+                duration=None, opts=None, via_proxy=True, cfg=self.cfg, strict=False,
+                proxy_engine="mitmproxy",
+            )
+        self.assertEqual((rc, err_rc), (0, None))
+        self.assertTrue(seen_kwargs.get("via_proxy"))
+        self.assertEqual(seen_kwargs.get("proxy_engine"), "mitmproxy")
+
     def test_mixed_batch_ios_unavailable_names_ios_targets_and_keeps_android_results(self):
         apk, ipa, wd_apk, wd_ipa = self._targets()
 

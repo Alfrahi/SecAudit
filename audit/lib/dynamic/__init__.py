@@ -70,6 +70,7 @@ from .common import (
     append_event,
     drop_summary,
     event_caps,
+    hook_runtime_states,
     platform_provider,
     register_platform_provider,
 )
@@ -168,6 +169,8 @@ __all__ = [
     # Cross-platform event-classification contract.
     "PLATFORM_PROVIDERS", "platform_provider", "register_platform_provider",
     "_provider_cache", "_provider_failures",
+    # Instrumentation-state derivation (attach/agent/hook states).
+    "hook_runtime_states",
     # Exercise limits.
     "DEFAULT_EXERCISE_MAX_COMPONENTS", "DEFAULT_EXERCISE_MONKEY_EVENTS",
     "DEFAULT_EXERCISE_UI_STEPS", "EXERCISE_MODES",

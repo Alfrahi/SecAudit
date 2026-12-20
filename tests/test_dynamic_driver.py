@@ -504,7 +504,9 @@ class TestDynamicRobustness(unittest.TestCase):
     def test_crash_path_persists_events_and_cleans_up(self):
         # A per-target instrumentation failure keeps its evidence, its cleanup
         # and its log line, and declares the stage failed by raising
-        # StageFailure naming the target (the explicit batch signal).
+        # StageFailure naming the target (the explicit batch signal).  The
+        # attached-but-never-instrumented main pid is preserved as an
+        # uninstrumented-process coverage gap, not counted as covered.
         calls = {"uninstalled": [], "cleared": 0}
         with self._enter(calls, crash=True):
             with self.assertRaises(C.StageFailure) as ctx:
@@ -514,7 +516,10 @@ class TestDynamicRobustness(unittest.TestCase):
         self.assertIn("instrumentation failed", ctx.exception.failures[str(self.apk)])
         outdir = self.p / "work" / "test" / "dynamic"
         events = C.read_json(outdir / "events.json")
-        self.assertEqual(len(events), 1)
+        self.assertEqual(len(events), 2)
+        gap = [e for e in events if (e.get("data") or {}).get("event") == "uninstrumented_child_process"]
+        self.assertEqual(len(gap), 1)
+        self.assertEqual(gap[0]["data"]["pid"], 4242)
         self.assertTrue((outdir / "findings.json").is_file())
         self.assertTrue((outdir / "observations.json").is_file())
         self.assertEqual(calls["cleared"], 1)
@@ -543,14 +548,19 @@ class TestDynamicRobustness(unittest.TestCase):
 
     def test_interrupt_stops_the_stage_after_saving(self):
         # A Ctrl-C outside the guarded sections stops the whole stage, but never
-        # without the evidence and the cleanup.
+        # without the evidence and the cleanup.  The agent never loaded, so the
+        # attached pid is recorded as an uninstrumented coverage gap alongside
+        # the event the script callback delivered before the interrupt.
         calls = {"uninstalled": [], "cleared": 0}
         with self._enter(calls, interrupt=True):
             with self.assertRaises(KeyboardInterrupt):
                 D.run([self.apk], duration=0, via_proxy=True, cfg=self.cfg)
         outdir = self.p / "work" / "test" / "dynamic"
         events = C.read_json(outdir / "events.json")
-        self.assertEqual(len(events), 1)
+        self.assertEqual(len(events), 2)
+        gap = [e for e in events if (e.get("data") or {}).get("event") == "uninstrumented_child_process"]
+        self.assertEqual(len(gap), 1)
+        self.assertEqual(gap[0]["data"]["pid"], 4242)
         self.assertEqual(calls["cleared"], 1)
         self.assertEqual(calls["uninstalled"], ["com.example.testapp"])
 
@@ -573,6 +583,107 @@ class TestDynamicRobustness(unittest.TestCase):
         self.assertEqual(calls["uninstalled"], [])
         # the proxy is still cleared: that cleanup is not optional
         self.assertEqual(calls["cleared"], 1)
+
+    def test_script_load_failure_does_not_mark_main_pid_instrumented(self):
+        # The agent crashed at load: the frida session attached, but the main
+        # pid was never instrumented.  It must stay out of instrumented_pids
+        # (surfacing as an uninstrumented-process gap) and the persisted
+        # runtime record must say the agent never loaded.
+        calls = {"uninstalled": [], "cleared": 0}
+        with self._enter(calls, crash=True):
+            with self.assertRaises(C.StageFailure):
+                D.run([self.apk], duration=0, cfg=self.cfg)
+        doc = C.read_json(self.p / "work" / "test" / "dynamic" / "findings.json")
+        pc = doc["process_coverage"]
+        self.assertEqual(pc["instrumented_pids"], [])
+        self.assertIn(4242, [p["pid"] for p in pc["observed_processes"]])
+        self.assertIn(4242, [p["pid"] for p in pc["uninstrumented_processes"]])
+        rt = doc["runtime"]
+        self.assertTrue(rt["attached"])
+        self.assertFalse(rt["agent_loaded"])
+        self.assertIsNone(rt["hooks_installed"])
+
+    def test_runtime_states_persisted_on_success(self):
+        # The full lifecycle record on a clean mocked run: attached, agent
+        # loaded, spawn resumed, session detached, and the hook states derived
+        # from the retained events (the fake emits a storage event but no
+        # bootstrap heartbeat, so installation is honestly "unknown").
+        calls = {"uninstalled": [], "cleared": 0}
+        with self._enter(calls):
+            rc = D.run([self.apk], duration=0, cfg=self.cfg)
+        self.assertEqual(rc, 0)
+        rt = C.read_json(self.p / "work" / "test" / "dynamic" / "findings.json")["runtime"]
+        self.assertTrue(rt["attached"])
+        self.assertEqual(rt["mode"], "spawn")
+        self.assertTrue(rt["agent_loaded"])
+        self.assertTrue(rt["resumed"])
+        self.assertTrue(rt["detached"])
+        self.assertIsNone(rt["hooks_installed"])
+        self.assertTrue(rt["hooks_fired"])
+        self.assertNotIn("proxy", rt)
+
+    def test_proxy_export_success_state_is_persisted(self):
+        calls = {"uninstalled": [], "cleared": 0}
+        with self._enter(calls):
+            rc = D.run([self.apk], duration=0, via_proxy=True, cfg=self.cfg)
+        self.assertEqual(rc, 0)
+        proxy = C.read_json(self.p / "work" / "test" / "dynamic" / "findings.json")["runtime"]["proxy"]
+        self.assertTrue(proxy["requested"])
+        self.assertEqual(proxy["engine"], "zap")
+        self.assertTrue(proxy["applied"])
+        self.assertTrue(proxy["exported"])
+        self.assertNotIn("error", proxy)
+
+    def test_proxy_export_failure_is_an_error_not_no_traffic(self):
+        # export_capture returning False must persist an explicit proxy error;
+        # the stage still succeeds (a failed export is recorded, not fatal).
+        import contextlib
+
+        calls = {"uninstalled": [], "cleared": 0}
+        with contextlib.ExitStack() as stack:
+            for p_ in self._run_mocks(calls):
+                stack.enter_context(p_)
+            stack.enter_context(mock.patch.object(Z, "export_capture", return_value=False))
+            rc = D.run([self.apk], duration=0, via_proxy=True, cfg=self.cfg)
+        self.assertEqual(rc, 0)
+        proxy = C.read_json(self.p / "work" / "test" / "dynamic" / "findings.json")["runtime"]["proxy"]
+        self.assertTrue(proxy["requested"])
+        self.assertTrue(proxy["applied"])
+        self.assertFalse(proxy["exported"])
+        self.assertTrue(proxy.get("error"))
+
+    def test_proxy_unavailable_state_is_persisted(self):
+        # A requested proxy that never came up must stay visible as
+        # requested-but-not-applied with the reason, never as a clean
+        # proxy-less run.
+        import contextlib
+
+        calls = {"uninstalled": [], "cleared": 0}
+        with contextlib.ExitStack() as stack:
+            for p_ in self._run_mocks(calls):
+                stack.enter_context(p_)
+            stack.enter_context(mock.patch.object(
+                Z, "start", side_effect=C.StageUnavailable("no zap.sh")))
+            rc = D.run([self.apk], duration=0, via_proxy=True, cfg=self.cfg)
+        self.assertEqual(rc, 0)
+        proxy = C.read_json(self.p / "work" / "test" / "dynamic" / "findings.json")["runtime"]["proxy"]
+        self.assertTrue(proxy["requested"])
+        self.assertFalse(proxy["applied"])
+        self.assertFalse(proxy["exported"])
+        self.assertIn("unavailable", proxy.get("error", ""))
+
+    def test_runtime_states_surface_in_dynamic_coverage(self):
+        from lib import coverage as COV
+
+        calls = {"uninstalled": [], "cleared": 0}
+        with self._enter(calls):
+            D.run([self.apk], duration=0, via_proxy=True, cfg=self.cfg)
+        status = COV.stage_status(self.p / "work" / "test")
+        rt = status["dynamic"]["dynamic_coverage"]["runtime"]
+        self.assertTrue(rt["attached"])
+        self.assertTrue(rt["agent_loaded"])
+        self.assertTrue(rt["hooks_fired"])
+        self.assertTrue(rt["proxy"]["exported"])
 
     def test_install_failure_still_clears_proxy(self):
         # A target skipped before instrumentation must not leave the emulator
@@ -1582,6 +1693,61 @@ class TestDynamicZapCaptureIsolation(unittest.TestCase):
                                       C.load_run_manifest(self.p / "work" / "com.alpha.app")),
             "error",
         )
+
+
+class TestHookRuntimeStates(unittest.TestCase):
+    """The event-derived hook-install/fire states shared by both drivers."""
+
+    def test_positive_heartbeat_and_fired_hook(self):
+        states = D.hook_runtime_states([
+            {"hook": "_util", "data": {"event": "bootstrap", "installers": 16}},
+            {"hook": "_util", "data": {"event": "installed", "count": 16}},
+            {"hook": "storage", "data": {"event": "put"}},
+        ])
+        self.assertTrue(states["hooks_installed"])
+        self.assertTrue(states["hooks_fired"])
+        self.assertEqual(states["hook_unavailable"], 0)
+
+    def test_zero_installers_is_not_installed(self):
+        states = D.hook_runtime_states([
+            {"hook": "_util", "data": {"event": "installed", "count": 0}},
+        ])
+        self.assertIs(states["hooks_installed"], False)
+        self.assertIsNone(states["hooks_fired"])
+
+    def test_java_never_available_is_not_installed(self):
+        states = D.hook_runtime_states([
+            {"hook": "_util", "data": {"event": "java_never_available"}},
+        ])
+        self.assertIs(states["hooks_installed"], False)
+
+    def test_objc_unavailable_is_not_installed(self):
+        states = D.hook_runtime_states([
+            {"hook": "_util", "data": {"event": "objc_unavailable"}},
+        ])
+        self.assertIs(states["hooks_installed"], False)
+
+    def test_no_bootstrap_evidence_is_unknown(self):
+        # Without a heartbeat the state is None (unknown), never a guess.
+        states = D.hook_runtime_states([
+            {"hook": "crypto", "data": {"event": "Cipher.getInstance"}},
+        ])
+        self.assertIsNone(states["hooks_installed"])
+        self.assertTrue(states["hooks_fired"])
+
+    def test_unavailable_and_error_counts(self):
+        states = D.hook_runtime_states([
+            {"hook": "_util", "data": {"event": "hook_unavailable", "cls": "x"}},
+            {"hook": "_util", "data": {"event": "installer_error", "msg": "e"}},
+            {"hook": "_util", "data": {"event": "hook_unavailable", "cls": "y"}},
+        ])
+        self.assertEqual(states["hook_unavailable"], 2)
+        self.assertEqual(states["hook_errors"], 1)
+
+    def test_empty_session_is_all_unknown(self):
+        states = D.hook_runtime_states([])
+        self.assertIsNone(states["hooks_installed"])
+        self.assertIsNone(states["hooks_fired"])
 
 
 class TestDynamicPersist(unittest.TestCase):

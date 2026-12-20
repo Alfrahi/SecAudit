@@ -275,6 +275,7 @@ def dynamic_coverage_details(path_or_base: Path) -> dict[str, Any] | None:
     ex = data.get("exercise_coverage")
     pc = data.get("process_coverage")
     trunc = data.get("event_truncation")
+    rt = data.get("runtime")
     # The per-hook map is the primary data: the total is derived from it, so a
     # hand-edited artefact with a mismatched pair still renders one
     # internally-consistent number.  Only a map-less artefact (e.g. a
@@ -298,6 +299,7 @@ def dynamic_coverage_details(path_or_base: Path) -> dict[str, Any] | None:
         not isinstance(ex, dict)
         and not isinstance(pc, dict)
         and not isinstance(trunc, dict)
+        and not isinstance(rt, dict)
         and not skipped_total
         and not filter_total
     ):
@@ -383,6 +385,30 @@ def dynamic_coverage_details(path_or_base: Path) -> dict[str, Any] | None:
         # non-zero count produces a section: a clean session must not invent
         # coverage notes.
         out["skipped_events"] = {"total": skipped_total, "by_hook": skipped_by_hook}
+    if isinstance(rt, dict):
+        # The driver's own instrumentation-state record: whether the session
+        # attached, the agent loaded, and the hooks actually installed and
+        # fired.  A tri-state (True/False/None) is rendered as-is so an
+        # unknown state never reads as a confirmed one.
+        rt_proxy = rt.get("proxy") if isinstance(rt.get("proxy"), dict) else None
+        rt_out: dict[str, Any] = {
+            "attached": rt.get("attached"),
+            "agent_loaded": rt.get("agent_loaded"),
+            "hooks_installed": rt.get("hooks_installed"),
+            "hooks_fired": rt.get("hooks_fired"),
+            "hook_unavailable": _safe_int(rt.get("hook_unavailable")),
+        }
+        if rt.get("mode"):
+            rt_out["mode"] = str(rt["mode"])
+        if rt_proxy:
+            rt_out["proxy"] = {
+                "requested": bool(rt_proxy.get("requested")),
+                "engine": str(rt_proxy.get("engine") or ""),
+                "applied": rt_proxy.get("applied"),
+                "exported": rt_proxy.get("exported"),
+                **({"error": C.redact(str(rt_proxy["error"]))} if rt_proxy.get("error") else {}),
+            }
+        out["runtime"] = rt_out
     if filter_total:
         # How often the log-tag filter engaged — including sensitive lines it
         # kept and reported — so its volume is measurable without inflating
@@ -438,6 +464,21 @@ def dynamic_coverage_summary(details: dict[str, Any] | None) -> str:
     lf = details.get("log_filter")
     if isinstance(lf, dict) and _safe_int(lf.get("engaged")):
         parts.append(f"tag_filter_engaged={_safe_int(lf.get('engaged'))}")
+    rt = details.get("runtime")
+    if isinstance(rt, dict):
+        parts.append(
+            f"runtime=attached:{rt.get('attached')} agent:{rt.get('agent_loaded')} "
+            f"hooks_installed:{rt.get('hooks_installed')} hooks_fired:{rt.get('hooks_fired')}"
+        )
+        rp = rt.get("proxy")
+        if isinstance(rp, dict):
+            proxy_str = (
+                f"proxy={rp.get('engine') or 'requested'} applied:{rp.get('applied')} "
+                f"exported:{rp.get('exported')}"
+            )
+            if rp.get("error"):
+                proxy_str += f" ({rp['error']})"
+            parts.append(proxy_str)
     return C.redact("; ".join(parts))
 
 
@@ -515,6 +556,33 @@ def render_dynamic_coverage_section(details: dict[str, Any] | None) -> str:
             + (f" — loudest: {loudest}" if loudest else "")
             + " |"
         )
+    rt = details.get("runtime")
+    if isinstance(rt, dict):
+        def _state_label(val: Any) -> str:
+            if val is True:
+                return "yes"
+            if val is False:
+                return "**no**"
+            return "unknown"
+
+        lines.append(f"| Session attached | {_state_label(rt.get('attached'))} |")
+        lines.append(f"| Agent loaded | {_state_label(rt.get('agent_loaded'))} |")
+        lines.append(f"| Hooks installed | {_state_label(rt.get('hooks_installed'))} |")
+        lines.append(f"| Hooks fired | {_state_label(rt.get('hooks_fired'))} |")
+        if _safe_int(rt.get("hook_unavailable")):
+            lines.append(
+                f"| Hook installers unavailable | {_safe_int(rt.get('hook_unavailable'))} |"
+            )
+        rp = rt.get("proxy")
+        if isinstance(rp, dict):
+            proxy_val = (
+                f"requested ({_clean_reason(rp.get('engine') or 'unspecified engine')}), "
+                f"applied: {_state_label(rp.get('applied'))}, "
+                f"exported: {_state_label(rp.get('exported'))}"
+            )
+            if rp.get("error"):
+                proxy_val += f" — {_clean_reason(rp['error'])}"
+            lines.append(f"| Passive proxy | {proxy_val} |")
 
     if isinstance(ex, dict):
         cnt = ex.get("counts") if isinstance(ex.get("counts"), dict) else {}

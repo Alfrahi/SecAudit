@@ -219,7 +219,10 @@ class TestCleanFixtureSmoke(unittest.TestCase):
 class TestDeviceSmoke(unittest.TestCase):
     """Device-backed dynamic analysis smoke test.
 
-    Verifies runtime instrumentation with Frida on a live Android emulator or device.
+    Verifies runtime instrumentation with Frida on a live Android emulator or
+    device: real hook firings and arbitration observations, plus the
+    instrumentation-state record (attached / agent loaded / hooks installed
+    and fired) so a run that measured nothing cannot pass.
     Skipped without --requires-device (or SECAUDIT_DEVICE=1).
     """
 
@@ -258,6 +261,19 @@ class TestDeviceSmoke(unittest.TestCase):
         self.assertGreaterEqual(len(findings), 7, f"expected >= 7 dynamic findings, got {len(findings)}")
         self.assertGreaterEqual(len(events_data), 15, f"expected >= 15 events, got {len(events_data)}")
 
+        # Behavioral oracle, not an artefact-only pass: the instrumentation
+        # must actually have attached, loaded the agent, installed hooks, and
+        # observed them fire on the live fixture.
+        runtime = findings_data.get("runtime") or {}
+        self.assertIs(runtime.get("attached"), True, "session did not attach")
+        self.assertIs(runtime.get("agent_loaded"), True, "agent did not load")
+        self.assertIs(runtime.get("hooks_installed"), True,
+                      f"hooks did not install: {runtime.get('hooks_installed')}")
+        self.assertIs(runtime.get("hooks_fired"), True, "no hook event fired")
+        proc_cov = findings_data.get("process_coverage") or {}
+        self.assertTrue(proc_cov.get("instrumented_pids"),
+                        "no process was recorded as instrumented")
+
         obs_by_rule = {o.get("rule_id"): o.get("observation") for o in obs_data}
         self.assertIn("CRYPTO-NOIV", obs_by_rule)
         self.assertEqual(obs_by_rule["CRYPTO-NOIV"], "refuted_by_observation")
@@ -268,6 +284,49 @@ class TestDeviceSmoke(unittest.TestCase):
         self.assertTrue(any("Sensitive data in DEBUG log" in t for t in titles), "debug log sensitive data finding missing")
         self.assertTrue(any("Sensitive value stored" in t for t in titles), "sensitive value storage finding missing")
         self.assertTrue(any("external storage" in t for t in titles), "external storage finding missing")
+
+
+class TestCleanDeviceSmoke(unittest.TestCase):
+    """Clean-control device smoke: the well-written fixture must instrument
+    cleanly and produce no high/critical runtime finding.
+
+    Opt-in like the vulnerable fixture's device smoke; the positive events
+    assertion guards against a vacuous run where nothing was measured at all.
+    """
+
+    FIXTURE_PATH = ROOT / "apks" / "sec-fixture-clean.apk"
+
+    def setUp(self):
+        self.old_config = C.CONFIG
+        C.load_config()
+
+    def tearDown(self):
+        C.CONFIG = self.old_config
+
+    @unittest.skipUnless(
+        os.environ.get("SECAUDIT_DEVICE") == "1" or "--requires-device" in sys.argv,
+        "requires live Android device or emulator; run with --requires-device or SECAUDIT_DEVICE=1",
+    )
+    def test_clean_fixture_dynamic_run_is_measured_and_quiet(self):
+        self.assertTrue(self.FIXTURE_PATH.is_file(), f"missing {self.FIXTURE_PATH}")
+        ret = D.run([self.FIXTURE_PATH], duration=12)
+        self.assertEqual(ret, 0, "dynamic stage failed")
+
+        base = C.workdir_for(self.FIXTURE_PATH)
+        findings_data = C.read_json(base / "dynamic" / "findings.json") or {}
+        events_data = C.read_json(base / "dynamic" / "events.json") or []
+
+        runtime = findings_data.get("runtime") or {}
+        self.assertIs(runtime.get("attached"), True, "session did not attach")
+        self.assertIs(runtime.get("agent_loaded"), True, "agent did not load")
+        self.assertIs(runtime.get("hooks_fired"), True,
+                      "no hook fired: the run measured nothing and must not read as clean")
+        self.assertTrue(events_data, "no events captured at all")
+        high_or_worse = [f for f in findings_data.get("findings", [])
+                         if f.get("severity") in ("high", "critical")]
+        self.assertEqual(high_or_worse, [],
+                         f"clean fixture must not raise high/critical runtime findings: "
+                         f"{[f.get('title') for f in high_or_worse]}")
 
 
 class TestV1OnlyFixtureSmoke(unittest.TestCase):

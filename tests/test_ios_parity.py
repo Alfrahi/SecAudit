@@ -1221,6 +1221,198 @@ console.log(JSON.stringify({ emitted, constraintCalls }));
         self.assertIn("biometryAny,+unrecognized", fb_mixed[5])
 
 
+class TestIosRuntimeLifecycle(unittest.TestCase):
+    """iOS driver lifecycle honesty: agent-load states, guaranteed teardown,
+    bootstrap-failure coverage gaps, and explicit (never silent) proxy option
+    handling."""
+
+    def _cfg(self, tmp: Path):
+        return C.as_config({"paths": {"work": str(tmp / "work"), "reports": str(tmp / "reports")}})
+
+    @staticmethod
+    def _ipa(tmp: Path, name: str) -> Path:
+        ipa = tmp / name
+        ipa.write_bytes(b"PK\x03\x04ipa")
+        return ipa
+
+    def test_ios_bootstrap_failures_become_coverage_gaps(self) -> None:
+        # ObjC bridge gone, native TLS hooks not installed, and an absent
+        # Security export each name a surface whose hooks never ran: they must
+        # surface as coverage gaps, not vanish (the roll-up keeps every
+        # distinct evidence visible).
+        events = [
+            {"hook": "_util", "ts": 1, "data": {"event": "objc_unavailable"}},
+            {"hook": "_util", "ts": 2, "data": {"event": "native_ssl_hook_unavailable", "module": "TargetApp"}},
+            {"hook": "_util", "ts": 3, "data": {"event": "sec_export_missing", "module": "Security", "symbol": "SecItemAdd"}},
+            {"hook": "ios_ssl", "ts": 4, "data": {"event": "native_ssl_hook_unavailable", "module": "TargetApp"}},
+        ]
+        summary = D._collect_keys(events)
+        gaps = [f for f in summary["findings"] if f["rule_id"] == "DYN-COVERAGE-GAP"]
+        self.assertEqual(len(gaps), 1)
+        self.assertGreaterEqual(gaps[0]["occurrences"], 4)
+        evidence_all = gaps[0]["evidence"]
+        self.assertIn("Objective-C runtime unavailable", evidence_all)
+        self.assertIn("SecItemAdd", evidence_all)
+        self.assertIn("native TLS hooks unavailable", evidence_all)
+
+    def test_ios_load_failure_detaches_and_resumes_the_spawn(self) -> None:
+        # A crashed agent load leaves the spawn suspended: the driver must
+        # resume it and detach the session, and the persisted runtime record
+        # must say attached-but-never-loaded.
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            cfg = self._cfg(tmp)
+            ipa = self._ipa(tmp, "crashy.ipa")
+
+            class Script:
+                def on(self, event, cb):
+                    pass
+
+                def load(self):
+                    raise RuntimeError("agent crashed")
+
+            session = mock.MagicMock()
+            session.create_script.return_value = Script()
+            dev = mock.MagicMock()
+            dev.type = "usb"
+            dev.spawn.return_value = 111
+            dev.attach.return_value = session
+            fake_frida = mock.MagicMock()
+            fake_frida.get_usb_device.return_value = dev
+            with mock.patch.dict(sys.modules, {"frida": fake_frida}), \
+                 mock.patch("time.sleep"):
+                with self.assertRaises(C.StageFailure) as ctx:
+                    IOS.run_ios_dynamic([ipa], duration=0, cfg=cfg)
+            self.assertEqual(set(ctx.exception.failures), {str(ipa)})
+            dev.resume.assert_called_once_with(111)
+            session.detach.assert_called_once()
+            doc = C.read_json(tmp / "work" / "crashy" / "dynamic" / "findings.json")
+            rt = doc["runtime"]
+            self.assertTrue(rt["attached"])
+            self.assertFalse(rt["agent_loaded"])
+            self.assertIsNone(rt["hooks_installed"])
+            # The Android-only coverage dicts stay absent on iOS.
+            self.assertNotIn("process_coverage", doc)
+            self.assertNotIn("exercise_coverage", doc)
+
+    def test_ios_late_failure_after_load_still_detaches_and_persists(self) -> None:
+        # A failure after a successful script load (here: the observation
+        # window raising) must still detach the session, resume nothing twice,
+        # and keep the persisted evidence with an honest runtime record.
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            cfg = self._cfg(tmp)
+            ipa = self._ipa(tmp, "late.ipa")
+
+            class Script:
+                def on(self, event, cb):
+                    pass
+
+                def load(self):
+                    return None
+
+            session = mock.MagicMock()
+            session.create_script.return_value = Script()
+            dev = mock.MagicMock()
+            dev.type = "usb"
+            dev.spawn.return_value = 222
+            dev.attach.return_value = session
+            fake_frida = mock.MagicMock()
+            fake_frida.get_usb_device.return_value = dev
+            with mock.patch.dict(sys.modules, {"frida": fake_frida}), \
+                 mock.patch("time.sleep", side_effect=RuntimeError("window blew up")):
+                with self.assertRaises(C.StageFailure) as ctx:
+                    IOS.run_ios_dynamic([ipa], duration=1, cfg=cfg)
+            self.assertEqual(set(ctx.exception.failures), {str(ipa)})
+            self.assertIn("instrumentation failed", ctx.exception.failures[str(ipa)])
+            session.detach.assert_called_once()
+            dev.resume.assert_called_once_with(222)
+            doc = C.read_json(tmp / "work" / "late" / "dynamic" / "findings.json")
+            rt = doc["runtime"]
+            self.assertTrue(rt["attached"])
+            self.assertTrue(rt["agent_loaded"])
+            self.assertTrue(rt["detached"])
+            self.assertTrue(rt["resumed"])
+
+    def test_ios_success_records_hook_states(self) -> None:
+        # A clean mocked run records the full lifecycle, including the hook
+        # states derived from the agent's own bootstrap heartbeats.
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            cfg = self._cfg(tmp)
+            ipa = self._ipa(tmp, "healthy.ipa")
+
+            class Script:
+                def __init__(self):
+                    self.cb = None
+
+                def on(self, event, cb):
+                    if event == "message":
+                        self.cb = cb
+
+                def load(self):
+                    self.cb({"payload": {"hook": "_util", "ts": 1,
+                                         "data": {"event": "bootstrap", "installers": 6}}}, None)
+                    self.cb({"payload": {"hook": "_util", "ts": 2,
+                                         "data": {"event": "installed", "count": 6}}}, None)
+                    self.cb({"payload": {"hook": "ios_keychain", "ts": 3,
+                                         "data": {"event": "SecItemAdd", "sec_class": "genp",
+                                                  "accessible": "ak"}}}, None)
+
+            session = mock.MagicMock()
+            session.create_script.return_value = Script()
+            dev = mock.MagicMock()
+            dev.type = "usb"
+            dev.spawn.return_value = 333
+            dev.attach.return_value = session
+            fake_frida = mock.MagicMock()
+            fake_frida.get_usb_device.return_value = dev
+            with mock.patch.dict(sys.modules, {"frida": fake_frida}), \
+                 mock.patch("time.sleep"):
+                rc = IOS.run_ios_dynamic([ipa], duration=0, cfg=cfg)
+            self.assertEqual(rc, 0)
+            doc = C.read_json(tmp / "work" / "healthy" / "dynamic" / "findings.json")
+            rt = doc["runtime"]
+            self.assertTrue(rt["attached"])
+            self.assertEqual(rt["mode"], "spawn")
+            self.assertTrue(rt["agent_loaded"])
+            self.assertTrue(rt["hooks_installed"])
+            self.assertTrue(rt["hooks_fired"])
+            self.assertTrue(rt["resumed"])
+            self.assertTrue(rt["detached"])
+            self.assertNotIn("proxy", rt)
+
+    def test_ios_proxy_request_is_warned_and_recorded_not_silently_dropped(self) -> None:
+        # There is no iOS passive-proxy implementation yet: the request must
+        # produce a visible warning and a requested-but-not-applied runtime
+        # record, never a silent discard.
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            cfg = self._cfg(tmp)
+            ipa = self._ipa(tmp, "gadget.ipa")
+            session = mock.MagicMock()
+            dev = mock.MagicMock()
+            dev.type = "usb"
+            dev.spawn.return_value = 444
+            dev.attach.return_value = session
+            fake_frida = mock.MagicMock()
+            fake_frida.get_usb_device.return_value = dev
+            with mock.patch.dict(sys.modules, {"frida": fake_frida}), \
+                 mock.patch("time.sleep"), \
+                 mock.patch.object(C, "warn") as m_warn:
+                rc = IOS.run_ios_dynamic([ipa], duration=0, cfg=cfg,
+                                         via_proxy=True, proxy_engine="mitmproxy")
+            self.assertEqual(rc, 0)
+            warned = " ".join(str(call.args[0]) for call in m_warn.call_args_list)
+            self.assertIn("no passive proxy implementation", warned)
+            proxy = C.read_json(tmp / "work" / "gadget" / "dynamic" / "findings.json")["runtime"]["proxy"]
+            self.assertTrue(proxy["requested"])
+            self.assertEqual(proxy["engine"], "mitmproxy")
+            self.assertFalse(proxy["applied"])
+            self.assertFalse(proxy["exported"])
+            self.assertTrue(proxy.get("error"))
+
+
 class TestIosRuntimeLifecycleSemantics(unittest.TestCase):
     """Runtime evidence must claim only what the observed lifecycle proves:
 

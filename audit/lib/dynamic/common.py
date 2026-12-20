@@ -103,6 +103,69 @@ def platform_provider(hook: str | None) -> ModuleType | None:
     return DYN._provider_cache[prefix]
 
 
+def hook_runtime_states(events: list[dict]) -> dict[str, Any]:
+    """Derive hook installation/fire states from one session's retained events.
+
+    The states answer "did the instrumentation actually measure anything" from
+    the agent's own bookkeeping channel, so a driver that loaded a script but
+    whose hooks never installed cannot read as a measured run:
+
+    - ``hooks_installed``: True once an ``_util`` ``installed`` heartbeat with
+      a positive installer count arrived; False when the bootstrap reported
+      zero installers or the runtime bridge never became available
+      (``java_never_available`` / ``objc_unavailable``); None when no
+      bootstrap evidence was retained (the agent never loaded, or the
+      collection was truncated before the heartbeat).
+    - ``hooks_fired``: True when any retained event came from a hook channel
+      other than ``_util``; None otherwise.
+    - ``hook_unavailable`` / ``hook_errors``: retained counts of
+      ``hook_unavailable`` events and of error-channel events respectively.
+
+    All of these derive from the *retained* sample; ``event_truncation`` in
+    the same summary is the record of how much of the session that sample
+    covers.
+    """
+    # Hook channels that carry bookkeeping rather than a hook's own
+    # observations: ``_util`` is the bootstrap/error channel on both platforms
+    # and drives the install/fire states below. Every other channel —
+    # including the Android ``emulator`` environment hook — is a real hook
+    # whose events count as "fired".
+    bookkeeping_channels = frozenset({"_util"})
+    installed: bool | None = None
+    unavailable = 0
+    errors = 0
+    fired: bool | None = None
+    for ev in events:
+        if not isinstance(ev, dict):
+            continue
+        hook = ev.get("hook")
+        data = ev.get("data") if isinstance(ev.get("data"), dict) else {}
+        if hook in bookkeeping_channels:
+            ev_name = str(data.get("event") or "")
+            if ev_name == "installed":
+                count = data.get("count")
+                count_val = count if isinstance(count, int) and not isinstance(count, bool) else 0
+                # Latch: any positive heartbeat proves installation (child
+                # sessions share this list and re-send the heartbeat); a zero
+                # only marks False while nothing positive was seen.
+                if count_val > 0:
+                    installed = True
+                elif installed is None:
+                    installed = False
+            elif ev_name in ("java_never_available", "objc_unavailable"):
+                if installed is not True:
+                    installed = False
+            elif ev_name == "hook_unavailable":
+                unavailable += 1
+            elif ev_name in ("installer_error", "perform_error", "boot_error",
+                             "java_bridge_missing", "frida_error", "send_error"):
+                errors += 1
+        elif isinstance(hook, str) and hook:
+            fired = True
+    return {"hooks_installed": installed, "hooks_fired": fired,
+            "hook_unavailable": unavailable, "hook_errors": errors}
+
+
 def _events_to(findings: list[dict], lock: threading.Lock | None = None,
                counters: dict[str, Any] | None = None,
                caps: tuple[int, int] | None = None):
@@ -272,6 +335,7 @@ def _persist(
     exercise_coverage: dict[str, Any] | None = None,
     event_counters: dict[str, Any] | None = None,
     identity: dict[str, Any] | None = None,
+    runtime_state: dict[str, Any] | None = None,
 ) -> dict:
     """Write the dynamic stage's result JSONs and return the finding summary.
 
@@ -294,6 +358,10 @@ def _persist(
     report loader verifies before the runtime evidence may corroborate or
     refute this target's findings; it is stamped onto findings.json, whose
     document pairs the observations written by this same persist step.
+    ``runtime_state`` is the driver's instrumentation-state record (attach /
+    agent-load / hook states, proxy health); when provided it is stamped onto
+    findings.json under ``runtime`` so a session that attached but never
+    measured cannot read as a complete one.
     events.json is an intermediate (reclaimed by ``clean``) and keeps its raw
     list shape.
     """
@@ -334,6 +402,8 @@ def _persist(
             summary["process_coverage"] = process_coverage
         if exercise_coverage is not None:
             summary["exercise_coverage"] = exercise_coverage
+        if isinstance(runtime_state, dict) and runtime_state:
+            summary["runtime"] = C.redact_data(runtime_state)
         summary = C.redact_data(summary)
         C.write_json(outdir / "findings.json", _stamped(summary))
     except Exception as exc:

@@ -1520,6 +1520,28 @@ instrument child processes and does not run the exerciser, so
 `exercise_coverage` keys. An empty dict would read as "measured, nothing
 found"; the absent keys say "not measured".
 
+Both drivers stamp a `runtime` block onto `dynamic/findings.json` with the
+instrumentation lifecycle: whether the session attached, the agent loaded,
+the hooks actually installed and fired (derived from the agent's own
+bootstrap heartbeats — `unknown` when no heartbeat was retained), and the
+passive-proxy lifecycle when one was requested (`requested`/`applied`/
+`exported` plus the first error). A session that attached but never loaded
+its agent cannot read as a measured run: the main pid stays out of
+`instrumented_pids` (surfacing as an uninstrumented-process gap) and the
+exported proxy state names the failure instead of "no traffic". iOS teardown
+is guaranteed after a successful script load or any later failure: the
+session is detached and a suspended spawn resumed in a `finally`.
+
+There is no iOS passive-proxy implementation yet: `dynamic --proxy` /
+`--proxy-engine` on an `.ipa` target is warned about and recorded as
+requested-but-not-applied in the runtime block, never silently discarded.
+Likewise the live mitmproxy capture path is ADB/Monkey-based and refuses an
+iOS target (an `.ipa` workdir reaches `dynamic/mitmproxy/` analysis only
+through an offline capture file — `.har`/`.jsonl`/`.json`/`.mitm`). iOS
+bootstrap failures surface as `DYN-COVERAGE-GAP`: a missing ObjC bridge, a
+native TLS module that could not be hooked, and absent `Security.framework`
+exports are named rather than silently dropped.
+
 Runtime findings claim only what the observed lifecycle proves: Keychain
 accessibility/ACL claims require a successful `SecItemAdd`/`SecItemUpdate`
 (`errSecSuccess`) — failed operations and `SecItemCopyMatching` queries are
@@ -1547,9 +1569,11 @@ SECAUDIT_IOS_DEVICE=1 SECAUDIT_IOS_IPA=/path/to/gadget.ipa \
 ```
 
 The 10 s run asserts `dynamic/findings.json` is written and complete,
-`run_manifest.json` records the dynamic stage, and event collection stayed
-inside `dynamic.max_events`. Manual by design — no CI wiring, and only for
-apps you are authorized to test.
+`run_manifest.json` records the dynamic stage, the `runtime` record shows a
+real attach and a loaded agent (and that the injected script actually
+executed, via a non-empty event capture), and event collection stayed inside
+`dynamic.max_events`. Manual by design — no CI wiring, and only for apps you
+are authorized to test.
 
 ### iOS rule catalogue (57)
 
@@ -2086,7 +2110,10 @@ declarations and the iOS-capable set in sync.
   `127.0.0.1`, and `listen_port: 0` picks an ephemeral port with bind-race retry)
   using our bundled read-only observer addon (`_passive_addon.py`) and an
   isolated throwaway `HOME`/`XDG_CONFIG_HOME` (so user `~/.mitmproxy/config.yaml`
-  scripts/modifiers never load). Request/response modification, active scanning,
+  scripts/modifiers never load). Live capture is Android-only: an `.ipa` /
+  iOS-inventory target without an offline capture file degrades to
+  `unavailable` naming the offline alternative, while offline analysis stays
+  platform-neutral. Request/response modification, active scanning,
   fuzzing, replay, arbitrary user scripts, and `--ssl-insecure` are prohibited;
   `mitmproxy` is never imported into the SecAudit host; and live device captures
   are serialized across processes via a workspace file lock (recommend `--jobs 1`
@@ -2685,8 +2712,11 @@ the **Raw items** count — entries in the stage's result file, before
 cross-engine dedupe and §1 partitioning, so it can legitimately exceed §1's
 totals (a ZAP proxy session easily logs more raw alerts than the report has
 deduped findings) — and the surfaces it speaks for (including
-`dynamic/findings.json` `exercise_coverage` and `process_coverage` metrics
-under §1.1 when present). `SUMMARY.md`
+`dynamic/findings.json` `exercise_coverage`, `process_coverage`, and
+`runtime` instrumentation-state metrics under §1.1 when present — the
+`runtime` rows show whether the session attached, the agent loaded, the
+hooks installed/fired, and, when a proxy was requested, whether it was
+applied and exported). `SUMMARY.md`
 carries a per-app coverage column plus a "Stage coverage notes" list, and
 `report --fail-on` prints an extra warning when gating on incomplete or stale
 results (additive only — the exit status still depends purely on severity).
@@ -3333,7 +3363,7 @@ FP/FN metrics) can be run across scanned targets with:
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (2285 passed, 7 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (2308 passed, 8 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

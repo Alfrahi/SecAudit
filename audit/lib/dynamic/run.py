@@ -53,6 +53,27 @@ def _bounded(fn, timeout: float, what: str) -> tuple[bool, Any]:
     return True, box.get("value")
 
 
+def _stamp_runtime_proxy(outdir: Path, proxy_view: dict[str, Any]) -> None:
+    """Write the final proxy lifecycle into an already-persisted findings.json.
+
+    The proxy export runs after the event persist (the ZAP host-join reads
+    the freshly written ``dynamic/events.json``), so the export outcome can
+    only be stamped back afterwards.  Best-effort: a missing or unreadable
+    findings.json (persistence failed earlier and is already recorded) is
+    left alone rather than fabricated.
+    """
+    doc = C.read_json(outdir / "findings.json")
+    if not isinstance(doc, dict):
+        return
+    runtime = doc.get("runtime") if isinstance(doc.get("runtime"), dict) else {}
+    runtime["proxy"] = C.redact_data(proxy_view)
+    doc["runtime"] = runtime
+    try:
+        C.write_json(outdir / "findings.json", doc)
+    except Exception as exc:
+        C.warn(f"could not record proxy state in findings.json: {C.redact(str(exc))[:120]}")
+
+
 def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
         opts: dict | None = None, via_proxy: bool = False,
         cfg: C.Config | dict | None = None,
@@ -104,6 +125,11 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
     if effective_proxy_engine not in ("zap", "mitmproxy"):
         effective_proxy_engine = "zap"
     use_mitmproxy = bool(via_proxy and effective_proxy_engine == "mitmproxy")
+    # Snapshot before the setup block downgrades ``via_proxy``: a proxy the
+    # operator asked for but that could not be applied must stay visible in
+    # the persisted runtime state, not vanish into a silent "no proxy".
+    proxy_requested = bool(via_proxy)
+    proxy_error: str | None = None
     failed = False
     # Per-target failures, keyed by the target path the stage was handed: the
     # explicit StageFailure signal the batch orchestrator prefers over guessing
@@ -125,11 +151,13 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                 rc = Z.start(cfg=c)
             except C.StageUnavailable as exc:
                 C.warn(f"ZAP unavailable ({exc}); continuing without the proxy")
+                proxy_error = f"ZAP unavailable: {C.redact(str(exc))[:120]}"
                 via_proxy = False
                 rc = 1
             if rc != 0:
                 if via_proxy:
                     C.warn("ZAP unavailable; continuing without the proxy")
+                    proxy_error = proxy_error or "ZAP did not become ready"
                     via_proxy = False
             else:
                 Z.config_passive(cfg=c)
@@ -140,6 +168,7 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                         f"ZAP proxy port {p_host}:{p_port} is not reachable; "
                         "continuing without the proxy"
                     )
+                    proxy_error = f"ZAP proxy port {p_host}:{p_port} not reachable"
                     via_proxy = False
                 else:
                     zap_batch_id = Z.new_capture_id()
@@ -149,6 +178,7 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                             f"could not read existing device http_proxy on {serial}; "
                             "continuing without modifying device proxy"
                         )
+                        proxy_error = "existing device http_proxy unreadable"
                         via_proxy = False
                     else:
                         proxy_applied = True
@@ -160,6 +190,7 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                                 f"failed to set device proxy to 10.0.2.2:{p_port}; "
                                 "continuing without the proxy"
                             )
+                            proxy_error = "setting the device http_proxy failed"
                             via_proxy = False
 
         dev = None
@@ -194,6 +225,8 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
             # a begin failure take the instrumentation down: an unopened
             # window degrades to an unattributed export instead.
             zap_capture: dict | None = None
+            zap_window_opened = False
+            zap_window_error: str | None = None
             if via_proxy and not use_mitmproxy:
                 try:
                     zap_capture = Z.begin_capture(
@@ -204,14 +237,14 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                         proxy_applied=proxy_applied,
                         listener_verified=True,
                     )
+                    zap_window_opened = True
                 except Exception as exc:
+                    zap_window_error = f"capture window could not be opened: {C.redact(str(exc))[:120]}"
                     C.warn(f"ZAP capture could not start ({C.redact(str(exc))[:120]}); "
                            "proxy evidence for this target will not be attributed")
                     zap_capture = Z.manual_capture(target=target_identity)
                     zap_capture["isolation"]["mode"] = "unisolated"
-                    zap_capture["isolation"]["reason"] = (
-                        f"capture window could not be opened: {C.redact(str(exc))[:120]}"
-                    )
+                    zap_capture["isolation"]["reason"] = zap_window_error
 
             run_opts = DYN._hook_opts(opts)
             manifest_comps = DYN._extract_manifest_components(base, package=package)
@@ -379,6 +412,13 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                 if saved:
                     return None
                 proc_cov = _finalize_process_coverage() if (spawned_pid is not None or attach) else None
+                merged_runtime = dict(runtime_state)
+                merged_runtime.update(DYN.hook_runtime_states(events))
+                merged_runtime["resumed"] = None if attach else spawn_resumed
+                merged_runtime["detached"] = None if main_session is None else main_detached
+                proxy_view = _proxy_runtime_view()
+                if proxy_view is not None:
+                    merged_runtime["proxy"] = proxy_view
                 try:
                     summary = DYN._persist(
                         outdir, events, cfg=c,
@@ -386,6 +426,7 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                         exercise_coverage=exercise_cov,
                         event_counters=event_counters,
                         identity=persist_identity,
+                        runtime_state=merged_runtime,
                     )
                     saved = True
                     return summary
@@ -397,6 +438,7 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                         exercise_coverage=exercise_cov,
                         event_counters=event_counters,
                         identity=persist_identity,
+                        runtime_state=merged_runtime,
                     )
                     saved = True
                     raise
@@ -404,13 +446,91 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                     C.warn(f"could not persist dynamic events: {exc}")
                     return None
 
+            def _proxy_runtime_view() -> dict[str, Any] | None:
+                """The proxy lifecycle as this target experienced it.
+
+                ``None`` when no proxy was requested. ``exported`` is filled in
+                by the export path (or False when the proxy never came up far
+                enough to attempt one); ``error`` names the first thing that
+                went wrong, so a requested-but-unapplied or failed-export
+                proxy can never read back as "no traffic observed".
+                """
+                if not proxy_requested:
+                    return None
+                view: dict[str, Any] = {
+                    "requested": True,
+                    "engine": "mitmproxy" if use_mitmproxy else "zap",
+                    "exported": False,
+                }
+                if use_mitmproxy:
+                    view["applied"] = bool(mitm_handle)
+                    if mitm_handle is None and mitm_error:
+                        view["error"] = mitm_error
+                else:
+                    view["applied"] = proxy_applied
+                    view["captured"] = zap_window_opened
+                    if not proxy_applied and proxy_error:
+                        view["error"] = proxy_error
+                    elif not zap_window_opened and zap_window_error:
+                        view["error"] = zap_window_error
+                return view
+
+            def _guarantee_cleanup() -> None:
+                """Detach every session and resume a suspended spawn (idempotent).
+
+                Runs on the failure paths (before the events are persisted, so
+                the runtime record reflects the final device state) and again
+                from the finally as the last-resort guarantee for paths that
+                never reached an except handler.
+                """
+                nonlocal cleanup_done, main_detached, spawn_resumed, detaching
+                if cleanup_done:
+                    return
+                if child_added_cb is not None and callable(getattr(dev, "off", None)):
+                    _bounded(lambda: dev.off("child-added", child_added_cb),
+                             _DETACH_TIMEOUT_SEC, "child-added-off")
+                with child_lock:
+                    detaching = True
+                    child_snap = list(child_sessions)
+                for csess, _cscript in child_snap:
+                    finished, value = _bounded(
+                        lambda s=csess: s.detach(), _DETACH_TIMEOUT_SEC, "child-detach"
+                    )
+                    if isinstance(value, BaseException):
+                        C.warn(f"child session detach failed: {value}")
+                    elif not finished:
+                        C.warn("child session detach timed out; saving results anyway")
+                if main_session is not None:
+                    fin, val = _bounded(main_session.detach, _DETACH_TIMEOUT_SEC, "detach")
+                    main_detached = bool(fin) and not isinstance(val, BaseException)
+                if (not attach) and spawned_pid is not None and not spawn_resumed:
+                    fin, val = _bounded(
+                        lambda p=spawned_pid: dev.resume(p),
+                        _SPAWN_TIMEOUT_SEC, f"failure-resume-{spawned_pid}",
+                    )
+                    spawn_resumed = bool(fin) and not isinstance(val, BaseException)
+                cleanup_done = True
+
             mitm_handle = None
             mitm_mod = None
+            mitm_error: str | None = None
             dyn_completed = False
             attach_dev = dev
             gadget_forward_port: int | None = None
             remote_cleanup: tuple[Any, str] | None = None
             raw_attach_pid: int | None = None
+            main_session: Any = None
+            main_detached = False
+            cleanup_done = False
+            spawn_resumed = False
+            # Instrumentation-state record stamped onto findings.json under
+            # ``runtime``: an attached session whose agent never loaded (or
+            # whose hooks never installed) must not read as a measured run.
+            runtime_state: dict[str, Any] = {
+                "attach_requested": True,
+                "attached": False,
+                "agent_loaded": False,
+            }
             try:
                 if use_mitmproxy:
                     from .. import mitmproxy_plugin as MP
@@ -424,6 +544,7 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                             max_timeout=(float(duration) + 30.0) if duration else None,
                         )
                     except Exception as exc:
+                        mitm_error = f"mitmproxy unavailable: {C.redact(str(exc))[:120]}"
                         C.warn(f"mitmproxy unavailable ({exc}); continuing without the proxy")
                         mitm_handle = None
 
@@ -435,6 +556,8 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                     )
                     pid = attached_pid
                     spawned_pid = attached_pid if attached_pid > 0 else None
+                    runtime_state["mode"] = "attach"
+                    runtime_state["attached"] = True
                 else:
                     # Spawn suspended, attach, install hooks, then resume.  Because the Java
                     # bridge is embedded in the script, the installers run as soon as ART is
@@ -465,9 +588,20 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                             f"attach did not return within {_SPAWN_TIMEOUT_SEC:g}s"
                         )
                     session = attach_val
+                    runtime_state["mode"] = "spawn"
+                    runtime_state["attached"] = True
+                # The session exists but the agent is not loaded yet: the pid
+                # is *observed*, not instrumented.  Keeping it out of
+                # instrumented_pids here means a failed agent load below still
+                # surfaces as an uninstrumented-process coverage gap instead
+                # of a pid that was never measured reading as covered.
                 if spawned_pid is not None:
                     with child_lock:
-                        instrumented_pids.add(spawned_pid)
+                        observed_processes.setdefault(
+                            spawned_pid,
+                            {"pid": spawned_pid, "ppid": None, "uid": "", "name": package},
+                        )
+                main_session = session
 
                 if child_gating_requested and attach_dev is not None and not attach:
                     def _on_child_added(child) -> None:
@@ -645,6 +779,13 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                 # Keep a strong reference to the loaded Script for the entire
                 # observation window so Python's cyclic GC cannot collect it.
                 script = load_val  # noqa: F841
+                # The agent loaded: only now does the main pid count as
+                # instrumented.  Accounting before this point would record a
+                # failed agent as measured coverage.
+                if spawned_pid is not None:
+                    with child_lock:
+                        instrumented_pids.add(spawned_pid)
+                runtime_state["agent_loaded"] = True
                 if not attach:
                     res_ok, res_val = _bounded(
                         lambda: dev.resume(pid), _SPAWN_TIMEOUT_SEC, f"resume-{pid}"
@@ -655,6 +796,7 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                         raise RuntimeError(
                             f"resume did not return within {_SPAWN_TIMEOUT_SEC:g}s"
                         )
+                    spawn_resumed = True
                     # Deliver the launch intent if the activity was not started during spawn
                     DYN._launch_app(serial, package, activity)
                 else:
@@ -779,10 +921,13 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                         C.warn("interrupted during detach; saving results")
                     elif isinstance(value, BaseException):
                         pass
+                    else:
+                        main_detached = True
                 except KeyboardInterrupt:
                     C.warn("interrupted during detach; saving results")
                 except Exception:
                     pass
+                cleanup_done = True
 
                 summary = _save_events()
                 if summary:
@@ -829,11 +974,22 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                             reason="passive proxy export failed; no ZAP artefact was written",
                             cfg=c,
                         )
+                    # Persist the export outcome into this target's runtime
+                    # state: a requested proxy whose export failed is a proxy
+                    # error, never "no traffic" coverage.
+                    proxy_view = _proxy_runtime_view()
+                    if proxy_view is not None:
+                        proxy_view["exported"] = bool(zap_export_ok)
+                        if not zap_export_ok:
+                            proxy_view.setdefault(
+                                "error", "passive proxy export failed; no ZAP artefact was written")
+                        _stamp_runtime_proxy(outdir, proxy_view)
                 dyn_completed = True
             except KeyboardInterrupt:
                 # A Ctrl-C outside the guarded sections stops the whole stage, but
                 # never without the evidence and the cleanup below.
                 C.warn(f"interrupted during {package}; saving results")
+                _guarantee_cleanup()
                 _save_events()
                 raise
             except Exception as exc:
@@ -842,6 +998,7 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                 # cleanup and its log line, and the remaining targets still run:
                 # one uncooperative APK must not discard the whole batch.
                 C.err(f"{package}: instrumentation failed: {C.redact(str(exc))}")
+                _guarantee_cleanup()
                 _save_events()
                 target_failures[str(orig_apk)] = (
                     f"{package}: instrumentation failed: {C.redact(str(exc))}"
@@ -849,6 +1006,8 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                 failed = True
             finally:
                 if mitm_handle is not None and mitm_mod is not None:
+                    mitm_exported = False
+                    mitm_failure = ""
                     if dyn_completed:
                         try:
                             mitm_doc = mitm_mod.finish_live_proxy(
@@ -859,6 +1018,7 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                                 cfg=c,
                                 persist=True,
                             )
+                            mitm_exported = mitm_doc is not None
                             if mitm_doc is not None:
                                 C.record_stage_status(
                                     base,
@@ -867,26 +1027,43 @@ def run(apks: list[Path], pkg: str | None = None, duration: int | None = None,
                                     artefacts=[mitm_mod.ARTEFACT_NAME],
                                     cfg=c,
                                 )
+                            else:
+                                mitm_failure = "mitmproxy finish produced no artefact"
                         except Exception as mexc:
+                            mitm_failure = C.redact(str(mexc)) or "mitmproxy finish failed"
                             C.warn(f"mitmproxy finish failed: {mexc}")
                             mitm_mod.abort_live_proxy(mitm_handle)
                             C.record_stage_status(
                                 base,
                                 "mitmproxy",
                                 "error",
-                                reason=C.redact(str(mexc)) or "mitmproxy finish failed",
+                                reason=mitm_failure,
                                 cfg=c,
                             )
                     else:
+                        mitm_failure = "aborted due to dynamic instrumentation failure or interrupt"
                         mitm_mod.abort_live_proxy(mitm_handle)
                         C.record_stage_status(
                             base,
                             "mitmproxy",
                             "error",
-                            reason="aborted due to dynamic instrumentation failure or interrupt",
+                            reason=mitm_failure,
                             cfg=c,
                         )
+                    proxy_view = _proxy_runtime_view()
+                    if proxy_view is not None:
+                        proxy_view["exported"] = mitm_exported
+                        if not mitm_exported:
+                            proxy_view.setdefault("error", mitm_failure)
+                        _stamp_runtime_proxy(outdir, proxy_view)
                     mitm_handle = None
+                if not cleanup_done:
+                    # Last-resort guarantee for paths that reached neither the
+                    # success teardown nor an except handler (e.g. a failure
+                    # between them): the idempotent cleanup detaches every
+                    # session and resumes a suspended spawn, so no path can
+                    # leave the app frozen under a live session.
+                    _guarantee_cleanup()
                 if remote_cleanup is not None:
                     r_mgr, r_addr = remote_cleanup
                     try:

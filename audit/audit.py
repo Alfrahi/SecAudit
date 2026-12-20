@@ -897,7 +897,8 @@ def _run_dynamic_stage(
                     ios_kwargs = {"attach": True} if attach else {}
                     try:
                         return run_ios_dynamic([], pkg=pkg, duration=duration, opts=opts,
-                                               cfg=cfg, **ios_kwargs)
+                                               cfg=cfg, via_proxy=via_proxy,
+                                               proxy_engine=proxy_engine, **ios_kwargs)
                     except C.StageFailure as exc:
                         # A --pkg-only run has no target path, so the driver
                         # keys its declared failures by bundle id while the
@@ -960,6 +961,8 @@ def _run_dynamic_stage(
                         duration=duration,
                         opts=opts,
                         cfg=cfg,
+                        via_proxy=via_proxy,
+                        proxy_engine=proxy_engine,
                         **ios_kwargs,
                     )
                 except C.StageFailure as exc:

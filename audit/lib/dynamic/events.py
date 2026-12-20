@@ -831,6 +831,24 @@ def _collect_keys(findings: list[dict], cfg: dict | None = None) -> dict:
                         f"target spawned uninstrumented process '{proc_name}' (pid={proc_pid}); "
                         f"dynamic.enable_child_gating={cg} (Zygote-forked or post-spawn PID not attached)"
                     )
+                elif ev_name in ("objc_unavailable", "native_ssl_hook_unavailable",
+                                 "sec_export_missing"):
+                    # iOS bootstrap failures arrive on the shared _util channel
+                    # (the ObjC bridge is gone, the native TLS module could not
+                    # be hooked, a Security.framework export is absent): each
+                    # names a surface whose hooks did not run, so they are
+                    # coverage gaps rather than silence.
+                    sev, title, confidence = "info", f"Hook unavailable: {ev_name}", "confirmed"
+                    masvs, rule = "", "DYN-COVERAGE-GAP"
+                    if ev_name == "objc_unavailable":
+                        evidence = "Objective-C runtime unavailable; ObjC class hooks did not install"
+                    elif ev_name == "native_ssl_hook_unavailable":
+                        evidence = f"native TLS hooks unavailable: module={d.get('module')}"
+                    else:
+                        evidence = (
+                            f"Security export {d.get('symbol') or 'unknown'} not found in "
+                            f"module={d.get('module') or 'Security'}; its hooks did not run"
+                        )
                 elif ev_name in ("installer_error", "perform_error", "boot_error",
                          "java_bridge_missing", "frida_error"):
                     sev, title, confidence = "low", f"Hook error ({ev_name})", "confirmed"

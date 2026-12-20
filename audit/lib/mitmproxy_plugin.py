@@ -1121,6 +1121,38 @@ def decode_mitm_capture(
         return flows, ver
 
 
+def _target_is_ios(apk_path: Path | None, workdir: Path) -> bool:
+    """True when the scan target is an iOS bundle rather than an Android APK.
+
+    The live capture path is ADB/Monkey-based and Android-only; iOS targets
+    may still be analysed from an offline capture file.  Detection uses the
+    target file's extension and the work directory's inventory record (the
+    iOS inventory stage stamps ``platform: "ios"``), never a guess.
+    """
+    if apk_path is not None and Path(apk_path).suffix.lower() == ".ipa":
+        return True
+    inv = C.read_json(Path(workdir) / "inventory.json")
+    if isinstance(inv, dict):
+        if str(inv.get("platform") or "").strip().lower() == "ios":
+            return True
+        scan_type = str(inv.get("scan_type") or "").strip().lower()
+        if scan_type in ("ipa", "ios"):
+            return True
+    return False
+
+
+def _reject_live_capture_for_ios(apk_path: Path | None, workdir: Path) -> None:
+    """Refuse the Android-only live capture path for an iOS target."""
+    if _target_is_ios(apk_path, workdir):
+        raise MitmproxyStageError(
+            "live mitmproxy capture requires an Android device/emulator; this "
+            "target is an iOS bundle. Provide an offline capture file "
+            "(.har/.jsonl/.json/.mitm) via analyzers.mitmproxy.capture_file "
+            "for iOS traffic analysis",
+            outcome="unavailable",
+        )
+
+
 def _validate_loopback_host(raw: Any, *, ipv4_only: bool = False) -> str:
     host = str(raw or DEFAULT_LISTEN_HOST).strip() or DEFAULT_LISTEN_HOST
     if host.lower() == "localhost":
@@ -1632,6 +1664,7 @@ def start_live_proxy(
     """Start an isolated loopback ``mitmdump`` listener for an external Frida session."""
     from contextlib import ExitStack
 
+    _reject_live_capture_for_ios(None, workdir)
     configured_mode(cfg)
     sec = _mitmproxy_cfg(cfg)
     host = _validate_loopback_host(sec.get("listen_host", DEFAULT_LISTEN_HOST), ipv4_only=True)
@@ -1759,6 +1792,7 @@ def capture_live_passive(
     max_timeout: float | None = None,
 ) -> tuple[list[dict[str, Any]], str, dict[str, Any]]:
     """Run bounded loopback ``mitmdump --mode regular`` observer capture on device."""
+    _reject_live_capture_for_ios(apk_path, workdir)
     configured_mode(cfg)
     sec = _mitmproxy_cfg(cfg)
     host = _validate_loopback_host(sec.get("listen_host", DEFAULT_LISTEN_HOST), ipv4_only=True)

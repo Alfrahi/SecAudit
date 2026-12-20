@@ -1072,5 +1072,100 @@ class TestMitmproxyDeviceShellQuoting(unittest.TestCase):
                          shlex.quote(pkg))
 
 
+class TestMitmproxyPlatformGate(unittest.TestCase):
+    """Live capture is Android-only; iOS targets are refused explicitly and
+    keep the platform-neutral offline analysis path."""
+
+    def setUp(self):
+        self._old_cfg = copy.deepcopy(dict(C.CONFIG))
+        self.td = tempfile.TemporaryDirectory()
+        self.root = Path(self.td.name)
+        self.work = self.root / "work"
+        self.work.mkdir()
+
+    def tearDown(self):
+        C.CONFIG.clear()
+        C.CONFIG.update(self._old_cfg)
+        self.td.cleanup()
+
+    def _cfg(self) -> dict:
+        return {
+            "paths": {"work": str(self.work), "reports": str(self.root / "reports")},
+            "analyzers": {"mitmproxy": {"enabled": True, "duration_sec": 1, "timeout_sec": 30}},
+        }
+
+    def test_live_capture_refuses_ipa_target_without_touching_a_device(self):
+        # An .ipa workdir must never reach the ADB/Monkey live path: the gate
+        # fires before any device selection or subprocess, with an explicit
+        # unavailable outcome naming the offline alternative.
+        ipa = self.root / "app.ipa"
+        ipa.write_bytes(b"PK\x03\x04ipa")
+        wd = self.work / "com.example.iosapp"
+        wd.mkdir(parents=True)
+        C.write_json(wd / "inventory.json", {
+            "platform": "ios", "package": "com.example.iosapp",
+            "bundle_id": "com.example.iosapp",
+        })
+        with mock.patch.object(MP, "_select_device", side_effect=AssertionError("device selected")), \
+                mock.patch("subprocess.Popen", side_effect=AssertionError("mitmdump started")):
+            with self.assertRaises(MP.MitmproxyStageError) as ctx:
+                MP.scan_apk(ipa, wd, cfg=self._cfg())
+        self.assertEqual(ctx.exception.outcome, "unavailable")
+        self.assertIn("Android", str(ctx.exception))
+        self.assertIn("capture_file", str(ctx.exception))
+
+    def test_live_capture_refuses_ios_inventory_for_apk_suffix(self):
+        # The inventory record is authoritative even when the file suffix is
+        # not .ipa (e.g. a renamed bundle in an existing workdir).
+        apk = self.root / "app.apk"
+        apk.write_bytes(b"PK\x03\x04apk")
+        wd = self.work / "com.example.iosapp2"
+        wd.mkdir(parents=True)
+        C.write_json(wd / "inventory.json", {"platform": "ios", "package": "com.example.iosapp2"})
+        with mock.patch.object(MP, "_select_device", side_effect=AssertionError("device selected")):
+            with self.assertRaises(MP.MitmproxyStageError) as ctx:
+                MP.scan_apk(apk, wd, cfg=self._cfg())
+        self.assertEqual(ctx.exception.outcome, "unavailable")
+
+    def test_android_inventory_is_not_rejected(self):
+        # The gate must be narrow: an Android workdir proceeds past the
+        # platform check (it then fails later on the missing mitmdump binary,
+        # which is the pre-existing unavailable behaviour).
+        apk = self.root / "app.apk"
+        apk.write_bytes(b"PK\x03\x04apk")
+        wd = self.work / "com.example.androidapp"
+        wd.mkdir(parents=True)
+        C.write_json(wd / "inventory.json", {"package": "com.example.androidapp"})
+        with mock.patch.object(MP, "mitmdump_bin",
+                               side_effect=MP.MitmproxyStageError("mitmdump binary not found on PATH: mitmdump",
+                                                                  outcome="unavailable")):
+            with self.assertRaises(MP.MitmproxyStageError) as ctx:
+                MP.scan_apk(apk, wd, cfg=self._cfg())
+        self.assertEqual(ctx.exception.outcome, "unavailable")
+        self.assertNotIn("Android device", str(ctx.exception))
+
+    def test_offline_capture_still_parses_for_ios_target(self):
+        # The platform-neutral offline analysis path is untouched: an iOS
+        # workdir with a capture file parses it without any device.
+        ipa = self.root / "app.ipa"
+        ipa.write_bytes(b"PK\x03\x04ipa")
+        wd = self.work / "com.example.iosapp"
+        wd.mkdir(parents=True)
+        C.write_json(wd / "inventory.json", {"platform": "ios", "package": "com.example.iosapp"})
+        har = {
+            "log": {"entries": [{
+                "request": {"method": "GET", "url": "http://api.example.invalid/login",
+                            "headers": [{"name": "Authorization", "value": "Bearer abc"}]},
+                "response": {"status": 200, "headers": []},
+            }]},
+        }
+        capture = wd / "dynamic" / "mitmproxy"
+        capture.mkdir(parents=True)
+        (capture / "flows.har").write_text(json.dumps(har), encoding="utf-8")
+        res = MP.scan_apk(ipa, wd, cfg=self._cfg())
+        self.assertTrue(res["offline"])
+        self.assertEqual(res["findings"][0]["rule_id"], "MITM-CLEARTEXT-CREDENTIALS")
+
+
 if __name__ == "__main__":
     unittest.main()

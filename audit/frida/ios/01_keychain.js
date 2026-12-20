@@ -306,7 +306,12 @@ __register(function () {
 
   function _attachSecItem(symName, evName, argIndices) {
     var addr = _findSecurityExport(symName);
-    if (!addr) return;
+    if (!addr) {
+      // Absent export means this surface's hooks never ran: report it as a
+      // coverage gap instead of leaving the keychain silently unobserved.
+      __send('_util', { event: 'sec_export_missing', module: 'Security', symbol: symName });
+      return;
+    }
     var indices = argIndices || [0];
     try {
       Interceptor.attach(addr, {
@@ -359,6 +364,13 @@ __register(function () {
 
   try {
     var aclCreateAddr = _findSecurityExport('SecAccessControlCreateWithFlags');
+    if (!aclCreateAddr) {
+      __send('_util', {
+        event: 'sec_export_missing',
+        module: 'Security',
+        symbol: 'SecAccessControlCreateWithFlags'
+      });
+    }
     if (aclCreateAddr) {
       Interceptor.attach(aclCreateAddr, {
         onEnter: function (args) {
