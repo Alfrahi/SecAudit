@@ -2,6 +2,7 @@
 
 import json
 import os
+import struct
 import sys
 import tempfile
 import unittest
@@ -139,6 +140,45 @@ class TestInventoryWorkDirOwnership(unittest.TestCase):
                              "/apks/other.apk")
 
 
+def _build_zip_with_signing_block(*, with_block: bool) -> bytes:
+    """Build a minimal ZIP whose layout a real APK signing block would fit.
+
+    Layout: one local file entry, an optional APK Signing Block (framed by
+    matching uint64 size fields, a v2 signature pair and the 16-byte magic),
+    the Central Directory, and an End Of Central Directory record whose
+    offsets/sizes describe the preceding bytes exactly.
+    """
+    name = b"a.txt"
+    data = b"hello"
+    local = (
+        b"PK\x03\x04"
+        + struct.pack("<HHHHHIIIHH", 20, 0, 0, 0, 0, 0, len(data), 0, len(name), 0)
+        + name + data
+    )
+    cd_entry = (
+        b"PK\x01\x02"
+        + struct.pack(
+            "<HHHHHHIIIHHHHHII",
+            20, 20, 0, 0, 0, 0, 0, len(data), 0, len(name), 0, 0, 0, 0, 0, 0,
+        )
+        + name
+    )
+    block = b""
+    if with_block:
+        pair_payload = b"\x00" * 32
+        pair = struct.pack("<QI", 4 + len(pair_payload), 0x7109871A) + pair_payload
+        block_size = len(pair) + 24
+        block = (
+            struct.pack("<Q", block_size) + pair
+            + struct.pack("<Q", block_size) + b"APK Sig Block 42"
+        )
+    cd_offset = len(local) + len(block)
+    eocd = b"PK\x05\x06" + struct.pack(
+        "<HHHHIIH", 0, 0, 1, 1, len(cd_entry), cd_offset, 0
+    )
+    return local + block + cd_entry + eocd
+
+
 class TestInventoryCert(unittest.TestCase):
     """Signer-cert extraction; every tool invocation is mocked so the fast
     suite never shells out to apksigner/keytool."""
@@ -149,9 +189,9 @@ class TestInventoryCert(unittest.TestCase):
         apk_path = ROOT / "apks" / "sec-fixture-vuln.apk"
         self.assertTrue(apk_path.is_file(), f"tracked fixture APK missing: {apk_path}")
 
-    def test_cert_info_fallback_keytool_with_signing_block(self):
-        """keytool fallback: DN parsing plus v2+ detection from the APK Sig
-        Block magic bytes."""
+    def test_cert_info_keytool_structural_signing_block(self):
+        """keytool fallback: DN parsing plus v2+ detection from a structurally
+        valid APK signing block sitting before the Central Directory."""
         fake_keytool = CompletedProcess(
             args=["keytool", "-printcert", "-jarfile", "synthetic.apk"],
             returncode=0,
@@ -160,7 +200,7 @@ class TestInventoryCert(unittest.TestCase):
         )
         with tempfile.TemporaryDirectory() as td:
             apk_path = Path(td) / "synthetic.apk"
-            apk_path.write_bytes(b"PK\x03\x04" + b"\x00" * 16 + b"APK Sig Block 42" + b"\x00" * 16)
+            apk_path.write_bytes(_build_zip_with_signing_block(with_block=True))
             with mock.patch("lib.inventory.apksigner_bin", return_value=None), \
                  mock.patch("lib.inventory.keytool_bin", return_value="/bin/keytool"), \
                  mock.patch.object(C, "run", return_value=fake_keytool):
@@ -170,10 +210,45 @@ class TestInventoryCert(unittest.TestCase):
         self.assertIn("v2+ (APK Sig Block)", info.get("schemes", []))
         self.assertFalse(info.get("v1_only"))
 
+    def test_cert_info_keytool_magic_bytes_outside_signing_block_are_not_modern(self):
+        """A b'APK Sig Block 42' string that is not a structurally valid signing
+        block (wrong position, broken frame, no v2 pair) must not produce a
+        modern-signing claim: the fallback stays at v1-only evidence."""
+        fake_keytool = CompletedProcess(
+            args=["keytool", "-printcert", "-jarfile", "synthetic.apk"],
+            returncode=0,
+            stdout="Owner: CN=Legacy\nValid from: 2026\nSHA256: AB:CD\n",
+            stderr="",
+        )
+        cases = [
+            # Magic bytes inside file content, not framed as a signing block.
+            b"PK\x03\x04" + b"\x00" * 16 + b"APK Sig Block 42" + b"\x00" * 16,
+            # A frame whose size fields disagree.
+            struct.pack("<Q", 999) + struct.pack("<QI", 36, 0x7109871A) + b"\x00" * 32
+            + struct.pack("<Q", 24) + b"APK Sig Block 42",
+            # A framed block without any v2 signature pair.
+            struct.pack("<Q", 24) + struct.pack("<QI", 4, 0xDEADBEEF)
+            + struct.pack("<Q", 24) + b"APK Sig Block 42",
+        ]
+        for idx, payload in enumerate(cases):
+            with self.subTest(case=idx):
+                with tempfile.TemporaryDirectory() as td:
+                    apk_path = Path(td) / "synthetic.apk"
+                    apk_path.write_bytes(payload)
+                    with mock.patch("lib.inventory.apksigner_bin", return_value=None), \
+                         mock.patch("lib.inventory.keytool_bin", return_value="/bin/keytool"), \
+                         mock.patch.object(C, "run", return_value=fake_keytool):
+                        info = INV._cert_info(apk_path)
+                self.assertEqual(info.get("schemes"), ["v1 (JAR)"])
+                self.assertTrue(info.get("v1_only"))
+                self.assertNotIn("verification", info)  # keytool identity path: no failure state
+
     def test_cert_info_falls_back_to_keytool_when_apksigner_fails(self):
-        """A non-zero apksigner run must fall through to keytool, not abort."""
+        """A non-zero apksigner run records the verification state and a
+        best-effort keytool identity, and never claims a signing scheme."""
         failed_apksigner = CompletedProcess(
-            args=["apksigner"], returncode=1, stdout="", stderr="verify failed")
+            args=["apksigner"], returncode=1, stdout="",
+            stderr="DOES NOT VERIFY\nERROR: META-INF/MANIFEST.MF entry is malformed")
         fake_keytool = CompletedProcess(
             args=["keytool"], returncode=0, stdout="Owner: CN=Fallback\n", stderr="")
         with tempfile.TemporaryDirectory() as td:
@@ -189,8 +264,45 @@ class TestInventoryCert(unittest.TestCase):
         self.assertGreaterEqual(len(commands), 2)
         self.assertIn("verify", commands[0])
         self.assertIn("-printcert", commands[-1])
-        self.assertEqual(info.get("source"), "keytool")
         self.assertIn("CN=Fallback", "".join(info.get("signer_dn", [])))
+        self.assertEqual(info.get("verification"), "invalid_signature")
+        self.assertEqual(info.get("schemes"), [])
+        self.assertFalse(info.get("v1_only"))
+        # No scheme finding may be derived from a failed verification.
+        self.assertIsNone(S._signing_scheme_finding({"cert": info}))
+
+    def test_cert_info_verification_states_are_distinguished(self):
+        """Tool-level failure, a rejected signature, an unsigned artifact, and
+        missing tooling are distinct states; dual tool failure is not reported
+        as missing tools."""
+        cases = [
+            # Tool could not complete verification (no rejection markers).
+            ("verification_failed", CompletedProcess(
+                args=["apksigner"], returncode=1, stdout="", stderr="kaboom: internal error")),
+            # Tool ran and judged the signatures invalid.
+            ("invalid_signature", CompletedProcess(
+                args=["apksigner"], returncode=1, stdout="", stderr="DOES NOT VERIFY\nERROR: bad digest")),
+            # Artifact carries no signing data at all.
+            ("unsigned", CompletedProcess(
+                args=["apksigner"], returncode=1, stdout="",
+                stderr="DOES NOT VERIFY\nERROR: Missing META-INF/MANIFEST.MF")),
+        ]
+        for expected_state, failed_apksigner in cases:
+            with self.subTest(state=expected_state):
+                # Both tools present, both fail: not a missing-tools state.
+                failing_keytool = CompletedProcess(
+                    args=["keytool"], returncode=1, stdout="", stderr="no certificates")
+                with tempfile.TemporaryDirectory() as td:
+                    apk_path = Path(td) / "failed.apk"
+                    apk_path.write_bytes(b"PK\x03\x04" + b"\x00" * 64)
+                    with mock.patch("lib.inventory.apksigner_bin", return_value="/bin/apksigner"), \
+                         mock.patch("lib.inventory.keytool_bin", return_value="/bin/keytool"), \
+                         mock.patch.object(C, "run", side_effect=[failed_apksigner, failing_keytool]):
+                        info = INV._cert_info(apk_path)
+                self.assertEqual(info.get("verification"), expected_state)
+                self.assertEqual(info.get("schemes"), [])
+                self.assertNotIn("neither apksigner nor keytool found", str(info.get("error")))
+                self.assertIsNone(S._signing_scheme_finding({"cert": info}))
 
     def test_cert_info_errors_when_no_signing_tools(self):
         with tempfile.TemporaryDirectory() as td:
@@ -200,6 +312,8 @@ class TestInventoryCert(unittest.TestCase):
                  mock.patch("lib.inventory.keytool_bin", return_value=None):
                 info = INV._cert_info(apk_path)
         self.assertEqual(info.get("error"), "neither apksigner nor keytool found")
+        self.assertEqual(info.get("verification"), "tool_unavailable")
+        self.assertIsNone(S._signing_scheme_finding({"cert": info}))
 
     def test_cert_info_parses_apksigner_output(self):
         """apksigner output is parsed without an SDK: every signer, all
@@ -311,9 +425,18 @@ class TestInventoryCert(unittest.TestCase):
         self.assertEqual(info.get("source"), "keytool")
         self.assertEqual(info.get("sha256_cert"), "")
 
+    def test_structural_signing_block_on_tracked_fixtures(self):
+        """The structural signing-block check accepts the real v2-signed
+        fixture and rejects the v1-only one, with no tooling involved."""
+        v2_apk = ROOT / "apks" / "sec-fixture-vuln.apk"
+        v1_apk = ROOT / "apks" / "sec-fixture-v1only.apk"
+        self.assertTrue(v2_apk.is_file() and v1_apk.is_file())
+        self.assertTrue(INV._has_structural_apk_signing_block(v2_apk))
+        self.assertFalse(INV._has_structural_apk_signing_block(v1_apk))
+
     def test_cert_info_v1_only_when_no_signing_block(self):
-        """keytool fallback without the APK Sig Block magic reports v1-only;
-        the apksigner path never inspects the magic bytes, so this must go
+        """keytool fallback without a structurally valid signing block reports
+        v1-only; the apksigner path never inspects raw bytes, so this must go
         through keytool."""
         fake_keytool = CompletedProcess(
             args=["keytool"], returncode=0,
@@ -329,7 +452,10 @@ class TestInventoryCert(unittest.TestCase):
         self.assertTrue(info.get("v1_only"))
         self.assertEqual(info.get("schemes"), ["v1 (JAR)"])
 
-    def test_keytool_fallback_chunk_straddle(self):
+    def test_keytool_fallback_magic_straddling_read_windows_is_not_modern(self):
+        """A signing-block magic string split across read windows proves
+        nothing on its own; only a structurally valid block before the Central
+        Directory may claim a modern scheme."""
         magic = b"APK Sig Block 42"
         offset = 65536 - 8
         payload = b"X" * offset + magic + b"Y" * 1000
@@ -349,8 +475,8 @@ class TestInventoryCert(unittest.TestCase):
                  mock.patch("lib.inventory.keytool_bin", return_value="/bin/keytool"), \
                  mock.patch.object(C, "run", return_value=fake_keytool):
                 info = INV._cert_info(apk_path)
-                self.assertFalse(info.get("v1_only"))
-                self.assertIn("v2+ (APK Sig Block)", info.get("schemes", []))
+                self.assertTrue(info.get("v1_only"))
+                self.assertEqual(info.get("schemes"), ["v1 (JAR)"])
 
 
 class TestBadgingScalarParsing(unittest.TestCase):
@@ -413,6 +539,211 @@ class TestManifestPermissionsAndNetcfg(unittest.TestCase):
         issues = S._netcfg_findings(ROOT / "audit" / "fixtures" / "res")
         self.assertTrue(any(i["issue"] == "trusts user-installed CAs" for i in issues))
         self.assertTrue(any("base-config cleartext" in i["issue"] for i in issues))
+
+    def test_nested_domain_config_cleartext_and_pinsets(self):
+        # domain-config elements nest: a child inherits its parent's cleartext
+        # permission, and pin-sets may live in nested configs and directly
+        # under base-config.  Recursive trust-anchor scanning must keep
+        # working unchanged.
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            xml_dir = root / "res" / "xml"
+            xml_dir.mkdir(parents=True)
+            (xml_dir / "network_security_config.xml").write_text(
+                '<?xml version="1.0" encoding="utf-8"?>\n'
+                "<network-security-config>\n"
+                '  <base-config>\n'
+                "    <pin-set expiration=\"2028-01-01\">\n"
+                '      <pin digest="SHA-256">AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=</pin>\n'
+                '      <pin digest="SHA-256">BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=</pin>\n'
+                "    </pin-set>\n"
+                "  </base-config>\n"
+                '  <domain-config cleartextTrafficPermitted="true">\n'
+                "    <domain>parent.example.com</domain>\n"
+                "    <domain-config>\n"
+                "      <domain>nested.example.com</domain>\n"
+                "      <pin-set expiration=\"2028-01-01\">\n"
+                '        <pin digest="SHA-1">CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC=</pin>\n'
+                "      </pin-set>\n"
+                "    </domain-config>\n"
+                "  </domain-config>\n"
+                "</network-security-config>"
+            )
+            issues = S._netcfg_findings(root)
+            self.assertTrue(any(i["issue"] == "base-config cleartextTrafficPermitted=true" for i in issues) is False)
+            self.assertTrue(any(
+                i["issue"] == "domain-config cleartextTrafficPermitted=true"
+                and i.get("host") == "parent.example.com"
+                for i in issues
+            ))
+            self.assertTrue(any(
+                i["issue"] == "domain-config inherits cleartextTrafficPermitted=true"
+                and i.get("host") == "nested.example.com"
+                for i in issues
+            ), "a nested domain-config inherits its parent's cleartext permission")
+            # Base-config pin-set (positive) and nested weak pin-set both surface.
+            self.assertEqual(sum(1 for i in issues if i["issue"] == "pin-set present"), 2)
+            self.assertTrue(any(i.get("tag") == "pin_strength" and "SHA-1" in i["issue"] for i in issues))
+
+            mf = {
+                "package_attr": "com.example",
+                "custom_perms": [],
+                "flags": {"networkSecurityConfig": "@xml/network_security_config"},
+                "sdk": {"targetSdkVersion": "34"},
+                "components": [],
+            }
+            findings = S.manifest_findings(mf, issues, None)
+            self.assertTrue(any(f.rule_id == "MANIFEST-NETSEC-CFG" for f in findings))
+            self.assertTrue(any(
+                f.rule_id == "MANIFEST-PINNING" and f.extra.get("positive") for f in findings
+            ))
+
+    def test_netsec_debug_overrides_follow_debuggability_not_signing(self):
+        # debug-overrides sections are honoured only while the app is
+        # debuggable: a non-debuggable v1-only (or unknown-signing) build must
+        # not raise active debug severity.  An unreadable flags container is
+        # unknown, never silently non-debuggable.
+        self.assertIsNone(S.debuggable_state({"flags": "not-a-dict"}))
+        self.assertIsNone(S.debuggable_state(None))
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            xml_dir = root / "res" / "xml"
+            xml_dir.mkdir(parents=True)
+            (xml_dir / "network_security_config.xml").write_text(
+                '<?xml version="1.0" encoding="utf-8"?>\n'
+                "<network-security-config>\n"
+                "  <debug-overrides>\n"
+                "    <trust-anchors>\n"
+                '      <certificates src="user" />\n'
+                "    </trust-anchors>\n"
+                "  </debug-overrides>\n"
+                "</network-security-config>"
+            )
+            net_issues = S._netcfg_findings(root)
+            v1_inv = {"cert": {"schemes": ["v1 (JAR)"], "v1_only": True}}
+            unknown_inv = {"cert": {"schemes": []}}
+
+            for inv, label in ((v1_inv, "v1-only"), (unknown_inv, "unknown signing")):
+                with self.subTest(signing=label):
+                    data = {
+                        "flags": {},
+                        "sdk": {"targetSdkVersion": "35"},
+                        "components": [],
+                        "custom_perms": [],
+                        "uses_permissions": [],
+                    }
+                    findings = S.manifest_findings(data, net_issues, None, inv=inv)
+                    netsec = [f for f in findings if f.rule_id == "MANIFEST-NETSEC-CFG"]
+                    self.assertEqual(len(netsec), 1)
+                    self.assertEqual(
+                        netsec[0].severity, "info",
+                        "debug-only sections are inert without android:debuggable",
+                    )
+                    self.assertIn("debug_only_issues", netsec[0].extra)
+
+            data_debug = {
+                "flags": {"debuggable": "true"},
+                "sdk": {"targetSdkVersion": "35"},
+                "components": [],
+                "custom_perms": [],
+                "uses_permissions": [],
+            }
+            findings = S.manifest_findings(data_debug, net_issues, None, inv=v1_inv)
+            netsec = [f for f in findings if f.rule_id == "MANIFEST-NETSEC-CFG"]
+            self.assertEqual(netsec[0].severity, "high")
+
+    def test_cleartext_attribute_contradicted_by_netsec_is_context(self):
+        # On API 24+ the network security config overrides the manifest
+        # attribute; when the config explicitly disables cleartext the
+        # attribute is recorded as configuration context, not a confirmed
+        # cleartext defect.
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            xml_dir = root / "res" / "xml"
+            xml_dir.mkdir(parents=True)
+            (xml_dir / "network_security_config.xml").write_text(
+                '<?xml version="1.0" encoding="utf-8"?>\n'
+                "<network-security-config>\n"
+                '  <base-config cleartextTrafficPermitted="false"/>\n'
+                "</network-security-config>"
+            )
+            net_issues = S._netcfg_findings(root)
+            self.assertTrue(any(n.get("tag") == "cleartext_disabled" for n in net_issues))
+            mf = {
+                "flags": {
+                    "usesCleartextTraffic": "true",
+                    "networkSecurityConfig": "@xml/network_security_config",
+                },
+                "sdk": {"targetSdkVersion": "34"},
+                "components": [],
+                "custom_perms": [],
+            }
+            findings = S.manifest_findings(mf, net_issues, None)
+            cleartext = [f for f in findings if f.rule_id == "MANIFEST-CLEARTEXT"]
+            self.assertEqual(len(cleartext), 1)
+            self.assertEqual(cleartext[0].confidence, "potential")
+            self.assertEqual(cleartext[0].severity, "info")
+            self.assertIn("contradicted", cleartext[0].evidence)
+            # The explicit config prohibition itself is never scored as a
+            # network weakness.
+            self.assertFalse(any(f.rule_id == "MANIFEST-NETSEC-CFG" for f in findings))
+
+    def test_legacy_cleartext_default_is_contextual_lead(self):
+        # Before API 28 cleartext is permitted by default; without any
+        # configuring attribute or netsec the effective default is surfaced as
+        # a potential lead (configuration context, never proven traffic).
+        def _findings(target: str) -> list:
+            mf = {
+                "flags": {},
+                "sdk": {"targetSdkVersion": target},
+                "components": [],
+                "custom_perms": [],
+            }
+            return S.manifest_findings(mf, [], None)
+
+        legacy = [f for f in _findings("27") if f.rule_id == "MANIFEST-CLEARTEXT"]
+        self.assertEqual(len(legacy), 1)
+        self.assertEqual(legacy[0].confidence, "potential")
+        self.assertEqual(legacy[0].severity, "info")
+        self.assertIn("platform default permits cleartext", legacy[0].evidence)
+        self.assertFalse(any(f.rule_id == "MANIFEST-CLEARTEXT" for f in _findings("28")))
+
+    def test_fileprovider_paths_require_provider_reference(self):
+        # Confirmed broad-grant exposure requires a provider whose meta-data
+        # references the resource; an orphan <paths> XML is an informational
+        # lead only.
+        orphan_xml = '<paths><root-path name="all" path="/"/></paths>'
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            xml_dir = root / "res" / "xml"
+            xml_dir.mkdir(parents=True)
+            (xml_dir / "file_paths.xml").write_text(orphan_xml)
+
+            orphan_mf = {"flags": {}, "components": [], "custom_perms": []}
+            orphan = S._paths_finding(root, orphan_mf)
+            self.assertIsNotNone(orphan)
+            self.assertEqual(orphan.confidence, "potential")
+            self.assertEqual(orphan.severity, "info")
+            self.assertIn("no provider references", orphan.evidence)
+            self.assertFalse(orphan.extra.get("provider_referenced"))
+
+            referenced_mf = {
+                "flags": {},
+                "custom_perms": [],
+                "components": [{
+                    "tag": "provider",
+                    "name": ".Fp",
+                    "exported": True,
+                    "metadata": [{"name": "android.support.FILE_PROVIDER_PATHS",
+                                  "value": "@xml/file_paths"}],
+                }],
+            }
+            referenced = S._paths_finding(root, referenced_mf)
+            self.assertIsNotNone(referenced)
+            self.assertEqual(referenced.confidence, "confirmed")
+            self.assertTrue(referenced.extra.get("provider_referenced"))
+            self.assertIn("declared by .Fp", referenced.evidence)
+            self.assertEqual(referenced.severity, "high")
 
     def test_rule_metadata_reaches_finding_objects(self):
         finding = S._mk("MANIFEST-CLEARTEXT", "confirmed", "evidence")
@@ -793,6 +1124,137 @@ class TestManifestExportedPartition(unittest.TestCase):
         findings = S.manifest_findings(data, [], None)
         self.assertFalse(any(f.rule_id == "MANIFEST-WEAK-PERM-GUARD" for f in findings))
         self.assertFalse(any(f.rule_id == "MANIFEST-EXPORTED-NO-PERM" for f in findings))
+
+    def test_custom_normal_guard_links_to_component_without_duplicating_declaration(self):
+        # An app-declared normal-level permission is granted to every
+        # requesting app, so the component it guards is weakly gated: the
+        # linkage is reported for the component while the declaration keeps
+        # its single, unchanged custom-permission finding.
+        data = {
+            "flags": {},
+            "components": [{
+                "tag": "service",
+                "name": "com.example.SyncService",
+                "exported": True,
+                "permission": "com.example.NORMAL_GUARD",
+            }],
+            "deeplinks": [],
+            "custom_perms": [{"name": "com.example.NORMAL_GUARD", "protectionLevel": "normal"}],
+        }
+        findings = S.manifest_findings(data, [], None)
+        custom = [f for f in findings if f.rule_id == "MANIFEST-CUSTOM-PERM"]
+        self.assertEqual(len(custom), 1)
+        self.assertIn("com.example.NORMAL_GUARD", custom[0].evidence)
+        self.assertNotIn("SyncService", custom[0].evidence)
+        weak = [f for f in findings if f.rule_id == "MANIFEST-WEAK-PERM-GUARD"]
+        self.assertEqual(len(weak), 1)
+        self.assertIn("com.example.SyncService", weak[0].evidence)
+        self.assertIn("com.example.NORMAL_GUARD", weak[0].evidence)
+        self.assertEqual(weak[0].extra.get("component"), "com.example.SyncService")
+        self.assertFalse(any(f.rule_id == "MANIFEST-EXPORTED-NO-PERM" for f in findings))
+
+    def test_custom_signature_guard_stays_strong(self):
+        data = {
+            "flags": {},
+            "components": [{
+                "tag": "service",
+                "name": "com.example.SigService",
+                "exported": True,
+                "permission": "com.example.SIG_GUARD",
+            }],
+            "deeplinks": [],
+            "custom_perms": [{"name": "com.example.SIG_GUARD", "protectionLevel": "signature"}],
+        }
+        findings = S.manifest_findings(data, [], None)
+        self.assertFalse(any(f.rule_id == "MANIFEST-WEAK-PERM-GUARD" for f in findings))
+        self.assertFalse(any(f.rule_id == "MANIFEST-EXPORTED-NO-PERM" for f in findings))
+
+    def test_launcher_activity_with_secondary_non_launcher_filter_is_reported(self):
+        # A MAIN/LAUNCHER filter exempts only the launcher entry: a separate
+        # secondary filter with neither a launcher role nor scheme data (so no
+        # deeplink coverage) leaves the component invocable by other apps.
+        data = {
+            "flags": {},
+            "components": [{
+                "tag": "activity",
+                "name": "com.example.MainActivity",
+                "exported": True,
+                "intent_filters": [
+                    {
+                        "actions": ["android.intent.action.MAIN"],
+                        "categories": ["android.intent.category.LAUNCHER"],
+                        "schemes": [],
+                        "has_data": False,
+                    },
+                    {
+                        "actions": ["android.intent.action.SEND"],
+                        "categories": ["android.intent.category.DEFAULT"],
+                        "schemes": [],
+                        "has_data": False,
+                    },
+                ],
+            }],
+            "deeplinks": [],
+            "custom_perms": [],
+        }
+        findings = S.manifest_findings(data, [], None)
+        no_perm = [f for f in findings if f.rule_id == "MANIFEST-EXPORTED-NO-PERM"]
+        self.assertEqual(len(no_perm), 1)
+        self.assertIn("com.example.MainActivity", no_perm[0].evidence)
+        self.assertIn("secondary intent-filter", no_perm[0].evidence)
+        # The component is no longer presented as launcher-exempt in the
+        # exported inventory, since the exemption no longer covers it.
+        comp_findings = [f for f in findings if f.rule_id == "MANIFEST-EXPORTED-COMPONENTS"]
+        self.assertEqual(len(comp_findings), 1)
+        self.assertNotIn("com.example.MainActivity", comp_findings[0].extra.get("launcher_exempt", []))
+
+    def test_legacy_provider_export_default_models_target_sdk(self):
+        # <provider> without android:exported defaults to exported only while
+        # minSdkVersion or targetSdkVersion is <= 16; from 17 on (and when the
+        # SDK cannot be determined) the default is not exported.  Exercised
+        # through parse_manifest so the modeled default matches real decode
+        # output.
+        def _manifest(min_sdk: str | None, target_sdk: str | None) -> str:
+            sdk_attr = ""
+            if min_sdk or target_sdk:
+                parts = []
+                if min_sdk:
+                    parts.append(f'android:minSdkVersion="{min_sdk}"')
+                if target_sdk:
+                    parts.append(f'android:targetSdkVersion="{target_sdk}"')
+                sdk_attr = "<uses-sdk " + " ".join(parts) + "/>"
+            return (
+                '<?xml version="1.0" encoding="utf-8"?>\n'
+                '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.example">\n'
+                f"  {sdk_attr}\n"
+                "  <application>\n"
+                '    <provider android:name=".LegacyProvider" android:authorities="com.example.legacy"/>\n'
+                "  </application>\n"
+                "</manifest>\n"
+            )
+
+        for min_sdk, target_sdk, expect_exported in (
+            ("24", "16", True),   # legacy target keeps the exported default
+            ("16", "17", False),  # the platform parser keys on targetSdk, not minSdk
+            ("24", "30", False),
+            (None, None, False),  # unknown SDK never invents reachability
+            (None, "16", True),   # target alone decides
+            ("24", "-5", False),  # an implausible SDK value is unknown, not ancient
+            ("24", "abc", False),
+        ):
+            with self.subTest(min_sdk=min_sdk, target_sdk=target_sdk):
+                with tempfile.TemporaryDirectory() as td:
+                    path = Path(td) / "AndroidManifest.xml"
+                    path.write_text(_manifest(min_sdk, target_sdk), encoding="utf-8")
+                    mf = S.parse_manifest(path)
+                provider = mf["components"][0]
+                self.assertEqual(provider["exported"], expect_exported)
+                self.assertIsNone(provider["exported_attr"])
+                findings = S.manifest_findings(mf, [], None)
+                no_perm = [f for f in findings if f.rule_id == "MANIFEST-EXPORTED-NO-PERM"]
+                self.assertEqual(bool(no_perm), expect_exported)
+                exported = [f for f in findings if f.rule_id == "MANIFEST-EXPORTED-COMPONENTS"]
+                self.assertEqual(bool(exported), expect_exported)
 
 
 class TestFrameworkDetection(unittest.TestCase):

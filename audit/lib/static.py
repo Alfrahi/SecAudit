@@ -58,6 +58,7 @@ from .static_manifest import (
     _netcfg_findings,
     _paths_finding,
     _signing_scheme_finding,
+    debuggable_state,
     detect_framework,
     is_launcher_exempt,
     is_launcher_filter,
@@ -762,16 +763,18 @@ def _analyse_apk_impl(apk: Path, skip_decompile: bool = False,
     if backup_finding:
         findings.append(backup_finding)
         hardened = backup_finding.extra.get("backup_hardening") == "hardened"
-        n_excl = int(backup_finding.extra.get("meaningful_excludes") or 0)
         for f in findings:
             if f.rule_id == "MANIFEST-ALLOWBACKUP":
                 f.extra["backup_exclusions_configured"] = hardened
                 f.extra["backup_hardening"] = "hardened" if hardened else "unrestricted"
                 if hardened:
                     f.severity = "low"
-                    f.evidence += f" (hardened with {n_excl} <exclude> rule(s) in {backup_finding.location})"
+                    f.evidence += f" (backup restricted to an <include> allowlist in {backup_finding.location})"
                 else:
-                    f.evidence += f" (custom backup rules in {backup_finding.location} lack effective <exclude> protection)"
+                    f.evidence += (
+                        f" (custom backup rules in {backup_finding.location} do not restrict the "
+                        f"backup to an allowlist; data outside the rules remains extractable)"
+                    )
     signing_finding = _signing_scheme_finding(inv)
     if signing_finding:
         findings.append(signing_finding)
@@ -1032,6 +1035,7 @@ __all__ = [
     "annotate_webview_findings",
     "build_component_graph",
     "classify_webview_url",
+    "debuggable_state",
     "decode",
     "decompile",
     "detect_framework",

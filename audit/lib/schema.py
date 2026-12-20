@@ -986,6 +986,13 @@ def _redact_locations(raw_locs: Any) -> list[dict[str, Any]]:
             for k in ("cls", "method", "smali_class", "abi"):
                 if item.get(k):
                     loc[k] = C.redact(str(item[k]))
+            # Per-occurrence certainty/exposure: grouped findings carry the
+            # weakest defensible aggregate, so each location must keep its own
+            # value or the preservation is lost at the canonical layer.
+            if item.get("confidence"):
+                loc["confidence"] = C.redact(str(item["confidence"]))
+            if item.get("reachability"):
+                loc["reachability"] = C.redact(str(item["reachability"]))
             if isinstance(item.get("facts"), dict):
                 loc["facts"] = C.redact_data(item["facts"])
             out.append(loc)

@@ -1205,6 +1205,26 @@ def _determine_reachability(
     return ("any_app", f"Exported {tag} reachable by any third-party app without permission guard")
 
 
+# Most-exposed first.  Used only to aggregate per-occurrence reachability
+# into a group verdict without ever overstating a known constraint: an
+# unknown owner is ranked just below any_app because it could be one.
+_REACHABILITY_EXPOSURE_ORDER = (
+    "any_app", "unknown", "weak_permission_guarded", "permission_guarded",
+    "privileged", "same_signer", "launcher", "internal",
+)
+
+
+def _worst_reachability(values: list[str]) -> str:
+    """Most-exposed verdict among per-occurrence reachability values."""
+    vals = [str(v).strip() for v in values if str(v or "").strip()]
+    if not vals:
+        return "unknown"
+    for reach in _REACHABILITY_EXPOSURE_ORDER:
+        if reach in vals:
+            return reach
+    return vals[0]
+
+
 def build_component_graph(
     manifest_data: dict[str, Any],
     *,
@@ -1632,7 +1652,10 @@ def build_component_graph(
             continue
         seen_pi_keys.add(pi_key)
         comp_node = comp_by_id.get(str(pi.get("cls") or ""))
-        comp_reach = comp_node["reachability"] if comp_node else "any_app"
+        # A PendingIntent whose owning class does not map to a manifest
+        # component has an unknown code owner; claiming any-app reachability
+        # would invent exposure that was never analyzed.
+        comp_reach = comp_node["reachability"] if comp_node else "unknown"
         step_detail = (
             f"PendingIntent.{pi['api']} mutable with implicit base Intent"
             + (" + FLAG_ALLOW_UNSAFE_IMPLICIT_INTENT" if pi.get("allow_unsafe_implicit_intent") else "")
@@ -1756,6 +1779,11 @@ def graph_findings(
     pi_chains = [ch for ch in chains if ch.get("rule_id") == "CHAIN-PENDINGINTENT-HIJACK"]
     if pi_chains:
         first_pi = pi_chains[0]
+        reaches = [str(ch.get("reachability") or "unknown") for ch in pi_chains]
+        # Per-occurrence reachability stays with each location; the grouped
+        # verdict is the most-exposed one actually observed, never the first
+        # site's and never an invented any-app claim.
+        group_reach = reaches[0] if len(set(reaches)) == 1 else _worst_reachability(reaches)
         locs = [
             {
                 "file": str(ch.get("file") or ""),
@@ -1763,6 +1791,7 @@ def graph_findings(
                 "cls": str(ch.get("cls") or ""),
                 "method": str(ch.get("method") or ""),
                 "smali_class": str(ch.get("smali_class") or ""),
+                "reachability": str(ch.get("reachability") or "unknown"),
             }
             for ch in pi_chains
         ]
@@ -1771,13 +1800,17 @@ def graph_findings(
             f"{len(pi_chains)} mutable PendingIntent call(s) using an implicit base Intent "
             f"without creator verification (first: PendingIntent.{first_pi.get('api')} at {first_pi.get('location')})"
         )
+        if len(set(reaches)) > 1:
+            ev += "; per-occurrence reachability: " + ", ".join(
+                dict.fromkeys(reaches)
+            )
         out.append(_mk(
             "CHAIN-PENDINGINTENT-HIJACK",
             "likely",
             ev,
             severity="high",
             location=str(first_pi.get("location") or ""),
-            reachability=str(first_pi.get("reachability") or "any_app"),
+            reachability=group_reach,
             reachability_annotation="(mutable PendingIntent with implicit base Intent and no creator check)",
             extra={
                 "occurrences": len(pi_chains),
@@ -1802,14 +1835,16 @@ def graph_findings(
                     "status": st,
                 })
     if assetlinks_bad:
-        al_loc = str((g.get("assetlinks") or {}).get("file") or "assets/.well-known/assetlinks.json")
+        al_loc = str((g.get("assetlinks") or {}).get("path") or "assets/.well-known/assetlinks.json")
         out.append(_mk(
             "MANIFEST-APPLINK-MISMATCH",
             "confirmed",
             "; ".join(
                 f"{item['component']} ({item['scheme']}://{item['host']}): {item['status']}"
                 for item in assetlinks_bad
-            ),
+            )
+            + " (bundled assetlinks.json is local-consistency evidence only; "
+            "App Links verification requires the hosted statement and signer checks)",
             location=al_loc,
             extra={"applink_mismatches": assetlinks_bad},
         ))
@@ -1931,6 +1966,23 @@ def annotate_component_reachability(
             providers = [n for n in graph["components"] if n["tag"] == "provider" and n.get("fileprovider_paths")]
             if providers:
                 node = providers[0]
+        if rid == "CHAIN-PENDINGINTENT-HIJACK":
+            # A grouped chain carries per-occurrence reachability on each
+            # location and a most-exposed group verdict; when the occurrences
+            # disagree, anchoring the whole group to the first member's
+            # component would re-introduce first-site attribution.
+            locs = (
+                (f.get("extra") or {}).get("locations")
+                if isinstance(f, dict)
+                else f.extra.get("locations")
+            ) or []
+            loc_reaches = {
+                str(ln.get("reachability") or "")
+                for ln in locs
+                if isinstance(ln, dict) and ln.get("reachability")
+            }
+            if len(loc_reaches) > 1:
+                continue
         if node is None:
             continue
 

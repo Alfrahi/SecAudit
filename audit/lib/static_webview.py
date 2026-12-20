@@ -264,6 +264,24 @@ def classify_webview_url(
     return ("dynamic_unknown", C.redact(raw[:120]))
 
 
+def _setting_before(settings: list[tuple[str, int | None]], line_no: int | None,
+                    default: str) -> str:
+    """Value of the last setting call declared before *line_no*.
+
+    WebView settings apply at load time, so a call placed after a load cannot
+    protect it: the effective state for a load is the most recent setting
+    before the load's line, or the platform default when no call precedes it.
+    """
+    best: tuple[str, int] | None = None
+    for value, line in settings:
+        if line is None:
+            continue
+        if line_no is None or line <= line_no:
+            if best is None or line >= best[1]:
+                best = (value, line)
+    return best[0] if best else default
+
+
 def _extract_js_interface_catalog(
     files: list[Path],
     src_root: Path,
@@ -484,7 +502,9 @@ def analyze_webview_surfaces(
         for m in _FILE_ACCESS_RE.finditer(structural):
             _bucket(_owner(structural.count("\n", 0, m.start()) + 1))["file_access_vals"].append(m.group(1))
         for m in _CONTENT_ACCESS_RE.finditer(structural):
-            _bucket(_owner(structural.count("\n", 0, m.start()) + 1))["content_access_vals"].append(m.group(1))
+            _bucket(_owner(structural.count("\n", 0, m.start()) + 1))["content_access_vals"].append(
+                (m.group(1), structural.count("\n", 0, m.start()) + 1)
+            )
         for m in _FILE_URLS_RE.finditer(structural):
             if m.group(1) == "true":
                 _bucket(_owner(structural.count("\n", 0, m.start()) + 1))["from_file_true"] = True
@@ -548,6 +568,9 @@ def analyze_webview_surfaces(
             _bucket(_owner(ml_line))["message_listeners"].append({
                 "name": C.redact(m_name),
                 "allowed_origins": [C.redact(o) for o in allowed_origins[:6]],
+                # An origin rule expression that yielded no literal origins is
+                # unresolved, not scoped: its restriction cannot be claimed.
+                "origins_resolved": bool(allowed_origins),
                 "wildcard_origin": has_wildcard,
                 "file": rel,
                 "line": ml_line,
@@ -729,8 +752,7 @@ def _surface_entry(
     js_enabled = "true" in js_vals
     file_access_true = "true" in file_access_vals
     content_access_explicit = (
-        "false" if "false" in content_access_vals
-        else ("true" if "true" in content_access_vals else "default")
+        content_access_vals[-1][0] if content_access_vals else "default"
     )
 
     origin_classes = {ld["origin_class"] for ld in loads}
@@ -740,21 +762,28 @@ def _surface_entry(
     strictly_local_loads = (
         bool(origin_classes & trusted_origins) or has_asset_loader
     ) and not (origin_classes - trusted_origins)
-    content_access_exposed = ("true" in content_access_vals) or (
-        has_untrusted_load and "false" not in content_access_vals
-    )
-    origin_scoped_messaging = bool(message_listeners) and not any(
-        ml.get("wildcard_origin") for ml in message_listeners
+    # allowContentAccess defaults to true, so a load is protected only when a
+    # setAllowContentAccess(false) call precedes it: a later disable, or a
+    # re-enable after one, keeps the load exposed.
+    content_access_exposed = any(v == "true" for v, _ in content_access_vals) or any(
+        _setting_before(content_access_vals, ld.get("line"), "true") != "false"
+        for ld in loads
+        if ld.get("origin_class") in _UNTRUSTED_ORIGIN_CLASSES
     )
     wildcard_message_listener = any(
         ml.get("wildcard_origin") for ml in message_listeners
     )
+    unresolved_message_origins = any(
+        not ml.get("origins_resolved", True) for ml in message_listeners
+    )
+    origin_scoped_messaging = bool(message_listeners) and not wildcard_message_listener and not unresolved_message_origins
 
     only_basic_file_or_bridge = not (from_file_true or univ_file_true or has_ssl_proceed or has_mixed_always)
     has_any_surface = bool(
         bridges or message_listeners or js_enabled or file_access_true or from_file_true
         or univ_file_true or has_ssl_proceed or has_asset_loader
-        or has_mixed_always or loads or js_injections or ("true" in content_access_vals)
+        or has_mixed_always or loads or js_injections
+        or any(v == "true" for v, _ in content_access_vals)
     )
     if not has_any_surface:
         # All configured settings are explicitly disabled (e.g., setJavaScriptEnabled(false))
@@ -811,10 +840,11 @@ def _surface_entry(
     elif (
         bridges
         or wildcard_message_listener
+        or unresolved_message_origins
         or from_file_true
         or univ_file_true
         or (file_access_true and not strictly_local_loads)
-        or ("true" in content_access_vals and not strictly_local_loads)
+        or (any(v == "true" for v, _ in content_access_vals) and not strictly_local_loads)
     ):
         verdict = "unverified_origin"
         flags_desc = []
@@ -822,11 +852,13 @@ def _surface_entry(
             flags_desc.append(f"bridge={','.join(b['name'] for b in bridges)}")
         if wildcard_message_listener:
             flags_desc.append("wildcard addWebMessageListener('*')")
+        if unresolved_message_origins:
+            flags_desc.append("addWebMessageListener with unresolved origin rules (treated as unknown, not scoped)")
         if univ_file_true or from_file_true:
             flags_desc.append("universal/file URL access enabled")
         if has_ssl_proceed:
             flags_desc.append("SSL error proceed()")
-        if "true" in content_access_vals:
+        if any(v == "true" for v, _ in content_access_vals):
             flags_desc.append("setAllowContentAccess(true)")
         reason = (
             f"bridge/file surface ({', '.join(flags_desc)}) configured without static loadUrl() origin trace; "

@@ -183,6 +183,108 @@ class TestComponentPermissionGraph(unittest.TestCase):
             self.assertEqual(pi_findings[0].confidence, "likely")
             self.assertEqual(pi_findings[0].extra.get("occurrences"), 1)
 
+    def test_pendingintent_unknown_owner_reachability_is_unknown(self):
+        """A PendingIntent whose class maps to no manifest component has an
+        unknown code owner; any-app reachability must not be invented, and
+        per-occurrence reachability survives aggregation."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            ap = root / "apktool"
+            src = root / "jadx" / "sources"
+            _write_tree(ap, {
+                "AndroidManifest.xml": (
+                    '<?xml version="1.0" encoding="utf-8"?>\n'
+                    '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.demo.piowner">\n'
+                    '  <application>'
+                    '<activity android:name=".KnownAct" android:exported="false"/>'
+                    '</application>\n'
+                    '</manifest>\n'
+                ),
+            })
+            # PiHelper is not a manifest component: its owner is unknown.
+            # KnownAct is a real (internal) component with the same defect.
+            _write_tree(src, {
+                "com/demo/piowner/PiHelper.java": (
+                    "package com.demo.piowner;\n"
+                    "import android.app.PendingIntent;\n"
+                    "import android.content.Intent;\n"
+                    "class PiHelper {\n"
+                    "  static void fire() {\n"
+                    "    PendingIntent.getBroadcast(null, 0, new Intent(), PendingIntent.FLAG_MUTABLE);\n"
+                    "  }\n"
+                    "}\n"
+                ),
+                "com/demo/piowner/KnownAct.java": (
+                    "package com.demo.piowner;\n"
+                    "import android.app.PendingIntent;\n"
+                    "import android.content.Intent;\n"
+                    "class KnownAct {\n"
+                    "  void fire() {\n"
+                    "    PendingIntent.getBroadcast(null, 0, new Intent(), PendingIntent.FLAG_MUTABLE);\n"
+                    "  }\n"
+                    "}\n"
+                ),
+            })
+            md = S.parse_manifest(ap / "AndroidManifest.xml")
+            graph = SG.build_component_graph(md, ap=ap, java_src=src)
+            chains = [c for c in graph["chains"] if c["rule_id"] == "CHAIN-PENDINGINTENT-HIJACK"]
+            by_cls = {c["cls"]: c for c in chains}
+            self.assertEqual(by_cls["com.demo.piowner.PiHelper"]["reachability"], "unknown")
+            self.assertEqual(by_cls["com.demo.piowner.KnownAct"]["reachability"], "internal")
+
+            findings = SG.graph_findings(md, graph=graph)
+            pi_finding = next(f for f in findings if f.rule_id == "CHAIN-PENDINGINTENT-HIJACK")
+            # Mixed per-occurrence reachability: the grouped verdict is the
+            # most-exposed observed value, and every location keeps its own.
+            self.assertEqual(pi_finding.reachability, "unknown")
+            locs = pi_finding.extra["locations"]
+            by_loc = {ln["cls"]: ln for ln in locs}
+            self.assertEqual(by_loc["com.demo.piowner.PiHelper"]["reachability"], "unknown")
+            self.assertEqual(by_loc["com.demo.piowner.KnownAct"]["reachability"], "internal")
+            self.assertIn("per-occurrence reachability", pi_finding.evidence)
+            self.assertNotIn("any_app", pi_finding.evidence)
+            # Component annotation must not re-label the mixed group with the
+            # first member's component verdict.
+            SG.annotate_component_reachability(findings, graph)
+            self.assertEqual(pi_finding.reachability, "unknown")
+
+    def test_pendingintent_uniform_unknown_group_reachability(self):
+        """Occurrences whose owners are all unknown keep reachability unknown
+        end to end — never silently re-labelled as any-app."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            ap = root / "apktool"
+            src = root / "jadx" / "sources"
+            _write_tree(ap, {
+                "AndroidManifest.xml": (
+                    '<?xml version="1.0" encoding="utf-8"?>\n'
+                    '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.demo.piu">\n'
+                    '  <application/>'
+                    '</manifest>\n'
+                ),
+            })
+            _write_tree(src, {
+                "com/demo/piu/PiUtil.java": (
+                    "package com.demo.piu;\n"
+                    "import android.app.PendingIntent;\n"
+                    "import android.content.Intent;\n"
+                    "class PiUtil {\n"
+                    "  static void a() { PendingIntent.getActivity(null, 0, new Intent(), PendingIntent.FLAG_MUTABLE); }\n"
+                    "  static void b() { PendingIntent.getService(null, 0, new Intent(), PendingIntent.FLAG_MUTABLE); }\n"
+                    "}\n"
+                ),
+            })
+            md = S.parse_manifest(ap / "AndroidManifest.xml")
+            graph = SG.build_component_graph(md, ap=ap, java_src=src)
+            finding = next(
+                f for f in SG.graph_findings(md, graph=graph)
+                if f.rule_id == "CHAIN-PENDINGINTENT-HIJACK"
+            )
+            self.assertEqual(finding.reachability, "unknown")
+            self.assertTrue(all(
+                ln["reachability"] == "unknown" for ln in finding.extra["locations"]
+            ))
+
     def test_applinks_local_assetlinks_and_method_scoped_helper_extras(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
@@ -320,6 +422,44 @@ class TestComponentPermissionGraph(unittest.TestCase):
             self.assertEqual(al["hosts"], ["app.example.com"])
             self.assertEqual(al["packages"], ["com.demo.links"])
             self.assertEqual(al["relations"], ["delegate_permission/common.handle_all_urls"])
+
+    def test_assetlinks_mismatch_finding_uses_stored_path_and_local_consistency_note(self):
+        """The bundled assetlinks file is stored under ``path``; the mismatch
+        finding must locate it there and say its evidence is local consistency
+        only, never platform verification."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            ap = root / "apktool"
+            _write_tree(ap, {
+                "AndroidManifest.xml": (
+                    '<?xml version="1.0" encoding="utf-8"?>\n'
+                    '<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.demo.otherapp">\n'
+                    '  <application>\n'
+                    '    <activity android:name=".Deep" android:exported="true">\n'
+                    '      <intent-filter android:autoVerify="true">\n'
+                    '        <action android:name="android.intent.action.VIEW"/>\n'
+                    '        <category android:name="android.intent.category.BROWSABLE"/>\n'
+                    '        <data android:scheme="https" android:host="app.example.com"/>\n'
+                    '      </intent-filter>\n'
+                    '    </activity>\n'
+                    '  </application>\n'
+                    '</manifest>\n'
+                ),
+                # Statement names a different package: a local mismatch.
+                "assets/.well-known/assetlinks.json": json.dumps([
+                    {"relation": ["delegate_permission/common.handle_all_urls"],
+                     "target": {"namespace": "android_app", "package_name": "com.other.app"}},
+                ]),
+            })
+            md = S.parse_manifest(ap / "AndroidManifest.xml")
+            graph = SG.build_component_graph(md, ap=ap)
+            self.assertEqual(graph["assetlinks"]["path"], "assets/.well-known/assetlinks.json")
+            findings = SG.graph_findings(md, graph=graph)
+            al_finding = next(f for f in findings if f.rule_id == "MANIFEST-APPLINK-MISMATCH")
+            self.assertEqual(al_finding.location, "assets/.well-known/assetlinks.json")
+            self.assertIn("local_assetlinks_mismatch", al_finding.evidence)
+            self.assertIn("local-consistency evidence only", al_finding.evidence)
+            self.assertIn("hosted statement", al_finding.evidence)
 
     def test_unresolved_edges_and_graph_caps(self):
         with tempfile.TemporaryDirectory() as td:
@@ -1859,6 +1999,131 @@ class TestSharedParsingHelpers(unittest.TestCase):
             self.assertIn("WEB-CONTENT-ACCESS", code_findings)
             self.assertNotIn("HardenedWv.kt", code_findings["WEB-CONTENT-ACCESS"].location)
             self.assertNotIn("HardenedWv.kt", code_findings["WEB-EVALUATE-JS"].location)
+
+    def test_unresolved_message_listener_origins_are_unknown_not_scoped(self):
+        """An addWebMessageListener whose origin expression yields no literal
+        origins is unresolved: it must not count as origin-scoped messaging."""
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td)
+            _write_tree(src, {
+                "com/demo/mlo/MlOrigin.java": (
+                    "package com.demo.mlo;\n"
+                    "import android.webkit.WebView;\n"
+                    "import androidx.webkit.WebViewCompat;\n"
+                    "class MlOrigin {\n"
+                    "  void init(WebView wv, java.util.Set<String> rules) {\n"
+                    "    WebViewCompat.addWebMessageListener(wv, \"bridge\", rules, null);\n"
+                    "  }\n"
+                    "}\n"
+                ),
+            })
+            model = SW.analyze_webview_surfaces(src, app_package="com.demo.mlo")
+            entry = model["by_class"]["com.demo.mlo.MlOrigin"]
+            self.assertEqual(entry["message_listeners"][0]["origins_resolved"], False)
+            self.assertFalse(entry["origin_scoped_messaging"])
+            self.assertEqual(entry["verdict"], "unverified_origin")
+            self.assertIn("unresolved origin rules", entry["reason"])
+
+    def test_content_access_suppression_is_per_class_not_per_file(self):
+        """One class's setAllowContentAccess(false) must not silence another
+        class's hits in the same file."""
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td)
+            _write_tree(src, {
+                "com/demo/casplit/CaSplit.java": (
+                    "package com.demo.casplit;\n"
+                    "import android.webkit.WebView;\n"
+                    "class Hardened {\n"
+                    "  void init(WebView wv) {\n"
+                    "    wv.getSettings().setAllowContentAccess(false);\n"
+                    "  }\n"
+                    "}\n"
+                    "class Exposed {\n"
+                    "  void init(WebView wv) {\n"
+                    "    wv.loadUrl(\"https://t.example/page\");\n"
+                    "  }\n"
+                    "}\n"
+                ),
+            })
+            findings = S.scan_code(src, app_package="com.demo.casplit")
+            ca = [f for f in findings if f.rule_id == "WEB-CONTENT-ACCESS"]
+            self.assertEqual(len(ca), 1, "the exposed class's untrusted load must still fire")
+            # The hit anchors on the exposed class's loadUrl, not the hardened class.
+            self.assertEqual(ca[0].location, "com/demo/casplit/CaSplit.java:10")
+
+    def test_content_access_call_order_respects_disable_before_load(self):
+        """A setAllowContentAccess(false) call placed before an untrusted load
+        protects it; the same call placed after the load does not."""
+        def _model(body: str):
+            with tempfile.TemporaryDirectory() as td:
+                src = Path(td)
+                _write_tree(src, {"com/demo/caorder/Order.java": (
+                    "package com.demo.caorder;\n"
+                    "import android.webkit.WebView;\n"
+                    "class Order {\n" + body + "}\n"
+                )})
+                return SW.analyze_webview_surfaces(src, app_package="com.demo.caorder")
+
+        # Disable AFTER the load: the load ran with content access enabled.
+        after = _model(
+            "  void run(WebView wv) {\n"
+            "    wv.loadUrl(\"https://t.example/page\");\n"
+            "    wv.getSettings().setAllowContentAccess(false);\n"
+            "  }\n"
+        )["by_class"]["com.demo.caorder.Order"]
+        self.assertTrue(after["content_access_exposed"])
+
+        # Disable BEFORE the load: that load is protected.
+        before = _model(
+            "  void run(WebView wv) {\n"
+            "    wv.getSettings().setAllowContentAccess(false);\n"
+            "    wv.loadUrl(\"https://t.example/page\");\n"
+            "  }\n"
+        )["by_class"]["com.demo.caorder.Order"]
+        self.assertFalse(before["content_access_exposed"])
+
+        # Disabled then re-enabled before the load: not silently safe.
+        reenabled = _model(
+            "  void run(WebView wv) {\n"
+            "    wv.getSettings().setAllowContentAccess(false);\n"
+            "    wv.getSettings().setAllowContentAccess(true);\n"
+            "    wv.loadUrl(\"https://t.example/page\");\n"
+            "  }\n"
+        )["by_class"]["com.demo.caorder.Order"]
+        self.assertTrue(reenabled["content_access_exposed"])
+        self.assertEqual(reenabled["allow_content_access"], "true")
+
+    def test_grouped_confidence_is_the_weakest_defensible_occurrence(self):
+        """A group holding one tainted (likely) and one untainted (potential)
+        evaluateJavascript occurrence reports the weaker confidence, and every
+        location keeps its own value — the first site never decides."""
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td)
+            _write_tree(src, {
+                "com/demo/conf/Mixed.java": (
+                    "package com.demo.conf;\n"
+                    "import android.webkit.WebView;\n"
+                    "import android.content.Intent;\n"
+                    "class Mixed {\n"
+                    "  private void tainted(WebView wv, Intent i) {\n"
+                    "    wv.evaluateJavascript(\"cb('\" + i.getStringExtra(\"x\") + \"')\", null);\n"
+                    "  }\n"
+                    "  private void untainted(WebView wv) {\n"
+                    "    String script = buildScript();\n"
+                    "    wv.evaluateJavascript(script, null);\n"
+                    "  }\n"
+                    "}\n"
+                ),
+            })
+            findings = [f for f in S.scan_code(src, app_package="com.demo.conf")
+                        if f.rule_id == "WEB-EVALUATE-JS"]
+            self.assertEqual(len(findings), 1)
+            grouped = findings[0]
+            self.assertEqual(grouped.extra.get("occurrences"), 2)
+            self.assertEqual(grouped.confidence, "potential",
+                             "one likely site must not upgrade the group")
+            loc_confs = {ln.get("confidence") for ln in grouped.extra.get("locations") or []}
+            self.assertEqual(loc_confs, {"likely", "potential"})
 
     def test_multihop_helper_resolution_and_cycle_guard(self):
         """static_graph resolves intra-package helpers up to depth 3, ignores unrelated methods, and breaks cycles."""

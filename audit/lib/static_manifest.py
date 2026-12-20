@@ -96,10 +96,13 @@ def parse_manifest(manifest: Path) -> dict:
 
     sdkel = root.find("uses-sdk")
     if sdkel is not None:
-        data["sdk"] = {k: sdkel.get(NS + k) for k in ("minSdkVersion", "targetSdkVersion")}
+        sdk_vals: dict[str, str | None] = {
+            k: sdkel.get(NS + k) for k in ("minSdkVersion", "targetSdkVersion")
+        }
     else:
         # Decoded manifests may omit uses-sdk; inventory badging fills this in.
-        data["sdk"] = {"minSdkVersion": None, "targetSdkVersion": None}
+        sdk_vals = {"minSdkVersion": None, "targetSdkVersion": None}
+    data["sdk"] = dict(sdk_vals)
 
     # Permission declarations are direct children of <manifest>.  Keep the
     # protection level because MANIFEST-CUSTOM-PERM needs it to decide whether
@@ -122,6 +125,21 @@ def parse_manifest(manifest: Path) -> dict:
 
     # components live under <application>, never directly under <manifest>
     app = root.find("application")
+
+    def _provider_default_exported() -> bool:
+        # <provider> has its own export default, independent of intent
+        # filters: the platform parser exports by default only while the
+        # application's targetSdkVersion is below 17 (JELLY_BEAN_MR1); from
+        # 17 on the default is not exported.  A missing, unparsable or
+        # implausible target SDK (the platform never emits values outside the
+        # positive version range) keeps the conservative not-exported reading
+        # so reachability is never invented from a broken declaration.
+        try:
+            target = int(sdk_vals.get("targetSdkVersion") or 0)
+        except (TypeError, ValueError):
+            return False
+        return 0 < target < 17
+
     comp_tags = ("activity", "activity-alias", "service", "receiver", "provider")
     # NB: ElementPath has no "|" union operator, so filter explicitly.
     comps = [el for el in (app if app is not None else root) if el.tag in comp_tags]
@@ -130,14 +148,19 @@ def parse_manifest(manifest: Path) -> dict:
         enabled = enabled_attr != "false"
         exported_attr = _attr(el, "exported")
         filters = el.findall("intent-filter")
-        exported = exported_attr == "true"
-        if exported_attr is None and filters:
+        if exported_attr is not None:
+            exported = exported_attr == "true"
+        elif el.tag == "provider":
+            exported = _provider_default_exported()
+        elif filters:
             # Manifest-declared default: before targetSdk 31 a filtered
             # component without android:exported really is reachable by other
             # apps; on 31+ the platform refuses the implicit default, which
             # MANIFEST-EXPLICIT-EXPORT reports.  `exported` here models the
             # declaration, not the platform-effective value.
             exported = True
+        else:
+            exported = False
         intent_filters = []
         for f in filters:
             actions = [_attr(a, "name") for a in f.findall("action") if _attr(a, "name")]
@@ -267,6 +290,49 @@ def _netcfg_attr(el, name):
     return value if value is not None else el.get(NS + name)
 
 
+def _pinset_issues(f: Path, pinset: ET.Element, hosts: list[str]) -> list[dict]:
+    """Evaluate one <pin-set> element: presence plus digest/expiration weaknesses."""
+    issues: list[dict] = []
+    expiration = _netcfg_attr(pinset, "expiration")
+    pins = [(_netcfg_attr(p, "digest") or "", _netcfg_attr(p, "expiration"))
+            for p in pinset.findall("pin")]
+    if not (pins or pinset.findall("pin")):
+        return issues
+    issues.append({"file": str(f), "issue": "pin-set present",
+                   "host": ",".join(hosts), "tag": "pinning",
+                   "pins": len(pins)})
+    weaknesses = []
+    pin_digests = [d.upper() for (d, _) in pins if d]
+    if any(d in ("SHA-1", "SHA1") for d in pin_digests):
+        weaknesses.append("uses weak SHA-1 digest")
+    if len(pins) < 2:
+        weaknesses.append("missing backup pin (fewer than 2 pins)")
+    if not expiration:
+        weaknesses.append("pin-set lacks expiration date")
+    else:
+        exp_str = expiration.strip()
+        try:
+            exp_date = datetime.date.fromisoformat(exp_str)
+            today_utc = datetime.datetime.now(datetime.timezone.utc).date()
+            if exp_date < today_utc:
+                weaknesses.append(f"pin-set expired ({exp_str})")
+        except ValueError:
+            weaknesses.append(f"pin-set has invalid expiration date ({exp_str})")
+    if weaknesses:
+        has_weak_digest = any(d in ("SHA-1", "SHA1") for d in pin_digests)
+        has_expired = any("expired" in w or "invalid expiration" in w for w in weaknesses)
+        sev = "medium" if (has_weak_digest or has_expired) else "low"
+        issues.append({
+            "file": str(f),
+            "issue": f"pin-set weakness ({'; '.join(weaknesses)})",
+            "host": ",".join(hosts),
+            "tag": "pin_strength",
+            "severity": sev,
+            "weaknesses": weaknesses,
+        })
+    return issues
+
+
 def _netcfg_findings(resroot: Path) -> list[dict]:
     out = []
     files = []
@@ -288,50 +354,44 @@ def _netcfg_findings(resroot: Path) -> list[dict]:
         except Exception:
             continue
         base = root.find("base-config")
-        if base is not None and _netcfg_attr(base, "cleartextTrafficPermitted") == "true":
+        base_cleartext = _netcfg_attr(base, "cleartextTrafficPermitted") if base is not None else None
+        if base_cleartext == "true":
             out.append({"file": str(f), "issue": "base-config cleartextTrafficPermitted=true"})
-        for dc in root.findall("domain-config"):
+        if base is not None and base_cleartext == "false":
+            # An explicit base-config prohibition can contradict a manifest
+            # cleartext attribute; record it (tagged, never scored as a
+            # weakness) so manifest_findings can resolve which value governs.
+            out.append({"file": str(f), "issue": "base-config cleartextTrafficPermitted=false",
+                        "tag": "cleartext_disabled"})
+        if base is not None:
+            # Pin-sets may guard the base config too, not only domain configs.
+            for pinset in base.findall("pin-set"):
+                out.extend(_pinset_issues(f, pinset, []))
+
+        # domain-config elements nest: a child config inherits its parent's
+        # cleartextTrafficPermitted unless it sets its own, and can carry its
+        # own pin-set, so both are evaluated recursively per config.
+        def _walk_domain(dc: ET.Element, inherited: str | None) -> None:
+            own = _netcfg_attr(dc, "cleartextTrafficPermitted")
+            effective = own if own is not None else inherited
+            hosts = [d.text for d in dc.findall("domain") if d.text]
+            if effective == "true":
+                if own == "true":
+                    out.append({"file": str(f), "issue": "domain-config cleartextTrafficPermitted=true",
+                                "host": ",".join(hosts)})
+                elif inherited == "true" and base_cleartext != "true":
+                    # Inherited from a parent domain-config (a permissive
+                    # base-config is already reported once, globally).
+                    out.append({"file": str(f),
+                                "issue": "domain-config inherits cleartextTrafficPermitted=true",
+                                "host": ",".join(hosts)})
             for pinset in dc.findall("pin-set"):
-                hosts = [d.text for d in dc.findall("domain") if d.text]
-                expiration = _netcfg_attr(pinset, "expiration")
-                pins = [(_netcfg_attr(p, "digest") or "", _netcfg_attr(p, "expiration"))
-                        for p in pinset.findall("pin")]
-                if pins or pinset.findall("pin"):
-                    out.append({"file": str(f), "issue": "pin-set present",
-                                "host": ",".join(hosts), "tag": "pinning",
-                                "pins": len(pins)})
-                    weaknesses = []
-                    pin_digests = [d.upper() for (d, _) in pins if d]
-                    if any(d in ("SHA-1", "SHA1") for d in pin_digests):
-                        weaknesses.append("uses weak SHA-1 digest")
-                    if len(pins) < 2:
-                        weaknesses.append("missing backup pin (fewer than 2 pins)")
-                    if not expiration:
-                        weaknesses.append("pin-set lacks expiration date")
-                    else:
-                        exp_str = expiration.strip()
-                        try:
-                            exp_date = datetime.date.fromisoformat(exp_str)
-                            today_utc = datetime.datetime.now(datetime.timezone.utc).date()
-                            if exp_date < today_utc:
-                                weaknesses.append(f"pin-set expired ({exp_str})")
-                        except ValueError:
-                            weaknesses.append(f"pin-set has invalid expiration date ({exp_str})")
-                    if weaknesses:
-                        has_weak_digest = any(d in ("SHA-1", "SHA1") for d in pin_digests)
-                        has_expired = any("expired" in w or "invalid expiration" in w for w in weaknesses)
-                        sev = "medium" if (has_weak_digest or has_expired) else "low"
-                        out.append({
-                            "file": str(f),
-                            "issue": f"pin-set weakness ({'; '.join(weaknesses)})",
-                            "host": ",".join(hosts),
-                            "tag": "pin_strength",
-                            "severity": sev,
-                            "weaknesses": weaknesses,
-                        })
-            if _netcfg_attr(dc, "cleartextTrafficPermitted") == "true":
-                out.append({"file": str(f), "issue": "domain-config cleartextTrafficPermitted=true",
-                            "host": ",".join(d.text for d in dc.findall("domain") if d.text)})
+                out.extend(_pinset_issues(f, pinset, hosts))
+            for child in dc.findall("domain-config"):
+                _walk_domain(child, effective)
+
+        for dc in root.findall("domain-config"):
+            _walk_domain(dc, base_cleartext if base_cleartext == "true" else None)
         if root.findall("debug-overrides"):
             # Only honoured by the platform when the app is debuggable, so the
             # tag lets manifest_findings downgrade this on release builds.
@@ -378,6 +438,32 @@ def is_release_build(mf: dict, inv: dict | None = None) -> bool:
     return any(t in ("v2", "v3", "v4") for t in tokens)
 
 
+def debuggable_state(mf: dict | None) -> bool | None:
+    """Tri-state debuggability of the build.
+
+    ``True`` when the manifest explicitly sets ``android:debuggable="true"``,
+    ``False`` when it sets ``"false"`` or omits the attribute (the platform
+    default), and ``None`` when debuggability cannot be determined (an
+    unparsed manifest or an unrecognised attribute value).  Debug-only
+    network-security-config sections are honoured exactly when this is
+    ``True``, independent of the APK's signing scheme.
+    """
+    if not isinstance(mf, dict) or mf.get("unparsed"):
+        return None
+    flags = mf.get("flags")
+    if not isinstance(flags, dict):
+        # An unreadable flags container is unknown, not the platform default:
+        # claiming non-debuggability here could silence an active
+        # debug-override finding.
+        return None
+    value = flags.get("debuggable")
+    if value == "true":
+        return True
+    if value in (None, "false"):
+        return False
+    return None
+
+
 _LAUNCHER_ACTIONS = frozenset({"android.intent.action.MAIN"})
 _LAUNCHER_CATEGORIES = frozenset({
     "android.intent.category.LAUNCHER",
@@ -421,6 +507,28 @@ def is_launcher_exempt(comp: dict) -> bool:
     return any(is_launcher_filter(f) for f in comp.get("intent_filters", []))
 
 
+def _filter_emits_deeplink(filt: dict) -> bool:
+    """True when a filter carries scheme data, so MANIFEST-DEEPLINK covers its exposure."""
+    return any(s for s, _ in (filt.get("schemes") or []))
+
+
+def _has_hidden_secondary_filter(comp: dict) -> bool:
+    """True when a launcher-exempt component also declares a separate filter
+    that is neither a launcher filter nor a scheme-bearing deeplink filter.
+
+    The launcher exemption covers only the MAIN/LAUNCHER entry point; a
+    scheme-bearing sibling filter is reported by MANIFEST-DEEPLINK, but a
+    secondary filter with neither a launcher role nor schemes makes the
+    component invocable by other apps with no remaining exemption.
+    """
+    if not is_launcher_exempt(comp):
+        return False
+    return any(
+        not is_launcher_filter(f) and not _filter_emits_deeplink(f)
+        for f in (comp.get("intent_filters") or [])
+    )
+
+
 def _is_component_enabled(comp: dict) -> bool:
     """Return False when a manifest component explicitly sets ``android:enabled="false"``."""
     return comp.get("enabled") is not False and comp.get("enabled_attr") != "false"
@@ -457,8 +565,44 @@ def manifest_findings(mf: dict, netcfg: list[dict], java_src: Path | None = None
             location="AndroidManifest.xml",
             extra={"shared_user_id": mf["shared_user_id"]},
         ))
+    netsec_ref = str(flags.get("networkSecurityConfig") or "").strip()
+    cleartext_disabled_by_cfg = any(n.get("tag") == "cleartext_disabled" for n in netcfg)
     if flags.get("usesCleartextTraffic") == "true":
-        F.append(_mk("MANIFEST-CLEARTEXT", "confirmed", 'android:usesCleartextTraffic="true"'))
+        if netsec_ref and target >= 24 and cleartext_disabled_by_cfg:
+            # On API 24+ the network security config overrides the manifest
+            # attribute, and the config explicitly disables cleartext: record
+            # the contradiction as configuration context instead of a
+            # confirmed cleartext defect.
+            F.append(_mk(
+                "MANIFEST-CLEARTEXT",
+                "potential",
+                f'android:usesCleartextTraffic="true" is contradicted by '
+                f'networkSecurityConfig ({netsec_ref}), which the platform honours instead '
+                f'on targetSdkVersion={target} and which disables cleartext for its '
+                f'configured domains; no cleartext traffic is proven',
+                severity="info",
+            ))
+        else:
+            F.append(_mk("MANIFEST-CLEARTEXT", "confirmed", 'android:usesCleartextTraffic="true"'))
+    elif (
+        target and target < 28
+        and "usesCleartextTraffic" not in flags
+        and not netsec_ref
+        and not cleartext_disabled_by_cfg
+    ):
+        # Before API 28 cleartext HTTP is permitted by default; without any
+        # configuring attribute or network security config this is effective
+        # configuration context, not evidence that HTTP traffic occurs.  An
+        # explicit android:usesCleartextTraffic="false" disables it at any
+        # level, so it never reaches this branch.
+        F.append(_mk(
+            "MANIFEST-CLEARTEXT",
+            "potential",
+            f"targetSdkVersion={target} with no android:usesCleartextTraffic and no "
+            f"networkSecurityConfig: the platform default permits cleartext HTTP "
+            f"(configuration context; no cleartext traffic is proven)",
+            severity="info",
+        ))
     if flags.get("requestLegacyExternalStorage") == "true":
         if target and target >= 30:
             F.append(_mk(
@@ -482,10 +626,12 @@ def manifest_findings(mf: dict, netcfg: list[dict], java_src: Path | None = None
     # Build the set of permissions that are actually declared or platform-known,
     # so an undeclared <application android:permission> is not treated as a
     # guard (which would silently suppress MANIFEST-EXPORTED-NO-PERM for all
-    # exported components).
+    # exported components).  parse_manifest keeps permissions_declared and
+    # custom_perms identical; direct callers may pass only the latter.
+    _declared_perm_raw = mf.get("permissions_declared") or mf.get("custom_perms") or []
     _declared_perm_names = {
         str(p.get("name") or "").strip()
-        for p in (mf.get("permissions_declared") or [])
+        for p in _declared_perm_raw
         if isinstance(p, dict) and str(p.get("name") or "").strip()
     }
     _declared_perm_names |= {
@@ -502,7 +648,7 @@ def manifest_findings(mf: dict, netcfg: list[dict], java_src: Path | None = None
 
     _declared_perm_levels = {
         str(p.get("name") or "").strip(): (str(p.get("protectionLevel") or "").strip().lower() or "normal")
-        for p in (mf.get("permissions_declared") or [])
+        for p in _declared_perm_raw
         if isinstance(p, dict) and str(p.get("name") or "").strip()
     }
 
@@ -550,9 +696,11 @@ def manifest_findings(mf: dict, netcfg: list[dict], java_src: Path | None = None
 
         Normal protectionLevel permissions are granted automatically at
         install time, so such a guard does not gate other apps.  Custom
-        permissions are excluded here: their weakness is reported by
-        MANIFEST-CUSTOM-PERM at the declaration level, and partially
-        permission-guarded providers keep their own read/write handling.
+        permissions are excluded here (their per-component linkage is
+        reported by MANIFEST-WEAK-PERM-GUARD through _custom_normal_guard,
+        while the declaration itself stays with MANIFEST-CUSTOM-PERM), and
+        partially permission-guarded providers keep their own read/write
+        handling.
         """
         perm = str(c.get("permission") or "").strip()
         if not perm:
@@ -563,10 +711,29 @@ def manifest_findings(mf: dict, netcfg: list[dict], java_src: Path | None = None
             return None
         return perm if AP.is_weak_normal_level(_guard_level(perm)) else None
 
+    def _custom_normal_guard(c: dict) -> str | None:
+        """Guard name when a component's effective guard is an app-declared
+        normal-level custom permission.
+
+        Such a guard is granted to every requesting app at install time, so
+        the component is not gated by signer identity; the affected component
+        is reported here instead of staying silent behind the declaration-level
+        MANIFEST-CUSTOM-PERM finding (which is never duplicated).
+        """
+        perm = str(c.get("permission") or "").strip()
+        if not perm:
+            if c.get("tag") == "provider" and (c.get("readPermission") or c.get("writePermission")):
+                return None
+            perm = str(app_perm or "").strip()
+        if not perm or AP.is_platform(perm):
+            return None
+        return perm if AP.is_weak_normal_level(_guard_level(perm)) else None
+
     exported = [c for c in mf.get("components", []) if c.get("exported") and _is_component_enabled(c)]
     unguarded = [
         c for c in exported
-        if not _effective_guard(c) and not is_launcher_exempt(c)
+        if not _effective_guard(c)
+        and (not is_launcher_exempt(c) or _has_hidden_secondary_filter(c))
         # A fully split provider with a normal-level direction is weakly
         # guarded, not unguarded — the weak-guard rule reports it.
         and not _weak_split_provider(c)
@@ -580,10 +747,25 @@ def manifest_findings(mf: dict, netcfg: list[dict], java_src: Path | None = None
                 "smali_class": SC.to_smali_class(comp_cls),
                 "component": str(c.get("name") or ""),
             }
+        evidence = (
+            f'{c.get("tag", "component")} {c.get("name", "unknown")} is exported and '
+            f'declares no android:permission'
+        )
+        if _has_hidden_secondary_filter(c):
+            secondary_actions = sorted({
+                a for f in c.get("intent_filters", [])
+                if not is_launcher_filter(f) and not _filter_emits_deeplink(f)
+                for a in (f.get("actions") or [])
+            })
+            action_note = f" ({', '.join(secondary_actions[:3])})" if secondary_actions else ""
+            evidence += (
+                f'; the launcher entry is exempt, but a secondary intent-filter'
+                f'{action_note} is invocable by other apps without the launcher exemption'
+            )
         F.append(_mk(
             "MANIFEST-EXPORTED-NO-PERM",
             "confirmed",
-            f'{c.get("tag", "component")} {c.get("name", "unknown")} is exported and declares no android:permission',
+            evidence,
             severity="high" if c.get("tag") in ("provider", "service") else "medium",
             location="AndroidManifest.xml",
             **({"extra": comp_extra} if comp_extra else {}),
@@ -591,15 +773,29 @@ def manifest_findings(mf: dict, netcfg: list[dict], java_src: Path | None = None
     for c in exported:
         weak_perm = _platform_normal_guard(c)
         weak_split = _weak_split_provider(c)
-        if not weak_perm and not weak_split:
+        custom_weak = (
+            _custom_normal_guard(c) if not weak_perm and not weak_split else None
+        )
+        if not weak_perm and not weak_split and not custom_weak:
             continue
-        if is_launcher_exempt(c):
+        if is_launcher_exempt(c) and not _has_hidden_secondary_filter(c):
             continue
         if weak_split:
             r_perm, w_perm = weak_split
             guard_desc = (
                 f'separate read (`{r_perm}`) and write (`{w_perm}`) permissions including a '
                 f'normal-level guard, which is granted automatically to every requesting app'
+            )
+        elif custom_weak:
+            inherited_note = (
+                " (inherited via <application android:permission>)"
+                if not str(c.get("permission") or "").strip()
+                else ""
+            )
+            guard_desc = (
+                f'app-declared normal protectionLevel permission `{custom_weak}`{inherited_note}, '
+                f'which is granted automatically to every requesting app; the declaration '
+                f'itself is reported separately by the custom-permission finding'
             )
         else:
             inherited_note = (
@@ -632,13 +828,13 @@ def manifest_findings(mf: dict, netcfg: list[dict], java_src: Path | None = None
     if inv_exported:
         launcher_exempt = [
             c.get("name") for c in inv_exported
-            if is_launcher_exempt(c) and c.get("name")
+            if is_launcher_exempt(c) and not _has_hidden_secondary_filter(c) and c.get("name")
         ]
 
         def _comp_status(c: dict) -> str:
             if _effective_guard(c):
                 return "(guarded)"
-            if is_launcher_exempt(c):
+            if is_launcher_exempt(c) and not _has_hidden_secondary_filter(c):
                 return "(launcher-exempt)"
             return ""
 
@@ -755,27 +951,33 @@ def manifest_findings(mf: dict, netcfg: list[dict], java_src: Path | None = None
             location="AndroidManifest.xml",
         ))
 
-    bad = [n for n in netcfg if n["issue"] != "pin-set present" and n.get("tag") != "pin_strength"]
+    bad = [
+        n for n in netcfg
+        if n["issue"] != "pin-set present"
+        and n.get("tag") not in ("pin_strength", "cleartext_disabled")
+    ]
     pins = [n for n in netcfg if n["issue"] == "pin-set present"]
     if bad:
-        release = is_release_build(mf, inv)
-        # Only issues inside <debug-overrides> take effect in debuggable
-        # builds; on a release-signed build they are inert and the finding
-        # drops to info instead of alarming.  User trust anchors declared in
+        debug_state = debuggable_state(mf)
+        # Only issues inside <debug-overrides> take effect, and only while the
+        # app is actually debuggable — a property of the manifest flag, not of
+        # the signing scheme.  User trust anchors declared in
         # base-config/domain-config are honoured on release builds too and
         # never downgraded.
         gated = [n for n in bad if n.get("tag") == "debug_overrides"]
         hard = [n for n in bad if n.get("tag") != "debug_overrides"]
-        if release and not hard:
-            sev = "info"
-        elif any("user" in n["issue"] or "cleartext" in n["issue"] for n in hard) or (gated and not release):
+        if hard:
+            sev = "high" if any("user" in n["issue"] or "cleartext" in n["issue"] for n in hard) else "medium"
+        elif debug_state is True:
             sev = "high"
-        elif hard:
-            sev = "medium"
-        else:
+        elif debug_state is False:
             sev = "info"
+        else:
+            # Debuggability undetermined: keep the previous conservative
+            # pairing with the signing-based release estimate.
+            sev = "info" if is_release_build(mf, inv) else "high"
         overrides = {}
-        if release and gated:
+        if debug_state is False and gated:
             overrides["extra"] = {"debug_only_issues": [n["issue"] for n in gated]}
         F.append(_mk(
             "MANIFEST-NETSEC-CFG",
@@ -1191,26 +1393,129 @@ def _paths_finding(root: Path | None, mf: dict) -> RM.Finding | None:
     about the component declaration (exported + grantUriPermissions + no
     guard), this one about the directory tree the provider exposes, whether or
     not the component is exported.
+
+    Confirmed exposure requires a provider whose meta-data actually references
+    the resource; a <paths> XML no provider points at is unreachable through
+    any FileProvider and stays an informational lead instead.
     """
     entries = _paths_findings(root)
     if not entries:
         return None
     refs = _provider_paths_refs(mf)
-    lines = []
+    referenced: list[tuple[dict, str]] = []
+    orphans: list[dict] = []
     for entry in entries:
         provider = refs.get(f"@xml/{Path(entry['file']).stem}")
-        line = f"{entry['file']}: {entry['issue']} (path=\"{entry['path']}\")"
         if provider:
-            line += f" — declared by {provider}"
-        lines.append(line)
+            referenced.append((entry, provider))
+        else:
+            orphans.append(entry)
+    lines = []
+    for entry, provider in referenced:
+        lines.append(
+            f"{entry['file']}: {entry['issue']} (path=\"{entry['path']}\") — declared by {provider}"
+        )
+    for entry in orphans:
+        lines.append(
+            f"{entry['file']}: {entry['issue']} (path=\"{entry['path']}\") — "
+            f"no provider references this resource"
+        )
+    if referenced:
+        return _mk(
+            "MANIFEST-FILEPROVIDER-PATHS",
+            "confirmed",
+            "; ".join(lines),
+            severity=C.max_sev([entry["severity"] for entry, _ in referenced]),
+            location=referenced[0][0]["file"],
+            extra={
+                "fileprovider_paths": entries,
+                "unreferenced_paths": orphans,
+                "provider_referenced": True,
+            },
+        )
     return _mk(
         "MANIFEST-FILEPROVIDER-PATHS",
-        "confirmed",
+        "potential",
         "; ".join(lines),
-        severity=C.max_sev([entry["severity"] for entry in entries]),
+        severity="info",
         location=entries[0]["file"],
-        extra={"fileprovider_paths": entries},
+        extra={
+            "fileprovider_paths": entries,
+            "unreferenced_paths": orphans,
+            "provider_referenced": False,
+        },
     )
+
+
+def _backup_rule_sections(elem: ET.Element) -> list[dict]:
+    """Split one parsed backup-rules file into per-section include/exclude sets.
+
+    ``<full-backup-content>`` has a single implicit section; a
+    ``<data-extraction-rules>`` file is evaluated per transport
+    (``<cloud-backup>``, ``<device-transfer>``), with any rule declared
+    directly under the root kept as an unscoped section.  A section mode is
+    ``allowlist`` when it declares ``<include>`` entries (only the listed data
+    is backed up), ``denylist`` when it declares only ``<exclude>`` entries
+    (everything except the listed data is backed up), and ``none`` when it
+    declares nothing (the back up everything default).
+    """
+
+    def _collect(node: ET.Element) -> tuple[list[str], list[str]]:
+        includes: list[str] = []
+        excludes: list[str] = []
+        for tag in node.iter():
+            clean_tag = tag.tag.split("}")[-1]
+            if clean_tag not in ("include", "exclude"):
+                continue
+            dom = (tag.get("domain") or tag.get(NS + "domain") or "").strip()
+            pth = (tag.get("path") or tag.get(NS + "path") or "").strip()
+            item = f"{dom or 'all'}:{pth or '/'}"
+            (includes if clean_tag == "include" else excludes).append(item)
+        return includes, excludes
+
+    root_tag = elem.tag.split("}")[-1]
+    sections: list[dict] = []
+    if root_tag == "data-extraction-rules":
+        for child in elem:
+            child_tag = child.tag.split("}")[-1]
+            if child_tag in ("cloud-backup", "device-transfer"):
+                includes, excludes = _collect(child)
+                sections.append({
+                    "section": child_tag,
+                    "mode": "allowlist" if includes else ("denylist" if excludes else "none"),
+                    "includes": includes,
+                    "excludes": excludes,
+                })
+        unscoped_includes, unscoped_excludes = [], []
+        for child in elem:
+            child_tag = child.tag.split("}")[-1]
+            if child_tag in ("include", "exclude"):
+                dom = (child.get("domain") or child.get(NS + "domain") or "").strip()
+                pth = (child.get("path") or child.get(NS + "path") or "").strip()
+                item = f"{dom or 'all'}:{pth or '/'}"
+                if child_tag == "include":
+                    unscoped_includes.append(item)
+                else:
+                    unscoped_excludes.append(item)
+        if unscoped_includes or unscoped_excludes:
+            sections.append({
+                "section": "unscoped",
+                "mode": "allowlist" if unscoped_includes else "denylist",
+                "includes": unscoped_includes,
+                "excludes": unscoped_excludes,
+            })
+        if not sections:
+            sections.append({"section": "unspecified", "mode": "none",
+                             "includes": [], "excludes": []})
+    else:
+        includes, excludes = _collect(elem)
+        sections.append({
+            "section": root_tag or "full-backup-content",
+            "mode": "allowlist" if includes else ("denylist" if excludes else "none"),
+            "includes": includes,
+            "excludes": excludes,
+        })
+    return sections
 
 
 def _backup_rules_finding(root: Path | None, mf: dict) -> RM.Finding | None:
@@ -1223,13 +1528,28 @@ def _backup_rules_finding(root: Path | None, mf: dict) -> RM.Finding | None:
     except ValueError:
         target = 0
     allow_backup = flags.get("allowBackup") == "true"
+
+    def _attr_ref(k: str) -> str | None:
+        v = flags.get(k)
+        return v.split("/")[-1].replace(".xml", "") if v and v.startswith("@xml/") else None
+
     candidates = []
     for k in ("fullBackupContent", "dataExtractionRules"):
-        v = flags.get(k)
-        if v and v.startswith("@xml/"):
-            candidates.append((k, v.split("/")[-1].replace(".xml", "")))
+        stem = _attr_ref(k)
+        if stem:
+            candidates.append((k, stem))
     if not candidates:
         return None
+
+    # Which attribute actually governs the backup: on API 31+ the platform
+    # honours dataExtractionRules and ignores fullBackupContent, and on older
+    # targets dataExtractionRules does not exist yet.
+    governing = None
+    if target >= 31:
+        governing = "dataExtractionRules" if _attr_ref("dataExtractionRules") else "fullBackupContent"
+    else:
+        governing = "fullBackupContent" if _attr_ref("fullBackupContent") else "dataExtractionRules"
+
     res_dir = Path(root) / "res"
     if not res_dir.exists():
         res_dir = Path(root)
@@ -1237,6 +1557,7 @@ def _backup_rules_finding(root: Path | None, mf: dict) -> RM.Finding | None:
     first_file = ""
     parsed_rules = []
     total_meaningful_excludes = 0
+    by_attribute: dict[str, list[dict]] = {}
     for attr_name, xml_stem in candidates:
         matches = list(res_dir.glob(f"**/{xml_stem}.xml"))
         for xml_file in matches:
@@ -1248,40 +1569,77 @@ def _backup_rules_finding(root: Path | None, mf: dict) -> RM.Finding | None:
             rel_file = str(xml_file.relative_to(root))
             if not first_file:
                 first_file = rel_file
-            includes = []
-            excludes = []
-            meaningful_excludes = []
-            for tag in elem.iter():
-                clean_tag = tag.tag.split("}")[-1]
-                if clean_tag in ("include", "exclude"):
-                    dom = (tag.get("domain") or tag.get(NS + "domain") or "").strip()
-                    pth = (tag.get("path") or tag.get(NS + "path") or "").strip()
-                    item = f"{dom or 'all'}:{pth or '/'}"
-                    if clean_tag == "include":
-                        includes.append(item)
-                    else:
-                        excludes.append(item)
-                        if dom or pth:
-                            meaningful_excludes.append(item)
+            sections = _backup_rule_sections(elem)
+            meaningful_excludes = [
+                item
+                for sec in sections
+                for item in sec["excludes"]
+                if item not in ("all:/",)
+            ]
             total_meaningful_excludes += len(meaningful_excludes)
-            summary = (f"{rel_file} ({attr_name}): {len(includes)} includes [{', '.join(includes[:5])}], "
-                       f"{len(excludes)} excludes [{', '.join(excludes[:5])}]")
+            summary = (
+                f"{rel_file} ({attr_name}): "
+                + "; ".join(
+                    f"{sec['section']} [{sec['mode']}] "
+                    f"{len(sec['includes'])} includes [{', '.join(sec['includes'][:5])}], "
+                    f"{len(sec['excludes'])} excludes [{', '.join(sec['excludes'][:5])}]"
+                    for sec in sections
+                )
+            )
             reports.append(summary)
-            parsed_rules.append({
+            record = {
                 "file": rel_file,
                 "attribute": attr_name,
-                "includes": includes,
-                "excludes": excludes,
+                "governing": attr_name == governing,
+                "includes": [i for sec in sections for i in sec["includes"]],
+                "excludes": [e for sec in sections for e in sec["excludes"]],
                 "meaningful_excludes": meaningful_excludes,
-            })
+                "sections": sections,
+            }
+            parsed_rules.append(record)
+            by_attribute.setdefault(attr_name, []).append(record)
     if not reports:
         return None
 
+    # Hardening verdict per governing file and section: only an <include>
+    # allowlist restricts the backup; a lone <exclude> leaves every unlisted
+    # path extractable, and one section's restriction never covers another
+    # transport's default.
     unhardened_reasons: list[str] = []
-    if total_meaningful_excludes == 0:
-        unhardened_reasons.append("no meaningful <exclude> rules configured")
-    if target >= 31 and allow_backup and flags.get("fullBackupContent") and not flags.get("dataExtractionRules"):
-        unhardened_reasons.append("targetSdk>=31 configures fullBackupContent without dataExtractionRules")
+    governing_records = by_attribute.get(governing) or []
+    if target >= 31 and governing == "fullBackupContent":
+        unhardened_reasons.append(
+            "targetSdk>=31 configures fullBackupContent without dataExtractionRules"
+        )
+    elif target < 31 and governing == "dataExtractionRules":
+        unhardened_reasons.append(
+            "dataExtractionRules requires targetSdk>=31; the platform ignores it"
+        )
+    elif not governing_records:
+        unhardened_reasons.append(f"the governing {governing} resource could not be parsed")
+    else:
+        for record in governing_records:
+            sections = record["sections"] or [{"section": "unspecified", "mode": "none"}]
+            if governing == "dataExtractionRules":
+                for transport in ("cloud-backup", "device-transfer"):
+                    sec = next((s for s in sections if s["section"] == transport), None)
+                    if sec is None:
+                        unhardened_reasons.append(
+                            f"{record['file']}: no <{transport}> section declared "
+                            f"(that transport keeps the back up everything default)"
+                        )
+                    elif sec["mode"] != "allowlist":
+                        unhardened_reasons.append(
+                            f"{record['file']}: <{transport}> declares no <include> allowlist "
+                            f"({sec['mode']}); data outside the rules remains extractable"
+                        )
+            else:
+                sec = sections[0]
+                if sec["mode"] != "allowlist":
+                    unhardened_reasons.append(
+                        f"{record['file']}: no <include> allowlist configured ({sec['mode']}); "
+                        f"data outside the rules remains extractable"
+                    )
 
     hardened = not unhardened_reasons
     sev = "info" if hardened else ("medium" if allow_backup else "info")
@@ -1299,6 +1657,7 @@ def _backup_rules_finding(root: Path | None, mf: dict) -> RM.Finding | None:
         extra={
             "backup_rules": parsed_rules,
             "backup_hardening": "hardened" if hardened else "unrestricted",
+            "governing_attribute": governing,
             "meaningful_excludes": total_meaningful_excludes,
             **({"positive": True} if hardened else {}),
         },
@@ -1308,6 +1667,12 @@ def _backup_rules_finding(root: Path | None, mf: dict) -> RM.Finding | None:
 def _signing_scheme_finding(inv: dict) -> RM.Finding | None:
     cert = inv.get("cert") or {}
     if not cert:
+        return None
+    # A scheme verdict requires a completed signature verification.  When
+    # verification failed or no tool could run, the certificate record carries
+    # the failure state and no scheme list, so neither a legacy nor a modern
+    # signing finding may be inferred from it.
+    if str(cert.get("verification") or "") not in ("", "verified"):
         return None
     schemes = cert.get("schemes") or []
     all_schemes = " ".join(schemes).lower()

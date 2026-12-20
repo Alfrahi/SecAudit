@@ -167,6 +167,17 @@ class TestAabIngestionAndRouting(unittest.TestCase):
                 self.assertTrue((wd / "aab_extract" / "aab_meta.json").is_file())
                 self.assertTrue(Path(meta["apk_path"]).is_file())
 
+                # Signing provenance is explicit and separated: the certificate
+                # evidence describes the extracted/generated scan APK
+                # (cert_source preserved), and the original bundle's signing is
+                # recorded as not established rather than inherited.
+                self.assertEqual(inv["cert_source"], "extracted_apk")
+                provenance = inv.get("signing_provenance") or {}
+                self.assertEqual(provenance.get("artifact"), "derived_apk")
+                self.assertEqual(provenance.get("derivation"), "pure_python_base")
+                self.assertEqual(provenance.get("original_aab_signing"), "not_established")
+                self.assertIn("scan APK", provenance.get("note", ""))
+
                 # Verify static analysis recognizes .aab, unpacks assets when apktool skips proto manifest,
                 # and keeps apk.path pointed at the canonical .aab file.
                 with (

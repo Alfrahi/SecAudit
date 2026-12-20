@@ -1474,7 +1474,8 @@
           "snippet": "URL url = new URL(\"http://api.insecure.org/feed\");",
           "cls": "com.secaudit.fixture.KotlinSample",
           "method": "fetchExternalData",
-          "smali_class": "Lcom/secaudit/fixture/KotlinSample;"
+          "smali_class": "Lcom/secaudit/fixture/KotlinSample;",
+          "confidence": "likely"
         },
         {
           "file": "com/secaudit/fixture/VulnApp.java",
@@ -1482,7 +1483,8 @@
           "snippet": "new URL(\"http://api.sec-fixture.test/v1/balance\").openConnection();",
           "cls": "com.secaudit.fixture.VulnApp",
           "method": "callApi",
-          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+          "confidence": "likely"
         }
       ],
       "description": "Plain HTTP exposes traffic to interception on hostile networks.",
@@ -1567,7 +1569,8 @@
           "line": 21,
           "snippet": "public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {",
           "cls": "com.secaudit.fixture.KotlinSample",
-          "smali_class": "Lcom/secaudit/fixture/KotlinSample;"
+          "smali_class": "Lcom/secaudit/fixture/KotlinSample;",
+          "confidence": "likely"
         },
         {
           "file": "com/secaudit/fixture/VulnApp.java",
@@ -1575,7 +1578,8 @@
           "snippet": "public void onReceivedSslError(WebView webView2, SslErrorHandler sslErrorHandler, SslError sslError) {",
           "cls": "com.secaudit.fixture.VulnApp",
           "method": "configureWebView",
-          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+          "confidence": "likely"
         }
       ],
       "description": "Ignoring certificate errors permits silent MITM.",
@@ -1650,7 +1654,7 @@
       "title": "Hardcoded credential-shaped literal",
       "severity": "critical",
       "masvs": "MASVS-STORAGE-2",
-      "confidence": "confirmed",
+      "confidence": "potential",
       "evidence": "4 occurrence(s) across 2 file(s)",
       "location": "com/secaudit/fixture/KotlinSample.java:17",
       "snippet": "public static final String API_SECRET_TOKEN = \"[REDACTED]\";",
@@ -1662,28 +1666,32 @@
           "line": 17,
           "snippet": "public static final String API_SECRET_TOKEN = \"[REDACTED]\";",
           "cls": "com.secaudit.fixture.KotlinSample",
-          "smali_class": "Lcom/secaudit/fixture/KotlinSample;"
+          "smali_class": "Lcom/secaudit/fixture/KotlinSample;",
+          "confidence": "confirmed"
         },
         {
           "file": "com/secaudit/fixture/VulnApp.java",
           "line": 30,
           "snippet": "public static final String API_KEY = \"[REDACTED]\";",
           "cls": "com.secaudit.fixture.VulnApp",
-          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+          "confidence": "confirmed"
         },
         {
           "file": "com/secaudit/fixture/VulnApp.java",
           "line": 31,
           "snippet": "public static final String AUTH_TOKEN = \"[REDACTED]\";",
           "cls": "com.secaudit.fixture.VulnApp",
-          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+          "confidence": "likely"
         },
         {
           "file": "com/secaudit/fixture/VulnApp.java",
           "line": 32,
           "snippet": "private static final String DB_PASSWORD = \"[REDACTED]\";",
           "cls": "com.secaudit.fixture.VulnApp",
-          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+          "confidence": "potential"
         }
       ],
       "description": "Credential-shaped literal assigned to a sensitive key name; verify whether key is restricted or public configuration.",
@@ -1725,7 +1733,7 @@
           "engine": "static",
           "rule_id": "SECRET-ASSIGN",
           "severity": "critical",
-          "confidence": "confirmed",
+          "confidence": "potential",
           "analyzer": "static/1.0",
           "tool_version": "",
           "raw_finding_id": "",
@@ -1767,14 +1775,16 @@
           "line": 17,
           "snippet": "public static final String API_SECRET_TOKEN = \"[REDACTED]\";",
           "cls": "com.secaudit.fixture.KotlinSample",
-          "smali_class": "Lcom/secaudit/fixture/KotlinSample;"
+          "smali_class": "Lcom/secaudit/fixture/KotlinSample;",
+          "confidence": "confirmed"
         },
         {
           "file": "com/secaudit/fixture/VulnApp.java",
           "line": 30,
           "snippet": "public static final String API_KEY = \"[REDACTED]\";",
           "cls": "com.secaudit.fixture.VulnApp",
-          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+          "confidence": "confirmed"
         }
       ],
       "description": "Stripe live secret key grants full access to merchant payment processing and customer records.",
@@ -1857,7 +1867,8 @@
           "line": 18,
           "snippet": "private final byte[] insecureIv = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};",
           "cls": "com.secaudit.fixture.KotlinSample",
-          "smali_class": "Lcom/secaudit/fixture/KotlinSample;"
+          "smali_class": "Lcom/secaudit/fixture/KotlinSample;",
+          "confidence": "potential"
         }
       ],
       "description": "Hardcoded byte array used as initialization vector or cryptographic parameter in Kotlin.",
@@ -1941,7 +1952,8 @@
           "line": 19,
           "snippet": "private final WebViewClient client = new WebViewClient() { // from class: com.secaudit.fixture.KotlinSample$client$1",
           "cls": "com.secaudit.fixture.KotlinSample",
-          "smali_class": "Lcom/secaudit/fixture/KotlinSample;"
+          "smali_class": "Lcom/secaudit/fixture/KotlinSample;",
+          "confidence": "likely"
         }
       ],
       "description": "Kotlin WebViewClient object expression proceeds through SSL errors unconditionally.",
@@ -2029,7 +2041,8 @@
           "line": 28,
           "snippet": "public final Object fetchExternalData(Continuation<? super String> continuation) {",
           "cls": "com.secaudit.fixture.KotlinSample",
-          "smali_class": "Lcom/secaudit/fixture/KotlinSample;"
+          "smali_class": "Lcom/secaudit/fixture/KotlinSample;",
+          "confidence": "likely"
         }
       ],
       "description": "Cleartext HTTP or WebSocket endpoint used within Kotlin coroutine or suspending function.",
@@ -2116,7 +2129,8 @@
           "line": 15,
           "snippet": "public final class KotlinSample {",
           "cls": "com.secaudit.fixture.KotlinSample",
-          "smali_class": "Lcom/secaudit/fixture/KotlinSample;"
+          "smali_class": "Lcom/secaudit/fixture/KotlinSample;",
+          "confidence": "potential"
         }
       ],
       "description": "Hardcoded credential constant defined in Kotlin companion object.",
@@ -2202,7 +2216,8 @@
           "snippet": "Cipher cipher = Cipher.getInstance(\"AES/ECB/PKCS5Padding\");",
           "cls": "com.secaudit.fixture.VulnApp",
           "method": "encryptEcb",
-          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+          "confidence": "likely"
         }
       ],
       "description": "ECB mode (and bare Cipher.getInstance(\"AES\"), which defaults to ECB/PKCS5 on Android) leaks plaintext structure; identical blocks map to identical ciphertext.",
@@ -2291,7 +2306,8 @@
           "snippet": "Cipher cipher = Cipher.getInstance(\"AES/CBC/PKCS5Padding\");",
           "cls": "com.secaudit.fixture.VulnApp",
           "method": "encryptRandomIv",
-          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+          "confidence": "potential"
         },
         {
           "file": "com/secaudit/fixture/VulnApp.java",
@@ -2299,7 +2315,8 @@
           "snippet": "Cipher cipher = Cipher.getInstance(\"AES/CBC/PKCS5Padding\");",
           "cls": "com.secaudit.fixture.VulnApp",
           "method": "encryptStaticIv",
-          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+          "confidence": "potential"
         }
       ],
       "description": "CBC/CTR/GCM/CFB/OFB transformation in use; confirm every Cipher.init supplies an IvParameterSpec/GCMParameterSpec.",
@@ -2387,7 +2404,8 @@
           "snippet": "return MessageDigest.getInstance(\"MD5\").digest(str.getBytes());",
           "cls": "com.secaudit.fixture.VulnApp",
           "method": "legacyDigest",
-          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+          "confidence": "likely"
         }
       ],
       "description": "MD5/SHA-1, HmacMD5, SHA1withRSA, and DES-family primitives are unsuitable for cryptographic security; non-security contexts (cache keys, filenames, download hashes) are downgraded to info.",
@@ -2471,7 +2489,8 @@
           "snippet": "cipher.init(1, new SecretKeySpec(\"[REDACTED]\".getBytes(), \"AES\"), new IvParameterSpec(new byte[]{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}));",
           "cls": "com.secaudit.fixture.VulnApp",
           "method": "encryptStaticIv",
-          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+          "confidence": "potential"
         }
       ],
       "description": "Static IV/salt defeats semantic security; must be random per record.",
@@ -2557,7 +2576,8 @@
           "snippet": "cipher.init(1, new SecretKeySpec(\"[REDACTED]\".getBytes(), \"AES\"));",
           "cls": "com.secaudit.fixture.VulnApp",
           "method": "encryptEcb",
-          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+          "confidence": "potential"
         },
         {
           "file": "com/secaudit/fixture/VulnApp.java",
@@ -2565,7 +2585,8 @@
           "snippet": "cipher.init(1, new SecretKeySpec(\"[REDACTED]\".getBytes(), \"AES\"), new IvParameterSpec(bArr));",
           "cls": "com.secaudit.fixture.VulnApp",
           "method": "encryptRandomIv",
-          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+          "confidence": "potential"
         },
         {
           "file": "com/secaudit/fixture/VulnApp.java",
@@ -2573,7 +2594,8 @@
           "snippet": "cipher.init(1, new SecretKeySpec(\"[REDACTED]\".getBytes(), \"AES\"), new IvParameterSpec(new byte[]{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}));",
           "cls": "com.secaudit.fixture.VulnApp",
           "method": "encryptStaticIv",
-          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+          "confidence": "potential"
         }
       ],
       "description": "Keys derived from string literals live in the APK and are extractable.",
@@ -2661,7 +2683,8 @@
           "snippet": "public void checkServerTrusted(X509Certificate[] x509CertificateArr, String str) {",
           "cls": "com.secaudit.fixture.VulnApp",
           "method": "badTrustManager",
-          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+          "confidence": "likely"
         }
       ],
       "description": "Non-throwing checkServerTrusted body or SSLContext.init with a trust-all manager disables PKI validation entirely; bodies that throw on failure are the secure pattern and are excluded.",
@@ -2749,7 +2772,8 @@
           "snippet": "context.getSharedPreferences(\"creds\", 0).edit().putString(\"auth_token\", [REDACTED]).putString(\"user_pin\", [REDACTED]).putString(\"password\", [REDACTED]).commit();",
           "cls": "com.secaudit.fixture.VulnApp",
           "method": "saveToken",
-          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+          "confidence": "likely"
         },
         {
           "file": "com/secaudit/fixture/VulnApp.java",
@@ -2757,7 +2781,8 @@
           "snippet": "context.getSharedPreferences(\"creds\", 0).edit().putString(\"auth_token\", [REDACTED]).putString(\"user_pin\", [REDACTED]).putString(\"password\", [REDACTED]).commit();",
           "cls": "com.secaudit.fixture.VulnApp",
           "method": "saveToken",
-          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+          "confidence": "likely"
         },
         {
           "file": "com/secaudit/fixture/VulnApp.java",
@@ -2765,7 +2790,8 @@
           "snippet": "context.getSharedPreferences(\"creds\", 0).edit().putString(\"auth_token\", [REDACTED]).putString(\"user_pin\", [REDACTED]).putString(\"password\", [REDACTED]).commit();",
           "cls": "com.secaudit.fixture.VulnApp",
           "method": "saveToken",
-          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+          "confidence": "likely"
         },
         {
           "file": "com/secaudit/fixture/VulnApp.java",
@@ -2773,7 +2799,8 @@
           "snippet": "new FileOutputStream(String.valueOf(Environment.getExternalStorageDirectory()) + \"/secret.jpg\").write(bArr);",
           "cls": "com.secaudit.fixture.VulnApp",
           "method": "storeExternalImage",
-          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+          "confidence": "likely"
         }
       ],
       "description": "Plaintext credentials/PII in app-private SharedPreferences, unencrypted Jetpack DataStore, or files; readable when backup or root is available.",
@@ -2863,7 +2890,8 @@
           "snippet": "new FileOutputStream(String.valueOf(Environment.getExternalStorageDirectory()) + \"/secret.jpg\").write(bArr);",
           "cls": "com.secaudit.fixture.VulnApp",
           "method": "storeExternalImage",
-          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+          "confidence": "likely"
         }
       ],
       "description": "External storage is globally readable by peer apps on most devices.",
@@ -2958,7 +2986,8 @@
           "snippet": "Log.d(\"Session\", \"token=\" + str);",
           "cls": "com.secaudit.fixture.VulnApp",
           "method": "logSession",
-          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+          "confidence": "potential"
         },
         {
           "file": "com/secaudit/fixture/VulnApp.java",
@@ -2966,7 +2995,8 @@
           "snippet": "Log.e(\"Http\", \"Authorization: Bearer [REDACTED_JWT]\");",
           "cls": "com.secaudit.fixture.VulnApp",
           "method": "logSession",
-          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+          "confidence": "potential"
         }
       ],
       "description": "Logcat is readable by any app with READ_LOGS on older platforms.",
@@ -3052,7 +3082,8 @@
           "snippet": "webView.addJavascriptInterface(new Bridge(), \"nativeBridge\");",
           "cls": "com.secaudit.fixture.VulnApp",
           "method": "configureWebView",
-          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+          "confidence": "likely"
         }
       ],
       "description": "Injected objects are reachable by any page the WebView loads.",
@@ -3136,7 +3167,8 @@
           "snippet": "settings.setJavaScriptEnabled(true);",
           "cls": "com.secaudit.fixture.VulnApp",
           "method": "configureWebView",
-          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+          "confidence": "potential"
         }
       ],
       "description": "Only an issue when combined with remote content or bridges.",
@@ -3224,7 +3256,8 @@
           "snippet": "settings.setAllowFileAccessFromFileURLs(true);",
           "cls": "com.secaudit.fixture.VulnApp",
           "method": "configureWebView",
-          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+          "confidence": "likely"
         },
         {
           "file": "com/secaudit/fixture/VulnApp.java",
@@ -3232,7 +3265,8 @@
           "snippet": "settings.setAllowUniversalAccessFromFileURLs(true);",
           "cls": "com.secaudit.fixture.VulnApp",
           "method": "configureWebView",
-          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+          "confidence": "likely"
         }
       ],
       "description": "Allows file:// pages to reach local data and other origins.",
@@ -3322,7 +3356,8 @@
           "snippet": "Runtime.getRuntime().exec(new String[]{\"su\", \"-c\", \"id\"});",
           "cls": "com.secaudit.fixture.VulnApp",
           "method": "runRootCheck",
-          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+          "confidence": "potential"
         }
       ],
       "description": "Native execution widens impact of any code-exec flaw.",
@@ -3408,7 +3443,8 @@
           "snippet": "String stringExtra = intent.getStringExtra(\"callback\");",
           "cls": "com.secaudit.fixture.VulnApp",
           "method": "handleIntent",
-          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+          "confidence": "potential"
         },
         {
           "file": "com/secaudit/fixture/VulnApp.java",
@@ -3416,7 +3452,8 @@
           "snippet": "activity.getIntent().getParcelableExtra(\"extra\");",
           "cls": "com.secaudit.fixture.VulnApp",
           "method": "handleIntent",
-          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+          "confidence": "potential"
         }
       ],
       "description": "Intent extras from exported components are attacker-controlled.",
@@ -3497,7 +3534,8 @@
           "line": 16,
           "snippet": "import dalvik.system.DexClassLoader;",
           "cls": "com.secaudit.fixture.VulnApp",
-          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+          "confidence": "likely"
         },
         {
           "file": "com/secaudit/fixture/VulnApp.java",
@@ -3505,7 +3543,8 @@
           "snippet": "new DexClassLoader(str, null, null, null);",
           "cls": "com.secaudit.fixture.VulnApp",
           "method": "loadPlugin",
-          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+          "confidence": "likely"
         }
       ],
       "description": "Runtime-loaded code cannot be statically audited and is a common hiding place.",
@@ -3587,7 +3626,8 @@
           "snippet": "context.sendBroadcast(intent);",
           "cls": "com.secaudit.fixture.VulnApp",
           "method": "broadcastToken",
-          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+          "confidence": "potential"
         }
       ],
       "description": "Unprotected broadcasts are visible to any receiver-declaring app.",
@@ -3673,7 +3713,8 @@
           "snippet": "cipher.init(1, new SecretKeySpec(\"[REDACTED]\".getBytes(), \"AES\"));",
           "cls": "com.secaudit.fixture.VulnApp",
           "method": "encryptEcb",
-          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+          "confidence": "confirmed"
         },
         {
           "file": "com/secaudit/fixture/VulnApp.java",
@@ -3681,7 +3722,8 @@
           "snippet": "cipher.init(1, new SecretKeySpec(\"[REDACTED]\".getBytes(), \"AES\"), new IvParameterSpec(bArr));",
           "cls": "com.secaudit.fixture.VulnApp",
           "method": "encryptRandomIv",
-          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+          "confidence": "confirmed"
         },
         {
           "file": "com/secaudit/fixture/VulnApp.java",
@@ -3689,7 +3731,8 @@
           "snippet": "cipher.init(1, new SecretKeySpec(\"[REDACTED]\".getBytes(), \"AES\"), new IvParameterSpec(new byte[]{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}));",
           "cls": "com.secaudit.fixture.VulnApp",
           "method": "encryptStaticIv",
-          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+          "confidence": "confirmed"
         }
       ],
       "description": "Symmetric cryptographic keys hardcoded as byte arrays or string literals can be extracted by decompilation.",
@@ -3772,7 +3815,8 @@
           "line": 31,
           "snippet": "public static final String AUTH_TOKEN = \"[REDACTED]\";",
           "cls": "com.secaudit.fixture.VulnApp",
-          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+          "confidence": "likely"
         },
         {
           "file": "com/secaudit/fixture/VulnApp.java",
@@ -3780,7 +3824,8 @@
           "snippet": "Log.e(\"Http\", \"Authorization: Bearer [REDACTED_JWT]\");",
           "cls": "com.secaudit.fixture.VulnApp",
           "method": "logSession",
-          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+          "confidence": "likely"
         }
       ],
       "description": "Hardcoded JWT found in APK; may grant persistent session privileges or bypass authentication.",
@@ -3867,7 +3912,8 @@
           "snippet": "settings.setAllowUniversalAccessFromFileURLs(true);",
           "cls": "com.secaudit.fixture.VulnApp",
           "method": "configureWebView",
-          "smali_class": "Lcom/secaudit/fixture/VulnApp;"
+          "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+          "confidence": "likely"
         }
       ],
       "description": "file:// content may then request any origin, letting local files be read by injected script.",
@@ -5098,7 +5144,8 @@
       "file_size_skipped": 0,
       "total_cap_reached": false,
       "file_bytes_limit": 2097152,
-      "total_bytes_limit": 20971520
+      "total_bytes_limit": 20971520,
+      "interrupted_deadline": false
     }
   },
   "cache": {

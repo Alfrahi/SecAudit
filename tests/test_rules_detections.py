@@ -608,6 +608,10 @@ class TestNewRulesPackage3(unittest.TestCase):
         self.assertIsNone(self._paths(root))
 
     def test_manifest_without_meta_data_still_reports(self):
+        # A provider that declares no FILE_PROVIDER_PATHS meta-data leaves the
+        # broad <paths> resource unreachable through any FileProvider: it is
+        # still reported, but as an informational lead rather than confirmed
+        # exposure.
         root = self._tree(
             '<?xml version="1.0" encoding="utf-8"?>'
             '<paths xmlns:android="http://schemas.android.com/apk/res/android">'
@@ -615,8 +619,12 @@ class TestNewRulesPackage3(unittest.TestCase):
             provider='<provider android:name="com.example.MyProvider" '
                      'android:authorities="com.example.files" />')
         finding = self._paths(root)
-        self.assertEqual(finding.severity, "high")
+        self.assertIsNotNone(finding)
+        self.assertEqual(finding.confidence, "potential")
+        self.assertEqual(finding.severity, "info")
         self.assertNotIn("declared by", finding.evidence)
+        self.assertIn("no provider references", finding.evidence)
+        self.assertFalse(finding.extra.get("provider_referenced"))
 
     def test_manifest_rules_entry_is_complete(self):
         rule = RM.MANIFEST_RULES["MANIFEST-FILEPROVIDER-PATHS"]
@@ -1440,6 +1448,89 @@ class TestDetectionBreadthPhase4(unittest.TestCase):
             self.assertEqual(finding.rule_id, "MANIFEST-BACKUP-RULES")
             self.assertIn("file:.", finding.evidence)
             self.assertIn("sharedpref:secret.xml", finding.evidence)
+            # include + exclude: the include set is the base, excludes subtract.
+            self.assertEqual(finding.extra["backup_hardening"], "hardened")
+            self.assertTrue(finding.extra["backup_rules"][0]["governing"])
+
+    def test_backup_rules_allowlist_per_section_and_across_files(self):
+        """dataExtractionRules is evaluated per transport section and governs
+        fullBackupContent on API 31+; include-only allowlists harden."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            xml_dir = root / "res" / "xml"
+            xml_dir.mkdir(parents=True)
+            # cloud-backup allowlisted, device-transfer allowlisted -> hardened.
+            (xml_dir / "extract_rules.xml").write_text(
+                '<data-extraction-rules>'
+                '<cloud-backup><include domain="database" path="app.db"/></cloud-backup>'
+                '<device-transfer><include domain="sharedpref" path="."/></device-transfer>'
+                '</data-extraction-rules>'
+            )
+            # A separate exclude-only fullBackupContent file must not soften the
+            # verdict: on API 31+ the platform ignores it entirely.
+            (xml_dir / "legacy_backup.xml").write_text(
+                '<full-backup-content><exclude domain="sharedpref" path="tokens.xml"/></full-backup-content>'
+            )
+            mf = {
+                "flags": {
+                    "allowBackup": "true",
+                    "dataExtractionRules": "@xml/extract_rules",
+                    "fullBackupContent": "@xml/legacy_backup",
+                },
+                "sdk": {"targetSdkVersion": "34"},
+            }
+            finding = S._backup_rules_finding(root, mf)
+            self.assertIsNotNone(finding)
+            self.assertEqual(finding.extra["governing_attribute"], "dataExtractionRules")
+            self.assertEqual(finding.extra["backup_hardening"], "hardened")
+            self.assertTrue(finding.positive)
+            self.assertEqual(finding.severity, "info")
+
+    def test_backup_rules_missing_device_transfer_section_stays_unhardened(self):
+        """A dataExtractionRules file that allowlists only cloud-backup leaves
+        device-to-device transfer at its back up everything default."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            xml_dir = root / "res" / "xml"
+            xml_dir.mkdir(parents=True)
+            (xml_dir / "extract_rules.xml").write_text(
+                '<data-extraction-rules>'
+                '<cloud-backup><include domain="database" path="app.db"/></cloud-backup>'
+                '</data-extraction-rules>'
+            )
+            mf = {
+                "flags": {"allowBackup": "true", "dataExtractionRules": "@xml/extract_rules"},
+                "sdk": {"targetSdkVersion": "34"},
+            }
+            finding = S._backup_rules_finding(root, mf)
+            self.assertIsNotNone(finding)
+            self.assertEqual(finding.extra["backup_hardening"], "unrestricted")
+            self.assertFalse(finding.positive)
+            self.assertEqual(finding.severity, "medium")
+            self.assertIn("no <device-transfer> section declared", finding.evidence)
+
+    def test_backup_rules_data_extraction_only_below_api31_is_ignored(self):
+        """On targets below 31 the platform ignores dataExtractionRules; with
+        no fullBackupContent allowlist the backup stays at the default."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            xml_dir = root / "res" / "xml"
+            xml_dir.mkdir(parents=True)
+            (xml_dir / "extract_rules.xml").write_text(
+                '<data-extraction-rules>'
+                '<cloud-backup><include domain="database" path="app.db"/></cloud-backup>'
+                '<device-transfer><include domain="sharedpref" path="."/></device-transfer>'
+                '</data-extraction-rules>'
+            )
+            mf = {
+                "flags": {"allowBackup": "true", "dataExtractionRules": "@xml/extract_rules"},
+                "sdk": {"targetSdkVersion": "30"},
+            }
+            finding = S._backup_rules_finding(root, mf)
+            self.assertIsNotNone(finding)
+            self.assertEqual(finding.extra["backup_hardening"], "unrestricted")
+            self.assertEqual(finding.extra["governing_attribute"], "dataExtractionRules")
+            self.assertIn("requires targetSdk>=31", finding.evidence)
 
     def test_shared_user_id_and_install_packages(self):
         """Verify shared user identifier and package install permission detections."""
@@ -1548,27 +1639,32 @@ class TestDetectionBreadthPhase4(unittest.TestCase):
             layout_dir.mkdir(parents=True)
             src_dir.mkdir(parents=True)
 
-            # 1. Unrestricted backup XML (0 excludes, targetSdk=34 without dataExtractionRules)
+            # 1. Include-only fullBackupContent is an <include> allowlist: the
+            # backup is limited to the listed data, so it is hardening (on a
+            # target that still honours the attribute).
             (xml_dir / "empty_backup.xml").write_text('<full-backup-content><include domain="file" path="."/></full-backup-content>')
-            unhardened_mf = {"flags": {"allowBackup": "true", "fullBackupContent": "@xml/empty_backup"}, "sdk": {"targetSdkVersion": "34"}}
-            unhardened = S._backup_rules_finding(root, unhardened_mf)
-            self.assertIsNotNone(unhardened)
-            self.assertEqual(unhardened.severity, "medium")
-            self.assertFalse(unhardened.positive)
-            self.assertEqual(unhardened.extra["backup_hardening"], "unrestricted")
-
-            # Hardened backup XML with dataExtractionRules & exclude rules
-            (xml_dir / "hard_backup.xml").write_text('<full-backup-content><exclude domain="sharedpref" path="tokens.xml"/></full-backup-content>')
-            (xml_dir / "hard_extract.xml").write_text('<data-extraction-rules><cloud-backup><exclude domain="database" path="app.db"/></cloud-backup></data-extraction-rules>')
-            hardened_mf = {
-                "flags": {"allowBackup": "true", "fullBackupContent": "@xml/hard_backup", "dataExtractionRules": "@xml/hard_extract"},
-                "sdk": {"targetSdkVersion": "34"},
-            }
+            hardened_mf = {"flags": {"allowBackup": "true", "fullBackupContent": "@xml/empty_backup"}, "sdk": {"targetSdkVersion": "30"}}
             hardened = S._backup_rules_finding(root, hardened_mf)
             self.assertIsNotNone(hardened)
             self.assertEqual(hardened.severity, "info")
             self.assertTrue(hardened.positive)
             self.assertEqual(hardened.extra["backup_hardening"], "hardened")
+
+            # Exclude-only rules do not restrict the backup of unlisted data:
+            # one <exclude> must not harden everything, on either attribute.
+            (xml_dir / "hard_backup.xml").write_text('<full-backup-content><exclude domain="sharedpref" path="tokens.xml"/></full-backup-content>')
+            (xml_dir / "hard_extract.xml").write_text('<data-extraction-rules><cloud-backup><exclude domain="database" path="app.db"/></cloud-backup></data-extraction-rules>')
+            unhardened_mf = {
+                "flags": {"allowBackup": "true", "fullBackupContent": "@xml/hard_backup", "dataExtractionRules": "@xml/hard_extract"},
+                "sdk": {"targetSdkVersion": "34"},
+            }
+            unhardened = S._backup_rules_finding(root, unhardened_mf)
+            self.assertIsNotNone(unhardened)
+            self.assertEqual(unhardened.severity, "medium")
+            self.assertFalse(unhardened.positive)
+            self.assertEqual(unhardened.extra["backup_hardening"], "unrestricted")
+            self.assertIn("data outside the rules remains extractable", unhardened.evidence)
+            self.assertEqual(unhardened.extra["governing_attribute"], "dataExtractionRules")
 
             # 2. Layout XML scan (tapjacking, keyboard cache, autofill)
             (layout_dir / "activity_login.xml").write_text(

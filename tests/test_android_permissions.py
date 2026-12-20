@@ -397,7 +397,7 @@ class TestGuardDecisionAgreement(unittest.TestCase):
                 declared,
             )
 
-    def test_custom_permission_semantics_are_unchanged(self):
+    def test_custom_permission_guard_semantics_match_graph(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
             ap = root / "apktool"
@@ -422,7 +422,12 @@ class TestGuardDecisionAgreement(unittest.TestCase):
             self.assertEqual(by_name[".OpenService"]["reachability"], "weak_permission_guarded")
 
             findings = S.manifest_findings(md, [], None)
-            # The declared normal custom permission keeps its existing
-            # declaration-level weakness rule; no platform weak-guard finding.
-            self.assertTrue(any(f.rule_id == "MANIFEST-CUSTOM-PERM" for f in findings))
-            self.assertFalse(any(f.rule_id == "MANIFEST-WEAK-PERM-GUARD" for f in findings))
+            # The declaration-level weakness rule keeps its single finding; the
+            # component guarded by the normal-level custom permission is linked
+            # by the weak-guard rule, agreeing with the graph verdict above.
+            custom = [f for f in findings if f.rule_id == "MANIFEST-CUSTOM-PERM"]
+            self.assertEqual(len(custom), 1)
+            weak = [f for f in findings if f.rule_id == "MANIFEST-WEAK-PERM-GUARD"]
+            self.assertEqual(len(weak), 1)
+            self.assertEqual(weak[0].extra.get("component"), ".OpenService")
+            self.assertNotIn(".SigService", weak[0].evidence)

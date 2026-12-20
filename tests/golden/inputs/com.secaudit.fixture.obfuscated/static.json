@@ -3879,7 +3879,8 @@
       "file_size_skipped": 0,
       "total_cap_reached": false,
       "file_bytes_limit": 2097152,
-      "total_bytes_limit": 20971520
+      "total_bytes_limit": 20971520,
+      "interrupted_deadline": false
     }
   },
   "cache": {

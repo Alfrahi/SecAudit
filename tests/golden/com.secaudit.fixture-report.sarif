@@ -52,49 +52,6 @@
               ]
             },
             {
-              "id": "SECRET-ASSIGN",
-              "name": "Hardcoded_credential_shaped_literal",
-              "shortDescription": {
-                "text": "Hardcoded credential-shaped literal"
-              },
-              "fullDescription": {
-                "text": "Credential-shaped literal assigned to a sensitive key name; verify whether key is restricted or public configuration."
-              },
-              "defaultConfiguration": {
-                "level": "error"
-              },
-              "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-STORAGE-2",
-              "properties": {
-                "security-severity": "9.0",
-                "tags": [
-                  "security",
-                  "android",
-                  "MASVS-STORAGE-2",
-                  "MASWE-0001",
-                  "MASWE-0004",
-                  "CWE-798"
-                ]
-              },
-              "help": {
-                "text": "Move credentials out of source/APK into server-issued tokens, Android Keystore, or build-time injection excluded from artifacts; rotate any exposed value."
-              },
-              "relationships": [
-                {
-                  "target": {
-                    "id": "MASVS-STORAGE-2",
-                    "index": 1,
-                    "toolComponent": {
-                      "name": "OWASP-MASVS",
-                      "index": 0
-                    }
-                  },
-                  "kinds": [
-                    "relevant"
-                  ]
-                }
-              ]
-            },
-            {
               "id": "SECRET-STRIPE-KEY",
               "name": "Hardcoded_Stripe_live_secret_key",
               "shortDescription": {
@@ -989,6 +946,49 @@
               ]
             },
             {
+              "id": "SECRET-ASSIGN",
+              "name": "Hardcoded_credential_shaped_literal",
+              "shortDescription": {
+                "text": "Hardcoded credential-shaped literal"
+              },
+              "fullDescription": {
+                "text": "Credential-shaped literal assigned to a sensitive key name; verify whether key is restricted or public configuration."
+              },
+              "defaultConfiguration": {
+                "level": "error"
+              },
+              "helpUri": "https://mas.owasp.org/MASVS/controls/MASVS-STORAGE-2",
+              "properties": {
+                "security-severity": "9.0",
+                "tags": [
+                  "security",
+                  "android",
+                  "MASVS-STORAGE-2",
+                  "MASWE-0001",
+                  "MASWE-0004",
+                  "CWE-798"
+                ]
+              },
+              "help": {
+                "text": "Move credentials out of source/APK into server-issued tokens, Android Keystore, or build-time injection excluded from artifacts; rotate any exposed value."
+              },
+              "relationships": [
+                {
+                  "target": {
+                    "id": "MASVS-STORAGE-2",
+                    "index": 1,
+                    "toolComponent": {
+                      "name": "OWASP-MASVS",
+                      "index": 0
+                    }
+                  },
+                  "kinds": [
+                    "relevant"
+                  ]
+                }
+              ]
+            },
+            {
               "id": "CRYPTO-KEYSTORE",
               "name": "Key_material_stored_outside_Android_Keystore",
               "shortDescription": {
@@ -1744,110 +1744,6 @@
               "hook_method": "",
               "discriminator": "com.secaudit.fixture.VulnApp#encryptEcb",
               "join_id": "CRYPTO-HARDCODED-KEY|com.secaudit.fixture.VulnApp#encryptEcb"
-            }
-          }
-        },
-        {
-          "ruleId": "SECRET-ASSIGN",
-          "kind": "fail",
-          "level": "error",
-          "message": {
-            "text": "Hardcoded credential-shaped literal: 3 occurrence(s) across 1 file(s)"
-          },
-          "locations": [
-            {
-              "physicalLocation": {
-                "artifactLocation": {
-                  "uri": "com/secaudit/fixture/VulnApp.java"
-                },
-                "region": {
-                  "startLine": 30,
-                  "snippet": {
-                    "text": "public static final String API_KEY = \"[REDACTED]\";"
-                  }
-                }
-              }
-            },
-            {
-              "physicalLocation": {
-                "artifactLocation": {
-                  "uri": "com/secaudit/fixture/VulnApp.java"
-                },
-                "region": {
-                  "startLine": 31,
-                  "snippet": {
-                    "text": "public static final String AUTH_TOKEN = \"[REDACTED]\";"
-                  }
-                }
-              }
-            },
-            {
-              "physicalLocation": {
-                "artifactLocation": {
-                  "uri": "com/secaudit/fixture/VulnApp.java"
-                },
-                "region": {
-                  "startLine": 32,
-                  "snippet": {
-                    "text": "private static final String DB_PASSWORD = \"[REDACTED]\";"
-                  }
-                }
-              }
-            }
-          ],
-          "partialFingerprints": {
-            "primaryLocationHash": "368df779b017721c77251b28c06cbc0072421222c6efd3868bb4cbf2c44843ba",
-            "primaryLocationLineHash": "85a4337c18633a80171df7cb72a65bb974f9527fb69bcb1375a4a52a3ba03ab2"
-          },
-          "relatedLocations": [
-            {
-              "id": 1,
-              "physicalLocation": {
-                "artifactLocation": {
-                  "uri": "com/secaudit/fixture/VulnApp.java"
-                },
-                "region": {
-                  "startLine": 31,
-                  "snippet": {
-                    "text": "public static final String AUTH_TOKEN = \"[REDACTED]\";"
-                  }
-                }
-              }
-            },
-            {
-              "id": 2,
-              "physicalLocation": {
-                "artifactLocation": {
-                  "uri": "com/secaudit/fixture/VulnApp.java"
-                },
-                "region": {
-                  "startLine": 32,
-                  "snippet": {
-                    "text": "private static final String DB_PASSWORD = \"[REDACTED]\";"
-                  }
-                }
-              }
-            }
-          ],
-          "properties": {
-            "severity": "critical",
-            "confidence": "confirmed",
-            "security-severity": "9.0",
-            "precision": "very-high",
-            "sourceLanguage": "java",
-            "sources": [
-              "static"
-            ],
-            "runtimeJoinKey": {
-              "canonical_rule_id": "SECRET-ASSIGN",
-              "entity_id": "com/secaudit/fixture/VulnApp.java",
-              "class_name": "com.secaudit.fixture.VulnApp",
-              "smali_class": "Lcom/secaudit/fixture/VulnApp;",
-              "method": "",
-              "hook_class": "",
-              "hook_method": "",
-              "discriminator": "com.secaudit.fixture.VulnApp",
-              "join_id": "SECRET-ASSIGN|com.secaudit.fixture.VulnApp"
             }
           }
         },
@@ -3134,6 +3030,111 @@
           }
         },
         {
+          "ruleId": "SECRET-ASSIGN",
+          "kind": "review",
+          "level": "error",
+          "message": {
+            "text": "Hardcoded credential-shaped literal: 3 occurrence(s) across 1 file(s)"
+          },
+          "locations": [
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 30,
+                  "snippet": {
+                    "text": "public static final String API_KEY = \"[REDACTED]\";"
+                  }
+                }
+              }
+            },
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 31,
+                  "snippet": {
+                    "text": "public static final String AUTH_TOKEN = \"[REDACTED]\";"
+                  }
+                }
+              }
+            },
+            {
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 32,
+                  "snippet": {
+                    "text": "private static final String DB_PASSWORD = \"[REDACTED]\";"
+                  }
+                }
+              }
+            }
+          ],
+          "partialFingerprints": {
+            "primaryLocationHash": "368df779b017721c77251b28c06cbc0072421222c6efd3868bb4cbf2c44843ba",
+            "primaryLocationLineHash": "85a4337c18633a80171df7cb72a65bb974f9527fb69bcb1375a4a52a3ba03ab2"
+          },
+          "relatedLocations": [
+            {
+              "id": 1,
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 31,
+                  "snippet": {
+                    "text": "public static final String AUTH_TOKEN = \"[REDACTED]\";"
+                  }
+                }
+              }
+            },
+            {
+              "id": 2,
+              "physicalLocation": {
+                "artifactLocation": {
+                  "uri": "com/secaudit/fixture/VulnApp.java"
+                },
+                "region": {
+                  "startLine": 32,
+                  "snippet": {
+                    "text": "private static final String DB_PASSWORD = \"[REDACTED]\";"
+                  }
+                }
+              }
+            }
+          ],
+          "properties": {
+            "severity": "critical",
+            "confidence": "potential",
+            "security-severity": "9.0",
+            "precision": "medium",
+            "lead": true,
+            "sourceLanguage": "java",
+            "sources": [
+              "static"
+            ],
+            "runtimeJoinKey": {
+              "canonical_rule_id": "SECRET-ASSIGN",
+              "entity_id": "com/secaudit/fixture/VulnApp.java",
+              "class_name": "com.secaudit.fixture.VulnApp",
+              "smali_class": "Lcom/secaudit/fixture/VulnApp;",
+              "method": "",
+              "hook_class": "",
+              "hook_method": "",
+              "discriminator": "com.secaudit.fixture.VulnApp",
+              "join_id": "SECRET-ASSIGN|com.secaudit.fixture.VulnApp"
+            }
+          }
+        },
+        {
           "ruleId": "CRYPTO-KEYSTORE",
           "kind": "review",
           "level": "error",
@@ -3901,11 +3902,11 @@
             "reason": null
           }
         },
-        "leads_count": 12,
+        "leads_count": 13,
         "suppressed_count": 0,
         "sdk_count": 0,
         "refuted_count": 0,
-        "honesty_note": "Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); 12 potential lead(s) are itemised in Appendix B and cannot fail the --fail-on severity gate unless --fail-on-confidence potential is selected (a new lead can still trip --fail-on-regression)."
+        "honesty_note": "Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); 13 potential lead(s) are itemised in Appendix B and cannot fail the --fail-on severity gate unless --fail-on-confidence potential is selected (a new lead can still trip --fail-on-regression)."
       }
     }
   ]

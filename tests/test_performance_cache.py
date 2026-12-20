@@ -1029,9 +1029,11 @@ class TestCacheIntegrityAndBudgetGuards(unittest.TestCase):
         self.assertEqual(deadlines[0], 110.0, deadlines)
         self.assertTrue(all(d == 110.0 for d in deadlines), deadlines)
         # apksigner saw a nonzero exit under its remaining budget, so the
-        # cert block records the failure instead of pretending it verified.
-        self.assertNotIn("schemes", res["cert"], res["cert"])
-        self.assertTrue(res["cert"].get("error"), res["cert"])
+        # cert block records the failure instead of pretending it verified;
+        # a failed run is a verification state, not a missing-tools error.
+        self.assertEqual(res["cert"].get("verification"), "verification_failed", res["cert"])
+        self.assertEqual(res["cert"].get("schemes"), [], res["cert"])
+        self.assertNotIn("neither apksigner nor keytool found", str(res["cert"].get("error")))
 
     def test_cli_static_records_stage_status_once(self):
         apk = _make_fake_apk(self.root / "once.apk", b"once-bytes")

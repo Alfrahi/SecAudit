@@ -379,7 +379,8 @@
           "snippet": "Cipher cipher = Cipher.getInstance(\"AES/GCM/NoPadding\");",
           "cls": "com.secaudit.fixture.clean.MainActivity",
           "method": "encryptWithKeystore",
-          "smali_class": "Lcom/secaudit/fixture/clean/MainActivity;"
+          "smali_class": "Lcom/secaudit/fixture/clean/MainActivity;",
+          "confidence": "potential"
         }
       ],
       "description": "CBC/CTR/GCM/CFB/OFB transformation in use; confirm every Cipher.init supplies an IvParameterSpec/GCMParameterSpec.",
@@ -469,7 +470,8 @@
           "snippet": "getWindow().setFlags(8192, 8192);",
           "cls": "com.secaudit.fixture.clean.MainActivity",
           "method": "onCreate",
-          "smali_class": "Lcom/secaudit/fixture/clean/MainActivity;"
+          "smali_class": "Lcom/secaudit/fixture/clean/MainActivity;",
+          "confidence": "confirmed"
         }
       ],
       "description": "Positive control: screen capture or recent-apps task snapshot capture is restricted on the UI surface.",
@@ -800,7 +802,8 @@
       "file_size_skipped": 0,
       "total_cap_reached": false,
       "file_bytes_limit": 2097152,
-      "total_bytes_limit": 20971520
+      "total_bytes_limit": 20971520,
+      "interrupted_deadline": false
     }
   },
   "cache": {

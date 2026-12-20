@@ -117,6 +117,29 @@ def _is_store_plaintext_metric_val(arg: str) -> bool:
     return False
 
 
+# Confidence vocabulary, weakest first: a grouped finding may only claim the
+# certainty of its weakest defensible occurrence.
+_CONFIDENCE_RANK = {"potential": 0, "likely": 1, "confirmed": 2}
+
+
+def _worst_confidence(values: list[str | None], default: str) -> str:
+    """Weakest occurrence confidence in a group (falls back to *default*).
+
+    A grouped finding claims only the certainty its weakest defensible
+    occurrence supports: one likely site never upgrades a group that also
+    holds a potential one.
+    """
+    ranks = [
+        _CONFIDENCE_RANK[str(v).strip().lower()]
+        for v in values
+        if str(v or "").strip().lower() in _CONFIDENCE_RANK
+    ]
+    if not ranks:
+        return default if default in _CONFIDENCE_RANK else "potential"
+    weakest = min(ranks)
+    return next(name for name, rank in _CONFIDENCE_RANK.items() if rank == weakest)
+
+
 _METHOD_BOUNDARY_RE = re.compile(
     r'\n\s*(?:(?:public|private|protected|override|internal|suspend)\s+|fun\s+\w)'
 )
@@ -916,8 +939,6 @@ def scan_code(src: Path, target_sdk: int | None = None,
             )
             last_hb = now
         ctx_idx: _JavaKotlinContextIndex | None = None
-        # Collect per-file WebView model once to calibrate WEB-CONTENT-ACCESS
-        file_has_explicit_ca_false = bool(re.search(r'\bsetAllowContentAccess\s*\(\s*false\s*\)', comment_mask))
         for entry in RC.COMPILED:
             min_sdk = entry.get("min_target_sdk")
             if min_sdk and target_sdk and target_sdk < min_sdk:
@@ -1116,14 +1137,16 @@ def scan_code(src: Path, target_sdk: int | None = None,
                     c_conf = "likely" if is_tainted_js else "potential"
 
                 elif rule_id == "WEB-CONTENT-ACCESS":
-                    if in_comment or file_has_explicit_ca_false:
+                    if in_comment:
                         continue
                     matched_str = m.group(0)
                     is_explicit_true = "setAllowContentAccess" in matched_str
                     surface = _webview_surface_for(webview_model, rel, comment_mask, text, m.start())
                     if is_explicit_true:
-                        # Explicit setAllowContentAccess(true) without disable/local-only lock
-                        if surface and surface.get("verdict") == "clean_disabled":
+                        # Suppression is per enclosing class: one class's
+                        # setAllowContentAccess(false) must not silence
+                        # another class's hits in the same file.
+                        if surface and not surface.get("content_access_exposed"):
                             continue
                     else:
                         if not surface or not surface.get("content_access_exposed"):
@@ -1259,6 +1282,8 @@ def scan_code(src: Path, target_sdk: int | None = None,
                 item["method"] = ln["method"]
             if ln.get("smali_class"):
                 item["smali_class"] = ln["smali_class"]
+            if ln.get("confidence"):
+                item["confidence"] = ln["confidence"]
             loc_entries.append(item)
         extra = {
             "occurrences": len(locs),
@@ -1288,7 +1313,16 @@ def scan_code(src: Path, target_sdk: int | None = None,
             k = locs[0].get("key")
             if k:
                 extra["key"] = k
-        conf = "potential" if comment_only else (locs[0].get("confidence") or rule.get("confidence", "potential"))
+        # Aggregate the weakest defensible occurrence confidence; the first
+        # location's value never decides for the whole group.
+        conf = (
+            "potential"
+            if comment_only
+            else _worst_confidence(
+                [ln.get("confidence") for ln in locs if not ln.get("in_comment")],
+                rule.get("confidence", "potential"),
+            )
+        )
         ev_text = _occurrence_prose(len(locs), len(by_file))
         if has_test_code:
             ev_text += "; test/mock source path"

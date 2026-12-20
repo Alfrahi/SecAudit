@@ -51,7 +51,30 @@
     "date_lines": [],
     "sha256_cert": "892bb6975d7ebd54d638a394bcc5d1df287a7877366b4c04764fe9983c3b95e8",
     "raw_tail": "",
-    "source": "apksigner"
+    "source": "apksigner",
+    "verification": "verified"
   },
-  "package": "com.secaudit.fixture.clean"
+  "package": "com.secaudit.fixture.clean",
+  "assessment": {
+    "identity_schema_version": "1.0",
+    "target": {
+      "canonical_path": "apks/sec-fixture-clean.apk",
+      "sha256": "22eee1124d4d656cc1dda6505415cf05f5946855ae4319305524ff7e9a78b834",
+      "effective_sha256": "22eee1124d4d656cc1dda6505415cf05f5946855ae4319305524ff7e9a78b834",
+      "format": "apk",
+      "package": "com.secaudit.fixture.clean",
+      "display_path": "sec-fixture-clean.apk",
+      "derivation": "original",
+      "derived": []
+    },
+    "run": {
+      "run_id": "run-bf138645f8e10249",
+      "started_at": "2026-12-20T02:19:30+0300",
+      "toolkit_version": "0.1.0",
+      "source_revision": "8a23cb95a67fce231c8bbd120a0df82f94841b30",
+      "config_sha256": "2294b73777bb24fb659f076529d35a927314fa6e978b40004bd18fc064f5af38",
+      "rules_sha256": "928327c50ee5f132d525faeaf24ed535c388b3227bcd0503e53a7e98b9b0f9ae",
+      "catalog_sha256": "987f74be51c7d2d1593a0ef5232bbebfb64d30550a79b2a4fab2633be83149b3"
+    }
+  }
 }

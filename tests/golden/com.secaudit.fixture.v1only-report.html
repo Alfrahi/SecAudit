@@ -38,21 +38,21 @@ ul { padding-left: 2em; }
 <strong>Assessed:</strong> 2026-01-01T00:00:00+0000<br>
 <strong>Method:</strong> OWASP MASVS v2 / MASTG static + dynamic (client-side only)</p>
 <p><strong>Engagement:</strong> Local Services Android App Audit</p>
-<p>_Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); 17 potential lead(s) are itemised in Appendix B and cannot fail the --fail-on severity gate unless --fail-on-confidence potential is selected (a new lead can still trip --fail-on-regression)._</p>
+<p>_Risk score weights evidence (confirmed 1.0 / likely 0.75 / potential 0.35); 18 potential lead(s) are itemised in Appendix B and cannot fail the --fail-on severity gate unless --fail-on-confidence potential is selected (a new lead can still trip --fail-on-regression)._</p>
 <h2 id="1-summary">1. Summary</h2>
 <table>
 <tr><th>Severity</th><th>Count</th></tr>
-<tr><td>Critical</td><td>6</td></tr>
+<tr><td>Critical</td><td>5</td></tr>
 <tr><td>High</td><td>14</td></tr>
 <tr><td>Medium</td><td>9</td></tr>
 <tr><td>Low</td><td>1</td></tr>
 <tr><td>Informational</td><td>2</td></tr>
-<tr><td>Heuristic leads (Appendix B)</td><td>17</td></tr>
+<tr><td>Heuristic leads (Appendix B)</td><td>18</td></tr>
 </table>
-<p><strong>Risk score: 5/100</strong> — critical _Population: §1 counts primary defects only (32 above); the risk score additionally weighs heuristic leads (Appendix B) and third-party SDK findings at <code>scan.thirdparty_weight</code> = 0.5 — 44 scorable finding(s) consumed. Positive controls, suppressed, and arbitrated-downgraded findings never move the score._</p>
+<p><strong>Risk score: 5/100</strong> — critical _Population: §1 counts primary defects only (31 above); the risk score additionally weighs heuristic leads (Appendix B) and third-party SDK findings at <code>scan.thirdparty_weight</code> = 0.5 — 44 scorable finding(s) consumed. Positive controls, suppressed, and arbitrated-downgraded findings never move the score._</p>
 <pre><code>Score: 5 (critical)
-Base: 100 - total_penalty(149.9927) -&gt; raw_score=5
-  critical: count=6 total_weight=5.5000 weight=40.0 cap=80.0 penalty=74.8858
+Base: 100 - total_penalty(148.0287) -&gt; raw_score=5
+  critical: count=6 total_weight=4.8500 weight=40.0 cap=80.0 penalty=72.9218
   high: count=19 total_weight=13.5000 weight=18.0 cap=50.0 penalty=49.6125
   medium: count=17 total_weight=10.8000 weight=6.0 cap=25.0 penalty=23.1282
   low: count=2 total_weight=1.3500 weight=2.0 cap=10.0 penalty=2.3662
@@ -72,7 +72,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <table>
 <tr><th>Control</th><th>Group</th><th>Status</th><th>Weaknesses</th><th>Findings</th><th>Evidence Rules</th></tr>
 <tr><td>MASVS-STORAGE-1</td><td>MASVS-STORAGE</td><td><code>not_run</code></td><td>3/4</td><td>3</td><td><code>DYN-STORE-EXTERNAL</code>, <code>DYN-STORE-FILE-MODE</code>, <code>DYN-STORE-READBACK</code> (+19)</td></tr>
-<tr><td>MASVS-STORAGE-2</td><td>MASVS-STORAGE</td><td><code>not_run</code></td><td>7/15 (+1 gaps)</td><td>4</td><td><code>KT-COMPANION-SECRET</code>, <code>NATIVE-SECRET</code>, <code>SECRET-ASSIGN</code> (+13)</td></tr>
+<tr><td>MASVS-STORAGE-2</td><td>MASVS-STORAGE</td><td><code>not_run</code></td><td>7/15 (+1 gaps)</td><td>3</td><td><code>KT-COMPANION-SECRET</code>, <code>NATIVE-SECRET</code>, <code>SECRET-ASSIGN</code> (+13)</td></tr>
 <tr><td>MASVS-CRYPTO-1</td><td>MASVS-CRYPTO</td><td><code>not_run</code></td><td>4/7 (+1 gaps)</td><td>3</td><td><code>CRYPTO-ATTESTATION-CHALLENGE</code>, <code>CRYPTO-ECB</code>, <code>CRYPTO-HARDCODED-KEY</code> (+12)</td></tr>
 <tr><td>MASVS-CRYPTO-2</td><td>MASVS-CRYPTO</td><td><code>not_run</code></td><td>7/13 (+1 gaps)</td><td>1</td><td><code>CRYPTO-DEVICE-LOCK-CHECK</code>, <code>CRYPTO-GCM-IV-REUSE</code>, <code>CRYPTO-LEGACY</code> (+13)</td></tr>
 <tr><td>MASVS-AUTH-1</td><td>MASVS-AUTH</td><td><code>not_run</code></td><td>1/3 (+1 gaps)</td><td>0</td><td><code>AUTH-AUTOFILL-BLOCKED</code>, <code>AUTH-CREDENTIAL-AUTOFILL</code>, <code>DYN-AUTH-TOKEN</code></td></tr>
@@ -100,7 +100,6 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <h3 id="1-3-occurrences-by-rule">1.3 Occurrences by rule</h3>
 <table>
 <tr><th>Rule</th><th>Worst severity</th><th>Findings</th><th>Occurrences</th></tr>
-<tr><td><code>SECRET-ASSIGN</code></td><td>Critical</td><td>1</td><td>4</td></tr>
 <tr><td><code>MANIFEST-EXPORTED-NO-PERM</code></td><td>High</td><td>4</td><td>4</td></tr>
 <tr><td><code>STORE-PLAINTEXT</code></td><td>Medium</td><td>1</td><td>4</td></tr>
 <tr><td><code>CRYPTO-HARDCODED-KEY</code></td><td>Critical</td><td>1</td><td>3</td></tr>
@@ -140,7 +139,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <tr><td>MASVS-RESILIENCE-1</td><td>2</td><td>High</td><td>fail</td><td>APK signed with legacy v1 JAR scheme only; Application declares android:debuggable=true</td></tr>
 <tr><td>MASVS-RESILIENCE-2</td><td>1</td><td>High</td><td>fail</td><td>Dynamic code loading (DexClassLoader)</td></tr>
 <tr><td>MASVS-STORAGE-1</td><td>3</td><td>Medium</td><td>fail</td><td>Data written to external storage; Sensitive value written to SharedPreferences, DataStore, or private file without encryption; android:allowBackup=true (data extractable via backup transport)</td></tr>
-<tr><td>MASVS-STORAGE-2</td><td>4</td><td>Critical</td><td>fail</td><td>Hardcoded JSON Web Token (JWT); Hardcoded Stripe live secret key; Hardcoded credential-shaped literal</td></tr>
+<tr><td>MASVS-STORAGE-2</td><td>3</td><td>Critical</td><td>fail</td><td>Hardcoded JSON Web Token (JWT); Hardcoded Stripe live secret key</td></tr>
 </table>
 <p>_Population: primary defects (<code>confirmed</code>/<code>likely</code>), positive controls, and arbitration-downgraded first-party findings (excluding Appendix B potential leads and third-party SDK findings; suppressed-only controls appear as <code>accepted risk</code>)._</p>
 <p>_No failures for a control means no defect was *detected*, not that the control was exhaustively verified; &quot;positive&quot; rows are controls observed in the app (for example <code>CertificatePinner</code> or encrypted DataStore in use)._</p>
@@ -170,29 +169,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Verification:</strong> Confirm SecretKeySpec is not initialized from byte arrays or string literals.</li>
 </ul>
 <pre><code>cipher.init(1, new SecretKeySpec(&quot;[REDACTED]&quot;.getBytes(), &quot;AES&quot;));</code></pre>
-<h3 id="2-hardcoded-credential-shaped-literal">2. Hardcoded credential-shaped literal</h3>
-<ul>
-<li><strong>ID:</strong> SECRET-ASSIGN</li>
-<li><strong>Severity:</strong> <span class="badge sev-critical">Critical</span></li>
-<li><strong>MASVS:</strong> MASVS-STORAGE-2</li>
-<li><strong>Confidence:</strong> confirmed</li>
-<li><strong>Source:</strong> static</li>
-<li><strong>Location:</strong> <code>com/secaudit/fixture/KotlinSample.java:17</code></li>
-<li><strong>Occurrences:</strong> 4</li>
-<li><strong>Evidence:</strong> 4 occurrence(s) across 2 file(s)</li>
-</ul>
-<p><strong>More:</strong> <code>com/secaudit/fixture/KotlinSample.java:17</code>, <code>com/secaudit/fixture/VulnApp.java:30</code>, <code>com/secaudit/fixture/VulnApp.java:31</code>, <code>com/secaudit/fixture/VulnApp.java:32</code></p>
-<ul>
-<li><code>com/secaudit/fixture/VulnApp.java:30</code>: <code>public static final String API_KEY = &quot;[REDACTED]&quot;;</code></li>
-<li><code>com/secaudit/fixture/VulnApp.java:31</code>: <code>public static final String AUTH_TOKEN = &quot;[REDACTED]&quot;;</code></li>
-<li><code>com/secaudit/fixture/VulnApp.java:32</code>: <code>private static final String DB_PASSWORD = &quot;[REDACTED]&quot;;</code></li>
-<li><strong>CWE:</strong> CWE-798</li>
-<li><strong>Description:</strong> Credential-shaped literal assigned to a sensitive key name; verify whether key is restricted or public configuration.</li>
-<li><strong>Remediation:</strong> Move credentials out of source/APK into server-issued tokens, Android Keystore, or build-time injection excluded from artifacts; rotate any exposed value.</li>
-<li><strong>Verification:</strong> Manually triage each match to confirm whether it is a real secret; rotate confirmed secrets.</li>
-</ul>
-<pre><code>public static final String API_SECRET_TOKEN = &quot;[REDACTED]&quot;;</code></pre>
-<h3 id="3-hardcoded-stripe-live-secret-key">3. Hardcoded Stripe live secret key</h3>
+<h3 id="2-hardcoded-stripe-live-secret-key">2. Hardcoded Stripe live secret key</h3>
 <ul>
 <li><strong>ID:</strong> SECRET-STRIPE-KEY</li>
 <li><strong>Severity:</strong> <span class="badge sev-critical">Critical</span></li>
@@ -212,7 +189,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Verification:</strong> Confirm no sk_live_* tokens exist in decompiled code.</li>
 </ul>
 <pre><code>public static final String API_SECRET_TOKEN = &quot;[REDACTED]&quot;;</code></pre>
-<h3 id="4-hardcoded-stripe-live-secret-key">4. Hardcoded Stripe live secret key</h3>
+<h3 id="3-hardcoded-stripe-live-secret-key">3. Hardcoded Stripe live secret key</h3>
 <ul>
 <li><strong>ID:</strong> SECRET-STRIPE-KEY</li>
 <li><strong>Severity:</strong> <span class="badge sev-critical">Critical</span></li>
@@ -227,7 +204,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Verification:</strong> Confirm no sk_live_* tokens exist in decompiled code.</li>
 </ul>
 <pre><code>&lt;string name=&quot;api_key&quot;&gt;[REDACTED]&lt;/string&gt;</code></pre>
-<h3 id="5-tls-trust-manager-accepts-any-certificate">5. TLS trust manager accepts any certificate</h3>
+<h3 id="4-tls-trust-manager-accepts-any-certificate">4. TLS trust manager accepts any certificate</h3>
 <ul>
 <li><strong>ID:</strong> NET-TRUST-ALL</li>
 <li><strong>Severity:</strong> <span class="badge sev-critical">Critical</span></li>
@@ -245,7 +222,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Verification:</strong> Inspect every X509TrustManager implementation: checkServerTrusted must validate the chain and throw on failure.</li>
 </ul>
 <pre><code>public void checkServerTrusted(X509Certificate[] x509CertificateArr, String str) {</code></pre>
-<h3 id="6-webview-proceeds-through-tls-errors">6. WebView proceeds through TLS errors</h3>
+<h3 id="5-webview-proceeds-through-tls-errors">5. WebView proceeds through TLS errors</h3>
 <ul>
 <li><strong>ID:</strong> WEB-SSL-ERROR</li>
 <li><strong>Severity:</strong> <span class="badge sev-critical">Critical</span></li>
@@ -266,7 +243,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Trust Boundary:</strong> <code>unverified_origin</code> — bridge/file surface (bridge=nativeBridge, universal/file URL access enabled, SSL error proceed()) configured without static loadUrl() origin trace; do not assume remote JS exploitability without confirming loaded origin</li>
 </ul>
 <pre><code>public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {</code></pre>
-<h3 id="7-android-usescleartexttraffic-true">7. android:usesCleartextTraffic=true</h3>
+<h3 id="6-android-usescleartexttraffic-true">6. android:usesCleartextTraffic=true</h3>
 <ul>
 <li><strong>ID:</strong> MANIFEST-CLEARTEXT</li>
 <li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
@@ -281,7 +258,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Remediation:</strong> Set usesCleartextTraffic=false and use a network_security_config with per-domain exceptions.</li>
 <li><strong>Verification:</strong> Decoded AndroidManifest.xml carries android:usesCleartextTraffic=&quot;true&quot;.</li>
 </ul>
-<h3 id="8-application-declares-android-debuggable-true">8. Application declares android:debuggable=true</h3>
+<h3 id="7-application-declares-android-debuggable-true">7. Application declares android:debuggable=true</h3>
 <ul>
 <li><strong>ID:</strong> MANIFEST-DEBUGGABLE</li>
 <li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
@@ -296,7 +273,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Remediation:</strong> Ensure release builds set android:debuggable=false (default) and ship minified/obfuscated release variants.</li>
 <li><strong>Verification:</strong> <code>apktool d</code> decoded AndroidManifest.xml -&gt; android:debuggable=&quot;true&quot;.</li>
 </ul>
-<h3 id="9-exported-component-without-permission-guard">9. Exported component without permission guard</h3>
+<h3 id="8-exported-component-without-permission-guard">8. Exported component without permission guard</h3>
 <ul>
 <li><strong>ID:</strong> MANIFEST-EXPORTED-NO-PERM</li>
 <li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
@@ -312,7 +289,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Verification:</strong> Decoded AndroidManifest.xml: exported=&quot;true&quot; and no android:permission on the component (excluding launcher activities declaring MAIN and LAUNCHER).</li>
 <li><strong>Reachability:</strong> <code>any_app</code> — (Exported service reachable by any third-party app without permission guard)</li>
 </ul>
-<h3 id="10-exported-component-without-permission-guard">10. Exported component without permission guard</h3>
+<h3 id="9-exported-component-without-permission-guard">9. Exported component without permission guard</h3>
 <ul>
 <li><strong>ID:</strong> MANIFEST-EXPORTED-NO-PERM</li>
 <li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
@@ -328,7 +305,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Verification:</strong> Decoded AndroidManifest.xml: exported=&quot;true&quot; and no android:permission on the component (excluding launcher activities declaring MAIN and LAUNCHER).</li>
 <li><strong>Reachability:</strong> <code>any_app</code> — (Exported provider reachable by any third-party app without permission guard)</li>
 </ul>
-<h3 id="11-network-security-config-weaknesses">11. network_security_config weaknesses</h3>
+<h3 id="10-network-security-config-weaknesses">10. network_security_config weaknesses</h3>
 <ul>
 <li><strong>ID:</strong> MANIFEST-NETSEC-CFG</li>
 <li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
@@ -343,7 +320,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Remediation:</strong> cleartextTrafficPermitted=false globally, pin-set for critical hosts, and no user-trust anchors.</li>
 <li><strong>Verification:</strong> decoded res/xml/network_security_config*.xml</li>
 </ul>
-<h3 id="12-weak-cipher-mode-ecb-no-iv">12. Weak cipher mode (ECB / no IV)</h3>
+<h3 id="11-weak-cipher-mode-ecb-no-iv">11. Weak cipher mode (ECB / no IV)</h3>
 <ul>
 <li><strong>ID:</strong> CRYPTO-ECB</li>
 <li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
@@ -361,7 +338,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Verification:</strong> Confirm Cipher.getInstance no longer requests */ECB/* and that each encryption call passes a fresh IvParameterSpec/GCMParameterSpec.</li>
 </ul>
 <pre><code>Cipher cipher = Cipher.getInstance(&quot;AES/ECB/PKCS5Padding&quot;);</code></pre>
-<h3 id="13-dynamic-code-loading-dexclassloader">13. Dynamic code loading (DexClassLoader)</h3>
+<h3 id="12-dynamic-code-loading-dexclassloader">12. Dynamic code loading (DexClassLoader)</h3>
 <ul>
 <li><strong>ID:</strong> IPC-DYNAMIC-LOAD</li>
 <li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
@@ -381,7 +358,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Verification:</strong> List all dynamic class loading call sites and confirm the source path/class bytes are trusted and integrity-checked.</li>
 </ul>
 <pre><code>import dalvik.system.DexClassLoader;</code></pre>
-<h3 id="14-cleartext-http-endpoint-in-kotlin-coroutine-suspending-call">14. Cleartext HTTP endpoint in Kotlin coroutine / suspending call</h3>
+<h3 id="13-cleartext-http-endpoint-in-kotlin-coroutine-suspending-call">13. Cleartext HTTP endpoint in Kotlin coroutine / suspending call</h3>
 <ul>
 <li><strong>ID:</strong> NET-CLEARTEXT</li>
 <li><strong>Also Reported As:</strong> KT-CLEARTEXT</li>
@@ -400,7 +377,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Verification:</strong> Search Kotlin coroutine and network call sites for cleartext http:// or ws:// URLs.</li>
 </ul>
 <pre><code>public final Object fetchExternalData(Continuation&lt;? super String&gt; continuation) {</code></pre>
-<h3 id="15-cleartext-http-endpoint-in-code">15. Cleartext HTTP endpoint in code</h3>
+<h3 id="14-cleartext-http-endpoint-in-code">14. Cleartext HTTP endpoint in code</h3>
 <ul>
 <li><strong>ID:</strong> NET-CLEARTEXT</li>
 <li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
@@ -420,7 +397,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Verification:</strong> Search sources for http:// literals and confirm network_security_config permits cleartext only where unavoidable.</li>
 </ul>
 <pre><code>URL url = new URL(&quot;http://api.insecure.org/feed&quot;);</code></pre>
-<h3 id="16-hardcoded-json-web-token-jwt">16. Hardcoded JSON Web Token (JWT)</h3>
+<h3 id="15-hardcoded-json-web-token-jwt">15. Hardcoded JSON Web Token (JWT)</h3>
 <ul>
 <li><strong>ID:</strong> SECRET-JWT-TOKEN</li>
 <li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
@@ -440,7 +417,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Verification:</strong> Search sources for eyJ* tokens and verify tokens are obtained via runtime network authentication.</li>
 </ul>
 <pre><code>public static final String AUTH_TOKEN = &quot;[REDACTED]&quot;;</code></pre>
-<h3 id="17-webview-file-universal-access-from-file-urls-enabled">17. WebView file/universal access from file URLs enabled</h3>
+<h3 id="16-webview-file-universal-access-from-file-urls-enabled">16. WebView file/universal access from file URLs enabled</h3>
 <ul>
 <li><strong>ID:</strong> WEB-FILE-ACCESS</li>
 <li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
@@ -461,7 +438,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Trust Boundary:</strong> <code>unverified_origin</code> — bridge/file surface (bridge=nativeBridge, universal/file URL access enabled, SSL error proceed()) configured without static loadUrl() origin trace; do not assume remote JS exploitability without confirming loaded origin</li>
 </ul>
 <pre><code>settings.setAllowFileAccessFromFileURLs(true);</code></pre>
-<h3 id="18-javascript-bridge-exposed-to-webview">18. JavaScript bridge exposed to WebView</h3>
+<h3 id="17-javascript-bridge-exposed-to-webview">17. JavaScript bridge exposed to WebView</h3>
 <ul>
 <li><strong>ID:</strong> WEB-JS-BRIDGE</li>
 <li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
@@ -480,7 +457,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Trust Boundary:</strong> <code>unverified_origin</code> — bridge/file surface (bridge=nativeBridge, universal/file URL access enabled, SSL error proceed()) configured without static loadUrl() origin trace; do not assume remote JS exploitability without confirming loaded origin</li>
 </ul>
 <pre><code>webView.addJavascriptInterface(new Bridge(), &quot;nativeBridge&quot;);</code></pre>
-<h3 id="19-insecure-webviewclient-object-expression-in-kotlin">19. Insecure WebViewClient object expression in Kotlin</h3>
+<h3 id="18-insecure-webviewclient-object-expression-in-kotlin">18. Insecure WebViewClient object expression in Kotlin</h3>
 <ul>
 <li><strong>ID:</strong> WEB-SSL-ERROR</li>
 <li><strong>Also Reported As:</strong> KT-WEBVIEW-CLIENT</li>
@@ -500,7 +477,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Trust Boundary:</strong> <code>remote_or_untrusted_no_bridge</code> — remote/dynamic URL or TLS/redirect handler without addJavascriptInterface bridge</li>
 </ul>
 <pre><code>private final WebViewClient client = new WebViewClient() { // from class: com.secaudit.fixture.KotlinSample$client$1</code></pre>
-<h3 id="20-webview-universal-file-access-enabled">20. WebView universal file access enabled</h3>
+<h3 id="19-webview-universal-file-access-enabled">19. WebView universal file access enabled</h3>
 <ul>
 <li><strong>ID:</strong> WEB-UNIVERSAL-FILE-ACCESS</li>
 <li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
@@ -519,7 +496,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Trust Boundary:</strong> <code>unverified_origin</code> — bridge/file surface (bridge=nativeBridge, universal/file URL access enabled, SSL error proceed()) configured without static loadUrl() origin trace; do not assume remote JS exploitability without confirming loaded origin</li>
 </ul>
 <pre><code>settings.setAllowUniversalAccessFromFileURLs(true);</code></pre>
-<h3 id="21-android-allowbackup-true-data-extractable-via-backup-transport">21. android:allowBackup=true (data extractable via backup transport)</h3>
+<h3 id="20-android-allowbackup-true-data-extractable-via-backup-transport">20. android:allowBackup=true (data extractable via backup transport)</h3>
 <ul>
 <li><strong>ID:</strong> MANIFEST-ALLOWBACKUP</li>
 <li><strong>Severity:</strong> <span class="badge sev-medium">Medium</span></li>
@@ -534,7 +511,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Remediation:</strong> Set android:allowBackup=false, or restrict it with androidx.androidx backup rules; exclude sensitive files explicitly.</li>
 <li><strong>Verification:</strong> Decoded AndroidManifest.xml carries android:allowBackup=&quot;true&quot;.</li>
 </ul>
-<h3 id="22-deep-link-app-link-handler-on-exported-component">22. Deep link / App Link handler on exported component</h3>
+<h3 id="21-deep-link-app-link-handler-on-exported-component">21. Deep link / App Link handler on exported component</h3>
 <ul>
 <li><strong>ID:</strong> MANIFEST-DEEPLINK</li>
 <li><strong>Severity:</strong> <span class="badge sev-medium">Medium</span></li>
@@ -550,7 +527,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Verification:</strong> Decoded AndroidManifest.xml &lt;intent-filter&gt; with &lt;data android:scheme&gt;.</li>
 <li><strong>Reachability:</strong> <code>any_app</code> — (Exported activity reachable by any third-party app without permission guard; consumes extras: callback, extra)</li>
 </ul>
-<h3 id="23-exported-component-without-permission-guard">23. Exported component without permission guard</h3>
+<h3 id="22-exported-component-without-permission-guard">22. Exported component without permission guard</h3>
 <ul>
 <li><strong>ID:</strong> MANIFEST-EXPORTED-NO-PERM</li>
 <li><strong>Severity:</strong> <span class="badge sev-medium">Medium</span></li>
@@ -566,7 +543,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Verification:</strong> Decoded AndroidManifest.xml: exported=&quot;true&quot; and no android:permission on the component (excluding launcher activities declaring MAIN and LAUNCHER).</li>
 <li><strong>Reachability:</strong> <code>any_app</code> — (Exported activity reachable by any third-party app without permission guard)</li>
 </ul>
-<h3 id="24-exported-component-without-permission-guard">24. Exported component without permission guard</h3>
+<h3 id="23-exported-component-without-permission-guard">23. Exported component without permission guard</h3>
 <ul>
 <li><strong>ID:</strong> MANIFEST-EXPORTED-NO-PERM</li>
 <li><strong>Severity:</strong> <span class="badge sev-medium">Medium</span></li>
@@ -582,7 +559,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Verification:</strong> Decoded AndroidManifest.xml: exported=&quot;true&quot; and no android:permission on the component (excluding launcher activities declaring MAIN and LAUNCHER).</li>
 <li><strong>Reachability:</strong> <code>any_app</code> — (Exported receiver reachable by any third-party app without permission guard)</li>
 </ul>
-<h3 id="25-apk-signed-with-legacy-v1-jar-scheme-only">25. APK signed with legacy v1 JAR scheme only</h3>
+<h3 id="24-apk-signed-with-legacy-v1-jar-scheme-only">24. APK signed with legacy v1 JAR scheme only</h3>
 <ul>
 <li><strong>ID:</strong> MANIFEST-V1-ONLY-SIGNING</li>
 <li><strong>Severity:</strong> <span class="badge sev-medium">Medium</span></li>
@@ -597,7 +574,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Remediation:</strong> Sign release builds with apksigner using both v2 and v3 signing schemes (--v2-signing-enabled true --v3-signing-enabled true).</li>
 <li><strong>Verification:</strong> Run <code>apksigner verify --verbose &lt;apk&gt;</code> and confirm &#x27;Verified using v2 scheme: true&#x27; or &#x27;v3 scheme: true&#x27;.</li>
 </ul>
-<h3 id="26-legacy-deprecated-cipher-or-hash">26. Legacy/deprecated cipher or hash</h3>
+<h3 id="25-legacy-deprecated-cipher-or-hash">25. Legacy/deprecated cipher or hash</h3>
 <ul>
 <li><strong>ID:</strong> CRYPTO-LEGACY</li>
 <li><strong>Severity:</strong> <span class="badge sev-medium">Medium</span></li>
@@ -615,7 +592,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Verification:</strong> Search decompiled sources for MessageDigest.getInstance(&quot;MD5&quot;/&quot;SHA-1&quot;) and DES-family Cipher instances.</li>
 </ul>
 <pre><code>return MessageDigest.getInstance(&quot;MD5&quot;).digest(str.getBytes());</code></pre>
-<h3 id="27-cleartext-http-endpoint-in-native-code">27. Cleartext HTTP endpoint in native code</h3>
+<h3 id="26-cleartext-http-endpoint-in-native-code">26. Cleartext HTTP endpoint in native code</h3>
 <ul>
 <li><strong>ID:</strong> NATIVE-CLEARTEXT</li>
 <li><strong>Severity:</strong> <span class="badge sev-medium">Medium</span></li>
@@ -633,7 +610,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Verification:</strong> Run <code>strings</code> on lib/&lt;abi&gt;/*.so and confirm no http:// endpoints remain.</li>
 </ul>
 <pre><code>http://192.168.1.50:8080/data</code></pre>
-<h3 id="28-data-written-to-external-storage">28. Data written to external storage</h3>
+<h3 id="27-data-written-to-external-storage">27. Data written to external storage</h3>
 <ul>
 <li><strong>ID:</strong> STORE-EXTERNAL</li>
 <li><strong>Severity:</strong> <span class="badge sev-medium">Medium</span></li>
@@ -651,7 +628,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Verification:</strong> Check FileOutputStream/getExternalStorageDirectory usage for sensitive paths and permissions.</li>
 </ul>
 <pre><code>new FileOutputStream(String.valueOf(Environment.getExternalStorageDirectory()) + &quot;/secret.jpg&quot;).write(bArr);</code></pre>
-<h3 id="29-sensitive-value-written-to-sharedpreferences-datastore-or-private-file-without-encryption">29. Sensitive value written to SharedPreferences, DataStore, or private file without encryption</h3>
+<h3 id="28-sensitive-value-written-to-sharedpreferences-datastore-or-private-file-without-encryption">28. Sensitive value written to SharedPreferences, DataStore, or private file without encryption</h3>
 <ul>
 <li><strong>ID:</strong> STORE-PLAINTEXT</li>
 <li><strong>Severity:</strong> <span class="badge sev-medium">Medium</span></li>
@@ -672,7 +649,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Verification:</strong> Confirm token/password/secret keys are written only through Tink/AndroidKeyStore-encrypted DataStore or equivalent.</li>
 </ul>
 <pre><code>context.getSharedPreferences(&quot;creds&quot;, 0).edit().putString(&quot;auth_token&quot;, [REDACTED]).putString(&quot;user_pin&quot;, [REDACTED]).putString(&quot;password&quot;, [REDACTED]).commit();</code></pre>
-<h3 id="30-weak-sdk-levels-or-missing-latest-platform-protections">30. Weak SDK levels or missing latest-platform protections</h3>
+<h3 id="29-weak-sdk-levels-or-missing-latest-platform-protections">29. Weak SDK levels or missing latest-platform protections</h3>
 <ul>
 <li><strong>ID:</strong> MANIFEST-SDK</li>
 <li><strong>Severity:</strong> <span class="badge sev-low">Low</span></li>
@@ -687,7 +664,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Remediation:</strong> Raise targetSdk to a current level and retire support for legacy Android versions.</li>
 <li><strong>Verification:</strong> Decoded AndroidManifest.xml uses-sdk.</li>
 </ul>
-<h3 id="31-exported-component-inventory">31. Exported component inventory</h3>
+<h3 id="30-exported-component-inventory">30. Exported component inventory</h3>
 <ul>
 <li><strong>ID:</strong> MANIFEST-EXPORTED-COMPONENTS</li>
 <li><strong>Severity:</strong> <span class="badge sev-informational">Informational</span></li>
@@ -703,7 +680,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Verification:</strong> Decoded AndroidManifest.xml export analysis.</li>
 <li><strong>Reachability:</strong> <code>any_app</code> — (5 any app; 0 unresolved edge(s))</li>
 </ul>
-<h3 id="32-hardware-keystore-integration-indicator-in-native-library">32. Hardware keystore integration indicator in native library</h3>
+<h3 id="31-hardware-keystore-integration-indicator-in-native-library">31. Hardware keystore integration indicator in native library</h3>
 <ul>
 <li><strong>ID:</strong> NATIVE-KEYSTORE</li>
 <li><strong>Severity:</strong> <span class="badge sev-informational">Informational</span></li>
@@ -753,9 +730,31 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <h2 id="software-bill-of-materials-sbom">Software Bill of Materials (SBOM)</h2>
 <p>SCA stage was not run; bundled library inventory not assessed.</p>
 <h2 id="appendix-b-analyst-triage-unverified-leads">Appendix B — Analyst triage (unverified leads)</h2>
-<p><strong>Count:</strong> 17</p>
+<p><strong>Count:</strong> 18</p>
 <p>_Potential findings represent heuristic leads that carry reduced weight (0.35) in the risk score and cannot fail <code>--fail-on</code> unless <code>--fail-on-confidence potential</code> is selected; a new lead can still trip <code>--fail-on-regression</code>._</p>
-<h3 id="b1-key-material-stored-outside-android-keystore">B1. Key material stored outside Android Keystore</h3>
+<h3 id="b1-hardcoded-credential-shaped-literal">B1. Hardcoded credential-shaped literal</h3>
+<ul>
+<li><strong>ID:</strong> SECRET-ASSIGN</li>
+<li><strong>Severity:</strong> <span class="badge sev-critical">Critical</span></li>
+<li><strong>MASVS:</strong> MASVS-STORAGE-2</li>
+<li><strong>Confidence:</strong> potential</li>
+<li><strong>Source:</strong> static</li>
+<li><strong>Location:</strong> <code>com/secaudit/fixture/KotlinSample.java:17</code></li>
+<li><strong>Occurrences:</strong> 4</li>
+<li><strong>Evidence:</strong> 4 occurrence(s) across 2 file(s)</li>
+</ul>
+<p><strong>More:</strong> <code>com/secaudit/fixture/KotlinSample.java:17</code>, <code>com/secaudit/fixture/VulnApp.java:30</code>, <code>com/secaudit/fixture/VulnApp.java:31</code>, <code>com/secaudit/fixture/VulnApp.java:32</code></p>
+<ul>
+<li><code>com/secaudit/fixture/VulnApp.java:30</code>: <code>public static final String API_KEY = &quot;[REDACTED]&quot;;</code></li>
+<li><code>com/secaudit/fixture/VulnApp.java:31</code>: <code>public static final String AUTH_TOKEN = &quot;[REDACTED]&quot;;</code></li>
+<li><code>com/secaudit/fixture/VulnApp.java:32</code>: <code>private static final String DB_PASSWORD = &quot;[REDACTED]&quot;;</code></li>
+<li><strong>CWE:</strong> CWE-798</li>
+<li><strong>Description:</strong> Credential-shaped literal assigned to a sensitive key name; verify whether key is restricted or public configuration.</li>
+<li><strong>Remediation:</strong> Move credentials out of source/APK into server-issued tokens, Android Keystore, or build-time injection excluded from artifacts; rotate any exposed value.</li>
+<li><strong>Verification:</strong> Manually triage each match to confirm whether it is a real secret; rotate confirmed secrets.</li>
+</ul>
+<pre><code>public static final String API_SECRET_TOKEN = &quot;[REDACTED]&quot;;</code></pre>
+<h3 id="b2-key-material-stored-outside-android-keystore">B2. Key material stored outside Android Keystore</h3>
 <ul>
 <li><strong>ID:</strong> CRYPTO-KEYSTORE</li>
 <li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
@@ -776,7 +775,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Verification:</strong> Confirm SecretKeySpec is not constructed from hardcoded bytes and Cipher.init uses a KeyStore key.</li>
 </ul>
 <pre><code>cipher.init(1, new SecretKeySpec(&quot;[REDACTED]&quot;.getBytes(), &quot;AES&quot;));</code></pre>
-<h3 id="b2-hardcoded-iv-salt-in-crypto-setup">B2. Hardcoded IV / salt in crypto setup</h3>
+<h3 id="b3-hardcoded-iv-salt-in-crypto-setup">B3. Hardcoded IV / salt in crypto setup</h3>
 <ul>
 <li><strong>ID:</strong> CRYPTO-STATICIV</li>
 <li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
@@ -795,7 +794,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Verification:</strong> Inspect crypto setup for byte[] constants passed to IvParameterSpec/Arrays.copyOf.</li>
 </ul>
 <pre><code>cipher.init(1, new SecretKeySpec(&quot;[REDACTED]&quot;.getBytes(), &quot;AES&quot;), new IvParameterSpec(new byte[]{1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16}));</code></pre>
-<h3 id="b3-runtime-command-execution">B3. Runtime command execution</h3>
+<h3 id="b4-runtime-command-execution">B4. Runtime command execution</h3>
 <ul>
 <li><strong>ID:</strong> IPC-EXEC</li>
 <li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
@@ -813,7 +812,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Verification:</strong> Review every Runtime/ProcessBuilder call for attacker-controlled command or argument construction.</li>
 </ul>
 <pre><code>Runtime.getRuntime().exec(new String[]{&quot;su&quot;, &quot;-c&quot;, &quot;id&quot;});</code></pre>
-<h3 id="b4-hardcoded-credential-shaped-literal">B4. Hardcoded credential-shaped literal</h3>
+<h3 id="b5-hardcoded-credential-shaped-literal">B5. Hardcoded credential-shaped literal</h3>
 <ul>
 <li><strong>ID:</strong> SECRET-ASSIGN</li>
 <li><strong>Severity:</strong> <span class="badge sev-high">High</span></li>
@@ -828,7 +827,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Verification:</strong> Manually triage each match to confirm whether it is a real secret; rotate confirmed secrets.</li>
 </ul>
 <pre><code>&quot;client_secret&quot;: &quot;[REDACTED]&quot;</code></pre>
-<h3 id="b5-hardcoded-credential-in-kotlin-companion-object">B5. Hardcoded credential in Kotlin companion object</h3>
+<h3 id="b6-hardcoded-credential-in-kotlin-companion-object">B6. Hardcoded credential in Kotlin companion object</h3>
 <ul>
 <li><strong>ID:</strong> SECRET-ASSIGN</li>
 <li><strong>Also Reported As:</strong> KT-COMPANION-SECRET</li>
@@ -847,7 +846,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Verification:</strong> Inspect companion objects in Kotlin source files to ensure no API keys or secrets are embedded.</li>
 </ul>
 <pre><code>public final class KotlinSample {</code></pre>
-<h3 id="b6-hardcoded-initialization-vector-in-kotlin-bytearrayof">B6. Hardcoded initialization vector in Kotlin (byteArrayOf)</h3>
+<h3 id="b7-hardcoded-initialization-vector-in-kotlin-bytearrayof">B7. Hardcoded initialization vector in Kotlin (byteArrayOf)</h3>
 <ul>
 <li><strong>ID:</strong> CRYPTO-STATICIV</li>
 <li><strong>Also Reported As:</strong> KT-STATIC-IV</li>
@@ -866,7 +865,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Verification:</strong> Confirm IvParameterSpec is initialized with dynamically generated random bytes.</li>
 </ul>
 <pre><code>private final byte[] insecureIv = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};</code></pre>
-<h3 id="b7-untrusted-intent-extra-consumed-without-validation">B7. Untrusted Intent extra consumed without validation</h3>
+<h3 id="b8-untrusted-intent-extra-consumed-without-validation">B8. Untrusted Intent extra consumed without validation</h3>
 <ul>
 <li><strong>ID:</strong> IPC-EXPLICIT-INTENT</li>
 <li><strong>Severity:</strong> <span class="badge sev-medium">Medium</span></li>
@@ -886,7 +885,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Verification:</strong> Trace getStringExtra/getParcelableExtra/getSerializableExtra values to their use; confirm exported components check permissions and input.</li>
 </ul>
 <pre><code>String stringExtra = intent.getStringExtra(&quot;callback&quot;);</code></pre>
-<h3 id="b8-possibly-sensitive-data-written-to-logcat">B8. Possibly sensitive data written to logcat</h3>
+<h3 id="b9-possibly-sensitive-data-written-to-logcat">B9. Possibly sensitive data written to logcat</h3>
 <ul>
 <li><strong>ID:</strong> LOG-SENSITIVE</li>
 <li><strong>Severity:</strong> <span class="badge sev-medium">Medium</span></li>
@@ -906,7 +905,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Verification:</strong> Search Log.* calls for tokens/passwords/PII and confirm release builds disable verbose logging.</li>
 </ul>
 <pre><code>Log.d(&quot;Session&quot;, &quot;token=&quot; + str);</code></pre>
-<h3 id="b9-cleartext-ip-address-endpoint-in-native-library">B9. Cleartext IP address endpoint in native library</h3>
+<h3 id="b10-cleartext-ip-address-endpoint-in-native-library">B10. Cleartext IP address endpoint in native library</h3>
 <ul>
 <li><strong>ID:</strong> NATIVE-CLEARTEXT</li>
 <li><strong>Also Reported As:</strong> NATIVE-CLEARTEXT-IP</li>
@@ -925,7 +924,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Verification:</strong> Search native strings for http:// and ws:// IP addresses and replace with HTTPS domains.</li>
 </ul>
 <pre><code>http://192.168.1.50:8080/data</code></pre>
-<h3 id="b10-ecb-cipher-mode-pattern-in-native-library">B10. ECB cipher mode pattern in native library</h3>
+<h3 id="b11-ecb-cipher-mode-pattern-in-native-library">B11. ECB cipher mode pattern in native library</h3>
 <ul>
 <li><strong>ID:</strong> NATIVE-CRYPTO-ECB</li>
 <li><strong>Severity:</strong> <span class="badge sev-medium">Medium</span></li>
@@ -943,7 +942,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Verification:</strong> Verify native cipher configurations do not specify ECB mode.</li>
 </ul>
 <pre><code>EVP_aes_128_ecb</code></pre>
-<h3 id="b11-hardcoded-initialization-vector-pattern-in-native-library">B11. Hardcoded initialization vector pattern in native library</h3>
+<h3 id="b12-hardcoded-initialization-vector-pattern-in-native-library">B12. Hardcoded initialization vector pattern in native library</h3>
 <ul>
 <li><strong>ID:</strong> NATIVE-CRYPTO-STATIC-IV</li>
 <li><strong>Severity:</strong> <span class="badge sev-medium">Medium</span></li>
@@ -961,7 +960,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Verification:</strong> Inspect native crypto initialization to ensure static IVs are replaced with fresh random bytes.</li>
 </ul>
 <pre><code>static_iv=0123456789abcdef</code></pre>
-<h3 id="b12-weak-or-legacy-cryptographic-primitive-in-native-library">B12. Weak or legacy cryptographic primitive in native library</h3>
+<h3 id="b13-weak-or-legacy-cryptographic-primitive-in-native-library">B13. Weak or legacy cryptographic primitive in native library</h3>
 <ul>
 <li><strong>ID:</strong> NATIVE-CRYPTO-WEAK</li>
 <li><strong>Severity:</strong> <span class="badge sev-medium">Medium</span></li>
@@ -979,7 +978,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Verification:</strong> Confirm weak cipher primitives are removed from native source and binaries.</li>
 </ul>
 <pre><code>DES_ecb_encrypt</code></pre>
-<h3 id="b13-sensitive-data-broadcast-without-permission">B13. Sensitive data broadcast without permission</h3>
+<h3 id="b14-sensitive-data-broadcast-without-permission">B14. Sensitive data broadcast without permission</h3>
 <ul>
 <li><strong>ID:</strong> PRIV-BROADCAST</li>
 <li><strong>Severity:</strong> <span class="badge sev-medium">Medium</span></li>
@@ -997,7 +996,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Verification:</strong> List sendBroadcast* call sites and confirm receiver permissions/scope.</li>
 </ul>
 <pre><code>context.sendBroadcast(intent);</code></pre>
-<h3 id="b14-javascript-enabled-in-webview">B14. JavaScript enabled in WebView</h3>
+<h3 id="b15-javascript-enabled-in-webview">B15. JavaScript enabled in WebView</h3>
 <ul>
 <li><strong>ID:</strong> WEB-JS-ENABLED</li>
 <li><strong>Severity:</strong> <span class="badge sev-low">Low</span></li>
@@ -1016,7 +1015,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Trust Boundary:</strong> <code>unverified_origin</code> — bridge/file surface (bridge=nativeBridge, universal/file URL access enabled, SSL error proceed()) configured without static loadUrl() origin trace; do not assume remote JS exploitability without confirming loaded origin</li>
 </ul>
 <pre><code>settings.setJavaScriptEnabled(true);</code></pre>
-<h3 id="b15-symmetric-cipher-used-without-an-iv">B15. Symmetric cipher used without an IV</h3>
+<h3 id="b16-symmetric-cipher-used-without-an-iv">B16. Symmetric cipher used without an IV</h3>
 <ul>
 <li><strong>ID:</strong> CRYPTO-NOIV</li>
 <li><strong>Severity:</strong> <span class="badge sev-informational">Informational</span></li>
@@ -1035,7 +1034,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Verification:</strong> Check that CBC/CTR/GCM/CFB/OFB encryption calls initialize with a new IvParameterSpec or GCMParameterSpec.</li>
 </ul>
 <pre><code>Cipher cipher = Cipher.getInstance(&quot;AES/CBC/PKCS5Padding&quot;);</code></pre>
-<h3 id="b16-no-flag-secure-protection-on-activity">B16. No FLAG_SECURE protection on activity</h3>
+<h3 id="b17-no-flag-secure-protection-on-activity">B17. No FLAG_SECURE protection on activity</h3>
 <ul>
 <li><strong>ID:</strong> MANIFEST-FLAG-SECURE</li>
 <li><strong>Severity:</strong> <span class="badge sev-informational">Informational</span></li>
@@ -1050,7 +1049,7 @@ Clamp: critical &gt;= 2 or (critical == 1 and score &lt; 30) -&gt; &lt;= 29</cod
 <li><strong>Remediation:</strong> Call getWindow().setFlags(FLAG_SECURE, FLAG_SECURE) on screens rendering credentials or financial data.</li>
 <li><strong>Verification:</strong> Absence of FLAG_SECURE in decompiled sources.</li>
 </ul>
-<h3 id="b17-no-certificate-pinning-declared">B17. No certificate pinning declared</h3>
+<h3 id="b18-no-certificate-pinning-declared">B18. No certificate pinning declared</h3>
 <ul>
 <li><strong>ID:</strong> MANIFEST-NO-PINNING</li>
 <li><strong>Severity:</strong> <span class="badge sev-informational">Informational</span></li>

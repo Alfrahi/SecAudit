@@ -2,10 +2,25 @@
 from __future__ import annotations
 
 import re
+import struct
 import time
 from pathlib import Path
 
 from . import common as C
+
+# APK Signature Scheme v2 signature pair id inside the signing block; a
+# structurally framed block without this pair is not evidence of a modern
+# signing scheme.
+_APK_SIG_BLOCK_V2_ID = 0x7109871A
+_APK_SIG_BLOCK_MAGIC = b"APK Sig Block 42"
+_APK_SIG_BLOCK_MAX_BYTES = 16 * 1024 * 1024
+
+# Tool output markers distinguishing an unsigned artifact from a rejected
+# signature from a tool that could not complete verification.
+_UNSIGNED_EVIDENCE_RE = re.compile(
+    r"unsigned|not a signed jar|missing meta-inf/manifest\.mf|no signatures", re.I,
+)
+_REJECT_EVIDENCE_RE = re.compile(r"DOES NOT VERIFY|^\s*ERROR: ", re.M)
 
 
 def apksigner_bin(cfg: C.Config | dict | None = None) -> str | None:
@@ -47,8 +62,94 @@ def _parse_badging(text: str) -> dict:
     return {"lines": out, "firsts": firsts}
 
 
+def _parse_keytool_identity(txt: str) -> dict:
+    """Extract signer identity fields from ``keytool -printcert -jarfile`` output.
+
+    keytool prints the digest as colon-separated hex groups; the separators
+    are stripped, the result must be exactly 64 hex characters, and the case
+    is normalised so both tool paths record the same canonical lowercase form.
+    """
+    owner = re.findall(r"Owner:\s*(.+)", txt)
+    validity = re.findall(r"Valid from:\s*(.+)", txt)
+    sha256 = [d.replace(":", "").lower() for d in re.findall(r"SHA256:\s*([0-9A-Fa-f:]+)", txt)
+              if re.fullmatch(r"[0-9A-Fa-f]{64}", d.replace(":", ""))]
+    return {
+        "signer_dn": [o.strip() for o in owner],
+        "date_lines": [v.strip() for v in validity],
+        "sha256_cert": sha256[0] if sha256 else "",
+    }
+
+
+def _has_structural_apk_signing_block(apk: Path) -> bool:
+    """True when a structurally valid APK Signing Block carrying a v2
+    signature pair sits between the archive entries and the Central Directory.
+
+    The block is framed by matching uint64 size fields plus the
+    ``APK Sig Block 42`` magic and is located relative to the Central
+    Directory offset from the End Of Central Directory record; any deviation
+    (a magic string elsewhere in the file, a broken frame, no v2 pair, a
+    ZIP64 archive) reports False so callers keep v1-only evidence instead of
+    claiming a modern scheme from arbitrary bytes.
+    """
+    try:
+        size = apk.stat().st_size
+        with open(apk, "rb") as fh:
+            # Locate the EOCD record: it is at most 22 bytes plus a 64 KiB
+            # comment from the end of file, so a bounded tail window suffices.
+            tail_len = min(size, 66_000)
+            fh.seek(size - tail_len)
+            tail = fh.read(tail_len)
+            eocd_pos = tail.rfind(b"PK\x05\x06")
+            if eocd_pos == -1 or eocd_pos + 22 > len(tail):
+                return False
+            comment_len = struct.unpack_from("<H", tail, eocd_pos + 20)[0]
+            if comment_len != len(tail) - (eocd_pos + 22):
+                return False
+            cd_size, cd_offset = struct.unpack_from("<II", tail, eocd_pos + 12)
+            if cd_offset == 0xFFFFFFFF or cd_size == 0:
+                return False  # ZIP64 or empty archive: unsupported, stay unknown
+            if cd_offset < 32 or cd_offset + cd_size > size:
+                return False
+            # The block, when present, ends exactly 24 bytes before the
+            # Central Directory: [u64 size][pairs][u64 size][16-byte magic].
+            fh.seek(cd_offset - 24)
+            footer = fh.read(24)
+            if len(footer) != 24 or footer[8:24] != _APK_SIG_BLOCK_MAGIC:
+                return False
+            (block_size,) = struct.unpack_from("<Q", footer, 0)
+            if block_size < 24 or block_size > _APK_SIG_BLOCK_MAX_BYTES:
+                return False
+            block_start = cd_offset - 8 - block_size
+            if block_start < 0:
+                return False
+            fh.seek(block_start)
+            head = fh.read(8)
+            if len(head) != 8 or struct.unpack_from("<Q", head, 0)[0] != block_size:
+                return False
+            payload_len = block_size - 24
+            payload = fh.read(payload_len)
+            if len(payload) != payload_len:
+                return False
+            pos = 0
+            saw_v2 = False
+            while pos + 12 <= payload_len:
+                (pair_len,) = struct.unpack_from("<Q", payload, pos)
+                if pair_len < 4 or pos + 8 + pair_len > payload_len:
+                    return False
+                (pair_id,) = struct.unpack_from("<I", payload, pos + 8)
+                if pair_id == _APK_SIG_BLOCK_V2_ID:
+                    saw_v2 = True
+                pos += 8 + pair_len
+            if pos != payload_len:
+                return False
+            return saw_v2
+    except Exception:
+        return False
+
+
 def _cert_info(apk: Path, cfg: C.Config | dict | None = None, *, deadline: float | None = None) -> dict:
     tool = apksigner_bin(cfg=cfg)
+    kt = keytool_bin(cfg=cfg)
     if tool:
         cmd = [tool, "verify", "--verbose", "--print-certs", str(apk)]
         p = C.run(cmd, deadline=deadline)
@@ -72,50 +173,93 @@ def _cert_info(apk: Path, cfg: C.Config | dict | None = None, *, deadline: float
                 "sha256_cert": sha256[0].lower() if sha256 else "",
                 "raw_tail": txt[-600:],
                 "source": "apksigner",
+                "verification": "verified",
             }
 
-    # Fallback: keytool from JDK
-    kt = keytool_bin(cfg=cfg)
+        # apksigner ran and did not verify the artifact.  No signing scheme may
+        # be inferred from this state: the record carries the failure and,
+        # best-effort, the v1 signer identity (never a scheme claim) from
+        # keytool so correlation fields survive.
+        out = (p.stdout or "") + (p.stderr or "")
+        if _UNSIGNED_EVIDENCE_RE.search(out):
+            state = "unsigned"
+        elif _REJECT_EVIDENCE_RE.search(out):
+            state = "invalid_signature"
+        else:
+            state = "verification_failed"
+        info: dict = {
+            "signer_dn": [],
+            "schemes": [],
+            "v1_only": False,
+            "date_lines": [],
+            "sha256_cert": "",
+            "raw_tail": out[-600:],
+            "source": "apksigner",
+            "verification": state,
+            "verification_detail": out[-600:],
+        }
+        if kt:
+            kp = C.run([kt, "-printcert", "-jarfile", str(apk)], deadline=deadline)
+            if kp.returncode == 0:
+                kt_txt = (kp.stdout or "") + (kp.stderr or "")
+                identity = _parse_keytool_identity(kt_txt)
+                info["raw_tail"] = (out + "\n" + kt_txt)[-600:]
+                if identity["signer_dn"]:
+                    # Signing data is present, so an "unsigned" reading of the
+                    # same artifact is contradicted: the signatures exist but
+                    # do not verify.
+                    info.update(identity)
+                    if state == "unsigned":
+                        info["verification"] = "invalid_signature"
+                    elif state == "verification_failed":
+                        info["verification"] = "invalid_signature"
+        return info
+
+    # Fallback: keytool from JDK (no apksigner available; v1 certificate
+    # identity only, with a structural — not magic-byte — signing-block check).
     if kt:
         cmd = [kt, "-printcert", "-jarfile", str(apk)]
         p = C.run(cmd, deadline=deadline)
         if p.returncode == 0:
             txt = p.stdout + p.stderr
-            owner = re.findall(r"Owner:\s*(.+)", txt)
-            validity = re.findall(r"Valid from:\s*(.+)", txt)
-            # keytool prints the digest as colon-separated hex groups; the
-            # separators are stripped, the result must be exactly 64 hex
-            # characters, and the case is normalised - both paths then record
-            # the same canonical lowercase form.
-            sha256 = [d.replace(":", "").lower() for d in re.findall(r"SHA256:\s*([0-9A-Fa-f:]+)", txt)
-                      if re.fullmatch(r"[0-9A-Fa-f]{64}", d.replace(":", ""))]
-            # Detect APK Signing Block v2/v3 magic bytes
-            has_sig_block = False
-            try:
-                magic = b"APK Sig Block 42"
-                with open(apk, "rb") as fh:
-                    overlap = b""
-                    while chunk := fh.read(65536):
-                        if magic in (overlap + chunk):
-                            has_sig_block = True
-                            break
-                        overlap = chunk[-len(magic):]
-            except Exception:
-                pass
+            identity = _parse_keytool_identity(txt)
+            has_sig_block = _has_structural_apk_signing_block(apk)
             schemes = ["v1 (JAR)"]
             if has_sig_block:
                 schemes.append("v2+ (APK Sig Block)")
             return {
-                "signer_dn": [o.strip() for o in owner],
+                **identity,
                 "schemes": schemes,
                 "v1_only": not has_sig_block,
-                "date_lines": [v.strip() for v in validity],
-                "sha256_cert": sha256[0] if sha256 else "",
                 "raw_tail": txt[-600:],
                 "source": "keytool",
             }
+        out = (p.stdout or "") + (p.stderr or "")
+        if _UNSIGNED_EVIDENCE_RE.search(out):
+            state = "unsigned"
+        elif _REJECT_EVIDENCE_RE.search(out):
+            state = "invalid_signature"
+        else:
+            state = "verification_failed"
+        return {
+            "signer_dn": [],
+            "schemes": [],
+            "v1_only": False,
+            "date_lines": [],
+            "sha256_cert": "",
+            "raw_tail": out[-600:],
+            "source": "keytool",
+            "verification": state,
+            "verification_detail": out[-600:],
+        }
 
-    return {"error": "neither apksigner nor keytool found"}
+    return {
+        "error": "neither apksigner nor keytool found",
+        "verification": "tool_unavailable",
+        "signer_dn": [],
+        "schemes": [],
+        "v1_only": False,
+    }
 
 
 def _owns_decoded_manifest(dir_path: Path, apk_path: str, apk_sha256: str) -> bool:
@@ -169,6 +313,22 @@ def inventory(apk: Path, cfg: C.Config | dict | None = None) -> dict:
         data["aab_sha256"] = aab_meta.get("aab_sha256")
         data["scan_apk_sha256"] = C.sha256_file(scan_apk) if scan_apk.is_file() else ""
         data["cert_source"] = "extracted_apk"
+        # Signing provenance of the original upload vs the scanned artifact:
+        # the certificate evidence below describes the extracted/generated
+        # scan APK, which is not the artifact a store would sign.  The .aab
+        # itself carries no APK signing scheme, so its signing provenance
+        # stays explicitly unestablished instead of being inherited from the
+        # derived APK.
+        data["signing_provenance"] = {
+            "artifact": "derived_apk",
+            "derivation": str(aab_meta.get("mode") or ""),
+            "original_aab_signing": "not_established",
+            "note": (
+                "certificate evidence describes the extracted/generated scan APK; "
+                "the original bundle's signing provenance is not established by "
+                "this pipeline"
+            ),
+        }
         data["split_dynamic_limited"] = bool(aab_meta.get("split_dynamic_limited"))
         if aab_meta.get("limitation"):
             data["aab_limitation"] = aab_meta["limitation"]
