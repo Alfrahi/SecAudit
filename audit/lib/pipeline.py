@@ -545,21 +545,23 @@ def report_records_no_scan(path: Path) -> bool:
     return db_state.startswith(("no report", "unreadable report"))
 
 
-def report_identifies_no_dependencies(path: Path) -> str | None:
-    """The no-work state a sca.json db_state self-declares, or ``None``.
+def sca_partial_reason(path: Path) -> str | None:
+    """Every partial state a fresh sca.json self-declares, or ``None``.
 
-    A completed dependency-check whose report carries no package
-    identifiers cannot look up any CVE, so the stage records ``partial``
-    with this reason instead of a clean ``ok``.  The matcher lives next to
-    the db_state's producer (``lib.sca``); the returned reason names the
-    dependency-check half (already redacted by the SCA driver).
+    Composes the self-declared partial shapes the SCA driver can write into
+    ``db_state``: the dependency-check no-work state and an OSV offline
+    database that was read only in part or is unreadable — a capped or
+    corrupt vulnerability database must never let the target read as a
+    clean ``ok``.  Both matchers live next to the db_state's producer
+    (``lib.sca``); the returned reasons name their producers explicitly.
     """
     doc = C.read_json(path)
     if not isinstance(doc, dict):
         return None
-    from .sca import no_dependency_state  # lazy: keep stage modules out of the import graph
+    from .sca import no_dependency_state, osv_db_partial_state  # lazy: keep stage modules out of the import graph
 
-    state = no_dependency_state(str(doc.get("db_state") or ""))
+    db_state = str(doc.get("db_state") or "")
+    state = no_dependency_state(db_state) or osv_db_partial_state(db_state)
     return state or None
 
 
@@ -573,7 +575,7 @@ SCA_RULE = BatchStatusRule(
     missing_reason="SCA produced no report",
     failure_reason="SCA failed or produced no fresh report",
     report_missing=report_records_no_scan,
-    partial_reason=report_identifies_no_dependencies,
+    partial_reason=sca_partial_reason,
     artefact="sca.json",
 )
 MOBSF_RULE = BatchStatusRule(

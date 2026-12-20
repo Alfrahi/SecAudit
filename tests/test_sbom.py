@@ -1533,3 +1533,311 @@ class TestModernApkComponentDiscovery(unittest.TestCase):
             C.write_json(work / "sbom.syft.cdx.json", syft_doc)
             self.assertEqual(SB._load_syft_components(work, apk_sha256="a" * 64), [])
 
+
+
+def _write_minimal_ipa(dest: Path, extra_files: dict[str, bytes]) -> None:
+    """Write a minimal synthetic ``.ipa`` carrying only the given payload files."""
+    app_prefix = "Payload/TestApp.app/"
+    with zipfile.ZipFile(dest, "w") as zf:
+        zf.writestr(app_prefix + "Info.plist", (
+            b"bplist00"  # not parsed by fingerprint_ipa (app plist is only located, not read)
+        ))
+        for rel, blob in extra_files.items():
+            zf.writestr(app_prefix + rel.lstrip("/"), blob)
+
+
+class TestPodfileLockGraph(unittest.TestCase):
+    """Podfile.lock parsing: resolved pods, subspec dependency edges, nested-only pods."""
+
+    def test_nested_subspecs_become_edges_not_components(self):
+        lock = (
+            b"PODS:\n"
+            b"  - Alamofire (5.9.1):\n"
+            b"    - Alamofire/Core (= 5.9.1)\n"
+            b"  - Firebase/CoreOnly (10.18.0):\n"
+            b"    - FirebaseAnalytics (~> 10.18.0)\n"
+            b"  - FirebaseAnalytics (10.18.0):\n"
+            b"    - FirebaseAnalytics/AdIdSupport (= 10.18.0)\n"
+            b"    - GoogleAppMeasurement (= 10.18.0)\n"
+            b"  - FMDB (2.7.5):\n"
+            b"    - FMDB/standard (= 2.7.5):\n"
+            b"      - SQLite.swift/common (= 0.13.3)\n"
+            b'  - "KeychainAccess (4.2.2)"\n'
+            b"\n"
+            b"DEPENDENCIES:\n"
+            b"  - Alamofire (~> 5.9)\n"
+        )
+        deps, issues = SB._parse_podfile_lock(lock, "Payload/TestApp.app/Podfile.lock")
+        self.assertEqual(issues, [])
+        by_name = {d["artifact"]: d for d in deps}
+        # Resolved pods only: no nested subspec line became a component.
+        self.assertEqual(
+            sorted(by_name),
+            ["Alamofire", "FMDB", "Firebase", "FirebaseAnalytics", "GoogleAppMeasurement",
+             "KeychainAccess", "SQLite.swift"],
+        )
+        # A pod declared through a subspec path is inventoried as its root pod.
+        self.assertEqual(by_name["Firebase"]["version"], "10.18.0")
+        self.assertEqual(by_name["Firebase"]["identifiers"],
+                         ["pkg:cocoapods/Firebase@10.18.0"])
+        # Self-subspecs add no dependency edge.
+        self.assertNotIn("depends_on", by_name["Alamofire"])
+        self.assertNotIn("depends_on", by_name["KeychainAccess"])
+        # Cross-pod subspec dependencies become edges on the parent component,
+        # naming the root pod the edge resolves to.
+        self.assertEqual(by_name["Firebase"].get("depends_on"), ["FirebaseAnalytics"])
+        self.assertEqual(by_name["FirebaseAnalytics"].get("depends_on"),
+                         ["GoogleAppMeasurement"])
+        self.assertEqual(by_name["FMDB"].get("depends_on"), ["SQLite.swift"])
+        # An internal subspec pin never becomes an edge to the pod itself.
+        self.assertNotIn("Alamofire", by_name["Alamofire"].get("depends_on") or [])
+
+    def test_component_only_in_nested_form_is_inventoried_once(self):
+        lock = (
+            b"PODS:\n"
+            b"  - Wrapper (1.0.0):\n"
+            b"    - OrphanPod (= 2.3.4)\n"
+            b"    - RangePod (~> 3.2)\n"
+        )
+        deps, issues = SB._parse_podfile_lock(lock, "Podfile.lock")
+        self.assertEqual(issues, [])
+        by_name = {d["artifact"]: d for d in deps}
+        self.assertEqual(len(deps), 3)
+        # The nested-only pod is a real component with its exact pinned version.
+        self.assertEqual(by_name["OrphanPod"]["version"], "2.3.4")
+        self.assertEqual(by_name["OrphanPod"]["identifiers"],
+                         ["pkg:cocoapods/OrphanPod@2.3.4"])
+        self.assertEqual(by_name["Wrapper"].get("depends_on"), ["OrphanPod", "RangePod"])
+        # A range constraint is not a version and is never recorded as one.
+        self.assertEqual(by_name["RangePod"]["version"], "")
+        self.assertEqual(by_name["RangePod"]["identifiers"], ["pkg:cocoapods/RangePod"])
+
+    def test_duplicate_top_level_pods_dedupe(self):
+        lock = (
+            b"PODS:\n"
+            b"  - Alamofire (5.9.1)\n"
+            b"  - Alamofire (5.9.1):\n"
+            b"    - Alamofire/Core (= 5.9.1)\n"
+        )
+        deps, issues = SB._parse_podfile_lock(lock, "Podfile.lock")
+        self.assertEqual(issues, [])
+        self.assertEqual(len(deps), 1)
+        self.assertEqual(deps[0]["artifact"], "Alamofire")
+
+    def test_unrecognized_lines_and_missing_section_are_reported(self):
+        deps, issues = SB._parse_podfile_lock(
+            b"PODS:\n"
+            b"  - Broken (1.0\n"
+            b"  - Fine (2.0)\n",
+            "Podfile.lock")
+        self.assertEqual([d["artifact"] for d in deps], ["Fine"])
+        self.assertEqual(issues, ["1 unrecognized entry line(s) in PODS section"])
+
+        deps2, issues2 = SB._parse_podfile_lock(b"DEPENDENCIES:\n  - A (~> 1)\n", "Podfile.lock")
+        self.assertEqual(deps2, [])
+        self.assertEqual(issues2, ["no PODS section found"])
+
+    def test_bom_prefixed_lock_still_parses(self):
+        deps, issues = SB._parse_podfile_lock(
+            b"\xef\xbb\xbfPODS:\n  - Alamofire (5.9.1)\n", "Podfile.lock")
+        self.assertEqual(issues, [])
+        self.assertEqual([d["artifact"] for d in deps], ["Alamofire"])
+
+    def test_case_variant_edges_resolve_to_one_relationship(self):
+        lock = (
+            b"PODS:\n"
+            b"  - Wrapper (1.0.0):\n"
+            b"    - TargetPod (= 2.0.0)\n"
+            b"    - targetpod (= 2.0.0)\n"
+            b"  - TargetPod (2.0.0)\n"
+        )
+        deps, issues = SB._parse_podfile_lock(lock, "Podfile.lock")
+        self.assertEqual(issues, [])
+        wrapper = [d for d in deps if d["artifact"] == "Wrapper"][0]
+        self.assertEqual(wrapper.get("depends_on"), ["TargetPod", "targetpod"])
+
+        spdx = SB.build_spdx(deps, name="app", apk_sha256=SHA256,
+                             document_namespace="https://secaudit.local/sbom/app/x")
+        rels = [(r["spdxElementId"], r["relatedSpdxElement"])
+                for r in spdx["relationships"] if r["relationshipType"] == "DEPENDS_ON"]
+        self.assertEqual(len(rels), len(set(rels)))
+        self.assertEqual(SB.validate_spdx(spdx), [])
+
+        cdx = SB.build_cyclonedx(deps, name="app", apk_sha256=SHA256,
+                                 serial_number="urn:uuid:00000000-0000-0000-0000-000000000000")
+        edges = [e["dependsOn"] for e in cdx.get("dependencies") or []]
+        for depends_on in edges:
+            self.assertEqual(len(depends_on), len(set(depends_on)))
+        self.assertEqual(SB.validate_cyclonedx(cdx), [])
+
+    def test_graph_reaches_cyclonedx_and_spdx_documents_and_validates(self):
+        lock = (
+            b"PODS:\n"
+            b"  - FMDB (2.7.5):\n"
+            b"    - FMDB/standard (= 2.7.5):\n"
+            b"      - SQLite.swift/common (= 0.13.3)\n"
+            b"  - SQLite.swift (0.13.3):\n"
+        )
+        deps, _issues = SB._parse_podfile_lock(lock, "Podfile.lock")
+        cdx = SB.build_cyclonedx(deps, name="app", apk_sha256=SHA256,
+                                 serial_number="urn:uuid:00000000-0000-0000-0000-000000000000")
+        graph = {entry["ref"]: entry["dependsOn"] for entry in cdx.get("dependencies") or []}
+        refs = {c["name"]: c["bom-ref"] for c in cdx["components"]}
+        self.assertEqual(graph[refs["FMDB"]], [refs["SQLite.swift"]])
+        self.assertNotIn(refs["SQLite.swift"], graph)
+        self.assertEqual(SB.validate_cyclonedx(cdx), [])
+
+        spdx = SB.build_spdx(deps, name="app", apk_sha256=SHA256,
+                             document_namespace="https://secaudit.local/sbom/app/x")
+        dep_edges = {
+            r["spdxElementId"]: r["relatedSpdxElement"]
+            for r in spdx["relationships"] if r["relationshipType"] == "DEPENDS_ON"
+        }
+        spdx_refs = {p["name"]: p["SPDXID"] for p in spdx["packages"]}
+        self.assertEqual(dep_edges, {spdx_refs["FMDB"]: spdx_refs["SQLite.swift"]})
+        self.assertEqual(SB.validate_spdx(spdx), [])
+
+
+class TestPackageResolvedIdentity(unittest.TestCase):
+    """SwiftPM pins: revisions are identities, never semantic versions."""
+
+    def test_version_pin_keeps_semantic_version_and_purl(self):
+        doc = {
+            "pins": [{
+                "identity": "swift-crypto",
+                "location": "https://github.com/apple/swift-crypto.git",
+                "state": {"version": "3.2.0", "revision": "b" * 40},
+            }],
+            "version": 2,
+        }
+        deps, issues = SB._parse_package_resolved(json.dumps(doc).encode(), "Package.resolved")
+        self.assertEqual(issues, [])
+        self.assertEqual(deps[0]["version"], "3.2.0")
+        self.assertEqual(deps[0]["revision"], "b" * 40)
+        self.assertEqual(deps[0]["identifiers"],
+                         ["pkg:swift/github.com/apple/swift-crypto@3.2.0"])
+
+    def test_revision_only_pin_is_versionless_and_keeps_full_revision(self):
+        doc = {
+            "pins": [{
+                "identity": "branchy",
+                "location": "https://github.com/example/branchy.git",
+                "state": {"revision": "0123456789abcdef" * 2 + "0123"},
+            }],
+            "version": 2,
+        }
+        deps, issues = SB._parse_package_resolved(json.dumps(doc).encode(), "Package.resolved")
+        self.assertEqual(issues, [])
+        dep = deps[0]
+        # The full commit hash is preserved; the component stays versionless.
+        self.assertEqual(dep["version"], "")
+        self.assertEqual(dep["revision"], "0123456789abcdef" * 2 + "0123")
+        self.assertNotRegex(dep["version"], r"\d+\.\d+")
+        self.assertEqual(dep["identifiers"], ["pkg:swift/github.com/example/branchy"])
+        # No 12-character truncation survives anywhere in the entry.
+        self.assertNotIn("0123456789ab", json.dumps(dep).replace(dep["revision"], ""))
+
+        cdx = SB.build_cyclonedx(deps, name="app", apk_sha256=SHA256)
+        comp = cdx["components"][0]
+        self.assertNotIn("version", comp)
+        props = {p["name"]: p["value"] for p in comp.get("properties") or []}
+        self.assertEqual(props.get("secaudit:revision"), "0123456789abcdef" * 2 + "0123")
+        self.assertEqual(SB.validate_cyclonedx(cdx), [])
+
+        spdx = SB.build_spdx(deps, name="app", apk_sha256=SHA256,
+                             document_namespace="https://secaudit.local/sbom/app/x")
+        pkg = [p for p in spdx["packages"] if p["name"] == "branchy"][0]
+        self.assertNotIn("versionInfo", pkg)
+        self.assertIn("0123456789abcdef" * 2 + "0123", pkg.get("comment", ""))
+        self.assertEqual(SB.validate_spdx(spdx), [])
+
+    def test_legacy_object_pins_are_still_read(self):
+        doc = {"object": {"pins": [{
+            "package": "LegacyPkg",
+            "repositoryURL": "https://example.com/LegacyPkg.git",
+            "state": {"version": "1.2.3"},
+        }]}, "version": 1}
+        deps, issues = SB._parse_package_resolved(json.dumps(doc).encode(), "Package.resolved")
+        self.assertEqual(issues, [])
+        self.assertEqual(deps[0]["artifact"], "LegacyPkg")
+        self.assertEqual(deps[0]["version"], "1.2.3")
+
+    def test_malformed_input_reports_issues_instead_of_silence(self):
+        cases = [
+            (b"{not json", ["invalid JSON"]),
+            (b'["a list"]', ["not a JSON object"]),
+            (b'{"version": 2}', ["no pins array"]),
+            (b'{"pins": [{"nope": 1}]}', ["1 pin(s) skipped (missing identity or wrong shape)"]),
+            # Bundle-derived content is untrusted: a document nesting deeper
+            # than the decoder tolerates is an unparseable manifest, never a
+            # crash of the surrounding scan.
+            (b"[" * 100000, ["invalid JSON"]),
+        ]
+        for blob, expected in cases:
+            deps, issues = SB._parse_package_resolved(blob, "Package.resolved")
+            self.assertEqual(deps, [])
+            self.assertEqual(issues, expected)
+
+    def test_malformed_manifests_qualify_ipa_fingerprint_coverage(self):
+        with tempfile.TemporaryDirectory() as td:
+            ipa = Path(td) / "Broken.ipa"
+            _write_minimal_ipa(ipa, {
+                "Podfile.lock": b"PODS:\n  - Broken (1.0\n",
+                "Package.resolved": b"{not json",
+                "Frameworks/Good.framework/Info.plist": (
+                    b"<plist><dict>"
+                    b"<key>CFBundleIdentifier</key><string>org.cocoapods.Good</string>"
+                    b"<key>CFBundleName</key><string>Good</string>"
+                    b"<key>CFBundleShortVersionString</key><string>1.0</string>"
+                    b"</dict></plist>"
+                ),
+            })
+            deps, cov = SB.fingerprint_ipa(ipa)
+            # The readable framework is still inventoried; the broken manifests
+            # are named and counted, and the scan is not reported complete.
+            self.assertEqual([d["artifact"] for d in deps], ["Good"])
+            self.assertEqual(cov["manifests_invalid"], 2)
+            self.assertTrue(cov["truncated"])
+            self.assertIn("Podfile.lock:", cov["reason"])
+            self.assertIn("Package.resolved:", cov["reason"])
+
+    def test_healthy_manifests_keep_complete_coverage(self):
+        with tempfile.TemporaryDirectory() as td:
+            ipa = Path(td) / "Healthy.ipa"
+            _write_minimal_ipa(ipa, {
+                "Podfile.lock": b"PODS:\n  - Alamofire (5.9.1)\n",
+                "Package.resolved": json.dumps({"pins": [
+                    {"identity": "swift-crypto",
+                     "location": "https://github.com/apple/swift-crypto.git",
+                     "state": {"version": "3.2.0"}}]}).encode(),
+            })
+            deps, cov = SB.fingerprint_ipa(ipa)
+            self.assertFalse(cov["truncated"])
+            self.assertEqual(cov["manifests_invalid"], 0)
+            self.assertTrue(cov["reason"].startswith("completed:"))
+            self.assertEqual({d["artifact"] for d in deps},
+                             {"Alamofire", "swift-crypto"})
+
+    def test_nested_framework_plists_are_discovered(self):
+        def _fw_plist(bundle_id: str, name: str) -> bytes:
+            return (
+                b"<plist><dict>"
+                b"<key>CFBundleIdentifier</key><string>" + bundle_id.encode() + b"</string>"
+                b"<key>CFBundleName</key><string>" + name.encode() + b"</string>"
+                b"<key>CFBundleShortVersionString</key><string>2.0</string>"
+                b"</dict></plist>"
+            )
+
+        with tempfile.TemporaryDirectory() as td:
+            ipa = Path(td) / "Nested.ipa"
+            _write_minimal_ipa(ipa, {
+                "PlugIns/Widget.appex/Frameworks/WidgetExt.framework/Info.plist":
+                    _fw_plist("com.example.WidgetExt", "WidgetExt"),
+                "Watch/WidgetWatch.app/Frameworks/WatchFw.framework/Info.plist":
+                    _fw_plist("com.example.WatchFw", "WatchFw"),
+            })
+            deps, cov = SB.fingerprint_ipa(ipa)
+            names = {d["artifact"] for d in deps}
+            self.assertTrue(cov["reason"].startswith("completed:"))
+            self.assertIn("WidgetExt", names)
+            self.assertIn("WatchFw", names)

@@ -25,6 +25,17 @@ library path markers is matched inside ``classes*.dex`` entries.  Names are
 trustworthy (a marker is a package path unique to a library); versions are
 only reported when a version-bearing string was actually observed, so the
 SBOM never invents a version for a DEX-only component.
+
+iOS ``.ipa`` inventories come from bundled ``Frameworks/*.framework/Info.plist``
+plists, ``Podfile.lock``/``Manifest.lock`` pods and ``Package.resolved`` SwiftPM
+pins.  A SwiftPM pin resolved to a bare commit keeps the full revision in its
+own ``revision`` field and stays versionless - a commit hash is never
+shortened into a semantic version.  CocoaPods subspec dependencies are kept
+as ``depends_on`` edges between resolved pods (rendered into the documents'
+dependency-graph sections), and a pod that appears only in nested form is
+still inventoried.  Manifest files that cannot be parsed are reported
+through the scan's coverage instead of collapsing into an empty,
+complete-looking inventory.
 """
 from __future__ import annotations
 
@@ -800,6 +811,20 @@ def _merge_dependency(kept: dict, dep: dict) -> None:
     if not str(kept.get("sha1") or "").strip() and str(dep.get("sha1") or "").strip():
         kept["sha1"] = dep["sha1"]
 
+    # Full SwiftPM revisions and CocoaPods dependency edges survive merges:
+    # a pin merged with its bundled framework must not lose either.
+    if not str(kept.get("revision") or "").strip() and str(dep.get("revision") or "").strip():
+        kept["revision"] = str(dep["revision"]).strip()
+    kept_edges = kept.get("depends_on") if isinstance(kept.get("depends_on"), list) else []
+    merged_edges = [str(e).strip() for e in kept_edges if str(e).strip()]
+    incoming_edges = dep.get("depends_on") if isinstance(dep.get("depends_on"), list) else []
+    for edge in incoming_edges:
+        text = str(edge).strip()
+        if text and text not in merged_edges:
+            merged_edges.append(text)
+    if merged_edges:
+        kept["depends_on"] = merged_edges
+
     kept_prio = _source_priority(kept)
     inc_prio = _source_priority(dep)
     kept_source = str(kept.get("source") or "").strip()
@@ -1240,6 +1265,11 @@ def _cdx_component(dep: dict) -> dict:
     if file_name and file_name != name:
         # Provenance: which extracted archive (or dex blob) proved the component.
         properties.append({"name": "secaudit:fileName", "value": file_name})
+    revision = str(dep.get("revision") or "").strip()
+    if revision:
+        # A SwiftPM commit pin: kept out of `version`/`purl` (a commit is not
+        # a semantic version) but preserved verbatim for reproducibility.
+        properties.append({"name": "secaudit:revision", "value": revision})
     if properties:
         component["properties"] = properties
     return component
@@ -1261,7 +1291,8 @@ def build_cyclonedx(
     ``serial_number`` may be supplied for reproducibility in tests; production
     callers get a fresh RFC-4122 UUID per generation.
     """
-    components = [_cdx_component(d) for d in dependencies if isinstance(d, dict)]
+    dep_component_pairs = [(d, _cdx_component(d)) for d in dependencies if isinstance(d, dict)]
+    components = [component for _dep, component in dep_component_pairs]
 
     # bom-ref values must be unique within a BOM; disambiguate deterministically.
     seen_refs: dict[str, int] = {}
@@ -1306,6 +1337,29 @@ def build_cyclonedx(
     }
     if components:
         doc["components"] = components
+
+    # Dependency-graph edges (CocoaPods subspec dependencies) ride the
+    # standard `dependencies` section, resolved against the final
+    # (disambiguated) bom-refs.  Only edges that resolve to a component in
+    # this BOM are emitted: the section never invents a reference, and
+    # components without edges are simply not listed.
+    ref_by_artifact: dict[str, str] = {}
+    for dep, component in dep_component_pairs:
+        artifact = str(dep.get("artifact") or "").strip().lower()
+        if artifact and artifact not in ref_by_artifact:
+            ref_by_artifact[artifact] = component["bom-ref"]
+    graph: list[dict[str, Any]] = []
+    for dep, component in dep_component_pairs:
+        edges = dep.get("depends_on") if isinstance(dep.get("depends_on"), list) else []
+        resolved: list[str] = []
+        for edge in edges:
+            target = ref_by_artifact.get(str(edge).strip().lower())
+            if target and target != component["bom-ref"] and target not in resolved:
+                resolved.append(target)
+        if resolved:
+            graph.append({"ref": component["bom-ref"], "dependsOn": resolved})
+    if graph:
+        doc["dependencies"] = graph
     return doc
 
 
@@ -1366,6 +1420,8 @@ def build_spdx(
     }]
 
     component_index = 0
+    spdx_ref_by_artifact: dict[str, str] = {}
+    depends_on_by_ref: dict[str, list[str]] = {}
     for dep in dependencies:
         if not isinstance(dep, dict):
             continue
@@ -1395,6 +1451,11 @@ def build_spdx(
         sha1 = str(dep.get("sha1") or "").strip().lower()
         if sha1 and re.fullmatch(r"[0-9a-f]{40}", sha1):
             package["checksums"] = [{"algorithm": "SHA1", "checksumValue": sha1}]
+        revision = str(dep.get("revision") or "").strip()
+        if revision:
+            # A SwiftPM commit pin: kept out of `versionInfo` (a commit is
+            # not a semantic version) but preserved verbatim.
+            package["comment"] = f"SecAudit revision pin: {revision}"
         source = str(dep.get("source") or "").strip()
         if source:
             package["sourceInfo"] = f"SecAudit inventory origin: {source}"
@@ -1404,6 +1465,31 @@ def build_spdx(
             "relatedSpdxElement": ref,
             "relationshipType": "CONTAINS",
         })
+        artifact = str(dep.get("artifact") or "").strip().lower()
+        if artifact and artifact not in spdx_ref_by_artifact:
+            spdx_ref_by_artifact[artifact] = ref
+        edges = dep.get("depends_on") if isinstance(dep.get("depends_on"), list) else []
+        if edges:
+            depends_on_by_ref[ref] = [str(e).strip() for e in edges if str(e).strip()]
+
+    # Dependency-graph edges (CocoaPods subspec dependencies) as DEPENDS_ON
+    # relationships, resolved against the SPDX ids generated above.  Only
+    # edges that resolve to a package in this document are emitted; edges
+    # that differ only in case resolve to one package, so the resolved
+    # targets are deduplicated per source element.
+    for ref, edges in depends_on_by_ref.items():
+        resolved_targets: list[str] = []
+        for edge in edges:
+            target = spdx_ref_by_artifact.get(edge.lower())
+            if not target or target == ref or target in resolved_targets:
+                continue
+            resolved_targets.append(target)
+        for target in resolved_targets:
+            relationships.append({
+                "spdxElementId": ref,
+                "relatedSpdxElement": target,
+                "relationshipType": "DEPENDS_ON",
+            })
 
     return {
         "spdxVersion": SPDX_VERSION,
@@ -1531,10 +1617,26 @@ def _no_fingerprint_coverage(reason: str, *, truncated: bool = False) -> dict[st
 
 
 _IOS_FW_PLIST_RE = re.compile(
-    r"^Payload/[^/]+\.app/Frameworks/([^/]+\.framework)/Info\.plist$"
+    # Any bundled framework Info.plist: the immediate app `Frameworks/`
+    # directory plus nested surfaces (extension/Watch app bundles and
+    # frameworks embedded inside other frameworks).
+    r"^Payload/.+/Frameworks/([^/]+\.framework)/Info\.plist$"
 )
+# Top-level Podfile.lock entries resolve one pod each; the name group stops
+# at the first `/` so a pod declared through a subspec path
+# (`- Firebase/CoreOnly (10.18.0)`) is inventoried as its root pod - the same
+# identity nested dependency lines and CocoaPods advisories use.
 _POD_ENTRY_RE = re.compile(
-    r"""^\s{1,4}-\s+["']?([^"'\s(:]+)(?:/[^"'\s(:]+)?["']?\s*\(([^()\s=<>~!]+)\)["']?:?\s*$"""
+    r"""^\s{1,4}-\s+["']?([^"'\s(:/]+)(?:/[^\s:(]+)*["']?\s*\(([^()\s=<>~!]+)\)["']?:?\s*$"""
+)
+# Nested Podfile.lock lines carry subspec paths and version constraints
+# (`- Alamofire/Core (= 5.9.1)`, `- FirebaseAnalytics (~> 10.18.0)`,
+# `- "GoogleUtilities/NSData+zlib (= 7.11)"`), optionally trailing `:` when
+# the subspec declares children of its own.  The root-name group stops at
+# the first `/` so the subspec path never leaks into the component name.
+_POD_NESTED_RE = re.compile(
+    r"""^\s+-\s+["']?([^"'\s(:/]+)(?:/[^\s:(]+)*["']?\s*"""
+    r"""(?:\(\s*([=<>~!]*)\s*([^()\s]*)\s*\))?["']?\s*:?\s*$"""
 )
 
 
@@ -1562,78 +1664,170 @@ def _swift_purl(identity: str, location: str, version: str) -> str:
     return f"{base}@{_encode_purl_part(version)}" if version else base
 
 
-def _parse_podfile_lock(blob: bytes, rel_path: str) -> list[dict]:
+def _parse_podfile_lock(blob: bytes, rel_path: str) -> tuple[list[dict], list[str]]:
+    """Parse a ``Podfile.lock``/``Manifest.lock`` ``PODS:`` section.
+
+    Top-level entries are the resolved components.  Nested lines are
+    subspec/dependency constraints: a nested name resolving to the same root
+    pod is internal to that component (no edge, no extra component), while a
+    nested name under a *different* root records a ``depends_on`` edge from
+    the parent component to that root.  A root pod that appears only in
+    nested form is still part of the resolved dependency tree, so it is
+    inventoried too - with a version only when the nested constraint pins an
+    exact one (``= 1.2.3``); a range such as ``~> 1.2`` is not a version and
+    is never recorded as one.
+
+    Returns ``(components, issues)``.  ``issues`` names parse problems (no
+    ``PODS:`` section, unrecognized entry lines) so the caller can qualify
+    the inventory instead of presenting a partial parse as complete.
+    """
     text = blob.decode("utf-8", errors="replace")
-    deps: list[dict] = []
-    seen_pods: set[tuple[str, str]] = set()
+    if text.startswith("\ufeff"):
+        # A UTF-8 BOM (editor artefact) must not hide the PODS: header.
+        text = text[1:]
+    issues: list[str] = []
+    top_entries: list[tuple[str, str]] = []
+    # (parent pod name ("" when none seen yet), root pod name, operator, value)
+    nested: list[tuple[str, str, str, str]] = []
     in_pods = False
+    pods_seen = False
+    unparsed = 0
+    current_parent: str | None = None
     for raw_line in text.splitlines():
         stripped = raw_line.strip()
         if not raw_line.startswith(" ") and stripped.endswith(":"):
             in_pods = stripped == "PODS:"
+            if in_pods:
+                pods_seen = True
+            current_parent = None
             continue
-        if not in_pods:
+        if not in_pods or not stripped:
             continue
-        # Only parse top-level pod lines (`  - Name (1.2.3)`), skip nested transitive lines (`    - Dep`).
         indent = len(raw_line) - len(raw_line.lstrip(" "))
-        if indent > 2:
+        if indent <= 2:
+            m = _POD_ENTRY_RE.match(raw_line)
+            if not m or not m.group(1).strip():
+                unparsed += 1
+                continue
+            pod_name = m.group(1).strip()
+            version = m.group(2).strip()
+            top_entries.append((pod_name, version))
+            current_parent = pod_name
+        else:
+            m = _POD_NESTED_RE.match(raw_line)
+            if not m or not m.group(1).strip():
+                unparsed += 1
+                continue
+            nested.append((
+                current_parent or "",
+                m.group(1).strip(),
+                (m.group(2) or "").strip(),
+                (m.group(3) or "").strip(),
+            ))
+    if not pods_seen:
+        issues.append("no PODS section found")
+    if unparsed:
+        issues.append(f"{unparsed} unrecognized entry line(s) in PODS section")
+
+    declared_ci = {name.lower() for name, _ in top_entries}
+    edges: dict[str, list[str]] = {}
+    nested_only: dict[str, str] = {}
+    nested_order: list[str] = []
+    for parent, root, op, val in nested:
+        if parent and root.lower() == parent.lower():
+            # A subspec of the parent pod itself: one component, not an edge.
             continue
-        m = _POD_ENTRY_RE.match(raw_line)
-        if not m:
+        if parent:
+            bucket = edges.setdefault(parent, [])
+            if root not in bucket:
+                bucket.append(root)
+        if root.lower() in declared_ci:
             continue
-        pod_name = m.group(1).strip()
-        version = m.group(2).strip()
+        exact = val if op in ("", "=") else ""
+        if root not in nested_only:
+            nested_only[root] = exact
+            nested_order.append(root)
+        elif exact and not nested_only[root]:
+            nested_only[root] = exact
+
+    deps: list[dict] = []
+    seen_pods: set[tuple[str, str]] = set()
+    for pod_name, version in top_entries:
         key = (pod_name, version)
-        if not pod_name or key in seen_pods:
+        if key in seen_pods:
             continue
         seen_pods.add(key)
-        purl = (
-            f"pkg:cocoapods/{_encode_purl_part(pod_name)}@{_encode_purl_part(version)}"
-            if version
-            else f"pkg:cocoapods/{_encode_purl_part(pod_name)}"
-        )
-        deps.append({
-            "fileName": rel_path,
-            "group": "",
-            "artifact": pod_name,
-            "version": version,
-            "sha1": "",
-            "identifiers": [purl],
-            "source": "cocoapods",
-        })
-    return deps
+        deps.append(_pod_dep(pod_name, version, rel_path, edges.get(pod_name) or []))
+    for root in nested_order:
+        deps.append(_pod_dep(root, nested_only[root], rel_path, []))
+    return deps, issues
 
 
-def _parse_package_resolved(blob: bytes, rel_path: str) -> list[dict]:
+def _pod_dep(pod_name: str, version: str, rel_path: str, depends_on: list[str]) -> dict:
+    """Build one CocoaPods inventory entry (shared by top-level and nested-only pods)."""
+    purl = (
+        f"pkg:cocoapods/{_encode_purl_part(pod_name)}@{_encode_purl_part(version)}"
+        if version
+        else f"pkg:cocoapods/{_encode_purl_part(pod_name)}"
+    )
+    dep: dict = {
+        "fileName": rel_path,
+        "group": "",
+        "artifact": pod_name,
+        "version": version,
+        "sha1": "",
+        "identifiers": [purl],
+        "source": "cocoapods",
+    }
+    if depends_on:
+        dep["depends_on"] = list(depends_on)
+    return dep
+
+
+def _parse_package_resolved(blob: bytes, rel_path: str) -> tuple[list[dict], list[str]]:
+    """Parse a ``Package.resolved`` SwiftPM pin list.
+
+    A pin carries either a released version or a bare revision (commit) when
+    the package was pinned to a branch or commit.  The full revision is kept
+    in its own ``revision`` field and the component stays versionless - a
+    commit hash is not a semantic version and is never truncated into one
+    for vulnerability matching.  Malformed input (invalid JSON, wrong shape,
+    missing ``pins``) is reported through the returned issues list instead
+    of collapsing into an empty, complete-looking inventory.
+    """
+    issues: list[str] = []
     try:
         doc = json.loads(blob.decode("utf-8", errors="replace"))
-    except ValueError:
-        return []
+    except (ValueError, RecursionError):
+        # RecursionError: the bundle-derived document nests deeper than the
+        # decoder tolerates.  One pathological manifest must never abort the
+        # whole fingerprint scan, only mark itself unparseable.
+        return [], ["invalid JSON"]
     if not isinstance(doc, dict):
-        return []
+        return [], ["not a JSON object"]
     raw_pins = doc.get("pins")
     if not isinstance(raw_pins, list) and isinstance(doc.get("object"), dict):
         raw_pins = doc["object"].get("pins")
     if not isinstance(raw_pins, list):
-        return []
+        return [], ["no pins array"]
     deps: list[dict] = []
+    skipped = 0
     for pin in raw_pins:
         if not isinstance(pin, dict):
+            skipped += 1
             continue
         state = pin.get("state") if isinstance(pin.get("state"), dict) else {}
         identity = str(pin.get("identity") or pin.get("package") or "").strip()
         location = str(pin.get("location") or pin.get("repositoryURL") or "").strip()
         version = str(state.get("version") or "").strip()
-        if not version:
-            rev = str(state.get("revision") or "").strip()
-            if rev:
-                version = rev[:12]
+        revision = str(state.get("revision") or "").strip()
         if not identity and location:
             identity = Path(location.rstrip("/")).stem
         if not identity:
+            skipped += 1
             continue
         purl = _swift_purl(identity, location, version)
-        deps.append({
+        dep: dict = {
             "fileName": rel_path,
             "group": "",
             "artifact": identity,
@@ -1641,8 +1835,13 @@ def _parse_package_resolved(blob: bytes, rel_path: str) -> list[dict]:
             "sha1": "",
             "identifiers": [purl],
             "source": "swift-package-manager",
-        })
-    return deps
+        }
+        if revision:
+            dep["revision"] = revision
+        deps.append(dep)
+    if skipped:
+        issues.append(f"{skipped} pin(s) skipped (missing identity or wrong shape)")
+    return deps, issues
 
 
 def _read_zip_bounded(zf: zipfile.ZipFile, info: zipfile.ZipInfo, cap: int) -> bytes:
@@ -1665,9 +1864,13 @@ def fingerprint_ipa(
 ) -> tuple[list[dict], dict[str, Any]]:
     """Inspect bundled iOS frameworks and CocoaPods/SPM manifests inside an ``.ipa``.
 
-    Extracts ``Frameworks/*.framework/Info.plist`` components (plus framework binary
-    SHA-1 when within cap) and ``Podfile.lock`` / ``Manifest.lock`` / ``Package.resolved``
-    entries under strict zip-bomb bounds.
+    Extracts ``Frameworks/*.framework/Info.plist`` components - the app's own
+    directory plus nested surfaces (extension/Watch bundles, frameworks embedded
+    in frameworks - with framework binary SHA-1 when within cap) and
+    ``Podfile.lock`` / ``Manifest.lock`` / ``Package.resolved`` entries under
+    strict zip-bomb bounds.  A manifest that cannot be parsed is counted in
+    ``manifests_invalid`` and marks the coverage truncated instead of reading
+    as a complete scan.
     """
     import hashlib
     import plistlib
@@ -1684,6 +1887,7 @@ def fingerprint_ipa(
         "bytes_scanned": 0,
         "truncated": False,
         "reason": "",
+        "manifests_invalid": 0,
     }
     deps: list[dict] = []
     issues: list[str] = []
@@ -1756,10 +1960,25 @@ def fingerprint_ipa(
                 rel = norm[len(app_prefix):] if app_prefix and norm.startswith(app_prefix) else norm
                 fname = Path(norm).name
                 if fname in ("Podfile.lock", "Manifest.lock"):
-                    deps.extend(_parse_podfile_lock(blob, rel))
+                    parsed, parse_issues = _parse_podfile_lock(blob, rel)
+                    deps.extend(parsed)
+                    if parse_issues:
+                        # The inventory derived from this manifest is
+                        # incomplete: qualify the coverage instead of
+                        # presenting the scan as complete.
+                        coverage["manifests_invalid"] += 1
+                        coverage["truncated"] = True
+                    for issue in parse_issues:
+                        issues.append(f"{fname}: {issue}")
                     continue
                 if fname == "Package.resolved":
-                    deps.extend(_parse_package_resolved(blob, rel))
+                    parsed, parse_issues = _parse_package_resolved(blob, rel)
+                    deps.extend(parsed)
+                    if parse_issues:
+                        coverage["manifests_invalid"] += 1
+                        coverage["truncated"] = True
+                    for issue in parse_issues:
+                        issues.append(f"{fname}: {issue}")
                     continue
 
                 m_fw = _IOS_FW_PLIST_RE.match(norm)
@@ -1813,7 +2032,7 @@ def fingerprint_ipa(
         return [], coverage
 
     if coverage["truncated"]:
-        coverage["reason"] = "; ".join(issues)
+        coverage["reason"] = "; ".join(issues) if issues else "iOS metadata scan did not complete"
     else:
         coverage["reason"] = (
             f"completed: {coverage['entries_scanned']} iOS metadata file(s), "

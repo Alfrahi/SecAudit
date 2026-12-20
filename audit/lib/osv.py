@@ -50,6 +50,26 @@ MAVEN_COORDINATE_ALIASES: dict[tuple[str, str], tuple[str, str]] = {
     ("com.squareup.okhttp3", "okhttp3"): ("com.squareup.okhttp3", "okhttp"),
 }
 
+
+def maven_lookup_names(group: str, artifact: str) -> list[tuple[str, str]]:
+    """Every Maven ``(group, artifact)`` an advisory match must consider.
+
+    Returns the dependency's own coordinates plus every alias-linked name in
+    both directions: a DEX fingerprint may report the non-canonical artifact
+    (``okhttp3``) while advisories are published under the canonical one
+    (``okhttp``), and vice versa.  The online query builder and the offline
+    database matcher both consume this one helper, so the two paths can never
+    disagree about which coordinates are looked up.
+    """
+    names = [(str(group), str(artifact))]
+    alias = MAVEN_COORDINATE_ALIASES.get((str(group), str(artifact)))
+    if alias and alias not in names:
+        names.append(alias)
+    for orig, canon in MAVEN_COORDINATE_ALIASES.items():
+        if (str(group), str(artifact)) == canon and orig not in names:
+            names.append(orig)
+    return names
+
 _NATIVE_BANNER_CHUNK_BYTES = 1024 * 1024
 _NATIVE_BANNER_OVERLAP = 256
 
@@ -653,7 +673,13 @@ def build_queries(dependencies: list[dict]) -> tuple[list[dict], list[dict]]:
 
     Only dependencies with valid Maven ecosystem coordinates (group, artifact,
     version) produce query items. OSV querybatch schema does not accept raw
-    file checksum queries.
+    file checksum queries.  Coordinate aliases are expanded exactly as the
+    offline database matcher expands them (one query per alias-linked name),
+    so an online lookup can never miss an advisory the offline path finds
+    under a different spelling of the same coordinate.  A dependency with
+    several lookup names appears once per query in ``matching_dependencies``
+    to keep the results list index-aligned; duplicate advisories collapse
+    later in :func:`parse_osv_results`.
     Returns a tuple of (queries, matching_dependencies).
     """
     queries: list[dict] = []
@@ -665,14 +691,15 @@ def build_queries(dependencies: list[dict]) -> tuple[list[dict], list[dict]]:
         version = dep.get("version")
 
         if group and artifact and version:
-            queries.append({
-                "package": {
-                    "ecosystem": "Maven",
-                    "name": f"{group}:{artifact}",
-                },
-                "version": str(version),
-            })
-            query_deps.append(dep)
+            for g, a in maven_lookup_names(str(group), str(artifact)):
+                queries.append({
+                    "package": {
+                        "ecosystem": "Maven",
+                        "name": f"{g}:{a}",
+                    },
+                    "version": str(version),
+                })
+                query_deps.append(dep)
 
     return queries, query_deps
 
@@ -1088,13 +1115,8 @@ def _dep_offline_targets(dep: dict) -> tuple[str | None, set[tuple[str, str]], s
     group = str(dep.get("group") or "").strip()
     artifact = str(dep.get("artifact") or "").strip()
     if group and artifact:
-        eco_names.add(("maven", f"{group}:{artifact}".lower()))
-        alias = MAVEN_COORDINATE_ALIASES.get((group, artifact))
-        if alias:
-            eco_names.add(("maven", f"{alias[0]}:{alias[1]}".lower()))
-        for orig, canon in MAVEN_COORDINATE_ALIASES.items():
-            if (group, artifact) == canon:
-                eco_names.add(("maven", f"{orig[0]}:{orig[1]}".lower()))
+        for g, a in maven_lookup_names(group, artifact):
+            eco_names.add(("maven", f"{g}:{a}".lower()))
     elif artifact:
         for eco in _GENERIC_ECOSYSTEMS:
             if eco:
@@ -1217,10 +1239,42 @@ def query_offline_db(
     Supports OSV ecosystem dumps (``all.zip`` / ``Maven/all.zip``), directories of
     advisory JSON/ZIP files (compatible with ``osv-scanner --local-db-path``), and
     single OSV JSON advisory or index files.
+
+    The scan records its own health in ``stats["db_health"]`` so callers can
+    qualify a zero-finding verdict: ``complete`` (every advisory record was
+    read), ``truncated`` (a cap stopped the scan, or some records/entries were
+    skipped), or ``invalid`` (the corpus is unreadable or yielded no readable
+    advisory record at all).  Counts and bounded reasons accompany the status.
     """
     path = Path(db_path).expanduser()
     if path.is_symlink() or not path.exists():
         raise FileNotFoundError(f"configured offline OSV database does not exist: {path}")
+
+    health: dict = {
+        "status": "complete",
+        "records_read": 0,
+        "records_malformed": 0,
+        "entries_skipped": 0,
+        "archives_invalid": 0,
+        "reasons": [],
+    }
+
+    def _health_reason(reason: str) -> None:
+        text = C.redact(str(reason))[:200]
+        if text and text not in health["reasons"] and len(health["reasons"]) < 5:
+            health["reasons"].append(text)
+
+    def _mark_partial(reason: str) -> None:
+        # Skipped content downgrades the database from a fully-read corpus:
+        # results computed while part of it was unreadable must never read as
+        # a complete-database verdict.
+        if health["status"] != "invalid":
+            health["status"] = "truncated"
+        _health_reason(reason)
+
+    def _mark_invalid(reason: str) -> None:
+        health["status"] = "invalid"
+        _health_reason(reason)
 
     dep_targets: list[tuple[int, dict, str, set[tuple[str, str]], set[str]]] = []
     all_eco_names: set[tuple[str, str]] = set()
@@ -1239,9 +1293,14 @@ def query_offline_db(
             "mode": "offline_db",
             "queries_count": len(dep_targets),
             "db_entries_scanned": 0,
+            "db_health": health,
         })
 
     if not dep_targets:
+        # Nothing to match: the database is deliberately left unread, so the
+        # health verdict must not claim a scan that never happened.
+        if stats is not None:
+            stats["db_health"] = {**health, "status": "not_scanned"}
         return []
 
     matched_vulns: list[list[dict]] = [[] for _ in dep_targets]
@@ -1249,12 +1308,19 @@ def query_offline_db(
     total_bytes = 0
     files_scanned = 0
 
-    def _process_raw_json(raw: bytes) -> None:
+    def _process_raw_json(raw: bytes, label: str) -> None:
         try:
             doc = json.loads(raw.decode("utf-8"))
         except Exception:
+            health["records_malformed"] += 1
+            _mark_partial(f"malformed advisory JSON in {label}")
+            return
+        if not isinstance(doc, (dict, list)):
+            health["records_malformed"] += 1
+            _mark_partial(f"non-object advisory document in {label}")
             return
         for rec in _iter_advisories_from_obj(doc):
+            health["records_read"] += 1
             vid = str(rec.get("id") or "").strip()
             if not vid or rec.get("withdrawn"):
                 continue
@@ -1282,6 +1348,7 @@ def query_offline_db(
                 max_inspect = MAX_OFFLINE_DB_FILES * 4
                 for zi in z.infolist():
                     if files_scanned >= MAX_OFFLINE_DB_FILES or total_bytes >= max_db_bytes or inspected >= max_inspect:
+                        _mark_partial(f"offline OSV database cap reached inside {zpath.name}")
                         break
                     inspected += 1
                     if zi.is_dir() or not zi.filename.lower().endswith(".json"):
@@ -1294,42 +1361,67 @@ def query_offline_db(
                     remaining = max_db_bytes - total_bytes
                     cap = min(MAX_OFFLINE_DB_ENTRY_BYTES, remaining)
                     if cap <= 0:
+                        _mark_partial(f"offline OSV database byte cap reached inside {zpath.name}")
                         break
                     raw = _read_zip_entry_bounded(z, zi, cap)
                     if raw is None:
+                        health["entries_skipped"] += 1
+                        _mark_partial(f"unreadable or oversized entry {zi.filename!r} in {zpath.name}")
                         continue
                     files_scanned += 1
                     total_bytes += len(raw)
-                    _process_raw_json(raw)
+                    _process_raw_json(raw, f"{zpath.name}/{zi.filename}")
         except (zipfile.BadZipFile, OSError) as exc:
+            # A damaged corpus must not surface as a generic stage failure:
+            # recording it as an invalid database keeps the zero-result
+            # verdict qualified no matter which archive failed.
+            health["archives_invalid"] += 1
+            _mark_invalid(f"unreadable offline OSV archive {zpath.name}: {exc}")
             if strict:
-                raise
-            C.warn(f"Skipping unreadable offline OSV archive {zpath.name}: {exc}")
+                C.warn(f"offline OSV database archive is unreadable: {zpath.name}")
 
     def _scan_json_file(jpath: Path) -> None:
         nonlocal total_bytes, files_scanned
         if files_scanned >= MAX_OFFLINE_DB_FILES or total_bytes >= max_db_bytes:
+            _mark_partial("offline OSV database file/byte cap reached")
             return
         if jpath.is_symlink():
             return
         try:
             st = jpath.stat()
-        except OSError:
+        except OSError as exc:
+            health["entries_skipped"] += 1
+            _mark_partial(f"unreadable database file {jpath.name}: {exc}")
+            return
+        if not stat.S_ISREG(st.st_mode):
+            # Only regular files are opened: a special file (fifo, device)
+            # named *.json would otherwise block the scan indefinitely.
+            health["entries_skipped"] += 1
+            _mark_partial(f"database file {jpath.name} is not a regular file")
             return
         remaining = max_db_bytes - total_bytes
         cap = min(MAX_OFFLINE_DB_ENTRY_BYTES, remaining)
-        if st.st_size > cap or cap <= 0:
+        if cap <= 0 or st.st_size > cap:
+            health["entries_skipped"] += 1
+            _mark_partial(
+                f"database file {jpath.name} exceeds the entry cap "
+                f"({st.st_size} bytes available, {cap} bytes allowed)"
+            )
             return
         files_scanned += 1
         try:
             with jpath.open("rb") as fp:
                 raw = fp.read(cap + 1)
-        except OSError:
+        except OSError as exc:
+            health["entries_skipped"] += 1
+            _mark_partial(f"unreadable database file {jpath.name}: {exc}")
             return
         if len(raw) > cap:
+            health["entries_skipped"] += 1
+            _mark_partial(f"database file {jpath.name} grew past the entry cap while reading")
             return
         total_bytes += len(raw)
-        _process_raw_json(raw)
+        _process_raw_json(raw, jpath.name)
 
     if path.is_file():
         if path.suffix.lower() == ".zip":
@@ -1337,10 +1429,22 @@ def query_offline_db(
         else:
             _scan_json_file(path)
     elif path.is_dir():
-        for root, dirs, files in os.walk(path, followlinks=False):
+        walk_stopped = False
+
+        def _on_walk_error(exc: OSError) -> None:
+            # A directory that cannot be entered is corpus we never saw:
+            # record the hole and keep reading the rest of the corpus, so
+            # the verdict is truncated rather than falsely complete.
+            _mark_partial(f"database directory could not be walked: {exc}")
+
+        for root, dirs, files in os.walk(path, followlinks=False, onerror=_on_walk_error):
+            if walk_stopped:
+                break
             dirs[:] = sorted(d for d in dirs if not (Path(root) / d).is_symlink())
             for fname in sorted(files):
                 if files_scanned >= MAX_OFFLINE_DB_FILES or total_bytes >= max_db_bytes:
+                    _mark_partial("offline OSV database file/byte cap reached while walking the database directory")
+                    walk_stopped = True
                     break
                 fpath = Path(root) / fname
                 if fpath.is_symlink():
@@ -1350,6 +1454,12 @@ def query_offline_db(
                     _scan_json_file(fpath)
                 elif low.endswith(".zip"):
                     _scan_zip(fpath, strict=False)
+
+    if health["records_read"] == 0:
+        # A corpus that yields not one readable advisory record cannot back a
+        # zero-finding verdict, whatever the cause (empty directory, wrong
+        # path shape, every record malformed).
+        _mark_invalid("offline OSV database yielded no readable advisory records")
 
     results = [{"vulns": vlist} for vlist in matched_vulns]
     query_deps = [entry[1] for entry in dep_targets]

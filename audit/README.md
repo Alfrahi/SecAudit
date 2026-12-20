@@ -2344,6 +2344,23 @@ rm -f "$nvd_prop"
     takes priority over an `offline_db_dir` alias; whereas under
     `analyzers.osv_scanner`, `offline_db_dir` is primary and falls back to a
     directory `sca.osv.offline_db_path`.)
+  * **Offline DB health:** the scan records how much of the corpus it actually
+    read (`osv_db_health` in `sca.json`: status `complete`, `truncated`, or
+    `invalid`, with `records_read`/`records_malformed`/`entries_skipped`/
+    `archives_invalid` counts and bounded reasons). A cap that stops the scan
+    mid-corpus, an oversized or unreadable entry, a malformed advisory JSON
+    record, an unreadable archive, or a database that yields no readable
+    advisory record at all marks the database truncated/invalid. The state is
+    composed into `db_state` (`osv db truncated: …` / `osv db invalid: …`), so
+    the stage reads as `partial` (never a clean `ok`) and the report renders a
+    §1.1 coverage note plus a SUMMARY gap — a capped or corrupt database can
+    never back an unqualified zero-CVE result.
+  * **Coordinate aliases:** DEX fingerprints and advisories can spell the same
+    Maven coordinate differently (the OkHttp DEX marker is
+    `com.squareup.okhttp3:okhttp3`, advisories are published under
+    `com.squareup.okhttp3:okhttp`). One alias table (`osv.MAVEN_COORDINATE_ALIASES`)
+    feeds both the online query builder and the offline database matcher, so
+    the two paths always look up the same coordinate set.
   * **Online API (opt-in):** setting `sca.osv.enabled: true` (with
     `offline_db_path` unset) queries `https://api.osv.dev/v1/querybatch`. When
     both are unconfigured, no network requests occur and coverage notes record
@@ -2378,6 +2395,22 @@ run by `all` (skip it with `--skip sbom`):
   vendored in `audit/schemas/` (`cyclonedx-1.5.schema.json`, `spdx-2.3.schema.json`)
   before anything is written; an invalid document is never persisted and the
   stage records an `error` status in the run manifest instead.
+* **iOS inventory identity:** `Podfile.lock`/`Manifest.lock` top-level entries
+  are the resolved components (a pod declared through a subspec path is
+  inventoried as its root pod); nested subspec lines become `depends_on`
+  dependency edges between pods — rendered into CycloneDX's `dependencies`
+  section and SPDX `DEPENDS_ON` relationships — and a pod that appears only in
+  nested form is still inventoried, with a version only when the nested
+  constraint pins an exact one (a `~>` range is never recorded as a version).
+  A SwiftPM `Package.resolved` pin resolved to a bare commit keeps the full
+  hash in its own `revision` field (`secaudit:revision` component property /
+  SPDX package `comment`) and stays versionless — a commit hash is never
+  truncated into a semantic version or a purl version. Framework discovery
+  covers nested `Frameworks/` surfaces (extension/Watch bundles) as well as
+  the app's own directory. A `Podfile.lock` or `Package.resolved` that cannot
+  be parsed is counted (`manifests_invalid`) and reported through the scan's
+  coverage (truncated reason + warning) instead of yielding a complete-looking
+  empty inventory.
 * **Config:** `sbom.enabled` (default `true`), `sbom.spdx` (default `true`),
   `sbom.include_dex_fingerprints` (default `true`). The DEX scan bounds are
   tunable via `sbom.dex_max_entry_bytes`, `sbom.dex_max_total_bytes` and
@@ -3421,7 +3454,7 @@ findings and labels instead of building a parallel TP/FP/FN implementation.
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (2396 passed, 8 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (2422 passed, 8 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

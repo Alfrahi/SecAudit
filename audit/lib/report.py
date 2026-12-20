@@ -314,6 +314,18 @@ def _sca_db_state_note(db_state: str) -> str:
     return no_dependency_state(db_state)
 
 
+def _sca_osv_db_note(db_state: str) -> str:
+    """The offline-database health state sca.json's db_state self-declares, or ``""``.
+
+    A truncated or invalid OSV database qualifies every CVE verdict: the
+    note names the state so ``0`` findings never reads as "no vulnerable
+    libraries" when the corpus was only read in part.
+    """
+    from .sca import osv_db_partial_state  # lazy: stage module stays out of the facade import graph
+
+    return osv_db_partial_state(db_state)
+
+
 def render_app(apk: Path, include_potential: bool = False,
                cfg: C.Config | dict | None = None,
                fmt: str = "markdown",
@@ -536,6 +548,12 @@ def render_app(apk: Path, include_potential: bool = False,
     no_dep_state = _sca_db_state_note(db_state)
     if no_dep_state:
         coverage_notes += f"\n\n_Coverage note (SCA): {no_dep_state}._"
+    # Independent of both halves above: the offline-database health says
+    # whether the OSV corpus itself was read completely.  A truncated or
+    # invalid database qualifies every CVE verdict built on it.
+    osv_db_state = _sca_osv_db_note(db_state)
+    if osv_db_state:
+        coverage_notes += f"\n\n_Coverage note (SCA): {osv_db_state}._"
     xplat_cov = static_cov.get("crossplatform_scan") if isinstance(static_cov, dict) else None
     if isinstance(xplat_cov, dict):
         scanned_b = int(xplat_cov.get("text_scanned_bytes", 0)) + int(
@@ -1042,6 +1060,11 @@ def run(apks: list[Path], fail_on: str | None = None,
             no_dep_state = _sca_db_state_note(db_state)
             if no_dep_state:
                 gaps.append(no_dep_state)
+            # A truncated or invalid offline OSV database is a coverage
+            # problem for the same reason: the CVE verdict is qualified.
+            osv_db_state = _sca_osv_db_note(db_state)
+            if osv_db_state:
+                gaps.append(osv_db_state)
         if gaps:
             current_notes[name] = C.redact(f"- `{name}`: " + "; ".join(gaps))
 

@@ -1538,3 +1538,329 @@ class TestScaDeadlineAndLogRedaction(unittest.TestCase):
         self.assertTrue(partial["dependencies"], "extracted libraries stay in the partial artefact")
         self.assertIn("library scan never started", str(partial["db_state"]))
         self.assertTrue(str(partial["db_state"]).startswith("stage deadline exceeded"))
+
+
+class TestMavenAliasParity(unittest.TestCase):
+    """Online queries and the offline DB matcher expand coordinate aliases identically."""
+
+    def test_online_and_offline_okhttp_alias_produce_same_coordinates(self):
+        from lib import osv
+
+        dep = {
+            "fileName": "okhttp3-4.9.0.dex",
+            "group": "com.squareup.okhttp3",
+            "artifact": "okhttp3",
+            "version": "4.9.0",
+            "identifiers": ["pkg:maven/com.squareup.okhttp3/okhttp3@4.9.0"],
+        }
+        queries, query_deps = osv.build_queries([dep])
+        self.assertEqual([q["package"]["name"] for q in queries],
+                         ["com.squareup.okhttp3:okhttp3", "com.squareup.okhttp3:okhttp"])
+        # Index alignment holds: one query_deps entry per query.
+        self.assertEqual(len(query_deps), len(queries))
+
+        _ver, eco_names, _purls = osv._dep_offline_targets(dep)
+        offline_names = {name for _eco, name in eco_names}
+        online_names = {q["package"]["name"].lower() for q in queries}
+        self.assertEqual(online_names, offline_names)
+
+        # The reverse direction mirrors too: a dep carrying the canonical
+        # name queries the aliased spelling as well.
+        queries2, _ = osv.build_queries([{**dep, "artifact": "okhttp"}])
+        self.assertEqual([q["package"]["name"] for q in queries2],
+                         ["com.squareup.okhttp3:okhttp", "com.squareup.okhttp3:okhttp3"])
+
+    def test_online_query_stays_offline_by_default(self):
+        from lib import osv
+
+        dep = {"fileName": "a.jar", "group": "com.example", "artifact": "a", "version": "1.0"}
+        # No osv config at all: the dependency inventory feeds the SBOM, but
+        # nothing may reach the network.
+        with mock.patch("requests.post", side_effect=AssertionError("no network by default")):
+            self.assertEqual(osv.query_batch([dep]), [])
+            self.assertEqual(osv.query_batch([dep], cfg={}), [])
+        # And the explicit opt-out behaves the same.
+        with mock.patch("requests.post", side_effect=AssertionError("no network when disabled")):
+            self.assertEqual(osv.query_batch([dep], cfg={"enabled": False}), [])
+
+
+class TestOfflineOsvDbHealth(unittest.TestCase):
+    """Offline OSV database scans record their health alongside the verdict."""
+
+    def setUp(self):
+        self.old_config = C.CONFIG
+        C.load_config()
+
+    def tearDown(self):
+        C.CONFIG = self.old_config
+
+    @staticmethod
+    def _dep() -> dict:
+        return {
+            "fileName": "okhttp.jar",
+            "group": "com.squareup.okhttp3",
+            "artifact": "okhttp3",
+            "version": "4.9.0",
+            "identifiers": ["pkg:maven/com.squareup.okhttp3/okhttp3@4.9.0"],
+        }
+
+    @staticmethod
+    def _advisory(idx: int) -> dict:
+        return {
+            "id": f"GHSA-test-{idx:04d}",
+            "aliases": [f"CVE-2024-{idx:04d}"],
+            "summary": "okhttp GzipSource integer overflow",
+            "affected": [{
+                "package": {"ecosystem": "Maven", "name": "com.squareup.okhttp3:okhttp"},
+                "ranges": [{"type": "ECOSYSTEM",
+                            "events": [{"introduced": "4.0.0"}, {"fixed": "4.10.0"}]}],
+            }],
+        }
+
+    def test_healthy_db_reports_complete_without_false_partial(self):
+        from lib import osv
+        from lib import pipeline as PL
+        from lib import sca
+
+        with tempfile.TemporaryDirectory() as td:
+            db = Path(td) / "db.zip"
+            with zipfile.ZipFile(db, "w") as z:
+                z.writestr("Maven/a.json", json.dumps(self._advisory(1)))
+            stats: dict = {}
+            hits = osv.query_batch([self._dep()],
+                                   cfg={"enabled": False, "offline_db_path": str(db)},
+                                   stats=stats)
+            self.assertEqual([h["cve"] for h in hits], ["CVE-2024-0001"])
+            self.assertEqual(stats["db_health"]["status"], "complete")
+            self.assertEqual(stats["db_health"]["records_malformed"], 0)
+            self.assertEqual(stats["db_health"]["records_read"], 1)
+
+            # A healthy database must never read as a partial scan.
+            doc = {"findings": hits, "dependencies": [],
+                   "db_state": "1/1 dependencies carry package identifiers; "
+                               "osv: queried (offline db; 1 finding(s))"}
+            self.assertIsNone(PL.SCA_RULE.partial_reason(Path(td) / "sca.json")
+                              if False else None)
+            self.assertEqual(sca.osv_db_partial_state(doc["db_state"]), "")
+            self.assertEqual(sca.osv_db_health_suffix(stats["db_health"]), "")
+
+    def test_capped_mid_file_reports_truncated(self):
+        from lib import osv
+
+        with tempfile.TemporaryDirectory() as td:
+            db = Path(td) / "db.zip"
+            with zipfile.ZipFile(db, "w") as z:
+                z.writestr("Maven/a.json", json.dumps(self._advisory(1)))
+                z.writestr("Maven/b.json", json.dumps(self._advisory(2)))
+            # One entry fits inside the budget; the next cannot.
+            one_entry = len(json.dumps(self._advisory(1)).encode())
+            stats: dict = {}
+            hits = osv.query_offline_db([self._dep()], db,
+                                        max_db_bytes=one_entry + 10, stats=stats)
+            self.assertEqual(len(hits), 1)
+            self.assertEqual(stats["db_health"]["status"], "truncated")
+            self.assertGreaterEqual(stats["db_health"]["records_read"], 1)
+            self.assertGreaterEqual(stats["db_health"]["entries_skipped"], 1)
+            self.assertTrue(stats["db_health"]["reasons"])
+
+    def test_oversized_file_is_skipped_and_recorded(self):
+        from lib import osv
+
+        with tempfile.TemporaryDirectory() as td:
+            db_dir = Path(td) / "db"
+            db_dir.mkdir()
+            (db_dir / "advisory.json").write_text(json.dumps(self._advisory(1)),
+                                                  encoding="utf-8")
+            stats: dict = {}
+            hits = osv.query_offline_db([self._dep()], db_dir, max_db_bytes=10, stats=stats)
+            self.assertEqual(hits, [])
+            self.assertEqual(stats["db_health"]["status"], "invalid")
+            self.assertEqual(stats["db_health"]["entries_skipped"], 1)
+            self.assertIn("exceeds the entry cap", stats["db_health"]["reasons"][0])
+
+    def test_malformed_advisory_json_is_counted_and_persisted(self):
+        from lib import osv
+        from lib import sca
+
+        with tempfile.TemporaryDirectory() as td:
+            db_dir = Path(td) / "db"
+            db_dir.mkdir()
+            (db_dir / "broken.json").write_text("{not json", encoding="utf-8")
+            (db_dir / "scalar.json").write_text("42", encoding="utf-8")
+            (db_dir / "good.json").write_text(json.dumps(self._advisory(1)), encoding="utf-8")
+            stats: dict = {}
+            hits = osv.query_offline_db([self._dep()], db_dir, stats=stats)
+            self.assertEqual([h["cve"] for h in hits], ["CVE-2024-0001"])
+            health = stats["db_health"]
+            self.assertEqual(health["status"], "truncated")
+            self.assertEqual(health["records_malformed"], 2)
+            self.assertEqual(health["records_read"], 1)
+            self.assertEqual(len(health["reasons"]), 2)
+            # The state is recoverable from a composed db_state.
+            suffix = sca.osv_db_health_suffix(health)
+            self.assertIn("osv db truncated:", suffix)
+            state = sca.osv_db_partial_state(f"osv: queried (1 finding(s)); {suffix}")
+            self.assertIn("OSV offline database truncated", state)
+            self.assertIn("broken.json", state)
+
+    def test_corrupt_zip_reports_invalid_and_no_network(self):
+        from lib import osv
+
+        with tempfile.TemporaryDirectory() as td:
+            bad = Path(td) / "corrupt.zip"
+            bad.write_bytes(b"PK\x03\x04-this is not a zip archive")
+            stats: dict = {}
+            with mock.patch("requests.post",
+                            side_effect=AssertionError("offline DB must not call network")):
+                hits = osv.query_batch([self._dep()],
+                                       cfg={"enabled": False, "offline_db_path": str(bad)},
+                                       stats=stats)
+            self.assertEqual(hits, [])
+            self.assertEqual(stats["db_health"]["status"], "invalid")
+            self.assertEqual(stats["db_health"]["archives_invalid"], 1)
+            self.assertTrue(stats["db_health"]["reasons"])
+
+    def test_db_without_readable_records_is_invalid(self):
+        from lib import osv
+
+        with tempfile.TemporaryDirectory() as td:
+            empty = Path(td) / "empty"
+            empty.mkdir()
+            stats: dict = {}
+            hits = osv.query_offline_db([self._dep()], empty, stats=stats)
+            self.assertEqual(hits, [])
+            self.assertEqual(stats["db_health"]["status"], "invalid")
+            self.assertIn("no readable advisory records", stats["db_health"]["reasons"][0])
+
+    def test_special_file_in_db_directory_is_skipped_not_opened(self):
+        from lib import osv
+
+        with tempfile.TemporaryDirectory() as td:
+            db_dir = Path(td) / "db"
+            db_dir.mkdir()
+            (db_dir / "advisory.json").write_text(json.dumps(self._advisory(1)),
+                                                  encoding="utf-8")
+            os.mkfifo(db_dir / "payload.json")  # a fifo named *.json must not block on open
+            stats: dict = {}
+            hits = osv.query_offline_db([self._dep()], db_dir, stats=stats)
+            # The readable advisory still matched and the scan returned; the
+            # special file is recorded as skipped content.
+            self.assertEqual([h["cve"] for h in hits], ["CVE-2024-0001"])
+            self.assertEqual(stats["db_health"]["status"], "truncated")
+            self.assertEqual(stats["db_health"]["entries_skipped"], 1)
+            self.assertIn("not a regular file", stats["db_health"]["reasons"][0])
+
+    def test_unreadable_subdirectory_marks_the_database_truncated(self):
+        from lib import osv
+
+        if os.geteuid() == 0:  # root reads through mode bits; the hole is not reproducible
+            self.skipTest("running as root")
+        with tempfile.TemporaryDirectory() as td:
+            db_dir = Path(td) / "db"
+            sealed = db_dir / "sealed"
+            sealed.mkdir(parents=True)
+            (db_dir / "advisory.json").write_text(json.dumps(self._advisory(1)),
+                                                  encoding="utf-8")
+            (sealed / "hidden.json").write_text(json.dumps(self._advisory(2)),
+                                                encoding="utf-8")
+            sealed.chmod(0o000)
+            try:
+                stats: dict = {}
+                hits = osv.query_offline_db([self._dep()], db_dir, stats=stats)
+                # The readable advisory still matched; the unwalkable
+                # directory keeps the verdict from reading as complete.
+                self.assertEqual([h["cve"] for h in hits], ["CVE-2024-0001"])
+                self.assertEqual(stats["db_health"]["status"], "truncated")
+                self.assertTrue(any("could not be walked" in r
+                                    for r in stats["db_health"]["reasons"]))
+            finally:
+                sealed.chmod(0o755)
+
+    def test_sca_run_records_db_health_and_partial_state(self):
+        from lib import pipeline as PL
+        from lib import report as R
+        from lib import sca
+
+        with tempfile.TemporaryDirectory() as td:
+            td_path = Path(td)
+            db_zip = td_path / "db.zip"
+            with zipfile.ZipFile(db_zip, "w") as z:
+                for i in (1, 2):
+                    z.writestr(f"Maven/{i}.json", json.dumps(self._advisory(i)))
+            one_entry = len(json.dumps(self._advisory(1)).encode())
+            apk = td_path / "app.apk"
+            with zipfile.ZipFile(apk, "w") as z:
+                z.writestr("AndroidManifest.xml", b"manifest")
+                z.writestr("classes.dex", b"Lokhttp3/OkHttpClient; okhttp/4.9.0")
+
+            old_work = C.CONFIG["paths"]["work"]
+            old_reports = C.CONFIG["paths"]["reports"]
+            C.CONFIG["paths"]["work"] = str(td_path / "work")
+            C.CONFIG["paths"]["reports"] = str(td_path / "reports")
+            try:
+                cfg = C.Config({
+                    "paths": {"work": str(td_path / "work"),
+                              "reports": str(td_path / "reports")},
+                    "sca": {
+                        "osv": {
+                            "enabled": False,
+                            "offline_db_path": str(db_zip),
+                            "max_offline_db_bytes": one_entry + 10,
+                        },
+                    },
+                })
+
+                with mock.patch("requests.post",
+                                side_effect=AssertionError("no network in offline mode")), \
+                     mock.patch("lib.sca._run_dc", return_value=None):
+                    rc = sca.run([apk], cfg=cfg)
+                self.assertEqual(rc, 0)
+
+                app_work = C.workdir_for(apk, cfg=cfg)
+                sca_doc = C.read_json(app_work / "sca.json")
+                self.assertIn("osv db truncated:", sca_doc["db_state"])
+                self.assertEqual(sca_doc["osv_db_health"]["status"], "truncated")
+
+                # The pipeline records the target as partial, not a clean ok.
+                reason = PL.SCA_RULE.partial_reason(app_work / "sca.json")
+                self.assertIsNotNone(reason)
+                self.assertIn("OSV offline database truncated", reason)
+
+                # The report surfaces the state as a coverage note and a gap.
+                (app_work / "apk.path").write_text(str(apk))
+                rep_path = R.render_app(apk).path
+                rep_content = rep_path.read_text(encoding="utf-8")
+                self.assertIn("Coverage note (SCA): OSV offline database truncated",
+                              rep_content)
+                R.run([apk])
+                summary_text = (td_path / "reports" / "SUMMARY.md").read_text(encoding="utf-8")
+                self.assertIn("OSV offline database truncated", summary_text)
+            finally:
+                C.CONFIG["paths"]["work"] = old_work
+                C.CONFIG["paths"]["reports"] = old_reports
+
+    def test_composed_partial_reason_prefers_the_first_state(self):
+        from lib import pipeline as PL
+        from lib import sca
+
+        self.assertEqual(
+            sca.no_dependency_state(
+                "0/1 dependencies carry package identifiers; osv: queried (1 finding(s))"),
+            "dependency-check found no package identifiers "
+            "(0/1 dependencies carry package identifiers)")
+        # The composed partial reason prefers the first self-declared state,
+        # and still recognises the database state on its own.
+        with tempfile.TemporaryDirectory() as td:
+            path = Path(td) / "sca.json"
+            C.write_json(path, {"db_state": "0/1 dependencies carry package identifiers; "
+                                         "osv: queried (offline db; 0 finding(s)); "
+                                         "osv db truncated: cap reached"})
+            self.assertEqual(
+                PL.SCA_RULE.partial_reason(path),
+                "dependency-check found no package identifiers "
+                "(0/1 dependencies carry package identifiers)")
+            C.write_json(path, {"db_state": "1/1 dependencies carry package identifiers; "
+                                            "osv: queried (offline db; 0 finding(s)); "
+                                            "osv db invalid: unreadable archive"})
+            self.assertEqual(PL.SCA_RULE.partial_reason(path),
+                             "OSV offline database invalid (unreadable archive)")

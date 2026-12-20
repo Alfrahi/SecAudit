@@ -274,6 +274,48 @@ def no_dependency_state(db_state: str) -> str:
     return f"dependency-check found no package identifiers ({m.group(0)})"
 
 
+# The segment a sca.json db_state carries when the OSV offline database was
+# read only in part (caps hit, records skipped) or turned out unreadable.
+# Reasons are joined with " | " precisely so this ``;``-separated state
+# vocabulary stays parseable.
+OSV_DB_PARTIAL = re.compile(r"osv db (truncated|invalid):\s*([^;]*)")
+
+
+def osv_db_partial_state(db_state: str) -> str:
+    """The offline-database health state sca.json's db_state self-declares, or ``""``.
+
+    A truncated or invalid OSV database qualifies every CVE verdict built on
+    it — zero findings from a partially-read corpus is not a clean result —
+    so the report and the pipeline's partial marker must be able to recover
+    this state from the db_state text alone.
+    """
+    m = OSV_DB_PARTIAL.search(str(db_state or ""))
+    if not m:
+        return ""
+    label, reason = m.group(1), m.group(2).strip()
+    text = f"OSV offline database {label}"
+    if reason:
+        text += f" ({reason})"
+    return text
+
+
+def osv_db_health_suffix(health: dict | None) -> str:
+    """Compose the db_state segment for a recorded offline-database health dict.
+
+    Returns ``""`` for a healthy/absent/unscanned database: only a truncated
+    or invalid corpus changes the db_state, because only those states
+    qualify the CVE verdict.
+    """
+    if not isinstance(health, dict):
+        return ""
+    status = str(health.get("status") or "").strip().lower()
+    if status not in ("truncated", "invalid"):
+        return ""
+    reasons = [str(r).strip() for r in (health.get("reasons") or []) if str(r).strip()]
+    summary = " | ".join(reasons)[:160]
+    return f"osv db {status}: {summary}" if summary else f"osv db {status}: incomplete scan"
+
+
 def _db_usable(report: Path | None) -> tuple[bool, str]:
     """Detect a database that yields no CVE lookups at all.
 
@@ -530,6 +572,7 @@ def run(apks: list[Path], cfg: C.Config | dict | None = None,
         osv_cfg = (c.get("sca") or {}).get("osv") or {}
         osv_enabled = bool(osv_cfg.get("enabled", False))
         osv_offline_db = str(osv_cfg.get("offline_db_path") or osv_cfg.get("offline_db_dir") or "").strip()
+        osv_db_health: dict | None = None
         if osv_enabled or osv_offline_db:
             try:
                 osv_stats: dict = {}
@@ -552,6 +595,18 @@ def run(apks: list[Path], cfg: C.Config | dict | None = None,
                 else:
                     osv_status = f"osv: queried ({mode_prefix}{len(osv_findings)} finding(s))"
                     C.info(f"OSV enrichment ({osv_stats.get('mode', 'api')}): {len(osv_findings)} finding(s)")
+                # An offline database that was only read in part (or not at
+                # all) qualifies every CVE verdict above: zero findings from a
+                # truncated corpus must not read as a clean scan, so the
+                # health state rides the db_state and is persisted alongside.
+                if osv_stats.get("mode") == "offline_db":
+                    raw_health = osv_stats.get("db_health")
+                    if isinstance(raw_health, dict):
+                        osv_db_health = raw_health
+                        db_suffix = osv_db_health_suffix(raw_health)
+                        if db_suffix:
+                            osv_status += f"; {db_suffix}"
+                            C.warn(f"OSV offline database health: {db_suffix}")
             except Exception as exc:
                 C.warn(f"OSV query failed: {exc}")
                 osv_status = f"osv: failed ({exc})"
@@ -607,6 +662,8 @@ def run(apks: list[Path], cfg: C.Config | dict | None = None,
         }
         if fp_cov is not None:
             sca_doc["dex_fingerprint_coverage"] = fp_cov
+        if osv_db_health is not None:
+            sca_doc["osv_db_health"] = osv_db_health
         C.write_json(
             base / "sca.json",
             C.redact_data(sca_doc),
