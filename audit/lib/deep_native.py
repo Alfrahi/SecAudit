@@ -17,7 +17,6 @@ import json
 import os
 import re
 import shutil
-import subprocess
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -483,21 +482,12 @@ def _run_tool(cmd: list[str], *, cfg: C.Config, timeout: int, max_bytes: int) ->
         if os.sep in exe or os.path.isabs(exe):
             if not (Path(exe).is_file() and os.access(exe, os.X_OK)):
                 raise DeepNativeStageError(f"analyzer binary not runnable: {exe}", outcome="error")
-        proc = subprocess.run(
+        res = C.run_bounded(
             cmd,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            stdin=subprocess.DEVNULL,
-            text=True,
-            errors="replace",
             timeout=timeout,
             env=_sanitized_env(cfg),
+            max_output_bytes=max_bytes,
         )
-    except subprocess.TimeoutExpired as exc:
-        raise DeepNativeStageError(
-            f"deep-native analyzer timed out after {timeout}s",
-            outcome="timeout",
-        ) from exc
     except FileNotFoundError as exc:
         raise DeepNativeStageError(
             f"deep-native analyzer not found: {C.redact(str(exc))}",
@@ -508,24 +498,25 @@ def _run_tool(cmd: list[str], *, cfg: C.Config, timeout: int, max_bytes: int) ->
             f"cannot run deep-native analyzer: {C.redact(str(exc))}",
             outcome="error",
         ) from exc
-    if proc.returncode == 124:
+    if res.timed_out or res.returncode == 124:
+        # The bounded executor killed the whole process group, so a worker the
+        # analyzer spawned cannot outlive this stage.
         raise DeepNativeStageError(
             f"deep-native analyzer timed out after {timeout}s",
             outcome="timeout",
         )
-    if proc.returncode != 0:
-        detail = _clean_text(proc.stderr or proc.stdout or f"exit status {proc.returncode}", limit=200)
+    if res.returncode != 0:
+        detail = _clean_text(res.stderr or res.stdout or f"exit status {res.returncode}", limit=200)
         raise DeepNativeStageError(
-            f"deep-native analyzer failed (exit {proc.returncode}): {detail}",
+            f"deep-native analyzer failed (exit {res.returncode}): {detail}",
             outcome="error",
         )
-    out = proc.stdout or ""
-    if len(out.encode("utf-8", errors="replace")) > max_bytes:
+    if res.stdout_truncated:
         raise DeepNativeStageError(
             "deep-native analyzer output exceeded max_output_bytes",
             outcome="error",
         )
-    return out
+    return res.stdout or ""
 
 
 class DeepNativeStageError(C.StageUnavailable):

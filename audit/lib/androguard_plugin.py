@@ -14,7 +14,6 @@ import json
 import os
 import re
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
@@ -31,6 +30,11 @@ CONFIG_KEY = "analyzers.androguard.enabled"
 DEFAULT_MAX_OUTPUT_BYTES = 16 * 1024 * 1024
 DEFAULT_MAX_FINDINGS = 500
 DEFAULT_TIMEOUT_SEC = 180
+# Per-stream retention cap for the inspector child.  Only a ~300-character
+# stderr diagnostic is ever rendered, so the cap is orders of magnitude above
+# legitimate output while bounding what a runaway child can make the host
+# retain; the JSON summary itself travels through the size-checked temp file.
+_INSPECTOR_STREAM_BYTES = 1 * 1024 * 1024
 PLUGIN_LICENSE_NOTE = (
     "Androguard (Apache-2.0) invoked strictly in an isolated subprocess; "
     "SecAudit host process never imports androguard."
@@ -304,24 +308,6 @@ def resolve_python_bin(cfg: C.Config | dict[str, Any] | None = None) -> str:
     return found
 
 
-def _kill_tree(proc: subprocess.Popen[str]) -> None:
-    """Terminate the spawned session/process group cleanly without orphaning workers."""
-    try:
-        if os.name == "posix":
-            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-        else:  # pragma: no cover - non-POSIX
-            proc.kill()
-    except (ProcessLookupError, OSError, AttributeError):
-        try:
-            proc.kill()
-        except Exception:
-            pass
-    try:
-        proc.wait(timeout=5)
-    except subprocess.TimeoutExpired:
-        pass
-
-
 def _subprocess_env(cfg: C.Config | dict[str, Any] | None = None) -> dict[str, str]:
     """Build child environment strictly honoring ``plugins.inherit_env``.
 
@@ -346,7 +332,12 @@ def _run_inspector(
     *,
     cfg: C.Config | dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Execute :file:`_inspect.py` in a bounded subprocess and return parsed summary."""
+    """Execute :file:`_inspect.py` in a bounded subprocess and return parsed summary.
+
+    Runs through the shared bounded executor: the child is in its own process
+    group (a timeout kills the whole group, so no inspector worker outlives
+    the call) and the retained diagnostics are capped per stream.
+    """
     if not _INSPECT_SCRIPT.is_file():
         raise AndroguardStageError(
             f"androguard inspector script not found: {_INSPECT_SCRIPT}",
@@ -363,37 +354,30 @@ def _run_inspector(
             "--output",
             str(out_path),
         ]
-        popen_kwargs: dict[str, Any] = {
-            "stdin": subprocess.DEVNULL,
-            "stdout": subprocess.PIPE,
-            "stderr": subprocess.PIPE,
-            "text": True,
-            "errors": "replace",
-            "env": _subprocess_env(cfg),
-        }
-        if os.name == "posix":
-            popen_kwargs["start_new_session"] = True
         try:
-            proc = subprocess.Popen(cmd, **popen_kwargs)
+            res = C.run_bounded(
+                cmd,
+                timeout=timeout,
+                env=_subprocess_env(cfg),
+                max_output_bytes=_INSPECTOR_STREAM_BYTES,
+            )
         except OSError as exc:
             raise AndroguardStageError(
                 f"cannot run androguard inspector: {C.redact(str(exc))}",
                 outcome="unavailable",
             ) from exc
 
-        try:
-            _stdout, stderr = proc.communicate(timeout=timeout)
-        except subprocess.TimeoutExpired as exc:
-            _kill_tree(proc)
+        if res.timed_out:
             raise AndroguardStageError(
                 f"androguard timed out after {timeout}s for {apk_path.name}",
                 outcome="timeout",
-            ) from exc
+            )
 
+        stderr = res.stderr or ""
         if not out_path.is_file():
-            detail = C.redact((stderr or "").strip())[:300]
+            detail = C.redact(stderr.strip())[:300]
             raise AndroguardStageError(
-                f"androguard failed (exit {proc.returncode}): {detail or 'no summary output'}",
+                f"androguard failed (exit {res.returncode}): {detail or 'no summary output'}",
                 outcome="error",
             )
 
@@ -422,9 +406,9 @@ def _run_inspector(
         if status == "unavailable":
             reason = str(data.get("reason") or "androguard Python package not installed")
             raise AndroguardStageError(reason, outcome="unavailable")
-        if status != "ok" or proc.returncode != 0:
+        if status != "ok" or res.returncode != 0:
             reason = C.redact(
-                str(data.get("reason") or (stderr or "").strip()[:300] or f"exit {proc.returncode}")
+                str(data.get("reason") or stderr.strip()[:300] or f"exit {res.returncode}")
             )
             raise AndroguardStageError(f"androguard failed: {reason}", outcome="error")
         return data

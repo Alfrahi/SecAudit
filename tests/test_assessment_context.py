@@ -607,7 +607,8 @@ class TestPluginHostIdentityStamping(IdentityContextBase):
         m = self._make_plugin(
             "ident", "findings.ident.json",
             "open(f'{a.workdir}/findings.ident.json','w').write("
-            "json.dumps({'engine':'ident','findings':[{'rule_id':'X-1'}]}))",
+            "json.dumps({'engine':'ident','findings':["
+            "{'rule_id':'X-1','title':'F','severity':'info'}]}))",
         )
         res = PR.run_plugin(m, apk=self.apk,
                             cfg={"paths": {"work": str(self.work)},

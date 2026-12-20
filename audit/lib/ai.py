@@ -32,7 +32,6 @@ import os
 import re
 import shutil
 import ssl
-import subprocess
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -47,6 +46,15 @@ AI_LABEL = "[AI HYPOTHESIS]"
 DEFAULT_TIMEOUT_SEC = 120
 DEFAULT_MAX_PROMPT_CHARS = 4000
 DEFAULT_MAX_LEADS = 10
+# Retention cap for the local provider's captured stdout/stderr.  A usable
+# hypothesis is a few sentences (the record is further capped at 1200 chars),
+# so the cap sits orders of magnitude above legitimate output while bounding
+# what a runaway model binary can make the host retain; exceeding it is an
+# honest unavailability, never a truncated guess.
+_MAX_LOCAL_OUTPUT_BYTES = 1 * 1024 * 1024
+# A remote response larger than this is refused before parsing: the answer is
+# bounded prose, so anything bigger is a hostile or misbehaving endpoint.
+_REMOTE_MAX_RESPONSE_BYTES = 1 * 1024 * 1024
 
 _PROMPT_INSTRUCTIONS = (
     "You are a security triage assistant. Given one unverified heuristic "
@@ -176,33 +184,38 @@ def _child_env(cfg: C.Config | dict | None) -> dict[str, str]:
 
 
 def _ask_local(prompt: str, cfg: C.Config | dict | None) -> tuple[str, str]:
-    """Query the local provider subprocess; return (answer, error_reason)."""
+    """Query the local provider subprocess; return (answer, error_reason).
+
+    The child runs through the shared bounded executor: the prompt travels on
+    stdin (written from a worker thread so an unread pipe cannot deadlock),
+    captured output is capped per stream, the process group is killed on
+    timeout, and the environment is the shared minimal child posture.
+    """
     cmd = _local_provider_command(cfg)
     if cmd is None:
         return "", "local AI provider binary or model not configured/available"
     timeout = _int_opt(cfg, "timeout_sec", DEFAULT_TIMEOUT_SEC)
     try:
-        proc = subprocess.run(
+        res = C.run_bounded(
             cmd,
             input=prompt,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            errors="replace",
             timeout=timeout,
             env=_child_env(cfg),
+            max_output_bytes=_MAX_LOCAL_OUTPUT_BYTES,
         )
-    except subprocess.TimeoutExpired:
-        return "", f"local AI provider timed out after {timeout}s"
     except OSError as exc:
         return "", f"local AI provider failed to start: {C.redact(str(exc))}"
-    if proc.returncode != 0:
+    if res.timed_out:
+        return "", f"local AI provider timed out after {timeout}s"
+    if res.returncode != 0:
         # CLI tools put the actionable reason at the start of stderr; keep the
         # head plus a short tail so a wrapped multi-line message still shows.
-        err = (proc.stderr or proc.stdout or "").strip()
+        err = (res.stderr or res.stdout or "").strip()
         detail = err[:240] + (" … " + err[-120:] if len(err) > 360 else "")
-        return "", f"local AI provider exited {proc.returncode}: {C.redact(detail)}"
-    answer = (proc.stdout or "").strip()
+        return "", f"local AI provider exited {res.returncode}: {C.redact(detail)}"
+    if res.stdout_truncated:
+        return "", "local AI provider output exceeded the capture limit"
+    answer = (res.stdout or "").strip()
     if not answer:
         return "", "local AI provider produced no output"
     return answer, ""
@@ -226,6 +239,28 @@ def _remote_endpoint_allowed(endpoint: str) -> bool:
     return parsed.scheme == "http" and loopback
 
 
+def _remote_answer_text(doc: dict[str, Any]) -> str:
+    """Extract the answer text from an Ollama/OpenAI-shaped response, type-guarded.
+
+    Every access is validated before use: a hostile or misbehaving endpoint
+    that answers with a list, a string, a numeric field, or a malformed
+    ``choices`` entry yields "" (an honest unavailability) instead of an
+    ``AttributeError`` reaching the report.
+    """
+    for key in ("response", "text"):
+        val = doc.get(key)
+        if isinstance(val, str) and val.strip():
+            return val.strip()
+    choices = doc.get("choices")
+    if isinstance(choices, list) and choices:
+        first = choices[0]
+        if isinstance(first, dict):
+            text = first.get("text")
+            if isinstance(text, str) and text.strip():
+                return text.strip()
+    return ""
+
+
 def _ask_remote(prompt: str, cfg: C.Config | dict | None) -> tuple[str, str]:
     """Query a remote Ollama-compatible generate endpoint (double-gated).
 
@@ -233,6 +268,10 @@ def _ask_remote(prompt: str, cfg: C.Config | dict | None) -> tuple[str, str]:
     the request body follows the Ollama ``/api/generate`` schema, so the remote
     endpoint must be Ollama-compatible (a local Ollama server reachable over the
     network is the supported case).  HTTPS is required except on loopback.
+    The response is read with a hard byte cap (a larger body is refused before
+    parsing, not silently truncated), and its shape is validated before any
+    field access so a malformed response degrades to the deterministic
+    fallback.
     """
     sec = _section(cfg)
     endpoint = str(sec.get("endpoint") or "").strip()
@@ -256,16 +295,27 @@ def _ask_remote(prompt: str, cfg: C.Config | dict | None) -> tuple[str, str]:
     context = ssl.create_default_context() if endpoint.lower().startswith("https") else None
     try:
         with urllib.request.urlopen(request, timeout=timeout, context=context) as resp:
-            raw = resp.read(1 * 1024 * 1024)
+            # One byte past the cap: a full-cap read is legitimate, a larger
+            # body means the endpoint ignored the bounded-answer contract.
+            raw = resp.read(_REMOTE_MAX_RESPONSE_BYTES + 1)
     except urllib.error.URLError as exc:
         return "", f"remote AI provider unreachable: {C.redact(str(exc))}"
     except OSError as exc:
         return "", f"remote AI provider error: {C.redact(str(exc))}"
+    if len(raw) > _REMOTE_MAX_RESPONSE_BYTES:
+        return "", (f"remote AI provider response exceeded "
+                    f"{_REMOTE_MAX_RESPONSE_BYTES} bytes")
     try:
         doc = json.loads(raw.decode("utf-8", errors="replace"))
     except ValueError:
         return "", "remote AI provider returned invalid JSON"
-    answer = str(doc.get("response") or doc.get("text") or (doc.get("choices") or [{}])[0].get("text") or "").strip()
+    except RecursionError:
+        # Deeply-nested hostile JSON is not a ValueError; it must still
+        # degrade to the deterministic fallback rather than reach the report.
+        return "", "remote AI provider returned invalid JSON (nesting too deep)"
+    if not isinstance(doc, dict):
+        return "", "remote AI provider returned an unexpected response shape"
+    answer = _remote_answer_text(doc)
     if not answer:
         return "", "remote AI provider returned no text"
     return answer, ""

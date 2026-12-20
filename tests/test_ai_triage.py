@@ -164,7 +164,7 @@ class TestLocalProvider(unittest.TestCase):
             raise OSError("stop")
 
         with mock.patch.dict(os.environ, {AI.EXPERIMENTAL_ENV: "1"}), \
-                mock.patch.object(AI.subprocess, "run", side_effect=_spy):
+                mock.patch.object(C, "run_bounded", side_effect=_spy):
             rec = AI.triage_lead(_lead(), cfg=self.cfg)
         self.assertTrue(rec["unavailable_reason"])
         env = seen["env"]
@@ -502,3 +502,120 @@ class TestRemoteProvider(unittest.TestCase):
         self.assertEqual(first, second)
         self.assertEqual(first["hypothesis"], "")
         self.assertTrue(first["unavailable_reason"])
+
+
+class TestBoundedProviderOutputs(unittest.TestCase):
+    """The local provider's captured output and the remote response are
+    bounded and shape-checked: a runaway or hostile provider degrades to the
+    deterministic fallback instead of exhausting memory or crashing."""
+
+    def test_local_oversized_output_is_deterministic_unavailable(self):
+        with exec_tempdir() as td:
+            chatty = Path(td) / "chatty-provider"
+            chatty.write_text(
+                "#!/usr/bin/env python3\n"
+                "import sys\n"
+                "sys.stdout.write('x' * (4 * 1024 * 1024))\n",
+                encoding="utf-8",
+            )
+            chatty.chmod(chatty.stat().st_mode | stat.S_IEXEC)
+            cfg = _cfg(binary=str(chatty))
+            with mock.patch.dict(os.environ, {AI.EXPERIMENTAL_ENV: "1"}):
+                rec = AI.triage_lead(_lead(), cfg=cfg)
+        self.assertEqual(rec["hypothesis"], "")
+        self.assertIn("exceeded the capture limit", rec["unavailable_reason"])
+
+    def test_remote_oversized_response_is_refused_before_parsing(self):
+        cfg = _cfg(binary="/nonexistent/provider")
+        cfg["plugins"]["ai"]["allow_remote"] = True
+        cfg["ai"]["endpoint"] = "https://api.example.invalid/v1"
+
+        class _Resp:
+            def read(self, *a):
+                # More than the response cap, even though it is valid JSON.
+                return b'{"response": "' + b"x" * (AI._REMOTE_MAX_RESPONSE_BYTES + 8) + b'"}'
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        with mock.patch.dict(os.environ, {AI.EXPERIMENTAL_ENV: "1", AI.REMOTE_ENV: "1"}), \
+                mock.patch.object(AI.urllib.request, "urlopen", return_value=_Resp()):
+            rec = AI.triage_lead(_lead(), cfg=cfg)
+        self.assertEqual(rec["hypothesis"], "")
+        self.assertIn("exceeded", rec["unavailable_reason"])
+
+    def test_remote_non_object_response_is_refused(self):
+        cfg = _cfg(binary="/nonexistent/provider")
+        cfg["plugins"]["ai"]["allow_remote"] = True
+        cfg["ai"]["endpoint"] = "https://api.example.invalid/v1"
+
+        for body in (b"[1, 2, 3]", b'"just a string"', b"not json at all"):
+            class _Resp:
+                def read(self, *a):
+                    return body
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *a):
+                    return False
+
+            with mock.patch.dict(os.environ, {AI.EXPERIMENTAL_ENV: "1", AI.REMOTE_ENV: "1"}), \
+                    mock.patch.object(AI.urllib.request, "urlopen", return_value=_Resp()):
+                rec = AI.triage_lead(_lead(), cfg=cfg)
+            self.assertEqual(rec["hypothesis"], "", body)
+            self.assertTrue(rec["unavailable_reason"], body)
+            self.assertNotIn("Traceback", rec["unavailable_reason"])
+
+    def test_remote_hostile_choice_shapes_fall_back_without_crashing(self):
+        cfg = _cfg(binary="/nonexistent/provider")
+        cfg["plugins"]["ai"]["allow_remote"] = True
+        cfg["ai"]["endpoint"] = "https://api.example.invalid/v1"
+
+        hostile_bodies = [
+            b'{"choices": "not-a-list"}',
+            b'{"choices": [5]}',
+            b'{"choices": [{"text": 5}]}',
+            b'{"choices": [{"message": "not-a-dict"}]}',
+            b'{"response": 42}',
+            b'{"response": null, "text": ["list"]}',
+        ]
+        for body in hostile_bodies:
+            class _Resp:
+                def read(self, *a):
+                    return body
+
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *a):
+                    return False
+
+            with mock.patch.dict(os.environ, {AI.EXPERIMENTAL_ENV: "1", AI.REMOTE_ENV: "1"}), \
+                    mock.patch.object(AI.urllib.request, "urlopen", return_value=_Resp()):
+                rec = AI.triage_lead(_lead(), cfg=cfg)
+            self.assertEqual(rec["hypothesis"], "", body)
+            self.assertIn("returned no text", rec["unavailable_reason"], body)
+
+    def test_remote_choices_text_is_still_extracted(self):
+        cfg = _cfg(binary="/nonexistent/provider")
+        cfg["plugins"]["ai"]["allow_remote"] = True
+        cfg["ai"]["endpoint"] = "https://api.example.invalid/v1"
+
+        class _Resp:
+            def read(self, *a):
+                return b'{"choices": [{"text": "hypothesis via choices"}]}'
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+        with mock.patch.dict(os.environ, {AI.EXPERIMENTAL_ENV: "1", AI.REMOTE_ENV: "1"}), \
+                mock.patch.object(AI.urllib.request, "urlopen", return_value=_Resp()):
+            rec = AI.triage_lead(_lead(), cfg=cfg)
+        self.assertIn("hypothesis via choices", rec["hypothesis"])

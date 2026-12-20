@@ -76,11 +76,9 @@ import json
 import os
 import secrets
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
-import time
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -88,6 +86,7 @@ from typing import Any
 from .. import assessment_context as AC
 from .. import artifact_health as AH
 from .. import common as C
+from .. import schema as SC
 
 # Fixed, honest status vocabulary for a plugin run.
 STATUS_OK = "ok"
@@ -106,6 +105,24 @@ _PLUGIN_ROOT = C.AUDIT / "plugins"
 _DEFAULT_TIMEOUT = 300.0
 _ALLOWED_NETWORK = frozenset({"denied", "optional", "required"})
 _REQUIRED_KEYS = ("name", "entry", "artefact")
+
+# Per-stream retention cap for plugin children.  The host renders only a
+# ~200-character diagnostic tail from these streams, so a legitimate analyzer
+# needs a few kilobytes at most; the cap — orders of magnitude above any real
+# diagnostic and well below the shared 8 MiB tool-capture default — bounds
+# what a runaway or hostile child can make the host retain.
+_CHILD_STREAM_BYTES = 1 * 1024 * 1024
+
+# Plugin-artefact limits, derived from the direct launchers' own output caps
+# (16-32 MiB per analyzer tool) rather than arbitrary values: a persisted
+# findings document summarises the tool output it was parsed from, so twice
+# the largest per-tool cap sits orders of magnitude above every legitimate
+# artefact while still refusing oversized or hostile writes.  The item cap
+# sits far above the largest legitimate analyzers (the bundled adapters cap
+# at a few hundred findings) so only pathological floods hit it.  JSON
+# nesting depth is bounded by the strict reader's RecursionError guard.
+_MAX_ARTEFACT_BYTES = 64 * 1024 * 1024
+_MAX_ARTEFACT_ITEMS = 20_000
 
 
 class PluginManifestError(ValueError):
@@ -463,58 +480,41 @@ def _config_key_enabled(manifest: dict, cfg: C.Config | dict | None) -> bool:
     return bool(val)
 
 
-def _kill_tree(proc: subprocess.Popen) -> None:
-    """Kill the child and any process group it started (best-effort)."""
-    try:
-        if os.name == "posix":
-            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-        else:  # pragma: no cover - non-POSIX
-            proc.kill()
-    except (ProcessLookupError, OSError):
-        try:
-            proc.kill()
-        except Exception:
-            pass
-
-
 def _launch(cmd: list[str], timeout: float, env: dict,
             cwd: Path | None = None) -> tuple[int, str, str, bool, float]:
-    """Run ``cmd`` in its own process group under a timeout.
+    """Run ``cmd`` in its own process group under a timeout with bounded capture.
 
-    Returns ``(returncode, stdout, stderr, timed_out, duration)``.  On timeout
-    the whole process group is killed so a plugin cannot orphan its own
-    children (for example the external ``apkid`` binary).  ``Popen`` may raise
-    ``OSError`` (ENOENT/EMFILE/...); callers map that to ``unavailable``.
+    Returns ``(returncode, stdout, stderr, timed_out, duration)``.  Captured
+    output is bounded per stream (``_CHILD_STREAM_BYTES``), so a child that
+    floods stdout or stderr cannot exhaust host memory the way an unbounded
+    ``communicate()`` would; the truncation detail is irrelevant here because
+    the host renders only a short diagnostic tail.  On timeout the whole
+    process group is killed so a plugin cannot orphan its own children (for
+    example the external ``apkid`` binary).  ``Popen`` may raise ``OSError``
+    (ENOENT/EMFILE/...); callers map that to ``unavailable``.
     """
-    started = time.monotonic()
-    popen_kwargs: dict[str, Any] = {
-        "stdout": subprocess.PIPE, "stderr": subprocess.PIPE,
-        "stdin": subprocess.DEVNULL,
-        "text": True, "errors": "replace", "env": env,
-    }
-    if cwd is not None:
-        popen_kwargs["cwd"] = str(cwd)
-    if os.name == "posix":
-        popen_kwargs["start_new_session"] = True
-    proc = subprocess.Popen(cmd, **popen_kwargs)
-    timed_out = False
-    try:
-        out, err = proc.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        timed_out = True
-        _kill_tree(proc)
+    res = C.run_bounded(cmd, timeout=timeout, env=env, cwd=cwd,
+                        max_output_bytes=_CHILD_STREAM_BYTES)
+    return (res.returncode, res.stdout, res.stderr, res.timed_out, res.duration_sec)
+
+
+def _first_canonical_error(items: list, engine: str, artefact: str) -> str:
+    """Return "" when every finding adapts through the canonical schema.
+
+    Each item is run through the same ``schema.from_plugin`` adapter the
+    report loader uses, so a finding the host accepts can never be rejected
+    later by the report.  Validation covers the full canonical shape —
+    severity/confidence vocabularies, title, taxonomy, entity and evidence —
+    not merely the presence of ``rule_id``.  The first failure is returned
+    redacted and length-capped; any unexpected adaptation error counts as a
+    failure (fail closed).
+    """
+    for idx, item in enumerate(items):
         try:
-            out, err = proc.communicate(timeout=5)
-        except Exception:
-            out, err = "", ""
-    rc = proc.returncode if proc.returncode is not None else -1
-    return rc, out or "", err or "", timed_out, round(time.monotonic() - started, 6)
-
-
-def _findings_are_canonical(items: list) -> bool:
-    return all(
-        isinstance(i, dict) and str(i.get("rule_id") or "").strip() for i in items
-    )
+            SC.from_plugin(item, engine=engine, artefact=artefact)
+        except Exception as exc:  # noqa: BLE001 - any adaptation failure is non-canonical
+            return AH.cap_reason(f"item {idx}: {type(exc).__name__}: {exc}")
+    return ""
 
 
 def _discard_artefact(path: Path) -> None:
@@ -681,19 +681,45 @@ def run_plugin(manifest: dict, *, apk: Path, cfg: C.Config | dict | None = None,
             else "no artefact produced (external tool likely unavailable)"
         )
         return result
-    doc = C.read_json(artefact_path)
-    if not isinstance(doc, dict) or not isinstance(doc.get("findings"), list):
-        # The tool ran and produced output, but it is not a canonical artefact.
+    # Strict read of the child's fresh output: refuses a symlinked artefact
+    # (or symlinked intermediate directory) without following it, requires a
+    # regular file inside the work directory, and enforces byte, item and
+    # depth limits before anything is parsed — the same health contract the
+    # report loader applies to a pre-existing artefact, so malformed,
+    # oversized or escaping output can never be classified as ok.
+    health, doc = AH.read_artefact(
+        wd, str(manifest["artefact"]), list_key="findings",
+        max_bytes=_MAX_ARTEFACT_BYTES, max_items=_MAX_ARTEFACT_ITEMS,
+    )
+    h_status = str(health.get("status") or "")
+    if h_status == AH.STATUS_MISSING:
+        # Raced away between the existence check and the read.
+        result["status"] = STATUS_UNAVAILABLE
+        result["reason"] = "no artefact produced (external tool likely unavailable)"
+        return result
+    if h_status in (AH.STATUS_INVALID, AH.STATUS_UNREADABLE):
+        # The tool ran and produced output the host cannot accept (not JSON,
+        # wrong shape, oversized, or symlinked): an honest error, never an ok.
         _discard_artefact(artefact_path)
         result["status"] = STATUS_ERROR
-        result["reason"] = "artefact present but not a canonical findings document"
+        result["reason"] = AH.cap_reason(
+            "artefact present but not a canonical findings document "
+            f"({health.get('reason')})"
+        )
         return result
-    if not _findings_are_canonical(doc["findings"]):
+    findings = doc.get("findings") if isinstance(doc, dict) else None
+    engine = str(doc.get("engine") or name) if isinstance(doc, dict) else name
+    canon_error = _first_canonical_error(
+        findings if isinstance(findings, list) else [], engine, str(manifest["artefact"]),
+    )
+    if canon_error:
         _discard_artefact(artefact_path)
         result["status"] = STATUS_ERROR
-        result["reason"] = "artefact findings are not canonical (each item needs a rule_id)"
+        result["reason"] = AH.cap_reason(
+            f"artefact findings are not canonical ({canon_error})"
+        )
         return result
-    result["findings"] = len(doc["findings"])
+    result["findings"] = len(findings or [])
     # A validated artefact may self-declare that the engine run behind it was
     # incomplete (e.g. Semgrep engine errors or targets it skipped without
     # analyzing).  The fixed status vocabulary above does not change; the

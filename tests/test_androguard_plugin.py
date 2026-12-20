@@ -159,55 +159,43 @@ class TestAndroguardPlugin(unittest.TestCase):
             self.assertEqual(inherited["MOBSF_API_KEY"], "super-secret-mobsf-key")
             self.assertEqual(inherited["PYTHONPATH"], "/tmp/host-python-path")
 
-    def test_run_inspector_kills_process_group_on_timeout_and_guards_posix(self):
-        fake_proc = mock.MagicMock()
-        fake_proc.pid = 54321
-        fake_proc.communicate.side_effect = subprocess.TimeoutExpired(cmd=["python"], timeout=5)
-        fake_proc.wait.return_value = -9
-
-        with mock.patch("subprocess.Popen", return_value=fake_proc) as mpopen, \
-             mock.patch("os.getpgid", return_value=54321), \
-             mock.patch("os.killpg") as mkill:
+    def test_run_inspector_maps_timeout_to_structured_outcome(self):
+        # The process-group kill itself is enforced by the shared bounded
+        # executor (see test_core_common); here the inspector's timeout
+        # mapping into the structured outcome is under test.
+        res_in = C.BoundedResult(
+            returncode=-9, stdout="", stderr="", timed_out=True, duration_sec=5.0,
+        )
+        with mock.patch.object(C, "run_bounded", return_value=res_in) as mrun:
             with self.assertRaises(AG.AndroguardStageError) as ctx:
                 AG._run_inspector(self.apk, sys.executable, 5, 1024 * 1024, cfg=self._cfg())
 
         self.assertEqual(ctx.exception.outcome, "timeout")
         self.assertIn("timed out", str(ctx.exception))
-        self.assertTrue(mpopen.call_args.kwargs.get("start_new_session"))
-        self.assertEqual(mpopen.call_args.kwargs.get("errors"), "replace")
-        mkill.assert_called_once()
-
-        # Non-POSIX fallback calls proc.kill() without raising AttributeError
-        fake_nonposix = mock.MagicMock()
-        with mock.patch("os.name", "nt"):
-            AG._kill_tree(fake_nonposix)
-        fake_nonposix.kill.assert_called_once()
+        self.assertEqual(mrun.call_args.kwargs.get("timeout"), 5)
+        self.assertTrue(mrun.call_args.kwargs.get("env").get("SECAUDIT_PLUGIN_ISOLATED"))
 
     def test_run_inspector_rejects_oversize_and_maps_unavailable(self):
         # Oversized JSON summary is rejected without OOM
-        def _big_popen(cmd, **_kw):
+        def _big_run(cmd, **_kw):
             out_arg = Path(cmd[cmd.index("--output") + 1])
             out_arg.write_text('{"status":"ok",' + '"x":"' + ("a" * 2000) + '"}', encoding="utf-8")
-            proc = mock.MagicMock()
-            proc.returncode = 0
-            proc.communicate.return_value = ("", "")
-            return proc
+            return C.BoundedResult(returncode=0, stdout="", stderr="",
+                                   timed_out=False, duration_sec=0.1)
 
-        with mock.patch("subprocess.Popen", side_effect=_big_popen):
+        with mock.patch.object(C, "run_bounded", side_effect=_big_run):
             with self.assertRaises(C.StageUnavailable) as ctx:
                 AG._run_inspector(self.apk, sys.executable, 10, 256)
         self.assertIn("exceeded 256 bytes", str(ctx.exception))
 
         # Unavailable response raises StageUnavailable cleanly
-        def _unavail_popen(cmd, **_kw):
+        def _unavail_run(cmd, **_kw):
             out_arg = Path(cmd[cmd.index("--output") + 1])
             out_arg.write_text('{"status":"unavailable","reason":"androguard package missing"}', encoding="utf-8")
-            proc = mock.MagicMock()
-            proc.returncode = 0
-            proc.communicate.return_value = ("", "")
-            return proc
+            return C.BoundedResult(returncode=0, stdout="", stderr="",
+                                   timed_out=False, duration_sec=0.1)
 
-        with mock.patch("subprocess.Popen", side_effect=_unavail_popen):
+        with mock.patch.object(C, "run_bounded", side_effect=_unavail_run):
             with self.assertRaises(C.StageUnavailable) as ctx:
                 AG._run_inspector(self.apk, sys.executable, 10, 1024 * 1024)
         self.assertIn("missing", str(ctx.exception))

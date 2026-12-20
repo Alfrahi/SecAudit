@@ -18,7 +18,6 @@ import json
 import os
 import re
 import shutil
-import signal
 import subprocess
 import sys
 import tempfile
@@ -202,53 +201,35 @@ def _max_output_bytes(cfg: C.Config | dict | None = None) -> int:
         return DEFAULT_MAX_OUTPUT_BYTES
 
 
-def _kill_tree(proc: subprocess.Popen[str]) -> None:
-    """Terminate the child and its entire process group (best-effort)."""
-    try:
-        if os.name == "posix":
-            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-        else:  # pragma: no cover - non-POSIX
-            proc.kill()
-    except (ProcessLookupError, OSError):
-        try:
-            proc.kill()
-        except Exception:
-            pass
+def _run_semgrep(cmd: list[str], *, timeout: int,
+                 max_output_bytes: int = DEFAULT_MAX_OUTPUT_BYTES) -> subprocess.CompletedProcess[str]:
+    """Execute Semgrep with bounded capture so timeouts reap worker processes.
 
-
-def _run_semgrep(cmd: list[str], *, timeout: int) -> subprocess.CompletedProcess[str]:
-    """Execute Semgrep in its own process group so timeouts reap worker processes."""
-    popen_kwargs: dict[str, Any] = {
-        "stdout": subprocess.PIPE,
-        "stderr": subprocess.PIPE,
-        "stdin": subprocess.DEVNULL,
-        "text": True,
-        "errors": "replace",
-    }
-    if os.name == "posix":
-        popen_kwargs["start_new_session"] = True
-    proc = subprocess.Popen(cmd, **popen_kwargs)
-    try:
-        out, err = proc.communicate(timeout=timeout)
-    except subprocess.TimeoutExpired:
-        _kill_tree(proc)
-        try:
-            out, err = proc.communicate(timeout=5)
-        except Exception:
-            out, err = "", ""
+    Runs through the shared bounded executor: the child is in its own process
+    group (a timeout kills the whole group, so Semgrep's worker processes
+    cannot outlive the call) and the host retains at most
+    ``max_output_bytes`` per stream, so a runaway engine cannot exhaust host
+    memory the way an unbounded ``communicate()`` would.  A truncated stdout
+    keeps its truncation note, so the retained payload is both unparseable and
+    over the caller's size cap — the stage's existing output checks treat it
+    as an oversize run instead of silently parsing half a payload.  Only a
+    genuine deadline overrun maps to exit 124.
+    """
+    res = C.run_bounded(cmd, timeout=timeout, max_output_bytes=max_output_bytes)
+    if res.timed_out:
         msg = f"timeout after {timeout}s"
-        err_tail = (err or "").strip()
+        err_tail = (res.stderr or "").strip()
         return subprocess.CompletedProcess(
             cmd,
             124,
-            out or "",
+            res.stdout or "",
             f"{err_tail}\n{msg}" if err_tail else msg,
         )
     return subprocess.CompletedProcess(
         cmd,
-        proc.returncode if proc.returncode is not None else -1,
-        out or "",
-        err or "",
+        res.returncode,
+        res.stdout or "",
+        res.stderr or "",
     )
 
 
@@ -760,7 +741,7 @@ def scan_apk(
             *[str(t) for t in targets],
         ]
         try:
-            proc = _run_semgrep(cmd, timeout=timeout)
+            proc = _run_semgrep(cmd, timeout=timeout, max_output_bytes=max_bytes)
         except FileNotFoundError as exc:
             raise SemgrepStageError(
                 f"semgrep binary not found: {C.redact(str(exc))}",

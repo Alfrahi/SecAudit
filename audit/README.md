@@ -1989,6 +1989,24 @@ into `run_manifest.json`. A plugin declaring `network: required` is refused
 set; children inherit the full environment only when `plugins.inherit_env` is set
 (off by default, trusted first-party plugins only).
 
+**Bounded capture and strict artefact acceptance.** Everything a plugin child
+writes is read through hard bounds: captured stdout/stderr are retained only up
+to a per-stream cap (reading continues past the cap so the child never blocks
+on a full pipe), and the artefact the child produces is consumed through the
+same strict health reader the report loader uses — a symlinked artefact (or
+symlinked intermediate directory) is refused without following it, the file
+must be a regular file inside the work directory, and byte, item and JSON
+depth limits are enforced before anything is parsed. The caps are derived from
+measured legitimate sizes (the direct analyzers' own 16–32 MiB output caps;
+the bundled adapters' few-hundred-finding ceilings), so only pathological or
+hostile output hits them. Before a run may be classified `ok`, every finding
+in the artefact must adapt through the canonical finding schema — the same
+adapter the report loader applies later — so a finding the host accepted can
+never be rejected by the report, and a malformed, oversized, symlinked or
+schema-invalid artefact is an honest `error` (with the artefact discarded),
+never a clean zero-finding result. A timed-out child's whole process group is
+killed, so an analyzer cannot orphan workers past its deadline.
+
 **Kernel-boundary network isolation.** A manifest's `network: "denied"` is
 enforced at the kernel boundary where the host allows it, not only by
 convention: under `plugins.network_isolation: "auto"` (the default) every
@@ -3331,6 +3349,13 @@ an analyzer:
   (`http://127.0.0.1:11434` / `localhost`) for an operator's own server;
   TLS is always verified. With the remote gate on, a failing remote provider
   deterministically falls back to a configured local one.
+* **Bounded provider handling:** the local provider child runs through the
+  shared bounded executor (prompt on stdin, process group killed on timeout,
+  captured output capped per stream — an over-cap output is an honest
+  "unavailable", never a truncated guess), and a remote response is read with
+  a hard byte cap and shape-checked before any field access, so a malformed,
+  oversized or hostile response degrades to the same deterministic fallback
+  instead of crashing the report.
 * Boolean config values accept `true`/`false` or the strings
   `1/0/yes/no/on/off`; integer options floor at 1 (a bad value can never
   silently disable the feature).
@@ -3467,7 +3492,7 @@ findings and labels instead of building a parallel TP/FP/FN implementation.
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (2433 passed, 8 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (2460 passed, 8 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

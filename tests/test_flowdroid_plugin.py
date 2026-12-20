@@ -546,7 +546,8 @@ class TestFlowdroidPluginHostContract(unittest.TestCase):
         self.assertEqual(res_to["returncode"], 124)
 
         with mock.patch.dict(os.environ, {FP.EXPERIMENTAL_ENV: "1"}), \
-             mock.patch.object(FP.subprocess, "run", side_effect=FP.subprocess.TimeoutExpired(cmd="flowdroid", timeout=30)):
+             mock.patch.object(C, "run_bounded", return_value=C.BoundedResult(
+                 returncode=-9, stdout="", stderr="", timed_out=True, duration_sec=30.0)):
             with self.assertRaises(FP.FlowdroidStageError) as cm_to:
                 FP.scan_apk(self.apk, cfg=cfg_slow, workdir=self.work)
             self.assertEqual(cm_to.exception.outcome, "timeout")

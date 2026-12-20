@@ -6,6 +6,12 @@ child environment, stdin detached, and — on timeout or Ctrl-C — the *whole*
 process group is reaped so a tool cannot orphan workers.  Captured output is
 bounded per stream, so a runaway analyzer cannot exhaust host memory.
 
+``run_bounded()`` is the one-shot profile of the same rules for callers that
+need the result as data (the plugin host, the AI local provider, the direct
+analyzer launchers): bounded head/tail captures with truncation flags, an
+optional stdin payload, and the process-group/timeout/environment contract
+shared with ``run()``.
+
 The environment contract: a :func:`child_env` environment (carrying the
 ``SECAUDIT_PLUGIN_ISOLATED`` marker) is passed to the child verbatim; any
 other ``env=`` overlay is merged over the process environment with
@@ -25,7 +31,9 @@ import subprocess
 import threading
 import time
 from collections import deque
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from .config import Config
 
@@ -430,3 +438,176 @@ def run(
     if check and p.returncode != 0:
         C.die(f"command failed ({p.returncode}): {shown_log}\n{C.redact((p.stderr or '')[-2000:])}")
     return p
+
+
+@dataclass
+class BoundedResult:
+    """Outcome of one bounded subprocess execution (see :func:`run_bounded`).
+
+    ``stdout``/``stderr`` are the retained head/tail captures; the
+    ``*_truncated`` flags say when the child emitted more than the retention
+    cap, so a caller can distinguish a complete capture from a clipped one
+    instead of silently parsing half a payload.
+    """
+
+    returncode: int
+    stdout: str
+    stderr: str
+    timed_out: bool
+    duration_sec: float
+    stdout_truncated: bool = False
+    stderr_truncated: bool = False
+
+
+def _feed_stdin(stream, payload: bytes) -> None:
+    """Write a stdin payload to the child, then close the pipe.
+
+    Runs on its own thread so a child that never reads stdin cannot deadlock
+    the caller against a full pipe.  A failed write (child exited before
+    consuming the payload) is not fatal: the exit status and captured streams
+    still describe the run.
+    """
+    try:
+        stream.write(payload)
+        stream.flush()
+    except (OSError, ValueError):
+        pass
+    finally:
+        try:
+            stream.close()
+        except Exception:
+            pass
+
+
+def run_bounded(
+    cmd,
+    *,
+    input: str | bytes | None = None,
+    timeout: float | None = None,
+    deadline: float | None = None,
+    env: dict[str, str] | None = None,
+    cwd=None,
+    max_output_bytes: int = _MAX_CAPTURE_BYTES,
+) -> BoundedResult:
+    """Run ``cmd`` with hard memory bounds on everything the host retains.
+
+    The one-shot profile behind the plugin host, the AI local provider, and
+    the direct analyzer launchers: argv lists only (a string is refused, as
+    in :func:`run`), the child in its own session/process group, a
+    credential-safe environment (same verbatim-vs-merge contract as
+    :func:`run`), stdout retained as a head cap and stderr as a tail cap —
+    each with a truncation flag — an optional stdin payload written from a
+    worker thread (so a child that never reads it cannot deadlock the pipe),
+    and on timeout (or Ctrl-C) the whole process group is killed so no
+    grandchild outlives the call.  Retained output never exceeds
+    ``max_output_bytes`` per stream; reading continues past the cap so the
+    child never blocks on a full pipe.
+
+    ``deadline`` is an absolute ``time.monotonic()`` stamp; an
+    already-expired deadline degrades to ``_DEADLINE_FLOOR`` like
+    :func:`run`.  ``Popen`` failures (missing binary, fd exhaustion) raise
+    ``OSError`` for the caller to classify.
+    """
+    from .. import common as C
+    if isinstance(cmd, str):
+        raise TypeError("run_bounded() requires a list of argv entries, not a string; "
+                        "pass ['sh', '-c', ...] when a shell is genuinely required")
+    if deadline is not None:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            remaining = _DEADLINE_FLOOR
+        timeout = remaining if timeout is None else min(float(timeout), remaining)
+    e = _credential_free_env(dict(os.environ))
+    if env:
+        if env.get("SECAUDIT_PLUGIN_ISOLATED") == "1":
+            e = dict(env)
+        else:
+            dropped = sorted(k for k in env if is_credential_env_key(k))
+            if dropped:
+                C.warn(f"credential-shaped overlay variable(s) "
+                       f"{', '.join(dropped)} stripped from the child "
+                       f"environment; pass secrets via an argv-free 0600 "
+                       f"file channel (see lib/sca.py / lib/mobsf.py)")
+            e.update(_credential_free_env(env))
+    limit = max(1, int(max_output_bytes))
+    payload: bytes | None = None
+    if input is not None:
+        payload = input if isinstance(input, bytes) else str(input).encode("utf-8")
+
+    started = time.monotonic()
+    shown_log = C.redact(" ".join(map(str, cmd)))
+    popen_kwargs: dict[str, Any] = {
+        "stdout": subprocess.PIPE,
+        "stderr": subprocess.PIPE,
+        "stdin": subprocess.PIPE if payload is not None else subprocess.DEVNULL,
+        "env": e,
+    }
+    if cwd is not None:
+        popen_kwargs["cwd"] = str(cwd)
+    if os.name == "posix":
+        popen_kwargs["start_new_session"] = True
+    elif os.name == "nt":  # pragma: no cover - non-POSIX
+        popen_kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+
+    results: dict[str, tuple[str, bool]] = {}
+    workers: list[threading.Thread] = []
+    proc: subprocess.Popen | None = None
+    timed_out = False
+    try:
+        proc = subprocess.Popen(cmd, **popen_kwargs)
+        for name, tail in (("stdout", False), ("stderr", True)):
+            stream = getattr(proc, name)
+            if stream is None:  # pragma: no cover - both pipes are requested
+                continue
+            th = threading.Thread(
+                target=_capture, args=(stream, results, name, limit),
+                kwargs={"tail": tail, "label": shown_log}, daemon=True,
+            )
+            th.start()
+            workers.append(th)
+        if payload is not None and proc.stdin is not None:
+            wt = threading.Thread(target=_feed_stdin, args=(proc.stdin, payload), daemon=True)
+            wt.start()
+            workers.append(wt)
+        try:
+            proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            timed_out = True
+            _kill_tree(proc)
+            try:
+                proc.wait(timeout=5)
+            except subprocess.TimeoutExpired:  # pragma: no cover - unkillable child
+                proc.kill()
+    except KeyboardInterrupt:
+        # The child is in its own session, so the terminal's SIGINT reaches
+        # only us; reap the group before propagating the interrupt.
+        if proc is not None:
+            _kill_tree(proc)
+            try:
+                proc.wait(timeout=5)
+            except (subprocess.TimeoutExpired, OSError):
+                pass
+        raise
+    finally:
+        for th in workers:
+            # A leaked grandchild holding a pipe can keep EOF away past the
+            # join deadline; give up on the remainder instead of blocking, and
+            # say so — a stream still being drained must never read as a clean
+            # empty capture.
+            th.join(timeout=_READER_JOIN_TIMEOUT)
+            if th.is_alive():
+                C.warn(f"capture thread for {shown_log} did not finish within "
+                       f"{_READER_JOIN_TIMEOUT}s; captured output may be incomplete")
+
+    out_text, out_trunc = results.get("stdout", ("", False))
+    err_text, err_trunc = results.get("stderr", ("", False))
+    rc = proc.returncode if proc is not None and proc.returncode is not None else -1
+    return BoundedResult(
+        returncode=rc,
+        stdout=out_text,
+        stderr=err_text,
+        timed_out=timed_out,
+        duration_sec=round(time.monotonic() - started, 6),
+        stdout_truncated=bool(out_trunc),
+        stderr_truncated=bool(err_trunc),
+    )

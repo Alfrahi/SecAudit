@@ -600,7 +600,7 @@ class TestGhidraEndToEnd(unittest.TestCase):
 
     def test_child_env_uses_caller_config(self):
         # _run_tool must use the caller's config for the child environment, not
-        # a fresh on-disk read: capture the env passed to subprocess.run.
+        # a fresh on-disk read: capture the env passed to the bounded executor.
         seen = {}
 
         def _spy(cmd, **kwargs):
@@ -616,7 +616,7 @@ class TestGhidraEndToEnd(unittest.TestCase):
                                      "binary": str(self.fake_bin), "timeout_sec": 60}},
         })
         with mock.patch.dict(os.environ, {DN.EXPERIMENTAL_ENV: "1"}), \
-                mock.patch("lib.deep_native.subprocess.run", side_effect=_spy):
+                mock.patch.object(C, "run_bounded", side_effect=_spy):
             try:
                 DN.scan_ghidra(self.apk, cfg=cfg, workdir=self.work)
             except C.StageUnavailable:

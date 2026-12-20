@@ -19,7 +19,6 @@ import json
 import os
 import re
 import shutil
-import subprocess
 import tempfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -707,25 +706,12 @@ def scan_apk(
             "--taintAnalysisEnabled", "true",
         ]
         try:
-            proc = subprocess.run(
+            res = C.run_bounded(
                 run_cmd,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-                stdin=subprocess.DEVNULL,
-                text=True,
-                errors="replace",
                 timeout=timeout,
                 env=_sanitized_env(c),
+                max_output_bytes=max_bytes,
             )
-        except subprocess.TimeoutExpired as exc:
-            # subprocess.run kills only the direct java child on timeout; any
-            # grandchild the JVM itself spawned is not reaped here.  The
-            # process-group sweep currently lives in lib/plugins/runner.py,
-            # so a timed-out FlowDroid worker may briefly outlive this stage.
-            raise FlowdroidStageError(
-                f"flowdroid timed out after {timeout}s",
-                outcome="timeout",
-            ) from exc
         except FileNotFoundError as exc:
             raise FlowdroidStageError(
                 f"flowdroid launcher not found: {C.redact(str(exc))}",
@@ -737,16 +723,18 @@ def scan_apk(
                 outcome="error",
             ) from exc
 
-        if proc.returncode == 124:
+        if res.timed_out or res.returncode == 124:
+            # The bounded executor killed the whole process group, so a JVM
+            # worker the launcher spawned cannot outlive this stage.
             raise FlowdroidStageError(
                 f"flowdroid timed out after {timeout}s",
                 outcome="timeout",
             )
 
-        if proc.returncode != 0:
-            detail = _clean_text(proc.stderr or proc.stdout or f"exit status {proc.returncode}", limit=200)
+        if res.returncode != 0:
+            detail = _clean_text(res.stderr or res.stdout or f"exit status {res.returncode}", limit=200)
             raise FlowdroidStageError(
-                f"flowdroid failed (exit {proc.returncode}): {detail}",
+                f"flowdroid failed (exit {res.returncode}): {detail}",
                 outcome="error",
             )
 
@@ -759,12 +747,12 @@ def scan_apk(
                 )
             raw = out_file.read_text(encoding="utf-8", errors="replace")
         else:
-            raw = proc.stdout or ""
-            if len(raw.encode("utf-8", errors="replace")) > max_bytes:
+            if res.stdout_truncated:
                 raise FlowdroidStageError(
                     "flowdroid output exceeded max_output_bytes",
                     outcome="error",
                 )
+            raw = res.stdout or ""
 
     try:
         payload = json.loads(raw) if raw.strip() else {}

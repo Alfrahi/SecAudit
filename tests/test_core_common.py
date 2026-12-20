@@ -8,6 +8,7 @@ import re
 import shutil
 import sys
 import tempfile
+import time
 import unittest
 import zipfile
 from pathlib import Path
@@ -509,6 +510,133 @@ class TestRunShellGuard(unittest.TestCase):
             text, trunc = _pump(_BinIO(data), len(data), tail=tail_mode)
             self.assertFalse(trunc)
             self.assertEqual(text, data.decode())
+
+
+class TestRunBounded(unittest.TestCase):
+    """run_bounded(): bounded one-shot execution for plugin/AI/analyzer children."""
+
+    def test_string_command_is_refused(self):
+        with self.assertRaises(TypeError):
+            C.run_bounded("echo hello")
+
+    def test_run_captures_streams_and_exit_status(self):
+        res = C.run_bounded([sys.executable, "-c",
+                             "import sys; sys.stdout.write('out'); sys.stderr.write('err'); "
+                             "raise SystemExit(3)"])
+        self.assertIsInstance(res, C.BoundedResult)
+        self.assertEqual(res.returncode, 3)
+        self.assertEqual(res.stdout, "out")
+        self.assertEqual(res.stderr, "err")
+        self.assertFalse(res.timed_out)
+        self.assertFalse(res.stdout_truncated)
+        self.assertFalse(res.stderr_truncated)
+        self.assertGreaterEqual(res.duration_sec, 0.0)
+
+    def test_stdin_payload_is_delivered_and_pipe_closed(self):
+        reader = "import sys; sys.stdout.write('got:' + sys.stdin.read())"
+        res = C.run_bounded([sys.executable, "-c", reader], input="payload-bytes")
+        self.assertEqual(res.returncode, 0)
+        self.assertEqual(res.stdout, "got:payload-bytes")
+
+        # bytes payloads work too
+        res_b = C.run_bounded([sys.executable, "-c", reader], input=b"raw-bytes")
+        self.assertEqual(res_b.stdout, "got:raw-bytes")
+
+    def test_child_that_never_reads_stdin_cannot_deadlock(self):
+        # The payload is written from a worker thread, so a child that exits
+        # without consuming stdin returns promptly instead of blocking forever.
+        res = C.run_bounded([sys.executable, "-c", "import sys; sys.stdout.write('bye')"],
+                            input="x" * (512 * 1024), timeout=30)
+        self.assertEqual(res.returncode, 0)
+        self.assertEqual(res.stdout, "bye")
+
+    def test_streams_are_bounded_with_truncation_flags(self):
+        big = 16 * 1024 * 1024
+        res = C.run_bounded(
+            [sys.executable, "-c",
+             "import sys; sys.stdout.buffer.write(b'x' * %d); "
+             "sys.stderr.buffer.write(b'e' * %d)" % (big, big)],
+            max_output_bytes=1024 * 1024,
+        )
+        self.assertEqual(res.returncode, 0)
+        self.assertTrue(res.stdout_truncated)
+        self.assertTrue(res.stderr_truncated)
+        # Retained text is the cap plus the truncation note, never the full stream.
+        self.assertLess(len(res.stdout), 1024 * 1024 + 200)
+        self.assertLess(len(res.stderr), 1024 * 1024 + 200)
+        self.assertIn("output truncated", res.stdout)
+        self.assertIn("output truncated", res.stderr)
+
+    def test_timeout_kills_the_whole_process_group(self):
+        # The child writes its own pid (it is its own session leader, so its
+        # pid is the process-group id) plus a grandchild pid, then blocks.
+        # After the deadline both the leader and the grandchild must be gone.
+        with tempfile.TemporaryDirectory() as td:
+            pid_file = Path(td) / "leader.pid"
+            child_pid_file = Path(td) / "grandchild.pid"
+            prog = (
+                "import os, subprocess, sys, time\n"
+                "gc = subprocess.Popen(['sleep', '30'])\n"
+                f"open({str(pid_file)!r}, 'w').write(str(os.getpid()))\n"
+                f"open({str(child_pid_file)!r}, 'w').write(str(gc.pid))\n"
+                "time.sleep(30)\n"
+            )
+            res = C.run_bounded([sys.executable, "-c", prog], timeout=1)
+            self.assertTrue(res.timed_out)
+            leader_pid = int(pid_file.read_text())
+            grand_pid = int(child_pid_file.read_text())
+
+            def _gone(pid: int) -> bool:
+                for _ in range(100):
+                    try:
+                        os.kill(pid, 0)
+                    except ProcessLookupError:
+                        return True
+                    except PermissionError:
+                        return False
+                    time.sleep(0.02)
+                return False
+
+            self.assertTrue(_gone(grand_pid),
+                            "grandchild spawned by the child must die with the group")
+            if os.name == "posix":
+                with self.assertRaises((ProcessLookupError, PermissionError)):
+                    # The whole group (the child is its own session leader) is
+                    # reaped, not just the direct child.
+                    os.killpg(leader_pid, 0)
+
+    def test_isolated_child_env_used_verbatim_and_overlay_credentials_stripped(self):
+        probe = ("import os, json, sys\n"
+                 "sys.stdout.write(json.dumps({"
+                 "'marker': os.environ.get('SECAUDIT_PLUGIN_ISOLATED'), "
+                 "'leak': os.environ.get('SECAUDIT_TEST_FAKE_API_KEY'), "
+                 "'path': bool(os.environ.get('PATH'))}))\n")
+        isolated = C.child_env()
+        isolated["PATH"] = os.environ.get("PATH", "/usr/bin:/bin")
+        res = C.run_bounded([sys.executable, "-c", probe], env=isolated)
+        doc = json.loads(res.stdout)
+        self.assertEqual(doc["marker"], "1")
+        self.assertIsNone(doc["leak"])
+        self.assertTrue(doc["path"])
+
+        # A non-isolated overlay is merged over the (credential-stripped)
+        # process environment: the tool variable survives, the secret does not.
+        res2 = C.run_bounded([sys.executable, "-c", probe],
+                             env={"SECAUDIT_TEST_FAKE_API_KEY": "supersecret",
+                                  "PATH": os.environ.get("PATH", "")})
+        doc2 = json.loads(res2.stdout)
+        self.assertIsNone(doc2["marker"])  # not an isolated child
+        self.assertIsNone(doc2["leak"])
+        self.assertTrue(doc2["path"])
+
+    def test_expired_deadline_still_runs_the_ordinary_timeout_path(self):
+        res = C.run_bounded([sys.executable, "-c", "import time; time.sleep(30)"],
+                            deadline=time.monotonic() - 10)
+        self.assertTrue(res.timed_out)
+
+    def test_missing_binary_raises_oserror(self):
+        with self.assertRaises(FileNotFoundError):
+            C.run_bounded(["/nonexistent/secaudit-bounded-tool"], timeout=10)
 
 
 class TestConfigSchemaValidation(unittest.TestCase):

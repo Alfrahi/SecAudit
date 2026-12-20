@@ -6,6 +6,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -105,7 +106,8 @@ class TestPluginHost(unittest.TestCase):
         m = self._make_plugin(
             "okplug", "findings.okplug.json",
             "open(f'{a.workdir}/findings.okplug.json','w').write("
-            "json.dumps({'engine':'okplug','findings':[{'rule_id':'X'}]}))",
+            "json.dumps({'engine':'okplug','findings':["
+            "{'rule_id':'X','title':'Finding','severity':'info'}]}))",
         )
         res = PR.run_plugin(m, apk=self.apk,
                             cfg={"analyzers": {"okplug": {"enabled": True}}},
@@ -256,7 +258,7 @@ class TestPluginHostHardening(unittest.TestCase):
         m = self._make_plugin(
             "netok", "findings.netok.json",
             "open(f'{a.workdir}/findings.netok.json','w').write("
-            "json.dumps({'findings':[{'rule_id':'X'}]}))",
+            "json.dumps({'findings':[{'rule_id':'X','title':'F','severity':'info'}]}))",
             network="required",
         )
         res = PR.run_plugin(m, apk=self.apk,
@@ -311,7 +313,7 @@ class TestPluginHostHardening(unittest.TestCase):
             "p.add_argument('--apk'); p.add_argument('--workdir'); p.add_argument('--plugin')\n"
             "a = p.parse_args()\n"
             "open(f'{a.workdir}/findings.e2e.json','w').write("
-            "json.dumps({'findings':[{'rule_id':'X'}]}))\n",
+            "json.dumps({'findings':[{'rule_id':'X','title':'F','severity':'info'}]}))\n",
             encoding="utf-8",
         )
         (proot / "plugin.json").write_text(json.dumps({
@@ -423,7 +425,7 @@ class TestPluginHostHardening(unittest.TestCase):
             "from pathlib import Path\n"
             "assert Path(a.apk).is_file(), f'missing {a.apk}'\n"
             "open(Path(a.workdir) / 'findings.relp.json', 'w').write("
-            "json.dumps({'findings': [{'rule_id': 'REL-1'}]}))",
+            "json.dumps({'findings': [{'rule_id': 'REL-1', 'title': 'F', 'severity': 'info'}]}))",
         )
         prev_cwd = os.getcwd()
         try:
@@ -1127,6 +1129,272 @@ class TestPluginNetworkIsolation(unittest.TestCase):
         self.assertEqual(res["network_isolation"], "netns")
         msgs = self._warn_messages(warn)
         self.assertTrue(any("plugins.network_isolation" in msg for msg in msgs), msgs)
+
+
+class TestPluginBoundedOutputs(unittest.TestCase):
+    """Bounded child capture, strict artefact reading, and full canonical
+    validation before the plugin host may report ``ok``."""
+
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.root = Path(self.td.name)
+        self.work = self.root / "work"
+        self.work.mkdir(parents=True)
+        self.apk = self.root / "app.apk"
+        self.apk.write_bytes(b"PK\x03\x04dummy")
+
+    def tearDown(self):
+        self.td.cleanup()
+
+    def _make_plugin(self, name: str, artefact: str, body: str, *, timeout_sec=None) -> dict:
+        proot = self.root / "plugins" / name
+        proot.mkdir(parents=True, exist_ok=True)
+        (proot / "runner.py").write_text(
+            "import argparse, json, sys, time\n"
+            "p = argparse.ArgumentParser()\n"
+            "p.add_argument('--apk'); p.add_argument('--workdir'); p.add_argument('--plugin')\n"
+            "a = p.parse_args()\n"
+            f"{body}\n",
+            encoding="utf-8",
+        )
+        manifest = {
+            "name": name, "entry": "plugins/%s/runner.py" % name, "artefact": artefact,
+            "stage": name, "config_key": "analyzers.%s.enabled" % name, "network": "denied",
+        }
+        if timeout_sec is not None:
+            manifest["timeout_sec"] = timeout_sec
+        PR.validate_manifest(manifest, source=name, plugins_root=self.root)
+        return manifest
+
+    def _run(self, manifest: dict) -> dict:
+        return PR.run_plugin(manifest, apk=self.apk,
+                             cfg={"analyzers": {manifest["name"]: {"enabled": True}}},
+                             workdir=self.work, plugins_root=self.root)
+
+    _LOUD_CHILD = (
+        "import sys\n"
+        "sys.stdout.buffer.write(b'x' * (16 * 1024 * 1024))\n"
+        "sys.stderr.buffer.write(b'e' * (16 * 1024 * 1024))\n"
+    )
+
+    def test_child_streams_are_bounded(self):
+        m = self._make_plugin(
+            "loud", "findings.loud.json",
+            self._LOUD_CHILD + "open(f'{a.workdir}/findings.loud.json','w').write("
+                               "json.dumps({'findings': []}))",
+        )
+        res = self._run(m)
+        self.assertEqual(res["status"], "ran_no_findings")
+
+        # Direct pin on the launch seam: whatever a child emits, the host
+        # retains at most the per-stream cap (plus the truncation note).
+        rc, out, err, timed_out, _dur = PR._launch(
+            [sys.executable, "-c", self._LOUD_CHILD], 30.0, {})
+        self.assertFalse(timed_out)
+        self.assertLess(len(out), PR._CHILD_STREAM_BYTES + 200)
+        self.assertLess(len(err), PR._CHILD_STREAM_BYTES + 200)
+
+    def test_flooding_child_under_timeout_reports_timeout_with_bounded_capture(self):
+        # A child that never stops writing must hit the deadline cleanly: the
+        # honest timeout status, nothing orphaned, and the retained capture
+        # bounded rather than the whole flooded stream.
+        m = self._make_plugin(
+            "floodout", "findings.floodout.json",
+            "import sys, time\n"
+            "while True:\n"
+            "    sys.stdout.buffer.write(b'x' * 65536)\n"
+            "    sys.stderr.buffer.write(b'e' * 65536)\n"
+            "    sys.stdout.flush(); sys.stderr.flush()\n"
+            "    time.sleep(0.01)\n",
+            timeout_sec=1,
+        )
+        res = self._run(m)
+        self.assertEqual(res["status"], "timeout")
+        self.assertFalse((self.work / "findings.floodout.json").exists())
+
+    def test_old_unbounded_communicate_would_fail_the_retention_pin(self):
+        # Regression pin: the launch seam used to buffer the child's whole
+        # output through communicate().  The same child that satisfies the cap
+        # pin in test_child_streams_are_bounded retains the full stream there,
+        # so reverting to an unbounded communicate() breaks that test.
+        import subprocess
+        proc = subprocess.Popen(
+            [sys.executable, "-c", self._LOUD_CHILD],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+        )
+        try:
+            out, err = proc.communicate(timeout=30)
+        finally:
+            if proc.stdout:
+                proc.stdout.close()
+            if proc.stderr:
+                proc.stderr.close()
+        self.assertGreater(len(out), PR._CHILD_STREAM_BYTES)
+        self.assertGreater(len(err), PR._CHILD_STREAM_BYTES)
+
+    def test_timeout_kills_the_child_process_group_and_cleans_the_artefact(self):
+        art = "findings.grp.json"
+        m = self._make_plugin(
+            "grpleak", art,
+            "import os, pathlib, time\n"
+            "pathlib.Path(f'{a.workdir}/child.pid').write_text(str(os.getpid()))\n"
+            "open(f'{a.workdir}/%s','w').write(json.dumps({'findings': []}))\n"
+            "time.sleep(30)\n" % art,
+            timeout_sec=1,
+        )
+        res = self._run(m)
+        self.assertEqual(res["status"], "timeout")
+        self.assertFalse((self.work / art).exists())
+
+        child_pid = int((self.work / "child.pid").read_text())
+        for _ in range(100):
+            try:
+                os.kill(child_pid, 0)
+            except ProcessLookupError:
+                break
+            except PermissionError:
+                break
+            time.sleep(0.02)
+        else:
+            self.fail("timed-out plugin child is still alive")
+        if os.name == "posix":
+            with self.assertRaises((ProcessLookupError, PermissionError)):
+                # The child was its own session leader, so this is the whole
+                # process group: nothing it spawned may outlive the timeout.
+                os.killpg(child_pid, 0)
+
+    def test_oversized_artefact_is_rejected_with_a_capped_reason(self):
+        art = "findings.big.json"
+        m = self._make_plugin(
+            "bigart", art,
+            "open(f'{a.workdir}/%s','w').write('a' * 4096)" % art,
+        )
+        with mock.patch.object(PR, "_MAX_ARTEFACT_BYTES", 1024):
+            res = self._run(m)
+        self.assertEqual(res["status"], "error")
+        self.assertIn("exceeds the 1024-byte artefact limit", res["reason"])
+        self.assertLessEqual(len(res["reason"]), 240)
+        self.assertFalse((self.work / art).exists())
+
+    def test_findings_count_cap_is_enforced(self):
+        art = "findings.flood.json"
+        flood = ",".join(
+            json.dumps({"rule_id": "R%d" % i, "title": "t", "severity": "info"})
+            for i in range(3)
+        )
+        m = self._make_plugin(
+            "flood", art,
+            "open(f'{a.workdir}/%s','w').write('{\"findings\": [%s]}')" % (art, flood),
+        )
+        with mock.patch.object(PR, "_MAX_ARTEFACT_ITEMS", 2):
+            res = self._run(m)
+        self.assertEqual(res["status"], "error")
+        self.assertIn("item limit", res["reason"])
+        self.assertFalse((self.work / art).exists())
+
+    def test_deeply_nested_artefact_is_rejected(self):
+        art = "findings.deep.json"
+        m = self._make_plugin(
+            "deepart", art,
+            "open(f'{a.workdir}/%s','w').write("
+            "'{\"findings\": [' + '[' * 50000 + ']' * 50000 + ']}')" % art,
+        )
+        res = self._run(m)
+        self.assertEqual(res["status"], "error")
+        self.assertIn("not a canonical findings document", res["reason"])
+        self.assertFalse((self.work / art).exists())
+
+    def test_symlinked_artefact_is_not_followed(self):
+        art = "findings.link.json"
+        target = self.root / "outside-work.json"
+        target.write_text(
+            json.dumps({"findings": [{"rule_id": "OUT", "title": "t", "severity": "info"}]}),
+            encoding="utf-8",
+        )
+        m = self._make_plugin(
+            "linker", art,
+            "import os\n"
+            "os.symlink(%r, f'{a.workdir}/%s')" % (str(target), art),
+        )
+        res = self._run(m)
+        # The symlink points at a perfectly canonical document, but it is a
+        # link out of the work directory: refused unread, never an ok.
+        self.assertEqual(res["status"], "error")
+        self.assertIn("symlink", res["reason"].lower())
+        self.assertFalse((self.work / art).exists())
+        # The link target itself is untouched.
+        self.assertEqual(
+            json.loads(target.read_text(encoding="utf-8"))["findings"][0]["rule_id"], "OUT",
+        )
+
+    def test_invalid_finding_fields_cannot_produce_ok(self):
+        art = "findings.invalid.json"
+        bad_shapes = [
+            json.dumps({"rule_id": "X", "title": "t", "severity": "bogus"}),
+            json.dumps({"rule_id": "X"}),  # no title
+            json.dumps({"rule_id": "X", "title": "t", "severity": "info",
+                        "confidence": "sure"}),
+            '"just a string"',
+        ]
+        for i, bad in enumerate(bad_shapes):
+            m = self._make_plugin(
+                "badshape%d" % i, art,
+                "open(f'{a.workdir}/%s','w').write('{\"findings\": [%s]}')" % (art, bad),
+            )
+            res = self._run(m)
+            self.assertEqual(res["status"], "error", bad)
+            self.assertTrue(res["reason"].startswith("artefact findings are not canonical"),
+                            res["reason"])
+            self.assertFalse((self.work / art).exists())
+
+    def test_first_canonical_error_matches_the_report_adapter(self):
+        # The host validates through the same canonical adapter the report
+        # loader uses, so anything the host accepted can never be rejected
+        # later by the report: schema-invalid dicts raise the same
+        # SchemaValidationError, and non-object items are rejected by both.
+        valid = {"rule_id": "X", "title": "t", "severity": "info"}
+        self.assertEqual(PR._first_canonical_error([valid], "plug", "f.json"), "")
+        from lib import schema as SC
+        bad_dicts = (
+            {"rule_id": "X"},
+            {"rule_id": "X", "title": "t", "severity": "bogus"},
+            {"rule_id": "X", "title": "t", "severity": "info", "confidence": "sure"},
+        )
+        for bad in bad_dicts:
+            err = PR._first_canonical_error([bad], "plug", "f.json")
+            self.assertTrue(err, bad)
+            with self.assertRaises(SC.SchemaValidationError):
+                SC.from_plugin(bad, engine="plug", artefact="f.json")
+        # Non-object items: the loader skips them before adapting
+        # (report_load._validate_items), and the host fails closed on them too.
+        for bad in ("a string", 42, ["list"], None):
+            self.assertTrue(PR._first_canonical_error([bad], "plug", "f.json"), bad)
+            self.assertFalse(isinstance(bad, dict))
+
+    def test_rejected_artefact_leaves_no_loadable_evidence(self):
+        # A plugin whose output the host refused must not leave an artefact the
+        # report could still load: the file is gone, so the strict health
+        # reader records nothing for it (absence is a coverage fact, never a
+        # zero-finding engine result).
+        art = "findings.refused.json"
+        m = self._make_plugin(
+            "refused", art,
+            "open(f'{a.workdir}/%s','w').write('{\"findings\": [{\"rule_id\": \"X\"}]}')" % art,
+        )
+        res = self._run(m)
+        self.assertEqual(res["status"], "error")
+        self.assertFalse((self.work / art).exists())
+        from lib import artifact_health as AH
+        health = AH.collect_artefact_health(self.work)
+        self.assertNotIn(art, health["artefacts"])
+
+    def test_artefact_limits_stay_generous_for_legitimate_analyzers(self):
+        # The caps are derived from measured legitimate sizes (the direct
+        # launchers' own 16-32 MiB tool-output caps; the bundled adapters'
+        # few-hundred-finding ceilings), not arbitrary tiny values.
+        self.assertGreaterEqual(PR._MAX_ARTEFACT_BYTES, 16 * 1024 * 1024)
+        self.assertGreaterEqual(PR._MAX_ARTEFACT_ITEMS, 1000)
+        self.assertGreaterEqual(PR._CHILD_STREAM_BYTES, 64 * 1024)
 
 
 if __name__ == "__main__":

@@ -179,25 +179,35 @@ class TestSemgrepPlugin(unittest.TestCase):
                 str(repo_bin.resolve()),
             )
 
-    def test_run_semgrep_kills_process_group_on_timeout(self):
-        fake_proc = mock.MagicMock()
-        fake_proc.pid = 424242
-        fake_proc.returncode = -9
-        fake_proc.communicate.side_effect = [
-            subprocess.TimeoutExpired(cmd=["semgrep"], timeout=5),
-            ("", "worker stderr"),
-        ]
-        with mock.patch.object(SG.subprocess, "Popen", return_value=fake_proc) as m_popen, \
-             mock.patch.object(SG.os, "getpgid", return_value=424242) as m_getpgid, \
-             mock.patch.object(SG.os, "killpg") as m_killpg:
+    def test_run_semgrep_maps_timeout_to_124(self):
+        # Process-group kill-on-timeout is enforced by the shared bounded
+        # executor (see test_core_common); here the timeout mapping into the
+        # CompletedProcess contract the stage consumes is what is under test.
+        res_in = C.BoundedResult(
+            returncode=-9, stdout="", stderr="worker stderr", timed_out=True,
+            duration_sec=5.0,
+        )
+        with mock.patch.object(C, "run_bounded", return_value=res_in):
             res = SG._run_semgrep(["semgrep", "scan"], timeout=5)
-
-        if os.name == "posix":
-            self.assertTrue(m_popen.call_args[1].get("start_new_session"))
-            m_getpgid.assert_called_once_with(424242)
-            m_killpg.assert_called_once()
         self.assertEqual(res.returncode, 124)
         self.assertIn("timeout after 5s", res.stderr)
+        self.assertIn("worker stderr", res.stderr)
+
+    def test_run_semgrep_does_not_misreport_stdout_overflow_as_timeout(self):
+        # A truncated stdout must NOT be reported as a timeout: a chatty
+        # engine writing progress to stdout while a valid --output file is
+        # written is a successful run (the stage consumes the file).  The
+        # retained stdout carries the truncation note, so the file-missing
+        # fallback path still refuses the oversize payload instead of parsing
+        # half of it into a clean zero-finding result.
+        res_in = C.BoundedResult(
+            returncode=0, stdout="x", stderr="", timed_out=False,
+            duration_sec=1.0, stdout_truncated=True,
+        )
+        with mock.patch.object(C, "run_bounded", return_value=res_in):
+            res = SG._run_semgrep(["semgrep", "scan"], timeout=5)
+        self.assertEqual(res.returncode, 0)
+        self.assertNotIn("timeout after 5s", res.stderr)
 
     def test_honest_degradation_unavailable_timeout_error_oversize_and_ran_no_findings(self):
         m = PR.discover()["semgrep"]
@@ -234,7 +244,7 @@ class TestSemgrepPlugin(unittest.TestCase):
             "results": [{"check_id": "X", "path": "a.java", "extra": {"message": "A" * 2048}}],
         })
 
-        def _write_oversize_output(cmd, *, timeout):
+        def _write_oversize_output(cmd, *, timeout, max_output_bytes=None):
             out_idx = cmd.index("--output") + 1
             Path(cmd[out_idx]).write_text(oversize_payload, encoding="utf-8")
             return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="", stderr="")
@@ -440,7 +450,7 @@ class TestSemgrepPlugin(unittest.TestCase):
             "errors": [],
         }
 
-        def _write_output(cmd, *, timeout):
+        def _write_output(cmd, *, timeout, max_output_bytes=None):
             out_idx = cmd.index("--output") + 1
             Path(cmd[out_idx]).write_text(json.dumps(payload), encoding="utf-8")
             return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="", stderr="")
@@ -904,7 +914,7 @@ class TestSemgrepEngineErrorsAndSdkGate(unittest.TestCase):
         self.td.cleanup()
 
     def _run_scan(self, payload, *, cfg=None, workdir=None):
-        def _write_output(cmd, *, timeout):
+        def _write_output(cmd, *, timeout, max_output_bytes=None):
             out_idx = cmd.index("--output") + 1
             Path(cmd[out_idx]).write_text(json.dumps(payload), encoding="utf-8")
             return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="", stderr="")
