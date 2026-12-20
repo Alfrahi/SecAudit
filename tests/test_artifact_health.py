@@ -534,6 +534,51 @@ class TestCoverageHealth(unittest.TestCase):
             shutil.rmtree(outside_dir, ignore_errors=True)
 
 
+class TestScanHealthDeclaration(unittest.TestCase):
+    """The self-declared scan-health block is read defensively, nothing more."""
+
+    def test_partial_block_yields_capped_redacted_reason(self):
+        secret = "ghp_" + "z" * 36
+        reason = AH.scan_health_reason({
+            "scan_health": {"status": "partial", "reason": f"3 engine error(s): {secret}"},
+        })
+        self.assertIn("3 engine error(s)", reason)
+        self.assertNotIn(secret, reason)
+        self.assertIn("ghp_[REDACTED]", reason)
+
+    def test_non_partial_shapes_carry_no_signal(self):
+        # Anything that does not declare the partial status - a missing block,
+        # a complete run, a wrongly-typed block, or a non-document - carries
+        # no signal in either direction.
+        for doc in (
+            {},
+            {"scan_health": {"status": "complete", "reason": ""}},
+            {"scan_health": {"status": "incomplete", "reason": "oops"}},
+            {"scan_health": "partial"},
+            {"scan_health": None},
+            None,
+            "not a dict",
+        ):
+            self.assertEqual(AH.scan_health_reason(doc), "")
+
+    def test_partial_status_is_case_normalized(self):
+        self.assertEqual(
+            AH.scan_health_reason({"scan_health": {"status": "Partial", "reason": "skips"}}),
+            "skips",
+        )
+
+    def test_missing_reason_gets_a_generic_one_and_long_reasons_are_capped(self):
+        self.assertEqual(
+            AH.scan_health_reason({"scan_health": {"status": "partial"}}),
+            "engine reported an incomplete scan",
+        )
+        long_reason = AH.scan_health_reason({
+            "scan_health": {"status": "partial", "reason": "x" * 1000},
+        })
+        self.assertLessEqual(len(long_reason), AH.REASON_MAX_CHARS)
+        self.assertTrue(long_reason.endswith("..."))
+
+
 class TestReportIntegrity(unittest.TestCase):
     """Malformed core evidence fails the report/SARIF run instead of reading clean."""
 

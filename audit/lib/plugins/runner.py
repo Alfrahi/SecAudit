@@ -86,6 +86,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import assessment_context as AC
+from .. import artifact_health as AH
 from .. import common as C
 
 # Fixed, honest status vocabulary for a plugin run.
@@ -693,6 +694,15 @@ def run_plugin(manifest: dict, *, apk: Path, cfg: C.Config | dict | None = None,
         result["reason"] = "artefact findings are not canonical (each item needs a rule_id)"
         return result
     result["findings"] = len(doc["findings"])
+    # A validated artefact may self-declare that the engine run behind it was
+    # incomplete (e.g. Semgrep engine errors or targets it skipped without
+    # analyzing).  The fixed status vocabulary above does not change; the
+    # incomplete-scan fact is surfaced as an additive field the stage
+    # recorder turns into the existing "partial" marker status, so an
+    # incomplete scan can never read as a clean zero-finding result.
+    partial_reason = AH.scan_health_reason(doc)
+    if partial_reason:
+        result["partial_reason"] = partial_reason
     # Stamp the host's own view of the target and run onto the validated
     # artefact: the child is untrusted, the host just verified the document,
     # and this record is what the report loader compares against before the

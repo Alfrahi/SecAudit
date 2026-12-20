@@ -665,6 +665,22 @@ def _run_optional_plugin_stage(
         return plugin_runner.run_plugin(manifest, apk=eff_apk, cfg=cfg, workdir=wd())
 
     def _on_ok(res, started):
+        # A plugin whose artefact self-declares an incomplete engine scan
+        # (e.g. Semgrep engine errors or skipped targets) records the existing
+        # "partial" stage status - the same mechanism a batch stage uses -
+        # instead of a clean "ok".  The plugin-host status vocabulary is
+        # unchanged; the incomplete scan just cannot read as a clean pass.
+        # The reason is redacted here as a safety net, like every batch-stage
+        # reason: the manifest must not depend on the producer remembering to.
+        partial_reason = C.redact(str(res.get("partial_reason") or "").strip())
+        if partial_reason:
+            PL.record_stage_run(wd(), stage, status="partial", started=started,
+                                cfg=cfg, artefacts=[artefact],
+                                reason=partial_reason,
+                                network_isolation=res.get("network_isolation"))
+            C.warn(f"{apk.name}: {pname} partial "
+                   f"({res.get('findings', 0)} finding(s); {partial_reason})")
+            return
         PL.record_stage_run(wd(), stage, status="ok", started=started, cfg=cfg,
                             artefacts=[artefact],
                             network_isolation=res.get("network_isolation"))

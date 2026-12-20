@@ -106,6 +106,39 @@ def cap_reason(text: Any, limit: int = REASON_MAX_CHARS) -> str:
     return cleaned
 
 
+# Additive plugin-artefact convention: an analyzer may self-declare how
+# complete the engine run behind its artefact was via a ``scan_health``
+# object.  ``partial`` means the engine reported the scan itself was
+# incomplete (parse/engine errors, targets it skipped without analyzing);
+# the plugin host and the coverage readers turn that into the existing
+# partial marker/coverage semantics so an incomplete scan can never read
+# as a clean zero-finding result.  Artefacts without the block (older or
+# simpler analyzers) carry no signal either way and keep their previous
+# behavior.
+SCAN_HEALTH_KEY = "scan_health"
+SCAN_HEALTH_PARTIAL = "partial"
+
+
+def scan_health_reason(data: Any) -> str:
+    """Self-declared incomplete-scan reason from an artefact document, or "".
+
+    Reads the artefact's ``scan_health`` block and returns its capped,
+    redacted reason only when the block declares the ``partial`` status;
+    any other shape (missing block, other status, non-object) is no signal.
+    The block is plugin-authored, so the reason is treated as untrusted
+    text and sanitized like every other error reason.
+    """
+    if not isinstance(data, dict):
+        return ""
+    block = data.get(SCAN_HEALTH_KEY)
+    if not isinstance(block, dict):
+        return ""
+    status = str(block.get("status") or "").strip().lower()
+    if status != SCAN_HEALTH_PARTIAL:
+        return ""
+    return cap_reason(block.get("reason") or "engine reported an incomplete scan")
+
+
 def _missing(rel: str) -> dict[str, Any]:
     return {
         "artefact": str(rel),

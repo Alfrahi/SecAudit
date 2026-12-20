@@ -37,6 +37,18 @@ DEFAULT_RULES_DIR = "audit/plugins/semgrep/rules"
 DEFAULT_TIMEOUT_SEC = 180
 DEFAULT_MAX_OUTPUT_BYTES = 16 * 1024 * 1024
 
+# Engine errors and skipped targets are persisted alongside the findings so
+# an incomplete scan can never pass for a clean zero-finding result.  The
+# caps bound how many records are stored (a huge or hostile payload cannot
+# flood the artefact); the counts are always the engine's true totals and
+# the truncation flags say when the persisted samples were cut.
+MAX_PERSISTED_ERRORS = 20
+MAX_PERSISTED_SKIPPED_PATHS = 20
+_MAX_ERROR_MESSAGE_CHARS = 300
+_MAX_ERROR_TYPE_CHARS = 64
+_MAX_ERROR_PATH_CHARS = 200
+_MAX_SKIP_REASON_CHARS = 120
+
 PLUGIN_LICENSE_NOTE = (
     "Semgrep (LGPL-2.1-or-later engine) is an optional external dependency "
     "invoked strictly via subprocess using locally authored rules only; "
@@ -353,6 +365,122 @@ def _context_at_line(
     return ST_COMMON._extract_java_kotlin_context(txt, idx, rel_src)
 
 
+def _resolve_target_sdk(workdir: Path | None) -> int:
+    """App ``targetSdkVersion`` from the decoded-tree provenance (0 = unknown).
+
+    Reads the static stage's manifest analysis - the same source and
+    normalization the core scanner's ``min_target_sdk`` gate applies - and
+    falls back to the inventory badging record when the static result is
+    absent or its manifest block is structurally malformed.  Every field is
+    type-guarded because the result documents are consumed as untrusted
+    data, and an unparseable SDK value degrades to "unknown" exactly like
+    the core gate, where an unknown SDK never gates a rule.
+    """
+    if workdir is None:
+        return 0
+    base = Path(workdir)
+    st = C.read_json(base / "static.json")
+    if isinstance(st, dict) and isinstance(st.get("manifest"), dict):
+        sdk = st["manifest"].get("sdk")
+        if isinstance(sdk, dict):
+            try:
+                return int(str(sdk.get("targetSdkVersion") or 0) or 0)
+            except ValueError:
+                return 0
+    inv = C.read_json(base / "inventory.json")
+    if isinstance(inv, dict):
+        badging = inv.get("badging")
+        firsts = badging.get("firsts") if isinstance(badging, dict) else None
+        if isinstance(firsts, dict):
+            try:
+                return int(str(firsts.get("targetSdkVersion") or 0) or 0)
+            except ValueError:
+                return 0
+    return 0
+
+
+def _rule_min_target_sdk(meta: dict[str, Any]) -> int:
+    """Minimum targetSdkVersion a local rule's metadata gates itself to (0 = none).
+
+    Metadata is rule-authored and reaches the adapter verbatim, so any
+    non-numeric (or absurd) value degrades to "no gate" instead of failing
+    the scan.
+    """
+    raw = meta.get("min_target_sdk")
+    if isinstance(raw, bool) or raw is None:
+        return 0
+    try:
+        return max(0, int(float(str(raw).strip())))
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
+def _cap_engine_errors(
+    errors: list[Any], workdir: Path | None
+) -> tuple[list[dict[str, Any]], bool]:
+    """Capped, redacted records of the engine errors the run reported.
+
+    An ``errors`` entry means a rule or target Semgrep could not fully
+    analyze (rule parse failure, target parse failure, ...), so every one is
+    counted while only the first ``MAX_PERSISTED_ERRORS`` are persisted.
+    Messages are length-capped and redacted, and paths are relativized
+    against the work directory like finding locations.
+    """
+    records: list[dict[str, Any]] = []
+    for err in errors[:MAX_PERSISTED_ERRORS]:
+        if not isinstance(err, dict):
+            records.append({
+                "message": _clean_text(err, limit=_MAX_ERROR_MESSAGE_CHARS) or "unparsed engine error",
+            })
+            continue
+        rec: dict[str, Any] = {}
+        if str(err.get("type") or "").strip():
+            rec["type"] = _clean_text(err.get("type"), limit=_MAX_ERROR_TYPE_CHARS)
+        if str(err.get("level") or "").strip():
+            rec["level"] = _clean_text(err.get("level"), limit=16)
+        if str(err.get("path") or "").strip():
+            rec["path"] = _clean_text(
+                _relative_location(err.get("path"), workdir),
+                limit=_MAX_ERROR_PATH_CHARS,
+            )
+        message = _clean_text(
+            err.get("message") or "",
+            limit=_MAX_ERROR_MESSAGE_CHARS,
+        )
+        rec["message"] = message or "unparsed engine error"
+        records.append(rec)
+    return records, len(errors) > MAX_PERSISTED_ERRORS
+
+
+def _cap_skipped_paths(
+    skipped: list[Any], workdir: Path | None
+) -> tuple[list[dict[str, Any]], bool]:
+    """Capped, redacted records of the targets the engine skipped.
+
+    A skipped target was not analyzed, so its presence is coverage the run
+    did not deliver; every entry is counted and the first
+    ``MAX_PERSISTED_SKIPPED_PATHS`` are persisted with capped samples.
+    """
+    records: list[dict[str, Any]] = []
+    for entry in skipped[:MAX_PERSISTED_SKIPPED_PATHS]:
+        if isinstance(entry, dict):
+            rec: dict[str, Any] = {
+                "path": _clean_text(
+                    _relative_location(entry.get("path"), workdir),
+                    limit=_MAX_ERROR_PATH_CHARS,
+                ),
+            }
+            reason = _clean_text(entry.get("reason") or "", limit=_MAX_SKIP_REASON_CHARS)
+            if reason:
+                rec["reason"] = reason
+            records.append(rec)
+        else:
+            records.append({
+                "path": _clean_text(entry, limit=_MAX_ERROR_PATH_CHARS),
+            })
+    return records, len(skipped) > MAX_PERSISTED_SKIPPED_PATHS
+
+
 def parse_semgrep_output(
     payload: dict[str, Any],
     *,
@@ -378,11 +506,13 @@ def parse_semgrep_output(
         inv = C.read_json(Path(workdir) / "inventory.json") or {}
         if isinstance(inv, dict):
             resolved_pkg = str(inv.get("package") or "").strip()
+    target_sdk = _resolve_target_sdk(workdir)
 
     findings: list[dict[str, Any]] = []
     grouped: dict[tuple[str, str], dict[str, Any]] = {}
     skipped_sdk = 0
     skipped_platform = 0
+    skipped_target_sdk = 0
     seen_hits: set[tuple[str, str, int]] = set()
     file_cache: dict[str, tuple[str, list[int]] | None] = {}
     try:
@@ -412,6 +542,15 @@ def parse_semgrep_output(
             continue
         if origin == "sdk" and not include_sdk:
             skipped_sdk += 1
+            continue
+        # Rule metadata may gate a platform-specific rule to a minimum target
+        # SDK - the same decision static.scan_code applies to its own rules.
+        # The finding only describes a defect on newer platforms, so a lower
+        # targetSdkVersion makes it inapplicable (a counted skip), never a
+        # scored high finding.
+        min_sdk = _rule_min_target_sdk(meta)
+        if min_sdk and target_sdk and target_sdk < min_sdk:
+            skipped_target_sdk += 1
             continue
 
         start = item.get("start") if isinstance(item.get("start"), dict) else {}
@@ -500,11 +639,26 @@ def parse_semgrep_output(
 
     semgrep_ver = _clean_text(payload.get("version") or "", limit=32)
     errors = payload.get("errors") if isinstance(payload.get("errors"), list) else []
+    error_records, errors_truncated = _cap_engine_errors(errors, workdir)
+    paths_block = payload.get("paths") if isinstance(payload.get("paths"), dict) else {}
+    skipped_paths = (
+        paths_block.get("skipped")
+        if isinstance(paths_block.get("skipped"), list)
+        else []
+    )
+    skipped_records, skipped_truncated = _cap_skipped_paths(skipped_paths, workdir)
     meta_out = {
         "semgrep_version": semgrep_ver,
         "errors_count": len(errors),
+        "errors": error_records,
+        "errors_truncated": errors_truncated,
+        "paths_skipped": len(skipped_paths),
+        "paths_skipped_samples": skipped_records,
+        "paths_skipped_truncated": skipped_truncated,
         "skipped_thirdparty": skipped_sdk,
         "skipped_platform": skipped_platform,
+        "skipped_target_sdk": skipped_target_sdk,
+        "target_sdk": target_sdk,
     }
     return findings, meta_out
 
@@ -698,6 +852,35 @@ def scan_apk(
         sev = str(item.get("severity") or "info").lower()
         counts[sev] = counts.get(sev, 0) + 1
 
+    errors_count = int(meta.get("errors_count") or 0)
+    paths_skipped = int(meta.get("paths_skipped") or 0)
+    # Self-declared scan health: engine errors mean a rule or target the
+    # engine could not fully analyze, and a skipped target was not analyzed
+    # at all.  Either one makes the run incomplete - recorded here so the
+    # plugin host, the run manifest, and the coverage tables can all keep an
+    # incomplete scan from reading as a clean zero-finding result.
+    partial_reasons: list[str] = []
+    if errors_count:
+        truncated = (
+            f" (first {MAX_PERSISTED_ERRORS} recorded)"
+            if meta.get("errors_truncated")
+            else ""
+        )
+        partial_reasons.append(f"{errors_count} engine error(s) reported{truncated}")
+    if paths_skipped:
+        truncated = (
+            f" (first {MAX_PERSISTED_SKIPPED_PATHS} recorded)"
+            if meta.get("paths_skipped_truncated")
+            else ""
+        )
+        partial_reasons.append(
+            f"{paths_skipped} target path(s) skipped and not analyzed{truncated}"
+        )
+    scan_health = {
+        "status": "partial" if partial_reasons else "complete",
+        "reason": "; ".join(partial_reasons),
+    }
+
     doc = {
         "schema_version": SC.SCHEMA_VERSION,
         "engine": "semgrep",
@@ -707,8 +890,17 @@ def scan_apk(
         "rules_dir": _relative_location(rules_path, C.ROOT),
         "license_note": PLUGIN_LICENSE_NOTE,
         "semgrep_version": meta.get("semgrep_version", ""),
+        "errors_count": errors_count,
+        "errors": meta.get("errors", []),
+        "errors_truncated": bool(meta.get("errors_truncated")),
+        "paths_skipped": paths_skipped,
+        "paths_skipped_samples": meta.get("paths_skipped_samples", []),
+        "paths_skipped_truncated": bool(meta.get("paths_skipped_truncated")),
         "skipped_thirdparty": meta.get("skipped_thirdparty", 0),
         "skipped_platform": meta.get("skipped_platform", 0),
+        "skipped_target_sdk": int(meta.get("skipped_target_sdk") or 0),
+        "target_sdk": int(meta.get("target_sdk") or 0),
+        "scan_health": scan_health,
         "counts": counts,
         "findings": findings,
         "assessment": AC.assessment_block(base, apk=apk_path, cfg=c),

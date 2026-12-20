@@ -2040,7 +2040,20 @@ declarations and the iOS-capable set in sync.
   Registry rules and remote configs are rejected to preserve offline execution
   and license compliance. Findings reuse `rules_code.classify_path()` for
   third-party/platform filtering, pass through `common.redact()`, map onto SecAudit canonical rule IDs via `schema.CANONICAL_ALIASES` for cross-engine deduplication, and persist to
-  `findings.semgrep.json`. Use `./sec-audit plugins --list` or
+  `findings.semgrep.json` together with the engine's own run-health record: the
+  artefact carries `errors_count` plus capped, redacted `errors` samples and the
+  skipped-target count/samples (`paths_skipped`), and self-declares
+  `scan_health` as `partial` whenever the engine reported errors or skipped a
+  target it did not analyze. A partial scan records the existing `partial`
+  stage status (instead of a clean `ok`) in `run_manifest.json`, surfaces as a
+  §1.1 coverage note, and keeps `ran_no_findings` from reading as a clean
+  zero-finding result — an incomplete scan can never pass for a complete one.
+  Artefacts written before this record existed stay readable; they carry no
+  scan-health claim in either direction. Local rules carrying a
+  `min_target_sdk` metadata gate are skipped (and counted in
+  `skipped_target_sdk`) when the decoded manifest's `targetSdkVersion` is
+  lower, matching the core scanner's gate semantics — an unknown SDK never
+  gates a rule. Use `./sec-audit plugins --list` or
   `./sec-audit plugins --name semgrep --apk <apk>` to run directly (explicit
   `--name` overrides `enabled: false`, and `--skip <name>` excludes plugins; in
   `all`, `--skip plugins` skips all optional plugins except `apkid`, while
@@ -3454,7 +3467,7 @@ findings and labels instead of building a parallel TP/FP/FN implementation.
 ## Tests
 
 ```bash
-.venv/bin/python -m pytest -q                # fast suite (2422 passed, 8 skipped; no device/network)
+.venv/bin/python -m pytest -q                # fast suite (2433 passed, 8 skipped; no device/network)
 SECAUDIT_SMOKE=1 .venv/bin/python -m pytest -q -k Smoke  # fixture integration smoke tests
 .venv/bin/python -m unittest tests.test_core_common   # any single area file loads directly
 .venv/bin/python -m unittest discover -s tests -t .

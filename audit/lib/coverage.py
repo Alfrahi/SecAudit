@@ -787,11 +787,22 @@ def plugin_status_notes(
             # Strict read of a pre-existing plugin artefact: the current-run
             # host already rejects malformed output; this covers artefacts
             # that were corrupted or replaced after the plugin ran.
-            phealth, _pdata = AH.read_artefact(base, artefact, list_key="findings")
+            phealth, pdata = AH.read_artefact(base, artefact, list_key="findings")
             if phealth["status"] in (AH.STATUS_PARTIAL, AH.STATUS_REJECTED,
                                      AH.STATUS_INVALID, AH.STATUS_UNREADABLE,
                                      AH.STATUS_STALE_TARGET):
                 entry["health"] = phealth
+            # A healthy artefact that self-declares an incomplete engine scan
+            # keeps that verdict visible even when no partial stage marker
+            # exists (a direct plugin run left none): a clean status must not
+            # survive a recorded incompleteness, while absence of the block
+            # (older artefacts) carries no claim in either direction.
+            if str(entry.get("status")) in ("ok", "ran_no_findings"):
+                scan_partial = AH.scan_health_reason(pdata)
+                if scan_partial:
+                    entry["status"] = "partial"
+                    if not entry.get("reason"):
+                        entry["reason"] = scan_partial
         if marker.get("duration_sec") is not None:
             entry["duration_sec"] = marker["duration_sec"]
         out[name] = entry

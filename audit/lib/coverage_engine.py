@@ -263,7 +263,9 @@ def _plugin_artefact_state(
     foreign artefact — or a legacy identity-less one on an identity-aware work
     directory without the operator's trust override — is an ``error`` state, so
     rules backed by another build's output take the gate-failing roll-up
-    instead of ``tested_no_finding``.
+    instead of ``tested_no_finding``.  A healthy artefact that self-declares an
+    incomplete engine scan (``scan_health`` partial) claims ``partial``
+    execution for its stage, never a clean bill.
     """
     health, data = AH.read_artefact(wd, partefact, list_key="findings")
     if health["status"] in AH.UNUSABLE_STATUSES:
@@ -271,9 +273,11 @@ def _plugin_artefact_state(
             "verdict": health["status"],
             "reason": AH.cap_reason(health.get("reason") or health["status"]),
         }
+    partial_reason = AH.scan_health_reason(data)
     if not cur.known:
         # Nothing to compare against: keep the pre-identity behavior, visibly.
-        return None, {"verdict": AC.UNVERIFIED}
+        return ("partial", {"verdict": AC.UNVERIFIED}) if partial_reason \
+            else (None, {"verdict": AC.UNVERIFIED})
     verdict, vreason = AC.compare_target(AC.doc_target_identity(data), cur)
     note: dict[str, Any] = {"verdict": verdict}
     if vreason:
@@ -281,6 +285,8 @@ def _plugin_artefact_state(
     if AC.quarantine_verdict(verdict, identity_recorded=cur.identity_recorded, cfg=cfg):
         note["reason"] = AH.cap_reason(vreason or f"artefact is {verdict} for this target")
         return "error", note
+    if partial_reason:
+        return "partial", note
     return None, note
 
 

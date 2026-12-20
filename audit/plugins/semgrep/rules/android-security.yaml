@@ -201,6 +201,9 @@ rules:
       cwe: CWE-1022
       confidence: likely
       secaudit_severity: high
+      # Same gate the core static rule applies (rules_code min_target_sdk):
+      # the flag only overrides Android 14+ protections on targetSdk 34+.
+      min_target_sdk: 34
 
   - id: SEMGREP-INTENT-REDIRECT
     languages: [java, kotlin]

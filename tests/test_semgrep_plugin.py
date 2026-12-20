@@ -22,7 +22,11 @@ for p in (str(ROOT), str(AUDIT_DIR)):
     if p not in sys.path:
         sys.path.insert(0, p)
 
+from lib import artifact_health as AH  # noqa: E402
+from lib import assessment_context as AC  # noqa: E402
 from lib import common as C  # noqa: E402
+from lib import coverage as COV  # noqa: E402
+from lib import coverage_engine as CE  # noqa: E402
 from lib import masvs_taxonomy as MT  # noqa: E402
 from lib import report_load as RL  # noqa: E402
 from lib import report_render as RR  # noqa: E402
@@ -868,6 +872,462 @@ class TestSemgrepPlugin(unittest.TestCase):
         self.assertEqual(len(grouped), 1)
         self.assertEqual(grouped[0]["occurrences"], 2)
         self.assertEqual(len(grouped[0]["locations"]), 2)
+
+
+class TestSemgrepEngineErrorsAndSdkGate(unittest.TestCase):
+    """Engine-error/skipped-path persistence, partial health, and target-SDK gating."""
+
+    def setUp(self):
+        self._old_cfg = copy.deepcopy(dict(C.CONFIG))
+        self.td = tempfile.TemporaryDirectory()
+        self.root = Path(self.td.name)
+        self.work = self.root / "work" / "com.example.app"
+        self.work.mkdir(parents=True)
+        (self.work / "jadx" / "sources" / "com" / "example").mkdir(parents=True)
+        (self.work / "jadx" / "sources" / "com" / "example" / "Main.java").write_text(
+            "class Main {}\n", encoding="utf-8"
+        )
+        self.apk = self.root / "app.apk"
+        with zipfile.ZipFile(self.apk, "w") as z:
+            z.writestr("AndroidManifest.xml", b"dummy")
+        self.rules_dir = self.root / "local_rules"
+        self.rules_dir.mkdir()
+        (self.rules_dir / "custom.yaml").write_text("rules: []\n", encoding="utf-8")
+        self.cfg = {
+            "paths": {"work": str(self.root / "work"), "reports": str(self.root / "reports")},
+            "analyzers": {"semgrep": {"enabled": True, "rules_dir": "local_rules"}},
+        }
+
+    def tearDown(self):
+        C.CONFIG.clear()
+        C.CONFIG.update(self._old_cfg)
+        self.td.cleanup()
+
+    def _run_scan(self, payload, *, cfg=None, workdir=None):
+        def _write_output(cmd, *, timeout):
+            out_idx = cmd.index("--output") + 1
+            Path(cmd[out_idx]).write_text(json.dumps(payload), encoding="utf-8")
+            return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="", stderr="")
+
+        with mock.patch.object(SG, "semgrep_bin", return_value="/fake/semgrep"), \
+             mock.patch.object(SG, "_run_semgrep", side_effect=_write_output):
+            return SG.scan_apk(
+                self.apk,
+                cfg=cfg or self.cfg,
+                workdir=workdir or self.work,
+                _rules_root=self.root,
+            )
+
+    def _fake_semgrep_bin(self, payload) -> Path:
+        fake = self.root / "fake-semgrep"
+        fake.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json, sys\n"
+            "args = sys.argv[1:]\n"
+            "out = args[args.index('--output') + 1]\n"
+            f"open(out, 'w').write(json.dumps({payload!r}))\n",
+            encoding="utf-8",
+        )
+        fake.chmod(0o755)
+        return fake
+
+    def _anchor_identity(self):
+        """Record the identity an inventory stage would have written, so the
+        subprocess run's decoded-tree provenance check passes."""
+        self.work.joinpath("apk.path").write_text(str(self.apk.resolve()), encoding="utf-8")
+        C.write_json(self.work / "inventory.json", {
+            "package": "com.example.app",
+            "sha256": AC.hash_input_file(self.apk),
+            "assessment": AC.assessment_block(base=None, target=AC.target_for(self.work, apk=self.apk)),
+        })
+
+    def test_engine_errors_and_skipped_paths_are_persisted_and_declare_partial(self):
+        secret = "ghp_" + "y" * 36
+        payload = {
+            "version": "1.186.0",
+            "results": [
+                {
+                    "check_id": "SEMGREP-CRYPTO-ECB",
+                    "path": str(self.work / "jadx" / "sources" / "com" / "example" / "Main.java"),
+                    "start": {"line": 1},
+                    "extra": {
+                        "severity": "ERROR",
+                        "message": f"Cipher.getInstance hit {secret}",
+                        "lines": 'Cipher.getInstance("AES")',
+                        "metadata": {
+                            "canonical_rule_id": "CRYPTO-ECB",
+                            "masvs": "MASVS-CRYPTO-1",
+                            "cwe": "CWE-327",
+                            "confidence": "likely",
+                            "secaudit_severity": "high",
+                        },
+                    },
+                },
+            ],
+            "errors": [
+                {
+                    "type": "RuleParseError",
+                    "level": "ERROR",
+                    "message": "rule parse failure: " + "e" * 500,
+                    "path": str(self.work / "jadx" / "sources" / "com" / "example" / "Broken.java"),
+                },
+                {
+                    "type": "SemgrepCoreError",
+                    "level": "WARN",
+                    "message": "partial parse: \x07 secret " + secret,
+                },
+            ],
+            "paths": {
+                "scanned": [str(self.work / "jadx" / "sources")],
+                "skipped": [
+                    {
+                        "path": str(self.work / "jadx" / "sources" / "com" / "example" / "Big.kt"),
+                        "reason": "exceeded file size limit",
+                    },
+                    {
+                        "path": str(self.work / "apktool" / "res" / "raw" / "blob.bin"),
+                        "reason": "binary target not analyzed",
+                    },
+                ],
+            },
+        }
+        doc = self._run_scan(payload)
+
+        # Engine errors are counted in full and persisted capped/redacted.
+        self.assertEqual(doc["errors_count"], 2)
+        self.assertEqual(len(doc["errors"]), 2)
+        self.assertFalse(doc["errors_truncated"])
+        first = doc["errors"][0]
+        self.assertEqual(first["type"], "RuleParseError")
+        self.assertEqual(first["level"], "ERROR")
+        self.assertEqual(first["path"], "jadx/sources/com/example/Broken.java")
+        self.assertTrue(first["message"].startswith("rule parse failure"))
+        self.assertLessEqual(len(first["message"]), 303)
+        self.assertTrue(first["message"].endswith("..."))
+
+        second = doc["errors"][1]
+        self.assertNotIn("\x07", second["message"])
+        self.assertNotIn(secret, json.dumps(doc))
+        self.assertIn("ghp_[REDACTED]", second["message"])
+
+        # Skipped targets are counted and sampled with relativized paths.
+        self.assertEqual(doc["paths_skipped"], 2)
+        self.assertFalse(doc["paths_skipped_truncated"])
+        self.assertEqual(
+            [s["path"] for s in doc["paths_skipped_samples"]],
+            ["jadx/sources/com/example/Big.kt", "apktool/res/raw/blob.bin"],
+        )
+        self.assertEqual(doc["paths_skipped_samples"][0]["reason"], "exceeded file size limit")
+
+        # The scan self-declares its incompleteness; the findings survive.
+        self.assertEqual(doc["scan_health"]["status"], "partial")
+        self.assertIn("2 engine error(s) reported", doc["scan_health"]["reason"])
+        self.assertIn("2 target path(s) skipped", doc["scan_health"]["reason"])
+        self.assertEqual(len(doc["findings"]), 1)
+        self.assertEqual(doc["findings"][0]["canonical_rule_id"], "CRYPTO-ECB")
+
+        # The persisted artefact carries the same facts and no secret.
+        raw = (self.work / SG.ARTEFACT_NAME).read_text(encoding="utf-8")
+        self.assertNotIn(secret, raw)
+        self.assertIn('"scan_health"', raw)
+
+        # With no stage marker at all (a direct plugin run), the plugin notes
+        # still upgrade the clean derivation from the artefact's own
+        # self-declared health.
+        notes = COV.plugin_status_notes(self.work, cfg=self.cfg, platform="android")
+        self.assertEqual(notes["semgrep"]["status"], "partial")
+        self.assertIn("engine error", notes["semgrep"]["reason"])
+
+        # A clean run of the same adapter still reads complete (control).
+        clean = self._run_scan({"version": "1.186.0", "results": [], "errors": []})
+        self.assertEqual(clean["scan_health"], {"status": "complete", "reason": ""})
+
+    def test_error_and_skip_caps_and_truncation_flags(self):
+        errors = [
+            {"type": f"T{i}", "level": "ERROR", "message": f"engine error {i}"}
+            for i in range(25)
+        ]
+        skipped = [
+            {"path": f"/outside/scan/file{i}.java", "reason": "skipped by engine"}
+            for i in range(25)
+        ]
+        payload = {
+            "version": "1.186.0",
+            "results": [],
+            "errors": errors,
+            "paths": {"skipped": skipped},
+        }
+        doc = self._run_scan(payload)
+
+        # Counts are the engine's true totals; only the persisted samples are capped.
+        self.assertEqual(doc["errors_count"], 25)
+        self.assertEqual(len(doc["errors"]), SG.MAX_PERSISTED_ERRORS)
+        self.assertTrue(doc["errors_truncated"])
+        self.assertEqual(doc["errors"][0]["message"], "engine error 0")
+        self.assertNotIn("engine error 24", json.dumps(doc["errors"]))
+
+        self.assertEqual(doc["paths_skipped"], 25)
+        self.assertEqual(len(doc["paths_skipped_samples"]), SG.MAX_PERSISTED_SKIPPED_PATHS)
+        self.assertTrue(doc["paths_skipped_truncated"])
+        # An absolute path outside the workdir degrades to its file name.
+        self.assertEqual(doc["paths_skipped_samples"][0]["path"], "file0.java")
+
+        self.assertEqual(doc["scan_health"]["status"], "partial")
+        self.assertIn("(first 20 recorded)", doc["scan_health"]["reason"])
+        self.assertEqual(doc["findings"], [])
+
+    def test_errors_with_zero_findings_do_not_read_clean_end_to_end(self):
+        import audit as CLI
+
+        payload = {
+            "version": "1.186.0",
+            "results": [],
+            "errors": [{"type": "RuleParseError", "level": "ERROR", "message": "bad rule"}],
+        }
+        fake_bin = self._fake_semgrep_bin(payload)
+        self._anchor_identity()
+        cfg = {
+            "paths": {"work": str(self.root / "work"), "reports": str(self.root / "reports")},
+            "analyzers": {"semgrep": {"enabled": True, "binary": str(fake_bin)}},
+        }
+        cfg_file = self.root / "cfg.json"
+        cfg_file.write_text(json.dumps(cfg), encoding="utf-8")
+
+        # The plugin host classifies the run honestly: zero findings, but the
+        # artefact self-declares an incomplete engine scan.
+        m = PR.discover()["semgrep"]
+        res = PR.run_plugin(m, apk=self.apk, cfg=cfg, workdir=self.work)
+        self.assertEqual(res["status"], "ran_no_findings")
+        self.assertEqual(res["findings"], 0)
+        self.assertIn("1 engine error(s) reported", str(res.get("partial_reason")))
+
+        # The optional-plugin stage records the existing partial status
+        # instead of a clean ok, with the reason on the record.
+        rc = CLI.main(["plugins", "--name", "semgrep", "--config", str(cfg_file),
+                       "--apk", str(self.apk)])
+        self.assertEqual(rc, 0)
+        entry = C.load_run_manifest(self.work)["semgrep"]
+        self.assertEqual(entry["status"], "partial")
+        self.assertIn("1 engine error(s) reported", entry["reason"])
+        self.assertEqual(entry["artefacts"], ["findings.semgrep.json"])
+
+        # The report surfaces the partial outcome as a coverage note.
+        notes = COV.plugin_status_notes(self.work, cfg=C.Config(cfg), platform="android")
+        self.assertEqual(notes["semgrep"]["status"], "partial")
+        self.assertIn("engine error", notes["semgrep"]["reason"])
+
+        # The coverage engine claims partial execution for the artefact too.
+        state, _note = CE._plugin_artefact_state(
+            self.work, SG.ARTEFACT_NAME,
+            AC.current_target(self.work, cfg=cfg),
+            cfg=cfg,
+        )
+        self.assertEqual(state, "partial")
+
+    def test_valid_zero_findings_still_read_clean(self):
+        payload = {"version": "1.186.0", "results": [], "errors": []}
+        doc = self._run_scan(payload)
+        self.assertEqual(doc["findings"], [])
+        self.assertEqual(doc["errors_count"], 0)
+        self.assertEqual(doc["paths_skipped"], 0)
+        self.assertEqual(doc["scan_health"], {"status": "complete", "reason": ""})
+
+        fake_bin = self._fake_semgrep_bin(payload)
+        self._anchor_identity()
+        cfg = {
+            "paths": {"work": str(self.root / "work"), "reports": str(self.root / "reports")},
+            "analyzers": {"semgrep": {"enabled": True, "binary": str(fake_bin)}},
+        }
+        m = PR.discover()["semgrep"]
+        res = PR.run_plugin(m, apk=self.apk, cfg=cfg, workdir=self.work)
+        self.assertEqual(res["status"], "ran_no_findings")
+        self.assertNotIn("partial_reason", res)
+
+        import audit as CLI
+
+        cfg_file = self.root / "cfg_clean.json"
+        cfg_file.write_text(json.dumps(cfg), encoding="utf-8")
+        self.assertEqual(
+            CLI.main(["plugins", "--name", "semgrep", "--config", str(cfg_file),
+                      "--apk", str(self.apk)]),
+            0,
+        )
+        entry = C.load_run_manifest(self.work)["semgrep"]
+        self.assertEqual(entry["status"], "ok")
+
+    def test_unsafe_implicit_rule_respects_target_sdk_gate(self):
+        unsafe = {
+            "check_id": "SEMGREP-PENDING-INTENT-UNSAFE-IMPLICIT",
+            "path": str(self.work / "jadx" / "sources" / "com" / "example" / "Main.java"),
+            "start": {"line": 1},
+            "extra": {
+                "severity": "ERROR",
+                "message": "PendingIntent uses FLAG_ALLOW_UNSAFE_IMPLICIT_INTENT",
+                "lines": "PendingIntent.FLAG_ALLOW_UNSAFE_IMPLICIT_INTENT",
+                # Semgrep copies rule metadata verbatim into every result,
+                # so the YAML's min_target_sdk reaches the adapter here.
+                "metadata": {
+                    "canonical_rule_id": "IPC-PENDING-UNSAFE-IMPLICIT",
+                    "masvs": "MASVS-PLATFORM-3",
+                    "cwe": "CWE-1022",
+                    "confidence": "likely",
+                    "secaudit_severity": "high",
+                    "min_target_sdk": 34,
+                },
+            },
+        }
+        ecb = {
+            "check_id": "SEMGREP-CRYPTO-ECB",
+            "path": str(self.work / "jadx" / "sources" / "com" / "example" / "Main.java"),
+            "start": {"line": 2},
+            "extra": {
+                "severity": "ERROR",
+                "message": "Cipher configured with ECB mode",
+                "lines": 'Cipher.getInstance("AES")',
+                "metadata": {
+                    "canonical_rule_id": "CRYPTO-ECB",
+                    "masvs": "MASVS-CRYPTO-1",
+                    "cwe": "CWE-327",
+                    "confidence": "likely",
+                    "secaudit_severity": "high",
+                },
+            },
+        }
+        payload = {"version": "1.186.0", "results": [unsafe, ecb], "errors": []}
+
+        # targetSdk 33: the flag only overrides Android 14+ (SDK 34+)
+        # protections, so the canonical high finding is inapplicable while
+        # unrelated local rules still fire.
+        C.write_json(self.work / "static.json", {
+            "manifest": {"sdk": {"targetSdkVersion": "33"}},
+        })
+        doc33 = self._run_scan(payload)
+        rids33 = {f["rule_id"] for f in doc33["findings"]}
+        self.assertNotIn("SEMGREP-PENDING-INTENT-UNSAFE-IMPLICIT", rids33)
+        self.assertIn("SEMGREP-CRYPTO-ECB", rids33)
+        self.assertEqual(doc33["skipped_target_sdk"], 1)
+        self.assertEqual(doc33["target_sdk"], 33)
+        self.assertEqual(doc33["scan_health"]["status"], "complete")
+
+        # targetSdk 34: the gate opens and the canonical high finding fires.
+        C.write_json(self.work / "static.json", {
+            "manifest": {"sdk": {"targetSdkVersion": 34}},
+        })
+        doc34 = self._run_scan(payload)
+        rids34 = {f["rule_id"] for f in doc34["findings"]}
+        self.assertIn("SEMGREP-PENDING-INTENT-UNSAFE-IMPLICIT", rids34)
+        self.assertIn("SEMGREP-CRYPTO-ECB", rids34)
+        self.assertEqual(doc34["skipped_target_sdk"], 0)
+        self.assertEqual(doc34["target_sdk"], 34)
+
+        # Unknown SDK (no static result, no badging): the gate never applies,
+        # exactly like the core scanner's min_target_sdk semantics.
+        (self.work / "static.json").unlink()
+        doc_unknown = self._run_scan(payload)
+        self.assertEqual(doc_unknown["target_sdk"], 0)
+        self.assertIn(
+            "SEMGREP-PENDING-INTENT-UNSAFE-IMPLICIT",
+            {f["rule_id"] for f in doc_unknown["findings"]},
+        )
+        self.assertEqual(doc_unknown["skipped_target_sdk"], 0)
+
+        # A structurally malformed static result must not crash the scan: the
+        # SDK degrades through the inventory fallback (or to unknown), and an
+        # unknown SDK never gates.
+        C.write_json(self.work / "static.json", {
+            "manifest": {"sdk": "not-a-dict"},
+        })
+        doc_malformed = self._run_scan(payload)
+        self.assertEqual(doc_malformed["target_sdk"], 0)
+        self.assertIn(
+            "SEMGREP-PENDING-INTENT-UNSAFE-IMPLICIT",
+            {f["rule_id"] for f in doc_malformed["findings"]},
+        )
+        self.assertEqual(doc_malformed["skipped_target_sdk"], 0)
+
+        # An unparseable SDK value degrades to unknown like the core gate's
+        # ValueError branch, still without crashing.
+        C.write_json(self.work / "static.json", {
+            "manifest": {"sdk": {"targetSdkVersion": "not-a-number"}},
+        })
+        doc_unparseable = self._run_scan(payload)
+        self.assertEqual(doc_unparseable["target_sdk"], 0)
+        self.assertIn(
+            "SEMGREP-PENDING-INTENT-UNSAFE-IMPLICIT",
+            {f["rule_id"] for f in doc_unparseable["findings"]},
+        )
+
+        # Inventory badging is the fallback when no static result exists.
+        (self.work / "static.json").unlink()
+        C.write_json(self.work / "inventory.json", {
+            "badging": {"firsts": {"targetSdkVersion": "29"}},
+        })
+        doc29 = self._run_scan(payload)
+        self.assertEqual(doc29["target_sdk"], 29)
+        self.assertNotIn(
+            "SEMGREP-PENDING-INTENT-UNSAFE-IMPLICIT",
+            {f["rule_id"] for f in doc29["findings"]},
+        )
+        self.assertEqual(doc29["skipped_target_sdk"], 1)
+
+    def test_legacy_artefact_without_error_fields_reads_clean_and_claims_nothing(self):
+        # The previous writer persisted no engine-error fields at all: an
+        # engine run that reported errors alongside zero findings was
+        # indistinguishable from a clean empty scan.  Replaying that exact
+        # document shape through the current plugin host proves both the old
+        # gap (a clean ran_no_findings with no partial signal) and that such
+        # artefacts remain readable today without inventing a partial claim.
+        old_doc = {
+            "schema_version": SC.SCHEMA_VERSION,
+            "engine": "semgrep",
+            "apk": "app.apk",
+            "offline": True,
+            "local_rules_only": True,
+            "semgrep_version": "1.186.0",
+            "skipped_thirdparty": 0,
+            "skipped_platform": 0,
+            "counts": {},
+            "findings": [],
+        }
+        self.assertEqual(AH.scan_health_reason(old_doc), "")
+
+        proot = self.root / "plugins" / "legacy"
+        proot.mkdir(parents=True)
+        (proot / "runner.py").write_text(
+            "import argparse, json\n"
+            "p = argparse.ArgumentParser()\n"
+            "p.add_argument('--apk'); p.add_argument('--workdir')\n"
+            "a = p.parse_args()\n"
+            f"open(a.workdir + '/findings.legacy.json', 'w').write(json.dumps({old_doc!r}))\n",
+            encoding="utf-8",
+        )
+        manifest = {
+            "name": "legacy", "entry": "plugins/legacy/runner.py",
+            "artefact": "findings.legacy.json", "stage": "legacy",
+            "config_key": "analyzers.legacy.enabled", "network": "denied",
+        }
+        res = PR.run_plugin(
+            manifest, apk=self.apk,
+            cfg={"analyzers": {"legacy": {"enabled": True}}},
+            workdir=self.work, plugins_root=self.root,
+        )
+        self.assertEqual(res["status"], "ran_no_findings")
+        self.assertNotIn("partial_reason", res)
+
+        # And the loader still accepts the old artefact shape unchanged.
+        C.write_json(self.work / SG.ARTEFACT_NAME, old_doc)
+        loaded = RL.load_findings("com.example.app", cfg=self.cfg)
+        self.assertEqual(loaded, [])
+
+    def test_unsafe_implicit_yaml_rule_declares_target_sdk_gate(self):
+        rule_text = (
+            ROOT / "audit" / "plugins" / "semgrep" / "rules" / "android-security.yaml"
+        ).read_text(encoding="utf-8")
+        start = rule_text.index("- id: SEMGREP-PENDING-INTENT-UNSAFE-IMPLICIT")
+        end = rule_text.index("- id:", start + 10)
+        block = rule_text[start:end]
+        self.assertIn("canonical_rule_id: IPC-PENDING-UNSAFE-IMPLICIT", block)
+        self.assertIn("min_target_sdk: 34", block)
 
 
 if __name__ == "__main__":
